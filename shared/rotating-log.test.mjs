@@ -7,9 +7,9 @@ import test from 'node:test'
 
 import { createRotatingAppender, rotateBeforeOpen, rotateNow } from './rotating-log.mjs'
 
-// Nothing in this project rotated a log until 2026-08-18, when `client.log`
-// reached 955 MB and `fleet-daemon.testing.log` 342 MB on the machine Skip
-// works on, while the volume hit 100% with 179 MiB free.
+// Nothing in this project rotated a log until `client.log` reached 955 MB and
+// `fleet-daemon.testing.log` 342 MB on a machine in daily use, while the
+// volume hit 100% with 179 MiB free.
 //
 // The rule these tests enforce is rotation, never truncation. `client.log` is
 // the instrument several of that night's findings were measured from, so a

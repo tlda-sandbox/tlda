@@ -1,8 +1,8 @@
 /**
  * Calls that do not appear in the activity feed.
  *
- * Skip, 2026-08-25: "the point is i want visibility into what agents are doing.
- * no big if a little excess becomes visible we will trim."
+ * The point is visibility into what agents are doing. A little excess is fine
+ * and can be trimmed.
  *
  * So this is not a list of tools someone found uninteresting. There are exactly
  * two reasons to be on it, and a tool that fits neither belongs in the feed:
@@ -95,14 +95,14 @@ export function isPrettyPrintTool(name, input = null) {
  *
  * This is a narrower fact than PRETTY_PRINT_TOOLS above, and the two are not
  * interchangeable. Most pretty-print cards re-read what they show at render
- * time -- Skip, 2026-09-12: "search and thread don't need pretty bodies because
- * they pull data from the actual database in the rendering code." A region
- * transfer cannot: its arguments carry line numbers rather than text, so the
- * diff the card is made of exists nowhere but the result string.
+ * time -- search and thread need no pretty bodies because the rendering code
+ * reads their data from the database. A region transfer cannot: its arguments
+ * carry line numbers rather than text, so the diff the card is made of exists
+ * nowhere but the result string.
  *
- * Adding a tool here changes what appears in everyone's chat, which is Skip's
- * decision and not a tidying one. It is not the place to put a tool because its
- * result "would be nice to have".
+ * Adding a tool here changes what appears in everyone's chat, which is a
+ * product decision and not a tidying one. It is not the place to put a tool
+ * because its result "would be nice to have".
  */
 export const RESULT_BEARING_CARDS = new Set([
   'region_transfer',
@@ -116,10 +116,9 @@ export const RESULT_BEARING_CARDS = new Set([
 // `delegate(help: true)` delegates nothing: its result is the list of
 // delegation choices, and that list exists nowhere at render time but the
 // result string. Without it the card could show only the result's first line,
-// one harness's aliases, which Skip read as the whole answer (2026-11-13:
-// "Is this the actual fucking situation? Or is this a poor rendering?").
-// Matched with the call's arguments because only the help form is built from
-// its result; an ordinary delegation's card reads the task it created.
+// one harness's aliases, which reads as the whole answer. Matched with the
+// call's arguments because only the help form is built from its result; an
+// ordinary delegation's card reads the task it created.
 export function isDelegationHelpCall(name, input) {
   const raw = String(name || '')
   if ((raw === 'call_mcp_tool' || raw.endsWith(':call_mcp_tool')) && input?.ServerName === 'tlda') {

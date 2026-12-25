@@ -1,8 +1,6 @@
 // What a bot is, read from the one place that declares it.
 //
-// Skip, 2026-08-19: "there shouldn't be a fucking bot recipe. Bots use fucking
-// mint and wake like everybody else. The whole recipe garbage is just a recipe
-// for fucking disaster. Use the fucking infrastructure that exists."
+// There is no separate bot recipe. Bots use mint and wake like everything else.
 //
 // A bot's script, its name, and where it keeps its pid and heartbeat used to be
 // copied into the mint's stored launch recipe and replayed from there on every

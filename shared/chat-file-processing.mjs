@@ -53,11 +53,9 @@ function boundSourceDirs(configDir, envName) {
 
 // A BARE filename that is not in the author's own directory.
 //
-// Skip, 2026-08-23, after being handed a failure for a file that existed the
-// whole time, one directory over: "IF THE FUCKING FILE WEREN'T THERE 'SAY THE
-// FILENAME UNQUOTED' WOULD'VE GIVEN ME A BROKEN LINK". It was there. Resolution
-// looked only where the author was standing, and the author was standing in a
-// different repository from the document.
+// A failure used to be reported for a file that existed the whole time, one
+// directory over. Resolution looked only where the author was standing, and the
+// author was standing in a different repository from the document.
 //
 // So a bare name also gets looked up in the directories tlda has bindings for.
 // UNIQUE MATCH ONLY: if two projects hold that filename there is no right

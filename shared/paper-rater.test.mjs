@@ -1,11 +1,10 @@
 // Paper rater against the paper corpus.
 //
 // Every fixture under test/fixtures/paper-rater/ is a minimal phrase. A
-// before/after is corpus evidence only when Skip's own words object to (or
-// accept) that exact text while his viewing header shows the build that holds
-// it; fixtures.json records the chat ids. Where no such text exists the
-// fixture is a synthetic minimal unit and fixtures.json says
-// "no qualifying corpus fixture".
+// before/after is corpus evidence only when a reader objected to (or accepted)
+// that exact text while looking at the build that holds it. Where no such text
+// exists the fixture is a synthetic minimal unit and fixtures.json says "no
+// qualifying corpus fixture".
 //
 // Counterfactual: PAPER_RATER_DISABLE=<rule-id>[,<rule-id>] runs the same tests
 // with those rules removed from the rater. Each rule's "fires on its before"
@@ -59,9 +58,8 @@ test('every mechanical rule has a before/after fixture, each cited or marked syn
 // fixture stays as recorded; the rule must now be silent on it, and an inline
 // synthetic phrase stands in for it where a test needs a finding to read.
 const BEFORE_OUT_OF_SCOPE = {
-  // R2 reads reference parentheticals only: "REFERENCES IN PARENTHESIS is
-  // about REFERENCES not all parenthetical statements" (Skip, relayed in the
-  // R2 brief). This before opens with "stated", so it is an aside.
+  // R2 reads reference parentheticals only, not every parenthetical
+  // statement. This before opens with "stated", so it is an aside.
   'parenthetical-more-than-ref': '(Corollary~\\ref{a} in symmetrized form and Lemma~\\ref{b} in full)',
 }
 const rateBefore = (f) => BEFORE_OUT_OF_SCOPE[f.rule] ? rateText(BEFORE_OUT_OF_SCOPE[f.rule]) : rate(f.before)
@@ -135,9 +133,8 @@ test('a recorded exception suppresses that rule on that unit only', () => {
 })
 
 test('findings are limited to the units that changed since the previous revision', () => {
-  // Two consecutive revisions: the lemma's opening was rewritten (chat#10668514);
-  // the assumption, which cites "the positive-part conditions of Assumptions",
-  // did not change.
+  // Two consecutive revisions: the lemma's opening was rewritten; the assumption,
+  // which cites "the positive-part conditions of Assumptions", did not change.
   const { previous: prev, current } = FIXTURES.scope
   const files = [{ file: FILE, text: read(current.path) }]
   const previous = [{ file: FILE, text: read(prev.path) }]
@@ -168,8 +165,8 @@ test('a change to locked text is reported as such', () => {
 })
 
 test('build log: undefined references and overfull boxes, mapped to units', () => {
-  // Standard LaTeX log lines; the overfull value is one reported in
-  // chat#10671559 (2.15pt at lines 56-57).
+  // Standard LaTeX log lines; the overfull value is a real one
+  // (2.15pt at lines 56-57).
   const log = [
     '(./sections/appendix.tex',
     'Overfull \\hbox (2.15pt too wide) in paragraph at lines 56--57',
@@ -183,8 +180,8 @@ test('build log: undefined references and overfull boxes, mapped to units', () =
 })
 
 // ---------------------------------------------------------------------------
-// The forbidden/discouraged split (paper-guidance-opus, chat#10683688) and the
-// scope limits it sets. Inline sources are synthetic minimal units.
+// The forbidden/discouraged split and the scope limits it sets. Inline sources
+// are synthetic minimal units.
 
 const rateText = (text) => rateDocument({ files: [{ file: FILE, text }], options: { disabledRules: DISABLED } })
 
@@ -289,9 +286,8 @@ test('R7 counts the words of prose before the Summary heading', () => {
   assert.equal(ofRule(rateText('\\section{S}\n\none two three four five six seven eight nine.\n\n\\paragraph{Summary.}\nText.\n'), 'summary-under-lead-in').length, 1)
 })
 
-// R2 reads reference parentheticals only (Skip: "REFERENCES IN PARENTHESIS is
-// about REFERENCES not all parenthetical statements"). Inline sources are
-// synthetic minimal phrases.
+// R2 reads reference parentheticals only, not every parenthetical statement.
+// Inline sources are synthetic minimal phrases.
 const R2 = 'parenthetical-more-than-ref'
 
 test('R2 is silent on an explanatory aside that merely contains a reference', () => {
@@ -358,8 +354,7 @@ test('R3 keeps e.g. whole: split by TeX spacing, {\\it e.g.,} and \\emph{e.g.} a
 })
 
 // ---------------------------------------------------------------------------
-// The final split (paper-guidance-opus, chat#10684606). Inline sources are
-// synthetic minimal phrases.
+// The final split. Inline sources are synthetic minimal phrases.
 
 test('R1 fires on comma-led glosses only: a restrictive "for which" is part of a condition', () => {
   const R1 = 'gloss-in-statement'

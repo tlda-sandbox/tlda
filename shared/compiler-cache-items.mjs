@@ -44,12 +44,12 @@ export const CACHED_ITEMS = [
  *
  * `_freeze` IS DELIBERATELY TOP-LEVEL ONLY. Carrying `source/_freeze` would add
  * storage for a mechanism that does not warm this path at all: Quarto documents
- * freeze as governing a global project render, while the single-document
- * `quarto render <root>` these builds use executes code regardless, and Skip
- * measured exactly that on 2026-10-02 — three identical renders, all 96 chunks
- * re-executed. The cache that decides whether R re-runs is knitr's per-document
- * one, carried by `chunkCacheDirectories`. So this is a bounded exclusion rather
- * than an oversight, and widening it needs a reason beyond symmetry.
+ * freeze as governing a global project render, while the single-document `quarto
+ * render <root>` these builds use executes code regardless, which matches a
+ * measurement: three identical renders, all 96 chunks re-executed. The cache
+ * that decides whether R re-runs is knitr's per-document one, carried by
+ * `chunkCacheDirectories`. So this is a bounded exclusion rather than an
+ * oversight, and widening it needs a reason beyond symmetry.
  */
 export function levelsFor(item) {
   if (item === '.quarto/xref' || item === '.quarto/idx' || item === '.quarto/cites') return ['', 'source']

@@ -2,11 +2,11 @@
  * The course lock: an agent that belongs to the course writes `.qmd` only
  * inside the course checkout.
  *
- * Skip, 2026-11-15: "lock QTM 285 agents in QTM 285, not whitelist things
- * elsewhere". An agent whose project is the configured primary book or one of
- * its items (the Agents filter's book hierarchy) may not Edit or Write a
- * `.qmd` file outside the course root, which holds the course's own
- * `_projects/<item>` worktrees. Agents outside the course are unaffected.
+ * Course agents are kept inside the course, instead of listing exceptions
+ * elsewhere. An agent whose project is the configured primary book or one of
+ * its items (the Agents filter's book hierarchy) may not Edit or Write a `.qmd`
+ * file outside the course root, which holds the course's own `_projects/<item>`
+ * worktrees. Agents outside the course are unaffected.
  *
  * The server decides membership; the daemon mirrors one file per local agent
  * identity (agent-launch/course-lock-file.mjs); the interaction-mode hook reads

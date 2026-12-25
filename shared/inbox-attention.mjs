@@ -1,14 +1,11 @@
 export const INBOX_STATUSES = ['available', 'busy', 'dnd']
-// 'oh fuck' is Skip's name for it and it is kept deliberately: it names the
-// moment rather than the data. A view called `urgent` drifts into meaning
-// `recent`, which is the thing this one must not become.
+// The name is kept deliberately: it names the moment rather than the data. A
+// view called `urgent` drifts into meaning `recent`, which is the thing this
+// one must not become.
 //
-// The recent-end view -- "then have a view that you don't have to read to the
-// end" -- selects a bounded unread window at the new end and presents it in
-// historical order. It is separate from `default`, whose oldest-first order
-// remains unchanged. The threaded view is still unbuilt; its design is written
-// up with his words and constraints in
-// scratch/threaded-inbox-view-design-2026-08-09.md.
+// The recent-end view selects a bounded unread window at the new end and
+// presents it in historical order. It is separate from `default`, whose
+// oldest-first order remains unchanged. The threaded view is still unbuilt.
 export const INBOX_VIEWS = ['default', 'recent', 'review', 'monitoring', 'current-task', 'all', 'oh fuck']
 export const MESSAGE_PRIORITIES = ['normal', 'important', 'urgent']
 export const DELIVERY_CHANNELS = ['channel', 'tmux']
@@ -59,9 +56,8 @@ export function parsePriorityPhrase(text) {
 // A bare number is rejected rather than assumed. `batch(15)` used to mean
 // fifteen MINUTES, so an agent that meant seconds got a window sixty times too
 // long and nothing said so — and the failure is invisible, because a batch that
-// arrives late looks exactly like a batch that has not arrived yet. Skip asked
-// for a live transcript subscription at `batch(15s)` on 7/31 and named the
-// error himself: "15 what?"
+// arrives late looks exactly like a batch that has not arrived yet. A bare 15
+// leaves the question "15 what?"
 export function batchUnitMissing(policy) {
   const match = String(policy || '').trim().match(/^batch\((.+)\)$/i)
   if (!match) return null
@@ -173,9 +169,9 @@ export function formatAttentionReceipt({ recipientLabel, status, tag, priority, 
   // decision from decideSubscriptionDelivery, `status` is the recipient's inbox
   // state, and the channel is their *configured* preference. The server's own
   // trace at this moment says `status: 'stored'`. Nothing here is evidence the
-  // message reached anyone, and on 2026-08-08 an agent was told
-  // "Notified skip [available]" for a message Skip never received. The other
-  // branches below already say Queued/Batched/Held and were never the problem.
+  // message reached anyone, and an agent was once told "Notified" for a message
+  // that was never received. The other branches below already say
+  // Queued/Batched/Held and were never the problem.
   if (delivery === 'notified' || (delivery === 'queued' && notificationPending)) return `Notify queued for ${label}${p === 'normal' ? '' : ` as ${p}`}.`
   if (delivery === 'accepted' && wake_request && !recipientDead) {
     return `Accepted for ${label}. ${pendingWakeTerms(wake_request)}.`

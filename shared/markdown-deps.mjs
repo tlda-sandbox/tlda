@@ -27,12 +27,10 @@ const HTML_IMG_RE = /<img\s[^>]*\bsrc=["']([^"']+)["']/g
 const HTML_LINK_RE = /<a\s[^>]*\bhref=["']([^"']+)["']/g
 const QUARTO_INCLUDE_RE = /\{\{<\s*include\s+([^\s>]+)\s*>\}\}/g
 
-// THE WALKER RULE, Skip's, 2026-10-02: "all reads have to be literal using a
-// function in this list, which is maintained in the repo" (chat#8885540,
-// proposed), "go ahead and add those sure" (chat#8885641, approving the list),
-// "rule is literals after all" (chat#8885715). And why it is needed at all:
-// "no qmd is not raw markdown / it has special include syntax / it has R, which
-// ahs its own syntax / hence the walker rule."
+// THE WALKER RULE: every read has to be a literal path passed to a function in
+// this list, which is maintained in the repo. It is needed because qmd is not raw
+// markdown: it has its own include syntax, and it has R, which has its own syntax
+// too.
 //
 // LITERAL ONLY, and that is the rule rather than a limitation: a computed path
 // is not followed, because following one would mean inferring what the code
@@ -45,8 +43,7 @@ const QUARTO_INCLUDE_RE = /\{\{<\s*include\s+([^\s>]+)\s*>\}\}/g
 //
 // Measured against the real course before seeding it: `read.csv` 238 uses,
 // `source` 30, `readLines` 5, `file.path` 3. `file.path` is deliberately absent —
-// it constructs a path rather than reading one, and Skip said "maybe file.path
-// can go".
+// it constructs a path rather than reading one.
 export const RECOGNISED_READ_FUNCTIONS = [
   'read.csv', 'read.csv2', 'read.table', 'read.delim',
   'read_csv', 'read_csv2', 'read_tsv', 'read_delim',
@@ -199,9 +196,9 @@ export function scanMarkdownDeps(content, baseDir, { includeNavigationLinks = tr
  * (`![](/shared/pic.png)` renders as `src="../shared/pic.png"`).
  *
  * This used to return null for those, so the file was neither a member NOR a reported
- * gap: a closure quietly missing every project-relative reference. Nothing in Skip's
- * course used the form yet, so it was a trap rather than live damage — and it is the
- * canonical form, so the trap was about to be stepped in.
+ * gap: a closure quietly missing every project-relative reference. Nothing in the
+ * course it was tested on used the form yet, so it was a trap rather than live damage —
+ * and it is the canonical form, so the trap was about to be stepped in.
  *
  * `~/` stays excluded: that is a home-directory path, not a project one.
  */
@@ -237,13 +234,11 @@ function isReferencedAsset(targetRel) {
 /**
  * `exclude` — project-relative path prefixes the walk does not follow or report.
  *
- * Skip asked for this rather than a rule inside the walker, 2026-10-04: *"just like
- * have a fucking exclude pattern"*, *"for the walker"*. The case is `_extensions/`:
- * 25 chapters really do `{{< include ../_extensions/r-wasm/live/_knitr.qmd >}}`, so
- * the reference is genuine, but the directory is `quarto add` output — *"extensions
- * are build in the sense that they're like 'requirements specified'"* — and that one
- * include exists for *"some stupid fucking bug in quarto live"*, which he was not
- * sure still exists (*"or maybe there was idk"*).
+ * This is an exclude pattern for the walker rather than a rule inside it. The case
+ * is `_extensions/`: 25 chapters really do `{{< include
+ * ../_extensions/r-wasm/live/_knitr.qmd >}}`, so the reference is genuine, but the
+ * directory is `quarto add` output — extensions are a requirement of the build — and
+ * that one include exists for a bug in quarto live, which may no longer exist.
  *
  * An excluded path is not a missing dependency and is not reported as one: it is
  * material the caller has said is not its concern, so neither the file nor anything
@@ -279,7 +274,7 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
   // the same wrong base produces a silently broken asset rather than an error.
   //
   // Rebasing to each file's own directory therefore admitted a path the render never
-  // asks for. On Skip's course that cost a failed build: `shared/shared-code.qmd`
+  // asks for. On a real course that cost a failed build: `shared/shared-code.qmd`
   // includes `shared/shared-style.qmd`, which Quarto reads from `chapters/` and this
   // walk read from `chapters/shared/`, looking for `chapters/shared/shared/…`.
   //
@@ -293,7 +288,7 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
   // link whose target is not in the revision dangles, and the render then reports
   // `could not find <the link's own path>`: a file that exists and resolves to nothing.
   //
-  // Measured on Skip's course: `homework/ga-turnout.qmd` is a tracked symlink to
+  // Measured on a real course: `homework/ga-turnout.qmd` is a tracked symlink to
   // `../shared/ga-turnout.qmd`. The walk follows it to read content and admits the
   // link, so the closure says `missing: none` truthfully, while the build fails on it.
   // 36 include sites for that file and 30 for `ca-income.qmd`.

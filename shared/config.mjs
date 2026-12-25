@@ -731,11 +731,11 @@ export function getMachineId() {
  * `capture-pane` (what each agent is doing), so it is the cadence of the whole
  * liveness picture.
  *
- * Skip, 2026-07-25, setting it himself:
+ * As the owner set it:
  *
- *   "We use list-sessions for who's running and capture-pane for what an agent
- *    is doing, and we do that at every two or three second polling interval.
- *    It's a cheap operation and there's no reason not to do it."
+ *   list-sessions says who is running and capture-pane says what an agent is
+ *    doing. Polling them every two or three seconds is cheap, and there is no
+ *    reason not to.
  *
  * A named setting with no env var and no silent default — it replaces
  * `TLDA_STATUS_SCAN_MS ... || 5000`, which is the generic-config-fallback
@@ -804,11 +804,10 @@ export function getSourceChangeSettleDeadlineMs() {
 // `inflight` exists so a row that has been handed to the socket is not sent
 // twice on the next flush pass. It is cleared by an ack, an error, a failed
 // send, or a reconnect — and by nothing else, so a message the server
-// RECEIVED and never answered stays in it. On 2026-08-18 seven rejected
-// bregman source-changes did exactly that and pinned the head of the queue
-// for 22 minutes: 1,496 messages backed up behind them, 387 of them the
-// activity events Skip was watching, which reached his screen up to seven
-// minutes late.
+// RECEIVED and never answered stays in it. Seven rejected source-changes
+// once did exactly that and pinned the head of the queue for 22 minutes:
+// 1,496 messages backed up behind them, 387 of them activity events someone
+// was watching, which reached the screen up to seven minutes late.
 //
 // This is a backstop, not a retry policy. It does not decide whether a
 // message should be re-sent; it decides that no single message may occupy a
@@ -830,9 +829,9 @@ export function getOutboxInflightDeadlineMs() {
 
 // How many bytes of payload one durable flush may read, parse and hand to the
 // socket before yielding. This bounds the daemon's *relay* latency against its
-// *queue* depth -- the two jobs Skip named as being in tension -- so that no
-// backlog, and no single large message, can hold the event loop long enough to
-// stop the daemon answering.
+// *queue* depth -- two jobs in tension -- so that no backlog, and no single
+// large message, can hold the event loop long enough to stop the daemon
+// answering.
 //
 // 1 MB, derived rather than picked. Measured on the live testing outbox on
 // 2026-08-18, reading and JSON.parse-ing one 100-row window of 11.0 MB took
@@ -905,11 +904,11 @@ export function getSuggestRestartCooldownMs() {
   return ms
 }
 
-// Default text of the reread notice (docs/spec/reread-notice.md): Skip's test,
-// verbatim (id:9110978). Byte-identical to the spec quote — the four `> ` lines
-// joined with single spaces — including the straight ASCII apostrophe in
-// "Here's". test/reread-notice-default-text.test.mjs diffs this against the
-// spec; do not paraphrase, rewrap, or "fix" it here.
+// Default text of the reread notice (docs/spec/reread-notice.md).
+// Byte-identical to the spec quote — the four `> ` lines joined with single
+// spaces — including the straight ASCII apostrophe in "Here's".
+// test/reread-notice-default-text.test.mjs diffs this against the spec; do not
+// paraphrase, rewrap, or "fix" it here.
 export const DEFAULT_REREAD_NOTICE_TEXT = "before you commit to sending a message or making an edit, reread it. Does it contain any vague or broken references? Here's the test. When you refer to something, would a reader immediately know what you were talking about, or would they have to guess or search through the document or chat history."
 export const DEFAULT_REREAD_NOTICE_SURFACES = ['edit']
 export const DEFAULT_REREAD_NOTICE_EDIT_EXTENSIONS = ['qmd', 'md', 'tex', 'Rmd']

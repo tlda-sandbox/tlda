@@ -22,7 +22,7 @@ function writeDaemon(yaml) {
   writeFileSync(join(dir, 'daemon.yaml'), yaml)
 }
 
-test('absent key resolves to Skip\u2019s test on the edit surface only by default', () => {
+test('absent key resolves to the default text on the edit surface only by default', () => {
   writeDaemon('statusScanSeconds: 3\n')
   const resolved = getRereadNotice()
   assert.equal(resolved.text, DEFAULT_REREAD_NOTICE_TEXT)

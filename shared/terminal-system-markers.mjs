@@ -1,14 +1,14 @@
 // Marks the lines tlda writes into an agent's terminal.
 //
-// An agent's terminal carries two kinds of text: what Skip typed, and what the
-// app put there. Reading a transcript back has to tell them apart, and until now
-// that was done by remembering phrasings — a prefix list plus a regex per notice
-// — which fails the moment a notice is reworded or a new one is added. It failed
-// exactly that way: 4,791 lines of machine text are stored in his history as
-// things he said.
+// An agent's terminal carries two kinds of text: what a person typed, and what
+// the app put there. Reading a transcript back has to tell them apart, and until
+// now that was done by remembering phrasings — a prefix list plus a regex per
+// notice — which fails the moment a notice is reworded or a new one is added. It
+// failed exactly that way: 4,791 lines of machine text were stored in the owner's
+// history as things they said.
 //
-// Skip's rule, 8/1: a system message or a notification is ONE line and starts
-// with 💻 or 📬, and he never starts a line with either. Everything else is chat.
+// The rule: a system message or a notification is ONE line and starts with 💻 or
+// 📬, and a person never starts a line with either. Everything else is chat.
 //
 //   💻  a system message — the app speaking about the session
 //   📬  a notification — something is waiting in the inbox
@@ -21,10 +21,10 @@ export const NOTIFICATION_MARKER = '📬'
 
 // A chat event delivered into a terminal — `tlda agent message`, which exists
 // because `chat()` resolves names through the server and so goes mute exactly when
-// there is an outage to report. Skip chose the glyph, 8/19: the balloon, because
-// this is chat rather than the app speaking about the session. Tagging it 💻 would
-// classify a person's message as system text, which is the confusion this file
-// exists to prevent.
+// there is an outage to report. The glyph is the balloon, because this is chat
+// rather than the app speaking about the session. Tagging it 💻 would classify a
+// person's message as system text, which is the confusion this file exists to
+// prevent.
 //
 // Single code point, like the other two, so it holds a predictable terminal width.
 export const CHAT_MARKER = '💬'

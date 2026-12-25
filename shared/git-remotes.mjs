@@ -252,9 +252,9 @@ export function createGitRemotes({ sourceDir, run = execFile } = {}) {
   }
 
   /**
-   * Stage a file so the project starts carrying it, and answer as `repoPathFor`
-   * does. Skip's ruling, 2026-08-24, on what a click should do with a markdown
-   * file git does not track: **`git add` it, then open it live.**
+   * Stage a file so the project starts carrying it, and answer as
+   * `repoPathFor` does. A click on a markdown file git does not track runs `git
+   * add` on it, then opens it live.
    *
    * STAGING IS ENOUGH AND A COMMIT IS NOT MADE. `commitSettledTree` copies the
    * author's index to a temp index and runs `git add -u` against the copy, so a

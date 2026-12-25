@@ -113,8 +113,7 @@ test('each model carries the seat it launches on, so a chooser can show it', () 
   assert.equal(models.find(m => m.alias === 'opus').usage.status, 'unknown')
 })
 
-// Skip, #10966819: "refuse. warn when low, refuse when empty unless passed some
-// kind of force arg".
+// Warn when a seat is low, and refuse when it is empty unless force is passed.
 test('a mint onto an exhausted seat is refused unless forced; a low one warns; unknown and ok are silent', () => {
   const NOW = Date.parse('2026-11-29T12:00:00Z')
   const seat = (status, usedPercent) => ({ status, windows: [{ name: '5h', usedPercent, resetsAtMs: NOW + 3_600_000 }] })

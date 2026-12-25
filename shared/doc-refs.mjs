@@ -5,10 +5,10 @@
  * Before this module the detection logic lived in two places that had drifted:
  *   - server (agent-facing): mcp-server/fleet-tools.mjs `resolveTheoremRefs`,
  *     whose number pattern accepts letter prefixes ("Lemma C5", "Lemma C.10").
- *   - client (Skip-facing): src/docLinks.ts `REF_PATTERNS`, whose theorem
+ *   - client (reader-facing): src/docLinks.ts `REF_PATTERNS`, whose theorem
  *     number pattern was digit-only (`\d+(?:\.\d+)*`) — so every appendix
- *     reference ("Lemma C5") rendered as dead text in Skip's chat view even
- *     though it resolved fine for the agent.
+ *     reference ("Lemma C5") rendered as dead text in the reader's chat view
+ *     even though it resolved fine for the agent.
  *
  * One detector kills that asymmetry: both sides build their theorem matcher
  * from the constants here, so "what counts as a theorem reference" can't

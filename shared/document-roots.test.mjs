@@ -1,9 +1,8 @@
 /**
  * The documents a project has are computed from its branch, not stored.
  *
- * Skip, 2026-08-26: *"document roots is just a computed property of the git
- * branch"* / *"create the directed include graph. roots are roots"* / *"xr =
- * link"*.
+ * Document roots are computed from the git branch: build the directed include
+ * graph and take its roots. A cross-reference is a link, not an edge.
  *
  * Real files in a real git repo rather than a stubbed filesystem, because the
  * subject is `git ls-files` on a branch. Stubbing the listing would test the

@@ -2,12 +2,12 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 
-// Nothing in this project rotated a log until 2026-08-18, when `client.log`
-// reached 955 MB and `fleet-daemon.testing.log` 342 MB on the machine Skip
-// works on, while the volume hit 100% with 179 MiB free.
+// Nothing in this project rotated a log until `client.log` reached 955 MB and
+// `fleet-daemon.testing.log` 342 MB on a machine in daily use, while the
+// volume hit 100% with 179 MiB free.
 //
 // Rotation, never truncation. `client.log` is the instrument three separate
-// findings came out of that night — including his tab going deaf 295 times —
+// findings came out of that night — including a tab going deaf 295 times —
 // and a log that resets on a size threshold is a log that has thrown away the
 // evidence of whatever made it big.
 

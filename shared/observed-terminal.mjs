@@ -1,11 +1,9 @@
-// What the system saw on an agent's terminal, in the shape Skip specified:
+// What the system saw on an agent's terminal:
 //
-//   "say 'I, tlda, looked at their terminal and it looked like this'"
-//   "[the results of tmux read-pane]"
-//   "it looked like this at [this time]. It could have changed... say [this] to
-//    look again"
-//   "if the app doesn't know how to fix it, at least report the info it has so
-//    it's easy for the agent"
+//   it says it is tlda, that it looked at the terminal, what the terminal looked
+//   like and at what time; that it could have changed since; and how to look
+//   again. If the app does not know how to fix something, it at least reports
+//   what it has.
 //
 // **The inability is what makes the report load-bearing.** If the system could
 // fix it, nobody would need to be told; it is precisely the cases it cannot

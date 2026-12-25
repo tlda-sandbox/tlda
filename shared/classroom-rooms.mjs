@@ -79,25 +79,25 @@ export function isDroppedMarkingRoom(roomId) {
 /**
  * What a caller may do with the annotation thread on one answer.
  *
- * The unix file model Skip gave, applied to one answer: the student's work
- * is owned by them (`student:<id>`) and grouped to the instructors of the
- * course (`instructors:<course>`, mode `rw/rw/-`), and a mark on it inherits
- * that owner and group — so "anyone replies to anything" falls out of group
+ * The unix file model, applied to one answer: the student's work is owned by
+ * them (`student:<id>`) and grouped to the instructors of the course
+ * (`instructors:<course>`, mode `rw/rw/-`), and a mark on it inherits that
+ * owner and group — so anyone replying to anything falls out of group
  * membership instead of being encoded as a case. This is that evaluation
- * (`shared/room-access.mjs`) over the answer's metadata, kept as its own
- * entry point because a thread layer is a recording, not a room; it is no
- * longer a second answer, only a second spelling of the inputs.
+ * (`shared/room-access.mjs`) over the answer's metadata, kept as its own entry
+ * point because a thread layer is a recording, not a room; it is no longer a
+ * second answer, only a second spelling of the inputs.
  *
  * Separate from `classroomRoomAccess` below and deliberately not folded into
  * it: that function decides rooms, and a thread layer is a recording, not a
  * room. It is also what lets a returned sticky's recording be played by the
  * student it was returned to.
  *
- * Skip: *"its a thread anyone can reply to anything"*, and `bookLayers.ts` has
- * no access model at all — so within an answer there is nothing to arbitrate:
- * the two people the answer belongs to may both read every layer and add one.
- * "Anyone" is the answer's participants, which is what stops it meaning the
- * whole internet.
+ * Anyone in a thread can reply to anything, and `bookLayers.ts` has no access
+ * model at all — so within an answer there is nothing to arbitrate: the two
+ * people the answer belongs to may both read every layer and add one. "Anyone"
+ * is the answer's participants, which is what stops it meaning the whole
+ * internet.
  *
  * What this replaces: these layers were reached through the recordings routes,
  * whose guard admitted only the operator. That encoded "only the instructor
@@ -105,10 +105,10 @@ export function isDroppedMarkingRoom(roomId) {
  * a student can reply, and it made the spec unbuildable rather than merely
  * inconvenient.
  *
- * Decided from the IDENTITY, not from the token. Skip: tokens carry identity,
- * and auth is granted to identities in the app — the unix model. So this takes
- * the resolved principal and never looks at a token level; what a caller may do
- * is a fact about who they are, and the token is only how they said so.
+ * Decided from the IDENTITY, not from the token. Tokens carry identity, and
+ * auth is granted to identities in the app — the unix model. So this takes the
+ * resolved principal and never looks at a token level; what a caller may do is
+ * a fact about who they are, and the token is only how they said so.
  *
  * Returns 'write' | 'deny'. There is no read-only case: being able to see a
  * layer and being able to answer it are the same right here.
@@ -141,19 +141,12 @@ export function answerThreadAccess({
 /**
  * What a caller may do in a room.
  *
- * Decided from the IDENTITY, never from a token. Skip: tokens carry
- * identity, and auth is granted to identities in the app — the unix model.
- * So this takes the resolved principal (a student token resolving to a
- * student row, an instructor token to an instructor row, anything else
- * resolving to null) and a `isInstructorMember` predicate the caller answers
- * from the store. A shared secret has no members; membership is read off the
- * instructors table by the caller.
+ * Decided from the IDENTITY, never from a token. Tokens carry identity, and auth is granted to identities in the app — the unix model. So this takes the
+ * resolved principal (a student token resolving to a student row, an instructor token to an instructor row, anything else resolving to null) and a
+ * `isInstructorMember` predicate the caller answers from the store. A shared secret has no members; membership is read off the instructors table by the caller.
  *
- * Skip, on what needs gating at all: "we just need to make sure acces to student
- * jnfo is token gated." So the book and its common layer stay open to the world —
- * that is what makes a public course site possible, and a gate there would be
- * the defect rather than the caution. The only new refusal is on a student's
- * own layer.
+ * What needs gating is access to student information. So the book and its common layer stay open to the world — that is what makes a public course site
+ * possible, and a gate there would be the defect rather than the caution. The only new refusal is on a student's own layer.
  *
  *   nobody (no identity)       read  the book and its common layer;  denied a student's
  *   enrolled student identity  write the book and its common layer;  write their OWN

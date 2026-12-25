@@ -1,12 +1,9 @@
 // A project's own declaration of what belongs in its dependency closure.
 //
-// Skip, 2026-10-04, after catching the wrong version of this: the app had
-// `const QMD_WALK_EXCLUDES = ['_extensions']` hardcoded in
-// `daemon/git-project-sync.mjs`, which is his course's layout written into tlda. His
-// question was *"are you putting app code in the book or book config code in the
-// app?"*, and the answer was the second. Then the mechanism: *"have a fucking exclude
-// pattern"*, *"for the walker"*, *".closure"*, *"like a gitignore"*, *"or like
-// gitinclude"*, *"both"*.
+// The app used to have `const QMD_WALK_EXCLUDES = ['_extensions']` hardcoded in
+// `daemon/git-project-sync.mjs`, which is one course's layout written into tlda. Book
+// configuration belongs in the book, not in the app. So the walker reads exclude and
+// include patterns from a `.closure` file, like a gitignore.
 //
 // So the split is: the app provides the walker's `exclude` option and reads this file;
 // the VALUES live in the project's own repository. Any project can use it and tlda

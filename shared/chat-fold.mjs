@@ -1,6 +1,5 @@
 // A fold hides content past a height. Content only a little past it is shown
-// whole: folding it saves almost nothing and costs a click (Skip, chat#10951649,
-// and again chat#11044266: "always getting folded with like one line to unfold").
+// whole: folding it saves almost nothing and costs a click.
 //
 // The slack is two lines or a fifth of the fold, whichever is larger, and every
 // fold in chat asks this module -- a fold that kept its own threshold (the

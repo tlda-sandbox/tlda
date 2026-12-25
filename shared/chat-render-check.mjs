@@ -14,7 +14,8 @@ import { renderChatMath, replaceChatMath } from './chat-math-render.mjs'
  * map is a measurement — the preamble defines nothing — and null is the absence
  * of one: a timeout, an unbuilt project, an unreachable server. Reporting the
  * second as the first is what told an agent "you have no project preamble set"
- * while 56 macros sat in the artifact, and what had Skip set his preamble twice.
+ * while 56 macros sat in the artifact, and what had someone set their preamble
+ * twice.
  *
  * Null is the default because a caller that passes nothing has measured nothing.
  */
@@ -70,8 +71,8 @@ export function checkChatRender(message, macros = null) {
             ? `Math uses macros that aren't loaded, and you have no project preamble set — so the chat renderer can't display them either. Your preamble is normally the project your working directory belongs to; if you are outside a linked checkout, point it at a document once with \`configuration({ project: "<name>" })\`, or include the macro definitions in the message. (Physics-package commands like \\norm, \\qty are always available.)`
             // Say the measured thing. We could not read the preamble, so we do
             // not know whether these macros are defined — they may well render
-            // for him exactly as written, and telling an agent to go set a
-            // preamble it already has is how this cost Skip the same work twice.
+            // for the reader exactly as written, and telling an agent to go set a
+            // preamble it already has is how this cost a person the same work twice.
             : `Math uses macros that aren't loaded here, and your project's preamble could not be read — so this may render correctly for him and this check cannot tell. Nothing to fix if the macros are defined in your paper. If you want certainty, \`configuration()\` reports the preamble it can see, or include the macro definitions in the message. (Physics-package commands like \\norm, \\qty are always available.)`)
         }
       } else {

@@ -338,9 +338,9 @@ function collectTerms(ast, { includeNegated }) {
  * Those are different questions and only the first is what the words say. Asking
  * the second makes a broadcast to `awake` match every subscription an awake agent
  * holds — including one meant for its own mail — because by then the address is
- * gone and all that is left is a list of people who received it. Skip's image:
- * the letter went to a building, and we were reading the tenant list instead of
- * the envelope.
+ * gone and all that is left is a list of people who received it. As an image: the
+ * letter went to a building, and we were reading the tenant list instead of the
+ * envelope.
  */
 export function evalExprDirectional(ast, { fromLabels = [], toLabels = [], subscriberLabels = [], subscriberIdentity = [], envelope = null } = {}) {
   if (!ast) return true

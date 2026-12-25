@@ -1,8 +1,7 @@
 // pagination-announce — the two halves every paginated surface owes its reader.
 //
-// Skip, 2026-08-13 03:04 EDT: "announcing pagination generally everywhere that is
-// fucking paginated, it should announce pagination at the fucking top and bottom.
-// What's the bottom telling you how to get the next fucking page."
+// Everything paginated announces it at the top and the bottom, and the bottom says
+// how to get the next page.
 //
 // TWO HALVES, AND THEY ARE NOT THE SAME CLAIM. The top says the page is a page —
 // it exists so a reader cannot mistake the slice for the set. The bottom says how
@@ -14,7 +13,7 @@
 // WHY THIS EXISTS. `/api/fleet-table?limit=500` returned 500 rows of 2154 and said
 // nothing about the other 1654. An agent reported "zero dead agents" from it — an
 // absence produced by an instrument that could not see past its own first page,
-// reported to Skip as a fact about the fleet.
+// reported as a fact about the fleet.
 //
 // A page is announced from the numbers the surface already has. Nothing here
 // changes what is returned, what a page holds, or how big it is.

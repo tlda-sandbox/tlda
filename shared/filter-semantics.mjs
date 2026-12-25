@@ -247,14 +247,13 @@ export function resolveFleetFilter(filter, { agents = [], humanId = null, humanN
   for (const label of labels) {
     if (label.startsWith('fleet:')) ids.add(label)
   }
-  // Resolve a shared name to the LIVE holder. Skip's model: "dying makes the name
-  // usable, it does not wipe it" — a dead agent keeps its name, so dead+live name
-  // duplicates are the steady state. A label that ANY live agent carries must
-  // resolve to the live holder(s) ONLY: a dead namesake keeping the same name
-  // must not pull its (historical) thread into a filter aimed at the live agent
-  // (that's what broke Skip's filter). A label with NO live holder still resolves
-  // to the dead one, so a fully-dead name's history stays reachable. Ids are
-  // unique, so explicit id-targeting is unaffected.
+  // Resolve a shared name to the LIVE holder. Dying makes the name usable and
+  // does not wipe it: a dead agent keeps its name, so dead+live name duplicates
+  // are the steady state. A label that ANY live agent carries must resolve to the
+  // live holder(s) ONLY: a dead namesake keeping the same name must not pull its
+  // (historical) thread into a filter aimed at the live agent. A label with NO
+  // live holder still resolves to the dead one, so a fully-dead name's history
+  // stays reachable. Ids are unique, so explicit id-targeting is unaffected.
   const liveLabels = new Set()
   for (const a of allAgents) {
     if (a.dead) continue
@@ -359,9 +358,7 @@ export function quietTrafficSuppressesActivity(filter, trafficMode) {
 
 // What the quiet rung hides: tool calls and reasoning. What the agent wrote in
 // its terminal stays, because an agent often addresses the person there
-// instead of in chat (Skip, 2026-11-14, chat#10481280: "I must get terminal
-// text for all agents. Because they sometimes think that's a communication to
-// me.").
+// instead of in chat.
 export function quietTrafficHidesEvent(event) {
   return Boolean(event && (event.type === 'activity' || event._activity) && !event._isText)
 }
@@ -369,7 +366,7 @@ export function quietTrafficHidesEvent(event) {
 // The "Chat only" rung (trafficMode 'chat' on a DM filter): messages only. It
 // hides every activity row, the agent's terminal prose included, and the
 // terminal rows. It is an added choice the reader picks; the quiet rung above
-// and the default keep terminal text as chat#10481280 requires.
+// and the default keep terminal text.
 export function chatOnlyTrafficSuppressesRows(filter, trafficMode) {
   if (trafficMode !== 'chat') return false
   return Array.isArray(filter) && filter.some((clause) =>

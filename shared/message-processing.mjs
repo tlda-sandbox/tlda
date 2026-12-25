@@ -86,9 +86,9 @@ function apiFileUrlToLocalPath(raw, serverBaseUrl = null) {
 }
 
 // Detect file paths in message text and replace with {{att:N}} placeholders.
-// Backtick-quoted spans/blocks are skipped (they are "quotes" per Skip's rule).
-// Returns { resolvedMessage, inlineAttachments } where inlineAttachments entries
-// have { type: 'file', id, path, name } — no url yet (call uploadAttachments next).
+// Backtick-quoted spans/blocks are skipped (they are quotes). Returns {
+// resolvedMessage, inlineAttachments } where inlineAttachments entries have { type:
+// 'file', id, path, name } — no url yet (call uploadAttachments next).
 export function detectAttachments(message, agentCwd, serverBaseUrl = null, options = {}) {
   const inlineAttachments = []
   const masked = []

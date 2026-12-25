@@ -200,8 +200,8 @@ export function seatUsageLinesFromSeats(seats, now = Date.now()) {
   return lines
 }
 
-// What a mint onto a seat does (Skip, #10966819: "refuse. warn when low,
-// refuse when empty unless passed some kind of force arg").
+// What a mint onto a seat does : warn when it is low, and refuse when it is
+// empty unless force is passed.
 //   exhausted            -> refused, unless the caller passes force
 //   at most this % left  -> mints, with a warning
 //   unknown, or no seat  -> mints silently: an unread seat is never a refusal

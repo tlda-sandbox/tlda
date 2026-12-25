@@ -208,11 +208,11 @@ export function isSourceFilePath(path, context = {}) {
   // arrived intact. Measured: `figures/plot.png` IS source, `figures/diagram.pdf`
   // NOT source, in the same project.
   //
-  // Skip, 2026-08-26, on the distinction: *"a pdf with no corresponding tex or
-  // svg is a source"*. The include graph draws the same line exactly rather than
-  // by stem-matching — a figure is reached by `\includegraphics` and the
-  // compiled paper is reached by nothing, so asking whether a document includes
-  // it separates them without needing to look for a companion file.
+  // A pdf with no corresponding tex or svg is a source. The include graph draws
+  // the same line exactly rather than by stem-matching — a figure is reached by
+  // `\includegraphics` and the compiled paper is reached by nothing, so asking
+  // whether a document includes it separates them without needing to look for a
+  // companion file.
   //
   // Adding `.pdf` to SOURCE_EXTENSIONS instead would have swept the built paper
   // back in, which is what that suffix list exists to stop.

@@ -38,7 +38,7 @@ test('a long conversation line keeps only references outside inline code', () =>
 //   lectures/fragments/setup.qmd   SETUP-AT-LECTURES       (the root document's dir)
 //
 // the render contains SETUP-AT-LECTURES. So the old closure admitted a file the render
-// never asks for and omitted the one it does. On Skip's course that cost a failed build:
+// never asks for and omitted the one it does. On a real course that cost a failed build:
 // `shared/shared-code.qmd` includes `shared/shared-style.qmd`, which Quarto reads from
 // `chapters/` and the walk read from `chapters/shared/`.
 //
@@ -63,10 +63,8 @@ test('a nested include resolves against the top-level document, not the includin
   assert.deepEqual(closure.missing, [])
 })
 
-// THE WALKER RULE. Skip, 2026-10-02: "all reads have to be literal using a
-// function in this list, which is maintained in the repo", "rule is literals
-// after all", and why it exists: "it has R, which ahs its own syntax / hence the
-// walker rule."
+// THE WALKER RULE. Every read has to be a literal path passed to a function in
+// this list, which is maintained in the repo, because R has its own syntax.
 //
 // Before this, `withoutInlineCode` masked every backtick run before scanning —
 // correct for prose, and the reason a chapter's `read.csv("data/x.csv")` was
@@ -88,7 +86,7 @@ test('a literal read inside an R chunk is a dependency', () => {
 })
 
 // LITERAL ONLY, which is the rule rather than a shortfall. Following a computed
-// path would mean inferring what the code does, and his rule is literals.
+// path would mean inferring what the code does, and the rule is literals.
 test('a computed read path is not followed', () => {
   const doc = ['```{r}', 'x <- read.csv(paste0(prefix, ".csv"))', 'y <- read.csv(file.path(d, "a.csv"))', '```'].join('\n')
   const refs = scanMarkdownDeps(doc, '/tmp').map(d => d.ref)
@@ -104,8 +102,8 @@ test('a read named in inline code is not a dependency', () => {
 })
 
 // `file.path` is deliberately absent from the list: it constructs a path rather
-// than reading one, and Skip said "maybe file.path can go". Measured on the real
-// course at 3 uses against read.csv's 238.
+// than reading one. Measured on the real course at 3 uses against read.csv's
+// 238.
 test('file.path is not a recognised read', () => {
   assert.ok(!RECOGNISED_READ_FUNCTIONS.includes('file.path'))
   assert.ok(RECOGNISED_READ_FUNCTIONS.includes('read.csv'))

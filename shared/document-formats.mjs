@@ -114,7 +114,7 @@ const LEGACY_AXES = {
  * Deriving instead of asserting is what makes that whole class go away: there is
  * no migration to run once, nothing to get half-done, and re-running converges
  * because nothing was ever stored. `AGENTS.md` §"Idempotence is what makes a
- * messy environment survivable" is the reason to prefer it, and Skip's rule that
+ * messy environment survivable" is the reason to prefer it, and the rule that
  * document roots are a computed property of the branch is the same move one
  * field over.
  */

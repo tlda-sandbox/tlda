@@ -19,8 +19,7 @@ const SOLUTION_MARKER = /\bclass=["'][^"']*\b(?:callout-solution|solution-header
  * solutions file.
  *
  * The marker check applies to these pages only. A book chapter renders its
- * solutions on purpose (Skip, chat#10462735: "chapters, the solutions are
- * right there"), so the same markup in a chapter is not a leak; and the
+ * solutions on purpose, so the same markup in a chapter is not a leak; and the
  * homework setup tutorial shows a sample solution block, so it is exempt as
  * the course's own publication rules exempt it.
  */

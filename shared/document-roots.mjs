@@ -120,9 +120,8 @@ export function quartoDocumentRootPaths(paths, project = {}) {
 /**
  * document-roots.mjs — the documents a project has, COMPUTED from its branch.
  *
- * Skip, 2026-08-26: *"document roots is just a computed property of the git
- * branch"*, and then the rule itself: *"create the directed include graph. roots
- * are roots"*.
+ * Document roots are computed from the git branch: build the directed include
+ * graph and take its roots.
  *
  * That replaces a stored `documentRoots` field written once at link time from
  * whatever `--root` arguments the CLI happened to get. Nothing ever recomputed

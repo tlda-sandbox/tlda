@@ -25,10 +25,9 @@
 //   trailer-unreadable  stamped by the reader: the commit could not be read
 //   record-failed       stamped by the writer's last-resort catch
 //
-// One actor per revision is lossy by construction: a revision carries a whole
-// tree and its files can have different authors. Do not read unit-level
-// fidelity into this stamp from Skip's §7 schema — it answers "whose push",
-// never "whose line".
+// One actor per revision is lossy by construction: a revision carries a whole tree and its
+// files can have different authors. Do not read unit-level fidelity into this stamp from the
+// §7 schema — it answers "whose push", never "whose line".
 
 const TRAILER_RE = /^Tlda-(Actor|Actor-Unknown|Daemon):\s*(.+?)\s*$/
 

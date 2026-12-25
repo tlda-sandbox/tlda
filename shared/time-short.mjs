@@ -4,13 +4,13 @@
 // omitting the date on an old moment makes it read as recent — a clock time
 // nine days old presents as this morning. The one timestamp formatter; every
 // surface that shows a moment uses this rather than its own locale call.
-// `seconds` adds the seconds, for a list where two moments share a minute.
-// One Intl.DateTimeFormat per shape of output, built on first use. Each
+// `seconds` adds the seconds, for a list where two moments share a minute. One
+// Intl.DateTimeFormat per shape of output, built on first use. Each
 // `toLocaleString(locales, options)` call builds a fresh formatter, which costs
-// far more than formatting: in Skip's own browser profiles (Nov 29 - Dec 2)
-// this function was the largest main-thread hot spot, 38% of long-task time on
-// the Dec 2 builds, called per dot by SpaceTimeDots and per row by the TOC.
-// The strings are identical: these are the options those calls resolved to.
+// far more than formatting: in real browser profiles (Nov 29 - Dec 2) this
+// function was the largest main-thread hot spot, 38% of long-task time on the
+// Dec 2 builds, called per dot by SpaceTimeDots and per row by the TOC. The
+// strings are identical: these are the options those calls resolved to.
 const formatters = new Map()
 function formatter(kind, seconds) {
   const key = `${kind}${seconds ? ':s' : ''}`

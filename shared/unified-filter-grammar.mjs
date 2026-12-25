@@ -177,7 +177,7 @@ export function parseUnifiedFilter(input, { sort = 'agent' } = {}) {
  * `approval_id` and `amend_id` take, so a reader copies the printed `id:2923649`
  * unchanged and it is a query.
  *
- * The chips' canonical `chat#2923649` spelling is the same reference wearing the
+ * The chips' canonical `chat#<id>` spelling is the same reference wearing the
  * presentation syntax, and it says one thing more — the type — so it desugars to
  * the conjunction it means. A canonical form naming the wrong type then matches
  * nothing, which is what keeps the type in a reference load-bearing, and it is

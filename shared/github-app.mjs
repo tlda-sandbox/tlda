@@ -11,8 +11,8 @@ import { homedir } from 'node:os'
 import { createSign } from 'node:crypto'
 
 // qtm285 (classroom-agents) is deliberately absent: publishing to the live
-// course site needs Skip's word, so no agent shell may hold a token that can
-// push there.
+// course site needs the owner's word, so no agent shell may hold a token
+// that can push there.
 export const OWNER_APPS = Object.freeze({
   'tlda-labs': 'tlda-labs-agents',
   'davidahirshberg': 'davidahirshberg-agents',

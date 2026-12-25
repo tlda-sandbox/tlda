@@ -6,12 +6,10 @@
 // notified because a subscription of its own matched, the same way every other
 // notification happens.
 //
-// That is Skip's specification, and it took four attempts to get here. The
-// default was implemented to spec on 7/12, rewritten to `to:<id>` because
-// `my_labels` had been bound to the wrong label set, deleted on 7/28 as
-// "inert", and finally hard-coded in JS on 8/1 — which is when he said
-// "conceptually subscriptions are being fucking hard coded. In the code. Not
-// cool." The binding was the defect; see `identityLabelsForAgent`.
+// That is the specification, and it took four attempts to get here. The default was implemented to spec on
+// 7/12, rewritten to `to:<id>` because `my_labels` had been bound to the wrong label set, deleted on 7/28 as
+// "inert", and finally hard-coded in JS on 8/1, where they do not belong. The binding was the defect; see
+// `identityLabelsForAgent`.
 
 // The default subscription: everything addressed to any label I answer to.
 //
@@ -53,14 +51,12 @@ export function defaultSubscription() {
 }
 
 // The named subscription sets declared in daemon.yaml, in the `{ default,
-// values }` form `models:` and `environments:` use. Skip, 8/1 01:15 EDT, on
-// which of the two existing shapes this should take: "It's fucking default and
-// value."
+// values }` form `models:` and `environments:` use.
 //
 // These are read on the machine that HAS the daemon config, by the daemon, and
 // sent with the mint. The server never reads daemon.yaml to decide delivery,
-// which is why none of this depends on a file existing next to the server —
-// "no shit phi has no demon dot YAML. It doesn't run a fucking daemon."
+// which is why none of this depends on a file existing next to the server,
+// where no daemon runs.
 export function subscriptionSetsFromDaemonConfig(daemonConfig) {
   const block = daemonConfig?.subscriptions
   if (!block || typeof block !== 'object') return { defaultSet: null, sets: {} }
@@ -81,8 +77,7 @@ export function subscriptionSetsFromDaemonConfig(daemonConfig) {
 // the entries of whichever named set daemon.yaml makes default on this machine.
 //
 // Additive and ordinary. An agent may unsubscribe from any of it afterwards —
-// "if someone wants to, like, have their agents be completely unaddressable,
-// that's their fucking choice." Nothing here refuses to let that happen.
+// being unaddressable is its choice. Nothing here refuses to let that happen.
 export function mintSubscriptionsFor(daemonConfig) {
   const { defaultSet, sets } = subscriptionSetsFromDaemonConfig(daemonConfig)
   // Additive on top of the built-ins. Returning the named set alone makes a
