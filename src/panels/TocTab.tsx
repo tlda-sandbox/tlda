@@ -64,8 +64,8 @@ import { hasSourceMapping } from '../../shared/document-formats.mjs'
  * compared, and it is the one that must never look like an answer.
  */
 /**
- * How far along a row is. Skip's three: "red: here only; yellow: preview;
- * green: published". `null` is a row whose stage nobody could determine, and it
+ * How far along a row is. Three stages: red, here only; yellow, on preview;
+ * green, published. `null` is a row whose stage nobody could determine, and it
  * carries an error instead — it is not a fourth stage.
  */
 type TocStage = 'here-only' | 'preview' | 'published' | null
@@ -1218,13 +1218,11 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
   let currentSectionIdx = -1
   let currentSubsectionIdx = -1
 
-  // The bullet every row already has, in the colour of what that row is. Skip,
-  // 2026-09-19: "just like an icon that can have varying color? the like,
-  // bullet or whatever on the ToC can be the colored thing." So this gains a
-  // class and a tooltip and nothing else — no badge, no column, no added glyph.
-  // An unmarked row keeps exactly the bullet it has now, which is what a
-  // project with no class site, or a comparison that could not be made, looks
-  // like.
+  // The bullet every row already has, in the colour of what that row is. So
+  // this gains a class and a tooltip and nothing else — no badge, no column, no
+  // added glyph. An unmarked row keeps exactly the bullet it has now, which is
+  // what a project with no class site, or a comparison that could not be made,
+  // looks like.
   function renderCenterButton(h: { title: string; center: () => void; page?: number; source?: string; unbuilt?: boolean; targetFile?: string }) {
     // Every member numbers its pages from 1, so a row reads only its own
     // member's marks — the open chapter's page marks must never colour
@@ -1233,8 +1231,9 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
     const row = entry ? markForRow(entry.marks, h) : undefined
     // The build axis resolves over the publication one: a build that did not
     // succeed, a page never rendered, a page older than its source, or a build
-    // still running is the thing standing between what he wrote and the page,
-    // so the bullet says that instead of where the page is on the way to class.
+    // still running is the thing standing between what the author wrote and the
+    // page, so the bullet says that instead of where the page is on the way to
+    // class.
     const state = rowState(row, entry?.build ?? NO_BUILD)
     const failed = row?.error ?? null
     const text = state?.title ?? row?.why ?? null
@@ -1265,19 +1264,20 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
           // The reason, drawn by the panel rather than by the browser — and the
           // ONLY tooltip here. This button used to carry a native `title` too,
           // on the theory that it never fires inside the canvas; it does, so a
-          // marked row showed two tooltips saying the same thing (Skip live,
-          // 2026-09-30). The title's sentence moved into `data-why`, including
-          // the unmarked fallback, so every row keeps exactly one tooltip.
+          // marked row showed two tooltips saying the same thing. The title's
+          // sentence moved into `data-why`, including the unmarked fallback, so
+          // every row keeps exactly one tooltip.
           data-why={why}
         >
-          {/* Skip, 2026-09-19: "perhaps the bullet shape could be replaced with a
-              caution shape in the bad cases." The bullet everywhere else. */}
+          {/* In the bad cases the bullet shape is replaced with a
+              caution shape. The bullet everywhere else. */}
           <span aria-hidden="true">{state?.caution ? '\u26a0' : '\u2299'}</span>
         </button>
         {/* The second axis, and the app's own error glyph rather than a new
-            one — Skip: "like we use for errors". It appears beside the target
-            instead of replacing it, because a row can be published AND broken,
-            and a row nobody could compare is broken with no stage at all. */}
+            one, like the one used for errors. It appears beside the
+            target instead of replacing it, because a row can be published AND
+            broken, and a row nobody could compare is broken with no stage at
+            all. */}
         {failed && (
           <span
             className="toc-row-error"
@@ -1592,9 +1592,8 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
 /**
  * Forward and back over documents, at the bottom of the table of contents.
  *
- * Skip, 2026-08-11 04:51 EDT: "I think the plan was to base have these be at
- * the bottom of the table of contents thing---like fwd/back buttons visible
- * when you hover the toc" and "like at the bottom of the toc".
+ * They sit at the bottom of the table of contents, as forward and back
+ * buttons that show when you hover it.
  *
  * Both arrows are always rendered so the row does not change width as you
  * navigate — a control that moves out from under the pointer is worse than a
@@ -1752,10 +1751,10 @@ export function JoinVoiceVideoToggle() {
 }
 
 /**
- * Skip's skate deck, traced. One path in `currentColor` throughout, so the
- * status colour falls out of CSS `color` — no variants, no recolouring. The
- * frame is the art's own bounding box rather than the file's full viewBox, so
- * the glyph reads at badge size.
+ * One path in `currentColor` throughout, so the status colour falls out of
+ * CSS `color` — no variants, no recolouring. The frame is the art's own
+ * bounding box rather than the file's full viewBox, so the glyph reads at
+ * badge size.
  */
 function DeckIcon() {
   return (
@@ -1870,17 +1869,13 @@ export function ThemeFamilyToggle() {
 const ZONE_WIDTH_EVENT = 'zone-width-change'
 export const ZONE_WIDTH_MIN = 20
 export const ZONE_WIDTH_MAX = 250  // full panel width — at max, no expand animation
-// Skip, 2026-08-26: "pref default should be like 50 btw", because "i'm like,
-// seeing jose constantly open the thing. things are calibrated too much for
-// massive monitors" -- "since that's my usual". Watching someone else use it on
-// a normal screen is the evidence; a region wide enough to be unmissable on his
-// display is wide enough to be opened by accident on anyone else's.
+// The default is about 50, because a wider region is too much for a normal screen:
+// a region wide enough to be unmissable on a very large display is wide enough to
+// be opened by accident on anyone else's.
 //
-// This reverses his own earlier call, and that one is kept here rather than
-// deleted so nobody reads the change as a lost setting: 2026-08-18, "make th
-// eTOC hover region as wide as possile" / "shit as visible as possible", for a
-// first-time reader on someone else's machine. The width was the whole panel
-// then. Same goal, better information about whose screen it lands on.
+// An earlier default was the whole width of the
+// panel, to be as visible as possible to a first-time reader. The goal is the same
+// and the change is deliberate.
 //
 // The value that actually reaches a reader is the pref default in
 // preferences.ts, because getPref falls back to it rather than reporting the

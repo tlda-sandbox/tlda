@@ -310,8 +310,8 @@ export function validateMacRoleConfigChange(before, after) {
     // That the host is this role's own is not knowable from the file; the apply
     // proves it before changing anything (voiceRouteReachesBridge compares the
     // bridge instance behind this URL with the one behind deepgramBridgeUrl).
-    // The Oct 27 clear (chat#9889639) put dictation on the app server's relay,
-    // which "an app-server restart cuts".
+    // An earlier clear put dictation on the app server's relay, which "an
+    // app-server restart cuts".
     const nextDirect = after.deepgramDirectUrl
     if (!previousDirect && typeof nextDirect === 'string' && /^wss:\/\/[a-z0-9.-]+\/voice$/i.test(nextDirect)
       && before.deepgramBridgeUrl && isDeepStrictEqual(oldRest, newRest)) {

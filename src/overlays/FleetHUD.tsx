@@ -996,14 +996,13 @@ export function FleetHUD({
 
   // A stored anchor is a position the user chose, and it is restored as-is.
   //
-  // It cannot outlive the rule that produced it, because Skip's other rule
-  // handles that: "at the moment you instantiate default layout, you wipe any
-  // information about layout that exists." _createFleetLayoutInner deletes the
-  // anchor shape when it lays a default out, so a stored anchor is always one
-  // made under the current rule. An earlier version of this file special-cased
-  // the restore to work around an anchor written under an older meaning; that
-  // was compensating in one orientation for something the wipe already covers
-  // in all of them.
+  // It cannot outlive the rule that produced it, because laying out a
+  // default wipes any layout information that exists. _createFleetLayoutInner
+  // deletes the anchor shape when it lays a default out, so a stored anchor is
+  // always one made under the current rule. An earlier version of this file
+  // special-cased the restore to work around an anchor written under an older
+  // meaning; that was compensating in one orientation for something the wipe
+  // already covers in all of them.
 
   useEffect(() => {
     if (!identityId) return

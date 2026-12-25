@@ -3112,10 +3112,10 @@ ${PREVIEW_EYE_BRIDGE}
 </script>
 `
 
-// A figure keeps its own size, whatever else is on its slide (Skip,
-// 2026-11-11): slides have unbounded height and grow downward; nothing
-// resizes to fit, neither pictures nor text. "Both clipping and resizing turn
-// slides that might be a little ungainly into slides that are unusable."
+// A figure keeps its own size, whatever else is on its slide: slides have
+// unbounded height and grow downward; nothing resizes to fit, neither pictures
+// nor text. Clipping and resizing both turn a slide that is a little ungainly
+// into one that is unusable.
 //
 // Two rules in reveal and its Quarto theme size a figure from the slide box:
 //
@@ -4063,7 +4063,7 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
     // legacy per-slide iframes. Deck-mode hiding arrives via the handshake.
     // Decks take the chapter background treatment: the reveal containers go
     // transparent so the canvas shows through in book and solo alike (one path;
-    // his forced-white line and quarto's theme white underneath it both lose to
+    // the forced-white line and quarto's theme white underneath it both lose to
     // the !important). Per-slide authored backgrounds on section are left
     // alone. No frame rule here: the iframe viewport is exactly strip-sized,
     // so a .scroll-page outline falls outside the viewport and clips on every
@@ -4542,7 +4542,7 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
     // The slidechanged event is NOT the missing half -- measured, it fires on
     // every move, 14 for 14. The loader is simply never called, so call it.
     //
-    // Neighbours, not just the target: the deck is one row and he presents
+    // Neighbours, not just the target: the deck is one row, often shown
     // zoomed out, so the camera shows more than the slide it is addressed to.
     // The distance is reveal's own configured viewDistance rather than a
     // literal -- and when reveal does not state one we load the target alone
@@ -5234,13 +5234,13 @@ html, body { overflow-y: auto !important; }
 `
 
 // A published deck opened on its own is presented on a phone or tablet as well
-// as with keys, so swiping turns its slides there (Skip, chat#10867300). Inside
-// tlda the same deck keeps touch off, because a swipe on the canvas pans: the
-// bridge turns it off wherever it runs, and the deck's own format also says off.
-// The surface is told apart the way the publication gate tells it, by
-// `_tldaShape`, and in the opposite sense: this runs only where the bridge
-// does not, so one deck source gives swipe on the static page and off in tlda.
-// Reveal queues calls made before it initialises, so `on('ready')` is safe here.
+// as with keys, so swiping turns its slides there. Inside tlda the same deck
+// keeps touch off, because a swipe on the canvas pans: the bridge turns it off
+// wherever it runs, and the deck's own format also says off. The surface is told
+// apart the way the publication gate tells it, by `_tldaShape`, and in the
+// opposite sense: this runs only where the bridge does not, so one deck source
+// gives swipe on the static page and off in tlda. Reveal queues calls made
+// before it initialises, so `on('ready')` is safe here.
 const STANDALONE_DECK_TOUCH_SCRIPT = `
 <script id="tlda-standalone-deck-touch">
 (function() {
@@ -5477,8 +5477,8 @@ export function injectPublicationBridge(html) {
 
 export function injectSlidesBridge(html, { publication = false, deferLiveR = true, includeLibrary = false } = {}) {
   // A hidden block before the deck's first heading gets a slide of its own,
-  // an empty page in every view. Skip decided to hide it (Nov 9); its content
-  // moves to the next slide so the setup it holds still runs.
+  // an empty page in every view. It is hidden; its content moves to the next
+  // slide so the setup it holds still runs.
   html = foldHiddenOnlySlides(html, { includeLibrary: Boolean(includeLibrary && !publication) })
   html = unstretchSlideFigures(html)
   // App reading/navigation must not allocate a full R runtime. Publications
@@ -5599,10 +5599,9 @@ export function injectChapterTitle(html, chapterTitle, prev = null, next = null)
 /**
  * The control that pulls a student's own answer in beside a solution.
  *
- * Skip: "The solutions are there folded. And if they wanna pull out their work
- * in addition to the solution, that should be a little button on the fucking
- * solution callout." So it lives on the callout, it adds their answer to what is
- * already on the page, and it never navigates anywhere.
+ * The solutions are there, folded. A reader who wants their own work beside the
+ * solution gets a small button for it. So it lives on the callout, it adds their
+ * answer to what is already on the page, and it never navigates anywhere.
  *
  * A solution callout is rendered as the next sibling of the exercise it answers,
  * and the exercise carries the stable `exr-…` id. That pairing is what makes

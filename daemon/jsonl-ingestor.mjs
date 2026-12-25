@@ -178,13 +178,13 @@ export function shouldSuppressCatchupOutput(output) {
   return CATCHUP_DISPLAY_OUTPUT_TYPES.has(output?.type)
 }
 
-// Whether a tail mirrors typed text into fleet chat. Capture defaults ON:
-// a default restated per harness is how five silent falses happened, so a
+// Whether a tail mirrors typed text into fleet chat. Capture defaults ON: a
+// default restated per harness is how five silent falses happened, so a
 // harness opts out with an explicit `terminalChat: false` and a reason, and
 // anything else captures. A native subagent has no terminal and no human:
 // its `user` records are the parent's Task prompt and the tool results
-// feeding it back, and mirroring those produced the parent's brief in
-// Skip's chat, signed by Skip — so subagent tails never mirror.
+// feeding it back, and mirroring those produced the parent's brief in the
+// owner's chat, signed as the owner — so subagent tails never mirror.
 export function terminalChatForTail(harness, nativeSubagent) {
   return harness?.terminalChat !== false && !nativeSubagent
 }
@@ -935,9 +935,9 @@ export function createJsonlIngestor({
   /** @type {{ agentId: string, cwd: string|null, command: string, ts: number }[]} */
   const _recentCommands = []
   // Only a command that can write a file counts. A read (`git log`, `cat`, `rg`)
-  // in a project's directory credited the next save there to whoever read it:
-  // card-wrap-owner ran `git log` in nsw-precision-nov05 and received the build
-  // cards for Dan's browser edits (2026-11-11).
+  // in a project's directory credited the next save there to whoever read it: an
+  // agent that only ran `git log` received the build cards for someone else's
+  // browser edits.
   function recordCommand(agentId, command, workdir = null) {
     if (!agentId || typeof command !== 'string' || !command) return
     if (workdir != null && typeof workdir !== 'string') return

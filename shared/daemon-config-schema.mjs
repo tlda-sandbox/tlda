@@ -62,10 +62,10 @@ export const DAEMON_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // there is no enforced floor, and an agent may unsubscribe from any slot.
   'subscriptions',
   // The reread notice (docs/spec/reread-notice.md): `{ text, surfaces,
-  // editExtensions }`, read by getRereadNotice(). Absent = Skip's test verbatim
-  // on both surfaces; `text: ""` = off. Nested shape is validated by the getter
-  // at the point of use, not here: a notice typo must degrade to a visible
-  // reason, never to a daemon that refuses to start or a mint that fails.
+  // editExtensions }`, read by getRereadNotice(). Absent = the default text on
+  // both surfaces; `text: ""` = off. Nested shape is validated by the getter at
+  // the point of use, not here: a notice typo must degrade to a visible reason,
+  // never to a daemon that refuses to start or a mint that fails.
   'rereadNotice',
   // The accounts a launch may bill to, per harness, in the `{ default, values }`
   // form: `accounts.claude.values.<name> = { configRoot, token }`. Read and
@@ -186,10 +186,10 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   'timezone',
   'telemetryUrl',
   // How THIS SERVER reaches the one Deepgram bridge (on testing, its loopback
-  // `voice` listener, ws://127.0.0.1:8180). REQUIRED: when this was an
-  // environment variable, leaving it unset did not fail — /api/voice/backends fell
-  // through to "does this server hold a Deepgram key", so Deepgram silently
-  // vanished from Skip's picker with no error anywhere.
+  // `voice` listener, ws://127.0.0.1:8180). REQUIRED: when this was an environment
+  // variable, leaving it unset did not fail — /api/voice/backends fell through to
+  // "does this server hold a Deepgram key", so Deepgram silently vanished from the
+  // voice picker with no error anywhere.
   'deepgramBridgeUrl',
   // How THE BROWSER reaches that same bridge (a tailnet name such as
   // wss://voice.<tailnet>.ts.net), handed to the client so its audio socket

@@ -174,8 +174,8 @@ function printChangesHtml(block, label) {
 }
 
 // What the column once folded, always shown: a small label line, then the
-// content. `close` ends it. Skip, 2026-12-11: "why the fuck is anything
-// folded. this is literally a canvas and folding makes shit move."
+// content. `close` ends it. This is a canvas, and folding makes things
+// move.
 const unfolded = (label, cls = '') => [`<div class="lean-unfolded${cls ? ` ${cls}` : ''}">`, `<p class="lean-unfolded-label">${label}</p>`, '']
 const close = '</div>'
 
@@ -1041,8 +1041,7 @@ const SECTION_STYLE = `<style>
 .lean-unfolded-label { color: #374151; font-size: 0.9em; padding: 2px 0; margin: 0 0 4px; }
 .lean-link { border-bottom: 1px dotted rgba(37,99,235,0.22); }
 /* A name that opens is drawn in the paper's link color, so what clicks is
-   seen before it is hovered (Skip, 2026-12-12: "what can I click on and what
-   can't I"). The dark theme inverts the frame, keeping the hue. */
+   seen before it is hovered. The dark theme inverts the frame, keeping the hue. */
 .lean-def { cursor: pointer; color: #2f7d8f !important; }
 .lean-def:hover { text-decoration: underline; text-underline-offset: 2px; background: rgba(8,145,178,0.08); border-radius: 2px; }
 .lean-item:hover .lean-link { border-bottom-color: rgba(37,99,235,0.6); }

@@ -4,10 +4,9 @@ import './ClassroomCourseButton.css'
 /**
  * The course's own controls — sign-in, who is reading, homework and hand-in —
  * behind one icon in the bottom-right stack, where testing keeps its own
- * controls. Skip, on the strip that held them across the top of the page:
- * "those controls can be there. I just don't know why it's styled like that",
- * and then that they go where his controls are in testing, the small faded
- * icons at the bottom right. The Lectures pill keeps the seat above it.
+ * controls. They used to be a strip across the top of the page; now they are
+ * small faded icons at the bottom right. The Lectures pill keeps the seat
+ * above it.
  */
 export function ClassroomCourseButton({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false)

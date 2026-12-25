@@ -2272,7 +2272,7 @@ export async function recordBuildVersion({
   // build that versioned nothing and a build that versioned everything produced
   // the same build log -- nothing. That silence is what let commitSnapshot write
   // into a deleted build instance for four days with every build reporting
-  // success, and it is the same silence Skip means when he says he cannot tell
+  // success, and it is the same silence that leaves a person unable to tell
   // whether the app is working. One line, on the surface a person already reads.
   ctx.addLog(`Version ${result.hash.slice(0, 7)} recorded`)
   const beforeSentinelAt = Date.now()
@@ -2645,23 +2645,22 @@ async function compileLatexTargets({ name, ctx, status, mainFiles, srcDir, outDi
     // Phase 2: Publish DVI for on-demand SVG builds, then signal reload.
     // SVGs are built lazily when pages are first requested.
     //
-    // Skip, 2026-08-18: "you just dont use a earlier build even if it ends
-    // later". A build that finishes after a newer one must not publish over
-    // it. The per-project lock in runBuild serializes builds and orders them
-    // by INVOCATION, which is not the same as ordering them by source: a
-    // build started from an older accepted revision can still be the last
-    // one to reach this line, and until now it overwrote the newer DVI and
-    // wiped the SVG cache, so every later page request re-rendered older
-    // text. The document went backwards and stayed there -- the sentinel is
-    // already guarded the same way, so it kept the newer hash and the
-    // viewer's reload observer saw nothing to correct.
+    // A build that finishes after a newer one must not publish over it.
+    // The per-project lock in runBuild serializes builds and orders them by
+    // INVOCATION, which is not the same as ordering them by source: a build
+    // started from an older accepted revision can still be the last one to
+    // reach this line, and until now it overwrote the newer DVI and wiped
+    // the SVG cache, so every later page request re-rendered older text. The
+    // document went backwards and stayed there -- the sentinel is already
+    // guarded the same way, so it kept the newer hash and the viewer's
+    // reload observer saw nothing to correct.
     //
-    // acceptSeq is the ordering key because it is the only one that orders:
-    // sourceRevision is a content hash and identifies without ranking, and
-    // wall-clock start times drift. This is the same comparison the sentinel
-    // (sentinel.mjs shouldSkipSentinelWrite) and the persistent build status
-    // already make -- of the three publish points this was the only one that
-    // made none, and it is the one he reads.
+    // acceptSeq is the ordering key because it is the only one that
+    // orders: sourceRevision is a content hash and identifies without
+    // ranking, and wall-clock start times drift. This is the same comparison
+    // the sentinel (sentinel.mjs shouldSkipSentinelWrite) and the persistent
+    // build status already make -- of the three publish points this was the
+    // only one that made none, and it is the one a person reads.
     const publishedSeq = readPublishedAcceptSeq(outDir)
     if (isSupersededByPublished(acceptSeq, publishedSeq)) {
       ctx.addLog(`discarded: build for acceptSeq ${acceptSeq} finished after published acceptSeq ${publishedSeq}`)
@@ -2936,14 +2935,14 @@ async function _runBuildInner(name, { sourceRevision = null, readingInput = null
     const svgsReadyAt = Date.now()
     // Snapshot the current build errors/warnings to persist in the sentinel.
     //
-    // Write THIS build's log first. For a non-LaTeX build the snapshot reads
-    // `build.log` (there is no latex.log), and until the success path wrote
-    // that file below, the file on disk was the PREVIOUS build's. A deck that
-    // built clean after a failure therefore carried the failure's `[build]`
-    // lines into its sentinel, and the document showed an error badge on a
-    // build that passed (Skip, 2026-10-20: "there's an error ... I click it
-    // and it's like ... error message: blank space"). The later write still
-    // happens and carries the completion lines added after this point.
+    // Write THIS build's log first. For a non-LaTeX build the snapshot
+    // reads `build.log` (there is no latex.log), and until the success path
+    // wrote that file below, the file on disk was the PREVIOUS build's. A
+    // deck that built clean after a failure therefore carried the failure's
+    // `[build]` lines into its sentinel, and the document showed an error
+    // badge on a build that passed, with an empty message behind it. The
+    // later write still happens and carries the completion lines added after
+    // this point.
     writeFileSync(join(projDir, 'build.log'), log.join('\n'))
     const { errors: buildErrSnapshot, warnings: extractedWarnings } = await extractBuildErrors(name)
     // A Lean block whose bare label two TeX targets define attaches to

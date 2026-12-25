@@ -47,13 +47,12 @@ const ANCHORED_PAINT_PROBE_MS = 5_000
 const ROW_ACTED_WINDOW_MS = 1_500
 
 function anchoredFollowPin(_currentTop: number, nextTailTop: number, _viewportHeight: number): number {
-  // The chat is held from the bottom (Skip, 2026-10-04: "chats usually grow
-  // from the bottom"; 2026-10-11: compute bottom to bottom). While following,
+  // The chat is held from the bottom, as chats usually are. While following,
   // the newest message's bottom stays on the panel's bottom exactly, both
   // ways, so no gap can open below it: no blank strip, no whiteout. The
   // one-sided pin this replaces left a gap to avoid a bounce when the
-  // thinking row shrank; that row now keeps one height (ThinkingStatus),
-  // and growth the reader causes keeps its top instead (reconcileRowHeights).
+  // thinking row shrank; that row now keeps one height (ThinkingStatus), and
+  // growth the reader causes keeps its top instead (reconcileRowHeights).
   return nextTailTop
 }
 // Follow intent is direction-driven, with two radii from
@@ -63,21 +62,19 @@ function anchoredFollowPin(_currentTop: number, nextTailTop: number, _viewportHe
 // arrivals — a downward gesture reaching it is bottom-bound and re-engages —
 // plus the go-to-bottom button. Arrival used to take the tight radius too
 // (9/29), which stranded every downward glide that stopped 6px short with
-// follow off and the button hidden, until he scrolled up and down again —
-// 9/30: "i scroll down and i cant like hit the bottom."
-// One radius could not serve both: at 1px for everything, Skip's 9/28
-// telemetry showed follow flipping off on 29-40px excursions during a live
-// exchange, stranding arrivals until he nudged back to within 5px; at 40px
-// for everything, his deliberate 30px scrolls up still read as "at the
-// bottom" and the next arrival yanked him back — 9/29: "someone made the
-// snapping to bottom radius bigger." His design, same day: direction of
-// motion decides, not distance. The 9/29 yank was list-driven re-engage,
-// which no longer exists — only his hand re-engages now, so the wide
-// arrival radius cannot yank a dwelling reader (see setModelTop).
-// The 250ms settle below gives an ordinary bounce a chance to return on its
-// own before a departure commits: a genuine departure (he stops to read)
-// easily outlasts it; a settle bounce never does. Reuses the 250ms settle
-// convention used by the chat panel's explicitScrollInputTimerRef.
+// follow off and the button hidden, until the reader scrolled up and down
+// again. One radius could not serve both: at 1px for everything, telemetry
+// showed follow flipping off on 29-40px excursions during a live exchange,
+// stranding arrivals until the reader nudged back to within 5px; at 40px for
+// everything, deliberate 30px scrolls up still read as "at the bottom" and
+// the next arrival yanked the reader back. So direction of motion decides,
+// not distance. The 9/29 yank was list-driven re-engage, which no longer
+// exists — only the reader's hand re-engages now, so the wide arrival radius
+// cannot yank a dwelling reader (see setModelTop). The 250ms settle below
+// gives an ordinary bounce a chance to return on its own before a departure
+// commits: a genuine departure (the reader stops to read) easily outlasts
+// it; a settle bounce never does. Reuses the 250ms settle convention used by
+// the chat panel's explicitScrollInputTimerRef.
 const ANCHORED_FOLLOW_OFF_SETTLE_MS = 250
 // How recent a wheel must be to be the one that moved the list. A wheel scrolls
 // the list within a frame, so this only has to cover one scroll event.
@@ -342,8 +339,8 @@ export function MessageList<T extends MessageListItem>({
   // When the reader last shortened a row while scrolled up, until
   // landReaderShrink has checked whether that left the last line too high.
   const readerShrankAtRef = useRef(0)
-  // The two scroll-failure detectors (Skip, 10/1: the tab must name the bug
-  // itself). useState initializers hold the pure step machines from
+  // The two scroll-failure detectors (the tab must name the bug itself).
+  // useState initializers hold the pure step machines from
   // chatScrollDetectors.mjs — stable per mount, never set, never rendered;
   // the machinery below feeds them write-only and the sampling effect emits.
   // Record-only: nothing here is read for control flow.
@@ -659,25 +656,25 @@ export function MessageList<T extends MessageListItem>({
       engageWatcher.reset()
     } else if (opts?.fromGesture) {
       reversalDetector.noteGesture()
-      // Direction of motion decides follow intent, not distance — Skip, 9/29.
-      // List-driven moves (arrival anchors, measurement, restore) preserve
-      // intent; only his hand changes it, plus the explicit jump above.
+      // Direction of motion decides follow intent, not distance. List-driven
+      // moves (arrival anchors, measurement, restore) preserve intent; only
+      // the reader's hand changes it, plus the explicit jump above.
       //
-      // Arrival and departure take different radii. A downward gesture that
-      // reaches the WIDE region is bottom-bound and re-engages: making the
-      // reader land within 5px (9/29) stranded every glide that stopped 6px
-      // short — follow off, jump button hidden inside the wide radius,
+      // Arrival and departure take different radii. A downward gesture
+      // that reaches the WIDE region is bottom-bound and re-engages: making
+      // the reader land within 5px (9/29) stranded every glide that stopped
+      // 6px short — follow off, jump button hidden inside the wide radius,
       // arrivals piling below an unmoving viewport — and the only recovery
-      // was his 9/30 report verbatim, "scroll back up and scroll down again".
-      // The 9/29 yank this tightness was protecting against cannot come back
-      // through here: that yank was LIST-DRIVEN re-engage (any anchor or
-      // reconcile move inside 40px silently re-followed a dwelling reader),
-      // and no list-driven move reaches this branch. A reader parked 30px up
-      // sits still, so no gesture arrives and no arrival yanks him; only his
-      // own downward hand re-engages.
-      // The decision lives in chatGestureFollowIntent.mjs (unit-tested): the
-      // hand's direction, not the model's displacement, since a clamp or tail
-      // growth between samples can invert displacement under a steady push.
+      // was to scroll back up and down again. The 9/29 yank this tightness
+      // was protecting against cannot come back through here: that yank was
+      // LIST-DRIVEN re-engage (any anchor or reconcile move inside 40px
+      // silently re-followed a dwelling reader), and no list-driven move
+      // reaches this branch. A reader parked 30px up sits still, so no
+      // gesture arrives and no arrival yanks them; only their own downward
+      // hand re-engages. The decision lives in chatGestureFollowIntent.mjs
+      // (unit-tested): the hand's direction, not the model's displacement,
+      // since a clamp or tail growth between samples can invert displacement
+      // under a steady push.
       const gestureIntent = decideGestureFollowIntent({
         newBottom,
         prevBottom,
@@ -766,7 +763,7 @@ export function MessageList<T extends MessageListItem>({
   // model forbids (docs/chat-rendering.md, "Who owns the scroll position"):
   // the compositor painted the content past the bottom, the write snapped it
   // back, and that write was itself a scroll event -- the high-frequency
-  // vibration with doubled text Skip saw on his phone at the bottom of a chat.
+  // vibration with doubled text seen on a phone at the bottom of a chat.
   //
   // A free gesture moves sensorTop and modelTop together, so the extent holds
   // through it and is rewritten only when the model or the tail moves without
@@ -987,7 +984,7 @@ export function MessageList<T extends MessageListItem>({
   // effect re-runs whenever tailTop()'s identity changes — after every row
   // measurement — and used to re-measure the scroller with getComputedStyle and
   // clientHeight and construct a fresh observer each time, whose first callback
-  // applied and rendered once more. In Skip's tab that path was a forced style
+  // applied and rendered once more. In a busy tab that path was a forced style
   // and layout per arrival in every mounted panel. Between resizes the scroller's
   // height is the one the observer last reported, so the re-run applies that.
   const scrollerObservationRef = useRef<{
@@ -1361,11 +1358,11 @@ export function MessageList<T extends MessageListItem>({
   //
   // It measures only the rows that can have changed: a row element that was
   // just attached, a row whose item changed, and a row the observer reported
-  // (`dirtyRowKeysRef`), or every rendered row when the viewport height moved.
-  // A row that is none of those has the height it had when it was last
-  // measured, because any change to it fires `rowSizeObserverRef`. Measuring
-  // every rendered row on every pass was 27–29% of the samples taken during
-  // canvas pans in Skip's profile, re-reading heights it already had.
+  // (`dirtyRowKeysRef`), or every rendered row when the viewport height moved. A
+  // row that is none of those has the height it had when it was last measured,
+  // because any change to it fires `rowSizeObserverRef`. Measuring every rendered
+  // row on every pass was 27–29% of the samples taken during canvas pans in one
+  // profile, re-reading heights it already had.
   const reconcileRowHeights = useCallback((observedHeights?: ReadonlyMap<string, number>, deferDomWrites = false, forceTailSync = false) => {
     const dirty = dirtyRowKeysRef.current
     const measureAll = measureAllRowsRef.current
@@ -1398,7 +1395,7 @@ export function MessageList<T extends MessageListItem>({
       // retried. Each row is observed (rowSizeObserverRef), and the observer
       // reports it when it gets a size. Kept dirty "for the next pass", every
       // such row was measured and KaTeX-fitted again on every activity tick,
-      // which locked Skip's tab (client 1c3b7e6, 2026-12-11).
+      // which locked the tab.
       if (typeof nextHeight !== 'number' || !Number.isFinite(nextHeight) || nextHeight <= 0) continue
       measured.push([key, nextHeight])
     }
@@ -1513,12 +1510,12 @@ export function MessageList<T extends MessageListItem>({
     ) {
       lastRowBoxCacheRef.current = null
     }
-    // Whose position is preserved never depends on where the growth happened:
-    // a row that grew ABOVE the reader moves everything below it down by the
+    // Whose position is preserved never depends on where the growth happened: a
+    // row that grew ABOVE the reader moves everything below it down by the
     // difference, so modelTop absorbs exactly that much and the visible content
-    // does not move. That is Skip's invariant — "nothing changes on your screen
-    // when new messages arrive ... It's just the distance you have to scroll
-    // changes" — applied to growth instead of arrival.
+    // does not move. The invariant is that nothing on your screen changes when
+    // new messages arrive, only the distance you have to scroll; here it is
+    // applied to growth instead of arrival.
     //
     // Nothing here writes `scrollTop`. It moves the MODEL, which the slice
     // transform follows on the next render, so it cannot fight a momentum

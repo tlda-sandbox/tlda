@@ -15,15 +15,16 @@ import './ClassroomWorkspace.css'
 
 // What a student sees of their own work.
 //
-// Skip, 26 June: "once you've submitted an assignment the solution becomes
-// accessible to you and you can see it side-by-side yours." So this is the
-// same compare surface he marks on, from the other side.
+// A student who has submitted can see the solution side by side with their own
+// work. So this is the same compare surface the instructor marks on, from the
+// other side.
 //
-// The care here is about what must NOT appear. Feedback he has not returned is
-// his working, not theirs — the server already withholds it, and the solution
-// stays locked until they have submitted. This view asks for its data as the
-// student and renders what comes back; it does not receive drafts and filter
-// them, because a filter is a thing that can be got wrong once.
+// The care here is about what must NOT appear. Feedback the instructor has not
+// returned is the instructor's working, not theirs — the server already
+// withholds it, and the solution stays locked until they have submitted. This
+// view asks for its data as the student and renders what comes back; it does
+// not receive drafts and filter them, because a filter is a thing that can be
+// got wrong once.
 
 /**
  * Say who is asking, on a request for a document.

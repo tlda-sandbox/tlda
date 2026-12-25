@@ -1,6 +1,6 @@
 # Preview and push Overleaf changes
 
-Use an explicit manual push after Skip approves the reviewed operation in
+Use an explicit manual push after the owner approves the reviewed operation in
 chat. Read the message and confirm it covers this checkout, commit and
 Overleaf destination. The daemon checks that the cited ID is a stored chat
 with `fleet:skip` as its recorded sender. It reads the chat through the

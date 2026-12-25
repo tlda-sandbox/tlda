@@ -238,7 +238,8 @@ if (!ACTIVE_ENV) {
 // Stable per-machine identifier. Uses the short hostname (hostname -s) —
 // human-readable in the DB, stable across reboots, and the fleet MCP runs
 // the same derivation so agent ↔ daemon mapping is consistent without
-// coordination. Skip has one Mac; collision avoidance is future work.
+// coordination. A one-Mac setup cannot collide; collision avoidance is
+// future work.
 function deriveMachineId() {
   // os.hostname() may return an FQDN like "skip-air.local" or
   // "skip-air.tail-scale.ts.net" — strip everything after the first dot
@@ -749,13 +750,13 @@ const sourceSync = createGitSyncManager({
   // chat message and the commit cannot disagree.
   onProposalSubmitted: async ({ project, revision, proposalRef, forceRebuild = false, explicitOperation, teaching, actor = null }) => {
     const editedBy = actor || null
-    // Measured on Skip's deck, 2026-10-20/21, 144 confirmations that timed out
-    // at the 15 s default: 136 were processed by the server AFTER the deadline
-    // (median 44 s late, max 369 s) and 0 were lost; the handler itself takes
-    // about 70 ms, and the lateness sits where the server's event loop stalls
-    // for a minute or more while a build finishes. A deadline inside that
-    // lateness turns an admitted save into a reported failure. This bound is
-    // for a server that never answers, not one that answers late.
+    // Measured on a real deck, 144 confirmations that timed out at the 15 s
+    // default: 136 were processed by the server AFTER the deadline (median 44
+    // s late, max 369 s) and 0 were lost; the handler itself takes about 70
+    // ms, and the lateness sits where the server's event loop stalls for a
+    // minute or more while a build finishes. A deadline inside that lateness
+    // turns an admitted save into a reported failure. This bound is for a
+    // server that never answers, not one that answers late.
     const startedAt = new Date().toISOString()
     const startedMono = performance.now()
     let outcome = 'error'
@@ -795,31 +796,30 @@ const sourceSync = createGitSyncManager({
   // goes clean, nothing errors, and the project never receives a revision — so
   // sync looks like it worked.
   //
-  // The branch rule itself is unchanged and deliberately so. Skip: "if you have
-  // a daemon-managed branch checked out, it commits, and pushes, and all that
-  // shit. otherwise it doesn't." Nothing here pushes a branch the daemon does
-  // not manage; the refusal stands, it just stops being silent.
+  // The branch rule itself is unchanged and deliberately so. With a
+  // daemon-managed branch checked out the daemon commits and pushes; otherwise
+  // it does not. Nothing here pushes a branch the daemon does not manage; the
+  // refusal stands, it just stops being silent.
   //
   // `not-on-work-branch` ALSO raises the per-document sync-error sentinel, and
   // that is a change from the first version of this callback, which said the
   // badge "would be a product decision nobody asked for". Somebody asked.
   //
-  // Skip, 2026-09-09: *"tmrw mornibg when i go to work on my class like it
-  // shoild be like sit down; work on pic-dev; all good?"* The chat this already
-  // sends goes to `SERVER_OWNER_ID`, which on a deployed box is the container's
-  // OS user and not a person — measured on pic-dev, where ten of ten daemon
-  // warnings were addressed to `fleet:root` and no `skip` identity exists at
-  // all. The sentinel is the surface that does not depend on who anybody is:
-  // whoever opens the project sees it.
+  // Someone sitting down to work has to be able to see at a glance whether
+  // everything is in order. The chat this already sends goes to
+  // `SERVER_OWNER_ID`, which on a deployed box is the container's OS user and
+  // not a person — measured on pic-dev, where ten of ten daemon warnings were
+  // addressed to `fleet:root` and no such person exists at all. The sentinel is
+  // the surface that does not depend on who anybody is: whoever opens the
+  // project sees it.
   //
   // `not-on-work-branch` and `WrongHead` raise the badge: both eat an edit in
   // silence — the tree goes clean, nothing errors, and the project never
-  // receives a revision. The first version stopped at the branch rule and
-  // called widening "a separate decision"; Skip made it on 2026-10-21, after
-  // a night in which every save of his deck was refused WrongHead and the one
-  // chat line about it went to the owner identity nobody was logged in as:
-  // "the problem is fucking a complete lack of fucking information".
-  // `conflict-held` still tells its own story through the conflict pill.
+  // receives a revision. The first version stopped at the branch rule. It was
+  // widened after every save of a deck was refused WrongHead for a night, and
+  // the one chat line about it went to an owner identity nobody was logged in
+  // as: the problem was the lack of information. `conflict-held` still tells
+  // its own story through the conflict pill.
   onSyncRefused: ({ project, status, reason, head, revision, workBranch, actor }) => {
     log.warn(`${project}: ${reason}`)
     sendMsg({
@@ -913,21 +913,20 @@ async function loadLocallyBoundProjects() {
 // Offering history used to happen on both calls, so every link sent the bundle
 // twice and the first one named a project the server had never heard of.
 //
-// The offer is a GATE. Skip, asked whether "the adopt usually arrives first" was
-// good enough: "the answer is we do not lose data in this fucking app." So the
-// link blocks until the destination reports the versions are there, and fails if
-// they are not — and because the binding is written only after that answer, a
-// failed link leaves nothing behind. A link that half-succeeds and leaves the
-// paper starting from version one is the old broken behaviour wearing a success
-// message.
-// A link may name the server the caller's HTTP calls went to, and the seed push
-// goes there. The pushed history is then adopted, and the source binding
-// registered, through this daemon's own server (`adopt-shadow-history-ref` and
-// `source-bindings-set` below), so a link to any other server pushes and then
-// fails with "Project not found". Linking through a daemon to a different
-// server is not currently supported; it is refused before anything is pushed or
-// bound, naming both servers. Compared by origin, so a trailing slash, host
-// case or a spelled-out default port is the same server.
+// The offer is a GATE. "The adopt usually arrives first" is not good enough,
+// because the app does not lose data. So the link blocks until the destination
+// reports the versions are there, and fails if they are not — and because the
+// binding is written only after that answer, a failed link leaves nothing
+// behind. A link that half-succeeds and leaves the paper starting from version
+// one is the old broken behaviour wearing a success message. A link may name the
+// server the caller's HTTP calls went to, and the seed push goes there. The
+// pushed history is then adopted, and the source binding registered, through
+// this daemon's own server (`adopt-shadow-history-ref` and `source-bindings-set`
+// below), so a link to any other server pushes and then fails with "Project not
+// found". Linking through a daemon to a different server is not currently
+// supported; it is refused before anything is pushed or bound, naming both
+// servers. Compared by origin, so a trailing slash, host case or a spelled-out
+// default port is the same server.
 function serverOrigin(value) {
   try { return new URL(value).origin } catch { return String(value) }
 }
@@ -1332,9 +1331,8 @@ async function rpcCheckAlive(args) {
 // nothing acts at all — a wedged MCP would be observed, recorded, and left
 // wedged.
 //
-// The two jobs, and there are only two. Skip, 14:07:25: "No process. Make one
-// unresponsive process. Fucking fix it. Right? Have you tried turning it off and
-// turning it back on again, basically."
+// The two jobs, and there are only two. Start a process where there is none, and
+// restart one that is unresponsive.
 //
 //   no process            -> make one            (wake)
 //   process, no channel   -> suggest an explicit restart in the live session
@@ -1799,8 +1797,7 @@ async function bindMintSeat(facts, processFact = facts?.processState || {}, crea
 // with nothing routable behind it -- `chat()` reported "recipient has no daemon
 // route" and `dismiss` answered "No agent found" by name AND by fleet id.
 //
-// Skip ruled that state out, 2026-08-11 15:45:39 EDT: "it should not be
-// possible to have an addressable agent without ... daemon root."
+// An addressable agent without a daemon route must not be possible.
 //
 // DELIBERATELY OUTSIDE `bindMintSeat`, and this is the part to read before
 // moving it. That function is local-only by design: `0cb405f00` stripped
@@ -2690,11 +2687,10 @@ async function rpcWake(params = {}, { cause = 'unstated' } = {}) {
   // A retired identity does not get a process. Every wake reaches this one
   // function -- the server RPC, the notification-symptom remedy, and the local
   // lifecycle socket -- so refusing here closes all three, and the local socket
-  // is the one that mattered: it logs nothing on success, so on 2026-10-03 it
-  // started a process for ba-synthesis-read-opus 40s after a human killed it
-  // and left no record at all. That process then ran for 27 minutes looking
-  // awake while every login it made was refused and six of Skip's messages
-  // were dropped.
+  // is the one that mattered: it logs nothing on success, so it once started a
+  // process for an agent 40s after a human killed it and left no record at all.
+  // That process then ran for 27 minutes looking awake while every login it
+  // made was refused and six messages to it were dropped.
   //
   // Named with the verb that resolves it, because the caller cannot see the
   // mint row: a wake refusal that said only "retired" would send the reader
@@ -2808,11 +2804,10 @@ async function announceWakeBaseResolution(out) {
 
 // The server's retirement verdict, applied to this box's processes.
 //
-// Skip's ruling, 2026-10-03 (message 8895663, "lol yes" to "when an agent is
-// killed, should any process still running for it be stopped too? Today it
-// isn't."). Death already meant no delivery; it now also means no process, so
-// the daemon's "a process exists, therefore awake" and the server's "this
-// identity is dead" can no longer disagree forever.
+// When an agent is killed, any process still running for it is stopped too.
+// Death already meant no delivery; it now also means no process, so the
+// daemon's "a process exists, therefore awake" and the server's "this identity
+// is dead" can no longer disagree forever.
 //
 // The daemon decides nothing here. The server owns `dead` and this writes down
 // what it is told, which is the same contract as the never-joined admission in
@@ -2927,8 +2922,7 @@ async function rpcAgentRetired(params = {}) {
 // This exists so an agent can restart ITSELF. Doing it from the agent's own
 // shell cannot work: the hibernate kills the tmux session the CLI is running in,
 // so the process that was going to issue the wake dies first and the agent never
-// comes back. Skip, 2026-08-08 17:22 EDT: "you have to bounce it off the demon,
-// so that you can do it to yourself. That is the point."
+// comes back. So the request goes through the daemon.
 //
 // It matters because MCP-client code reaches an agent only when that agent's
 // process restarts — so a fix can be merged, deployed, and invisible to every

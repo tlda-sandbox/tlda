@@ -1213,14 +1213,12 @@ async function buildLogErrors(name) {
   }
 }
 
-// A failed R chunk names where it is: knitr writes
-//   Quitting from lines 21-83 [load-libraries] (chapter-telephone-slides.qmd)
-// and newer versions
-//   Quitting from chapter-normal-approximation-slides.qmd:12-28 [unnamed-chunk-1]
-// That is the location the reader wants, so it becomes the error's file and
-// line (the range's start) with the end kept beside it, the way a LaTeX
-// error's `l.<n>` does. Skip, 2026-10-21 (chat#9648324): "clickable shit,
-// like the fucking line ranges".
+// A failed R chunk names where it is: knitr writes Quitting from lines 21-83
+//   [load-libraries] (chapter-telephone-slides.qmd) and newer versions Quitting
+//   from chapter-normal-approximation-slides.qmd:12-28 [unnamed-chunk-1] That is
+//   the location the reader wants, so it becomes the error's file and line (the
+//   range's start) with the end kept beside it, the way a LaTeX error's `l.<n>`
+//   does. The line range is clickable.
 const KNITR_QUIT_RE = /^Quitting from (?:lines (\d+)-(\d+)(?: \[[^\]]*\])? \(([^)\s]+)\)|(\S+?):(\d+)-(\d+)(?: \[[^\]]*\])?)\s*$/m
 
 export function withKnitrLocation(error) {

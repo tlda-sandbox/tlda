@@ -597,15 +597,12 @@ export function renderMarkdown(html, extraMacros, { proposals = false } = {}) {
 }
 
 // A place in a document, written as the page's own route plus a line, a line
-// range or a slide: see shared/doc-place.mjs. No new syntax (Skip, 2026-10-11:
-// "we have URL type syntax ... it would just be slash blah, slash blah"). It
-// stays an ordinary, copyable link (Skip, 2026-11-05: a chip "is unusable to
-// me"); the data attributes let hovering a slide link show the slide.
-// The app presentation route names a whole current document. Clicking it in
-// chat opens that document here, as a card, the way a place link does (Skip,
-// 2026-11-16: "opening a different project is fine, but ... why are you
-// opening a different fucking project"); the href stays the route, so a
-// modified click still opens the workspace in a tab.
+// range or a slide: see shared/doc-place.mjs. No new syntax. It stays an
+// ordinary, copyable link; the data attributes let hovering a slide link show
+// the slide. The app presentation route names a whole current document.
+// Clicking it in chat opens that document here, as a card, the way a place
+// link does; the href stays the route, so a modified click still opens the
+// workspace in a tab.
 const DOC_APP_ROUTE_RE = /^(?:https?:\/\/[^/\s"#]+)?\/docs\/([^/"#?\s]+)\/app\/([^"#?\s]+\.html)(?:\?[^#"\s]*)?(?:#[^"\s]*)?$/i
 
 function isDocAppRoute(href) {

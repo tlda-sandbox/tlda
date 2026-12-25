@@ -195,10 +195,8 @@ test('doctor yolo records a mint that resolves by name afterwards', async () => 
   }
 })
 
-// Skip, 2026-08-19: "Doctor YOLO should not be deleted. It should be made
-// fucking like, item potent and fucking try to finish, like, the rest of the
-// shit." Asked twice, it launches once — and the second call still re-records
-// the facts, so a repeat of the command repairs the record rather than making a
+// Asked twice, it launches once — and the second call still re-records the
+// facts, so a repeat of the command repairs the record rather than making a
 // second process nobody can tell from the first.
 test('doctor yolo asked twice for a running name launches once', async () => {
   const paths = tempPaths()

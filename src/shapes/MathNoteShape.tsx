@@ -688,13 +688,13 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
       const onVoiceEdit = (from: number, to: number, insert: string) => {
         const v = cmViewRef.current
         if (!v) return
-        // Skip's ruling on the modal case: "once voice starts returning a
-        // transcript, it kicks into insertion mode. And it's fine for it to just
-        // stay in insertion mode." Normal mode is not a neutral place to receive
-        // dictation here — the effect that syncs shape.props.text back into this
-        // editor replaces the whole document, and it only runs when NOT in
-        // insert. So a transcript arriving in normal mode races a whole-document
-        // rewrite. Entering insert on the first spoken word settles both.
+        // In the modal case, the first transcript switches the editor to insert
+        // mode, and it can stay there. Normal mode is not a neutral place to
+        // receive dictation here — the effect that syncs shape.props.text back
+        // into this editor replaces the whole document, and it only runs when
+        // NOT in insert. So a transcript arriving in normal mode races a
+        // whole-document rewrite. Entering insert on the first spoken word
+        // settles both.
         if (cm && !vimInInsert) Vim.handleKey(cm, 'i', 'user')
         const len = v.state.doc.length
         const f = Math.max(0, Math.min(from, len))
@@ -743,10 +743,9 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
     // Grow the note to fit content WHILE editing (the dictation case). The
     // CodeMirror container is overflow:auto at a fixed height derived from
     // props.h, so without this the editor scrolls and the latest dictated line
-    // sits below the fold until edit-exit — Skip's complaint: "speaking to a
-    // sticky and it's getting cut off on the bottom." Grow-only: the shrink-to-
-    // fit still happens on edit exit (the edit start/end effect above), so we
-    // never shrink out from under the user mid-edit.
+    // sits below the fold until edit-exit. Grow-only: the shrink-to- fit still
+    // happens on edit exit (the edit start/end effect above), so we never shrink
+    // out from under the user mid-edit.
     //
     // We size props.h to the FIXED POINT of the edit-mode layout (see the render
     // math: availH = h - 16 - contextHeight, and the editor gets `availH` with
@@ -858,7 +857,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
       const id = genBulletId()
       const owner = (shape.meta?.authorId as string) || undefined
       // A finger or pen quotes the bullet and stops there: the keyboard and the
-      // mic wait until the composer itself is tapped (Skip's S11, 2026-12-02).
+      // mic wait until the composer itself is tapped.
       const touch = isFingerOrPen((e.nativeEvent as PointerEvent).pointerType)
       const ctx = {
         id,
@@ -1320,7 +1319,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
             }}
             style={{ position: 'relative', pointerEvents: 'auto' }}
           >
-            {/* The dot — SINGLE click/tap expands it (Skip's ask: was double, now
+            {/* The dot — SINGLE click/tap expands it (it was double, now
                 single). Handled on DOM pointerup, not onClick/onDoubleClick:
                 TLDraw's capture-phase listeners block ShapeUtil.onClick from
                 firing on unselected shape content (same constraint as bullets),
@@ -1409,9 +1408,8 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
         }}
       >
           {/* Collapse in-place — a dot just outside the top-left corner, so it is
-              not over the first line of text and a press meant for the text
-              cannot collapse the note (Skip, 2026-11-17: "a note would have a
-              dot that is not inside the note … That's fine"). */}
+              not over the first line of text and a press meant for the
+              text cannot collapse the note. */}
           <div
             onPointerDown={(e) => {
               stopEventPropagation(e)

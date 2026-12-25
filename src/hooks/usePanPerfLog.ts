@@ -31,9 +31,9 @@ const MIN_FRAMES = 12 // ignore tiny nudges
 const PROFILE_SAMPLE_INTERVAL_MS = 10
 const PROFILE_MAX_BUFFER_SIZE = 2_000
 const PROFILE_SLOW_FRAME_MS = 50
-// Stall size worth a stack. Tuned against Skip's measured session, not guessed:
-// his long-task p50 is ~72ms and p90 ~248ms, so the original 200ms threshold sat
-// above almost everything he actually feels and the 15s gap threw the rest away.
+// Stall size worth a stack. Tuned against a measured session, not guessed: its
+// long-task p50 is ~72ms and p90 ~248ms, so the original 200ms threshold sat
+// above almost everything a person feels and the 15s gap threw the rest away.
 // The existing observer in livePerfProbe still records EVERY task over 50ms for
 // frequency; these caps only bound how many get a full stack attached.
 const LONGTASK_PROFILE_MS = 150

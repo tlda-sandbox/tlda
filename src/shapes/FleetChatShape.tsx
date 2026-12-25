@@ -239,10 +239,10 @@ function ComposerIconFrame({ children }: { children: React.ReactNode }) {
 }
 
 // Two nodes and a wire between them. The wire is flat and *carries* a spike
-// where there is activity — Skip: "a wire that is flat and carries one spike /
-// not IS a spike", and "it's meant to be a subtle detail there", so the spike is
-// small and smaller again once the graph is drawn around it. `agent` adds the
-// edges running off both nodes: the graph, for traffic from other sources.
+// where there is activity; it is not itself a spike. It is meant to be a subtle
+// detail, so the spike is small and smaller again once the graph is drawn around
+// it. `agent` adds the edges running off both nodes: the graph, for traffic from
+// other sources.
 //
 // Every line in the mark is one weight, the svg's, matching the edges rather
 // than sitting heavier than them. The nodes are circles, and they are the only
@@ -540,9 +540,9 @@ const TERM_THEME = {
 // The reason is xterm's glyph-width cache. A new Terminal starts it empty, and
 // the agent's first frame then measures every distinct glyph by writing a span
 // and reading its offsetWidth: one forced layout of the whole page per glyph,
-// about 390 for one Claude Code screen. In Skip's tab (77 shapes) that was 97%
-// of the terminal's main-thread time, and one hover-open cost 0.4-0.9 s. A
-// reused Terminal keeps its cache and measures nothing.
+// about 390 for one Claude Code screen. In one tab (77 shapes) that was 97% of
+// the terminal's main-thread time, and one hover-open cost 0.4-0.9 s. A reused
+// Terminal keeps its cache and measures nothing.
 //
 // One instance, no pool: a second pane open at the same time (two pinned)
 // gets a fresh Terminal of its own, disposed when it closes, as before.
@@ -1730,11 +1730,10 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
       padding: '0 8px',
       fontSize: 'var(--fleet-font-body, var(--fleet-base-font, 11px))',
       flexShrink: 0,
-      // One row of reserved height, always — the anti-bounce floor.
-      // One thinking line is exactly this tall (line-height 1.5 plus its 2px
+      // One row of reserved height, always — the anti-bounce floor. One
+      // thinking line is exactly this tall (line-height 1.5 plus its 2px
       // padding), so thinking starting or stopping does not change the row's
-      // height, and the bottom of the chat does not move with it (Skip: "why
-      // is the thinking/status row varying height?").
+      // height, and the bottom of the chat does not move with it.
       minHeight: 'calc(var(--fleet-base-font, 11px) * 1.5 + 4px)',
     }}>
       {rowAgentIds.length === 0 && voiceStatusEl && (
@@ -2194,10 +2193,10 @@ function threadRead(key: string, force: boolean, read: () => Promise<string>) {
 // `.chat-row-wrap` laid out at the slice origin and was painted where it
 // belonged by `transform: translateY(y)`. Sticky takes its constraint
 // rectangle from the containing block's LAYOUT box, which knew nothing about
-// ancestor transforms, so it evaluated the card against a box nowhere near
-// the scroll position, pinned the button at the card's edge, and the button
-// rode the card off screen. Skip: "the collapse button doesn't move with you
-// as you scroll through the fucking thread card."
+// ancestor transforms, so it evaluated the card against a box nowhere near the
+// scroll position, pinned the button at the card's edge, and the button rode
+// the card off screen. So the button did not follow the reader through the
+// card.
 //
 // Rows are back in flow now, so sticky's constraint rectangle is honest
 // again — but this control stays hand-positioned: it works, it is out of
@@ -2418,20 +2417,17 @@ function ThreadChatOperationView({
     syncFloatingCollapseTree(root.closest('.thread-shell') || root)
   }, [html, restoreExpansions])
 
-  // Two controls, which is what "1 expand and one collapsed" meant: the gap
-  // marker in the middle expands, and this floats at the left edge to collapse.
-  // It floats because the thing it undoes is what pushes it off screen -- Skip:
-  // "a floating collapse control on the left edge", "collapse it back to the top
-  // and bottom view easily from wherever you are."
+  // Two controls: the gap marker in the middle expands, and this floats at the
+  // left edge to collapse. It floats because the thing it undoes is what pushes
+  // it off screen, so a reader can collapse the card back to its top and bottom
+  // from wherever they are.
   //
-  // It collapses to the range view, not to nothing. Blanking the card destroyed
-  // the only thing the card is for -- seeing the range an agent read -- which is
-  // what "the collapse isn't to a pretty expanded state, it's just a fucking
-  // nothing" was about.
+  // It collapses to the range view, not to nothing. Blanking the card
+  // destroyed the only thing the card is for -- seeing the range an agent read.
   //
-  // It is only present while the middle is open, because that is the only state
-  // where it does anything. Collapsed, it would be a control that looks dead --
-  // Skip: "your collapse button should be invisible when the card is collapsed."
+  // It is only present while the middle is open, because that is the only
+  // state where it does anything. Collapsed, it would be a control that looks
+  // dead, so it is invisible then.
   const collapseToRange = useCallback((event: any) => {
     stopEventPropagation(event)
     const root = viewRef.current
@@ -2473,11 +2469,10 @@ function ThreadChatOperationView({
 // Delegate-card collapse: the borrowed thread control, nothing else. Same hook
 // (useFloatingCollapse) and same CSS (.semantic-operation-collapse) as the
 // thread card, so it rides the left edge tracking the viewport exactly as
-// threads do. Only the collapse target is card-specific: the card's .lc-more
-// body and its .lc-open gate. Skip, 2026-09-27: the top collapse on a giant
-// expanded card "sucks ... which is why we have it ride the left edge of the
-// card with your view position". Mounted per card into .lc-collapse-shell;
-// thread's own code is untouched.
+// threads do. Only the collapse target is card-specific: the card's.lc-more
+// body and its.lc-open gate. A collapse at the top of a giant expanded card is
+// out of reach, which is why it rides the left edge at your view position.
+// Mounted per card into.lc-collapse-shell; thread's own code is untouched.
 function LcCollapseButton({ host, onCollapse }: {
   host: HTMLElement
   onCollapse: (event: any) => void
@@ -4106,9 +4101,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
         // `warnings` and `buildFiles` are on every card the server sends
         // (`unified-server.mjs`, the `build-card` branch) and neither was read
         // here, so a build that produced only warnings drew a header and
-        // nothing else — the card was present and said nothing, which is what
-        // Skip meant by "i can see build cards now but there's bvasically no
-        // info in them".
+        // nothing else — the card was present and said nothing.
         const { name: projectName, hash, summary, lintFindings = [], mirrorFailed, buildFailed, buildCancelled, katexError, runtimeError, runtimeErrorKind, errors = [], warnings = [], buildFiles, lastBuildSuccess } = m.metadata
         const sourceFiles: string[] = Array.isArray(buildFiles) ? buildFiles : []
         const hasDetails = !!(summary || lintFindings.length > 0 || mirrorFailed || buildFailed || katexError || runtimeError || errors.length > 0 || warnings.length > 0 || sourceFiles.length > 0)
@@ -4173,8 +4166,8 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
           ? `${runtimeErrorKind === 'capability' ? 'Document capability failed' : 'Runtime error'} — <strong>${esc(projectName)}</strong>`
           : `Built <strong>${esc(projectName)}</strong>`
         // A failure opens with its reason showing. Collapsed, a failed card was
-        // only "Build failed — <project>" over a hidden body, which is the empty
-        // card Skip kept reporting; nothing marked the header as clickable.
+        // only "Build failed — <project>" over a hidden body, which looks like
+        // an empty card; nothing marked the header as clickable.
         const openCls = statusCls === 'build-result-failed' && hasDetails ? ' build-result-expanded' : ''
         const html = `<div class="build-result-card ${statusCls}${openCls}${hasDetails ? ' fold-collapsible' : ''}">` +
           (hasDetails ? foldCollapseShell('build') : '') +
@@ -6296,7 +6289,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
       if (!chatLine) { clearPending(); return }
 
       const text = codeEl.textContent || ''
-      // Any non-empty quoted block is unquotable (Skip: "any quoted block at all").
+      // Any non-empty quoted block is unquotable.
       if (!text || text.length > 2000) { clearPending(); return }
 
       const now = Date.now()
@@ -6364,12 +6357,11 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
   // by counting Escapes, the slider by how far you drag.
   //
   // Only the slider reaches tier 3, and only when the drag leaves the chat by
-  // its top edge. On 2026-11-10 a collaborator in prec-scribe's chat killed it
-  // twice without meaning to (three Escapes, or three lines of drag, with no
-  // confirmation), and a killed agent could not be brought back from the page.
-  // Skip: "same gesture---pull up---but make the magnitude fucking huge ...
-  // like you have to pull up like past the top of the chat" and, on Escape,
-  // "maybe only use the giant mouse gesture". So Escape stops at tier 2.
+  // its top edge. A collaborator once killed an agent twice without meaning to
+  // (three Escapes, or three lines of drag, with no confirmation), and a killed
+  // agent could not be brought back from the page. So the kill gesture is the
+  // same pull up, but very large: past the top of the chat. And Escape stops at
+  // tier 2.
   const runInterruptTier = useCallback((count: number, source: 'esc' | 'rail') => {
     const targets = sendTargetsRef.current
     if (targets.length === 0) return
@@ -6480,8 +6472,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
   // a ref assignment re-runs nothing, so when React replaced the node the
   // registration kept pointing at the detached one, `isConnected` went false,
   // and the resolver returned null forever — the chat silently stopped opening
-  // its filter overlay, no error, recoverable only by remount. Skip: "no overlay
-  // comes up, just doesnt do shit".
+  // its filter overlay, no error, recoverable only by remount.
   //
   // Registering inside the callback ref itself is the fix. React invokes it with
   // the new node and with null on teardown, which is exactly the lifecycle the
@@ -6908,8 +6899,8 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
     ta.style.height = `${Math.min(ta.scrollHeight, 140)}px`
   }
 
-  // Dictation from the composer itself. Skip, 2026-08-25: "we will need a mic
-  // button somewhere; i'm suggesting just to the right of the composer."
+  // Dictation from the composer itself. The mic button sits just to the right
+  // of the composer.
   //
   // The panel is the chat on every surface now, including the project index and
   // the inbox, where there is no Right Shift to hold. This is that capability
@@ -7097,10 +7088,9 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
     }
     const onPointerUp = (e: PointerEvent) => {
       // Finger AND stylus: a tap on a markdown/file chip never synthesizes a
-      // `click`, so the mouse-only open handler was dead on iPad/pen. (Skip: the
-      // md-chip lightbox "triggers on click with a mouse, it should work on
-      // finger and stylus touch.") 16px guard so a drag-to-scroll that lifts off
-      // on a chip does NOT open it (a thumb drifts >10px on a real tap).
+      // `click`, so the mouse-only open handler was dead on iPad/pen. 16px guard
+      // so a drag-to-scroll that lifts off on a chip does NOT open it (a thumb
+      // drifts >10px on a real tap).
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
       if (Math.abs(e.clientX - downX) > 16 || Math.abs(e.clientY - downY) > 16) return
       lastTouchHandled = e.timeStamp
@@ -8095,11 +8085,11 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
         }}
       >
         {/* Zero-height anchor for the terminal pane, which opens downward from
-            its anchor's bottom edge: in a maximized chat below the composer
-            would be off screen, so the pane hangs from the top instead. The
-            pull-down affordance that used to live here is gone (Skip kept
-            triggering it by accident); the composer's terminal button is the
-            only way to open the pane. */}
+            its anchor's bottom edge: in a maximized chat below the
+            composer would be off screen, so the pane hangs from the top
+            instead. The pull-down affordance that used to live here is gone
+            (people kept triggering it by accident); the composer's terminal
+            button is the only way to open the pane. */}
         {maximize?.maximized && <div ref={terminalTopRef} className="index-chat-top-edge" />}
         <FleetPanelButtonGroup editor={editor} shape={shape} maximize={maximize}>
           {homeMessage && (
@@ -8253,7 +8243,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
             setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
             // Only a press on the text row itself takes the field: the rest of
             // the input area (address row, padding) is not a text field, and on
-            // a tablet focusing one opens the keyboard (Skip's S11, 2026-12-02).
+            // a tablet focusing one opens the keyboard.
             if (pressIsOnTextRow(e.clientY, ta.getBoundingClientRect()) && target !== ta && !target.closest('.fleet-chat-send-hint') && document.activeElement !== ta) {
               ta.focus()
             }
@@ -8523,14 +8513,13 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
                     <path d="M1.5 3.1 L4.1 6.5 L7.6 5.1" />
                   </svg>
                 ) : (
-                  // Cut. Skip, 2026-08-25: "sometimes the 'x' that the cut icon
-                  // has replaced shows up in the chat composer." Nothing renders
-                  // that x any more -- it was retired in 963cbf73d and is not in
-                  // the deployed tree. What he is seeing is THIS mark reading as
-                  // the x it replaced: two long blades crossing symmetrically in
-                  // the middle of the box, with the only thing distinguishing
-                  // them from an x being two hairline rings 1.4px across at the
-                  // smallest size on the rail, at rest opacity.
+                  // Cut. The cut mark could look like the x it replaced. Nothing
+                  // renders that x any more -- it was retired in 963cbf73d and is
+                  // not in the deployed tree. What people saw was THIS mark: two
+                  // long blades crossing symmetrically in the middle of the box,
+                  // with the only thing distinguishing them from an x being two
+                  // hairline rings 1.4px across at the smallest size on the rail,
+                  // at rest opacity.
                   //
                   // So the difference carries its own weight now: filled handle
                   // rings that survive at rest the way the traffic glyph's dots
@@ -8568,11 +8557,9 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
                 backgroundColor: 'transparent',
                 border: '1px solid rgba(128, 128, 128, 0.15)',
                 borderRadius: 4,
-                // No right gutter reserved for the send hint. Skip: "the shit on
-                // the right side takes up space. That's not supposed to take up
-                // space. It should be a background, like the stuff on the left."
-                // The hint overlays at background level instead of pushing the
-                // text in.
+                // No right gutter reserved for the send hint. The controls on
+                // the right take no space, like the ones on the left. The hint
+                // overlays at background level instead of pushing the text in.
                 padding: '4px 8px',
                 fontSize: composerFontSize(_isPhone),
                 color: 'inherit',
@@ -8778,9 +8765,8 @@ export const FleetChatComponent = memo(function FleetChatComponent({ shape }: { 
 
 const INTERRUPT_TIER_LABEL = ['', '⏸ soft interrupt', '⏹ interrupt', '💀 kill'] as const
 
-// How far the kill pull must go, in CSS px. Skip, 5:37 PM: "same
-// gesture---pull up---but make the magnitude fucking huge. to reduce
-// misclick". Past the chat's top edge alone was a short pull on a short chat;
+// How far the kill pull must go, in CSS px. It is very large, to prevent
+// accidents. Past the chat's top edge alone was a short pull on a short chat;
 // the kill now also needs this much pull in all and this much clearance above
 // the edge, so neither a scroll-sized swipe nor an overshoot of the second
 // detent reaches it.
@@ -8932,20 +8918,15 @@ function SendHint({
   const hasTargets = sendTargets.length > 0
 
   // Drag up on the hint to interrupt, one detent per line: soft, then hard.
-  // Skip: "it should be a slider itself, an upward slider. If you slide up a
-  // full line it would be soft interrupt, another line hard interrupt, another
-  // line kill. So we sort of have our interrupt controls available on touch
-  // devices without keyboards." One detent is one composer line, measured off
-  // the textarea so it tracks the font rather than a guessed constant.
+  // That makes the interrupt controls available on touch devices without a
+  // keyboard. One detent is one composer line, measured off the textarea so it
+  // tracks the font rather than a guessed constant.
   //
   // Kill is no longer the third line. It arms only when the drag carries the
   // pointer past the top edge of the chat shape itself, so it cannot happen by
-  // a slightly long pull. Skip, 2026-11-10, after a collaborator's accidental
-  // kill: "same gesture---pull up---but make the magnitude fucking huge ...
-  // like you have to pull up like past the top of the chat". The edge is read
-  // at pointer-down from the enclosing chat panel (.fleet-chat-shape or
-  // .tl-shape). With no such ancestor the kill tier is unreachable rather than
-  // guessed.
+  // a slightly long pull. The edge is read at pointer-down from the enclosing
+  // chat panel (.fleet-chat-shape or.tl-shape). With no such ancestor the kill
+  // tier is unreachable rather than guessed.
   const onPointerDown = useCallback((e: React.PointerEvent) => {
     stopEventPropagation(e)
     const held = dragRef.current

@@ -152,12 +152,11 @@ export function spawnOptionMetadata(params = {}, modelSpec = {}, config = params
   }
   // The launch warnings go on the row for the same reason the options do: the
   // mint is the only place that knows them, and until now the only copy went
-  // into the minting agent's reply text and was then gone. Skip, 2026-10-10:
-  // "i have zero visability into effort levels" / "'launch warnings' should
-  // appear as like, fucking a warning icon next to the agents name in chat".
-  // An agent still RUNNING at a warned configuration was unreadable from any
-  // surface, which is how a seat gets minted past a warning and nobody can
-  // see it afterwards.
+  // into the minting agent's reply text and was then gone. Effort levels were
+  // invisible, and a launch warning belongs as an icon next to the agent's
+  // name in chat. An agent still RUNNING at a warned configuration was
+  // unreadable from any surface, which is how a seat gets minted past a
+  // warning and nobody can see it afterwards.
   const raw = Array.isArray(modelSpec?.normalizedModelRequest?.warnings)
     ? modelSpec.normalizedModelRequest.warnings
     : (Array.isArray(params.launchWarnings) ? params.launchWarnings : [])
@@ -708,8 +707,8 @@ export async function launchMintProcess(params) {
     }
     // An agent minted with no lane has its session in the default tree, which
     // belongs to no account. Placing it on an account moves the session into
-    // that account's copy of the project's lane (task fleet:8488-mx4y3fca), so
-    // the conversation resumes there and bills to that account.
+    // that account's copy of the project's lane, so the conversation resumes
+    // there and bills to that account.
     if (sessionBase.kind === 'default' && params.claudeCenter !== undefined) {
       const projectLane = (typeof config?.agentConfigDir === 'string' && config.agentConfigDir) || params.projectAgentConfigDir || null
       const laneDir = claudeAccountLaneDir(projectLane, { center: params.claudeCenter, accounts: config?.accounts })
@@ -1482,9 +1481,9 @@ async function spawnRespawn(params) {
   // On 2026-09-12 something launched `dev` with `botScript` and no `botEnv`, so
   // the declaration was never consulted and the process came up without the
   // `TLDA_DEV_BOT_DISABLED_CHECKS` that `bots.yaml` gives it. All seven checks
-  // switched off there ran — three of them the probe checks Skip ordered removed
-  // on 2026-08-23 for minting a live agent per sweep — and the resulting 43,873
-  // character failure summary is what got the bot renamed inert.
+  // switched off there ran — three of them probe checks that had been removed for
+  // minting a live agent per sweep — and the resulting 43,873 character failure
+  // summary is what got the bot renamed inert.
   //
   // A non-bot mint id still resolves to null, so a non-bot passes nothing,
   // exactly as before.
@@ -1739,8 +1738,7 @@ function defaultEnrolledName(params, sessionId) {
 }
 
 // Enroll requires the harness KIND explicitly. Session ids are not unique across
-// harnesses, so we never guess by which file happens to exist on disk (Skip: "you
-// pass it a session id but not a model… you just have to hope it guesses").
+// harnesses, so we never guess by which file happens to exist on disk.
 function normalizeSessionKind(kind) {
   const k = String(kind ?? '').trim().toLowerCase()
   return k === 'codex' || k === 'claude' ? k : null
@@ -1767,9 +1765,7 @@ export async function launchDoctorYolo(params = {}) {
   const daemonKey = machineId && envName ? `${machineId}:${envName}` : null
   const mintStorePath = params.mintStorePath || defaultMintStorePath()
 
-  // Idempotent. Skip, 2026-08-19: "Doctor YOLO should not be deleted. It should
-  // be made fucking like, item potent and fucking try to finish, like, the rest
-  // of the shit."
+  // Idempotent. An existing agent is kept, and the remaining steps are finished.
   //
   // Asked twice for the same name, this launches the agent once. The second call
   // finds the being it already made, re-records the facts a mint owes the ledger,

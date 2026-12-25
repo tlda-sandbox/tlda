@@ -367,10 +367,8 @@ async function listMarkdownDocumentColumns(name, { project, srcDir }) {
   // other documents — they are not pages of this one, and reachability is not a
   // way of becoming one. Walking the link closure in here is what turned every
   // linked file into a chapter: its own canvas page, and its headings merged
-  // into this document's TOC. Skip, 2026-08-13 01:58 EDT, on where chapters can
-  // come from at all: "the only way we have of creating a fucking book is
-  // fucking, like, quarto fucking book like config yaml files. it's a fucking
-  // format... That's the design."
+  // into this document's TOC. The only source of chapters is a Quarto book's
+  // own config files.
   //
   // Rendering a linked document is a separate question from listing this
   // document's pages, and the docs route answers it from the project source.

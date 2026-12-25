@@ -178,11 +178,11 @@ export class SpawnLibrarian {
   }
 
   // Resolves when the agent logs in, or with a real failure (`failPending`).
-  // The login deadline is not a failure (Skip, 7/22: "A timeout is not a
-  // failure"): when it passes, `onDeadline` runs and the wait goes on, so a
-  // launch that is slow under load (Muse at load 33 took 92 s to reach
-  // login, 2026-11-11) still completes its mint. Only a launch that has not
-  // logged in LATE_LOGIN_TTL_MS after the deadline resolves login-timeout.
+  // The login deadline is not a failure: when it passes, `onDeadline` runs
+  // and the wait goes on, so a launch that is slow under load (Muse at load
+  // 33 took 92 s to reach login, 2026-11-11) still completes its mint. Only
+  // a launch that has not logged in LATE_LOGIN_TTL_MS after the deadline
+  // resolves login-timeout.
   awaitLogin(input: { id: string; name: string; spec?: SpawnSpec; deadlineMs?: number; onDeadline?: () => void }): Promise<SpawnResult> {
     const startedAt = this.now()
     const deadlineMs = input.deadlineMs ?? this.loginDeadlineMs

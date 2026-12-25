@@ -38,10 +38,9 @@ import { MAX_THREAD_PAGE_SIZE } from '../shared/fleet-search-limits.mjs';
 
 // What a thread read is FOR, when the caller did not say otherwise.
 //
-// Skip, on the MCP default: "but yes i think chat should be the mcp's default",
-// then "idk if like terminal messages are called chat" / "thoes too" -- so the
-// conversation plus what agents say in their own terminal, with tool calls and
-// results opt-in.
+// The MCP default is chat, and messages an agent writes in its own terminal
+// count as chat: the conversation plus what agents say in their own terminal,
+// with tool calls and results opt-in.
 //
 // `activity` is in the list because terminal prose IS an activity row; the tool
 // traffic is then removed by `excludeToolActivity`, because prose and tool calls
@@ -311,10 +310,10 @@ function containsLegacySuggestionsBlock(body) {
 //   (b) is HARVESTED into suggestion chips at the bottom of chat.
 // One construct, two effects.
 //
-// Marker — a `.suggest` class on a section heading (pandoc heading-attribute
-// style, the form Skip pictured). The heading TEXT is free; the `.suggest` class
-// is the trigger, so a plain "## Suggestions" heading is NEVER harvested by
-// accident — only an explicit opt-in fires:
+// Marker — a `.suggest` class on a section heading (pandoc heading-attribute style,
+// the familiar form). The heading TEXT is free; the `.suggest` class is the
+// trigger, so a plain "## Suggestions" heading is NEVER harvested by accident —
+// only an explicit opt-in fires:
 //
 //   ## Pick one {.suggest}
 //   - **ship it** — proceed with the reviewed change
@@ -346,8 +345,8 @@ const attrHasSuggest = (attrBlob) => /(?:^|\s)\.suggest(?:\s|$)/.test(attrBlob);
 // A single-`*` italic run that is NOT part of a `**bold**` marker.
 const INLINE_ITALIC_COMMAND = /(?<!\*)\*(?!\*)([^*\n]+?)\*(?!\*)/;
 const INLINE_BOLD_NAME = /\*\*([^*\n]+?)\*\*/;
-// Whether to drop the italic `*command*` from the RENDERED message body (it is
-// always harvested into the chip regardless). Skip's eyeball call — flip in one place.
+// Whether to drop the italic `*command*` from the RENDERED message body (it is always
+// harvested into the chip regardless). A matter of taste — flip in one place.
 const INLINE_STRIP_RENDERED_COMMAND = false;
 
 // Parse one item's markdown (the text after its `- `) into a chip + the cleaned
@@ -358,7 +357,7 @@ function parseInlineItem(content) {
   let command = null;
   const im = work.match(INLINE_ITALIC_COMMAND);
   if (im) command = im[1].trim();
-  // The body either keeps the italic verbatim or drops it (Skip's render call).
+  // The body either keeps the italic verbatim or drops it (see the flag above).
   const renderedInner = (INLINE_STRIP_RENDERED_COMMAND && im)
     ? (content.slice(0, im.index) + content.slice(im.index + im[0].length)).replace(/[\s—–-]+$/, '').trimEnd()
     : content.trimEnd();
@@ -380,7 +379,7 @@ function parseInlineItem(content) {
   if (!name) return { error: 'missing a name' };
 
   // 3. description = whatever's left between name and command, minus a leading
-  // separator — a dash, a period, or nothing (Skip: the separator is forgiving).
+  // separator — a dash, a period, or nothing (the separator is forgiving).
   const description = rest.replace(/^[\s.—–-]+/, '').replace(/[\s—–-]+$/, '').replace(/\s{2,}/g, ' ').trim();
 
   const suggestion = { label: name, command: command || name };
@@ -877,11 +876,12 @@ const _macrosCache = new Map(); // doc → { macros, ts }
 const MACROS_CACHE_MS = 5 * 60_000; // 5 min
 // Returns the macro map, or NULL when it could not be determined.
 //
-// The distinction is the whole point. Every failure here used to return `{}`,
-// which is indistinguishable from a document whose preamble defines nothing --
-// so a 2-second timeout against a busy server arrived at the chat lint as the
-// fact "this agent has no preamble", and the lint told an agent to go set one.
-// Skip set his twice because of that sentence.
+// The distinction is the whole point.
+// Every failure here used to return `{}`, which is indistinguishable from a
+// document whose preamble defines nothing -- so a 2-second timeout against a
+// busy server arrived at the chat lint as the fact "this agent has no
+// preamble", and the lint told an agent to go set one. People set theirs again
+// because of that sentence.
 //
 // Null means "I don't know". Callers must not turn it back into {}: an empty
 // object is a measurement and null is the absence of one.
@@ -1462,7 +1462,8 @@ function taskContextBlock(task, state) {
   return parts.join('\n\n');
 }
 
-/** Find Skip messages related to a task's agent from the state file messages */
+/** Find the owner's messages related to a task's agent from the state file
+ * messages */
 function findRelatedHumanMessages(state, task) {
   if (!state.messages || !task.agent) return [];
   const human = (state.agents || []).find(a => a.human);
@@ -1649,19 +1650,18 @@ export function museSquatterKind(text) {
   return 'foreign';
 }
 
-// Muse 1.3.0 renders a rotating hint INSIDE an empty composer
-// (`❯ /tasks shows workflows...`), which a plain capture cannot tell from a
-// real draft -- so an idle pane read as 'foreign' and every notice declined
-// against an idle prompt (measured 2026-09-24 on fleet:bdcb6292: seven
-// refusals in twenty minutes against an idle prompt; a fleet-wide pane scan
-// showed the hint on every idle muse composer). The styles discriminate:
-// hint text is dim grey 38;2;103;108;116, typed input is bright
-// 38;2;204;211;219, dialog options are 256-palette. Ghost is
-// ALL-non-whitespace-dim; any bright run (a real draft, an autocomplete
-// suffix after typed text) stays foreign, and unstyled input is never ghost,
-// so plain captures keep their behavior exactly. Parse confusion fails
-// toward foreign (decline), never toward an 'empty' that would type into a
-// real draft.
+// Muse 1.3.0 renders a rotating hint INSIDE an empty composer (`❯ /tasks
+// shows workflows...`), which a plain capture cannot tell from a real draft
+// -- so an idle pane read as 'foreign' and every notice declined against an
+// idle prompt (measured: seven refusals in twenty minutes against an idle
+// prompt; a fleet-wide pane scan showed the hint on every idle muse
+// composer). The styles discriminate: hint text is dim grey
+// 38;2;103;108;116, typed input is bright 38;2;204;211;219, dialog options
+// are 256-palette. Ghost is ALL-non-whitespace-dim; any bright run (a real
+// draft, an autocomplete suffix after typed text) stays foreign, and
+// unstyled input is never ghost, so plain captures keep their behavior
+// exactly. Parse confusion fails toward foreign (decline), never toward an
+// 'empty' that would type into a real draft.
 const MUSE_GHOST_FG = '38;2;103;108;116';
 export function museComposerGhost(region) {
   if (!region || !region.length) return false;
@@ -3122,13 +3122,12 @@ export async function resolveInboxMessage(message, resolvers) {
     notificationPolicy: subscriptionDelivery?.notification_policy || null,
     notifyBy: subscriptionDelivery?.notifyBy || recipientDelivery?.notifyBy || null,
     images,
-    // Markdown-formatted so the inbox renders cleanly in Skip's chat (which
-    // markdown-renders tool output) AND reads well as raw text for agents:
-    // a bold-sender metadata line, then the message on its own line. Every
-    // field is preserved (sender, id, viewing/machine, reply target) — this is
-    // a formatter, not a filter (Skip: "show me what you experience, nicely
-    // formatted… written in proper markdown"). `\n` renders as a line break
-    // (marked `breaks:true`).
+    // Markdown-formatted so the inbox renders cleanly in a person's chat
+    // (which markdown-renders tool output) AND reads well as raw text for
+    // agents: a bold-sender metadata line, then the message on its own line.
+    // Every field is preserved (sender, id, viewing/machine, reply target) —
+    // this is a formatter, not a filter. `\n` renders as a line break (marked
+    // `breaks:true`).
     line: `**${fromLabel}**${idHint}${docHint}  ·  reply \`chat(to: "${message.from}")\`${taskOpenHint}\n${viewSummary}${imgResolvedText}${imageBlock}${pendingFootnote}${reminder}`,
   };
 }
@@ -3676,8 +3675,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
   }
 
   // ---- login ----
-  // Identity in this block is SPECIFIED. Read scratch/daemon-mint-sift.md
-  // (Skip, 2026-07-24) before you change it. Three things it settles, which
+  // Identity in this block is SPECIFIED. Three things are settled, which
   // agents keep re-deciding from the code instead:
   //   - a mint id and a fleet id are NOT two names for one thing;
   //   - `fleet_id` is an OPTIONAL write-once fact that arrives from the server
@@ -4258,7 +4256,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       return '\n\n' + advisories.map(w => '⚠ ' + w).join('\n') + amend;
     }
     // Two classes, surfaced differently: render-VALIDITY prominently with the
-    // amend affordance (Skip will see garbage if it doesn't render), STYLE
+    // amend affordance (the reader sees garbage if it doesn't render), STYLE
     // hints quietly. No register/completion gate — that was deleted.
     const renderCheck = checkChatRender(message, macros);
     const sharedMarkdownFile = source?.file || null;
@@ -4419,8 +4417,8 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     }
 
     // Stamp the message with the agent's current doc context (set by
-    // monitor_add). Skip wants every chat tagged with { doc, version } so
-    // the recipient can correlate the message to a specific document state.
+    // monitor_add). Every chat is tagged with { doc, version } so the
+    // recipient can correlate the message to a specific document state.
     let docContext = null;
     if (_currentDoc) {
       const version = await fetchCurrentDocVersion(_currentDoc);
@@ -4521,8 +4519,8 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
         : `\n\n⚠ **No address came back for the file's copy, so its reference in the message has no link** (${sharedFileUploadError}). The message itself is queued here without a server id; once it has one, amend it with the same file and selector to give the reference its link.`;
     }
 
-    // Render-VALIDITY: prominent — Skip sees broken output unless the agent
-    // amends. This is the "warn so they can amend their shit" check (Skip 6/19).
+    // Render-VALIDITY: prominent — the reader sees broken output unless the
+    // agent amends. This warns so they can amend it.
     if (renderIssues.length > 0) {
       const target = messageId != null ? `chat({ amend_id: ${messageId}, message: "…" })` : 'chat({ amend_id: <id>, message: "…" })';
       warning += `\n\n⚠ **Won't render properly (${renderIssues.length} issue${renderIssues.length > 1 ? 's' : ''}) — Skip will see broken output.** Fix it in place with \`${target}\` (use \`amend_id\` ONLY to fix broken compilation, broken KaTeX/markdown syntax, or broken links/references — never to rewrite substantive prose, numbers, schedules, or proposals in place):\n${renderIssues.map(l => `- ${l}`).join('\n')}`;
@@ -4586,9 +4584,9 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
 
   // ---- request_terminal ----
   // Voluntary terminal-card pop. Hits the tlda server's /api/terminal-card
-  // endpoint, which broadcasts a `terminal_card` fleet event to Skip — the
-  // browser-side fleet chat opens a live TerminalCard mirroring this agent's
-  // tmux session.
+  // endpoint, which broadcasts a `terminal_card` fleet event to the owner —
+  // the browser-side fleet chat opens a live TerminalCard mirroring this
+  // agent's tmux session.
   if (name === 'request_terminal') {
     if (!activeAgentId()) return { content: [{ type: 'text', text: 'Not logged in. Call login() first.' }], isError: true };
     const { reason } = args || {};
@@ -4863,8 +4861,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       // An explicit `close: false` is a stated negative and wins. `pass` is the
       // legacy self-review flag and says nothing about closing, so a reviewer
       // recording a PASS verdict on a task it means to leave open must not have
-      // it closed underneath them — which is what happened to
-      // fleet:9eac-mvtxajoy on 2026-10-31, closing a live publication packet.
+      // it closed underneath them.
       const closeRequested = args.close !== false && (args.close === true || args.pass === true);
       if (closeRequested && !targetTaskId && task.metadata?.requires_approval && !args.approval_id) {
         return { content: [{ type: 'text', text: `This task requires Skip's approval to close. Get approval in chat, then call report({ summary: "...", close: true, approval_id: <id> }) with the message ID shown in brackets (e.g. id:332656).` }] };
@@ -6379,11 +6376,11 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
           // in it that were addressed to somebody else. That is a reason to SAY
           // SO, not a reason to answer a different question: this used to rewrite
           // the expression to `me <> X`, which is an implicit `to:me` the caller
-          // never wrote. Skip, 2026-08-18: "`to:me` is not supposed to be
-          // implicit when you use `filter`". For a freshly minted caller that
-          // rewrite returns zero for every X, and a zero reads as a quiet world
-          // rather than as a narrowed query — which is how a full day of an
-          // agent's work was reported as never having happened.
+          // never wrote. `to:me` is never implicit when `filter` is used. For a
+          // freshly minted caller that rewrite returns zero for every X, and a
+          // zero reads as a quiet world rather than as a narrowed query — which
+          // is how a full day of an agent's work was reported as never having
+          // happened.
           //
           // The warning below the header stays. Presentation may differ from
           // `search`; scope may not.
@@ -6499,8 +6496,8 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
     // Name-provenance trail for the primary agent: the distinct names it held
     // over the course of THIS thread (from the period names stamped on its own
     // messages), ending in its current name + durable id. Surfaces a rename like
-    // "conc4 → concentration · fleet:bbc9ad25" so the reader knows the agent the
-    // old name referred to is the same one reachable now by id.
+    // "old-name → new-name · fleet:<id>" so the reader knows the agent the old
+    // name referred to is the same one reachable now by id.
     let provenanceNote = '';
     if (primaryId) {
       const trail = [];
@@ -7764,7 +7761,7 @@ async function sendDurableFleet(type, params = {}, opts = {}) {
   // sendFleetRequestAttempt. So chat() to a bare id never failed and never
   // returned — the MCP host killed the call, and the caller saw a bare protocol
   // error with no text. On 2026-08-08 that silently ate ten consecutive messages
-  // from the app chief to Skip while /health answered in under 100ms.
+  // from an agent to the owner while /health answered in under 100ms.
   //
   // The row is already enqueued above, so an expiry here loses nothing: the
   // outbox keeps it and the scheduled flush below retries. Bounded, the caller
@@ -8154,13 +8151,13 @@ async function deliverTerminalNotice(harness, content, hold, meta = {}) {
       if (await waitingForTypist(harness, composerEmpty, hold, {
         inspectDetached: ordinaryAgy, observeAttached: value => { attached = value; },
       })) return 'hold';
-      // Detached, a notice is delivered without waiting for the composer
-      // (Skip, chat#10379712). It is never typed or submitted on top of text
-      // already there: Enter would send that text too, and it is not ours to
-      // send. The notice is reported undelivered, so the broker's bounded retry
-      // and the unread mail are what remain. Only text the reader actually sees
-      // counts; a composer it cannot read (a wrapped footer, a dialog) is
-      // delivered as before. Agy ordinary mail has its own path above.
+      // Detached, a notice is delivered without waiting for the composer. It is
+      // never typed or submitted on top of text already there: Enter would send
+      // that text too, and it is not ours to send. The notice is reported
+      // undelivered, so the broker's bounded retry and the unread mail are what
+      // remain. Only text the reader actually sees counts; a composer it cannot
+      // read (a wrapped footer, a dialog) is delivered as before. Agy ordinary
+      // mail has its own path above.
       if (!attached && ((harness === 'agy' && !ordinaryAgy) || harness === 'codex')) {
         let held = null;
         try {

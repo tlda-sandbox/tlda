@@ -636,8 +636,8 @@ function FleetInboxInner({ shape }: { shape: any }) {
   // Re-vet a directly-stale node: clear the stale flag on its originating span(s)
   // and re-anchor them to the version currently shown. Because the cascade is
   // derived, this clears the node AND every cascade node beneath it in one act —
-  // Skip's approve-upstream-clears-downstream. Written through the MAIN editor
-  // (fleet panels live in the HUD editor) so it persists via Yjs.
+  // approving upstream clears downstream. Written through the MAIN editor (fleet
+  // panels live in the HUD editor) so it persists via Yjs.
   const approveNode = useCallback((task: NodeTask) => {
     if (task.stale !== 'direct' || !task.spans?.length) return
     const me = (typeof window !== 'undefined' && (window as any).__tldraw_editor__) || editor
@@ -1321,10 +1321,8 @@ function ItemDetail({ item, onApprove, inboxId, labels }: InboxNoteContext & { i
  * A thread, opened. This is the real chat panel — the same component a chat
  * shape renders — filtered to the correspondent.
  *
- * Skip, 2026-08-25: "rn the like, inbox chat is kind of a lesser thing ... let's
- * just have a proper chat in the inbox. same exact thing; normal chat when you
- * click into a thread. normal chat composer, all that. that way like, the inbox
- * is kind of a reasonable stand-alone tool."
+ * The inbox uses the same chat as everywhere else, with the normal composer when
+ * you click into a thread, so the inbox works as a stand-alone tool.
  *
  * What stood here was that lesser thing: a map over `thread.messages` calling
  * renderChatLine, its own scroll-to-bottom, its own send-with-retry, its own

@@ -2089,9 +2089,9 @@ router.delete('/:name', requireOperatorWrite, async (req, res) => {
 /**
  * The project's documents, COMPUTED from its tree.
  *
- * Skip, 2026-08-26: *"document roots is just a computed property of the git
- * branch"*, *"just have an endpoint that returns a list"*, and the rule --
- * *"create the directed include graph. roots are roots"*, with *"xr = link"*.
+ * Document roots are computed from the git branch: build the directed include
+ * graph and take its roots. A cross-reference is a link, not an edge. This
+ * endpoint returns that list.
  *
  * The stored `documentRoots` this will replace is written once at link time and
  * appended to by the chat click-adopt path, and **nothing ever recomputes it**.
@@ -3221,9 +3221,9 @@ router.patch('/:name/class-site', requireOperatorWrite, async (req, res) => {
  *
  * BOTH OUTCOMES. A publish that ran and died has to be distinguishable from one
  * nobody ran, or the mark beside a chapter cannot tell "not published yet" from
- * "publishing this broke" — and under Skip's rule the triangle appears only when
- * we KNOW something failed, so without this record a real failure is silently
- * indistinguishable from being merely behind.
+ * "publishing this broke" — and the triangle appears only when we KNOW something
+ * failed, so without this record a real failure is silently indistinguishable
+ * from being merely behind.
  *
  * The command writes it, because the command is the only thing that knows
  * whether the push landed. That is the same shape as a build recording its own
@@ -3423,12 +3423,12 @@ router.get('/:name/toc-marks', requireRead, async (req, res) => {
     failureFor: page => failureForSource(page.source?.file) || publishFailure,
     // THE PREVIEW, over HTTP, not this server's own disk.
     //
-    // Skip: "we have a preview server showing the thing, make the configured
-    // live site show exactly the same thing" — so the question a mark answers
-    // is whether the PREVIEW and the class site agree. Reading this server's
-    // own tree answered it about a surface he is not watching, and the two are
-    // not interchangeable: measured 2026-09-20, the app served this course at
-    // one revision and the preview at another, forty-nine minutes apart.
+    // The live site must show exactly what the preview server shows, so the
+    // question a mark answers is whether the PREVIEW and the class site agree.
+    // Reading this server's own tree answered it about a surface nobody is
+    // watching, and the two are not interchangeable: measured 2026-09-20, the app
+    // served this course at one revision and the preview at another, forty-nine
+    // minutes apart.
     //
     // No fallback to the local tree when the preview is unknown. A row we
     // cannot ask about is an error and says so; quietly answering a different

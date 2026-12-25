@@ -129,20 +129,19 @@ setBuildOutputSink((name, line, skipped) => sendReport('buildOutput', [name, lin
  * Two inputs, both already bound to the revision: its live-root snapshot, and
  * the files it changed. The answer is the intersection, and the intersection
  * carries no dependency graph, no staleness inference, and no cross-root
- * invalidation — which is Skip's rule: *"shared source/code/configuration does
- * not create a TLDA dependency graph."*
+ * invalidation: shared source, code or configuration does not create a tlda
+ * dependency graph.
  *
  * KNOWN HOLE, recorded rather than glossed. Exact path equality also ignores a
  * root's OWN include. `chapters/moments-visuals.qmd` is 38KB, was edited
  * 2026-10-02, is included only by `chapters/chapter-random-variables-and-
  * moments.qmd`, and is not itself a declared root — so editing it selects
  * nothing and that chapter keeps an artifact displayed as current. That is not
- * the shared-code exclusion Skip asked for; it is a chapter's own source.
+ * the intended shared-code exclusion; it is a chapter's own source.
  *
  * I previously wrote here that compiling only on a root's own bytes was "the
- * model's core rule". That was my inference, not his words, and it is withdrawn.
- * The expected behaviour is `sane-book-consultant`'s to settle; this comment
- * will say what was decided once it is.
+ * model's core rule". That was an inference and it is withdrawn. The expected
+ * behaviour is not settled; this comment will say what was decided once it is.
  *
  * MISSING IS NOT EMPTY, and the difference decides a build. An explicitly
  * recorded empty set means "nothing is live here", and compiling nothing is
@@ -303,18 +302,18 @@ export async function renderRelevance(msg, lifecycle) {
       changedFiles: scopeChangedFiles,
       anyChanged: scopeChangedFiles.length > 0,
     })
-    // A library-only change rendering nothing was `d224dabc0`, which is on
-    // main and deployed. It is not here, and the advocate's reading of why is
-    // right: it gated on `format === 'qmd'` and on the literal `shared/` path
-    // prefix, where Skip stated the rule as membership — "shared code is in
-    // nobody's live root set" — and his spec's non-goal is invalidating other
-    // roots because shared code changed, for any project. A format branch over
-    // a path convention is current behaviour turned into the rule, and its
-    // predicate lived in the deleted engine. Live roots replace it.
-    // Gated on the REASON, not on `decision.build`. `shouldBuildOnPush` answers
-    // several questions and only this one is settled here; keying on the boolean
-    // would silently adopt any suppression the function grows later, and two of
-    // the verdicts it already returns must not suppress a render.
+    // A library-only change rendering nothing was `d224dabc0`, which is on main
+    // and deployed. It is not here, and the advocate's reading of why is right:
+    // it gated on `format === 'qmd'` and on the literal `shared/` path prefix,
+    // where the rule is membership (shared code is in nobody's live root set)
+    // and a non-goal is invalidating other roots because shared code changed,
+    // for any project. A format branch over a path convention is current
+    // behaviour turned into the rule, and its predicate lived in the deleted
+    // engine. Live roots replace it. Gated on the REASON, not on
+    // `decision.build`. `shouldBuildOnPush` answers several questions and only
+    // this one is settled here; keying on the boolean would silently adopt any
+    // suppression the function grows later, and two of the verdicts it already
+    // returns must not suppress a render.
     const outsideTree = decision.build === false && decision.reason === 'outside-tree'
     const outsidePaper = outsideTree && !forceRebuild && buildFormatOf(project) === 'svg'
     const inspectReading = outsidePaper && scopeChangedFiles.some(candidateReadingChange)
@@ -381,9 +380,9 @@ export async function renderRelevance(msg, lifecycle) {
       // change from a code change. Null on a first build or forced rebuild, in
       // which case everything clears.
       scopeHead: scopeHead ?? null,
-      // The roots this build may compile: the revision's own live-root
-      // snapshot, intersected with what changed. Skip's model, 02:49: "TLDA
-      // builds the root that changed. Nothing else."
+      // The roots this build may compile: the revision's own live-root snapshot,
+      // intersected with what changed. tlda builds the root that changed and
+      // nothing else.
       //
       // The snapshot is read off THIS revision's lifecycle row, not from
       // current project state, so a declaration edited after admission cannot

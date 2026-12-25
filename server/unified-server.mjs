@@ -973,18 +973,17 @@ function agentWithDaemonCapabilities(agent) {
 // Every subscription is a row now, including the default the agent asked for at
 // login, so there is nothing to synthesise here and nothing that could disagree
 // with what the matcher does. That matters more than the saved code: the panel
-// is the instrument Skip uses to tell whether any of this works, and while the
-// floor existed it displayed `to:fleet:<id>` as though that were the rule that
-// delivered the message when nothing evaluated that string at all. What it shows
-// now is the row the matcher reads.
-// The subscriptions a mint asks for, as they arrive from the daemon.
+// is the instrument a person uses to tell whether any of this works, and while
+// the floor existed it displayed `to:fleet:<id>` as though that were the rule
+// that delivered the message when nothing evaluated that string at all. What it
+// shows now is the row the matcher reads. The subscriptions a mint asks for, as
+// they arrive from the daemon.
 //
 // A daemon that sends none gets the mint slots — not as a floor, but because a
 // mint with nothing at all is a daemon too old to know about this, and an agent
 // nobody can reach is worse than one holding rows it may delete. They are
 // ordinary rows either way: visible in the panel, evaluated by the matcher, and
-// removable, because "if someone wants to, like, have their agents be
-// completely unaddressable, that's their fucking choice."
+// removable, because an agent may choose to be unaddressable.
 function normalizeMintSubscriptions(sent) {
   const defaultSlots = MINT_SLOTS.map(slot => ({
     query: slot.query,
@@ -1318,8 +1317,8 @@ const pendingRpcFailureTimers = new Map()
 //
 // When a terminal frame shows the Claude Code plan mode approval prompt
 // ("Would you like to proceed?"), we fire a plan_approval fleet event and
-// track the pending approval so Skip's voice response can be routed back
-// as a keystroke to the correct agent's tmux pane.
+// track the pending approval so the person's voice response can be routed
+// back as a keystroke to the correct agent's tmux pane.
 //
 // keyed by agent_id -> { agent_id, eventId }
 const pendingPlanApprovals = new Map()
@@ -1350,11 +1349,11 @@ setInterval(() => {
 
 // Work that has not reached a paper, and how long it has been waiting.
 //
-// Skip's criterion for sync: "the goal is to not lose fucking data." Git is the
-// floor, so the only losable edit is one that never got there -- sitting on a
-// laptop that was refused, or in an editor room whose checkpoint failed. Both
-// are recorded when they happen; neither writes anything at the moment it
-// becomes old, so something has to look at the clock. This is that.
+// The criterion for sync is that no data is lost. Git is the floor, so the only
+// losable edit is one that never got there -- sitting on a laptop that was
+// refused, or in an editor room whose checkpoint failed. Both are recorded when
+// they happen; neither writes anything at the moment it becomes old, so
+// something has to look at the clock. This is that.
 //
 // One store call rather than a file read per project, and it logs nothing at
 // all while nobody is stuck, which is almost always.
@@ -1532,10 +1531,8 @@ async function reanimateAgent(agentQuery) {
   // Clearing `dead` IS the reanimate. It is the explicit request, it is honoured
   // immediately, and nothing after this point un-clears it.
   //
-  // Skip, 2026-08-19 03:27 EDT: "An agent should never be marked dead. Unless
-  // someone explicitly fucking requests that." And on this path specifically:
-  // "A failed reanimate is a failed wake … if you reanimate an agent and it
-  // doesn't work, on a process level, you have a fucking hibernating agent."
+  // An agent is marked dead only when someone asks for that. A failed
+  // reanimate is a failed wake, and leaves a hibernating agent.
   //
   // So a wake that fails after this leaves a live row with no process, and that
   // is not a new state to be afraid of — it is what `hibernating` already means.
@@ -1561,11 +1558,11 @@ async function reanimateAgent(agentQuery) {
       throw new Error(spawnResult?.error || spawnResult?.reason || 'daemon returned ok:false with no reason')
     }
   } catch (e) {
-    // Skip's words, and both halves in his order: what failed, then what state
-    // you are in. "the wake phase of the reanimate failed. Agent left
-    // hibernating." The second sentence is the one that saves the caller from
-    // guessing at the consequence — it says the next verb is `wake` without
-    // requiring them to know the model.
+    // Two halves, in this order: what failed, then what state you are in. "the
+    // wake phase of the reanimate failed. Agent left hibernating." The second
+    // sentence is the one that saves the caller from guessing at the consequence
+    // — it says the next verb is `wake` without requiring them to know the
+    // model.
     //
     // "Hibernating" is reported without a qualifier because the route survives:
     // `markDead` does not touch `agent_daemon_routes` (only `removeAgent` does),
@@ -1630,7 +1627,7 @@ async function taskInboxStatusFor(agentId) {
 
 // A notification is one line, so the message it previews cannot bring its own
 // line breaks along: a quoted second line arrives unmarked and reads back as
-// something Skip typed at the terminal.
+// something a person typed at the terminal.
 function taskWakePreview(raw, max = 120) {
   const s = String(raw || '').replace(/\s+/g, ' ').trim()
   return s.length > max ? `${s.slice(0, max)}… (${s.length - max} more characters)` : s
@@ -1643,8 +1640,8 @@ async function taskDelegateWakeText(description, agentId, from) {
 
 // detectPlanApproval removed — plan detection is handled by the daemon
 
-// Fuzzy match Skip's reply to an affirmative or negative.
-// Returns '1' (approve) or '3' (reject) — matching Claude Code's numbered menu.
+// Fuzzy match the person's reply to an affirmative or negative. Returns '1'
+// (approve) or '3' (reject) — matching Claude Code's numbered menu.
 function matchApprovalResponse(text) {
   const t = text.trim().toLowerCase()
   // Negative — check first so "no go ahead" isn't misread as affirmative
@@ -1719,15 +1716,14 @@ function failPendingRpcsForDaemon(machineId, envName, reason = 'daemon disconnec
   pendingRpcFailureTimers.set(key, timer)
 }
 
-// ── Event-based RPC retry across a transient daemon reconnect ──────────────────
-// Base sendDaemonEphemeral() is deliberately "10s timeout, no retry" — the caller decides. But
-// durable *control* ops (send-text / wake-nudge, check-alive, spawn-availability)
-// should NOT hard-fail while the daemon WS is mid-reconnect (Fly deploy flap, 1006
-// churn, off-launchd restart). Per Skip: the deadline is a caller-passed param with an
-// event-based default — the op queues and completes on the reconnect event. This
-// wrapper waits (event-driven, not a busy-poll) for the daemon to (re)register and
-// retries, bounded by a total deadline. Every attempt uses the same request id;
-// the daemon rejects mismatched reuse and replays an exact match.
+// ── Event-based RPC retry across a transient daemon reconnect ────────────────── Base
+// sendDaemonEphemeral() is deliberately "10s timeout, no retry" — the caller decides. But
+// durable *control* ops (send-text / wake-nudge, check-alive, spawn-availability) should NOT
+// hard-fail while the daemon WS is mid-reconnect (Fly deploy flap, 1006 churn, off-launchd
+// restart). The deadline is a caller-passed param with an event-based default — the op queues
+// and completes on the reconnect event. This wrapper waits (event-driven, not a busy-poll) for
+// the daemon to (re)register and retries, bounded by a total deadline. Every attempt uses the
+// same request id; the daemon rejects mismatched reuse and replays an exact match.
 const daemonReadyWaiters = new Map() // daemonKey -> Set<{ resolve, timer }>
 
 // Called when a daemon (re)registers — wakes anything waiting to retry an RPC to it.
@@ -1829,13 +1825,12 @@ function sendDaemonDurable(machineId, operation, params = {}, rpcOptions = {}) {
 }
 
 // Mirror-back is event-based and idempotent (same hash → same ref): use the
-// resilient sender so a daemon WS reconnect flap retries instead of throwing a
-// 10s timeout that masquerades as a failure. (Skip 7/22)
-// The durable sender retries across a reconnect — but only if an attempt ever
-// ENDS. `attemptTimeoutMs` defaults to null, so with no rpcOptions each attempt
-// waits forever, `isTransientRpcError` is never consulted, and the retry loop
-// never iterates. The resilience above was unreachable in exactly the case it was
-// written for.
+// resilient sender so a daemon WS reconnect flap retries instead of throwing a 10s
+// timeout that masquerades as a failure. The durable sender retries across a
+// reconnect — but only if an attempt ever ENDS. `attemptTimeoutMs` defaults to
+// null, so with no rpcOptions each attempt waits forever, `isTransientRpcError` is
+// never consulted, and the retry loop never iterates. The resilience above was
+// unreachable in exactly the case it was written for.
 //
 // 2026-08-17 is what that costs. The daemon received a mirror at 17:25:50, did the
 // whole job in two seconds, committed it, and logged `mirrored bregman@edc2989`.
@@ -2304,8 +2299,8 @@ const spawnLibrarian = new SpawnLibrarian({
     // changing the detector.
     console.warn(`[spawn-librarian] agent-wedged ${label} (${agent_id}): ${metadata.reason}`)
     // Wedged is convergent agent state — surface it via the agent-wedged event
-    // (consumed by the per-agent status line), NOT as a chat message. Posting it
-    // to chat spammed every idle recipient of a broadcast/fan-out delivery. (Skip 6/27)
+    // (consumed by the per-agent status line), NOT as a chat message. Posting it to
+    // chat spammed every idle recipient of a broadcast/fan-out delivery.
     broadcastEvent('agent-wedged', metadata)
     broadcastState(agent)
   },
@@ -2313,7 +2308,7 @@ const spawnLibrarian = new SpawnLibrarian({
     const label = agent.friendly_name || agent.id
     const metadata = { type: 'spawn_late_login', agentId: agent.id, agentLabel: label, ts: new Date().toISOString() }
     // Silence on success: a late-arriving spawn is still just a success. Surface it
-    // as state (event + roster), not a "it's now available" chat line. (Skip 7/22)
+    // as state (event + roster), not a "it's now available" chat line.
     broadcastEvent('spawn-late-login', metadata)
     broadcastState(agent)
   },
@@ -2328,7 +2323,6 @@ const mailboxLibrarian = new MailboxLibrarian({
     // "deadline exceeded → failed" chat at the requesting agent manufactures a
     // failure out of a timeout and disrupts that agent for nothing. Whether a
     // spawn is genuinely stuck belongs on a live status surface, not a chat push.
-    // (Skip 7/22)
     //
     // That ruling stands: this still does not fail the spawn, retract its task, or
     // push anything at the requester. It writes one line, because "not a failure"
@@ -2445,7 +2439,8 @@ function markDaemonPipeTouch() {
 // `turn_ended` row for subscribers.
 async function emitTurnEnded(agentId, startedAtMs) {
   if (!fleetStore || !agentId) return
-  // Only real agents have turns — skip humans/bots (Skip, todd, tlda, …).
+  // Only real agents have turns — skip humans/bots (the owner, todd,
+// tlda, …).
   const a = await fleetStore.getAgent?.(agentId)
   if (a?.human) return
   recordSourceEditTurnEnded(agentId)
@@ -2778,12 +2773,11 @@ function deliverSpawnMailboxCompletion(entry, status, detail) {
 //
 // Delivered only where the daemon refused or threw, which carries a real error
 // string. NOT for the login clock at the readiness settle: a timeout is not a
-// failure (Skip 7/22, reasoned out in the onExpire comment above), and that
-// decision is left exactly as it is.
-// A cap refusal names the box's own remedies (hibernate one, raise the cap)
-// and not the one that adds no load to it: a cloud machine, which the daemon
-// cannot name because cloud machines are server configuration. Callers on a
-// loaded Mini kept retrying the mint instead.
+// failure (reasoned out in the onExpire comment above), and that decision is left
+// exactly as it is. A cap refusal names the box's own remedies (hibernate one,
+// raise the cap) and not the one that adds no load to it: a cloud machine, which
+// the daemon cannot name because cloud machines are server configuration. Callers
+// on a loaded Mini kept retrying the mint instead.
 function cloudLaunchAlternative(reason) {
   if (!/refused: .*\bcap is \d+/.test(reason)) return ''
   const machines = Object.entries(serverRuntimeConfig.cloudMachines || {})
@@ -2850,17 +2844,17 @@ function deliverSpawnOutcomeFailure(entry, detail, pendingAgentId) {
 // stopped. So the caller was told an outcome would arrive and, for a timeout,
 // none ever did — three mints died that way on 08-13 alone.
 //
-// This does NOT reclassify it. Skip's 7/22 decision is that a timeout is not a
-// failure, and it stands: the wording says the agent has not answered, not that
-// the mint failed, and it does not go through deliverSpawnLaunchFailure. His
-// reasoning was against manufacturing a failure out of a deadline; it was never
-// a reason to leave a waiting caller with nothing. (The `onExpire` no-op that
-// carries that decision is a different path and is untouched.)
+// This does NOT reclassify it. A timeout is not a failure: the wording says the
+// agent has not answered, not that the mint failed, and it does not go through
+// deliverSpawnLaunchFailure. That rule is against manufacturing a failure out of
+// a deadline; it is no reason to leave a waiting caller with nothing. (The
+// `onExpire` no-op that carries that decision is a different path and is
+// untouched.)
 //
 // It carries the PANE. The notice firing with nothing actionable in it is the
 // defect this half closes: the launch did not work, the system does not know how
-// to fix it, and Skip's rule for exactly that case is to report what it has
-// rather than to name the failure and stop --
+// to fix it, and the rule for exactly that case is to report what it has rather
+// than to name the failure and stop --
 //
 //   "if the app doesn't know how to fix it, at least report the info it has so
 //    it's easy for the agent"
@@ -2916,10 +2910,10 @@ function deliverSpawnNoAnswer(entry, detail) {
 // request was refused: a `math` seat asked for `app-dev` on every mint for a day,
 // got `math` every time, and found out by watching four agents fail to commit.
 //
-// Delivered to the owner, not the server owner — a routine clamp is not Skip's
-// business, and the person who needs it is the one who asked. Fires only when the
-// granted profile differs from the requested one, so it is rare and always
-// actionable: the reason names which knob to reach for.
+// Delivered to the owner, not the server owner — a routine clamp is not the
+// owner's business, and the person who needs it is the one who asked. Fires only
+// when the granted profile differs from the requested one, so it is rare and
+// always actionable: the reason names which knob to reach for.
 function deliverSpawnPermissionClamp(entry, detail) {
   if (entry.kind !== 'spawn' || !entry.ownerId) return
   const clamp = detail?.permissionClamp
@@ -2997,11 +2991,10 @@ function withProjectLabel(labels, project) {
 // What death does, in one place.
 //
 // Five call sites held the identical pair -- `markDead` then a DEAD runtime
-// state -- and none of them stopped the agent's process. Skip's ruling,
-// 2026-10-03 (message 8895663, "lol yes" to "when an agent is killed, should
-// any process still running for it be stopped too? Today it isn't.") makes the
-// process part of what death means, so it belongs here rather than bolted onto
-// whichever site happens to be the one that killed something.
+// state -- and none of them stopped the agent's process. When an agent is
+// killed, any process still running for it is stopped too. The process is part
+// of what death means, so it belongs here rather than bolted onto whichever
+// site happens to be the one that killed something.
 //
 // The daemon is told, not asked: it owns machine-local process liveness, and
 // retirement is the server's fact about the identity. Telling it also closes
@@ -3445,11 +3438,10 @@ async function performSpawnRelay(caller, msg) {
     : null
   // What the agent will actually run as, not what the caller asked for.
   //
-  // This wrote `model` straight through, and a caller almost never names one --
-  // so the field was simply absent on most mints, and stayed absent, because
-  // the only other writer is a fill-only RPC. Skip: "we are not supposed to
-  // record the requested model, ie nothing for default ... we are supposed to
-  // record (by alias) the one used ... this field is not supposed to be blank."
+  // This wrote `model` straight through, and a caller almost never names one
+  // -- so the field was simply absent on most mints, and stayed absent, because
+  // the only other writer is a fill-only RPC. The model actually used is
+  // recorded, not the one requested, and this field is never blank.
   //
   // Measured before this changed: 752 of the 1,483 agents minted since the
   // daemon default moved had no model recorded, so it was still accumulating
@@ -3888,11 +3880,12 @@ if (fleetStore) {
   )
   // The server owner is created here rather than by a mint or a registration,
   // so this is its mint and its subscription belongs here too. Caught on the
-  // preview: Skip's own row came back with an empty subscription list, which
-  // once delivery is subscriptions and nothing else means he receives no chat
-  // at all. He is the one recipient for whom silence is least survivable, and
-  // he arrives by the one creation path that neither the daemon nor the browser
-  // owns. Insert-if-absent like every other, so he can still unsubscribe.
+  // preview: the owner's own row came back with an empty subscription list,
+  // which once delivery is subscriptions and nothing else means they receive no
+  // chat at all. The owner is the one recipient for whom silence is least
+  // survivable, and arrives by the one creation path that neither the daemon
+  // nor the browser owns. Insert-if-absent like every other, so they can still
+  // unsubscribe.
   await fleetStore.ensureSubscription?.({
     owner: SERVER_OWNER_ID,
     query: DEFAULT_SUBSCRIPTION_QUERY,
@@ -4966,8 +4959,8 @@ app.post('/api/voice/whisper/stop', async (req, res) => {
   }
 })
 
-// The deepgram bridge. Browser hits this when voice=deepgram is selected.
-// Deepgram is SDK-only (one implementation, Skip 6/19) — bin/deepgram-runtime/deepgram-sdk-bridge.mjs.
+// The deepgram bridge. Browser hits this when voice=deepgram is selected. Deepgram is SDK-only (one
+// implementation) — bin/deepgram-runtime/deepgram-sdk-bridge.mjs.
 //
 // ONE bridge, always, at the address `deepgramBridgeUrl` names: on testing, the
 // role's own `voice` listener on loopback. It is never this process's to
@@ -4976,27 +4969,21 @@ app.post('/api/voice/whisper/stop', async (req, res) => {
 // the app already lives by for a daemon on another machine (AGENTS.md,
 // "Multi-Machine Architecture").
 //
-// There used to be a second, LOCAL bridge that this process spawned on demand at
-// 127.0.0.1:8180, chosen whenever the remote address was unset. That choice existed
-// only to hot-swap between an on- and off-machine bridge while the off-machine one
-// was being proven, and it is not wanted (Skip: "strip. simplify"). It also made an
-// unset address indistinguishable from a missing feature: with no bridge URL,
-// /api/voice/backends fell through to "does THIS server hold a Deepgram key", which
-// silently dropped Deepgram out of Skip's picker with no error anywhere.
+// There used to be a second, LOCAL bridge that this process spawned on demand at 127.0.0.1:8180,
+// chosen whenever the remote address was unset. That choice existed only to hot-swap between an on-
+// and off-machine bridge while the off-machine one was being proven, and it is not wanted. It also
+// made an unset address indistinguishable from a missing feature: with no bridge URL,
+// /api/voice/backends fell through to "does THIS server hold a Deepgram key", which silently dropped
+// Deepgram out of the voice picker with no error anywhere.
 //
-// Two addresses remain, because two different processes reach the ONE bridge by two
-// different routes. Both are server.yaml keys, not environment variables: an
-// address that decides where Skip's audio goes belongs in the file you look at
-// when you want to know where Skip's audio goes.
-//   deepgramBridgeUrl — how THIS SERVER reaches it (testing:
-//                       ws://127.0.0.1:8180), used by the proxy.
-//                       Absent means Deepgram is not configured here.
-//   deepgramDirectUrl — how THE BROWSER reaches it (a tailnet name such as
-//                       wss://voice.<tailnet>.ts.net), handed to the client
-//                       so its audio socket does not terminate on this machine
-//                       and therefore does not die when this machine is
-//                       deployed. Absent means the browser uses the same-origin
-//                       proxy, which is the route that ships today.
+// Two addresses remain, because two different processes reach the ONE bridge by two different routes.
+// Both are server.yaml keys, not environment variables: an address that decides where a person's audio
+// goes belongs in the file you look at when you want to know that. deepgramBridgeUrl — how THIS SERVER
+// reaches it (testing: ws://127.0.0.1:8180), used by the proxy. Absent means Deepgram is not
+// configured here. deepgramDirectUrl — how THE BROWSER reaches it (a tailnet name such as
+// wss://voice.<tailnet>.ts.net), handed to the client so its audio socket does not terminate on this
+// machine and therefore does not die when this machine is deployed. Absent means the browser uses the
+// same-origin proxy, which is the route that ships today.
 const emailRuntimeConfig = (() => {
   const configured = serverRuntimeConfig.email
   if (!configured) return null
@@ -5170,9 +5157,9 @@ const CLIENT_PROFILE_FILE = join(homedir(), '.config', 'tlda', 'client-profile.j
 const evidenceLimits = clientEvidenceLimits(volumeBytes(CONFIG_DIR))
 const clientEvidence = createClientEvidenceStore({ baseDir: CONFIG_DIR, limits: evidenceLimits })
 clientEvidence.start()
-// Once a day, off-peak, the day's browser profiles are summarized into a digest
-// for the app lane; a summarized day's raw windows are then what the evidence
-// store prunes first (Skip, 2026-12-02: the profiles were generated and never used).
+// Once a day, off-peak, the day's browser profiles are summarized into a digest for
+// the app lane; a summarized day's raw windows are then what the evidence store
+// prunes first.
 const profileDigest = startProfileDigestSchedule({
   baseDir: CONFIG_DIR,
   repo: join(__dirname, '..'),
@@ -5262,9 +5249,9 @@ function appendClientLogEntry(entry) {
 }
 
 // KaTeX runtime errors, fanned in before emission. One card per page plus
-// error: the first report emits, repeats within the window are dropped. He is
-// addressed exactly as a build card is (subscribers, editedBy when set,
-// owner unconditionally) — his words: "same as builds."
+// error: the first report emits, repeats within the window are dropped. It is
+// addressed exactly as a build card is (subscribers, editedBy when set, owner
+// unconditionally).
 const KATEX_DEDUPE_WINDOW_MS = 24 * 60 * 60 * 1000
 const katexSeen = new Map()
 
@@ -5885,7 +5872,7 @@ app.get('/api/education/check/:agentId', async (req, res) => {
 
 // Manual dismiss — the one deliberate way past a sticky skill block. The agent
 // must give a reason; the dismissal is recorded (so the block lifts) and a card
-// is posted so Skip sees the skip and its justification.
+// is posted so the owner sees the skip and its justification.
 app.post('/api/education/dismiss/:agentId', async (req, res) => {
   const agentId = req.params.agentId
   const reason = (req.body?.reason || '').trim()
@@ -6858,11 +6845,11 @@ function docsProjectName(segment) {
  * an author thinks in — `lectures/chapter-sampling-with-replacement.qmd` — rather
  * than on the rendered path the build happens to choose.
  *
- * THIS IS A FALLBACK FOR THE APP BEING BROKEN, which is the only reason it exists:
- * "I designed for the app to fucking break. Cause all the evidence is that it does
- * fucking break." So it must not reach into anything the canvas needs. It reads one
- * JSON file off disk and redirects into plain file serving: no bundle, no viewer, no
- * room, no sync. A flip implemented inside the thing that breaks is not a fallback.
+ * THIS IS A FALLBACK FOR THE APP BEING BROKEN, which is the only reason it exists: the
+ * app does break sometimes. So it must not reach into anything the canvas needs. It
+ * reads one JSON file off disk and redirects into plain file serving: no bundle, no
+ * viewer, no room, no sync. A flip implemented inside the thing that breaks is not a
+ * fallback.
  *
  * It redirects rather than serving the bytes itself for a mechanical reason as well
  * as a reuse one: a rendered page references its assets relative to its own
@@ -8481,17 +8468,16 @@ server.on('upgrade', async (req, socket, head) => {
   // daemon and take down activity cards / terminal cards. Token rotation
   // affects new connections only — established daemons stay up.
   //
-  // /sync/ rooms are exempt because they carry their own gate:
-  // `roomAccessFor` below already decides for a caller with no identity
-  // at all — the book and its common layer stay open to the world, a student's
-  // layer is refused — so a Bearer [REDACTED] check here would not add a refusal,
-  // only keep the book's own readers out. Skip's ruling is anonymous
-  // admission: the unauthenticated reach the room gate, which grants them
-  // what the deployment's `anonymousGrant` says (at most read on the book
-  // unless the deployment grants write). The book-only scope lives in that
-  // verdict, not in a name check here — scoping this exemption by room name
-  // would duplicate the room parser (including its percent-encoding trap) to
-  // arrive at the same answer, and would keep enrolment-token carriers
+  // /sync/ rooms are exempt because they carry their own gate: `roomAccessFor`
+  // below already decides for a caller with no identity at all — the book and its
+  // common layer stay open to the world, a student's layer is refused — so a
+  // Bearer [REDACTED] check here would not add a refusal, only keep the book's
+  // own readers out. Admission is anonymous: the unauthenticated reach the room
+  // gate, which grants them what the deployment's `anonymousGrant` says (at most
+  // read on the book unless the deployment grants write). The book-only scope
+  // lives in that verdict, not in a name check here — scoping this exemption by
+  // room name would duplicate the room parser (including its percent-encoding
+  // trap) to arrive at the same answer, and would keep enrolment-token carriers
   // 401-blocked from their own layers.
   if (isTokenGatingEnabled() && !url.pathname.startsWith('/ws/fleet') && url.pathname !== '/ws/fleet-daemon' && !url.pathname.startsWith('/sync/')) {
     if (!resolveIdentity(extractToken(req))) {
@@ -8536,10 +8522,10 @@ server.on('upgrade', async (req, socket, head) => {
     // rather than by a decision. That is fine while every room is the same kind
     // of thing and stops being fine the moment one of them is a student's.
     //
-    // The book and its common layer stay open to the read link — Skip: "we just
-    // need to make sure acces to student jnfo is token gated" — so the only new
-    // refusal is on a student's own layer. A browser WebSocket cannot set
-    // headers, so the enrolment token arrives on the URL like the bearer one.
+    // The book and its common layer stay open to the read link, and access
+    // to student information is token gated, so the only new refusal is on a
+    // student's own layer. A browser WebSocket cannot set headers, so the
+    // enrolment token arrives on the URL like the bearer one.
     const classroomStore = app?.locals?.classroomStore
     // Identity, never a bearer level: a browser WebSocket cannot set headers,
     // so the per-person token arrives on the URL as `classroomToken`. The
@@ -9157,12 +9143,12 @@ async function requestWake(agentId, nudgeText = null, asker = null, traceId = nu
     // report every other channel-less agent gets, and the daemon chooses the
     // remedy.
     //
-    // WHAT THIS RETURN WAS DOING WRONG: selecting a remedy. The server's whole
-    // job on this path is to report a fact about its own socket and choose
+    // WHAT THIS RETURN WAS DOING WRONG: selecting a remedy. The server's
+    // whole job on this path is to report a fact about its own socket and choose
     // nothing -- docs/notifications-and-liveness.md, "No remedy selection by the
     // server" -- and returning here chose "do nothing" for 1,675 rows. Measured
     // 2026-09-12: 5 of 5 sampled pending shells were holding mail accepted and
-    // never announced, 18 messages, oldest eight days, three of them Skip's.
+    // never announced, 18 messages, oldest eight days.
     //
     // `last_seen` is the right clock for this ONE question and not for liveness:
     // the reserve-shell handler writes it at the moment the shell is reserved,
@@ -9820,8 +9806,8 @@ async function dispatchFleetWsMessage(ws, msg) {
           if (!holderLabels.includes('bot') || !holderLabels.includes(requestedName)) continue
           // Rotate the previous holder off the name; do not kill it. Claiming a
           // name is a naming operation, and the row being displaced may be a
-          // live bot. Skip: "the name rotation doesn't kill an agent — it wipes
-          // their name, but it doesn't kill them."
+          // live bot. Name rotation takes an agent's name away; it does not
+          // kill the agent.
           let rotated = null
           try { rotated = await fleetStore.allocateFreshFriendlyName(requestedName, { excludeId: holder.id }) } catch { rotated = null }
           console.log(`[register] rotating legacy bot row ${holder.id} off ${requestedName} → ${rotated || '(name cleared)'} so ${agentId} can claim it`)
@@ -9898,16 +9884,15 @@ async function dispatchFleetWsMessage(ws, msg) {
       }
       throw e
     }
-    // "It's Mint writes it to the database." The subscription is declared in
-    // daemon.yaml, read by the daemon — the machine that has the file — and sent
-    // with the reservation. From here the row is live and mutable: "then you can
-    // fucking change it at will."
+    // Mint writes the subscription to the database. The subscription is declared
+    // in daemon.yaml, read by the daemon — the machine that has the file — and
+    // sent with the reservation. From here the row is live and mutable.
     //
-    // Written when the ROW IS CREATED, which is what mint means — not only for
-    // spawn shells. A human registers through this same handler and never
-    // reserves a shell, so gating on the reservation left Skip's own row with no
-    // subscription and therefore no chat: caught on the preview, where his agent
-    // came back with an empty list.
+    // Written when the ROW IS CREATED, which is what mint means — not only
+    // for spawn shells. A human registers through this same handler and never
+    // reserves a shell, so gating on the reservation left the owner's own row
+    // with no subscription and therefore no chat: caught on the preview, where
+    // their agent came back with an empty list.
     //
     // Creation-only is also what keeps it a mint rather than a reconcile. An
     // agent that unsubscribes stays unsubscribed through every subsequent wake
@@ -9974,8 +9959,7 @@ async function dispatchFleetWsMessage(ws, msg) {
   // - humans attach by `name`
   // Neither form creates a new identity.
   //
-  // Identity here is SPECIFIED — read scratch/daemon-mint-sift.md (Skip,
-  // 2026-07-24) before changing it. A mint id and a fleet id are different
+  // Identity here is SPECIFIED. A mint id and a fleet id are different
   // things, and `fleet_id` is an optional fact that arrives asynchronously,
   // so "no fleet id yet" is a normal state and not an error to design around.
   if (type === 'login') {
@@ -10358,14 +10342,14 @@ async function dispatchFleetWsMessage(ws, msg) {
       // worker query. Silent truncation breaks old clients' continuation tests.
       msg.limit = fleetSearchLimit(msg.limit)
       // `type:` names the KIND of result, the same on every surface that sends
-      // here. `type:agent` is answered below with identity rows. A task is
-      // the events that record it -- its delegation, updates, reports and
+      // here. `type:agent` is answered below with identity rows. A task is the
+      // events that record it -- its delegation, updates, reports and
       // completion -- answered one row per task. A document is document
       // content and nothing from the event store. A message event type
       // (`type:chat`, `type:delegate`, ...) is that event type, as before.
       // Before this, `type:task` and `type:document` were compared to an
-      // event's own type, which is never `task` and never `document`, so
-      // both answered with nothing (diagnosis chat#10466576).
+      // event's own type, which is never `task` and never `document`, so both
+      // answered with nothing.
       const resultKind = msg.eventType === 'task' || msg.eventType === 'document' ? msg.eventType : null
       if (resultKind === 'task') {
         msg.eventTypes = SEARCH_RESULT_KINDS.task
@@ -10602,9 +10586,9 @@ async function dispatchFleetWsMessage(ws, msg) {
         // rows naming neither, and narrowing to {a} drops them. Left as it is
         // because removing the narrowing turns a filter that matches little
         // into a scan of the whole window on the events table (19.7 GB and
-        // 5,515,168 rows on 2026-09-19; 13.09 GB on 2026-09-12), and a
-        // negated agent term is rare where a slow read on Skip's box is not.
-        // The compiled predicate above bounds everything else.
+        // 5,515,168 rows on 2026-09-19; 13.09 GB on 2026-09-12), and a negated
+        // agent term is rare where a slow read on a busy box is not. The
+        // compiled predicate above bounds everything else.
         const ids = [...await collectPrefilterIds(messageFilter)]
         if (ids.length) searchAgent = ids
       }
@@ -10745,8 +10729,8 @@ async function dispatchFleetWsMessage(ws, msg) {
         // A word that names no agent is ordinary search text — adding it to
         // `unresolvedNames` made `searchFleet(..., { throwOnError: true })` in
         // the Search panel reject every text search with `Unknown conversation
-        // names: ...` (chat#10504635). Near-miss filter keys (`sinse:30m`) are
-        // already refused at parse time by `nearestFilterKey`.
+        // names: ...`. Near-miss filter keys (`sinse:30m`) are already refused
+        // at parse time by `nearestFilterKey`.
         const ids = [...new Set(spans.map(span => span.id))]
         naturalResolvedIds = ids
         if (ids.length) {
@@ -11084,15 +11068,15 @@ async function dispatchFleetWsMessage(ws, msg) {
 
     // An amend notifies. It used to insert silently and broadcast, so the only
     // thing that ever moved was the version stepper on a message already sitting
-    // in the scrollback — nothing arrived, nothing badged, no inbox changed. An
-    // agent answered Skip that way at 06:10:41 on 2026-08-22 and he spent the
-    // next twenty minutes believing it had not replied.
+    // in the scrollback — nothing arrived, nothing badged, no inbox changed. A
+    // person answered that way can spend twenty minutes believing the agent has
+    // not replied.
     //
-    // There is no read-state condition on this and there cannot be: nothing in
-    // this app records whether a message was read, so "notify only if they had
-    // already read it" is unimplementable. Skip: "nobody know if iv e read a
-    // fucking message". A typo fix costing one notification is nothing next to
-    // an answer costing twenty minutes of silence.
+    // There is no read-state condition on this and there cannot be: nothing
+    // in this app records whether a message was read, so "notify only if they
+    // had already read it" is unimplementable. A typo fix costing one
+    // notification is nothing next to an answer costing twenty minutes of
+    // silence.
     //
     // Delivery is decided by the same machinery a chat uses, not a second path
     // beside it — so an agent that has set its own subscription to `hold` stays
@@ -11327,10 +11311,10 @@ async function dispatchFleetWsMessage(ws, msg) {
     const chatReminder = senderAgent?.metadata?.chatReminder || undefined
     const warnings = await chatAdvisories(from, senderAgent, msg)
     // Stamp the human sender's physical machine onto the message context so any
-    // agent can see what machine Skip is on without inferring from Tailscale.
-    // Resolved server-side from the connection's tailnet IP; fail-visible (omit
-    // when unknown — never a wrong machine). Folded into context so it renders
-    // next to the doc/page chip.
+    // agent can see what machine the person is on without inferring from
+    // Tailscale. Resolved server-side from the connection's tailnet IP;
+    // fail-visible (omit when unknown — never a wrong machine). Folded into
+    // context so it renders next to the doc/page chip.
     let outContext = context
     if (senderAgent?.human) {
       const machine = resolveMachine(ws?._fwdFor || ws?._remoteAddr)
@@ -11442,7 +11426,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         // ONLY while it is still starting. Past its deadline a shell is an
         // unreachable agent, and blocking here is what made 1,675 rows accept
         // mail that was never announced -- measured 2026-09-12, 5 of 5 sampled
-        // holding it, oldest eight days, three of them Skip's.
+        // holding it, oldest eight days.
         //
         // THIS is the gate that governs a chat send, not the matching branch in
         // `requestWake`: a block nulls `deliveryDecision`, and the wake loop
@@ -11692,10 +11676,10 @@ async function dispatchFleetWsMessage(ws, msg) {
       applyEmailPolicyDelivery({ service: emailNotifications, decision: r.deliveryDecision, eventId, recipientId: r.to, senderId: from })
     }
     // Observers: an agent whose subscription matched mail not addressed to it.
-    // Same rule as the addressed (Skip, 2026-10-24: "notify on subscription ...
-    // sleep is transparent"): notified as its subscription's policy says, and a
-    // sleeping observer is woken by that notification like anyone else. One
-    // notification per observer, whichever of its subscriptions matched first.
+    // Same rule as the addressed (sleep is transparent): notified as its
+    // subscription's policy says, and a sleeping observer is woken by that
+    // notification like anyone else. One notification per observer, whichever
+    // of its subscriptions matched first.
     const observersNotified = new Set()
     for (const observed of subscriptionDeliveriesAll) {
       if (observed.recipient === from || recipients.includes(observed.recipient) || observersNotified.has(observed.recipient)) continue
@@ -11807,9 +11791,9 @@ async function dispatchFleetWsMessage(ws, msg) {
       if (updated) broadcastEvent('event-update', { id: eventId, metadata_patch: updated })
     }
 
-    // Plan mode approval routing: if Skip sends an affirmative/negative and
-    // there's a pending plan approval for the targeted agent (or any agent),
-    // route the keystroke to the agent's tmux pane.
+    // Plan mode approval routing: if the owner sends an affirmative/negative
+    // and there's a pending plan approval for the targeted agent (or any
+    // agent), route the keystroke to the agent's tmux pane.
     if (type === 'chat' && from === SERVER_OWNER_ID && pendingPlanApprovals.size > 0) {
       const key = matchApprovalResponse(text)
       if (key) {
@@ -12365,12 +12349,11 @@ async function dispatchFleetWsMessage(ws, msg) {
       // status batch establishes the parent's liveness and reconciles them from
       // it, with provenance.
       //
-      // The event names who asked. Every browser and agent kill arrives here
-      // over a logged-in connection, and until 2026-11-10 the event was
-      // stamped with the server's own identity, so the chat card said the
-      // server (dhirsh3 on the iMac) had killed an agent a collaborator had
-      // killed by accident, and nobody could tell from the record. Skip:
-      // "that's stupid". The operation ledger already held the sender; the
+      // The event names who asked. Every browser and agent kill arrives
+      // here over a logged-in connection, and the event used to be stamped with
+      // the server's own identity, so the chat card said the server had killed
+      // an agent a collaborator had killed by accident, and nobody could tell
+      // from the record. The operation ledger already held the sender; the
       // event now does too.
       const requester = ws._tldaAgentId || null
       const killEvent = {
@@ -12819,8 +12802,8 @@ async function dispatchFleetWsMessage(ws, msg) {
     // Reads are deliberately not gated. The authorization fence is a small
     // coordination friction in the MCP layer, not a security boundary — see the
     // authorization gate section in AGENTS.md. This read was previously limited to
-    // self-or-delegator, which made it unusable from Skip's own browser. Do not
-    // reintroduce a gate here.
+    // self-or-delegator, which made it unusable from a person's own browser. Do
+    // not reintroduce a gate here.
     const { caller: callerQuery, target: targetQuery } = msg
     if (!callerQuery) { error('missing caller'); return }
     const target = await fleetStore.findAgent?.(targetQuery || callerQuery)
@@ -12829,7 +12812,7 @@ async function dispatchFleetWsMessage(ws, msg) {
     // first, then held rows. Answering with stored rows alone told an agent it had
     // "No subscriptions" while the floor was delivering to it perfectly well —
     // which is the precise lie this feature exists to remove, just on the agent's
-    // surface rather than Skip's. One question, one answer, both surfaces.
+    // surface rather than the person's. One question, one answer, both surfaces.
     const held = (await fleetStore.getSubscriptionsByOwner(target.id)) || []
     reply(agentWithSubscriptions(target, { [target.id]: held }).subscriptions)
     return
@@ -12839,8 +12822,9 @@ async function dispatchFleetWsMessage(ws, msg) {
   // subscription surface always implied and never had: you could add a row and
   // delete a row, and a mandatory row can be neither — the delete trigger says
   // "set its policy to hold instead" and there was nothing that set a policy.
-  // Skip asked to stop being notified about everyone else's mail; `to:me` is
-  // mandatory, so until now the answer was that it could not be done.
+  // Someone who wants to stop being notified needs a policy they can set;
+  // `to:me` is mandatory, so until now the answer was that it could not be
+  // done.
   if (type === 'subscription-policy') {
     const { caller: callerQuery, subscription_id: subscriptionId, notification_policy: policy } = msg
     if (!callerQuery || !subscriptionId || !policy) { error('missing caller, subscription_id, or notification_policy'); return }
@@ -14354,7 +14338,7 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
   // announced by the daemon on every reconnect, durably and in order, into a
   // server that had dropped its handler in 38f49a8b6 — with green tests either
   // side asserting the daemon still sent it. Nothing anywhere said so, and an
-  // agent Skip needed could not be reanimated because of it.
+  // agent someone needed could not be reanimated because of it.
   //
   // Once per type per process: enough to see it, never enough to flood.
   if (!_unknownDaemonMessageTypes.has(type)) {

@@ -281,9 +281,7 @@ html[data-theme="dark"] .LoadingScreen {
 
 /* The box the chat sits in: a size and a centre, and nothing else. The panel
    draws its own border and background, so the ones that used to be here were the
-   old chat's box left standing around the new one. Skip, 2026-08-25: "the old
-   shitty one's box is thill there. can we get this centered like the old one was
-   and get rid of that old box?" */
+   old chat's box left standing around the new one. */
 .index-top-chat {
   width: min(860px, 100%);
   height: 260px;
@@ -417,22 +415,20 @@ body.index-chat-phone-maximized #voice-hud {
     padding: 1rem;
   }
 
-  /* Skip, 2026-09-12, on the index chat from his phone: "maybe cojld be made
-     taller say like almost fullscreen on my phone but not so fillscreen you cant
-     see there is stuff below ir. 4/5?" — the 4/5 is his, and so is the reason for
-     the remaining fifth: the projects below have to stay visible, so you can see
-     the page continues. It was 236px here, which is SMALLER than the 260px it
-     gets on a desktop; that is what he meant by "a bit small".
+  /* The index chat on a phone is almost full screen,
+     at 4/5 of the height. The remaining fifth is there so you can see that the
+     page continues with the projects below. It was 236px here, which is SMALLER
+     than the 260px it gets on a desktop.
 
-     He also put it next to the app's phone layout: "wed use the same shape but
-     higer" — that layout's chat is `viewport.h - 108` (80px of it reserved above
-     for TOC buttons, which the index does not have), so ~87% of the screen. 4/5
-     is a little under that and it is the number he gave.
+     The app's phone layout is close to this: its chat is `viewport.h - 108`
+     (80px of it reserved above for TOC buttons, which the index does not have),
+     so ~87% of the screen. 4/5 is a little under that and leaves more of the page
+     visible.
 
      dvh, not vh: on iOS `vh` measures the chrome-HIDDEN viewport, so 80vh
-     overflows while the address bar is showing and eats exactly the strip he
-     asked to keep. This is the only dvh in the tree — it is here because the
-     requirement is specifically about what remains visible. */
+     overflows while the address bar is showing and eats exactly the strip this
+     keeps. This is the only dvh in the tree — it is here because the requirement
+     is specifically about what remains visible. */
   .index-top-chat {
     height: 80dvh;
     margin-bottom: 14px;
@@ -866,14 +862,13 @@ del [data-md-core] .katex-html > .base::after {
 
 /* A fraction bar must never be thin enough to round away.
    KaTeX draws every horizontal rule as `border-bottom-width: 0.04em`. Measured
-   on Skip's display: 0.4545 CSS px against devicePixelRatio 2.2, which is
+   on a real display: 0.4545 CSS px against devicePixelRatio 2.2, which is
    exactly 1.0 device pixels. A one-device-pixel border sitting at a fractional
    offset rounds to 1 or to 0 depending on where it lands, so the bar is drawn
    or not drawn according to scroll position -- stable while the view is still,
-   flipping when it moves. He read `\frac{\pi_i^2}{1-\pi_i}` as a stacked array
-   because the bar was not there, and concluded his own paper assumed something
-   it does not.
-   A floor of 1 CSS px is above the rounding threshold at every device ratio, so
+   flipping when it moves. A reader can take `\frac{\pi_i^2}{1-\pi_i}` for a
+   stacked array when the bar is not there, and misread what a paper assumes. A
+   floor of 1 CSS px is above the rounding threshold at every device ratio, so
    the bar always has at least one whole pixel to occupy. KaTeX writes
    `style="border-bottom-width:0.04em;"` inline on `.frac-line`, so `!important`
    is required or the inline style overrides this rule on every fraction. */

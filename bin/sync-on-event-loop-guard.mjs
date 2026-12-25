@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // Nothing synchronous belongs on the server's event loop.
 //
-// Skip: "nothing fucking synchronous should be on the fucking event loop."
+// Nothing synchronous belongs on the event loop.
 //
 // Not a style rule. On 2026-07-25 the server froze for 1.2-2.0s at a time and
-// Skip could not get a sentence transcribed. Cause: `execFileSync('git', ...)`
-// in the task-doc materializer -- one subprocess per task, ~47ms of dead event
-// loop each. A second copy sat in the artifact materializer. The server is
-// single-threaded: while a sync call runs, every browser, every agent, and
-// Skip's voice relay get nothing.
+// nobody could get a sentence transcribed. Cause: `execFileSync('git', ...)` in
+// the task-doc materializer -- one subprocess per task, ~47ms of dead event loop
+// each. A second copy sat in the artifact materializer. The server is
+// single-threaded: while a sync call runs, every browser, every agent, and the
+// voice relay get nothing.
 //
 // SCOPE, and why it is narrow.
 //
@@ -74,9 +74,8 @@ const BUDGET = {
   // over budget anywhere else — the guard passes overall — so it did not
   // simply relocate into an unbudgeted file.
   'server/lib/source-lifecycle.mjs': 0,
-  // Skip, 2026-07-25, on outline: "maybe it would be cool if it were used at
-  // some point, but for now, I don't know." Undecided, not on a hot path.
-  // Excluded rather than forced into a decision nobody asked for.
+  // Outline: undecided, not on a hot path. Excluded rather than forced into
+  // a decision nobody asked for.
   'server/lib/outline/outline.mjs': 1,
   // `git` in the source room's Yjs participant, added 2026-08-12 in 606d64ae5.
   // It went in after this guard landed and was never budgeted, so `npm run lint`

@@ -159,8 +159,8 @@ export async function emitAcceptedSourceEdit({ project, revision, previous }, em
 /**
  * Put what just built in front of the preview, on the box that built it.
  *
- * This is the step that makes the loop a loop: Skip edits a page, the build
- * runs where it already runs, and the page is at the preview URL without him
+ * This is the step that makes the loop a loop: the author edits a page, the
+ * build runs where it already runs, and the page is at the preview URL without
  * typing anything. Everything before this exists so that a copy can be made;
  * this is what makes one without being asked.
  *
@@ -447,21 +447,17 @@ function restoreAside(live, held) {
 // The comparison is against what is on disk at swap time, never against what
 // the seed carried: the seed being stale IS the bug.
 //
-// THE LIVE TREES MOVE; THEY ARE NOT COPIED. The swap moves the live output
-// aside, renames this build's own new trees into its `_assets`, and renames
-// that whole `_assets` into the staged output, replacing the seed's copies of
-// the same immutable trees: one rename, whatever is held. Cloning each held
-// tree instead cost 4.3 s at Skip's deck's 309 trees, and deleting the old
-// output's copies another 0.5 s, on a deck that held 289 in its busiest day.
-// TRANSACTION_ASSETS records the move before it happens, so a rollback or a
-// crash puts `_assets` back into the old output before restoring it.
+// THE LIVE TREES MOVE; THEY ARE NOT COPIED. The swap moves the live output aside, renames this build's
+// own new trees into its `_assets`, and renames that whole `_assets` into the staged output, replacing
+// the seed's copies of the same immutable trees: one rename, whatever is held. Cloning each held tree
+// instead cost 4.3 s on a deck with 309 trees, and deleting the old output's copies another 0.5 s, on a
+// deck that held 289 in its busiest day. TRANSACTION_ASSETS records the move before it happens, so a
+// rollback or a crash puts `_assets` back into the old output before restoring it.
 //
-// ONLY THE TREES THAT CAN STILL BE ASKED FOR, FOR A DAY. This used to carry
-// every live entry the staged tree lacked, and the link phase assembles output
-// without superseded trees (book-link.mjs), so nothing was ever dropped:
-// measured on testing 22-25 October, Skip's deck carried 305 trees, one clone
-// each, and its publish grew about 18 ms per tree, 1.4 s at under 50 and 6.8 s
-// at 300.
+// ONLY THE TREES THAT CAN STILL BE ASKED FOR, FOR A DAY. This used to carry every live entry the staged
+// tree lacked, and the link phase assembles output without superseded trees (book-link.mjs), so nothing
+// was ever dropped: measured on testing 22-25 October, one deck carried 305 trees, one clone each, and
+// its publish grew about 18 ms per tree, 1.4 s at under 50 and 6.8 s at 300.
 //
 // A live tree the new output does not serve is carried for 24 hours, by the
 // server's wall clock, from the first publish that found it unserved, so a tab still open on an old build
@@ -2292,10 +2288,9 @@ function dispatcher() { return activeDispatcher || initBuildDispatcher() }
  * Not a wire change, and not the project record. Both admission routes derive
  * the proposal entirely from its ref name, so there is no field to carry a path
  * list; and a field on the project record is GLOBAL ACROSS BRANCHES, which
- * cannot express Skip's model at all -- *"Git owns relationships between
- * roots"*, branch per chapter, one root live on each. My first attempt put it
- * there and reintroduced the mutable-current-state hazard the revision snapshot
- * exists to remove; sane-book-consultant stopped it.
+ * cannot express the model at all -- git owns the relationships between roots,
+ * with a branch per chapter andone root live on each. Putting it there brings
+ * back the mutable-current-state hazard the revision snapshot exists to remove.
  *
  * So the declaration is `tlda.liveRoots` in the project's `_quarto.yml`, read
  * AT THE REVISION. That makes it per-branch and revision-bound by
@@ -2323,9 +2318,9 @@ function dispatcher() { return activeDispatcher || initBuildDispatcher() }
  * reintroduce a cost of that kind, and a single blob read is the cheapest thing
  * that can answer the question.
  *
- * And it keeps the capability with Skip rather than with an agent: he edits a
- * committed file in the repo he is already working in, and the next proposal
- * carries it. No command, no API call, no agent in the path.
+ * And it keeps the capability with the author rather than with an agent: they
+ * edit a committed file in the repo they are already working in, and the next
+ * proposal carries it. No command, no API call, no agent in the path.
  */
 export async function liveRootsDeclaredAt(project, revision) {
   if (!revision) return null
@@ -2372,7 +2367,7 @@ export async function liveRootsDeclaredAt(project, revision) {
   // ABSENT AND EMPTY ARE DIFFERENT. Absent means this project does not use live
   // roots, nothing is recorded, and every format that builds one root keeps its
   // existing path untouched. An empty list is a branch with nothing live --
-  // real in Skip's model, compiles nothing, still links.
+  // real in this model, compiles nothing, still links.
   if (declared === undefined || declared === null) return null
   if (!Array.isArray(declared) || declared.some(root => typeof root !== 'string' || !root.trim())) {
     throw new Error(
@@ -2535,10 +2530,10 @@ async function recordDisposition(job, state, result = null, sinks = SINKS) {
 /**
  * Admit one revision as one build. Every format, no exceptions.
  *
- * Skip's build model, 2026-10-03: the queue is *"literally the same fucking
- * queue"*, a row is a *"full project build"*, and admission does not select
- * documents — *"TLDA builds the root that changed. Nothing else"*, decided by
- * the build, which is the only thing holding the tree it needs to decide.
+ * The build model: there is one queue, a row is a full project build, and
+ * admission does not select documents. Only the root that changed is built,
+ * decided by the build, which is the only thing holding the tree it needs to
+ * decide.
  *
  * WHAT THIS REPLACES, because the deletion is the point. Admission used to
  * emit one row per implicated document plus a scope row, and decide which
@@ -2556,10 +2551,9 @@ async function recordDisposition(job, state, result = null, sinks = SINKS) {
 /**
  * Admit one revision as one build. Every format, no exceptions.
  *
- * Skip's build model, 2026-10-03: the queue is *"literally the same fucking
- * queue"*, a row is a *"full project build"*, and admission does not select
- * documents — *"TLDA builds the root that changed. Nothing else"*, decided by
- * the build.
+ * The build model: there is one queue, a row is a full project build, and
+ * admission does not select documents. Only the root that changed is built,
+ * decided by the build.
  *
  * WHAT THIS REPLACES. Admission used to emit one row per implicated document
  * plus a scope row, deciding which documents were implicated by materializing

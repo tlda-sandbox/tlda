@@ -5,14 +5,12 @@ import { outputDir } from './project-store.mjs'
 import { otherTexRootPaths } from './document-columns.mjs'
 
 /**
- * A project is a set of peer documents, and each builds with its own format's
- * adapter inside the one project build (Skip, 2026-12-01: "yes thank you each
- * document"; "i thought we didnt have main documents"). One root format owns
- * the build and its manifest (buildFormatOf); this module builds
- * the roots of the other formats beside them -- today TeX roots, a TeX paper
- * beside a deck -- through the same compile phase a LaTeX project's own build
- * runs, and one completion for the whole build. Markdown and Lean roots need
- * no build: they are served from source.
+ * A project is a set of peer documents, and each builds with its own format's adapter
+ * inside the one project build. One root format owns the build and its manifest
+ * (buildFormatOf); this module builds the roots of the other formats beside them --
+ * today TeX roots, a TeX paper beside a deck -- through the same compile phase a LaTeX
+ * project's own build runs, and one completion for the whole build. Markdown and Lean
+ * roots need no build: they are served from source.
  *
  * Their outputs are texBase-prefixed files in the project's output, where the
  * live page renderer looks. The owning format's adapter may clear the output (a Quarto

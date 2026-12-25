@@ -92,17 +92,15 @@ function statementArgs(params) {
   return Array.isArray(params) ? params : [params];
 }
 
-// Newest first, bucketed to the MINUTE — Skip's design, from the screen rather
-// than from a profile:
+// Newest first, bucketed to the MINUTE:
 //
-//   "the sort should be on what the active row actually shows — basically in
-//    minute increments... that way if agents are active they're not always
-//    jumping around in the list."
+//   sort on what the active row shows, in minute increments, so that rows of
+//    active agents do not keep jumping around in the list.
 //
 // The agents panel displays minutes, so ordering on milliseconds sorts on
 // precision the user cannot see. Every heartbeat rewrote a timestamp, changed
-// the order, and moved rows under him. Bucketing to the displayed granularity
-// means a row only moves when what it *shows* has changed.
+// the order, and moved rows under the reader. Bucketing to the displayed
+// granularity means a row only moves when what it *shows* has changed.
 //
 // So this is a CORRECTNESS fix before it is a speed one, in two ways. The old
 // comparator also mapped every missing or unparseable timestamp to 0 via
@@ -768,8 +766,7 @@ export class FleetStore {
 
       -- Wiretaps: persistent message subscriptions.
       --
-      -- Skip, 2026-08-19 05:40 EDT, on unsubscribing: "Oh, that's interesting.
-      -- Yeah. Unsubscribing should mark". So ending one sets ended_at and the
+      -- Unsubscribing marks the row rather than deleting it: ending one sets ended_at and the
       -- row stays -- the filter query has no other copy anywhere, and neither
       -- does the fact that the subscription ever existed. ended_at IS NULL means
       -- live, and every read below says so.
@@ -1027,13 +1024,13 @@ export class FleetStore {
     // live, 2026-09-12: 12,292 of the 22,770 remaining live subscriptions were
     // exactly that, over half, every one of them walked on every event.
     //
-    // Skip, 2026-09-12: "mandatory subscriptions have to be endable at death.
-    // that constraint is also expressable yes?" It is, and it belongs here
-    // rather than in application code for the same reason the singleton-name
-    // index does -- a check beside the schema drifts from it, and the schema is
-    // the one that wins. It has to be a trigger rather than a CHECK on two
-    // counts: CHECK cannot hold a subquery, so it cannot see the owner's row at
-    // all, and it cannot see the old-to-new transition, which is the rule.
+    // Mandatory subscriptions have to be endable at death. That constraint
+    // belongs here rather than in application code for the same reason the
+    // singleton-name index does -- a check beside the schema drifts from it, and
+    // the schema is the one that wins. It has to be a trigger rather than a
+    // CHECK on two counts: CHECK cannot hold a subquery, so it cannot see the
+    // owner's row at all, and it cannot see the old-to-new transition, which is
+    // the rule.
     //
     // This also repaired `markDead`, which ends an agent's subscriptions in one
     // transaction: before this, the first mandatory row aborted the whole
@@ -1047,8 +1044,7 @@ export class FleetStore {
         SELECT RAISE(ABORT, 'mandatory subscription cannot be removed while its owner is alive — subscription(operation: "policy", id, policy: "hold") instead');
       END;
     `);
-    // No subscription and no wiretap is live for a dead agent. Skip, 2026-09-12:
-    // "shall we also add a check that no sub is live for a dead agent?"
+    // No subscription and no wiretap is live for a dead agent.
     //
     // It lives on `agents` rather than inside `markDead` so that the invariant
     // holds for every writer that sets the flag, not for the one code path that
@@ -1223,9 +1219,8 @@ export class FleetStore {
     if (dupes.length > 0) {
       // A name collision RENAMES the loser. It does not kill it.
       //
-      // Skip: "Nothing should kill an agent, ever, other than a manual
-      // operation" and "the name rotation doesn't kill an agent — it wipes
-      // their name, but it doesn't kill them."
+      // Nothing kills an agent except a manual operation. Name rotation
+      // takes an agent's name away; it does not kill the agent.
       //
       // This used to mark every duplicate `dead = 1`, ordered by `last_seen`,
       // so the quieter of two live agents was killed at startup for the crime
@@ -1598,16 +1593,12 @@ export class FleetStore {
     `);
 
     // A label carries one property of its own: whether it is a SINGLETON — a
-    // label at most one living agent may hold. Skip, 2026-09-01 03:55 EDT:
+    // label at most one living agent may hold.
     //
-    //   labels should be, at creation time, marked singleton or not
-    //   like we alreayd have the mechanism for friendlynames
-    //   then firendlynames would just be like, effetively singleton labels
-    //   but i'm thinking like on-call
-    //   perhaps we don't want multiple on-call agents
-    //   so if you try to apply on-call
-    //   and someone has it, you get an error telling you that like, if you
-    //   really mean it, strip it and then apply it
+    //   a label is marked singleton or not when it is created. Friendly
+    //   names already work this way. The case is a label like on-call, which
+    //   should not have two holders: applying it when someone has it is an
+    //   error that says to strip it first and then apply it.
     //
     // This table is NOT a cache over events, and that is deliberate. Which
     // agents hold a label is folded from labeling events; whether the label is
@@ -1633,10 +1624,8 @@ export class FleetStore {
         ON label_definitions(label) WHERE singleton = 1;
     `);
 
-    // Skip, 2026-09-01 03:59 EDT: "prob even if like singleton is like an
-    // on-creation-time property like; we should like make on-call singleton as
-    // a migration or wahtever / obvs". `on-call` predates the property, so it
-    // cannot acquire it at creation time; this is that migration.
+    // `on-call` predates the property, so it cannot acquire it at creation
+    // time; this is that migration.
     //
     // It declares the rule and touches nobody's labels. If several living
     // agents hold `on-call` right now they keep it — nothing here deletes a
@@ -1750,30 +1739,27 @@ export class FleetStore {
     // `recipients` is both the recipient set and the durable inbox-delivery
     // state. Read through that projection only: callers cannot use this as a
     // general event-history query, and the bounded join runs inside the store
-    // worker.
-    // Newest unread first, then reversed by the caller so the page still reads
-    // OLDEST FIRST, and this is not a preference. Skip, 2026-08-09:
-    // "this is how agents read my messages" / "If they're reading them out of
-    // order, they're gonna be fucking confused we won't be able to work
-    // together."
+    // worker. Newest unread first, then reversed by the caller so the page
+    // still reads OLDEST FIRST, and this is not a preference. An agent that
+    // reads a person's messages out of order gets confused, and the two cannot
+    // work together.
     //
     // The mechanism, which is why the obvious improvement is wrong. Reading
     // acks the page, so the next call returns the next unacked page. Order this
     // DESC and a behind agent reads in reverse blocks -- with 12 unread and a
-    // page of 4 it sees 9,10,11,12 then 5,6,7,8 then 1,2,3,4. He dictates in
-    // bursts, eighteen messages in twenty-five minutes on the night this was
-    // written, so that is his argument served backwards. Chronological within a
-    // page does not save it; the blocks themselves march backwards.
+    // page of 4 it sees 9,10,11,12 then 5,6,7,8 then 1,2,3,4. A person who
+    // dictates sends in bursts, so that is their argument served backwards.
+    // Chronological within a page does not save it; the blocks themselves march
+    // backwards.
     //
     // ASC has no such failure at any backlog depth. This was briefly changed to
     // `r.timestamp DESC` for the recency argument below and changed straight
     // back. Do not do it again to `default`.
     //
-    // The recency argument is real and belongs in its OWN named view: of 518
-    // times an agent left its inbox for history, 509 (98.3%) asked with a
-    // `since:` bound. Skip's answer to that was "then have a view that you
-    // don't have to read to the end" -- a view, not a change to what every
-    // agent gets by default.
+    // The recency argument is real and belongs in its OWN named view: of
+    // 518 times an agent left its inbox for history, 509 (98.3%) asked with a
+    // `since:` bound. The answer is a view that does not have to be read to the
+    // end -- a view, not a change to what every agent gets by default.
     //
     // Ordered on `r.timestamp` rather than the joined `e.timestamp` so it can
     // walk idx_recipients_agent_ts; the two carry the same value, and delivery
@@ -2316,8 +2302,8 @@ export class FleetStore {
     // `amend` is in this set because an amend is the message its recipients are
     // now reading. Excluded here, an amend could never be unread for anyone, so
     // it never appeared in an inbox and nothing could notify on it — an agent
-    // that answered Skip by amending its own earlier message left his screen
-    // unchanged and his inbox empty while it sat there having answered. Callers
+    // that answered a person by amending its own earlier message left their screen
+    // unchanged and their inbox empty while it sat there having answered. Callers
     // that amend for a reason other than a new body — attachment
     // materialization, which re-emits the same text — pass `unread: false` and
     // stay silent.
@@ -2688,10 +2674,11 @@ export class FleetStore {
     // operation whose row was never written. Replay is an optimisation; losing
     // it for a handful of bulk reads costs one repeated query.
     //
-    // The marker goes in the payload rather than in terminal_kind because that
-    // column has a CHECK constraint (`terminal_kind IN ('result','error')`), and
-    // widening a CHECK in SQLite means rebuilding the table — a 28 GB rewrite on
-    // Skip's live database to fix a problem about disk space.
+    // The marker goes in the payload rather than in terminal_kind because
+    // that column has a CHECK constraint (`terminal_kind IN
+    // ('result','error')`), and widening a CHECK in SQLite means rebuilding the
+    // table — a 28 GB rewrite on the live database to fix a problem about disk
+    // space.
     //
     // Why this exists: on 2026-07-25 this table was 28.6 GB of a 40 GB volume
     // with ~7 hours of headroom, and 21.95 GB of that was 3,776 `store-agents`
@@ -3309,15 +3296,16 @@ export class FleetStore {
       }
       // Addressing one agent by name or id, and the registries have nothing.
       //
-      // The registries are built from _getAliveAgents, which excludes rows still
-      // carrying the mint's shell flag — an agent whose login never completed. That
-      // predicate is the ROSTER's question (is this one of the three runtime states)
-      // and it is the wrong question here: "not running" is not "does not exist".
-      // A hibernating agent is not running either, and chat to it is accepted and
-      // waits. AGENTS.md: "Messaging is not gated on recipient wake state; delivery
-      // queues or bounces at the messaging layer." A shell was bouncing instead, so
-      // addressing an agent that plainly exists returned "No recipients matched" —
-      // which is how Skip lost a worker whose exact friendly name he had.
+      // The registries are built from _getAliveAgents, which excludes rows
+      // still carrying the mint's shell flag — an agent whose login never completed.
+      // That predicate is the ROSTER's question (is this one of the three runtime
+      // states) and it is the wrong question here: "not running" is not "does not
+      // exist". A hibernating agent is not running either, and chat to it is
+      // accepted and waits. AGENTS.md: "Messaging is not gated on recipient wake
+      // state; delivery queues or bounces at the messaging layer." A shell was
+      // bouncing instead, so addressing an agent that plainly exists returned "No
+      // recipients matched" — which is how a worker could be lost even by someone
+      // who knew its exact friendly name.
       //
       // Only on an empty result, so this cannot change any resolution that already
       // succeeds. `findAgent` prefers the live holder and falls back to a dead one
@@ -4480,9 +4468,8 @@ export class FleetStore {
 
   // `metadata.model` is supposed to record, by alias, the model an agent
   // ACTUALLY ran under -- not the one the caller requested, which is usually
-  // nothing. Skip: "we are not supposed to record the requested model, ie
-  // nothing for default ... we are supposed to record (by alias) the one used
-  // ... this field is not supposed to be blank".
+  // nothing. The requested model is not recorded, the one used is, and this
+  // field is never blank.
   //
   // It has been blank on most rows for months, and the panel hid that by
   // printing `sonnet` for any blank -- an inference that was meant to BE this
@@ -4490,38 +4477,33 @@ export class FleetStore {
   // store before this ran: 2,499 of 4,518 live agents had no model, including
   // 752 minted after the daemon default changed, so it was still accumulating.
   //
-  // A guess, and deliberately so -- Skip: "it doesnt really matter much so if
-  // we dont have the record just like, make something up". It is his guess
-  // rather than mine, by HARNESS and era: "since i literally never use sonnet
-  // and mint must record harness prob it should be opus for claude, gpt55 for
-  // codex, and deepseek for goose before the muse erra, at which point claude
-  // empties can be muse". A human gets `human`, which is his answer and not a
-  // guess at all.
+  // A guess, and deliberately so: without a record, something plausible is
+  // good enough. It goes by HARNESS and era: opus for claude, gpt for codex,
+  // and deepseek for goose before the muse era, after which an empty claude row
+  // can be muse. A human gets `human`, which is not a guess at all.
   //
-  // `sonnet` is never written. It was the daemon default before 2026-08-23 and
-  // is the literal the panel used to print, but he does not use it, so filling
-  // rows with it would manufacture exactly the fiction he complained about.
+  // `sonnet` is never written. It was the daemon default before 2026-08-23
+  // and is the literal the panel used to print, but nobody here used it, so
+  // filling rows with it would manufacture a fiction.
   //
-  // Current catalog aliases, on his instruction -- "current names plz. i do not
-  // write dash or dots" -- so the codex column is `gpt` rather than the era's
-  // `gpt-5.5`, which 217 existing rows still record and which stays on them
-  // because a recorded model is never overwritten. `deepseek` is a claude-kind
-  // alias in today's catalog rather than a goose one; it is his mapping and it
-  // is a current name, so it stands.
+  // Current catalog aliases, so the codex column is `gpt` rather than the
+  // era's `gpt-5.5`, which 217 existing rows still record and which stays on
+  // them because a recorded model is never overwritten. `deepseek` is a
+  // claude-kind alias in today's catalog rather than a goose one; it is a
+  // current name, so it stands.
   //
-  // In the store rather than behind an endpoint, per his ruling: "the app
-  // shouldnt have endpoints used for migrations use the db people". New rows
-  // get their model at mint -- the daemon's mint reply carries the resolved
-  // alias -- so no fill path over a socket remains; the `agent-model` handler
-  // and its one-shot script are deleted in this same change.
+  // In the store rather than behind an endpoint: the app has no endpoints
+  // that exist only for migrations. New rows get their model at mint -- the
+  // daemon's mint reply carries the resolved alias -- so no fill path over a
+  // socket remains; the `agent-model` handler and its one-shot script are
+  // deleted in this same change.
   _backfillAgentModels() {
     const NAME = 'agent-model-backfill-v1';
     if (this.db.prepare('SELECT 1 FROM store_migrations WHERE name = ?').get(NAME)) return;
-    // The day the daemon default moved off sonnet, in response to "I NEVER
-    // FUCKING WANT TO WORK WITH SONNET AGENTS".
+    // The day the daemon default moved off sonnet.
     const DEFAULT_CHANGED_AT = '2026-08-23';
     // Before the muse era, by harness. After it, a claude blank means muse;
-    // nothing he said moves codex or goose, so they keep theirs.
+    // nothing moves codex or goose, so they keep theirs.
     const BEFORE_MUSE = { claude: 'opus', codex: 'gpt', goose: 'deepseek' };
     const AFTER_MUSE = { claude: 'muse', codex: 'gpt', goose: 'deepseek' };
     let filled = 0;
@@ -4554,11 +4536,11 @@ export class FleetStore {
 
   // v1 ran before the servers wrote subscriptions at mint, so every agent
   // created between the two has never held the default and, with the floor
-  // gone, receives nothing at all. Same one-shot rule as v1.
-  // v3, 2026-08-01 21:20Z. Every agent minted today came up with zero
-  // subscriptions and, with no floor in this build, heard nothing at all —
-  // Skip could not reach the agents he had just created. v2 ran at 13:24Z and
-  // is keyed, so nothing covered anyone minted after it.
+  // gone, receives nothing at all. Same one-shot rule as v1. v3, 2026-08-01
+  // 21:20Z. Every agent minted today came up with zero subscriptions and,
+  // with no floor in this build, heard nothing at all — a person could not
+  // reach the agents they had just created. v2 ran at 13:24Z and is keyed, so
+  // nothing covered anyone minted after it.
   _backfillDefaultSubscriptionsV3() {
     const NAME = 'default-subscriptions-v3';
     if (this.db.prepare('SELECT 1 FROM store_migrations WHERE name = ?').get(NAME)) return;
@@ -4579,7 +4561,7 @@ export class FleetStore {
   // only the second. Leaving them there would mean new agents and old agents are
   // configured differently, which is the exact split that made today: one mint
   // path wrote subscriptions, the other did not, and the difference was invisible
-  // until Skip could not reach half his fleet.
+  // until half the fleet could not be reached.
   //
   // It is tempting to skip this, because an old agent still gets its own mail —
   // its name is one of its labels, so `to:my_labels` catches a message addressed
@@ -4871,8 +4853,7 @@ export class FleetStore {
       // index idx_agents_live_name (friendly_name WHERE dead = 0) makes a second
       // one unrepresentable — so there is nothing to disambiguate and liveness
       // never enters the question. Falls back to any row (incl. dead) only when
-      // no living agent holds the name, so reanimate-by-name still resolves
-      // (Skip's spec G.22, scratch/registration-rules.md).
+      // no living agent holds the name, so reanimate-by-name still resolves.
       row = this._getLiveAgentRowByFriendlyName.get(query) || this._getAgentByName.get(query);
     }
     return row ? this.projectAgentDaemonRoute(this._hydrateAgent(row)) : null;
@@ -5533,11 +5514,11 @@ export class FleetStore {
   /**
    * Did this agent ever actually run?
    *
-   * Skip's rule: nothing kills an agent except a manual operation — with one
-   * carve-out he named, which is the whole reason this predicate exists:
+   * Nothing kills an agent except a manual operation — with one carve-out,
+   * which is the whole reason this predicate exists:
    *
-   *   "if an agent never exists, and we [made] a binding for them, and then we
-   *    fail to actually have a process ever, then we can release the name."
+   *   if an agent never existed, but a binding was made for it and no process
+   *    ever started, the name can be released.
    *
    * A reservation that never became a process was never an agent, so releasing
    * it is not a death. Anything that HAS run stays, however lost we are about
@@ -6602,9 +6583,10 @@ export class FleetStore {
    *
    * better-sqlite3 is synchronous, so a bulk retire blocks the server's event
    * loop for its whole duration — the same shape as the task-doc materializer's
-   * old synchronous git wait that Skip felt as the app locking up. Measured on
-   * this store: 500 retires cost 1113ms as individual transactions and 354ms as
-   * one (3.1x), because the per-task version pays 500 commits instead of one.
+   * old synchronous git wait that people felt as the app locking up. Measured
+   * on this store: 500 retires cost 1113ms as individual transactions and 354ms
+   * as one (3.1x), because the per-task version pays 500 commits instead of
+   * one.
    *
    * Callers should still send modest batches: one transaction makes each write
    * cheaper, it does not yield between them.
@@ -6742,9 +6724,8 @@ export class FleetStore {
   // It deliberately does NOT reconcile. Only creation writes, so an agent that
   // unsubscribes stays unsubscribed through every later wake and re-register.
   // What must never happen is a background sweep re-adding it, which would
-  // override a deliberate removal without anyone asking. Skip, 8/1, relayed by
-  // chief-3: "if someone wants to, like, have their agents be completely
-  // unaddressable, that's their fucking choice."
+  // override a deliberate removal without anyone asking. An agent may choose to
+  // be unaddressable.
   ensureSubscription({ owner, query, notificationPolicy = 'immediate', createdBy = null, mandatory = false, adapter = 'subscription' }) {
     if (!owner || !query) return null;
     const existing = this._getSubscriptionsByOwner.all(owner).find(row => row.query === query);
@@ -6861,13 +6842,10 @@ export class FleetStore {
   // and every observer's. All of them are subscriptions; none of them is a
   // special case decided here.
   //
-  // There is deliberately no floor. An agent is notified because a subscription
-  // it holds matched, and it holds one because it was given one at mint. An agent
-  // with no subscriptions receives nothing, which is the property Skip named on
-  // 7/31 at 05:38 EDT — "if no agent has any subscriptions, no agent would [get]
-  // any fucking message if this were implemented correctly" — and unsubscribing yourself
-  // into silence is allowed: "if someone wants to, like, have their agents be
-  // completely unaddressable, that's their fucking choice."
+  // There is deliberately no floor. An agent is notified because a subscription it
+  // holds matched, and it holds one because it was given one at mint. An agent with no
+  // subscriptions receives nothing, which is how a correct implementation behaves, and
+  // unsubscribing yourself into silence is allowed.
   //
   // What must never happen is silence nobody chose. That is guarded where it
   // actually arises — a login that cannot read its config is loud — not by a
@@ -6972,13 +6950,12 @@ export class FleetStore {
       // for unrelated traffic", and abandoned the specified default on it. The
       // diagnosis was wrong: `awake` was never the problem.
       //
-      // Skip's correction states both halves. "Receive messages that go to
-      // fucking awake agents, that's reasonable. That doesn't mean receive
-      // messages that go to ANY awake agent. It means receive messages that go
-      // to ALL awake agents." Membership, not intersection: a message to `awake`
-      // addresses the set of awake agents and I am in it, so I get it; a message
-      // to one named agent does not address me, and sharing `awake` with that
-      // agent is irrelevant.
+      // Subscribing to awake agents does not mean receiving messages that
+      // go to ANY awake agent. It means receiving messages that go to ALL of
+      // them. Membership, not intersection: a message to `awake` addresses the
+      // set of awake agents and I am in it, so I get it; a message to one named
+      // agent does not address me, and sharing `awake` with that agent is
+      // irrelevant.
       //
       // This loop runs once per resolved recipient, and the recipient set IS the
       // evaluation of the address expression. So the subscriber is in the
@@ -7418,7 +7395,7 @@ export class FleetStore {
   // The activity events this reads are the same ones the daemon's JSONL
   // ingester already pushed here. The attribution log this replaces derived a
   // second copy of them into its own JSONL -- storing `fleet_activity_event_id`,
-  // the primary key of the row it was duplicating, beside the duplicate. Skip,
+  // the primary key of the row it was duplicating, beside the duplicate.
 
   // Overwrite metadata wholesale. NOT updateEventMetadata with a different
   // name: that one merges with json_patch, so a key the caller deliberately
@@ -8433,12 +8410,12 @@ export class FleetStore {
     // walking X's sent mail for a Y recipient, or Y's received mail for an X
     // sender. Both walks are index-ordered and stop at LIMIT once they have a
     // page, but when the pair said little to each other neither finds one, and
-    // the walk runs to the end of its agent's history. So the walk belongs on
-    // the quieter end. This used to drive both directions from the first
-    // party's ids -- `skip <> X` walked everything Skip ever sent and everything
-    // he was ever sent -- and read the terminal branch with `from_id IN (...)
-    // AND type = 'activity'`, which SQLite served from idx_events_type: every
-    // activity row in the store, sorted (EXPLAIN QUERY PLAN, 2026-11-15).
+    // the walk runs to the end of its agent's history. So the walk belongs on the
+    // quieter end. This used to drive both directions from the first party's ids
+    // -- `skip <> X` walked everything that person ever sent and was ever sent --
+    // and read the terminal branch with `from_id IN (...) AND type = 'activity'`,
+    // which SQLite served from idx_events_type: every activity row in the store,
+    // sorted (EXPLAIN QUERY PLAN, 2026-11-15).
     //
     // One branch per id, each on the index it walks, because `IN (...)` over a
     // multi-id range cannot come back in timestamp order without a sort of

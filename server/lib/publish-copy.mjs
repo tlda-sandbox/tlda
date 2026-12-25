@@ -24,10 +24,9 @@ import { assertPreviewCourseDeclarationsUnchanged } from './classroom-publicatio
 /**
  * Make the copy carry the app, pointed at this destination.
  *
- * Skip's design, 2026-09-20: *"which we'd like, idk patch in a a like 'build
- * step' so as to not fuck with teh source"* — the destination's configuration is
- * written into the copy at publish time, and it is the only difference between
- * a preview page and a live one.
+ * A build step patches the copy and leaves the source alone: the destination's
+ * configuration is written into the copy at publish time, and it is the only
+ * difference between a preview page and a live one.
  *
  * THE CONFIG IS RESOLVED, NOT ASSEMBLED. `shared/config.mjs` already turns a
  * deployment directory into a complete `{database, store, licenseKey}` and

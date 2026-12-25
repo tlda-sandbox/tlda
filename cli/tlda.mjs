@@ -244,11 +244,10 @@ const command = args[0]
 // reject the bare form and point at the noun. (Docs/callers use the noun forms.)
 {
   const REDIRECT = { watch: 'daemon', 'watch-all': 'daemon', attach: 'agent attach' }
-  // `book` is a top-level noun only: `tlda book link`. Skip, 2026-10-04, on
-  // seeing `tlda project book link` in the help: a book is not a project — the
-  // items are projects, the book is the manifest over them. The old `tlda
-  // project book <name> --members` grouping operation is deleted with the
-  // book project format.
+  // `book` is a top-level noun only: `tlda book link`. A book is not a project
+  // — the items are projects, the book is the manifest over them. The old
+  // `tlda project book <name> --members` grouping operation is deleted with
+  // the book project format.
   if (!_nounUsed && command === 'book') {
     const sub = args[1]
     if (sub === 'link' || sub === 'path' || sub === 'complete' || sub === 'edit') { _nounUsed = 'book' }
@@ -783,12 +782,11 @@ async function cmdPromote() {
 /**
  * Send what the app is serving to the class site.
  *
- * Skip, 2026-09-19: *"'publishing' means preview — which matches testing which,
- * daemon not being broken, matches disk — gets sent to the class site."* One
+ * Publishing sends the preview, as the server shows it, to the class site. One
  * command, a project name, done. No contract path, no release id, no
  * stage-then-deploy, and no rebuild from a committed revision — the bytes that
  * move are the ones the server is serving right now, which is the only
- * definition under which what he looked at is what his class gets.
+ * definition under which what the instructor looked at is what the class gets.
  *
  * It refuses loudly rather than publishing something else. A publish that did
  * not publish, reported as one that did, is the failure this replaces.
@@ -871,15 +869,13 @@ async function cmdPublish() {
   const subdirectory = getFlag('subdir') || remembered.subdirectory || 'static'
   // WHICH SURFACE THIS COPIES FROM, named rather than implied.
   //
-  // Skip: *"i was imagining a gh.io preview but deploy is roo slow dor that to
-  // feel live"* — the preview he watches is a surface that exists because
-  // GitHub Pages is too slow to watch, and publishing means making the live
-  // site show what THAT is showing. Defaulting to the caller's active
-  // environment would copy from whichever server the operator happened to be
-  // pointed at, which is how a publish ships a build nobody looked at. Those
-  // two surfaces are not interchangeable: measured 2026-09-20, the app served
-  // `qtm285-book` at one revision and the preview at another, forty-nine
-  // minutes apart.
+  // The live preview is a surface that exists because GitHub Pages is too
+  // slow to watch, and publishing means making the live site show what THAT is
+  // showing. Defaulting to the caller's active environment would copy from
+  // whichever server the operator happened to be pointed at, which is how a
+  // publish ships a build nobody looked at. Those two surfaces are not
+  // interchangeable: measured 2026-09-20, the app served `qtm285-book` at one
+  // revision and the preview at another, forty-nine minutes apart.
   const from = getFlag('from') || remembered.from || null
   if (!from) {
     console.error(red(`No preview surface is recorded for "${name}".`))
@@ -1037,12 +1033,12 @@ async function cmdPublish() {
     // Both-halves paths already name their half; a single half is the prefix.
     half: fullCopy || tree === 'rendered' ? '' : 'static',
     // WHERE EACH HALF LANDS IN THE COPY. `static/` and `app/` are peers by
-    // design (Skip, 2026-09-26), so both halves keep the prefix the build gave
-    // them: the static half at `static/`, the canvas half at `app/` exactly as
-    // the document manifest names its pages. Stripping `static/` to the root
-    // breaks three consumers at once -- the shell's `/static/...` switch links
-    // 404 against the file server, the copy patcher finds no static twin to
-    // inject the App link into, and the preview-content hook refuses the tree.
+    // design, so both halves keep the prefix the build gave them: the static
+    // half at `static/`, the canvas half at `app/` exactly as the document
+    // manifest names its pages. Stripping `static/` to the root breaks three
+    // consumers at once -- the shell's `/static/...` switch links 404 against
+    // the file server, the copy patcher finds no static twin to inject the App
+    // link into, and the preview-content hook refuses the tree.
     layout: undefined,
     headers: getReadToken() ? { authorization: `Bearer ${getReadToken()}` } : {},
   })
@@ -1236,12 +1232,12 @@ async function cmdBookEdit() {
 /**
  * `tlda book link [dir]` — one project per manifest item, each on its own worktree.
  *
- * Skip's design: *"you have a like, quarto book. you can say like tlda book link or
- * whatever it is"*, *"that creates projects for each element in the manifest"*,
- * *"each branch has a manifest item [chatper, hw, deck] as the live root"*,
- * *"everything else is a dead root"*. And the premise the whole verb rests on:
- * *"tlda books are not tlda projects"* — a book is the manifest, the items are the
- * projects, and nothing here creates or needs a project standing for the book.
+ * You have a Quarto book and run `tlda book link`. That creates a project for each
+ * element of the manifest; each branch has one manifest item (chapter, homework or
+ * deck) as its live root, and everything else is a dead root. The premise the whole
+ * verb rests on is that tlda books are not tlda projects: a book is the manifest, the
+ * items are the projects, and nothing here creates or needs a project standing for the
+ * book.
  *
  * ONE WORKTREE PER ITEM, which is what makes an item buildable. This verb used to
  * create each item as a PROJECTION of an owner project bound to the checkout, and a
@@ -1252,18 +1248,17 @@ async function cmdBookEdit() {
  *      artifacts stay served, and the way to build one again is to re-link it
  *      as an item project on its own worktree"
  *
- * That is why nothing linked this way had ever built. Projections are ruled out on
- * his word, 2026-10-06: *"nobody fucking wants that shit / it's assholes refusing to
- * delete a broken design"*. The owner lookup and the owner-tracks-the-whole-manifest
- * precondition went with them — both existed only because a projection resolved its
- * root inside the owner's closure, and an item worktree is a full checkout that
- * tracks everything.
+ * That is why nothing linked this way had ever built. Projections are ruled out: the
+ * design was broken and nobody wanted it. The owner lookup and the
+ * owner-tracks-the-whole-manifest precondition went with them — both existed only
+ * because a projection resolved its root inside the owner's closure, and an item
+ * worktree is a full checkout that tracks everything.
  *
- * APPEND-ONLY, which is his word for it: *"append only obviously; when something gets
- * stripped out of the manifest the project remains it's just not in the book"*. An
- * item whose project exists is left exactly as it is — not recreated, not rebound,
- * not deleted when it leaves the manifest. An item whose branch already exists
- * attaches to that branch rather than refusing, which is the same rule one level down.
+ * APPEND-ONLY: when something leaves the manifest, its project remains; it is just not
+ * in the book. An item whose project exists is left exactly as it is — not recreated,
+ * not rebound, not deleted when it leaves the manifest. An item whose branch already
+ * exists attaches to that branch rather than refusing, which is the same rule one
+ * level down.
  */
 async function cmdBookLinkManifest() {
   await cliQuietWindowPrecheck('base-propagation', 'tlda book link-manifest')
@@ -1966,8 +1961,7 @@ async function cmdUnlink() {
  * `tlda project add <file...>` — put a file into a project this checkout is
  * already linked to, by putting it on the project's branch.
  *
- * Skip, 2026-09-02 02:28:21 EDT: *"do we not need an add when we want to like,
- * pull a new file from main into our tlda project?"*
+ * Pulling a new file from main into a tlda project needs an add.
  *
  * IT DOES NOT UNLINK AND IT DOES NOT RE-DECLARE. The project's documents ARE
  * the documents on its tlda branch — roots are a computed property of that
@@ -3455,9 +3449,8 @@ export function botMintId(envName, botName) {
 // fleet row holds, never which model it is. So this lookup is name-independent
 // by construction, which is the whole point.
 //
-// Skip, 2026-08-18 14:27 EDT: "if we have no bot of this model in the ledger [we
-// mint]. Otherwise, we wake them. That's name-independent, right? It's
-// model-specific."
+// If the ledger has no bot of this model, mint one; otherwise wake it. The rule
+// is about the model, not the name.
 //
 // Why not key it on the name. Renaming a bot is the sanctioned way to stop one,
 // and a name-keyed check reads a rename as a vacancy — which a KeepAlive
@@ -3477,9 +3470,8 @@ async function recordedBotOfModel(unit) {
 
 // One bot of a model, for its whole life.
 //
-// Skip, 2026-08-18 14:21 EDT: "what it's supposed to do is call mint with a
-// special argument that says instead of, like, rotating, fail if I don't get the
-// name I'm asking for. AND IF YOU FAIL, WAKE"
+// Call mint with an argument that says to fail, instead of rotating, when the
+// requested name is taken. If it fails, wake.
 //
 // A name collision hands a mint an alternate name rather than rejecting it, and
 // that is the design — for two different beings wanting one name. A bot starting
@@ -4041,8 +4033,8 @@ async function cmdFleetWatch(sub) {
     // looks like successful rotation and leaves the current log blank. The
     // restart is where launchd opens the path again.
     //
-    // Nothing had ever rotated it: 342 MB on 2026-08-18, on the machine Skip
-    // works on, on a volume that hit 100%.
+    // Nothing had ever rotated it: 342 MB on 2026-08-18, on a machine in
+    // daily use, on a volume that hit 100%.
     const rotatedDaemonLog = rotateBeforeOpen(join(CONFIG_DIR, `fleet-daemon${daemonConfigSuffix(DAEMON_WORLD_NAME)}.log`))
     if (rotatedDaemonLog) console.log(dim('  rotated the daemon log before restart'))
     await runLaunchctl(['kickstart', '-k', daemonLaunchdTarget()])
@@ -4990,8 +4982,8 @@ async function publishClassroomAssignment({
   // box — a 422 refusing a correct hand-in. Freezing the master instead avoided
   // the 422 and cost the other half: the master has no answer blocks at all, so
   // missingAnswers extracted zero ids from it and could not fire, silently,
-  // against a rule Skip stated — students should not be deleting answer blocks.
-  // Naming the file is what lets both checks have the document they need.
+  // against the rule that students should not delete answer blocks. Naming the
+  // file is what lets both checks have the document they need.
   //
   // A source build may still be running after all three daemon links have been
   // accepted. Retry only this readiness-dependent request: retrying the whole
@@ -5891,8 +5883,8 @@ export async function attachToAgent(name, {
   // an agent still marked awake with no process behind it looks like from here.
   // Without this check the caller gets tmux's own `can't find session: fleet-x`,
   // which describes the terminal and says nothing about the two states that
-  // actually differ: no such agent, or this agent has no session. Skip hit the
-  // second and read it as the first.
+  // actually differ: no such agent, or this agent has no session. The second
+  // reads as the first.
   //
   // This asserts NOTHING about whether the agent is dead. Death is a flag
   // somebody sets explicitly; a missing terminal is not evidence of one, and
@@ -5919,8 +5911,8 @@ export async function attachToAgent(name, {
  * exactly when it has an outage to report. Measured on 2026-08-19 at 06:38Z, while
  * `testing` was unreachable:
  *
- *   chat(to: "chief-night")    -> NOT sent, "couldn't fetch the agent roster"
- *   chat(to: "fleet:8a7763d5") -> queued
+ *   chat(to: "chief-night") -> NOT sent, "couldn't fetch the agent roster" chat(to:
+ *   "fleet:<id>") -> queued
  *
  * A name needed the roster; an id did not. This resolves out of the daemon's own
  * ledger so it keeps working with the server gone.
@@ -6042,9 +6034,10 @@ function messageProbe(marked) {
 
 async function typeAndSubmitVerified(spawnSync, target, marked, driver) {
   const probe = messageProbe(marked)
-  // Someone else's text in the compose box may be Skip mid-sentence — never
-  // hijack it. Our own probe already there means a previous run typed but
-  // never submitted; skip typing (retyping would duplicate it) and go submit.
+  // Someone else's text in the compose box may be a person mid-sentence —
+  // never hijack it. Our own probe already there means a previous run typed
+  // but never submitted; skip typing (retyping would duplicate it) and go
+  // submit.
   const busy = lastPromptLine(readPane(spawnSync, target))
   if (!busy.includes(probe)) {
     if (!driver.composeClear.test(busy)) {
@@ -6143,9 +6136,10 @@ export async function messageLocalAgent(name, text, {
     return { ok: false, error: 'pane-missing', agent, tmuxSession }
   }
   // The marker is the whole point of delivering into a terminal: this arrives on
-  // the same channel Skip types into, so without it the receiving agent cannot
-  // tell an injected message from something he said. `systemMessage` is the one
-  // place that vocabulary lives — do not write the glyph here, or there are two.
+  // the same channel a person types into, so without it the receiving agent
+  // cannot tell an injected message from something that person said.
+  // `systemMessage` is the one place that vocabulary lives — do not write the
+  // glyph here, or there are two.
   const { chatMessage } = await import('../shared/terminal-system-markers.mjs')
   const marked = chatMessage(text)
   // Type-and-submit is one operation under the pane lock: type, confirm the
@@ -6515,8 +6509,8 @@ export async function runFleetSpawn(spawnArgs, {
     // Rotation on collision is the design — a mint takes an alternate name
     // rather than being rejected. Saying nothing about it is what makes it a
     // trap: you cannot attach to a name nobody told you, and the only other
-    // place the fact exists is `tmux ls`. Skip walked s → r → q on one name
-    // without being told once.
+    // place the fact exists is `tmux ls`. One name can walk s → r → q
+    // without anyone being told.
     if (assignedName && name && assignedName !== name) {
       console.log(yellow(`  "${name}" was taken — this agent is "${assignedName}".`))
       console.log(`  Attach with: tlda agent attach ${assignedName}`)
@@ -8096,9 +8090,7 @@ async function cmdAgent() {
 //
 // Hibernate/wake works on every harness, restores the session (same session id,
 // conversation intact — a bounce costs nothing but the seconds), and is the same
-// path the daemon already owns. Skip, 2026-08-08 17:20:23 EDT: "if it works by
-// messing around with some readline menu, it's not supposed to do that. It's
-// supposed to hibernate and wake."
+// path the daemon already owns. It does not work by driving a readline menu.
 //
 // Why this exists at all: MCP-client code under `mcp-server/` reaches an agent
 // ONLY when that agent's process restarts. A fix can be merged, deployed and
@@ -8910,12 +8902,12 @@ ${hasTls ? `        <key>NODE_EXTRA_CA_CERTS</key>\n        <string>${TLS_CA_PAT
     }
     // Also kill a zombie MAIN server that isn't bound to the port (e.g. an old
     // instance still running its daemon-supervisor loop). Match the THIS-checkout
-    // absolute server path only — NOT the bare "server/unified-server.mjs", which
-    // is a substring of every worktree's `.../.worktrees/X/server/unified-server.mjs`
+    // absolute server path only — NOT the bare "server/unified-server.mjs", which is
+    // a substring of every worktree's `.../.worktrees/X/server/unified-server.mjs`
     // and so swept every `tlda-dev serve` preview on every stop/deploy. That
-    // cross-worktree sweep is exactly what killed Skip's preview tabs when an
-    // unrelated agent restarted the main server. Worktree dev servers are managed
-    // by `tlda-dev serve stop`, never by the main `server stop`.
+    // cross-worktree sweep is exactly what killed open preview tabs when an unrelated
+    // agent restarted the main server. Worktree dev servers are managed by `tlda-dev
+    // serve stop`, never by the main `server stop`.
     try { execSync(`pkill -f ${JSON.stringify(serverScript)}`, { stdio: 'pipe' }) } catch {}
     // No other fallback — if /health doesn't respond, the server is already dead.
 
@@ -9332,15 +9324,14 @@ async function cmdDevUrl() {
  * This is the ONE way work gets back out of the app. Three ways in (a linked
  * checkout, the browser source editor, a linked Git remote), one way out.
  *
- * Skip, 2026-09-02 02:26:20 EDT, on why the tlda commands exist at all: *"we
- * want to like filter onto tlda branches but retain history and then map
- * back"*. This is the map-back, and the history is retained by replaying one
+ * The tlda commands filter onto tlda branches, keep the history, and then map
+ * back. This is the map-back, and the history is retained by replaying one
  * commit per change rather than collapsing them.
  *
- * THE SPELLING IS NESTED. Skip, 02:27:01 EDT: *"also it should be tlda project
- * merge probably yes?"* The earlier unmerged candidate spelled it as a
- * top-level `tlda merge`; `PROJECT_SUBS` now carries `merge`, so that spelling
- * is refused with a pointer at this one, the same as every other moved command.
+ * THE SPELLING IS NESTED. It is `tlda project merge`. The earlier unmerged
+ * candidate spelled it as a top-level `tlda merge`; `PROJECT_SUBS` now carries
+ * `merge`, so that spelling is refused with a pointer at this one, the same as
+ * every other moved command.
  *
  * The operation itself is server/lib/merge-replay.mjs, which the server calls
  * too. Everything here is acquiring the two repositories and printing.

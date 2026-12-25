@@ -1077,9 +1077,9 @@ test('a downward HUD wheel at the native limit follows a shortened chat without 
   }
 })
 
-// Skip, 2026-12-24: "it's the footer being like taller than it's meant to be."
-// The footer was blank space: a row near the end folded while the chat was
-// scrolled up, and nothing below it was left to fill the panel.
+// The footer looked too tall, but it was blank space: a row near the end
+// folded while the chat was scrolled up, and nothing below it was left to fill
+// the panel.
 async function mountCollapsibleChat(h: Awaited<ReturnType<typeof setupStraddleDomHarness>>, scrolledUp: number) {
   const { isChatRowAction } = await import('../src/shapes/chatControlTouch.mjs')
   const root = h.createRoot(document.getElementById('root')!)

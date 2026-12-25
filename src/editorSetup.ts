@@ -766,9 +766,8 @@ export async function reloadPages(
   // deck is addressed by slide coordinates. That is true of the shapes and not
   // of the reloader: htmlPageReloadUrl parses the query and only SETS
   // _tldaReload, so _tldaH and _tldaV survive untouched. Its own path had become
-  // window.location.reload(), which is what this replaces. Skip: "the deck
-  // updates... it changes. The page doesn't refresh. The same kind of experience
-  // that we have editing tex."
+  // window.location.reload(), which is what this replaces. The deck updates
+  // without a page refresh, just as when editing tex.
   if (document.format === 'slides') {
     // A rebuild can change the number of slides, and the iframe reloader cannot
     // help with that: it walks the shapes that already exist and swaps their
@@ -777,11 +776,9 @@ export async function reloadPages(
     // accident — it rebuilt every shape from fresh page-info — so replacing it
     // without this would have traded a working case for a broken one.
     //
-    // Skip: "if the number changes and you're off the end, you'll get blanked
-    // out or something, or it'll grow." Growing is what this serves. Being off
-    // the end after a shrink is the case he waved off, and it needs nothing:
-    // createSlidesShapes drops the stale shapes, the camera stays where it is,
-    // and he steps back. No clamping and no hint, as he asked.
+    // Growing is what this serves. Being off the end after a shrink needs
+    // nothing: createSlidesShapes drops the stale shapes, the camera stays
+    // where it is, and the reader steps back. No clamping and no hint.
     //
     // Same shape as the count refresh the SVG path does below, and for the same
     // reason.

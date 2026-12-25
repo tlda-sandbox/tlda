@@ -372,10 +372,10 @@ test("a project identifier in a block's Lean opens its declaration's card and go
   assert.ok(!html.includes('&lt;template'))
 })
 
-// Skip, 2026-12-09, on a name whose definition no paper item states: "put it
-// on the fucking canvas". Every name the column links opens on the canvas,
-// through the DocView like any column link, and never in an editor. The
-// variable lines Lean adds to a declaration are shown with it.
+// A name whose definition no paper item states still opens on the canvas.
+// Every name the column links opens on the canvas, through the DocView like
+// any column link, and never in an editor. The variable lines Lean adds to a
+// declaration are shown with it.
 test('every name the column links has its definition drawn on the canvas, with the variables Lean adds to it', async () => {
   const { paperLeanSections } = await import('./paper-lean.mjs')
   const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
@@ -412,8 +412,8 @@ test('every name the column links has its definition drawn on the canvas, with t
   const item = page.markdown.slice(page.markdown.indexOf('data-lean-label="as:x"'), page.markdown.indexOf('</main>'))
   assert.ok(item.indexOf('class="lean-vars"') < item.indexOf('>Spec<'))
   assert.match(item.replace(/<span[^>]*data-lean-bound[^>]*>([^<]*)<\/span>/g, '$1'), /class="lean-vars"[^]*variable[^]*\{n : ℕ\}[^]*\(X : Fin n → ℝ\)/)
-  // A local is a click that shows where it is bound (Skip, 2026-12-12: VS Code
-  // goes to a variable's binder): the variables' own names and their uses.
+  // A local is a click that shows where it is bound (as VS Code goes to a
+  // variable's binder): the variables' own names and their uses.
   assert.match(item, /<span class="lean-def" data-lean-bound="n">n<\/span>/)
   assert.match(item, /<span class="lean-def" data-lean-bound="X">X<\/span>/)
   assert.ok(!/data-lean-bound="[^"]*" data-lean-jump-label/.test(item), 'a local opens nothing in the DocView')
@@ -442,10 +442,10 @@ test('every name the column links has its definition drawn on the canvas, with t
     rows: [row('T', { via: 'body', depth: 0, parent: null })] }).length, 1)
 })
 
-// Skip, 2026-12-09: "main preambles, local preambles". What a main result
-// reaches heads the column; what only one supplement result reaches is folded
-// just above that result; what several supplement results share and no main
-// result reaches goes in the main preamble under its own heading.
+// Main preambles and local preambles: what a main result reaches heads the
+// column; what only one supplement result reaches is folded just above that
+// result; what several supplement results share and no main result reaches
+// goes in the main preamble under its own heading.
 test('a supplement result has a local preamble of what only it names; main and shared names head the column', async () => {
   const { paperLeanSections } = await import('./paper-lean.mjs')
   const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
@@ -517,9 +517,9 @@ test('a proved-by claim shows its whole def and its proof; a block of several de
   assert.match(a, /ind : True/)
 })
 
-// Skip, 2026-12-09, on `(row n).μ.ε` linking to nothing: names come from what
-// Lean resolved them to (the build's `.ilean`, carried by the check record),
-// each component of a field access on its own.
+// `(row n).μ.ε` used to link to nothing: names come from what Lean resolved
+// them to (the build's `.ilean`, carried by the check record), each component
+// of a field access on its own.
 test("with Lean's references, a field reached through a dot links to the declaration Lean chose", async () => {
   const { paperLeanSections } = await import('./paper-lean.mjs')
   const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
@@ -549,8 +549,8 @@ test("with Lean's references, a field reached through a dot links to the declara
   const lean = line(paperLeanSections(record, { leanIndex, leanRefs }))
   assert.match(lean, /<span class="lean-def" data-lean-def="P\.Row\.μ"[^>]*>μ<\/span>\.<span class="lean-def" data-lean-def="P\.ControlMean\.ε"[^>]*>ε<\/span>/)
   // A field is read in its structure: its link goes to the structure's entry,
-  // and the field has no preamble entry of its own (Skip: "redundant
-  // definitions of every one of its fucking fields").
+  // and the field has no preamble entry of its own, which would only repeat
+  // its definition.
   assert.match(lean, /data-lean-def="P\.ControlMean\.ε" data-lean-jump-label="lean:P\.ControlMean"/)
   const all = paperLeanSections(record, { leanIndex, leanRefs }).map(s => s.markdown).join('\n')
   assert.ok(all.includes('data-lean-label="lean:P.ControlMean"'))
@@ -1175,10 +1175,9 @@ test('an author\'s `-- printed at:` source line is found whether written as the 
   assert.deepEqual(place({ file: 'revision/sections/appendix.tex', sourceLine: 163 }), { target: 'main', page: 50, y: 372 })
 })
 
-// Skip, 2026-12-11: "why the fuck is anything folded. this is literally a
-// canvas and folding makes shit move." Nothing in the column folds: what was
-// a fold (a result's local preamble, a proof, the kernel type, what only a
-// proof uses) is a labelled block, in the page as served.
+// Nothing in the column folds: what was a fold (a result's local preamble, a
+// proof, the kernel type, what only a proof uses) is a labelled block, in
+// the page as served.
 test('the column folds nothing: no <details> or <summary>, and preamble definitions and proofs are in the page as served', async () => {
   const { paperLeanSections } = await import('./paper-lean.mjs')
   const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
@@ -1301,9 +1300,9 @@ test('a \\ref{label} in a Lean comment is a chip to that item; an unknown label 
   assert.doesNotMatch(code, /lean-use-chip|data-lean-jump-label="th:bootstrap"/)
 })
 
-// Skip, 2026-12-11: "This tool should not be shittier than VS Code." A Mathlib
-// or Lean name opens its library declaration, as go-to-definition does: the
-// check record's `library` carries it from the library's own source.
+// This should be no worse than VS Code: a Mathlib or Lean name opens its
+// library declaration, as go-to-definition does: the check record's `library`
+// carries it from the library's own source.
 test('a library name Lean resolved links to its library entry after the preamble', async () => {
   const { paperLeanSections } = await import('./paper-lean.mjs')
   const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')

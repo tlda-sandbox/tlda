@@ -429,14 +429,12 @@ function appFollowLink(page: ReaderPage, message: ReaderLinkMessage, renavigate:
     // A document of this project that has no shape on the canvas yet —
     // which, now that a linked document is not a page of this one, is the
     // ordinary case for following a link. It is created and placed exactly
-    // the way clicking a Markdown chip in chat creates and places one:
-    // the same call, so it lands away from the reader by the same rule and
-    // shows up in the Project tab by the same meta. Skip, 2026-08-13
-    // 01:57 EDT: "Suppose I had a fucking document with no links
-    // whatsoever. And then I fucking clicked a fucking markdown file in
-    // chat. That would create a document somewhere on the fucking canvas
-    // far away from where I fucking am, and it would go in the fucking
-    // project tab. Why the fuck is this any different?"
+    // the way clicking a Markdown chip in chat creates and places one: the
+    // same call, so it lands away from the reader by the same rule and
+    // shows up in the Project tab by the same meta. Clicking a markdown
+    // file in chat puts a document on the canvas away from where you are
+    // and lists it in the Project tab, and following a link is no
+    // different.
     if (e.data.__tldaOpened) {
       // The document was created and the target still matches nothing.
       // Say so: a navigation that dies here used to be silent, which is
@@ -878,8 +876,8 @@ async function appOpenLeanName(page: ReaderPage, name: ReaderLeanName) {
   const mainEditor = getMainEditor(page.editor) ?? page.editor
   const panel = !isFleetHudHidden() && mainEditor.getCurrentPageShapes().find(s => isLeanVerificationDocView(s) && isMyFleetShape(s))
   // A notation symbol opens its meaning's declaration like any
-  // name: a click is never a card (Skip, 2026-12-11). Its
-  // elaborated term stays on the eye's preview.
+  // name: a click is never a card. Its elaborated term stays
+  // on the eye's preview.
   if (panel) {
     await showPaperLeanDependency(mainEditor, panel, name.target, name.label, message => showNavigateToast(mainEditor, page.shapeId, message))
     return
@@ -1211,10 +1209,10 @@ function useAppPage(page: ReaderPage): PageHost {
     // ONE PAGE WHEN THE ROUTE NAMES ONE. An app route to a page of a book
     // (`/docs/<project>/app/<page>`) aims the camera at that page, and every
     // other page of the document still sits beside it in the strip, so the
-    // neighbour renders in the margin. Skip, 2026-10-14, opening a homework to
-    // mark it: "why the fuck am i looking at two homeworks side by side". A page
-    // the route did not name renders nothing; it keeps its place in the room.
-    // The same matcher the document uses to find the routed page.
+    // neighbour renders in the margin. Someone who opens one homework to mark it
+    // should not see two side by side. A page the route did not name renders
+    // nothing; it keeps its place in the room. The same matcher the document
+    // uses to find the routed page.
     hidesPage: shape => !exporting && APP_ROUTE?.location
       ? !presentationLocationMatchesPage(APP_ROUTE, shape.props.source, shape.props.url as string)
       : false,

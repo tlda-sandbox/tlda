@@ -1099,16 +1099,15 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     }
     // AND THE CONVERSE, which was missing: one checkout carries one project.
     //
-    // Skip, 2026-08-27: *"maybe let's just disallow that"* / *"like, just clone
-    // right?"*
+    // Two projects sharing one checkout are not allowed; clone instead.
     //
-    // A checkout stands on ONE work branch, and a project syncs only while its
-    // own branch is checked out -- *"if you have a daemon-managed branch checked
-    // out, it commits, and pushes, and all that shit. otherwise it doesn't."* So
-    // of N projects sharing a directory, N-1 never sync, and the person is told
-    // nothing: the edit commits, the tree is clean, and the only trace is a
-    // `not-on-work-branch` line in a daemon log. Measured the day this was
-    // added: 10 checkouts carried 27 projects, so at least 17 could not sync.
+    // A checkout stands on ONE work branch, and a project syncs only while
+    // its own branch is checked out -- otherwise the daemon neither commits nor
+    // pushes. So of N projects sharing a directory, N-1 never sync, and the
+    // person is told nothing: the edit commits, the tree is clean, and the only
+    // trace is a `not-on-work-branch` line in a daemon log. Measured the day
+    // this was added: 10 checkouts carried 27 projects, so at least 17 could not
+    // sync.
     //
     // Rejected at bind, which is the one place every route arrives -- the CLI,
     // the source room, and the server-side room manager all come through here.
@@ -1914,8 +1913,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     // the route that reaches it. See docs/naming-errata.md.
     if (operation === 'repo-path') return remotes.repoPathFor(params.path)
     // Same class as `repo-path` beside it: only the machine holding the checkout
-    // can stage a file, so the request comes here. Skip's ruling on the untracked
-    // click — `git add` it, then open it live.
+    // can stage a file, so the request comes here. Clicking an untracked file
+    // runs `git add` on it, then opens it live.
     if (operation === 'track-path') return remotes.trackPath(params.path)
     if (operation === 'adopt-document') {
       if (item.sourceOwner) throw new Error(`projection ${project} cannot adopt a checkout document`)
