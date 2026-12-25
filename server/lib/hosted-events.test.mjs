@@ -684,6 +684,35 @@ test('combined fleetChat and claudeCloud binding validates, advertises by scope,
   assert.equal(legacyNames.includes('roster'), false)
 })
 
+test('each firing of a repeating timer reaches a claudeCloud binding once', async t => {
+  const id = 'fleet:repeating', token = randomBytes(32).toString('hex')
+  const store = new FleetStore(join(root, randomBytes(5).toString('hex') + '.db'), { taskDoc: false })
+  t.after(() => store.close())
+  await store.upsertAgent({ id, friendly_name: 'repeating', dead: false, human: false })
+  let queued = 0
+  const service = createHostedEvents({ namespace: 'local-test', callbackOrigins: ['https://callback.example'],
+    bindings: [{ recipientId: id, hostedThreadId: 'session_repeating123', tokenEnv: 'REPEATING_TOKEN', claudeCloud: { mode: 'cli', accountContext: '/tmp/repeating-account' } }] }, {
+    fleetStore: store, environment: { REPEATING_TOKEN: token }, sendChat: async () => ({ ok: true }),
+    queueCli: async () => { queued++; return { exitCode: 0, stdout: JSON.stringify({ ok: true, session_id: 'session_repeating123' }) } },
+  })
+  const timer = { type: 'timer', from: 'fleet:sender', to: id, text: 'look again', timestamp: '2026-01-01T00:00:00.000Z' }
+  const eventId = Number((await store.insertEventRecord({ ...timer, metadata: { repeat_seconds: 60 }, unread: true }, { notify: false })).id)
+  // As the timer scheduler does it: record the firing, make the row unread, wake.
+  const fire = async firedAt => {
+    store.updateEventMetadata(eventId, { timer_fire_notified_at: firedAt })
+    store.markEventUnread(eventId, id)
+    return { sourceEventId: eventId, timerFiring: { event_id: eventId, fired_at: firedAt } }
+  }
+  const first = await fire('2026-01-01T00:01:00.000Z')
+  assert.equal((await service.notify(id, first)).ok, true)
+  store.markEventsRead(id, [eventId])
+  const second = await fire('2026-01-01T00:02:00.000Z')
+  assert.equal((await service.notify(id, second)).ok, true)
+  assert.equal(queued, 2)
+  assert.equal((await service.notify(id, second)).dispatch.duplicate, true)
+  assert.equal(queued, 2)
+})
+
 test('request metadata is observed by key name and keyed session digest, never by value', async t => {
   const store = new FleetStore(join(root, randomBytes(5).toString('hex') + '.db'), { taskDoc: false })
   t.after(() => store.close())

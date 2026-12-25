@@ -79,6 +79,36 @@ test('waking a cloud agent queues one notice into its own session under its acco
   assert.equal(calls.length, 1)
 })
 
+test('each firing of a repeating timer queues one notice', async t => {
+  const { store, calls, wake } = await fixture(t)
+  const id = cloudSessionFleetId('session_repeat')
+  await store.upsertAgent({ id, friendly_name: 'cloud', human: false, dead: false, metadata: { kind: 'claude', cloud_session_id: 'session_repeat', cloud_machine: 'claude-cloud-test' } })
+  await store.setAgentDaemonRoute(id, 'claude-cloud-test:cloud')
+  const timer = { type: 'timer', from: 'fleet:sender', to: id, text: 'look again', timestamp: '2026-01-01T00:00:00.000Z' }
+  const eventId = Number((await store.insertEventRecord({ ...timer, metadata: { repeat_seconds: 60 }, unread: true }, { notify: false })).id)
+  // As the timer scheduler does it: record the firing, make the row unread, wake.
+  const fire = async firedAt => {
+    store.updateEventMetadata(eventId, { timer_fire_notified_at: firedAt })
+    store.markEventUnread(eventId, id)
+    return { sourceEventId: eventId, timerFiring: { event_id: eventId, fired_at: firedAt } }
+  }
+  const first = await fire('2026-01-01T00:01:00.000Z')
+  assert.equal((await wake.notify(id, first)).ok, true)
+  assert.equal((await wake.notify(id, first)).dispatch.duplicate, true)
+  assert.equal(calls.length, 1)
+  store.markEventsRead(id, [eventId])
+  const second = await fire('2026-01-01T00:02:00.000Z')
+  const again = await wake.notify(id, second)
+  assert.equal(again.dispatch.duplicate, undefined)
+  assert.equal(again.ok, true)
+  assert.equal(calls.length, 2)
+  // A repeat, by its firing or by event alone, and a firing already replaced.
+  assert.equal((await wake.notify(id, second)).dispatch.duplicate, true)
+  assert.equal((await wake.notify(id, { sourceEventId: eventId })).dispatch.duplicate, true)
+  assert.match((await wake.notify(id, first)).reason, /no longer unread/)
+  assert.equal(calls.length, 2)
+})
+
 test('a cloud route without a joined session fails by name, never silently', async t => {
   const { store, calls, wake } = await fixture(t)
   await store.upsertAgent({ id: 'fleet:nosession', friendly_name: 'nosession', human: false, dead: false })
