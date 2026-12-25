@@ -46,7 +46,7 @@ after(() => {
 
 const textOf = result => result.content.map(c => c.text || '').join('\n')
 
-test('formatRereadNotice preserves Skip verbatim test, drops "before the message is read", and restricts amend_id to broken compilation/syntax/links', () => {
+test('formatRereadNotice preserves the default text verbatim, drops "before the message is read", and restricts amend_id to broken compilation/syntax/links', () => {
   const notice = formatRereadNotice(DEFAULT_REREAD_NOTICE_TEXT, 10501665)
   assert.ok(notice.startsWith(`**Reread check:** ${DEFAULT_REREAD_NOTICE_TEXT}`), notice)
   assert.match(notice, /chat\(\{ amend_id: 10501665, message: "…" \}\)/)

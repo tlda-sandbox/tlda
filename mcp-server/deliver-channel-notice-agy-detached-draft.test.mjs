@@ -1,9 +1,9 @@
-// A notice delivered to a detached agy pane is not held for the composer (Skip,
-// chat#10379712: the simple behaviour while detached). It must still never be
-// submitted on top of text already in the composer: Enter sent that text too,
-// a person's words without their action. Ordinary inbox mail is already held;
-// this covers the rest of what the broker delivers: urgent notices, zero-unread
-// notices and notices that are not doorbells.
+// A notice delivered to a detached agy pane is not held for the composer (the
+// simple behaviour while detached). It must still never be submitted on top of
+// text already in the composer: Enter sent that text too, a person's words
+// without their action. Ordinary inbox mail is already held; this covers the
+// rest of what the broker delivers: urgent notices, zero-unread notices and
+// notices that are not doorbells.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'

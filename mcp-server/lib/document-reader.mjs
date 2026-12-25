@@ -68,10 +68,10 @@ export const HEADLESS_CAPTURE_SLOTS = 2;
 
 /**
  * How long a deck at a version may take to arrive. Old builds are evicted, and
- * the server rebuilds one when it is asked for (Skip, 2026-10-24: "cache is
- * cache it is fine to have to rebuild to display old versions"); that takes
- * seconds to minutes, so the ordinary 10 s request limit failed every first
- * view of an evicted version while its rebuild ran (2026-11-11, 30de139).
+ * the server rebuilds one when it is asked for (it is a cache, and rebuilding
+ * to show an old version is fine); that takes seconds to minutes, so the
+ * ordinary 10 s request limit failed every first view of an evicted version
+ * while its rebuild ran (2026-11-11, 30de139).
  */
 export const VERSION_DECK_WAIT_MS = 600_000;
 
@@ -920,9 +920,8 @@ function viewUploadCache(recordPath, artifactId) {
         });
 
         let result = null;
-        // The headless runner on this box: Skip's fallback when no viewer
-        // can take the capture ("if there is no viewer that can be used we
-        // could back off to the current shit design", 2026-11-10 23:54).
+        // The headless runner on this box: the fallback when no viewer can
+        // take the capture.
         const runRunner = async () => {
           let localRunnerError = null;
           const deckHtmlPath = path.join(tmpDir, 'resolved-deck.html');
@@ -968,10 +967,9 @@ function viewUploadCache(recordPath, artifactId) {
           if (localRunnerError) throw localRunnerError;
         };
 
-        // Skip's design: the capture runs in a tiny iframe in a viewer's
-        // window (2026-11-03, "they're meant to capture in a tiny iframe in a
-        // viewer's window"). The viewer is the named human, else the connected
-        // human this agent most recently spoke to (the server's rule).
+        // The capture runs in a tiny iframe in a viewer's window. The viewer
+        // is the named human, else the connected human this agent most
+        // recently spoke to (the server's rule).
         const runViewer = async () => {
           try {
             const viewerResp = await serverFetch(`/api/projects/${encodeURIComponent(project)}/viewer-deck-capture`, {

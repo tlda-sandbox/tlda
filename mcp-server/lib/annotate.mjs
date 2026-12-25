@@ -279,10 +279,9 @@ export async function stageCard(doc, line, {
   if (version && live) {
     return { ok: false, error: 'A card is either pinned to `version` or `live`; both were given.' };
   }
-  // A card is a copy of the document as it was when it was placed (Skip,
-  // 2026-10-11: "pinned is probably the more important one"), so marks made
-  // on it stay on the text they were made on when the document changes.
-  // `live` follows the latest build instead.
+  // A card is a copy of the document as it was when it was placed, so marks
+  // made on it stay on the text they were made on when the document
+  // changes. `live` follows the latest build instead.
   if (!version && !live) {
     const bounds = await tldaFetch(`/api/projects/${encodeURIComponent(targetFromProject)}/history/shadow/bounds`, { server: server || DEFAULT_SERVER });
     version = bounds?.newest?.hash || null;

@@ -1,6 +1,5 @@
 // While someone is attached to a Codex or agy agent's terminal, a notice waits
-// for the composer to be empty; detached, it is
-// delivered as before (Skip, 2026-11-11, chat#10379692 and the turn after).
+// for the composer to be empty; detached, it is delivered as before.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 

@@ -1,6 +1,6 @@
 // A task-append that has no server reply is not reported as an append.
-// 2026-11-11, nsw-manager-astra: "Appended to [undefined] for undefined
-// (undefined chars). Not nudged (no reason recorded)."
+// One read: "Appended to [undefined] for undefined (undefined chars).
+// Not nudged (no reason recorded)."
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { formatTaskAppendResult } from './fleet-tools.mjs'

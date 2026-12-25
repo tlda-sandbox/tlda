@@ -1,11 +1,11 @@
 // Agent-facing "viewing" hint for a chat message's context.
 //
-// When a human (Skip) sends a chat, the message metadata carries a `context`
-// describing what they're viewing (doc / version / page / source-line) and —
-// stamped server-side from their tailnet IP — which `machine` they're on. This
-// builds the bracketed hint an agent literally sees on a received message, e.g.
-//   [viewing balancing-act@a1b2c3 p43 src.tex:12-14 | machine: davids-macbook-air-2]
-//   [machine: davids-macbook-air-2]            (machine present, not viewing a doc)
+// When a human sends a chat, the message metadata carries a `context` describing
+// what they're viewing (doc / version / page / source-line) and — stamped
+// server-side from their tailnet IP — which `machine` they're on. This builds the
+// bracketed hint an agent literally sees on a received message, e.g. [viewing
+// balancing-act@a1b2c3 p43 src.tex:12-14 | machine: davids-macbook-air-2] [machine:
+// davids-macbook-air-2] (machine present, not viewing a doc)
 //
 // Shared by the inbox full render and the 📬 preview so the two can't drift.
 
