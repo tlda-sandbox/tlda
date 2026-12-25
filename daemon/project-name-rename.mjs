@@ -109,7 +109,7 @@ export async function renameLocalProjectName({ sourceDir, from, to, git, readBin
   // 4. The binding is keyed by the new name; its binding id is kept.
   if (bound) {
     const next = { ...readBindings() }
-    if (!next[to]) next[to] = bound
+    if (!next[to]) next[to] = bound?.project ? { ...bound, project: to } : bound
     delete next[from]
     writeBindings(next)
     done('rekey-binding', 'rekeyed')
