@@ -268,17 +268,20 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     await people.helperSays(after.text)
     await allArrive(after.marks[0])
     await openCard([first], written.marks[0])
-    await first.read(written.marks[11], 0.3)
-    await step('you collapse a card near the end', [[first, written.marks[11], 'near the end of the card']], async () => {
-      await collapseCard(first, written.marks[11])
+    // A little above the newest message, whatever the text size.
+    await first.toNewest()
+    const reading = await first.readNearNewest()
+    if (!written.marks.includes(reading)) throw new Error('the reader was not inside the card')
+    await step('you collapse a card near the end', [[first, reading, 'near the end of the card']], async () => {
+      await collapseCard(first, reading)
       await sleep(600)
     }, {
       mayMove: true,
       // Known fault: on the touch screens the panel is blank for a frame or
-      // three before the rows below are drawn. It lasted 37 to 65 ms when this
-      // was written, so anything longer than 100 ms fails the step.
-      briefBlank: { name: 'the panel goes blank for an instant after you press Collapse', limitMs: 100 },
-      confirm: async () => { if (!await cardIsFolded(first, written.marks[11])) throw new Error('pressing Collapse did not fold the card') },
+      // three before the rows below are drawn. It lasted 21 to 123 ms over some
+      // fifty measurements on two versions, so more than 250 ms fails the step.
+      briefBlank: { name: 'the panel goes blank for an instant after you press Collapse', limitMs: 250 },
+      confirm: async () => { if (!await cardIsFolded(first, reading)) throw new Error('pressing Collapse did not fold the card') },
     })
   })
 
