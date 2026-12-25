@@ -61,6 +61,12 @@ export function filterLabelsForAgent(agent, agents = []) {
   return [...labels]
 }
 
+// Label sets already worked out for a roster array. A filter asks about the same
+// few participants for every message, and each answer searched the whole roster.
+// The browser replaces the array when any agent changes, which drops these.
+// null: not on the roster.
+const labelSetsByRoster = new WeakMap()
+
 // The set of labels a participant (an event's from/to/agent id) answers to.
 // Label expansion has a single source of truth — `labelsForAgent` in
 // shared/fleet-labels.mjs, the same function the server uses — so client and
@@ -74,11 +80,18 @@ function labelSetForParticipant(agentId, {
     ? participantLabels.get(agentId)
     : participantLabels?.[agentId]
   if (atEvent) return new Set(atEvent)
-  let agent = agents.find(a => a.id === agentId)
-  if (!agent && humanId && agentId === humanId) {
-    agent = { id: humanId, friendly_name: humanName || 'user', human: true, runtime_status: { kind: 'human', status: 'here' }, labels: [] }
+  let known = labelSetsByRoster.get(agents)
+  if (!known) labelSetsByRoster.set(agents, known = new Map())
+  if (!known.has(agentId)) {
+    const agent = agents.find(a => a.id === agentId)
+    known.set(agentId, agent ? new Set(filterLabelsForAgent(agent, agents)) : null)
   }
-  return new Set(agent ? filterLabelsForAgent(agent, agents) : [agentId])
+  const labels = known.get(agentId)
+  if (labels) return labels
+  if (humanId && agentId === humanId) {
+    return new Set(labelsForAgent({ id: humanId, friendly_name: humanName || 'user', human: true, runtime_status: { kind: 'human', status: 'here' }, labels: [] }))
+  }
+  return new Set([agentId])
 }
 
 function agentMatchesLabel(agentId, label, context = {}) {
