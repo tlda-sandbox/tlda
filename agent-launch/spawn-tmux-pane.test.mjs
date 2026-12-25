@@ -102,6 +102,8 @@ test('a workspace mismatch is logged by name and terminates only its launch pane
       }
       assert.ok(!tmux('list-panes', '-a', '-F', '#{pane_id}').split('\n').includes(report.paneId), 'the refused launch pane is gone')
       assert.equal(tmux('has-session', '-t', '=unrelated:'), '')
+      // The starter is told once the pane is gone.
+      for (let i = 0; i < 40 && !problems.length; i++) await sleep(50)
       assert.equal(problems.length, 1)
       assert.equal(problems[0].stopped, true)
       return

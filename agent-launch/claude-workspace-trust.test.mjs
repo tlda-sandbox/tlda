@@ -164,7 +164,7 @@ test('a busy input lock is tried again', async () => {
 })
 
 test('pretrusted startup confirms the measured channel dialog', async () => {
-  const launch = observeStartup(({ keys }) => keys.length ? composer : developmentDialog, { timeoutMs: 5000 })
+  const launch = observeStartup(({ keys }) => keys.length ? composer : developmentDialog)
   assert.equal(await launch.done, true)
   assert.deepEqual(launch.keys, [{ key: 'C-m', now: 0 }])
 })
@@ -248,14 +248,96 @@ test('only the full, selected local Tilda channel frame can receive input', asyn
   }
 })
 
+// Screens captured from Claude 2.1.352.
+const oneServer = `
+  New MCP server found in this project: alpha
+
+  MCP servers may execute code or access system resources. All tool calls require approval. Learn more in the MCP
+  documentation.
+
+    Use this MCP server
+    Use this and all future MCP servers in this project
+  ❯ Continue without using this MCP server
+
+  enter to confirm · esc to reject
+`
+const twoServers = `
+  2 new MCP servers found in this project
+  Select any you wish to enable.
+
+  MCP servers may execute code or access system resources. All tool calls require approval. Learn more in the MCP
+  documentation.
+
+  ❯ [✔] alpha
+    [✔] beta
+
+       Enable selected
+
+  space to select · esc to reject all
+`
+const externalImports = (selected = 'No') => `
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for
+  third-party repositories.
+
+  External imports:
+    /papers/shared/note.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks
+  https://code.claude.com/docs/en/security
+
+  ${selected === 'No' ? '❯' : ' '} No, disable external imports
+  ${selected === 'Yes' ? '❯' : ' '} Yes, allow external imports
+
+  enter to confirm · esc to disable
+`
+
+test('every question Claude asks before it starts is answered, one after another', async () => {
+  for (const servers of [oneServer, twoServers]) {
+    const launch = observeStartup(({ keys }) => [
+      currentDialog(), currentDialog(cwd, 'Yes'), servers, externalImports(), externalImports('Yes'), developmentDialog, composer,
+    ][keys.length])
+    assert.equal(await launch.done, true)
+    assert.deepEqual(launch.keys.map(({ key }) => key), ['Down', 'Enter', 'Escape', 'Down', 'Enter', 'C-m'])
+    assert.deepEqual(launch.problems, [])
+  }
+})
+
+test('the full conversation is resumed, whether or not the choices are numbered', async () => {
+  for (const [one, two] of [['1. ', '2. '], ['', '']]) {
+    const question = selected => `
+  This session is 3h old and 412k tokens.
+
+  ${selected === 1 ? '❯' : ' '} ${one}Resume from summary (instant, recommended)
+  ${selected === 2 ? '❯' : ' '} ${two}Resume full session as-is
+
+  enter to confirm · esc to cancel
+`
+    const launch = observeStartup(({ keys }) => [developmentDialog, question(1), question(2), composer][keys.length])
+    assert.equal(await launch.done, true)
+    assert.deepEqual(launch.keys.map(({ key }) => key), ['C-m', 'Down', 'Enter'])
+  }
+})
+
+test('a question left in the scrollback, or quoted in the conversation, receives no key', async () => {
+  for (const past of [oneServer, twoServers, externalImports()]) {
+    const launch = observeStartup(() => `${past}\n${composer}`)
+    assert.equal(await launch.done, false)
+    assert.deepEqual(launch.keys, [])
+  }
+})
+
 test('a question the launcher does not answer is passed on once, and never answered', async () => {
   const question = `
- New MCP server found in this project: nothing
+ Detected a custom API key in your environment
 
-   Use this MCP server
- ❯ Continue without using this MCP server
+ Do you want to use this API key?
 
- enter to confirm · esc to reject
+   Yes
+ ❯ No (recommended)
+
+ enter to confirm · esc to cancel
 `
   const launch = observeStartup(answered(currentDialog(), question))
   assert.equal(await launch.done, false)

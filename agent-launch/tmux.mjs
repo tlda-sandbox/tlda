@@ -942,19 +942,41 @@ export function claudeWorkspaceTrustDialog(pane = '') {
   if (from < 0 || !path.isAbsolute(lines[from])) return null
   let to = from
   while (lines[to + 1]) to++
-  const yes = lines.findIndex((line, i) => i > to && /^(?:❯\s*)?(?:\d+\.\s*)?Yes\b.*\btrust\b/i.test(line))
-  if (yes < 0) return null
-  // One highlighted choice, beside "Yes". A second ❯ is a composer or a later
-  // dialog, so this screen is only scrollback.
-  const marked = lines.flatMap((line, i) => i > to && line.startsWith('❯') ? [i] : [])
-  if (marked.length !== 1) return null
-  const [first, last] = [Math.min(yes, marked[0]), Math.max(yes, marked[0])]
-  if (lines.slice(first, last).includes('')) return null
-  return {
-    // Claude wraps a long path; a break falls inside a name or at a space.
-    workspaces: [...new Set([lines.slice(from, to + 1).join(''), lines.slice(from, to + 1).join(' ')])],
-    key: marked[0] === yes ? 'Enter' : marked[0] < yes ? 'Down' : 'Up',
+  const key = keyToChoose(lines, to, /^Yes\b.*\btrust\b/i)
+  // Claude wraps a long path; a break falls inside a name or at a space.
+  return key && { workspaces: [...new Set([lines.slice(from, to + 1).join(''), lines.slice(from, to + 1).join(' ')])], key }
+}
+
+// The next key towards one choice in the list below line `start`, or null when
+// that list is not a live question: it has one highlighted choice, in the same
+// block as the wanted one. A second ❯ is a composer or a later dialog, so this
+// one is only scrollback.
+function keyToChoose(lines, start, choice) {
+  const wanted = lines.findIndex((line, i) => i > start && choice.test(line.replace(/^❯\s*/, '').replace(/^\d+\.\s*/, '')))
+  const marked = lines.flatMap((line, i) => i > start && line.startsWith('❯') ? [i] : [])
+  if (wanted < 0 || marked.length !== 1) return null
+  if (lines.slice(Math.min(wanted, marked[0]), Math.max(wanted, marked[0])).includes('')) return null
+  return marked[0] === wanted ? 'Enter' : marked[0] < wanted ? 'Down' : 'Up'
+}
+
+// Claude's other startup questions, and the answer that lets it start.
+const CLAUDE_STARTUP_ANSWERS = [
+  // Servers a project's own .mcp.json lists. The agent starts without them.
+  { action: 'decline-mcp', heading: /^(?:New MCP server|\d+ new MCP servers) found in this project\b/, footer: /\besc to reject\b/i, key: 'Escape' },
+  { action: 'allow-external-imports', heading: /^Allow external CLAUDE\.md file imports\b/, choice: /^Yes, allow external imports\b/ },
+  { action: 'resume-full', heading: /\bResume from summary\b/, choice: /^Resume full session\b/ },
+]
+
+function claudeStartupAnswer(pane) {
+  const lines = pane.split('\n').map(line => line.trim())
+  for (const { action, heading, choice, footer, key } of CLAUDE_STARTUP_ANSWERS) {
+    const start = lines.findLastIndex(line => heading.test(line.replace(/^❯\s*/, '').replace(/^\d+\.\s*/, '')))
+    if (start < 0) continue
+    // The resume question's heading is its first choice, which may be marked.
+    const press = choice ? keyToChoose(lines, start - 1, choice) : footer.test(lines.findLast(Boolean)) && key
+    if (press) return { action, key: press }
   }
+  return null
 }
 
 // The dialog when it asks about the folder this launch chose. Any other folder
@@ -1006,9 +1028,7 @@ export function claudeStartupDialogAction(pane = '', { cwd } = {}) {
   if (/^\s*Accessing workspace\b/im.test(pane)) return null
   if (claudeTldaDevelopmentDialog(pane)) return 'devchannels'
   if (pane.includes(CLAUDE_DEVELOPMENT_CHANNELS)) return null
-  if (pane.includes('Resume from summary')) return 'resume-full'
-  if (pane.includes('Allow external CLAUDE.md file imports') && pane.includes('Enter to confirm')) return 'allow-external-imports'
-  return null
+  return claudeStartupAnswer(pane)?.action || null
 }
 
 // A question can be on screen briefly while Claude redraws after a key.
@@ -1066,7 +1086,7 @@ export async function dismissDevchannels(session, {
   }
   const deadline = now() + timeoutMs
   let noDialogOkAt = now() + noDialogGraceMs
-  let attempted = null
+  let answered = false
   let waitingSince = null
   while (now() < deadline) {
     try {
@@ -1092,35 +1112,31 @@ export async function dismissDevchannels(session, {
       }
       waitingSince = null
       if (!action && pane.includes(CLAUDE_DEVELOPMENT_CHANNELS)) return false
-      if (attempted && action !== attempted) {
-        return !action
-      }
       if (action) {
-        let lock
+        let lock, moved
         try {
           lock = await acquireInputLock(session, { timeoutMs: 0, op: 'claude-startup' })
           const current = await read()
           if (current == null || current.trimEnd() !== pane.trimEnd()) return false
-          if (action === 'devchannels') {
-            // The exact question already selects local development. C-m
-            // submits it without moving the owner's selection.
-            if (!await send('C-m')) return false
-          } else {
-            if (!await send(action === 'resume-full' ? '2' : '1')) return false
-            await sleep(500)
-            const selected = await read()
-            if (selected == null || claudeStartupDialogAction(selected, { cwd }) !== action) return false
-            if (!await send('Enter')) return false
-          }
-          attempted = action
+          // The channel question already selects local development. C-m
+          // submits it without moving the owner's selection.
+          const key = action === 'devchannels' ? 'C-m' : claudeStartupAnswer(current).key
+          if (!await send(key)) return false
+          moved = key === 'Down' || key === 'Up'
         } finally {
           lock?.release()
         }
-        await sleep(4000)
+        if (!moved) {
+          answered = true
+          console.log(`[claude-startup] answered ${action} for ${session}`)
+        }
+        // Claude can ask several questions, one after another.
+        noDialogOkAt = now() + noDialogGraceMs
+        await sleep(moved ? 500 : 4000)
         continue
       }
       const promptReady = pane.split('\n').slice(-3).some(line => line.includes('❯'))
-      if (now() > noDialogOkAt && promptReady) return false
+      if (now() > noDialogOkAt && promptReady) return answered
     } catch (error) {
       if (error.code === 'claude-workspace-mismatch') throw error
       // Anything else (a busy input lock, a failed tmux read) is tried again.
