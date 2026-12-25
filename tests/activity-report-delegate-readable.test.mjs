@@ -25,7 +25,7 @@ const CTX = {
 }
 
 const render = group => new JSDOM(renderActivityGroup(group, CTX)).window.document
-const summary = "Dan's five-slide package is applied and built (nsw-precision-nov05 build 8cb8c3, all five slides checked against his list, nothing left open)."
+const summary = "Ana's five-slide package is applied and built (sample-deck build 8cb8c3, all five slides checked against the list, nothing left open)."
 
 // 2026-11-11 (chat#10344028): a report or delegation that happened is read in
 // its card, drawn from the report or delegate event. The call that made it is
