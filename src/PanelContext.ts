@@ -16,6 +16,8 @@ export interface ProjectContextValue {
     width: number
     height: number
     textData?: PageTextData | null
+    pdfHeight?: number
+    viewBoxOffset?: number
     shapeId?: string
     /** This reader's already-loaded current page URL; never synchronized. */
     src?: string
