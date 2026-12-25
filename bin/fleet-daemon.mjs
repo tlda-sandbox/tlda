@@ -2343,6 +2343,11 @@ const wakeMint = createDaemonWakeCore({
       machineId: MACHINE_ID,
       tmuxSocket: TMUX_SOCKET,
       exactTmuxSession: true,
+      // Claude asks about a folder it has not seen, which a wake meets when
+      // the agent's folder was renamed.
+      onWorkspaceTrustRequired: frame => facts.fleetId
+        ? sendMsg(workspaceAttention(facts.fleetId, frame, { waking: facts.sessionId != null }))
+        : false,
       // F2 record-at-creation, same invariant as mint: a relaunched process
       // names its session before spawning (no-op when unchanged).
       recordPreSpawnSession: ({ tmuxSession, daemonKey }) => {

@@ -14192,7 +14192,7 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     const agent = await fleetStore.getAgent(agent_id)
     const workspace = reason === CLAUDE_WORKSPACE_ATTENTION
     if (workspace && (!/^[a-f0-9]{64}$/.test(msg.workspaceReview) ||
-      !workspaceReviewSource(agent, await processRoute(agent_id), ws._daemonKey))) return
+      !workspaceReviewSource(agent, await processRoute(agent_id), ws._daemonKey, { waking: msg.waking === true }))) return
     const lastTs = globalThis._termAttentionDedup.get(dedupKey)
     if (lastTs && now - lastTs < 30_000) return
     globalThis._termAttentionDedup.set(dedupKey, now)
@@ -14203,7 +14203,8 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
       to: SERVER_OWNER_ID,
       text: text || `${label}: needs attention`,
       metadata: { agentId: agent_id, agentLabel: label, reason: reason || null, snippet: snippet || null,
-        ...(workspace && { workspaceReview: msg.workspaceReview, workspaceDaemonKey: ws._daemonKey }) },
+        ...(workspace && { workspaceReview: msg.workspaceReview, workspaceDaemonKey: ws._daemonKey,
+          ...(msg.waking === true && { workspaceWaking: true }) }) },
     })
     return
   }

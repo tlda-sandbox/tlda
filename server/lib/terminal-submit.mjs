@@ -3,10 +3,11 @@ import { may } from './auth.mjs'
 
 // A server reservation names the daemon up front. A local Claude mint
 // establishes ownership through its route. Pin that route on the card and
-// check it again when the owner opens the terminal.
-export function workspaceReviewSource(agent, seat, daemonKey) {
-  if (!agent?.id || !agent.metadata?.shell || agent.dead || agent.human ||
-      !daemonKey || seat?.daemon_key !== daemonKey) return false
+// check it again when the owner opens the terminal. An agent that already
+// logged in can only be asked while waking, on the daemon it runs on now.
+export function workspaceReviewSource(agent, seat, daemonKey, { waking = false } = {}) {
+  if (!agent?.id || agent.dead || agent.human || !daemonKey || seat?.daemon_key !== daemonKey) return false
+  if (!agent.metadata?.shell) return waking
   const target = agent.metadata.spawn_daemon_key
   return target == null ? agent.metadata.kind === 'claude' : target === daemonKey
 }
@@ -17,7 +18,7 @@ export function workspaceReviewSource(agent, seat, daemonKey) {
 export function pendingWorkspaceReview({ identity, ownerId, event, agent, seat }) {
   const addressed = event?.metadata?.addressed_to
   if (!may(identity, { type: 'operator-machinery' }, 'write') || !ownerId ||
-      !workspaceReviewSource(agent, seat, event?.metadata?.workspaceDaemonKey) ||
+      !workspaceReviewSource(agent, seat, event?.metadata?.workspaceDaemonKey, { waking: event?.metadata?.workspaceWaking === true }) ||
       event?.type !== 'terminal_attention' || event.from !== agent.id ||
       !Array.isArray(addressed) || addressed.length !== 1 || addressed[0] !== ownerId ||
       !event.recipients?.includes(ownerId) || event.metadata?.reason !== CLAUDE_WORKSPACE_ATTENTION ||
