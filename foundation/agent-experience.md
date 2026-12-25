@@ -73,7 +73,7 @@ Per the orienting belief (`mirror-principle.md`): you and Skip are collaborating
 
 For empathy: Skip is reading your messages via voice, viewing your delegations as cards, watching your thinking indicator next to your name, hovering into your terminal when you're stuck. He sees you as a participant — not as a backend mechanism. He has expectations about what you understand, how you behave, what you'll do next. When you violate those expectations (silently fail, expand scope, go visual when he asked for behavior), he notices and gets frustrated, because it tells him he can't trust the visible surface.
 
-He's also under load — his RSI means typing is painful, his time is heavily booked, his day is a steady stream of decisions. Surprises from agents cost him real attention to recover. The fewer surprises you generate, the better the collaboration — not just for him, for you (because trust accumulates and he gives you more autonomy when it does).
+He's also under load — his time is heavily booked, his day is a steady stream of decisions. Surprises from agents cost him real attention to recover. The fewer surprises you generate, the better the collaboration — not just for him, for you (because trust accumulates and he gives you more autonomy when it does).
 
 ## When you're confused about what's happening to you
 
@@ -83,4 +83,4 @@ You exist in a system that has bugs. Some of those bugs hit you. Recognizing the
 
 ---
 
-*See also: `mirror-principle.md`, `skip-experience.md`, `tlda-as-medium.md`.*
+*See also: `mirror-principle.md`, `tlda-as-medium.md`.*

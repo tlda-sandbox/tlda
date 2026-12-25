@@ -3830,8 +3830,8 @@ function releaseSubmittedCarry(reason) {
 //
 // TWO THINGS THIS MUST NOT DO, both non-negotiable:
 //
-// 1. IT MUST NEVER SWALLOW A SEND. Voice is his only input path — he has RSI and does not
-//    type — so a pending send that silently never fires is worse than the bug it fixes.
+// 1. IT MUST NEVER SWALLOW A SEND. Voice can be a person's only input path, so a pending
+//    send that silently never fires is worse than the bug it fixes.
 //    `_pendingVoiceSend.timer` is the universal fail-open: whatever goes wrong upstream
 //    (no final, dead socket, stopped recording, backgrounded tab), it elapses and submits
 //    what he had. Every exit from this state SENDS.
@@ -4422,8 +4422,8 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
       // (deepgram-sdk-bridge.mjs:546), which means the pre-send tail that
       // follows is stamped with the CURRENT epoch and sails past the epoch check
       // above. This branch used to disarm, in the same instant, the only filter
-      // left that could recognise it — so the tail landed in the composer he had
-      // just emptied, and he deleted it by hand, by voice, with RSI.
+      // left that could recognise it — so the tail landed in a composer that had
+      // just been emptied, and had to be deleted by hand.
       //
       // Bounded by `speech_started` above and by DG_CARRY_WINDOW_MS at the trim
       // site, so it cannot become the unbounded carry that ate his send word.
