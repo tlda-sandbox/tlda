@@ -291,6 +291,10 @@ body.fleet-hud-open .fleet-hud-wrap {
   margin-bottom: 0;
 }
 
+.fleet-hud-guide-step + p {
+  margin: 12px 0 0;
+}
+
 .fleet-hud-technical-details {
   margin-top: 14px;
   color: rgba(24, 34, 44, 0.66);

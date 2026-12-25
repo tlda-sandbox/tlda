@@ -424,8 +424,11 @@ function getFleetHudDiagnostic(editor: Editor) {
 
 function FleetHudEmptyDiagnostic({
   diagnostic,
+  panelsAbove,
   onDismiss,
 }: {
+  /** On a deck the panels open above the slide, out of view. */
+  panelsAbove: boolean
   diagnostic: ReturnType<typeof getFleetHudDiagnostic>
   onDismiss: () => void
 }) {
@@ -445,6 +448,7 @@ function FleetHudEmptyDiagnostic({
             <FleetBasestarGlyph size={28} />
             <p><strong>Drag left on the ship button</strong> in the bottom right, then release over a layout.</p>
           </div>
+          {panelsAbove && <p>Your panels open above the slide. <strong>Scroll up</strong> to see them.</p>}
           <details className="fleet-hud-technical-details">
             <summary>Technical details</summary>
             <p>This browser's fleet panels are scoped to this identity and device.</p>
@@ -1960,6 +1964,7 @@ export function FleetHUD({
       return (
         <FleetHudEmptyDiagnostic
           diagnostic={getFleetHudDiagnostic(mainEditor)}
+          panelsAbove={fleetHudLayoutAxis(mainEditor) === 'x'}
           onDismiss={dismissGuide}
         />
       )
