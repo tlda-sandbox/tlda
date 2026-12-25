@@ -165,6 +165,15 @@ export class MintStore {
         AND json_valid(metadata)
         AND json_extract(metadata, '$.envName') IS NOT NULL
     `)
+    // Every column `unjoinedOlderThan` reads. A row keeps these around a launch
+    // recipe of tens of kilobytes, so reading them from the table held the
+    // daemon for about a second on each sweep.
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS daemon_mints_unjoined ON daemon_mints (
+        created_at, mint_id, fleet_id, friendly_name, env_name, metadata, process_state,
+        session_id, session_path, provisional_session_id, joined_at, updated_at
+      ) WHERE joined_at IS NULL
+    `)
   }
 
   ensure(mintId, now = new Date().toISOString()) {
