@@ -469,6 +469,7 @@ function searchMarkdownHarness(html) {
       openMarkdownChipFromTarget: h.api.openMarkdownChipFromTarget,
       openChatMarkdownColumn: h.api.openChatMarkdownColumn,
       openChatPlaceLink: h.api.openChatPlaceLink,
+      followLink: h.links.followLink,
       editor: { markHistoryStoppingPoint() {}, getCurrentPageId: () => 'page:main', getShape: () => undefined }, shape: { id: 'shape:search' },
       containerRef: { current: h.dom.window.document.querySelector('main') },
       docCtx: { projectName: 'selected-project' },
@@ -680,6 +681,35 @@ test('simultaneous clicks on the same relative Markdown path in two messages ope
   assert.equal(h.opened.length, 2)
   assert.equal(h.requests.filter(url => url.endsWith('/parts')).length, 2)
   assert.equal(h.errors.length, 0)
+})
+
+test('Search leaves every other kind of link alone, and opens a page only from a conversation', async () => {
+  const page = '<a class="chat-link" data-doc-url="/docs/other/chapter.html" href="/docs/other/chapter.html#L7"><em>chapter</em></a>'
+  for (const html of [
+    page,
+    '<a class="chat-link" href="https://example.org/"><em>page</em></a>',
+    '<a class="chat-link" href="/?project=course&page=2"><em>page 2</em></a>',
+    '<a class="chat-link" href="/?project=course&outline=main.tex"><em>outline</em></a>',
+    '<a class="chat-link file-line-ref" data-file="chapter.qmd" href="/docs/course/chapter.html"><em>chapter.qmd:7</em></a>',
+    '<span class="ref-chip ref-chip-annotation"><em>Proof note</em></span>',
+    '<span class="agent-nick" data-agent-id="fleet:writer"><em>writer</em></span>',
+    '<span class="agent-nick" data-agent-id="fleet:writer"><em class="agent-mode-glyph">●</em></span>',
+    '<span class="doc-link"><em>Theorem 4</em></span>',
+    autoDereferenceChatHtml('chat#10000001'),
+    autoDereferenceChatHtml('fleet:abcd-mw123456'),
+  ]) {
+    const h = searchMarkdownHarness(html)
+    let reached = 0, tabs = 0
+    h.dom.window.document.body.addEventListener('click', () => { reached++ })
+    h.dom.window.open = () => { tabs++; return {} }
+    const pressed = h.dom.window.document.querySelector('main').firstElementChild
+    assert.equal(h.click({}, pressed).defaultPrevented, false, html)
+    assert.equal(reached, 1, `${html} still reaches what is behind it`)
+    assert.equal(tabs, 0, `${html} is left to the browser`)
+    await settled()
+    assert.equal(h.opened.length + h.markdownPanels.length + h.requests.length + h.errors.length, 0, html)
+    h.dom.window.close()
+  }
 })
 
 test('Search preserves modified links and reports a failed Markdown open visibly', async () => {
