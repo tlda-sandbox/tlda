@@ -58,6 +58,7 @@ async function setup(t, { pushDelayMs = 60_000 } = {}) {
     recoveryOperation: 'edit', log: quiet,
     onProposalSubmitted: async event => {
       ctx.proposals.push(event.revision)
+      if (ctx.waiting) return
       await git(root, '--git-dir', server, 'update-ref', HEAD_REF, event.revision)
       ctx.accepted = event.revision
     },
@@ -190,6 +191,27 @@ test('an accepted write through the server does not keep later commits from an u
   assert.equal(ctx.room.ytext.toString(), await ctx.source())
   assert.equal(ctx.room.blocked, false, 'nobody typed here, so there is no conflict')
   assert.equal(notes.room.ytext.toString(), 'Notes, not sent yet.\n')
+})
+
+// A person's own checkout moves refs/tlda/project/<p> onto an accepted revision
+// that merges without changing anything. If the room's checkout ever did, a
+// write still waiting there would read as accepted and the editor would go back
+// to the text before it.
+for (const [what, change] of [
+  ['that changes nothing', files => files],
+  ['of another file', files => ({ ...files, 'notes.qmd': 'Notes, by another agent.\n' })],
+]) test(`a write still waiting to be accepted stays in the editor through an accepted commit ${what}`, async t => {
+  const ctx = await setup(t)
+  const wanted = ORIGINAL.replace('Middle.', 'Middle, by the agent.')
+  ctx.waiting = true
+  const written = await ctx.daemon.submitFiles('paper', { expectedRevision: ctx.accepted, editedBy: 'agent', files: [{ path: 'doc.qmd', content: wanted }] })
+  assert.equal(written.status, 202, JSON.stringify(written.body))
+  const [proposal] = ctx.proposals
+  await ctx.agentSaves(change)
+  await ctx.told()
+  assert.equal(ctx.room.ytext.toString(), wanted)
+  assert.equal(await ctx.source(), ORIGINAL, 'the write has not been accepted')
+  assert.equal(await ctx.git(ctx.working, 'rev-parse', 'refs/tlda/project/paper'), proposal, 'the checkout still names the waiting write')
 })
 
 test('a fetch that fails is tried again, and the text then goes through', async t => {
