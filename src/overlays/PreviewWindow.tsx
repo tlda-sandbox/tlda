@@ -11,7 +11,7 @@
  * section, another project's paper. It has no editor. A page with a canvas
  * passes in how to draw a place on it and how to go there (AnnotationViewer).
  */
-import { useEffect, useState, useCallback, useRef, type ReactNode, type RefObject } from 'react'
+import { useEffect, useState, useCallback, useRef, type ComponentType, type RefObject } from 'react'
 import { JumpControls } from '../JumpControls'
 import { SlideIframePreview } from './SlideIframePreview'
 import { PaperItemFrame } from './PaperItemFrame'
@@ -97,15 +97,15 @@ interface PreviewWindowProps {
   goToFrame: (data: ViewerData, view: PreviewGo) => Promise<'navigated' | 'closed'>
   /** Whether the place a frame shows can be opened from here. */
   canGoToFrame?: (frame: AnnotationViewerFrame) => boolean
-  /** Draw a place on the page's canvas, and go to it. Without these the window shows only frames. */
-  renderCanvas?: (view: PreviewCanvas) => ReactNode
+  /** Draws a place on the page's canvas, and goes to it. Without these the window shows only frames. */
+  Canvas?: ComponentType<PreviewCanvas>
   goToCanvas?: (data: ViewerData, view: PreviewGo) => void
   onShow?: () => void
   onClose?: (data: ViewerData) => void
 }
 
-export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, renderCanvas, goToCanvas, onShow, onClose }: PreviewWindowProps) {
-  const hasCanvas = !!renderCanvas
+export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, Canvas, goToCanvas, onShow, onClose }: PreviewWindowProps) {
+  const hasCanvas = !!Canvas
   const [data, setData] = useState<ViewerData | null>(null)
   const [state, setState] = useState<ViewerState>('hovering')
   const [size, setSize] = useState({ w: 650, h: 450 })
@@ -566,10 +566,10 @@ export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, renderCanv
             offsetRef={paperOffset} onPin={hovering ? pinPreview : undefined} />
         ) : data.frame ? (
           <SlideIframePreview key={data.managedSurfaceId} frame={data.frame} width={size.w} height={size.h} />
-        ) : renderCanvas?.({
-          data, state, size, openedWidth, wrapRef: canvasWrapRef,
-          onCamera: onClipCamera, cameraOverride: restoredCamera, cameraResetKey,
-        })}
+        ) : Canvas && (
+          <Canvas data={data} state={state} size={size} openedWidth={openedWidth} wrapRef={canvasWrapRef}
+            onCamera={onClipCamera} cameraOverride={restoredCamera} cameraResetKey={cameraResetKey} />
+        )}
       </div>
 
       {opening && <div className="annotation-viewer-open-status" role="status">Opening document…</div>}
