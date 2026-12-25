@@ -75,7 +75,7 @@ export function createCloudMachineWake({ machines = {}, fleetStore, queueCli, st
         }
       } else {
         dispatch = await createClaudeCloudDispatcher({ fleetStore, queueCli,
-          bindings: [{ recipientId: agentId, mode: 'cli', sessionId: target.sessionId, accountContext: target.accountContext }] }).notify(agentId, eventId)
+          bindings: [{ recipientId: agentId, mode: 'cli', sessionId: target.sessionId, accountContext: target.accountContext }] }).notify(agentId, eventId, { timerFiring: source.timerFiring })
       }
     } catch (error) { return { ok: false, delivered: false, channel, reason: error.message } }
     return { ok: dispatch.state === (target.launch ? 'started' : 'queued'), delivered: false, channel, status: dispatch.state, reason: dispatch.reason || null, dispatch }

@@ -58,7 +58,9 @@ export function createClaudeCloudDispatcher({ bindings, fleetStore, queueCli, fi
     routes.set(binding.recipientId, { ...binding, key })
   }
 
-  async function notify(recipientId, eventId) {
+  // A repeating timer reuses one event. Its `timerFiring` is what tells the
+  // store's claim a new firing from a repeat of the last one.
+  async function notify(recipientId, eventId, { timerFiring } = {}) {
     const route = routes.get(recipientId)
     if (!route || !Number.isSafeInteger(eventId) || eventId < 1) throw new Error('Configured recipient and canonical event are required')
     const event = await fleetStore.getEventById(eventId)
@@ -66,7 +68,7 @@ export function createClaudeCloudDispatcher({ bindings, fleetStore, queueCli, fi
     const sender = event?.from ? await fleetStore.getAgent(event.from) : null
     // The store claims before any external I/O. A process loss at any later
     // point leaves an uncertain dispatch that a duplicate must never re-fire.
-    const claim = await fleetStore.claimHostedDispatch({ recipientId, eventId, routeKey: route.key, mode: route.mode })
+    const claim = await fleetStore.claimHostedDispatch({ recipientId, eventId, routeKey: route.key, mode: route.mode, timerFiring })
     if (!claim.claimed) return { ...claim.dispatch, duplicate: true, executionVerified: false }
     // It arrives as a turn under the owner's account, beside the owner's own
     // messages; the 📬 line is how it reads as the app speaking (see

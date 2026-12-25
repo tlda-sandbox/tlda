@@ -94,7 +94,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     const eventId = await newestUnreadEvent(fleetStore, binding.recipientId, source)
     if (!eventId) return { ok: false, delivered: false, channel: 'claude-cloud-cli', reason: 'no-unread-event' }
     let dispatch
-    try { dispatch = await cloud.notify(binding.recipientId, eventId) }
+    try { dispatch = await cloud.notify(binding.recipientId, eventId, { timerFiring: source.timerFiring }) }
     catch (error) { return { ok: false, delivered: false, channel: 'claude-cloud-cli', reason: error.message } }
     return { ok: dispatch.state === 'queued', delivered: false, channel: 'claude-cloud-cli', status: dispatch.state, reason: dispatch.reason || null, dispatch }
   }
