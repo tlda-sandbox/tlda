@@ -167,6 +167,6 @@ test('the spawn mailbox expiry line carries the state the server still holds', (
   ]) {
     assert.ok(line.includes(fragment), `the expiry line must name ${fragment}; got: ${line}`)
   }
-  // Skip's ruling of 7/22 stands: this records, it does not convict.
+  // This records, it does not convict.
   assert.match(line, /not a failure verdict/)
 })

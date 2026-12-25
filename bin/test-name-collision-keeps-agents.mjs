@@ -1,13 +1,12 @@
 // A friendly-name collision must RENAME the loser, never kill it.
 //
-// Skip: "Nothing should kill an agent, ever, other than a manual operation" and
-// "the name rotation doesn't kill an agent -- it wipes their name, but it
-// doesn't kill them."
+// Nothing kills an agent except a manual operation. Name rotation takes an
+// agent's name away; it does not kill the agent.
 //
-// This dedupe runs inside schema init, before the unique index is created, on
-// Skip's live 7,000-agent database. Two things must hold or the server does not
-// start: it must leave exactly one live holder per name, and it must not be able
-// to throw. The old code guaranteed both by marking losers dead -- which is the
+// This dedupe runs inside schema init, before the unique index is created, on a
+// live 7,000-agent database. Two things must hold or the server does not start:
+// it must leave exactly one live holder per name, and it must not be able to
+// throw. The old code guaranteed both by marking losers dead -- which is the
 // duplicate-chief failure, a live agent killed for sharing a name.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -80,7 +79,7 @@ try {
   `).all()
   T('one live holder per name', dupes.length === 0, JSON.stringify(dupes))
 
-  // hasEverRun: the carve-out Skip named -- a reservation that never launched.
+  // hasEverRun: the one carve-out -- a reservation that never launched.
   T('an agent with activity has run', await store.hasEverRun('fleet:aaa') === true, 'false')
   raw2: {
     const r2 = new Database(dbPath)

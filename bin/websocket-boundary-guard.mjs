@@ -2,12 +2,11 @@
 // Every WebSocket in this repository goes through the sealed transport library,
 // or it is listed here with a reason.
 //
-// Skip's decision, 2026-07-21: "one uniformly-used transport library that does
-// durability and sockets right... an internal library that no one fucks with."
-// He defined done as deletion plus a guard that fails on any `new WebSocket`
-// outside the library. The stopgap that night was `40ab91af` (reaper grace);
-// the consolidation never started, and by 2026-08-09 nobody could say how big
-// the problem was without re-grepping. That is why it stalled.
+// One uniformly used transport library handles durability and sockets. Done means
+// deletion plus a guard that fails on any `new WebSocket` outside the library.
+// The stopgap that night was `40ab91af` (reaper grace); the consolidation never
+// started, and by 2026-08-09 nobody could say how big the problem was without
+// re-grepping. That is why it stalled.
 //
 // This guard is the number. It does not consolidate anything and it cannot
 // break the app -- it reads files. What it does is turn "we should unify
@@ -27,7 +26,7 @@
 // WHAT IT COUNTS, AND WHAT IT DELIBERATELY DOES NOT
 //
 // Counted: `new WebSocket(...)` -- an outbound client connection, which is the
-// thing ResilientWS replaces and the thing Skip named.
+// thing ResilientWS replaces and the thing this guard is about.
 //
 // NOT counted as a failure: `new WebSocketServer(...)`. That is the accept
 // side. A listener is not a connection, ResilientWS does not replace one, and

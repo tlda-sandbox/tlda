@@ -1,9 +1,9 @@
 /**
  * A poll never becomes the thing being waited on.
  *
- * Skip, 2026-08-25, looking at ~30 rows of it in his chat: "it's like the agent
- * does something bged and then is waiting on it?" — and the card said
- * `waitingOn: BashOutput`, which names the poll rather than the command.
+ * The chat filled with rows of an agent waiting on something it had
+ * backgrounded, and the card said `waitingOn: BashOutput`, which names the poll
+ * rather than the command.
  *
  * A backgrounded command is reached through a chain. The shell yields a cell,
  * a poll waits on it, and the poll's OWN result yields a cell again. Each link
@@ -47,7 +47,7 @@ function output(callId, text) {
 const YIELD = cell => `Script running with cell ID ${cell}\nWall time 30.0 seconds\nOutput:\n`
 
 {
-  // The shape from Skip's chat: a command backgrounded in a shell session, then
+  // The shape seen in chat: a command backgrounded in a shell session, then
   // polled by write_stdin (session-keyed), whose result yields a cell that a
   // wait then polls. The wait must name the command, not the poll.
   const extractor = createActivityExtractor()

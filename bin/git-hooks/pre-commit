@@ -46,10 +46,11 @@ EOF
   exit 1
 fi
 
-# AGENTS.md LOCK. This file is published on GitHub and is Skip's, not a
-# scratchpad for process notes. Agents have repeatedly appended guidance to it
-# and he has had to filter-repo it back out. Any commit whose staged changes
-# touch AGENTS.md is refused. Skip edits it with `git commit --no-verify`.
+# AGENTS.md LOCK. This file is published on GitHub and belongs to its owner,
+# not a scratchpad for process notes. Agents have repeatedly appended guidance
+# to it and it has had to be filtered back out. Any commit whose staged
+# changes touch AGENTS.md is refused. The owner edits it with `git commit
+# --no-verify`.
 
 if git diff --cached --name-only 2>/dev/null | grep -qx 'AGENTS.md'; then
   cat >&2 <<'EOF'

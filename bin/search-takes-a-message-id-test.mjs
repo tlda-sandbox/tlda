@@ -1,8 +1,5 @@
-// Skip, 2026-08-19 04:40 EDT: "we need to have fucking search take an ID ...
-// It's like the easiest query in the world ... It's just part of the fucking
-// query syntax." And a minute earlier, the design point inside it: "I guess the
-// one issue is if search usually returns like a snippet instead of the whole
-// thing. Then I guess that's not good."
+// An id is part of the query syntax. Search usually returns a snippet, so a
+// message named by id comes back whole.
 //
 // So there are two claims here and they are different claims:
 //   1. `id:<n>` is a TERM in the query language — it parses, it reaches the

@@ -44,8 +44,9 @@ if (!API_KEY) {
   process.exit(1)
 }
 
-// CLI flag → config key → default. Used for the idle-cutoff tunable so Skip can
-// feel-test without a rebuild (config) and tests can pin short values (flags).
+// CLI flag → config key → default. Used for the idle-cutoff tunable so it can
+// be tuned by feel without a rebuild (config) and tests can pin short values
+// (flags).
 function resolveIntOpt(flag, _configKey, def) {
   if (process.argv.includes(flag)) {
     const v = parseInt(process.argv[process.argv.indexOf(flag) + 1], 10)
@@ -92,10 +93,9 @@ const PREROLL_MAX_BYTES = Math.round(16000 * 2 * (PREROLL_MS / 1000)) // 16kHz �
 // If this is still firing on ordinary sends, the mechanism is wrong in a way we have not
 // understood — do not tune this constant a second time.
 //
-// Resolved like its neighbours rather than written as a literal. The value is unchanged;
-// only its source moved. Skip, 2026-08-12 02:47:25 EDT: "There should be zero fucking
-// magic numbers in the fucking code… if we literally absolutely need a fucking time out,
-// it should be fucking daemon configured."
+// Resolved like its
+// neighbours rather than written as a literal. The value is unchanged; only its source moved.
+// No magic numbers: a timeout that is truly needed is configured in the daemon.
 const CARRY_BACKSTOP_MS = resolveIntOpt('--carry-backstop-ms', 'carryBackstopMs', 800)
 
 // RMS of a linear16 (Int16 LE) PCM buffer. Pure → unit-tested.
@@ -257,7 +257,7 @@ wss.on('connection', (browserWs) => {
   let preroll = []              // recent PCM frames buffered while idle (anti-clip on resume)
   let prerollBytes = 0
   // Per-connection tunables — default to the bridge config, overridden by the
-  // values the client sends in its `start` message (Skip's Preferences).
+  // values the client sends in its `start` message (the user's Preferences).
   let idleMs = IDLE_CUTOFF_MS
   let resumeRms = RESUME_RMS_THRESHOLD
   let prerollMaxBytes = PREROLL_MAX_BYTES
@@ -268,16 +268,16 @@ wss.on('connection', (browserWs) => {
   let epochTransition = null
   // Epoch belongs to the SESSION, not the socket. It used to be a closure parameter on
   // the Deepgram connection, which meant the only way to advance it was to redial —
-  // that redial fired after every message Skip sent (~68 in 46 min, none caused by any
-  // failure) and each one closed an audio gate in front of his microphone.
+  // that redial fired after every message sent, and each one closed an audio gate in
+  // front of the speaker's microphone.
   //
-  // The obvious worry is the previous message's tail leaking into the next box, and the
-  // obvious fix is to keep stamping the old epoch until Deepgram answers our Finalize.
-  // DON'T. That was tried here and it is wrong: Deepgram has never once answered a
-  // Finalize in production (0 of 5038 results came back from_finalize=true), so the
-  // boundary would fall to a timeout, and every millisecond of that timeout discards
-  // FRESH speech — his first words after a send, which is exactly what he is
-  // complaining about.
+  // The obvious worry is the previous message's tail leaking into the next box, and
+  // the obvious fix is to keep stamping the old epoch until Deepgram answers our
+  // Finalize. DON'T. That was tried here and it is wrong: Deepgram has never once
+  // answered a Finalize in production (0 of 5038 results came back from_finalize=true),
+  // so the boundary would fall to a timeout, and every millisecond of that timeout
+  // discards FRESH speech — the first words after a send, which is the failure this
+  // avoids.
   //
   // The tail is already handled, content-first, on the client: after a send it holds
   // _dgIgnoredSubmittedText and drops any result matching the text it just sent,
@@ -298,8 +298,8 @@ wss.on('connection', (browserWs) => {
   // pendingFinalSince, which SpeechStarted also sets (3942 times in one log) on bare VAD
   // with no transcript behind it. Arming on that would carry when there is nothing to
   // carry, and the next is_final — belonging to FRESH speech — would be stamped with the
-  // dead epoch and dropped. That loses his words, which is the one outcome worse than
-  // the duplication this fixes.
+  // dead epoch and dropped. That loses the speaker's words, which is the one outcome
+  // worse than the duplication this fixes.
   let interimOutstanding = false
   let droppedChunks = 0
   let flushedChunks = 0
@@ -651,8 +651,8 @@ wss.on('connection', (browserWs) => {
   // one. Releasing always moves FORWARD to activeEpoch — never back — because the two
   // failure directions are not symmetric. Releasing early duplicates a few words;
   // holding too long stamps fresh speech with a dead epoch and the client discards it.
-  // Skip has told us which of those hurts: "it keeps eating parts of my text." So every
-  // uncertain path here errs toward duplication.
+  // Lost words are the worse failure, so every uncertain path here errs toward
+  // duplication.
   function releaseCarriedEpoch(reason) {
     // Every release is also the end of whatever interim was outstanding: a backstop,
     // a retire or a disconnect means no is_final is coming for it. Left set, one
@@ -672,12 +672,12 @@ wss.on('connection', (browserWs) => {
   }
 
   // Advance the epoch on the LIVE socket. This is the path that used to be a full
-  // teardown and redial of Deepgram after every message Skip sent.
+  // teardown and redial of Deepgram after every message sent.
   //
   // `edit` marks an advance caused by a tap or keystroke in the composer, not a
   // message boundary. The client delivers the in-flight utterance at the new
-  // cursor (Skip, chat#11040210: never discard speech because of normal user
-  // actions), so its results take the new epoch and nothing is carried.
+  // cursor (speech is never discarded because of a normal user action), so its
+  // results take the new epoch and nothing is carried.
   function advanceEpochOnLiveSocket(nextEpoch, { edit = false } = {}) {
     // A result describing audio he spoke BEFORE the send must not be stamped with the
     // epoch AFTER it — that is how the tail of one message reappeared as the head of the
@@ -685,11 +685,12 @@ wss.on('connection', (browserWs) => {
     // the `Finalize` reply and as an ordinary is_final, so the boundary is real and has
     // to be carried across.
     //
-    // The boundary is CONTENT — the utterance's own is_final — not a clock. An earlier
-    // version of this used a fixed 1200ms window, which is worse than the bug: any
-    // window that outlasts the boundary stamps fresh speech with the old epoch and loses
-    // his words. And it is not keyed on from_finalize either: only 22 of those exist in
-    // the whole log, while ordinary is_final crossings are the common case.
+    // The boundary is CONTENT — the utterance's own is_final — not a clock. An
+    // earlier version of this used a fixed 1200ms window, which is worse than the bug:
+    // any window that outlasts the boundary stamps fresh speech with the old epoch and
+    // loses the speaker's words. And it is not keyed on from_finalize either: only 22 of
+    // those exist in the whole log, while ordinary is_final crossings are the common
+    // case.
     //
     // Only arm when an utterance is genuinely mid-flight. If nothing is pending there is
     // nothing to carry, and the common case costs nothing.
@@ -857,8 +858,8 @@ wss.on('connection', (browserWs) => {
         else { if (!pendingFinalSince) pendingFinalSince = lastTranscriptAt; interimOutstanding = true }
         // THE BOUNDARY THAT KEEPS ONE MESSAGE'S TAIL OUT OF THE NEXT — do not collapse
         // this to `activeEpoch`. When an epoch advances mid-utterance, Deepgram keeps
-        // finishing the OLD one for a moment; those results describe audio he spoke
-        // before he hit send, so they carry the old epoch and the client drops them at
+        // finishing the OLD one for a moment; those results describe audio spoken before
+        // the send, so they carry the old epoch and the client drops them at
         // voice.mjs:2242. Stamping them with the new epoch is what made the tail of one
         // message reappear as the head of the next.
         //

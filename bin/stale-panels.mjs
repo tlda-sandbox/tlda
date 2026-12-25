@@ -2,10 +2,9 @@
 
 // Is what my browser shows the same as what is on my disk?
 //
-// Skip, 2026-08-23, after six document panels all showing text hours older than
-// their files: "WE NEED A FUCKING MONITOR ... IT CAN BE LIKE A LITTLE SHELL
-// THING", and the requirement in his words: "I'm on the Air, the doc is on the
-// mini, make sure my browser updates with the files".
+// Written after six document panels all showed text hours older than their files.
+// With the browser on one machine and the document on another, it checks that the
+// browser updates with the files.
 //
 // So this compares, per project, each markdown DOCUMENT ROOT's bytes on this
 // machine against the text the server serves for that document — the same URL
@@ -15,7 +14,7 @@
 // when someone clicked a file in chat, and its `sourcePath` — the one fact that
 // would say which file it came from — is written into the manifest and never
 // exposed by any route. Watching them would mean adding a route to serve a
-// mechanism Skip has ruled out: a markdown file you open is a root, rendered
+// mechanism that has been ruled out: a markdown file you open is a root, rendered
 // live, never copied. This watches the thing that is supposed to be true.
 //
 // Usage:  node bin/stale-panels.mjs [project ...]      one shot, exit 1 if behind

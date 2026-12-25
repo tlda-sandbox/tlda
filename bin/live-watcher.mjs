@@ -1,19 +1,18 @@
 #!/usr/bin/env node
 
-// Does an edit on the mini reach the browser? Asked continuously, on the real
-// path, so Skip is not the one who finds out that it stopped.
+// Does an edit on the mini reach the browser? Asked continuously, on the real path, so
+// a person is not the one who finds out that it stopped.
 //
-// He asked for this after a night of the app failing in ways a test suite had
-// been green through: "write the fucking live watcher for that shit ... air-mini
-// or something". The suites were green because they exercised functions. This
-// exercises the loop he actually uses:
+// It exists because the app failed for a night in ways a test suite had been green
+// through. The suites were green because they exercised functions. This exercises the
+// loop a person actually uses:
 //
 //   write a file on the mini  ->  daemon settles and pushes  ->  server accepts
 //   the revision and renders  ->  the text is in what the browser fetches
 //
-// It is deliberately NOT a test of any component. Every step here is one his
-// editing does, in the order his editing does it, and the only thing asserted is
-// the thing he cares about: the words he typed are in what the app serves.
+// It is deliberately NOT a test of any component. Every step here is one that editing
+// does, in the order editing does it, and the only thing asserted is the thing that
+// matters: the words someone typed are in what the app serves.
 //
 // **The marker is unique per cycle and is checked absent before it is written.**
 // Without that, a watcher that fetched a cached or stale render would report

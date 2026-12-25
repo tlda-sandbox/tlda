@@ -3,8 +3,7 @@
  * `tlda project add` puts a file into a project by putting it on the project's
  * branch — staged, declared additively, and submitted.
  *
- * Skip, 2026-09-02 02:28:21 EDT: *"do we not need an add when we want to like,
- * pull a new file from main into our tlda project?"*
+ * Pulling a new file from main into a tlda project needs an add.
  *
  * The additive write must preserve the existing roots and each file's format.
  * It must not unlink or reseed — the project's tlda branch and its history are what

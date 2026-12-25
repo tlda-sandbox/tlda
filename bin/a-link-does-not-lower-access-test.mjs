@@ -8,11 +8,11 @@
 // one token while holding another can neither reduce nor widen what the browser
 // may do. Admission is one bit.
 //
-// History, kept because the shape of the test is the shape of the old defect:
-// Skip's course syllabus links to `/app`, which resolves to a URL carrying the
-// class's token. The defect was what happened when HE followed his own
-// syllabus: the token in the URL outranked his cookie by being written down in
-// a more preferred place, so `extractToken` handed the weaker one to every
+// History, kept because the shape of the test is the shape of the old defect: a
+// course syllabus links to `/app`, which resolves to a URL carrying the class's
+// token. The defect was what happened when the instructor followed their own
+// syllabus: the token in the URL outranked their cookie by being written down
+// in a more preferred place, so `extractToken` handed the weaker one to every
 // gate — and `/auth/login` overwrote the cookie outright, a 30-day demotion
 // with no logout to undo it. The ranking is gone; what remains is that
 // following a link must not cost the browser anything, in either direction.

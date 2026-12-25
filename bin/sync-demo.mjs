@@ -5,8 +5,7 @@
 //   node bin/sync-demo.mjs              # run a few cycles and report
 //   node bin/sync-demo.mjs --watch      # keep going, one cycle a minute
 //
-// Skip, 2026-08-25: "is there a way we can 1. test sync and 2. like demo it for
-// me? like it'd be cool to sort of be able to passively watch sync working."
+// It tests sync and also demonstrates it, so someone can watch sync working.
 //
 // ---------------------------------------------------------------------------
 // WHY THESE THREE WRITERS AND NOT SOME OTHER SET
@@ -41,11 +40,10 @@
 // ---------------------------------------------------------------------------
 // WHAT IT MEASURES, AND WHY IT IS LATENCY RATHER THAN A BOOLEAN
 //
-// Skip's complaint has two halves: "the files don't get there, OR IF THEY DO
-// GET THERE, THEY'RE OLD". A pass/fail on arrival only answers the first half.
-// So every leg is timed to each destination, and the report prints the number.
-// Arrived-in-40-seconds and arrived-in-400ms are both green and only one of
-// them is the product working.
+// The failure has two halves: the files don't get there, or they get there old.
+// A pass/fail on arrival only answers the first half. So every leg is timed to
+// each destination, and the report prints the number. Arrived-in-40-seconds and
+// arrived-in-400ms are both green and only one of them is the product working.
 //
 // ---------------------------------------------------------------------------
 // IT CHECKS THE PAGES RENDER, NOT ONLY THAT THE BYTES ARRIVED
@@ -59,8 +57,7 @@
 // project it ran on was markdown and had no pages at all.
 //
 // So every cycle now fetches the rendered pages and fails on a page that does
-// not come back as a real SVG. Skip: "i want a version making real fucking edits
-// to a real project."
+// not come back as a real SVG. The demo makes real edits to a real project.
 //
 // NEVER POINTED AT ANYTHING OF HIS
 //
@@ -91,9 +88,8 @@ const execFile = promisify(execFileCb)
 // at a project writes fleet shapes into its room, and a demo that edits files
 // must never be aimable at something someone works in. The guard is a name
 // prefix rather than a constant so the demo can run against a paper-SHAPED
-// project — Skip, 2026-08-25: "i want a version making real fucking edits to a
-// real project", after the markdown toy it used before proved it could not
-// catch a rendering fault.
+// project, after the markdown toy it used before proved it could not catch a
+// rendering fault.
 const ALLOWED_PREFIXES = ['sync-', 'pageurl-']
 const PROJECT = String(valueOfEarly('--project', 'sync-demo'))
 if (!ALLOWED_PREFIXES.some(prefix => PROJECT.startsWith(prefix))) {
@@ -107,14 +103,12 @@ const FILE = String(valueOfEarly('--file', 'demo.md'))
 // document -- `UU paper.tex` on most cycles -- so they were separated, and a
 // comment was written justifying it as structural.
 //
-// Skip, 2026-08-26, on that: *"i mean part of this is editing the same file
-// yeah?"* / *"TEST THE FUCKING FEATURE"* / *"the standard is that a real editing
-// session, e.g. the one i worked on w/ jose earlier, actually fucking works"* /
-// *"not that you can AVOID TESTING THE STUFF THAT'S ACTUALLY HARD"*.
+// Part of this is two people editing the same file. The standard is that a real
+// editing session works, so the hard part is what gets tested.
 //
-// He is right and the separation was the harness removing the thing it exists to
-// check. Two people in one document is not an edge case in this product, it is
-// the product: him and a collaborator, in the same file, at the same time. A demo
+// The separation was the harness removing the thing it exists to check. Two
+// people in one document is not an edge case in this product, it is the product:
+// an author and a collaborator, in the same file, at the same time. A demo
 // arranged so that never happens cannot say anything about it.
 //
 // So the default is one file for every route, and a conflict is a FINDING rather
@@ -294,8 +288,8 @@ async function writeOnDisk(line) {
  * Not through a browser, deliberately. This used to drive CodeMirror inside a
  * real page, which is fragile in both directions -- it could not reach the
  * EditorView on some builds and reported a working editor as broken -- and it
- * tests the editor rather than the route. Skip's standing rule: reach for a
- * browser only when browser interaction is itself the thing under test.
+ * tests the editor rather than the route. Reach for a browser only when browser
+ * interaction is itself the thing under test.
  *
  * What IS under test is the third way an edit enters a project: a Yjs source
  * room, which the editor talks to and which settles into the same proposal path
@@ -687,8 +681,8 @@ assert.ok(fs.existsSync(path.join(CHECKOUT, FILE)), `no demo checkout at ${CHECK
 // editor as broken whenever the EditorView was not reachable from the DOM.
 //
 // The browser leg now speaks the source room's protocol directly, which is the
-// route. Skip's rule: reach for a browser only when browser interaction is
-// itself the thing under test.
+// route. Reach for a browser only when browser interaction is itself the thing
+// under test.
 
 const WORK_BRANCH = `tlda/${PROJECT}`
 const startBranch = await branchState()
@@ -765,12 +759,12 @@ for (let cycle = 0; cycle < CYCLES; cycle++) {
 
   // EVERY ROUTE WRITES AT THE SAME TIME.
   //
-  // This used to write one route, wait up to 90s for it to land everywhere, then
-  // write the next. Putting them on one file was necessary and not sufficient:
-  // strict serialization meant two writers still never overlapped in time, so a
-  // conflict between routes remained a state the demo could not reach. Skip's
-  // standard is a real editing session -- him and a collaborator in one document
-  // -- and that is overlap, not turn-taking. Caught by my advocate.
+  // This used to write one route, wait up to 90s for it to land everywhere,
+  // then write the next. Putting them on one file was necessary and not
+  // sufficient: strict serialization meant two writers still never overlapped in
+  // time, so a conflict between routes remained a state the demo could not
+  // reach. The standard is a real editing session -- an author and a
+  // collaborator in one document -- and that is overlap, not turn-taking.
   //
   // So the writes go out together and convergence is judged afterwards. If they
   // collide, that is the finding: it is what happens to two real people.

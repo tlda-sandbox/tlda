@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // What has not reached the paper, and how long it has been waiting.
 //
-// Skip, 2026-08-13, on what this domain is judged by: "the goal is to not lose
-// fucking data." Git is the floor — anything that reached the remote or the
-// shadow history comes back — so the only losable edit is one that never got
-// there. This is the read side of the ledger that reports those.
+// This domain is judged by whether it loses data. Git is the floor — anything
+// that reached the remote or the shadow history comes back — so the only
+// losable edit is one that never got there. This is the read side of the
+// ledger that reports those.
 //
 // The alarm is age rather than error, because the same entry means different
 // things an hour apart: a conflict a minute old is two people working, and the

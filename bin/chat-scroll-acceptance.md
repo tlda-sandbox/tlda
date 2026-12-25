@@ -1,4 +1,4 @@
-# Chat scroll acceptance (2 minutes, on Skip's surface, after deploy)
+# Chat scroll acceptance (2 minutes, in the live app, after deploy)
 
 Run after the live gate passes and the build carrying the change is the served
 bundle (confirm via /api/diagnostics/live-perf builtAt first — never test a

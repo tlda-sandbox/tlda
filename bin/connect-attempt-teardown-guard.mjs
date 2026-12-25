@@ -53,11 +53,11 @@
 // it, because the cost of getting it wrong is a fleet that un-addresses itself
 // for the length of a cold start.
 //
-// The fleet design (scratch/fleet-design-2026-07-28.md, confirmed by Skip)
-// states the general form: nothing is removed by absence, silence, a missed
-// heartbeat, or a connection dropping. Removal is always an explicit operation.
-// A consolidation that silently converts "the connection dropped" into "this
-// thing is gone" is precisely what that rule exists to prevent.
+// The fleet design states the general form: nothing is removed by absence,
+// silence, a missed heartbeat, or a connection dropping. Removal is always an
+// explicit operation. A consolidation that silently converts "the connection
+// dropped" into "this thing is gone" is precisely what that rule exists to
+// prevent.
 // ---------------------------------------------------------------------------
 
 import fs from 'fs'

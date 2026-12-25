@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Enforces two user-mandated invariants that regressed previously:
-// 1. Slide Unclipping Invariant (Skip, 2026-11-05):
+// 1. Slide Unclipping Invariant:
 //    - server/lib/html-injector.mjs must keep .scroll-page and .scroll-page-content
 //      overflow:visible!important;max-height:none!important;contain:none!important
 //    - src/document-pages/HtmlPageView.tsx must keep the + 4000 transparent bleed on
 //      deck iframe containers so overflowing slides never clip at the slide rect.
-// 2. CLI-only Book Item Lifecycle (Skip, 2026-11-05):
+// 2. CLI-only Book Item Lifecycle:
 //    - src/App.tsx must not expose Complete / Edit
 //      book-item lifecycle buttons in the browser UI (managed via `tlda book`).
 

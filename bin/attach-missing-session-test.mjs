@@ -2,8 +2,8 @@
 // need different next actions: no such agent, and this agent has no session.
 // Before this, a mint record naming a session that is no longer running fell
 // through to tmux, and the caller got `can't find session: fleet-x` — a fact
-// about a terminal, offered as an answer about an agent. Skip hit exactly that
-// and read it as the agent not existing.
+// about a terminal, offered as an answer about an agent. That reads as the
+// agent not existing.
 import assert from 'node:assert/strict'
 
 import { attachToAgent } from '../cli/tlda.mjs'

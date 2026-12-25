@@ -3,14 +3,8 @@
 /**
  * The app does not touch the branch the person is standing on.
  *
- * Rule (relayed, not quoted): app/daemon never touches main; an explicitly
- * user-invoked relay owns merge-to-main and push.
- *
- * An earlier version of this file carried an all-caps sentence attributed to
- * Skip verbatim. It is not in the record as his typing — it reached the lane
- * through a brief that labelled it a quotation, and a message sent from his seat
- * is not evidence of authorship, because his seat carries other agents' text.
- * The substance is not in question; the attribution was.
+ * Rule: app/daemon never touches main; an explicitly user-invoked relay owns
+ * merge-to-main and push.
  *
  * This exercises the real sync path — `createGitProjectSync(...).mirrorArrived`
  * from `daemon/git-project-sync.mjs`, the function that runs when the server

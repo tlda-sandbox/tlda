@@ -6,10 +6,10 @@
 # — so this reports and hands over the exact move command rather than pretending
 # to block. That is the honest limit of the mechanism.
 #
-# Why it exists: /private/tmp is cleared by macOS and took an agent's
-# uncommitted work on 2026-08-01, and ~/work is Skip's own project directories,
-# which had 139 agent checkouts tangled into them. See AGENTS.md § Repository
-# workflow.
+# Why it exists: /private/tmp is cleared by macOS and took an agent's uncommitted
+# work on 2026-08-01, and the owner's own project directories are no place for
+# them: they once had 139 agent checkouts tangled into them. See AGENTS.md §
+# Repository workflow.
 
 prev_head="$1"
 is_branch_checkout="$3"

@@ -1,8 +1,6 @@
-// A singleton label is a label at most one living agent may hold. Skip,
-// 2026-09-01 03:55 EDT: "labels should be, at creation time, marked singleton
-// or not … perhaps we don't want multiple on-call agents … so if you try to
-// apply on-call and someone has it, you get an error telling you that like, if
-// you really mean it, strip it and then apply it."
+// A singleton label is a label at most one living agent may hold. A label is
+// marked singleton when it is created. Applying one that someone already holds
+// is an error that says how to take it over: strip it first, then apply it.
 //
 // The store enforces it and server/lib/fleet-store-singleton-labels.test.mjs
 // proves that. This exercises the WIRE, which is the part that can be missing:
@@ -151,7 +149,7 @@ async function run() {
   check('the refused label did not land anyway', !bLabels.includes('siren'),
     `labels were ${JSON.stringify(bLabels)}`)
 
-  // Skip's remedy, over the wire, in the order he gave it.
+  // The remedy, over the wire, in order.
   const stripped = await request(ws, { type: 'label', agent: A, operation: 'remove', labels: 'siren' })
   check('the holder can strip it', stripped.result?.ok === true, `reply was ${JSON.stringify(stripped)}`)
   const reapplied = await request(ws, { type: 'label', agent: B, operation: 'add', labels: 'siren' })

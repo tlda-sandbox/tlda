@@ -7,7 +7,7 @@
  * The plan is a markdown list, one item per top-level bullet, as the plan
  * reader writes it (docs/spec/plan-from-conversation.md):
  *
- *   - Slide: the sampling distribution of the mean {settled=chat#9259636}
+ *   - Slide: the sampling distribution of the mean {settled=chat#1234567}
  *
  * The output units are the slide/section headings (#, ##, ###) of the .qmd
  * files. Each heading is matched to the plan item whose words it shares most.

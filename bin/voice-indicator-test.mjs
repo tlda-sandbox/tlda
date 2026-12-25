@@ -172,7 +172,8 @@ assert.match(voiceSource, /const isCarriedTail = msg\.type === 'transcript' && !
 assert.match(voiceSource, /let _dgCarriedSubmittedText = null/)
 assert.match(voiceSource, /trimmed submitted message carryover from transcript/)
 assert.match(voiceSource, /DROPPED transcript \(submitted message carryover\)/)
-// Committed text disappearing is Skip's reported symptom; it must never be rate-limited.
+// Committed text disappearing is the symptom people report; it must never be
+// rate-limited.
 assert.match(voiceSource, /vlog\('COMMITTED TEXT LOST/)
 // All THREE message types the epoch check can drop must leave a record. Each carries
 // state, not just information: a transcript is words, utterance_end releases the echo

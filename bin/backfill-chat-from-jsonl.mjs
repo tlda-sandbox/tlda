@@ -3,8 +3,8 @@
  * Backfill fleet chat events from JSONL files for the gap period (April 8 – May 14 2026).
  *
  * Extracts two kinds of events:
- *   1. Skip's messages to agents — from [from fleet:skip ...] in my_task() results
- *   2. Agent outgoing messages to Skip — from mcp__tlda__chat tool_use calls
+ *   1. The owner's messages to agents — from [from fleet:skip ...] in my_task() results
+ *   2. Agent outgoing messages to the owner — from mcp__tlda__chat tool_use calls
  *
  * Usage:
  *   node bin/backfill-chat-from-jsonl.mjs [--dry-run] [--since YYYY-MM-DD] [--before YYYY-MM-DD]
@@ -54,7 +54,8 @@ function resolveFilter(filter) {
   return null // multi-target or complex DNF — skip
 }
 
-// Parse Skip's messages out of a my_task() tool_result text block
+// Parse the owner's messages out of a my_task() tool_result text
+// block
 function parseSkipMessages(text) {
   if (!text.includes('[from fleet:skip')) return []
   const messages = []
@@ -106,7 +107,8 @@ async function scanJsonl(filePath, agentFleetId) {
             }
           }
 
-          // Incoming: my_task() result containing Skip's messages
+          // Incoming: my_task() result containing the owner's
+// messages
           if (agentFleetId && item.type === 'tool_result') {
             const blocks = Array.isArray(item.content) ? item.content : [item.content]
             for (const block of blocks) {

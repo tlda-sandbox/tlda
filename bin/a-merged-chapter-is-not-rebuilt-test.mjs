@@ -8,24 +8,20 @@
 // disk; artifact identity includes the producing branch, so the store is
 // partitioned by branch and nothing bridged the partitions.
 //
-// That breaks the requirement directly. Skip: *"When source history moves
-// through merges, the corresponding already-built artifacts should remain
-// available to the receiving branch/workspace. This does not necessarily mean
-// copying artifact bytes during a merge; artifacts can live in a shared parallel
-// artifact store, with the project state retaining enough identity/provenance to
-// recover the correct artifact."* And the property in one line: *"If a merged
-// source state already has a compiled artifact, receiving that source state does
-// not require recompiling it."*
+// That breaks the requirement directly: when source history moves through merges,
+// the artifacts already built for it stay available to the receiving branch. This
+// need not copy bytes; artifacts can live in a shared store, with the project
+// state keeping enough identity to find the right one. In one line: receiving a
+// merged source state that already has a compiled artifact does not recompile it.
 //
-// It breaks the workflow he described, which is the whole point of the design:
-// *"merge chapter-1 -> main; merge main -> chapter-2"*. A 43-root book where
-// every merge recompiles the merged chapter is the thing the model exists to
-// avoid.
+// It breaks the workflow the design exists for: merge chapter-1 into main, then
+// main into chapter-2. A 43-root book where every merge recompiles the merged
+// chapter is the thing the model exists to avoid.
 //
-// **The transfer moves a REFERENCE, not bytes**, which is what he asked for --
-// so `referencedArtifactSharesTheOriginalBytes` asserts both branches resolve to
-// the same directory rather than to equal content. Two copies would pass a
-// content check and silently double the store.
+// **The transfer moves a REFERENCE, not bytes**-- so
+// `referencedArtifactSharesTheOriginalBytes` asserts both branches resolve to the
+// same directory rather than to equal content. Two copies would pass a content
+// check and silently double the store.
 //
 // **Two other designs for this gap are wrong and are not what this tests.**
 // Re-keying the store on source revision: a git merge creates a NEW revision, so

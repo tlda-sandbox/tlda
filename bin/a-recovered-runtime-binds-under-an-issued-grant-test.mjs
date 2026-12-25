@@ -4,7 +4,7 @@
 // the process fact and only afterwards does `bindSeat` look at the grant, so the
 // rejection arrived after the write it should have prevented: the mint ended up
 // with process state recorded, a null grant, and no join -- alive, unbound, and
-// unaddressable. That is the shape `fleet:32e980e8` was left in.
+// unaddressable.
 //
 // Two things are under test. Where the grant comes from -- one coherent ledger
 // binding, else the same mint's durable compiled `launchRecipe.permissionGrant`,

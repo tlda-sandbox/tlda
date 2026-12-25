@@ -178,9 +178,8 @@ async function main() {
     // aborted the whole checkpoint — eiv-paper had NEVER mirrored, and
     // balancing-act-jose stopped on 2026-08-04, both on exactly this.
     //
-    // Skip ruled on it directly, 2026-08-11 19:41:53 EDT, asked in plain terms
-    // whether the saved snapshot should record the version that was built or skip
-    // the file: "The version that was built, please."
+    // The saved snapshot records the version that was built; it does not skip
+    // the file.
     //
     // So all three of these must hold together: history records the BUILT version,
     // the newer working file is byte-identical and still dirty, and the shadow ref

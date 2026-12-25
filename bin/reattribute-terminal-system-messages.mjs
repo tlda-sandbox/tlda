@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /**
- * Reattribute machine text stored in Skip's history as things he said.
+ * Reattribute machine text stored in the owner's history as things they said.
  *
  * The terminal mirror writes an agent's typed `user` turns into fleet chat as
- * `fleet:skip`. Until 7/31 it could not always tell his typing from the lines
- * tlda and the harness put in the same terminal, so wake notices, login prompts,
- * notification lines, command output and interruption notices are stored under
- * his name. His words for it: "that isn't me", "a fucking system message".
+ * `fleet:skip`. It could not always tell the owner's typing from the lines tlda
+ * and the harness put in the same terminal, so wake notices, login prompts,
+ * notification lines, command output and interruption notices are stored under the
+ * owner's name.
  *
- * This moves those rows to `fleet:tlda` — one identity, because the question
- * every reader asks is binary: is this Skip or not. Which kind of machine text a
- * row was is not lost: the matching shape is recorded on the row.
+ * This moves those rows to `fleet:tlda` — one identity, because the question every
+ * reader asks is binary: did the owner write this or not. Which kind of machine
+ * text a row was is not lost: the matching shape is recorded on the row.
  *
  * Nothing ambiguous is touched. A row is rewritten only when the shape table
  * below names it AND `isMachineAuthoredText` — the classifier the live ingest
@@ -102,7 +102,8 @@ for (const row of candidates) {
   const text = row.text || ''
   const shape = shapeOf(text)
   const classifier = isMachineAuthoredText(text)
-  if (!shape && !classifier) continue          // his words — untouched
+  if (!shape && !classifier) continue          // the person's own
+// words — untouched
   if (!shape || !classifier) { disputed.push({ row, shape, classifier }); continue }
   matched.push({ row, shape })
   byShape.set(shape, (byShape.get(shape) || 0) + 1)

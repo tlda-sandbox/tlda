@@ -2,9 +2,9 @@
 /**
  * PostToolUse hook: after an edit lands, print the reread notice
  * (docs/spec/reread-notice.md) — the `rereadNotice` text from daemon.yaml,
- * defaulting to Skip's rereading test verbatim. Post, not pre: a pre-edit
- * block is the refused route, and the thing to reread has to be sitting there
- * with the means to fix it (re-edit).
+ * with a default rereading test. Post, not pre: a pre-edit block is the
+ * refused route, and the thing to reread has to be sitting there with the
+ * means to fix it (re-edit).
  *
  * Reads the hook payload from STDIN. Claude Code does not set
  * $CLAUDE_TOOL_INPUT — the 2026-09-06 bracket-fixer read that variable and

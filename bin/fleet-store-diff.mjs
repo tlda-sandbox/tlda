@@ -2,10 +2,10 @@
 /**
  * Diff two fleet stores by CONTENT and report what only the older one holds.
  *
- * Written 2026-08-08 after the 2026-08-02 vacuum swap discarded ~15 minutes of
- * committed writes on the live Fly store — 118 events including ten of Skip's
- * own dictated messages, one live agent row, two tasks — while every check
- * anyone ran said the data was intact.
+ * Written after a vacuum swap discarded ~15 minutes of committed writes on the
+ * live Fly store — 118 events including ten messages a person had dictated, one
+ * live agent row, two tasks — while every check anyone ran said the data was
+ * intact.
  *
  * WHY THE OBVIOUS CHECKS CANNOT SEE IT
  *

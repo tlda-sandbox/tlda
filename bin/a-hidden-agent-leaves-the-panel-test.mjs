@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-// Skip, 2026-09-01 23:21:45, verbatim:
+// The rule:
 //
-//   we need to add an agent metadata field 'hidden' which hides agents from the
-//   agent panel. use it for probes so they don't clutter the panel
+//   an agent's metadata field `hidden` hides it from the agent panel, so probes
+//   do not clutter the panel.
 //
-// The whole of the sentence is "hides from the AGENT PANEL". It is a display
-// property and nothing else: a hidden agent is still addressable, still gets
-// mail, still answers to its name, still appears in roster() and in history.
-// The failure this test exists to catch is `hidden` quietly becoming a filter
-// on one of those -- which is how a flag meant to tidy a list turns into an
-// agent nobody can reach and nobody can see is unreachable.
+// It is a display property and nothing else: a hidden agent is still
+// addressable, still gets mail, still answers to its name, still appears in
+// roster() and in history. The failure this test exists to catch is `hidden`
+// quietly becoming a filter on one of those -- which is how a flag meant to
+// tidy a list turns into an agent nobody can reach and nobody can see is
+// unreachable.
 //
 // `fleetAgentListed` is the panel's own selection rule, so this is the rule
 // itself under test rather than a restatement of it.
@@ -40,7 +40,7 @@ test('an ordinary agent is still listed', () => {
 })
 
 test('hidden is not inherited from anything else on the row', () => {
-  // A label named `dev-probe` must not hide anyone by itself. Skip asked for a
+  // A label named `dev-probe` must not hide anyone by itself. The rule is a
   // metadata field; a name or label pattern standing in for it is a different
   // rule that will eventually catch something that is not a probe.
   assert.equal(fleetAgentListed(probe({ metadata: {}, labels: ['dev-probe'] })), true)

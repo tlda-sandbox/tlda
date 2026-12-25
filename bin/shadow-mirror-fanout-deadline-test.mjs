@@ -8,9 +8,9 @@
 // awaiting it never exits, `_inFlight` never releases, and every later dispatch is
 // answered `already-building` → `superseded`.
 //
-// On 2026-08-17 that held Skip's render five hours stale and survived killing the
-// worker, restarting the daemon, and restarting the server — because none of those
-// touch the thing doing the waiting.
+// That once held a render five hours stale and survived killing the worker,
+// restarting the daemon, and restarting the server — because none of those touch
+// the thing doing the waiting.
 import assert from 'node:assert/strict'
 import { createShadowMirrorRpcHandler } from '../server/lib/shadow-mirror-rpc.mjs'
 

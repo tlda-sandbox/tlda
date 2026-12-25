@@ -2,8 +2,8 @@
 /**
  * COMPILED OUTPUT IS A CACHE: delete its bytes and the document comes back.
  *
- * Skip's rule, and the thing that was not true: *"removing their bytes should
- * cause recompilation, not break the document."* `readArtifact` raised when a
+ * The rule, and the thing that was not true: removing an artifact's bytes causes
+ * recompilation and does not break the document. `readArtifact` raised when a
  * selected build's `output/` was gone, and that raise reached the predicate the
  * build uses to decide what to compile -- for EVERY declared root, not only the
  * one that lost its bytes. One evicted chapter refused the whole project's next
@@ -44,9 +44,9 @@ import {
   rootStoreDir,
 } from '../server/lib/build-artifacts.mjs'
 
-// A real project of Skip's, read and never written. The root is one of its
-// smaller chapters; the change set names a different chapter of the same
-// project, which the control below proves is outside this root's closure.
+// A real project, read and never written. The root is one of its smaller
+// chapters; the change set names a different chapter of the same project,
+// which the control below proves is outside this root's closure.
 const REAL_SOURCE = new URL('../server/projects/chapter-joint-distributions-and-independence/source', import.meta.url).pathname
 const ROOT = 'chapters/moments-location.qmd'
 const PAGE = 'chapters/moments-location.html'
@@ -276,10 +276,10 @@ test('a cross-branch reference to bytes that are gone refuses, and names why', a
 })
 
 /**
- * THE OTHER HALF OF THE RULE, and the half Skip separated out: a NEW change
- * builds as the main document and must be a descendant of the published head,
- * while a HISTORICAL version builds only to be compared against the present
- * one -- an ancestor, and *"in that case you'd be passed a specific version."*
+ * THE OTHER HALF OF THE RULE, kept separate: a NEW change builds as the main
+ * document and must be a descendant of the published head, while a HISTORICAL
+ * version builds only to be compared against the present one -- an ancestor,
+ * passed as a specific version.
  *
  * Those are two drivers over ONE renderer. The main document goes through the
  * build queue, which settles any revision the head is not an ancestor of as

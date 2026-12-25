@@ -8,10 +8,8 @@
 // capacity for the whole period, and every edit that queued behind it was
 // logged as `proposal admission confirmed` and then never built.
 //
-// With every slot held that way, the server stops building anything at all,
-// for every project, until it is restarted. Skip, 2026-08-26: *"we really,
-// really, really need consistent behavior. Like, we can't have builds just,
-// like, locking up."*
+// With every slot held that way, the server stops building anything at all, for every project, until it
+// is restarted. Builds must not lock up.
 //
 // **An in-process timeout cannot catch it.** The worker's own timers are
 // suspended along with the worker, which is why the `timeout: 120000` on every
@@ -19,11 +17,10 @@
 // parent.
 //
 // **The signal is worker silence, not renderer silence or duration**, and that distinction is the reason
-// this is testable at all. A wall-clock limit cannot separate a stalled tex
-// pass from a large qmd render that legitimately runs for minutes -- Skip put
-// exactly that objection: a tex build should take *"ten fifteen seconds"* while
-// a render can run far longer. The worker heartbeat remains live even when a
-// renderer is quiet, and only a stopped worker goes quiet.
+// this is testable at all. A wall-clock limit cannot separate a stalled tex pass from a large qmd render
+// that legitimately runs for minutes -- a tex build should take ten or fifteen seconds, while a render
+// can run far longer. The worker heartbeat remains live even when a renderer is quiet, and only a
+// stopped worker goes quiet.
 //
 // Asserted here as behaviour: a worker that says nothing loses its slot, and a
 // worker that keeps talking keeps it however long it runs.

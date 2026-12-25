@@ -7,8 +7,7 @@
 // fresh mint under a new identity, and the prepared one leaked. Three mints hit
 // that throw on 2026-08-12 alone.
 //
-// Skip, 2026-08-12 00:12 EDT: "the idea is, like, mint would finish minting a
-// fucking agent that was, like, partially minted".
+// Mint finishes an agent that was partially minted.
 import assert from 'node:assert/strict'
 import { createDaemonWakeCore } from '../daemon/wake-core.mjs'
 

@@ -258,7 +258,7 @@ test('daemon records drop and websocket lifecycle counters', () => {
 // `createAgentLauncher` publishes at its launcher level; `launchMintProcess`
 // published nowhere, so a minted agent was addressable and unreachable --
 // `chat()` said "no daemon route" and `dismiss` said "No agent found" by name
-// AND by fleet id. Skip ruled that state out on 2026-08-11.
+// AND by fleet id. That state is ruled out.
 //
 // Source assertions because bin/fleet-daemon.mjs exports nothing and starts a
 // daemon on import -- the same reason the checks around this one are written

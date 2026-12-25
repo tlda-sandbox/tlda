@@ -25,8 +25,8 @@
 //      repo, not from this store. An age window kept every save of a deck being
 //      edited (one deck, 352 builds, 9.7 GB in one week, 2026-11-11).
 //
-// Nothing under projects/ is touched: source-lifecycle, output, shadow-repo
-// and recordings need a rule of their own, and that rule is Skip's to set.
+// Nothing under projects/ is touched: source-lifecycle, output, shadow-repo and recordings need a rule
+// of their own, and that rule is the owner's to set.
 //
 // Dry by default; --apply removes. Prints what each rule would take.
 //

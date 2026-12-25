@@ -2,12 +2,12 @@
 // A test whose imports no longer resolve reports nothing at all.
 //
 // bin/agent-route-spawn-contract-test.mjs imported server/lib/agent-route-events.mjs,
-// which was deleted on 2026-07-28 in 38f49a8b6. It did not fail — it could not
-// start, and a test that cannot start is indistinguishable from a test that
-// passes. It was the contract test for the exact surface that then broke, and it
-// was silent for eleven days while an agent Skip needed became unreanimatable.
-// That stale import was repaired in 2b30da39a; the incident remains the reason
-// this guard exists.
+// which was deleted on 2026-07-28 in 38f49a8b6. It did not fail — it could not start,
+// and a test that cannot start is indistinguishable from a test that passes. It was
+// the contract test for the exact surface that then broke, and it was silent for
+// eleven days while an agent someone needed could not be reanimated. That stale
+// import was repaired in 2b30da39a; the incident remains the reason this guard
+// exists.
 //
 // Static on purpose. Importing a test file runs it, and these spawn agents and
 // hit the server; a guard must not have side effects. Resolving the relative

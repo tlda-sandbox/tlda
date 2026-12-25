@@ -301,7 +301,7 @@ jsonlTailIdleSeconds: 600
   daemon.stderr.on('data', d => { daemonLog += d })
   await waitForDaemonConnected()
 
-  // Dan's mint: Dan's account.
+  // The second person's mint: the second person's account.
   const danName = `dan-agent-${process.pid}`
   const danEnvRead = launchedEnvSoon(() => sessionNamed(danName))
   const danResult = await mintAs('dan', danName).catch(e => fail(`Dan's mint failed: ${e.message}`))

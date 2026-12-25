@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Playwright single-user lock — PID-aware, renewable, queue-not-steal.
 #
-# Skip's machine can't handle two concurrent playwright sessions and the
-# automation pops a giant browser window on his screen. Agents must acquire
-# this lock before launching playwright, release it on close.
+# The owner's machine can't handle two concurrent playwright sessions, and the automation
+# opens a large browser window on their screen. Agents must acquire this lock before
+# launching playwright, release it on close.
 #
 # Why PID-aware: the old lock went stale purely on a timestamp, so a single
 # long-running `tlda-dev pw` verb (a multi-minute eval/proof) that issued no

@@ -206,13 +206,13 @@ assert.equal(seeded.status, 200, `could not seed ${FILE}: ${JSON.stringify(seede
 // Mount the editor on the file and prove it is really showing the file. A
 // blank buffer is the failure mode that reads as "nothing happened" — note
 // innerText returns '' for an element that is off-screen, so this uses
-// textContent and asserts on it before anything else runs.
-// Before anything is read from the page, establish that there is a page. A
-// parked tab on about:blank answers every question with a well-formed zero —
-// no HUD, no shapes, no CodeMirror — and that reads exactly like an app in
-// which nothing works. This cost a false finding tonight: `hudOpen: false`
-// from a blank tab, reported as "the pool runs with the HUD closed" when the
-// pool actually lands HUD-open, which is Skip's configuration.
+// textContent and asserts on it before anything else runs. Before anything
+// is read from the page, establish that there is a page. A parked tab on
+// about:blank answers every question with a well-formed zero — no HUD, no
+// shapes, no CodeMirror — and that reads exactly like an app in which
+// nothing works. This cost a false finding tonight: `hudOpen: false` from a
+// blank tab, reported as "the pool runs with the HUD closed" when the pool
+// actually lands HUD-open, which is the normal configuration.
 const pageState = inPage(function () {
   const ed = window.__tldraw_editor__
   return {

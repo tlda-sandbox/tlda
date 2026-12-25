@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // The pill's "who is editing / who last changed it" derived from events alone.
 //
-// Display only, deliberately approximate. Skip: "our statuses including thinking
-// are garbage — display only", "not to be trusted", and on tracking turn ends
-// for this: "who gives a fuck about turns". So: recent activity on the file
-// means editing. These assert the drawing rule, not a fact about agents.
+// Display only, deliberately approximate. Statuses, including thinking, are for
+// display and are not to be trusted, and turn ends are not worth tracking. So:
+// recent activity on the file means editing. These assert the drawing rule, not
+// a fact about agents.
 import assert from 'node:assert/strict'
 // Run under tsx -- `node --import tsx bin/source-activity-from-events-test.mjs`,
 // the same loader the daemon and the rest of this repo use. An earlier draft

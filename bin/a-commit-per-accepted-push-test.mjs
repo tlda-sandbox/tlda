@@ -149,10 +149,8 @@ assert.equal(await lifecycle.lastMirrored(), second.revision)
 fs.writeFileSync(path.join(checkout, 'main.tex'), 'what the author is typing right now\n')
 const third = await acceptAndMirror('fourth draft\n')
 
-// HEAD advanced and the commit records the accepted version. Skip ruled on
-// exactly this on 2026-08-11, asked whether the snapshot should record the
-// version that was built or skip the file: "The version that was built,
-// please."
+// HEAD advanced and the commit records the accepted version. The snapshot
+// records the version that was built; it does not skip the file.
 const { stdout: committedThird } = await git(checkout, ['show', 'HEAD:main.tex'])
 assert.equal(committedThird, 'fourth draft\n')
 

@@ -89,9 +89,7 @@ async function makeHarness(root, label, files) {
   }
   await commitAll(checkout, 'the project so far')
   // A settle only runs for a checkout standing on its daemon-managed work
-  // branch (2026-08-25: "if you have a daemon-managed branch checked out — it
-  // commits, and pushes, and all that shit. otherwise it doesn't."); on any
-  // other branch it is refused `not-on-work-branch`.
+  // branch; on any other branch it is refused `not-on-work-branch`.
   await git(checkout, ['checkout', '-b', `tlda/${PROJECT}`])
   return { checkout, remote }
 }

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // A paper with a figure in it, and two people editing different chapters.
 //
-// Every paper Skip cares about has figures. This is the story that separates
-// "works on a probe" from "works on a paper": the probe projects in the rest of
-// this suite are all text, and the whole clean-rebase path — the thing that
-// makes two disjoint edits land without anybody being told — was unreachable
-// the moment a .png existed in the project.
+// Real papers have figures. This is the story that separates "works on a probe"
+// from "works on a paper": the probe projects in the rest of this suite are all
+// text, and the whole clean-rebase path — the thing that makes two disjoint
+// edits land without anybody being told — was unreachable the moment a.png
+// existed in the project.
 //
 // The cause was a batch poisoned by a bystander. Classifications were derived
 // for every path in the union of base, current and incoming; a binary file

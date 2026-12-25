@@ -3,8 +3,8 @@
 # Codex agent reads each SKILL.md natively from the filesystem (and the read
 # registers with the education gate via the …/skills/<name>/SKILL.md path match).
 #
-# Source of truth: ~/work/dot-claude/skills/<name>/SKILL.md  (where Skip authors)
-# Codex native scan: $CODEX_HOME/skills/<name>/SKILL.md       (default ~/.codex)
+# Source of truth: ~/work/dot-claude/skills/<name>/SKILL.md (where they are written)
+# Codex native scan: $CODEX_HOME/skills/<name>/SKILL.md (default ~/.codex)
 #
 # Only CORE skills are symlinked into the scan dir so Codex injects only their
 # descriptions at startup (preventing context burn from the full ~96-skill catalog).

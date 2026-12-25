@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-// Skip, 2026-09-01 23:14:01: "add an error message for that" -- after a thread()
-// call died with `WS request deadline exceeded after 45000ms (type=fleet-search)`.
-// That sentence names the transport and no remedy, so the one thing the caller
-// can act on -- the query was bigger than the deadline, ask for less of it --
-// is the thing it does not say.
+// A thread() call died with `WS request deadline exceeded after 45000ms
+// (type=fleet-search)`. That sentence names the transport and no remedy, so the
+// one thing the caller can act on -- the query was bigger than the deadline, ask
+// for less of it -- is the thing it does not say.
 //
 // `startWsRequest` has taken a `makeDeadlineError` hook since it was written and
 // three callers supply one. The fleet-search read supplied none and fell through
@@ -95,7 +94,8 @@ try {
 
     assert.equal(result.isError, true, `a deadline must be an error, got: ${text}`)
 
-    // 1. The generic sentence is gone. This is the string Skip was handed.
+    // 1. The generic sentence is gone. This is the string the caller used
+// to get.
     assert.doesNotMatch(
       text,
       /WS request deadline exceeded/,
