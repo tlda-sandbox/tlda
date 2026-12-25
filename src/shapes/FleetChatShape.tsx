@@ -4626,7 +4626,9 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     const chatLink = (e.target as HTMLElement).closest('.chat-link') as HTMLAnchorElement | null
     // An outline link opens its outline here, over the chat it was sent in.
     if (chatLink?.href && openOutlineLink(chatLink.href)) { e.preventDefault(); e.stopPropagation(); return }
-    if (chatLink?.href) { e.preventDefault(); window.open(chatLink.href, '_blank'); return }
+    // Safari can refuse a tab opened as the finger lifts. The browser's own
+    // click on the link then opens it, so cancel that only once a tab is open.
+    if (chatLink?.href) { if (window.open(chatLink.href, '_blank')) e.preventDefault(); return }
 
     // Also check for annotation chip clicks
     const chipTarget = (e.target as HTMLElement).closest('.ref-chip-annotation')
@@ -7139,6 +7141,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     // means a drag-to-scroll that lifts off on a chip does NOT fire an open;
     // the timestamp dedupe stops a mouse `click` from double-firing.
     let downX = 0, downY = 0, lastTouchHandled = 0
+    let tapOpenedLink = false
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
       downX = e.clientX; downY = e.clientY
@@ -7153,6 +7156,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       if (Math.abs(e.clientX - downX) > 16 || Math.abs(e.clientY - downY) > 16) return
       lastTouchHandled = e.timeStamp
       handleDocLinkClick(e as any)
+      tapOpenedLink = e.defaultPrevented
     }
     const onClick = (e: Event) => {
       // A reference is a real link now (chat-render.mjs referenceTag), so a
@@ -7168,7 +7172,12 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
         e.preventDefault()
       }
       if (Date.now() < suppressNativeChipClickUntilRef.current) return
-      if (e.timeStamp - lastTouchHandled < 700) return
+      if (e.timeStamp - lastTouchHandled < 700) {
+        // The tap already followed this link. Left alone, the browser would
+        // open its address a second time, in a new tab.
+        if (tapOpenedLink && (e.target as Element | null)?.closest?.('.chat-link')) e.preventDefault()
+        return
+      }
       handleDocLinkClick(e as any)
     }
     el.addEventListener('pointerdown', onPointerDown)
