@@ -35,7 +35,7 @@ import { createLiveStore } from '../../shared/live-store.ts';
 import { PSEUDO_LABELS, addressTerms, astReadsScopeIdentity, canonicalAstKey, dependencyTerms, parseFilter, evalExpr, evalExprDirectional, astReadsSubscriberLabels, labelsForAgent, walkAgentSetExpr } from '../../shared/fleet-labels.mjs';
 import { DEFAULT_SUBSCRIPTION_QUERY, DEFAULT_SUBSCRIPTION_POLICY } from '../../shared/subscriptions.mjs';
 import { allTermFtsQuery, anyTermFtsQuery, ftsQueryTerms } from '../../shared/fts-query.mjs';
-import { parseUnifiedFilter } from '../../shared/unified-filter-grammar.mjs';
+import { insertImpliedConjunctions, parseUnifiedFilter } from '../../shared/unified-filter-grammar.mjs';
 import { setRecipientAttachmentState } from '../../shared/inbox-reference-materialization.mjs';
 import { normalizeActivityHealth } from '../../shared/activity-health.mjs';
 import { ownerLabelRecipientId } from '../../shared/hosted-events-config.mjs';
@@ -263,7 +263,9 @@ function rankUnifiedSearchRows(rows, { terms = [], query = '', explicitActivityS
 function parseSearchTextExpression(query) {
   const raw = String(query || '');
   if (!/[|!()]/.test(raw)) return null;
-  return parseUnifiedFilter(raw, { sort: 'message' });
+  // The query parser drops `&` between text terms, since adjacent text already
+  // means all of it. Write it back for the grammar, which requires it.
+  return parseUnifiedFilter(insertImpliedConjunctions(raw), { sort: 'message' });
 }
 
 function collectTextExpressionTerms(ast, { includeNegated = false } = {}) {

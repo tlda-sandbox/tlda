@@ -147,6 +147,15 @@ test('text operators execute with the grammar semantics autocomplete advertises'
     store.searchAll('( alpha | gamma ) ! beta', { limit: 10 }).map(row => row.text),
     ['alpha only'],
   )
+
+  for (const raw of ['(alpha | gamma) & (beta | delta)', 'from:fleet:skip & type:chat & (alpha | gamma) & (beta | delta)']) {
+    const { query } = parseSearchQuery(raw, { autoConjoin: true })
+    assert.deepEqual(
+      store.searchAll(query, { limit: 10 }).map(row => row.text),
+      ['gamma beta', 'alpha beta'],
+      raw,
+    )
+  }
 }))
 
 test('autocomplete exposes executable text operators and me through ordinary agent values', () => {
