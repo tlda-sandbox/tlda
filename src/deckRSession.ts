@@ -146,27 +146,31 @@ function discoverSharedImageFromDoc(doc: Document | null | undefined): SharedPac
   return null
 }
 
-async function mountSharedPackageImage(
+export async function mountSharedPackageImage(
   session: RSession,
   scriptUrl: string | null,
   sharedImage: SharedPackageImage | null | undefined,
+  required = false,
 ): Promise<void> {
+  if (mountedPackageSessions.has(session)) return
   if (
     !sharedImage?.dataFile ||
     !sharedImage?.metadataFile ||
     !scriptUrl ||
     !session.FS ||
-    mountedPackageSessions.has(session) ||
     typeof fetch !== 'function' ||
     typeof DecompressionStream === 'undefined'
   ) {
+    if (required) throw new Error('The notebook cannot mount its R packages in this browser.')
     return
   }
   try {
     const dataUrl = new URL(sharedImage.dataFile, scriptUrl).href
     const metaUrl = new URL(sharedImage.metadataFile, scriptUrl).href
     const [dataRes, metaRes] = await Promise.all([fetch(dataUrl), fetch(metaUrl)])
-    if (!dataRes.ok || !metaRes.ok) return
+    for (const response of [dataRes, metaRes]) {
+      if (!response.ok) throw new Error(`Could not load ${response.url} (HTTP ${response.status}).`)
+    }
     const [compressed, metadata] = await Promise.all([
       dataRes.arrayBuffer(),
       metaRes.json() as Promise<{ gzip?: boolean; remote_package_size?: number }>,
@@ -188,7 +192,8 @@ async function mountSharedPackageImage(
     )
     await runVoidR(session, '.libPaths(c("/qimg", .libPaths()))')
     mountedPackageSessions.add(session)
-  } catch {
+  } catch (error) {
+    if (required) throw error
     // Best-effort shared image mount
   }
 }

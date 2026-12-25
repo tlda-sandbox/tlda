@@ -68,6 +68,8 @@ function bootstrapNotebook() {
   const adapter = createLocalStandaloneAdapter({
     notebookId: scriptEl?.getAttribute('data-notebook-id') || '',
     qmdUrl: scriptEl?.getAttribute('data-qmd-url') || '',
+    handoutUrl: scriptEl?.getAttribute('data-handout-url') || '',
+    rContext: document.getElementById('tlda-deck-r-context')?.textContent || '',
     documentTitle: document.title || '',
     questions,
   })

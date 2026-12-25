@@ -455,14 +455,16 @@ export function mountHomeworkNotebook({
   let libraryRemovalAvailable = adapter.capabilities?.libraryRemoval !== false
   let initialLibrary
 
-  function pageReferencedResources() {
+  async function pageReferencedResources() {
     const found = new Set(draftMetadata.resources || [])
     for (const node of document.querySelectorAll('audio[src], source[src], a[href]')) {
       const ref = (node.getAttribute('src') || node.getAttribute('href') || '').split('?')[0].split('#')[0].trim()
       if (!ref || /^(?:https?:|data:|blob:|mailto:|\/)/i.test(ref) || ref.includes('..')) continue
       if (/\.(?:wav|csv|tsv|rds|rdata|json)$/i.test(ref)) found.add(ref)
     }
-    return [...found]
+    const handout = await draftMetadata.handoutData?.() || []
+    for (const { path } of handout) found.delete(path)
+    return [...found, ...handout]
   }
 
   const workerStatus = element('span', '', { className: 'classroom-nb-worker-status', hidden: true })
@@ -487,6 +489,8 @@ export function mountHomeworkNotebook({
     showTables: true,
     isPhone: phone,
     getPreamble: () => draftMetadata.setupChunks || [],
+    getSharedImage: () => draftMetadata.sharedImage,
+    standalone: adapter.name === 'local-standalone',
     getResources: pageReferencedResources,
     onWorkerChange: updateWorkerStatus,
   })
@@ -568,7 +572,9 @@ export function mountHomeworkNotebook({
   if (typeof adapter.downloadZip === 'function') {
     const dlZip = element('button', 'Download .zip', { type: 'button', className: 'btn btn-sm btn-outline-secondary' })
     dlZip.addEventListener('click', () => {
-      void inlineDraft.then(draft => adapter.downloadZip(draft.document))
+      void inlineDraft.then(draft => adapter.downloadZip(draft.document)).catch(error => {
+        status.value = `Download failed. ${error.message}`
+      })
     })
     toolbarActions.append(dlZip)
   }

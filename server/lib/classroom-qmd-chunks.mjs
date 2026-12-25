@@ -101,6 +101,22 @@ export function readClassroomQmdAnswerIds(source) {
   return [...scan(source).answers.keys()]
 }
 
+// The downloadable handout may have its own local includes, figure paths,
+// and render settings. Carry only the browser's answer bodies into it.
+export function fillClassroomHandout(handout, draft) {
+  const target = scan(handout)
+  const source = scan(draft)
+  if (target.answers.size !== source.answers.size || !target.answers.size ||
+      [...source.answers.keys()].some(id => !target.answers.has(id))) {
+    throw new Error('The handout and browser draft have different answer boxes. The browser draft is unchanged.')
+  }
+  for (const [id, { start, end }] of [...target.answers].reverse()) {
+    const answer = source.answers.get(id)
+    target.lines.splice(start, end - start, ...source.lines.slice(answer.start, answer.end))
+  }
+  return target.lines.join(target.newline)
+}
+
 export function extractClassroomPreambleSetup(source) {
   return scan(source).chunks
     .filter(chunk => !chunk.question && !chunk.answer && chunk.setup && !chunk.evalDisabled && chunk.source.trim())
