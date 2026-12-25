@@ -5,41 +5,42 @@ import { SCREENS } from './reader.mjs'
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 export class Writer {
-  static async open({ browser, origin, project, screen, file = 'main.tex' }) {
+  static async open({ browser, origin, project, screen, file = 'main.tex', name = 'reader' }) {
     const writer = new Writer()
     const { context, engine } = SCREENS[screen]
-    Object.assign(writer, { origin, project, screen, file, touch: engine === 'webkit', pageErrors: [], notes: [] })
+    Object.assign(writer, { origin, project, screen, file, name, touch: engine === 'webkit', pageErrors: [], notes: [] })
     writer.context = await browser.newContext(context)
     writer.page = await writer.context.newPage()
     writer.page.setDefaultTimeout(20_000)
     writer.page.on('pageerror', error => writer.pageErrors.push(String(error?.message || error).slice(0, 300)))
-    await writer.page.addInitScript(() => {
+    await writer.page.addInitScript(device => {
       if (location.protocol === 'about:') return
-      localStorage.setItem('tlda-device-id', 'checks-writer')
+      localStorage.setItem('tlda-device-id', device)
       localStorage.setItem('fleet-hud-expanded', '1')
-    })
+    }, `checks-${name}`)
     await writer.load()
     return writer
   }
 
   /** Opens the page and puts the paper's source editor on screen. */
   async load() {
-    const { page, origin, project, file } = this
-    await page.goto(`${origin}/?project=${project}&pw=1&name=reader`)
+    const { page, origin, project, file, name } = this
+    const device = `checks-${name}`
+    await page.goto(`${origin}/?project=${project}&pw=1&name=${name}`)
     await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
-    await page.waitForFunction(() => window.__tldraw_editor__.getCurrentPageShapes()
-      .some(shape => shape.type.startsWith('fleet-') && shape.props.deviceId === 'checks-writer' && document.querySelector(`[data-shape-id="${shape.id}"]`)), null, { timeout: 60_000 })
-    await page.evaluate(file => {
+    await page.waitForFunction(mine => window.__tldraw_editor__.getCurrentPageShapes()
+      .some(shape => shape.type.startsWith('fleet-') && shape.props.deviceId === mine && document.querySelector(`[data-shape-id="${shape.id}"]`)), device, { timeout: 60_000 })
+    await page.evaluate(({ file, mine }) => {
       const editor = window.__tldraw_editor__
-      const own = editor.getCurrentPageShapes().filter(shape => shape.type.startsWith('fleet-') && shape.props.deviceId === 'checks-writer')
+      const own = editor.getCurrentPageShapes().filter(shape => shape.type.startsWith('fleet-') && shape.props.deviceId === mine)
       const open = own.find(shape => shape.type === 'fleet-source-editor')
       const beside = open || own.find(shape => shape.type === 'fleet-chat') || own[0]
-      const id = open?.id || 'shape:checks-writing'
+      const id = open?.id || `shape:${mine}`
       const { userId, deviceId } = beside.props
       if (!open) editor.createShape({ id, type: 'fleet-source-editor', x: beside.x, y: beside.y, props: { w: 620, h: 620, file, line: 1, title: 'Source', userId, deviceId } })
       editor.deleteShapes(own.filter(shape => shape.id !== id).map(shape => shape.id))
       window.__checksPanel = { id }
-    }, file)
+    }, { file, mine: device })
     await page.waitForFunction(() => {
       const editor = window.__tldraw_editor__
       const held = window.__checksPanel
@@ -84,6 +85,9 @@ export class Writer {
     // A line can wrap, and End stops at the end of the wrapped row.
     await this.page.keyboard.press('End')
   }
+
+  /** Sends the text for a build, as Cmd-S or Ctrl-S does. */
+  async send() { await this.page.locator('.cm-content:visible').first().focus(); await this.page.keyboard.press('ControlOrMeta+s') }
 
   async type(text) { await this.page.keyboard.type(text, { delay: 12 }) }
 

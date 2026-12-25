@@ -56,14 +56,14 @@ function openLine({ origin, appDir }) {
   })
 }
 
-async function openReaderLine(where) {
+async function openReaderLine(where, person = READER) {
   const line = await openLine(where)
-  await line.ask('register', { agent_id: READER.id, name: READER.name, human: true })
+  await line.ask('register', { agent_id: person.id, name: person.name, human: true })
   return line
 }
 
 /** Makes the reader known to the copy, as signing in the first time does. */
-export async function registerReader(where) { (await openReaderLine(where)).close() }
+export async function registerReader(where, person = READER) { (await openReaderLine(where, person)).close() }
 
 export async function openPeople({ origin, appDir, dir }) {
   const load = path => import(pathToFileURL(join(appDir, path)).href)

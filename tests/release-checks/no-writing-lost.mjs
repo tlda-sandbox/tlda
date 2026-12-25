@@ -8,12 +8,15 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { saveSettings } from './app-copy.mjs'
 import { registerReader } from './people.mjs'
 import { Writer } from './writer.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const PROJECT = 'garden-paper'
 const FILE = 'main.tex'
+const OTHER_FILE = 'shed.tex'
+const COLLEAGUE = { id: 'fleet:colleague', name: 'colleague' }
 
 export const id = 'writing'
 export const title = 'No writing gets lost when a person and an agent edit the same paper'
@@ -37,18 +40,24 @@ const sentence = who => {
 
 const paper = () => ['\\documentclass{amsart}', '\\title{A garden year}', '\\begin{document}', '\\maketitle',
   ...Array.from({ length: 16 }, (_, i) => `\n\\section{Bed ${i + 1}}\npara${String(i + 1).padStart(2, '0')} This bed was dug over in March and planted in the second week of May.`),
-  '', '\\end{document}', ''].join('\n')
+  '', '\\input{shed}', '', '\\end{document}', ''].join('\n')
+const otherPart = '\\section{The shed}\nshedpara The shed was cleared out in April and the shelves were put back.\n'
 
 export async function prepare({ copy, dir }) {
-  await registerReader({ origin: copy.origin, appDir: copy.appDir })
+  const where = { origin: copy.origin, appDir: copy.appDir }
+  await registerReader(where)
+  // A colleague who sends their text only when they ask to.
+  await registerReader(where, COLLEAGUE)
+  await saveSettings(copy.origin, COLLEAGUE.id, { 'source-save-trigger': 'manual' })
   const checkout = join(dir, 'paper')
   mkdirSync(checkout)
   writeFileSync(join(checkout, FILE), paper())
+  writeFileSync(join(checkout, OTHER_FILE), otherPart)
   const git = (...args) => execFileSync('git', args, { cwd: checkout, env: copy.env, encoding: 'utf8' })
   git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'First draft')
   copy.cli(['project', 'link', PROJECT, FILE], checkout)
   const desk = new Desk(copy, checkout, git)
-  await desk.waitForPages(text => text.includes('para16'), 120_000)
+  await desk.waitForPages(text => text.includes('para16') && text.includes('shedpara'), 120_000)
   return { project: PROJECT, desk, close() {} }
 }
 
@@ -75,12 +84,21 @@ class Desk {
     lines[at] += ` ${words}`
     writeFileSync(join(this.checkout, FILE), lines.join('\n'))
   }
-  async source() {
-    const response = await fetch(`${this.copy.origin}/api/projects/${PROJECT}/source/${FILE}`)
+  async source(file = FILE) {
+    const response = await fetch(`${this.copy.origin}/api/projects/${PROJECT}/source/${file}`)
     if (!response.ok) throw new Error(`Reading the paper's source answered HTTP ${response.status}`)
     return response.text()
   }
   async head() { return (await (await fetch(`${this.copy.origin}/api/projects/${PROJECT}/source-head`)).json()).revision }
+  /** Writes the whole file through the server, as some agents' tools do. */
+  async replaceFile(paragraph, words, base, revision) {
+    const content = base.split('\n').map(line => line.startsWith(paragraph) ? `${line} ${words}` : line).join('\n')
+    const response = await fetch(`${this.copy.origin}/api/projects/${PROJECT}/source-room/files`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ files: [{ path: FILE, content }], sourceManifest: [FILE], editedBy: 'gardener', expectedRevision: revision }),
+    })
+    if (!response.ok) throw new Error(`the server refused the whole-file write: HTTP ${response.status} ${(await response.text()).slice(0, 200)}`)
+  }
   /** The words on the built pages, as served to a reader. */
   async pages() {
     const project = await (await fetch(`${this.copy.origin}/api/projects/${PROJECT}`)).json()
@@ -223,15 +241,37 @@ export async function run({ browser, browserOrigin, network, project, screen, de
     await writer.goToLine('para13')
     const typing = writer.type(` ${person.text}`)
     await sleep(400)
-    const content = base.split('\n').map(line => line.startsWith('para15') ? `${line} ${other.text}` : line).join('\n')
-    const response = await fetch(`${desk.copy.origin}/api/projects/${project}/source-room/files`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ files: [{ path: FILE, content }], sourceManifest: [FILE], editedBy: 'gardener', expectedRevision: revision }),
-    })
-    const answer = await response.text()
-    await typing
-    if (!response.ok) throw new Error(`the server refused the whole-file write: HTTP ${response.status} ${answer.slice(0, 200)}`)
+    const written = desk.replaceFile('para15', other.text, base, revision)
+    await Promise.all([typing, written])
     return allKept([person, other])
+  })
+
+  await step('an open editor shows the agent’s changes while a colleague has unsent text in another file', async () => {
+    const [unsent, first, second] = [sentence('person'), sentence('agent'), sentence('agent')]
+    const colleague = await Writer.open({ browser, origin: browserOrigin, project, screen, file: OTHER_FILE, name: COLLEAGUE.name })
+    try {
+      await colleague.goToLine('shedpara')
+      await colleague.type(` ${unsent.text}`)
+      await sleep(1500)
+      if (times(await desk.source(OTHER_FILE), unsent)) throw new Error('the colleague’s text was sent before they asked, so nothing was unsent')
+      await desk.replaceFile('para12', first.text, await desk.source(), await desk.head())
+      const problems = await allKept([first])
+      desk.edit('para14', second.text)
+      problems.push(...await allKept([second]))
+      const deadline = Date.now() + 30_000
+      let shown
+      do { shown = await writer.text() || ''; if (times(shown, first) && times(shown, second)) break; await sleep(500) } while (Date.now() < deadline)
+      const told = await writer.told()
+      for (const item of [first, second]) if (!times(shown, item)) problems.push(`the open editor never showed the agent's change (${item.mark}); it said “${told.slice(0, 200)}”`)
+      if (/held|conflict|same lines|not published/i.test(told)) problems.push(`the open editor reported a problem though nobody had typed in it: “${told.slice(0, 200)}”`)
+      // The colleague's words are theirs to send, and have to arrive when they do.
+      await colleague.send()
+      const sent = Date.now() + 60_000
+      while (Date.now() < sent && !(times(await desk.source(OTHER_FILE), unsent) && holds((await desk.pages()).text, unsent))) await sleep(700)
+      if (!times(await desk.source(OTHER_FILE), unsent)) problems.push('what the colleague had not sent never reached the source, even after they sent it')
+      else if (!holds((await desk.pages()).text, unsent)) problems.push('what the colleague sent is not on the built pages')
+      return problems
+    } finally { await colleague.close() }
   })
 
   // Last, because it can leave the file waiting for the person's choice.
@@ -269,7 +309,7 @@ export async function run({ browser, browserOrigin, network, project, screen, de
         problems.push(...kept.map(problem => `after choosing “keep your edit”, ${problem}`))
         if (!times(desk.read(), agent) && !desk.git('log', '--all', '-p', '--', FILE).includes(agent.mark)) problems.push('after choosing “keep your edit”, the agent’s version is in neither its checkout nor its history')
       }
-      report.note('Same sentence: the app held it as a conflict, told the person, and kept both versions.')
+      if (!problems.length) report.note('Same sentence: the app held it as a conflict, told the person, and kept both versions.')
     } else report.note('Same sentence: the app merged both versions.')
     return problems
   })
