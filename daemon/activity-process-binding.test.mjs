@@ -7,6 +7,7 @@ import { runInNewContext } from 'node:vm'
 
 import { PermissionLedger } from '../agent-launch/permission-ledger.mjs'
 import { projectJsonlAgentsFromProcessBindings } from './jsonl-local-bindings.mjs'
+import { resolveSurfaceForPath } from '../shared/agent-surface.mjs'
 
 function createLedger(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'tlda-activity-binding-'))
@@ -174,7 +175,7 @@ test('actual bufferActivity uses the point lookup and preserves admission/cache 
   const pointLookup = ledger.getProcessBinding.bind(ledger)
   ledger.getProcessBinding = (...args) => { pointReads++; return pointLookup(...args) }
   const bufferActivity = runInNewContext(`(${source.slice(start, end)})`, {
-    permissionLedger: ledger, projectJsonlAgentsFromProcessBindings, MACHINE_ID: 'machine', ACTIVE_ENV: 'testing', path,
+    permissionLedger: ledger, projectJsonlAgentsFromProcessBindings, resolveSurfaceForPath, MACHINE_ID: 'machine', ACTIVE_ENV: 'testing', path,
     currentJsonlBindingAgents() { throw new Error('activity must not project the full fleet') },
     agents: [{ id: 'fleet:live', cwd: '/server-fallback' }], alivenessCache: cache, admitEvidence: value => admitted.push(value),
     sourceSync: { sourceFileForAbsolutePath(file) { resolvedPaths.push(file); return null } },

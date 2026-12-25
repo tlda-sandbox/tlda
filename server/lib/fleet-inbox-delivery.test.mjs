@@ -1,3 +1,4 @@
+import './test-support/wire-env.mjs'
 import assert from 'node:assert/strict'
 import https from 'node:https'
 import { spawn } from 'node:child_process'
@@ -606,8 +607,10 @@ test('my-task delivers unread messages and ack-inbox clears only returned ids', 
     assert.equal(after.counts.messages, 0)
     ws.close()
   } finally {
-    child.kill('SIGTERM')
-    await new Promise(resolve => child.once('exit', resolve))
+    if (child.exitCode == null && child.signalCode == null) {
+      child.kill('SIGTERM')
+      await new Promise(resolve => child.once('exit', resolve))
+    }
     removeTempDir(dir)
   }
 })
@@ -671,8 +674,10 @@ test('timer fire crosses the server wake wire', NEED_NATS, async () => {
     assert.deepEqual(inbox.messages.map(message => message.id), [Number(timer.id)])
     ws.close()
   } finally {
-    child.kill('SIGTERM')
-    await new Promise(resolve => child.once('exit', resolve))
+    if (child.exitCode == null && child.signalCode == null) {
+      child.kill('SIGTERM')
+      await new Promise(resolve => child.once('exit', resolve))
+    }
     broker.stop()
     removeTempDir(dir)
   }
@@ -733,8 +738,10 @@ test('chat reply names a resolved recipient with no direct subscription', async 
     assert.equal(inbox.messages[0].metadata.recipient_delivery[0].reason, 'no matching direct subscription')
     ws.close()
   } finally {
-    child.kill('SIGTERM')
-    await new Promise(resolve => child.once('exit', resolve))
+    if (child.exitCode == null && child.signalCode == null) {
+      child.kill('SIGTERM')
+      await new Promise(resolve => child.once('exit', resolve))
+    }
     removeTempDir(dir)
   }
 })
@@ -813,8 +820,10 @@ test('chat to a pending shell is accepted without reporting delivery or wake', a
     )
     ws.close()
   } finally {
-    child.kill('SIGTERM')
-    await new Promise(resolve => child.once('exit', resolve))
+    if (child.exitCode == null && child.signalCode == null) {
+      child.kill('SIGTERM')
+      await new Promise(resolve => child.once('exit', resolve))
+    }
     removeTempDir(dir)
   }
 })
