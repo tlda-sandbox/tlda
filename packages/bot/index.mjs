@@ -74,9 +74,8 @@ export function appendBoundedHeartbeatLine(file, line, {
   return true;
 }
 
-// A bot carries `bot`, and it is not the caller's to leave off. Skip, 2026-08-13:
-// "I think all bots should probably carry the bot label … obviously it's the
-// implementer's choice, but that's my choice."
+// A bot carries `bot`, and it is not the caller's to leave off. Every bot carries
+// the label.
 //
 // It is load-bearing rather than descriptive: todd's don't-nudge-a-bot guard tests
 // this exact string (`bots/todd/lib/kicks.mjs`), so a bot without it gets kicked
@@ -173,9 +172,8 @@ export function createBot({
 
   // A rename is the sanctioned bot stop: rename a bot off its canonical name and
   // it goes inert, rename it back and it resumes. Both directions have to work
-  // with no lifecycle call — AGENTS.md §"DEATH IS A FLAG IN THE DATABASE", and
-  // Skip on being told otherwise: "that means renaming the agent doesn't do
-  // anything. You need to rename them and kill them? That's fucking insane."
+  // with no lifecycle call — renaming a bot is enough; nobody has to rename it
+  // and then kill it.
   //
   // Resuming is the direction that was broken here. `loginFleet` reads the
   // assigned name once and skips `subscribe-filter` when the bot is inert, and
@@ -280,9 +278,8 @@ export function createBot({
       armLivenessProbe();
       try {
         const result = await loginFleet();
-        // Inertness gates the whole bot, not just its mouth. Skip, 2026-08-13:
-        // "Inertness should gate the entirety of bot behavior … if a bot is
-        // fucking up, you make them inert by changing their name."
+        // Inertness gates the whole bot, not just its mouth. A misbehaving bot is
+        // made inert by changing its name.
         //
         // `onOpen` is where a bot starts its periodic work — dev arms its preview
         // sweep here, nobody its poll — so a renamed bot that still ran this hook

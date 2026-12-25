@@ -1,7 +1,7 @@
 // A rename is the sanctioned bot stop, and it has to work in both directions
 // with no lifecycle call. These tests drive the roster only — no `agents-delta`
 // event, no reconnect, no restart — because the delta is exactly what was not
-// arriving on a loaded bot, and a restart is the workaround Skip rejected.
+// arriving on a loaded bot, and a restart is a workaround, not a fix.
 
 import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'

@@ -218,10 +218,10 @@ test('bot login route proof also works from machine and env when daemon key is a
   assert.equal(loginRouteProof(login).daemon_key, 'mini:testing')
 })
 
-// Skip, 2026-08-13: "I think all bots should probably carry the bot label." The
-// label is what todd's don't-nudge-a-bot guard tests, so a caller that forgets it
-// produces a bot that gets kicked like a person. These pin the assertion to the
-// harness rather than to every bot's call site.
+// Every bot carries the bot label. The label is what todd's don't-nudge-a-bot
+// guard tests, so a caller that forgets it produces a bot that gets kicked like a
+// person. These pin the assertion to the harness rather than to every bot's call
+// site.
 test('a bot carries the bot label even when the caller asks for none', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'tlda-bot-'))
   const transport = createTransportFixture()
@@ -282,9 +282,9 @@ test('a human participant is not a bot and does not get the label', async t => {
   assert.deepEqual(register.labels, [])
 })
 
-// Skip, 2026-08-13: "Inertness should gate the entirety of bot behavior." A bot
-// silenced by rename was still running whatever it armed in `onOpen` — dev's
-// preview sweep, for one. These pin the gate to the harness.
+// Inertness gates everything a bot does. A bot silenced by rename was still
+// running whatever it armed in `onOpen` — dev's preview sweep, for one. These
+// pin the gate to the harness.
 test('an inert bot never runs its open hook, so its own work never starts', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'tlda-bot-'))
   const transport = createTransportFixture()

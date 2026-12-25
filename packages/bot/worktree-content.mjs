@@ -6,11 +6,10 @@
 // `AGENTS.md` tells every agent to put its plans and reports in exactly that
 // directory. That is the hole the dev bot's sweep has been disabled pending.
 //
-// Skip, 2026-08-13, on what the sweep is for: *"I thought they were supposed to
-// fucking remove node modules and shit"*, and on it taking `scratch/`:
-// *"That's fucked."* So the rule is not "any ignored file protects a worktree" —
-// that would disable the sweep entirely, because every worktree has
-// `node_modules`. It is: **build output is reclaimable, authored content is not.**
+// The sweep is for node_modules and the like; taking `scratch/` was wrong. The
+// rule is not "any ignored file protects a worktree" — that would disable the
+// sweep entirely, because every worktree has `node_modules`. It is: **build output
+// is reclaimable, authored content is not.**
 //
 // THE DEFAULT IS KEEP. An ignored path nobody has classified is treated as
 // somebody's work, not as cruft. Getting that backwards deletes a file whose
@@ -49,10 +48,10 @@ const RECLAIMABLE_FILE_PATTERNS = [
   /^\.eslintcache$/,
 ];
 
-// Named because Skip named them, and because AGENTS.md points agents at them.
-// They are not needed for correctness — the default already keeps them — but a
-// reader asking "is my scratch directory safe" should find the answer here
-// rather than infer it from an absent entry.
+// Named because AGENTS.md points agents at them. They are not needed for
+// correctness — the default already keeps them — but a reader asking "is my
+// scratch directory safe" should find the answer here rather than infer it
+// from an absent entry.
 const AUTHORED_HINTS = ['scratch/', 'TODO', '.claude/'];
 
 /** One ignored path, as `git status --ignored` reports it, classified. */
