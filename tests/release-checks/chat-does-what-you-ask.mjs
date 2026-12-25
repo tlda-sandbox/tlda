@@ -22,7 +22,8 @@ export const SETTINGS = CHAT_SETTINGS
 export async function prepare({ copy, appDir, dir, settings }) {
   const project = await createDocument(copy.origin)
   const people = await openPeople({ origin: copy.origin, appDir, dir })
-  await saveSettings(copy.origin, READER.id, SETTINGS[settings].prefs)
+  // Every agent, whatever project it is in: these two are in none.
+  await saveSettings(copy.origin, READER.id, { ...SETTINGS[settings].prefs, 'fleet-agents-default-scope': 'all' })
   const oldest = people.passage()
   await people.helperSays(oldest.text)
   for (let i = 0; i < 3; i++) await writeHistory(people)
@@ -198,9 +199,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
       editor.createShape({ id: 'shape:checks-names', type: 'fleet-agents', x: shape.x + shape.props.w + 40, y: shape.y, props: { w: 420, h: 400, userId: shape.props.userId, deviceId: shape.props.deviceId } })
     })
     try {
-      const all = page.locator('.fleet-agents-shape:visible .fleet-agents-scope-btn', { hasText: /all/i }).first()
       const name = page.locator('[data-shape-id="shape:checks-names"]:visible .fleet-agents-row', { hasText: OTHER_HELPER.name }).getByText(OTHER_HELPER.name).first()
-      if (!await until(async () => await name.count() > 0, 5000) && await all.count()) { if (touch) await all.tap(); else await all.click() }
       await name.waitFor({ state: 'visible' })
       const panel = await page.evaluate(() => { const b = window.__painted.panel().getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 } })
       await drag(await centre(name), panel)
