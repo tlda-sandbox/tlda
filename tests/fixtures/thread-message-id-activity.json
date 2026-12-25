@@ -1,12 +1,12 @@
 {
- "source": "tlda thread(filter: \"from:<agent>\", types: [\"activity\"], since: \"3d\") read 2026-11-23 ~09:20 UTC, environment cloud; every completed thread({message_id}) call recorded by 15 agents. Timestamps are to the second, as that read prints them. Local file paths in results and output arguments are replaced with <path>; nothing else is changed.",
+ "source": "tlda thread(filter: \"from:<agent>\", types: [\"activity\"], since: \"3d\") read 2026-11-23 ~09:20 UTC, environment cloud; every completed thread({message_id}) call recorded by 15 agents. Timestamps are to the second, as that read prints them. Local file paths in results and output arguments are replaced with <path>; the text of readMessage is made up; nothing else is changed.",
  "readMessage": {
   "id": 10675745,
   "type": "chat",
   "timestamp": "2026-11-23T08:30:19.000Z",
   "from": "fleet:skip",
   "to": "fleet:5aead091",
-  "text": "these fucking hooks. (process table elided) what the fuck are they and why are they dominating my fucking box"
+  "text": "about the hooks. (process table elided) can you tell me what these are and why there are so many of them running?"
  },
  "events": [
   {
