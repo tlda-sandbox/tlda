@@ -463,7 +463,9 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       if (!Object.hasOwn(all, project)) bindingGenerations.delete(project)
     }
     return Object.entries(all).map(([project, value]) => ({
-      project, ...(typeof value === 'string' ? { sourceDir: value } : value),
+      // The key is the project's name. An older binding also carries a
+      // `project` of its own, which must not answer for it.
+      ...(typeof value === 'string' ? { sourceDir: value } : value), project,
       [bindingGeneration]: observeBinding(project, value),
     }))
   }
@@ -1442,9 +1444,11 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       throw error
     } finally {
       movingProjects.delete(project); movingProjects.delete(newName)
-      if (running.length) {
-        // Started again under whichever name the binding now carries.
-        const current = record(newName) || record(project)
+      // Started again under whichever name the binding now carries. Once this
+      // manager has started its checkouts, one found stopped here was stopped
+      // by an earlier rename that did not finish.
+      const current = record(newName) || record(project)
+      if (running.length || (syncedOnce && current && (typeof ownsSourceDir !== 'function' || ownsSourceDir(current.sourceDir)))) {
         try {
           const runtime = await start(current, { prepareOnly: true, deferRemotePoll: true })
           void finishStartup(runtime).catch(error => reportSourceStartupWarning(runtime.item, error.message))

@@ -105,6 +105,34 @@ test('a course item is renamed with its directory, registered, and watched again
   assert.equal(git(moved, 'status', '--porcelain'), '', 'the working tree is clean')
 })
 
+test('an older binding, which also carries the project name inside it, is renamed and watched, and back', async t => {
+  const world = await fixture(t)
+  const file = path.join(world.root, 'bindings.json')
+  const bindings = JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, JSON.stringify({ ...bindings, 'beta-item': { ...bindings['beta-item'], project: 'beta-item' } }))
+  const dir = world.items['beta-item']
+  await world.manager.renameProjectName('beta-item', 'delta-item')
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8'))['delta-item'].project, 'delta-item')
+  assert.deepEqual(world.manager.watchedProjects().find(item => item.sourceDir === dir), { project: 'delta-item', sourceDir: dir })
+  await world.manager.renameProjectName('delta-item', 'beta-item')
+  assert.deepEqual(world.manager.watchedProjects().find(item => item.sourceDir === dir), { project: 'beta-item', sourceDir: dir })
+})
+
+test('a checkout an unfinished rename left unwatched is watched again by the next rename', async t => {
+  const world = await fixture(t)
+  const dir = world.items['alpha-item']
+  const watched = () => world.manager.watchedProjects().find(item => item.sourceDir === dir)
+  let failing = true
+  world.beforeCommand((_file, args, options) => {
+    if (failing && options?.cwd === dir && args.includes('--git-common-dir')) throw new Error('Start refused for test')
+  })
+  await assert.rejects(world.manager.renameProjectName('alpha-item', 'gamma-item'), /could not restart for gamma-item/)
+  assert.equal(watched(), undefined, 'positive control: the unfinished rename left it unwatched')
+  failing = false
+  await world.manager.renameProjectName('alpha-item', 'gamma-item')
+  assert.deepEqual(watched(), { project: 'gamma-item', sourceDir: dir })
+})
+
 test('a check runs every refusal and changes nothing, ready or not', async t => {
   const world = await fixture(t)
   const dir = world.items['alpha-item']
