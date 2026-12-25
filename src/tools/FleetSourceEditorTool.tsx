@@ -1,5 +1,6 @@
 import { StateNode } from 'tldraw'
 import { placeFleetShapeAtCursor, FLEET_TOOL_DIMS } from '../shapes/fleet-utils'
+import { isMyFleetShape } from '../shapes/fleet-ownership'
 import { jumpAfterPlacement, type SourceJump } from '../sourceEditorJump'
 
 const { w: W, h: H } = FLEET_TOOL_DIMS['fleet-source-editor']
@@ -12,6 +13,22 @@ export function setPendingSourceEditorPlacement(target: SourceJump | null) {
 
 export class FleetSourceEditorTool extends StateNode {
   static override id = 'fleet-source-editor'
+  private stopWaiting: (() => void) | null = null
+
+  // An editor opened another way, such as by a layout, answers the request.
+  override onEnter = () => {
+    this.stopWaiting = this.editor.store.listen(({ changes }) => {
+      if (!Object.values(changes.added).some(record => record.typeName === 'shape'
+        && String(record.type) === 'fleet-source-editor' && isMyFleetShape(record))) return
+      pendingTarget = null
+      this.editor.setCurrentTool('select')
+    }, { source: 'user', scope: 'document' })
+  }
+
+  override onExit = () => {
+    this.stopWaiting?.()
+    this.stopWaiting = null
+  }
 
   override onPointerDown = () => {
     const target = pendingTarget

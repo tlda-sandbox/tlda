@@ -70,6 +70,23 @@ export function recallLayout(editor: Editor, slot: number) {
   }
 }
 
+// The paper and the column of panels beside it share the screen; panels
+// further out are reached by panning. After a layout is chosen, slide the
+// paper aside only if that column is cut off. With panels in both margins this
+// is the left one. False until the HUD can say where the margins are.
+export function showInnerColumn(editor: Editor) {
+  const view = hudPlacement(editor)
+  if (!view) return false
+  const column = hudPanels(editor, view.origins).filter(p => p.side === 'left')
+    .reduce<PanelRect | null>((inner, p) => !inner || p.x + p.w > inner.x + inner.w ? p : inner, null)
+  if (!column) return true
+  const viewport = editor.getViewportScreenBounds()
+  const outer = view.edges.left - getLayoutReadabilityTokens(viewport).marginGap - column.w
+  const edge = readingEdge(editor, view, 'left')
+  if (outer < readingLeft(editor) && edge < viewport.maxX) showBesideColumn(editor, 'left', outer, edge)
+  return true
+}
+
 export function readingLayout(editor: Editor, mode: 'Chat' | 'Editor' | 'Stack' | 'Lean', side: FleetMarginSide) {
   const view = hudPlacement(editor)
   if (!view) return
