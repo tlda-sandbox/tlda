@@ -155,11 +155,12 @@ function templateText(template) {
  *
  * **This needs the template the student started from, and without it makes no
  * claim.** Text under an answer block is the document's own narrative far more
- * often than it is a misplaced answer: on his week 0 handout, untouched, four
- * blocks are followed by prose or an `{r}` chunk that he wrote. Guessing from
- * shape alone refuses work that is perfectly fine, and a check that blocks a
- * correct hand-in is worse than the mistake it was meant to catch — a student
- * who cannot submit is stuck, a student with a stray answer loses one mark.
+ * often than it is a misplaced answer: on one real handout, untouched, four
+ * blocks are followed by prose or an `{r}` chunk that the instructor wrote.
+ * Guessing from shape alone refuses work that is perfectly fine, and a check
+ * that blocks a correct hand-in is worse than the mistake it was meant to catch
+ * — a student who cannot submit is stuck, a student with a stray answer loses
+ * one mark.
  *
  * Against the template the question is exact: text that is under an unanswered
  * block *and is not in the handout* is text the student typed there.
