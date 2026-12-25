@@ -341,7 +341,13 @@ export async function readFleetRoster(fleetStore, query = {}, { allowIds = null,
   // working on that item, and the item's own scope has to find it.
   const workers = selectedProjects && projectWorkers ? new Set(await projectWorkers([...selectedProjects])) : null
   checkCancelled()
-  const projectCandidates = candidates.filter(agent => !selectedProjects
+  // `find` is a search box: part of a name, label, model or project. `filter`
+  // is the selector grammar, whose names match whole.
+  const find = String(query.find || '').trim().toLowerCase()
+  const found = agent => !find || (!agent.metadata?.hidden && [
+    agent.friendly_name, agent.pretty_name, agent.id, agent.metadata?.model, fleetAgentProject(agent, knownProjects), ...(agent.labels || []),
+  ].some(text => String(text || '').toLowerCase().includes(find)))
+  const projectCandidates = candidates.filter(found).filter(agent => !selectedProjects
     || selectedProjects.has(fleetAgentProject(agent, knownProjects))
     || (workers && [agent.id, agent.name, agent.friendly_name].some(key => key && workers.has(key))))
   const page = historyFilter
@@ -421,14 +427,14 @@ export async function readFleetRoster(fleetStore, query = {}, { allowIds = null,
     // knows to look for them. This is the same two claims in a sentence, so
     // the response says what it is to anyone who reads it at all.
     pagination: historyFilter
-      ? `Showing ${summary.shown} matching agent rows from ${page.evaluatedCandidates} evaluated candidates; the total matches are not counted.${page.nextCursor ? ` More candidates remain, which may or may not match. Next page: GET /api/fleet-table?${new URLSearchParams({ ...Object.fromEntries(['filter', 'project', 'activeSince', 'activeUntil', 'talkedWith', 'order'].filter(key => query[key]).map(key => [key, query[key]])), limit: String(limit), cursor: page.nextCursor })}` : ' Candidate traversal is complete.'}`
+      ? `Showing ${summary.shown} matching agent rows from ${page.evaluatedCandidates} evaluated candidates; the total matches are not counted.${page.nextCursor ? ` More candidates remain, which may or may not match. Next page: GET /api/fleet-table?${new URLSearchParams({ ...Object.fromEntries(['filter', 'find', 'project', 'activeSince', 'activeUntil', 'talkedWith', 'order'].filter(key => query[key]).map(key => [key, query[key]])), limit: String(limit), cursor: page.nextCursor })}` : ' Candidate traversal is complete.'}`
       : announcePageJson({
       shown: summary.shown,
       total: page.matched,
       noun: 'agent row',
       nextCursor: page.nextCursor,
       nextCall: page.nextCursor
-        ? `GET /api/fleet-table?${new URLSearchParams({ ...Object.fromEntries(['filter', 'project', 'activeSince', 'activeUntil', 'talkedWith', 'order'].filter(key => query[key]).map(key => [key, query[key]])), limit: String(limit), cursor: page.nextCursor })}`
+        ? `GET /api/fleet-table?${new URLSearchParams({ ...Object.fromEntries(['filter', 'find', 'project', 'activeSince', 'activeUntil', 'talkedWith', 'order'].filter(key => query[key]).map(key => [key, query[key]])), limit: String(limit), cursor: page.nextCursor })}`
         : null,
     }),
   }

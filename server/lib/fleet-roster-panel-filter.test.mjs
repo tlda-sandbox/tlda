@@ -105,6 +105,26 @@ test('full-roster options and matching are not restricted to 500 visible rows; d
   assert.deepEqual(ids(await readFleetRoster(large, { filter: 'dead' })), ['retired'])
 })
 
+test('find searches part of a name, label, model or project across every living agent', async () => {
+  const many = Array.from({ length: 550 }, (_, i) => row(`agent-${i}`, { metadata: { model: 'sol', project: 'elsewhere' } }))
+  const large = { ...store, getFleetTableSnapshot: async () => ({
+    roster: [...many, row('Proof-Reader', { labels: ['night-shift'], metadata: { model: 'opus', project: 'course' } }), row('proof-probe', { metadata: { hidden: true } })],
+    pendingShells: [row('proof-pending')], wholeFleet: { total: 552, dead: 1 },
+  }), getDeadAgents: async () => [row('proof-dead', { dead: true })] }
+  const found = async find => ids(await readFleetRoster(large, { find, limit: 100 }))
+  assert.deepEqual(await found('oof-re'), ['Proof-Reader'], 'part of a name, whatever its case')
+  assert.deepEqual(await found('ght-sh'), ['Proof-Reader'])
+  assert.deepEqual(await found(' OPUS '), ['Proof-Reader'])
+  assert.deepEqual(await found('cours'), ['Proof-Reader'])
+  assert.deepEqual(await found('proof'), ['Proof-Reader'], 'hidden, dead and never-started agents stay out')
+  assert.deepEqual(await found('nobody'), [])
+  const first = await readFleetRoster(large, { find: 'agent-', limit: 500 })
+  assert.equal(first.matched, 550)
+  const rest = await readFleetRoster(large, { find: 'agent-', limit: 500, cursor: first.nextCursor })
+  assert.equal(new Set([...ids(first), ...ids(rest)]).size, 550)
+  assert.match(first.pagination.message || JSON.stringify(first.pagination), /find=agent-/, 'the next page keeps the search')
+})
+
 test('project identity matches metadata, labels and known cwd without inventing a project', () => {
   assert.equal(fleetAgentProject({ metadata: { project: 'primary', doc: 'other' } }), 'primary')
   assert.equal(fleetAgentProject({ labels: ['project:chapter'] }), 'chapter')

@@ -245,6 +245,19 @@ export async function loadAwakeFleetAgents(): Promise<string[]> {
   return awake
 }
 
+// Search every living agent on the server and hold one page of matches, most
+// recently seen first. Returns the cursor for the next page, or null.
+export async function findFleetAgents(text: string, cursor: string | null, signal: AbortSignal): Promise<string | null> {
+  const query = new URLSearchParams({ find: text, limit: '100' })
+  if (cursor) query.set('cursor', cursor)
+  const response = await fetch(`${getFleetHttpBase()}/api/fleet-table?${query}`, { signal })
+  if (!response.ok) throw new Error(`agent search http-${response.status}`)
+  const page = await response.json()
+  if (!Array.isArray(page.agents)) throw new Error('agent search returned no agents array')
+  ensureFleetAgentsHeld(page.agents.map((agent: any) => agent.id))
+  return page.nextCursor || null
+}
+
 // The held agents as they are now, for code that reads them at the moment
 // something happens rather than rendering from them.
 export function getHeldFleetAgents(): any[] {
