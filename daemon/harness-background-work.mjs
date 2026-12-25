@@ -24,6 +24,17 @@
 const TERMINAL = new Set(['completed', 'failed', 'killed', 'stopped', 'cancelled', 'canceled', 'timeout', 'timed_out', 'expired', 'error'])
 export const BACKGROUND_TASK_CAP_MS = 2 * 60 * 60_000
 
+/**
+ * Why an idle session's seat is still in use, from its process state: someone
+ * has its terminal open, or a command it started is still running. Neither
+ * holds the seat past the same cap as a background task, so a forgotten
+ * terminal or a stuck command cannot keep it for good.
+ */
+export function seatInUse({ attached = false, workPid = null }, idleSeconds, capMs = BACKGROUND_TASK_CAP_MS) {
+  if (idleSeconds * 1000 >= capMs) return null
+  return attached ? 'terminal-attached' : workPid ? 'background-process-open' : null
+}
+
 function text(record) {
   if (typeof record.content === 'string') return record.content
   const content = record.message?.content

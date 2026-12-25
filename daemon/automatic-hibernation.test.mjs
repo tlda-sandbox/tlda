@@ -340,6 +340,12 @@ test('a fresh request cannot spend an earlier process’s idle time on a newly w
   }
 })
 
+test('a terminal that was already open when checked can stop, and only with the same clients', async () => {
+  const h = killHarness(async () => ({ held: false, terminal: { ...observedTerminal, clients: 1 } }))
+  assert.equal((await h.rpc.handlers['kill-session'](automatic)).hibernated, true)
+  assert.match(h.calls[0][4], /42\/55\/1\/1\/1/)
+})
+
 test('tmux detecting a changed pane or attached client at stop time holds without announcing exit', async () => {
   const h = killHarness(async () => ({ held: false }), {
     execFileImpl: async () => ({ stdout: 'held\n' }),

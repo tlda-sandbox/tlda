@@ -148,7 +148,7 @@ import { EditOperationStore } from '../daemon/edit-operation-store.mjs'
 import { reconcileDaemonRoster } from '../daemon/roster-reconcile.mjs'
 import { createAgentLauncher } from '../agent-launch/agent-launch.mjs'
 import { evictNoticeFor, exitCodeForEvictNotice } from '../daemon/evict-notice.mjs'
-import { BACKGROUND_TASK_CAP_MS } from '../daemon/harness-background-work.mjs'
+import { seatInUse } from '../daemon/harness-background-work.mjs'
 import { launchMetadataFromRecipe, launchMintProcess, spawnOptionMetadata } from '../agent-launch/index.mjs'
 import { permissionMetadata } from '../agent-launch/permissions.mjs'
 import { ensureModesForLiveAgents, rebuildModeFiles, removeModeFiles, setModeForAgent } from '../agent-launch/agent-mode-file.mjs'
@@ -1621,7 +1621,6 @@ terminalRpc = createTerminalRpc({
     const transport = transportProgress.inspect()
     if (!transport.usable) return hold(transport.reason, { transport })
     const process = await sessionRuntimeState(tmuxSession, { tmuxSocket: TMUX_SOCKET })
-    if (process.attached) return hold('terminal-attached')
     // A harness that exited and left its pane at a bare shell is already down.
     // Launches never replace a live pane, so without this the session sits
     // forever: every wake fails on it and every hibernation holds
@@ -1636,11 +1635,8 @@ terminalRpc = createTerminalRpc({
     }
     const activity = await agentStatus.inspectIdle(agentId, thresholdSeconds, tmuxSession)
     if (activity.held) return activity
-    // A command that outlives its turn holds the seat for as long as any other
-    // background job may, so a stuck one cannot keep the agent awake for good.
-    if (process.workPid && activity.idleSeconds * 1000 < BACKGROUND_TASK_CAP_MS) {
-      return hold('background-process-open', { pid: process.workPid, idleSeconds: activity.idleSeconds })
-    }
+    const inUse = seatInUse(process, activity.idleSeconds)
+    if (inUse) return hold(inUse, { pid: process.workPid ?? null, idleSeconds: activity.idleSeconds })
     const latestTransport = transportProgress.inspect()
     if (!_serverReady || !latestTransport.usable) return hold(latestTransport.reason, { transport: latestTransport })
     return { ...activity, runtimePid: process.runtimePid, terminal: process.terminal }
