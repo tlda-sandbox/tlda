@@ -107,14 +107,12 @@ the elapsed archive time if it has not finished. A rebuild at the same source re
 byte identity with a previously served bundle. Archive failures are recorded in
 server events and the live-perf diagnostics response.
 
-Once a day, after the profile digest, the server looks for builds whose maps
-nothing can need. It keeps the build being served, every build served in the
+Once a day, after the profile digest, the server deletes the archived builds
+whose maps nothing can need. It keeps the build being served, every build served in the
 last fourteen days (a tab left open may still upload a profile against one), and
 every build a retained CPU window or triggered profile names. Nothing qualifies
-while a retained profile names no build. The cleanup currently only reports what
-it would delete, as a `source-map-cleanup` server event and in the live-perf
-diagnostics response; `DELETE_UNUSED_SOURCE_MAPS` in `server/unified-server.mjs`
-turns deleting on.
+while a retained profile names no build. What it deleted is listed in a
+`source-map-cleanup` server event and in the live-perf diagnostics response.
 
 The server keeps every continuous CPU window for fourteen days, gzip-compressed,
 at the existing sampling interval. Decompress a window before opening it in a
