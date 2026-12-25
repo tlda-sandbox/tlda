@@ -162,6 +162,98 @@ test('AGY compares source membership on this pane, including partial reads and m
   assert.equal((await offer([902], { getPaneText: () => AGY_BUSY_PANE, unread: 0 })).action, 'coalesce')
 })
 
+test('complete AGY inbox() clears prior observer notices whose event IDs never enter ackedEventIds, while preserving notices submitted mid-read', async () => {
+  let now = 50_000
+  const gate = createTerminalNoticeGate({ stateDir: null, now: () => now })
+  const scope = { harness: 'agy', agentId: 'fleet:observer', session: 'pane-obs', text: '📬 Check your inbox().' }
+
+  // Observer subscription fires (`unread: 0`, event 950 is never in `recipients`).
+  gate.noteNoticeSubmitted({ ...scope, eventIds: [950] })
+  now += 2_000
+  const readStartedAtMs = now
+  now += 500
+  // Full `inbox()` returns empty (no direct mail) -> clears prior unconsumedNotice.
+  gate.noteInboxRead({ ...scope, eventIds: [], drainedAll: true, readStartedAtMs })
+  assert.equal(gate.loadState(scope).unconsumedNotice, null)
+
+  // A subsequent direct message delivers immediately even if the pane is busy.
+  const direct = await gate.evaluateNotice({
+    ...scope,
+    eventIds: [951],
+    unread: 1,
+    fromBroker: true,
+    getPaneText: async () => AGY_BUSY_PANE,
+  })
+  assert.equal(direct.action, 'deliver')
+  assert.equal(direct.reason, 'fresh-notice')
+
+  // Concurrent arrival: a notice submitted AFTER `inbox()` started fetching is
+  // retained across that read's completion.
+  now += 2_000
+  const concurrentReadStartedAtMs = now
+  now += 200
+  gate.noteNoticeSubmitted({ ...scope, eventIds: [960] })
+  now += 200
+  gate.noteInboxRead({ ...scope, eventIds: [951], drainedAll: true, readStartedAtMs: concurrentReadStartedAtMs })
+  assert.deepEqual(gate.loadState(scope).unconsumedNotice?.eventIds, ['960'])
+})
+
+test('AGY idle pane waiting on a background timer or subagent is ready for notice delivery', async () => {
+  const AGY_TIMER_IDLE_PANE = [
+    'Scheduled a 1m timer.',
+    '──────────────────────────────────────────────────',
+    '> ',
+    '──────────────────────────────────────────────────',
+    '  ● [06:10:24] 1m timer running',
+    '──────────────────────────────────────────────────',
+    '? for shortcuts    auto · Gemini Neon · xhigh · 1 task(s) · /tasks',
+  ].join('\n')
+
+  const AGY_SUBAGENT_IDLE_PANE = [
+    'Waiting for subagent.',
+    '──────────────────────────────────────────────────',
+    '> ',
+    '──────────────────────────────────────────────────',
+    '● Agent(self: Reviewer) · Gemini Neon  Running command · 13s',
+    '──────────────────────────────────────────────────',
+    '? for shortcuts    auto · Gemini Neon · xhigh · 1 subagent · /agents',
+  ].join('\n')
+
+  const AGY_TIMER_BUSY_PANE = AGY_TIMER_IDLE_PANE.replace('? for shortcuts', 'esc to cancel')
+
+  assert.equal(isPaneBusyForInboxCoalesce('agy', AGY_TIMER_IDLE_PANE), false)
+  assert.equal(isPaneBusyForInboxCoalesce('agy', AGY_SUBAGENT_IDLE_PANE), false)
+  assert.equal(isPaneBusyForInboxCoalesce('agy', AGY_TIMER_BUSY_PANE), true)
+
+  let now = 80_000
+  const gate = createTerminalNoticeGate({ stateDir: null, now: () => now })
+  const scope = { harness: 'agy', agentId: 'fleet:timer-agent', session: 'pane-timer', text: '📬 Check your inbox().' }
+  gate.noteNoticeSubmitted({ ...scope, eventIds: [970] })
+  now += 5_000
+
+  for (const pane of [AGY_TIMER_IDLE_PANE, AGY_SUBAGENT_IDLE_PANE]) {
+    const decision = await gate.evaluateNotice({
+      ...scope,
+      eventIds: [971],
+      unread: 1,
+      fromBroker: true,
+      getPaneText: async () => pane,
+    })
+    assert.equal(decision.action, 'deliver')
+    assert.equal(decision.reason, 'idle-recovery-after-unconsumed')
+  }
+
+  const whileBusy = await gate.evaluateNotice({
+    ...scope,
+    eventIds: [971],
+    unread: 1,
+    fromBroker: true,
+    getPaneText: async () => AGY_TIMER_BUSY_PANE,
+  })
+  assert.equal(whileBusy.action, 'hold')
+  assert.equal(whileBusy.reason, 'busy-pane-unconsumed-notice')
+})
+
 test('busy-turn and compacting coalescing queues at most one Check your inbox() per inbox() cycle across agy and codex', async () => {
   let clock = 1_000_000
   const gate = createTerminalNoticeGate({ stateDir: null, now: () => clock, burstCoalesceMs: 2_500 })

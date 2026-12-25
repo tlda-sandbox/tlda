@@ -6937,6 +6937,20 @@ export class FleetStore {
     // Computed once per event rather than per subscription — this runs on the
     // main thread for every chat, and there can be thousands of taps.
     const envelope = addressAst ? addressTerms(addressAst) : null;
+    if (envelope) {
+      // A direct addressee named on the envelope by fleet id (`fleet:<id>`, as
+      // the chat UI sends) or by friendly name is the same agent. Expand that
+      // matched recipient's own identity pair onto the envelope without adding
+      // group or status labels, so `to:<name>` / `involving:<name>` / bare
+      // `<name>` subscriptions match UI-addressed DMs while broadcasts like
+      // `awake` or `reviewers` still never fire `to:<agent>`.
+      for (const id of recipientIds) {
+        const identity = this._agentIdentityById(id);
+        if (identity.some(tok => envelope.has(tok))) {
+          for (const tok of identity) envelope.add(tok);
+        }
+      }
+    }
 
     for (const tap of taps) {
       // Ordinary outgoing mail never notifies its sender. A server-originated

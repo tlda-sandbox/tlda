@@ -28,9 +28,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  agyReadyForNotice,
   classifyPane,
   dialogAwaitingKeypress,
-  paneAllowsCompletedTurn,
 } from '../../agent-runtime/status-classifier.mjs'
 import { stripAgyComposerHint } from '../../shared/agy-composer.mjs'
 import { paneInputLockDir } from '../../shared/pane-input-lock.mjs'
@@ -109,15 +109,17 @@ export function isPaneBusyForInboxCoalesce(harness, rawPane) {
   if (dialogAwaitingKeypress(text)) return true
 
   const classified = classifyPane(harness, text)
-  if (classified.thinking || classified.compacting || classified.approval) return true
-
   const clean = text.replace(ANSI_RE, '')
   if (harness === 'agy') {
     const tail = lastLines(clean, 12)
     if (AGY_COMPACTING_TAIL_RE.test(tail)) return true
-    if (AGY_CHROME_RE.test(clean) && !paneAllowsCompletedTurn('agy', text)) return true
+    if (agyReadyForNotice(text)) return false
+    if (classified.thinking || classified.compacting || classified.approval) return true
+    if (AGY_CHROME_RE.test(clean)) return true
     return false
   }
+
+  if (classified.thinking || classified.compacting || classified.approval) return true
 
   if (harness === 'codex') {
     const tail = lastLines(clean, 40)
@@ -311,7 +313,7 @@ export function createTerminalNoticeGate({
     saveState(keys, { ...state, observedPublications: [...state.observedPublications, key].slice(-maxAckedEventIds), updatedAtMs: currentMs })
   }
 
-  function noteInboxRead({ agentId = null, session = null, harness = null, eventIds = [], drainedAll = false, publicationsAtRead = [] } = {}) {
+  function noteInboxRead({ agentId = null, session = null, harness = null, eventIds = [], drainedAll = false, publicationsAtRead = [], readStartedAtMs = undefined } = {}) {
     const { keys, state, currentMs } = loadState({ agentId, session })
     const ids = normalizeEventIds(eventIds)
     const ackedSet = new Set(state.ackedEventIds)
@@ -327,10 +329,15 @@ export function createTerminalNoticeGate({
     const previous = state.unconsumedNotice
     // A partial (e.g. recent) inbox read establishes nothing about a source
     // it didn't return. Retain its existing submission evidence on this pane.
+    // A complete read (`drainedAll`), however, consumes any notice submitted
+    // before the read started — including zero-unread observer/subscription
+    // notices whose event IDs never appear in `recipients` or `ackedEventIds`.
     const sameAgyPane = harness === 'agy' && previous?.session === session
-    const stillSubmitted = sameAgyPane
+    const submittedAfterReadStarted = Number.isFinite(readStartedAtMs) && previous?.submittedAtMs > readStartedAtMs
+    const keepUnconsumed = sameAgyPane && (!drainedAll || submittedAfterReadStarted)
+    const stillSubmitted = keepUnconsumed
       ? previous.eventIds.filter(id => !ackedSet.has(id) && !atOrBelowWatermark(id, watermark)) : []
-    const keepPublication = sameAgyPane && previous.publication && !drainedAll
+    const keepPublication = keepUnconsumed && previous.publication
     const next = {
       inboxReadSeq: state.inboxReadSeq + 1,
       lastInboxReadAtMs: currentMs,
@@ -489,7 +496,7 @@ export function createTerminalNoticeGate({
         if (isPaneBusyForInboxCoalesce(harness, paneText)) {
           return { action: busyAction, reason: 'busy-pane-unconsumed-notice' }
         }
-        if (ordinaryAgy && !paneAllowsCompletedTurn('agy', paneText || '')) {
+        if (ordinaryAgy && !agyReadyForNotice(paneText || '')) {
           return { action: 'hold', reason: 'pane-not-ready' }
         }
       } else if (ordinaryAgy) {

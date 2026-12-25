@@ -85,8 +85,10 @@ const AGY_LIVE_SPINNER_RE = new RegExp(`^${AGY_SPINNER_GLYPH_CLASS}\\s+\\S`)
 const AGY_COMPACTING_SPINNER_RE = new RegExp(`^${AGY_SPINNER_GLYPH_CLASS}\\s+(?:Compacting|Summarizing|Creating checkpoint)\\b`, 'i')
 const AGY_SPINNER_PREFIX_RE = new RegExp(`^${AGY_SPINNER_GLYPH_CLASS}\\s+`)
 // Background task / timer bar below the composer (`● [07:22:41] 1m 30s timer running`
-// or `● [22:56:44] sh run-dryrun.sh running`) and the footer count (`1 task(s)`).
+// or `● [22:56:44] sh run-dryrun.sh running`), subagent bar (`● Agent(...)`),
+// and the footer count (`1 task(s)`).
 const AGY_BG_TASK_BAR_RE = /^●\s+\[\d{2}:\d{2}:\d{2}\]\s+(.+?)\s*$/
+const AGY_BG_SUBAGENT_BAR_RE = /^●\s+Agent\(/
 const AGY_FOOTER_TASKS_RE = /(?:^|\s·\s)(\d+)\s+task\(s\)(?:\s·|\s|$)/i
 // agy right-justifies its model and effort onto the same terminal line as the
 // shortcuts hint, so one trimmed line carries both (measured 2026-10-30:
@@ -471,6 +473,28 @@ export function paneAllowsCompletedTurn(harnessKind, pane = '') {
   if (harnessKind === 'muse') return footer.length === 1
     && /^muse-[\w.-]+\s+·\s+(?:low|medium|high|xhigh|max|ultra)\s+·\s+.+\s+·\s+(?:YOLO|Auto|Ask)$/i.test(footer[0])
   return codexIdleFooter(footer)
+}
+
+// Whether an AGY pane is sitting at an idle empty composer for delivering a
+// notice. Unlike `paneAllowsCompletedTurn` (which feeds hibernation and keeps
+// an agent with a running timer or subagent marked active), a background timer
+// (`● [HH:MM:SS] ...` / `1 task(s)`) or subagent (`● Agent(...)` / `1 subagent`)
+// has no live turn running — a typed notice starts a turn immediately.
+export function agyReadyForNotice(pane = '') {
+  if (paneAllowsCompletedTurn('agy', pane)) return true
+  if (dialogAwaitingKeypress(pane)) return false
+  const classified = classifyPane('agy', pane)
+  if (classified.compacting || classified.approval) return false
+  const rawLines = String(pane).split('\n').map(line => stripGhostSpans(line).replace(ANSI_RE, '').trim())
+  const at = rawLines.findLastIndex(line => line.startsWith('>'))
+  if (at < 0 || rawLines[at] !== '>') return false
+  const afterPrompt = rawLines.slice(at + 1)
+  const firstRule = afterPrompt.findIndex(line => /^─+$/.test(line))
+  if (firstRule >= 0 && afterPrompt.slice(0, firstRule).some(Boolean)) return false
+  const footer = (firstRule >= 0 ? afterPrompt.slice(firstRule + 1) : afterPrompt)
+    .filter(line => line && !/^─+$/.test(line))
+  if (footer.length < 1 || !AGY_IDLE_FOOTER_RE.test(footer.at(-1))) return false
+  return footer.slice(0, -1).every(line => AGY_BG_TASK_BAR_RE.test(line) || AGY_BG_SUBAGENT_BAR_RE.test(line))
 }
 
 // agy keeps submitted prompts in scrollback as `> text` lines, so "the last

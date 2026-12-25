@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { classifyPane, paneAllowsCompletedTurn, paneReadyForInput } from './status-classifier.mjs'
+import { agyReadyForNotice, classifyPane, paneAllowsCompletedTurn, paneReadyForInput } from './status-classifier.mjs'
 import { createAgentStatus } from '../daemon/agent-status.mjs'
 import { createEvidenceAdmission } from '../daemon/agent-evidence.mjs'
 
@@ -30,6 +30,7 @@ test('agy pane with queued message footer and running background-task bar still 
   assert.equal(res.thinking, true)
   assert.equal(res.approval, false)
   assert.equal(paneAllowsCompletedTurn('agy', queuedWithBgTask), false)
+  assert.equal(agyReadyForNotice(queuedWithBgTask), false)
 })
 
 test('agy pane with queued message footer and no spinner still classifies as thinking', () => {
@@ -89,6 +90,7 @@ test('agy pane waiting on a timer or background task classifies as thinking with
   assert.equal(res.detail, '1m 30s timer running')
   assert.equal(paneAllowsCompletedTurn('agy', timerPane), false)
   assert.equal(paneReadyForInput('agy', timerPane), false)
+  assert.equal(agyReadyForNotice(timerPane), true)
 
   const footerCountOnly = [
     '────────────────────────────────────────────────────────────',
@@ -101,6 +103,30 @@ test('agy pane waiting on a timer or background task classifies as thinking with
   assert.equal(countRes.detail, '2 task(s)')
   assert.equal(paneAllowsCompletedTurn('agy', footerCountOnly), false)
   assert.equal(paneReadyForInput('agy', footerCountOnly), false)
+  assert.equal(agyReadyForNotice(footerCountOnly), true)
+
+  // Live capture with a background subagent: no turn is running at `>`, so a
+  // notice starts one immediately, while hibernation still sees the subagent.
+  const subagentPane = [
+    'Waiting for Fresh Cold Reader to finish.',
+    '────────────────────────────────────────────────────────────',
+    '>',
+    '────────────────────────────────────────────────────────────',
+    '● Agent(self: Fresh Cold Reader v2) · Gemini Neon  Running command · 13s',
+    '────────────────────────────────────────────────────────────',
+    '? for shortcuts    auto · Gemini Neon · xhigh · 1 subagent · /agents',
+  ].join('\n')
+  assert.equal(paneAllowsCompletedTurn('agy', subagentPane), false)
+  assert.equal(agyReadyForNotice(subagentPane), true)
+
+  const multilineDraftPane = [
+    '────────────────────────────────────────────────────────────',
+    '>',
+    'second line of unsent draft',
+    '────────────────────────────────────────────────────────────',
+    '? for shortcuts    auto · Gemini Neon · xhigh · 1 task(s) · /tasks',
+  ].join('\n')
+  assert.equal(agyReadyForNotice(multilineDraftPane), false)
 })
 
 test('agy live spinner extracts status detail and detects compacting spinner', () => {

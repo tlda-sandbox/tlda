@@ -5246,8 +5246,10 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       return { content: formatInboxContent({ text: principalText, messages: principalRows }) };
     }
 
-    // Only publications known before fetching the page can belong to this
-    // read. A different offer may arrive while its rows are being rendered or acknowledged.
+    // Only publications and submitted notices known before fetching the page
+    // can belong to this read. A different offer may arrive while its rows are
+    // being rendered or acknowledged.
+    const readStartedAtMs = Date.now();
     const publicationsAtRead = process.env.FLEET_HARNESS === 'agy' && process.env.FLEET_TMUX_SESSION &&
       activeAgentId() === BASE_AGENT_ID && activeFleetServerUrl() === TLDA_FLEET_SERVER &&
       !args?.peek && (args?.drain || view !== 'recent')
@@ -5323,6 +5325,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
           eventIds: ackedEventIds,
           drainedAll: !stopped,
           publicationsAtRead: sawEmptyPage ? publicationsAtRead : [],
+          readStartedAtMs,
         });
       }
 
@@ -5409,6 +5412,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         eventIds: noticeEventIds,
         drainedAll: view !== 'recent' && !data.counts?.messages_truncated,
         publicationsAtRead: publicationsDrained ? publicationsAtRead : [],
+        readStartedAtMs,
       });
     }
     if (!args?.peek && activeNativeBinding()?.child_agent_id && PARENT_AGENT_ID) {
@@ -7886,7 +7890,7 @@ function armBrokerInbox() {
 
 const _terminalNoticeGate = createTerminalNoticeGate();
 
-export function recordInboxNoticeRead({ eventIds = [], drainedAll = false, publicationsAtRead = [] } = {}) {
+export function recordInboxNoticeRead({ eventIds = [], drainedAll = false, publicationsAtRead = [], readStartedAtMs = undefined } = {}) {
   return _terminalNoticeGate.noteInboxRead({
     harness: process.env.FLEET_HARNESS,
     agentId: activeAgentId() || null,
@@ -7894,6 +7898,7 @@ export function recordInboxNoticeRead({ eventIds = [], drainedAll = false, publi
     eventIds,
     drainedAll,
     publicationsAtRead,
+    readStartedAtMs,
   });
 }
 

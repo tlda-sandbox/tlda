@@ -160,9 +160,15 @@ test('pull search and push subscriptions agree on persisted query shapes', async
       'fleet:skip <> pic-lab1',
       'fleet:skip <> pic-lecture-opus',
       'pic-lab1 | fleet:skip',
+      'from:skip & to:pic-lab1',
+      'to:pic-lab1',
+      'involving:pic-lab1',
+      'pic-lab1',
+      'to:fleet:pic-lecture-opus',
       'to:me',
     ]
     const agentIds = new Map([
+      ['skip', 'fleet:skip'],
       ['fleet:skip', 'fleet:skip'],
       ['pic-lab1', 'fleet:pic-lab1'],
       ['pic-lecture-opus', 'fleet:pic-lecture-opus'],
@@ -209,6 +215,34 @@ test('pull search and push subscriptions agree on persisted query shapes', async
 
       assert.deepEqual(pushed.sort((a, b) => a - b), pulled, query)
     }
+  })
+})
+
+test('envelope identity expansion matches id and friendly name symmetrically without matching broadcasts', async () => {
+  await withFleet(async store => {
+    const byName = store.addSubscription({
+      owner: 'fleet:goose',
+      query: 'from:sender & to:alice',
+      notificationPolicy: 'immediate',
+      createdBy: 'fleet:goose',
+      adapter: 'subscription',
+    })
+    const byId = store.addSubscription({
+      owner: 'fleet:goose',
+      query: 'to:fleet:alice',
+      notificationPolicy: 'immediate',
+      createdBy: 'fleet:goose',
+      adapter: 'subscription',
+    })
+    const hit = (sub, to, address) => store
+      .resolveSubscriptionDeliveries('fleet:sender', to, 'chat', parseFilter(address))
+      .some(d => d.subscription_id === sub.subscription_id && d.recipient === 'fleet:goose')
+
+    assert.equal(hit(byName, 'fleet:alice', 'fleet:alice'), true, 'to:<friendly-name> matches UI-addressed fleet:<id>')
+    assert.equal(hit(byId, 'fleet:alice', 'alice'), true, 'to:fleet:<id> matches friendly-name address')
+    assert.equal(hit(byName, ['fleet:alice', 'fleet:bob'], 'reviewers'), false, 'group broadcast does not fire to:<agent>')
+    assert.equal(hit(byId, ['fleet:alice', 'fleet:bob'], 'reviewers'), false, 'group broadcast does not fire to:fleet:<id>')
+    assert.equal(hit(byName, ['fleet:alice', 'fleet:bob'], 'awake'), false, 'status broadcast does not fire to:<agent>')
   })
 })
 
