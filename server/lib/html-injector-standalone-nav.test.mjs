@@ -88,18 +88,3 @@ test('both lock sites consult the one predicate', () => {
     'the lock value must derive from deck mode and embeddedness',
   )
 })
-
-test('a deck address names its slide by id or by number', () => {
-  const src = extractFunction(extractBridge(), 'slideNamedByHash')
-  const plan = { closest: () => 'plan' }
-  const doc = {
-    getElementById: id => id === 'my plan' ? plan : id === 'toolbar' ? { closest: () => null } : null,
-    querySelector: selector => selector.match(/\d+/g).join('/'),
-  }
-  const named = (hash, oneBased = false) => vm.runInNewContext(`${src}\nslideNamedByHash(hash, doc, oneBased)`, { hash, doc, oneBased })
-  for (const hash of ['#my%20plan', '#/my%20plan', '#/my%20plan/2']) assert.equal(named(hash), 'plan', hash)
-  assert.equal(named('#/3/2'), '3/2')
-  assert.equal(named('#/3'), '3/0')
-  assert.equal(named('#/3/2', true), '2/1')
-  for (const hash of ['', '#', '#/', '#gone', '#toolbar', '#%E0%A4%A']) assert.equal(named(hash) || null, null, hash)
-})

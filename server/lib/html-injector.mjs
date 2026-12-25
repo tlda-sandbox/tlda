@@ -3235,21 +3235,6 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
     return !deckModeFlag && isEmbedded;
   }
 
-  // The slide a deck address names, in Reveal's phone layout: #slide-id,
-  // #/slide-id, or #/h/v.
-  function slideNamedByHash(hash, doc, oneBased) {
-    var name = String(hash || '').replace(/^#\\/?/, '');
-    try { name = decodeURIComponent(name); } catch (e) { return null; }
-    var numbers = /^(\\d+)(?:\\/(\\d+))?(?:\\/\\d+)?$/.exec(name);
-    if (numbers) {
-      var base = oneBased ? 1 : 0;
-      return doc.querySelector('.slides section[data-index-h="' + Math.max(0, numbers[1] - base) +
-        '"][data-index-v="' + Math.max(0, (numbers[2] || base) - base) + '"]');
-    }
-    var element = name && (doc.getElementById(name) || doc.getElementById(name.split('/')[0]));
-    return element ? element.closest('.slides section') : null;
-  }
-
   function readSlideBackground() {
     // Effective color only: the theme var (--r-background-color) names what the
     // deck would paint opaque, not what shows once the containers go
@@ -4104,8 +4089,7 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
     );
     // On a phone Reveal scrolls the deck inside <body>. Left visible by the
     // rule above, <body> cannot scroll, and Reveal stays on slide one.
-    var opensAlone = window.parent === window && !deckMode;
-    if (opensAlone) styleRules.push(
+    if (window.parent === window && !deckMode) styleRules.push(
       'html:has(> body.reveal-scroll) { overflow: hidden !important; }',
       'body.reveal-viewport.reveal-scroll { overflow-x: hidden !important; overflow-y: auto !important; }',
     );
@@ -4113,17 +4097,6 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
     var style = document.createElement('style');
     style.textContent = styleRules.join('\\n');
     document.head.appendChild(style);
-
-    // Reveal turned to its phone layout before it read the address. Go to the
-    // slide's page itself: Reveal.slide() stops a slide short late in a deck.
-    if (opensAlone && Reveal.isScrollView && Reveal.isScrollView()) {
-      var opened = slideNamedByHash(window.__tldaOpenedHash, document, Reveal.getConfig().hashOneBasedIndex);
-      var openedPage = opened && opened.closest('.scroll-page');
-      if (openedPage) {
-        openedPage.scrollIntoView({ block: 'start', behavior: 'instant' });
-        history.replaceState(history.state, '', window.__tldaOpenedHash);
-      }
-    }
 
     // Read AFTER the rules above apply: reading earlier sees quarto's own
     // body background and caches it, and the +50ms report then posts that
@@ -5284,6 +5257,51 @@ const STANDALONE_DECK_TOUCH_SCRIPT = `
 </script>
 `
 
+// On a phone Reveal lays a deck out as a scrolling page, and writes slide one
+// over the address before it reads it. In a deck opened on its own, this goes
+// to the slide the address named. It runs in <head>, before Reveal, on served
+// and published decks alike; a deck inside tlda is driven by its parent.
+const STANDALONE_DECK_ADDRESS_SCRIPT = `
+<script id="tlda-standalone-deck-address">
+(function() {
+  var params = new URLSearchParams(window.location.search);
+  if (window.parent !== window || params.has('_tldaShape') || params.get('_tldaDeck') === '1') return;
+  var openedHash = window.location.hash;
+
+  // The slide an address names: #slide-id, #/slide-id, or #/h/v.
+  function slideNamedByHash(hash, doc, oneBased) {
+    var name = String(hash || '').replace(/^#\\/?/, '');
+    try { name = decodeURIComponent(name); } catch (e) { return null; }
+    var numbers = /^(\\d+)(?:\\/(\\d+))?(?:\\/\\d+)?$/.exec(name);
+    if (numbers) {
+      var base = oneBased ? 1 : 0;
+      return doc.querySelector('.slides section[data-index-h="' + Math.max(0, numbers[1] - base) +
+        '"][data-index-v="' + Math.max(0, (numbers[2] || base) - base) + '"]');
+    }
+    var element = name && (doc.getElementById(name) || doc.getElementById(name.split('/')[0]));
+    return element ? element.closest('.slides section') : null;
+  }
+
+  // To the slide's page itself: Reveal.slide() stops a slide short late in a deck.
+  function goToOpenedSlide() {
+    if (!Reveal.isScrollView || !Reveal.isScrollView()) return;
+    var slide = slideNamedByHash(openedHash, document, Reveal.getConfig().hashOneBasedIndex);
+    var page = slide && slide.closest('.scroll-page');
+    if (!page) return;
+    page.scrollIntoView({ block: 'start', behavior: 'instant' });
+    history.replaceState(history.state, '', openedHash);
+  }
+  function bind() {
+    if (typeof Reveal === 'undefined' || !Reveal.on) return false;
+    if (Reveal.isReady && Reveal.isReady()) goToOpenedSlide();
+    else Reveal.on('ready', goToOpenedSlide);
+    return true;
+  }
+  if (!bind()) window.addEventListener('DOMContentLoaded', function() { if (!bind()) window.addEventListener('load', bind); });
+})();
+</script>
+`
+
 // Injected into <head> before reveal.js loads — clears any stored slide position
 // so each iframe starts fresh and navigates to its own _tldaSlide index.
 const SLIDES_HEAD_SCRIPT = `
@@ -5295,8 +5313,6 @@ const SLIDES_HEAD_SCRIPT = `
   // restore reveal's own section geometry rule by rule.
   var standaloneLayout = document.getElementById('tlda-standalone-deck-layout');
   if (standaloneLayout) standaloneLayout.remove();
-  // On a phone Reveal writes slide one over the address before the bridge runs.
-  window.__tldaOpenedHash = window.location.hash;
   // Reveal's layout notification bubbles from its wrapper. It is not a native
   // window resize: feeding it back into Reveal's window listener re-enters
   // layout. Install before Reveal binds, while retaining wrapper subscribers.
@@ -5440,7 +5456,7 @@ export function injectPublicationBridge(html) {
     ? unstretchSlideFigures(foldHiddenOnlySlides(source, { includeLibrary: false }))
     : source
   const head = publicationScript(FAULT_BEACON_SCRIPT, true)
-    + (slides ? SLIDES_STANDALONE_LAYOUT_STYLE + SLIDE_FIGURE_OWN_SIZE_STYLE + SLIDE_ASIDE_FLOW_STYLE + SLIDE_STEP_CUE_STYLE + STANDALONE_DECK_TOUCH_SCRIPT + publicationScript(SLIDES_HEAD_SCRIPT, true) : '')
+    + (slides ? SLIDES_STANDALONE_LAYOUT_STYLE + SLIDE_FIGURE_OWN_SIZE_STYLE + SLIDE_ASIDE_FLOW_STYLE + SLIDE_STEP_CUE_STYLE + STANDALONE_DECK_TOUCH_SCRIPT + STANDALONE_DECK_ADDRESS_SCRIPT + publicationScript(SLIDES_HEAD_SCRIPT, true) : '')
   const hasCanvasMarks = /\bcanvas-marks\b/.test(normalized)
   const body = publicationScript(slides ? SLIDES_BRIDGE_SCRIPT : BRIDGE_SCRIPT, true) + (hasCanvasMarks ? CANVAS_MARKS_STANDALONE_FALLBACK_SCRIPT : '')
   const headBlock = `<!--tlda-publication-head-->${head}<!--/tlda-publication-head-->`
@@ -5479,7 +5495,7 @@ export function injectSlidesBridge(html, { publication = false, deferLiveR = tru
   const headCloseMatch = /(<\/head>)(\s*<body\s)/i.exec(patched)
   if (headCloseMatch) {
     const headCloseIdx = headCloseMatch.index
-    patched = patched.slice(0, headCloseIdx) + publicationScript(FAULT_BEACON_SCRIPT, publication) + SLIDES_STANDALONE_LAYOUT_STYLE + SLIDE_FIGURE_OWN_SIZE_STYLE + SLIDE_ASIDE_FLOW_STYLE + SLIDE_STEP_CUE_STYLE + publicationScript(SLIDES_HEAD_SCRIPT, publication) + patched.slice(headCloseIdx)
+    patched = patched.slice(0, headCloseIdx) + publicationScript(FAULT_BEACON_SCRIPT, publication) + SLIDES_STANDALONE_LAYOUT_STYLE + SLIDE_FIGURE_OWN_SIZE_STYLE + SLIDE_ASIDE_FLOW_STYLE + SLIDE_STEP_CUE_STYLE + STANDALONE_DECK_ADDRESS_SCRIPT + publicationScript(SLIDES_HEAD_SCRIPT, publication) + patched.slice(headCloseIdx)
   }
   const slidesTrailing = publicationScript(SLIDES_BRIDGE_SCRIPT, publication) + (/\bcanvas-marks\b/.test(patched) ? CANVAS_MARKS_STANDALONE_FALLBACK_SCRIPT : '')
   const bodyCloseIdx = patched.lastIndexOf('</body>')
