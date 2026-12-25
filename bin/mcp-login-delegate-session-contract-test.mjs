@@ -72,6 +72,7 @@ writeFileSync(path.join(configDir, 'daemon.yaml'), `machineId: session-contract-
 
 Object.assign(process.env, {
   FLEET_ID: parentId,
+  FLEET_HARNESS: 'claude',
   HOME: configDir,
   TLDA_CONFIG_DIR: configDir,
   TLDA_ENV: 'test',

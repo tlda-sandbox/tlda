@@ -193,9 +193,10 @@ function inlineSvg(svgContent, x, y, width, height) {
   const scaleY = height / innerH
   const scale = Math.min(scaleX, scaleY)
 
+  // Keep only what is inside the root. A DOCTYPE or an <?xml?> line in the
+  // middle of a page makes the whole page invalid XML.
   let inner = svgContent
-    .replace(/<\?xml[^?]*\?>\s*/g, '')
-    .replace(/<svg[^>]*>/, '')
+    .replace(/^[\s\S]*?<svg(?=[\s>])[^>]*>/, '')
     .replace(/<\/svg>\s*$/, '')
 
   // Namespace font families to avoid conflicts with the page's fonts
