@@ -20,6 +20,7 @@ import { currentFleetAgents, currentFleetEvents, useAwakeFleetAgentCount, useFle
 import { getDeviceId } from '../fleet/fleet-data.mjs'
 import { createFleetLayoutDetailed, getDocumentPageBounds, isFleetShapeForOwnerKey, type FleetLayoutCreateResult, type FleetLayoutVariant } from '../shapes/fleet-utils'
 import { dispatchFleetHudReset, dispatchFleetHudToggle } from '../wm/editor-host-bridge'
+import { isFirstLanding, subscribeFirstLanding } from '../firstLanding'
 import { isFleetHudHidden, writeFleetHudExpanded } from '../wm/fleet-hud-state'
 import { log } from '../logger'
 import { isUsableIdentityName, sanitizeIdentityName } from '../fleet/identity-persistence.mjs'
@@ -347,6 +348,7 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
   const identity = useFleetIdentity()
   const hasLeanColumn = useSyncExternalStore(subscribePaperLeanVisibility, () => getPaperLeanSections(mainEditor).length > 0)
   const presets = useMemo(() => LAYOUT_PRESETS.filter(preset => hasLeanColumn || preset.id !== 'verification'), [hasLeanColumn])
+  const landing = useSyncExternalStore(subscribeFirstLanding, () => isFirstLanding(mainEditor))
   const [hidden, setHidden] = useState(() => isFleetHidden())
   const [dragging, setDragging] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -396,6 +398,8 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
   }, [mainEditor, presets])
 
   useEffect(() => {
+    // Panels go beside the document in view, and that is about to change.
+    if (landing) return
     const params = new URLSearchParams(window.location.search)
     const requested = params.get('fleetLayout') as LayoutId | null
     if (requested) {
@@ -521,7 +525,7 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
       window.visualViewport?.removeEventListener('resize', schedule)
       window.removeEventListener('resize', schedule)
     }
-  }, [applyPreset, identity.id, identity.name, identity.needsIdentity, identity.login, identity.register, mainEditor, presets])
+  }, [applyPreset, identity.id, identity.name, identity.needsIdentity, identity.login, identity.register, landing, mainEditor, presets])
 
   const layoutSliderOptions = useMemo(() => [{
     id: 'custom-layouts',
