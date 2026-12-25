@@ -342,10 +342,13 @@ function configureChatMarked(parser) {
         if (!raw) return undefined
         const previous = tokens.at(-1)?.raw?.at(-1)
         const delimiter = raw.length === 2 && previous !== '~'
+        const attached = previous != null && /\S/.test(previous)
         return {
           type: 'chatTildes', raw,
-          canOpen: delimiter && /^~~\S/.test(src),
-          canClose: delimiter && previous != null && /\S/.test(previous),
+          // A suffix edit can include its leading space: word~~ (note)~~.
+          // An already open deletion still takes precedence at this boundary.
+          canOpen: delimiter && (/^~~\S/.test(src) || (attached && /^~~[ \t]+\S/.test(src))),
+          canClose: delimiter && attached,
         }
       },
       renderer: token => token.raw,
