@@ -31,3 +31,13 @@ test('a line printed on the next page is not on this one', () => {
 test('a page set from a single line keeps everything, with no other line to tell its text by', () => {
   assert.deepEqual(heights(page(109, [[109, 11], [109, 300]]), 109), [-25, 11, 300, 680])
 })
+
+test('the paragraph an item follows directly does not count as the item', () => {
+  // Source lines 40 and 41 are a paragraph; 42 is \\begin{equation}, straight after it.
+  const row = (y, ...words) => [`(1,42:0,${y}:469,8,2`, ...words.map(([line, x]) => `x1,${line}:${x},${y}`), ')']
+  const records = pageText(['[1,99:0,680:469,680,0', '[1,99:0,650:469,650,0',
+    ...row(300, [42, 0], [40, 50], [40, 90]), ...row(312, [42, 0], [40, 50], [41, 90]), ...row(340, [42, 200], [43, 230]), ']', ']'])
+  const at = line => records.filter(record => record.line === line && record.type === 'x').map(record => [record.y, !!record.borrowed])
+  assert.deepEqual(at(42), [[300, true], [312, true], [340, false]])
+  assert.deepEqual(at(41), [[312, false]])
+})

@@ -12,6 +12,7 @@
  *   "meta": { "texFile": "...", "generated": "...", "inputFiles": [...] },
  *   "lines": {
  *     "42": { "page": 2, "x": 133.5, "y": 245.2, "content": "..." },
+ *     "43": { ..., "borrowed": true },  // only the paragraph before it is printed there
  *     "appendix.tex:10": { "page": 24, "x": 99.0, "y": 367.8, "content": "..." },
  *     ...
  *   }
@@ -100,7 +101,7 @@ if (inputFiles.length > 0) {
 const inputMap = new Map()  // synctex input ID → resolved file path
 let currentPage = 0
 let pageLines = []
-const lineData = new Map()  // "key" → { page, x, y }  (first occurrence wins)
+const lineData = new Map()  // "key" → { page, x, y, borrowed? }
 
 // Synctex units: coordinates are in sp (scaled points). 1 sp = 1/65536 pt, 1 pt = 1/72.27 in
 // The magnification and unit are in the preamble. Default: unit = 1, magnification = 1000
@@ -163,7 +164,7 @@ for await (const line of rl) {
   if (currentPage) pageLines.push(line)
 }
 
-function recordPosition({ type, input: inputId, line: lineNum, x: rawX, y: rawY }) {
+function recordPosition({ type, input: inputId, line: lineNum, x: rawX, y: rawY, borrowed }) {
   // We care about x (character), h (horizontal box), v (vertical box)
   // These give us the position of source line content on the page.
   if (type !== 'x' && type !== 'h' && type !== 'v') return
@@ -191,9 +192,11 @@ function recordPosition({ type, input: inputId, line: lineNum, x: rawX, y: rawY 
   const isMainFile = filePath === realResolve(texPath)
   const key = isMainFile ? `${lineNum}` : `${basename(filePath)}:${lineNum}`
 
-  // First occurrence wins (gives the start position of the line)
-  if (!lineData.has(key)) {
-    lineData.set(key, { page: currentPage, x, y })
+  // The first record of the line's own gives where it starts. A line with none
+  // keeps the first it borrowed, marked, so nothing takes it for the line's own.
+  const found = lineData.get(key)
+  if (!found || (found.borrowed && !borrowed)) {
+    lineData.set(key, { page: currentPage, x, y, ...(borrowed ? { borrowed } : {}) })
   }
 }
 
