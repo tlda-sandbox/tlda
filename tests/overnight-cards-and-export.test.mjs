@@ -60,7 +60,7 @@ test('Item 1: ChatToFile files exported markdown into the open project via /api/
 
 test('Item 2A: report on a task delegated by someone else attaches full summary to task_done card in DM chat', () => {
   const fullSummary = [
-    "Dan's five-slide package is applied and built (nsw-precision-nov05 build 8cb8c3).",
+    "Ana's five-slide package is applied and built (sample-deck build 8cb8c3).",
     '',
     '- Slide 4: updated precision formula',
     '- Slide 9: verified all margins',
@@ -93,7 +93,7 @@ test('Item 2A: report on a task delegated by someone else attaches full summary 
       type: 'task_done',
       from: 'fleet:prec-scribe',
       recipients: [],
-      text: "Apply Dan's 5-slide precision package",
+      text: "Apply Ana's 5-slide sample package",
       timestamp: '2026-11-10T22:55:00.200Z',
       metadata: { taskId: 'fleet:a4f6-mwb95q6y' },
     }),
@@ -101,7 +101,7 @@ test('Item 2A: report on a task delegated by someone else attaches full summary 
 
   const reconciled = reconcileTaskAndReportCards(foldToolCompletions(rawEvents), {
     agents: [{ id: 'fleet:prec-scribe', friendly_name: 'prec-scribe' }],
-    tasks: [{ id: 'fleet:a4f6-mwb95q6y', description: "Apply Dan's 5-slide precision package" }],
+    tasks: [{ id: 'fleet:a4f6-mwb95q6y', description: "Apply Ana's 5-slide sample package" }],
   })
 
   // The separate report event is folded into the task_done card so one card shows both title and full report.

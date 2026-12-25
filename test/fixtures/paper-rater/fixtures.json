@@ -1,5 +1,5 @@
 {
-  "_comment": "A before or after counts as corpus evidence only when Skip's own words object to (or accept) that exact text while his viewing header shows the build containing it. Otherwise the fixture is a synthetic minimal unit and says so.",
+  "_comment": "A before or after cites a message only when the author objected to (or accepted) that exact text in a build they had open. Otherwise the fixture is a synthetic minimal unit and says so. The notes are paraphrases.",
   "rules": [
     {
       "rule": "gloss-in-statement",
@@ -30,14 +30,14 @@
         "chat": [
           "chat#10670988"
         ],
-        "skipSaid": "I really fucking hate like, referential conditions"
+        "note": "Conditions should not be stated by pointing at parts of other conditions."
       },
       "after": {
         "path": "test/fixtures/paper-rater/described-subset-of-assumption.after.tex",
         "chat": [
           "chat#10671171"
         ],
-        "skipSaid": "Okay. This is better."
+        "note": "Accepted."
       }
     },
     {
@@ -47,14 +47,14 @@
         "chat": [
           "chat#10669010"
         ],
-        "skipSaid": "please manage the complexity of your sentences by making parenthetical refs *just refs*"
+        "note": "A parenthetical reference should hold the reference and nothing more."
       },
       "after": {
         "path": "test/fixtures/paper-rater/parenthetical-more-than-ref.after.tex",
         "chat": [
           "chat#10670864"
         ],
-        "skipSaid": "we're locked on everything above s 7.1"
+        "note": "Accepted; this part is not to change."
       }
     },
     {
@@ -75,7 +75,7 @@
         "chat": [
           "chat#10668493"
         ],
-        "skipSaid": "the first fucking sentence is let, like, these two things be the things defined above"
+        "note": "The opening sentence only says that two things are the ones defined above."
       },
       "after": {
         "path": "test/fixtures/paper-rater/defined-above.after.tex",
@@ -89,7 +89,7 @@
         "chat": [
           "chat#10668681"
         ],
-        "skipSaid": "what does the 'Then' mean i n S7.1b?"
+        "note": "It is unclear what 'Then' follows from."
       },
       "after": {
         "path": "test/fixtures/paper-rater/then-in-assumption.after.tex",
@@ -103,14 +103,14 @@
         "chat": [
           "chat#10668327"
         ],
-        "skipSaid": "THE FUCKING OPENING SECTION IS THE FUCKING SUMMARY"
+        "note": "The opening is already the summary, so it needs no lead-in."
       },
       "after": {
         "path": "test/fixtures/paper-rater/summary-under-lead-in.after.tex",
         "chat": [
           "chat#10668589"
         ],
-        "skipSaid": "the first two paragraphs of this summary work fine"
+        "note": "Accepted."
       }
     },
     {
@@ -121,7 +121,7 @@
           "chat#10669440",
           "chat#10669465"
         ],
-        "skipSaid": "what teh fuck is tau / ok has it occurred toyou that i shouldnt have to fucking ask that"
+        "note": "The statement uses tau without defining it."
       },
       "after": {
         "path": "test/fixtures/paper-rater/undefined-symbol-in-statement.after.tex",
@@ -135,7 +135,7 @@
         "chat": [
           "chat#10671171"
         ],
-        "skipSaid": "Delta sub naught doesn't seem to be the right name for this stuff. Especially because delta sub naught is a delta sub I"
+        "note": "The subscript zero reads as a unit index."
       },
       "after": {
         "path": "test/fixtures/paper-rater/subscript-collides-with-unit-index.after.tex",
@@ -149,19 +149,19 @@
         "chat": [
           "chat#10671066"
         ],
-        "skipSaid": "why is G not \\hat\\Sigma_X?"
+        "note": "An empirical version of Sigma should be written with a hat."
       },
       "after": {
         "path": "test/fixtures/paper-rater/empirical-without-hat.after.tex",
         "chat": [
           "chat#10671171"
         ],
-        "skipSaid": "Okay. This is better."
+        "note": "Accepted."
       }
     }
   ],
   "lock": {
-    "skipSaid": "we're locked on everything above s 7.1 (chat#10670864); later: these intro paragraphs got all fucked up / things seemed almost ok in the setup paragraph before your changes (chat#10671260, chat#10671261)",
+    "note": "The first text was accepted as final (chat#10670864); a later edit changed it anyway (chat#10671260, chat#10671261).",
     "locked": {
       "path": "test/fixtures/paper-rater/locked.before.tex"
     },

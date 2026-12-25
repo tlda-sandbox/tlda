@@ -73,12 +73,12 @@ test('a transfer that does retitle sends exactly the title the caller gave', asy
   await handleFleetTool('delegate', {
     agent: 'fleet:nobody',
     task_id: 'fleet:abcd-existing',
-    description: 'Rebuild index page to Skip’s spec',
+    description: 'Rebuild index page to the new spec',
     message: PARKING_NOTE,
   })
 
   const delegateCall = durableCalls.find(c => c.operation === 'delegate')
-  assert.equal(delegateCall.payload.description, 'Rebuild index page to Skip’s spec')
+  assert.equal(delegateCall.payload.description, 'Rebuild index page to the new spec')
 })
 
 test('a new task still gets a derived description', async () => {
@@ -97,9 +97,9 @@ test('a new task still gets a derived description', async () => {
 // A task row is one line. A derived headline carrying a newline splits it, which
 // is how one row rendered with its id on one line and its title on the next.
 test('a derived description is a single line', () => {
-  const derived = deriveTaskDescription('## How I work — Skip, 09-01 13:0x EDT\n\n> YOU DO NOT HAVE THE CONTEXT')
+  const derived = deriveTaskDescription('## How the index page works, first draft\n\n> Read this before you start')
   assert.ok(!derived.includes('\n'), `derived headline must not contain a newline: ${JSON.stringify(derived)}`)
-  assert.equal(derived, '## How I work — Skip, 09-01 13:0x EDT')
+  assert.equal(derived, '## How the index page works, first draft')
 })
 
 test('a derived description stays within the headline budget', () => {

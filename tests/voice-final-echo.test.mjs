@@ -10,11 +10,11 @@ test('drops a final that only repeats the suffix of the preceding final', () => 
 test('reclaims voice-painted interim from a re-partitioned textarea tail', () => {
   assert.deepEqual(
     reclaimVoiceInterim(
-      'Cool. So a couple of things to be aware of is, like, the project tab,',
+      'Good. Here are a couple of notes to start with, say, the project tab,',
       'the project tab',
     ),
     {
-      left: 'Cool. So a couple of things to be aware of is, like, ',
+      left: 'Good. Here are a couple of notes to start with, say, ',
       staleLen: 'the project tab,'.length,
     },
   )
@@ -29,8 +29,8 @@ test('keeps revised and newly-interimmed finals', () => {
 test('keeps a corrected carried word without repeating the submitted suffix', () => {
   assert.deepEqual(
     trimSubmittedPrefixFromDeepgramText(
-      'possible. That itself is a bug. Do you understand?',
-      normalizeTranscriptText("Okay. Like, that shouldn't beThat itself is a bug. Do you understand?"),
+      'possible. This title is too long. Can you shorten?',
+      normalizeTranscriptText("Okay. Well, this couldn't beThis title is too long. Can you shorten?"),
     ),
     { text: 'possible.', droppedWords: 8 },
   )

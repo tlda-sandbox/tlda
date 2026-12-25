@@ -81,17 +81,17 @@ async function setup() {
   return { __test, textarea, sent, dg, evidence, done }
 }
 const pastEditSuppression = () => new Promise(r => setTimeout(r, 500))
-const HEAD = 'I confirm, my phone works fine. I just had to'
-const TAIL = 'Close the app and reopen it,'
+const HEAD = 'I confirm, the lamp works fine. I just had to'
+const TAIL = 'Unplug the cord and reattach it,'
 
 test('interim, segment final, new interim, speech final: finals append', async () => {
   const { sent, dg, done } = await setup()
   try {
-    dg({ text: 'I confirm my phone', is_final: false, start: 0, duration: 1.2 })
-    dg({ text: 'I confirm, my phone works fine,', is_final: true, speech_final: false, start: 0, duration: 2.0 })
-    dg({ text: 'I just had to close', is_final: false, start: 2.0, duration: 1.0 })
-    dg({ text: 'I just had to close the app and reopen it, send.', is_final: true, speech_final: true, start: 2.0, duration: 2.6 })
-    assert.deepEqual(sent, ['I confirm, my phone works fine, I just had to close the app and reopen it,'])
+    dg({ text: 'I confirm the lamp', is_final: false, start: 0, duration: 1.2 })
+    dg({ text: 'I confirm, the lamp works fine,', is_final: true, speech_final: false, start: 0, duration: 2.0 })
+    dg({ text: 'I just had to unplug', is_final: false, start: 2.0, duration: 1.0 })
+    dg({ text: 'I just had to unplug the cord and reattach it, send.', is_final: true, speech_final: true, start: 2.0, duration: 2.6 })
+    assert.deepEqual(sent, ['I confirm, the lamp works fine, I just had to unplug the cord and reattach it,'])
   } finally { done() }
 })
 
@@ -100,7 +100,7 @@ test('an utterance boundary (speech_final, utterance_end) between finals: the ne
   try {
     dg({ text: HEAD, is_final: true, speech_final: true, start: 0, duration: 3 })
     __test.deepgramMessage({ type: 'utterance_end', epoch: __test.state().speechEpoch })
-    dg({ text: 'Close the app', is_final: false, start: 4, duration: 1 })
+    dg({ text: 'Unplug the cord', is_final: false, start: 4, duration: 1 })
     dg({ text: `${TAIL} send.`, is_final: true, speech_final: true, start: 4, duration: 2 })
     assert.deepEqual(sent, [`${HEAD} ${TAIL}`])
   } finally { done() }
@@ -112,7 +112,7 @@ test('a relay reconnect between finals (new stream, start resets to 0): the next
     dg({ text: HEAD, is_final: true, speech_final: true, start: 0, duration: 3 })
     __test.setRelaySocket({ readyState: 1, bufferedAmount: 0, send() {} })
     __test.deepgramMessage({ type: 'status', status: 'connected', epoch: __test.state().speechEpoch })
-    dg({ text: 'Close the app', is_final: false, start: 0, duration: 1 })
+    dg({ text: 'Unplug the cord', is_final: false, start: 0, duration: 1 })
     dg({ text: `${TAIL} send.`, is_final: true, speech_final: true, start: 0, duration: 2 })
     assert.deepEqual(sent, [`${HEAD} ${TAIL}`])
   } finally { done() }
@@ -140,7 +140,7 @@ test('the send word keeps dictation that sits right of the caret', async () => {
     textarea.setSelectionRange(0, 0)
     __test.enterEdit('click')
     await pastEditSuppression()
-    dg({ text: 'Close the app', is_final: false, start: 4, duration: 1 })
+    dg({ text: 'Unplug the cord', is_final: false, start: 4, duration: 1 })
     dg({ text: `${TAIL} send.`, is_final: true, speech_final: true, start: 4, duration: 2 })
     assert.equal(sent.length, 1)
     assert.ok(sent[0].includes(HEAD), `sent ${JSON.stringify(sent[0])} lost ${JSON.stringify(HEAD)}`)
