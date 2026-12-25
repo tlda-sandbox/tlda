@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -56,6 +56,35 @@ test('refused reports do not retry and hook diagnostics never echo secrets or bl
   assert.equal(absent.status, 0); assert.equal(absent.stdout + absent.stderr, '')
 })
 
+test('the project command works on a cloud PATH without tlda and uses the same join and proxy as both registrations', t => {
+  const home = mkdtempSync(join(tmpdir(), 'cloud-mcp-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const env = { HOME: home, PATH: home }
+  for (const tool of ['dirname', 'chmod', 'env']) {
+    const path = spawnSync('/bin/sh', ['-c', 'command -v "$1"', 'sh', tool], { encoding: 'utf8' }).stdout.trim()
+    symlinkSync(path, join(home, tool))
+  }
+  writeFileSync(join(home, 'node'), '#!/bin/bash\necho "$1 $NODE_USE_ENV_PROXY $HTTPS_PROXY $NO_PROXY"\n', { mode: 0o755 })
+  writeFileSync(join(home, 'claude'), '#!/bin/bash\necho "$*"\n', { mode: 0o755 })
+  const project = JSON.parse(readFileSync('.mcp.json', 'utf8')).mcpServers.tlda
+  const run = () => spawnSync(project.command, project.args, { env, encoding: 'utf8' })
+  assert.equal(run().error.code, 'ENOENT')
+  const entry = resolve('scripts/claude-cloud-worker/join.mjs')
+  for (let i = 0; i < 2; i++) {
+    const setup = spawnSync('/bin/bash', ['scripts/claude-cloud-worker/register-mcp.sh'], { env, encoding: 'utf8' })
+    assert.equal(setup.status, 0, setup.stderr)
+    const registrations = setup.stdout.trim().split('\n')
+    assert.equal(registrations.length, 2)
+    for (const registration of registrations) {
+      assert.ok(registration.endsWith(' ' + entry))
+      assert.match(registration, /HTTPS_PROXY=http:\/\/localhost:1055/)
+    }
+    const result = run()
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), entry + ' 1 http://localhost:1055 localhost,127.0.0.1')
+  }
+})
+
 test('actual setup installs user hooks once and preserves unrelated settings', t => {
   const home = mkdtempSync(join(tmpdir(), 'cloud-worker-setup-')); t.after(() => rmSync(home, { recursive: true, force: true }))
   mkdirSync(join(home, '.claude')); mkdirSync(join(home, 'bin'))
@@ -97,6 +126,7 @@ test('actual setup installs user hooks once and preserves unrelated settings', t
   assert.equal(ran.stdout, '')
   const installed = JSON.parse(readFileSync(settings, 'utf8'))
   assert.deepEqual(installed.keep, original.keep)
+  assert.equal(installed.env.MCP_TIMEOUT, '90000', 'joining over the tailnet can outlast the 30-second default')
   assert.deepEqual(installed.hooks.Stop[0], original.hooks.Stop[0])
   assert.equal(installed.hooks.SessionStart.length, 1)
   assert.equal(installed.hooks.UserPromptSubmit.length, 1)
