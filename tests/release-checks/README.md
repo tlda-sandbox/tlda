@@ -22,10 +22,11 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `chat-stays-at-the-end.mjs` | `end`: at the bottom of a chat you stay there, and the down arrow takes you back. |
 | `chat-cards-fold.mjs` | `cards`: cards in a chat fold and unfold when you press them, and stay as you left them. |
 | `panels-stay-up.mjs` | `panels`: panels don't crash, and the message box doesn't flicker or vanish. |
+| `panels-come-along.mjs` | `layout`: your panels are still there after a reload or after going to another document. |
 | `no-writing-lost.mjs` | `writing`: a person and an agent edit one paper, and every word arrives. |
 | `try.mjs` | Runs your own script instead of the checks; see below. |
 
-Options: `--checks chat,actions,end,cards,panels,writing`, `--screens laptop,ipad,iphone`,
+Options: `--checks chat,actions,end,cards,panels,layout,writing`, `--screens laptop,ipad,iphone`,
 `--settings changed,standard`, `--only <words in a step's name>`, `--runs N`,
 `--together N`.
 Recordings and screenshots of failures go to `.scratch/release-checks/`.

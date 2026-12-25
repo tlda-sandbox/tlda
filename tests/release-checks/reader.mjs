@@ -317,11 +317,24 @@ export class Reader {
     }`)
     await this.page.evaluate(mark => sessionStorage.setItem('checks-record', mark), mark)
     const panel = await this.page.evaluate(() => window.__checksPanel)
+    // The app saves where the panels are when a person moves the view, which
+    // nobody has here: the check put the panel in place itself. So slide the
+    // view a little and back.
+    for (const by of [6, -6]) {
+      await this.page.evaluate(by => { const editor = window.__tldraw_editor__; const { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + by / z, y, z }) }, by)
+      await sleep(1000)
+    }
+    const place = () => this.page.evaluate(() => { const box = window.__painted.panel()?.getBoundingClientRect(); return box && { left: Math.round(box.left), top: Math.round(box.top) } })
+    const before = await place()
     await this.page.reload()
     await this.page.waitForFunction(() => window.__painted?.visibleMarks().length > 0, null, { timeout: 60_000 })
     await this.page.waitForTimeout(ms)
     const frames = await this.stopRecording()
     await this.page.evaluate(panel => { window.__checksPanel = panel }, panel)
+    const after = await place()
+    if (!after || Math.abs(after.left - before.left) > 2 || Math.abs(after.top - before.top) > 2) {
+      throw new Error(`The chat came back in another place: it was at ${before.left}, ${before.top} and is ${after ? `at ${after.left}, ${after.top}` : 'gone'}`)
+    }
     // Nothing to judge until the first words are painted.
     const first = frames.findIndex(frame => frame.panel && frame.top !== null)
     return first < 0 ? [] : frames.slice(first)
