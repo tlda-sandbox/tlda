@@ -1,7 +1,7 @@
 #!/bin/sh
-# Filter one pinned commit of the private history into a publishable history.
-# DRAFT: the rules below are the ones Skip decided; the guidance form and
-# anything the scan flags are still his to settle. It never touches a remote.
+# Filter one pinned commit of the private history into a publishable history. DRAFT:
+# the rules below are decided; the guidance form and anything the scan flags are still
+# for the owner to settle. It never touches a remote.
 #
 #   filter-once.sh SOURCE PIN WORKDIR AGENTS_BLOB CLAUDE_BLOB
 #
@@ -11,14 +11,13 @@
 # CLAUDE_BLOB the one CLAUDE.md every commit gets, also used for the uploaded copies
 #
 # Rules (each with the decision behind it):
-#   - root AGENTS.md and CLAUDE.md are one version in every commit; a commit
-#     that had no such file still has none (#4155074);
+#   - root AGENTS.md and CLAUDE.md are one version in every commit; a commit that had
+#     no such file still has none;
 #   - mcp-server/fleet-data/uploads/CLAUDE-*.md get the CLAUDE.md version, by
 #     path, as the published history did (no decision; spill from the rule above);
-#   - scratch/ is dropped from every commit (#4155022, #8684388);
-#   - the 13 root working notes Skip ruled out on 2026-10-23 are dropped from
-#     every commit (#9730965);
-#   - nothing else changes and no commit is pruned (#4154798);
+#   - scratch/ is dropped from every commit;
+#   - 13 root working notes are dropped from every commit;
+#   - nothing else changes and no commit is pruned;
 #   - abbreviated commit ids in messages are rewritten (git-filter-repo default).
 # Writes WORKDIR/old-commit-ids.txt (the pre-filter ids, for the pre-push guard)
 # and WORKDIR/source-commit-ids.txt (every commit in SOURCE, for translate-ids.py)

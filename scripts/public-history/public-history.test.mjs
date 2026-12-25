@@ -145,7 +145,7 @@ test('filter-once, ff-report, scan and the guard on a synthetic history', { skip
     assert.match(refused.stderr, /personal-path\thistory\tsrc\/d\.js\t2\t/)
     const fp = refused.stderr.match(/personal-path\thistory\tsrc\/d\.js\t2\t([0-9a-f]{16})/)[1]
     const reviewed = join(root, 'reviewed.tsv')
-    // The old id on line 1 is left unreviewed: ids inside files do not block (#10848872).
+    // The old id on line 1 is left unreviewed: ids inside files do not block.
     writeFileSync(reviewed, `${fp}\truled on\n`)
     git(stage, 'config', 'publichistory.reviewed', reviewed)
     const accepted = run('git', ['push', pub, 'main'], { cwd: stage })

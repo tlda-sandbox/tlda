@@ -633,7 +633,7 @@ function brokerPidFile(name = 'broker') { return join(role, 'run', `${name}.chil
 // root runs, whose processes are alive, and whose fingerprint for the
 // candidate (role-service-fingerprint.mjs) equals the one recorded when the
 // running process was launched. Every ordinary deploy used to restart voice
-// and the broker, cutting off Skip's dictation (2026-11-11: 31 of 34 voice
+// and the broker, cutting off dictation (2026-11-11: 31 of 34 voice
 // close/open pairs fell on deploy intervals). A service that cannot be judged
 // is restarted, as before.
 function servicePidsAlive(name) {

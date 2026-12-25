@@ -6,10 +6,10 @@
 //   node role-service-fingerprint.mjs <checkout> <voice|broker> [--role <root>]
 //
 // Every ordinary testing deploy stopped and restarted voice and the broker,
-// which cut Skip's dictation off mid-speech (2026-11-11: 31 of 34 voice
-// close/open pairs fell on deploy intervals). A service is kept across a
-// deploy only when the candidate checkout's fingerprint equals the one
-// recorded when the running process was launched.
+// which cut dictation off mid-speech (2026-11-11: 31 of 34 voice close/open
+// pairs fell on deploy intervals). A service is kept across a deploy only when
+// the candidate checkout's fingerprint equals the one recorded when the running
+// process was launched.
 //
 // voice: the bridge's import closure inside the checkout, the installed
 //   version of every package it imports, its launch line in role-start.sh,

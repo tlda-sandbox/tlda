@@ -157,7 +157,7 @@ async function waitForListening(lines) {
 //        proxy that only carried request/response would take them out on every
 //        deploy while looking fine to curl. The pipe does not parse, so an
 //        upgrade is just a connection that stays open — proved rather than
-//        assumed, since it is the surface Skip is actually using.
+//        assumed, since it is the surface people are actually using.
 {
   const { WebSocketServer, WebSocket } = await import('ws')
   const listenPort = await freePort()
@@ -214,7 +214,7 @@ async function waitForListening(lines) {
 }
 
 // --- 6. Every setting is required. A missing one must stop the process, not
-//        become a guess about how long Skip waits.
+//        become a guess about how long a person waits.
 for (const missing of ['TLDA_EDGE_LISTEN_PORT', 'TLDA_EDGE_UPSTREAM', 'TLDA_EDGE_HOLD_SECONDS', 'TLDA_EDGE_RETRY_MS', 'TLDA_EDGE_HEALTH_PORT']) {
   const env = {
     ...cleanEnv(),

@@ -307,10 +307,10 @@ test('an importing probe must read the def from the companion\'s own module', ()
   assert.match(failedImport.status.error, /checks\/Paper\.lean:1:0: error: unknown module prefix/)
 })
 
-// Skip, 2026-12-09: "why is it reading the text? Isn't it supposed to read
-// ... the output?" Lake's `.ilean` says what Lean resolved every name in a
-// module to; the record carries it, so the reader links `(row n).μ.ε` to the
-// field Lean chose. A file with no claim to check is recorded for that alone.
+// The check reads Lean's output, not its source text. Lake's `.ilean` says
+// what Lean resolved every name in a module to; the record carries it, so the
+// reader links `(row n).μ.ε` to the field Lean chose. A file with no claim to
+// check is recorded for that alone.
 test('--ilean records what Lean resolved each project name to, for a file with no claim too', async t => {
   const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')

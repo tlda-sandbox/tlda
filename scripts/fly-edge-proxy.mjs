@@ -3,8 +3,8 @@
 // The problem it exists for: this app is one Fly machine with one volume, and
 // fleet.db lives on that volume, so blue/green is not available — `fly deploy`
 // stops the machine and starts it again. Until now `tailscale serve` ran INSIDE
-// that machine, so the tailnet name died with it: on 2026-08-18 the box answered
-// nothing from 03:11:45Z to roughly 03:12:45Z while Skip was working.
+// that machine, so the tailnet name died with it: one deploy left the box
+// answering nothing for about a minute while it was in use.
 //
 // So the tailnet node moves to a second, volume-less process group that the app
 // deploy leaves alone (`fly deploy --process-groups app`), and this sits behind
@@ -23,7 +23,7 @@ import http from 'node:http'
 import { readFileSync } from 'node:fs'
 
 // No defaults. An absent value here would silently become somebody's guess about
-// how long Skip should stare at a spinner, which is the shape of bug
+// how long a person should stare at a spinner, which is the shape of bug
 // fly-entrypoint-live.sh already stopped taking (see its TLDA_DEPLOYMENT block).
 function required(name) {
   const value = process.env[name]

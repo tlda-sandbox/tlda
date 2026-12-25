@@ -1,9 +1,8 @@
 #!/bin/sh
-# role-serve.sh — publish the iMac role on the tailnet (idempotent).
-# 443 testing (and /voice, the Deepgram bridge), 8443 preview store, 10000 preview files. Tailnet-only by
-# ruling (Skip, 2026-09-28: "none of this shit is external") — no Funnel,
-# no public DNS, no policy grant. Executor + receiver stay loopback-only;
-# their only clients are on this machine.
+# role-serve.sh — publish the iMac role on the tailnet (idempotent). 443 testing (and /voice, the
+# Deepgram bridge), 8443 preview store, 10000 preview files. Tailnet-only: none of this is external — no
+# Funnel, no public DNS, no policy grant. Executor + receiver stay loopback-only; their only clients are
+# on this machine.
 #
 # Versioned at scripts/imac-role/role-serve.sh; installed to ~/apps/tlda/bin/
 # by copying. Edit in the repo and reinstall, never fork on the box.

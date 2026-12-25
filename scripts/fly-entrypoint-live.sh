@@ -135,11 +135,10 @@ fi
 
 # The preview site, on whichever box already serves.
 #
-# Skip's design: *"serve a literal rsynced copy from the same box on a different
-# port or whatever"* -- THE SAME BOX. It has to be, and the reason is the one he
-# gave: the tldraw licence is bound to a hostname, and a different port on the
-# same host is the same hostname. A second Fly app is a second hostname, a second
-# volume, a second tailscale identity to authenticate, and a second set of
+# Serve a literal copy from THE SAME BOX on a different port. It has to be the
+# same box: the tldraw licence is bound to a hostname, and a different port on
+# the same host is the same hostname. A second Fly app is a second hostname, a
+# second volume, a second tailscale identity to authenticate, and a second set of
 # secrets, and it buys nothing the design asked for.
 #
 # So this is OPT-IN BY INTENT rather than by which deployment it is. A box

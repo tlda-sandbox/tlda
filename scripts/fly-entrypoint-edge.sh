@@ -3,16 +3,16 @@
 #
 # This is everything that used to be the `--- Tailscale ---` block of
 # fly-entrypoint-live.sh, moved onto a machine the app deploy does not replace.
-# It holds the tailnet node (and therefore the .ts.net name Skip's browser and
-# the tldraw licence are bound to) and points it at fly-edge-proxy.mjs, which
-# waits out an absent app machine instead of answering 502.
+# It holds the tailnet node (and therefore the.ts.net name people's browsers
+# and the tldraw licence are bound to) and points it at fly-edge-proxy.mjs,
+# which waits out an absent app machine instead of answering 502.
 #
 # It carries no volume of the app's, opens no database, and runs no server. The
 # only state it needs is tailscaled's own node key, on its own small volume — a
 # fresh node every boot would take a new hostname (tlda-fly-1, tlda-fly-2, ...)
-# and Skip's URL would move.
-# PENDING THE iMAC CUTOVER (2026-10-07): part of the Fly deploy path, which is
-# still what the testing push hook runs. Keep until the iMac has its own path.
+# and the URL would move. PENDING THE iMAC CUTOVER (2026-10-07): part of the
+# Fly deploy path, which is still what the testing push hook runs. Keep until
+# the iMac has its own path.
 set -e
 
 STATE=/var/lib/tlda-edge
