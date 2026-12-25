@@ -1,8 +1,7 @@
 // What a day of a person's browser profiles says, as a short digest.
 //
 // The client samples its main thread continuously and the server keeps every
-// 10-second window (client-evidence-store.mjs). Skip, 2026-12-02: "no one ever
-// seems to do anything with this profile data". This reads one UTC day of
+// 10-second window (client-evidence-store.mjs). This reads one UTC day of
 // windows, source-maps every busy sample, charges it to the innermost APP
 // function on its stack (so library work and forced layout count against the
 // app code that caused them), and ranks functions by time inside long tasks:

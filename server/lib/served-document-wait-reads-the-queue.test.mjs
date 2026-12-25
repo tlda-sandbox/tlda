@@ -8,7 +8,7 @@ import { join } from 'node:path'
 // ended without serving it. That build's lifecycle row keeps the `pending` its
 // admission stored; only the queue says it was replaced, cancelled, or cannot
 // be found, and without reading it the wait ran out its 120 seconds and failed
-// with no reason (trust review, task fleet:dfb4-mwc4s2mh).
+// with no reason.
 const configDir = mkdtempSync(join(tmpdir(), 'tlda-served-wait-config-'))
 const previousConfig = process.env.TLDA_CONFIG_DIR
 const previousEnv = process.env.TLDA_ENV

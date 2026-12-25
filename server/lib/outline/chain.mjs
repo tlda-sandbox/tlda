@@ -9,10 +9,9 @@
 // artifact (`<slug>.chain.json`), with its own open/apply surface. This keeps
 // `outline_apply` cleanly move-only (the D12 authorship boundary).
 //
-// The shape (validated by Skip, 2026-06-06 duality+SLB thread):
-//   (γ_j) --coercive--> bounded --totally convex--> Cauchy --complete--> converges
-// every property spent at the arrow it powers; one justification per arrow;
-// only the load-bearing arrow getting real work.
+// The shape: (γ_j) --coercive--> bounded --totally convex--> Cauchy --complete-->
+//   converges every property spent at the arrow it powers; one justification per
+//   arrow; only the load-bearing arrow getting real work.
 //
 //   chain = {
 //     sourceLeafIds: ["l7"],                       // the bag atom this replaces
@@ -120,8 +119,8 @@ export function parseChainMarkdown(md) {
 }
 
 // ---------- pretty arrow render (display only) --------------------------------
-// The motion view Skip validated. Used for the note / chat card, NOT for editing.
-// Follows the longest path through the graph; load-bearing arrows marked with **.
+// The motion view. Used for the note / chat card, NOT for editing. Follows the
+// longest path through the graph; load-bearing arrows marked with **.
 export function renderChainArrows(chain) {
   const c = chain || {}
   const byId = Object.fromEntries((c.nodes || []).map((n) => [n.id, n]))
@@ -183,7 +182,7 @@ export function validateChain(chain) {
 // ---------- flows-by-outline conformance check (item 6, grader hook) ---------
 // Does a written prose blob REALIZE the chain skeleton? These signals are
 // NECESSARY, NOT SUFFICIENT: a `mechanical-glue` proof (the "so… so… so" ladder
-// Skip flagged as the anti-target) passes all four. Glue-vs-genuine-motion is a
+// that is the anti-target) passes all four. Glue-vs-genuine-motion is a
 // register judgment only the LLM judge can make — do NOT add a glue detector
 // here; hand these structural signals to the judge and let it own that call.
 // Four signals, mirroring the rubric's `flows-by-outline`:

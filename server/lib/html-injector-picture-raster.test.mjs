@@ -79,8 +79,8 @@ test('raster capture rejects dark viewer ground behind dark slide ink and falls 
     } finally { dom.window.close() }
   }
 
-  // Reproduces chat#11204079 / #11203912: Fog Dark rgb(26, 32, 36) behind rgb(19, 21, 22) ink
-  // on a deck declaring --r-background-color: rgb(237, 242, 245).
+  // Fog Dark rgb(26, 32, 36) behind rgb(19, 21, 22) ink on a deck declaring
+  // --r-background-color: rgb(237, 242, 245).
   const fogDarkOnLightDeck = await runCase({
     rBg: 'rgb(237, 242, 245)',
     ink: 'rgb(19, 21, 22)',

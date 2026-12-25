@@ -34,10 +34,10 @@ test('one changed number is a different fingerprint at the same length', () => {
   assert.notEqual(documentTextFingerprint(edited), documentTextFingerprint(PUBLISHED_COPY))
 })
 
-// The word doing the work is CURRENT. Stale content on live is not arrival: he
-// does not care what is on live if it is not what he wrote, so a class site
-// serving an old page is yellow — the current thing is on preview — and not
-// green-with-a-problem.
+// The word doing the work is CURRENT. Stale content on live is not arrival:
+// what is on live does not matter if it is not what the author wrote, so a
+// class site serving an old page is yellow — the current thing is on preview —
+// and not green-with-a-problem.
 test('the colour is how far the CURRENT version has got', () => {
   assert.equal(markForRow({ app: 'a', preview: 'a', live: 'a' }).stage, 'published')
   assert.equal(markForRow({ app: 'a', preview: 'a', live: 'b' }).stage, 'preview', 'live holding the old page is not arrival')
@@ -154,10 +154,9 @@ test('an unset address and an unreachable host do not produce the same sentence'
     fetchImpl: async () => Promise.reject(new Error('ENOTFOUND')),
   })
   // REVISED 2026-09-20. This used to assert that an unset address says "no
-  // address configured". Skip, seeing that on his own project: "if there is no
-  // preview or publish destination, why would i be troubled by that. that's
-  // most projects" — and the instruction, "on projects with no preview target,
-  // disable the preview related checks/ui; similarly with publish".
+  // address configured". Most projects have no preview or publish destination,
+  // so there is nothing to warn about: the checks and UI for a missing
+  // destination are turned off.
   //
   // So the two are still distinguishable, which is what this test is for, but
   // the distinction is now silence versus a named failure rather than two
@@ -172,8 +171,8 @@ test('an unset address and an unreachable host do not produce the same sentence'
 })
 
 test('a project with neither destination is asked about neither, and says nothing', async () => {
-  // The whole of his complaint, in one row: most projects have no preview and
-  // no publication, and they were wearing an error about failing to reach both.
+  // The whole problem, in one row: most projects have no preview and no
+  // publication, and they were wearing an error about failing to reach both.
   //
   // The `fetchImpl` and `readPreview` throws are the control for "disable the
   // CHECKS, not just the message" — if either destination were still probed,

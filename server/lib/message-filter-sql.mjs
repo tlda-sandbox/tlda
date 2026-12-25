@@ -10,16 +10,16 @@
  *
  * Measured on the live testing server, 2026-08-18: `search(query: "from:skip",
  * since: "1d", limit: 100)` returned 75 rows, all of them from one 28-minute
- * conversation, because the newest hundred rows *involving* Skip were his
- * exchange with one agent. Everything he said to every other agent that day was
- * absent from an answer that looked complete. The same query bounded to one
+ * conversation, because the newest hundred rows *involving* that person were an
+ * exchange with one agent. Everything they said to every other agent that day
+ * was absent from an answer that looked complete. The same query bounded to one
  * earlier hour returned 205 rows. Nothing was missing from the database; the
  * limit had been spent before the filter ran.
  *
  * That is why this is a compiler rather than a bigger candidate window: a
- * window is a guess, and the failure it produces is the one Skip named as the
- * most expensive — "silently empty is the one option that costs someone a day."
- * With the filter in the WHERE clause, `LIMIT n` means n matching rows.
+ * window is a guess, and the failure it produces is the most expensive one: a
+ * silently empty answer costs someone a day. With the filter in the WHERE
+ * clause, `LIMIT n` means n matching rows.
  *
  * The JS evaluator (`matchesMessageNode` in unified-server) stays as the
  * authority and still runs over what comes back. These two must agree, and
@@ -74,11 +74,11 @@ export function conjunctiveTimeWindow(node) {
  * The senders a filter admits, when its top-level AND contains a `from:` term:
  * every row the filter can match was sent by one of these spans, so the store
  * can walk those senders' sent rows alone and skip the received-mail walk,
- * which for `from:skip & type:chat` read every message Skip was ever sent to
- * find none. Null when no such term exists or its agent expression is not a
- * plain union of names (a `!` or `&` inside it is left to the general path).
- * Spans are read from the resolved tree (`node.spans`), so this runs after the
- * caller has resolved the filter's names.
+ * which for `from:skip & type:chat` read every message that person was ever
+ * sent to find none. Null when no such term exists or its agent expression is
+ * not a plain union of names (a `!` or `&` inside it is left to the general
+ * path). Spans are read from the resolved tree (`node.spans`), so this runs
+ * after the caller has resolved the filter's names.
  */
 export function conjunctiveSenderSpans(node) {
   const unionSpans = n => {

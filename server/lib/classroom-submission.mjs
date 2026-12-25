@@ -220,8 +220,8 @@ export function missingAnswers(template, answerIds) {
  *
  * The same invariant from the other side: an answer with its question deleted
  * says nothing about what was asked, and the marking surface pairs the two by
- * id. Skip, 01:16:07: "Students should not be deleting exercise blocks and
- * students should not be deleting the corresponding answer blocks."
+ * id. Students should delete neither exercise blocks nor the matching answer
+ * blocks.
  */
 export function missingExercises(template, exerciseIds) {
   return missingFrom(template, EXERCISE_ID, exerciseIds)

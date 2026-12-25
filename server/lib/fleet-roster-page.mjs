@@ -79,10 +79,10 @@ export function filterMentionsDead(node, negated = false) {
 // The roster filter folds case because the name resolver it would otherwise
 // disagree with does: `resolveAgentSpans` documents "Names match EXACTLY,
 // case-insensitively", but this path membership-tested the raw token against
-// the raw row labels, so `Skip` missed a live `skip` row and the zero-match
-// path dredged stale name_history instead of the row sitting right there.
-// Folded here, at the roster boundary — delivery/subscription matching in
-// shared/fleet-labels.mjs keeps its exact semantics.
+// the raw row labels, so a capitalised name missed a live lower-case row and
+// the zero-match path dredged stale name_history instead of the row sitting
+// right there. Folded here, at the roster boundary — delivery/subscription
+// matching in shared/fleet-labels.mjs keeps its exact semantics.
 function lowerFilterAst(node) {
   if (!node) return node
   switch (node.t) {
@@ -310,8 +310,8 @@ export async function readFleetRoster(fleetStore, query = {}, { allowIds = null,
   const roster = withinScope(snapshot.roster || [])
   // An agent whose login never completed keeps metadata.shell=1, and no roster read
   // returns it — so the one surface people use to ask "where is X" answers "no agents
-  // match" for a row that is sitting right there. Skip hit this reaching for an agent
-  // whose exact friendly name he already knew, and it read as the agent being deleted.
+  // match" for a row that is sitting right there. Even with the agent's exact friendly
+  // name, that reads as the agent being deleted.
   //
   // Rows are merged in only when the caller filtered: an unfiltered roster stays the
   // live fleet, so a backlog of never-booted shells cannot flood it, while a name or

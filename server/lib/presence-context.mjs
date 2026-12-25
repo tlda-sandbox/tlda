@@ -1,16 +1,13 @@
-// The agent-facing account of a human's presence, refreshed into the agent's
-// context by its harness hooks (server/lib/agent-hook.mjs) so the agent does
-// not reconstruct whether he is around from the last message it saw.
+// The agent-facing account of a human's presence, refreshed into the agent's context by its harness hooks (server/lib/agent-hook.mjs) so
+// the agent does not reconstruct whether the person is around from the last message it saw.
 //
 // One line, e.g.
-//   [presence] Skip is here (browser open), viewing balancing-act@a1b2c3 p43; chat with you in view; last input 40 s ago, reported 3 s ago.
-//   [presence] Skip is away (no app connection since 16:02 UTC).
+//   [presence] Alice is here (browser open), viewing balancing-act@a1b2c3 p43; chat with you in view; last input 40 s ago, reported 3 s ago.
+//   [presence] Alice is away (no app connection since 16:02 UTC).
 //
-// The human is the one this agent most recently exchanged messages with. Here
-// and away come from open browser connections, so quiet reading counts as
-// present; his last pointer, keyboard or touch input is shown as evidence,
-// not used to decide. The viewing part is the same hint shown on his chat
-// messages; the browser also reports which agents' chats are on screen.
+// The human is the one this agent most recently exchanged messages with. Here and away come from open browser connections, so quiet reading
+// counts as present; their last pointer, keyboard or touch input is shown as evidence, not used to decide. The viewing part is the same
+// hint shown on their chat messages; the browser also reports which agents' chats are on screen.
 //
 // `lineFor` returns the line when it differs from the last one delivered to
 // that agent, or always when `force` is set (turn start, session start, after

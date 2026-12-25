@@ -107,10 +107,9 @@ export async function materializeBuildInstance({ name, sourceRevision, buildTree
   }
 }
 
-// APFS CLONE, WHICH IS THE MECHANISM SKIP NAMED: *"start in a fucking reflink
-// or whateve cow cp is called of the old one"*. `cp -Rc` clones rather than
-// copying bytes, so carrying a 357MB render tree costs metadata instead of a
-// read and a write of every file.
+// APFS CLONE: start from a copy-on-write clone of the old instance. `cp -Rc`
+// clones rather than copying bytes, so carrying a 357MB render tree costs metadata
+// instead of a read and a write of every file.
 //
 // A REFUSED CLONE THROWS. There is no silent fallback copy: substituting a byte
 // copy of a 357MB tree is a different operation with a different cost, and
@@ -162,10 +161,10 @@ export async function cloneTree(from, into) {
   // NOTHING SYNCHRONOUS ON THE EVENT LOOP. This was `spawnSync` and the deploy
   // guard rejected it, correctly: `bin/sync-on-event-loop-guard.mjs` forbids
   // subprocess calls in `server/` and `daemon/` because the server is
-  // single-threaded, and Skip's own account of the cost is that it froze for
-  // 1.2-2.0s at a time and he could not get a sentence transcribed. A 357MB
-  // clone would have held the loop for every browser, every agent and the
-  // voice relay. Both attempts below stay awaited for the same reason.
+  // single-threaded, and it has frozen for 1.2-2.0s at a time, long enough
+  // that nobody could get a sentence transcribed. A 357MB clone would have
+  // held the loop for every browser, every agent and the voice relay. Both
+  // attempts below stay awaited for the same reason.
   //
   // A REFUSED CLONE STILL THROWS, on either spelling. The `--reflink=auto`
   // retry already copies bytes where a reflink is impossible, so a refusal
@@ -317,20 +316,19 @@ async function materializeInto({ instanceRoot, name, sourceRevision, revision, l
   // IT IS NOT WHAT WARMS THIS PATH, and the line that stood here said it was.
   // Quarto documents freeze as governing a global project render, while the
   // single-document `quarto render <root>` this build uses executes code
-  // regardless. https://quarto.org/docs/computations/caching.html
-  // Skip settled the same thing by measurement on 2026-10-02 — three identical
-  // renders at 2m43s/2m35s/2m55s with all 96 chunks re-executed — and his verdict
-  // was "freeze is bullshit". The per-document knitr cache below is the one that
-  // decides whether R re-runs. `_freeze` is carried because it is cheap and
-  // belongs to the project, not because it makes a chapter faster.
-  // THE LEVEL IS THE DEFECT. These were read from `<seedProject>/<path>` and
-  // written to `<project>/<path>`, one directory ABOVE the Quarto project root.
-  // `_quarto.yml` lives at `<project>/source/_quarto.yml`, so Quarto writes
-  // `_freeze` and `.quarto/*` under `source/`. Measured on the real course:
-  // every one of these was absent at `<project>/` and present under
-  // `<project>/source/` -- `_freeze` 112K, `.quarto/idx` 2.9M, `xref` 12K,
-  // `cites` 4.0K -- which is why the seeding reported `caches 0ms` on every
-  // build while the state it was meant to carry sat one level down.
+  // regardless. https://quarto.org/docs/computations/caching.html Measurement
+  // agrees: three identical renders took 2m43s/2m35s/2m55s with all 96 chunks
+  // re-executed. The per-document knitr cache below is the one that decides
+  // whether R re-runs. `_freeze` is carried because it is cheap and belongs to the
+  // project, not because it makes a chapter faster. THE LEVEL IS THE DEFECT. These
+  // were read from `<seedProject>/<path>` and written to `<project>/<path>`, one
+  // directory ABOVE the Quarto project root. `_quarto.yml` lives at
+  // `<project>/source/_quarto.yml`, so Quarto writes `_freeze` and `.quarto/*`
+  // under `source/`. Measured on the real course: every one of these was absent at
+  // `<project>/` and present under `<project>/source/` -- `_freeze` 112K,
+  // `.quarto/idx` 2.9M, `xref` 12K, `cites` 4.0K -- which is why the seeding
+  // reported `caches 0ms` on every build while the state it was meant to carry sat
+  // one level down.
   //
   // So each entry is taken from whichever level the prior project actually has
   // it at, and placed at the SAME relative level. That fixes the qmd case

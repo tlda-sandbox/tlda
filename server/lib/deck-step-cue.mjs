@@ -2,7 +2,7 @@
  * Explicit-only `.step-cue` inline affordance and slide/fragment outline
  * extraction for Reveal decks (`tlda-deck-extent`).
  *
- * Product rules (Skip, 2026-11-12):
+ * Product rules:
  * 1. Explicit-only `.step-cue`:
  *    - `[words]{.step-cue data-label="label"}`, the one syntax slides and
  *      chapters share, looks as it does in the chapter: the words stay
@@ -258,14 +258,13 @@ export function findAssociatedFragment(cue) {
 /**
  * Where a cue takes you: its slide, and the fragment step it stands for.
  * Clicked in order, a cue advanced one step -- so clicked out of order it
- * landed one past wherever the deck was, not at its own place (Skip,
- * 2026-12-01: "they're not putting you where you would expect"; "step cues
- * on fragments"). A cue's step is its associated fragment's (the next one
- * after it on its slide) when it has one; a cue written after the figure it
- * steps -- a list of cues under an r-stack -- has none, and is the k-th step
- * as the k-th cue on its slide, which is where clicking the cues in order
- * puts you. `fragment` is that step's Reveal fragment index. Null on a slide
- * with no fragments, where a cue still means the next slide.
+ * landed one past wherever the deck was, not at its own place. A cue's step
+ * is its associated fragment's (the next one after it on its slide) when it
+ * has one; a cue written after the figure it steps -- a list of cues under
+ * an r-stack -- has none, and is the k-th step as the k-th cue on its slide,
+ * which is where clicking the cues in order puts you. `fragment` is that
+ * step's Reveal fragment index. Null on a slide with no fragments, where a
+ * cue still means the next slide.
  */
 /**
  * The steps a cue targets, from `data-steps="-1,1,3"` (a cycling cue) or
@@ -312,13 +311,10 @@ export function stepCueTarget(cue, reveal) {
   var rev = reveal || (typeof window !== 'undefined' && window.Reveal) || null
   var at = rev && typeof rev.getIndices === 'function' ? rev.getIndices(slide) : null
   var place = { indexh: at && typeof at.h === 'number' ? at.h : null, indexv: at && typeof at.v === 'number' ? at.v : 0 }
-  // A cycling cue (Skip, 2026-12-01: "sample sample sample + add mean ...
-  // click cues that cycle through these options"; "it should cycle"): each
-  // click goes to its next listed step after the one the slide shows, and
-  // past its last step -- or with the slide already past its run -- wraps to
-  // its first.
-  // The shown step is read from the slide's visible fragments, so Back, or
-  // another cue, leaves it right.
+  // A cycling cue: each click goes to its next listed step after the one the
+  // slide shows, and past its last step -- or with the slide already past
+  // its run -- wraps to its first. The shown step is read from the slide's
+  // visible fragments, so Back, or another cue, leaves it right.
   var steps = stepCueSteps(cue)
   if (steps) {
     var listed = []

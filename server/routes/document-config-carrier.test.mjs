@@ -115,7 +115,7 @@ test('a bare fetch is refused; bearer-only is refused with the message; bearer p
 
     // The plain case must survive the carrier: an ordinary project that is no
     // classroom document at all still opens with a classroom token appended —
-    // most of what Skip opens is not classroom-restricted, and `appendToken`
+    // most of what people open is not classroom-restricted, and `appendToken`
     // rides every project URL now, not just restricted ones.
     const ordinary = await documentRequest(store, `/api/projects/${encodeURIComponent('ordinary-paper')}`)
     assert.equal(ordinary.status, 200)

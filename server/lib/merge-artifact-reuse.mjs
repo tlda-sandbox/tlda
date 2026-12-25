@@ -1,11 +1,11 @@
 // Which selected roots already have a compiled artifact, so an ordinary Git
 // merge does not recompile what the merged-from branch already built.
 //
-// Skip's model: *"If a merged source state already has a compiled artifact,
-// receiving that source state does not require recompiling it."* The transfer
-// primitive is `referenceArtifactOnBranch`, which writes a selection pointing at
-// another branch's bytes rather than copying them. This module decides WHICH
-// artifact that selection should name, which is the part that was missing.
+// Receiving a merged source state that already has a compiled artifact does not
+// recompile it. The transfer primitive is `referenceArtifactOnBranch`, which
+// writes a selection pointing at another branch's bytes rather than copying
+// them. This module decides WHICH artifact that selection should name, which is
+// the part that was missing.
 //
 // It is reached from the ordinary changed-live-root path. There is no merge
 // command and no merge event: a merge arrives as an ordinary new revision, so
@@ -63,12 +63,11 @@ export function retainedAcrossBranches(project, root, storeRoot = null) {
  *
  * LIBRARY STATE IS DELIBERATELY NOT A CONDITION. Two artifacts with identical
  * root bytes may have been built against different shared code, and the model
- * accepts that: *"shared source/code/configuration does not create a TLDA
- * dependency graph"*, *"Branches may contain different versions of shared code…
- * That is acceptable"*, and the non-goal *"invalidate other roots because shared
- * code changed"*. Requiring a match would reintroduce exactly that invalidation.
- * What the model requires instead is that the page says which build produced it,
- * which the linker already carries per page.
+ * accepts that: shared code does not create a dependency graph, branches may
+ * contain different versions of it, and invalidating other roots because it
+ * changed is a non-goal. Requiring a match would reintroduce exactly that
+ * invalidation. What the model requires instead is that the page says which
+ * build produced it, which the linker already carries per page.
  *
  * NO PARENT NARROWING, and the reason is that condition 1 makes it unnecessary
  * rather than that it was hard. Candidates that survive have root source

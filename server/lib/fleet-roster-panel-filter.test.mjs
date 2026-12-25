@@ -252,9 +252,9 @@ test('history filters surface recently active high-UUID agents on page 1 instead
 })
 
 test('a book item\'s project filter finds the agents who worked on it, not every agent of its book', async () => {
-  // Skip, 2026-11-30: viewing a deck that is one item of a book, the Agents
-  // panel's default project scope showed no agents. The agent editing the deck
-  // is attached to the book, and a project's scope reaches only its descendants.
+  // Viewing a deck that is one item of a book, the Agents panel's default
+  // project scope showed no agents. The agent editing the deck is attached to
+  // the book, and a project's scope reaches only its descendants.
   const bookRoster = [
     row('lead', { metadata: { model: 'opus', project: 'book' } }),
     row('bystander', { metadata: { model: 'opus', project: 'book' } }),

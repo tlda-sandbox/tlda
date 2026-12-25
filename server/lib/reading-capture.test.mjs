@@ -6,8 +6,8 @@ import test from 'node:test'
 import { paperLeanSections } from './paper-lean.mjs'
 import { readingCapture, sectionVersion } from './reading-capture.mjs'
 
-// Skip: "what I'm looking at should be materialized as a file for my
-// collaborator." The capture joins what one build wrote. The section here is
+// What a person is looking at is materialized as a file for their
+// collaborator. The capture joins what one build wrote. The section here is
 // made by the build's own writer (paperLeanSections); the builds are the two
 // source states of tests/fixtures/lean-interface-paper (a `sorry`, then none).
 

@@ -134,10 +134,10 @@ test('hidden-div slides and visibility-hidden slides are not pages, as the serve
 })
 
 // A hidden block before the first heading gets a slide of its own, which
-// reveal shows as an empty page (slide 2 on nsw-identification-nov03, Nov 5).
-// Skip, Nov 9: hide it. The served deck moves the block into the next slide
-// and marks the empty section data-visibility="hidden"; the build's HTML and
-// the served HTML must then give the same page list.
+// reveal shows as an empty page. It is hidden. The served deck moves the
+// block into the next slide and marks the empty section
+// data-visibility="hidden"; the build's HTML and the served HTML must then
+// give the same page list.
 test('a hidden-only slide is not a page, and folding it keeps its content in the next slide', async () => {
   const { foldHiddenOnlySlides } = await import('./slides-parser.mjs')
   const deck = DECK.replace(

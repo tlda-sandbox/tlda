@@ -129,12 +129,14 @@ test('two editors in one room both save on their own schedule without a conflict
     await until('the two flushes are submitted', () => proposals.length >= 1)
     await settle(300)
 
-    // Dan keeps typing and saves again before Skip's save is accepted.
+    // One person keeps typing and saves again before the other's save
+// is accepted.
     dan.insertAfter('## Second slide\n', '\n::: {.notes}\nDan\'s note.\n:::\n')
     dan.flush()
     await until('the later save is submitted', () => proposals.length >= 2)
 
-    // Skip saves the same text again (Cmd-S with nothing new).
+    // The first person saves the same text again (Cmd-S with
+// nothing new).
     skip.flush()
     await settle(300)
 

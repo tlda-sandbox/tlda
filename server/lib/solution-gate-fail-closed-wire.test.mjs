@@ -1,13 +1,12 @@
 // Solution pages fail closed, over a real socket against a real server.
 //
-// Skip, chat#10483037: "it is not fucking possible, for anyone to look at a
-// fucking solution." The hole this closes: a project no assignment claims was
-// served openly, solutions and all, to the class's shared read link and to any
-// student. On a server that has a course, or for a student, such a page is now
-// refused unless an instructor asks. The counterfactuals matter as much: a
-// public chapter (which shows its solutions on purpose), a clean handout and
-// its figures stay readable, and an authoring server with no course serves its
-// author exactly as before.
+// Nobody may see a solution they are not entitled to. The hole this closes: a
+// project no assignment claims was served openly, solutions and all, to the
+// class's shared read link and to any student. On a server that has a course,
+// or for a student, such a page is now refused unless an instructor asks. The
+// counterfactuals matter as much: a public chapter (which shows its solutions
+// on purpose), a clean handout and its figures stay readable, and an authoring
+// server with no course serves its author exactly as before.
 import './test-support/wire-env.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'

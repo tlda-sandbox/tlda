@@ -9,9 +9,9 @@ const here = dirname(fileURLToPath(import.meta.url))
 const INJECTOR = join(here, 'html-injector.mjs')
 
 /**
- * The health probes decide whether Skip is told his chapter is broken, so the
- * question these tests exist for is not "do they run" but "can they be wrong in
- * the two directions that matter".
+ * The health probes decide whether an author is told their chapter is broken, so
+ * the question these tests exist for is not "do they run" but "can they be wrong
+ * in the two directions that matter".
  *
  * Both directions have already happened once, on a real page, which is why each
  * has a test here rather than a comment:
@@ -127,7 +127,7 @@ test('webR cells that never mounted are broken, and a mounted one is not', () =>
 test('a macro that rendered as an error is reported with the renderer\'s own message', () => {
   // The shape KaTeX and MathJax actually produce for an undefined macro: an
   // error element with the parse message in its title. This is the signal for
-  // Skip's symptom — clean console, visible DOM.
+  // a hard-to-see failure — clean console, visible DOM.
   const errored = {
     getAttribute: (a) => (a === 'title' ? 'Undefined control sequence \\qqtext' : null),
     textContent: '\\qqtext',

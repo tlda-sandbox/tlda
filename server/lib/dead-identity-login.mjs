@@ -5,9 +5,9 @@
 // attesting that it is alive. Until now the server answered with an error and
 // stopped there -- an error delivered to the only party that can do nothing
 // about it. Nobody who could resolve it was told, and nothing reconciled the
-// two authorities, so the state persisted indefinitely: on 2026-10-03
-// ba-synthesis-read-opus ran for 27 minutes reading awake on every surface
-// Skip checks while six of his messages were refused "recipient is dead".
+// two authorities, so the state persisted indefinitely: one agent ran for 27
+// minutes reading awake on every surface while six messages to it were refused
+// "recipient is dead".
 //
 // The daemon cannot raise this. It reads process existence, which is its own
 // authority and is correct here; the `dead` flag is the server's. Only the

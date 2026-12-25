@@ -1,7 +1,6 @@
 // `metadata.model` records, by alias, the model an agent actually ran under.
-// Skip: "we are not supposed to record the requested model, ie nothing for
-// default ... we are supposed to record (by alias) the one used ... this field
-// is not supposed to be blank."
+// The requested model is not recorded, so a default is never written as
+// "nothing"; the one actually used is, and this field is never blank.
 //
 // It was blank on 2,499 of 4,518 live agents, and the panel hid that by
 // printing `sonnet` for every blank — an inference that was meant to BE this
@@ -49,10 +48,10 @@ const agent = (id, registered_at, kind) => ({
   ...(kind ? { metadata: { kind } } : {}),
 })
 
-// Skip's mapping, by harness and era: "opus for claude, gpt55 for codex, and
-// deepseek for goose before the muse erra, at which point claude empties can
-// be muse" — spelled with the catalog's current aliases, on his instruction:
-// "current names plz. i do not write dash or dots". So `gpt`, not `gpt-5.5`.
+// The mapping, by harness and era: opus for claude, gpt for codex, and
+// deepseek for goose before the muse era, after which an empty claude row
+// can be muse. Names are the catalog's current aliases, so `gpt`, not
+// `gpt-5.5`.
 test('a blank is filled by harness, and by era for claude', () => withStore(
   (store) => {
     store.upsertAgent(agent('fleet:c-old', '2026-07-01T00:00:00.000Z', 'claude'))
@@ -68,8 +67,8 @@ test('a blank is filled by harness, and by era for claude', () => withStore(
   },
 ))
 
-// The literal the panel used to print, and the one thing he does not use.
-// Filling rows with it would manufacture the fiction he complained about.
+// The literal the panel used to print, and a model nobody here used.
+// Filling rows with it would manufacture a fiction.
 test('sonnet is never written', () => withStore(
   (store) => {
     for (const [i, kind] of ['claude', 'codex', 'goose', null].entries()) {

@@ -20,7 +20,7 @@ async function settleAvailable(store, eventId, recipientId, attachmentId, record
     return store.updateRecipientAttachment(eventId, recipientId, attachmentId, record, { supersede: true })
   }
   // Parent behavior: both writes derive a full replacement from the same pending row.
-  // Controlled delays make the placeholder replacement land last, reproducing chat#3807445.
+  // Controlled delays make the placeholder replacement land last.
   const pending = store.getEventById(eventId).metadata
   const available = setRecipientAttachmentState(pending, recipientId, attachmentId, record)
   const placeholder = supersede(pending, recipientId, attachmentId)

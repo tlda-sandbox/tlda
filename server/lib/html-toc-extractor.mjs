@@ -53,9 +53,9 @@ export function decodeHtmlEntities(text) {
 /**
  * A chapter is named after what it is about, never after where it sits.
  *
- * Skip, 2026-09-01 06:11 EDT: "labs are not a thing." A lab is a chapter, and
- * `Lab 1` / `Lecture 2` is a position rather than a name — positions shift the
- * moment anything is inserted before them, so the TOC must not carry one.
+ * A lab is a chapter, and `Lab 1` / `Lecture 2` is a position rather than a
+ * name — positions shift the moment anything is inserted before them, so the
+ * TOC must not carry one.
  *
  * This used to live inline in the `inPart` branch below and only ran there, so
  * the strip fired for a chapter inside a part and never for a book member,

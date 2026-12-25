@@ -519,10 +519,8 @@ export function createSourceRoomDaemon({
       if (!room.hasRecord && disk.present) persistRoom(room, { writeWorking: false })
       const projectRecord = await readProject(project)
       const gitSync = gitSyncManagerForProject(project)
-    // The browser editor is another daemon, like any other. Skip, 2026-08-26:
-    // *"THE FKING SPEC FOR THE BROWSER EDITOR IS IT'S A NORMAL FUCKING DAEMON
-    // BACKING IT LIKE EVERYTHING ELSE"* / *"NORMAL FUCKING PROJECT BRANCH"* /
-    // *"it has its own fucking tree"*.
+    // The browser editor is another daemon, like any other. It has its own tree,
+    // on the project branch.
     //
     // Its own tree is right. What was wrong is what the tree WAS: a scratch
     // repo from `git init -b main`, standing on `main`, holding only the files
@@ -1429,8 +1427,8 @@ export function createSourceRoomDaemon({
       persistRoom(room, { writeWorking: false })
       if (merged.conflicted || merged.held) {
         await noteRoomIsHolding(room, `the live editor and the accepted source both changed ${room.filePath}`)
-        // MARK THE FILE IN THE EDITOR. Skip, 2026-08-26 10:58:16 EDT, asked for
-        // exactly this when two people change the same lines.
+        // MARK THE FILE IN THE EDITOR. Tell the person when both sides changed
+        // the same lines.
         //
         // It needs saying because the room used to mark the file by ACCIDENT:
         // the conflicted merge text was written into the document, the client

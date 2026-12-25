@@ -1,7 +1,7 @@
 // Which rendering of a homework page a reader gets.
 //
-// The substitution is the whole point — Skip: *"IT'S A FUCKING SUBSTITUTE NOT
-// AN ADDITIONAL CHAPTER."* — and it is also the thing that can leak. So every
+// The substitution is the whole point — the solution replaces the chapter and is
+// not an additional one — and it is also the thing that can leak. So every
 // entitlement below is paired with the refusal beside it, and the refusals are
 // the assertions that matter: a classmate who has handed in nothing, and a
 // reader with no classroom identity, which is what both the static site and the

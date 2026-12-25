@@ -862,10 +862,9 @@ export class ClassroomStore {
    * place to ask. Solutions open once you have handed something in; a submission
    * is the student's own and opens to nobody else in the class.
    *
-   * Skip, on what needs gating at all: "we just need to make sure acces to
-   * student jnfo is token gated." `classroomRoomAccess` in
-   * `shared/classroom-rooms.mjs` applies that to the sync rooms and refuses one
-   * student a look at another's layer. A handed-in assignment is the same
+   * What needs gating is access to student information. `classroomRoomAccess`
+   * in `shared/classroom-rooms.mjs` applies that to the sync rooms and refuses
+   * one student a look at another's layer. A handed-in assignment is the same
    * student information over HTTP — measured on the live course box, the shared
    * read token every classmate holds returned another student's rendered
    * homework and the photograph attached to it.

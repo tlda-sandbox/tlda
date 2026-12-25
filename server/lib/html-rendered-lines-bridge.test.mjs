@@ -1075,11 +1075,11 @@ test('a BR that is only invisible still breaks the line it sits on', () => {
 })
 
 test('a rendered line of only inline math keeps its place above the authored break', () => {
-  // Reviewer probe (barriers-to-access-pm, chat#10147221): an equation alone on
-  // the first line, an authored break, prose below. Every KaTeX container
-  // arrives in the trailing sweep after all prose, and lines are emitted in
-  // word-arrival order, so the math line is appended after the prose line it
-  // sits above — inverting the two and reporting the authored break as a wrap.
+  // An equation alone on the first line, an authored break, prose below. Every
+  // KaTeX container arrives in the trailing sweep after all prose, and lines
+  // are emitted in word-arrival order, so the math line is appended after the
+  // prose line it sits above — inverting the two and reporting the authored
+  // break as a wrap.
   const rect = (top, left, right) => ({ top, bottom: top + 10, left, right, width: right - left, height: 10 })
   const mathText = layoutText('x = 1', null, [rect(10, 0, 60)])
   const proseText = layoutText('then the text', null, [rect(30, 0, 140)])

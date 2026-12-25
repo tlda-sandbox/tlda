@@ -932,7 +932,7 @@ test('a tree a staged page names is never dropped, even when only the live outpu
 })
 
 // Held trees move into the new output instead of being copied (2026-10-26).
-// Cloning each one cost 4.3 s at Skip's deck's 309 trees; the move is one
+// Cloning each one cost 4.3 s on a deck with 309 trees; the move is one
 // rename whatever is held, so it must also come back on a rollback and on
 // recovery from a crash at any point of the swap.
 async function heldFixture(t, label, held) {

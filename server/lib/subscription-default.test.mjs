@@ -8,9 +8,8 @@
 // specified default was abandoned for `to:<id>`, then deleted as inert, then
 // replaced by a floor hard-coded in JS.
 //
-// Skip's rule, which these tests encode: "Receive messages that go to fucking
-// awake agents. That's reasonable. That doesn't mean receive messages that go
-// to ANY awake agent. It means receive messages that go to ALL awake agents."
+// The rule these tests encode: subscribing to awake agents means receiving
+// messages that go to ALL of them, not messages that go to ANY of them.
 // Membership, not intersection.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -109,8 +108,7 @@ test('the default classifies as a real notification, not a queued one', async ()
 
 test('an agent that unsubscribes receives nothing, and that is allowed', async () => {
   await withFleet(async store => {
-    // "if someone wants to, like, have their agents be completely
-    // unaddressable, that's their fucking choice." No floor puts it back.
+    // An agent may choose to be unaddressable. No floor puts it back.
     for (const row of store.getSubscriptionsByOwner('fleet:alice')) store.endSubscription(row.subscription_id)
     const notified = notifiedFor(store, 'fleet:sender', 'fleet:alice')
     assert.equal(notified.size, 0, 'with no subscription there is no delivery — nothing underneath restores one')

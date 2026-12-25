@@ -3,10 +3,8 @@ import { isRuntimeAwake } from '../../shared/fleet-runtime-status.mjs'
 // Who a build card is addressed to.
 //
 // The agent whose save produced the build, and anyone subscribed to the
-// project. Never an owner address: Skip, 2026-11-10 (chat#10294406-10294410),
-// "Why is anything getting sent to an owner address?" / "I do not wanna be
-// informed about an agent's fucking build error." That reverses his 2026-09-12
-// "I am fine being an addressee".
+// project. Never an owner address: an owner does not want to hear about an
+// agent's build error.
 //
 // When no saver was identified, the card goes to the agents working on that
 // project; the app lane gets only the defect that the saver could not be

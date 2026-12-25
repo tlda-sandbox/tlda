@@ -167,16 +167,16 @@ def session_date(label, year):
 
 # Readiness is a property of the document, not of the calendar.
 #
-# Skip, 2026-09-15 (id:4428546): "yeah let's have the index only link shit that
-# has gone out". That is an event. What used to stand here was a date proxy for
-# it, proposed by an agent the next morning (id:4533599) -- "past-or-today
-# links, future is text". The proxy and the rule agree only when a document is
-# finished exactly on its scheduled day, so a chapter linked itself into the
-# book on its meeting date whether or not it was done, and withholding one
-# meant hand-deleting links out of generated HTML.
+# The index links only what has gone out. That is an event. What used to stand
+# here was a date proxy for it-- "past-or-today links, future is text". The
+# proxy and the rule agree only when a document is finished exactly on its
+# scheduled day, so a chapter linked itself into the book on its meeting date
+# whether or not it was done, and withholding one meant hand-deleting links out
+# of generated HTML.
 #
-# `ready: true` in the document's own front matter says it, in the file he is
-# already editing. The schedule says when a session happens and nothing else.
+# `ready: true` in the document's own front matter says it, in the file the
+# author is already editing. The schedule says when a session happens and
+# nothing else.
 SCHEDULE_LINK = re.compile(r"(?<!!)\[([^\]]+)\]\(([^)]+)\)")
 READY_LINE = re.compile(r"^ready\s*:\s*(\S+)", re.M)
 READY_VALUES = {"true", "yes", "on", "1"}
@@ -290,22 +290,21 @@ def selection_from_index(page, selected, today, book_order=None, read_source=Non
                 assets.append(target)
     # Solutions membership comes from the rule, not from a typed link.
     #
-    # Skip: "The solution for fucking everything except the most recent fucking
-    # homework should be fucking out there." Until now a solutions page became a
-    # book member only because somebody wrote a [solutions](…-solutions.html)
-    # link into a schedule row, and the resolution above turned that link into
-    # the member. That made publication an act of remembering: four of his five
-    # due homeworks had the link typed and the fifth, calibration-binary, did
-    # not, so its solutions page existed on disk with the right output-file and
-    # was in no book spec, so nothing ever rendered or published it.
+    # Every homework's solution is available except the most recent one's.
+    # Until now a solutions page became a book member only because somebody
+    # wrote a [solutions](…-solutions.html) link into a schedule row, and the
+    # resolution above turned that link into the member. That made publication
+    # an act of remembering: four of the five due homeworks had the link typed
+    # and the fifth, calibration-binary, did not, so its solutions page existed
+    # on disk with the right output-file and was in no book spec, so nothing
+    # ever rendered or published it.
     #
-    # Most recent means last in schedule order, which is the order these links
-    # were just walked in — so it is read from the schedule rather than named
-    # here, and it moves on its own as the term goes on. Computed before the
-    # book_order sort below, which would otherwise destroy that order.
-    # Setup is a named exception, stated in the same breath as the rule: "and
-    # except setup because that doesn't have a fucking solution." It has a
-    # .solutions.qmd on disk, so the file is not evidence of intent here.
+    # Most recent means last in schedule order, which is the order these
+    # links were just walked in — so it is read from the schedule rather than
+    # named here, and it moves on its own as the term goes on. Computed before
+    # the book_order sort below, which would otherwise destroy that order. Setup
+    # is a named exception, because it has no solution to publish. It has
+    # a.solutions.qmd on disk, so the file is not evidence of intent here.
     homework_masters = [s for s in documents if s.startswith("homework/") and not s.endswith(".solutions.qmd")]
     most_recent_homework = homework_masters[-1] if homework_masters else None
     for master in homework_masters:

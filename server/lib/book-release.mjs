@@ -1,15 +1,14 @@
 /**
  * Which book members have gone out, by the course's own rule.
  *
- * Readiness is a property of the document, not of the calendar. Skip,
- * 2026-09-15: "let's have the index only link shit that has gone out." The
- * course's `bin/generate-index.py` says it in its `document_ready`: a document
- * is ready when its own front matter carries `ready:` with one of
- * `READY_VALUES`. Absent means not ready — nothing is released by omission —
- * and the schedule says when a session happens and nothing else. The date
- * proxy this module used to port (a session on or before today links) was
- * replaced in the course; reviving it here would put the book view and the
- * generated index at odds about what a student may open.
+ * Readiness is a property of the document, not of the calendar. The index links
+ * only what has gone out. The course's `bin/generate-index.py` says it in its
+ * `document_ready`: a document is ready when its own front matter carries
+ * `ready:` with one of `READY_VALUES`. Absent means not ready — nothing is
+ * released by omission — and the schedule says when a session happens and
+ * nothing else. The date proxy this module used to port (a session on or before
+ * today links) was replaced in the course; reviving it here would put the book
+ * view and the generated index at odds about what a student may open.
  *
  * Two parts, both read from the course's files at the revision being viewed:
  *

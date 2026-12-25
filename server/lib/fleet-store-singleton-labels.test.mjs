@@ -1,15 +1,13 @@
 // Singleton labels: a label at most one living agent may hold.
 //
-// Skip, 2026-09-01 03:55–03:59 EDT: "labels should be, at creation time, marked
-// singleton or not… perhaps we don't want multiple on-call agents… so if you
-// try to apply on-call and someone has it, you get an error telling you that
-// like, if you really mean it, strip it and then apply it" — and "we should
-// like make on-call singleton as a migration or wahtever".
+// A label is marked singleton or not when it is created. Applying a singleton
+// label that someone holds is an error, which says to strip it first and then
+// apply it. `on-call` becomes singleton by a migration.
 //
 // Each test here is a property of the running system, not a check that some
 // implementation is present: repetition is allowed for an ordinary label and
-// refused for a singleton one, the refusal names the holder, the remedy he
-// specified works, and no write path around label() can bypass it.
+// refused for a singleton one, the refusal names the holder, the remedy it
+// gives works, and no write path around label() can bypass it.
 
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -57,7 +55,7 @@ test('an ordinary label repeats across agents; a singleton label does not', () =
   assert.deepEqual(store.getAgent('fleet:b').labels, ['reviewers'])
 }))
 
-test('the remedy Skip specified works: strip it there, then apply it here', () => withStore(store => {
+test('the stated remedy works: strip it there, then apply it here', () => withStore(store => {
   agent(store, 'fleet:a', 'alpha')
   agent(store, 'fleet:b', 'beta')
   store.mutateAgentLabels('fleet:a', 'add', 'siren', { singleton: true })

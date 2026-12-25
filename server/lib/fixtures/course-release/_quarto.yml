@@ -2,10 +2,10 @@ project:
   type: tlda
   # Rebuild every student handout zip from its master before anything renders,
   # so the page and the file a student downloads off that page are made from the
-  # same source in the same pass. Without this the page tracks the .qmd and the
+  # same source in the same pass. Without this the page tracks the.qmd and the
   # zip tracks whenever somebody last ran the script by hand, and they drift ---
-  # which is how a correction Skip dictated reached the page and not the
-  # template. Pure Python, no rendering: it runs on a single-file render too.
+  # which is how a correction reached the page and not the template. Pure
+  # Python, no rendering: it runs on a single-file render too.
   pre-render:
     - python3 bin/generate-shared-code.py
     - bin/build-handouts.py

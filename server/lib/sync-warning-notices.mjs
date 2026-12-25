@@ -1,10 +1,9 @@
 // A daemon's sync error, said in chat to whoever has to act on it.
 //
 // The error is the system's, not a person's: the agents working on the project
-// hear it, and with none working the app lane does. Never an owner address
-// (Skip, 2026-11-10, chat#10294406-10294410: "Why is anything getting sent to
-// an owner address?"); wildfire-plos's wrong-branch warning reached him every
-// half hour for a project nobody had touched.
+// hear it, and with none working the app lane does. Never an owner address: one
+// wrong-branch warning reached an owner every half hour for a project nobody
+// had touched.
 //
 // A refused save also goes to the agent whose save it was, named by the
 // refused commit's Tlda-Actor and carried by the daemon as `actor`. "Working

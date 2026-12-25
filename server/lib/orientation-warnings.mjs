@@ -1,12 +1,11 @@
 // The orientation of a paper's sections as document build warnings.
 //
-// Skip, 2026-11-24 12:06 AM: add the orientation check "to the grammar or
-// linter"; "this is something I can look at". The build runs the shared rule
-// (shared/section-orientation.mjs) over every .tex file of the version it just
-// recorded, and each finding becomes a warning in the document's warning pill,
-// opening its source line. They are not put on the build card: that card goes
-// to the agent whose save made the build, and nothing from this check is sent
-// to a paper agent.
+// The orientation check is for the author to look at. The build runs the
+// shared rule (shared/section-orientation.mjs) over every.tex file of the
+// version it just recorded, and each finding becomes a warning in the
+// document's warning pill, opening its source line. They are not put on the
+// build card: that card goes to the agent whose save made the build, and
+// nothing from this check is sent to a paper agent.
 import { execFile as execFileCb } from 'node:child_process'
 import { promisify } from 'node:util'
 

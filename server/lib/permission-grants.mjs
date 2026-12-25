@@ -10,12 +10,11 @@ function modelCeilingPermissionSet(config = {}, { modelCap, cwd, project } = {})
   throw unknownPermissionProfileError(config, modelCap)
 }
 
-// Project-default profiles (Skip 06-19: "reasonable configurations on a
-// project-by-project level… generally set once"). A project carries a profile;
-// spawning into it inherits that profile as the DEFAULT FENCE. The profile is
-// the *default*, the model ceiling is the *cap* — effective authority is the
-// lower of (profile, model ceiling, caller). This default fence applies to
-// EVERYONE including Claude: a Claude in a math project gets the math profile
+// Project-default profiles (set per project, generally once). A project carries
+// a profile; spawning into it inherits that profile as the DEFAULT FENCE. The
+// profile is the *default*, the model ceiling is the *cap* — effective authority
+// is the lower of (profile, model ceiling, caller). This default fence applies
+// to EVERYONE including Claude: a Claude in a math project gets the math profile
 // (fenced to math projects) so it stays in its lane, even though its model could
 // be trusted with more. The profile sets the LANE (where you may write); the
 // model tier sets the TRUST (how high the operator could raise you).

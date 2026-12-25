@@ -522,7 +522,7 @@ function escapeHtmlAttr(value) {
 
 // Async on purpose. This used to be execFileSync, and the synchronous WAIT --
 // not the subprocess -- blocked the server's event loop for 1.2-2.0s at a time,
-// every debounce, which is what Skip felt as the app locking up. The subprocess
+// every debounce, which people felt as the app locking up. The subprocess
 // always ran off-thread; we simply stood there waiting for it.
 async function runGit(args, cwd) {
   const { stdout } = await execFileP('git', args, { cwd, encoding: 'utf8' })

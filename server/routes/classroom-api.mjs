@@ -382,9 +382,8 @@ function canReadStudent(principal, assignmentId, studentId, store) {
   return store.mayReadStudentWork(principal, { studentId, courseId: student.courseId })
 }
 
-// Submitting is what unlocks the solution. Skip, 26 June: "once you've submitted
-// an assignment the solution becomes accessible to you and you can see it
-// side-by-side yours."
+// Submitting is what unlocks the solution. A student who has submitted can see
+// the solution side by side with their own work.
 //
 // Documents are fetched by key, so handing an unsubmitted student
 // solutionsDocKey hands them the solutions — the difference between a rule and
@@ -667,22 +666,21 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   // The instructor's own first login, in the shape the setup CLI drives.
   //
   // The browser holds no classroom identity yet, so the mint is proved by the
-  // minted instructor token itself — carried as the classroom header, in
-  // memory, for this one call — and not by the principal gate, which would
-  // 401 the very caller this exists for. The response carries only the opaque
-  // handoff URL: the code in it is single-use and short-lived, and redeeming
-  // it sets the HttpOnly classroom cookie without ever returning any token
-  // value. The cookie value is a separate browser-session credential — its
-  // hash bound to the instructor row in instructor_browser_sessions — so the
-  // CLI-held mint keeps resolving through the same-run gated calls and after,
-  // each browser holds its own session, and no persisted token material ever
-  // lands in the handoff rows.
+  // minted instructor token itself — carried as the classroom header, in memory,
+  // for this one call — and not by the principal gate, which would 401 the very
+  // caller this exists for. The response carries only the opaque handoff URL:
+  // the code in it is single-use and short-lived, and redeeming it sets the
+  // HttpOnly classroom cookie without ever returning any token value. The cookie
+  // value is a separate browser-session credential — its hash bound to the
+  // instructor row in instructor_browser_sessions — so the CLI-held mint keeps
+  // resolving through the same-run gated calls and after, each browser holds its
+  // own session, and no persisted token material ever lands in the handoff rows.
   // AN HOUR, BECAUSE THE LINK HAS TO TRAVEL TO ANOTHER DEVICE. Ten minutes
-  // assumed the instructor was at the keyboard where it was minted. Skip marks
-  // on an iPad, so the link is read on one machine and opened on another --
-  // "i just want the same shit on my fucking ipad" -- and ten minutes made that
-  // a race he kept losing. Still single-use, still bound to one browser session,
-  // still never returns a token value; only the window to spend it is longer.
+  // assumed the instructor was at the keyboard where it was minted. Someone who
+  // marks on an iPad reads the link on one machine and opens it on another, and
+  // ten minutes made that a race they kept losing. Still single-use, still bound
+  // to one browser session, still never returns a token value; only the window
+  // to spend it is longer.
   const INSTRUCTOR_HANDOFF_TTL_MS = 60 * 60 * 1000
   function instructorMarkingAssignment(courseId, requested) {
     const id = String(requested || '').trim()

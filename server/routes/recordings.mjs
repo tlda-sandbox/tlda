@@ -62,11 +62,11 @@ export function createRecordingRouter({ projectDir, readProject, materializeAudi
   /**
    * May this caller take part in the thread on `answer`?
    *
-   * A lecture keeps `requireOperatorWrite`, which is right for it — a lecture belongs to the
-   * person who gave it. A thread layer does not: Skip, *"its a thread anyone can
-   * reply to anything"*, so the student whose answer it is has to be able to read
-   * the instructor's layer and add one of their own. Reading it is not optional,
-   * because replying to a layer means warping against its playhead.
+   * A lecture keeps `requireOperatorWrite`, which is right for it — a lecture belongs to
+   * the person who gave it. A thread layer does not: anyone in a thread can reply to
+   * anything, so the student whose answer it is has to be able to read the instructor's
+   * layer and add one of their own. Reading it is not optional, because replying to a layer
+   * means warping against its playhead.
    *
    * `null` means "not a thread layer", so the caller falls back to the rw rule
    * and nothing about lectures changes.
@@ -160,14 +160,12 @@ export function createRecordingRouter({ projectDir, readProject, materializeAudi
     res.status(403).json({ error: 'This answer\'s thread is open to the student whose answer it is and to the instructor' })
 
   /**
-   * A recording made in a layer is in that layer's room, and is as visible as the
-   * room: whoever may read the room plays it, whoever may write the room records
-   * there. Skip: "recordings are in the layer they're in ... if you record in
-   * your private layer, then it's in your private layer. If you do a recording
-   * in the class layer, then it's there." So a sticky in someone's Mine is
-   * theirs, one in the Class layer is the class's, and a returned sticky's copy
-   * is in its student's Mine. No second rule: the room's (`roomAccessFor`), the
-   * same answer live sync gives.
+   * A recording made in a layer is in that layer's room, and is as visible as
+   * the room: whoever may read the room plays it, whoever may write the room
+   * records there. So a sticky in someone's Mine is theirs, one in the Class
+   * layer is the class's, and a returned sticky's copy is in its student's Mine.
+   * No second rule: the room's (`roomAccessFor`), the same answer live sync
+   * gives.
    */
   function recordingRoomAccess(req, room) {
     const store = req.app?.locals?.classroomStore

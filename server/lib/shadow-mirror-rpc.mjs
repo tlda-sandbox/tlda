@@ -10,16 +10,16 @@ import { daemonAddress } from '../../shared/agent-move-target.mjs'
 // Every connected daemon is offered the mirror. A daemon that does not watch the
 // project, or whose sourceDir is not a git repo, rejects it itself — that is not
 // an error here, it is how a machine says "not mine". The mirror succeeds if any
-// daemon took it, and reports the ones that didn't so a machine that is
-// genuinely stuck stays visible rather than being averaged away.
-// How long one daemon may take to answer a mirror before it is treated as not
-// having answered. The fan-out below waits for every key, and the sender it uses
-// is the durable one — chosen deliberately to retry a WS flap rather than throw a
-// short timeout. That combination has no upper bound: a key that never answers
-// never settles, so the mirror never returns, so the build worker awaiting it
-// never exits, so `_inFlight` never releases and every later build is answered
-// `already-building`. On 2026-08-17 that held Skip's render five hours stale and
-// survived killing the worker, restarting the daemon, and restarting the server.
+// daemon took it, and reports the ones that didn't so a machine that is genuinely
+// stuck stays visible rather than being averaged away. How long one daemon may
+// take to answer a mirror before it is treated as not having answered. The
+// fan-out below waits for every key, and the sender it uses is the durable one —
+// chosen deliberately to retry a WS flap rather than throw a short timeout. That
+// combination has no upper bound: a key that never answers never settles, so the
+// mirror never returns, so the build worker awaiting it never exits, so
+// `_inFlight` never releases and every later build is answered
+// `already-building`. That once held a render five hours stale and survived
+// killing the worker, restarting the daemon, and restarting the server.
 //
 // A per-key deadline does not weaken the durable sender's retrying — the send
 // keeps going, and being idempotent (same hash → same ref) it is safe if it

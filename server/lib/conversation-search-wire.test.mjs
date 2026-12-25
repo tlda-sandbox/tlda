@@ -80,9 +80,9 @@ async function searchWire(port, rawQuery, { limit = 50, as = {}, me = 'fleet:cal
       limit,
       me,
       // `as` is how the caller says which VIEW it is. `search` sends nothing
-      // extra; `thread` sends historyOnly/eventOnly. Skip's rule is that the
-      // two are renderings of one query, so the difference has to stop at
-      // presentation — which is only checkable by sending both.
+      // extra; `thread` sends historyOnly/eventOnly. The two are renderings
+      // of one query, so the difference has to stop at presentation — which
+      // is only checkable by sending both.
       ...as,
     }))
     return await result
@@ -153,8 +153,8 @@ test('agent-only search returns resolved agent identities before conversation ro
     assert.deepEqual(named.results.map(row => row.agentId), ['fleet:chief'])
     assert.ok(named.results.every(row => row.type === 'project_agent'))
     // Part of a name finds the agent: a prefix, a part after a hyphen or
-    // inside the name, in any case (chat#10972548: `slate type:agent` found
-    // nobody while `slate-lead-neon type:agent` found the agent).
+    // inside the name, in any case (`slate type:agent` found nobody while
+    // `slate-lead-neon type:agent` found the agent).
     for (const [query, expected] of [
       ['type:agent chiefs', ['fleet:chief']],
       ['type:agent SOSO', ['fleet:chief']],
@@ -187,8 +187,8 @@ test('agent-only search returns resolved agent identities before conversation ro
       assert.deepEqual(result.results.map(row => row.text), [expectedText])
     }
     // Filterless text searches in the Search box (`throwOnError: true`) must
-    // never report ordinary non-agent words as `unresolvedNames` (chat#10504635),
-    // while a filterless query containing a real agent name still surfaces its
+    // never report ordinary non-agent words as `unresolvedNames`, while a
+    // filterless query containing a real agent name still surfaces its
     // `project_agent` row alongside matching messages, and an explicit agent
     // filter naming nobody still reports `unresolvedNames`.
     const plainText = await searchWire(port, 'history')
@@ -324,7 +324,8 @@ test('A <> B history includes each participant\'s terminal speech, not a third a
     const pair = await searchWire(port, 'chiefsoso <> skip', { as: THREAD_DEFAULT })
     assert.deepEqual(texts(pair), ['chief terminal prose', 'chief to skip', 'skip to chief'])
 
-    // thread(agent: "chiefsoso") read by Skip is `me <> chiefsoso`.
+    // thread(agent: "chiefsoso") read by the user `skip` is `me <>
+// chiefsoso`.
     const asAgent = await searchWire(port, 'me <> chiefsoso', { me: 'fleet:skip', as: THREAD_DEFAULT })
     assert.deepEqual(texts(asAgent), ['chief terminal prose', 'chief to skip', 'skip to chief'])
 
@@ -357,12 +358,12 @@ test('a one-sided filter spends its limit on matching rows, not on the traffic a
     ]) {
       await store.upsertAgent({ id, friendly_name: friendlyName, dead: false, human: id === 'fleet:skip', registered_at: REGISTERED_AT })
     }
-    // Skip says one thing, then the agent answers thirty times. Every row here
-    // involves Skip, so the id prefilter keeps all of them; only the first is
-    // FROM him. Ask for ten and the newest ten are all replies — which is the
-    // shape of the real failure: `search(query: "from:skip", since: "1d",
-    // limit: 100)` came back with 75 rows out of one 28-minute conversation and
-    // nothing he had said to anyone else that day.
+    // A person says one thing, then the agent answers thirty times. Every row
+    // here involves that person, so the id prefilter keeps all of them; only
+    // the first is FROM them. Ask for ten and the newest ten are all replies —
+    // which is the shape of the real failure: `search(query: "from:skip",
+    // since: "1d", limit: 100)` came back with 75 rows out of one 28-minute
+    // conversation and nothing they had said to anyone else that day.
     insertEvent(store, { type: 'chat', timestamp: '2026-08-14T10:00:00.000Z', from: 'fleet:skip', to: 'fleet:chief', text: 'the thing skip said' })
     for (let i = 1; i <= 30; i++) {
       insertEvent(store, {

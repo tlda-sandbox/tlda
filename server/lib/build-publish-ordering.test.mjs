@@ -1,10 +1,8 @@
 // A build that finishes after a newer one must not publish over it.
 //
-// Skip, 2026-08-18: "you just dont use a earlier build even if it ends later".
-// He watched a line in his paper change from what he had just asked for back to
-// its previous wording, and spent half an hour arguing with an agent that had
-// done nothing wrong: the source was correct the whole time and the render went
-// backwards underneath him.
+// An earlier build is never used, even if it ends later. Otherwise a line in a
+// paper goes from the new wording back to its previous wording: the source is
+// correct the whole time and the render goes backwards underneath the reader.
 //
 // The per-project lock in runBuild serializes builds, which orders them by
 // INVOCATION and not by source. A build started from an older accepted revision

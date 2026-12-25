@@ -43,9 +43,9 @@
  * when it reads.
  *
  * What used to be here: the instance crossed as a tar over HTTP, pulled from
- * `/instance/<token>` into a fresh directory per build — ~1.5GB per build
- * with untar at 36 MB/s the slowest operation in the pipeline. Deleted for
- * `rsync -az` (Skip: "why are we tarring shit vs rsync").
+ * `/instance/<token>` into a fresh directory per build — ~1.5GB per build with
+ * untar at 36 MB/s the slowest operation in the pipeline. Deleted for `rsync
+ * -az`.
  */
 
 export const EXECUTOR_PROTOCOL_VERSION = 3

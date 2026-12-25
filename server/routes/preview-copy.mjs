@@ -14,12 +14,11 @@ import { copyTree } from '../lib/clone-tree.mjs'
 /**
  * Take a copy of a build from the box that made it.
  *
- * The host is not the build server — Skip, 2026-09-21: *"i do not want my
- * fucking build server to be the host"* — so the copy has to cross between two
- * boxes. This is that crossing: it is copying files between two servers, and
- * the only reason it is not `scp` is that neither box runs an sshd and the
- * server holds no Fly credential. A POST over Fly's private network is the
- * route this app already uses to reach its peers.
+ * The host is not the build server, so the copy has to cross between two boxes.
+ * This is that crossing: it is copying files between two servers, and the only
+ * reason it is not `scp` is that neither box runs an sshd and the server holds
+ * no Fly credential. A POST over Fly's private network is the route this app
+ * already uses to reach its peers.
  *
  * OPT-IN BY INTENT: mounted only where a deployment says it receives copies.
  *

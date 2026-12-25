@@ -531,8 +531,8 @@ export async function commitSnapshot(name, sourceRevision = null, { forceEmpty =
   // measured on a real build and it is wrong: a locally-linked project has no
   // source git repo ON THE SERVER, so its shadow can only ever come from this
   // call. Refusing means such a project records no versions at all — and that is
-  // every project Skip actually uses. His 177 `Build at …` versions exist
-  // BECAUSE this path creates a shadow when there is nothing to seed from.
+  // every locally linked project. Their `Build at …` versions exist BECAUSE this
+  // path creates a shadow when there is nothing to seed from.
   await ensureShadowRepo(name)
 
   const { scope, reason } = await versionedFiles(name, sourceRevision)

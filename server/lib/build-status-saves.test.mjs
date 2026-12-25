@@ -169,11 +169,11 @@ test('only another project building: this project has no running build, and its 
   assert.equal(dispatch.revisionAcceptedAt('second', 'not-admitted', dispatcher), null, 'a revision this queue does not hold has no accept time')
 })
 
-// The wheel's rows on the sequence the real-browser check ran on testing
-// (report#10686192): a save, its build, a second save mid-build, the first build
-// done, the second build done -- after two earlier saves, the second of which
-// rendered nothing new and so recorded no new version. Each finished save is
-// its own row, at its own accept time, opening the version that shows it.
+// The wheel's rows on the sequence the real-browser check ran on testing: a
+// save, its build, a second save mid-build, the first build done, the second
+// build done -- after two earlier saves, the second of which rendered nothing
+// new and so recorded no new version. Each finished save is its own row, at its
+// own accept time, opening the version that shows it.
 test('every finished save is a wheel row at its accept time: none renamed by its build time, none lost to an unchanged render', async t => {
   const { sourceLifecycleStore } = await import('./project-store.mjs')
   const { wheelBuiltRows } = await import('../../src/pills/build-currency.mjs').then(m => ({ wheelBuiltRows: m.wheelBuiltRows }))
@@ -307,10 +307,10 @@ async function concurrentHarness(t) {
   return { workers, finish, view, admit }
 }
 
-// Two saves of one project building at once, one per execution slot (the
-// default two slots; chief's choice for (a), chat#10686757): the wheel's top row
-// is the newest save building, the pill names both saves, and as each build
-// finishes its save becomes a row at its accept time and leaves the pill.
+// Two saves of one project building at once, one per execution slot (the default
+// two slots): the wheel's top row is the newest save building, the pill names
+// both saves, and as each build finishes its save becomes a row at its accept
+// time and leaves the pill.
 test('two concurrent builds of one project: the wheel and the pill as both start, the older finishes, then the newer', async t => {
   const { workers, finish, view, admit } = await concurrentHarness(t)
   // An earlier save, built: 2:07.

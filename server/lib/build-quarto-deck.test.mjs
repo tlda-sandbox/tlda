@@ -500,7 +500,7 @@ test('a homework master renders in its own place in a book\'s chapter list, with
   }
 })
 
-// chat#11204621: a chapter omitted from book.chapters in _quarto.yml (e.g.
+// A chapter omitted from book.chapters in _quarto.yml (e.g.
 // chapters/chapter-joint-distributions-and-independence.qmd) still renders
 // under the book project, so it must be temporarily added to book.chapters
 // for Quarto to resolve `_extensions/r-wasm/live/` (`live-html`), while a

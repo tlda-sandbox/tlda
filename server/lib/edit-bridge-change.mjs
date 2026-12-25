@@ -1,9 +1,9 @@
 /**
  * What an edit did to the writing.
  *
- * The bridge's card named the file and not the change, and Skip's verdict on
- * that was "ZERO EDITS ARE VISIBLE IN THE BRIDGE". The feature is named for
- * *what*; it was answering *when* and *which file*. This is the missing half.
+ * The bridge's card named the file and not the change, so no edits were visible
+ * in the bridge. The feature is named for *what*; it was answering *when* and
+ * *which file*. This is the missing half.
  *
  * The agent-edit record states the cost it has to remove, in its first line:
  * "the expensive part is detection and localization". Detection is whether
@@ -12,17 +12,17 @@
  *
  * Two decisions this encodes, neither of them invented here:
  *
- * ADDED IS NOT REPLACED. From the same record: "a large pure addition is
- * usually fine; replacing prose he already wrote is where the subtlety dies."
- * So an edit that only adds is cheap to skim past and an edit that reworded him
- * is the one to stop on, and the card must tell them apart at a glance. That is
- * recorded as a proposal he never ruled on, so it governs what the card
- * emphasises -- not what it claims.
+ * ADDED IS NOT REPLACED. A large pure addition is usually fine; replacing prose
+ * the author already wrote is where the subtlety dies. So an edit that only
+ * adds is cheap to skim past and an edit that reworded the author is the one to
+ * stop on, and the card must tell them apart at a glance. That is recorded as
+ * an open proposal, so it governs what the card emphasises -- not what it
+ * claims.
  *
- * THE PROSE, NOT THE SOURCE, AT REST. His test is recognising a bad rewrite of
- * his own writing, and he reads the document rather than the source. The exact
- * source hunk has its own home in spec §8, at high zoom, and it is carried
- * through untouched for whatever wants it there.
+ * THE PROSE, NOT THE SOURCE, AT REST. The test is whether an author recognises
+ * a bad rewrite of their own writing, and they read the document rather than
+ * the source. The exact source hunk has its own home in spec §8, at high zoom,
+ * and it is carried through untouched for whatever wants it there.
  */
 
 /**
@@ -182,12 +182,12 @@ export function summarizeChange(patch, { excerptChars = EDIT_CARD_EXCERPT_CHARS 
 
   // Displacement first, size second.
   //
-  // His record is explicit about the ordering: "a large pure addition is
-  // usually fine; replacing prose he already wrote is where the subtlety
-  // dies." So ANY hunk that took words of his away outranks any hunk that
-  // only added, however big the addition -- and among hunks that displaced,
-  // the one that displaced most wins. That is one comparison and it encodes
-  // the priority rather than approximating it with a single number.
+  // The ordering is explicit: a large pure addition is usually fine;
+  // replacing prose the author already wrote is where the subtlety dies. So
+  // ANY hunk that took the author's words away outranks any hunk that only
+  // added, however big the addition -- and among hunks that displaced, the
+  // one that displaced most wins. That is one comparison and it encodes the
+  // priority rather than approximating it with a single number.
   const outranks = (a, b) => (a.displaced !== b.displaced ? a.displaced > b.displaced : a.added > b.added)
 
   let addedWords = 0

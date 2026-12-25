@@ -1,9 +1,9 @@
 // What an edit did, pinned.
 //
-// The card named the file and not the change, and his verdict was "ZERO EDITS
-// ARE VISIBLE IN THE BRIDGE". So the case that matters most below is the one
-// where prose he wrote came back reworded: that is the edit a person has to be
-// able to stop on, and a filename and a line count cannot show it.
+// The card named the file and not the change, so no edits were visible in the
+// bridge. So the case that matters most below is the one where prose the
+// author wrote came back reworded: that is the edit a person has to be able to
+// stop on, and a filename and a line count cannot show it.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -25,8 +25,9 @@ test('a rewrite reads as a replacement and shows both sides', () => {
 })
 
 test('a pure addition is not a replacement', () => {
-  // The distinction the agent-edit record turns on: "a large pure addition is
-  // usually fine; replacing prose he already wrote is where the subtlety dies."
+  // The distinction the agent-edit record turns on: a large pure addition is
+  // usually fine; replacing prose the author already wrote is where the
+  // subtlety dies.
   const change = summarizeChange(patch('@@ -3,0 +4,2 @@\n+A new paragraph entirely.\n+And a second line of it.\n'))
   assert.equal(change.kind, 'addition')
   assert.equal(change.removedWords, 0)

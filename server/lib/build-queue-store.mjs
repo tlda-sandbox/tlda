@@ -3,11 +3,9 @@ import Database from 'better-sqlite3'
 /**
  * The durable build queue: one row per project and revision.
  *
- * ONE ROW IS ONE FULL PROJECT BUILD. Skip's build model, 2026-10-03: the queue
- * is *"literally the same fucking queue"*, *"this is not meant to be document
- * oriented"*, and a row is a *"full project build"*. Which documents a build
- * renders is the build's decision, taken against the tree it holds; it is not a
- * coordinate in this table.
+ * ONE ROW IS ONE FULL PROJECT BUILD. There is one queue and it is not document
+ * oriented. Which documents a build renders is the build's decision, taken
+ * against the tree it holds; it is not a coordinate in this table.
  *
  * WHAT THE DOCUMENT COORDINATE COST, because the column is being removed rather
  * than merely stopped being written. A `document_root` in the key made rows

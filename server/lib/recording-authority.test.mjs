@@ -303,9 +303,10 @@ test('lecture proposal crosses authenticated fleet wire; admitted HTTP can edit 
     assert.equal(published.body.ownerEditedBy, 'classroom:rw')
     assert.equal(published.body.committedBy, 'classroom:rw')
 
-    // The owner's own path, on a second lecture nobody has proposed. Skip has to
-    // be able to publish a lecture he just gave without an agent running an MCP
-    // call, and every step below is one an RW token can reach.
+    // The owner's own path, on a second lecture nobody has proposed. An
+    // instructor has to be able to publish a lecture they just gave without an
+    // agent running an MCP call, and every step below is one an RW token can
+    // reach.
     assert.equal((await httpRequest(port, 'POST', '/api/projects/wire-class/recording', {
       token: rwToken,
       json: { id: 'lecture-2', title: 'Lecture 2', created: now, duration_ms: 2_000, audioMime: 'audio/webm', events: [] },

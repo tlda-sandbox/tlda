@@ -106,9 +106,9 @@ async function normalizeConfiguredSpawnMachine(fleetStore, identity, rawValue, r
 
 function documentedDefaultMachine(identity, daemonConnections) {
   const daemons = connectedDaemonAddresses(daemonConnections)
-  // No special-casing by caller kind (Skip's spec 9/26): a bot, an agent, or a
-  // human mints on its own box when it has a route, and all three take the
-  // same offered-choice failure when none of them does.
+  // No special-casing by caller kind: a bot, an agent, or a human mints on its
+  // own box when it has a route, and all three take the same offered-choice
+  // failure when none of them does.
   const own = knownAddress(identity)
   if (own.machine_id) {
     return {

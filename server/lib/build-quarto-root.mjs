@@ -119,12 +119,12 @@ export function assertQuartoOutputHasBody(outputPath, root) {
 /**
  * Compile ONE root. That is the whole of this module's job.
  *
- * Skip's model, 02:49: *"TLDA builds the root that changed. Nothing else."*
- * Nothing here decides what to build, looks at another root, consults a
- * dependency graph, or knows a book exists. It is handed a root and runs the
- * renderer on it, which is what the ordinary adapter boundary asks of every
- * format — `latex` reaches `runBuild`, `markdown` reaches
- * `buildMarkdownDocument`, and this is the quarto equivalent.
+ * tlda builds the root that changed and nothing else. Nothing here decides what
+ * to build, looks at another root, consults a dependency graph, or knows a book
+ * exists. It is handed a root and runs the renderer on it, which is what the
+ * ordinary adapter boundary asks of every format — `latex` reaches `runBuild`,
+ * `markdown` reaches `buildMarkdownDocument`, and this is the quarto
+ * equivalent.
  *
  * `quarto render <root>` with the project directory as cwd: Quarto reads the
  * project config itself and resolves the root's own includes. The deleted

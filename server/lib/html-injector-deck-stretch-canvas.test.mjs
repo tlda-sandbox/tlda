@@ -1,8 +1,8 @@
 /**
- * Slides never clip and never rescale (Skip, 2026-11-11). A slide has
- * unbounded height and grows downward; nothing on it resizes to fit, neither
- * pictures nor text, so a figure is the same size on a slide with one line of
- * text as on a slide with forty.
+ * Slides never clip and never rescale. A slide has unbounded height and grows
+ * downward; nothing on it resizes to fit, neither pictures nor text, so a
+ * figure is the same size on a slide with one line of text as on a slide with
+ * forty.
  *
  * Quarto marks a slide's lone figure `r-stretch`, and reveal sizes it to the
  * height its slide has left: on a slide whose text passes the configured

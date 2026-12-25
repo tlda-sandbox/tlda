@@ -16,10 +16,10 @@
  * it loses precisely its figures, while the `.tex` and `.bib` still arrive
  * because they are picked up by other means.
  *
- * **The rule this preserves**, Skip 2026-08-26: membership is the include
- * graph, and `xr = link`. `\externaldocument` is not an edge, so a paper that
- * cross-references another does not drag that other paper's sources in as if
- * they were its own parts.
+ * **The rule this preserves:** membership is the include graph, and `xr =
+ * link`. `\externaldocument` is not an edge, so a paper that cross-references
+ * another does not drag that other paper's sources in as if they were its own
+ * parts.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
@@ -101,10 +101,10 @@ test('a PDF figure is a member through the DECLARED root, with nothing chat-shar
     const ctx = withReferencedRoots(dir, { format: 'svg', mainFile: 'main.tex', referencedRoots: ['main.tex'] })
     assert.equal(isSourceFilePath('figures/diagram.pdf', ctx), true, 'the PDF figure is a source file')
     assert.equal(isSourceFilePath('figures/plot.png', ctx), true, 'and the PNG')
-    // The other half of the rule, and the reason .pdf is on the junk list at
-    // all. Skip: "a pdf with no corresponding tex or svg is a source" -- the
-    // compiled paper is included by nothing, so the graph excludes it without
-    // needing to look for a companion file.
+    // The other half of the rule, and the reason.pdf is on the junk list at
+    // all. A pdf with no corresponding tex or svg is a source -- the compiled
+    // paper is included by nothing, so the graph excludes it without needing
+    // to look for a companion file.
     assert.equal(isSourceFilePath('main.pdf', ctx), false, 'the compiled paper is still not a source file')
     assert.equal(isSourceFilePath('main.aux', ctx), false, 'and neither is build junk generally')
   } finally { rmSync(dir, { recursive: true, force: true }) }
@@ -126,7 +126,7 @@ test('markdown roots keep working unchanged', () => {
 })
 
 test('xr is a link: a cross-referenced paper is not swallowed as a member', () => {
-  // Preserves Skip's distinction. If \externaldocument were treated as an
+  // Preserves that distinction. If \externaldocument were treated as an
   // include, one paper's membership would absorb another paper's entire source
   // tree, and a push of one would carry the other.
   const dir = tree({

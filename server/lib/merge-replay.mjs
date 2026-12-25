@@ -29,17 +29,16 @@
  *   default  plays patches until one needs a human decision, then stops with
  *            that conflict in a working tree for a person to resolve.
  *
- * `am` is NOT atomic: fail on patch five and patches one through four are
- * already on the branch. So both modes apply to a SCRATCH WORKTREE and the real
- * branch moves only once the whole sequence has landed. Without that, "atomic"
- * quietly means a half-applied branch — the one state the server must never be
- * able to reach. (Skip, 14:49:03: "Yes. Scratch ref. Of course.")
+ * `am` is NOT atomic: fail on patch five and patches one through four are already on the
+ * branch. So both modes apply to a SCRATCH WORKTREE and the real branch moves only once
+ * the whole sequence has landed. Without that, "atomic" quietly means a half-applied
+ * branch — the one state the server must never be able to reach.
  *
- * MARCHING FORWARD IS THE REQUIRED BEHAVIOUR, not an implementation detail to
- * work around (Skip, 14:47:18). Patches are fed to `am` ONE AT A TIME rather
- * than as a queue, so a stop names the patch that stopped it and carries that
- * patch's own message and author. Collapsed into one diff, a person gets a
- * conflict against a blob and no way to tell which change caused it.
+ * MARCHING FORWARD IS THE REQUIRED BEHAVIOUR, not an implementation detail to work
+ * around. Patches are fed to `am` ONE AT A TIME rather than as a queue, so a stop names
+ * the patch that stopped it and carries that patch's own message and author. Collapsed
+ * into one diff, a person gets a conflict against a blob and no way to tell which change
+ * caused it.
  *
  * THE SERVER NEVER RESOLVES ANYTHING. On a conflict in `ffOnly` this aborts,
  * removes the scratch worktree and reports. It hands off; it does not decide.
@@ -124,9 +123,9 @@ async function gitOut(cwd, args, opts) {
  * A patch-id is a hash of the diff with whitespace and line numbers normalised,
  * so it is identical for two commits that make the same change whatever their
  * shas. That is exactly what this operation needs, because new shas on the
- * target side are expected and are not a problem to be solved (Skip, 14:36:34).
- * The technique is already in this tree, in bin/branch-landed.mjs, for the same
- * reason: `main` is assembled by cherry-pick, so shas differ there too.
+ * target side are expected and are not a problem to be solved. The technique is
+ * already in this tree, in bin/branch-landed.mjs, for the same reason: `main`
+ * is assembled by cherry-pick, so shas differ there too.
  *
  * ONE pipe rather than a process per commit: bin/branch-landed.mjs measured the
  * per-commit form at roughly 15x slower, which is the difference between a
@@ -453,8 +452,8 @@ export async function mergeReplay({
   await borrowSourceObjects({ targetRepo, sourceRepo, sourceRef, refName: sourceRefName })
 
   // The scratch worktree IS the clean copy of the target the patches are
-  // replayed onto (Skip, 14:33:57). Detached, so no branch of the target's
-  // exists in a half-applied state at any point.
+  // replayed onto. Detached, so no branch of the target's exists in a
+  // half-applied state at any point.
   const worktree = join(gitDir, `tlda-merge-scratch-${oldTip.slice(0, 7)}`)
   rmSync(worktree, { force: true, recursive: true })
   await git(targetRepo, ['worktree', 'prune'])
@@ -526,8 +525,8 @@ export async function mergeReplay({
  * Finish a merge that stopped for a human decision.
  *
  * A paused `am` lives in `.git/rebase-apply` on the box that paused it and is
- * not transportable (Skip, 14:48:18). So this is the same box, and what leaves
- * the box afterwards is a finished branch — never a half-applied merge.
+ * not transportable. So this is the same box, and what leaves the box
+ * afterwards is a finished branch — never a half-applied merge.
  */
 export async function mergeContinue({ targetRepo, onProgress = () => {} }) {
   const gitDir = await gitDirOf(targetRepo)

@@ -1,13 +1,13 @@
 /**
  * What each declared row of a course is, across the surfaces that serve it.
  *
- * The question this answers is Skip's: is what I'm teaching what I wrote. It is
- * answered by ASKING THE SURFACES AND COMPARING WHAT COMES BACK. Nothing here
- * reads a release manifest, a deploy log, or a build record — a record saying a
- * thing was published is exactly what put stale solutions in front of a class,
- * so a mark computed from one would report on the publishing process rather
- * than on the pages. A process can be changed; these marks must not change with
- * it.
+ * The question this answers is the instructor's: is what I'm teaching what I
+ * wrote. It is answered by ASKING THE SURFACES AND COMPARING WHAT COMES BACK.
+ * Nothing here reads a release manifest, a deploy log, or a build record — a
+ * record saying a thing was published is exactly what put stale solutions in
+ * front of a class, so a mark computed from one would report on the publishing
+ * process rather than on the pages. A process can be changed; these marks must
+ * not change with it.
  */
 
 import { createHash } from 'node:crypto'
@@ -43,18 +43,18 @@ export function documentTextFingerprint(html) {
  * The mark for one declared row: WHERE IN THE CHAIN it has got to, and WHICH
  * LINK OF THE CHAIN IS BROKEN.
  *
- * THREE SURFACES IN ORDER, not two compared. Skip:
+ * THREE SURFACES IN ORDER, not two compared:
  *
- *   "the stage where thye disagree"
- *   "if they disagree on preview its an error on preview"
- *   "if they agree on preview but disagree on live its an error on live"
+ *   the stage where they disagree is where the error is: if they disagree on
+ *   preview, it is an error on preview; if they agree on preview but disagree
+ *   on live, it is an error on live.
  *
- * So the chain is what he wrote → preview → live, and the error names the FIRST
- * link that broke. An earlier version of this took two arguments and said in
- * its own comment that there was "no third to reconcile"; there is, and the
- * question changed shape rather than answer. A two-surface comparison cannot
- * tell "preview never got it" from "preview got it and live did not", and those
- * are different failures belonging to different people.
+ * So the chain is what the author wrote → preview → live, and the error names
+ * the FIRST link that broke. An earlier version of this took two arguments and
+ * said in its own comment that there was "no third to reconcile"; there is, and
+ * the question changed shape rather than answer. A two-surface comparison
+ * cannot tell "preview never got it" from "preview got it and live did not",
+ * and those are different failures belonging to different people.
  *
  * `undefined` and `null` are different answers throughout. `null` means THE
  * SURFACE WAS ASKED AND DOES NOT SERVE THIS PAGE, which is part of the chain.
@@ -74,10 +74,9 @@ export function markForRow({
 }) {
   // A DESTINATION NOBODY CONFIGURED IS NOT A DESTINATION THAT FAILED.
   //
-  // Skip, 2026-09-20: "on projects with no preview target, disable the preview
-  // related checks/ui; similarly with publish" — and, on what he was seeing:
-  // "if there is no preview or publish destination, why would i be troubled by
-  // that. that's most projects".
+  // A project with no preview target gets no preview checks or UI, and the
+  // same for publishing. That is most projects, and there is nothing to warn
+  // about.
   //
   // The defect this removes: an unconfigured address arrived here as
   // `undefined`, which this file reserves for NOBODY COULD ASK — an error about
@@ -111,9 +110,10 @@ export function markForRow({
   }
 
   // HOW FAR THE CURRENT VERSION HAS GOT. The word doing the work is *current*:
-  // stale content on live is not arrival. He does not care what is on live if
-  // it is not what he wrote, so a class site serving an old page is YELLOW —
-  // the current thing is sitting on preview — and not green-with-a-problem.
+  // stale content on live is not arrival. What is on live does not matter if
+  // it is not what the author wrote, so a class site serving an old page is
+  // YELLOW — the current thing is sitting on preview — and not
+  // green-with-a-problem.
   //
   //   red     the current version has not reached preview
   //   yellow  the current version is on preview, not on live
@@ -130,14 +130,14 @@ export function markForRow({
       : 'preview')
     : (app === live ? 'published' : 'here-only')
 
-  // WHETHER WE KNOW IT BROKE. Skip, after revising this twice in three minutes:
+  // WHETHER WE KNOW IT BROKE.
   //
   //   don't know   → try (backed off, not hammered).   no triangle.
   //   try failed   → now you know.                     triangle.
   //   known error  → stop retrying; the triangle IS the action.
   //   cause fixed  → the next check clears it by itself.
   //
-  // "its mot an error until you know there is an error". So the triangle is
+  // It is not an error until you know there is an error. So the triangle is
   // never derived — not from absence, not from staleness, not from an attempt
   // that finished without delivering. Ambiguity is not an error; it is a reason
   // to try again, and trying is somebody else's job.
@@ -239,10 +239,8 @@ export function publicationPathForPage(file) {
  * where it publishes — `course-release.json`'s `publication.url`, the same
  * block `build-site.py` refuses on — so asking it also to be told where its
  * class site is makes two facts that must agree and one that nobody sets. That
- * is exactly how this went invisible: the marks needed a field only I had ever
- * set, so every other course had none and drew nothing. Skip, on a different
- * duplication the same night: "whatever suits you just tryimg ti make sure we
- * dont du-licate shit".
+ * is exactly how this went invisible: the marks needed a field almost nobody
+ * had set, so every other course had none and drew nothing.
  *
  * The published tree sits under `static/` beneath that URL on both sites, which
  * is the publication layout rather than a guess: the publication root is a
@@ -298,9 +296,9 @@ export function publishedUrlForPage(file, publishedBase) {
 /**
  * Ask all three surfaces for every page and return each row's mark.
  *
- * THREE, IN ORDER: what he wrote, preview, live. Two of them cannot tell
- * "preview never got it" from "preview got it and live did not", and those are
- * different failures belonging to different steps.
+ * THREE, IN ORDER: what the author wrote, preview, live. Two of them cannot
+ * tell "preview never got it" from "preview got it and live did not", and those
+ * are different failures belonging to different steps.
  *
  * How each side is obtained is the caller's business; what matters here is that
  * none of them is assumed. A side nobody could ask yields `undefined` and the
@@ -361,11 +359,10 @@ export async function compareCourseSurfaces(pages, {
     const isPublicationPage = page.tldaRole !== 'paper-lean'
     const checkPreview = isPublicationPage && previewConfigured
     const checkPublished = isPublicationPage && publishedConfigured
-    // DISABLE THE CHECK, not just the message. Skip: "disable the preview
-    // related checks/ui". An unconfigured destination is not fetched at all —
-    // asking and then discarding the answer would still spend a round trip per
-    // row, per read, on most projects in the fleet, to learn something the
-    // configuration already said.
+    // DISABLE THE CHECK, not just the message. An unconfigured destination is
+    // not fetched at all — asking and then discarding the answer would still
+    // spend a round trip per row, per read, on most projects in the fleet, to
+    // learn something the configuration already said.
     const [app, preview, live] = await Promise.all([
       checkPreview || checkPublished ? fingerprintOf(() => readApp(path), 'app') : undefined,
       checkPreview ? fingerprintOf(() => readPreview(path), 'preview') : undefined,

@@ -1,14 +1,13 @@
 /**
  * A capture goto answers only when the addressed slide's images have loaded.
  *
- * Measured 2026-10-21 on Skip's quality-assurance deck: the capture of
- * "When the normal approximation works" came back as bullets over an empty
- * body, capture after capture, while the figure beside it rendered. Both
- * SVGs are complete on disk and served (1,000,159 and 11,111 bytes), the
- * deck page shows them in a browser, and the difference is the megabyte: the
- * bridge answered the walk's slide-goto 50 ms after the address, the walk
- * published the frame, and the runner screenshotted before the lazy image
- * had arrived.
+ * Measured on a real deck: the capture of "When the normal approximation
+ * works" came back as bullets over an empty body, capture after capture,
+ * while the figure beside it rendered. Both SVGs are complete on disk and
+ * served (1,000,159 and 11,111 bytes), the deck page shows them in a
+ * browser, and the difference is the megabyte: the bridge answered the
+ * walk's slide-goto 50 ms after the address, the walk published the frame,
+ * and the runner screenshotted before the lazy image had arrived.
  *
  * The bridge script needs a Reveal runtime jsdom does not have, so the wait
  * is executed as an extracted function against fake images, and the goto

@@ -48,9 +48,9 @@ test('declared solution pages, chapters that show their solutions and the setup 
   } finally { rmSync(staging, { recursive: true, force: true }) }
 })
 
-// Skip's ruling of 2026-09-19 keeps certain older handouts published with
-// their solutions, recorded in the course's `publish-allow-solutions.txt`.
-// Its paths are relative to `static/`, as the course's own gate reads them.
+// Certain older handouts stay published with their solutions, recorded in
+// the course's `publish-allow-solutions.txt`. Its paths are relative to
+// `static/`, as the course's own gate reads them.
 const ALLOWLIST = [
   '# Published chapters allowed to carry worked solutions.',
   '',

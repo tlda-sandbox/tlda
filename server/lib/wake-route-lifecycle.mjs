@@ -49,9 +49,8 @@ export async function runWakeRouteLifecycle({
 
   if (!ownerDaemon || ownerDaemon.readyState !== 1) throw new Error(`No fleet-daemon connected for ${daemonKey}`)
 
-  // A wake carries no mail. Skip, 14:06:12: "the demon just fucking wakes an
-  // agent up. And then the server, you know, then they log in. And the server is
-  // like, here are your fucking notifications."
+  // A wake carries no mail. The daemon wakes the agent, the agent logs in, and
+  // the server hands over its notifications.
   //
   // `notify_text`, `return_notice`, `enter_delay_ms`, `notify_delay_ms` and
   // `notify_ready_timeout_ms` were the second delivery route in payload form —

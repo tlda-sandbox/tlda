@@ -215,12 +215,12 @@ export function createSourceGitStore({ gitDir }) {
   // Write the named paths into a scratch index and write it out as a tree. The
   // index is a temp file so concurrent accepts do not collide.
   //
-  // **It starts EMPTY, and that is the whole of complete-tree semantics.** The
-  // parent's tree was read in here once, so a path the caller did not name was
-  // inherited — safe, and it made removal inexpressible, which cost the feature
-  // Skip asked for: "we manually remove roots and then automatically delete
-  // unreferenced files." Automatic removal of an unreferenced file is exactly
-  // what inheriting the parent refuses to do. It also cost a spawn per accept.
+  // **It starts EMPTY, and that is the whole of complete-tree semantics.**
+  // The parent's tree was read in here once, so a path the caller did not name
+  // was inherited — safe, and it made removal inexpressible, which cost a
+  // feature: roots are removed by hand and unreferenced files are then deleted
+  // automatically. Automatic removal of an unreferenced file is exactly what
+  // inheriting the parent refuses to do. It also cost a spawn per accept.
   async function buildTree(indexLines) {
     const indexFile = `${gitDir}/tlda-index-${process.pid}-${Date.now()}`
     const env = { ...process.env, GIT_INDEX_FILE: indexFile }

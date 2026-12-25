@@ -156,10 +156,9 @@ test('compiler state written under the Quarto project root is carried at that le
     )
     // `source/_freeze` is DELIBERATELY NOT carried. Freeze governs a global
     // project render, not the single-document invocation these builds use, so
-    // carrying it would add storage for a mechanism that cannot warm this path —
-    // sane-book-consultant's bounded direction, and consistent with Skip's own
-    // measurement that freeze left all 96 chunks re-executing. Top-level
-    // `_freeze` keeps its pre-existing behaviour.
+    // carrying it would add storage for a mechanism that cannot warm this path,
+    // which fits the measurement that freeze left all 96 chunks re-executing.
+    // Top-level `_freeze` keeps its pre-existing behaviour.
     assert.ok(
       !existsSync(join(instance.source, '_freeze')),
       'source/_freeze must not be carried: freeze does not warm a single-document render',

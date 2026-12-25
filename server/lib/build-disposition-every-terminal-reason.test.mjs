@@ -129,8 +129,8 @@ test('a completed row whose worker never recorded its result does not stay pendi
 
 test('errors --wait ends on a build that finished without reporting', async t => {
   // The wait read only the stored phase, and the record that used to end it
-  // here was the silent-completion record, now gone (trust review, task
-  // fleet:dfb4-mwc2n2no): without the queue's reading it waits for good.
+  // here was the silent-completion record, now gone: without the queue's
+  // reading it waits for good.
   const h = harness(t, 'tlda-disposition-silent-wait-')
   const dispatcher = await h.start()
   const revision = 'a'.repeat(40)

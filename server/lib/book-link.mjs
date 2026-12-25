@@ -40,18 +40,16 @@ export function linkBookOffLoop({ log = console.log, ...options }) {
 /**
  * Assemble the retained artifacts into the book. Cheap, and stupid.
  *
- * Skip's model: *"Linking is cheap and should remain stupid… Given the
- * currently selected artifact for every root… Relinking the entire book after
- * every relevant build is fine."* And the rule that keeps it honest:
- * **"Linking must never cause compilation."**
+ * Linking is cheap and stays simple: given the currently selected artifact
+ * for every root, relinking the entire book after every relevant build is
+ * fine. The rule that keeps it honest: **linking never causes compilation.**
  *
  * So this reads. It copies each selected artifact's output into the tree and
  * writes a table of contents over what it found. It does not render, does not
  * decide what needs rendering, does not consult a change set, and does not
  * know what a live root is. If a root has no retained artifact it gets a
- * visibly unbuilt entry — Skip, on a branch where only one chapter is live:
- * *"everything but that chapter would be frozen. linked in a technical sense
- * but not rebuilt ever."*
+ * visibly unbuilt entry. On a branch where only one chapter is live, every
+ * other chapter is frozen: linked, but never rebuilt.
  *
  * It assembles into the build instance's `output/`, which is the handoff the
  * ordinary publication already expects: `applyIncrementalItem` takes each
@@ -189,8 +187,8 @@ export function linkBook({ project, branch = 'main', declaredRoots = [], declare
       // served page was labelled `rendered 4665d52` when `4665d52` produced
       // nothing and the bytes came from `c8f805b`.
       //
-      // Publishing it does not fix the stamp; it gives the stamp something true
-      // to read. Skip's invariant is that the displayed artifact's source must
+      // Publishing it does not fix the stamp; it gives the stamp something
+      // true to read. The invariant is that the displayed artifact's source must
       // be identifiable, and a book's pages genuinely differ -- one document
       // cannot have one rendered revision when its chapters came from different
       // builds.
@@ -208,9 +206,9 @@ export function linkBook({ project, branch = 'main', declaredRoots = [], declare
       built: true,
       page: rootPages[0].file,
       pages: rootPages.map(page => page.file),
-      // The provenance travels with the page, because Skip's authoring
-      // invariant asks for it: *"It should be possible to identify which
-      // source/build produced the artifact currently being displayed."*
+      // The provenance travels with the page, because it must be
+      // possible to identify which source and build produced the
+      // artifact on display.
       buildId: held.buildId,
       sourceRevision: held.provenance.sourceRevision,
       libraryRevision: held.provenance.libraryRevision ?? null,
@@ -389,14 +387,13 @@ function inferVariant(file, root) {
 }
 
 /**
- * The pages an author sees for one root. Older retained homework builds hold
- * two renders --
- * the handout (`<stem>.html`) and the whole assignment (`<stem>-solutions.html`)
- * -- and the author writes one document, so the authoring book shows it once,
- * as the whole assignment. Skip, chat#10483029: "Why can't I just see what's in
- * the homework? In a way where I can see the exercises and the template and the
- * solution". Both files stay on disk for links into either; only the page list
- * shrinks. A publication selects its outputs and never reaches this.
+ * The pages an author sees for one root. Older retained homework builds hold two
+ * renders -- the handout (`<stem>.html`) and the whole assignment
+ * (`<stem>-solutions.html`) -- and the author writes one document, so the
+ * authoring book shows it once, as the whole assignment. An author can then see
+ * the exercises, the template and the solution in one place. Both files stay on
+ * disk for links into either; only the page list shrinks. A publication selects
+ * its outputs and never reaches this.
  */
 function authoringPages(files, root) {
   if (!/^homework\/[^/]+\.qmd$/i.test(root) || /\.(?:handout|solutions)\.qmd$/i.test(root)) return files

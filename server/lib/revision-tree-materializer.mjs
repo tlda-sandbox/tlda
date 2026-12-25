@@ -114,22 +114,20 @@ export async function materializeAcceptedRevision({ revision, lifecycle, destina
         const linkTarget = resolveRevisionLinkTarget(target, bytes)
         // A LINK TO SOMETHING THE REVISION DOES NOT CARRY IS NOT A REFUSAL.
         //
-        // Skip settled this on 2026-10-02: "why is anything refusing a build at
-        // all?" / "isn't it on the build to error?", and accepted the rule that
-        // nothing upstream of the build may veto it — selection is admission's
-        // job, never validation. His generated-file rule is the case that makes
-        // it concrete: "and then generate a webr version---that's not versioned",
-        // so `shared/shared-code_generated/shared-code-webr.qmd` is produced by
-        // `bin/generate-shared-code.py` during the build and is deliberately
-        // absent from the revision. Dereferencing a link to it threw
+        // Errors belong to the build, so nothing upstream of the build
+        // may veto it — selection is admission's job, never validation. Generated
+        // files make it concrete: the webr version is generated and not
+        // versioned, so `shared/shared-code_generated/shared-code-webr.qmd` is
+        // produced by `bin/generate-shared-code.py` during the build and is
+        // deliberately absent from the revision. Dereferencing a link to it threw
         // "source link target is not admitted", which failed the build before
         // quarto ran — a failure with no artifact, no log and nothing for the
         // index to error-page, which is why it was invisible.
         //
-        // So the link is written AS A LINK, exactly as the source tree has it.
-        // Generate then produces the target beside it and the link resolves. If
-        // the target is never produced, quarto fails on a named file and a line,
-        // which is the error Skip asked for instead of a refusal.
+        // So the link is written AS A LINK, exactly as the source tree
+        // has it. Generate then produces the target beside it and the link
+        // resolves. If the target is never produced, quarto fails on a named file
+        // and a line, which is an error rather than a refusal.
         //
         // AND A LINK WHOSE DEREFERENCED SUBTREE WOULD PRESERVE A LINK IS
         // PRESERVED TOO, even when its target is carried.

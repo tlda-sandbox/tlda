@@ -31,7 +31,7 @@ const execFileAsync = promisify(execFile)
  * The quarto adapter's body: compile the selected roots, retain each, link.
  *
  * Three steps in sequence, each owned by its own module, and this is the only
- * place they meet. Skip's model, end to end:
+ * place they meet. The model, end to end:
  *
  *   root changed -> compile that root -> retain its artifact
  *                -> relink from retained artifacts -> publish the assembled tree
@@ -44,10 +44,10 @@ const execFileAsync = promisify(execFile)
  * revision's live-root snapshot with its change set -- and this compiles
  * exactly that list.
  *
- * An empty list is an ordinary outcome, not an error: a revision that changed
- * no live root compiles nothing and relinks, so the book still assembles from
- * what is retained. That is *"we just don't rebuild shit because the library
- * has changed"* in the one place it matters.
+ * An empty list is an ordinary outcome, not an error: a revision that changed no
+ * live root compiles nothing and relinks, so the book still assembles from what
+ * is retained. That is the rule that a library change rebuilds nothing, in the
+ * one place it matters.
  */
 const MARKABLE_QUARTO_ROOT_RE = /\.(qmd|md)$/i
 
@@ -667,7 +667,7 @@ export async function buildQuartoProject(name, log = console.log, {
       // page's asset references; retention copies that into the store. On a
       // chapter whose assets are large, those copies are not free, and nothing
       // recorded them -- so a build's total could exceed its render with no way
-      // to say where the difference went. Skip's bar is `edit -> screen in 10
+      // to say where the difference went. The bar is `edit -> screen in 10
       // seconds or less`, and a total with no decomposition cannot be worked on.
       const retainMs = Date.now() - retainStartedAt
       const renderMsForRoot = results.reduce((total, result) => total + (result.ms || 0), 0)
@@ -711,12 +711,12 @@ export async function buildQuartoProject(name, log = console.log, {
     sourceRoles,
   })
   // THE PHASE SPLIT, on one line, in the same shape as the instance timing the
-  // worker already prints. Linking is the phase Skip's model says must stay
-  // cheap -- *"Linking is cheap and should remain stupid"* -- so its cost is
-  // stated beside the renders rather than inferred from a total. A link that
-  // grows with the book is the failure this makes visible; it copies every
-  // retained root's bytes every time, which is correct and is also the part
-  // that scales with the chapter count rather than with the edit.
+  // worker already prints. Linking is the phase that must stay cheap and
+  // simple, so its cost is stated beside the renders rather than inferred from
+  // a total. A link that grows with the book is the failure this makes
+  // visible; it copies every retained root's bytes every time, which is
+  // correct and is also the part that scales with the chapter count rather
+  // than with the edit.
   const renderMs = compiled.reduce((total, entry) => total + (entry.ms || 0), 0)
   const retainTotalMs = compiled.reduce((total, entry) => total + (entry.retainMs || 0), 0)
   const linkMs = Date.now() - linkStartedAt

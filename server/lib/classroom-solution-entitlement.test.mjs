@@ -1,11 +1,9 @@
 // Who may see an assignment's solutions.
 //
-// Skip's rule, stated twice in one night: *"we're meant to fking serve the
-// solution to instructors and students who have submitted"* and *"it's subbed
-// you get it"*. One homework occupies one slot; what renders into it depends on
-// who is asking. The predicate below is what the serving path asks, so the
-// refusals here are the difference between a student seeing answers they have
-// not earned and not.
+// The solution is served to instructors and to students who have submitted. One
+// homework occupies one slot; what renders into it depends on who is asking.
+// The predicate below is what the serving path asks, so the refusals here are
+// the difference between a student seeing answers they have not earned and not.
 //
 // Each entitlement is paired with the refusal that sits next to it. A rule that
 // admits the instructor is not evidence of anything on its own — the failure

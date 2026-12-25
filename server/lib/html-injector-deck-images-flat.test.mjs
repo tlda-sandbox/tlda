@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 
 const injector = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'html-injector.mjs'), 'utf8')
 
-// Skip, presenting: pressing the pen on a line drawn over a plot in Browse made
+// While presenting, pressing the pen on a line drawn over a plot in Browse made
 // the browser drag the plot's <img> instead. Deck images are flat page content.
 test('deck images are not natively draggable or selectable inside the deck frame', () => {
   const rule = /'(\.reveal-viewport\.reveal-scroll img)\{([^']*)\}'/.exec(injector)

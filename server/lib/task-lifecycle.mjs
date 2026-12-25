@@ -159,8 +159,8 @@ export async function appendTaskLifecycle({
   }
   // The same operation sent again appends nothing. A durable send is resent
   // when its reply is lost, and the server's own replay record is written
-  // after the reply: a restart between the two (testing's deploy at 07:53 UTC
-  // on 2026-11-11) appended one follow-up to fleet:6748-mwbthu5u twice.
+  // after the reply: a restart between the two (during a deploy) once
+  // appended one follow-up twice.
   if (operationId && String(task.message || task.description || '').includes(appendOperationMarker(operationId))) {
     return { task, nudged: false, nudgeSkipped: 'already-appended', duplicate: true }
   }

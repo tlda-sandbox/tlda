@@ -1,7 +1,6 @@
 // Unsubscribing marks the row. It does not remove it.
 //
-// Skip, 2026-08-19 05:40 EDT, asked what happens to the row when someone
-// unsubscribes: "Oh, that's interesting. Yeah. Unsubscribing should mark".
+// Unsubscribing marks the row; it does not delete it.
 //
 // The whole risk of that change lives in the read paths. A marked row that some
 // query still returns is a subscription that was cancelled and still delivers;

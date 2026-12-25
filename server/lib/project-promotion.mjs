@@ -513,9 +513,9 @@ async function countRegularFiles(root) {
  *
  * Written as "every entry not staged" rather than as a list of known names on
  * purpose. A list is a second place to remember something, and the entry it
- * forgets is deleted silently on the next publish. Skip's ruling, via the
- * chief: a republish that drops these is a delete, and delete-by-omission is
- * not a lesser kind. See AGENTS.md "NOTHING IN THIS APP DELETES ANYTHING".
+ * forgets is deleted silently on the next publish. A republish that drops
+ * these is a delete, and delete-by-omission is not a lesser kind. See
+ * AGENTS.md "NOTHING IN THIS APP DELETES ANYTHING".
  */
 async function carryForwardUnstagedItems(destination, pending) {
   for (const entry of await readdir(destination, { withFileTypes: true })) {

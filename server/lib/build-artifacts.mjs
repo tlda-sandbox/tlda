@@ -43,11 +43,10 @@ json.dump(results, sys.stdout)
 /**
  * Retained artifacts: one immutable compiled result per root per build.
  *
- * Skip's model: *"Compiled artifacts are persistent and retained outside the
- * normal source tree… Artifacts should be associated with the source
- * state/build that produced them."* And the property the design rests on:
- * *"If a merged source state already has a compiled artifact, receiving that
- * source state does not require recompiling it."*
+ * Compiled artifacts are persistent, kept outside the normal source tree, and
+ * associated with the source state and build that produced them. The property
+ * the design rests on: receiving a merged source state that already has a
+ * compiled artifact does not recompile it.
  *
  * IMMUTABLE PER BUILD, SELECTED SEPARATELY. A build writes
  * `<branch>/<root>/<sourceRevision>/` and never writes it again; a later build
@@ -64,8 +63,8 @@ json.dump(results, sys.stdout)
  * in the key, and one merge of shared code then changes the key of all 35 roots
  * and misses every artifact — a full rebuild after every merge, reached without
  * anyone writing a dependency graph. The library version is recorded BESIDE the
- * artifact as provenance, never in its identity: Skip, *"shared code is in
- * nobody's live root set."*
+ * artifact as provenance, never in its identity: shared code is in nobody's
+ * live root set.
  *
  * OUTSIDE THE INSTANCE. The worker destroys its build instance in a `finally`,
  * so anything authoritative kept inside it dies with the build. These live
@@ -208,9 +207,9 @@ function readProvenance(dir, label) {
   } catch (error) {
     // Reported, never substituted. An artifact whose provenance cannot be read
     // has no identity, and labelling it from its directory name would invent
-    // one — which is the thing provenance exists to prevent. Skip's invariant:
-    // *"It should be possible to identify which source/build produced the
-    // artifact currently being displayed."*
+    // one — which is the thing provenance exists to prevent. It must be
+    // possible to identify which source and build produced the artifact on
+    // display.
     throw new Error(`[artifact] ${label}: provenance is unreadable at ${path}: ${error?.message || error}`)
   }
   let parsed
@@ -302,13 +301,10 @@ export async function retainArtifact({ project, root, branch = 'main', fromDir, 
 /**
  * Transfer a retained artifact BY REFERENCE to another branch.
  *
- * Skip's merge requirement, in his words: *"When source history moves through
- * merges, the corresponding already-built artifacts should remain available to
- * the receiving branch/workspace. This does **not** necessarily mean copying
- * artifact bytes during a merge; artifacts can live in a shared parallel
- * artifact store, with the project state retaining enough identity/provenance to
- * recover the correct artifact."* And: *"when you merge into main, you explicitly
- * only merge artifacts associated with the live shit."*
+ * When source history moves through merges, the artifacts already built for it
+ * stay available to the receiving branch. This need not copy bytes; artifacts can
+ * live in a shared store, with the project state keeping enough identity to find
+ * the right one. A merge into main merges only the artifacts of its live roots.
  *
  * So this writes a SELECTION, not bytes: the receiving branch records which
  * branch holds the artifact and which build it is. Measured before this existed:
@@ -316,11 +312,11 @@ export async function retainArtifact({ project, root, branch = 'main', fromDir, 
  * null for a source state that was already compiled, which is exactly the
  * recompile the requirement forbids.
  *
- * It is `explicit` in his sense — a caller names the root and the branches. There
- * is no event at which tlda learns a merge happened: his merges are ordinary git
- * in his own repository, and `tlda project merge` is a replay of tlda's history
- * onto a real branch rather than this. So the operation that invokes this is a
- * surface someone has to choose; this is the primitive it needs.
+ * It is explicit — a caller names the root and the branches. There is no event at
+ * which tlda learns a merge happened: merges are ordinary git in the author's own
+ * repository, and `tlda project merge` is a replay of tlda's history onto a real
+ * branch rather than this. So the operation that invokes this is a surface
+ * someone has to choose; this is the primitive it needs.
  */
 export async function referenceArtifactOnBranch({ project, root, fromBranch, toBranch, buildId = null, storeRoot = null }) {
   if (!project || !root || !fromBranch || !toBranch) {

@@ -245,9 +245,8 @@ test('transfers a task by keeping its id and appending the delegation message', 
   })
 })
 
-// 2026-11-11: nsw-manager-astra's follow-up to fleet:6748-mwbthu5u landed twice,
-// at 07:53:20 and 07:53:47 UTC, around testing's deploy restart: the durable
-// resend arrived before the server had recorded the first result.
+// One follow-up landed twice, 27 seconds apart, around a deploy restart: the
+// durable resend arrived before the server had recorded the first result.
 test('the same append operation sent again appends nothing', async () => {
   let stored = { id: 'fleet:t', agent: 'fleet:owner', delegated_by: 'fleet:boss', status: 'open', message: 'Brief.' }
   const fleetStore = { upsertTask: async next => { stored = next } }

@@ -154,10 +154,10 @@ export async function clearSourceSyncRefusal(projectName, owner, file = null) {
  * The ledger: work that has not reached the paper, and how long it has been
  * waiting.
  *
- * Skip's criterion for this domain, 2026-08-13: "the goal is to not lose
- * fucking data." Git is the floor — anything that reached the remote or the
- * shadow history is recoverable — so the only losable edit is one that never
- * reached it, sitting on somebody's machine. This reports those.
+ * The criterion for this domain is that no data is lost. Git is the floor —
+ * anything that reached the remote or the shadow history is recoverable — so
+ * the only losable edit is one that never reached it, sitting on somebody's
+ * machine. This reports those.
  *
  * The alarm is AGE, not error. A conflict a minute old is two people working;
  * the same conflict at breakfast is somebody's paragraph that has been in

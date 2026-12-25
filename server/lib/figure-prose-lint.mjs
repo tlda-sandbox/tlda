@@ -6,11 +6,9 @@ const execFileAsync = promisify(execFile)
 // An agent that changed a figure and the prose beside it is asked what the
 // prose change does.
 //
-// Skip, 2026-11-11 (chat#10329466, relayed by app-pm): "every edit a fucking
-// agent makes, attached to a fucking figure like, I think there should almost
-// be a [linter] ... that says, like, hey. It looks like you edited both the
-// figure and text. Recently. Like, what does your text change do ... there
-// should be a like 'did you fuck up? if so, unfuck it'".
+// When an agent has recently edited both a figure and the text around it, a
+// linter says so and asks what the text change does, so that a mistake gets
+// noticed and undone.
 //
 // The finding rides the build card's lint findings to the agent that saved. It
 // never goes into the document's build status, which is what a person sees.

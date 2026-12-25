@@ -80,7 +80,7 @@ export async function resolveActivityFileLinks(msg, rechat) {
 }
 
 // The task a delegation created, as its result names it: "… delegated
-// [fleet:7340-mw9o6fq2] to …" or "Delegated to x [fleet:…]: …".
+// [fleet:…] to …" or "Delegated to x [fleet:…]: …".
 function delegationResultTaskId(result) {
   const text = typeof result === 'string' ? result : JSON.stringify(result ?? '')
   return text.match(/\bfleet:[0-9a-f]{4}-[0-9a-z]{6,}\b/)?.[0] || null

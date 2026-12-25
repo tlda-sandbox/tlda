@@ -15,10 +15,10 @@ import { removeTempDir } from './test-support/remove-temp-dir.mjs'
 // — an id names the same agent at every instant.
 //
 // `rotator` is the case the compiler exists to get right: ONE name, two agents,
-// disjoint periods. `from:rotator` must return Skip's messages from before the
-// handoff and the pm's from after it, and neither one's from the other's
-// period. A compiler that flattened a name to its id set would return all of
-// both, and every expression below would still pass.
+// disjoint periods. `from:rotator` must return the person's messages from
+// before the handoff and the pm's from after it, and neither one's from the
+// other's period. A compiler that flattened a name to its id set would return
+// all of both, and every expression below would still pass.
 const at = (id) => ({ id, from_ts: null, to_ts: null })
 const HANDOFF = '2026-08-18T03:00:00Z'
 const SPANS = {
@@ -183,9 +183,9 @@ test('a LIMIT taken with the filter in the query returns matching rows, not left
   const db = freshDb()
   try {
     // The defect this exists for: `from:skip` narrowed only to the id union —
-    // every row involving Skip, in both directions — takes the newest rows of
-    // THAT and lets the filter discard them afterwards. Rows 1, 2 and 3 all
-    // involve Skip; only 1 and 2 are from him.
+    // every row involving that person, in both directions — takes the newest
+    // rows of THAT and lets the filter discard them afterwards. Rows 1, 2 and
+    // 3 all involve them; only 1 and 2 are from them.
     const prefilterOnly = db.prepare(`
       SELECT e.id FROM events e
       WHERE (e.from_id = ? OR EXISTS (SELECT 1 FROM recipients rc WHERE rc.event_id = e.id AND rc.agent_id = ?))

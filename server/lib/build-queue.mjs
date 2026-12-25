@@ -5,9 +5,8 @@ import { normalizeIsoTimestamp } from './build-timings.mjs'
 /**
  * The build queue: one row per project and revision, drained in order.
  *
- * Skip's build model, 2026-10-03 — *"literally it is supposed to be the same
- * fucking queue"*, *"this is not meant to be document oriented"*, a row is a
- * *"full project build"*. What a build renders is the build's decision.
+ * There is one queue, it is not document oriented, and a row is a full project
+ * build. What a build renders is the build's decision.
  *
  * WHAT WAS DELETED AND WHY IT EXISTED. A `document_root` in the row key made
  * rows plural per revision, and the machinery below it existed only to manage
@@ -183,9 +182,8 @@ export function createBuildQueue({
   /**
    * The next row to start: one whose project is being looked at, if any.
    *
-   * Skip's design, 8876987: *"separate compilation that prioritizes compiling
-   * things that are being looked at and backgrounds everything"*, and tonight,
-   * *"if it's what i'm looking at, it builds before shit i'm not"*.
+   * Compile separately, giving priority to what someone is looking at and
+   * building everything else in the background.
    *
    * ONE LOOKUP PER DISTINCT PROJECT, which is what one row per revision buys.
    * The version this replaces asked once per durable row — 1,058 presence
@@ -648,12 +646,12 @@ export function createBuildQueue({
   /**
    * Re-assert every running build's scheduling class against current viewing.
    *
-   * The promotion path, and the other half of *"prioritizes compiling things
-   * that are being looked at and backgrounds everything"*: a background build
-   * that becomes viewed changes class in place — same process, same slot, no
-   * cancel and no restart. Bounded by the number of running builds, not by the
-   * queue's depth. A failed change leaves the build running in its current
-   * class and is never substituted with a restart.
+   * The promotion path, and the other half of giving priority to what
+   * someone is looking at: a background build that becomes viewed changes
+   * class in place — same process, same slot, no cancel and no restart.
+   * Bounded by the number of running builds, not by the queue's depth. A
+   * failed change leaves the build running in its current class and is never
+   * substituted with a restart.
    */
   async function reprioritizeRunning() {
     if (typeof getIsViewed !== 'function') return []

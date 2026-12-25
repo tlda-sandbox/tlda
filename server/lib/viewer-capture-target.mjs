@@ -3,11 +3,10 @@
 // An open socket is not a viewer that will answer. A laptop that sleeps keeps
 // its socket open on the server until the heartbeat misses its pongs, about a
 // minute later, and a capture sent there waited out its whole timeout before
-// falling back (2026-11-11 11:24Z, conditioning-nov12, Skip's laptop asleep).
-// So the candidate connections are pinged first, all at once, and the first
-// in order that answers takes the capture. A sleeping machine does not answer
-// a websocket ping; a browser tab, even in the background, does, since the
-// pong comes from the browser itself and not from the page.
+// falling back. So the candidate connections are pinged first, all at once,
+// and the first in order that answers takes the capture. A sleeping machine
+// does not answer a websocket ping; a browser tab, even in the background,
+// does, since the pong comes from the browser itself and not from the page.
 
 export const VIEWER_PING_WAIT_MS = 3_000
 

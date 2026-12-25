@@ -150,8 +150,8 @@ test('a republish carries forward what the stream does not carry', async () => {
     // Destination-only state. `build-cache` and `latex.log` are the named
     // cases; the third is there because carry-forward is written as "every
     // entry not staged" rather than as a list, and a list is what silently
-    // drops the entry it forgot. Skip's ruling: dropping these is a delete,
-    // and delete-by-omission is not a lesser kind.
+    // drops the entry it forgot. Dropping these is a delete, and
+    // delete-by-omission is not a lesser kind.
     mkdirSync(join(f.destination, 'course', 'build-cache'), { recursive: true })
     writeFileSync(join(f.destination, 'course', 'build-cache', 'expensive.aux'), 'costly')
     writeFileSync(join(f.destination, 'course', 'latex.log'), 'the destination build log')

@@ -8,7 +8,7 @@
 // theirs under `source/`, where nothing looks any more: a part that survived the
 // swap became unreachable at the moment the fix deployed, and its column vanished
 // from the document with no error anywhere — `addMarkdownColumn` returns on ENOENT.
-// The one that was noticed was noticed because Skip was looking straight at it.
+// The one that was noticed was noticed because someone was looking straight at it.
 //
 // So this carries them across, at startup, for every project. It is a rename and a
 // manifest merge: no part is read, rewritten, or reformatted, and nothing is

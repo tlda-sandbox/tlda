@@ -1229,11 +1229,11 @@ export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, 
   router.post('/api/upload', (req, res) => {
     fs.mkdirSync(UPLOAD_DIR, { recursive: true })
     const chunks = []
-    // A client disconnect mid-upload (Skip's frequent frontend disconnects) must
-    // never persist a truncated/empty file. Without these handlers `end` could
-    // still fire with a partial buffer, and the write-below would store a 0-byte
-    // file and answer 200 with a valid-looking URL — the browser then draws a
-    // broken image forever. Guard the aborted/error paths so we neither write nor
+    // A client disconnect mid-upload (frontends disconnect often) must never
+    // persist a truncated/empty file. Without these handlers `end` could still
+    // fire with a partial buffer, and the write-below would store a 0-byte file
+    // and answer 200 with a valid-looking URL — the browser then draws a broken
+    // image forever. Guard the aborted/error paths so we neither write nor
     // double-respond.
     let settled = false
     const fail = (code, error) => {
@@ -1373,9 +1373,9 @@ export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, 
     let { resolvedMessage, inlineAttachments } = result
 
     // Warn the path's agent if the unquote resolved to a missing file on its machine.
-    // The broken ref was masked at send time (backticked) and only surfaced when Skip
-    // unquoted it — without this the agent never learns its path is dead; it just
-    // renders a silent ⚠ chip in chat.
+    // The broken ref was masked at send time (backticked) and only surfaced when a
+    // person unquoted it — without this the agent never learns its path is dead; it
+    // just renders a silent ⚠ chip in chat.
     const brokenAtts = (inlineAttachments || []).filter(a => a && a.broken)
     if (brokenAtts.length && typeof fleetStore?.chat === 'function') {
       const paths = brokenAtts.map(a => a.path).join(', ')
@@ -1416,7 +1416,7 @@ export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, 
 
       // Splice out the backticks around the clicked block and substitute the
       // resolved (path-uploaded) text. Every substitution uses a function replacer
-      // so a resolvedMessage containing `$` (Skip's LaTeX) or `{{att:N}}` is
+      // so a resolvedMessage containing `$` (as in LaTeX) or `{{att:N}}` is
       // inserted literally — String.replace's string form would interpret `$&`,
       // `$1`, etc. and corrupt the message.
       const sub = () => resolvedMessage
@@ -1460,9 +1460,8 @@ export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, 
       res.status(404).json({ ok: false, error: `agent not found: ${req.params.agent}` })
       return
     }
-    // Wake refuses the dead, and says so. Skip, 2026-08-19 03:27 EDT: "wake
-    // should fail for dead agents. W a k e. That's why there's a different
-    // fucking verb."
+    // Wake refuses the dead, and says so. Reviving a dead agent is a different
+    // verb.
     //
     // It already refused them — as `agent not found`, which is true of nothing
     // and names no next action. Three conditions shared one message, so a caller
