@@ -1833,11 +1833,15 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
               // writing app only: a published reader neither lists nor writes.
               const firstVisit = !(initialCamera && !resumeEntry) && !session?.camera
               if (!firstVisit) endFirstLanding(editor)
+              let landedOnColumn = false
               if (placesDocuments) {
                 placeEveryProjectDocument(editor, document.name).then(({ documents, roots, nodes }) => {
                   if (!firstVisit || isPresentation) return
                   const first = firstDeclaredRootNode(roots, documents, nodes)
-                  if (first && first.documentRef.kind !== 'primary') focusSpatialDocument(editor, first, { glide: false })
+                  if (first && first.documentRef.kind !== 'primary') {
+                    landedOnColumn = true
+                    focusSpatialDocument(editor, first, { glide: false })
+                  }
                 }).catch(error => log.warn('documents', `${document.name}: its documents were not placed`, { error: String(error) }))
                   .finally(() => endFirstLanding(editor))
               }
@@ -1916,7 +1920,9 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
                   // Try immediately, retry after SVG injection
                   fitToContent()
                   setTimeout(() => {
-                    fitToContent()
+                    // The visit may have landed on another document by now, and
+                    // this fit would take it back to the built one.
+                    if (!landedOnColumn) fitToContent()
                     markPhoneCameraReady()
                   }, 500)
                 }
@@ -1987,7 +1993,10 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
               // Browse bounce-back removed — BrowseTool now subclasses SelectTool
               // and handles fleet/HTML routing in its own Idle state. No tool switching needed.
             }, 500)
-            editor.disposables.add(() => clearTimeout(restoreTimer))
+            editor.disposables.add(() => {
+              clearTimeout(restoreTimer)
+              endFirstLanding(editor)
+            })
           }
 
           // Keyboard shortcuts
