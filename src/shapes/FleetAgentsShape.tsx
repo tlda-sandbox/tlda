@@ -126,9 +126,10 @@ function optionCandidates(prefix: string, optionSpecs: SpawnOptionSpecs): string
 }
 
 function getGhostCompletion(input: string, projects: string[], catName: string, defaultDoc: string, models: string[], defaultModel: string, optionSpecs: SpawnOptionSpecs): string {
-  const defaults = [defaultDoc || projects[0] || 'doc', catName, defaultModel]
-  if (!input) return defaults.join(' ')
+  const defaults = [defaultDoc, catName, defaultModel]
   const { pos, prefix } = activeMintToken(input)
+  if (pos === 1 && !prefix && !defaultDoc) return ''
+  if (!input) return defaults.join(' ')
   const pool = pos === 1 ? projects : pos === 2 ? CAT_NAMES : pos === 3 ? models : optionCandidates(prefix, optionSpecs)
   const typed = pos === 4 ? (prefix.includes(':') ? prefix.slice(prefix.indexOf(':') + 1) : prefix) : prefix
   const completion = completeSegment(typed, pool, pos === 1)
@@ -141,8 +142,9 @@ function getGhostCompletion(input: string, projects: string[], catName: string, 
 // Returns the string to append, including the separating space when advancing
 // to the next positional token.
 function getStagedTabCompletion(input: string, projects: string[], catName: string, defaultDoc: string, models: string[], defaultModel: string, optionSpecs: SpawnOptionSpecs): string {
-  const defaults = [defaultDoc || projects[0] || 'doc', catName, defaultModel]
+  const defaults = [defaultDoc, catName, defaultModel]
   const { pos, prefix } = activeMintToken(input)
+  if (pos === 1 && !prefix && !defaultDoc) return ''
   const pool = pos === 1 ? projects : pos === 2 ? CAT_NAMES : pos === 3 ? models : optionCandidates(prefix, optionSpecs)
   const typed = pos === 4 ? (prefix.includes(':') ? prefix.slice(prefix.indexOf(':') + 1) : prefix) : prefix
   const completion = typed ? completeSegment(typed, pool, pos === 1) : (pos <= 3 ? defaults[pos - 1] || '' : '')
@@ -181,15 +183,22 @@ function effectiveProject(input: string, currentProject: string): string {
 // flag the field and block submit, so a non-existent project (the `dot-claude`
 // bug) can't silently produce a dead agent. Returns false while the project
 // list is still loading, or while the typed prefix could still complete to a
-// real project (so mid-typing doesn't flash red).
+// real project (so mid-typing doesn't flash red). With nothing typed, only the
+// project being viewed will do: an archived one is not in the list.
 function projectUnresolvable(input: string, projects: string[], currentDoc: string): boolean {
   if (!projects.length) return false
   const project = effectiveProject(input, currentDoc)
-  if (!project) return false
   if (projects.includes(project)) return false
+  if (!parseMintInput(input).project) return true
   const lower = project.toLowerCase()
   const hasPrefixMatch = projects.some(p => p.toLowerCase().startsWith(lower))
   return !hasPrefixMatch
+}
+
+function projectProblem(input: string, currentDoc: string): string {
+  const typed = parseMintInput(input).project
+  if (typed) return `Project '${typed}' is unavailable on the mint machine`
+  return currentDoc ? `Choose a project: ${currentDoc} is archived or not on this machine` : 'Choose a project'
 }
 
 // A mint needs an active checkout on the caller's target machine.
@@ -1180,7 +1189,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   // done here — friendly-name uniqueness is a separate concern handled server-side.
   const [spawnError, setSpawnError] = useState('')
   const spawnValidationError = projectInvalid
-    ? `Project '${effectiveProject(spawnDoc, currentDoc)}' is unavailable on the mint machine`
+    ? projectProblem(spawnDoc, currentDoc)
     : ''
   const cloudDraft = cloudMint(spawnDoc, cloud, offer, userId)
   const spawnInvalid = cloudDraft ? !!cloudDraft.error : projectInvalid || !!spawnError || mintProjectsLoading || !!mintProjectsError || !projectList.length
@@ -1195,7 +1204,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     }
     if (cloudDraft && !cloudDraft.launch) return
     if (!cloudDraft && !canSubmitSpawn(spawnDoc, projectList, currentDoc)) {
-      setSpawnError(`Project '${effectiveProject(spawnDoc, currentDoc)}' is unavailable on the mint machine`)
+      setSpawnError(projectProblem(spawnDoc, currentDoc))
       spawnInputRef.current?.focus()
       return
     }
@@ -1231,10 +1240,10 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   }, [cloudDraft, spawnDoc, projectList, currentDoc, parsedSpawn, defaultSpawnModel, requestMint, closeFieldSelector, selectedSeatVerdict, mintMachine, seatIsDeclared, chosenSeat])
   const dropdownOpen = spawnFocused && !dropdownDismissed && dropdownChoice !== undefined
   const spawnDefaults = useMemo<[string, string, string]>(() => [
-    defaultMintProject || projectList[0] || '',
+    defaultMintProject,
     catName,
     defaultSpawnModel,
-  ], [defaultMintProject, projectList, catName, defaultSpawnModel])
+  ], [defaultMintProject, catName, defaultSpawnModel])
   const chooseSpawnField = useCallback((pos: number) => {
     setSpawnDoc(current => cloud && pos === 1 ? ''
       : cloud && pos === 4 ? focusMintOption(current, 'account', spawnDefaults)

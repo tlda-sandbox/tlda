@@ -9,6 +9,8 @@
 //    `machine:` key prefix when applied.
 // 3. Someone with no usual machine is asked to choose one, and can then change
 //    the project without losing it.
+// 4. From an archived project the form suggests no project, and cannot start an
+//    agent until one is chosen.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
@@ -17,7 +19,7 @@ import { chromium } from 'playwright'
 import { TLSocketRoom } from '@tldraw/sync-core'
 import { syncSchema } from '../server/lib/sync-rooms.mjs'
 
-async function openMintPanel(t, { machines, defaultDaemonKey }) {
+async function openMintPanel(t, { machines, defaultDaemonKey, active = ['paper'] }) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   const page = await browser.newPage({ viewport: { width: 1280, height: 880 } })
   const room = new TLSocketRoom({ schema: syncSchema })
@@ -104,7 +106,7 @@ async function openMintPanel(t, { machines, defaultDaemonKey }) {
     if (path === '/api/projects') {
       projectMachines.push(url.searchParams.get('machine'))
       if (url.searchParams.get('purpose') === 'mint' && !url.searchParams.get('machine') && !defaultDaemonKey) return route.fulfill(noMachine)
-      return route.fulfill({ json: { projects: [{ name: project }] } })
+      return route.fulfill({ json: { projects: active.map(name => ({ name })) } })
     }
     if (path === '/api/fleet-table') {
       return route.fulfill({ json: { agents: [], filterOptions: { names: [], models: [], projects: [project] } } })
@@ -244,4 +246,35 @@ test('someone new chooses a machine, changes the project and starts an agent wit
   assert.equal(launches.length, 1)
   assert.equal(launches[0].machine, 'mini:testing')
   assert.equal(launches[0].project, 'paper')
+})
+
+test('an archived project is not swapped for another one', async t => {
+  const { page, panel, launches } = await openMintPanel(t, { machines: ['mini:testing'], defaultDaemonKey: 'mini:testing', active: ['class-book', 'notes'] })
+  await panel.getByRole('button', { name: 'Mint', exact: true }).click()
+  const field = panel.locator('.fleet-agents-spawn-search')
+  const mint = panel.getByRole('button', { name: 'Mint agent ↵' })
+  const why = panel.getByText('Choose a project: paper is archived or not on this machine')
+  await why.first().waitFor({ state: 'visible' })
+  assert.equal(await mint.isDisabled(), true)
+  if (process.env.TLDA_TEST_SHOT) await page.screenshot({ path: `${process.env.TLDA_TEST_SHOT}-archived.png` })
+
+  // Each of these used to write the first project in the list.
+  for (const name of ['name', 'model', 'option']) {
+    await panel.locator('.fleet-agents-mint-field', { hasText: new RegExp(`^${name}$`) }).click()
+    assert.doesNotMatch(await field.inputValue(), /class-book|notes/, name)
+    assert.equal(await mint.isDisabled(), true, name)
+  }
+  await field.fill('')
+  assert.equal(await panel.locator('.fleet-agents-spawn-ghost').innerText(), '')
+  await field.press('Enter')
+  assert.equal(launches.length, 0)
+  await field.press('Tab')
+  assert.equal(await field.inputValue(), '')
+
+  await panel.locator('.fleet-agents-mint-field', { hasText: /^project$/ }).click()
+  await panel.locator('[aria-label="project choices"] .fleet-agents-mint-choice', { hasText: /^notes$/ }).click()
+  await page.waitForFunction(button => !button.disabled, await mint.elementHandle())
+  await mint.click()
+  await page.waitForTimeout(300)
+  assert.deepEqual(launches.map(launch => launch.project), ['notes'])
 })
