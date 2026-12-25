@@ -261,11 +261,9 @@ export function isHumanPrincipalAgent(agent: any, fallbackIdOrName?: string | nu
 }
 
 export type FleetAgentParentOptions = {
-  tasks?: readonly any[]
   byName?: ReadonlyMap<string, any>
   byShortId?: ReadonlyMap<string, any | null>
   orderIndex?: ReadonlyMap<string, number>
-  delegatedParentByAgentId?: ReadonlyMap<string, string>
 }
 
 type PreparedParentLookup = {
@@ -273,7 +271,6 @@ type PreparedParentLookup = {
   byName: ReadonlyMap<string, any>
   byShortId: ReadonlyMap<string, any | null>
   orderIndex: ReadonlyMap<string, number>
-  delegatedParentByAgentId: ReadonlyMap<string, string>
 }
 
 function resolveAgentInLookup(
@@ -296,14 +293,13 @@ function resolveAgentInLookup(
 
 function prepareParentLookup(
   byIdOrAgents: ReadonlyMap<string, any> | readonly any[],
-  options: FleetAgentParentOptions | readonly any[] = {},
+  options: FleetAgentParentOptions = {},
 ): PreparedParentLookup {
-  const opts: FleetAgentParentOptions = Array.isArray(options) ? { tasks: options } : ((options as FleetAgentParentOptions) || {})
   const byId: ReadonlyMap<string, any> = byIdOrAgents instanceof Map
     ? byIdOrAgents
     : new Map((Array.isArray(byIdOrAgents) ? byIdOrAgents : []).filter(Boolean).map(agent => [agent.id, agent]))
 
-  let orderIndex = opts.orderIndex
+  let orderIndex = options.orderIndex
   if (!orderIndex) {
     const idxMap = new Map<string, number>()
     let idx = 0
@@ -313,7 +309,7 @@ function prepareParentLookup(
     orderIndex = idxMap
   }
 
-  let byName = opts.byName
+  let byName = options.byName
   if (!byName) {
     const nameMap = new Map<string, any>()
     for (const agent of byId.values()) {
@@ -324,7 +320,7 @@ function prepareParentLookup(
     byName = nameMap
   }
 
-  let byShortId = opts.byShortId
+  let byShortId = options.byShortId
   if (!byShortId) {
     const shortMap = new Map<string, any | null>()
     const registerShortKey = (shortKey: string, agent: any) => {
@@ -349,59 +345,11 @@ function prepareParentLookup(
     byShortId = shortMap
   }
 
-  let delegatedParentByAgentId = opts.delegatedParentByAgentId
-  if (!delegatedParentByAgentId) {
-    const taskMap = new Map<string, string>()
-    const createsTaskCycle = (childId: string, parentId: string): boolean => {
-      let cur: string | undefined = parentId
-      const seen = new Set<string>([childId])
-      while (cur) {
-        if (seen.has(cur)) return true
-        seen.add(cur)
-        cur = taskMap.get(cur)
-      }
-      return false
-    }
-    const rawTasks = Array.isArray(opts.tasks) ? opts.tasks : []
-    if (rawTasks.length > 0) {
-      const candidates = rawTasks
-        .filter(task => task && task.status !== 'retracted')
-        .slice()
-        .sort((a, b) => {
-          const aDone = a.status === 'done' ? 1 : 0
-          const bDone = b.status === 'done' ? 1 : 0
-          if (aDone !== bDone) return aDone - bDone
-          const aAt = Date.parse(a.delegated_at || a.created_at || '') || 0
-          const bAt = Date.parse(b.delegated_at || b.created_at || '') || 0
-          return aAt - bAt
-        })
-      for (const task of candidates) {
-        const assigneeRef = task.agent ?? task.assignee
-        const delegatorRef = task.delegated_by ?? task.delegatedBy
-        if (!assigneeRef || !delegatorRef) continue
-        const child = resolveAgentInLookup(assigneeRef, byId, byName, byShortId)
-        const childId = child?.id || (typeof assigneeRef === 'string' && assigneeRef.startsWith('fleet:') ? assigneeRef : '')
-        if (!childId || taskMap.has(childId)) continue
-        const parent = resolveAgentInLookup(delegatorRef, byId, byName, byShortId)
-        if (parent) {
-          if (parent.id === childId || isHumanPrincipalAgent(parent, String(delegatorRef)) || isPersistentBotAgent(parent)) continue
-          if (createsTaskCycle(childId, parent.id)) continue
-          taskMap.set(childId, parent.id)
-        } else if (typeof delegatorRef === 'string' && delegatorRef.startsWith('fleet:') && !isHumanPrincipalAgent(null, delegatorRef) && delegatorRef !== childId) {
-          if (createsTaskCycle(childId, delegatorRef)) continue
-          taskMap.set(childId, delegatorRef)
-        }
-      }
-    }
-    delegatedParentByAgentId = taskMap
-  }
-
   return {
     byId,
     byName,
     byShortId,
     orderIndex,
-    delegatedParentByAgentId,
   }
 }
 
@@ -442,7 +390,7 @@ function rawParentAgentInLookup(agent: any, lookup: PreparedParentLookup): any |
 export function displayParentAgentId(
   agent: any,
   byIdOrAgents: ReadonlyMap<string, any> | readonly any[],
-  options: FleetAgentParentOptions | readonly any[] = {},
+  options: FleetAgentParentOptions = {},
 ): string | null {
   if (!agent?.id || isHumanPrincipalAgent(agent) || isPersistentBotAgent(agent)) return null
   const lookup = prepareParentLookup(byIdOrAgents, options)
@@ -494,7 +442,7 @@ export function displayParentAgentId(
 
 export function orderFleetAgentsByParent(
   agents: any[],
-  options: FleetAgentParentOptions | readonly any[] = {},
+  options: FleetAgentParentOptions = {},
 ): any[] {
   const lookup = prepareParentLookup(agents, options)
   const childrenByParent = new Map<string, any[]>()
@@ -504,7 +452,6 @@ export function orderFleetAgentsByParent(
       byName: lookup.byName,
       byShortId: lookup.byShortId,
       orderIndex: lookup.orderIndex,
-      delegatedParentByAgentId: lookup.delegatedParentByAgentId,
     })
     if (!parentId || !lookup.byId.has(parentId)) continue
     parentByChild.set(agent.id, parentId)
@@ -568,7 +515,7 @@ export function orderFleetAgentDirectory<T extends { id: string }>(
 export function projectFleetAgentDirectoryContext(
   agents: any[],
   showDead = false,
-  options: FleetAgentParentOptions | readonly any[] = {},
+  options: FleetAgentParentOptions = {},
 ): { agents: any[]; missingParentIds: string[] } {
   const lookup = prepareParentLookup(agents, options)
   const { byId } = lookup
@@ -581,7 +528,6 @@ export function projectFleetAgentDirectoryContext(
       byName: lookup.byName,
       byShortId: lookup.byShortId,
       orderIndex: lookup.orderIndex,
-      delegatedParentByAgentId: lookup.delegatedParentByAgentId,
     })
     if (!parentId) {
       const rawRef = rawParentReferenceForAgent(agent, lookup)
@@ -815,7 +761,7 @@ export type FleetAgentDirectoryFolding = {
 export function projectFleetAgentDirectoryFolding(
   agents: any[],
   overrides: Record<string, boolean> = {},
-  options: FleetAgentParentOptions | readonly any[] = {},
+  options: FleetAgentParentOptions = {},
 ): FleetAgentDirectoryFolding {
   const lookup = prepareParentLookup(agents, options)
   const { byId } = lookup
@@ -826,7 +772,6 @@ export function projectFleetAgentDirectoryFolding(
       byName: lookup.byName,
       byShortId: lookup.byShortId,
       orderIndex: lookup.orderIndex,
-      delegatedParentByAgentId: lookup.delegatedParentByAgentId,
     })
     if (!parentId || !byId.has(parentId)) continue
     parentByChildId.set(agent.id, parentId)

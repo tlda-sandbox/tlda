@@ -92,8 +92,7 @@ const subagent = {
   metadata: { native_subagent: true },
   runtime_status: { kind: 'ai', status: 'awake' },
 }
-const tasks = [{ id: 'task-1', assignee: 'fleet:child-1', delegated_by: 'chief-alpha', status: 'in_progress' }]
-equal(displayParentAgentId(childAgent, [parentAgent, childAgent], { tasks }), null, 'delegated task does not fold an independent agent under delegator')
+equal(displayParentAgentId({ ...childAgent, parent_agent_id: 'fleet:parent-1' }, [parentAgent, childAgent]), null, 'an independent agent does not fold under the agent that started it')
 equal(displayParentAgentId(subagent, [parentAgent, subagent]), 'fleet:parent-1', 'harness subagent resolves parent id')
 const ordered = orderFleetAgentsByParent([subagent, parentAgent])
 equal(ordered[0].id, 'fleet:parent-1', 'parent ordered before harness subagent')

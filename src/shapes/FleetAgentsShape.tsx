@@ -726,7 +726,7 @@ export function useAgentDirectoryOrder(
       modelCatalog: agent => orderKeys.modelCatalog.get(agent.id) || null,
       task: taskOf,
       project: agent => orderKeys.projects.get(agent.id) || '',
-    }, { tasks, activity: { now, prevOrder } })
+    }, { activity: { now, prevOrder } })
   }, [directoryContext, view, orderKeys, tasks, getTasksForAgent, rowClock])
   // Remember the order actually shown, including positions held during a grab.
   const shownAgents = useHeldOrder(sortedAgents, holding, `${view.sort}:${view.asc}`, agentId, arrivals)
@@ -737,7 +737,7 @@ export function useAgentDirectoryOrder(
 }
 
 export function useAgentDirectoryFamilies(
-  shownAgents: ReturnType<typeof useFleetAgents>, view: AgentPanelView, tasks: ReturnType<typeof useFleetTasks>, query = '',
+  shownAgents: ReturnType<typeof useFleetAgents>, view: AgentPanelView, query = '',
 ) {
   const [browseExpandedId, setBrowseExpandedId] = useState<string | null>(null)
   const [browseFolds, setBrowseFolds] = useState<Record<string, boolean>>({})
@@ -752,8 +752,8 @@ export function useAgentDirectoryFamilies(
     : browseFolds, [shownAgents, query, searchFolds, browseFolds])
   const setChildFoldOverrides = query ? setSearchFolds : setBrowseFolds
   const childFolding = useMemo(
-    () => projectFleetAgentDirectoryFolding(shownAgents, childFoldOverrides, { tasks }),
-    [shownAgents, childFoldOverrides, tasks],
+    () => projectFleetAgentDirectoryFolding(shownAgents, childFoldOverrides),
+    [shownAgents, childFoldOverrides],
   )
   // Under the Active sort a family sorts at its most recent member; the parent
   // row then shows that member's time (FleetAgentListItem).
@@ -954,7 +954,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     }
     return agents
   }, [agents, filteredRoster.active, filteredRoster.rows])
-  const directoryContext = useMemo(() => projectFleetAgentDirectoryContext(listedAgents, false, { tasks }), [listedAgents, tasks])
+  const directoryContext = useMemo(() => projectFleetAgentDirectoryContext(listedAgents), [listedAgents])
   const awakeLabel = useMemo(() => awakeCountLabel(
     awakeCount,
     filteredRoster.active ? listedAgents.filter((agent: any) => fleetAgentCategory(agent) === 'awake').length : null,
@@ -1273,7 +1273,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   const { shownAgents, rowClock, getTasksForAgent } = useAgentDirectoryOrder(
     directoryContext, view, tasks, projectContextNames, spawnModelInfo.models, panelHovered || grabbing,
   )
-  const { childFolding, placementLeads, expandedId, cycleAgentState } = useAgentDirectoryFamilies(shownAgents, view, tasks)
+  const { childFolding, placementLeads, expandedId, cycleAgentState } = useAgentDirectoryFamilies(shownAgents, view)
   // Reconcile: drop an optimistic card when a matching real agent arrives.
   // Runs on every agents update and when optimistic rows change. Only writes
   // state when at least one row reconciles, so the effect settles after one pass.
