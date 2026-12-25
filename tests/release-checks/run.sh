@@ -2,6 +2,7 @@
 # On the check machine: makes sure the tools are there, builds the commit the
 # way a release does (or reuses the build), then runs the checks against it.
 #   run.sh <folder> <commit> [check.mjs options]
+#   run.sh <folder> <commit> --script <script> [try.mjs options]
 set -euo pipefail
 ROOT="$1"; COMMIT="$2"; shift 2
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -44,4 +45,6 @@ exec 9>&-
 cd "$HERE"
 rm -rf "$HERE/results"
 export LD_LIBRARY_PATH="$ROOT/tools/libs/usr/lib/x86_64-linux-gnu"
-exec node check.mjs --app "$APP" --playwright "$ROOT/tools/playwright" --work "$ROOT/tmp/run-$$" --out "$HERE/results" "$@"
+tool=check.mjs
+if [ "${1:-}" = "--script" ]; then tool=try.mjs; fi
+exec node "$tool" --app "$APP" --playwright "$ROOT/tools/playwright" --work "$ROOT/tmp/run-$$" --out "$HERE/results" "$@"

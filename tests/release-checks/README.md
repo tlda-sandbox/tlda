@@ -16,10 +16,34 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `app-copy.mjs` | Starts and stops the private copy. |
 | `people.mjs` | The made-up reader and agent, and what they send. |
 | `reader.mjs` | Opens the page, scrolls it, and records every painted frame. |
-| `chat-holds-still.mjs` | Item 1: nothing moves, goes blank or opens a gap while scrolled up. |
+| `writer.mjs` | Opens the source editor and types in it. |
+| `chat-holds-still.mjs` | `chat`: nothing moves, goes blank or opens a gap while scrolled up. |
+| `chat-does-what-you-ask.mjs` | `actions`: older messages, sending, switching and dragging. |
+| `no-writing-lost.mjs` | `writing`: a person and an agent edit one paper, and every word arrives. |
+| `try.mjs` | Runs your own script instead of the checks; see below. |
 
-Options: `--screens laptop,ipad,iphone`, `--settings changed,standard`, `--runs N`.
+Options: `--checks chat,actions,writing`, `--screens laptop,ipad,iphone`,
+`--settings changed,standard`, `--only <words in a step's name>`, `--runs N`,
+`--together N`.
 Recordings and screenshots of failures go to `.scratch/release-checks/`.
+
+## Run your own browser script
+
+```sh
+node bin/release-checks.mjs <commit> --try my-script.mjs \
+  --project path/to/folder --root main.tex --screens laptop,ipad
+```
+
+The commit only has to be in this repository. `--project` is a folder holding
+the deck or paper, and `--root` is the `.tex`, `.qmd` or `.md` file to open.
+Files Git ignores are left out. Without `--project` you get a one-page document.
+Each screen gets its own copy, with two made-up agents, `gardener` and
+`beekeeper`. `examples/look.mjs` is a whole script; `examples/deck` and
+`examples/paper` are projects to start from; the top of `try.mjs` lists what a
+script is given.
+
+Other people use the check machine. Send only made-up or already public work,
+and no messages, keys or tokens.
 
 ## Limits
 

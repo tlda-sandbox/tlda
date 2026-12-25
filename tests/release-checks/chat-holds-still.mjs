@@ -31,7 +31,7 @@ export const SETTINGS = {
 }
 
 /** Enough conversation that a chat opens with older messages still to load. */
-async function writeHistory(people) {
+export async function writeHistory(people) {
   for (let turn = 0; turn < 60; turn++) {
     await people.readerSays(people.passagesOf(1, 1 + turn % 2).text)
     if (turn % 3 === 0) {

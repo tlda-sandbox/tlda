@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url'
 
 export const READER = { id: 'fleet:reader', name: 'reader' }
 export const HELPER = { id: 'fleet:0c4ec4e1', name: 'gardener' }
+export const OTHER_HELPER = { id: 'fleet:0c4ec4e2', name: 'beekeeper' }
 const MACHINE = 'checks'
 const ENVIRONMENT = 'local'
 
@@ -85,9 +86,14 @@ export async function openPeople({ origin, appDir, dir }) {
   const readerLine = await openReaderLine({ origin, appDir })
   const daemon = await openBrokerDaemon({ brokerHttpUrl: origin, dir, machineId: MACHINE, envName: ENVIRONMENT })
   const helperLine = await openLine({ origin, appDir })
-  const seat = { agent_id: HELPER.id, machine_id: MACHINE, env_name: ENVIRONMENT }
-  await helperLine.ask('reserve-shell', { ...seat, name: HELPER.name })
-  await helperLine.ask('login', seat)
+  const seatAgent = async (line, agent) => {
+    const seat = { agent_id: agent.id, machine_id: MACHINE, env_name: ENVIRONMENT }
+    await line.ask('reserve-shell', { ...seat, name: agent.name })
+    await line.ask('login', seat)
+  }
+  await seatAgent(helperLine, HELPER)
+  const otherLine = await openLine({ origin, appDir })
+  await seatAgent(otherLine, OTHER_HELPER)
 
   const chatFrom = async (line, from, to, message, extra = {}) => {
     const result = await line.ask('chat', { from, to, message, ...extra })
@@ -96,15 +102,29 @@ export async function openPeople({ origin, appDir, dir }) {
     return id
   }
   let calls = 0
-  const activity = event => {
-    const sent = sendActivityEvents(HELPER.id, [{ ts: new Date().toISOString(), ...event }], message => { daemon.socket.send(message); return true })
+  const activity = (event, agent = HELPER) => {
+    const sent = sendActivityEvents(agent.id, [{ ts: new Date().toISOString(), ...event }], message => { daemon.socket.send(message); return true })
     if (!sent) throw new Error('The daemon connection did not take an activity event')
   }
 
   return {
-    passage, passagesOf,
+    passage, passagesOf, picture,
     helperSays: (message, extra) => chatFrom(helperLine, HELPER.id, READER.name, message, extra),
     readerSays: message => chatFrom(readerLine, READER.id, HELPER.name, message),
+    /** The other agent sends a chat, writes in its terminal and runs a tool. */
+    otherWorks: async ({ said, wrote, ran }) => {
+      const id = await chatFrom(otherLine, OTHER_HELPER.id, READER.name, said)
+      const correlationId = `call-${++calls}`
+      activity({ tool: 'Bash', arg: ran, input: { command: ran }, status: 'started', correlationId }, OTHER_HELPER)
+      activity({ tool: 'Bash', arg: ran, input: { command: ran }, status: 'completed', correlationId, result: { line: 'done' } }, OTHER_HELPER)
+      activity({ tool: '_text', arg: wrote }, OTHER_HELPER)
+      return id
+    },
+    /** What the server has stored of the reader's chats to an agent, oldest first. */
+    storedFromReader: async words => {
+      const found = await helperLine.ask('fleet-search', { query: words, me: READER.id, limit: 50, eventType: 'chat' })
+      return (found?.results || []).filter(row => (row.from || row.from_id) === READER.id && String(row.text || row.content || row.snippet || '').includes(words))
+    },
     amend: async (id, message) => {
       const result = await helperLine.ask('amend', { from: HELPER.id, event_id: id, message })
       if (!result?.ok) throw new Error(`The copy of tlda did not store the amendment: ${JSON.stringify(result).slice(0, 300)}`)
@@ -124,7 +144,7 @@ export async function openPeople({ origin, appDir, dir }) {
       const { url } = await response.json()
       return chatFrom(helperLine, HELPER.id, READER.name, `${message}\n\n![bed plan](${url})`)
     },
-    close: () => { readerLine.close(); helperLine.close(); daemon.close() },
+    close: () => { readerLine.close(); helperLine.close(); otherLine.close(); daemon.close() },
   }
 }
 

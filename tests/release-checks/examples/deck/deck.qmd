@@ -1,0 +1,15 @@
+---
+title: "Beans and beds"
+format: revealjs
+---
+
+## What we planted
+
+- Squash
+- Beans
+
+## What came up
+
+::: {.fragment}
+The beans.
+:::

@@ -2,7 +2,7 @@
 // and says in plain words what passed and what failed. Started by run.sh.
 //
 //   node check.mjs --app <built checkout> --work <folder> --out <folder>
-//     [--checks chat,writing] [--screens laptop,ipad,iphone]
+//     [--checks chat,actions,writing] [--screens laptop,ipad,iphone]
 //     [--settings changed,standard] [--only <words in a step's name>]
 //     [--runs N] [--together N]
 import { createRequire } from 'node:module'
@@ -12,6 +12,7 @@ import { parseArgs } from 'node:util'
 import { startCopy, writeJson } from './app-copy.mjs'
 import { SCREENS } from './reader.mjs'
 import * as chatHoldsStill from './chat-holds-still.mjs'
+import * as chatDoesWhatYouAsk from './chat-does-what-you-ask.mjs'
 import * as noWritingLost from './no-writing-lost.mjs'
 
 const { values: options } = parseArgs({ options: {
@@ -23,7 +24,7 @@ const appDir = resolve(options.app)
 const out = resolve(options.out)
 mkdirSync(out, { recursive: true })
 const playwright = createRequire(join(resolve(options.playwright), 'package.json'))('playwright')
-const known = [chatHoldsStill, noWritingLost]
+const known = [chatHoldsStill, chatDoesWhatYouAsk, noWritingLost]
 const checks = options.checks.split(',').map(id => {
   const check = known.find(item => item.id === id)
   if (!check) { console.error(`There is no check called ${id}. The checks are: ${known.map(item => item.id).join(', ')}`); process.exit(2) }
