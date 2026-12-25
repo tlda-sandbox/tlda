@@ -35,8 +35,9 @@ if [ ! -e "$APP/.built" ]; then
   touch .built
 fi
 touch "$APP"
-# Keep the four builds used most recently; each is about a gigabyte of memory.
-ls -1dt "$ROOT"/builds/*/ | tail -n +5 | xargs -r rm -rf
+# Each build is about a gigabyte of memory. Drop those unused for four hours,
+# which is longer than any run, so none is taken from a run still using it.
+find "$ROOT/builds" -mindepth 1 -maxdepth 1 -type d -mmin +240 -exec rm -rf {} +
 
 exec 9>&-
 
