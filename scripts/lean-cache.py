@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run ordinary Lake builds with an optional private R2 artifact cache."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager, nullcontext
 import hashlib
 import json
@@ -17,6 +18,8 @@ SCOPE = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
 HASH = r'[0-9a-f]{16}'
 ARTIFACT = rf'artifacts/{HASH}(?:\.[A-Za-z0-9_.+-]+)?'
 MAPPING = rf'outputs/({SCOPE})/{HASH}\.json'
+DOWNLOADS = 24
+SOURCES_PREFIX = 'lake-sources-v1'
 CACHE_SECRETS = {'R2_LEAN_KEY_ID', 'R2_LEAN_ACCESS_KEY', 'TS_AUTHKEY'}
 UPSTREAM_MATHLIB_URL = re.compile(
     r'(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)'
@@ -46,6 +49,14 @@ def measure(path):
     with path.open('rb') as stream:
         size = os.fstat(stream.fileno()).st_size
         return {'sha256': hashlib.file_digest(stream, 'sha256').hexdigest(), 'size': size}
+
+
+def concurrently(work, items):
+    workers = ThreadPoolExecutor(DOWNLOADS)
+    try:
+        return list(workers.map(work, items))
+    finally:
+        workers.shutdown(cancel_futures=True)
 
 
 def integrity(entry):
@@ -290,20 +301,24 @@ def write_description(cache, key, etag, value):
 
 
 def inventory(storage, prefixes, cache):
+    def describe(listed):
+        key, etag = listed
+        path = local_description(cache, key)
+        saved = read_json(path.parent, path.name) if path.exists() else {}
+        if saved.get('etag') == etag:
+            return saved['value']
+        with closing(storage.get(key)) as stream:
+            entry = json.load(stream)
+        write_description(cache, key, etag, entry)
+        return entry
+
     files = {}
     for package, prefix in prefixes.items():
-        for key, etag in storage.keys(prefix):
-            name = key.removeprefix(prefix)
-            require(re.fullmatch(rf'{HASH}\.json', name), f'Invalid Lean cache mapping key {key}')
-            path = local_description(cache, key)
-            saved = read_json(path.parent, path.name) if path.exists() else {}
-            if saved.get('etag') == etag:
-                entry = saved['value']
-            else:
-                with closing(storage.get(key)) as stream:
-                    entry = json.load(stream)
-                write_description(cache, key, etag, entry)
-            path = f'outputs/{package}/{name}'
+        listing = list(storage.keys(prefix))
+        for key, _ in listing:
+            require(re.fullmatch(rf'{HASH}\.json', key.removeprefix(prefix)), f'Invalid Lean cache mapping key {key}')
+        for (key, _), entry in zip(listing, concurrently(describe, listing)):
+            path = f'outputs/{package}/{key.removeprefix(prefix)}'
             merge(files, path, entry['mapping'])
             require(set(entry['artifacts']) == set(entry['mapping']['artifacts']),
                     f'Lean cache mapping {key} has an incomplete artifact list')
@@ -389,37 +404,39 @@ def save_dependency_object(pool, name, source):
 def restore(storage, cache, files, temporary, dependency_scopes=None):
     matches, objects = cached_objects(cache, files)
     shared = dependency_objects(files, dependency_scopes or {})
-    resolved = set()
-    downloads = 0
+    entries = {entry['sha256']: entry for entry in files.values()}
     with (dependency_pool(cache.parent) if shared else nullcontext()) as pool:
-        for path, entry in files.items():
-            digest = entry['sha256']
-            if digest not in resolved:
-                names = sorted(shared.get(digest, ()))
-                missing = [name for name in names if not pool_has(pool, name)]
-                local = objects.get(digest)
-                if local is None or missing:
-                    source = temporary / digest
-                    relative = local.relative_to(cache).as_posix() if local is not None else None
-                    hit = relative is not None and snapshot_object(checked_path(cache, relative), source, entry)
-                    if not hit:
-                        if relative is not None:
-                            matches.discard(relative)
-                        for name in names:
-                            if name not in missing:
-                                if snapshot_object(name, source, entry, dir_fd=pool):
-                                    hit = True
-                                    break
-                                missing.append(name)
-                    if not hit:
-                        read_object(storage, entry, source)
-                        downloads += 1
-                    for name in missing:
-                        save_dependency_object(pool, name, source)
-                    objects[digest] = source
-                resolved.add(digest)
-            if 'artifacts' in entry:
-                require(references(objects[digest]) == entry['artifacts'], f'{path}: artifact list differs from the native Lake mapping')
+        def fetch(digest):
+            entry = entries[digest]
+            names = sorted(shared.get(digest, ()))
+            missing = [name for name in names if not pool_has(pool, name)]
+            local = objects.get(digest)
+            if local is not None and not missing:
+                return False
+            source = temporary / digest
+            relative = local.relative_to(cache).as_posix() if local is not None else None
+            hit = relative is not None and snapshot_object(checked_path(cache, relative), source, entry)
+            if not hit:
+                if relative is not None:
+                    matches.discard(relative)
+                for name in names:
+                    if name not in missing:
+                        if snapshot_object(name, source, entry, dir_fd=pool):
+                            hit = True
+                            break
+                        missing.append(name)
+            if not hit:
+                read_object(storage, entry, source)
+            for name in missing:
+                save_dependency_object(pool, name, source)
+            objects[digest] = source
+            return not hit
+
+        downloads = sum(concurrently(fetch, entries))
+    for path, entry in files.items():
+        if 'artifacts' in entry:
+            require(references(objects[entry['sha256']]) == entry['artifacts'],
+                    f'{path}: artifact list differs from the native Lake mapping')
     missing = files.keys() - matches
     for path in sorted(missing):
         target = checked_path(cache, path)
@@ -516,7 +533,8 @@ def hydrate_mathlib(lake, root, manifest, args, env):
         raise subprocess.CalledProcessError(result.returncode, probe)
 
 
-def build(lake, args):
+def connect():
+    """Return a function giving the R2 storage under a key prefix, plus its location."""
     bucket = os.environ.get('TLDA_LEAN_CACHE_BUCKET')
     endpoint = os.environ.get('AWS_ENDPOINT_URL_S3') or os.environ.get('AWS_ENDPOINT_URL')
     access_key = os.environ.get('R2_LEAN_KEY_ID')
@@ -532,8 +550,104 @@ def build(lake, args):
 
     import boto3
     from botocore.config import Config
-    from botocore.exceptions import BotoCoreError, ClientError
+    from botocore.exceptions import ClientError
 
+    client = boto3.client('s3', endpoint_url=endpoint, region_name='auto', aws_access_key_id=access_key,
+                          aws_secret_access_key=secret_key,
+                          config=Config(s3={'addressing_style': 'path'}, max_pool_connections=DOWNLOADS))
+    return lambda prefix: R2(client, bucket, prefix, ClientError), endpoint, bucket
+
+
+@contextmanager
+def storage_errors():
+    from botocore.exceptions import BotoCoreError, ClientError
+    try:
+        yield
+    except ClientError as error:
+        status = error.response.get('ResponseMetadata', {}).get('HTTPStatusCode')
+        raise ValueError(f'R2 {error.operation_name} failed with HTTP status {status}') from None
+    except BotoCoreError as error:
+        raise ValueError(f'R2 cache request failed with {type(error).__name__}') from None
+
+
+def source_key(name, revision):
+    return f'{name}/{revision}.pack'
+
+
+def head_revision(directory, env):
+    result = subprocess.run(['git', '-C', str(directory), 'rev-parse', '--verify', 'HEAD'],
+                            env=env, capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def unpack_source(pack, directory, url, revision, env):
+    """Check out one commit from its pack. Git names objects by their content,
+    so a checkout of the pinned commit is that commit's exact source."""
+    def git(*args, **options):
+        subprocess.run(['git', '-C', str(directory), *args], env=env, check=True, stdout=subprocess.DEVNULL, **options)
+
+    directory.mkdir()
+    git('init', '--quiet')
+    with pack.open('rb') as stream:
+        git('index-pack', '--stdin', stdin=stream)
+    (directory / '.git/shallow').write_text(revision + '\n')
+    git('remote', 'add', 'origin', url)
+    git('-c', 'advice.detachedHead=false', 'checkout', '--quiet', '--detach', revision)
+
+
+def place_sources(root, manifest, env, storage_at):
+    """Put each pinned Git dependency in place from R2, so Lake has nothing to fetch."""
+    packages = packages_directory(root, manifest)
+    absent = []
+    for dependency in manifest['packages']:
+        if dependency['type'] != 'git':
+            continue
+        name, revision = package_name(dependency), dependency['rev']
+        require(re.fullmatch('[0-9a-f]{40}', revision), f'Unpinned Lake dependency {name}')
+        directory = packages / name
+        if directory.exists():
+            actual = head_revision(directory, env)
+            require(actual == revision, f'Lake dependency {name} is at {actual} in {directory}, expected {revision}. '
+                    'Move that folder aside to restore the pinned source from R2')
+        else:
+            absent.append((name, revision, dependency['url'], directory))
+    if not absent:
+        return
+    with storage_errors():
+        storage = storage_at(SOURCES_PREFIX)
+        unavailable = [f'{name} at {revision}' for name, revision, _, _ in absent
+                       if not storage.has(source_key(name, revision))]
+        require(not unavailable, 'these packages have no source in the shared cache, and this workspace does not fetch '
+                'from GitHub: ' + ', '.join(unavailable) + '. scripts/lean-sources.py uploads them from another machine')
+        packages.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=packages, prefix='.incoming-') as temporary:
+            def place(item):
+                name, revision, url, directory = item
+                pack, checkout = Path(temporary) / f'{name}.pack', Path(temporary) / name
+                with closing(storage.get(source_key(name, revision))) as stream, pack.open('wb') as out:
+                    shutil.copyfileobj(stream, out)
+                unpack_source(pack, checkout, url, revision, env)
+                checkout.rename(directory)
+
+            concurrently(place, absent)
+    print(f'Lake sources restored {len(absent)} packages from R2', file=sys.stderr)
+
+
+def lake_environment():
+    env = {key: value for key, value in os.environ.items() if key not in CACHE_SECRETS}
+    if managed():
+        # A managed workspace takes package sources from R2. Without this, any
+        # Lake command that finds one missing would clone it.
+        env['GIT_ALLOW_PROTOCOL'] = 'file'
+    return env
+
+
+def managed():
+    return os.environ.get('TLDA_LEAN_CACHE_REQUIRED') == '1'
+
+
+def build(lake, args):
+    storage_at, endpoint, bucket = connect()
     root = Path.cwd()
     manifest = read_json(root, 'lake-manifest.json')
     root_name = package_name(manifest)
@@ -541,11 +655,11 @@ def build(lake, args):
     abi = os.environ.get('TLDA_LEAN_CACHE_ABI') or [sys.platform, platform.machine(), *platform.libc_ver()]
     prefix = os.environ.get('TLDA_LEAN_CACHE_PREFIX', 'lake-v1')
     require(project and abi and prefix.strip('/'), 'Lean cache needs its project scope, native ABI and key prefix')
-    storage = R2(boto3.client('s3', endpoint_url=endpoint, region_name='auto', aws_access_key_id=access_key,
-                              aws_secret_access_key=secret_key, config=Config(s3={'addressing_style': 'path'})),
-                 bucket, prefix.strip('/'), ClientError)
-    env = {key: value for key, value in os.environ.items() if key not in CACHE_SECRETS
-           and not key.startswith(('AWS_', 'TLDA_LEAN_CACHE_')) and key != 'RCLONE_CONFIG'}
+    storage = storage_at(prefix.strip('/'))
+    env = {key: value for key, value in lake_environment().items()
+           if not key.startswith(('AWS_', 'TLDA_LEAN_CACHE_')) and key != 'RCLONE_CONFIG'}
+    if managed():
+        place_sources(root, manifest, env, storage_at)
     lean = subprocess.check_output(['lean', '--version'], env=env, text=True).strip()
     version = subprocess.check_output([lake, '--version'], env=env, text=True).strip()
     runtime = key_hash([lean, version, abi])
@@ -560,7 +674,7 @@ def build(lake, args):
     }
     cache.mkdir(parents=True, mode=0o700, exist_ok=True)
     env.update(LAKE_CACHE_DIR=str(cache), LAKE_ARTIFACT_CACHE='true', LAKE_RESTORE_ARTIFACTS='true')
-    try:
+    with storage_errors():
         files = inventory(storage, prefixes, cache)
         with tempfile.TemporaryDirectory() as directory:
             restore(storage, cache, files, Path(directory).resolve(), dependency_scopes)
@@ -586,19 +700,18 @@ def build(lake, args):
                   dependency_pool(cache.parent) if published_dependencies else nullcontext() as pool):
                 publish(storage, cache, publication, files, Path(directory).resolve(),
                         pool=pool, dependency_scopes=dependency_scopes)
-    except ClientError as error:
-        status = error.response.get('ResponseMetadata', {}).get('HTTPStatusCode')
-        raise ValueError(f'R2 {error.operation_name} failed with HTTP status {status}') from None
-    except BotoCoreError as error:
-        raise ValueError(f'R2 cache request failed with {type(error).__name__}') from None
     return 0
 
 
 def main(args):
     lake = real_lake()
-    cache_enabled = os.environ.get('TLDA_LEAN_CACHE_REQUIRED') == '1' or bool(os.environ.get('TLDA_LEAN_CACHE_BUCKET'))
-    if not cache_enabled or not args or args[0] != 'build' or '--help' in args or '-h' in args:
-        os.execve(lake, [lake, *args], {key: value for key, value in os.environ.items() if key not in CACHE_SECRETS})
+    informational = not args or args[0] in {'--version', 'help'} or '--help' in args or '-h' in args
+    if managed() and not informational and args[0] != 'build' and Path('lake-manifest.json').is_file():
+        root = Path.cwd()
+        place_sources(root, read_json(root, 'lake-manifest.json'), lake_environment(), lambda prefix: connect()[0](prefix))
+    cache_enabled = managed() or bool(os.environ.get('TLDA_LEAN_CACHE_BUCKET'))
+    if not cache_enabled or informational or args[0] != 'build':
+        os.execve(lake, [lake, *args], lake_environment())
     return build(lake, args)
 
 
