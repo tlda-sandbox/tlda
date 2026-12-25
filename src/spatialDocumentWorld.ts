@@ -255,7 +255,7 @@ export function openSpatialDocument(
   if (plan.moves.length > 0) dispatchFleetHudWrap({ dx: camera.x - nextX, dy: camera.y - nextY, marginMotion: plan.marginMotion, panelDy: plan.dy })
 }
 
-export function focusSpatialDocument(editor: Editor, node: SpatialDocumentNode) {
+export function focusSpatialDocument(editor: Editor, node: SpatialDocumentNode, { glide = true } = {}) {
   releaseDeckPresentation(editor)
   const viewport = editor.getViewportScreenBounds()
   const z = Math.max(0.1, Math.min(1, (viewport.w - 96) / Math.max(1, node.bounds.w)))
@@ -263,7 +263,7 @@ export function focusSpatialDocument(editor: Editor, node: SpatialDocumentNode) 
     x: viewport.w / (2 * z) - (node.bounds.x + node.bounds.w / 2),
     y: 48 / z - node.bounds.y,
     z,
-  }, { animation: { duration: 300 } })
+  }, glide ? { animation: { duration: 300 } } : undefined)
 }
 
 function stableHash(value: string) {
