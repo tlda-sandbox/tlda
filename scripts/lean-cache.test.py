@@ -22,6 +22,7 @@ class Storage:
         self.writes = []
         self.reads = []
         self.lists = []
+        self.client_error = RuntimeError
 
     def keys(self, prefix):
         self.lists.append(prefix)
@@ -647,6 +648,48 @@ class LeanCacheTest(unittest.TestCase):
                 expected = set(prefixes) if publishes_mathlib else set(prefixes) - {'mathlib'}
                 self.assertEqual({key for key in storage.writes if key.startswith('outputs/')},
                                  {prefixes[package] + 'fedcba9876543210.json' for package in expected})
+
+    def test_a_refused_upload_leaves_a_good_build_successful(self):
+        class Refused(Exception):
+            operation_name = 'PutObject'
+
+            def __init__(self, status):
+                self.response = {'ResponseMetadata': {'HTTPStatusCode': status}}
+
+        sdk = {'boto3': SimpleNamespace(client=lambda *args, **kwargs: None),
+               'botocore': SimpleNamespace(),
+               'botocore.config': SimpleNamespace(Config=lambda **kwargs: None),
+               'botocore.exceptions': SimpleNamespace(BotoCoreError=RuntimeError, ClientError=Refused)}
+        for upload, lake, expected in [(403, 0, 0), (403, 1, 1), (500, 0, None)]:
+            with self.subTest(upload=upload, lake=lake), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                (root / 'lake-manifest.json').write_text(json.dumps({'name': 'Paper', 'packages': []}))
+                storage = Storage()
+                storage.client_error = Refused
+
+                def refuse(key, data):
+                    raise Refused(upload)
+
+                storage.put_new = refuse
+
+                def lake_build(args, *, env):
+                    make_output(Path(env['LAKE_CACHE_DIR']), 'fedcba9876543210', b'new output')
+                    return SimpleNamespace(returncode=lake)
+
+                env = {'TLDA_LEAN_CACHE_BUCKET': 'example-bucket', 'AWS_ENDPOINT_URL_S3': 'https://example.invalid',
+                       'R2_LEAN_KEY_ID': 'unused', 'R2_LEAN_ACCESS_KEY': 'unused', 'TLDA_LEAN_CACHE_ABI': 'test ABI',
+                       'LAKE_CACHE_DIR': str(root / 'cache')}
+                build, errors = CACHE['build'], io.StringIO()
+                with (patch.object(Path, 'cwd', return_value=root), patch.dict('os.environ', env, clear=True),
+                      patch.dict('sys.modules', sdk), patch.dict(build.__globals__, {'R2': lambda *args: storage}),
+                      patch('subprocess.check_output', return_value='test version'),
+                      patch('subprocess.run', side_effect=lake_build), patch('sys.stderr', errors)):
+                    if expected is None:
+                        with self.assertRaisesRegex(ValueError, 'PutObject failed with HTTP status 500'):
+                            build('/tools/lake', ['build'])
+                    else:
+                        self.assertEqual(build('/tools/lake', ['build']), expected)
+                self.assertEqual('were not shared' in errors.getvalue(), expected == 0)
 
 
 if __name__ == '__main__':

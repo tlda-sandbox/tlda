@@ -702,8 +702,15 @@ def build(lake, args):
             published_dependencies = dependency_scopes.keys() & publication.keys()
             with (tempfile.TemporaryDirectory() as directory,
                   dependency_pool(cache.parent) if published_dependencies else nullcontext() as pool):
-                publish(storage, cache, publication, files, Path(directory).resolve(),
-                        pool=pool, dependency_scopes=dependency_scopes)
+                try:
+                    publish(storage, cache, publication, files, Path(directory).resolve(),
+                            pool=pool, dependency_scopes=dependency_scopes)
+                except storage.client_error as error:
+                    # The build is good whether or not this key may share it.
+                    if error.response.get('ResponseMetadata', {}).get('HTTPStatusCode') != 403:
+                        raise
+                    print(f'Lean cache: the build succeeded, but its results were not shared: R2 refused '
+                          f'{error.operation_name} with HTTP status 403', file=sys.stderr)
     return 0
 
 

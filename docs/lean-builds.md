@@ -95,6 +95,8 @@ build. Explicit `lake build --no-build` runs can restore artifacts and leave
 the shared cache untouched. A conflicting writer cannot replace an existing
 mapping. Warm workspaces list for new mapping keys and reuse the immutable
 metadata they already have.
+If R2 refuses the upload because the key may only read, a successful build still
+exits 0 and says that its results were not shared. Other upload failures exit 1.
 
 Projects run by the same user on one machine can reuse dependency downloads
 under the same `LAKE_CACHE_DIR`. The default is `tlda-lean` under
