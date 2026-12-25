@@ -1471,6 +1471,23 @@ test('an AGY replace_file_content spanning lines from mid-line, settled, names t
   assert.equal(trailers.actor, h.agent.id, `the settle names the AGY agent (got ${JSON.stringify(trailers)})`)
 })
 
+for (const tool of ['edit_file', 'multi_replace_file_content']) {
+  test(`completed Agy ${tool} chunks name their writer in the settled revision`, async t => {
+    const h = await agySettleHarness(t)
+    const replacement = 'First.\nA verified replacement line.\nLast.'
+    const args = tool === 'edit_file'
+      ? { Path: h.file, Edits: [{ Target: 'base', Replacement: replacement }, { Target: 'remove', Replacement: '' }] }
+      : { TargetFile: h.file, ReplacementChunks: [{ TargetContent: 'base', ReplacementContent: replacement }, { TargetContent: 'remove', ReplacementContent: '' }] }
+    writeFileSync(h.file, `${replacement}\n`)
+    await h.step(1, toolStepWithOutcome(tool, args, { idx: 1, callId: 'call_chunks', outcome: 'Edited' }))
+    const operation = h.buffered.at(-1)?.input.edit_operation
+    assert.deepEqual(operation?.changes, [snippetChange(h.file, 'base', replacement), snippetChange(h.file, 'remove', '')])
+    const trailers = await h.settle()
+    assert.equal(trailers.actor, h.agent.id)
+    assert.equal(h.store.state(`${h.agent.id}:${operation.operation_id}`)?.state, 'settled')
+  })
+}
+
 test('an AGY multi-line edit whose whole lines never landed credits nobody', async t => {
   const h = await agySettleHarness(t)
   await h.step(1, toolStepWithOutcome('replace_file_content', { TargetFile: h.file, TargetContent: 'base', ReplacementContent: 'base\nA line that never landed.\nend' },
