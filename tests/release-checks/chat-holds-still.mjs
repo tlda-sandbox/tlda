@@ -82,7 +82,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     report.step(outcome)
     if (briefBlank && outcome.places.length) {
       const places = outcome.places.map(({ where, briefBlank: seen }) => ({ where, ok: !seen, problems: seen ? [seen] : [] }))
-      report.step({ name: briefBlank.name, knownFault: true, places, ok: places.every(place => place.ok) })
+      report.step({ name: briefBlank.name, knownFault: true, comesAndGoes: true, places, ok: places.every(place => place.ok) })
     }
   }
   const everywhere = async places => { for (const [reader, mark, , fraction] of places) await reader.read(mark, fraction) }

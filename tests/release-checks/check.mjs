@@ -118,7 +118,7 @@ for (const check of checks) {
       const knownFault = steps.some(step => step.knownFault)
       const count = runs.length > 1 ? ` in ${failed.length} of ${steps.length} runs` : ''
       if (missing) { blocked = true; console.log(`  FAILED  ${name}: never ran in ${missing} of ${runs.length} runs`) }
-      if (!failed.length) { if (steps.length) console.log(knownFault ? `  passed  ${name} (this was a known fault: make it block releases now)` : `  passed  ${name}`); continue }
+      if (!failed.length) { if (steps.length) console.log(knownFault && !steps.some(step => step.comesAndGoes) ? `  passed  ${name} (this was a known fault: make it block releases now)` : `  passed  ${name}`); continue }
       const why = failed.flatMap(step => [...step.places.flatMap(place => place.problems.map(problem => `${place.where}, ${problem}`)), ...(step.error ? [step.error] : [])])
       if (knownFault) console.log(`  KNOWN FAULT, NOT FIXED  ${name}${count}`)
       else { blocked = true; console.log(`  FAILED  ${name}${count}`) }
