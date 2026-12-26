@@ -860,8 +860,10 @@ async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOp
   }
 
   const apply = () => {
-    if (updates.length > 0) editor.updateShapes(updates)
+    const now = updates
     updates = []
+    // Undo is for what a reader did.
+    if (now.length > 0) editor.run(() => editor.updateShapes(now), { history: 'ignore' })
   }
   apply()
 

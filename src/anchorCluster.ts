@@ -25,7 +25,7 @@
 import { embeddedCopyAt } from './renderedPageRef'
 import type { Editor, JsonObject, TLShape } from 'tldraw'
 import { currentDocumentInfo } from './svgDocumentLoader'
-import { annotationSourceAnchorAtCanvasPoint, htmlPageAtCanvasPoint, isCanvasPointInMargin, resolveAnnotationSourceAnchor, type AnnotationSourceAnchor } from './annotationSourceAnchor'
+import { annotationSourceAnchorAtCanvasPoint, htmlPageAtCanvasPoint, isCanvasPointInMargin, linePlace, resolveAnnotationSourceAnchor, type AnnotationSourceAnchor } from './annotationSourceAnchor'
 import { deckSlideInView } from './loaders/bookDeckInView'
 
 const CLUSTER_GAP = 5000 // ms — margin shapes within this window share a vertical cluster
@@ -221,7 +221,7 @@ export async function anchorShape(
         clusterId: activeCluster.clusterId,
         clusterScope: 'margin',
         anchorCanvasX: activeCluster.anchorCanvasX,
-        anchorCanvasY: activeCluster.anchorCanvasY,
+        ...linePlace(editor, activeCluster.anchorCanvasY),
       },
     })
     return
@@ -265,7 +265,7 @@ export async function anchorShape(
       clusterId,
       clusterScope: 'margin',
       anchorCanvasX: shape.x,
-      anchorCanvasY,
+      ...linePlace(editor, anchorCanvasY),
     },
   })
 
