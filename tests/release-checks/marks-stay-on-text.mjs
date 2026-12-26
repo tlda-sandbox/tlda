@@ -347,6 +347,9 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
     }
     /** What is wrong with where a line is, or null if there is one under, or through, each line its words are on. */
     const lineOn = async (page, phrase, how) => {
+      const now = await words(page, phrase)
+      // What is off the screen isn't drawn, and on a phone the words can go that far.
+      await bring(page, { x: (now.left + now.right) / 2, y: now.top })
       const at = await words(page, phrase), ink = await page.evaluate(whereInk, `the line ${how} “${phrase}”`)
       const name = `the line ${how} “${phrase}”`
       if (ink.length !== at.lines.length) return `${name} was in ${ink.length} piece(s), with its words on ${at.lines.length} line(s)`
@@ -358,7 +361,7 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
       return null
     }
     const LINES = [[BUCKET, 'under'], [LADDER, 'through']]
-    const bothLines = async page => (await Promise.all(LINES.map(([phrase, how]) => lineOn(page, phrase, how)))).filter(Boolean)
+    const bothLines = async page => { const wrong = []; for (const [phrase, how] of LINES) wrong.push(await lineOn(page, phrase, how)); return wrong.filter(Boolean) }
     const LEAD = 'After a good deal of thought about where everything in the garden really ought to go in the end, I looked again. '
     await step('lines drawn under and through words follow them, and break where they do', async () => {
       for (const [phrase, how] of LINES) await line(page, phrase, how)
@@ -380,7 +383,8 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
       const phrase = 'striped umbrella', saying = `Edit ${++edit}. By the wall there is a ${phrase}.`
       await put({ later: saying })
       const place = what === 'a paper' ? await page.evaluate(() => { const editor = window.__tldraw_editor__, box = editor.getShapePageBounds(editor.getCurrentPageShapes().find(item => item.type === 'svg-page' && item.props.pageIndex === 1).id); return { x: box.midX, y: box.minY + 250 } })
-        : await page.evaluate(() => { const editor = window.__tldraw_editor__, box = editor.getShapePageBounds(editor.getCurrentPageShapes().find(item => item.type === 'html-page').id); return { x: box.midX, y: box.maxY - 200 } })
+        // Notes are on the canvas twice: go down the copy the other steps mark.
+        : await page.evaluate(at => { const editor = window.__tldraw_editor__, box = editor.getCurrentPageShapes().filter(item => item.type === 'html-page').map(item => editor.getShapePageBounds(item.id)).find(box => box.minX <= at.left && box.maxX >= at.right); return { x: box.midX, y: box.maxY - 200 } }, await words(page, BUCKET))
       await bring(page, place)
       await arrives(page, phrase)
       await line(page, phrase, 'under')
