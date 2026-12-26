@@ -16,14 +16,16 @@
  *   a pointer-down `sourceAnchor` here — they tag their actual matched source
  *   text span (`sourceLines` + `hlStart`/`hlEnd`) via `highlighterSnap` /
  *   `htmlSelection` and re-anchor via `remapHighlights`.
- * - Embedded card marks (`onEmbedded`) and deck marks (`deckSlide`) continue
- *   to record their read-only card/slide identity for MCP and deck overlays.
+ * - Marks on an embedded copy (`onEmbedded`) and on a deck (`deckSlide`) also
+ *   record which copy or slide for MCP and deck overlays. On a card pinned to
+ *   one build that is all: its words never move. A copy that follows the latest
+ *   build, as a project's notes on its canvas do, is anchored like any page.
  */
 
 import { embeddedCopyAt } from './renderedPageRef'
 import type { Editor, JsonObject, TLShape } from 'tldraw'
 import { currentDocumentInfo } from './svgDocumentLoader'
-import { annotationSourceAnchorAtCanvasPoint, isCanvasPointInMargin, resolveAnnotationSourceAnchor, type AnnotationSourceAnchor } from './annotationSourceAnchor'
+import { annotationSourceAnchorAtCanvasPoint, htmlPageAtCanvasPoint, isCanvasPointInMargin, resolveAnnotationSourceAnchor, type AnnotationSourceAnchor } from './annotationSourceAnchor'
 import { deckSlideInView } from './loaders/bookDeckInView'
 
 const CLUSTER_GAP = 5000 // ms — margin shapes within this window share a vertical cluster
@@ -46,7 +48,7 @@ interface ActiveCluster {
   anchorCanvasY: number
   clusterId: string
   lastShapeTime: number
-  page: number // 1-indexed
+  page: number | string // a paper's page, from 1, or the id of a rendered one
 }
 
 let activeCluster: ActiveCluster | null = null
@@ -103,8 +105,8 @@ export async function anchorShape(
 
   // A mark on an embedded copy of another document (a card) is about that
   // document, not this one: record which copy, file and line so agents read
-  // it as a mark on the embedded document. Not a source anchor — the copy is
-  // pinned, so the mark stays where it was made.
+  // it as a mark on the embedded document. A pinned copy gets no source anchor,
+  // so the mark stays where it was made.
   const embedded = embeddedCopyAt(editor, shape.x, shape.y)
   if (embedded) {
     const current = editor.getShape(shape.id)
@@ -132,7 +134,7 @@ export async function anchorShape(
       }
       window.setTimeout(fill, 500)
     }
-    return
+    if (embedded.version) return
   }
 
   // A deck is one page, so the page says nothing; record the slide the mark
@@ -174,7 +176,7 @@ export async function anchorShape(
   // cluster anchor.
   if (!CLUSTERABLE_MARGIN_TYPES.has(shape.type)) return
 
-  const shapePage = getShapePage(shape.y, doc.pages)
+  const shapePage = htmlPageAtCanvasPoint(editor, shape.x, shape.y)?.shape.id ?? getShapePage(shape.y, doc.pages)
   if (!shapePage) return
 
   const inMargin = isCanvasPointInMargin(editor, doc, shape.x, shape.y)
