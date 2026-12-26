@@ -476,6 +476,29 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
       const after = await marks(page)
       return before.flatMap(was => { const now = after.find(mark => mark.name === was.name); const far = now && Math.max(Math.abs(now.left - was.left), Math.abs(now.top - was.top)); return !now ? [`${was.name} was gone`] : far > 1.5 ? [`${was.name} moved ${Math.round(far)} px`] : [] })
     })
+    await step('a highlight breaks over two lines where its words do', async () => {
+      await highlight(page, BUCKET)
+      const LEAD = 'After a good deal of thought about where everything in the garden really ought to go in the end, I looked again. '
+      let at = null
+      for (let length = 6; length <= LEAD.length && !(at?.lines.length > 1); length += 6) {
+        await put({ lead: `Edit ${++edit}. ${LEAD.slice(0, length).trim()} ` }); await arrives(page, `Edit ${edit}.`)
+        at = await words(page, BUCKET)
+      }
+      if (!(at?.lines.length > 1)) throw new Error('the words never broke over two lines, so this proves nothing')
+      await bring(page, { x: (at.left + at.right) / 2, y: at.top }); await sleep(800)
+      const lines = (await words(page, BUCKET)).lines
+      // What is painted: one piece of ink for each line the words are on.
+      const ink = await page.evaluate(() => {
+        const canvas = window.__tldraw_editor__, mark = canvas.getCurrentPageShapes().find(shape => shape.meta?.checksName === 'the highlight')
+        const boxes = [...document.querySelectorAll(`.tl-canvas .tl-shape[data-shape-id="${mark.id}"]:not(.tl-shape-background) path`)].map(path => path.getBoundingClientRect()).filter(box => box.width > 1)
+        return boxes.map(box => { const from = canvas.screenToPage({ x: box.left, y: box.top }), to = canvas.screenToPage({ x: box.right, y: box.bottom }); return { left: from.x, right: to.x, top: from.y, bottom: to.y } }).sort((a, b) => a.top - b.top)
+      })
+      if (ink.length !== lines.length) return [`it was painted in ${ink.length} piece${ink.length === 1 ? '' : 's'}, with its words on ${lines.length} lines`]
+      return lines.flatMap((line, i) => {
+        const middle = (ink[i].top + ink[i].bottom) / 2, across = Math.max(Math.abs(ink[i].left - line.left), Math.abs(ink[i].right - line.right))
+        return [...middle < line.top || middle > line.bottom ? [`its piece for line ${i + 1} was not on that line`] : [], ...across > 25 ? [`its piece for line ${i + 1} was ${Math.round(across)} px too long, too short or to the side`] : []]
+      })
+    })
     await step('a highlight follows its words onto another line', async () => {
       await highlight(page, BUCKET)
       const at = await words(page, BUCKET)
