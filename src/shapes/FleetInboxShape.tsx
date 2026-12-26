@@ -24,7 +24,7 @@ import type { LabelRegionInfo } from '../docLinks'
 import { useToasts } from './shapeToasts'
 import { fleetInboxProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 import { fleetParticipantResolver } from '../fleet/participant-resolver'
-import { inboxThreadBuckets, isUnreadForMe, olderHistoryUnloaded } from '../fleet/inbox-threads'
+import { inboxDmLabel, inboxThreadBuckets, isUnreadForMe, olderHistoryUnloaded } from '../fleet/inbox-threads'
 // @ts-ignore — vanilla JS module
 import { agentDisplayLabel, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
 import { FleetPanelButtonGroup } from './FleetPanelChrome'
@@ -486,7 +486,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
       // Filters resolve friendly names, never IDs (see app-development), so the
       // drag value is the friendly name, falling back to the display name.
       friendly: friendlyName || partnerName,
-      dmLabel: friendlyName || partnerId,
+      dmLabel: inboxDmLabel(partnerId, friendlyName),
       nickClass: ctx.getNickClass(partnerId),
       color: ctx.getAgentColor(partnerId),
     }

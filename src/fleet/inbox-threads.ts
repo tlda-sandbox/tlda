@@ -41,6 +41,15 @@ export function inboxThreadBuckets(events: any[], resolveParticipant: Participan
   return { byPartner, unreadByPartner }
 }
 
+// What an opened thread asks its messages by: the correspondent's name, or its
+// id when it has none. The app itself is asked for by id although it has a
+// name. A name's history covers everyone who ever carried that word as a name
+// or label, and "tlda" was a label on hundreds of agents, so by name the read
+// ran past the server's time limit and the opened row showed no messages.
+export function inboxDmLabel(partnerId: string, friendlyName: string | null | undefined): string {
+  return partnerId === 'fleet:tlda' ? partnerId : friendlyName || partnerId
+}
+
 // Whether older inbox history remains unloaded, after one subscription
 // callback. Only a history page carries the server's end-of-history answer
 // (`hasMore`, false once its read of the source ran short); a live arrival or an
