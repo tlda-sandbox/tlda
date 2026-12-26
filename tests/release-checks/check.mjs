@@ -23,6 +23,7 @@ import * as paperAndLean from './paper-and-lean.mjs'
 import * as marksStayOnText from './marks-stay-on-text.mjs'
 import * as settingsStayPut from './settings-stay-put.mjs'
 import * as dictation from './dictation.mjs'
+import * as agentsPanel from './agents-panel.mjs'
 import * as noWritingLost from './no-writing-lost.mjs'
 
 const { values: options } = parseArgs({ options: {
@@ -34,7 +35,7 @@ const appDir = resolve(options.app)
 const out = resolve(options.out)
 mkdirSync(out, { recursive: true })
 const playwright = createRequire(join(resolve(options.playwright), 'package.json'))('playwright')
-const known = [chatHoldsStill, chatDoesWhatYouAsk, chatStaysAtTheEnd, chatCardsFold, panelsStayUp, panelsComeAlong, linksAndPreviews, readingHoldsStill, paperAndLean, marksStayOnText, settingsStayPut, dictation, noWritingLost]
+const known = [chatHoldsStill, chatDoesWhatYouAsk, chatStaysAtTheEnd, chatCardsFold, panelsStayUp, panelsComeAlong, linksAndPreviews, readingHoldsStill, paperAndLean, marksStayOnText, settingsStayPut, dictation, agentsPanel, noWritingLost]
 const checks = options.checks.split(',').map(id => {
   const check = known.find(item => item.id === id)
   if (!check) { console.error(`There is no check called ${id}. The checks are: ${known.map(item => item.id).join(', ')}`); process.exit(2) }
@@ -66,7 +67,7 @@ async function oneRun({ check, screen, settings, run }) {
   const result = { check: check.id, screen, settings, run, steps: [], pageErrors: [], notes: [] }
   let copy, prepared, browser
   try {
-    copy = await startCopy({ appDir, dir, withDaemon: check.id === 'writing' })
+    copy = await startCopy({ appDir, dir, withDaemon: ['writing', 'agents'].includes(check.id) })
     copies.add(copy)
     prepared = await check.prepare({ copy, appDir, dir, settings })
     browser = await playwright[SCREENS[screen].engine].launch()

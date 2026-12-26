@@ -55,7 +55,7 @@ export async function prepare({ copy, dir }) {
   writeFileSync(join(checkout, OTHER_FILE), otherPart)
   const git = (...args) => execFileSync('git', args, { cwd: checkout, env: copy.env, encoding: 'utf8' })
   git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'First draft')
-  copy.cli(['project', 'link', PROJECT, FILE], checkout)
+  await copy.cli(['project', 'link', PROJECT, FILE], checkout)
   const desk = new Desk(copy, checkout, git)
   await desk.waitForPages(text => text.includes('para16') && text.includes('shedpara'), 120_000)
   return { project: PROJECT, desk, close() {} }
