@@ -376,6 +376,17 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
       await put({}); await arrives(page, `Edit ${edit}.`, true)
       return [...problems, ...(await bothLines(page)).map(problem => `with the text as it was, ${problem}`)]
     })
+    await step('a line drawn further on, on another page of a paper, follows its words', async () => {
+      const phrase = 'striped umbrella', saying = `Edit ${++edit}. By the wall there is a ${phrase}.`
+      await put({ later: saying })
+      const place = what === 'a paper' ? await page.evaluate(() => { const editor = window.__tldraw_editor__, box = editor.getShapePageBounds(editor.getCurrentPageShapes().find(item => item.type === 'svg-page' && item.props.pageIndex === 1).id); return { x: box.midX, y: box.minY + 250 } })
+        : await page.evaluate(() => { const editor = window.__tldraw_editor__, box = editor.getShapePageBounds(editor.getCurrentPageShapes().find(item => item.type === 'html-page').id); return { x: box.midX, y: box.maxY - 200 } })
+      await bring(page, place)
+      await arrives(page, phrase)
+      await line(page, phrase, 'under')
+      await put({ later: saying.replace('the wall', 'the old wall on the far side of the garden') }); await arrives(page, 'the old wall on the far side')
+      return [await lineOn(page, phrase, 'under')].filter(Boolean)
+    })
     await step('lines drawn under and through words follow them when nobody has it open, and once when two people do', async () => {
       for (const [phrase, how] of LINES) await line(page, phrase, how)
       await page.context().close(); page = null

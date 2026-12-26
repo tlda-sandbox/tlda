@@ -18,6 +18,7 @@ import type { SvgDocument } from './svgDocumentLoader'
 
 const TAGS = ['highlightText', 'highlightedText', 'highlightLines', 'sourceLines', 'anchoredRects', 'letters', 'glowRects', 'pageShapeId', 'htmlPageShapeId', 'sourceDetached']
 
+/** Near enough above or on it for the ink to be about it. */
 const beside = (box: Box, ink: Box) => box.x < ink.x + ink.w && box.x + box.w > ink.x && box.y < ink.y + ink.h && box.y + box.h * 2 > ink.y
 
 /** The words on rendered pages around some ink: each word of text, and each formula whole. */
@@ -76,8 +77,8 @@ function tagsOnRenderedPage(editor: Editor, ink: Ink[], box: Box): Record<string
 
 async function tagsOnPaper(editor: Editor, document: SvgDocument, ink: Ink[], box: Box): Promise<Record<string, unknown> | null> {
   const index = document.pages.findIndex(({ shapeId }) => {
-    const bounds = editor.getShapePageBounds(shapeId)
-    return bounds && beside(bounds, box)
+    const bounds = editor.getShapePageBounds(shapeId), x = box.x + box.w / 2, y = box.y + box.h / 2
+    return bounds && x >= bounds.minX && x <= bounds.maxX && y >= bounds.minY && y < bounds.maxY
   })
   if (index < 0) return null
   const paper = new PaperLetters(editor, document, page => readPaperPageSvg(editor, document, page), measureLetters)
