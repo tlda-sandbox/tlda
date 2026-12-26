@@ -2573,7 +2573,7 @@ export function getFleetTools() {
           expires_at: { type: 'string', description: 'Optional ISO time after which recurrence stops.' },
           cancel: { type: 'number', description: 'Cancel a timer by durable timer event id.' },
           message: { type: 'string', description: 'Reminder message delivered when timer fires (e.g. "check build status")' },
-          to: { type: 'string', description: 'Optional agent target for the timer event. Defaults to the requesting agent.' },
+          to: { type: 'string', description: 'Who gets the timer when it fires: an agent name or id, or an address such as a label ("on-call"), looked up at each firing. If nobody matches then, you are told instead. At most 5 agents. Defaults to you.' },
         },
       },
     },
@@ -7147,20 +7147,22 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
     // Store timer-set event immediately; the server owns scheduling, restart
     // recovery, and terminal fire/cancel delivery from the persisted row.
     let timerEventId = null;
+    let ack;
     try {
-      timerEventId = timerSetEventIdFromAck(await mcpFleetTransport.durable('timer-set', timerSetMessage({
+      ack = await mcpFleetTransport.durable('timer-set', timerSetMessage({
         agentId: activeAgentId(),
         message,
         fireAt,
         to: args.to,
         repeatSeconds: every,
         expiresAt,
-      })));
+      }));
+      timerEventId = timerSetEventIdFromAck(ack);
     } catch (e) {
       return { content: [{ type: 'text', text: `timer failed: ${e.message}` }], isError: true };
     }
 
-    return { content: [{ type: 'text', text: `Timer #${timerEventId} set: ${seconds}s${every ? `, every ${every}s` : ''} → "${message}".` }] };
+    return { content: [{ type: 'text', text: `Timer #${timerEventId} set: ${seconds}s${every ? `, every ${every}s` : ''} → "${message}".${ack.to_address ? ` It goes to whoever matches "${ack.to_address}" when it fires (now ${ack.holders.join(', ')}).` : ''}` }] };
   }
 
   // ==== Playback ====
