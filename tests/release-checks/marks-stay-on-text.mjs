@@ -53,7 +53,15 @@ const phraseOf = name => `${name} bucket`
 const longPaper = (added = '') => `\\documentclass{article}\\usepackage[letterpaper,margin=1in]{geometry}\\begin{document}\n${Array.from({ length: BUCKETS.length / 4 }, (_, sheet) => BUCKETS.slice(sheet * 4, sheet * 4 + 4).map((name, i) =>
   `${sheet === 2 && i === 2 ? `${added}\n\n` : ''}${TEXT}Next to the ${phraseOf(name)} there is a trowel. ${TEXT.repeat(1 + i % 2)}`).join('\n\n')).join('\n\n\\newpage\n')}\n\\end{document}\n`
 
+// The same slides in a short deck and a long one. Release 1 made a stroke wait
+// while every slide's words and formulas were read.
+const DECKS = { short: ['short-deck', 3], long: ['long-deck', 70] }
+const FORMULAS = Array.from({ length: 6 }, (_, i) => `$\\hat{\\mu}_{${i}}(x) = \\sum_{j=1}^{n} \\frac{K_h(x - X_j) Y_j}{\\sum_{k} K_h(x - X_k)} + \\int_0^{${i + 1}} \\sqrt{t^2 + ${i}}\\,dt$`)
+// KaTeX's formulas are the ones the app has to take apart to read the words.
+const deckOf = slides => `---\ntitle: "The garden"\nformat:\n  revealjs:\n    html-math-method: katex\n---\n\n${Array.from({ length: slides }, (_, n) => `## Bed ${n + 1}\n\n${FORMULAS.map((formula, i) => `- Row ${i + 1} grows as ${formula} by the end of June.`).join('\n')}\n`).join('\n')}`
+
 export async function prepare({ copy, appDir, dir }) {
+  for (const [name, slides] of Object.values(DECKS)) await createProject(copy.origin, { name, title: `A deck of ${slides} slides`, files: [['deck.qmd', deckOf(slides)]] })
   const change = {}
   const files = { [LONG.file]: longPaper() }
   await createProject(copy.origin, { name: LONG.project, title: 'A well-marked paper', files: Object.entries(files) })
@@ -206,6 +214,49 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
   const note = async (page, phrase) => {
     const { x, y } = await inMargin(page, phrase)
     await draw(page, 'math-note', 'the sticky note', { x: x + 180, y }, { x: x + 180, y })
+  }
+
+  const atOnce = 'a pen stroke starts as quickly on a deck of 70 slides as on one of 3'
+  if (atOnce.includes(only)) {
+    const outcome = { name: atOnce, places: [] }
+    let page
+    const took = {}
+    try {
+      for (const [which, [project, slides]] of Object.entries(DECKS)) {
+        page = await open(project)
+        if (!await until(() => page.evaluate(slides => [...document.querySelectorAll('iframe')].some(frame => (frame.contentDocument?.querySelectorAll('.scroll-page').length ?? 0) >= slides), slides), 60_000)) throw new Error(`the deck of ${slides} slides never finished opening`)
+        if (!await until(() => page.evaluate(least => [...document.querySelectorAll('iframe')].some(frame => (frame.contentDocument?.querySelectorAll('.katex').length ?? 0) >= least), slides * FORMULAS.length), 60_000)) throw new Error(`the formulas on the deck of ${slides} slides were never drawn, so this proves nothing`)
+        await sleep(3000)
+        await page.evaluate(() => {
+          window.__tldraw_editor__.setCurrentTool('draw')
+          let last = performance.now(); window.__checksFrames = []
+          const frame = () => { const now = performance.now(); window.__checksFrames.push(now - last); last = now; requestAnimationFrame(frame) }
+          requestAnimationFrame(frame)
+        })
+        const freezes = []
+        for (let stroke = 0; stroke < 7; stroke++) {
+          const x = width * 0.4 + stroke * 12, y = height * 0.5
+          await page.mouse.move(x, y); await sleep(400)
+          const before = (await marks(page)).length
+          await page.evaluate(() => { window.__checksFrames.length = 0 })
+          await page.mouse.down(); for (let part = 1; part <= 6; part++) { await page.mouse.move(x + part * 5, y + part * 4); await sleep(16) }
+          await sleep(250)
+          freezes.push(await page.evaluate(() => Math.max(...window.__checksFrames)))
+          await page.mouse.up(); await sleep(300)
+          if ((await marks(page)).length <= before) throw new Error(`stroke ${stroke + 1} on the deck of ${slides} slides was not drawn`)
+        }
+        took[which] = Math.round(freezes.sort((a, b) => a - b)[3])
+        await page.context().close()
+      }
+      // Against the short deck as well as the clock, because this machine is shared.
+      const problems = took.long > 100 && took.long > took.short + 80 ? [`the page stopped for ${took.long} ms as a stroke began, and for ${took.short} ms on the short deck`] : []
+      outcome.places.push({ where: 'on the page', problems, ok: !problems.length })
+    } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
+    outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
+    if (!outcome.ok && page) await report.evidence(atOnce, { page }, took)
+    report.note(`longest stop as a stroke began: ${JSON.stringify(took)} ms`)
+    report.step(outcome)
+    if (page) await page.context().close().catch(() => {})
   }
 
   const manyMarks = 'in a paper marked all the way through, only the marks whose text moved go anywhere'
