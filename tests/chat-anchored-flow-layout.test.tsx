@@ -209,7 +209,7 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
   }
   await act(async () => {
     noteReaderWheel(scroller)
-    scroller.scrollTop = 10_000_000 - 2000
+    scroller.scrollTop -= 2000
     scroller.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }))
   })
   assertFlowContract()
