@@ -725,3 +725,18 @@ test('repeated words go to the nearest repeat, and the innermost block', async t
   await open()
   assert.equal(shapes.get(second.id).y, 300)
 })
+
+test('a mark stays with a paragraph that is edited, and then moved', async t => {
+  const long = 'By the gate there is a cracked blue bucket that nobody has moved since the spring'
+  const mark = note('edited', 140, { sourceAnchor: at(3, long), anchorCanvasY: 100, anchorBuild: 'bbbbbbb' })
+  const { shapes, show, rebuild } = await pageOfBlocks(t, [[1, 'First'], [3, long]], [mark])
+  const edited = long.replace('By the gate', 'Out by the old gate')
+  show([[1, 'First'], [3, edited]]); await rebuild()
+  assert.deepEqual([shapes.get(mark.id).y, shapes.get(mark.id).meta.sourceAnchor.content], [140, edited], 'it learns the new words')
+  show([[1, 'First'], [3, 'Something new, that nobody has seen'], [5, edited]]); await rebuild()
+  assert.equal(shapes.get(mark.id).y, 240)
+  show([[1, 'One'], [3, 'Two'], [5, 'Something new, that nobody has seen'], [7, edited.replace('cracked blue bucket', 'broken bucket')]]); await rebuild()
+  assert.deepEqual([shapes.get(mark.id).y, shapes.get(mark.id).meta.sourceAnchor.line], [340, 7], 'edited and moved at once')
+  show([[1, 'One'], [3, 'Two'], [5, 'Something new, that nobody has seen'], [7, 'The hose runs along the wall']]); await rebuild()
+  assert.equal(shapes.get(mark.id).meta.sourceAnchor.content.includes('broken bucket'), true, 'deleted: its words are kept, in case they come back')
+})

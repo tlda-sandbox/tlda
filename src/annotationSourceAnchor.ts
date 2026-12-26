@@ -278,7 +278,7 @@ export async function resolveAnnotationSourceAnchor(
     const resolved = htmlSourceLineCanvasPosition(page.shape, page.bounds, htmlAnchor.line, htmlAnchor.file, htmlAnchor.content, slideId)
     if (!resolved) return null
     if (resolved.anchored) {
-      const content = htmlAnchor.content ?? htmlSourceLineWords(page.shape, resolved.line, resolved.file)
+      const content = resolved.content ?? htmlAnchor.content ?? htmlSourceLineWords(page.shape, resolved.line, resolved.file)
       return { anchored: true, canvasY: resolved.canvasY, line: resolved.line, ...(content ? { content } : {}) }
     }
     return resolved
@@ -287,7 +287,7 @@ export async function resolveAnnotationSourceAnchor(
   const pdfPos = await resolvAnchor(document.name, anchor as SourceAnchor)
   if (!pdfPos) return null
   const canvasPos = pdfToCanvas(pdfPos.page, pdfPos.x, pdfPos.y, document.pages)
-  return canvasPos ? { anchored: true, canvasX: canvasPos.x, canvasY: canvasPos.y } : null
+  return canvasPos ? { anchored: true, canvasX: canvasPos.x, canvasY: canvasPos.y, ...(pdfPos.edited ?? {}) } : null
 }
 
 const shownBuilds = new WeakMap<Editor, string>()

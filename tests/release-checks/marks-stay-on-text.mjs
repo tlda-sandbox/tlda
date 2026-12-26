@@ -353,6 +353,16 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
       await put({ bucket: 'gap' }); await arrives(page, BUCKET, true)
       return (await marks(page)).some(mark => mark.name === 'the highlight') ? [] : ['the highlight was gone']
     })
+    await step('marks stay beside their paragraph when it is edited, and then moves', async () => {
+      await markAll()
+      const [before, at] = [await marks(page), await words(page, BUCKET)]
+      const lead = 'As far as anybody can remember, '
+      await put({ lead }); await arrives(page, 'As far as anybody')
+      await put({ lead, above: ABOVE() }); await arrives(page, `Something new, number ${edit}.`)
+      const now = await words(page, BUCKET)
+      if (now.top - at.top < 20) throw new Error('the text did not move, so this proves nothing')
+      return kept(before, at, await marks(page), now)
+    })
     await step('marks go with their text when nobody has it open', async () => {
       await markAll()
       const [before, at] = [await marks(page), await words(page, BUCKET)]
