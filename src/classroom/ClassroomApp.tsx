@@ -8,7 +8,7 @@ import { DATABASE_HTTP, STORE_HTTP, STORE_WS, LICENSE_KEY, ACTIVE_CONFIG } from 
 import { INLINE_ASSETS } from '../inlineAssets'
 import { appendToken } from '../authToken'
 import { classroomApi, classroomDraftHref, fetchRoomCapabilities, type Assignment, type ClassroomIdentity, type CourseStatus, type RoomCapability, type Submission } from './api'
-import { classroomCourseId, forgetClassroomToken, readClassroomToken, rememberClassroomToken } from './classroomToken'
+import { classroomCourseId, forgetClassroomToken, readClassroomToken, rememberClassroomToken, rememberedClassroomReader } from './classroomToken'
 import { activateClassroomCredential, ClassroomAccountChip } from './ClassroomAccountMenu'
 import { CLASSROOM_SESSION_READY } from './privateTransport'
 import { ClassroomReaderConnection } from './ClassroomReaderConnection'
@@ -413,6 +413,12 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   const media = /\.(?:pdf|png|jpe?g|webp)$/i.test(page.file)
   const book = usePublicationPageInfo(!!page.sourceUrl, 'book')
   const owner = identity?.role === 'student' ? identity.studentId : identity?.instructorId
+  // The page is drawn before the server says who is reading. Its canvas is kept by
+  // reader, and changing the reader replaces the canvas and loads the page again,
+  // so it starts with whoever this browser has signed in. Read on every render: a
+  // sign-in the server refuses is forgotten, and what somebody signed out draws
+  // must not be kept as that reader's.
+  const canvasOwner = owner || rememberedClassroomReader(classroomCourseId()) || 'local'
   const roomId = `doc-${page.documentKey}`
   // A static site is one document, and each page opens alone at the canvas
   // origin, so its layers are the page's own: without the page part, ink drawn
@@ -579,7 +585,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   // follows its load would never happen.
   return <ClassroomNavigation.Provider value={navigation}><section className="classroom-reader" aria-label={page.title || 'Homework reader'}>
     <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><VisibilityViewportProvider fullDetail><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={readerComponents} forceMobile
-      persistenceKey={`${readerKey}:${owner || 'local'}`}
+      persistenceKey={`${readerKey}:${canvasOwner}`}
       onMount={documentEditor => {
         ensureEditorPenWheel(documentEditor, documentEditor)
         setEditor(documentEditor)
