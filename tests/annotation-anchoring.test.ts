@@ -461,7 +461,12 @@ test('remapHighlights puts paper highlights on their letters, whatever the serve
   const answer = (highlights: { id: string; spanText: string }[]) => highlights.map(({ id, spanText }) => ['shape:gone', 'shape:garbled'].includes(id)
     ? { id, status: 'detached' }
     : { id, status: 'resolved', file: 'main.tex', startLine: 45, endLine: 45, page: 1, pdfSpans: nonsense, sourceLines: [{ anchored: true, file: 'main.tex', line: 45, content: `It is ${spanText} here.`, highlighted: true, hlStart: 6, hlEnd: 6 + spanText.length }] })
-  const fetchImpl = (async (_url: string, init?: RequestInit) => ({ ok: true, json: async () => ({ results: answer(JSON.parse(String(init?.body)).highlights) }) })) as unknown as typeof fetch
+  // The server refuses the whole request for one path outside the project.
+  const fetchImpl = (async (_url: string, init?: RequestInit) => {
+    const { highlights } = JSON.parse(String(init?.body))
+    return highlights.some((item: { file: string }) => item.file.startsWith('/')) ? { ok: false, status: 500 } : { ok: true, json: async () => ({ results: answer(highlights) }) }
+  }) as unknown as typeof fetch
+  shapes.get('shape:gone').meta.sourceLines[0].file = '/srv/projects/its-old-name/source/main.tex'
   let secondPage: string | null = null
   const options = {
     fetchImpl, serverBase: 'https://example.test',

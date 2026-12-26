@@ -845,7 +845,9 @@ async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOp
       meta,
       query: tagged && {
         id: String(shape.id),
-        file: tagged.file,
+        // Some old highlights hold the server's own path, `…/<project>/source/<path>`,
+        // with the name the project had then. One of those fails the whole request.
+        file: tagged.file.replace(/^\/.*\/source\//, ''),
         startLine: tagged.startLine,
         endLine: tagged.endLine,
         spanText: tagged.spanText,
