@@ -45,16 +45,18 @@ function drawnSlides(editor: Editor): Map<string, Slide[]> {
     const [across, down] = [context.pageW / context.iframeW, context.pageH / context.iframeH]
     const slides = Array.from(context.doc.querySelectorAll<HTMLElement>('.scroll-page')).map((el, n) => {
       const box = el.getBoundingClientRect()
-      // Read only for the slides that are asked about. Reading a slide full of
+      // Read only for the slides that are asked about. Searching a slide full of
       // formulas takes milliseconds, and this runs as each pen stroke starts.
-      let words: string | undefined
+      let known: Pick<MarkSlide, 'id' | 'words'> | undefined
+      const know = () => {
+        const title = el.querySelector('h1, h2, h3')
+        const words = blockWords(el).slice(title ? blockWords(title).length : 0)
+        return { id: el.querySelector('section[id]')?.id ?? '', words: words.trim().slice(0, SLIDE_WORDS).trim() }
+      }
       return {
-        pageShapeId: page.id, id: el.querySelector('section[id]')?.id ?? '', n,
-        get words() {
-          if (words !== undefined) return words
-          const title = el.querySelector('h1, h2, h3')
-          return words = blockWords(el).slice(title ? blockWords(title).length : 0).trim().slice(0, SLIDE_WORDS).trim()
-        },
+        pageShapeId: page.id, n,
+        get id() { return (known ??= know()).id },
+        get words() { return (known ??= know()).words },
         x: context.pageX + box.left * across, y: context.pageY + box.top * down, w: box.width * across, h: box.height * down,
       }
     })

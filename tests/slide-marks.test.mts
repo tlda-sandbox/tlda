@@ -59,11 +59,14 @@ test('a new mark reads only the slide it is on: reading formulas on all of them 
   show([A, B, C].map(([id, words]) => [id, `${words} <span class="katex">x</span>`]))
   const read: string[] = []
   htmlIframeElements.get(page.id)!.contentDocument!.querySelectorAll('.scroll-page').forEach(el => {
-    const clone = el.cloneNode.bind(el)
-    Object.assign(el, { cloneNode: (deep: boolean) => { read.push(el.querySelector('section')!.id); return clone(deep) } })
+    const find = el.querySelector.bind(el), clone = el.cloneNode.bind(el), id = find('section')!.id
+    Object.assign(el, {
+      querySelector: (what: string) => { read.push(id); return find(what) },
+      cloneNode: (deep: boolean) => { read.push(id); return clone(deep) },
+    })
   })
   assert.equal(markSlideMeta(editorWith([]).editor, STEP + 100, 300).anchorSlide?.words, 'Second slide')
-  assert.deepEqual(read, ['second'])
+  assert.deepEqual([...new Set(read)], ['second'])
 })
 
 test('the Writing arrangement moves down', () => {
