@@ -3879,6 +3879,9 @@ function releaseSubmittedCarry(reason) {
 //    painting the text where it already is, the final revises it in place, and the single
 //    clear happens when the send actually goes.
 let _pendingVoiceSend = null
+// Whether the last send went without its final. Its words can then still come back
+// revised; after any other send, late words it doesn't hold were said after them.
+let _sentBeforeFinal = false
 
 // Whether a dictated tail is on screen that Deepgram has not committed yet. Exactly the
 // condition that makes a send provisional; when it is false the send is already final and
@@ -3904,6 +3907,7 @@ function resolvePendingVoiceSend(reason) {
   const pending = _pendingVoiceSend
   if (!pending) return
   _pendingVoiceSend = null
+  _sentBeforeFinal = reason === 'backstop elapsed'
   clearTimeout(pending.timer)
   clearTimeout(pending.settleTimer)
   showPendingTrickleWords()
@@ -3939,6 +3943,7 @@ export function submitWhenVoiceFinal(submit) {
   // A second Enter while one is pending is the same send, not another one. Swallow it —
   // returning false would submit the provisional text this exists to avoid.
   if (_pendingVoiceSend) return true
+  _sentBeforeFinal = false
   const tail = voiceTailAwaitingFinal()
   if (!tail && !voiceSpeechUnanswered()) return false
   showPendingTrickleWords()
@@ -4427,6 +4432,7 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
         msgEpoch: msg.epoch, speechEpoch: _speechEpoch,
         fromFinalize: !!msg.from_finalize, text: vtail(msg.text, 60),
       })
+      msg.saidAfterSent = !_sentBeforeFinal
     }
     if (!isCarriedTail &&
         (msg.type === 'transcript' || msg.type === 'speech_started' || msg.type === 'utterance_end') && msg.epoch !== _speechEpoch) {
@@ -4696,7 +4702,9 @@ function deliverDeepgramTranscript(msg) {
 
     if (_state !== 'speech') {
       const sinceUserEdit = _lastUserEditAt ? Date.now() - _lastUserEditAt : Infinity
-      const carried = msg.epoch === _carriedSpeechEpoch
+      // Words from the moment between Enter and the send, not in what was sent, are
+      // the start of the next message.
+      const carried = msg.epoch === _carriedSpeechEpoch || msg.saidAfterSent
       if (!carried && (msg.from_finalize || sinceUserEdit < DEEPGRAM_EDIT_SUPPRESS_MS)) {
         vlog('DROPPED transcript (user editing)', {
           final: !!msg.is_final,
@@ -4848,6 +4856,7 @@ function deliverDeepgramTranscript(msg) {
       transcribe(processed)
       _left += (_left.length && !_left.endsWith(' ') ? ' ' : '') + processed
       recordLocalSpeech(processed)
+      _sentBeforeFinal = false
       _dgLastFinalNorm = normalizedFinal
       _dgFinalEchoPrefixNorm = rawFinalNorm || normalizedFinal
       _dgLastFinalAt = Date.now()
