@@ -44,6 +44,8 @@ test('a line is cut where its words break onto another line, and joined when the
   const [whole, ...rest] = moveLine(split, now, was)
   assert.equal(rest.length, 0)
   assert.deepEqual([extent(whole), Math.max(...whole.map((p, i) => i ? Math.hypot(p.x - whole[i - 1].x, p.y - whole[i - 1].y) : 0)) < 13], [[66, 192], true], 'one line again, with no jump in it')
+  const back = moveLine(moveLine([line(192, 66, 22)], was, now), now, was)[0]
+  assert.ok(back.every((p, i) => !i || p.x <= back[i - 1].x + 0.01), 'one drawn from right to left still runs that way')
   const twice = moveLine([[...ink, ...line(192, 66, 25)]], was, now)
   assert.deepEqual(twice.map(extent), [[330, 390], [0, 66]], 'a line drawn there and back')
 })

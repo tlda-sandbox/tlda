@@ -90,7 +90,9 @@ export function moveLine(pieces: Ink[][], was: Box[], now: Box[]): Ink[][] {
       return { along: to[0] + (from[on] + along - past) * grown + past, below: point.y - middle(was[on]), z: point.z }
     })
   })
-  const joined = strokes.length > 1 ? [strokes.flat()] : strokes
+  // One stroke again, in the order the hand drew it.
+  const leftward = strokes.length > 1 && strokes[0][0].along > strokes[0].at(-1)!.along
+  const joined = [(leftward ? strokes.reverse() : strokes).flat()]
   return now.flatMap((box, i) => {
     const start = i ? to[i] : -Infinity, end = i < now.length - 1 ? to[i] + box.w : Infinity
     const ink: Ink[] = []
