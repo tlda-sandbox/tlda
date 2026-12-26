@@ -29,7 +29,6 @@ import {
   describeChildFailure,
   childFailureDetail,
 } from './child-output.mjs'
-const layoutConstants = JSON.parse(readFileSync(join(import.meta.dirname, '..', '..', 'shared', 'layout-constants.json'), 'utf8'))
 const _execAsync = promisify(execCb)
 // Ensure TeX binaries are available (launchd doesn't inherit full shell PATH).
 // Check common TeX locations across platforms.
@@ -89,6 +88,7 @@ import { orientationWarnings } from './orientation-warnings.mjs'
 import { sourceLabelNames, sourceLabelTypes, labelIndexType } from '../../shared/tex-label-types.mjs'
 import { collectReadingBlocks, currentReadingIndex, leanReadingWarnings, leanReadingRefusalWarnings } from './lean-reading.mjs'
 import { writePaperLean } from './paper-lean.mjs'
+import { PAPER_SIZE_TEX, dviPaperSize } from './paper-size.mjs'
 import { parseAuxCrefTypes, parseAuxLabels, sourceCrefNames } from '../../shared/tex-aux-labels.mjs'
 
 // --- Side-effect reporter ----------------------------------------------------
@@ -669,7 +669,7 @@ export function killAllBuilds() {
 // A graphics rule does not add its extension to dvips' filename search.
 // Append the generated PDF stub after the existing extensions, preserving
 // their priority for an extensionless figure that also has an EPS version.
-const PRETEX = '\\PassOptionsToPackage{draft}{graphics}\\PassOptionsToPackage{draft}{graphicx}\\PassOptionsToPackage{hypertex,hidelinks}{hyperref}\\AddToHook{begindocument/before}{\\RequirePackage{hyperref}}\\AddToHook{begindocument}{\\ifcsname DeclareGraphicsRule\\endcsname\\DeclareGraphicsRule{.pdf}{eps}{.bb}{}\\DeclareGraphicsExtensions{\\csname Gin@extensions\\endcsname,.pdf}\\DeclareGraphicsRule{.png}{eps}{.bb}{}\\DeclareGraphicsRule{.jpg}{eps}{.bb}{}\\DeclareGraphicsRule{.jpeg}{eps}{.bb}{}\\fi}'
+const PRETEX = '\\PassOptionsToPackage{draft}{graphics}\\PassOptionsToPackage{draft}{graphicx}\\PassOptionsToPackage{hypertex,hidelinks}{hyperref}\\AddToHook{begindocument/before}{\\RequirePackage{hyperref}}\\AddToHook{begindocument}{\\ifcsname DeclareGraphicsRule\\endcsname\\DeclareGraphicsRule{.pdf}{eps}{.bb}{}\\DeclareGraphicsExtensions{\\csname Gin@extensions\\endcsname,.pdf}\\DeclareGraphicsRule{.png}{eps}{.bb}{}\\DeclareGraphicsRule{.jpg}{eps}{.bb}{}\\DeclareGraphicsRule{.jpeg}{eps}{.bb}{}\\fi}' + PAPER_SIZE_TEX
 
 /**
  * Extract preamble from a .tex file (everything before \begin{document}).
@@ -2540,40 +2540,6 @@ export async function finalizeBuildVersion({
 // ─── Orchestrator ────────────────────────────────────────────────────────────
 
 /**
- * A target's real page size, from its DVI.
- *
- * Not from the emitted SVG, because a LaTeX build emits none: pages are
- * rendered on demand by `buildCurrentPage`, so at build time there is no image
- * to measure. Listing a real build's whole `output/` shows the DVI, the synctex
- * and the lookup maps, and no `-page-N.svg` at all.
- *
- * The DVI is what dvisvgm reads, and it is invoked with `--bbox=papersize` — so
- * the paper size the renderer will use is the `papersize` special written into
- * the DVI. Reading the same special is reading the same fact, one step earlier,
- * and it needs no renderer: measured on a real Beamer DVI as
- * `!papersize=364.19536pt,273.14662pt`, which is Beamer's 128x96mm landscape.
- *
- * A plain `article` writes no such special — `geometry` and `beamer` do — and
- * for that case the driver's default page is what dvisvgm falls back to, which
- * is the US Letter constant. So the fallback here is not a guess; it is the
- * same answer by the same rule.
- */
-export function dviPaperSize(dviPath) {
-  const fallback = { width: layoutConstants.PDF_WIDTH, height: layoutConstants.PDF_HEIGHT }
-  try {
-    if (!existsSync(dviPath)) return fallback
-    const match = readFileSync(dviPath, 'latin1').match(/papersize=([\d.]+)pt,([\d.]+)pt/)
-    if (!match) return fallback
-    const width = Number(match[1])
-    const height = Number(match[2])
-    if (!(width > 0) || !(height > 0)) return fallback
-    return { width, height }
-  } catch {
-    return fallback
-  }
-}
-
-/**
  * Compile LaTeX targets into `outDir`, every output prefixed by its texBase:
  * the per-target phases of a LaTeX build, without its completion. `runBuild`
  * calls this for a LaTeX project's targets; a project of another format calls
@@ -3002,9 +2968,7 @@ async function _runBuildInner(name, { sourceRevision = null, readingInput = null
     //
     // Built from `targetMeta`, which already carries every target's tex base,
     // main file and page count — the same three facts the `targets` patch above
-    // writes. Page geometry is the US Letter constant here and that is correct:
-    // a LaTeX document's size comes from its class, and dvisvgm's viewBox is
-    // `-72 -72 612 792`. Only a PDF needs its size measured.
+    // writes. Each page's size is the one the build wrote into the DVI.
     //
     const manifest = createDocumentManifest(
       // What the pages are is the adapter's: a Beamer build's view is a
