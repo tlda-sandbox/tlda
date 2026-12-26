@@ -351,8 +351,8 @@ function usageLimitFromJson(json) {
 // first, then the day, four days and so on before that, usually fills the page
 // from the first slice. The slices cover the block exactly, without overlap.
 const HISTORY_SLICE_MS = 6 * 3600e3;
-function historySlices(block, before) {
-  if (block.agentIds.length <= 2) return [block];
+function historySlices(block, before, always = false) {
+  if (block.agentIds.length <= 2 && !always) return [block];
   const end = Date.parse(before && (!block.to || before < block.to) ? before : block.to || new Date().toISOString());
   const start = block.from ? Date.parse(block.from) : -Infinity;
   if (!Number.isFinite(end)) return [block];
@@ -364,6 +364,50 @@ function historySlices(block, before) {
     to = from;
   }
   return [...slices, { ...block, to }];
+}
+
+// The rows a direct chat can show, as isDmWithTarget in shared/filter-semantics
+// decides it, each found from the side that has few of them. That predicate
+// still has the last word; these must only never miss a row it accepts.
+function directHistoryArms({ viewer, ids, range, rangeParams, limit }) {
+  const list = items => items.map(() => '?').join(',');
+  const types = CHAT_HISTORY_EVENT_TYPES;
+  const said = types.filter(type => type !== 'activity');
+  const to = who => `EXISTS (SELECT 1 FROM recipients rc WHERE rc.event_id = events.id AND rc.agent_id IN (${who}))`;
+  const toNobody = 'NOT EXISTS (SELECT 1 FROM recipients rc WHERE rc.event_id = events.id)';
+  const read = (index, where) => `SELECT id, timestamp FROM events INDEXED BY ${index}
+           WHERE ${where}${range('id')}
+           ORDER BY timestamp DESC, id DESC LIMIT ?`;
+  const end = [...rangeParams, limit];
+  return [
+    { // The viewer to the agents.
+      sql: read('idx_events_from', `from_id = ? AND type IN (${list(types)}) AND (agent_id IN (${list(ids)}) OR ${to(list(ids))})`),
+      params: [viewer, ...types, ...ids, ...ids, ...end],
+    },
+    { // The agents to the viewer.
+      sql: `SELECT events.id, events.timestamp FROM (
+            SELECT event_id FROM recipients INDEXED BY idx_recipients_agent_ts
+             WHERE agent_id = ?${range('event_id')}
+          ) r
+          CROSS JOIN events ON events.id = r.event_id
+           WHERE from_id IN (${list(ids)}) AND type IN (${list(types)})${range('id')}
+           ORDER BY timestamp DESC, id DESC LIMIT ?`,
+      params: [viewer, ...rangeParams, ...ids, ...types, ...end],
+    },
+    { // What the agents did, and what they said to nobody. This index holds the
+      // type, so passing over what they said to others reads no event rows.
+      sql: read('idx_events_from_type_ts', `from_id IN (${list(ids)}) AND type = 'activity'`),
+      params: [...ids, ...end],
+    },
+    {
+      sql: read('idx_events_from_type_ts', `from_id IN (${list(ids)}) AND type IN (${list(said)}) AND ${toNobody}`),
+      params: [...ids, ...said, ...end],
+    },
+    { // The same, where an agent is the actor and not the sender.
+      sql: read('idx_events_agent', `agent_id IN (${list(ids)}) AND type IN (${list(types)}) AND (type = 'activity' OR ${toNobody} OR ${to('?')})`),
+      params: [...ids, ...types, viewer, ...end],
+    },
+  ];
 }
 
 export class FleetStore {
@@ -7741,7 +7785,16 @@ export class FleetStore {
    * Each disjunct is bounded and limited on its own so SQLite can walk each
    * agent's `(id, timestamp)` index instead of materialising the range.
    */
-  queryChatHistoryBlocks({ blocks, before = null, beforeId = null, limit = 50, order = 'asc', continuation = false } = {}, counts) {
+  queryChatHistoryBlocks({ blocks, before = null, beforeId = null, limit = 50, order = 'asc', continuation = false, viewer = null } = {}, counts) {
+    // `viewer` says the filter is `dm:` alone, read by this person: a row
+    // belongs only if it is between them and the block's agents, or is the
+    // agents' own and addressed to nobody. Someone with few messages would
+    // otherwise page through everything a busy agent said to others. It reads
+    // to the end when there is little to find, so not for a name that hundreds
+    // of agents have carried: with 1,600 that took 24 s where paging took 1.5.
+    const members = (blocks || []).reduce((sum, block) => sum + (block?.agentIds?.length || 0), 0);
+    const direct = !!viewer && members <= 200 && this._hasIndex('idx_events_from_type_ts')
+      && !(blocks || []).some(block => block?.agentIds?.includes(viewer)) && this._hasFewEvents(viewer);
     // RECIPIENT ARM AND EVENT TYPES. `recipients` holds every addressed event,
     // chat or not, and its index has no type. The recipient arm therefore takes
     // its top `limit` distinct events of ANY type and the type is tested on the merged page,
@@ -7808,7 +7861,7 @@ export class FleetStore {
     // stops short of it. At the same end the including block goes first, so
     // once one block is out of reach, so is every block after it.
     const newestFirst = usable
-      .flatMap(whole => historySlices(whole, before).map(block => ({ whole, block })))
+      .flatMap(whole => historySlices(whole, before, direct).map(block => ({ whole, block })))
       .map(({ whole, block }) => {
         const cut = !!before && (!block.to || before < block.to);
         return { whole, block, upper: cut ? before : block.to || null, inclusive: !!(cut && hasRowCursor) };
@@ -7941,25 +7994,22 @@ export class FleetStore {
            WHERE type IN (${typePh}) AND agent_id IN (${ph})${range('id')}
            ORDER BY timestamp DESC, id DESC LIMIT ?`;
 
-        const subParams = [
-          ...CHAT_HISTORY_EVENT_TYPES, ...ids, ...rangeParams, limit,
-          ...ids, ...rangeParams, limit, ...rangeParams, limit,
-          ...CHAT_HISTORY_EVENT_TYPES, ...ids, ...rangeParams, limit,
+        const arms = direct ? directHistoryArms({ viewer, ids, range, rangeParams, limit }) : [
+          { sql: arm0Sql, params: [...CHAT_HISTORY_EVENT_TYPES, ...ids, ...rangeParams, limit] },
+          { sql: arm1Sql, params: [...ids, ...rangeParams, limit, ...rangeParams, limit] },
+          { sql: arm2Sql, params: [...CHAT_HISTORY_EVENT_TYPES, ...ids, ...rangeParams, limit] },
         ];
+        const subParams = arms.flatMap(arm => arm.params);
 
         if (
           currentBatch.parts.length > 0 &&
-          (currentBatch.parts.length + 3 > maxBatchParts ||
+          (currentBatch.parts.length + arms.length > maxBatchParts ||
             currentBatch.params.length + subParams.length + 1 > maxBatchParams)
         ) {
           runBatch();
         }
 
-        currentBatch.parts.push(
-          `SELECT * FROM (\n          ${arm0Sql})`,
-          `SELECT * FROM (\n          ${arm1Sql})`,
-          `SELECT * FROM (\n          ${arm2Sql})`,
-        );
+        currentBatch.parts.push(...arms.map(arm => `SELECT * FROM (\n          ${arm.sql})`));
         currentBatch.params.push(...subParams);
       }
     }
@@ -8000,6 +8050,16 @@ export class FleetStore {
         ORDER BY e.timestamp ${outer}, e.id ${outer}`
     ).all(...picked.map(r => r.id));
     return chatPage(rows);
+  }
+
+  // Few enough that reading all of a person's messages costs less than paging
+  // through a busy agent's.
+  _hasFewEvents(id, few = 5000) {
+    const reaches = (table, index, column) => !!this.db.prepare(
+      `SELECT 1 FROM ${table} INDEXED BY ${index} WHERE ${column} = ? LIMIT 1 OFFSET ?`
+    ).get(id, few);
+    return !reaches('events', 'idx_events_from', 'from_id')
+      && !reaches('recipients', 'idx_recipients_agent_ts', 'agent_id');
   }
 
   queryChatHistory({ before, agents, limit = 50, order = 'asc' } = {}) {

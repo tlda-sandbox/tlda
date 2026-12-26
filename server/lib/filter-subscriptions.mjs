@@ -434,6 +434,12 @@ export function createFilterSubscriptions({ getAgentsByIds, loadMembershipSpans 
       if (!blocks.length) return { events: [], hasMore: false, nextCursor: null, nextCursorId: null, blocks: 0, reads: 0, truncated: false }
     }
 
+    // A filter that is one `dm:` and nothing else can be read from the viewer's
+    // side. Not when it names the viewer: then both sides are the same person.
+    const only = filter?.length === 1 && filter[0]?.length === 1 ? filter[0][0] : null
+    const viewer = Array.isArray(only) && only[0] === 'dm' && humanId
+      && ![humanId, humanName, 'me', 'human'].includes(only[1]) ? humanId : null
+
     const kept = []
     let cursor = before
     let exhausted = false
@@ -453,7 +459,7 @@ export function createFilterSubscriptions({ getAgentsByIds, loadMembershipSpans 
     // for what is still needed, from where it got to, and never guesses a size.
     while (kept.length < limit && !exhausted && reads < maxPasses) {
       reads++
-      const rows = (await queryPage({ before: cursor, beforeId: cursorId, blocks, limit: pageSize })) || []
+      const rows = (await queryPage({ before: cursor, beforeId: cursorId, blocks, limit: pageSize, viewer })) || []
       if (rows.length === 0) { exhausted = true; break }
       const participantIds = [...new Set(rows.filter(row => !row?._skipped).flatMap(row => [
         row?.from, row?.from_id, ...(row?.recipients || []), row?.agent, row?.agent_id,
