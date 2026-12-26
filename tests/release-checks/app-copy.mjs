@@ -3,7 +3,7 @@
 // init` and self-host setup. Everything listens on this machine only, and
 // stop() ends every process it started.
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
 
@@ -55,15 +55,18 @@ async function openNetwork(port, target) {
 
 export async function startCopy({ appDir, dir, natsServer = 'nats-server', withDaemon = false }) {
   const configDir = join(dir, 'config')
-  for (const sub of ['config', 'projects', 'uploads', 'home', 'tmp']) mkdirSync(join(dir, sub), { recursive: true })
+  for (const sub of ['config', 'projects', 'uploads', 'home']) mkdirSync(join(dir, sub), { recursive: true })
   const [port, brokerPort, brokerWsPort, browserPort] = await unusedPorts(4)
   const origin = `http://127.0.0.1:${port}`
   const browserOrigin = `http://127.0.0.1:${browserPort}`
+  // Its temporary folder is its own: the app names a build's folder after the
+  // project and the millisecond, so copies sharing one could share a build. The
+  // name is short because the daemon keeps a socket there, and a socket's whole
+  // path can be no longer than about a hundred characters.
+  const temporary = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'c-'))
   // Built from nothing, so no setting or credential of the caller reaches it.
-  // Its temporary folder is its own too: the app names a build's folder after the
-  // project and the millisecond, so copies sharing one could share a build.
   const env = {
-    PATH: process.env.PATH, ...(process.env.TEXMFHOME ? { TEXMFHOME: process.env.TEXMFHOME } : {}), LANG: 'C.UTF-8', HOME: join(dir, 'home'), TMPDIR: join(dir, 'tmp'),
+    PATH: process.env.PATH, ...(process.env.TEXMFHOME ? { TEXMFHOME: process.env.TEXMFHOME } : {}), LANG: 'C.UTF-8', HOME: join(dir, 'home'), TMPDIR: temporary,
     TLDA_CONFIG_DIR: configDir, TLDA_FLEET_DB: join(configDir, 'fleet.db'),
     PROJECTS_DIR: join(dir, 'projects'), TLDA_UPLOAD_DIR: join(dir, 'uploads'),
     HOST: '127.0.0.1', PORT: String(port),
@@ -91,6 +94,7 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server', withD
       for (const group of groups) { try { process.kill(-group, signal) } catch { /* already gone */ } }
       if (signal === 'SIGTERM') await sleep(1500)
     }
+    rmSync(temporary, { recursive: true, force: true })
   }
   const tail = name => { try { return readFileSync(join(dir, `${name}.log`), 'utf8').slice(-2500) } catch { return '(no log)' } }
 
