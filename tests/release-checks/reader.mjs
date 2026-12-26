@@ -383,16 +383,15 @@ export class Reader {
  * What a recording shows, against how it looked just before.
  * `moved` is the furthest the text being read got from where it was, in
  * pixels. `mayMove` is for a step where the reader's own press moves it.
- * A blank no longer than `briefBlankMs` is returned as `briefBlank`, for a step
- * where that is a known fault, and is otherwise a problem like any other.
+ * `atNewest` is for one where the reader starts at the newest message.
  */
-export function judge(frames, { restingGap, mayMove = false, briefBlankMs = 0 }) {
+export function judge(frames, { restingGap, mayMove = false, atNewest = false }) {
   const painted = frames.filter(frame => frame.panel)
   const start = painted[0]
   const problems = []
   if (painted.length < 10) problems.push(`only ${painted.length} frames were recorded, too few to judge`)
   if (painted.length < frames.length) problems.push(`the whole panel was missing for ${frames.length - painted.length} frames`)
-  if (start?.following) problems.push('the chat was still at its newest message, so nobody was scrolled up')
+  if (start?.following && !atNewest) problems.push('the chat was still at its newest message, so nobody was scrolled up')
   if (start && start.top === null) problems.push('the text to follow was not on screen at the start')
   // How long something lasted: each frame stays up until the next one.
   const lasted = is => Math.round(painted.reduce((sum, frame, i) => sum + (is(frame) && painted[i + 1] ? painted[i + 1].at - frame.at : 0), 0))
@@ -405,13 +404,11 @@ export function judge(frames, { restingGap, mayMove = false, briefBlankMs = 0 })
   }
   const blank = most(frame => frame.blank)
   const blankMs = lasted(frame => frame.blank > 8)
-  const blankText = blank > 8 ? `${Math.round(blank)} px of the panel went blank for ${blankMs} ms` : null
-  const briefBlank = blankText && blankMs <= briefBlankMs ? blankText : null
-  if (blankText && !briefBlank) problems.push(blankText)
+  if (blank > 8) problems.push(`${Math.round(blank)} px of the panel went blank for ${blankMs} ms`)
   const over = frame => frame.underLastLine === null ? 0 : frame.underLastLine - restingGap
   const gap = most(over)
   if (gap > 1) problems.push(`a ${Math.round(gap)} px gap opened below the last line for ${lasted(frame => over(frame) > 1)} ms`)
-  return { ok: !problems.length, problems, moved, missing, blank, blankMs, briefBlank, gap, frames: painted.length, at: painted.length ? Math.round(painted.length / ((painted.at(-1).at - start.at) / 1000)) : 0 }
+  return { ok: !problems.length, problems, moved, missing, blank, blankMs, gap, frames: painted.length, at: painted.length ? Math.round(painted.length / ((painted.at(-1).at - start.at) / 1000)) : 0 }
 }
 
 /**

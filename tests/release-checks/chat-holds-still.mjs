@@ -59,7 +59,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
 
   // Puts each reader at their place, records all three while `happen` runs and
   // for a second after, and reports the worst of them.
-  const step = async (name, places, happen, { mayMove = false, knownFault = false, briefBlank = null, confirm = null } = {}) => {
+  const step = async (name, places, happen, { mayMove = false, atNewest = false, knownFault = false, confirm = null } = {}) => {
     const watched = places.map(([reader, mark, where]) => ({ reader, mark, where }))
     const outcome = { name, knownFault, places: [] }
     try {
@@ -68,7 +68,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
       try { await happen(); await sleep(1000) } catch (error) { failure = error }
       for (const item of watched) {
         const frames = await item.reader.stopRecording()
-        const verdict = judge(frames, { restingGap: item.reader.restingGap, mayMove, briefBlankMs: briefBlank?.limitMs })
+        const verdict = judge(frames, { restingGap: item.reader.restingGap, mayMove, atNewest })
         outcome.places.push({ where: item.where, ...verdict })
         if (!verdict.ok) {
           item.reader.evidence = frames
@@ -80,10 +80,6 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     } catch (error) { outcome.error = error.message.split('\n')[0] }
     outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
     report.step(outcome)
-    if (briefBlank && outcome.places.length) {
-      const places = outcome.places.map(({ where, briefBlank: seen }) => ({ where, ok: !seen, problems: seen ? [seen] : [] }))
-      report.step({ name: briefBlank.name, knownFault: true, comesAndGoes: true, places, ok: places.every(place => place.ok) })
-    }
   }
   const everywhere = async places => { for (const [reader, mark, , fraction] of places) await reader.read(mark, fraction) }
   // Each step stands alone: one that cannot be set up is reported as such, and
@@ -262,29 +258,35 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
   })
   await everyoneToNewest()
 
-  await attempt('you collapse a card near the end', async () => {
-    const written = people.passagesOf(14)
-    card(written)
-    const after = people.passagesOf(1)
-    await people.helperSays(after.text)
-    await allArrive(after.marks[0])
-    await openCard([first], written.marks[0])
-    // A little above the newest message, whatever the text size.
-    await first.toNewest()
-    const reading = await first.readNearNewest()
-    if (!written.marks.includes(reading)) throw new Error('the reader was not inside the card')
-    await step('you collapse a card near the end', [[first, reading, 'near the end of the card']], async () => {
-      await collapseCard(first, reading)
-      await sleep(600)
-    }, {
-      mayMove: true,
-      // Known fault: on the touch screens the panel is blank for a frame or
-      // three before the rows below are drawn. It lasted 21 to 123 ms over some
-      // fifty measurements on two versions, so more than 250 ms fails the step.
-      briefBlank: { name: 'the panel goes blank for an instant after you press Collapse', limitMs: 250 },
-      confirm: async () => { if (!await cardIsFolded(first, reading)) throw new Error('pressing Collapse did not fold the card') },
+  // Near its end the messages above a tall card aren't drawn, and folding it
+  // brings them into view: they have to be there in the same paint.
+  const collapses = {
+    'near the end': async () => { await first.toNewest(); return first.readNearNewest() },
+    'at the newest message': async written => { await first.toNewest(); await first.settle(); return (await first.page.evaluate(() => window.__painted.visibleMarks())).map(item => item.mark).findLast(mark => written.marks.includes(mark)) },
+    'halfway through it': async written => { await first.read(written.marks[7], 0.4); return written.marks[7] },
+  }
+  for (const [where, goThere] of Object.entries(collapses)) {
+    const name = `you collapse a card ${where}`
+    await attempt(name, async () => {
+      const written = people.passagesOf(14)
+      card(written)
+      const after = people.passagesOf(1)
+      await people.helperSays(after.text)
+      await allArrive(after.marks[0])
+      await openCard([first], written.marks[0])
+      const reading = await goThere(written)
+      if (!written.marks.includes(reading)) throw new Error('the reader was not inside the card')
+      await step(name, [[first, reading, 'in the card']], async () => {
+        await collapseCard(first, reading)
+        await sleep(600)
+      }, {
+        mayMove: true,
+        atNewest: where === 'at the newest message',
+        confirm: async () => { if (!await cardIsFolded(first, reading)) throw new Error('pressing Collapse did not fold the card') },
+      })
     })
-  })
+    await everyoneToNewest()
+  }
 
   report.page(readers)
   await Promise.all(readers.map(reader => reader.close()))

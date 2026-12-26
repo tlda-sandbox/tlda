@@ -34,9 +34,13 @@ export async function prepare({ copy, appDir, dir }) {
     roots: ['notes.md', 'water.md', 'paper.tex'],
   })
   const other = await createDocument(copy.origin, 'other-notes')
+  const paper = await createProject(copy.origin, {
+    name: 'one-paper', title: 'One paper',
+    files: [['main.tex', `\\documentclass{article}\\begin{document}\\section{Beds}\n${TEXT.repeat(40)}\\end{document}\n`]],
+  })
   const people = await openPeople({ origin: copy.origin, appDir, dir })
   for (let i = 0; i < 4; i++) await people.helperSays(people.passagesOf(2).text)
-  return { project, other, people, close: () => people.close() }
+  return { project, other, paper, people, close: () => people.close() }
 }
 
 // Runs in the page: this window's own panels, each with its size and its
@@ -59,7 +63,8 @@ export function measure() {
   const panels = {}
   for (const shape of shapes) {
     if (!shape.type.startsWith('fleet-') || !shape.props.w || shape.props.deviceId !== device) continue
-    const box = [...document.querySelectorAll(`[data-shape-id="${shape.id}"]`)].map(item => item.getBoundingClientRect()).filter(item => item.width)
+    // Only in the panels' layer: the page holds an empty copy of each.
+    const box = [...document.querySelectorAll(`.fleet-hud [data-shape-id="${shape.id}"]`)].map(item => item.getBoundingClientRect()).filter(item => item.width)
       .sort((a, b) => Math.abs(a.left - middle) - Math.abs(b.left - middle))[0]
     if (!box) { panels[shape.id] = { type: shape.type, drawn: false }; continue }
     const left = box.left + box.width / 2 < (page.left + page.right) / 2
@@ -91,7 +96,7 @@ export function compare(before, after, { resized = {} } = {}) {
   return problems
 }
 
-export async function run({ browser, browserOrigin: origin, project, other, screen, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, project, other, paper, screen, report, only = '' }) {
   const { context: contextOptions, engine } = SCREENS[screen]
   const touch = engine === 'webkit'
   const context = await browser.newContext(contextOptions)
@@ -319,6 +324,64 @@ export async function run({ browser, browserOrigin: origin, project, other, scre
         return await followLink(page, await page.evaluate(measure))
       } finally { await fresh.close() }
     })
+
+    // Someone with no panels at all puts their first one somewhere. Panels are
+    // drawn in a layer of their own, which isn't there until you have one.
+    const firstPanel = async (name, where, place) => {
+      const fresh = await browser.newContext(contextOptions)
+      await fresh.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
+      try {
+        const page = await fresh.newPage()
+        page.setDefaultTimeout(20_000)
+        page.on('pageerror', error => pageErrors.push(String(error?.message || error).slice(0, 300)))
+        await page.goto(`${origin}/?project=${where}&name=${name}`)
+        await ready(page)
+        if (Object.keys((await page.evaluate(measure)).panels).length) throw new Error('this visitor already had panels')
+        const { width, height } = page.viewportSize()
+        const at = { x: Math.round(width * 0.62), y: Math.round(height * 0.5) }
+        const type = await place(page, at)
+        const wrong = async when => {
+          const own = await page.evaluate(() => {
+            const device = localStorage.getItem('tlda-device-id')
+            return window.__tldraw_editor__.getCurrentPageShapes().filter(shape => shape.type.startsWith('fleet-') && shape.props.w && shape.props.deviceId === device).map(shape => ({
+              type: shape.type,
+              middles: [...document.querySelectorAll(`.fleet-hud [data-shape-id="${shape.id}"]`)].map(item => item.getBoundingClientRect()).filter(box => box.width).map(box => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 })),
+            }))
+          })
+          const panel = own.find(item => item.type === type)
+          if (!panel) return [`${when}, there was no ${type.replace('fleet-', '')} panel`]
+          if (!panel.middles.length) return [`${when}, it was not drawn`]
+          const off = Math.min(...panel.middles.map(middle => Math.max(Math.abs(middle.x - at.x), Math.abs(middle.y - at.y))))
+          return off > 3 ? [`${when}, it was ${Math.round(off)} px from where it was put`] : []
+        }
+        await until(async () => !(await wrong('')).length, 5000)
+        await settle(page)
+        const problems = await wrong('once placed')
+        if (problems.length) return problems
+        await page.reload(); await ready(page)
+        return await wrong('after a reload')
+      } finally { await fresh.close() }
+    }
+    await step(page, 'a first editor opens where you click', () => firstPanel('first-editor', paper, async (page, at) => {
+      const box = await page.locator('.tl-canvas .svg-page-content text', { hasText: 'north' }).first().boundingBox()
+      if (!box) throw new Error('the paper was not on screen')
+      await page.keyboard.down('Meta')
+      await page.mouse.click(box.x + 60, box.y + 10)
+      await page.keyboard.up('Meta')
+      if (!await until(() => page.evaluate(() => window.__tldraw_editor__.getCurrentToolId() === 'fleet-source-editor'), 5000)) throw new Error('Command-click on a sentence did not offer to place an editor')
+      await page.mouse.move(at.x - 20, at.y); await page.mouse.move(at.x, at.y); await sleep(300)
+      await page.mouse.click(at.x, at.y)
+      return 'fleet-source-editor'
+    }))
+    await step(page, 'a first chat lands where you drop it', () => firstPanel('first-chat', project, async (page, at) => {
+      await page.locator('.fleet-shapes-btn').click()
+      const box = await page.locator('.fleet-shapes-palette button', { hasText: /^Chat$/ }).boundingBox()
+      if (!box) throw new Error('the toolbar did not offer a chat')
+      await page.mouse.move(box.x + 10, box.y + 8); await page.mouse.down()
+      await page.mouse.move(box.x + 60, box.y + 40, { steps: 4 }); await page.mouse.move(at.x, at.y, { steps: 6 }); await sleep(200)
+      await page.mouse.up()
+      return 'fleet-chat'
+    }))
 
     await attempt('undo after changing documents leaves your panels beside the page', async () => {
       const chat = Object.entries(start.panels).find(([, panel]) => panel.type === 'fleet-chat')?.[0]
