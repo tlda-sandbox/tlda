@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Editor, TLShapeId } from 'tldraw'
-import { DeckNavControls } from '../DeckNavControls'
+import { DeckNavControls, DeckOutlineWheel } from '../DeckNavControls'
 import { deckNavContainerStyle } from '../deckNavStyle'
 import { keepDeckPresentation, postDeckNavActive, releaseDeckPresentation, setDeckNavActive, slideIframe } from '../deckNavHandshake'
 import { DECK_FRAME_OUTSET, deckLayout, slideCamera, withMeasuredHeights, type DeckSlideRect } from '../loaders/deckLayout'
@@ -181,11 +181,16 @@ export function ClassroomDeckNavigator({ editor, shapeId, anchor, documentKey }:
       currentSlide={current}
       totalSlides={deck.rects.length}
       fragment={currentFragment}
-      slides={outlineSlides}
       onPrevSlide={() => goTo(current - 1)}
       onNextSlide={() => goTo(current + 1)}
       onAdvance={advance}
       onPrevFragment={() => step(current, 'prev')}
+    />
+    <DeckOutlineWheel
+      currentSlide={current}
+      totalSlides={deck.rects.length}
+      fragment={currentFragment}
+      slides={outlineSlides}
       onSelectSlide={selectSlide}
       onSelectFragment={selectFragment}
     />

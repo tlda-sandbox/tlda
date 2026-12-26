@@ -4,10 +4,9 @@ import { buildDeckOutlineSlides, type DeckOutlineSlideInput } from './deckProtoc
 
 /**
  * The deck clicker: previous slide, slide counter, previous fragment, advance
- * (fragments first), next slide, and the scrollable outline wheel under the
- * forward cluster. One component for every surface a deck is presented on --
- * testing's navigator and the Classroom front end -- so the presenter finds
- * the same controls in the same places on both.
+ * (fragments first) and next slide. One component for every surface a deck is
+ * presented on -- testing's navigator and the Classroom front end -- so the
+ * presenter finds the same controls in the same places on both.
  *
  * Presentational only. The caller owns the deck state and what each press does.
  * The variables carry fallbacks because the Classroom entry does not load the
@@ -111,61 +110,23 @@ export function DeckNavControls({
   currentSlide,
   totalSlides,
   fragment,
-  slides,
-  slideLintIndicators,
   onPrevSlide,
   onNextSlide,
   onAdvance,
   onPrevFragment,
-  onSelectSlide,
-  onSelectFragment,
   counterNote,
 }: {
   currentSlide: number
   totalSlides: number
   fragment: { current: number; total: number } | null
-  slides?: ReadonlyArray<DeckOutlineSlideInput | undefined>
-  slideLintIndicators?: ReadonlyMap<number, SlideLintIndicator>
   onPrevSlide: () => void
   onNextSlide: () => void
   onAdvance: () => void
   onPrevFragment: () => void
-  onSelectSlide?: (slideIndex: number) => void
-  onSelectFragment?: (slideIndex: number, step: number) => void
   /** Shown beside the slide counter, e.g. a slide-list disagreement. */
   counterNote?: ReactNode
 }) {
   const { hasPrevFragment, hasFragments, isFirst, isLastSlide, advanceDisabled } = clickerState(currentSlide, totalSlides, fragment)
-  const outlineSlides = buildDeckOutlineSlides(
-    totalSlides,
-    slides ?? [],
-    index => (index === currentSlide ? (fragment?.total ?? 0) : 0),
-  )
-  const wheelRef = useRef<HTMLDivElement>(null)
-  const activeFragmentStep = fragment?.current ?? 0
-
-  // Center the active outline row after paint rather than inside useLayoutEffect
-  // so slide/fragment changes never force synchronous layout during React commit.
-  useEffect(() => {
-    const rafId = requestAnimationFrame(() => {
-      const wheel = wheelRef.current
-      if (!wheel) return
-      const activeRow = wheel.querySelector<HTMLElement>('[data-active="true"]')
-      if (!activeRow) return
-      const nextTop = Math.max(0, activeRow.offsetTop - (wheel.clientHeight - activeRow.offsetHeight) / 2)
-      if (Math.abs(wheel.scrollTop - nextTop) <= 1) return
-      if (typeof wheel.scrollTo === 'function') {
-        try {
-          wheel.scrollTo({ top: nextTop, behavior: 'smooth' })
-          return
-        } catch {
-          // Headless DOM fallback below.
-        }
-      }
-      wheel.scrollTop = nextTop
-    })
-    return () => cancelAnimationFrame(rafId)
-  }, [currentSlide, activeFragmentStep, totalSlides])
 
   return <>
     <button
@@ -183,9 +144,8 @@ export function DeckNavControls({
       {counterNote}
     </span>
     {/* The forward cluster keeps <, >, and >| in stable slots so > does not
-        move between slides with and without fragments. Beneath it sits the
-        scrollable outline wheel with a thumb (›) on the active slide or
-        fragment step. */}
+        move between slides with and without fragments. DeckOutlineWheel sits
+        beneath it. */}
     <div className="slides-nav-cluster">
       <button
         className="slides-nav-button slides-nav-button--prev-fragment"
@@ -217,95 +177,151 @@ export function DeckNavControls({
       >
         <SlideJumpGlyph />
       </button>
-      {outlineSlides.length > 0 && (
-        <div
-          ref={wheelRef}
-          className="slides-outline-wheel"
-          data-testid="slides-outline-wheel"
-          role="navigation"
-          aria-label="Slide outline"
-          {...swallowWheel}
-        >
-          {outlineSlides.map(slide => {
-            const isCurrent = slide.index === currentSlide
-            const clampedStep = isCurrent
-              ? Math.max(0, Math.min(activeFragmentStep, slide.fragments.length))
-              : -1
-            const slideActive = isCurrent && clampedStep === 0
-            const lint = slideLintIndicators?.get(slide.index)
-            return (
-              <div key={slide.index} className="slides-outline-group" data-slide-group={slide.index}>
-                {slide.isSection && slide.index > 0 && (
-                  <div
-                    className="slides-outline-section-bar"
-                    role="separator"
-                    data-section-slide={slide.index}
-                  />
-                )}
-                <div className="slides-outline-slide-line">
-                  <button
-                    type="button"
-                    className={`slides-outline-row slides-outline-row--slide${slideActive ? ' is-active' : ''}${isCurrent ? ' is-current-slide' : ''}${slide.isSection ? ' is-section' : ''}`}
-                    data-outline-kind="slide"
-                    data-slide-index={slide.index}
-                    data-depth="0"
-                    data-active={slideActive ? 'true' : 'false'}
-                    data-section={slide.isSection ? 'true' : undefined}
-                    aria-current={slideActive ? 'step' : isCurrent ? 'location' : undefined}
-                    title={lint?.tooltip}
-                    onClick={() => onSelectSlide?.(slide.index)}
-                    {...swallow}
-                  >
-                    <span className="slides-outline-thumb" aria-hidden="true">{slideActive ? '›' : ''}</span>
-                    <span className="slides-outline-label">{slide.title}</span>
-                  </button>
-                  {lint && (
-                    <span
-                      className="slides-outline-lint-dot"
-                      data-outline-lint-dot={slide.index}
-                      data-severity={lint.severity}
-                      title={lint.tooltip}
-                      aria-label={`Lint flag (${lint.severity}): ${lint.tooltip}`}
-                      style={{ backgroundColor: lint.color }}
-                      onClick={() => onSelectSlide?.(slide.index)}
-                      {...swallow}
-                    />
-                  )}
-                </div>
-                {slide.fragments.map(frag => {
-                  const fragActive = isCurrent && clampedStep === frag.step
-                  const fragPast = isCurrent && clampedStep > frag.step
-                  const fragLabel = frag.title || `step ${frag.step}`
-                  return (
-                    <button
-                      type="button"
-                      key={frag.step}
-                      className={`slides-outline-row slides-outline-row--fragment${fragActive ? ' is-active' : ''}${fragPast ? ' is-past' : ''}`}
-                      data-outline-kind="fragment"
-                      data-slide-index={slide.index}
-                      data-fragment-step={frag.step}
-                      data-depth="1"
-                      data-active={fragActive ? 'true' : 'false'}
-                      aria-current={fragActive ? 'step' : undefined}
-                      onClick={() => {
-                        if (onSelectFragment) onSelectFragment(slide.index, frag.step)
-                        else onSelectSlide?.(slide.index)
-                      }}
-                      {...swallow}
-                    >
-                      <span className="slides-outline-thumb" aria-hidden="true">{fragActive ? '›' : ''}</span>
-                      <span className="slides-outline-label">{fragLabel}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            )
-          })}
-        </div>
-      )}
     </div>
     <style>{DECK_NAV_CSS}</style>
   </>
+}
+
+/**
+ * The scrollable outline wheel under the forward cluster, with a thumb (›) on
+ * the active slide or fragment step. It is not part of DeckNavControls because
+ * the writing app puts it on a lower layer, beneath the panels and buttons.
+ */
+export function DeckOutlineWheel({
+  currentSlide,
+  totalSlides,
+  fragment,
+  slides,
+  slideLintIndicators,
+  onSelectSlide,
+  onSelectFragment,
+}: {
+  currentSlide: number
+  totalSlides: number
+  fragment: { current: number; total: number } | null
+  slides?: ReadonlyArray<DeckOutlineSlideInput | undefined>
+  slideLintIndicators?: ReadonlyMap<number, SlideLintIndicator>
+  onSelectSlide?: (slideIndex: number) => void
+  onSelectFragment?: (slideIndex: number, step: number) => void
+}) {
+  const outlineSlides = buildDeckOutlineSlides(
+    totalSlides,
+    slides ?? [],
+    index => (index === currentSlide ? (fragment?.total ?? 0) : 0),
+  )
+  const wheelRef = useRef<HTMLDivElement>(null)
+  const activeFragmentStep = fragment?.current ?? 0
+
+  // Center the active outline row after paint rather than inside useLayoutEffect
+  // so slide/fragment changes never force synchronous layout during React commit.
+  useEffect(() => {
+    const rafId = requestAnimationFrame(() => {
+      const wheel = wheelRef.current
+      if (!wheel) return
+      const activeRow = wheel.querySelector<HTMLElement>('[data-active="true"]')
+      if (!activeRow) return
+      const nextTop = Math.max(0, activeRow.offsetTop - (wheel.clientHeight - activeRow.offsetHeight) / 2)
+      if (Math.abs(wheel.scrollTop - nextTop) <= 1) return
+      if (typeof wheel.scrollTo === 'function') {
+        try {
+          wheel.scrollTo({ top: nextTop, behavior: 'smooth' })
+          return
+        } catch {
+          // Headless DOM fallback below.
+        }
+      }
+      wheel.scrollTop = nextTop
+    })
+    return () => cancelAnimationFrame(rafId)
+  }, [currentSlide, activeFragmentStep, totalSlides])
+
+  if (!outlineSlides.length) return null
+  return (
+    <div
+      ref={wheelRef}
+      className="slides-outline-wheel"
+      data-testid="slides-outline-wheel"
+      role="navigation"
+      aria-label="Slide outline"
+      {...swallowWheel}
+    >
+      {outlineSlides.map(slide => {
+        const isCurrent = slide.index === currentSlide
+        const clampedStep = isCurrent
+          ? Math.max(0, Math.min(activeFragmentStep, slide.fragments.length))
+          : -1
+        const slideActive = isCurrent && clampedStep === 0
+        const lint = slideLintIndicators?.get(slide.index)
+        return (
+          <div key={slide.index} className="slides-outline-group" data-slide-group={slide.index}>
+            {slide.isSection && slide.index > 0 && (
+              <div
+                className="slides-outline-section-bar"
+                role="separator"
+                data-section-slide={slide.index}
+              />
+            )}
+            <div className="slides-outline-slide-line">
+              <button
+                type="button"
+                className={`slides-outline-row slides-outline-row--slide${slideActive ? ' is-active' : ''}${isCurrent ? ' is-current-slide' : ''}${slide.isSection ? ' is-section' : ''}`}
+                data-outline-kind="slide"
+                data-slide-index={slide.index}
+                data-depth="0"
+                data-active={slideActive ? 'true' : 'false'}
+                data-section={slide.isSection ? 'true' : undefined}
+                aria-current={slideActive ? 'step' : isCurrent ? 'location' : undefined}
+                title={lint?.tooltip}
+                onClick={() => onSelectSlide?.(slide.index)}
+                {...swallow}
+              >
+                <span className="slides-outline-thumb" aria-hidden="true">{slideActive ? '›' : ''}</span>
+                <span className="slides-outline-label">{slide.title}</span>
+              </button>
+              {lint && (
+                <span
+                  className="slides-outline-lint-dot"
+                  data-outline-lint-dot={slide.index}
+                  data-severity={lint.severity}
+                  title={lint.tooltip}
+                  aria-label={`Lint flag (${lint.severity}): ${lint.tooltip}`}
+                  style={{ backgroundColor: lint.color }}
+                  onClick={() => onSelectSlide?.(slide.index)}
+                  {...swallow}
+                />
+              )}
+            </div>
+            {slide.fragments.map(frag => {
+              const fragActive = isCurrent && clampedStep === frag.step
+              const fragPast = isCurrent && clampedStep > frag.step
+              const fragLabel = frag.title || `step ${frag.step}`
+              return (
+                <button
+                  type="button"
+                  key={frag.step}
+                  className={`slides-outline-row slides-outline-row--fragment${fragActive ? ' is-active' : ''}${fragPast ? ' is-past' : ''}`}
+                  data-outline-kind="fragment"
+                  data-slide-index={slide.index}
+                  data-fragment-step={frag.step}
+                  data-depth="1"
+                  data-active={fragActive ? 'true' : 'false'}
+                  aria-current={fragActive ? 'step' : undefined}
+                  onClick={() => {
+                    if (onSelectFragment) onSelectFragment(slide.index, frag.step)
+                    else onSelectSlide?.(slide.index)
+                  }}
+                  {...swallow}
+                >
+                  <span className="slides-outline-thumb" aria-hidden="true">{fragActive ? '›' : ''}</span>
+                  <span className="slides-outline-label">{fragLabel}</span>
+                </button>
+              )
+            })}
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 /** The ghost set's enabled controls at rest. */
@@ -404,9 +420,10 @@ const DECK_NAV_CSS = `
     align-items: center;
     pointer-events: none;
   }
+  /* Right under the forward cluster, which is centered and one button tall. */
   .slides-outline-wheel {
-    position: absolute;
-    top: 100%;
+    position: fixed;
+    top: calc(50% + 36px);
     right: max(12px, calc(env(safe-area-inset-right) + 12px));
     margin-top: 2px;
     width: max-content;
@@ -537,6 +554,9 @@ const DECK_NAV_CSS = `
   @media (max-width: 900px), (pointer: coarse) {
     .slides-nav-button {
       height: 84px !important;
+    }
+    .slides-outline-wheel {
+      top: calc(50% + 42px);
     }
     .slides-nav-button:not(.slides-nav-button--next-slide) {
       width: 44px !important;

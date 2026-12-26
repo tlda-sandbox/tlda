@@ -122,7 +122,7 @@ test('Scrollable outline wheel under the clicker and shared deckProtocol in Deck
   Object.assign(globalThis, { React })
   const { act, createElement } = React
   const { createRoot } = await import('react-dom/client')
-  const { DeckNavControls, GhostDeckClicker } = await import('../src/DeckNavControls.tsx')
+  const { DeckOutlineWheel, GhostDeckClicker } = await import('../src/DeckNavControls.tsx')
   const { SlidesNavigator } = await import('../src/SlidesNavigator.tsx')
   const { ClassroomDeckNavigator } = await import('../src/classroom/ClassroomDeck.tsx')
   const { dispatchFilterEvents, setChatSubscriptionTransport } = await import('../src/fleet/chat-subscription.mjs')
@@ -134,7 +134,7 @@ test('Scrollable outline wheel under the clicker and shared deckProtocol in Deck
     dom.window.close()
   })
 
-  // --- Part A: DeckNavControls outline wheel structure, section bars, thumb, and event swallowing ---
+  // --- Part A: DeckOutlineWheel structure, section bars, thumb, and event swallowing ---
   const slides = [
     { index: 0, title: 'Title Slide', isSection: false, fragments: [] },
     { index: 1, title: '1. Identification', isSection: true, fragments: [] },
@@ -154,15 +154,11 @@ test('Scrollable outline wheel under the clicker and shared deckProtocol in Deck
 
   await act(async () => {
     root.render(
-      createElement(DeckNavControls, {
+      createElement(DeckOutlineWheel, {
         currentSlide: 2,
         totalSlides: 4,
         fragment: { current: 0, total: 2 },
         slides,
-        onPrevSlide: () => calls.push({ kind: 'prev-slide' }),
-        onNextSlide: () => calls.push({ kind: 'next-slide' }),
-        onAdvance: () => calls.push({ kind: 'advance' }),
-        onPrevFragment: () => calls.push({ kind: 'prev-fragment' }),
         onSelectSlide: slide => calls.push({ kind: 'select-slide', slide }),
         onSelectFragment: (slide, step) => calls.push({ kind: 'select-fragment', slide, step }),
       }),
@@ -171,8 +167,7 @@ test('Scrollable outline wheel under the clicker and shared deckProtocol in Deck
 
   assert.equal(document.querySelector('.slides-fragment-counter'), null, 'old slides-fragment-counter is removed')
   const wheel = document.querySelector('.slides-outline-wheel') as HTMLElement | null
-  assert.ok(wheel, 'renders .slides-outline-wheel under .slides-nav-cluster')
-  assert.ok(wheel.closest('.slides-nav-cluster'), 'wheel sits inside .slides-nav-cluster')
+  assert.ok(wheel, 'renders .slides-outline-wheel')
 
   const sectionBars = wheel.querySelectorAll('.slides-outline-section-bar')
   assert.equal(sectionBars.length, 1, 'exactly one horizontal section bar for slide 1')
@@ -204,16 +199,12 @@ test('Scrollable outline wheel under the clicker and shared deckProtocol in Deck
 
   await act(async () => {
     root.render(
-      createElement(DeckNavControls, {
+      createElement(DeckOutlineWheel, {
         currentSlide: 2,
         totalSlides: 4,
         fragment: { current: 1, total: 2 },
         slides,
         slideLintIndicators,
-        onPrevSlide: () => {},
-        onNextSlide: () => {},
-        onAdvance: () => {},
-        onPrevFragment: () => {},
         onSelectSlide: slide => calls.push({ kind: 'select-slide', slide }),
         onSelectFragment: (slide, step) => calls.push({ kind: 'select-fragment', slide, step }),
       }),
@@ -419,6 +410,9 @@ test('Scrollable outline wheel under the clicker and shared deckProtocol in Deck
   )
   assert.ok(fragBtn, 'fragment 2 button rendered in SlidesNavigator outline wheel')
   assert.equal(fragBtn.querySelector('.slides-outline-label')?.textContent, 'Simulation')
+  const layerOf = (element: Element) => element.closest<HTMLElement>('.slides-navigator')!.style.zIndex
+  assert.match(layerOf(fragBtn), /--tlda-z-tldraw-chrome[^)]*\) - 1/, 'the outline is beneath the panels and the corner buttons')
+  assert.match(layerOf(document.querySelector('.slides-nav-cluster')!), /--tlda-z-managed-surface/, 'the clicker stays above them')
 
   const navLintDot = document.querySelector<HTMLElement>('[data-outline-lint-dot="2"]')
   assert.ok(navLintDot, 'SlidesNavigator wires useSlideLintIndicators to render 6px dot on flagged slide')
