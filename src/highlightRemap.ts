@@ -612,10 +612,10 @@ class PaperLetters {
     return ({ x, y, w, h }: CanvasHighlightRect) => ({ x: on.x + (x - left) * scaleX, y: on.y + (y - top) * scaleY, w: w * scaleX, h: h * scaleY })
   }
 
-  async find(was: CanvasHighlightRect[], wanted: HighlightLetters[][], near: number[], inSource: boolean): Promise<FoundOnPaper | null> {
+  async find(was: CanvasHighlightRect[], wanted: HighlightLetters[][], near: number[], inSource: boolean, everywhere: boolean): Promise<FoundOnPaper | null> {
     const every = this.paper.pages.map((_, index) => index)
     const nearby = every.filter(index => near.some(page => Math.abs(page - index) <= 1))
-    for (const indices of [nearby, every]) {
+    for (const indices of everywhere ? [nearby, every] : [nearby]) {
       if (indices.length === 0) continue
       const read = await Promise.all(indices.map(index => this.page(index)))
       const pages = read.flatMap(page => page ? [page] : [])
@@ -879,13 +879,15 @@ async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOp
         const inSource = source?.status === 'resolved'
         const bounds = editor.getShapePageBounds(shape.id)
         const was = meta.anchoredRects?.length ? meta.anchoredRects : bounds ? [{ x: bounds.minX, y: bounds.minY, w: bounds.maxX - bounds.minX, h: bounds.maxY - bounds.minY }] : []
+        // Reading a whole paper is for words that may have gone far. The source
+        // says roughly where, and one already known to be deleted isn't anywhere.
         const near = [
           document.pages.findIndex(page => page.shapeId === meta.pageShapeId),
           was[0] ? pageAt(was[0].y + was[0].h / 2) : -1,
           inSource ? source.page - 1 : -1,
         ].filter(index => index >= 0)
         paper.unreadable = false
-        const on = await paper.find(was, wantedLetters(meta, inSource ? sourceAround(source.sourceLines) : { before: '', after: '' }), near, inSource)
+        const on = await paper.find(was, wantedLetters(meta, inSource ? sourceAround(source.sourceLines) : { before: '', after: '' }), near, inSource, !inSource && meta.sourceDetached !== true)
         results.push({ shape, meta, source, on, checked: !paper.unreadable })
       }
       const found = results.flatMap(({ on }) => on ? [on.found.flat()] : [])

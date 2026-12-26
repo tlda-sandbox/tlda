@@ -24,7 +24,8 @@ test('of two copies of the same words, the one with the same words around it is 
   const second = wanted('long ladder', 'leans here bring the', 'inside')
   const found = findLetters(letters, second, { inSource: true, distance: letter => letter.run.y })!
   assert.equal(found[0].run.y, 32)
-  assert.equal(findLetters(letters, wanted('long ladder'), { inSource: true, distance: letter => Math.abs(letter.run.y - 20) })![0].run.y, 20, 'nothing to tell them apart: the nearer one')
+  assert.equal(findLetters(letters, wanted('long ladder'), { inSource: true, distance: letter => Math.abs(letter.run.y - 20) })![0].run.y, 20, 'nothing to tell them apart: the one it is on')
+  assert.equal(findLetters(letters, wanted('long ladder'), { inSource: true, distance: letter => Math.abs(letter.run.y - 60) }), null, 'or none')
 })
 
 test('words that were deleted are not found in a copy of them somewhere else', () => {

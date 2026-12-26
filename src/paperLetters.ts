@@ -18,6 +18,8 @@ export type PaperPage = { index: number; svg: SVGSVGElement; texts: Element[]; l
 export type HighlightLetters = { before: string; ink: string; after: string }
 
 const AROUND = 200
+/** Close enough, on the canvas, to be the same place: about a letter. */
+const HERE = 12
 
 /** Letters to compare: no spaces, ligatures taken apart, and no hyphens, which come and go with line breaks. */
 export const lettersOf = (text: string) => Array.from(text, c => c.normalize('NFKC')).join('').replace(/[\s\u00ad\u2010-]+/g, '')
@@ -90,6 +92,8 @@ function between(all: string, { before, ink, after }: HighlightLetters): [number
  * Finds a highlight's letters among a paper's. `inSource` is whether its words
  * are still in the source. If they aren't, only a place that is plainly the
  * same one counts: the same words elsewhere are not the ones that were marked.
+ * Of several copies with nothing around them to go by, none is picked unless
+ * it is where the highlight already is.
  */
 export function findLetters(
   letters: Letter[],
@@ -104,8 +108,8 @@ export function findLetters(
     around: sharedEnd(wanted.before, all.slice(Math.max(0, at - AROUND), at)) + sharedStart(wanted.after, all.slice(at + wanted.ink.length, at + wanted.ink.length + AROUND)),
     far: distance(letters[at]),
   })).sort((a, b) => b.around - a.around || a.far - b.far)
-  const best = found[0]
-  if (best && (inSource || best.around >= 12 || best.far < 12 || (!known && found.length === 1 && wanted.ink.length >= 12))) {
+  const best = found[0], only = found.length === 1
+  if (best && (best.far < HERE || best.around >= 12 || (inSource ? only || best.around >= 4 : only && !known && wanted.ink.length >= 12))) {
     return letters.slice(best.at, best.at + wanted.ink.length)
   }
   const range = !best && inSource ? between(all, wanted) : null
