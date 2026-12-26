@@ -51,6 +51,7 @@ import { committedVersionOrigin } from './source-lifecycle.mjs'
 import { markdownVersionTriggerProjection } from '../../shared/markdown-volatile.mjs'
 import { parseBuildTreeTrailer } from '../../shared/build-tree-trailers.mjs'
 import { isOsMetadataPath } from '../../shared/source-manifest.mjs'
+import { PAPER_SIZE_TEX } from './paper-size.mjs'
 
 const GITIGNORE_CONTENT = `# Build artifacts
 *.aux
@@ -1246,11 +1247,6 @@ export function getShadowRepoDir(name) {
 // First request for a hash7 starts the compile; all subsequent requests wait on the same promise.
 const _activeDviBuilds = new Map()
 
-// Single source of truth for the historical-build pretex. Used by every
-// shadow compile path so they can't drift apart (they used to each carry
-// their own copy — one even omitted the hyperref hook).
-export const SHADOW_PRETEX = '\\PassOptionsToPackage{draft}{graphics}\\PassOptionsToPackage{draft}{graphicx}\\PassOptionsToPackage{hypertex,hidelinks}{hyperref}\\AddToHook{begindocument/before}{\\RequirePackage{hyperref}}'
-
 /**
  * Compile a checked-out historical source tree to a DVI — the ONE place that
  * runs latexmk for a shadow/historical version. Directory-aware: latexmk runs
@@ -1306,7 +1302,7 @@ export async function compileHistoricalDvi({ srcDir, mainFile }) {
   let execErr = null
   try {
     await execAsync(
-      `latexmk -dvi -synctex=1 -f -interaction=nonstopmode -pretex='${SHADOW_PRETEX}' "${texBase}.tex"`,
+      `latexmk -dvi -synctex=1 -f -interaction=nonstopmode -usepretex='${PAPER_SIZE_TEX}' "${texBase}.tex"`,
       { cwd: compileDir, timeout: 180000 },
     )
   } catch (e) { execErr = e }

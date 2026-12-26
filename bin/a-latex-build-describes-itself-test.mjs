@@ -10,9 +10,8 @@
 // THREE CONTROLS, because two of the three facts in a manifest were being
 // asserted rather than measured:
 //
-//   paged Letter  -- an article with no papersize special; the driver default,
-//                    which is the US Letter constant
-//   non-Letter    -- an a4paper article; `geometry` writes a papersize special
+//   paged Letter  -- a plain article, whose size only our own TeX writes
+//   non-Letter    -- an a4paper article, with and without `geometry`
 //   Beamer        -- 128x96mm landscape AND presentation: true
 //
 // Page geometry comes from the DVI, not from an emitted SVG, because a LaTeX
@@ -92,15 +91,20 @@ assert.equal(letter.view.capabilities.sourceMapping, true)
 assert.equal(letter.view.capabilities.presentation, false, 'a paged article is not a presentation')
 assert.equal(letter.pages.length, 2)
 assert.equal(letter.pages[0].file, 'main-page-1.svg', 'pages are keyed on the tex base')
-assert.equal(letter.pages[0].width, 612)
-assert.equal(letter.pages[0].height, 792)
+// In TeX points, as SyncTeX's positions are: 614.295 of them are 612 in the SVG.
+assert.ok(Math.abs(letter.pages[0].width - 614.295) < 0.01, `letter width ${letter.pages[0].width}`)
+assert.ok(Math.abs(letter.pages[0].height - 794.97) < 0.01, `letter height ${letter.pages[0].height}`)
 
 // ── non-Letter ──────────────────────────────────────────────────────────────
-// `geometry` writes a papersize special, so this must NOT come back as Letter.
+// Neither of these may come back as Letter.
 const a4 = await build('an-a4-article', body('\\documentclass{article}\n\\usepackage[a4paper]{geometry}'))
 assert.ok(Math.abs(a4.pages[0].width - 597) < 6, `a4 width ${a4.pages[0].width} should be ~595, not 612`)
 assert.ok(Math.abs(a4.pages[0].height - 845) < 6, `a4 height ${a4.pages[0].height} should be ~842, not 792`)
 assert.notEqual(a4.pages[0].width, 612, 'a non-Letter document must not report the Letter constant')
+
+const plainA4 = await build('a-plain-a4-article', body('\\documentclass[a4paper]{article}'))
+assert.deepEqual([plainA4.pages[0].width, plainA4.pages[0].height], [a4.pages[0].width, a4.pages[0].height],
+  'the paper option alone gives the page geometry gives')
 
 // ── Beamer ──────────────────────────────────────────────────────────────────
 // Landscape 128x96mm, and the capability the adapter declares. Passing the
