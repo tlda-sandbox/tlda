@@ -668,11 +668,24 @@ function advanceSpeechEpoch(reason) {
   notifyBridgeOfSpeechEpoch({ edit: keep })
 }
 
+// Sound sent since the recognizer last answered. If its connection dies, the words in
+// it were never heard, so it is sent again on the next one. Sound from before the last
+// answer is not: its words can be on screen already. While someone talks an answer
+// comes every second or so, so a few seconds is plenty.
+const UNANSWERED_PCM_MAX_BYTES = 5 * PCM_BYTES_PER_SECOND
+let _unansweredPcm = []
+function noteSentPcm(chunk) {
+  _unansweredPcm.push(chunk)
+  let bytes = _unansweredPcm.reduce((sum, sent) => sum + sent.byteLength, 0)
+  while (bytes > UNANSWERED_PCM_MAX_BYTES) bytes -= _unansweredPcm.shift().byteLength
+}
+
 // Every discard of queued speech goes through here, with the boundary that caused
 // it, so the log says how much speech a tap, keystroke, send, retarget, reset or
 // recording start threw away. A clear that held nothing is not logged.
 function clearDeepgramAudioBacklog(reason) {
   stopDeepgramBacklogDrain()
+  _unansweredPcm = []
   const { frames, bytes } = _deepgramAudioBacklog.clear()
   if (!frames) return
   noteLostSpeech(bytes / PCM_BYTES_PER_SECOND, `queued speech discarded (${reason})`)
@@ -1508,6 +1521,7 @@ function sendDeepgramAudioChunk(data, capturedAt = performance.now()) {
   }
   try {
     sendVoicePcm(_deepgramWs, data)
+    noteSentPcm(data)
   } catch (err) {
     console.warn('voice: deepgram audio send failed', err)
     _deepgramAudioBacklog.push(_speechEpoch, data)
@@ -1535,7 +1549,7 @@ function flushDeepgramAudioBacklog() {
   const relay = _deepgramWs
   const drained = _deepgramAudioBacklog.drain(_speechEpoch, chunk => {
     if (relay !== _deepgramWs || relay.readyState !== WebSocket.OPEN || deepgramWsBackpressured(relay)) return false
-    try { sendVoicePcm(relay, chunk); return true } catch { return false }
+    try { sendVoicePcm(relay, chunk); noteSentPcm(chunk); return true } catch { return false }
   })
   if (_deepgramAudioBacklog.lastStaleBytes > 0) {
     noteLostSpeech(_deepgramAudioBacklog.lastStaleBytes / PCM_BYTES_PER_SECOND, 'queued speech from before a message boundary')
@@ -4040,6 +4054,42 @@ function showPendingTrickleWords(options = undefined) {
   fillTextarea(_left + (_interim ? ' ' + _interim : '') + _right, options)
 }
 
+function voiceConnectionLost(reason) {
+  keepWordsWithNoFinalComing(reason)
+  const unanswered = _unansweredPcm
+  _unansweredPcm = []
+  if (!unanswered.length) return
+  _deepgramAudioBacklog.putBack(_speechEpoch, unanswered)
+  vlog('sending unanswered speech again', { reason, frames: unanswered.length })
+}
+
+// The recognizer that heard these words is gone, so no final will come for them, and
+// the next one's first result would replace them. They become ordinary text.
+function keepWordsWithNoFinalComing(reason) {
+  // Only that recognizer could have sent these again.
+  _editShownInterim = ''
+  const composing = _nativeComposition?.results
+  if (composing?.length) composing.push({ ...composing.pop(), is_final: true })
+  if (_backend !== 'deepgram' || _state !== 'speech') return
+  showPendingTrickleWords()
+  if (!_interim) return
+  vlog('kept words no final is coming for', { reason, text: vtail(_interim, 60) })
+  keepTranscriptTail()
+  recordLocalSpeech(_interim)
+  _left += deepgramInterimSeparator(_left, _interim) + _interim
+  _interim = ''
+  resetDeepgramTextState({ preserveSubmittedCarry: true })
+  if (!_documentRecording) fillTextarea(_left + _right)
+}
+
+function recordLocalSpeech(text) {
+  if (!_documentRecording) return
+  const line = shouldAttributeRecordingSpeakers()
+    ? formatAttributedTranscriptLine(text, localSpeakerIdentity().participantName)
+    : text
+  if (line) _documentRecording.append(line)
+}
+
 // Drop the leading words of an interim that merely restate what the previous
 // final already committed. Deepgram ends a segment on a pause and then, when the
 // sentence continues, re-sends the finalized words with the continuation glued
@@ -4298,8 +4348,19 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
       return
     }
 
+    if (msg.type === 'transcript' && relay === _deepgramWs) {
+      // From the session that was just lost. Its sound is already going again.
+      if (_deepgramRecoveringEpoch === msg.epoch) {
+        vlog('DROPPED transcript (from a lost session)', { text: vtail(msg.text, 60) })
+        return
+      }
+      _unansweredPcm = []
+    }
+
     if (msg.type === 'epoch_ready') {
       if (relay !== _deepgramWs || msg.epoch !== _speechEpoch) return
+      // A second one for the same epoch: the bridge has a new Deepgram session.
+      if (_deepgramReadyEpoch === msg.epoch) keepWordsWithNoFinalComing('new recognizer session')
       _deepgramRecoveringEpoch = null
       _deepgramReadyEpoch = msg.epoch
       _deepgramPcmPaused = false
@@ -4324,6 +4385,7 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
       _deepgramRecognizerRelay = relay
       showDontSpeak(msg.type === 'epoch_loss' ? 'speech lost; recognizer recovering' : 'recognizer unavailable; recovering')
       if (msg.type === 'epoch_loss') {
+        voiceConnectionLost('the bridge lost speech')
         try {
           relay.send(JSON.stringify({ ...JSON.parse(dgStartMsg()), epoch: msg.epoch }))
         } catch (err) {
@@ -4785,12 +4847,7 @@ function deliverDeepgramTranscript(msg) {
       }
       transcribe(processed)
       _left += (_left.length && !_left.endsWith(' ') ? ' ' : '') + processed
-      if (_documentRecording) {
-        const line = shouldAttributeRecordingSpeakers()
-          ? formatAttributedTranscriptLine(processed, localSpeakerIdentity().participantName)
-          : processed
-        if (line) _documentRecording.append(line)
-      }
+      recordLocalSpeech(processed)
       _dgLastFinalNorm = normalizedFinal
       _dgFinalEchoPrefixNorm = rawFinalNorm || normalizedFinal
       _dgLastFinalAt = Date.now()
@@ -4989,6 +5046,7 @@ function connectDeepgramBridge(generation) {
     _voiceTransitions.record('bridge', 'replaced')
     try { _deepgramWs.close() } catch {}
     _deepgramWs = null
+    voiceConnectionLost('voice socket replaced')
   }
   try {
     _voiceHealthLabel = 'holding speech; not sending'
@@ -5055,6 +5113,7 @@ function connectDeepgramBridge(generation) {
       noteVoiceEvent(`voice socket closed${_bridgeCloseCode != null ? ` (code ${_bridgeCloseCode})` : ''}`)
       _deepgramRelayConnected = false
       _deepgramWs = null
+      voiceConnectionLost('voice socket closed')
       // The backlog survives the close and replays on the next epoch_ready.
       stopDeepgramBacklogDrain()
       recordingTranscriptError('The voice connection interrupted transcription; the recording is still available.')
@@ -6395,6 +6454,7 @@ export const __test = {
   setRecording(value) { _recording = !!value },
   deepgramMessage(message) { onDeepgramMessage({ data: JSON.stringify(message) }, _deepgramWs) },
   enterEdit(trigger) { enterEdit(trigger) },
+  connectBridge() { connectDeepgramBridge(_deepgramRelayGeneration) },
   // A stand-in relay socket with the bridge already acknowledging the current epoch.
   setRelaySocket(ws) {
     _deepgramWs = ws
