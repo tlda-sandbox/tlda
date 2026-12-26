@@ -2041,6 +2041,8 @@ function broadcastFleet(msg) {
     try { sendFleetPush(ws, data) } catch { wsFleetClients.delete(ws) }
   }
 }
+const noteAgentActivity = createActivityBroadcast(id => broadcastState(id))
+
 function broadcastEvent(type, data, options = {}) {
   if (type === 'fleet-event' && data?.type === 'activity') {
     serverActivityDeliveryCounters.record(ACTIVITY_DELIVERY_STAGES.SERVER_BROADCAST, data, 1, {
@@ -2067,6 +2069,7 @@ function broadcastEvent(type, data, options = {}) {
   if (type === 'fleet-event') {
     if (isChatHistoryEventType(data?.type)) void pushFilteredEvent(data, { updateOnly: !!options.updateOnly })
     if (!options.updateOnly) {
+      if (isActualFleetActivity(data?.type, data?.metadata, data?.text)) noteAgentActivity(data?.from_id || data?.from)
       presenceContext.observe(data).catch(error => console.error(`[presence] observe failed for event ${data?.id}: ${error?.message || error}`))
     }
     const directRecipients = new Set(data?.recipients || [])
@@ -3834,14 +3837,11 @@ async function performSpawnRelay(caller, msg) {
   }
 }
 
-const noteAgentActivity = createActivityBroadcast(id => broadcastState(id))
-
 // Wire fleet store events → WS broadcast
 if (fleetStore) {
   fleetStore.onEvent?.((event) => {
     broadcastEvent('fleet-event', event)
     rebroadcastOnUsageLimitChange(event)
-    if (event?.from_id && isActualFleetActivity(event.type, event.metadata, event.text)) noteAgentActivity(event.from_id)
   })
 }
 
