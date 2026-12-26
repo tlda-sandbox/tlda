@@ -2,6 +2,7 @@
 // Falls back to server-based lookup for local development
 
 import type { SourceAnchor, PdfPosition } from './synctexAnchor'
+import { editedPassage } from './editedPassage'
 import { onReloadSignal } from './useYjsSync'
 import { optionalJson } from './optionalJson'
 import { documentBase } from './pageSource'
@@ -192,6 +193,7 @@ export async function resolveAnchorStatic(
   if (!lookup) return null
 
   let resolvedLine = anchor.line
+  let edited: PdfPosition['edited']
 
   // Determine lookup key — use "file:line" for input files, plain line for main file.
   // A paper of several documents keys every line "file:line" (mergeTexLookups).
@@ -240,7 +242,13 @@ export async function resolveAnchorStatic(
       }
       resolvedLine = bestMatch.line
     } else {
-      console.warn(`[SyncTeX] Content not found in lookup, using original line ${anchor.line}`)
+      const found = editedPassage(searchContent, fileLines.map(([line, { content }]) => ({ line, words: content, away: Math.abs(line - anchor.line) })))
+      if (found) {
+        edited = { line: found.line, content: found.words }
+        resolvedLine = found.line
+      } else {
+        console.warn(`[SyncTeX] Content not found in lookup, using original line ${anchor.line}`)
+      }
     }
   }
 
@@ -259,7 +267,7 @@ export async function resolveAnchorStatic(
     return null
   }
 
-  return { page: entry.page, x: entry.x, y: entry.y }
+  return { page: entry.page, x: entry.x, y: entry.y, ...(edited ? { edited } : {}) }
 }
 
 /**
