@@ -30,6 +30,7 @@ import {
   stripSyntheticTail,
 } from './resume.mjs'
 import * as agy from './harness/agy.mjs'
+import { followAgyConversationDirectory } from './harness/agy-conversation-directory.mjs'
 import * as claude from './harness/claude.mjs'
 import * as codex from './harness/codex.mjs'
 import * as goose from './harness/goose.mjs'
@@ -446,6 +447,9 @@ async function buildCommand({ requestedKind, adapter, fleetId, localAgentId, tmu
     // digestion, Enter submits no long single line). Per-agent MCP identity
     // needs no file: the MCP child inherits agy's FLEET_* (measured).
     agy.ensureAgyProjectTrusted(cwd, env.HOME || os.homedir())
+    // A resumed conversation runs commands in the directory it recorded, which
+    // a project rename can have moved.
+    if (resumeId && cwd) await followAgyConversationDirectory({ conversationId: resumeId, cwd, home: env.HOME || os.homedir() })
     cmd = agy.buildCmd({
       fleetId,
       localAgentId,
