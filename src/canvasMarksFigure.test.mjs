@@ -40,3 +40,10 @@ test('a loaded image source wins over its deferred attribute', () => {
   assert.equal(findFigureImage(doc, 'candy-survey-grid-1').source,
     'https://example.test/docs/deck/figures/candy-survey-grid-1.svg?v=2')
 })
+
+test('a declared figure is the image inside its own container', () => {
+  const doc = document('<img src="figures/other.svg"><div id="mine"><p><img data-src="figures/any-name.svg"></p></div><div id="empty"></div>')
+  assert.equal(findFigureImage(doc, '', '#mine').source, 'https://example.test/docs/deck/figures/any-name.svg')
+  assert.equal(findFigureImage(doc, '', '#empty'), null)
+  assert.equal(findFigureImage(doc, '', '#missing'), null)
+})

@@ -78,12 +78,11 @@ const MAX_BLOCK_WORDS = 200
 
 /** A block's text as a reader sees it, without the formula source KaTeX hides beside each formula. */
 export function blockWords(el: Element): string {
-  let block = el
-  if (el.querySelector('.katex')) {
-    block = el.cloneNode(true) as Element
-    block.querySelectorAll('.katex').forEach(node => node.remove())
-  }
-  return (block.textContent || '').replace(/\s+/g, ' ').trim()
+  // Read around the formulas: this is asked of every block on a page at once,
+  // and each formula is a hundred nodes or more.
+  const read = (node: Node): string => node.nodeType === 3 ? node.nodeValue ?? ''
+    : node.nodeType === 1 && (node === el || !(node as Element).classList.contains('katex')) ? Array.from(node.childNodes, read).join('') : ''
+  return read(el).replace(/\s+/g, ' ').trim()
 }
 
 /**

@@ -662,20 +662,17 @@ export function parseTableColumns(raw: string): TableColumn[] {
 
 /** Reveal leaves later slides' images in data-src until navigation. */
 export function findFigureImage(
-  doc: Pick<Document, 'querySelector' | 'baseURI'>,
+  doc: Pick<Document, 'querySelector' | 'images' | 'baseURI'>,
   selector: string,
   containerSelector?: string,
 ): { image: HTMLImageElement; source: string } | null {
-  const query = selector
-    ? `img[src*="${selector}"], img[data-src*="${selector}"]`
-    : 'img[src], img[data-src]'
-  let root: Pick<Document, 'querySelector'> = doc
-  if (containerSelector) {
-    const within = doc.querySelector(containerSelector)
-    if (!within) return null
-    root = within as unknown as Pick<Document, 'querySelector'>
-  }
-  const image = root.querySelector<HTMLImageElement>(query)
+  const within = containerSelector ? doc.querySelector(containerSelector) : null
+  if (containerSelector && !within) return null
+  // From the browser's own list of the page's images. This is asked several
+  // times a second while a deck opens, and searching all of a big one for a
+  // figure it doesn't have takes milliseconds each time.
+  const image = Array.from(doc.images).find(image => (!within || within.contains(image)) &&
+    [image.getAttribute('src'), image.getAttribute('data-src')].some(source => source !== null && source.includes(selector)))
   if (!image) return null
   const source = image.getAttribute('src') || image.getAttribute('data-src')
   // Read the SVG for calibration without eagerly loading later-slide images.
