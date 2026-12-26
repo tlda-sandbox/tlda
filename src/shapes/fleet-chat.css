@@ -3829,11 +3829,12 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   bottom: 100%;
   display: grid;
   grid-template-columns: minmax(72px, 30%) 1fr;
-  /* Options row, then fields and choices, then a seat warning. The picker
-     takes the room above the footer (set while it is open), up to 260px; the
-     middle row gets what the other two leave, and each column scrolls in it. */
+  /* Options row, then fields and choices, then a seat warning, then what is
+     wrong or under way. The picker takes the room above the footer (set while
+     it is open), up to 260px; the middle row gets what the others leave, and
+     each column scrolls in it. */
   height: min(var(--fleet-agents-mint-room, 154px), 260px);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
   overflow: hidden;
   background: var(--surface);
   border-top: 1px solid var(--border);
@@ -4032,9 +4033,10 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   color: #c85a5a;
 }
 .fleet-agents-shape .fleet-agents-spawn-error {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 3px);
+  grid-column: 1 / -1;
+  grid-row: 4;
+  justify-self: end;
+  margin: 3px 0;
   max-width: 220px;
   padding: 3px 6px;
   border: 1px solid rgba(200,90,90,0.55);

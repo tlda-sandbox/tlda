@@ -1368,7 +1368,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
       >
         <FleetPanelButtonGroup editor={editor} shape={shape} />
 
-        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onTouchStart={keepButtonTap} onTouchEnd={keepButtonTap}>
         <FleetAgentDirectoryHeader view={view} sortBy={sortBy} hasMore={filteredRoster.hasMore} />
 
         {/* Agent rows — scrollable flat list */}
@@ -1564,6 +1564,11 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                     )}
                   </div>
                 )}
+                {(spawnInvalid || spawnNotice) && (
+                  <span id="fleet-agents-spawn-error" className={'fleet-agents-spawn-error' + (!spawnInvalid ? ' fleet-agents-spawn-notice' : '')} role={spawnInvalid ? 'alert' : 'status'}>
+                    {spawnInvalid ? spawnTooltip : spawnNotice}
+                  </span>
+                )}
               </div>
             )}
             <span className="fleet-agents-spawn-input-wrap">
@@ -1665,11 +1670,6 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                 </span>
               )}
               {spawnFocused && !filterOpen && <span className="fleet-agents-spawn-ghost"><span style={{ visibility: 'hidden' }}>{spawnDoc}</span>{getGhostCompletion(spawnDoc, projectList, catName, defaultMintProject, spawnModels, defaultSpawnModel, mintOptions)}</span>}
-              {spawnFocused && !filterOpen && (spawnInvalid || spawnNotice) && (
-                <span id="fleet-agents-spawn-error" className={'fleet-agents-spawn-error' + (!spawnInvalid ? ' fleet-agents-spawn-notice' : '')} role={spawnInvalid ? 'alert' : 'status'}>
-                  {spawnInvalid ? spawnTooltip : spawnNotice}
-                </span>
-              )}
             </span>
           </span>
           {/* The filter itself is the field's ghost text; only a failure to apply it needs a line. */}
@@ -1696,6 +1696,14 @@ const FleetAgentsComponent = memo(function FleetAgentsComponent({ shape }: { sha
 // Ghost row shown while a spawn is in flight. Matches the directory row column layout
 // but is visually dimmed and shows a small spinning indicator instead of a name.
 // In error state, hovering reveals dismiss (×) and retry controls.
+/**
+ * Keeps a tap on a button from the canvas, which cancels the touch and with it
+ * the click. Elsewhere in the list touches still drag and scroll.
+ */
+function keepButtonTap(e: React.TouchEvent) {
+  if ((e.target as Element).closest?.('button')) stopEventPropagation(e)
+}
+
 function OptimisticAgentRow({
   opt,
   onDismiss,
