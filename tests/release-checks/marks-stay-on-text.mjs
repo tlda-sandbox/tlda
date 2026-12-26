@@ -25,9 +25,9 @@ const TEXT = 'The north bed dried out faster than the south one, so I moved the 
 const BUCKET = 'cracked blue bucket'
 const LADDER = 'long ladder'
 /** The paragraphs, with what a step changes about them. */
-const paragraphs = ({ above = '', lead = '', bucket = BUCKET, ladderLead = '' } = {}) => [
+const paragraphs = ({ above = '', lead = '', bucket = BUCKET, moved = 'moved', ladderLead = '' } = {}) => [
   'This is what is in the garden.', above,
-  `${lead}By the gate there is a ${bucket} that nobody has moved since the spring, and the hose runs past it to the north bed.`,
+  `${lead}By the gate there is a ${bucket} that nobody has ${moved} since the spring, and the hose runs past it to the north bed.`,
   `${ladderLead}The ${LADDER} leans on the shed, and when it rains somebody has to bring the ${LADDER} inside again before it gets dark.`,
 ].filter(Boolean)
 const DOCUMENTS = {
@@ -356,9 +356,9 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
     await step('marks stay beside their paragraph when it is edited, and then moves', async () => {
       await markAll()
       const [before, at] = [await marks(page), await words(page, BUCKET)]
-      const lead = 'As far as anybody can remember, '
-      await put({ lead }); await arrives(page, 'As far as anybody')
-      await put({ lead, above: ABOVE() }); await arrives(page, `Something new, number ${edit}.`)
+      const edited = { lead: 'As far as anybody can remember, ', moved: 'touched or even looked at' }
+      await put(edited); await arrives(page, 'As far as anybody')
+      await put({ ...edited, above: ABOVE() }); await arrives(page, `Something new, number ${edit}.`)
       const now = await words(page, BUCKET)
       if (now.top - at.top < 20) throw new Error('the text did not move, so this proves nothing')
       return kept(before, at, await marks(page), now)
