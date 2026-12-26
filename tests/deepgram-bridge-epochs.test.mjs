@@ -243,13 +243,32 @@ test('when Deepgram drops, sound it never answered goes to the new session first
     await waitFor(m => m.type === 'transcript' && m.text === 'held words')
     ws.send(frame(6)); ws.send(frame(7))
     ws.send(frame(4)) // Deepgram drops
-    // The bridge won't redial within a second of its last connect.
-    await new Promise(resolve => setTimeout(resolve, 1100))
+    // The bridge won't redial within a second of its last connect, and he talks on.
+    const later = []
+    for (let tag = 10; tag < 34; tag++) { ws.send(frame(tag)); later.push(tag); await new Promise(resolve => setTimeout(resolve, 50)) }
     ws.send(frame(5))
     const words = await waitFor(m => m.type === 'transcript' && m.text.startsWith('heard'))
-    assert.equal(words.text, 'heard 6 7 5')
+    assert.equal(words.text, `heard 6 7 ${later.join(' ')} 5`)
     assert.ok(messages.findLastIndex(m => m.type === 'epoch_ready') < messages.indexOf(words))
     assert.equal(messages.filter(m => m.type === 'epoch_ready' && m.epoch === 1).length, 2)
+  })
+})
+
+test('sound held through a drop is not sent after an explicit start', async () => {
+  await withBridge(async ({ ws, messages, waitFor, output }) => {
+    ws.send(JSON.stringify({ type: 'speech_epoch', epoch: 1 }))
+    await waitFor(m => m.type === 'epoch_ready' && m.epoch === 1)
+    ws.send(frame(6)); ws.send(frame(4)); ws.send(frame(7))
+    for (let i = 0; !output.log.includes('throttled by backoff') && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.match(output.log, /throttled by backoff/)
+    messages.length = 0
+    ws.send(JSON.stringify({ type: 'start' }))
+    await waitFor(m => m.type === 'epoch_ready')
+    ws.send(frame(8)); ws.send(frame(4)) // it drops again before it has answered
+    await new Promise(resolve => setTimeout(resolve, 1100))
+    ws.send(frame(5))
+    const words = await waitFor(m => m.type === 'transcript')
+    assert.equal(words.text, 'heard 8 5')
   })
 })
 
