@@ -344,6 +344,27 @@ function usageLimitFromJson(json) {
   return isUsageLimitRefusal('activity', { tool: '_text' }, limit?.text) ? { at: limit.at, text: limit.text } : null
 }
 
+// One agent's rows come off its index newest first and stop at LIMIT. Several
+// agents' rows are read and sorted in full before LIMIT applies, so a long block
+// cost everything its agents did in it, for one page. Reading its last six hours
+// first, then the day, four days and so on before that, usually fills the page
+// from the first slice. The slices cover the block exactly, without overlap.
+const HISTORY_SLICE_MS = 6 * 3600e3;
+function historySlices(block, before) {
+  if (new Set(block.agentIds).size <= 2) return [block];
+  const end = Date.parse(before && (!block.to || before < block.to) ? before : block.to || new Date().toISOString());
+  const start = block.from ? Date.parse(block.from) : -Infinity;
+  if (!Number.isFinite(end)) return [block];
+  const slices = [];
+  let to = block.to;
+  for (let span = HISTORY_SLICE_MS; slices.length < 8 && end - span > start; span *= 4) {
+    const from = new Date(end - span).toISOString();
+    slices.push({ ...block, from, to });
+    to = from;
+  }
+  return [...slices, { ...block, to }];
+}
+
 export class FleetStore {
   constructor(dbPath, options = {}) {
     dbPath = dbPath || DB_PATH;
@@ -7772,13 +7793,17 @@ export class FleetStore {
     // Batches start at one block and double, so a page that does need many
     // blocks still takes few statements.
     //
+    // A long block shared by several agents is cut into slices of time first,
+    // so the same stop applies inside it. See historySlices.
+    //
     // A block cut by a row cursor includes rows AT its end, and any other block
     // stops short of it. At the same end the including block goes first, so
     // once one block is out of reach, so is every block after it.
     const newestFirst = usable
-      .map(block => {
+      .flatMap(whole => historySlices(whole, before).map(block => ({ whole, block })))
+      .map(({ whole, block }) => {
         const cut = !!before && (!block.to || before < block.to);
-        return { block, upper: cut ? before : block.to || null, inclusive: !!(cut && hasRowCursor) };
+        return { whole, block, upper: cut ? before : block.to || null, inclusive: !!(cut && hasRowCursor) };
       })
       .sort((a, b) => {
         if (a.upper !== b.upper) return !a.upper ? -1 : !b.upper ? 1 : a.upper > b.upper ? -1 : 1;
@@ -7839,7 +7864,8 @@ export class FleetStore {
       if (useRowId) rangeParams.push(beforeId);
       if (block.from) rangeParams.push(block.from);
 
-      if (counts) {
+      // A block's slices share its agents, so only its first one counts them.
+      if (counts && block.to === entry.whole.to) {
         const n = allIds.length;
         if (n === 1) counts.singletonBlocks++;
         if (n > idsPerArm) counts.splitBlocks++;
