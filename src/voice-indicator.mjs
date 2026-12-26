@@ -246,6 +246,13 @@ export class PcmBacklog {
       this._prune()
     }
   }
+  // Puts sound that was sent and never answered back at the head of the queue.
+  putBack(epoch, buffers) {
+    const chunks = buffers.map(buffer => ({ epoch, buffer, queuedAt: Date.now() }))
+    this.chunks = chunks.concat(this.chunks)
+    this.bytes += buffers.reduce((sum, buffer) => sum + buffer.byteLength, 0)
+    this._prune()
+  }
   drain(epoch, send) {
     this._prune()
     const pending = this.chunks.filter(chunk => chunk.epoch === epoch)

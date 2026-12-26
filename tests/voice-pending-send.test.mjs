@@ -158,3 +158,60 @@ test('words that are never finished still go when the wait runs out', async () =
     assert.deepEqual(sent, ['Send the note. The weights'])
   } finally { done() }
 })
+
+/** Presses Enter with `text` on screen, and sends for real when the wait ends. */
+async function sendWhileTalking(text) {
+  const { __test, setVoiceTarget, submitWhenVoiceFinal, completeMessageSend } = await import('../src/voice.mjs')
+  __test.resetForVoiceTest()
+  __test.forceDeepgram()
+  __test.setRecording(true)
+  document.body.replaceChildren()
+  const textarea = document.body.appendChild(document.createElement('textarea'))
+  setVoiceTarget(textarea, { getSendTargets: () => ['fleet:test'], getAgentNames: () => ({ 'fleet:test': 'test' }) })
+  __test.setRelaySocket({ readyState: 1, bufferedAmount: 0, send() {} })
+  const before = __test.state().speechEpoch
+  const hear = (epoch, text, flags = {}) => __test.deepgramMessage({ type: 'transcript', epoch, text, is_final: false, speech_final: false, from_finalize: false, ...flags })
+  const sent = []
+  hear(before, text)
+  submitWhenVoiceFinal(() => {
+    const submitted = textarea.value
+    sent.push(submitted)
+    textarea.value = ''
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    completeMessageSend(submitted)
+  })
+  return { textarea, sent, before, after: () => __test.state().speechEpoch, hear, done: () => __test.setRecording(false) }
+}
+const answer = { is_final: true, from_finalize: true }
+
+test('words said between Enter and the send start the next message', async () => {
+  const { textarea, sent, before, after, hear, done } = await sendWhileTalking('apples baskets')
+  try {
+    hear(before, 'apples baskets', answer)
+    assert.deepEqual(sent, ['apples baskets'])
+    // The bridge asks Deepgram to finish as the message changes, and labels the answer with the old one.
+    hear(before, 'carrots daisies', answer)
+    assert.equal(textarea.value, 'carrots daisies')
+    hear(after(), 'empties')
+    hear(after(), 'empties ferns', { is_final: true, speech_final: true })
+    assert.equal(textarea.value, 'carrots daisies empties ferns')
+  } finally { done() }
+})
+
+test('an answer that only repeats what was sent stays out of the next message', async () => {
+  const { textarea, before, hear, done } = await sendWhileTalking('apples baskets')
+  try {
+    hear(before, 'apples baskets', answer)
+    hear(before, 'Baskets.', answer)
+    assert.equal(textarea.value, '')
+  } finally { done() }
+})
+
+test('when a send could not wait for its final, a late revision of it stays out of the next message', async () => {
+  const { textarea, sent, before, hear, done } = await sendWhileTalking('the weight is bounded')
+  try {
+    while (!sent.length) await wait(50)
+    hear(before, 'The weights are bounded.', answer)
+    assert.equal(textarea.value, '')
+  } finally { done() }
+})

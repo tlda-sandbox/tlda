@@ -62,6 +62,8 @@ function resolveIntOpt(flag, _configKey, def) {
 // session. After a cutoff the bridge waits — it reconnects only when the audio
 // it receives actually contains sound (see RESUME_RMS_THRESHOLD).
 const IDLE_CUTOFF_MS = resolveIntOpt('--idle-ms', 'idleCutoffMs', 30000)
+// How much unanswered sound to keep for a new Deepgram session: five seconds.
+const UNANSWERED_MAX_BYTES = 5 * 16000 * 2
 // Resume gate: after an idle cutoff, reconnect upstream only when an incoming PCM
 // frame's RMS energy exceeds this — i.e. the user is actually speaking, not a
 // silent-but-live mic. Energy magnitude (not a timestamp) is the discriminator;
@@ -265,6 +267,8 @@ wss.on('connection', (browserWs) => {
   let clientKeyterms = []       // agent names from the browser roster, boosted alongside KEYWORDS
   let activeEpoch = null
   let epochTransition = null
+  // Sound sent to Deepgram since it last answered (receiveAudio).
+  let unanswered = []
   // Epoch belongs to the SESSION, not the socket. It used to be a closure parameter on
   // the Deepgram connection, which meant the only way to advance it was to redial —
   // that redial fired after every message sent, and each one closed an audio gate in
@@ -611,6 +615,7 @@ wss.on('connection', (browserWs) => {
   }
 
   function retireEpoch(reason) {
+    unanswered = []
     clearRecoveryTimer()
     if (epochTransition?.pcmBytes > 0) emitEpochLoss(epochTransition, reason)
     epochTransition = null
@@ -703,6 +708,7 @@ wss.on('connection', (browserWs) => {
     }
     activeEpoch = nextEpoch
     epochTransition = null
+    if (!edit) unanswered = []
     preroll = []; prerollBytes = 0
     // Ask Deepgram to close out the utterance he just sent. Unlike before, the socket
     // survives long enough to actually receive the answer — so the tail he spoke before
@@ -771,11 +777,21 @@ wss.on('connection', (browserWs) => {
     return true
   }
 
+  // Returns how many old frames made way for this one.
+  function keepUnanswered(frame) {
+    unanswered.push(frame)
+    let bytes = unanswered.reduce((sum, kept) => sum + kept.length, 0)
+    let gone = 0
+    for (; bytes > UNANSWERED_MAX_BYTES; gone++) bytes -= unanswered.shift().length
+    return gone
+  }
+
   function sendDeepgramAudio(connection, data) {
     if (!isDeepgramOpen(connection)) return false
     connection.socket.send(data)
     audioClocks.get(connection)?.append(data.length, frameClocks.get(data))
     lastUpstreamAudioAt = Date.now()
+    if (connection === dg) keepUnanswered(data)
     return true
   }
 
@@ -846,6 +862,7 @@ wss.on('connection', (browserWs) => {
     connection.on('message', (msg) => {
       if (!connectionIsCurrent(connection, attemptId)) return
       if (msg.type === 'Results') {
+        unanswered = []
         const alt = msg.channel?.alternatives?.[0]
         if (!alt || !alt.transcript) return
         const text = alt.transcript.trim()
@@ -1004,12 +1021,11 @@ wss.on('connection', (browserWs) => {
     }
     const backoff = currentBackoffMs()
     if (backoff && Date.now() - lastConnectAt < backoff) {
-      // No connection and no message to the client; the frames that asked for this
-      // connect are dropped, and counted and logged as such.
-      droppedChunks += initialFrames.length
+      // No connection and no message to the client. receiveAudio keeps the frames that
+      // asked for this connect and offers them again.
       logDiscard('connect-backoff', 'connect throttled by backoff', {
         epoch, backoffMs: backoff, sinceLastMs: Date.now() - lastConnectAt, reconnectFailures,
-        droppedFrames: initialFrames.length,
+        heldFrames: initialFrames.length,
       })
       if (initialFrames.length > 0) emitBridgeTelemetry()
       return null
@@ -1094,6 +1110,7 @@ wss.on('connection', (browserWs) => {
   }
 
   function disconnectDeepgram() {
+    unanswered = []
     clearRecoveryTimer()
     manuallyClosed = true
     releaseCarriedEpoch('upstream disconnected')
@@ -1150,7 +1167,17 @@ wss.on('connection', (browserWs) => {
         try { sendDeepgramAudio(dg, frame) } catch (err) { console.warn('[deepgram-sdk-bridge] audio send failed:', err.message) }
         return
       }
-      connectDeepgram(activeEpoch, [frame])
+      if (authRejected) {
+        unanswered = []
+        connectDeepgram(activeEpoch, [frame])
+        return
+      }
+      // Deepgram dropped. It never answered for the last sound it was sent, so the
+      // new session gets that first. Until backoff allows one, sound is kept here.
+      droppedChunks += keepUnanswered(frame)
+      const attempt = connectionAttemptId
+      connectDeepgram(activeEpoch, unanswered)
+      if (connectionAttemptId !== attempt) unanswered = [] // it has them now
       return
   }
 
@@ -1248,6 +1275,8 @@ wss.on('connection', (browserWs) => {
         }
         authRejected = false
         reconnectFailures = 0
+        // Sound held for a session that never came is from before this start.
+        if (!isDeepgramOpen()) unanswered = []
         connectDeepgram(activeEpoch)
       } else if (msg.type === 'stop') {
         // Voice OFF must end the upstream Deepgram session, or it stays open

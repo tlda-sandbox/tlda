@@ -44,6 +44,8 @@ const MOCK_SDK = `import { EventEmitter } from 'node:events';
           }
           return;
         }
+        c.heard = (c.heard ?? []).concat(data[0]);
+        if (data[0] === 5) result('heard ' + c.heard.join(' '), { is_final: false });
         if (data[0] === 1) result('held words', { is_final: false });
         if (data[0] === 2) result('Fresh words.', { is_final: true, speech_final: true, from_finalize: false });
         if (data[0] === 3) armed = true;
@@ -230,6 +232,43 @@ test('speech_epoch after an idle cutoff clears idleClosed so quiet and loud fram
       await new Promise(r => setTimeout(r, 10))
     }
     assert.match(output.log, /upstream closed.*not redialing — waits for audio\/start \(drop #1\)/)
+  })
+})
+
+test('when Deepgram drops, sound it never answered goes to the new session first, with a second epoch_ready', async () => {
+  await withBridge(async ({ ws, messages, waitFor }) => {
+    ws.send(JSON.stringify({ type: 'speech_epoch', epoch: 1 }))
+    await waitFor(m => m.type === 'epoch_ready' && m.epoch === 1)
+    ws.send(frame(1))
+    await waitFor(m => m.type === 'transcript' && m.text === 'held words')
+    ws.send(frame(6)); ws.send(frame(7))
+    ws.send(frame(4)) // Deepgram drops
+    // The bridge won't redial within a second of its last connect, and he talks on.
+    const later = []
+    for (let tag = 10; tag < 34; tag++) { ws.send(frame(tag)); later.push(tag); await new Promise(resolve => setTimeout(resolve, 50)) }
+    ws.send(frame(5))
+    const words = await waitFor(m => m.type === 'transcript' && m.text.startsWith('heard'))
+    assert.equal(words.text, `heard 6 7 ${later.join(' ')} 5`)
+    assert.ok(messages.findLastIndex(m => m.type === 'epoch_ready') < messages.indexOf(words))
+    assert.equal(messages.filter(m => m.type === 'epoch_ready' && m.epoch === 1).length, 2)
+  })
+})
+
+test('sound held through a drop is not sent after an explicit start', async () => {
+  await withBridge(async ({ ws, messages, waitFor, output }) => {
+    ws.send(JSON.stringify({ type: 'speech_epoch', epoch: 1 }))
+    await waitFor(m => m.type === 'epoch_ready' && m.epoch === 1)
+    ws.send(frame(6)); ws.send(frame(4)); ws.send(frame(7))
+    for (let i = 0; !output.log.includes('throttled by backoff') && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.match(output.log, /throttled by backoff/)
+    messages.length = 0
+    ws.send(JSON.stringify({ type: 'start' }))
+    await waitFor(m => m.type === 'epoch_ready')
+    ws.send(frame(8)); ws.send(frame(4)) // it drops again before it has answered
+    await new Promise(resolve => setTimeout(resolve, 1100))
+    ws.send(frame(5))
+    const words = await waitFor(m => m.type === 'transcript')
+    assert.equal(words.text, 'heard 8 5')
   })
 })
 
