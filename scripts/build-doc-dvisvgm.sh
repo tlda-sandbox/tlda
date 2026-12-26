@@ -19,9 +19,11 @@ echo "Building $TEX_NAME with dvisvgm (via DVI)..."
 # Compile LaTeX to DVI with synctex
 echo "Compiling LaTeX to DVI..."
 cd "$TEX_DIR"
-# Use latex (not pdflatex) to get DVI output
-latex -synctex=1 -interaction=nonstopmode "$TEX_NAME.tex" > /dev/null 2>&1 || true
-latex -synctex=1 -interaction=nonstopmode "$TEX_NAME.tex" > /dev/null 2>&1 || true
+# Use latex (not pdflatex) to get DVI output. A plain article does not write its
+# paper size into the DVI, and dvisvgm then crops each page to its ink.
+PAPER_SIZE_TEX='\AddToHook{shipout/firstpage}{\special{papersize=\the\paperwidth,\the\paperheight}}'
+latex -synctex=1 -interaction=nonstopmode -jobname="$TEX_NAME" "$PAPER_SIZE_TEX\\input{$TEX_NAME.tex}" > /dev/null 2>&1 || true
+latex -synctex=1 -interaction=nonstopmode -jobname="$TEX_NAME" "$PAPER_SIZE_TEX\\input{$TEX_NAME.tex}" > /dev/null 2>&1 || true
 cd - > /dev/null
 
 DVI_FILE="$TEX_DIR/$TEX_NAME.dvi"

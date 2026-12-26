@@ -826,7 +826,7 @@ async function buildSvgPageNow(ctx, pageNum, target) {
  *
  * This is a SECOND, independent compile, not a conversion of <texBase>.dvi. The
  * DVI is built with `draft` passed to graphics and graphicx (build-runner's
- * PRETEX, shadow-repo's SHADOW_PRETEX), so its figures are placeholder boxes
+ * PRETEX), so its figures are placeholder boxes
  * that the SVG pipeline fills in afterwards — a PDF made from it would have a
  * blank rectangle where every figure belongs. There is no cheaper correct
  * route: a real PDF costs a real compile.
