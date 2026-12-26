@@ -1,8 +1,9 @@
 // Marks stay on their text when the text moves.
 //
 // A highlight belongs to its words and goes where they go, onto another line
-// too, and so does a line drawn under or through words. Other pen marks in the margin and sticky notes belong to a place down the
-// page: they go up or down with their paragraph, and stay together.
+// too, and so does a line drawn under or through words. Pen marks in the margin
+// and sticky notes belong to a place down the page: they go up or down with
+// their paragraph, and stay together.
 import { createProject } from './app-copy.mjs'
 import { openPeople } from './people.mjs'
 import { changer } from './reading-holds-still.mjs'
