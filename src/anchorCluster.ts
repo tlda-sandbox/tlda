@@ -8,10 +8,11 @@
  *   in rapid succession (within CLUSTER_GAP ms) in the margin on the same page
  *   share one `clusterId` (`clusterScope: 'margin'`) and move vertically as a
  *   unit on rebuild.
- * - On-text drawn marks (starting directly over the text column, e.g.
- *   underlines or cross-outs) are word-associated, NOT margin clusters: they
- *   receive read-only `sourceAnchor` metadata for MCP `annotations` only, with
- *   NO `clusterId`, and are NEVER blindly shifted vertically on rebuild.
+ * - On-text drawn marks (starting directly over the text column) are NOT margin
+ *   clusters: they receive read-only `sourceAnchor` metadata for MCP
+ *   `annotations` only, with NO `clusterId`, and are NEVER blindly shifted
+ *   vertically on rebuild. A line under or through words, wherever it starts,
+ *   is tied to those words (`penLineWords.ts`) and goes with them alone.
  * - Highlights (`highlight`) NEVER enter temporal clustering and NEVER receive
  *   a pointer-down `sourceAnchor` here — they tag their actual matched source
  *   text span (`sourceLines` + `hlStart`/`hlEnd`) via `highlighterSnap` /

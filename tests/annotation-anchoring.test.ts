@@ -500,6 +500,43 @@ test('remapHighlights puts paper highlights on their letters, whatever the serve
   assert.deepEqual(failed.placed, [])
 })
 
+test('a pen line under words on a paper goes with them and keeps its shape; other pen marks stay', async t => {
+  setupDomEnv(t)
+  const { remapHighlights } = await import('../src/highlightRemap')
+  const doc = { name: 'paper', format: 'svg', pages: [{ shapeId: 'shape:paper-page-0', bounds: { x: 0, y: 0, width: 612, height: 792 }, width: 612, height: 792 }] } as never
+  const page = (...lines: string[]) => `<svg xmlns='http://www.w3.org/2000/svg' viewBox='-72 -72 612 792'><style>text.f8 {font-family:cmr10;font-size:10px}</style><text class='f8' x='0' y='100'>${lines.map((line, i) =>
+    line.split(' ').map((word, j) => `<tspan x='${j * 40}'${j ? '' : ` y='${100 + i * 12}'`}>${word}</tspan>`).join('')).join('')}</text></svg>`
+  const at = (from: number, line: number, w: number) => ({ x: 72 + from * 40, y: 72 + 100 + line * 12 - 8.5, w, h: 11.5 })
+  const wavy = (w: number) => [{ type: 'free', path: b64Vecs.encodePoints(Array.from({ length: 9 }, (_, i) => ({ x: w * i / 8, y: i % 2, z: 0.5 }))) }]
+  const pen = (id: string, ink: string, rect: { x: number; y: number; w: number; h: number }, move = 0) => ({
+    id: `shape:${id}`, type: 'draw', parentId: 'page:page', x: rect.x + move, y: rect.y + 10 + move, rotation: 0,
+    props: { segments: wavy(rect.w), color: 'red', size: 's', isComplete: true, isPen: true, scaleX: 1, scaleY: 1 },
+    meta: { highlightText: ink, pageShapeId: 'shape:paper-page-0', anchoredRects: [rect], letters: [{ before: 'Bythe', ink, after: '' }], sourceLines: [{ anchored: true, file: 'main.tex', line: 4, content: `the ${ink}`, highlighted: true, hlStart: 4, hlEnd: 4 + ink.length }] },
+  })
+  const plain = { ...pen('plain', 'gate', at(2, 0, 20)), meta: { sourceAnchor: { anchored: true, file: 'main.tex', line: 4 } } }
+  const { editor, shapes } = makeFakeEditor([
+    pen('moves', 'gate', at(2, 0, 20)), pen('wraps', 'crackedbucket', at(3, 0, 70)), pen('dragged', 'ladder', at(1, 0, 30), 60), pen('gone', 'removedclaim', at(0, 1, 60)), plain,
+  ])
+  Object.assign(editor, { getCurrentPageId: () => 'page:page', getShapePageTransform: (id: string) => ({ applyToPoint: ({ x, y }: { x: number; y: number }) => ({ x: x + shapes.get(id).x, y: y + shapes.get(id).y }) }) })
+  const was = structuredClone(Object.fromEntries(shapes))
+  const result = await remapHighlights(editor as never, doc, {
+    serverBase: 'https://example.test',
+    fetchImpl: (async (_url: string, init: RequestInit) => ({ ok: true, json: async () => ({ results: JSON.parse(String(init.body)).highlights.map(({ id }: { id: string }) => id === 'shape:gone'
+      ? { id, status: 'detached' } : { id, status: 'resolved', file: 'main.tex', startLine: 5, endLine: 5, page: 1, pdfSpans: [], sourceLines: was[id].meta.sourceLines }) }) })) as unknown as typeof fetch,
+    readPage: async () => page('One more line', 'By the ladder', 'by the gate a cracked', 'bucket'),
+    measure: async (_page: unknown, letters: { run: { x: number }; at: number }[]) => letters.map(({ run, at }) => [run.x + at * 5, run.x + at * 5 + 5] as [number, number]),
+  })
+  assert.deepEqual([result.total, result.remapped], [4, 2])
+  const moved = shapes.get('shape:moves')
+  assert.deepEqual([moved.x, moved.y - was['shape:moves'].y, moved.props.segments], [at(2, 2, 20).x, 24, was['shape:moves'].props.segments], 'the same ink, two lines down')
+  const wrapped = shapes.get('shape:wraps')
+  assert.deepEqual(wrapped.meta.anchoredRects, [at(4, 2, 35), at(0, 3, 30)])
+  assert.deepEqual([wrapped.props.segments.length, wrapped.x, wrapped.props.color], [2, 72, 'red'])
+  assert.equal(shapes.get('shape:dragged').x, was['shape:dragged'].x, 'one a reader put somewhere else stays there')
+  assert.equal(shapes.get('shape:gone').y, was['shape:gone'].y)
+  assert.deepEqual(shapes.get('shape:plain'), was['shape:plain'])
+})
+
 test('createSvgDocumentLayout preserves 72pt dvisvgm viewBoxOffset for LaTeX with pageSizes, and 0 for PDF', async () => {
   const { createSvgDocumentLayout } = await import('../src/loaders/svgLoader')
   const texDoc = createSvgDocumentLayout('tex-geom', '/docs/tex-geom/', [{

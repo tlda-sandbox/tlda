@@ -629,6 +629,36 @@ export function applyHtmlSelectionToHighlight(editor: Editor, highlightId: TLSha
   return true
 }
 
+/** What a mark records about the words it is on. */
+function wordTags(editor: Editor, { selection, htmlShape }: BestHtmlSelection) {
+  const iframeDoc = highlightFrame(editor, htmlShape.id)?.contentDocument ?? null
+  const { sourceLines, sourceAnchor, lines } = buildHtmlHighlightMeta(htmlShape, selection, iframeDoc)
+  const initialResolved = resolveHtmlHighlightInPage(htmlShape, {
+    highlightText: selection.text,
+    highlightedText: selection.text,
+    sourceLines: sourceLines as unknown as import('./sourceLocation').SourceLineMeta[],
+    sourceAnchor,
+    htmlPageShapeId: String(htmlShape.id),
+  })
+  return {
+    highlightText: selection.text,
+    highlightedText: selection.text,
+    highlightLines: lines.length > 0 ? lines : [selection.text],
+    sourceLines,
+    sourceAnchor,
+    htmlPageShapeId: htmlShape.id,
+    ...(initialResolved.status === 'resolved' ? { anchoredRects: initialResolved.rects } : {}),
+    sourceDetached: initialResolved.status === 'detached',
+  }
+}
+
+/** The same for the words in a box on one page, or null if they can't be found again there. */
+export function htmlWordTags(editor: Editor, pageId: TLShapeId, box: { minX: number; minY: number; maxX: number; maxY: number }) {
+  const best = htmlPageFallbackSelection(editor, box)
+  const tags = best?.htmlShape.id === pageId ? wordTags(editor, best) : null
+  return tags?.anchoredRects?.length ? tags : null
+}
+
 /**
  * Snap an HTML/markdown highlight stroke to the rendered text beneath it.
  * Same selection resolution as applyHtmlSelectionToHighlight, but writes only
@@ -646,17 +676,7 @@ export function snapHtmlHighlightToText(editor: Editor, highlightId: TLShapeId, 
   const best = findBestHtmlSelection(editor, highlightBounds, highlight.parentId)
   if (!best) return false
 
-  const { selection, htmlShape } = best
-  const iframeDoc = highlightFrame(editor, htmlShape.id)?.contentDocument ?? null
-  const { sourceLines, sourceAnchor, lines } = buildHtmlHighlightMeta(htmlShape, selection, iframeDoc)
-  const initialResolved = resolveHtmlHighlightInPage(htmlShape, {
-    highlightText: selection.text,
-    highlightedText: selection.text,
-    sourceLines: sourceLines as unknown as import('./sourceLocation').SourceLineMeta[],
-    sourceAnchor,
-    htmlPageShapeId: String(htmlShape.id),
-  })
-  const anchoredRects = initialResolved.status === 'resolved' ? initialResolved.rects : undefined
+  const { sourceDetached, ...tags } = wordTags(editor, best)
   const fresh = editor.getShape(highlightId)
   if (!fresh) return false
 
@@ -666,14 +686,8 @@ export function snapHtmlHighlightToText(editor: Editor, highlightId: TLShapeId, 
     meta: {
       ...fresh.meta,
       ...(projectName ? { projectName } : {}),
-      highlightText: selection.text,
-      highlightedText: selection.text,
-      highlightLines: lines.length > 0 ? lines : [selection.text],
-      sourceLines,
-      sourceAnchor,
-      htmlPageShapeId: htmlShape.id,
-      ...(anchoredRects ? { anchoredRects } : {}),
-      sourceDetached: initialResolved.status === 'detached',
+      ...tags,
+      sourceDetached,
     },
   } as unknown as Parameters<Editor['updateShape']>[0])
 

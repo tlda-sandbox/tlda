@@ -1,7 +1,7 @@
 // Marks stay on their text when the text moves.
 //
 // A highlight belongs to its words and goes where they go, onto another line
-// too. Pen marks in the margin and sticky notes belong to a place down the
+// too, and so does a line drawn under or through words. Other pen marks in the margin and sticky notes belong to a place down the
 // page: they go up or down with their paragraph, and stay together.
 import { createProject } from './app-copy.mjs'
 import { openPeople } from './people.mjs'
@@ -118,6 +118,16 @@ function whereMarks() {
     const box = editor.getShapePageBounds(shape.id)
     return { id: shape.id, type: shape.type, name: shape.meta?.checksName ?? null, left: box.minX, right: box.maxX, top: box.minY, bottom: box.maxY, tied: !!(shape.meta?.sourceLines?.length || shape.meta?.sourceAnchor?.anchored || shape.meta?.sourceAnchor?.line) }
   })
+}
+
+// Runs in the page: the strokes a mark is painted with, as boxes on the canvas,
+// without the width of the pen.
+function whereInk(name) {
+  const editor = window.__tldraw_editor__
+  const mark = editor.getCurrentPageShapes().find(shape => shape.meta?.checksName === name)
+  const wide = { s: 2, m: 3.5, l: 5, xl: 10 }[mark.props.size] + 1
+  const painted = [...document.querySelectorAll(`.tl-canvas .tl-shape[data-shape-id="${mark.id}"]:not(.tl-shape-background) path`)].map(path => path.getBoundingClientRect()).filter(box => box.width > 1)
+  return painted.map(box => { const a = editor.screenToPage({ x: box.left, y: box.top }), b = editor.screenToPage({ x: box.right, y: box.bottom }); return { left: a.x + wide / 2, right: b.x - wide / 2, top: a.y + wide / 2, bottom: b.y - wide / 2 } }).sort((a, b) => a.top - b.top)
 }
 
 export async function run({ browser, browserOrigin: origin, change, screen, report, only = '' }) {
@@ -326,6 +336,64 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
       if (Math.abs(now.top - at.top) < 8 && Math.abs(now.left - at.left) < 30) throw new Error('the words did not move, so this proves nothing')
       const problem = on((await marks(page)).find(mark => mark.name === 'the highlight'), now)
       return problem ? [problem] : []
+    })
+    /** Draws a line under some words, or through them. */
+    const line = async (page, phrase, how) => {
+      const at = await words(page, phrase), y = how === 'under' ? at.bottom - (at.bottom - at.top) * 0.05 : (at.top + at.bottom) / 2
+      if (at.lines.length > 1) throw new Error(`“${phrase}” was on two lines to begin with`)
+      await draw(page, 'draw', `the line ${how} “${phrase}”`, { x: at.left - 1, y }, { x: at.right + 1, y: y + 1 })
+      await sleep(1500)
+    }
+    /** What is wrong with where a line is, or null if there is one under, or through, each line its words are on. */
+    const lineOn = async (page, phrase, how) => {
+      const at = await words(page, phrase), ink = await page.evaluate(whereInk, `the line ${how} “${phrase}”`)
+      const name = `the line ${how} “${phrase}”`
+      if (ink.length !== at.lines.length) return `${name} was in ${ink.length} piece(s), with its words on ${at.lines.length} line(s)`
+      for (const [i, { left, right, top, bottom }] of at.lines.entries()) {
+        const across = Math.max(Math.abs(ink[i].left - left), Math.abs(ink[i].right - right)), y = ((ink[i].top + ink[i].bottom) / 2 - top) / (bottom - top)
+        if (across > 14) return `${name} was ${Math.round(across)} px to the side of its words, or the wrong length`
+        if (ink[i].bottom - ink[i].top > 8 || (how === 'under' ? y < 0.8 || y > 1.2 : y < 0.3 || y > 0.7)) return `${name} was not ${how} its words`
+      }
+      return null
+    }
+    const LINES = [[BUCKET, 'under'], [LADDER, 'through']]
+    const bothLines = async page => (await Promise.all(LINES.map(([phrase, how]) => lineOn(page, phrase, how)))).filter(Boolean)
+    const LEAD = 'After a good deal of thought about where everything in the garden really ought to go in the end, I looked again. '
+    await step('lines drawn under and through words follow them, and break where they do', async () => {
+      for (const [phrase, how] of LINES) await line(page, phrase, how)
+      await backTo(page, BUCKET)
+      const start = await bothLines(page)
+      if (start.length) throw new Error(`before any change, ${start.join('; ')}`)
+      const problems = [], broken = new Set()
+      for (let length = 12; length <= LEAD.length && broken.size < LINES.length; length += 9) {
+        const lead = `Edit ${++edit}. ${LEAD.slice(0, length).trim()} `
+        await put({ lead, ladderLead: lead }); await arrives(page, `Edit ${edit}.`)
+        for (const [phrase] of LINES) if ((await words(page, phrase)).lines.length > 1) broken.add(phrase)
+        problems.push(...(await bothLines(page)).map(problem => `with ${lead.length} letters added before them, ${problem}`))
+      }
+      if (!broken.size) throw new Error('the words never broke over two lines, so this proves only part')
+      await put({}); await arrives(page, `Edit ${edit}.`, true)
+      return [...problems, ...(await bothLines(page)).map(problem => `with the text as it was, ${problem}`)]
+    })
+    await step('lines drawn under and through words follow them when nobody has it open, and once when two people do', async () => {
+      for (const [phrase, how] of LINES) await line(page, phrase, how)
+      await page.context().close(); page = null
+      await put({ above: ABOVE(), lead: LEAD, ladderLead: LEAD })
+      page = await open(project); await backTo(page, BUCKET); await arrives(page, `Something new, number ${edit}.`)
+      const problems = await bothLines(page), other = await open(project, 'colleague')
+      try {
+        await backTo(other, BUCKET)
+        await put({ lead: LEAD.slice(0, 60) }); await Promise.all([page, other].map(page => arrives(page, `Something new, number ${edit}.`, true)))
+        return [...problems, ...await bothLines(page), ...(await bothLines(other)).map(problem => `for the other person, ${problem}`)]
+      } finally { await other.context().close() }
+    })
+    await step('pen drawn over the text that is not a line under or through words stays where it is', async () => {
+      const at = await words(page, BUCKET)
+      await draw(page, 'draw', 'the slash', { x: at.left + 10, y: at.top - 25 }, { x: at.left + 50, y: at.bottom + 25 })
+      const [before] = await marks(page)
+      await put({ above: ABOVE() }); await backTo(page, BUCKET); await arrives(page, `Something new, number ${edit}.`)
+      const [after] = await marks(page)
+      return Math.hypot(after.left - before.left, after.top - before.top) > 1 ? ['it moved'] : []
     })
     await step('a highlight on the second of two identical phrases stays on the second', async () => {
       await highlight(page, LADDER, 1)

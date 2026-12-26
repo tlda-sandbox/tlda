@@ -20,6 +20,8 @@ import { DECK_FRAME_OUTSET } from './loaders/deckLayout'
 import { isDeckWritingShape } from './loaders/deckWriting'
 import { anchorShape, CLUSTERABLE_MARGIN_TYPES } from './anchorCluster'
 import { remapHighlights } from './highlightRemap'
+import { isTiedToWords } from './penLines'
+import { tiePenLine } from './penLineWords'
 import { moveMarksWithSlides, recordMarkSlides, type MarkSlide } from './slideMarks'
 import { snapHighlighterToText, restoreHighlightsFromShapes, showSourceContextCardForShape } from './highlighterSnap'
 import { snapHtmlHighlightToText } from './htmlSelection'
@@ -180,7 +182,7 @@ function placePendingNotes(editor: Editor) {
  *
  * Highlights NEVER move here (even with legacy `clusterId` metadata) — they
  * track their exact tagged source text spans via `remapHighlights`.
- * On-text drawn marks (underlines, cross-outs over the text column) and
+ * So do lines drawn under or through words. Other marks drawn over the text and
  * unclustered MCP highlights/arrows stay stationary.
  *
  * `opened` is for a document that was rebuilt while this window did not have
@@ -202,7 +204,7 @@ export async function remapAnnotations(
     const type = shape.type as string
     const meta = shape.meta as AnnotationMeta | undefined
     const anchor = meta?.sourceAnchor
-    if (type === 'highlight' || !anchor || anchor.anchored === false || meta?.placeOnAnchor) continue
+    if (type === 'highlight' || isTiedToWords(shape) || !anchor || anchor.anchored === false || meta?.placeOnAnchor) continue
     if (opened && (meta?.anchorBuild === build || ('shapeId' in anchor ? anchor.shapeId : undefined) !== opened.pageShapeId)) continue
 
     if (VERTICAL_ANCHORED_TYPES.has(type)) {
@@ -298,7 +300,7 @@ export function placeMarksOnOpening(editor: Editor, currentDocument: () => SvgDo
   /** The marks last placed in another build, on one rendered page or on a paper. */
   const waiting = (pageShapeId?: string) => editor.getCurrentPageShapes().filter(shape => {
     const meta = shape.meta as AnnotationMeta & { htmlPageShapeId?: string; onEmbedded?: { version?: string | null }; highlightText?: string; highlightedText?: string }
-    const highlight = shape.type === 'highlight'
+    const highlight = shape.type === 'highlight' || isTiedToWords(shape)
     if (meta.anchorBuild === shownBuild(editor) || meta.onEmbedded?.version || !(meta.sourceAnchor || highlight && (meta.highlightText || meta.highlightedText))) return false
     return ((highlight && meta.htmlPageShapeId) || (meta.sourceAnchor as { shapeId?: string } | undefined)?.shapeId) === pageShapeId
   })
@@ -306,11 +308,11 @@ export function placeMarksOnOpening(editor: Editor, currentDocument: () => SvgDo
     const build = shownBuild(editor)
     if (!active || editor.isDisposed || !build) return
     await remapAnnotations(editor, currentDocument(), undefined, { pageShapeId })
-    const only = new Set(waiting(pageShapeId).filter(shape => shape.type === 'highlight').map(shape => shape.id))
+    const only = new Set(waiting(pageShapeId).filter(shape => shape.type === 'highlight' || isTiedToWords(shape)).map(shape => shape.id))
     if (!only.size) return
     const { placed } = await remapHighlights(editor, currentDocument(), { only })
     if (editor.isDisposed || shownBuild(editor) !== build) return
-    editor.run(() => editor.updateShapes(placed.map(id => ({ id: id as TLShapeId, type: 'highlight', meta: { anchorBuild: build } }))), { history: 'ignore' })
+    editor.run(() => editor.updateShapes(placed.flatMap(id => editor.getShape(id as TLShapeId) ?? []).map(({ id, type }) => ({ id, type, meta: { anchorBuild: build } }))), { history: 'ignore' })
   }
   const drawn = (pageShapeId: string, iframe: HTMLIFrameElement) => {
     const deck = (editor.getShape(pageShapeId as TLShapeId)?.props as { url?: string } | undefined)?.url?.includes('_tldaDeck=1')
@@ -1270,6 +1272,16 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
       // Tag newly created marks with card/slide/source metadata and cluster
       // margin marks (never clusters highlights or on-text ink).
       void anchorShape(editor, shape)
+      if (shape.type === 'draw' && source === 'user') {
+        const tie = () => {
+          if (editor.isDisposed) return
+          const drawn = editor.getShape(shape.id)
+          if (drawn?.type !== 'draw') return
+          if (!drawn.props.isComplete && editor.root.getPath().includes('.drawing')) setTimeout(tie, 100)
+          else void tiePenLine(editor, shape.id, document)
+        }
+        setTimeout(tie, 300)
+      }
       // Magic highlighter: snap highlight strokes to text
       // Shape is created on pointer-down with no segments. Wait for the stroke
       // to complete (user lifts pen), then snap. We detect completion by watching
@@ -1338,7 +1350,10 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
   // A user can move or resize a finished stroke. Only resolve the final
   // geometry, never the intermediate drag frames or a rebuild's reflow.
   let movingMark: TLShapeId | undefined
+  const movingLines = new Set<TLShapeId>()
   editor.sideEffects.registerAfterChangeHandler('shape', (before, after, source) => {
+    if (source === 'user' && after.type === 'draw' && editor.inputs.getIsPointing() && editor.getCurrentToolId() === 'select' &&
+        (before.x !== after.x || before.y !== after.y || before.rotation !== after.rotation || before.props !== after.props)) movingLines.add(after.id)
     if (source !== 'user' || before.type !== 'highlight' || after.type !== 'highlight' ||
         !editor.inputs.getIsPointing() || editor.getCurrentToolId() !== 'select' ||
         !after.meta.sourceLines || after.meta.diffTrigger || after.meta.onEmbedded) return
@@ -1346,7 +1361,10 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
         before.props.scaleY !== after.props.scaleY || before.rotation !== after.rotation) movingMark = after.id
   })
   editor.on('event', event => {
-    if (!movingMark || event.type !== 'pointer' || event.name !== 'pointer_up') return
+    if (event.type !== 'pointer' || event.name !== 'pointer_up') return
+    for (const id of movingLines) void tiePenLine(editor, id, document)
+    movingLines.clear()
+    if (!movingMark) return
     const id = movingMark
     movingMark = undefined
     const moved = editor.getShape(id)

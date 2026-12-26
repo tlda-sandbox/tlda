@@ -16,11 +16,13 @@ import {
   defaultShapeUtils,
   defaultBindingUtils,
   defaultTldrawOptions,
+  DrawShapeUtil,
   HighlightShapeUtil,
   createTLStore,
   Box,
 } from 'tldraw'
 import type { TLComponents, Editor, TLPageId, TLShapeId } from 'tldraw'
+import { HighlighterShapeUtil, PenShapeUtil } from './shapes/PiecewiseStrokes'
 import 'tldraw/tldraw.css'
 import { probe } from './perf-probe'
 import { installLivePerfProbe } from './livePerfProbe'
@@ -262,14 +264,8 @@ function withShapeErrorBoundary<T extends new (...args: any[]) => any>(Util: T):
 // to agree, and they agree by sharing one list rather than by two lists being
 // kept in step. The server half is `server/lib/sync-rooms.mjs` and is unchanged.
 export function createDocumentShapeUtils() {
-  // Suppress the default hover/selection indicator on highlight shapes —
-  // it draws a blue path outline that competes with our text glow effect
-  class QuietHighlightShapeUtil extends HighlightShapeUtil {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    override indicator() { return null as any }
-  }
   const utils = defaultShapeUtils.map(u =>
-    u === HighlightShapeUtil ? QuietHighlightShapeUtil : u
+    u === HighlightShapeUtil ? HighlighterShapeUtil : u === DrawShapeUtil ? PenShapeUtil : u
   )
   // Wrap every custom shape util with an error boundary so a single broken shape
   // renders an error placeholder instead of crashing the entire app.
