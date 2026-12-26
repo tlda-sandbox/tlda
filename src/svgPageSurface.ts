@@ -36,6 +36,33 @@ export function scopeSvgPageFonts(svg: SVGSVGElement | null): void {
     .replace(/text\.[\w-]+(?=\s*\{)/g, selector => '[data-font-scope="' + scope + '"] ' + selector)
 }
 
+// Fonts embedded in a page load in milliseconds. This only bounds a browser
+// that never reports one.
+const PAGE_FONTS_WAIT_MS = 1500
+
+/** Resolves once the fonts embedded in a mounted, scoped page can be painted. */
+export async function pageFontsLoaded(svg: SVGSVGElement): Promise<void> {
+  const scope = svg.getAttribute('data-font-scope')
+  if (!scope) return
+  // The page's faces join document.fonts when its style is applied.
+  getComputedStyle(svg).fontFamily
+  const faces = Array.from(svg.ownerDocument.fonts).filter(face => face.family.replace(/["']/g, '').startsWith(scope + '-'))
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    Promise.allSettled(faces.map(face => face.load())),
+    new Promise(resolve => { timer = setTimeout(resolve, PAGE_FONTS_WAIT_MS) }),
+  ])
+  clearTimeout(timer)
+}
+
+const FONT_DATA = /(@font-face\s*\{[^}]*?base64,)[A-Za-z0-9+/=]+/g
+
+/** Whether two builds of a page draw the same thing. Every build embeds fonts
+ *  whose bytes differ, even on a page nothing changed on. */
+export function sameSvgPage(a: string, b: string): boolean {
+  return a === b || a.replace(FONT_DATA, '$1') === b.replace(FONT_DATA, '$1')
+}
+
 /** The page sizing shared by the writing SVG renderer and recorded readers. */
 export function scaleSvgPage(svg: SVGSVGElement | null): void {
   if (!svg) return
