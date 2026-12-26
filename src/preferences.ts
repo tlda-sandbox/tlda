@@ -20,6 +20,7 @@ import {
 import { DEFAULT_READABILITY_PROFILES, migrateReadabilityProfiles, type ReadabilityProfiles } from './readabilityDefaults.ts'
 import { fleetDurable, fleetEphemeral, getDeviceId } from './fleet/fleet-data.mjs'
 import { log } from './logger.ts'
+import { PREF_ENTRY_DEPTH, prefChanges } from '../shared/pref-changes.mjs'
 import type { FleetNudgeGridGuide } from './shapes/fleet-nudge-grid'
 
 export const DEFAULT_RADIO_SUBTITLE_DWELL_SEC = 15
@@ -329,12 +330,19 @@ export function setPref<K extends PrefKey>(key: K, value: (typeof DEFAULTS)[K]) 
     return
   }
   if (key === 'readability-profiles') traceFontSize('edit', value as ReadabilityProfiles)
+  const before = getPref(key)
   _cache[key] = value
   _notify()
-  if (_userId) {
-    fleetDurable('prefs-set', { user: _userId, key, value })
-      .catch((e: Error) => console.warn('[prefs] save failed:', e.message))
-  }
+  if (_userId) savePref(_userId, key, before, value)
+}
+
+/** Saves a setting: all of it, or for one with an entry per device or document, only what changed (shared/pref-changes.mjs). */
+function savePref(user: string, key: PrefKey, before: unknown, value: unknown) {
+  const depth = (PREF_ENTRY_DEPTH as Partial<Record<PrefKey, number>>)[key]
+  const changes = depth && prefChanges(before, value, depth)
+  if (changes && !changes.length) return
+  fleetDurable('prefs-set', { user, key, ...(changes ? { changes } : { value }) })
+    .catch((e: Error) => console.warn('[prefs] save failed:', e.message))
 }
 
 export function getAllPrefs(): typeof DEFAULTS {
@@ -367,14 +375,8 @@ export async function loadPrefs(userId: string): Promise<void> {
       'readability-profiles': readability.profiles,
       'voice-backend': resolvedVoiceBackend,
     })
-    if (motionMigrated) {
-      fleetDurable('prefs-set', { user: userId, key: 'source-editor-motion', value: 'off' })
-        .catch((e: Error) => console.warn('[prefs] motion migration save failed:', e.message))
-    }
-    if (readability.migrated) {
-      fleetDurable('prefs-set', { user: userId, key: 'readability-profiles', value: readability.profiles })
-        .catch((e: Error) => console.warn('[prefs] readability migration save failed:', e.message))
-    }
+    if (motionMigrated) savePref(userId, 'source-editor-motion', 'elastic', 'off')
+    if (readability.migrated) savePref(userId, 'readability-profiles', data['readability-profiles'], readability.profiles)
     _loadError = null
     _notify()
     loaded = true

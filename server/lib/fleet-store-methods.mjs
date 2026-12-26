@@ -219,6 +219,7 @@ export const FLEET_STORE_METHODS = Object.freeze([
   'restoreTaskClosures',
   'searchAll',
   'setFleetPref',
+  'changeFleetPref',
   'renameProjectReferences',
   'setQaAgentIds',
   'setQaConfig',
