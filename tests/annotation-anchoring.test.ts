@@ -24,6 +24,7 @@ function setupDomEnv(t: test.TestContext) {
     sessionStorage: dom.window.sessionStorage,
     MutationObserver: dom.window.MutationObserver,
     NodeFilter: dom.window.NodeFilter,
+    DOMParser: dom.window.DOMParser,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
     requestAnimationFrame: (fn: FrameRequestCallback) => setTimeout(() => fn(Date.now()), 0),

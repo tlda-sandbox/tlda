@@ -51,7 +51,7 @@ type HighlightMeta = {
   /** On a paper: the letters under it, one entry for each stretch of text it is drawn over. */
   letters?: HighlightLetters[]
   sourceDetached?: boolean
-  onEmbedded?: unknown
+  onEmbedded?: { version?: string | null }
   unresolved?: boolean
 }
 
@@ -734,7 +734,8 @@ async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOp
   const highlights = allShapes.filter(s => {
     if ((s.type as string) !== 'highlight' || (options?.only && !options.only.has(s.id))) return false
     const meta = s.meta as HighlightMeta | undefined
-    if (!meta || meta.onEmbedded) return false
+    // On a card pinned to one build, the words stay where they are.
+    if (!meta || meta.onEmbedded?.version) return false
     return true
   }) as TLHighlightShape[]
 
