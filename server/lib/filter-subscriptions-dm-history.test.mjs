@@ -330,3 +330,50 @@ test('multi-recipient scrollback returns each eligible event once across ties an
     }
   }
 })
+
+test('someone with few messages reads a chat with a busy agent in one pass, and misses nothing', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tlda-dm-few-'))
+  const store = new FleetStore(join(dir, 'fleet.db'), { taskDoc: false })
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }) })
+  const [me, agent, other] = ['fleet:me', 'fleet:busy', 'fleet:other']
+  const at = minutes => new Date(Date.parse('2026-06-01T00:00:00.000Z') + minutes * 60_000).toISOString()
+  const insert = store.db.prepare('INSERT INTO events (type, timestamp, from_id, agent_id, text) VALUES (?, ?, ?, ?, ?)')
+  const address = store.db.prepare('INSERT INTO recipients (event_id, agent_id, timestamp) VALUES (?, ?, ?)')
+  const add = (minutes, type, from, to, text, actor = null) => {
+    const id = insert.run(type, at(minutes), from, actor, text).lastInsertRowid
+    for (const who of to) address.run(id, who, at(minutes))
+  }
+  add(1, 'chat', me, [agent], 'me to the agent')
+  add(2, 'chat', agent, [other, me], 'the agent to several people')
+  add(3, 'chat', agent, [], 'the agent to nobody')
+  add(4, 'activity', agent, [], 'what the agent did')
+  add(5, 'activity', null, [], 'what the agent did, with no sender', agent)
+  add(6, 'chat', me, [other], 'me to someone else')
+  for (let i = 0; i < 6000; i++) add(10 + i, 'chat', agent, [other], 'not for me')
+
+  const subs = createFilterSubscriptions({
+    getAgentsByIds: async ids => store.getAgentsByIds(ids),
+    loadMembershipSpans: async (labels, bounds) => store.filterMembershipSpans(labels, bounds),
+  })
+  const read = ({ filter = [[['dm', agent]]], ...options } = {}) => subs.history(filter, {
+    humanId: me, humanName: 'me', limit: 100,
+    queryPage: page => store.queryChatHistoryBlocks({ ...page, order: 'desc', continuation: true }),
+    ...options,
+  })
+  const page = await read()
+  assert.deepEqual(page.events.map(event => event.text), [
+    'what the agent did, with no sender', 'what the agent did', 'the agent to nobody',
+    'the agent to several people', 'me to the agent',
+  ])
+  assert.deepEqual([page.reads, page.hasMore, page.truncated], [1, false, false])
+
+  // A name hundreds of agents have carried is paged through as before:
+  // reading that to its end took 24 s, and the server stops a query at 12.
+  const span = store.db.prepare('INSERT INTO label_history (fleet_id, labels, from_ts, to_ts) VALUES (?, ?, ?, NULL)')
+  for (let i = 0; i < 201; i++) span.run(i ? `fleet:holder-${i}` : agent, '["crowd"]', at(0))
+  assert.equal((await read({ filter: [[['dm', 'crowd']]] })).truncated, true)
+
+  // And so is anything for someone with many messages.
+  store.db.transaction(() => { for (let i = 0; i < 5001; i++) add(-i, 'chat', me, [other], 'busy') })()
+  assert.equal((await read()).truncated, true)
+})
