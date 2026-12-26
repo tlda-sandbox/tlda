@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createDocument } from './app-copy.mjs'
 import { openPeople } from './people.mjs'
-import { SCREENS } from './reader.mjs'
+import { Reader, SCREENS } from './reader.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 10_000) => {
@@ -22,12 +22,18 @@ export const screens = ['laptop', 'ipad']
 export const SETTINGS = { standard: { label: 'standard settings' } }
 
 const NAMES = ['amber-gardening-lead', 'birch-notes-reviewer-opus', 'cedar', 'dahlia-watering-schedule-jr', 'elm-pm', 'fern-seed-order-checker', 'gorse', 'hazel-compost-neon', 'iris', 'juniper-frost-watch']
+// Agents that have started agents of their own.
+const FAMILIES = { 'thistle-lead': Array.from({ length: 12 }, (_, i) => `row-${i + 1}`), 'sorrel-writer': ['baseline', 'mixed'], tansy: ['handbook'] }
 const BEDS = ['north', 'south', 'east', 'west', 'herb', 'rose', 'bean', 'onion', 'squash', 'potato', 'lettuce', 'carrot', 'tomato', 'berry'].map(kind => `${kind}-bed`)
 
 export async function prepare({ copy, appDir, dir }) {
   const project = await createDocument(copy.origin)
   const people = await openPeople({ origin: copy.origin, appDir, dir })
   const agents = []
+  const parents = {}
+  for (const name of Object.keys(FAMILIES)) parents[name] = await people.addAgent(name)
+  // Turn about, so that no family arrives all together.
+  for (let i = 0; i < 12; i++) for (const [name, names] of Object.entries(FAMILIES)) if (names[i]) await people.addSubagent(parents[name], names[i])
   for (const name of NAMES) agents.push(await people.addAgent(name))
   // The form offers the projects linked on the machine. More of them than it has room for.
   for (const bed of BEDS) {
@@ -41,7 +47,7 @@ export async function prepare({ copy, appDir, dir }) {
   return { project, people, agents, close: () => people.close() }
 }
 
-export async function run({ browser, browserOrigin: origin, project, agents, screen, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, project, agents, people, screen, report, only = '' }) {
   const { context: contextOptions, engine } = SCREENS[screen]
   const touch = engine === 'webkit'
   const pageErrors = []
@@ -237,6 +243,88 @@ export async function run({ browser, browserOrigin: origin, project, agents, scr
     if (!form.message) throw new Error('the form showed no message, so this proves nothing')
     return form.covered.length ? [`“${form.message}” covered ${form.covered.join(', ')}, even scrolled to the end`] : []
   })
+
+  // Subagents belong with the agent that started them, folded away until asked
+  // for: in this panel, and in the list a chat's filter offers.
+  /** Looks at one of the two lists: every row, top to bottom, with how many subagents its arrow says it has. */
+  const listIn = root => ({
+    rows: async () => {
+      // It draws only the rows near what is on screen, so go down it a little at a time.
+      const found = await root.evaluate(async root => {
+        const drawn = () => [...root.querySelectorAll('.fleet-agents-row[data-agent-name]')], paint = () => new Promise(done => setTimeout(done, 120))
+        let list = drawn()[0]?.parentElement
+        while (list && !(/auto|scroll/.test(getComputedStyle(list).overflowY) && list.scrollHeight > list.clientHeight + 1)) list = list.parentElement
+        const seen = new Map(), look = () => { for (const row of drawn()) seen.set(row.dataset.agentName, { name: row.dataset.agentName, count: Number(row.querySelector('[data-child-count]')?.dataset.childCount ?? 0), top: row.getBoundingClientRect().top + (list?.scrollTop ?? 0) }) }
+        if (list) { list.scrollTop = 0; await paint() }
+        look()
+        while (list && list.scrollTop + list.clientHeight < list.scrollHeight - 2) { const was = list.scrollTop; list.scrollTop += list.clientHeight / 2; await paint(); look(); if (list.scrollTop === was) break }
+        if (list) { list.scrollTop = 0; await paint() }
+        return [...seen.values()].sort((a, b) => a.top - b.top)
+      })
+      return found
+    },
+    // The row may have to be scrolled to, which pressing it does.
+    arrow: name => root.locator(`.fleet-agents-row[data-agent-name="${name}"] .fleet-agents-row-controls button, .fleet-agents-row[data-agent-name="${name}"] [data-child-count]`).first(),
+  })
+  /** What is wrong with where the subagents are, given which families should be open. */
+  const grouped = (rows, open) => {
+    const problems = [], names = rows.map(row => row.name)
+    for (const [parent, children] of Object.entries(FAMILIES)) {
+      const at = names.indexOf(parent)
+      if (at < 0) { problems.push(`${parent} was not in the list`); continue }
+      const shown = names.filter(name => name.startsWith(`${parent}:`)), wanted = open.includes(parent) ? children.length : 0
+      if (shown.length !== wanted) problems.push(`${parent} showed ${shown.length} of its ${children.length} subagents, and not ${wanted}`)
+      const below = names.slice(at + 1, at + 1 + shown.length)
+      const stray = shown.filter(name => !below.includes(name))
+      if (stray.length) problems.push(`${stray.join(', ')} ${stray.length === 1 ? 'was' : 'were'} not under ${parent}: the list went ${names.join(', ')}`)
+    }
+    return problems.length ? [...problems.slice(0, 3), `the list was ${names.join(', ')}`] : []
+  }
+  const foldsAndOpens = async (list, pressIt) => {
+    await until(async () => (await list.rows()).filter(row => FAMILIES[row.name]).length === 3, 8000)
+    const problems = grouped(await list.rows(), []).map(problem => `to begin with, ${problem}`)
+    const rows = await list.rows()
+    for (const [parent, children] of Object.entries(FAMILIES)) { const row = rows.find(row => row.name === parent); if (row && row.count !== children.length) problems.push(`${parent}’s arrow said it had ${row.count} subagents, and not ${children.length}`) }
+    if (problems.length) return problems
+    const open = []
+    for (const parent of ['sorrel-writer', 'thistle-lead']) {
+      await pressIt(list.arrow(parent)); open.push(parent); await sleep(700)
+      problems.push(...grouped(await list.rows(), open).map(problem => `after opening ${open.join(' and ')}, ${problem}`))
+    }
+    // The arrow goes on to the agent's own details before it folds again.
+    for (let i = 0; i < 3 && (await list.rows()).some(row => row.name.startsWith('thistle-lead:')); i++) { await pressIt(list.arrow('thistle-lead')); await sleep(700) }
+    problems.push(...grouped(await list.rows(), ['sorrel-writer']).map(problem => `after folding thistle-lead again, ${problem}`))
+    return problems
+  }
+  await step('an agent’s subagents fold into its row, and open under it', async () => {
+    const showAll = panel.locator('.fleet-agents-scope-btn', { hasText: 'Show all' }).first()
+    if (await showAll.count()) { await press(showAll); await sleep(1500) }
+    return foldsAndOpens(listIn(panel), press)
+  })
+
+  const inFilter = 'in a chat’s filter too, subagents fold into their parent’s row, and open under it'
+  if (inFilter.includes(only)) {
+    const outcome = { name: inFilter, places: [] }
+    let reader
+    try {
+      for (let i = 0; i < 3; i++) await people.helperSays(people.passagesOf(2).text)
+      reader = await Reader.open({ browser, origin, project, screen, seat: 'filterer', mode: 'normal' })
+      const chat = reader.page.locator('.fleet-hud .fleet-chat-shape:visible').first(), pressIt = async locator => { if (touch) await locator.tap(); else await locator.click() }
+      // Its small buttons are on a layer of their own, and show as you point at the chat.
+      // Safari on an iPad says the same after a tap, and the test WebKit doesn't, so this is a mouse on both.
+      const box = await chat.boundingBox(); await reader.page.mouse.move(box.x + box.width - 60, box.y + box.height * 0.4); await reader.page.mouse.move(box.x + box.width - 60, box.y + box.height * 0.45); await sleep(500)
+      let button = null
+      for (const one of await reader.page.locator('.fleet-filter-btn').all()) if (await one.evaluate(item => { const at = item.getBoundingClientRect(); return at.width > 0 && item.contains(document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2)) })) { button = one; break }
+      if (!button) throw new Error('the chat had no filter button on screen')
+      await pressIt(button); await sleep(2500)
+      const list = listIn(chat), problems = await foldsAndOpens(list, pressIt)
+      outcome.places.push({ where: 'in the filter', problems, ok: !problems.length })
+    } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
+    outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
+    if (!outcome.ok && reader) await report.evidence(inFilter, reader, null)
+    report.step(outcome)
+    if (reader) await reader.close()
+  }
 
   report.page([{ pageErrors, notes: [] }])
   await context.close()

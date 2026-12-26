@@ -40,7 +40,7 @@ export async function prepare(options) {
     createReadStream(path).pipe(response)
   })
   await new Promise(listening => server.listen(0, '127.0.0.1', listening))
-  return { ...prepared, address: `http://127.0.0.1:${server.address().port}${FOLDER}app.html`, close: () => { server.close(); prepared.close() } }
+  return { ...prepared, address: `http://127.0.0.1:${server.address().port}${FOLDER}app.html`, close: () => { server.close(); server.closeAllConnections(); prepared.close() } }
 }
 
 // A published paper never changes while you read it.
