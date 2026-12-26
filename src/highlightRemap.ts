@@ -32,7 +32,7 @@ import { normalizeWithMap } from './htmlHighlightSpan.mjs'
 import { anchoredSourceLocation, normalizeSourceFile, type SourceLineMeta } from './sourceLocation'
 import { currentPaperBuild, readPaperPageSvg } from './pageSvgCache'
 import { farFrom, findLetters, letterBoxes, lettersOf, measureLetters, readPaperPage, rememberLetters, roughly, type HighlightLetters, type Letter, type MeasureLetters, type PaperPage } from './paperLetters'
-import { besideWords, isTiedToWords, moveLine, strokeInk } from './penLines'
+import { besideWords, isTiedToWords, moveLine, partOfDrawing, strokeInk } from './penLines'
 import type { SvgDocument } from './svgDocumentLoader'
 
 export type CanvasHighlightRect = {
@@ -774,8 +774,9 @@ function follow(editor: Editor, shape: WordMark, was: CanvasHighlightRect[] | un
   }
   if (!was?.length || !highlightRectsChanged(was, rects)) return null
   const pieces = strokeInk(editor, shape)
-  // Somebody has dragged it off its words since: it stays where they put it.
-  if (!besideWords(pieces, was)) return null
+  // One that somebody has since dragged off its words stays where they put it,
+  // and one that has become part of a drawing stays with that.
+  if (!besideWords(pieces, was) || partOfDrawing(editor, shape, was)) return null
   const [old, next] = [was[0], rects[0]]
   if (shape.parentId !== editor.getCurrentPageId() || (was.length === 1 && rects.length === 1 && Math.abs(old.w - next.w) <= 4)) {
     return { x: shape.x + next.x - old.x, y: shape.y + next.y + next.h / 2 - old.y - old.h / 2 }

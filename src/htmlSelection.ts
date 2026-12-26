@@ -159,6 +159,9 @@ function textFromElement(el: Element) {
   return (clone.textContent || '').replace(/\s+/g, ' ').trim()
 }
 
+/** Whether a reader can see it: a slide's later steps are laid out before they are shown. */
+export const isShown = (el: Element) => el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) ?? true
+
 function renderedTextLineElements(doc: Document): Element[] {
   const anchored = [...doc.querySelectorAll('[data-source-line], [data-line], [id^="line-"]')]
     .filter(el => textFromElement(el))
@@ -302,7 +305,7 @@ function htmlPageFallbackSelection(
     const sources: FallbackSource[] = []
     for (const el of renderedTextLineElements(doc)) {
       const text = textFromElement(el)
-      if (!text) continue
+      if (!text || !isShown(el)) continue
       const lineEl = sourceLineElement(el) || el
       sources.push({ el, line: lineFromElement(lineEl), file: fileFromElement(lineEl), text })
     }
@@ -311,7 +314,7 @@ function htmlPageFallbackSelection(
     // so this covers KaTeX-rendered pages only.)
     for (const math of [...doc.querySelectorAll('.katex')]) {
       const tex = math.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim()
-      if (!tex) continue
+      if (!tex || !isShown(math)) continue
       const lineEl = sourceLineElement(math)
       const display = !!math.closest('.katex-display')
       sources.push({ el: math, line: lineEl ? lineFromElement(lineEl) : undefined, file: lineEl ? fileFromElement(lineEl) : undefined, text: display ? `$$${tex}$$` : `$${tex}$`, mathOnly: true })

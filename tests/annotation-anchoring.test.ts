@@ -513,11 +513,13 @@ test('a pen line under words on a paper goes with them and keeps its shape; othe
     props: { segments: wavy(rect.w), color: 'red', size: 's', isComplete: true, isPen: true, scaleX: 1, scaleY: 1 },
     meta: { highlightText: ink, pageShapeId: 'shape:paper-page-0', anchoredRects: [rect], letters: [{ before: 'Bythe', ink, after: '' }], sourceLines: [{ anchored: true, file: 'main.tex', line: 4, content: `the ${ink}`, highlighted: true, hlStart: 4, hlEnd: 4 + ink.length }] },
   })
-  const plain = { ...pen('plain', 'gate', at(2, 0, 20)), meta: { sourceAnchor: { anchored: true, file: 'main.tex', line: 4 } } }
+  const plain = { ...pen('plain', 'gate', at(6, 1, 20)), meta: { sourceAnchor: { anchored: true, file: 'main.tex', line: 4 } } }
   const { editor, shapes } = makeFakeEditor([
     pen('moves', 'gate', at(2, 0, 20)), pen('wraps', 'crackedbucket', at(3, 0, 70)), pen('dragged', 'ladder', at(1, 0, 30), 60), pen('gone', 'removedclaim', at(0, 1, 60)), plain,
+    pen('boxed', 'One', at(0, 5, 100)), { ...plain, id: 'shape:side', x: at(0, 5, 100).x + 98, y: at(0, 5, 100).y - 20, props: { ...plain.props, segments: [{ type: 'free', path: b64Vecs.encodePoints([{ x: 0, y: 0, z: 0.5 }, { x: 0, y: 33, z: 0.5 }]) }] } },
   ])
-  Object.assign(editor, { getCurrentPageId: () => 'page:page', getShapePageTransform: (id: string) => ({ applyToPoint: ({ x, y }: { x: number; y: number }) => ({ x: x + shapes.get(id).x, y: y + shapes.get(id).y }) }) })
+  const boundsOf = editor.getShapePageBounds
+  Object.assign(editor, { getCurrentPageId: () => 'page:page', getShapePageBounds: (id: string) => id === 'shape:side' ? { ...boundsOf(id), maxX: shapes.get(id).x, maxY: shapes.get(id).y + 33 } : boundsOf(id), getShapePageTransform: (id: string) => ({ applyToPoint: ({ x, y }: { x: number; y: number }) => ({ x: x + shapes.get(id).x, y: y + shapes.get(id).y }) }) })
   const was = structuredClone(Object.fromEntries(shapes))
   const result = await remapHighlights(editor as never, doc, {
     serverBase: 'https://example.test',
@@ -526,7 +528,7 @@ test('a pen line under words on a paper goes with them and keeps its shape; othe
     readPage: async () => page('One more line', 'By the ladder', 'by the gate a cracked', 'bucket'),
     measure: async (_page: unknown, letters: { run: { x: number }; at: number }[]) => letters.map(({ run, at }) => [run.x + at * 5, run.x + at * 5 + 5] as [number, number]),
   })
-  assert.deepEqual([result.total, result.remapped], [4, 2])
+  assert.deepEqual([result.total, result.remapped], [5, 2])
   const moved = shapes.get('shape:moves')
   assert.deepEqual([moved.x, moved.y - was['shape:moves'].y, moved.props.segments], [at(2, 2, 20).x, 24, was['shape:moves'].props.segments], 'the same ink, two lines down')
   const wrapped = shapes.get('shape:wraps')
@@ -534,6 +536,7 @@ test('a pen line under words on a paper goes with them and keeps its shape; othe
   assert.deepEqual([wrapped.props.segments.length, wrapped.x, wrapped.props.color], [2, 72, 'red'])
   assert.equal(shapes.get('shape:dragged').x, was['shape:dragged'].x, 'one a reader put somewhere else stays there')
   assert.equal(shapes.get('shape:gone').y, was['shape:gone'].y)
+  assert.equal(shapes.get('shape:boxed').y, was['shape:boxed'].y, 'the bottom of a box stays with the box')
   assert.deepEqual(shapes.get('shape:plain'), was['shape:plain'])
 })
 

@@ -7,12 +7,12 @@
  */
 import type { Editor, JsonObject, TLShapeId } from 'tldraw'
 import { htmlReadyAnchorContext } from './htmlSourceAnchors'
-import { htmlWordTags } from './htmlSelection'
+import { htmlWordTags, isShown } from './htmlSelection'
 import { findSourceLinesFromBounds } from './highlighterSnap'
 import { PaperLetters } from './highlightRemap'
 import { measureLetters } from './paperLetters'
 import { readPaperPageSvg } from './pageSvgCache'
-import { besideWords, couldBeLine, isTiedToWords, strokeInk, wordsMarked, type Box, type Ink } from './penLines'
+import { besideWords, couldBeLine, isTiedToWords, partOfDrawing, strokeInk, wordsMarked, type Box, type Ink } from './penLines'
 import { anchoredSourceLocation, normalizeSourceFile } from './sourceLocation'
 import type { SvgDocument } from './svgDocumentLoader'
 
@@ -36,7 +36,7 @@ function renderedWords(editor: Editor, ink: Box) {
       if ((node as Element).matches('script, style, svg, aside.notes')) return NodeFilter.FILTER_REJECT
       if ((node as Element).matches(formula)) {
         const box = onCanvas((node as Element).getBoundingClientRect())
-        if (beside(box, ink)) words.push(box)
+        if (beside(box, ink) && isShown(node as Element)) words.push(box)
         return NodeFilter.FILTER_REJECT
       }
       return NodeFilter.FILTER_SKIP
@@ -44,7 +44,7 @@ function renderedWords(editor: Editor, ink: Box) {
     while (walker.nextNode()) {
       const text = walker.currentNode as Text
       range.selectNodeContents(text)
-      if (!beside(onCanvas(range.getBoundingClientRect()), ink)) continue
+      if (!beside(onCanvas(range.getBoundingClientRect()), ink) || !isShown(text.parentElement!)) continue
       for (const word of text.data.matchAll(/\S+/g)) {
         range.setStart(text, word.index)
         range.setEnd(text, word.index + word[0].length)
@@ -110,7 +110,7 @@ export async function tiePenLine(editor: Editor, id: TLShapeId, document: SvgDoc
   if (couldBeLine(ink)) {
     const box = around(ink.map(({ x, y }) => ({ x, y, w: 0, h: 0 })))
     tags = tagsOnRenderedPage(editor, ink, box) ?? await tagsOnPaper(editor, document, ink, box)
-    if (tags && !besideWords(pieces, tags.anchoredRects as Box[])) tags = null
+    if (tags && (!besideWords(pieces, tags.anchoredRects as Box[]) || partOfDrawing(editor, shape, tags.anchoredRects as Box[]))) tags = null
   }
   if (editor.isDisposed || (!tags && !isTiedToWords(shape))) return
   const now = editor.getShape(id)

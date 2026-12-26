@@ -118,6 +118,33 @@ export function strokeInk(editor: Editor, { id, props }: Pick<TLDrawShape, 'id' 
     ({ ...transform.applyToPoint({ x: x * props.scaleX, y: y * props.scaleY }), z })))
 }
 
+const gap = (p: Ink, a: Ink, b: Ink) => {
+  const [dx, dy] = [b.x - a.x, b.y - a.y], along = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)))
+  return Math.hypot(p.x - a.x - along * dx, p.y - a.y - along * dy)
+}
+const side = (p: Ink, a: Ink, b: Ink) => Math.sign((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x))
+/** Whether two strokes cross, or nearly touch. */
+export const inkMeets = (one: Ink[], other: Ink[], within: number) => one.some((b, i) => {
+  const a = one[i - 1] ?? b
+  return other.some((d, j) => {
+    const c = other[j - 1] ?? d
+    return (side(a, c, d) * side(b, c, d) < 0 && side(c, a, b) * side(d, a, b) < 0) ||
+      Math.min(gap(a, c, d), gap(b, c, d), gap(c, a, b), gap(d, a, b)) <= within
+  })
+})
+
+/** Whether a line meets other pen ink that isn't itself a line on words: then it is a side of a box, say, and stays with the drawing. */
+export function partOfDrawing(editor: Editor, line: TLDrawShape, words: Box[]): boolean {
+  const within = Math.min(...words.map(word => word.h)) * 0.4, bounds = editor.getShapePageBounds(line.id)
+  const ink = strokeInk(editor, line).flat()
+  return !!bounds && editor.getCurrentPageShapes().some(other => {
+    if (other.type !== 'draw' || other.id === line.id || isTiedToWords(other)) return false
+    const box = editor.getShapePageBounds(other.id)
+    return !!box && box.minX <= bounds.maxX + within && box.maxX >= bounds.minX - within && box.minY <= bounds.maxY + within && box.maxY >= bounds.minY - within &&
+      inkMeets(ink, strokeInk(editor, other as TLDrawShape).flat(), within)
+  })
+}
+
 type Stroke = { props: { segments: unknown[] }; meta: { anchoredRects?: unknown } }
 /** A mark over words on several lines of text, as one stroke for each: tldraw would join them with a line across the page. */
 export function strokesOf<T extends Stroke>(shape: T): T[] {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { besideWords, couldBeLine, moveLine, strokesOf, wordsMarked, type Box, type Ink } from '../src/penLines'
+import { besideWords, couldBeLine, inkMeets, moveLine, strokesOf, wordsMarked, type Box, type Ink } from '../src/penLines'
 
 // Three lines of 20-high text, 28 apart, words 60 wide with 6 between them.
 const words: Box[] = [0, 28, 56].flatMap(y => Array.from({ length: 6 }, (_, i) => ({ x: i * 66, y, w: 60, h: 20 })))
@@ -60,4 +60,11 @@ test('a mark is painted in pieces only when its words are on several lines', () 
   assert.equal(strokesOf(shape(2)).length, 1, 'a hand can make several segments in one stroke')
   assert.equal(strokesOf(shape(2, 1)).length, 1)
   assert.deepEqual(strokesOf(shape(2, 2)).map(stroke => stroke.props.segments.length), [1, 1])
+})
+
+test('strokes meet where they cross or nearly touch, however far apart their points are', () => {
+  const bottom = [{ x: 0, y: 100 }, { x: 200, y: 100 }], through = [{ x: 100, y: 0 }, { x: 100, y: 180 }]
+  assert.equal(inkMeets(bottom, [{ x: 205, y: 0 }, { x: 205, y: 96 }], 8), true, 'the corner of a box')
+  assert.equal(inkMeets(bottom, [{ x: 60, y: 130 }, { x: 90, y: 112 }], 8), false, 'a note beneath it')
+  assert.equal(inkMeets(bottom, through, 8), true, 'a crossing far from any point')
 })
