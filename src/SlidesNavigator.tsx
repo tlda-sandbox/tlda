@@ -31,7 +31,7 @@ import { lintFlagsSurfaceAllowed } from './deck-lint-flags.mjs'
 import { useSlideLintIndicators } from './DeckLintFlags'
 import { DeckWorkflowControls } from './DeckWorkflow'
 import { DeckRConsole } from './DeckRConsole'
-import { DeckNavControls, GhostDeckClicker, type GhostClickerAnchor } from './DeckNavControls'
+import { DeckNavControls, DeckOutlineWheel, GhostDeckClicker, type GhostClickerAnchor } from './DeckNavControls'
 import { penWheelClicker } from './tools/penToolWheel'
 import { deckNavContainerStyle } from './deckNavStyle'
 import {
@@ -1191,14 +1191,10 @@ export function SlidesNavigator({ editor, document, embedded = false, linked = f
         currentSlide={currentSlide}
         totalSlides={totalSlides}
         fragment={effectiveFragment}
-        slides={outlineSlides}
-        slideLintIndicators={lintAllowed ? slideLintIndicators : undefined}
         onPrevSlide={() => { penWheelClicker.set(null); handlePrevSlideOnly() }}
         onNextSlide={() => { penWheelClicker.set(null); handleNextSlideOnly() }}
         onAdvance={() => { penWheelClicker.set(null); handleNext() }}
         onPrevFragment={() => { penWheelClicker.set(null); handleFragmentStep('prev') }}
-        onSelectSlide={index => { penWheelClicker.set(null); handleSelectSlide(index) }}
-        onSelectFragment={(index, step) => { penWheelClicker.set(null); handleSelectFragment(index, step) }}
         counterNote={rectSourceMismatch && reportedRectsRef.current && (
           <span
             className="slides-nav-counter-mismatch"
@@ -1226,12 +1222,33 @@ export function SlidesNavigator({ editor, document, embedded = false, linked = f
     </div>
   )
 
+  // Above the slide, but beneath the panels and the app's corner buttons: on the
+  // clicker's layer it took the presses meant for whatever it overlapped, such as
+  // the ship button in a short window.
+  const outline = (
+    <div
+      style={{ ...deckNavContainerStyle, zIndex: 'calc(var(--tlda-z-tldraw-chrome, 1000) - 1)' as unknown as number }}
+      className="slides-navigator"
+    >
+      <DeckOutlineWheel
+        currentSlide={currentSlide}
+        totalSlides={totalSlides}
+        fragment={effectiveFragment}
+        slides={outlineSlides}
+        slideLintIndicators={lintAllowed ? slideLintIndicators : undefined}
+        onSelectSlide={index => { penWheelClicker.set(null); handleSelectSlide(index) }}
+        onSelectFragment={(index, step) => { penWheelClicker.set(null); handleSelectFragment(index, step) }}
+      />
+    </div>
+  )
+
   // Rendered directly: this mounts inside tldraw's InFrontOfTheCanvas chrome
   // (SlideNavSlot), where the layering and event handling are correct. A
   // document.body portal does not work in tldraw.
   return (
     <>
       {away ? null : nav}
+      {away ? null : outline}
       <style>{`
         .slides-arrangement-button {
           pointer-events: auto;
