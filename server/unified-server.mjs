@@ -251,6 +251,7 @@ import { writeCandidateClip } from './lib/recording-publication.mjs'
 import { livenessFromCheckAliveResult, runMoveAccountLifecycle, runWakeRouteLifecycle } from './lib/wake-route-lifecycle.mjs'
 import { limitEvidenceAgents, limitedAccounts, usageLimitMoveTarget } from './lib/usage-limit-move.mjs'
 import { isActualFleetActivity, isUsageLimitRefusal } from './lib/fleet-event-activity.mjs'
+import { createActivityBroadcast } from './lib/agent-activity-broadcast.mjs'
 import { rejectMatchingWsRequests } from '../shared/fleet-transport.mjs'
 import {
   createDaemonRpcSender,
@@ -3833,11 +3834,14 @@ async function performSpawnRelay(caller, msg) {
   }
 }
 
+const noteAgentActivity = createActivityBroadcast(id => broadcastState(id))
+
 // Wire fleet store events → WS broadcast
 if (fleetStore) {
   fleetStore.onEvent?.((event) => {
     broadcastEvent('fleet-event', event)
     rebroadcastOnUsageLimitChange(event)
+    if (event?.from_id && isActualFleetActivity(event.type, event.metadata, event.text)) noteAgentActivity(event.from_id)
   })
 }
 
