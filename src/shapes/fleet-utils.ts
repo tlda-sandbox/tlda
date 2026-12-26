@@ -25,7 +25,7 @@ import { getEditorWMCore } from '../wm/editor-wm'
 import { frameFromHudPresence, type FleetInteractionFrame } from '../wm/fleet-interaction-frame'
 import { FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
 import { clientPointToPage } from '../wm/viewport-coordinates'
-import { hudOrigins, hudPlacement, panelPosition, panelPreview, rememberHudPlacement, type PanelRect } from './fleet-placement'
+import { hudOrigins, hudPlacement, isFirstPanel, panelPosition, panelPreview, placeFirstPanel, rememberHudPlacement, type PanelRect } from './fleet-placement'
 import {
   FLEET_SHAPE_TYPES,
   fleetPanelDefaultProps,
@@ -729,9 +729,11 @@ export async function placeFleetShapeAtCursor(
 }
 
 export function createHudPanel(editor: Editor, type: string, rect: PanelRect, props: Record<string, unknown> = {}, meta?: TLShape['meta']) {
-  const view = hudPlacement(editor)
+  const first = placeFirstPanel(editor, rect)
+  const view = first ? null : hudPlacement(editor)
   if (view) rememberHudPlacement(editor, view)
-  const position = view ? panelPosition(view, rect)
+  const position = first ? first
+    : view ? panelPosition(view, rect)
     : { ...clientPointToPage(editor, rect, FLEET_HUD_VIEWPORT_ID as TLViewportId), meta: {} }
   return createOwnedFleetPanelShape(editor, {
     type, ...position, meta: { ...meta, ...position.meta }, props: { ...props, w: rect.w, h: rect.h },
@@ -766,7 +768,9 @@ export async function placeFleetShapeAtScreenPoint(
   const point = clientPointToPage(editor, { x: screenX, y: screenY }, options.frame.viewportId)
   const x = point.x - w / 2
   const y = point.y - h / 2
-  const id = await createFleetShape(editor, type, x, y, { w, h, ...extraProps })
+  const id = isFirstPanel(editor)
+    ? await createHudPanel(editor, type, { x: screenX - w / 2, y: screenY - h / 2, w, h }, extraProps)
+    : await createFleetShape(editor, type, x, y, { w, h, ...extraProps })
   if (!id) return null
   if (options.select !== false) {
     editor.setCurrentTool('select')
