@@ -24,6 +24,7 @@ const compiled = ts.transpileModule(`const navigate = ${callback}`, {
 
 function navigateWith(match, opts = {}) {
   const updates = []
+  const went = []
   const document = {
     targets: [{ name: 'appendix' }],
     pages: opts.pages || [{ shapeId: 'page:one', targetName: 'appendix' }, { shapeId: 'page:two', targetName: 'appendix' }],
@@ -36,12 +37,15 @@ function navigateWith(match, opts = {}) {
     PDF_HEIGHT: 792,
     SYNCTEX_VIEWBOX_OFFSET: 72,
     anchorIdToLabel: title => ({ displayLabel: title }),
-    updateReferenceDocviews: (_editor, reference) => updates.push(reference),
+    updateReferenceDocviews: (_editor, reference) => { updates.push(reference); return opts.viewers ?? 1 },
+    isFleetHudHidden: () => !!opts.hidden,
+    goToPaperReference: (_editor, page, yTop) => went.push([page, yTop]),
     editor: { getCamera: () => ({ x: 0, y: 0, z: 1 }) },
     log: { metric: () => {} },
   }
   const navigate = new Function(...Object.keys(dependencies), `${compiled}\nreturn navigate`)(...Object.values(dependencies))
   assert.equal(navigate(opts.anchorId || 'loc426', opts.title || 'equation.7.1', 'appendix'), true)
+  assert.deepEqual(went, opts.goes ?? [])
   return updates[0]
 }
 
@@ -88,4 +92,11 @@ test('a source-map page outside the document does not suppress a rendered destin
   const reference = navigateWith({ label: 'eq:absent', type: 'eq', number: 'S7.1', page: 99 })
   assert.equal(reference.page, 1)
   assert.equal(reference.label, 'loc426')
+})
+
+test('a reference with no viewer on screen takes the reader to the place', () => {
+  const match = { label: 'sec:frost', type: 'section', number: '2', page: 2, yTop: 100, yBottom: 180 }
+  navigateWith(match, { viewers: 0, goes: [['page:two', 172]] })
+  navigateWith(match, { viewers: 1, hidden: true, goes: [['page:two', 172]] })
+  navigateWith(match, { viewers: 1, goes: [] })
 })
