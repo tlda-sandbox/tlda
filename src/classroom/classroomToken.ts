@@ -56,6 +56,11 @@ export function rememberedClassroomAccounts(courseId: string): RememberedAccount
   return storedAccounts(courseId).accounts
 }
 
+/** The id of whoever is signed in here, going by this browser, before the server has said. */
+export function rememberedClassroomReader(courseId: string): string | null {
+  return storedAccounts(courseId).activeId?.match(/^(?:student|instructor):(.+)$/)?.[1] ?? null
+}
+
 export function selectClassroomAccount(courseId: string, id: string | null, token: string | null): void {
   const state = storedAccounts(courseId)
   preserveUnidentifiedAccount(state, token)
