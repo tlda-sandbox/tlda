@@ -118,3 +118,22 @@ test('deleted targets are not carried into a new layout', () => {
 
   assert.deepEqual(filters, [filterFor('alpha')])
 })
+
+test("a notice from the app doesn't put its chat first, before or after messages have loaded", () => {
+  const notice = { id: 2, type: 'chat', timestamp: '2026-08-11T10:01:00Z', from: 'fleet:tlda', recipients: ['fleet:self'] }
+  const spoke = { id: 1, type: 'chat', timestamp: '2026-08-11T10:00:00Z', from: 'fleet:self', recipients: ['fleet:alpha'] }
+  for (const events of [[], [notice], [spoke, notice]]) {
+    const filters = defaultFleetLayoutChatFilters({
+      agents: [
+        { id: 'fleet:self', friendly_name: 'skip', human: true, last_seen: '2026-08-11T12:00:00Z' },
+        { id: 'fleet:tlda', friendly_name: 'tlda', last_seen: '2026-08-11T10:01:00Z' },
+        { id: 'fleet:alpha', friendly_name: 'alpha', last_seen: '2026-08-11T08:00:00Z' },
+      ],
+      events,
+      humanId: 'fleet:self',
+      humanName: 'skip',
+      panelCount: 2,
+    })
+    assert.deepEqual(filters, [filterFor('alpha'), filterFor('tlda')])
+  }
+})

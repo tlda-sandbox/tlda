@@ -27,6 +27,7 @@ import type { IndexTags } from './paperIndexModel'
 import { subscribeChatArrivals } from './fleet/chat-subscription.mjs'
 import { convertChatEvent } from './fleet/convert-chat-event.mjs'
 import { sendViewingContext, subscribe as subscribeFleet } from './fleet/fleet-data.mjs'
+import { inboxDmLabel } from './fleet/inbox-threads'
 import { openOutlineFromLocation } from './outlineLink'
 import { currentProjectName, urlWithRenamedProject } from './projectRename'
 import { GradebookWorkspace } from './classroom/GradebookWorkspace'
@@ -1014,6 +1015,9 @@ const INITIAL_CHAT_QUERY = {
   eventOnly: true,
   historyOnly: true,
 } as const
+// The app's own notices, such as the one after starting an agent, are not
+// someone the user spoke to.
+const NOT_A_NOTICE = '!from:fleet:tlda'
 
 function otherParticipant(row: { from?: unknown; recipients?: unknown }, me: string): string | null {
   const from = typeof row?.from === 'string' ? row.from : null
@@ -1027,10 +1031,13 @@ function otherParticipant(row: { from?: unknown; recipients?: unknown }, me: str
 // that same field — so the identity the query is about and the identity the
 // participant comparison below excludes are one value, not two that could drift.
 async function resolveInitialChatAgent(me: string): Promise<string> {
-  const mine = await searchFleet('', 1, { ...INITIAL_CHAT_QUERY, me, filterExpression: 'from:me | to:me' })
+  // `agent` reads only this person's messages. As a filter, `from:me | to:me`
+  // is tested against every chat there is until one matches, so for someone
+  // with nothing but notices it would read them all.
+  const mine = await searchFleet('', 1, { ...INITIAL_CHAT_QUERY, me, agent: me, filterExpression: NOT_A_NOTICE })
   const fromMine = mine[0] ? otherParticipant(mine[0], me) : null
   if (fromMine) return fromMine
-  const anyone = await searchFleet('', 1, { ...INITIAL_CHAT_QUERY, me })
+  const anyone = await searchFleet('', 1, { ...INITIAL_CHAT_QUERY, me, filterExpression: NOT_A_NOTICE })
   const fromAnyone = anyone[0] ? otherParticipant(anyone[0], me) : null
   return fromAnyone || me
 }
@@ -1537,7 +1544,7 @@ function DocumentPicker({
     () => {
       if (!initialChatAgentId) return null
       const row = agentRows.find(candidate => candidate.id === initialChatAgentId)
-      return row?.exactName || initialChatAgentId
+      return inboxDmLabel(initialChatAgentId, row?.exactName)
     },
     [initialChatAgentId, agentRows],
   )
