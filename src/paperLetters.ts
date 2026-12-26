@@ -20,6 +20,8 @@ export type HighlightLetters = { before: string; ink: string; after: string }
 const AROUND = 200
 /** Close enough, on the canvas, to be the same place: about a letter. */
 const HERE = 12
+/** Matching letters around it that make a place plainly the same. On two real papers, fewer let 1 in 50 deleted highlights land on a similar phrase; this lets 1 in 300. */
+const SAME = 40
 
 /** Letters to compare: no spaces, ligatures taken apart, and no hyphens, which come and go with line breaks. */
 export const lettersOf = (text: string) => Array.from(text, c => c.normalize('NFKC')).join('').replace(/[\s\u00ad\u2010-]+/g, '')
@@ -74,16 +76,18 @@ function placesOf(all: string, ink: string): number[] {
   return places
 }
 
-/** The text between two pieces of context that are both still there: words whose number or name TeX fills in. */
+/** The text between two pieces of context that are both still there, if it is the same but for a number: TeX renumbers things. */
 function between(all: string, { before, ink, after }: HighlightLetters): [number, number] | null {
   const head = before.slice(-12), tail = after.slice(0, 12)
   if (head.length < 6 || tail.length < 6) return null
+  const numbered = (text: string) => text.replace(/\d+/g, '#')
+  const alike = (text: string) => (sharedStart(numbered(text), numbered(ink)) + sharedEnd(numbered(text), numbered(ink))) * 2 >= numbered(ink).length
   let best: [number, number] | null = null
   for (let at = all.indexOf(head); at >= 0; at = all.indexOf(head, at + 1)) {
     const start = at + head.length, end = all.indexOf(tail, start + 1)
     if (end < 0) break
     const off = (range: [number, number]) => Math.abs(range[1] - range[0] - ink.length)
-    if (off([start, end]) <= ink.length / 2 + 6 && (!best || off([start, end]) < off(best))) best = [start, end]
+    if (off([start, end]) <= ink.length / 2 + 6 && alike(all.slice(start, end)) && (!best || off([start, end]) < off(best))) best = [start, end]
   }
   return best
 }
@@ -109,7 +113,7 @@ export function findLetters(
     far: distance(letters[at]),
   })).sort((a, b) => b.around - a.around || a.far - b.far)
   const best = found[0], only = found.length === 1
-  if (best && (best.far < HERE || best.around >= 12 || (inSource ? only || best.around >= 4 : only && !known && wanted.ink.length >= 12))) {
+  if (best && (best.far < HERE || best.around >= SAME || (inSource ? only || best.around >= 4 : only && !known && wanted.ink.length >= 12))) {
     return letters.slice(best.at, best.at + wanted.ink.length)
   }
   const range = !best && inSource ? between(all, wanted) : null

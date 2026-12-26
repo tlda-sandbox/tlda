@@ -43,13 +43,14 @@ test('a highlight over a number TeX changed is found by the words on either side
   const letters = read('it follows from Lemma 12 that the harvest is finite')
   assert.equal(text(findLetters(letters, wanted('Lemma 9', 'it follows from', 'that the harvest'), { inSource: true, distance: nowhere })), 'Lemma12')
   assert.equal(findLetters(letters, wanted('Lemma 9', 'it follows from', 'that the harvest'), { inSource: false, distance: nowhere }), null)
+  assert.equal(findLetters(letters, wanted('sparsity', 'it follows from', 'that the harvest'), { inSource: true, distance: nowhere }), null, 'other words in the same place are not the ones that were marked')
 })
 
 test('what is remembered finds the same words again after a rebuild', () => {
   const [kept] = lettersUnder(page('the long ladder leans here', 'bring the long ladder inside'), ['long ladder'], [{ x: 80, y: 23.5, w: 70, h: 11.5 }])!
   assert.deepEqual([kept.before.endsWith('bringthe'), kept.ink, kept.after], [true, 'longladder', 'inside'])
   const letters = read('One more thing to say', 'the long ladder leans here and', 'bring the long ladder inside')
-  const found = findLetters(letters, kept, { inSource: false, distance: letter => letter.run.y })!
+  const found = findLetters(letters, kept, { inSource: true, distance: letter => letter.run.y })!
   assert.equal(found[0].run.y, 44)
   assert.equal(rememberLetters(letters, found).ink, 'longladder')
 })

@@ -118,8 +118,8 @@ function isRendered(el: HTMLElement): boolean {
  * served document, so comparing paths asks the identity question directly and
  * needs no mapping rule.
  *
- * The reload token identifies the build. Ignore presentation parameters such
- * as `_tldaShape`, but never read the previous build while a reload is pending.
+ * Ignore presentation parameters such as `_tldaShape`. Whether a reload is still
+ * pending is `reloadPending`'s question.
  *
  * **Unknown is not mismatch.** With no readable URL on either side this answers
  * `true`. An incorrect mismatch does not destroy anchor state — it returns
@@ -141,11 +141,22 @@ function sameDocumentPath(a: string, b: string): boolean {
       return url
     }
   }
-  if (path(rawLeft) !== path(rawRight)) return false
-  const loaded = new URL(a, 'https://html-page.invalid')
-  const requested = new URL(b, 'https://html-page.invalid')
-  const token = requested.searchParams.get('_tldaReload')
-  return !token || loaded.searchParams.get('_tldaReload') === token
+  return path(rawLeft) === path(rawRight)
+}
+
+/**
+ * Whether the frame still holds the build before the one it was last asked for,
+ * which must never answer for the new one.
+ *
+ * Compared with the frame's own request, not the shape's url. Each window
+ * reloads with a token of its own, and the server writes another into the
+ * shared url of a project's notes when it publishes them, so once both have
+ * happened those two never match, and nothing on the notes could be placed.
+ */
+function reloadPending(iframe: HTMLIFrameElement): boolean {
+  const token = (url: string) => { try { return new URL(url, 'https://html-page.invalid').searchParams.get('_tldaReload') } catch { return null } }
+  const requested = token(iframe.src || '')
+  return !!requested && token(loadedDocumentUrl(iframe)) !== requested
 }
 
 /** The document the frame actually holds; `src` when its location is unreadable. */
@@ -203,7 +214,7 @@ function htmlAnchorContext(
   }
 
   // Reading the wrong document is not an answer about this one.
-  if (!sameDocumentPath(loadedDocumentUrl(iframe), shape?.props?.url || '')) {
+  if (!sameDocumentPath(loadedDocumentUrl(iframe), shape?.props?.url || '') || reloadPending(iframe)) {
     return {
       ok: false as const,
       anchor: unanchoredHtmlAnchor('missing-iframe', file, shapeId),

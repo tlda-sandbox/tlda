@@ -36,12 +36,12 @@ function element(opts: { rendered: boolean; offsetTop?: number; top?: number; fi
   }
 }
 
-function registerIframe(doc: unknown | null, href = '/docs/p/chapter.html') {
+function registerIframe(doc: unknown | null, href = '/docs/p/chapter.html', requested = href) {
   htmlIframeElements.set(SHAPE.id, {
     contentDocument: doc,
     clientHeight: 1000,
     getBoundingClientRect: () => ({ left: BOUNDS.x, top: BOUNDS.y, right: BOUNDS.x + BOUNDS.w, bottom: BOUNDS.y + BOUNDS.h, width: BOUNDS.w, height: BOUNDS.h }),
-    src: href,
+    src: requested,
     contentWindow: { scrollY: 0, location: { href } },
   } as unknown as HTMLIFrameElement)
 }
@@ -202,10 +202,14 @@ equal(nested?.anchored ? nested.canvasY : null, 712, 'nested block uses its docu
 
 // Same path, previous build: keep the anchor until this reload actually loads.
 const reloaded = { ...SHAPE, props: { ...SHAPE.props, url: '/docs/p/chapter.html?_tldaReload=new' } }
-registerIframe(docWith(element({ rendered: true })), '/docs/p/chapter.html?_tldaReload=old')
+registerIframe(docWith(element({ rendered: true })), '/docs/p/chapter.html?_tldaReload=old', '/docs/p/chapter.html?_tldaReload=new')
 equal(htmlSourceLineCanvasPosition(reloaded, BOUNDS, 29), null, 'old build cannot answer for the new build')
 registerIframe(docWith(element({ rendered: true })), '/docs/p/chapter.html?_tldaReload=new&_tldaShape=page')
 equal(htmlSourceLineCanvasPosition(reloaded, BOUNDS, 29)?.anchored, true, 'matching build resolves despite presentation parameters')
 
+// The server and each window number their reloads separately.
+registerIframe(docWith(element({ rendered: true })), '/docs/p/chapter.html?_tldaReload=mine&_tldaShape=page')
+equal(htmlSourceLineCanvasPosition(reloaded, BOUNDS, 29)?.anchored, true, 'a loaded reload of this window resolves whatever number the shared url has')
+
 htmlIframeElements.delete(SHAPE.id)
-console.log('htmlSourceAnchorResolve: 15 cases pass')
+console.log('htmlSourceAnchorResolve: 16 cases pass')
