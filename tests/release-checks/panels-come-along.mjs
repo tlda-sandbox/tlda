@@ -41,7 +41,7 @@ export async function prepare({ copy, appDir, dir }) {
 
 // Runs in the page: this window's own panels, each with its size and its
 // distance on screen from the side of the page it stands beside.
-function measure() {
+export function measure() {
   const editor = window.__tldraw_editor__
   const device = localStorage.getItem('tlda-device-id')
   const shapes = editor.getCurrentPageShapes()
@@ -73,7 +73,7 @@ function measure() {
 }
 
 /** What changed about the panels between two measurements, in words. */
-function compare(before, after, { resized = {} } = {}) {
+export function compare(before, after, { resized = {} } = {}) {
   const problems = []
   for (const [id, was] of Object.entries(before.panels)) {
     const now = after.panels[id]
