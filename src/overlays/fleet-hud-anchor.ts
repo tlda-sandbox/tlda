@@ -17,24 +17,35 @@ export function translateFleetHudMarginOffsets(offsets: FleetMargins, panelMotio
   return { left: offsets.left - panelMotion.left, right: offsets.right - panelMotion.right }
 }
 
+/** Each side's distance from the document. A position put there this session
+ * keeps its own; any other starts one gap from the page. */
 export function fleetHudMarginOffsets({
-  leftCamera, rightPanelStart, edges, paperRight, defaultGap, positioned,
+  leftCamera, leftPanelEnd, rightPanelStart, edges, defaultGap, positioned,
 }: {
   leftCamera: number
+  leftPanelEnd?: number
   rightPanelStart: number
   edges: FleetMargins
-  paperRight: number
   defaultGap: number
   positioned: boolean
 }): FleetMargins {
-  if (!Number.isFinite(rightPanelStart)) {
-    return { left: leftCamera - edges.left, right: leftCamera - edges.right }
-  }
-  const oldRightPanel = rightPanelStart + leftCamera
-  let rightGap = defaultGap
-  if (positioned && oldRightPanel >= edges.right) rightGap = oldRightPanel - edges.right
-  else if (positioned && oldRightPanel < paperRight) rightGap = oldRightPanel - paperRight
-  return { left: leftCamera - edges.left, right: rightGap - rightPanelStart }
+  const left = positioned || leftPanelEnd === undefined ? leftCamera - edges.left : -defaultGap - leftPanelEnd
+  if (!Number.isFinite(rightPanelStart)) return { left, right: left + edges.left - edges.right }
+  return { left, right: positioned ? leftCamera - edges.right : defaultGap - rightPanelStart }
+}
+
+/** A deck's panels ride above the slides, so their saved height is a distance
+ * from the slides' top edge. `savedGap` is null for a position saved before that
+ * distance was stored, a bare screen height that may now be on the slides. */
+export function fleetHudDeckCameraY({ cameraY, savedGap, deckTop, panelsEnd, defaultGap }: {
+  cameraY: number
+  savedGap: number | null
+  deckTop: number
+  panelsEnd: number
+  defaultGap: number
+}): number {
+  if (savedGap !== null) return deckTop + savedGap
+  return panelsEnd + cameraY > deckTop ? deckTop - defaultGap - panelsEnd : cameraY
 }
 
 /** Compare document and panel edges in the panel's owner coordinate frame. */
