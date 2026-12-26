@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import type { Editor, TLShapeId } from 'tldraw'
-import { readingFraction, readingPage, type ReadingPage } from '../leanReading'
+import { printedRight, printedTexts, readingFraction, readingPage, type ReadingPage } from '../leanReading'
 import { getPaperLeanSections, subscribePaperLeanVisibility } from '../paperLeanVisibility'
 import type { SvgPageHost } from '../document-pages/readerHost'
 import { CitationGroup, CitationLink } from '../classroom/paperLeanCitation'
@@ -38,13 +38,12 @@ export function LeanReadingLinks({ project, shapeId, svgText, columnVersion, wid
       if (!active || !svg) return
       const bounds = svg.getBoundingClientRect()
       if (!bounds.width || !bounds.height) return
-      const rows = Array.from(svg.querySelectorAll('text')).map(t => t.getBoundingClientRect())
+      const texts = printedTexts(svg)
       setLayout({ page, points: page.entries.map(entry => {
         const fraction = readingFraction(svg, entry)
         if (fraction === null) return null
-        const y = bounds.top + fraction * bounds.height
-        const line = rows.filter(r => r.top <= y + 2 && r.bottom >= y - 2)
-        const x = line.length ? (Math.max(...line.map(r => r.right)) - bounds.left) * width / bounds.width : width
+        const right = printedRight(texts, bounds.top + fraction * bounds.height)
+        const x = right === null ? width : (right - bounds.left) * width / bounds.width
         return { x: x + 4, y: fraction * height }
       }) })
     }) })
