@@ -2,10 +2,11 @@
 // a built checkout with empty data, configured by the app's own `tlda config
 // init` and self-host setup. Everything listens on this machine only, and
 // stop() ends every process it started.
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -121,9 +122,10 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server', withD
     // machine's own sessions are none of its business.
     const machine = { TLDA_ENV: 'loopback', TMUX_TMPDIR: join(dir, 'home') }
     if (withDaemon) launch('daemon', process.execPath, ['bin/fleet-daemon.mjs'], machine)
-    const cli = (args, cwd) => execFileSync(process.execPath, [join(appDir, 'cli/tlda.mjs'), ...args], {
-      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 180_000, env: { ...env, ...machine },
-    })
+    // Not the kind that waits: other screens' runs share this process, and would stop hearing from their copies.
+    const cli = async (args, cwd) => (await promisify(execFile)(process.execPath, [join(appDir, 'cli/tlda.mjs'), ...args], {
+      cwd, encoding: 'utf8', timeout: 180_000, env: { ...env, ...machine },
+    })).stdout
     return { origin, browserOrigin, network, port, dir, appDir, configDir, env, stop, tail, cli, groups, addresses }
   } catch (error) {
     await stop()

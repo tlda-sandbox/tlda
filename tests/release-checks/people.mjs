@@ -107,8 +107,18 @@ export async function openPeople({ origin, appDir, dir }) {
     if (!sent) throw new Error('The daemon connection did not take an activity event')
   }
 
+  const extraLines = []
+  let extras = 0
   return {
     passage, passagesOf, picture,
+    /** One more agent. `says` sends another agent a chat, which counts as being active. */
+    addAgent: async name => {
+      const agent = { id: `fleet:0c4ed${String(++extras).padStart(3, '0')}`, name }
+      const line = await openLine({ origin, appDir })
+      extraLines.push(line)
+      await seatAgent(line, agent)
+      return { ...agent, says: () => chatFrom(line, agent.id, HELPER.name, passage(1).text) }
+    },
     helperSays: (message, extra) => chatFrom(helperLine, HELPER.id, READER.name, message, extra),
     readerSays: message => chatFrom(readerLine, READER.id, HELPER.name, message),
     /** The other agent sends a chat, writes in its terminal and runs a tool. */
@@ -153,7 +163,7 @@ export async function openPeople({ origin, appDir, dir }) {
       const { url } = await response.json()
       return chatFrom(helperLine, HELPER.id, READER.name, `${message}\n\n![bed plan](${url})`)
     },
-    close: () => { readerLine.close(); helperLine.close(); otherLine.close(); daemon.close() },
+    close: () => { for (const line of extraLines) line.close(); readerLine.close(); helperLine.close(); otherLine.close(); daemon.close() },
   }
 }
 

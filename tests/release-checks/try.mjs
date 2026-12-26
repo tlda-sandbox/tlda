@@ -36,7 +36,7 @@ async function linkFolder(copy, dir) {
   cpSync(resolve(options.project), checkout, { recursive: true })
   const git = (...args) => execFileSync('git', args, { cwd: checkout, env: copy.env, encoding: 'utf8' })
   git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'First draft')
-  copy.cli(['project', 'link', 'tryout', ...options.root.split(',')], checkout)
+  await copy.cli(['project', 'link', 'tryout', ...options.root.split(',')], checkout)
   const deadline = Date.now() + 300_000
   let status
   while (Date.now() < deadline) {

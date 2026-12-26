@@ -361,6 +361,53 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
       continue
     }
 
+    await step('marks stay on their text while you scroll and zoom', async () => {
+      await highlight(page, BUCKET); await twoMarginMarks(page, BUCKET); await backTo(page, BUCKET)
+      const seen = await page.evaluate(async ({ whereWords, words, width, height }) => {
+        const find = (0, eval)(`(${whereWords})`), editor = window.__tldraw_editor__
+        const drawn = () => editor.getCurrentPageShapes().filter(shape => ['highlight', 'draw'].includes(shape.type)).map(shape => {
+          // What is painted, not where the app says it is.
+          const box = document.querySelector(`.tl-canvas [data-shape-id="${shape.id}"] svg`)?.getBoundingClientRect() ?? document.querySelector(`.tl-canvas [data-shape-id="${shape.id}"]`)?.getBoundingClientRect()
+          return { name: shape.meta?.checksName, x: box?.x ?? null, y: box?.y ?? null }
+        })
+        const frames = []
+        const look = () => {
+          const at = find({ words })
+          if (!at) return
+          const { x, y } = editor.pageToScreen({ x: at.left, y: at.top }), z = editor.getZoomLevel()
+          frames.push({ z, marks: drawn().map(mark => ({ name: mark.name, x: mark.x === null ? null : (mark.x - x) / z, y: mark.y === null ? null : (mark.y - y) / z })) })
+        }
+        const paint = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)))
+        const start = editor.getCamera()
+        // To begin with, at half size: the words and their margin fit on any screen.
+        const first = find({ words })
+        editor.setCamera({ x: 20 - first.left, y: height - first.top, z: 0.5 }); await new Promise(done => setTimeout(done, 800)); look()
+        editor.setCamera(start); await new Promise(done => setTimeout(done, 800))
+        const middle = { x: width / 2, y: height / 2 }
+        for (let i = 1; i <= 60; i++) { // down and back, then in to double size and out to half
+          const turn = i <= 30 ? i / 30 : (60 - i) / 30
+          editor.setCamera({ x: start.x - 20 * turn, y: start.y - 120 * turn, z: start.z }); await paint(); look()
+        }
+        for (let i = 1; i <= 90; i++) {
+          const z = i <= 30 ? 1 + i / 30 : i <= 75 ? 2 - 1.5 * (i - 30) / 45 : 0.5 + 0.5 * (i - 75) / 15
+          editor.setCamera({ x: start.x + middle.x / z - middle.x, y: start.y + middle.y / z - middle.y, z }); await paint(); look()
+        }
+        for (let i = 0; i < 40; i++) { // around half size, where a phone has room for the margin too
+          const z = 0.45 + 0.08 * (1 - Math.cos(i / 40 * 4 * Math.PI)) / 2
+          editor.setCamera({ x: 10 / z - first.left, y: height / 2 / z - first.top, z }); await paint(); look()
+        }
+        return frames
+      }, { whereWords: whereWords.toString(), words: BUCKET, width, height })
+      if (seen.length < 100) throw new Error(`the words were only on screen in ${seen.length} frames`)
+      if (seen[0].marks.length !== 3 || seen[0].marks.some(mark => mark.x == null)) throw new Error(`expected three marks on screen and watched ${JSON.stringify(seen[0].marks)}`)
+      return seen[0].marks.flatMap(first => {
+        // Zoomed in, the margin goes off a small screen, and what is out of sight isn't drawn.
+        const drawn = seen.flatMap(({ z, marks }) => { const now = marks.find(mark => mark.name === first.name); return Number.isFinite(now?.x) ? [{ z, far: Math.hypot(now.x - first.x, now.y - first.y) }] : [] })
+        if (drawn.filter(({ z }) => Math.abs(z - 1) > 0.05).length < 20) return [`${first.name} was hardly ever drawn while zooming`]
+        const far = Math.max(...drawn.map(item => item.far))
+        return far > 3 ? [`${first.name} came ${Math.round(far)} px away from its place`] : []
+      })
+    })
     await step('marks go with their text when something is added above it', async () => {
       await markAll()
       const [before, at] = [await marks(page), await words(page, BUCKET)]
