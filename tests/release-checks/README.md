@@ -25,10 +25,12 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `panels-come-along.mjs` | `layout`: your panels are still there after a reload or after going to another document, and a first panel opens where you put it. |
 | `links-and-previews.mjs` | `links`: links and the table of contents take you to the right place, and previews show the right thing. |
 | `reading-holds-still.mjs` | `reading`: what you're reading stays put, and in its own typeface, while files change and rebuild; pages stay on screen as you scroll. |
+| `paper-and-lean.mjs` | `lean`: a paper and its Lean stay lined up, the column moves only by hand, and what can be pressed works. |
+| `marks-stay-on-text.mjs` | `marks`: highlights, margin marks and sticky notes stay with their text when it moves, also when nobody was looking. |
 | `no-writing-lost.mjs` | `writing`: a person and an agent edit one paper, and every word arrives. |
 | `try.mjs` | Runs your own script instead of the checks; see below. |
 
-Options: `--checks chat,actions,end,cards,panels,layout,links,reading,writing`, `--screens laptop,ipad,iphone`,
+Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,marks,writing`, `--screens laptop,ipad,iphone`,
 `--settings changed,standard`, `--only <words in a step's name>`, `--runs N`,
 `--together N`.
 Recordings and screenshots of failures go to `.scratch/release-checks/`.

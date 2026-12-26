@@ -31,32 +31,34 @@ const notes = (extra = '') => `# Garden notes\n\n${TEXT.repeat(6)}\n\nThe wheelb
 const ROOTS = ['paper.tex', 'notes.md', 'seeds.md']
 const start = () => ({ 'paper.tex': paper(), 'notes.md': notes(), 'seeds.md': '# Seeds\n\nA short list.\n' })
 
+/** Changes a project's files as an agent's edit does, and waits until it has built again. */
+export const changer = (copy, project, files) => async changed => {
+  Object.assign(files, changed)
+  const get = async path => (await fetch(`${copy.origin}/api/projects/${project}${path}`)).json()
+  const { revision } = await get('/source-head')
+  const response = await fetch(`${copy.origin}/api/projects/${project}/source-room/files`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ files: Object.entries(changed).map(([path, content]) => ({ path, content })), sourceManifest: Object.keys(files), editedBy: 'gardener', expectedRevision: revision }),
+  })
+  const answer = await response.text()
+  if (!response.ok) throw new Error(`Changing ${Object.keys(changed)} answered HTTP ${response.status}: ${answer.slice(0, 200)}`)
+  // The reply names the new revision; the project's own head catches up later.
+  // A change that needs no typesetting ends as `not_required`.
+  const next = JSON.parse(answer).revision
+  let now
+  const built = await until(async () => {
+    now = await get('')
+    if (now.sourceRevision === next && now.buildStatus === 'error') throw new Error(`the project did not build after ${Object.keys(changed)} changed`)
+    return now.sourceRevision === next && ['success', 'not_required'].includes(now.buildStatus) && !now.runningBuilds?.length
+  }, 120_000)
+  if (!built) throw new Error(`the project never finished building again after ${Object.keys(changed)} changed; its status is ${now.buildStatus}`)
+}
+
 export async function prepare({ copy, appDir, dir }) {
   const files = start()
   await createProject(copy.origin, { name: PROJECT, title: 'Reading', files: Object.entries(files), roots: ROOTS })
   const people = await openPeople({ origin: copy.origin, appDir, dir })
-  /** Changes files as an agent's edit does, and waits until the project has built again. */
-  const change = async changed => {
-    Object.assign(files, changed)
-    const get = async path => (await fetch(`${copy.origin}/api/projects/${PROJECT}${path}`)).json()
-    const { revision } = await get('/source-head')
-    const response = await fetch(`${copy.origin}/api/projects/${PROJECT}/source-room/files`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ files: Object.entries(changed).map(([path, content]) => ({ path, content })), sourceManifest: Object.keys(files), editedBy: 'gardener', expectedRevision: revision }),
-    })
-    const answer = await response.text()
-    if (!response.ok) throw new Error(`Changing ${Object.keys(changed)} answered HTTP ${response.status}: ${answer.slice(0, 200)}`)
-    // The reply names the new revision; the project's own head catches up later.
-    // A change that needs no typesetting ends as `not_required`.
-    const next = JSON.parse(answer).revision
-    let project
-    const built = await until(async () => {
-      project = await get('')
-      if (project.sourceRevision === next && project.buildStatus === 'error') throw new Error(`the project did not build after ${Object.keys(changed)} changed`)
-      return project.sourceRevision === next && ['success', 'not_required'].includes(project.buildStatus) && !project.runningBuilds?.length
-    }, 120_000)
-    if (!built) throw new Error(`the project never finished building again after ${Object.keys(changed)} changed; its status is ${project.buildStatus}`)
-  }
+  const change = changer(copy, PROJECT, files)
   /** Adds a page of notes to the project and to its list of documents. */
   const add = async (path, content) => {
     await change({ [path]: content })
@@ -70,14 +72,14 @@ export async function prepare({ copy, appDir, dir }) {
 // Runs in the page: looks for `words` after every paint and keeps where they
 // were. Only words a person could see count: drawn, not see-through, and in a
 // frame that is itself on screen.
-function watchWords(words) {
+export function watchWords(words) {
   const wanted = words.replace(/\s+/g, '')
   const seen = []
   const state = window.__checksReading = { on: true, seen }
   const opaque = element => { for (let item = element; item?.nodeType === 1; item = item.parentElement) { const style = getComputedStyle(item); if (style.visibility === 'hidden' || Number(style.opacity) < 0.05) return false } return true }
   const inside = (root, left, top, scale) => {
     // A typeset line can be cut into pieces, so match on the start of the words.
-    for (const element of root.querySelectorAll('text, p, h1, h2, code, span.line')) {
+    for (const element of root.querySelectorAll('text, p, h1, h2, pre, code')) {
       if (!element.textContent.replace(/\s+/g, '').includes(wanted)) continue
       const box = element.getBoundingClientRect()
       if (!box.width || !opaque(element)) continue
@@ -165,7 +167,7 @@ function judgePages(frames, { briefMs = 50, expect }) {
 }
 
 /** What a recording shows of words that should have held still. */
-function judge(frames) {
+export function judge(frames) {
   const first = frames.find(frame => !frame.gone)
   if (!first) return ['the words were never on screen']
   const problems = []
