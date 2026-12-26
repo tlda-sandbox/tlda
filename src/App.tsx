@@ -20,7 +20,7 @@ import { SHAPE_RENDER_ERROR_EVENT, dispatchBuildFailureReport, errorFromShapeRen
 import { BookViewer } from './BookViewer'
 import { DocumentWithLayers } from './classroom/DocumentWithLayers'
 import { IdentityPicker } from './IdentityPicker'
-import { getHeldFleetAgents, searchFleet, sendMessage, useFleetAgents, useFleetIdentity, useFleetProjectChoices } from './fleet-data-adapter'
+import { getHeldFleetAgents, sendMessage, useFleetAgents, useFleetIdentity, useFleetProjectChoices } from './fleet-data-adapter'
 import { projectPickerRows, duplicateProjectTitles } from '../shared/project-picker.mjs'
 import { useIndexTags } from './IndexTags'
 import type { IndexTags } from './paperIndexModel'
@@ -62,6 +62,7 @@ import { WorkspaceIdentitySettings } from './workspace/WorkspaceIdentitySettings
 import { getPref, subscribePref } from './preferences'
 import { getReadabilityProfile } from './readabilityProfile'
 import { fleetChatTargetForMode, type FleetChatDefaultMode } from './shapes/fleet-agent-filter-choices'
+import { resolveInitialChatAgent } from './initialChatAgent'
 // @ts-ignore — vanilla JS module
 // @ts-ignore — vanilla JS module
 // @ts-ignore — vanilla JS module
@@ -999,47 +1000,6 @@ function fleetChatFilterForAgent(
 ): FleetChatFilter | null {
   if (!row?.exactName) return null
   return fleetChatTargetForMode(humanLabel, row.exactName, mode).filter
-}
-
-// The index chat opens on a real conversation rather than on an empty panel, so
-// there is no "no agent selected" state for a placeholder to stand for. It is
-// the agent the user most recently spoke to; for a new user, the agent anybody
-// most recently spoke to; and at the end of the chain, any agent looking at the
-// page. So the chain terminates and there is no degenerate case to design for.
-//
-// One `fleet-search` per index mount, limit 1. The second call runs only for a
-// viewer with no chat history at all, so this is not a fleet-wide read on every
-// page load.
-const INITIAL_CHAT_QUERY = {
-  eventType: 'chat',
-  eventOnly: true,
-  historyOnly: true,
-} as const
-// The app's own notices, such as the one after starting an agent, are not
-// someone the user spoke to.
-const NOT_A_NOTICE = '!from:fleet:tlda'
-
-function otherParticipant(row: { from?: unknown; recipients?: unknown }, me: string): string | null {
-  const from = typeof row?.from === 'string' ? row.from : null
-  if (from && from !== me) return from
-  const recipients = Array.isArray(row?.recipients) ? row.recipients : []
-  return recipients.find((id: unknown): id is string => typeof id === 'string' && id !== me) || from || null
-}
-
-// `me` is passed explicitly rather than left to searchFleet's getHumanId()
-// default, because the server resolves the `me` in the filter expression from
-// that same field — so the identity the query is about and the identity the
-// participant comparison below excludes are one value, not two that could drift.
-async function resolveInitialChatAgent(me: string): Promise<string> {
-  // `agent` reads only this person's messages. As a filter, `from:me | to:me`
-  // is tested against every chat there is until one matches, so for someone
-  // with nothing but notices it would read them all.
-  const mine = await searchFleet('', 1, { ...INITIAL_CHAT_QUERY, me, agent: me, filterExpression: NOT_A_NOTICE })
-  const fromMine = mine[0] ? otherParticipant(mine[0], me) : null
-  if (fromMine) return fromMine
-  const anyone = await searchFleet('', 1, { ...INITIAL_CHAT_QUERY, me, filterExpression: NOT_A_NOTICE })
-  const fromAnyone = anyone[0] ? otherParticipant(anyone[0], me) : null
-  return fromAnyone || me
 }
 
 // The document table's agents cell: the project's agents, most recently active
