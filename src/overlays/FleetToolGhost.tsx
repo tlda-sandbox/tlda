@@ -2,7 +2,7 @@
  * FleetToolGhost — a faint, cursor-following placeholder shown while a fleet
  * panel tool is active, so you can see where the panel will land instead of
  * "placing blind." Sized to the active tool's panel footprint in screen pixels
- * (HUD camera when the HUD is open, else the main camera zoom — matching where
+ * (HUD camera when the HUD is open or about to open for a first panel, else the main camera zoom — matching where
  * placeFleetShapeAtCursor actually drops it). Portaled to <body> so it floats
  * above the HUD too; pointer-events:none so it never intercepts the drop click.
  */
@@ -11,7 +11,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FLEET_TOOL_DIMS } from '../shapes/fleet-utils'
 import { getFleetToolPlacementZoom } from '../wm/editor-host-bridge'
-import { hudOrigins, panelPreview } from '../shapes/fleet-placement'
+import { hudOrigins, isFirstPanel, panelPreview } from '../shapes/fleet-placement'
 import './fleet-tool-ghost.css'
 
 export function FleetToolGhost() {
@@ -28,7 +28,7 @@ export function FleetToolGhost() {
   }, [dims])
 
   if (!dims || !pos) return null
-  const z = hudOrigins(editor) ? 1 : getFleetToolPlacementZoom(editor)
+  const z = hudOrigins(editor) || isFirstPanel(editor) ? 1 : getFleetToolPlacementZoom(editor)
   const w = dims.w * z
   const h = dims.h * z
   const rect = panelPreview(editor, pos, { w, h })
