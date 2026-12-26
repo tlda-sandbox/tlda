@@ -27,6 +27,7 @@ import type { IndexTags } from './paperIndexModel'
 import { subscribeChatArrivals } from './fleet/chat-subscription.mjs'
 import { convertChatEvent } from './fleet/convert-chat-event.mjs'
 import { sendViewingContext, subscribe as subscribeFleet } from './fleet/fleet-data.mjs'
+import { inboxDmLabel } from './fleet/inbox-threads'
 import { openOutlineFromLocation } from './outlineLink'
 import { currentProjectName, urlWithRenamedProject } from './projectRename'
 import { GradebookWorkspace } from './classroom/GradebookWorkspace'
@@ -1537,7 +1538,7 @@ function DocumentPicker({
     () => {
       if (!initialChatAgentId) return null
       const row = agentRows.find(candidate => candidate.id === initialChatAgentId)
-      return row?.exactName || initialChatAgentId
+      return inboxDmLabel(initialChatAgentId, row?.exactName)
     },
     [initialChatAgentId, agentRows],
   )
