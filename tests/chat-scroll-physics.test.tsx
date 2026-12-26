@@ -1384,12 +1384,15 @@ for (const zoom of [1, 0.75]) test(`a long ordinary message holds the reader's l
 async function mountPlainChat(h: Awaited<ReturnType<typeof setupStraddleDomHarness>>, resetKey: string) {
   const root = h.createRoot(document.getElementById('root')!)
   const listRef = h.createRef<{ scrollToTail: () => void }>()
-  const items = Array.from({ length: 30 }, (_, i) => ({ key: `m${i}` }))
-  for (const item of items) h.rowSimpleHeights.set(item.key, 120)
-  h.setItems(items)
-  await h.act(async () => root.render(h.createElement(h.MessageList, {
-    ref: listRef, items, resetKey, renderItem: (item: { key: string }) => h.createElement('div', null, item.key),
-  })))
+  const render = (count: number) => h.act(async () => {
+    const items = Array.from({ length: count }, (_, i) => ({ key: `m${i}` }))
+    for (const item of items) h.rowSimpleHeights.set(item.key, 120)
+    h.setItems(items)
+    root.render(h.createElement(h.MessageList, {
+      ref: listRef, items, resetKey, renderItem: (item: { key: string }) => h.createElement('div', null, item.key),
+    }))
+  })
+  await render(30)
   await h.act(async () => listRef.current!.scrollToTail())
   const scroller = document.querySelector<HTMLElement>('.fleet-chat-log-anchored')!
   const scrollBy = (step: number) => h.act(async () => {
@@ -1397,7 +1400,7 @@ async function mountPlainChat(h: Awaited<ReturnType<typeof setupStraddleDomHarne
     scroller.scrollTop += step
     scroller.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
   })
-  return { root, scroller, scrollBy }
+  return { root, scroller, scrollBy, render }
 }
 
 test('a slow scroll moves the words as far as a fast one, by finger or by trackpad', async () => {
@@ -1433,7 +1436,7 @@ test('a slow scroll moves the words as far as a fast one, by finger or by trackp
 test('the scroller goes back to the middle once the reader pauses, never under a finger, and nothing moves', async () => {
   const h = await setupStraddleDomHarness()
   const { ANCHORED_SENSOR_MID } = await import('../src/MessageList.tsx')
-  const { root, scroller, scrollBy } = await mountPlainChat(h, 'drift')
+  const { root, scroller, scrollBy, render } = await mountPlainChat(h, 'drift')
   const pause = (ms: number) => h.act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
   const touch = (type: string) => h.act(async () => { scroller.dispatchEvent(new h.dom.window.Event(type, { bubbles: true })) })
   try {
@@ -1456,6 +1459,20 @@ test('the scroller goes back to the middle once the reader pauses, never under a
     assert.notEqual(scroller.scrollTop, ANCHORED_SENSOR_MID, 'a glide that is still going is left alone')
     await pause(400)
     assert.equal(scroller.scrollTop, ANCHORED_SENSOR_MID)
+
+    // Messages arrive before the pause is over.
+    const toTheEnd = () => scroller.scrollHeight - h.VIEWPORT_H - scroller.scrollTop
+    for (const [finger, count] of [[false, 35], [true, 40]] as const) {
+      if (finger) await touch('touchstart')
+      await scrollBy(-60_000)
+      await pause(100)
+      await render(count)
+      if (finger) { await pause(600); await touch('touchend') }
+      const [left, at] = [toTheEnd(), h.paintedCssY('[data-chat-item-key="m0"]')]
+      await pause(700)
+      assert.equal(scroller.scrollTop, ANCHORED_SENSOR_MID)
+      assert.deepEqual([toTheEnd(), h.paintedCssY('[data-chat-item-key="m0"]')], [left, at], `${count} messages, ${finger ? 'a finger resting' : 'no finger'}`)
+    }
   } finally {
     await h.cleanup(root)
   }

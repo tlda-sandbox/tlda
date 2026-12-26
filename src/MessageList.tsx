@@ -831,6 +831,8 @@ export function MessageList<T extends MessageListItem>({
     }
   })
 
+  const recenterTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(recenterTimerRef.current), [])
   const writeRecenteredSensor = useCallback((el: HTMLDivElement) => {
     // Never write scrollTop while a finger or pointer owns the scroller;
     // keep the slice and sensor extent synced without interrupting touch/momentum.
@@ -839,6 +841,7 @@ export function MessageList<T extends MessageListItem>({
       syncSlice()
       return tail
     }
+    clearTimeout(recenterTimerRef.current)
     sensorTopRef.current = ANCHORED_SENSOR_MID
     const tail = syncSensorExtent()
     if (Math.abs(el.scrollTop - ANCHORED_SENSOR_MID) > 0.5) {
@@ -861,6 +864,17 @@ export function MessageList<T extends MessageListItem>({
     }
     writeRecenteredSensor(el)
   }, [writeRecenteredSensor])
+  // Always the latest one: a timer set before messages arrived has to place the
+  // list with them in it.
+  const latestRecenterRef = useRef(recenterSensor)
+  useLayoutEffect(() => { latestRecenterRef.current = recenterSensor }, [recenterSensor])
+  const recenterWhenPaused = useCallback(function whenPaused() {
+    const el = scrollerRef.current
+    if (!el || !hasDrifted(sensorTopRef.current)) return
+    // A finger resting on the list can move again without lifting.
+    if (touchHeldRef.current || pointerHeldRef.current) recenterTimerRef.current = setTimeout(whenPaused, ANCHORED_SENSOR_PAUSE_MS)
+    else latestRecenterRef.current(el)
+  }, [])
 
   const scrollToTail = useCallback(() => {
     // Explicit jump to the bottom must read live DOM flow geometry, never a
@@ -1912,16 +1926,6 @@ export function MessageList<T extends MessageListItem>({
       rowSizeObserverRef.current?.unobserve(el)
     }
   }, [])
-
-  const recenterTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => () => clearTimeout(recenterTimerRef.current), [])
-  const recenterWhenPaused = useCallback(function whenPaused() {
-    const el = scrollerRef.current
-    if (!el || !hasDrifted(sensorTopRef.current)) return
-    // A finger resting on the list can move again without lifting.
-    if (touchHeldRef.current || pointerHeldRef.current) recenterTimerRef.current = setTimeout(whenPaused, ANCHORED_SENSOR_PAUSE_MS)
-    else recenterSensor(el)
-  }, [recenterSensor])
 
   const onScroll = useCallback(() => {
     const el = scrollerRef.current
