@@ -301,3 +301,40 @@ test('each block arm paginates equal timestamps by numeric event ID', t => {
     assert.deepEqual(ids, expected, agent);
   }
 });
+
+test('block history stops at a full page, and not one tied row sooner', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tlda-stop-blocks-'));
+  const store = new FleetStore(join(dir, 'fleet.db'), { taskDoc: false });
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const day = i => new Date(Date.parse('2026-01-01') + i * 86400e3).toISOString();
+  const add = store.db.prepare('INSERT INTO events (type, timestamp, from_id) VALUES (?, ?, ?)');
+  const send = (ts, from) => Number(add.run('chat', ts, from).lastInsertRowid);
+  // 300 periods, newest first, each with its own set of agents: the shape a
+  // name gets once many agents have carried it. One old message in each.
+  const blocks = Array.from({ length: 300 }, (_, i) => ({
+    to: i ? day(300 - i) : null, from: day(299 - i), agentIds: ['fleet:now', `fleet:then-${i}`],
+  }));
+  for (let i = 1; i < 300; i++) send(day(299 - i), `fleet:then-${i}`);
+  const newest = Array.from({ length: 5 }, () => send(day(299.5), 'fleet:now')).reverse();
+
+  const counts = {};
+  const page = store.queryChatHistoryBlocks({ blocks, limit: 5, order: 'desc' }, counts);
+  assert.deepEqual(page.map(row => row.id), newest);
+  assert.equal(counts.batches, 1, 'only the newest period is read');
+
+  // A page the newest period cannot fill goes on into older ones.
+  const longer = store.queryChatHistoryBlocks({ blocks, limit: 9, order: 'desc' });
+  assert.deepEqual(longer.slice(5).map(row => row.timestamp), [298, 297, 296, 295].map(day));
+
+  // A row cursor's end is included, so a later block may still hold a newer
+  // row at that same instant.
+  const tie = day(400);
+  const lower = send(tie, 'fleet:x');
+  const higher = send(tie, 'fleet:y');
+  const tied = store.queryChatHistoryBlocks({
+    blocks: [{ agentIds: ['fleet:x'] }, { agentIds: ['fleet:y'] }],
+    before: tie, beforeId: higher + 1, limit: 1, order: 'desc',
+  });
+  assert.ok(higher > lower);
+  assert.deepEqual(tied.map(row => row.id), [higher]);
+});

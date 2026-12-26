@@ -7764,14 +7764,58 @@ export class FleetStore {
     const maxBlockIds = 500;
     const maxBatchParams = 8000;
     const maxBatchParts = 150;
-    const batches = [];
-    let currentBatch = { parts: [], params: [] };
+    // Newest block first, and stop once no remaining block can reach the page:
+    // the page is full and its oldest row is at or after every remaining
+    // block's exclusive end. Reading all of them instead cost a name with a
+    // long past its whole history on every page. "tlda", once a label on
+    // hundreds of agents, ran into the 12 s search limit (2026-12-25).
+    // Batches start at one block and double, so a page that does need many
+    // blocks still takes few statements.
+    const upperOf = block => (before && (!block.to || before < block.to) ? before : block.to || null);
+    const newestFirst = usable
+      .map(block => ({ block, upper: upperOf(block) }))
+      .sort((a, b) => (a.upper === b.upper ? 0 : !a.upper ? -1 : !b.upper ? 1 : a.upper > b.upper ? -1 : 1));
+    const compareDesc = (a, b) => {
+      if (a.timestamp !== b.timestamp) return a.timestamp > b.timestamp ? -1 : 1;
+      return b.id - a.id;
+    };
+    let picked = [];
+    let currentBatch = { parts: [], params: [], blocks: 0 };
+    let blocksPerBatch = 1;
+    const runBatch = () => {
+      const { parts, params } = currentBatch;
+      currentBatch = { parts: [], params: [], blocks: 0 };
+      if (!parts.length) return;
+      if (counts) counts.batches++;
+      const byId = new Map(picked.map(row => [row.id, row]));
+      // A global top-K event must be in the distinct top K of a batch that
+      // contains it. Presentation order applies only after the global cut.
+      for (const row of this.db.prepare(
+        `SELECT id, timestamp FROM (${parts.join(' UNION ')})
+          ORDER BY timestamp DESC, id DESC LIMIT ?`
+      ).all(...params, limit)) byId.set(row.id, row);
+      picked = [...byId.values()].sort(compareDesc).slice(0, limit);
+    };
+    // A block cut by a row cursor includes rows AT its end, so it is only out
+    // of reach when the page's oldest row is strictly after that end.
+    const outOfReach = ({ block, upper }) => {
+      if (!upper || !picked.length || picked.length < limit) return false;
+      const oldest = picked[picked.length - 1].timestamp;
+      const endIsIncluded = hasRowCursor && upper === before && (!block.to || before < block.to);
+      return endIsIncluded ? oldest > upper : oldest >= upper;
+    };
     // Pin the ordered agent indexes. On the live store SQLite instead chose
     // idx_events_type_id for both event branches and idx_recipients_agent for
     // recipients, sorting whole histories and blocking roster reads for minutes.
-    for (const block of usable) {
+    for (const entry of newestFirst) {
+      const { block } = entry;
+      if (currentBatch.blocks >= blocksPerBatch) {
+        runBatch();
+        blocksPerBatch *= 2;
+      }
+      if (outOfReach(entry)) break;
+      currentBatch.blocks++;
       const allIds = [...new Set(block.agentIds)];
-      if (!allIds.length) continue;
       // A two-member IN scan sorts across both histories before LIMIT. Use one
       // ordered scan per member and let the existing UNION choose the distinct
       // page. Keep larger groups batched to bound the number of query arms.
@@ -7868,8 +7912,7 @@ export class FleetStore {
           (currentBatch.parts.length + 3 > maxBatchParts ||
             currentBatch.params.length + subParams.length + 1 > maxBatchParams)
         ) {
-          batches.push(currentBatch);
-          currentBatch = { parts: [], params: [] };
+          runBatch();
         }
 
         currentBatch.parts.push(
@@ -7880,9 +7923,6 @@ export class FleetStore {
         currentBatch.params.push(...subParams);
       }
     }
-    if (currentBatch.parts.length > 0) batches.push(currentBatch);
-    if (counts) counts.batches = batches.length;
-    if (!batches.length) return [];
 
     const outer = order === 'desc' ? 'DESC' : 'ASC';
     const chatPage = rows => {
@@ -7893,38 +7933,25 @@ export class FleetStore {
       }
       return out;
     };
-    if (batches.length === 1) {
-      const [batch] = batches;
+    if (!picked.length && currentBatch.parts.length) {
+      // Nothing left to combine with, which is every chat whose history is one
+      // block: pick and hydrate in one statement.
+      const { parts, params } = currentBatch;
+      if (counts) counts.batches++;
       // Pick the newest distinct events first, then hydrate in the requested order.
       const rows = this.db.prepare(
         `SELECT ${this._EVTE} FROM events e
-          JOIN (SELECT id FROM (${batch.parts.join(' UNION ')})
+          JOIN (SELECT id FROM (${parts.join(' UNION ')})
                  ORDER BY timestamp DESC, id DESC LIMIT ?) pick
             ON pick.id = e.id
           ORDER BY e.timestamp ${outer}, e.id ${outer}`
-      ).all(...batch.params, limit);
+      ).all(...params, limit);
       // Same exit as queryChatHistory: `to_json` becomes the `recipients` array
       // here or not at all. Returning raw rows leaves every `to:` term matching
       // nothing, which is silent history loss rather than an error.
       return chatPage(rows);
     }
-
-    const compareDesc = (a, b) => {
-      if (a.timestamp !== b.timestamp) return a.timestamp > b.timestamp ? -1 : 1;
-      return b.id - a.id;
-    };
-    const byId = new Map();
-    // A global top-K event must be in the distinct top K of a batch that
-    // contains it. Presentation order applies only after the global cut.
-    for (const batch of batches) {
-      const batchRows = this.db.prepare(
-        `SELECT id, timestamp FROM (${batch.parts.join(' UNION ')})
-          ORDER BY timestamp DESC, id DESC LIMIT ?`
-      ).all(...batch.params, limit);
-      for (const row of batchRows) byId.set(row.id, row);
-    }
-
-    const picked = [...byId.values()].sort(compareDesc).slice(0, limit);
+    runBatch();
     if (!picked.length) return [];
     const pickPh = picked.map(() => '?').join(',');
     const rows = this.db.prepare(
