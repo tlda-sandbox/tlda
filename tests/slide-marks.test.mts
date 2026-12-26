@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { htmlIframeElements } from '../src/htmlIframeRegistry.ts'
-import { moveMarksWithSlides, recordMarkSlides, sameSlide } from '../src/slideMarks.ts'
+import { markSlideMeta, moveMarksWithSlides, recordMarkSlides, sameSlide } from '../src/slideMarks.ts'
 
 const STEP = 1575
 const page = { id: 'shape:deck', type: 'html-page', x: 0, y: 0, parentId: 'page:page', meta: {}, props: { source: 'deck.qmd', url: '/docs/p/deck.html?_tldaDeck=1' } }
@@ -53,6 +53,17 @@ test('a mark goes with its slide, tied to a line or not, and keeps its place on 
   assert.equal(shapes.get('shape:ink').x, 100, 'moved to another place in the deck')
   show([A, C, ['renamed', 'Second slide', 'A new title']]); moveMarksWithSlides(editor)
   assert.equal(shapes.get('shape:ink').x, 2 * STEP + 100, 'moved and given a new title')
+})
+
+test('a new mark reads only the slide it is on: reading formulas on all of them held up every pen stroke', () => {
+  show([A, B, C].map(([id, words]) => [id, `${words} <span class="katex">x</span>`]))
+  const read: string[] = []
+  htmlIframeElements.get(page.id)!.contentDocument!.querySelectorAll('.scroll-page').forEach(el => {
+    const clone = el.cloneNode.bind(el)
+    Object.assign(el, { cloneNode: (deep: boolean) => { read.push(el.querySelector('section')!.id); return clone(deep) } })
+  })
+  assert.equal(markSlideMeta(editorWith([]).editor, STEP + 100, 300).anchorSlide?.words, 'Second slide')
+  assert.deepEqual(read, ['second'])
 })
 
 test('the Writing arrangement moves down', () => {
