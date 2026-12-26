@@ -33,7 +33,8 @@ export function LeanReadingLinks({ project, shapeId, svgText, columnVersion, wid
     // once its own text is present and its font metrics are available.
     let active = true
     const frame = requestAnimationFrame(() => { void document.fonts.ready.then(() => {
-      const svg = content.current?.querySelector('svg')
+      // The newest: a rebuilt page is mounted over the old one while its fonts load.
+      const svg = content.current?.querySelector<SVGSVGElement>(':scope > svg:last-of-type')
       if (!active || !svg) return
       const bounds = svg.getBoundingClientRect()
       if (!bounds.width || !bounds.height) return

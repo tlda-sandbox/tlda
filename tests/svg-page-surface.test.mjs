@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
 import { extractPdfArtifacts } from '../server/lib/build-pdf.mjs'
-import { recordedSvgPageHtml, scaleSvgPage } from '../src/svgPageSurface.ts'
+import { pageFontsLoaded, recordedSvgPageHtml, sameSvgPage, scaleSvgPage } from '../src/svgPageSurface.ts'
 
 const pdf = process.env.CLASSROOM_SVG_PDF
 
@@ -56,5 +56,40 @@ test('inline Cairo figures resolve glyphs within their own figure', {
     assert.equal(misplaced().length, 0)
   } finally {
     host.close()
+  }
+})
+
+test('two builds of a page are the same page when only their embedded font bytes differ', () => {
+  const page = (data, words = 'Beans', figure = 'AAAA') => `<svg><style>@font-face{font-family:cmr10;src:url(data:application/x-font-woff2;base64,${data}) format('woff2');}
+text.f0 {font-family:cmr10;font-size:9.96px}</style><text class="f0" x="10">${words}</text><image href="data:image/png;base64,${figure}"/></svg>`
+  assert.equal(sameSvgPage(page('d09GMgABAA+/=='), page('d09GMgABBBxyz')), true)
+  assert.equal(sameSvgPage(page('d09G'), page('d09G', 'Peas')), false)
+  assert.equal(sameSvgPage(page('d09G'), page('d09G', 'Beans', 'BBBB')), false, 'a changed figure is a changed page')
+})
+
+test('a page is ready when its own fonts have loaded, or when one of them cannot', async () => {
+  const loaded = []
+  const face = (family, load) => ({ family, load: () => { loaded.push(family); return load() } })
+  const dom = new JSDOM('<svg data-font-scope="tlda-page-7"></svg>')
+  const svg = dom.window.document.querySelector('svg')
+  let finish
+  Object.defineProperty(dom.window.document, 'fonts', { value: [
+    face('"tlda-page-7-cmr10"', () => new Promise(resolve => { finish = resolve })),
+    face('tlda-page-7-cmsy10', () => Promise.reject(new Error('damaged'))),
+    face('tlda-page-70-cmr10', () => new Promise(() => {})),
+  ] })
+  const previous = globalThis.getComputedStyle
+  globalThis.getComputedStyle = dom.window.getComputedStyle
+  try {
+    let ready = false
+    const waiting = pageFontsLoaded(svg).then(() => { ready = true })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(ready, false)
+    finish()
+    await waiting
+    assert.deepEqual(loaded, ['"tlda-page-7-cmr10"', 'tlda-page-7-cmsy10'], 'another page\'s fonts are not waited for')
+  } finally {
+    globalThis.getComputedStyle = previous
+    dom.window.close()
   }
 })
