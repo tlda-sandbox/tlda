@@ -116,6 +116,8 @@ export function createIndexEditor(
     zoomToBounds: () => editor,
     /** No camera to move. */
     centerOnPoint: () => editor,
+    /** Panels are hidden with the canvas's layouts, and there are none. */
+    isShapeHidden: () => false,
     /** No canvas selection: nothing here is ever selected. */
     select: () => editor,
     getSelectedShapeIds: () => [] as TLShapeId[],
