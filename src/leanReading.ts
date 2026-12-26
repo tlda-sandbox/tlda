@@ -152,3 +152,51 @@ export function readingFraction(svg: SVGSVGElement, entry: ReadingEntry) {
   const fraction = (y - vb[1]) / vb[3]
   return Number.isFinite(fraction) && fraction >= 0 && fraction <= 1 ? fraction : null
 }
+
+export interface PrintedBox { top: number; bottom: number; right: number }
+/** One text element of a page. It can run over several lines: `pieces` are the boxes it prints, one or more to a line. */
+export interface PrintedText { box: PrintedBox; pieces: () => PrintedBox[] }
+
+/**
+ * Where the text beside height `y` ends: past every text element with words on
+ * the line nearest `y`. An anchor is often the top of a statement, a little
+ * above its first line. Any one unit will do.
+ */
+export function printedRight(texts: PrintedText[], y: number): number | null {
+  const away = (b: PrintedBox) => Math.max(b.top - y, y - b.bottom, 0)
+  const fromMiddle = (b: PrintedBox) => Math.abs((b.top + b.bottom) / 2 - y)
+  let line: PrintedBox | null = null
+  // Nothing in an element is nearer than its box, so most are never opened.
+  for (const text of [...texts].sort((a, b) => away(a.box) - away(b.box))) {
+    if (line && away(text.box) > away(line)) break
+    for (const piece of text.pieces()) {
+      if (!line || away(piece) < away(line) || (away(piece) === away(line) && fromMiddle(piece) < fromMiddle(line))) line = piece
+    }
+  }
+  if (!line) return null
+  const { top, bottom } = line
+  // Half the shorter one's height: a subscript or a tall bracket is on the
+  // line, and the line below, which a tall bracket reaches into, is not.
+  const onLine = (b: PrintedBox) => Math.min(b.bottom, bottom) - Math.max(b.top, top) >= Math.min(b.bottom - b.top, bottom - top) / 2
+  return Math.max(...texts.filter(text => text.box.top <= bottom && text.box.bottom >= top && text.pieces().some(onLine)).map(text => text.box.right))
+}
+
+/** A page's text elements, measured on screen. */
+export function printedTexts(svg: SVGSVGElement): PrintedText[] {
+  const range = document.createRange()
+  return Array.from(svg.querySelectorAll('text')).map(text => {
+    let pieces: PrintedBox[] | undefined
+    return { box: text.getBoundingClientRect(), pieces: () => {
+      if (pieces) return pieces
+      pieces = []
+      const words = document.createTreeWalker(text, NodeFilter.SHOW_TEXT)
+      while (words.nextNode()) {
+        if (!words.currentNode.textContent?.trim()) continue
+        range.selectNodeContents(words.currentNode)
+        const box = range.getBoundingClientRect()
+        if (box.width) pieces.push(box)
+      }
+      return pieces
+    } }
+  })
+}

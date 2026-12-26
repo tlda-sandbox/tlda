@@ -35,7 +35,9 @@ const svg = (revision, paper = tex) => {
 test('paper citations use the column and existing pinned cards still read and return', async t => {
   const dom = new JSDOM('<!doctype html><div id="paper"></div><div id="overlay"></div><div id="card"></div><div id="viewer"></div>', { url: 'http://localhost/' })
   t.after(() => dom.window.close())
-  Object.assign(globalThis, { window: dom.window, document: dom.window.document, Element: dom.window.Element,
+  // jsdom lays nothing out, so a range has no box of its own.
+  dom.window.Range.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 0, right: 0, width: 0 })
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, Element: dom.window.Element, NodeFilter: dom.window.NodeFilter,
     CustomEvent: dom.window.CustomEvent, DOMParser: dom.window.DOMParser, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
     requestAnimationFrame: callback => setTimeout(callback, 0), cancelAnimationFrame: clearTimeout })
   Object.defineProperty(document, 'fonts', { value: { ready: Promise.resolve() } })
