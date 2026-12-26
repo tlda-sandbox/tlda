@@ -376,6 +376,58 @@ test('remapHighlights tracks HTML/Quarto highlight across half-line reflow & wra
   assert.equal(shapes.get(hl.id).meta.sourceDetached, true)
 })
 
+test('marks follow the text of notes on the canvas, but stay put on a card pinned to one build', async t => {
+  setupDomEnv(t)
+  const { htmlIframeElements } = await import('../src/htmlIframeRegistry')
+  const { setCurrentDocumentInfo } = await import('../src/svgDocumentLoader')
+  const { anchorShape, resetAnchorClusterState } = await import('../src/anchorCluster')
+  const { remapHighlights } = await import('../src/highlightRemap')
+  t.after(() => { resetAnchorClusterState(); setCurrentDocumentInfo(null) })
+  const doc = { name: 'notes', format: 'markdown', pages: [{ bounds: { x: 0, y: 0, width: 800, height: 1000 }, width: 800, height: 1000 }] }
+  setCurrentDocumentInfo(doc as never)
+  const box = (left: number, right: number) => ({ left, top: 200, right, bottom: 220, width: right - left, height: 20 })
+
+  for (const [version, url] of [[null, '/docs/notes/main.html'], ['abcdef1', '/docs/notes/history/shadow-abcdef1/quarto/main.html']] as const) {
+    resetAnchorClusterState()
+    const page = { id: `shape:copy-${version}`, type: 'html-page', x: 9000, y: 3000, meta: { spatialWorldDocument: true }, props: { source: 'main.md', url, w: 800, h: 1000 } }
+    const render = new JSDOM('<p id="line-7">There is a cracked blue bucket here.</p>')
+    const line = render.window.document.getElementById('line-7')!
+    Object.assign(line, { getClientRects: () => [box(80, 720)], getBoundingClientRect: () => box(80, 720) })
+    const createRange = render.window.document.createRange.bind(render.window.document)
+    render.window.document.createRange = () => Object.assign(createRange(), { getClientRects: () => [box(190, 340)] }) as never
+    Object.assign((globalThis as any).window, { __tldraw_editor__: { screenToPage: (point: { x: number; y: number }) => point } })
+    htmlIframeElements.set(page.id, {
+      contentDocument: render.window.document, clientWidth: 800, clientHeight: 1000,
+      getBoundingClientRect: () => ({ left: 9000, top: 3000, right: 9800, bottom: 4000, width: 800, height: 1000 }),
+      contentWindow: { location: { href: url }, scrollX: 0, scrollY: 0 },
+    } as unknown as HTMLIFrameElement)
+    t.after(() => { htmlIframeElements.delete(page.id); render.window.close() })
+
+    const highlight = {
+      id: 'shape:hl', type: 'highlight', x: 9100, y: 3110,
+      props: { segments: [{ type: 'free', path: b64Vecs.encodePoints([{ x: 0, y: 0, z: 0.5 }, { x: 150, y: 0, z: 0.5 }]) }], scaleX: 1, scaleY: 1 },
+      meta: {
+        onEmbedded: { project: 'notes', version, pageShapeId: page.id }, highlightText: 'cracked blue bucket', htmlPageShapeId: page.id,
+        sourceAnchor: { anchored: true, file: 'main.md', line: 5, page: 0, shapeId: page.id }, anchoredRects: [{ x: 9100, y: 3100, w: 150, h: 20 }],
+        sourceLines: [{ anchored: true, file: 'main.md', line: 5, content: 'There is a cracked blue bucket here.', highlighted: true, hlStart: 11, hlEnd: 30 }],
+      },
+    }
+    const inside = { id: 'shape:inside', type: 'draw', x: 9020, y: 3210, meta: {}, props: {} }
+    const beside = { id: 'shape:beside', type: 'draw', x: 9850, y: 3215, meta: {}, props: {} }
+    const { editor, shapes } = makeFakeEditor([page, highlight, inside, beside])
+
+    await remapHighlights(editor as never, doc as never)
+    assert.equal(shapes.get('shape:hl').x, version ? 9100 : 9190)
+    await anchorShape(editor as never, inside as never)
+    const { onEmbedded, clusterScope, sourceAnchor } = shapes.get('shape:inside').meta
+    assert.equal(onEmbedded.version, version)
+    assert.deepEqual([clusterScope, sourceAnchor?.line], version ? [undefined, undefined] : ['margin', 7])
+    if (version) continue
+    await anchorShape(editor as never, beside as never)
+    assert.equal(shapes.get('shape:beside').meta.clusterId, shapes.get('shape:inside').meta.clusterId, 'both margins of a copy belong to it, wherever it is on the canvas')
+  }
+})
+
 test('remapHighlights puts paper highlights on their letters, whatever the server estimates, and says which it could check', async t => {
   setupDomEnv(t)
   const { remapHighlights } = await import('../src/highlightRemap')
@@ -419,7 +471,7 @@ test('remapHighlights puts paper highlights on their letters, whatever the serve
   }
 
   const first = await remapHighlights(editor as never, doc, options)
-  assert.deepEqual([first.total, first.remapped, first.unchanged, first.detached], [5, 2, 1, 0])
+  assert.deepEqual([first.total, first.remapped, first.unchanged, first.detached], [5, 1, 2, 0])
   assert.deepEqual(first.placed.sort(), ['shape:garbled', 'shape:stays', 'shape:wraps'], 'a page that could not be read could hold the others')
   assert.equal(shapes.get('shape:stays').x, at(2, 0, 20).x)
   assert.equal(shapes.get('shape:stays').meta.sourceAnchor.line, 45)

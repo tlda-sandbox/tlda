@@ -43,7 +43,8 @@ function boundsValue(bounds: any, key: 'x' | 'y' | 'w' | 'h') {
   return Number(bounds.h ?? bounds.height ?? 0)
 }
 
-function htmlPageAtCanvasPoint(editor: Editor, x: number, y: number) {
+/** The rendered page a point is on, or beside in its margin. */
+export function htmlPageAtCanvasPoint(editor: Editor, x: number, y: number) {
   const candidates = (editor.getCurrentPageShapes() as unknown[])
     .filter(isHtmlPageSourceShape)
 
