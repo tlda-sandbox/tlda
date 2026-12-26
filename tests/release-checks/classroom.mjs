@@ -7,7 +7,7 @@ import { connect } from 'node:net'
 import { extname, join, normalize } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createProject } from './app-copy.mjs'
-import { findCanvas, SCREENS } from './reader.mjs'
+import { findCanvas, penButtonTaps, SCREENS } from './reader.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 10_000) => {
@@ -196,6 +196,11 @@ export async function run({ browser, browserOrigin, addresses, screen, report, o
       return loads === 1 ? [] : [`it was loaded ${loads} times`]
     })
 
+    await step(STEPS[3], async () => {
+      await page.reload(); await ready()
+      return penButtonTaps(page, touch)
+    })
+
     await step(STEPS[0], async () => {
       await turnToWords()
       const { words } = await look()
@@ -254,4 +259,5 @@ const STEPS = [
   'a student’s highlight stays on its words when you scroll and zoom, and after a reload',
   'scrolling and pinching move the page',
   'a page is loaded once when a student opens it',
+  'one tap on the round pen button takes up the highlighter',
 ]

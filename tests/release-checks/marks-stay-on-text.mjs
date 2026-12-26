@@ -6,7 +6,7 @@
 import { createProject } from './app-copy.mjs'
 import { openPeople } from './people.mjs'
 import { changer } from './reading-holds-still.mjs'
-import { SCREENS } from './reader.mjs'
+import { findCanvas, penButtonTaps, SCREENS } from './reader.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 10_000) => {
@@ -257,6 +257,22 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
     outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
     if (!outcome.ok && page) await report.evidence(atOnce, { page }, took)
     report.note(`longest stop as a stroke began: ${JSON.stringify(took)} ms`)
+    report.step(outcome)
+    if (page) await page.context().close().catch(() => {})
+  }
+
+  const oneTap = 'one tap on the round pen button takes up the highlighter'
+  if (oneTap.includes(only)) {
+    const outcome = { name: oneTap, places: [] }
+    let page
+    try {
+      page = await open(LONG.project)
+      await page.evaluate(findCanvas)
+      const problems = await penButtonTaps(page, !!contextOptions.hasTouch)
+      outcome.places.push({ where: 'on the page', problems, ok: !problems.length })
+    } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
+    outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
+    if (!outcome.ok && page) await report.evidence(oneTap, { page }, null)
     report.step(outcome)
     if (page) await page.context().close().catch(() => {})
   }

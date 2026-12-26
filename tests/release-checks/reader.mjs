@@ -28,6 +28,23 @@ export function findCanvas() {
   }
 }
 
+/** What is wrong with the round pen button on a page just opened. Needs `findCanvas` in the page. */
+export async function penButtonTaps(page, touch) {
+  const button = page.locator('.phone-hl-btn:visible').first(), problems = []
+  const tool = () => page.evaluate(() => window.__checksCanvas().getCurrentToolId())
+  const tap = async () => { if (touch) await button.tap(); else await button.click(); await sleep(900) } // it waits to see whether a second tap is coming
+  await button.waitFor()
+  for (const from of ['the pointer', 'the pen']) {
+    if (from === 'the pen') await page.evaluate(() => { window.__checksCanvas().setCurrentTool('draw') })
+    await sleep(500)
+    const was = await tool(); await tap(); const now = await tool()
+    if (now !== 'highlight') { problems.push(`from ${from} (${was}), a tap left it on ${now}`); continue }
+    await tap()
+    if (await tool() === 'highlight') problems.push('a second tap didn’t put the highlighter down')
+  }
+  return problems
+}
+
 // Runs in the page. Positions are read by an IntersectionObserver made afresh
 // on each frame: its first report carries the geometry the browser is about to
 // paint, after resize observers have made their corrections. Reading in the
