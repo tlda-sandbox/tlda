@@ -24,10 +24,11 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `panels-stay-up.mjs` | `panels`: panels don't crash, and the message box doesn't flicker or vanish. |
 | `panels-come-along.mjs` | `layout`: your panels are still there after a reload or after going to another document. |
 | `links-and-previews.mjs` | `links`: links and the table of contents take you to the right place, and previews show the right thing. |
+| `reading-holds-still.mjs` | `reading`: what you're reading stays put, and in its own typeface, while files change and rebuild; pages stay on screen as you scroll. |
 | `no-writing-lost.mjs` | `writing`: a person and an agent edit one paper, and every word arrives. |
 | `try.mjs` | Runs your own script instead of the checks; see below. |
 
-Options: `--checks chat,actions,end,cards,panels,layout,links,writing`, `--screens laptop,ipad,iphone`,
+Options: `--checks chat,actions,end,cards,panels,layout,links,reading,writing`, `--screens laptop,ipad,iphone`,
 `--settings changed,standard`, `--only <words in a step's name>`, `--runs N`,
 `--together N`.
 Recordings and screenshots of failures go to `.scratch/release-checks/`.

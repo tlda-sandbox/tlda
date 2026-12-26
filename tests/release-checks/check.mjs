@@ -2,7 +2,7 @@
 // and says in plain words what passed and what failed. Started by run.sh.
 //
 //   node check.mjs --app <built checkout> --work <folder> --out <folder>
-//     [--checks chat,actions,end,cards,panels,layout,links,writing] [--screens laptop,ipad,iphone]
+//     [--checks chat,actions,end,cards,panels,layout,links,reading,writing] [--screens laptop,ipad,iphone]
 //     [--settings changed,standard] [--only <words in a step's name>]
 //     [--runs N] [--together N]
 import { createRequire } from 'node:module'
@@ -18,18 +18,19 @@ import * as chatCardsFold from './chat-cards-fold.mjs'
 import * as panelsStayUp from './panels-stay-up.mjs'
 import * as panelsComeAlong from './panels-come-along.mjs'
 import * as linksAndPreviews from './links-and-previews.mjs'
+import * as readingHoldsStill from './reading-holds-still.mjs'
 import * as noWritingLost from './no-writing-lost.mjs'
 
 const { values: options } = parseArgs({ options: {
   app: { type: 'string' }, work: { type: 'string' }, out: { type: 'string' }, playwright: { type: 'string' },
-  checks: { type: 'string', default: 'chat,actions,end,cards,panels,layout,links,writing' }, screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
+  checks: { type: 'string', default: 'chat,actions,end,cards,panels,layout,links,reading,writing' }, screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
   only: { type: 'string', default: '' }, runs: { type: 'string', default: '1' }, together: { type: 'string', default: '3' },
 } })
 const appDir = resolve(options.app)
 const out = resolve(options.out)
 mkdirSync(out, { recursive: true })
 const playwright = createRequire(join(resolve(options.playwright), 'package.json'))('playwright')
-const known = [chatHoldsStill, chatDoesWhatYouAsk, chatStaysAtTheEnd, chatCardsFold, panelsStayUp, panelsComeAlong, linksAndPreviews, noWritingLost]
+const known = [chatHoldsStill, chatDoesWhatYouAsk, chatStaysAtTheEnd, chatCardsFold, panelsStayUp, panelsComeAlong, linksAndPreviews, readingHoldsStill, noWritingLost]
 const checks = options.checks.split(',').map(id => {
   const check = known.find(item => item.id === id)
   if (!check) { console.error(`There is no check called ${id}. The checks are: ${known.map(item => item.id).join(', ')}`); process.exit(2) }
@@ -125,7 +126,7 @@ for (const check of checks) {
       const knownFault = steps.some(step => step.knownFault)
       const count = runs.length > 1 ? ` in ${failed.length} of ${steps.length} runs` : ''
       if (missing) { blocked = true; console.log(`  FAILED  ${name}: never ran in ${missing} of ${runs.length} runs`) }
-      if (!failed.length) { if (steps.length) console.log(knownFault && !steps.some(step => step.comesAndGoes) ? `  passed  ${name} (this was a known fault: make it block releases now)` : `  passed  ${name}`); continue }
+      if (!failed.length) { if (steps.length) console.log(knownFault ? `  passed  ${name} (this was a known fault: make it block releases now)` : `  passed  ${name}`); continue }
       const why = failed.flatMap(step => [...step.places.flatMap(place => place.problems.map(problem => `${place.where}, ${problem}`)), ...(step.error ? [step.error] : [])])
       if (knownFault) console.log(`  KNOWN FAULT, NOT FIXED  ${name}${count}`)
       else { blocked = true; console.log(`  FAILED  ${name}${count}`) }

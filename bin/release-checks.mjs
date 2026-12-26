@@ -2,7 +2,7 @@
 // Tries the real app before a release and says what passed and what failed.
 //
 //   node bin/release-checks.mjs <commit> [--screens laptop,ipad,iphone]
-//     [--checks chat,actions,end,cards,panels,layout,links,writing] [--settings changed,standard] [--runs N] [--together N]
+//     [--checks chat,actions,end,cards,panels,layout,links,reading,writing] [--settings changed,standard] [--runs N] [--together N]
 //
 //   node bin/release-checks.mjs <commit> --try <script.mjs>
 //     [--project <folder> --root <file>] [--screens laptop,ipad,iphone]
@@ -23,7 +23,7 @@ import { join, resolve } from 'node:path'
 const repo = resolve(import.meta.dirname, '..')
 const [commitish, ...rest] = process.argv.slice(2)
 if (!commitish || commitish.startsWith('-')) {
-  console.error('Usage: node bin/release-checks.mjs <commit> [--checks chat,actions,end,cards,panels,layout,links,writing] [--screens laptop,ipad,iphone] [--settings changed,standard] [--runs N] [--together N]')
+  console.error('Usage: node bin/release-checks.mjs <commit> [--checks chat,actions,end,cards,panels,layout,links,reading,writing] [--screens laptop,ipad,iphone] [--settings changed,standard] [--runs N] [--together N]')
   process.exit(2)
 }
 const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim()
@@ -42,7 +42,7 @@ if (tryout && !existsSync(tryout)) { console.error(`No script at ${tryout}`); pr
 if (folder && !(option('root', null) && existsSync(join(folder, option('root').split(',')[0])))) {
   console.error(`--project ${folder} also needs --root, the .tex, .qmd or .md file in it to open`); process.exit(2)
 }
-const turns = tryout ? Math.ceil(count('screens', 'laptop,ipad,iphone') / together) * 2 : Math.ceil(count('checks', 'chat,actions,end,cards,panels,layout,links,writing') * count('screens', 'laptop,ipad,iphone') * count('settings', 'changed') * Number(option('runs', 1)) / together)
+const turns = tryout ? Math.ceil(count('screens', 'laptop,ipad,iphone') / together) * 2 : Math.ceil(count('checks', 'chat,actions,end,cards,panels,layout,links,reading,writing') * count('screens', 'laptop,ipad,iphone') * count('settings', 'changed') * Number(option('runs', 1)) / together)
 const minutes = 15 + turns * 12
 const remote = `${root}/incoming/${commit.slice(0, 12)}-${process.pid}`
 

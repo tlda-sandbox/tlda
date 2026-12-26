@@ -56,8 +56,9 @@ stays settled.
   people, dragging and folding cards have to work. Panels must not crash, the
   message box has to stay put, and your panels have to come along when you
   reload or change documents. Links and the table of contents have to take you
-  to the right place. No words may be lost when a person and an agent edit the
-  same paper.
+  to the right place. What you are reading has to stay put while files change
+  and rebuild, and pages have to stay on screen as you scroll. No words may be
+  lost when a person and an agent edit the same paper.
 
   Push only if it exits 0 and ends with "Nothing here blocks the release." A
   check that could not run is not a pass. A later commit, even a small one, needs
