@@ -32,7 +32,8 @@ const chatSize = () => {
   return chat ? parseFloat(getComputedStyle(chat).getPropertyValue('--fleet-base-font')) || null : null
 }
 
-export async function run({ browser, browserOrigin: origin, project, people, network, screen, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, project, people, network, screen, report, only = '', place = 'a document', skip = [] }) {
+  const front = place === 'the front page' // where Settings is a drawer of its own
   const { context: contextOptions, engine } = SCREENS[screen]
   const touch = engine === 'webkit'
   const pageErrors = []
@@ -51,13 +52,13 @@ export async function run({ browser, browserOrigin: origin, project, people, net
     const page = await context.newPage()
     page.setDefaultTimeout(15_000)
     page.on('pageerror', error => pageErrors.push(String(error?.message || error).slice(0, 300)))
-    await page.goto(`${origin}/?project=${project}&name=reader${screen === 'iphone' ? '' : '&fleetLayout=both-margins'}`)
+    await page.goto(front ? `${origin}/?name=reader` : `${origin}/?project=${project}&name=reader${screen === 'iphone' ? '' : '&fleetLayout=both-margins'}`)
     await ready(page)
-    if (screen !== 'iphone') { await page.goto(`${origin}/?project=${project}&name=reader`); await ready(page) }
+    if (screen !== 'iphone' && !front) { await page.goto(`${origin}/?project=${project}&name=reader`); await ready(page) }
     return page
   }
   const ready = async page => {
-    await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+    if (!front) await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
     if (!await until(() => page.evaluate(chatSize), 20_000)) throw new Error('no chat appeared')
     await sleep(2500)
   }
@@ -65,14 +66,18 @@ export async function run({ browser, browserOrigin: origin, project, people, net
 
   const openSettings = async (page, section) => {
     const tab = page.locator('.doc-panel-tab[aria-label="Settings"]')
+    if (front) { if (!await page.locator('.index-settings-drawer:visible').count()) { await press(page.locator('button[aria-label="Settings"]:visible').first()); await sleep(600) } }
+    else {
     // The closed drawer stays in the page out of sight; its button shows only while it is closed.
     const opener = page.locator('.phone-toc-btn:visible')
     if (await opener.count()) { await press(opener.first()); await sleep(600) }
     await press(tab); await sleep(300)
+    }
     const toggle = page.locator(`.prefs-section-toggle[aria-controls="prefs-section-${section}"]`)
     if (await toggle.getAttribute('aria-expanded') !== 'true') { await press(toggle); await sleep(300) }
   }
   const closeSettings = async page => {
+    if (front) { if (await page.locator('.index-settings-drawer:visible').count()) { await press(page.locator('button[aria-label="Settings"]:visible').first()); await sleep(500) } return }
     if (await page.locator('.phone-toc-btn:visible').count()) return
     const { width, height } = page.viewportSize()
     if (touch) await page.touchscreen.tap(width * 0.05, height * 0.6); else await page.mouse.click(width * 0.35, height * 0.97)
@@ -95,7 +100,7 @@ export async function run({ browser, browserOrigin: origin, project, people, net
   const page = await device()
   const others = []
   const step = async (name, body) => {
-    if (!name.includes(only)) return
+    if (!name.includes(only) || skip.some(words => name.includes(words))) return
     const outcome = { name, places: [] }
     try {
       const problems = await body()
@@ -168,7 +173,8 @@ export async function run({ browser, browserOrigin: origin, project, people, net
   })
 
   await step('the theme you choose is still there after a reload', async () => {
-    const look = () => page.evaluate(() => ({ dark: !!document.querySelector('.tl-theme__dark'), theme: document.querySelector('select[aria-label="Theme"]')?.value }))
+    // By what is painted: the front page has no canvas to ask.
+    const look = () => page.evaluate(() => ({ dark: (getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g) ?? [255]).slice(0, 3).every(part => part < 110) || !!document.querySelector('.tl-theme__dark'), theme: document.querySelector('select[aria-label="Theme"]')?.value }))
     await openSettings(page, 'appearance')
     await press(page.locator('[role="group"][aria-label="Color scheme"] button', { hasText: /^Dark$/ }))
     const themes = page.locator('select[aria-label="Theme"]')

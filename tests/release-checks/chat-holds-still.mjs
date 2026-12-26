@@ -52,9 +52,9 @@ export async function prepare({ copy, appDir, dir, settings }) {
   return { project, people, close: () => people.close() }
 }
 
-export async function run({ browser, browserOrigin: origin, project, screen, settings, people, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, project, screen, settings, people, report, only = '', place, skip = [] }) {
   const { mode, autoFoldSeconds } = SETTINGS[settings]
-  const readers = await Promise.all(['one', 'two', 'three'].map(seat => Reader.open({ browser, origin, project, screen, seat, mode })))
+  const readers = await Promise.all(['one', 'two', 'three'].map(seat => Reader.open({ browser, origin, project, screen, seat, mode, place })))
   const [first, second, third] = readers
 
   // Puts each reader at their place, records all three while `happen` runs and
@@ -85,7 +85,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
   // Each step stands alone: one that cannot be set up is reported as such, and
   // the rest still run.
   const attempt = async (name, body, options = {}) => {
-    if (!name.includes(only)) return
+    if (!name.includes(only) || skip.some(words => name.includes(words))) return
     for (const reader of readers) reader.doing = name
     try { await body() } catch (error) { report.step({ name, ok: false, places: [], error: `could not set this up: ${error.message.split('\n')[0].slice(0, 400)}`, ...options }) }
   }
@@ -206,7 +206,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
   await everyoneToNewest()
 
   await attempt('a tool call above, out of sight, finishes', async () => {
-    const watcher = await Reader.open({ browser, origin, project, screen, seat: 'four', mode: 'normal' })
+    const watcher = await Reader.open({ browser, origin, project, screen, seat: 'four', mode: 'normal', place })
     try {
       const intro = people.passagesOf(2)
       card(intro)
