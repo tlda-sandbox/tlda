@@ -17,7 +17,7 @@ import { isPhoneViewport } from '../phoneViewport'
 import { ProjectContext } from '../PanelContext'
 import { SPATIAL_MAP_ZOOM } from '../spatialDocumentWorld'
 import { getOptionalVisibilityViewport, useVisibilityViewportId } from '../shapes/useIsInViewport'
-import { scaleSvgPage, scopeSvgPageFonts } from '../svgPageSurface'
+import { pageFontsLoaded, sameSvgPage, scaleSvgPage, scopeSvgPageFonts } from '../svgPageSurface'
 import { rewriteSvgPageLinks } from '../shapes/svgPageLinks'
 
 import { LeanReadingLinks } from '../shapes/LeanReadingLinks'
@@ -190,6 +190,8 @@ function SvgPageComponent({ shape, host }: { shape: any; host: SvgReaderHost }) 
   const injectedRef = useRef<string | null>(null)
   // Cached text element Y-positions for fast tinting (rebuilt on SVG injection)
   const textYCacheRef = useRef<{ el: SVGTextElement; y: number }[]>([])
+  // A rebuilt page that is mounted but not yet shown (see showWhenReady below)
+  const incomingRef = useRef<ChildNode[] | null>(null)
 
 
   // Track whether this page is vertically near the viewport (±2 pages buffer).
@@ -208,6 +210,8 @@ function SvgPageComponent({ shape, host }: { shape: any; host: SvgReaderHost }) 
   const pageHost = host.useSvgPage(page, isNearViewport, containerRef)
   const svgText = pageHost.text
   const highlights = pageHost.tints
+  const highlightsRef = useRef(highlights)
+  highlightsRef.current = highlights
 
 
   // Inject or clear SVG based on viewport proximity
@@ -220,6 +224,7 @@ function SvgPageComponent({ shape, host }: { shape: any; host: SvgReaderHost }) 
       if (injectedRef.current !== null) {
         el.innerHTML = ''
         injectedRef.current = null
+        incomingRef.current = null
         textYCacheRef.current = []
       }
       return
@@ -227,6 +232,17 @@ function SvgPageComponent({ shape, host }: { shape: any; host: SvgReaderHost }) 
 
     // Already injected this exact content — skip
     if (injectedRef.current === svgText) return
+
+    // Rebuilt, but nothing on it changed: leave the page that is up alone.
+    if (injectedRef.current !== null && sameSvgPage(injectedRef.current, svgText)) {
+      const processed = processedSvgCache.get(shape.id)
+      if (processed?.svgText === injectedRef.current) processed.svgText = svgText
+      injectedRef.current = svgText
+      return
+    }
+    // A newer build replaces one still waiting for its fonts.
+    incomingRef.current?.forEach(node => node.remove())
+    incomingRef.current = null
 
     // Check for cached processed HTML (avoids re-running expensive injectWordSpaces on scroll-back)
     const cacheEntry = processedSvgCache.get(shape.id)
@@ -254,53 +270,79 @@ function SvgPageComponent({ shape, host }: { shape: any; host: SvgReaderHost }) 
     const svgEl = template.content.querySelector('svg')
     scopeSvgPageFonts(svgEl)
     scaleSvgPage(svgEl)
-    el.replaceChildren(template.content)
+    const replacing = injectedRef.current !== null && el.childNodes.length > 0
     injectedRef.current = svgText
 
-    // Inject space characters between positioned SVG text fragments so native
-    // browser text selection produces readable text (with word breaks).
-    // Must wait for fonts to load; queue one page per idle frame to avoid
-    // blocking the main thread when multiple pages load simultaneously.
-    if (svgEl) {
-      const capturedSvgText = svgText
-      document.fonts.ready.then(() => {
-        enqueueWordSpaces(() => {
-          if (!containerRef.current || svgEl.parentNode !== containerRef.current || injectedRef.current !== capturedSvgText) return
-          const wsTimer = probe.start('svg', 'svg-word-spaces')
-          injectWordSpaces(svgEl)
-          probe.stop(wsTimer, { shapeId: shape.id, pageIndex: shape.props.pageIndex })
-          // Cache the fully-processed HTML so scroll-back re-injection is instant
-          processedSvgCache.set(shape.id, { svgText: capturedSvgText, html: el.innerHTML })
-          // Final step of rendering a new page image: force its layout now, on
-          // the FINISHED svg (after the word-space mutation that would otherwise
-          // invalidate an earlier layout). Laying out a page of math (~700
-          // positioned glyphs) costs ~250-300ms; doing it here — as the tail of
-          // the render pipeline, off-screen in the prefetch buffer — means the
-          // result is cached, so scrolling the page into view (an ancestor
-          // transform) is free instead of freezing. Runs once per new image
-          // (this effect only fires when svgText changes).
-          const bboxTimer = probe.start('svg', 'svg-getBBox')
-          try { svgEl.getBBox() } catch { /* not layable yet — harmless */ }
-          probe.stop(bboxTimer, { shapeId: shape.id, pageIndex: shape.props.pageIndex })
+    // Runs once this page is the one on screen: everything here measures it, or
+    // records it for the readers of the page in view.
+    const finish = () => {
+      // Inject space characters between positioned SVG text fragments so native
+      // browser text selection produces readable text (with word breaks).
+      // Must wait for fonts to load; queue one page per idle frame to avoid
+      // blocking the main thread when multiple pages load simultaneously.
+      if (svgEl) {
+        document.fonts.ready.then(() => {
+          enqueueWordSpaces(() => {
+            // Not if it has been replaced, or a newer build is about to replace it.
+            if (!containerRef.current || svgEl.parentNode !== containerRef.current || incomingRef.current || injectedRef.current === null) return
+            const wsTimer = probe.start('svg', 'svg-word-spaces')
+            injectWordSpaces(svgEl)
+            probe.stop(wsTimer, { shapeId: shape.id, pageIndex: shape.props.pageIndex })
+            // Cache the fully-processed HTML so scroll-back re-injection is instant
+            processedSvgCache.set(shape.id, { svgText: injectedRef.current, html: el.innerHTML })
+            // Final step of rendering a new page image: force its layout now, on
+            // the FINISHED svg (after the word-space mutation that would otherwise
+            // invalidate an earlier layout). Laying out a page of math (~700
+            // positioned glyphs) costs ~250-300ms; doing it here — as the tail of
+            // the render pipeline, off-screen in the prefetch buffer — means the
+            // result is cached, so scrolling the page into view (an ancestor
+            // transform) is free instead of freezing. Runs once per new image
+            // (this effect only fires when svgText changes).
+            const bboxTimer = probe.start('svg', 'svg-getBBox')
+            try { svgEl.getBBox() } catch { /* not layable yet — harmless */ }
+            probe.stop(bboxTimer, { shapeId: shape.id, pageIndex: shape.props.pageIndex })
+          })
         })
-      })
 
-      // Build Y-position cache for fast tinting (avoids querySelectorAll + parseFloat on every highlight change)
-      const textEls = svgEl.querySelectorAll('text')
-      const tCache: { el: SVGTextElement; y: number }[] = new Array(textEls.length)
-      for (let i = 0; i < textEls.length; i++) {
-        tCache[i] = { el: textEls[i], y: parseFloat(textEls[i].getAttribute('y') || '0') }
+        // Build Y-position cache for fast tinting (avoids querySelectorAll + parseFloat on every highlight change)
+        const textEls = svgEl.querySelectorAll('text')
+        const tCache: { el: SVGTextElement; y: number }[] = new Array(textEls.length)
+        for (let i = 0; i < textEls.length; i++) {
+          tCache[i] = { el: textEls[i], y: parseFloat(textEls[i].getAttribute('y') || '0') }
+        }
+        textYCacheRef.current = tCache
+      } else {
+        textYCacheRef.current = []
       }
-      textYCacheRef.current = tCache
-    } else {
-      textYCacheRef.current = []
+
+      rewriteSvgPageLinks(el)
+      if (svgEl) installSyntheticRefLinks(svgEl)
+
+      // Apply any pending tint highlights
+      applyTinting(textYCacheRef.current, highlightsRef.current)
     }
 
-    rewriteSvgPageLinks(el)
-    if (svgEl) installSyntheticRefLinks(svgEl)
-
-    // Apply any pending tint highlights
-    applyTinting(textYCacheRef.current, highlights)
+    // A page's fonts are new to the browser on every build. Shown at once, the
+    // rebuilt page flashed into Times until they loaded. So it is mounted hidden
+    // over the old one, and takes its place when they have. It is not moved:
+    // mounting it again would load them again.
+    const showWhenReady = async (svg: SVGSVGElement) => {
+      const incoming = Array.from(template.content.childNodes)
+      incomingRef.current = incoming
+      Object.assign(svg.style, { position: 'absolute', inset: '0', visibility: 'hidden' })
+      el.append(...incoming)
+      await pageFontsLoaded(svg)
+      if (incomingRef.current !== incoming) return
+      incomingRef.current = null
+      for (const node of Array.from(el.childNodes)) if (!incoming.includes(node)) node.remove()
+      for (const property of ['position', 'inset', 'visibility']) svg.style.removeProperty(property)
+      finish()
+    }
+    if (replacing && svgEl) void showWhenReady(svgEl)
+    else {
+      el.replaceChildren(template.content)
+      finish()
+    }
     probe.stop(svgInjectTimer, { shapeId: shape.id, pageIndex: shape.props.pageIndex, cached: !!cacheEntry })
   }, [isNearViewport, svgText])
 
@@ -338,6 +380,7 @@ function SvgPageComponent({ shape, host }: { shape: any; host: SvgReaderHost }) 
             ref={containerRef}
             className="svg-page-content"
             style={{
+              position: 'relative',
               width: '100%',
               height: '100%',
             }}
