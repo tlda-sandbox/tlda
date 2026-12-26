@@ -1368,7 +1368,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
       >
         <FleetPanelButtonGroup editor={editor} shape={shape} />
 
-        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onTouchStart={keepButtonTap} onTouchEnd={keepButtonTap}>
         <FleetAgentDirectoryHeader view={view} sortBy={sortBy} hasMore={filteredRoster.hasMore} />
 
         {/* Agent rows — scrollable flat list */}
@@ -1696,6 +1696,14 @@ const FleetAgentsComponent = memo(function FleetAgentsComponent({ shape }: { sha
 // Ghost row shown while a spawn is in flight. Matches the directory row column layout
 // but is visually dimmed and shows a small spinning indicator instead of a name.
 // In error state, hovering reveals dismiss (×) and retry controls.
+/**
+ * Keeps a tap on a button from the canvas, which cancels the touch and with it
+ * the click. Elsewhere in the list touches still drag and scroll.
+ */
+function keepButtonTap(e: React.TouchEvent) {
+  if ((e.target as Element).closest?.('button')) stopEventPropagation(e)
+}
+
 function OptimisticAgentRow({
   opt,
   onDismiss,
