@@ -1,3 +1,7 @@
+import type { Editor, TLShapeId } from 'tldraw'
+import type { SvgDocument } from './svgDocumentLoader'
+import { getPageRenderHash, getPageUrl, getSvgText } from './stores'
+
 const SVG_PAGE_CACHE = 'tlda-svg-pages'
 
 type SvgPageRequest = {
@@ -101,6 +105,23 @@ export async function fetchCachedSvgPage(
   } finally {
     signal?.removeEventListener('abort', abort)
   }
+}
+
+/** Which build of the paper the document is at now. */
+export function currentPaperBuild(editor: Editor): { hash: string | null; readyAt?: number } {
+  const sentinel = editor.store.get('shape:doc-version--sentinel' as TLShapeId) as { props?: { commitHash?: string; buildReadyAt?: number } } | undefined
+  const hash = sentinel?.props?.commitHash
+  return { hash: hash && hash !== 'unknown' ? String(hash).slice(0, 7) : null, readyAt: sentinel?.props?.buildReadyAt }
+}
+
+/** A page as the current build drew it. One that is off screen may not have been loaded, or may still be an older build's. */
+export async function readPaperPageSvg(editor: Editor, paper: SvgDocument, index: number): Promise<string | null> {
+  const page = paper.pages[index]
+  const { hash, readyAt } = currentPaperBuild(editor)
+  const shown = getSvgText(page.shapeId)
+  if (shown !== undefined && (!hash || getPageRenderHash(page.shapeId) === hash)) return shown
+  const url = getPageUrl(index) || `${page.targetBasePath || paper.basePath || `${import.meta.env.BASE_URL || '/'}docs/${paper.name}/`}page-${page.pageInTarget || index + 1}.svg`
+  return fetchCachedSvgPage(url, hash, { cold: true, buildReadyAt: readyAt })
 }
 
 async function readCachedSvgPage(url: string): Promise<string | null> {

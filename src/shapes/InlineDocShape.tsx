@@ -14,7 +14,8 @@ import { appendToken } from '../authToken'
 import { DocumentDownloadButton } from './DocumentDownloadButton'
 import { CanvasClipPanel } from '../CanvasClipPanel'
 import { isDocumentClipContentShape } from '../canvas-clip-shape-predicate'
-import { nearestMarkedLine } from '../htmlSourceAnchors'
+import { linePlace } from '../annotationSourceAnchor'
+import { htmlSourceLineWords, nearestMarkedLine } from '../htmlSourceAnchors'
 import {
   findSpatialSourceShape,
   placeSpatialDocument,
@@ -419,8 +420,8 @@ function useParkedPage(editor: Editor, url: string, title: string, file: string)
 /**
  * A card an agent placed beside a line of a rendered page arrives beside the
  * page, carrying the line: only the browser knows where a line of a rendered
- * page lands. Move it there once, the way the remap after a rebuild does
- * (y = line - 100), and the remap keeps it there afterwards.
+ * page lands. Move it there once (y = line - 100), and it follows its line
+ * after a rebuild.
  */
 function usePlaceOnAnchor(editor: Editor, shape: any) {
   const anchor = shape.meta?.placeOnAnchor ? shape.meta?.sourceAnchor : null
@@ -449,7 +450,7 @@ function usePlaceOnAnchor(editor: Editor, shape: any) {
           type: shape.type,
           x: nextX,
           y: at.canvasY - 100,
-          meta: { ...meta, placeOnAnchor: false, sourceAnchor: { ...meta.sourceAnchor, line: at.line } },
+          meta: { ...meta, placeOnAnchor: false, sourceAnchor: { ...meta.sourceAnchor, line: at.line, content: htmlSourceLineWords(page, at.line, anchorFile) ?? '' }, ...linePlace(editor, at.canvasY) },
         } as Parameters<Editor['updateShape']>[0])
         return
       }

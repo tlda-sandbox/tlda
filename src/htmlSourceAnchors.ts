@@ -8,6 +8,8 @@ export type HtmlSourceLineAnchor =
   | (Extract<SourceLocation, { anchored: true }> & {
       page: 0
       shapeId: string
+      /** The start of the block's text, which finds it again when lines are added above. */
+      content?: string
     })
   | (Extract<SourceLocation, { anchored: false }> & {
       file: string
@@ -72,6 +74,54 @@ export function htmlSourceLineElement(doc: Document, pageFile: string, file: str
   return best?.el ?? null
 }
 
+const MAX_BLOCK_WORDS = 200
+
+/** A block's text as a reader sees it, without the formula source KaTeX hides beside each formula. */
+export function blockWords(el: Element): string {
+  let block = el
+  if (el.querySelector('.katex')) {
+    block = el.cloneNode(true) as Element
+    block.querySelectorAll('.katex').forEach(node => node.remove())
+  }
+  return (block.textContent || '').replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * The block an anchor means now. Its line number is only where the block was:
+ * adding a paragraph above gives that number to other text. So the block is the
+ * one that still holds the anchor's words, and the line decides between
+ * repeats, or alone when no block holds them. On a deck only the anchor's own
+ * slide is looked at: slides often repeat each other's words.
+ */
+function anchoredBlock(doc: Document, pageFile: string, file: string, line: number, content?: string, slideId?: string): HTMLElement | null {
+  const slide = slideId ? doc.getElementById(slideId)?.closest('.scroll-page') : null
+  const found = htmlSourceLineElement(doc, pageFile, file, line)
+  const atLine = slide && !slide.contains(found) ? null : found
+  if (!content) return atLine
+  let best: { el: HTMLElement; size: number; away: number } | null = null
+  for (const el of Array.from((slide ?? doc).querySelectorAll<HTMLElement>(SOURCE_LINE_SELECTOR))) {
+    const at = sourceLineOfElement(el)
+    if (at === null || sourceFileOfElement(el, pageFile) !== file) continue
+    const words = blockWords(el)
+    if (!words.includes(content)) continue
+    // Blocks nest, so the smallest that holds the words is the one they are in.
+    const next = { el, size: words.length, away: Math.abs(at - line) }
+    if (!best || next.size < best.size || (next.size === best.size && next.away < best.away)) best = next
+  }
+  return best?.el ?? atLine
+}
+
+/** The words an anchor at `line` keeps, or undefined while the page cannot answer. */
+export function htmlSourceLineWords(
+  shape: { id: string; props?: { h?: number; source?: string; url?: string } },
+  line: number,
+  file?: string,
+): string | undefined {
+  const context = htmlReadyAnchorContext(shape)
+  const el = context && htmlSourceLineElement(context.doc, context.file, normalizeSourceFile(file || '') || context.file, line)
+  return (el && blockWords(el).slice(0, MAX_BLOCK_WORDS).trim()) || undefined
+}
+
 /** Whether the page holds any block from `file`. */
 export function htmlDocumentHasSourceFile(doc: Document, file: string): boolean {
   const wanted = normalizeSourceFile(file)
@@ -118,8 +168,8 @@ function isRendered(el: HTMLElement): boolean {
  * served document, so comparing paths asks the identity question directly and
  * needs no mapping rule.
  *
- * The reload token identifies the build. Ignore presentation parameters such
- * as `_tldaShape`, but never read the previous build while a reload is pending.
+ * Ignore presentation parameters such as `_tldaShape`. Whether a reload is still
+ * pending is `reloadPending`'s question.
  *
  * **Unknown is not mismatch.** With no readable URL on either side this answers
  * `true`. An incorrect mismatch does not destroy anchor state — it returns
@@ -141,11 +191,22 @@ function sameDocumentPath(a: string, b: string): boolean {
       return url
     }
   }
-  if (path(rawLeft) !== path(rawRight)) return false
-  const loaded = new URL(a, 'https://html-page.invalid')
-  const requested = new URL(b, 'https://html-page.invalid')
-  const token = requested.searchParams.get('_tldaReload')
-  return !token || loaded.searchParams.get('_tldaReload') === token
+  return path(rawLeft) === path(rawRight)
+}
+
+/**
+ * Whether the frame still holds the build before the one it was last asked for,
+ * which must never answer for the new one.
+ *
+ * Compared with the frame's own request, not the shape's url. Each window
+ * reloads with a token of its own, and the server writes another into the
+ * shared url of a project's notes when it publishes them, so once both have
+ * happened those two never match, and nothing on the notes could be placed.
+ */
+function reloadPending(iframe: HTMLIFrameElement): boolean {
+  const token = (url: string) => { try { return new URL(url, 'https://html-page.invalid').searchParams.get('_tldaReload') } catch { return null } }
+  const requested = token(iframe.src || '')
+  return !!requested && token(loadedDocumentUrl(iframe)) !== requested
 }
 
 /** The document the frame actually holds; `src` when its location is unreadable. */
@@ -203,7 +264,7 @@ function htmlAnchorContext(
   }
 
   // Reading the wrong document is not an answer about this one.
-  if (!sameDocumentPath(loadedDocumentUrl(iframe), shape?.props?.url || '')) {
+  if (!sameDocumentPath(loadedDocumentUrl(iframe), shape?.props?.url || '') || reloadPending(iframe)) {
     return {
       ok: false as const,
       anchor: unanchoredHtmlAnchor('missing-iframe', file, shapeId),
@@ -374,6 +435,8 @@ export function htmlSourceLineCanvasPosition(
   _bounds: unknown, // unused: the frame is measured where it is laid out
   line: number,
   file?: string,
+  content?: string,
+  slideId?: string,
 ): (Extract<HtmlSourceLineAnchor, { anchored: true }> & {
   canvasX: number; canvasY: number
   slideLeft?: number; slideRight?: number
@@ -398,12 +461,13 @@ export function htmlSourceLineCanvasPosition(
   }
 
   const sourceFile = normalizeSourceFile(file || '') || context.file
-  const el = htmlSourceLineElement(context.doc, context.file, sourceFile, sourceLine)
+  const el = anchoredBlock(context.doc, context.file, sourceFile, sourceLine, content, slideId)
 
   // The line is genuinely gone from the render — the source moved on. That is a
   // real answer about the source and it is kept.
   if (!el) {
-    return unanchoredHtmlAnchor('missing-line-anchor', sourceFile, context.shapeId)
+    // On a deck the mark still has its slide, so its anchor is kept.
+    return slideId ? null : unanchoredHtmlAnchor('missing-line-anchor', sourceFile, context.shapeId)
   }
 
   // The block exists but has no layout box: collapsed inside a callout, or the
@@ -424,7 +488,7 @@ export function htmlSourceLineCanvasPosition(
   return {
     anchored: true,
     file: sourceFile,
-    line: sourceLine,
+    line: (content && sourceLineOfElement(el)) || sourceLine,
     page: 0,
     shapeId: context.shapeId,
     canvasX: context.pageX + localX,

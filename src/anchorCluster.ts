@@ -16,15 +16,18 @@
  *   a pointer-down `sourceAnchor` here — they tag their actual matched source
  *   text span (`sourceLines` + `hlStart`/`hlEnd`) via `highlighterSnap` /
  *   `htmlSelection` and re-anchor via `remapHighlights`.
- * - Embedded card marks (`onEmbedded`) and deck marks (`deckSlide`) continue
- *   to record their read-only card/slide identity for MCP and deck overlays.
+ * - Marks on an embedded copy (`onEmbedded`) and on a deck (`deckSlide`) also
+ *   record which copy or slide for MCP and deck overlays. On a card pinned to
+ *   one build that is all: its words never move. A copy that follows the latest
+ *   build, as a project's notes on its canvas do, is anchored like any page.
  */
 
 import { embeddedCopyAt } from './renderedPageRef'
 import type { Editor, JsonObject, TLShape } from 'tldraw'
 import { currentDocumentInfo } from './svgDocumentLoader'
-import { annotationSourceAnchorAtCanvasPoint, isCanvasPointInMargin, resolveAnnotationSourceAnchor, type AnnotationSourceAnchor } from './annotationSourceAnchor'
+import { annotationSourceAnchorAtCanvasPoint, htmlPageAtCanvasPoint, isCanvasPointInMargin, linePlace, resolveAnnotationSourceAnchor, type AnnotationSourceAnchor } from './annotationSourceAnchor'
 import { deckSlideInView } from './loaders/bookDeckInView'
+import { markSlideMeta } from './slideMarks'
 
 const CLUSTER_GAP = 5000 // ms — margin shapes within this window share a vertical cluster
 
@@ -46,7 +49,7 @@ interface ActiveCluster {
   anchorCanvasY: number
   clusterId: string
   lastShapeTime: number
-  page: number // 1-indexed
+  page: number | string // a paper's page, from 1, or the id of a rendered one
 }
 
 let activeCluster: ActiveCluster | null = null
@@ -103,8 +106,8 @@ export async function anchorShape(
 
   // A mark on an embedded copy of another document (a card) is about that
   // document, not this one: record which copy, file and line so agents read
-  // it as a mark on the embedded document. Not a source anchor — the copy is
-  // pinned, so the mark stays where it was made.
+  // it as a mark on the embedded document. A pinned copy gets no source anchor,
+  // so the mark stays where it was made.
   const embedded = embeddedCopyAt(editor, shape.x, shape.y)
   if (embedded) {
     const current = editor.getShape(shape.id)
@@ -132,8 +135,11 @@ export async function anchorShape(
       }
       window.setTimeout(fill, 500)
     }
-    return
+    if (embedded.version) return
   }
+
+  const onSlide = markSlideMeta(editor, shape.x, shape.y)
+  if (onSlide.anchorSlide) editor.updateShape({ id: shape.id, type: shape.type, meta: onSlide as unknown as JsonObject })
 
   // A deck is one page, so the page says nothing; record the slide the mark
   // is on (or just beside, marked near) for agents reading annotations and
@@ -174,8 +180,10 @@ export async function anchorShape(
   // cluster anchor.
   if (!CLUSTERABLE_MARGIN_TYPES.has(shape.type)) return
 
-  const shapePage = getShapePage(shape.y, doc.pages)
-  if (!shapePage) return
+  const onPage = htmlPageAtCanvasPoint(editor, shape.x, shape.y)?.shape.id ?? getShapePage(shape.y, doc.pages)
+  if (!onPage) return
+  // Marks on two slides are never one group: only one of the slides may move.
+  const shapePage = onSlide.anchorSlide ? `${onPage}#${onSlide.anchorSlide.n}` : onPage
 
   const inMargin = isCanvasPointInMargin(editor, doc, shape.x, shape.y)
 
@@ -219,7 +227,7 @@ export async function anchorShape(
         clusterId: activeCluster.clusterId,
         clusterScope: 'margin',
         anchorCanvasX: activeCluster.anchorCanvasX,
-        anchorCanvasY: activeCluster.anchorCanvasY,
+        ...linePlace(editor, activeCluster.anchorCanvasY),
       },
     })
     return
@@ -263,7 +271,7 @@ export async function anchorShape(
       clusterId,
       clusterScope: 'margin',
       anchorCanvasX: shape.x,
-      anchorCanvasY,
+      ...linePlace(editor, anchorCanvasY),
     },
   })
 
