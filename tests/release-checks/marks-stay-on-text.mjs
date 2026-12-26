@@ -39,6 +39,10 @@ const DOCUMENTS = {
     project: 'marked-notes', file: 'main.md',
     write: ({ later = '', ...changes } = {}) => `# Garden notes\n\n${paragraphs(changes).join('\n\n')}\n\n${Array.from({ length: 8 }, () => TEXT.repeat(3)).join('\n\n')}\n\n${later}\n`,
   },
+  'a deck': {
+    project: 'marked-deck', file: 'deck.qmd',
+    write: ({ above = '', before = [], later = '' } = {}) => `---\ntitle: "The garden"\nformat: revealjs\n---\n\n${before.map(number => `## Something first, number ${number}\n\nNothing much, number ${number}.\n\n`).join('')}## What is in the garden\n\nThe north bed dried out first.\n\n${above ? `${above}\n\n` : ''}By the gate there is a ${BUCKET}.\n\n- Squash\n- Beans\n\n## The shed\n\nThe ${LADDER} is in the shed. ${later}\n`,
+  },
 }
 
 // A paper somebody has marked up all the way through: four paragraphs a page,
@@ -265,6 +269,9 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
     }
     let page = null
     let edit = 0
+    // A deck only gains slides here. The app refuses to lose one that may have
+    // been presented, unless its author asks, so there is no going back between steps.
+    let deck = {}
     /** Waits until this window shows an edit, by words the edit brought in or took away. */
     const arrives = async (page, phrase, gone = false) => {
       if (!await until(async () => !!await words(page, phrase) !== gone, 20_000)) throw new Error('the change never showed up on the page')
@@ -275,7 +282,7 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
       if (!full.includes(only)) return
       const outcome = { name: full, places: [] }
       try {
-        await put({})
+        await put(what === 'a deck' ? deck : {})
         page ??= await open(project)
         await page.evaluate(() => { const editor = window.__tldraw_editor__; editor.deleteShapes(editor.getCurrentPageShapes().filter(shape => ['highlight', 'draw', 'math-note'].includes(shape.type)).map(shape => shape.id)) })
         await sleep(2500)
@@ -288,10 +295,10 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
       if (!outcome.ok && page) { await page.context().close(); page = null }
     }
     /** How each mark's place beside the words changed. */
-    const kept = (before, wordsBefore, after, wordsAfter, allow = 8) => before.flatMap(was => {
+    const kept = (before, wordsBefore, after, wordsAfter, allow = 8, slides = false) => before.flatMap(was => {
       const now = after.find(mark => mark.name === was.name)
       if (!now) return [`${was.name} was gone`]
-      const [x, y] = [now.left - was.left, (now.top - wordsAfter.top) - (was.top - wordsBefore.top)]
+      const [x, y] = [now.left - was.left - (slides ? wordsAfter.left - wordsBefore.left : 0), (now.top - wordsAfter.top) - (was.top - wordsBefore.top)]
       return [...Math.abs(y) > allow ? [`${was.name} ended up ${Math.round(Math.abs(y))} px ${y > 0 ? 'below' : 'above'} where it was beside its text`] : [], ...was.type !== 'highlight' && Math.abs(x) > 2 ? [`${was.name} went ${Math.round(Math.abs(x))} px sideways`] : []]
     })
     const ABOVE = () => `Something new, number ${++edit}. ${TEXT.repeat(3)}`
@@ -300,6 +307,58 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
       // Back to the words: on a phone the margin fills the screen, and a page
       // that is out of sight isn't drawn.
       await backTo(page, BUCKET)
+    }
+
+    if (what === 'a deck') {
+      /** The slide some words are on: its box on the canvas. */
+      const slideOf = at => page.evaluate(at => {
+        const editor = window.__tldraw_editor__
+        for (const frame of document.querySelectorAll('.tl-canvas iframe')) {
+          if (frame.closest('.fleet-shape, .annotation-viewer')) continue
+          const outer = frame.getBoundingClientRect(), scale = outer.width / frame.offsetWidth
+          for (const slide of frame.contentDocument?.querySelectorAll('.scroll-page') ?? []) {
+            const box = slide.getBoundingClientRect()
+            const a = editor.screenToPage({ x: outer.left + box.left * scale, y: outer.top + box.top * scale }), b = editor.screenToPage({ x: outer.left + box.right * scale, y: outer.top + box.bottom * scale })
+            if (a.x <= at.left && b.x >= at.right) return { left: a.x, right: b.x, top: a.y, bottom: b.y }
+          }
+        }
+        return null
+      }, at)
+      const markSlide = async ({ blank = true } = {}) => {
+        await highlight(page, BUCKET)
+        const at = await words(page, BUCKET), slide = await slideOf(at), y = (at.top + at.bottom) / 2
+        await draw(page, 'draw', 'the pen mark beside the slide', { x: slide.right + 60, y }, { x: slide.right + 110, y: y + 4 })
+        await sleep(5200) // marks made within five seconds count as one group
+        if (blank) await draw(page, 'draw', 'the pen mark in the slide’s blank space', { x: slide.right - 220, y: slide.bottom - 90 }, { x: slide.right - 150, y: slide.bottom - 80 })
+        await draw(page, 'math-note', 'the sticky note', { x: slide.right + 180, y: y + 80 }, { x: slide.right + 180, y: y + 80 })
+        await backTo(page, BUCKET)
+      }
+      const throughChange = async (changes, phrase, { blank = true, closed = false } = {}) => {
+        await markSlide({ blank })
+        const [before, at] = [await marks(page), await words(page, BUCKET)]
+        if (closed) { await sleep(1500); await page.context().close(); page = null }
+        deck = { ...deck, ...changes }
+        await put(deck)
+        page ??= await open(project)
+        await arrives(page, phrase)
+        const now = await words(page, BUCKET)
+        if (Math.hypot(now.left - at.left, now.top - at.top) < 20) throw new Error('the words did not move, so this proves nothing')
+        return kept(before, at, await marks(page), now, 8, true)
+      }
+      // A pen mark in a slide's blank space belongs to the slide and not to a line on it.
+      await step('marks go with their text when something is added above it on the slide', () => throughChange({ above: 'We watered it twice in June.' }, 'We watered it twice', { blank: false }))
+      await step('marks go with their slide when one is added before it', () => throughChange({ before: [++edit, ...deck.before ?? []] }, `Nothing much, number ${edit}.`))
+      await step('marks go with their slide when one is added before it and nobody has it open', () => throughChange({ before: [++edit, ...deck.before ?? []] }, `Nothing much, number ${edit}.`, { closed: true }))
+      await step('marks stay where they are when another slide changes', async () => {
+        await markSlide()
+        const before = await marks(page)
+        deck = { ...deck, later: `Edit ${++edit} is here.` }
+        await put(deck); await arrives(page, `Edit ${edit} is here.`)
+        const after = await marks(page)
+        return before.flatMap(was => { const now = after.find(mark => mark.name === was.name); const far = now && Math.max(Math.abs(now.left - was.left), Math.abs(now.top - was.top)); return !now ? [`${was.name} was gone`] : far > 1.5 ? [`${was.name} moved ${Math.round(far)} px`] : [] })
+      })
+      if (page) await page.context().close()
+      continue
     }
 
     await step('marks go with their text when something is added above it', async () => {
