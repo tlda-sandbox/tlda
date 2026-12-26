@@ -16,6 +16,7 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `app-copy.mjs` | Starts and stops the private copy. |
 | `people.mjs` | The made-up reader and agent, and what they send. |
 | `reader.mjs` | Opens the page, scrolls it, and records every painted frame. |
+| `speech.mjs` | Stands in for the microphone and the speech service: each word is a tone. |
 | `writer.mjs` | Opens the source editor and types in it. |
 | `chat-holds-still.mjs` | `chat`: nothing moves, goes blank or opens a gap while scrolled up. |
 | `chat-does-what-you-ask.mjs` | `actions`: older messages, sending, switching and dragging. |
@@ -28,10 +29,11 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `paper-and-lean.mjs` | `lean`: a paper and its Lean stay lined up, the column moves only by hand, and what can be pressed works. |
 | `marks-stay-on-text.mjs` | `marks`: highlights, margin marks and sticky notes stay with their text when it moves, also when nobody was looking. |
 | `settings-stay-put.mjs` | `settings`: text size, theme and how new chats start stay the way you left them, whatever another device does. |
+| `dictation.mjs` | `voice`: what you say goes into the message you're writing, all of it, once and in order. |
 | `no-writing-lost.mjs` | `writing`: a person and an agent edit one paper, and every word arrives. |
 | `try.mjs` | Runs your own script instead of the checks; see below. |
 
-Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,marks,settings,writing`, `--screens laptop,ipad,iphone`,
+Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,marks,settings,voice,writing`, `--screens laptop,ipad,iphone`,
 `--settings changed,standard`, `--only <words in a step's name>`, `--runs N`,
 `--together N`.
 Recordings and screenshots of failures go to `.scratch/release-checks/`.

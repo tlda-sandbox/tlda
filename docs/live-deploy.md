@@ -59,8 +59,8 @@ stays settled.
   to the right place. What you are reading has to stay put while files change
   and rebuild, and pages have to stay on screen as you scroll. A paper and its
   Lean have to stay lined up, and marks have to stay on their text. Settings
-  have to stay the way they were left. No words may be lost when a person and an
-  agent edit the same paper.
+  have to stay the way they were left. What you dictate has to reach the message. No
+  words may be lost when a person and an agent edit the same paper.
 
   Push only if it exits 0 and ends with "Nothing here blocks the release." A
   check that could not run is not a pass. A later commit, even a small one, needs
