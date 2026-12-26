@@ -27,7 +27,7 @@ import type { Editor, JsonObject, TLDrawShape, TLHighlightShape, TLShapePartial 
 import { STORE_HTTP } from './activeConfig'
 import { hasSourceMapping } from '../shared/document-formats.mjs'
 import { buildSavedSpanRef, resolveSavedSpanInCandidates } from '../shared/highlight-span-match.mjs'
-import { htmlReadyAnchorContext } from './htmlSourceAnchors'
+import { blockWords, htmlReadyAnchorContext } from './htmlSourceAnchors'
 import { normalizeWithMap } from './htmlHighlightSpan.mjs'
 import { anchoredSourceLocation, normalizeSourceFile, type SourceLineMeta } from './sourceLocation'
 import { currentPaperBuild, readPaperPageSvg } from './pageSvgCache'
@@ -234,12 +234,6 @@ export function extractTaggedSourceSpan(meta: HighlightMeta): {
 
 // ---- HTML / Markdown / Quarto DOM Range span resolution ----
 
-function textFromHtmlElement(el: Element): string {
-  const clone = el.cloneNode(true) as Element
-  clone.querySelectorAll('.katex').forEach(node => node.remove())
-  return (clone.textContent || '').replace(/\s+/g, ' ').trim()
-}
-
 function lineFromHtmlElement(el: Element): number | undefined {
   const raw = el.getAttribute('data-source-line') || el.getAttribute('data-line') || el.id.match(/^line-(\d+)$/)?.[1]
   const line = raw == null ? NaN : Number(raw)
@@ -330,10 +324,10 @@ export function rangeCanvasRectsForElementSpan(
 
 function renderedHtmlCandidates(doc: Document): Element[] {
   const marked = Array.from(doc.querySelectorAll('[data-source-line], [data-line], [id^="line-"]'))
-    .filter(el => el.getClientRects().length > 0 && textFromHtmlElement(el).length > 0)
+    .filter(el => el.getClientRects().length > 0 && blockWords(el).length > 0)
   if (marked.length > 0) return marked
   return Array.from(doc.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th'))
-    .filter(el => el.getClientRects().length > 0 && textFromHtmlElement(el).length > 0)
+    .filter(el => el.getClientRects().length > 0 && blockWords(el).length > 0)
 }
 
 type HtmlResolveResult =
@@ -415,7 +409,7 @@ export function resolveHtmlHighlightInPage(
 
   const candidates = renderedHtmlCandidates(ctx.doc).map(el => ({
     el,
-    text: textFromHtmlElement(el),
+    text: blockWords(el),
     line: lineFromHtmlElement(el),
     file: fileFromHtmlElement(el, ctx.file),
   }))

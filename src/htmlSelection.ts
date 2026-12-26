@@ -1,7 +1,7 @@
 import { createShapeId, getPointsFromDrawSegments } from 'tldraw'
 import type { Editor, TLHighlightShape, TLShapeId } from 'tldraw'
 import { htmlIframeElements } from './htmlIframeRegistry'
-import { htmlSourceLineElement, iframeCanvasPlacement, iframeViewportId } from './htmlSourceAnchors'
+import { blockWords, htmlSourceLineElement, iframeCanvasPlacement, iframeViewportId } from './htmlSourceAnchors'
 import { anchoredSourceLocation, normalizeSourceFile, unanchoredSourceLocation } from './sourceLocation'
 import { locateSpanInLine, spanFromCharHits } from './htmlHighlightSpan.mjs'
 import { resolveHtmlHighlightInPage } from './highlightRemap'
@@ -150,24 +150,15 @@ function sourceLineElement(el: Element): Element | null {
   return el.closest('[data-source-line], [data-line], [id^="line-"]')
 }
 
-function textFromElement(el: Element) {
-  // Fix-3a seam: KaTeX renders each formula twice (a MathML copy plus the
-  // visible HTML), so block text would double every formula. Strip math
-  // subtrees here; mapping them back via their annotation nodes is fix 3b.
-  const clone = el.cloneNode(true) as Element
-  clone.querySelectorAll('.katex').forEach(node => node.remove())
-  return (clone.textContent || '').replace(/\s+/g, ' ').trim()
-}
-
 /** Whether a reader can see it: a slide's later steps are laid out before they are shown. */
 export const isShown = (el: Element) => el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) ?? true
 
 function renderedTextLineElements(doc: Document): Element[] {
   const anchored = [...doc.querySelectorAll('[data-source-line], [data-line], [id^="line-"]')]
-    .filter(el => textFromElement(el))
+    .filter(el => blockWords(el))
   if (anchored.length > 0) return anchored
   return [...doc.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th')]
-    .filter(el => textFromElement(el))
+    .filter(el => blockWords(el))
 }
 
 type ElementSpan = { hlStart: number; hlEnd: number; span: string } | null
@@ -195,7 +186,7 @@ function elementSpanInHighlight(
   scrollX: number,
   scrollY: number,
 ): ElementSpan {
-  // textFromElement strips KaTeX subtrees, so text under them is unmappable.
+  // blockWords strips KaTeX subtrees, so text under them is unmappable.
   if (el.closest('.katex')) return null
   const nodes: Text[] = []
   const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
@@ -304,7 +295,7 @@ function htmlPageFallbackSelection(
 
     const sources: FallbackSource[] = []
     for (const el of renderedTextLineElements(doc)) {
-      const text = textFromElement(el)
+      const text = blockWords(el)
       if (!text || !isShown(el)) continue
       const lineEl = sourceLineElement(el) || el
       sources.push({ el, line: lineFromElement(lineEl), file: fileFromElement(lineEl), text })
@@ -517,7 +508,7 @@ function expandSelectionToLineContext(
   if (!doc || line == null || !selection.text) return base
   const lineEl = htmlSourceLineElement(doc, pageFile, sourceAnchor.file, line)
   if (!lineEl) return base
-  const fullText = textFromElement(lineEl)
+  const fullText = blockWords(lineEl)
   if (!fullText) return base
   const span = selection.text.replace(/\s+/g, ' ').trim()
   if (selection.offset != null && fullText.startsWith(span, selection.offset)) {
