@@ -31,10 +31,11 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `settings-stay-put.mjs` | `settings`: text size, theme and how new chats start stay the way you left them, whatever another device does. |
 | `dictation.mjs` | `voice`: what you say goes into the message you're writing, all of it, once and in order. |
 | `agents-panel.mjs` | `agents`: the agents panel lists everybody, keeps its order, shows who was just active, and its form for starting an agent can be used. Names cut short are a known fault. |
+| `scroll-under-pointer.mjs` | `scroll`: scrolling, pinching, a mouse's side buttons and fingers move what is under them, as far as they go. Runs in Chromium at every size, because the test WebKit can't be given fingers. |
 | `no-writing-lost.mjs` | `writing`: a person and an agent edit one paper, and every word arrives. |
 | `try.mjs` | Runs your own script instead of the checks; see below. |
 
-Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,marks,settings,voice,agents,writing`, `--screens laptop,ipad,iphone`,
+Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,marks,settings,voice,agents,scroll,writing`, `--screens laptop,ipad,iphone`,
 `--settings changed,standard`, `--only <words in a step's name>`, `--runs N`,
 `--together N`.
 Recordings and screenshots of failures go to `.scratch/release-checks/`.
