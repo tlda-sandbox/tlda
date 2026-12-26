@@ -26,6 +26,12 @@ all of it back. It refuses, changing nothing, unless that directory is the
 checkout's direct parent, is the top of its own Git repository, and holds no
 other linked project, or while Git is busy in either repository.
 
+An Antigravity conversation records the directory it started in and runs its
+shell commands there. The next wake after a move records the new directory
+(`agent-launch/harness/agy-conversation-directory.mjs`), so an Antigravity
+agent that is awake during the move has to be hibernated and woken before its
+commands work again.
+
 ## What moves
 
 - **On the server:** the project's directory and record, its revision history
