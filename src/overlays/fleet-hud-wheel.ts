@@ -1,4 +1,5 @@
 import { tlenv, Vec, type Editor } from 'tldraw'
+import { canvasWheelDelta } from '../canvasWheel'
 import type { MessageListWheelIntent } from '../MessageList'
 import { markdownFenceWheelX, overflowingCodeFence } from '../../shared/markdown-fence-wheel.mjs'
 
@@ -10,7 +11,7 @@ const hudWheelRoutes = new WeakMap<Editor, { route: RouteWheel, reset: (e: Point
 
 export function dispatchMainCanvasWheel(mainEditor: Editor, e: Pick<WheelEvent,
   'deltaX' | 'deltaY' | 'clientX' | 'clientY' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>,
-  delta = new Vec(-e.deltaX, -e.deltaY, 0)) {
+  delta: { x: number; y: number; z?: number } = canvasWheelDelta(e)) {
   mainEditor.focus({ focusContainer: false })
   mainEditor.dispatch({
     type: 'wheel',
