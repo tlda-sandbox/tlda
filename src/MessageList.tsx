@@ -33,9 +33,21 @@ import { createReversalDetector, createEngageWatcher } from './shapes/chatScroll
 import { decideGestureFollowIntent } from './shapes/chatGestureFollowIntent.mjs'
 import './MessageList.css'
 
-const ANCHORED_SENSOR_HEIGHT = 20_000_000
+// The scroller's own position means nothing: the content moves by how far it
+// changes. So it sits in the middle of a long empty stretch, with room to scroll
+// either way. Not too long: Chrome keeps the position in a 32-bit float, which at
+// 10,000,000 px holds only whole pixels, and a slow scroll stood still or went
+// up to four times too far. At 500,000 px it holds thirty-seconds of one.
+const ANCHORED_SENSOR_HEIGHT = 1_000_000
 export const ANCHORED_SENSOR_MID = ANCHORED_SENSOR_HEIGHT / 2
-const ANCHORED_SENSOR_EDGE = 1_000_000
+// Writing the position can cut a glide short, so it goes back to the middle when
+// the reader has paused, once it has drifted this far. Only somebody who scrolls
+// 450,000 px without a pause reaches the edge, where it has to go back at once.
+const ANCHORED_SENSOR_DRIFT = 50_000
+const ANCHORED_SENSOR_PAUSE_MS = 500
+const ANCHORED_SENSOR_EDGE = 50_000
+const atSensorEdge = (top: number) => top < ANCHORED_SENSOR_EDGE || top > ANCHORED_SENSOR_HEIGHT - ANCHORED_SENSOR_EDGE
+const hasDrifted = (top: number) => Math.abs(top - ANCHORED_SENSOR_MID) > ANCHORED_SENSOR_DRIFT
 const ANCHORED_ESTIMATED_ROW_HEIGHT = 80
 const ANCHORED_OVERSCAN_PX = 800
 // How often the paint probe may measure. It reads the DOM, so it is throttled
@@ -1182,14 +1194,9 @@ export function MessageList<T extends MessageListItem>({
       setModelTop(nextTail, { forceTail: true, pinDown: true })
       const commitScroller = scrollerRef.current
       if (commitScroller) {
-        // Only recenter el.scrollTop when drifted near an edge and no touch/
-        // pointer input is active; ordinary arrivals just sync the slice and
-        // sensor extent without touching scrollTop.
-        if (!touchHeldRef.current && !pointerHeldRef.current && Math.abs(sensorTopRef.current - ANCHORED_SENSOR_MID) > ANCHORED_SENSOR_EDGE) {
-          recenterSensor(commitScroller)
-        } else {
-          pendingSliceSyncRef.current = true
-        }
+        // Sync the slice and sensor extent without touching scrollTop. Going
+        // back to the middle waits for a pause (onScroll).
+        pendingSliceSyncRef.current = true
       }
       return
     }
@@ -1906,6 +1913,16 @@ export function MessageList<T extends MessageListItem>({
     }
   }, [])
 
+  const recenterTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(recenterTimerRef.current), [])
+  const recenterWhenPaused = useCallback(function whenPaused() {
+    const el = scrollerRef.current
+    if (!el || !hasDrifted(sensorTopRef.current)) return
+    // A finger resting on the list can move again without lifting.
+    if (touchHeldRef.current || pointerHeldRef.current) recenterTimerRef.current = setTimeout(whenPaused, ANCHORED_SENSOR_PAUSE_MS)
+    else recenterSensor(el)
+  }, [recenterSensor])
+
   const onScroll = useCallback(() => {
     const el = scrollerRef.current
     if (!el) return
@@ -1939,8 +1956,13 @@ export function MessageList<T extends MessageListItem>({
     // it looked correct at the bottom for hours.
     const prevSensorTop = sensorTopRef.current
     const delta = nextSensorTop - prevSensorTop
-    sensorTopRef.current = nextSensorTop
+    // The pause timer starts again with every scroll, so it only runs out after one.
+    clearTimeout(recenterTimerRef.current)
+    if (hasDrifted(nextSensorTop)) recenterTimerRef.current = setTimeout(recenterWhenPaused, ANCHORED_SENSOR_PAUSE_MS)
+    // A smaller step waits for the next one: taken as handled, it would be undone
+    // the next time the content is placed, and a slow scroll would go nowhere.
     if (Math.abs(delta) > 0.5) {
+      sensorTopRef.current = nextSensorTop
       // When the scroller grows taller (e.g. composer shrinks back to one line
       // after sending a multi-line message, or a panel is resized taller) while
       // the sensor ends at the tail, the browser synchronously clamps scrollTop
@@ -1975,7 +1997,7 @@ export function MessageList<T extends MessageListItem>({
         if (upScrollHeight > 0 && nativeMax < prevSensorTop - 0.5 && Math.abs(rawSensorTop - nativeMax) <= 1.5) {
           sensorMaxRef.current = nativeMax
           syncSlice()
-          if (nextSensorTop < ANCHORED_SENSOR_EDGE || nextSensorTop > ANCHORED_SENSOR_HEIGHT - ANCHORED_SENSOR_EDGE) recenterSensor(el)
+          if (atSensorEdge(nextSensorTop)) recenterSensor(el)
           return
         }
         // The same clamp when the resize that caused it has already been
@@ -1983,7 +2005,7 @@ export function MessageList<T extends MessageListItem>({
         // reader did moved the list. Hold the content the same way.
         if (!fromInput && !fromCollapse && tailModeRef.current) {
           syncSlice()
-          if (nextSensorTop < ANCHORED_SENSOR_EDGE || nextSensorTop > ANCHORED_SENSOR_HEIGHT - ANCHORED_SENSOR_EDGE) recenterSensor(el)
+          if (atSensorEdge(nextSensorTop)) recenterSensor(el)
           return
         }
       }
@@ -2064,7 +2086,7 @@ export function MessageList<T extends MessageListItem>({
         // never write scrollTop under the hand. Recentring here wrote it on
         // every other scroll event of a touch drag, and a chat shorter than its
         // panel vibrated 20px under the finger. The sensor drifts up instead,
-        // and the edge check below recentres it only a million pixels out.
+        // and goes back to the middle once they pause.
         syncSlice()
         syncSensorExtent()
       }
@@ -2077,8 +2099,8 @@ export function MessageList<T extends MessageListItem>({
       syncSlice()
       syncSensorExtent()
     }
-    if (nextSensorTop < ANCHORED_SENSOR_EDGE || nextSensorTop > ANCHORED_SENSOR_HEIGHT - ANCHORED_SENSOR_EDGE) recenterSensor(el)
-  }, [initialHistoryWindow, landReaderShrink, onStartReached, recenterSensor, scrollSnapshot, setModelTop, setTailMode, syncSensorExtent, syncSlice, tailTop])
+    if (atSensorEdge(nextSensorTop)) recenterSensor(el)
+  }, [initialHistoryWindow, landReaderShrink, onStartReached, recenterSensor, recenterWhenPaused, scrollSnapshot, setModelTop, setTailMode, syncSensorExtent, syncSlice, tailTop])
 
   function noteRowAction(target: EventTarget | null) {
     const element = target as Element | null
