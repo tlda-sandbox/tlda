@@ -346,3 +346,40 @@ test('block history stops at a full page, and not one tied row sooner', t => {
   });
   assert.deepEqual(past.map(row => row.id), [higher]);
 });
+
+test('a long block shared by several agents is read a slice at a time, newest first', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tlda-fleet-block-slices-'));
+  const store = new FleetStore(join(dir, 'fleet.db'), { taskDoc: false });
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const agentIds = ['fleet:s0', 'fleet:s1', 'fleet:s2'];
+  const at = hours => new Date(Date.parse('2026-06-01T00:00:00.000Z') + hours * 3600e3).toISOString();
+  const insert = store.db.prepare('INSERT INTO events (type, timestamp, from_id, text) VALUES (?, ?, ?, ?)');
+  // Two rows an hour for 40 days, so rows fall exactly on every slice's edge.
+  const all = [];
+  for (let h = 0; h < 960; h++) for (const n of [h, h + 1]) {
+    all.push({ timestamp: at(h), id: Number(insert.run('chat', at(h), agentIds[n % 3], 'made up').lastInsertRowid) });
+  }
+  all.reverse();
+  const block = { from: at(-480), to: at(960), agentIds };
+  const read = options => store.queryChatHistoryBlocks({ blocks: [block], order: 'desc', ...options }).map(row => row.id);
+
+  // Reading the whole block, for any page, is what ran into the 12 s limit.
+  const prepare = store.db.prepare.bind(store.db);
+  const bounds = [];
+  store.db.prepare = sql => {
+    const statement = prepare(sql);
+    return { all: (...args) => { bounds.push(...args); return statement.all(...args); } };
+  };
+  assert.deepEqual(read({ limit: 5 }), all.slice(0, 5).map(row => row.id));
+  store.db.prepare = prepare;
+  assert.ok(bounds.includes(at(954)), 'the last six hours are read first');
+  assert.ok(!bounds.includes(block.from), 'and the rest of the block is not read');
+
+  // Pages that cross slices, and pages that start on one's edge, miss nothing.
+  for (const limit of [1, 7, 100, 5000]) {
+    for (const start of [null, all[11], all[12], all[13], all[47], all[48], all[500]]) {
+      const older = start ? all.filter(row => row.timestamp < start.timestamp || (row.timestamp === start.timestamp && row.id < start.id)) : all;
+      assert.deepEqual(read({ limit, before: start?.timestamp, beforeId: start?.id }), older.slice(0, limit).map(row => row.id));
+    }
+  }
+});
