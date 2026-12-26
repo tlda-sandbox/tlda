@@ -118,8 +118,9 @@ export function applyGlobalReadabilitySetting<K extends keyof ReadabilityProfile
   if (activeDeviceId && activeDeviceId !== GLOBAL_READABILITY_PROFILE_KEY && profiles[activeDeviceId]) {
     const deviceNext = { ...profiles[activeDeviceId] }
     delete deviceNext[key]
-    if (Object.keys(deviceNext).length > 0) next[activeDeviceId] = deviceNext
-    else delete next[activeDeviceId]
+    // Kept even when empty: taking the device away would also take whatever
+    // another window has set for it since this one last read the settings.
+    next[activeDeviceId] = deviceNext
   }
   return next
 }
