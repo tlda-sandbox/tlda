@@ -22,6 +22,8 @@ const beside = (box: Box, ink: Box) => box.x < ink.x + ink.w && box.x + box.w > 
 
 /** The words on rendered pages around some ink: each word of text, and each formula whole. */
 function renderedWords(editor: Editor, ink: Box) {
+  // Text can hang a little outside the block it is in.
+  const near = { x: ink.x - 60, y: ink.y - 60, w: ink.w + 120, h: ink.h + 120 }
   for (const page of editor.getCurrentPageShapes()) {
     if ((page.type as string) !== 'html-page') continue
     const bounds = editor.getShapePageBounds(page.id)
@@ -33,9 +35,11 @@ function renderedWords(editor: Editor, ink: Box) {
     const formula = '.katex, mjx-container, .MathJax'
     const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, node => {
       if (node.nodeType === 3) return node.nodeValue?.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
+      const box = onCanvas((node as Element).getBoundingClientRect())
+      // Every other slide, and most of this one. This runs after each stroke.
+      if (box.w > 0 && box.h > 0 && !beside(box, near)) return NodeFilter.FILTER_REJECT
       if ((node as Element).matches('script, style, svg, aside.notes')) return NodeFilter.FILTER_REJECT
       if ((node as Element).matches(formula)) {
-        const box = onCanvas((node as Element).getBoundingClientRect())
         if (beside(box, ink) && isShown(node as Element)) words.push(box)
         return NodeFilter.FILTER_REJECT
       }
@@ -62,12 +66,12 @@ const around = (boxes: Box[]): Box => {
 }
 
 function tagsOnRenderedPage(editor: Editor, ink: Ink[], box: Box): Record<string, unknown> | null {
-  const near = renderedWords(editor, box)
-  const marked = near && wordsMarked(ink, near.words)
-  if (!near || !marked) return null
-  const words = around(marked.map(at => near.words[at]))
+  const found = renderedWords(editor, box)
+  const marked = found && wordsMarked(ink, found.words)
+  if (!found || !marked) return null
+  const words = around(marked.map(at => found.words[at]))
   // Along the middle of the words, clear of the lines above and below.
-  return htmlWordTags(editor, near.page.id, { minX: words.x + 0.5, maxX: words.x + words.w - 0.5, minY: words.y + words.h * 0.45, maxY: words.y + words.h * 0.55 })
+  return htmlWordTags(editor, found.page.id, { minX: words.x + 0.5, maxX: words.x + words.w - 0.5, minY: words.y + words.h * 0.45, maxY: words.y + words.h * 0.55 })
 }
 
 async function tagsOnPaper(editor: Editor, document: SvgDocument, ink: Ink[], box: Box): Promise<Record<string, unknown> | null> {
