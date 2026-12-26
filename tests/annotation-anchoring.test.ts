@@ -59,6 +59,7 @@ function makeFakeEditor(initialShapes: any[], boundsMap?: Map<string, { x: numbe
     shapes.set(u.id, next)
   }
   const editor = {
+    store: { get: () => undefined },
     getCurrentPageShapes: () => [...shapes.values()],
     getShape: (id: string) => shapes.get(id),
     getShapePageBounds: (id: string) => {
@@ -374,100 +375,71 @@ test('remapHighlights tracks HTML/Quarto highlight across half-line reflow & wra
   assert.equal(shapes.get(hl.id).meta.sourceDetached, true)
 })
 
-test('remapHighlights re-projects LaTeX/SVG highlights via batch span resolver across line wrap and preserves detached/unavailable', async t => {
+test('remapHighlights puts paper highlights on their letters, whatever the server estimates, and says which it could check', async t => {
   setupDomEnv(t)
   const { remapHighlights } = await import('../src/highlightRemap')
-
   const doc = {
     name: 'paper',
     format: 'svg',
-    pages: [{
-      shapeId: 'shape:paper-page-0',
-      bounds: { x: 0, y: 0, width: 612, height: 792 },
-      width: 612,
-      height: 792,
-      pdfWidth: 612,
-      pdfHeight: 792,
-      viewBoxOffset: 72,
-    }],
+    pages: [0, 1].map(i => ({ shapeId: `shape:paper-page-${i}`, bounds: { x: 0, y: i * 800, width: 612, height: 792 }, width: 612, height: 792 })),
   } as never
-
-  const hlWrapped = {
-    id: 'shape:tex-hl-1',
-    type: 'highlight',
-    x: 200,
-    y: 250,
-    props: { segments: [{ type: 'free', path: b64Vecs.encodePoints([{ x: 0, y: 0, z: 0.5 }, { x: 100, y: 0, z: 0.5 }]) }], color: 'yellow', size: 'm', isComplete: true, isPen: false, scale: 1, scaleX: 1, scaleY: 1 },
+  /** A page as dvisvgm writes one, its words 40 apart and its lines 12. */
+  const page = (...lines: string[]) => `<svg xmlns='http://www.w3.org/2000/svg' viewBox='-72 -72 612 792'><style>text.f8 {font-family:cmr10;font-size:10px}</style><text class='f8' x='0' y='100'>${lines.map((line, i) =>
+    line.split(' ').map((word, j) => `<tspan x='${j * 40}'${j ? '' : ` y='${100 + i * 12}'`}>${word}</tspan>`).join('')).join('')}</text></svg>`
+  // Where `words` words from place `from` on line `line` are, on the canvas.
+  const at = (from: number, line: number, w: number, on = 0) => ({ x: 72 + from * 40, y: on * 800 + 72 + 100 + line * 12 - 8.5, w, h: 11.5 })
+  const highlight = (id: string, text: string, rect: { x: number; y: number; w: number; h: number }, more: object = {}) => ({
+    id: `shape:${id}`, type: 'highlight', x: rect.x, y: rect.y + rect.h / 2,
+    props: { segments: [{ type: 'free', path: b64Vecs.encodePoints([{ x: 0, y: 0, z: 0.5 }, { x: rect.w, y: 0, z: 0.5 }]) }], color: 'yellow', size: 'm', isComplete: true, isPen: false, scale: 1, scaleX: 1, scaleY: 1 },
     meta: {
-      highlightText: 'Theorem 3 holds',
-      highlightedText: 'Theorem 3 holds',
-      pageShapeId: 'shape:paper-page-0',
-      sourceAnchor: { anchored: true, file: 'main.tex', line: 42 },
-      sourceLines: [{ anchored: true, file: 'main.tex', line: 42, content: 'By inspection, Theorem 3 holds immediately.', highlighted: true, hlStart: 15, hlEnd: 30 }],
-      anchoredRects: [{ x: 200, y: 242, w: 100, h: 11 }],
+      highlightText: text, highlightedText: text, pageShapeId: 'shape:paper-page-0', anchoredRects: [rect],
+      sourceLines: [{ anchored: true, file: 'main.tex', line: 42, content: `It is ${text} here.`, highlighted: true, hlStart: 6, hlEnd: 6 + text.length }], ...more,
     },
+  })
+  const { editor, shapes } = makeFakeEditor([
+    highlight('stays', 'gate', at(2, 0, 20)),
+    highlight('wraps', 'cracked bucket', at(3, 0, 70)),
+    highlight('gone', 'removed claim', at(0, 1, 70)),
+    highlight('garbled', 'ladder', at(1, 3, 30)),
+    highlight('elsewhere', 'harvest', at(0, 5, 35)),
+    highlight('skipped', 'gate', at(2, 0, 20)),
+  ])
+  const nonsense = [{ page: 1, line: 45, xStart: 400, xEnd: 460, y: 200, h: 10 }]
+  const answer = (highlights: { id: string; spanText: string }[]) => highlights.map(({ id, spanText }) => ['shape:gone', 'shape:garbled'].includes(id)
+    ? { id, status: 'detached' }
+    : { id, status: 'resolved', file: 'main.tex', startLine: 45, endLine: 45, page: 1, pdfSpans: nonsense, sourceLines: [{ anchored: true, file: 'main.tex', line: 45, content: `It is ${spanText} here.`, highlighted: true, hlStart: 6, hlEnd: 6 + spanText.length }] })
+  const fetchImpl = (async (_url: string, init?: RequestInit) => ({ ok: true, json: async () => ({ results: answer(JSON.parse(String(init?.body)).highlights) }) })) as unknown as typeof fetch
+  let secondPage: string | null = null
+  const options = {
+    fetchImpl, serverBase: 'https://example.test',
+    only: new Set(['stays', 'wraps', 'gone', 'garbled', 'elsewhere'].map(id => `shape:${id}`)),
+    readPage: async (index: number) => index === 0 ? page('By the gate a', 'cracked cup', 'and then cracked', 'bucket ladder') : secondPage,
+    measure: async (_page: unknown, letters: { run: { x: number }; at: number }[]) => letters.map(({ run, at }) => [run.x + at * 5, run.x + at * 5 + 5] as [number, number]),
   }
-  const hlDeleted = {
-    id: 'shape:tex-hl-2',
-    type: 'highlight',
-    x: 150,
-    y: 400,
-    props: { segments: [{ type: 'free', path: b64Vecs.encodePoints([{ x: 0, y: 0, z: 0.5 }, { x: 80, y: 0, z: 0.5 }]) }], color: 'red', size: 'm', isComplete: true, isPen: false, scale: 1, scaleX: 1, scaleY: 1 },
-    meta: {
-      highlightText: 'removed claim',
-      highlightedText: 'removed claim',
-      pageShapeId: 'shape:paper-page-0',
-      sourceAnchor: { anchored: true, file: 'main.tex', line: 60 },
-      sourceLines: [{ anchored: true, file: 'main.tex', line: 60, content: 'This removed claim was deleted.', highlighted: true, hlStart: 5, hlEnd: 18 }],
-    },
-  }
 
-  const { editor, shapes } = makeFakeEditor([hlWrapped, hlDeleted])
+  const first = await remapHighlights(editor as never, doc, options)
+  assert.deepEqual([first.total, first.remapped, first.unchanged, first.detached], [5, 2, 1, 0])
+  assert.deepEqual(first.placed.sort(), ['shape:garbled', 'shape:stays', 'shape:wraps'], 'a page that could not be read could hold the others')
+  assert.equal(shapes.get('shape:stays').x, at(2, 0, 20).x)
+  assert.equal(shapes.get('shape:stays').meta.sourceAnchor.line, 45)
+  const wrapped = shapes.get('shape:wraps')
+  assert.deepEqual(wrapped.meta.anchoredRects, [at(2, 2, 35), at(0, 3, 30)], 'on its letters, over two lines')
+  assert.equal(wrapped.props.segments.length, 2)
+  assert.equal(wrapped.meta.letters[0].ink, 'crackedbucket')
+  assert.equal(shapes.get('shape:garbled').meta.sourceDetached, false, 'its words are right there, though the source match failed')
+  assert.equal(shapes.get('shape:skipped').meta.letters, undefined)
 
-  const mockFetch = (async (_url: string, init?: RequestInit) => {
-    const req = JSON.parse(String(init?.body || '{}'))
-    assert.equal(req.highlights.length, 2, 'batches both LaTeX highlights in one call')
-    return {
-      ok: true,
-      json: async () => ({
-        ok: true,
-        results: [
-          {
-            id: hlWrapped.id,
-            status: 'resolved',
-            file: 'main.tex',
-            startLine: 45,
-            endLine: 45,
-            page: 1,
-            pdfSpans: [
-              { page: 1, line: 45, xStart: 400, xEnd: 460, y: 200, h: 10 },
-              { page: 1, line: 45, xStart: 72, xEnd: 132, y: 214, h: 10 },
-            ],
-            sourceLines: [
-              { anchored: true, file: 'main.tex', line: 45, content: 'After a half-line insertion, Theorem 3 holds immediately.', highlighted: true, hlStart: 29, hlEnd: 44 },
-            ],
-          },
-          { id: hlDeleted.id, status: 'detached' },
-        ],
-      }),
-    }
-  }) as unknown as typeof fetch
+  secondPage = page('so the harvest is in')
+  const second = await remapHighlights(editor as never, doc, options)
+  assert.deepEqual([second.remapped, second.unchanged, second.detached], [1, 3, 1])
+  assert.equal(second.placed.length, 5)
+  assert.deepEqual(shapes.get('shape:elsewhere').meta.anchoredRects, [at(2, 0, 35, 1)])
+  assert.equal(shapes.get('shape:elsewhere').meta.pageShapeId, 'shape:paper-page-1')
+  const gone = shapes.get('shape:gone')
+  assert.deepEqual([gone.x, gone.meta.sourceDetached], [at(0, 1, 70).x, true])
 
-  const res = await remapHighlights(editor as never, doc, { fetchImpl: mockFetch, serverBase: 'https://example.test' })
-  assert.equal(res.remapped, 1)
-  assert.equal(res.detached, 1)
-
-  const w = shapes.get(hlWrapped.id)
-  assert.equal(w.props.segments.length, 2, 'LaTeX highlight wrapped into 2 segments across line break')
-  assert.equal(w.x, 144, 'origin X = min(72 + 72, 400 + 72) = 144')
-  assert.equal(w.meta.sourceLines[0].line, 45)
-  assert.equal(w.meta.sourceAnchor.line, 45)
-  assert.equal(w.meta.sourceDetached, false)
-
-  const d = shapes.get(hlDeleted.id)
-  assert.equal(d.x, 150, 'deleted LaTeX highlight stays stationary')
-  assert.equal(d.y, 400)
-  assert.equal(d.meta.sourceDetached, true)
+  const failed = await remapHighlights(editor as never, doc, { ...options, fetchImpl: (async () => ({ ok: false, status: 503 })) as unknown as typeof fetch })
+  assert.deepEqual(failed.placed, [])
 })
 
 test('createSvgDocumentLayout preserves 72pt dvisvgm viewBoxOffset for LaTeX with pageSizes, and 0 for PDF', async () => {

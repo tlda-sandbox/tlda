@@ -33,6 +33,8 @@ import type { TargetInfo } from './loaders/types'
 import { log } from './logger'
 import { anchoredSourceLocation, normalizeSourceFile, sourceLineMetaFromRankerLine, type SourceLineMeta } from './sourceLocation'
 import { mergeVisualLineRects } from './highlightRemap'
+import { lettersUnder } from './paperLetters'
+import { getSvgText } from './stores/svgTextStore'
 import { commentingOn, showHighlightComments } from './highlightVoice'
 import { highlightComments } from './highlightCards'
 import { canDictateHighlight } from './voice.mjs'
@@ -383,6 +385,9 @@ function _snapHighlighterToText(editor: Editor, shapeId: string, projectName?: s
       h: r.h / scaleY,
     })))
 
+    const pageText = getSvgText(pageShape.id)
+    const letters = pageText ? lettersUnder(pageText, lines, glowRects) : null
+
     const current = editor.getShape(shape.id)
     if (!current || current.type !== 'highlight' || shape.type !== 'highlight' ||
         shape.x !== current.x || shape.y !== current.y || shape.rotation !== current.rotation ||
@@ -400,6 +405,7 @@ function _snapHighlighterToText(editor: Editor, shapeId: string, projectName?: s
         sourceLines,
         ...(derivedAnchor ? { sourceAnchor: derivedAnchor } : {}),
         ...(anchoredRects.length > 0 ? { anchoredRects } : {}),
+        ...(letters ? { letters } : {}),
         pageShapeId: pageShape.id,
         glowRects,
         glowColor: hlColor,
