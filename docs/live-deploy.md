@@ -61,8 +61,8 @@ stays settled.
   Lean have to stay lined up, and marks have to stay on their text. Settings
   have to stay the way they were left. What you dictate has to reach the message.
   The agents panel has to keep its order and its form has to be usable. Scrolling
-  and pinching have to move what is under the pointer or fingers. The front page
-  and a paper in the notebook have to do what they do in a document. No words may
+  and pinching have to move what is under the pointer or fingers. The front page,
+  a paper in the notebook and a page in Classroom have to do what they do in tlda. No words may
   be lost when a person and an agent edit the same paper.
 
   Push only if it exits 0 and ends with "Nothing here blocks the release." A

@@ -34,10 +34,11 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `scroll-under-pointer.mjs` | `scroll`: scrolling, pinching, a mouse's side buttons and fingers move what is under them, as far as they go. Runs in Chromium at every size, because the test WebKit can't be given fingers. |
 | `front-page.mjs` | `front`: chat, dictation and settings pass the same steps on the front page, the list of projects, as in a document. |
 | `notebook.mjs` | `notebook`: a paper published as the notebook's static pages can be read, marked and scrolled, and its Lean behaves, as in tlda. |
+| `classroom.mjs` | `classroom`: a student's marks stay on a homework page and a deck, which scroll and pinch as in tlda. Handing in and marking are not covered. |
 | `no-writing-lost.mjs` | `writing`: a person and an agent edit one paper, and every word arrives. |
 | `try.mjs` | Runs your own script instead of the checks; see below. |
 
-Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,marks,settings,voice,agents,scroll,front,notebook,writing`, `--screens laptop,ipad,iphone`,
+Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,marks,settings,voice,agents,scroll,front,notebook,classroom,writing`, `--screens laptop,ipad,iphone`,
 `--settings changed,standard`, `--only <words in a step's name>`, `--runs N`,
 `--together N`.
 Recordings and screenshots of failures go to `.scratch/release-checks/`.
