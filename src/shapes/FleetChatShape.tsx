@@ -4638,7 +4638,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
   const followChatLink = useCallback((pressed: HTMLElement) => {
     const showError = (message: string) => { addToast({ title: message, severity: 'error' }) }
     const beside = shapeContainerRef.current
-    return followLink(pressed, {
+    const actions: ChatLinkActions = {
       openPage: link => { openChatPlaceLink(editor, link.element, beside, showError) },
       // A link to a page of the project being read moves this reader there.
       goToProjectPlace: link => openProjectPageLink(editor, link, doc, showError),
@@ -4657,7 +4657,8 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
       openAgentMode,
       showReference: followRecognizedReference,
       ...links,
-    })
+    }
+    return followLink(pressed, actions)
   }, [addToast, doc, editor, followRecognizedReference, links, openAgentMode, openMarkdownChipFromTarget, openTask, showAnnotationChip])
   // The drag handlers stay attached while a document loads or changes.
   const followChatLinkRef = useRef(followChatLink)

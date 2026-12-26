@@ -54,6 +54,7 @@ import { FleetSearchResultsView, noteSearchPressStart, searchPressVerified, visi
 import { usePillDrag as useCanonicalPillDrag } from './FleetAgentsShape'
 import { ProjectContext } from '../PanelContext'
 import { openChatPlaceLink, openChatMarkdownColumn, openMarkdownChipFromTarget } from './fleet-chat-markdown-open'
+import { followLink } from '../tlda-ui/chatLinks'
 import { useProjectPreambleMacros } from '../fleet/useProjectPreambleMacros'
 import { subscribePref } from '../preferences'
 import { readabilityStyleVars } from '../readabilityProfile'
@@ -358,29 +359,36 @@ function FleetSearchInner({ shape, expandedRows }: { shape: any; expandedRows: S
   const docCtx = useContext(ProjectContext)
   const handleResultClick = useCallback((e: React.MouseEvent) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-    if ((e.target as HTMLElement).closest('.fleet-search-result-conversation')
-      && openChatPlaceLink(editor, e.target as HTMLElement, containerRef.current, message => addToast({ title: message, severity: 'error' }))) {
-      e.preventDefault()
-      e.stopPropagation()
-      return
-    }
-    openMarkdownChipFromTarget({
-      target: e.target as HTMLElement,
-      stopPropagation: () => { e.preventDefault(); e.stopPropagation() },
-      openMarkdownColumn: (title, sourceEl, source) => openChatMarkdownColumn({
-        editor,
-        sourceShapeId: shape.id,
-        title,
-        sourceEl,
-        placementEl: containerRef.current,
-        sourcePath: source?.path,
-        sourceUrl: source?.url,
-        projectName: docCtx?.projectName ?? null,
-        logPrefix: 'fleet-search',
-        showError: (message) => addToast({ title: message, severity: 'error' }),
+    const pressed = e.target as HTMLElement
+    const showError = (message: string) => { addToast({ title: message, severity: 'error' }) }
+    // Search opens Markdown files, and document pages named in a conversation.
+    // Any other link in a result is left to the browser.
+    const inConversation = pressed.closest('.fleet-search-result-conversation')
+    const followed = followLink(pressed, {
+      openPage: inConversation
+        ? link => { openChatPlaceLink(editor, link.element, containerRef.current, showError) }
+        : undefined,
+      openFile: target => openMarkdownChipFromTarget({
+        target,
+        stopPropagation: () => {},
+        openMarkdownColumn: (title, sourceEl, source) => openChatMarkdownColumn({
+          editor,
+          sourceShapeId: shape.id,
+          title,
+          sourceEl,
+          placementEl: containerRef.current,
+          sourcePath: source?.path,
+          sourceUrl: source?.url,
+          projectName: docCtx?.projectName ?? null,
+          logPrefix: 'fleet-search',
+          showError,
+        }),
+        showError,
       }),
-      showError: (message) => addToast({ title: message, severity: 'error' }),
     })
+    if (followed !== 'opened') return
+    e.preventDefault()
+    e.stopPropagation()
   }, [addToast, docCtx?.projectName, editor, shape.id])
   const preambleMacros = useProjectPreambleMacros(docCtx?.projectName)
   const ctx = useMemo(() => makeChatCtx(agents, tasks, preambleMacros), [agents, tasks, preambleMacros])

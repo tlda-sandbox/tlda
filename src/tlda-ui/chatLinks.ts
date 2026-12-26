@@ -62,14 +62,17 @@ export function chatRecordReference(target: HTMLElement) {
 /**
  * What a frontend does for each kind of link. The ones that return a boolean
  * say whether the link was theirs to open; if not, the next kind is tried.
+ * A frontend that does not open some kind leaves its action out.
  */
 export type ChatLinkActions = {
   openPage(link: ChatPlaceLink): void
   /** A link to a page or an item of the project open here. */
   goToProjectPlace(link: HTMLAnchorElement): boolean
+  /** False for a link that is not an outline, which then opens in a tab. Left out, both are the browser's. */
   openOutline(href: string): boolean
   showAnnotation(chip: HTMLElement): void
   openFile(target: HTMLElement): boolean
+  /** Left out, a shared message does not take its click either. */
   openTask(taskId: string, element: HTMLElement): void
   openAgent(agentId: string): void
   /** The glyph on an agent's name that shows and changes its mode. */
@@ -82,29 +85,29 @@ export type ChatLinkActions = {
  * Follow whatever link is under `target`. Null when there is none; 'browser'
  * when the browser should open it from its own click.
  */
-export function followLink(target: HTMLElement, actions: ChatLinkActions): 'opened' | 'browser' | null {
-  const place = chatPlaceLink(target)
-  if (place) {
+export function followLink(target: HTMLElement, actions: Partial<ChatLinkActions>): 'opened' | 'browser' | null {
+  const place = actions.openPage ? chatPlaceLink(target) : null
+  if (place && actions.openPage) {
     actions.openPage(place)
     return 'opened'
   }
   const anchor = target.closest<HTMLAnchorElement>('a[href]')
-  if (anchor && actions.goToProjectPlace(anchor)) return 'opened'
+  if (anchor && actions.goToProjectPlace?.(anchor)) return 'opened'
   const link = target.closest<HTMLAnchorElement>('.chat-link')
-  if (link?.href) {
+  if (link?.href && actions.openOutline) {
     if (actions.openOutline(link.href)) return 'opened'
     // Safari can refuse a tab opened as the finger lifts. The browser's own
     // click on the link then opens it.
     return window.open(link.href, '_blank') ? 'opened' : 'browser'
   }
   const annotation = target.closest<HTMLElement>('.ref-chip-annotation')
-  if (annotation) {
+  if (annotation && actions.showAnnotation) {
     actions.showAnnotation(annotation)
     return 'opened'
   }
-  if (target.closest(CHAT_FILE_SELECTOR) && actions.openFile(target)) return 'opened'
+  if (target.closest(CHAT_FILE_SELECTOR) && actions.openFile?.(target)) return 'opened'
   const record = chatRecordReference(target)
-  if (record) {
+  if (record && actions.openTask) {
     // A shared message opens only when it is dragged out. Its click is still
     // taken, so nothing behind it responds.
     if (record.pillType === 'task') actions.openTask(record.value, record.element)
@@ -113,10 +116,15 @@ export function followLink(target: HTMLElement, actions: ChatLinkActions): 'open
   const agentId = target.closest<HTMLElement>('.agent-nick[data-agent-id]')?.dataset.agentId
   if (agentId) {
     const glyph = target.closest<HTMLElement>('.agent-mode-glyph')
-    if (glyph) actions.openAgentMode(agentId, glyph)
-    else actions.openAgent(agentId)
-    return 'opened'
+    if (glyph && actions.openAgentMode) {
+      actions.openAgentMode(agentId, glyph)
+      return 'opened'
+    }
+    if (!glyph && actions.openAgent) {
+      actions.openAgent(agentId)
+      return 'opened'
+    }
   }
   const reference = target.closest<HTMLElement>('.doc-link')
-  return reference && actions.showReference(reference) ? 'opened' : null
+  return reference && actions.showReference?.(reference) ? 'opened' : null
 }
