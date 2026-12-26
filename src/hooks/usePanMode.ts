@@ -3,13 +3,14 @@
  *
  * When active:
  *   - Mouse movement over canvas: pans the camera in 2D without clicking
- *   - Mouse movement over chat (.fleet-chat-log): scrolls the chat container
+ *   - Mouse movement over a panel: scrolls what scrolls there, or does nothing;
+ *     the document behind it stays where it is (scrollUnderPointer.ts)
  *   - Cursor changes to 'grab' (via body.tlda-pan-mode CSS class)
  *
  * Edge-zone continuous scroll/pan (RTS-style):
- *   - Chat top/bottom edge (EDGE_ZONE_PX): continuous chat scroll while cursor stays
+ *   - Top/bottom edge of what scrolls in a panel: it goes on scrolling while cursor stays
  *   - Viewport edges (EDGE_ZONE_PX): continuous canvas pan while cursor stays
- *   - Hit-test priority: chat zone wins over canvas zone
+ *   - Over a panel the canvas never pans, even at the edge of the viewport
  *   - Speed: shaped by the shared response-curve pref (same curve as foot cursor)
  *   - No visual affordance (invisible by design)
  *
@@ -30,11 +31,10 @@ import type { Editor } from 'tldraw'
 import { buildLookup } from '../curveEditor'
 import { getPref, subscribePref } from '../preferences'
 import { createSoftAxisGains } from '../softAxisGains'
-
-const CHAT_SCROLL_SENSITIVITY = 1.0
+import { panelUnder, scrollerUnder } from '../scrollUnderPointer'
 
 const EDGE_ZONE_PX = 40
-const CHAT_MAX_SPEED = 2000    // chat scroll px/s at the very edge
+const PANEL_MAX_SPEED = 2000   // panel scroll px/s at the very edge
 const CANVAS_MAX_SPEED = 2500  // canvas pan screen-px/s at the very edge
 
 // Module-level so event handlers always see current value without closure staleness
@@ -75,41 +75,24 @@ export function usePanMode(editorRef: RefObject<Editor | null>) {
       if (pos && dt > 0) {
         const curveFn = curveRef.current
 
-        // A viewer can cover both the chat and the edge of the paper.
+        const target = document.elementFromPoint(pos.x, pos.y)
+        const panel = panelUnder(target)
+        // A viewer can cover both a panel and the edge of the paper.
         // Neither should move while the reader explores the viewer.
-        if (document.elementFromPoint(pos.x, pos.y)?.closest('.annotation-viewer')) {
-          edgeRafId = requestAnimationFrame(edgeTick)
-          return
-        }
-
-        // --- 1. Chat edge zones (innermost wins) ---
-        let handledByChat = false
-        const chatLogs = document.querySelectorAll('.fleet-chat-log')
-        for (const el of chatLogs) {
-          const rect = el.getBoundingClientRect()
-          // Must be horizontally within the chat container
-          if (pos.x < rect.left || pos.x > rect.right) continue
-          // Must be vertically within the chat container
-          if (pos.y < rect.top || pos.y > rect.bottom) continue
-
-          const relY = pos.y - rect.top
-          const h = rect.height
-          let velocity = 0
-          if (relY < EDGE_ZONE_PX) {
-            // Top zone: scroll up (see older messages, scrollTop decreases)
-            velocity = -curveFn(1 - relY / EDGE_ZONE_PX) * CHAT_MAX_SPEED
-          } else if (relY > h - EDGE_ZONE_PX) {
-            // Bottom zone: scroll down (see newer messages, scrollTop increases)
-            velocity = curveFn(1 - (h - relY) / EDGE_ZONE_PX) * CHAT_MAX_SPEED
+        if (target?.closest('.annotation-viewer')) {
+          // Nothing: it moves only with the mouse.
+        } else if (target && panel) {
+          for (const way of [-1, 1]) {
+            const scroller = scrollerUnder(target, panel, way)
+            if (!scroller) continue
+            const rect = scroller.getBoundingClientRect()
+            // In a short list the two zones must leave some middle to rest in.
+            const zone = Math.min(EDGE_ZONE_PX, rect.height / 4)
+            const toEdge = way < 0 ? pos.y - rect.top : rect.bottom - pos.y
+            if (toEdge < 0 || toEdge >= zone) continue
+            scroller.scrollTop += way * curveFn(1 - toEdge / zone) * PANEL_MAX_SPEED * dt
           }
-          if (velocity !== 0) {
-            (el as HTMLElement).scrollTop += velocity * dt
-            handledByChat = true
-          }
-        }
-
-        // --- 2. Canvas viewport edges (if not handled by a chat zone) ---
-        if (!handledByChat) {
+        } else {
           const editor = editorRef.current
           if (editor) {
             const W = window.innerWidth
@@ -202,11 +185,14 @@ export function usePanMode(editorRef: RefObject<Editor | null>) {
       const dy = e.clientY - last.y
       if (dx === 0 && dy === 0) return
 
-      // Check if cursor is over a chat scroll container
       const target = e.target instanceof Element ? e.target : null
-      const chatLog = target?.closest('.fleet-chat-log') as HTMLElement | null
-      if (chatLog) {
-        chatLog.scrollTop += dy * CHAT_SCROLL_SENSITIVITY
+      const viewer = target?.closest('.annotation-viewer')
+      const panel = viewer ? null : panelUnder(target)
+      // A document viewer in a panel moves both ways, like the floating one.
+      const clip = panel?.matches('.fleet-docview') ? target?.closest('.fleet-docview .clip-panel') : null
+      if (target && panel && !clip) {
+        const scroller = scrollerUnder(target, panel, dy)
+        if (scroller) scroller.scrollTop += dy
         return
       }
 
@@ -214,10 +200,9 @@ export function usePanMode(editorRef: RefObject<Editor | null>) {
       const panDx = dx * gx
       const panDy = dy * gy
 
-      const viewer = target?.closest('.annotation-viewer')
-      if (viewer) {
-        const panel = target?.closest('.clip-panel.annotation-viewer-clip')
-        panel?.dispatchEvent(new CustomEvent('tlda-clip-pan', { detail: { dx: panDx, dy: panDy } }))
+      if (viewer || clip) {
+        const shown = clip ?? target?.closest('.clip-panel.annotation-viewer-clip')
+        shown?.dispatchEvent(new CustomEvent('tlda-clip-pan', { detail: { dx: panDx, dy: panDy } }))
         return
       }
 
