@@ -1799,50 +1799,14 @@ export function FleetHUD({
     return () => window.removeEventListener('keydown', onKeyDownCapture, true)
   }, [expanded, mainEditor])
 
-  // Toggle .hud-layout-active on the wrap div when fleet shapes are selected
-  // in the HUD editor. This enables pointer-events on .tl-canvas so drag-box
-  // select works — but ONLY when the user has already clicked ⊞ to enter layout
-  // mode. Normal browsing (nothing selected) keeps the canvas pointer-events: none
-  // so empty-area clicks pass through to the main canvas as always.
+  // Leave layout mode, and drop the selected panel's outline, when the panels close.
   useEffect(() => {
     if (!expanded) return
-    const el = hudRef.current
-    if (!el) return
-
-    // HACK: Safety valve — if pointer-events:none was restored mid-drag
-    // (e.g. class removed by a React re-render), TLDraw never sees pointerup
-    // and stays stuck in brushing/pointing_canvas with isPointing=true.
-    // On any window pointerup, if the overlay editor is still "pointing" AND
-    // the canvas is blocked (pointer-events:none), force-dispatch pointer_up.
-    // Guard: if the canvas is pointer-events:auto (hud-layout-active), TLDraw
-    // will receive the native pointerup itself — dispatching here causes a
-    // double pointer_up that fires selectOnCanvasPointerUp in idle state,
-    // clearing the brush selection immediately after it completes.
-    const onWindowPointerUp = (e: PointerEvent) => {
-      const editor = overlayEditorRef.current
-      if (!editor) return
-      if (!editor.inputs.isPointing) return
-      const target = e.target instanceof Element ? e.target : null
-      const canvas = target?.closest('.tl-canvas.fleet-hud')
-        ?? el.querySelector(el.dataset.activeMargin === 'right' ? '.tl-canvas.fleet-hud-right' : '.tl-canvas.fleet-hud')
-      if (canvas && getComputedStyle(canvas).pointerEvents !== 'none') return
-      const releasingViewport = canvas?.closest<HTMLElement>('.clip-panel-fullvp')?.dataset.viewportId
-      editor.dispatch({
-        type: 'pointer', name: 'pointer_up', target: 'canvas',
-        viewportId: releasingViewport,
-        pointerId: e.pointerId, point: { x: e.clientX, y: e.clientY, z: 0.5 },
-        shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.ctrlKey,
-        metaKey: e.metaKey, button: e.button, buttons: e.buttons,
-      } as any)
-    }
-    window.addEventListener('pointerup', onWindowPointerUp, true)
-
     return () => {
-      window.removeEventListener('pointerup', onWindowPointerUp, true)
       exitFleetLayoutMode()
       document.body.classList.remove('fleet-hud-fleet-selected')
     }
-  }, [expanded, reconcileLayoutActive])
+  }, [expanded])
 
   useEffect(() => {
     if (!expanded) return
