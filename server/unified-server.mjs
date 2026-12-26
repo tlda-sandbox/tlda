@@ -12957,9 +12957,9 @@ async function dispatchFleetWsMessage(ws, msg) {
             // Blocks carry their own exact agent list per time range, so the
             // query is that disjunction. `agentIds` remains for the callers that
             // still hand a flat set.
-            queryPage: ({ before, beforeId, blocks, agentIds, limit }) =>
+            queryPage: ({ before, beforeId, blocks, agentIds, limit, viewer }) =>
               blocks?.length
-                ? fleetSearchStore.queryChatHistoryBlocks({ blocks, before, beforeId, limit, order: 'desc', continuation: true, _requestContext })
+                ? fleetSearchStore.queryChatHistoryBlocks({ blocks, before, beforeId, limit, order: 'desc', continuation: true, viewer, _requestContext })
                 : fleetSearchStore.queryChatHistory({ before, agents: agentIds || [], limit, order: 'desc', _requestContext }),
           }).then(result => {
             // One line per slow subscription read, beside its per-pass request
