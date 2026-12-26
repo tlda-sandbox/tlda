@@ -104,6 +104,8 @@ async function setupStraddleDomHarness(initialZoom = 1) {
   let zoom = initialZoom
   let rowObserverCb: ResizeObserverCallback | null = null
   const observedRows = new Set<Element>()
+  let reporting = false
+  const watchedDuringReport: string[] = []
 
   class ControlledResizeObserver {
     cb: ResizeObserverCallback
@@ -112,6 +114,7 @@ async function setupStraddleDomHarness(initialZoom = 1) {
       if (el.hasAttribute('data-chat-item-key')) {
         rowObserverCb = this.cb
         observedRows.add(el)
+        if (reporting) watchedDuringReport.push(el.getAttribute('data-chat-item-key')!)
       }
     }
     unobserve(el: Element) { observedRows.delete(el) }
@@ -335,6 +338,14 @@ async function setupStraddleDomHarness(initialZoom = 1) {
   const { MessageList } = await import('../src/MessageList.tsx')
   const { ChatMessageRow } = await import('../src/shapes/FleetChatShape.tsx')
 
+  const reportRowResize = (key: string) => {
+    const el = document.querySelector(`[data-chat-item-key="${key}"]`) as HTMLElement
+    assert.ok(rowObserverCb && el, `row ${key} must be observed`)
+    const entry = { target: el, borderBoxSize: [{ blockSize: rowCssHeight(key), inlineSize: 400 }] } as unknown as ResizeObserverEntry
+    reporting = true
+    try { rowObserverCb([entry], {} as ResizeObserver) } finally { reporting = false }
+  }
+
   return {
     dom,
     React,
@@ -355,14 +366,10 @@ async function setupStraddleDomHarness(initialZoom = 1) {
     blockHidden,
     rowSimpleHeights,
     setItems: (next: typeof currentItems) => { currentItems = next },
-    fireRowResize: async (key: string) => {
-      const el = document.querySelector(`[data-chat-item-key="${key}"]`) as HTMLElement
-      assert.ok(rowObserverCb && el, `row ${key} must be observed`)
-      const h = rowCssHeight(key)
-      await act(async () => {
-        rowObserverCb!([{ target: el, borderBoxSize: [{ blockSize: h, inlineSize: 400 }] } as unknown as ResizeObserverEntry], {} as ResizeObserver)
-      })
-    },
+    reportRowResize,
+    fireRowResize: async (key: string) => { await act(async () => reportRowResize(key)) },
+    watchedDuringReport: () => watchedDuringReport,
+    isWatched: (key: string) => observedRows.has(document.querySelector(`[data-chat-item-key="${key}"]`)!),
     readModelTop: () => {
       const scroller = scrollerEl()!
       return scroller.scrollTop - sliceTranslateY()
@@ -1134,6 +1141,39 @@ for (const [name, height] of [['a large', 40], ['a small', 340]] as const) {
     }
   })
 }
+
+test('folding a card taller than the drawn rows draws the ones above it before the paint', async () => {
+  const h = await setupStraddleDomHarness()
+  const root = h.createRoot(document.getElementById('root')!)
+  const listRef = h.createRef<{ scrollToTail: () => void }>()
+  const items = Array.from({ length: 13 }, (_, i) => ({ key: `m${i}` }))
+  for (const item of items) h.rowSimpleHeights.set(item.key, 120)
+  h.rowSimpleHeights.set('m11', 3000)
+  h.setItems(items)
+  await h.act(async () => root.render(h.createElement(h.MessageList, {
+    ref: listRef, items, resetKey: 'tall-fold', renderItem: (item: { key: string }) => item.key,
+  })))
+  await h.act(async () => listRef.current!.scrollToTail())
+  const drawn = () => [...document.querySelectorAll('[data-chat-item-key]')].map(row => row.getAttribute('data-chat-item-key'))
+  try {
+    assert.deepEqual(drawn(), ['m11', 'm12'], 'the card fills everything that is drawn')
+    let before: (string | null)[] = []
+    await h.act(async () => {
+      h.rowSimpleHeights.set('m11', 40)
+      // The browser paints as soon as the size report returns.
+      h.reportRowResize('m11')
+      before = drawn()
+    })
+    const top = document.querySelector(`[data-chat-item-key="${before[0]}"]`)!.getBoundingClientRect().top
+    assert.ok(top <= 0, `the first drawn row starts ${top} px down the panel`)
+    assert.equal(document.querySelector('[data-chat-item-key="m12"]')!.getBoundingClientRect().bottom, h.VIEWPORT_H)
+    assert.deepEqual(h.watchedDuringReport(), [], 'a row is not watched from inside the size report')
+    await h.act(async () => { await new Promise(resolve => setTimeout(resolve, 40)) })
+    assert.deepEqual(drawn().filter(key => !h.isWatched(key!)), [], 'and every drawn row is watched after it')
+  } finally {
+    await h.cleanup(root)
+  }
+})
 
 test('collapsing a card with the last line still below the panel holds the reader\'s place', async () => {
   const h = await setupStraddleDomHarness()
