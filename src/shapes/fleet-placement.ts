@@ -3,12 +3,15 @@ import { getFleetNudgeStrengthPx, getLayoutReadabilityTokens } from '../readabil
 import { fleetDocumentEdges } from '../overlays/fleet-hud-margins'
 import { getRegisteredViewportLayer } from '../wm/editor-wm'
 import { FLEET_HUD_RIGHT_VIEWPORT_ID, FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
+import { isFleetHudHidden } from '../wm/fleet-hud-state'
 import { pagePointToClient } from '../wm/viewport-coordinates'
 import { documentPageFlowAxis, getDocumentPageBounds } from './fleet-layout-context'
+import { CANONICAL_FLOW_LEAD, laneDy } from './fleet-layout-geometry'
 import { currentVisibleViewportSize, fitPanelOpening, FLEET_HUD_DEFAULT_TOP_PAD_PX, FLEET_HUD_VIEWPORT_FRAME_TOP_PX } from './fleet-layout-sizing'
 import { fleetLayoutMarginSide, type FleetMarginSide } from './fleet-layout-wrap'
 import { spatialDeckStripInView } from './document-pages'
 import { isMyFleetShape } from './fleet-ownership'
+import { getDeviceId, getHumanId } from '../fleet/fleet-data.mjs'
 
 export type PanelRect = { x: number; y: number; w: number; h: number }
 type Point = { x: number; y: number }
@@ -45,8 +48,7 @@ export function panelPreview(editor: Editor, pointer: Point, { w, h }: Pick<Pane
   return fitPanelOpening(pointer, free, hudPanels(editor, origins), gap, getFleetNudgeStrengthPx(), top, top + totalH)
 }
 
-export function hudPlacement(editor: Editor) {
-  const origins = hudOrigins(editor)
+export function hudPlacement(editor: Editor, origins = hudOrigins(editor)) {
   if (!origins || documentPageFlowAxis(editor) !== 'y' || spatialDeckStripInView(editor)) return null
   const bounds = getDocumentPageBounds(editor)
   const scene = bounds && fleetDocumentEdges(editor, bounds)
@@ -73,6 +75,31 @@ export function panelPosition(view: HudPlacement, rect: PanelRect, side?: FleetM
 export const HUD_PLACEMENT_EVENT = 'fleet-hud-placement'
 export function rememberHudPlacement(editor: Editor, view: HudPlacement) {
   window.dispatchEvent(new CustomEvent(HUD_PLACEMENT_EVENT, { detail: { editor, view } }))
+}
+
+/** Panels are on, but there are none yet, so the HUD has no camera to place one by. */
+export function isFirstPanel(editor: Editor) {
+  return !isFleetHudHidden() && !hudOrigins(editor) && !!getDocumentPageBounds(editor)
+    && !editor.getCurrentPageShapes().some(isMyFleetShape)
+}
+
+// The first panel starts the HUD, which would otherwise open at its default
+// place, above a deck or beside a paper, and not where the panel was put. So
+// the panel goes in this owner's lane, as a layout does, and the HUD is told to
+// draw that spot at `rect`.
+export const HUD_FIRST_PANEL_EVENT = 'fleet-hud-first-panel'
+export type HudFirstPanel = { editor: Editor; origin: Point; view: HudPlacement | null }
+export function placeFirstPanel(editor: Editor, rect: PanelRect) {
+  const bounds = isFirstPanel(editor) ? getDocumentPageBounds(editor) : null
+  if (!bounds) return null
+  const page = {
+    x: bounds.minLeft,
+    y: bounds.minTop - CANONICAL_FLOW_LEAD + laneDy(editor, getHumanId() || '', getDeviceId() || ''),
+  }
+  const origin = { x: rect.x - page.x, y: rect.y - page.y }
+  const view = hudPlacement(editor, { left: origin, right: origin })
+  window.dispatchEvent(new CustomEvent<HudFirstPanel>(HUD_FIRST_PANEL_EVENT, { detail: { editor, origin, view } }))
+  return view ? panelPosition(view, rect) : { ...page, meta: {} }
 }
 
 export function finishHudMove(editor: Editor, ids: readonly string[]) {

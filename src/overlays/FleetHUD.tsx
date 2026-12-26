@@ -52,7 +52,7 @@ import {
 } from './fleet-hud-anchor'
 import { fleetHudMarginScene } from './fleet-hud-margins'
 import { fleetLayoutMarginSide, type FleetMargins } from '../shapes/fleet-layout-wrap'
-import { finishHudMove, HUD_PLACEMENT_EVENT, type HudPlacement } from '../shapes/fleet-placement'
+import { finishHudMove, HUD_FIRST_PANEL_EVENT, HUD_PLACEMENT_EVENT, type HudFirstPanel, type HudPlacement } from '../shapes/fleet-placement'
 import { getPaperLeanSections, getVisiblePaperLeanSections, subscribePaperLeanVisibility } from '../paperLeanVisibility'
 
 function twoMarginHud(editor: Editor): boolean {
@@ -932,6 +932,20 @@ export function FleetHUD({
     window.addEventListener(HUD_PLACEMENT_EVENT, place)
     return () => window.removeEventListener(HUD_PLACEMENT_EVENT, place)
   }, [expanded, mainEditor])
+  useLayoutEffect(() => {
+    if (!expanded) return
+    const placeFirst = (event: Event) => {
+      const { editor, origin, view } = (event as CustomEvent<HudFirstPanel>).detail
+      if (editor !== mainEditor) return
+      const offsets = view && { left: origin.x - view.edges.left, right: origin.x - view.edges.right }
+      hudAnchorPositionedRef.current = true
+      userPannedRef.current = true
+      applyHudAnchor({ panOffset: origin.x, cameraY: origin.y }, { syncViewport: false, storedMargins: offsets })
+      saveAnchorOffsets(mainEditor, origin.x, origin.y, fleetHudLayoutAxis(mainEditor), offsets ?? undefined)
+    }
+    window.addEventListener(HUD_FIRST_PANEL_EVENT, placeFirst)
+    return () => window.removeEventListener(HUD_FIRST_PANEL_EVENT, placeFirst)
+  }, [applyHudAnchor, expanded, mainEditor])
   const persistMarginPlacement = useCallback((ids: string[]) => finishHudMove(mainEditor, ids), [mainEditor])
 
   const resetFleetBoundsTracker = useCallback((): ClipBounds | null => {
