@@ -30,10 +30,11 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `marks-stay-on-text.mjs` | `marks`: highlights, margin marks and sticky notes stay with their text when it moves, also when nobody was looking. |
 | `settings-stay-put.mjs` | `settings`: text size, theme and how new chats start stay the way you left them, whatever another device does. |
 | `dictation.mjs` | `voice`: what you say goes into the message you're writing, all of it, once and in order. |
+| `agents-panel.mjs` | `agents`: the agents panel lists everybody, keeps its order, shows who was just active, and its form for starting an agent can be used. Names cut short are a known fault. |
 | `no-writing-lost.mjs` | `writing`: a person and an agent edit one paper, and every word arrives. |
 | `try.mjs` | Runs your own script instead of the checks; see below. |
 
-Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,marks,settings,voice,writing`, `--screens laptop,ipad,iphone`,
+Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,marks,settings,voice,agents,writing`, `--screens laptop,ipad,iphone`,
 `--settings changed,standard`, `--only <words in a step's name>`, `--runs N`,
 `--together N`.
 Recordings and screenshots of failures go to `.scratch/release-checks/`.
