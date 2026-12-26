@@ -55,13 +55,15 @@ async function openNetwork(port, target) {
 
 export async function startCopy({ appDir, dir, natsServer = 'nats-server', withDaemon = false }) {
   const configDir = join(dir, 'config')
-  for (const sub of ['config', 'projects', 'uploads', 'home']) mkdirSync(join(dir, sub), { recursive: true })
+  for (const sub of ['config', 'projects', 'uploads', 'home', 'tmp']) mkdirSync(join(dir, sub), { recursive: true })
   const [port, brokerPort, brokerWsPort, browserPort] = await unusedPorts(4)
   const origin = `http://127.0.0.1:${port}`
   const browserOrigin = `http://127.0.0.1:${browserPort}`
   // Built from nothing, so no setting or credential of the caller reaches it.
+  // Its temporary folder is its own too: the app names a build's folder after the
+  // project and the millisecond, so copies sharing one could share a build.
   const env = {
-    PATH: process.env.PATH, ...(process.env.TEXMFHOME ? { TEXMFHOME: process.env.TEXMFHOME } : {}), LANG: 'C.UTF-8', HOME: join(dir, 'home'), TMPDIR: process.env.TMPDIR || '/tmp',
+    PATH: process.env.PATH, ...(process.env.TEXMFHOME ? { TEXMFHOME: process.env.TEXMFHOME } : {}), LANG: 'C.UTF-8', HOME: join(dir, 'home'), TMPDIR: join(dir, 'tmp'),
     TLDA_CONFIG_DIR: configDir, TLDA_FLEET_DB: join(configDir, 'fleet.db'),
     PROJECTS_DIR: join(dir, 'projects'), TLDA_UPLOAD_DIR: join(dir, 'uploads'),
     HOST: '127.0.0.1', PORT: String(port),
