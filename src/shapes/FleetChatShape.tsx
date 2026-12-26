@@ -60,7 +60,7 @@ import { previewPaperPlace } from '../paperPlacePreview'
 // of this file tears down every subscription, and a remount whose tail goes
 // BACKWARDS is exactly what that would look like.
 import { noteFollowTransition, notePanelPaint, notePanelTail } from '../fleet/chat-freeze-probe.mjs'
-import { chatHistoryBoundary, chatHistoryContinuationVersion, subscribeChat, subscribeChatHistoryContinuation } from '../fleet/chat-subscription.mjs'
+import { chatHistoryBoundary, chatHistoryContinuationVersion, chatHistoryStatus, subscribeChat, subscribeChatHistoryContinuation } from '../fleet/chat-subscription.mjs'
 // @ts-ignore — vanilla JS module
 import { installChatImageRetry } from '../fleet/chat-image-retry.mjs'
 // @ts-ignore — vanilla JS module
@@ -7070,6 +7070,8 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
   const isImpossibleFilter = filter.length > 0 && !filterHasMatchingAgent
   const emptyChatOnly = chatOnlyDmTraffic && !rawItems.length && !isImpossibleFilter
   const emptyState = emptyChatOnly && chatEventBufferKey ? emptyChatOnlyState(chatEventBufferKey, historyBoundary) : null
+  const emptyAfterFailedRead = !rawItems.length && !!chatEventBufferKey && filter.length > 0
+    && chatHistoryStatus(chatEventBufferKey, historyBoundary) === 'error'
 
   // Attach click/tap handlers to the chat scroll container.
   // Listener-based (not JSX prop) because the handlers need delegated access to
@@ -8192,7 +8194,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
                       ? '⚠ Filter matches no known agents'
                       : emptyState?.status === 'loading' ? 'Loading messages…'
                       : emptyState?.status === 'limit' ? 'Scroll up for older messages'
-                      : emptyState?.status === 'error' ? 'Could not load messages'
+                      : emptyAfterFailedRead ? 'Could not load messages'
                       : filter.length > 0 ? 'No messages' : 'No filter set'}
                   </div>
                 ) : item?._status ? (

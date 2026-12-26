@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fleetParticipantResolver } from '../src/fleet/participant-resolver'
-import { inboxThreadBuckets } from '../src/fleet/inbox-threads'
+import { inboxDmLabel, inboxThreadBuckets } from '../src/fleet/inbox-threads'
 
 // The inbox showed no unread count: every thread was built with `unread: 0`,
 // although the rows carry this reader's read state and opening a thread marks
@@ -69,4 +69,10 @@ test('a failed or truncated history page leaves the floor on', async () => {
   assert.equal(olderHistoryUnloaded(false, { hasMore: false, error: 'history query failed' }), true)
   assert.equal(olderHistoryUnloaded(false, { hasMore: false, truncated: true }), true)
   assert.equal(olderHistoryUnloaded(true, { reason: 'update' } as never), true, 'an update keeps it')
+})
+
+test('an opened thread asks by name, except the app itself, which is asked for by id', () => {
+  assert.equal(inboxDmLabel('fleet:chief', 'chief'), 'chief')
+  assert.equal(inboxDmLabel('fleet:nameless', undefined), 'fleet:nameless')
+  assert.equal(inboxDmLabel('fleet:tlda', 'tlda'), 'fleet:tlda')
 })
