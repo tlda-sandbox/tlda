@@ -1,11 +1,12 @@
-import { nearestMarkedLine } from './htmlSourceAnchors'
+import { htmlSourceLineWords, nearestMarkedLine } from './htmlSourceAnchors'
+import { htmlIframeElements, htmlIframeLayoutReady, onHtmlIframeLoaded } from './htmlIframeRegistry'
 import { appendToken } from './authToken'
 import {
   getIndicesBetween,
   react,
   sortByIndex,
 } from 'tldraw'
-import type { TLShapePartial, Editor, TLShape, TLShapeId, Box } from 'tldraw'
+import type { TLShapePartial, Editor, JsonObject, TLShape, TLShapeId, Box } from 'tldraw'
 import { initialCameraBounds, liveCameraBounds } from './loaders/pageLayout'
 import { PAGES_FROM } from './activeConfig'
 import { fetchDocumentManifest } from './loaders/documentFormatLoader'
@@ -52,8 +53,8 @@ import { visibleReviewEditor } from './sourceEditorJump'
 import { htmlPageReloadUrl } from './html-page-navigation-helpers'
 import { watchHtmlPageReload, remapOnLateHtmlLoad, cancelHtmlReloadWatches, type HtmlReloadWatch } from './htmlReloadWatch'
 import { reloadVisibleFirst } from './reloadVisibleFirst'
-import { FORMATS_WITH_OWN_PAGE_INFO, HTML_PAGE_FORMATS } from '../shared/document-formats.mjs'
-import { captureDeckClusterAnchorPositions, isCanvasPointInMargin, resolveAnnotationSourceAnchor, type AnnotationSourceAnchor } from './annotationSourceAnchor'
+import { FORMATS_WITH_OWN_PAGE_INFO, HTML_PAGE_FORMATS, hasSourceMapping } from '../shared/document-formats.mjs'
+import { captureDeckClusterAnchorPositions, isCanvasPointInMargin, linePlace, resolveAnnotationSourceAnchor, setShownBuild, shownBuild, type AnnotationSourceAnchor, type ResolvedAnnotationAnchor } from './annotationSourceAnchor'
 import { fetchCachedSvgPage } from './pageSvgCache'
 import { svgLoadGuard } from './svgPageFetchPolicy'
 import {
@@ -91,7 +92,11 @@ type AnnotationMeta = {
   clusterId?: string
   clusterScope?: string
   anchorCanvasX?: number
+  /** Where the anchor's line was when the mark was last placed. */
   anchorCanvasY?: number
+  /** The build it was last placed in. */
+  anchorBuild?: string
+  placeOnAnchor?: boolean
 }
 
 /** Shape types that track their anchored source line vertically on rebuild
@@ -104,12 +109,13 @@ const VERTICAL_ANCHORED_TYPES = new Set(['math-note', 'inline-doc'])
 
 /**
  * Move a note that arrived beside its page onto its anchored line, once the
- * page has drawn that line: y = line - 100, as the remap places notes. Then it
- * is an ordinary anchored note, which the remap keeps there after rebuilds.
+ * page has drawn that line: y = line - 100. Then it is an ordinary anchored
+ * note, which follows its line after a rebuild.
  */
 async function placeNoteOnAnchor(editor: Editor, shapeId: TLShape['id']) {
   const started = Date.now()
   let foundAt = 0
+  let placed = {}
   // Kept on the line while the page settles -- figures load after the text and
   // each one moves the line down -- then left to the reader.
   while (!editor.isDisposed && Date.now() - started < 30_000 && (!foundAt || Date.now() - foundAt < 15_000)) {
@@ -123,7 +129,9 @@ async function placeNoteOnAnchor(editor: Editor, shapeId: TLShape['id']) {
     const at = page && bounds ? nearestMarkedLine(page, bounds, Number(anchor.line), anchor.file) : null
     if (at) {
       if (!foundAt) foundAt = Date.now()
-      // An open note sits 100 above its line, as the remap places notes; a dot
+      const content = htmlSourceLineWords(page, at.line, anchor.file)
+      placed = { sourceAnchor: { ...anchor, line: at.line, ...(content ? { content } : {}) }, ...linePlace(editor, at.canvasY) }
+      // An open note sits 100 above its line; a dot
       // (a tag) sits on the line itself.
       const shapeProps = shape.props as { collapsed?: boolean; w?: number } | undefined
       const y = shapeProps?.collapsed ? at.canvasY + 6 : at.canvasY - 100
@@ -137,7 +145,19 @@ async function placeNoteOnAnchor(editor: Editor, shapeId: TLShape['id']) {
     await new Promise(r => setTimeout(r, 500))
   }
   const shape = editor.getShape(shapeId)
-  if (foundAt && shape) editor.updateShape({ id: shape.id, type: shape.type, meta: { ...shape.meta, placeOnAnchor: false } })
+  if (foundAt && shape) editor.updateShape({ id: shape.id, type: shape.type, meta: { ...shape.meta, ...placed, placeOnAnchor: false } })
+}
+
+/**
+ * Note where the line of a mark is, when whatever made it could not say: an
+ * agent's note on a paper arrives with only its line's number and text.
+ */
+async function recordLine(editor: Editor, document: SvgDocument, id: TLShapeId) {
+  const anchor = (editor.getShape(id)?.meta as AnnotationMeta | undefined)?.sourceAnchor
+  const line = anchor && await resolveAnnotationSourceAnchor(editor, document, anchor).catch(() => null)
+  const shape = editor.getShape(id)
+  if (!line || !line.anchored || !shape || editor.isDisposed) return
+  editor.run(() => editor.updateShape({ id, type: shape.type, meta: { ...shape.meta, ...linePlace(editor, line.canvasY) } }), { history: 'ignore' })
 }
 
 /** Notes still waiting to be placed when the document opens: they arrived while it was closed. */
@@ -148,39 +168,42 @@ function placePendingNotes(editor: Editor) {
 }
 
 /**
- * Remap vertically anchored annotations after a document reload:
- *   1. Solo notes and anchored cards (`math-note`, `inline-doc`) follow their
- *      source line vertically.
+ * Move vertically anchored annotations by however far their source line moved:
+ *   1. Solo notes and anchored cards (`math-note`, `inline-doc`).
  *   2. Margin annotation clusters (`draw`, `arrow`, `geo`, `text`, `line`
- *      starting in the margin) move vertically as a group by deltaY.
+ *      starting in the margin), each as a group.
+ * Where a reader put a mark beside its line is kept: it is never placed at a
+ * set distance from the line.
  *
  * Highlights NEVER move here (even with legacy `clusterId` metadata) — they
  * track their exact tagged source text spans via `remapHighlights`.
  * On-text drawn marks (underlines, cross-outs over the text column) and
  * unclustered MCP highlights/arrows stay stationary.
+ *
+ * `opened` is for a document that was rebuilt while this window did not have
+ * it: only marks last placed in another build are looked at, either those on
+ * the rendered page it names, whose lines can be measured once it has drawn, or
+ * those on a paper.
  */
 export async function remapAnnotations(
   editor: Editor,
   document: SvgDocument,
   skippedDeckClusters?: ReadonlySet<string>,
+  opened?: { pageShapeId?: string },
 ): Promise<{ failed: number; total: number }> {
-  const allShapes = editor.getCurrentPageShapes()
+  const build = shownBuild(editor)
+  const groups = new Map<string, { anchor: AnnotationSourceAnchor; ids: TLShapeId[] }>()
 
-  const solo: TLShape[] = []
-  const clusters = new Map<string, TLShape[]>()
-
-  for (const shape of allShapes) {
+  for (const shape of editor.getCurrentPageShapes()) {
     const type = shape.type as string
-    if (type === 'understanding-line' || type === 'highlight') continue
     const meta = shape.meta as AnnotationMeta | undefined
-    if (!meta?.sourceAnchor || meta.sourceAnchor.anchored === false) continue
+    const anchor = meta?.sourceAnchor
+    if (type === 'highlight' || !anchor || anchor.anchored === false || meta?.placeOnAnchor) continue
+    if (opened && (meta?.anchorBuild === build || ('shapeId' in anchor ? anchor.shapeId : undefined) !== opened.pageShapeId)) continue
 
     if (VERTICAL_ANCHORED_TYPES.has(type)) {
-      solo.push(shape)
-      continue
-    }
-
-    if (CLUSTERABLE_MARGIN_TYPES.has(type) && meta.clusterId) {
+      groups.set(shape.id, { anchor, ids: [shape.id] })
+    } else if (CLUSTERABLE_MARGIN_TYPES.has(type) && meta?.clusterId && !skippedDeckClusters?.has(meta.clusterId)) {
       // Explicit margin clusters always qualify; legacy clusters without
       // `clusterScope` qualify only if their anchor point sits in the margin
       // (so legacy on-text underlines/cross-outs stop shifting vertically).
@@ -191,113 +214,99 @@ export async function remapAnnotations(
         isCanvasPointInMargin(editor, document, meta.anchorCanvasX, meta.anchorCanvasY)
       )
       if (!isMarginCluster) continue
-      if (!clusters.has(meta.clusterId)) clusters.set(meta.clusterId, [])
-      clusters.get(meta.clusterId)!.push(shape)
+      const group = groups.get(meta.clusterId)
+      if (group) group.ids.push(shape.id)
+      else groups.set(meta.clusterId, { anchor, ids: [shape.id] })
     }
   }
 
-  const total = solo.length + [...clusters.values()].reduce((sum, list) => sum + list.length, 0)
-  if (total === 0) return { failed: 0, total: 0 }
-
-  console.log(`[Anchor] Remapping ${solo.length} note/card(s) and ${clusters.size} margin cluster(s)...`)
-
-  const updates: TLShapePartial[] = []
-
-  // Solo shapes (`math-note` and `inline-doc`): update Y only.
-  for (const shape of solo) {
-    const anchor = (shape.meta as AnnotationMeta).sourceAnchor
-    if (!anchor) continue
-    try {
-      const resolved = await resolveAnnotationSourceAnchor(editor, document, anchor)
-      if (!resolved) continue
-      if (!resolved.anchored) {
-        updates.push({
-          id: shape.id,
-          type: shape.type,
-          meta: {
-            ...shape.meta,
-            sourceAnchor: resolved,
-          },
-        })
-        continue
-      }
-
-      const shapeProps = shape.props as { collapsed?: boolean } | undefined
-      const newY = (shape.type as string) === 'math-note' && shapeProps?.collapsed
-        ? resolved.canvasY + 6
-        : resolved.canvasY - 100
-      const dy = Math.abs(shape.y - newY)
-      if (dy > 1) {
-        updates.push({
-          id: shape.id,
-          type: shape.type,
-          x: shape.x,
-          y: newY,
-        })
-      }
-    } catch (e) {
+  let total = 0
+  let failed = 0
+  const lines: Array<{ ids: TLShapeId[]; line: ResolvedAnnotationAnchor }> = []
+  for (const { anchor, ids } of groups.values()) {
+    total += ids.length
+    const line = await resolveAnnotationSourceAnchor(editor, document, anchor).catch(e => {
       console.warn(`[Anchor] Error resolving anchor:`, e)
-    }
+      return null
+    })
+    if (!line?.anchored) failed += ids.length
+    // On opening, a line that isn't there is left to be looked for again.
+    if (line && (line.anchored || !opened)) lines.push({ ids, line })
   }
+  if (editor.isDisposed) return { failed, total }
 
-  // Margin clusters: resolve anchor once, compute vertical deltaY, apply to all
-  // shapes in the margin group so handwritten margin notes move as one unit.
-  for (const [cid, shapes] of clusters) {
-    if (skippedDeckClusters?.has(cid)) continue
-    const firstMeta = shapes[0].meta as AnnotationMeta
-    const anchor = firstMeta.sourceAnchor
-    const oldAnchorX = firstMeta.anchorCanvasX
-    const oldAnchorY = firstMeta.anchorCanvasY
-
-    if (!anchor || oldAnchorX == null || oldAnchorY == null) continue
-
-    try {
-      const resolved = await resolveAnnotationSourceAnchor(editor, document, anchor)
-      if (!resolved) continue
-      if (!resolved.anchored) {
-        for (const shape of shapes) {
-          updates.push({
-            id: shape.id,
-            type: shape.type,
-            meta: {
-              ...shape.meta,
-              sourceAnchor: resolved,
-            },
-          })
-        }
-        continue
-      }
-
-      const deltaY = resolved.canvasY - oldAnchorY
-      if (Math.abs(deltaY) < 1) continue
-
-      for (const shape of shapes) {
-        updates.push({
-          id: shape.id,
-          type: shape.type,
-          x: shape.x,
-          y: shape.y + deltaY,
-          meta: {
-            ...shape.meta,
-            anchorCanvasX: oldAnchorX,
-            anchorCanvasY: resolved.canvasY,
-          },
-        })
-      }
-
-      console.log(`[Anchor] Margin cluster ${cid}: ${shapes.length} shape(s) moved by (0, ${deltaY.toFixed(1)})`)
-    } catch (e) {
-      console.warn(`[Anchor] Error resolving margin cluster anchor:`, e)
+  // From the marks as they are now: a reader can have moved one, or another
+  // window placed it, while the lines were being found.
+  const updates: TLShapePartial[] = []
+  for (const { ids, line } of lines) for (const id of ids) {
+    const shape = editor.getShape(id)
+    const meta = shape?.meta as AnnotationMeta | undefined
+    const anchor = meta?.sourceAnchor
+    if (!shape || !anchor || anchor.anchored === false) continue
+    if (!line.anchored) {
+      updates.push({ id, type: shape.type, meta: { ...shape.meta, sourceAnchor: line as unknown as JsonObject } })
+      continue
     }
+    if (opened && meta?.anchorBuild === build) continue
+    const was = meta?.anchorCanvasY
+    // A mark from before marks recorded their line stays where it is, and
+    // follows from here. So does one on a rendered page with only a line
+    // number, which can by now be the number of other text.
+    const known = typeof was === 'number' && !(opened?.pageShapeId && !('content' in anchor && anchor.content))
+    const moved = known ? line.canvasY - was : 0
+    const place = linePlace(editor, known && Math.abs(moved) < 1 ? was : line.canvasY)
+    const nextAnchor = line.line === undefined ? anchor : { ...anchor, line: line.line, ...(line.content ? { content: line.content } : {}) }
+    const same = JSON.stringify(nextAnchor) === JSON.stringify(anchor) && place.anchorCanvasY === was && (!place.anchorBuild || place.anchorBuild === meta?.anchorBuild)
+    if (same) continue
+    updates.push({
+      id,
+      type: shape.type,
+      ...(Math.abs(moved) < 1 ? {} : { y: shape.y + moved }),
+      meta: { ...shape.meta, ...place, sourceAnchor: nextAnchor as unknown as JsonObject },
+    })
   }
-
   if (updates.length > 0) {
-    console.log(`[Anchor] Applying ${updates.length} position updates`)
-    editor.updateShapes(updates)
+    console.log(`[Anchor] ${updates.filter(update => update.y !== undefined).length} of ${total} mark(s) moved with their line`)
+    // Undo is for what a reader did.
+    editor.run(() => editor.updateShapes(updates), { history: 'ignore' })
   }
+  return { failed, total }
+}
 
-  const failed = total - updates.length
-  return { failed: Math.max(0, failed), total }
+/** Resolves when a page has kept its height for a second: figures and formulas load after the text and push lines down. */
+async function pageSettled(iframe: HTMLIFrameElement) {
+  let height = -1
+  for (let held = 0, tries = 0; held < 4 && tries < 40; tries++) {
+    const now = iframe.contentDocument?.documentElement?.scrollHeight ?? -1
+    held = now === height ? held + 1 : 0
+    height = now
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
+}
+
+/**
+ * Move marks to their text when the document was rebuilt while nobody had it
+ * open. A paper's lines are known at once; a rendered page's once it has drawn,
+ * which can be when a reader first scrolls to it. Returns how to stop.
+ */
+export function placeMarksOnOpening(editor: Editor, currentDocument: () => SvgDocument): () => void {
+  let active = true
+  const place = async (pageShapeId?: string) => {
+    if (active && !editor.isDisposed && shownBuild(editor)) await remapAnnotations(editor, currentDocument(), undefined, { pageShapeId })
+  }
+  const waiting = (pageShapeId: string) => editor.getCurrentPageShapes().some(shape => {
+    const meta = shape.meta as AnnotationMeta | undefined
+    return meta?.anchorBuild !== shownBuild(editor) && (meta?.sourceAnchor as { shapeId?: string } | undefined)?.shapeId === pageShapeId
+  })
+  const drawn = (pageShapeId: string, iframe: HTMLIFrameElement) => {
+    if (waiting(pageShapeId)) void pageSettled(iframe).then(() => place(pageShapeId))
+  }
+  const build = currentBuiltHash(editor)
+  if (build) setShownBuild(editor, build)
+  if (hasSourceMapping(currentDocument())) void place()
+  const stop = onHtmlIframeLoaded(drawn)
+  for (const [pageShapeId, iframe] of htmlIframeElements) if (htmlIframeLayoutReady(iframe)) drawn(pageShapeId, iframe)
+  return () => { active = false; stop() }
 }
 
 /** Diff old vs new page text using shared word-level diff. */
@@ -911,7 +920,8 @@ export async function reloadPages(
     }
   }
 
-  if (indices.length === 0) return { failedPages: [] }
+  // With no page near the view there is nothing to fetch, but marks still move.
+  if (indices.length === 0 && pageNumbers) return { failedPages: [] }
 
   console.log(`[Reload] Fetching ${indices.length} page(s): ${indices.map(i => i + 1).join(', ')}`)
 
@@ -1217,6 +1227,8 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
       // only this browser knows where the line is drawn.
       if ((shape.type as string) === 'math-note' && (shape.meta as any)?.placeOnAnchor) {
         void placeNoteOnAnchor(editor, shape.id)
+      } else if (VERTICAL_ANCHORED_TYPES.has(shape.type) && shape.meta?.sourceAnchor && shape.meta.anchorCanvasY === undefined && !shape.meta.placeOnAnchor) {
+        void recordLine(editor, document, shape.id)
       }
       // Stamp creation time + authorId (if not already set by server/MCP).
       // In viewer mode, also stamp draft:true — shapes sync normally but are

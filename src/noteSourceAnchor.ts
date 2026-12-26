@@ -9,10 +9,10 @@
  */
 import type { Editor } from 'tldraw'
 import { currentDocumentInfo } from './svgDocumentLoader'
-import { annotationSourceAnchorAtCanvasPoint, type AnnotationSourceAnchor } from './annotationSourceAnchor'
+import { annotationSourceAnchorAtCanvasPoint, linePlace, resolveAnnotationSourceAnchor, type AnnotationSourceAnchor } from './annotationSourceAnchor'
 
 /**
- * Meta fragment carrying the note's anchor, to spread into `meta` at creation.
+ * Meta fragment carrying the note's anchor and where its line is, to spread into `meta` at creation.
  * Empty when there is no document loaded or the point resolves to no source —
  * an absent anchor, not a false one.
  */
@@ -20,11 +20,13 @@ export async function noteSourceAnchorMeta(
   editor: Editor,
   x: number,
   y: number,
-): Promise<{ sourceAnchor?: AnnotationSourceAnchor }> {
+): Promise<{ sourceAnchor?: AnnotationSourceAnchor; anchorCanvasY?: number; anchorBuild?: string }> {
   if (!currentDocumentInfo) return {}
   try {
     const anchor = await annotationSourceAnchorAtCanvasPoint(editor, currentDocumentInfo, x, y)
-    return anchor ? { sourceAnchor: anchor } : {}
+    if (!anchor) return {}
+    const line = await resolveAnnotationSourceAnchor(editor, currentDocumentInfo, anchor)
+    return { sourceAnchor: anchor, ...(line?.anchored ? linePlace(editor, line.canvasY) : {}) }
   } catch (e) {
     console.warn('[Anchor] note source anchor lookup failed:', (e as Error).message)
     return {}

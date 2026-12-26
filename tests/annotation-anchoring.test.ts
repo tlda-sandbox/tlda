@@ -113,10 +113,10 @@ test('remapAnnotations moves margin clusters, math-notes, and cards; leaves on-t
   // 5) MCP highlight & arrow (no clusterId): must NEVER teleport to canvasY - 100!
   const mcpHighlight = { id: 'shape:mcp-hl', type: 'highlight', x: 120, y: 300, meta: { sourceAnchor: anchor }, props: { segments: [{ type: 'free', path: 'hl' }] } }
   const mcpArrow = { id: 'shape:mcp-arrow', type: 'arrow', x: -15, y: 300, meta: { sourceAnchor: anchor }, props: {} }
-  // 6) Sticky notes & anchored card: SHOULD follow vertically.
-  const openNote = { id: 'shape:note-open', type: 'math-note', x: 820, y: 200, meta: { sourceAnchor: anchor }, props: { text: 'Note', collapsed: false } }
-  const tagDot = { id: 'shape:note-dot', type: 'math-note', x: 820, y: 306, meta: { sourceAnchor: anchor }, props: { text: 'Tag', collapsed: true } }
-  const card = { id: 'shape:card', type: 'inline-doc', x: 820, y: 200, meta: { sourceAnchor: anchor }, props: { w: 520, h: 420 } }
+  // 6) Sticky notes & anchored card: SHOULD follow vertically, from wherever they sit beside their line.
+  const openNote = { id: 'shape:note-open', type: 'math-note', x: 820, y: 275, meta: { sourceAnchor: anchor, anchorCanvasY: 300 }, props: { text: 'Note', collapsed: false } }
+  const tagDot = { id: 'shape:note-dot', type: 'math-note', x: 820, y: 306, meta: { sourceAnchor: anchor, anchorCanvasY: 300 }, props: { text: 'Tag', collapsed: true } }
+  const card = { id: 'shape:card', type: 'inline-doc', x: 820, y: 200, meta: { sourceAnchor: anchor, anchorCanvasY: 300 }, props: { w: 520, h: 420 } }
 
   const { editor, shapes } = makeFakeEditor([
     page, marginStroke1, marginStroke2, legacyMargin, onTextPen, legacyHl, mcpHighlight, mcpArrow, openNote, tagDot, card,
@@ -136,10 +136,10 @@ test('remapAnnotations moves margin clusters, math-notes, and cards; leaves on-t
   assert.equal(shapes.get(mcpHighlight.id).y, 300, 'MCP highlight must not teleport to canvasY - 100')
   assert.equal(shapes.get(mcpArrow.id).y, 300, 'MCP arrow must not teleport to canvasY - 100')
 
-  // Notes & anchored cards move to their source line.
-  assert.equal(shapes.get(openNote.id).y, 320, 'open math-note moves to canvasY - 100')
-  assert.equal(shapes.get(tagDot.id).y, 426, 'collapsed math-note tag moves to canvasY + 6')
-  assert.equal(shapes.get(card.id).y, 320, 'inline-doc card moves to canvasY - 100')
+  // Notes & anchored cards move as far as their line did.
+  assert.equal(shapes.get(openNote.id).y, 395, 'open math-note keeps its place beside its line')
+  assert.equal(shapes.get(tagDot.id).y, 426, 'collapsed math-note tag keeps its place beside its line')
+  assert.equal(shapes.get(card.id).y, 320, 'inline-doc card keeps its place beside its line')
 })
 
 test('anchorShape clusters margin strokes (including canvas margin beside HTML page), skips clustering on-text ink and highlights', async t => {
@@ -609,4 +609,89 @@ test('remapHighlights keeps saved second repeated span across layout-only reflow
   assert.equal(r2c.remapped, 0)
   assert.equal(shapes.get(hl.id).x, beforeDeleteX)
   assert.equal(shapes.get(hl.id).meta.sourceDetached, true)
+})
+
+/** A rendered page whose blocks are 100 high, in order, and an editor holding it. */
+async function pageOfBlocks(t: test.TestContext, blocks: Array<[line: number, text: string]>, marks: any[]) {
+  setupDomEnv(t)
+  const { htmlIframeElements } = await import('../src/htmlIframeRegistry')
+  const { remapAnnotations } = await import('../src/editorSetup')
+  const { setShownBuild } = await import('../src/annotationSourceAnchor')
+  const page = { id: 'shape:notes-page', type: 'html-page', x: 0, y: 0, meta: {}, props: { source: 'notes.md', url: '/docs/p/notes.html', w: 800, h: 1200 } }
+  ;(globalThis as unknown as { window: { __tldraw_editor__?: unknown } }).window.__tldraw_editor__ = { screenToPage: (point: { x: number; y: number }) => point }
+  const show = (blocks: Array<[number, string]>) => {
+    const render = new JSDOM(blocks.map(([line, text]) => `<p data-source-line="${line}">${text}</p>`).join(''))
+    t.after(() => render.window.close())
+    render.window.document.querySelectorAll('p').forEach((p, i) => {
+      const box = { left: 80, top: i * 100, right: 720, bottom: i * 100 + 20, width: 640, height: 20 }
+      Object.assign(p, { getClientRects: () => [box], getBoundingClientRect: () => box })
+    })
+    htmlIframeElements.set(page.id, {
+      contentDocument: render.window.document, clientWidth: 800, clientHeight: 1200,
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 1200, width: 800, height: 1200 }),
+      contentWindow: { location: { href: page.props.url }, scrollX: 0, scrollY: 0 },
+    } as unknown as HTMLIFrameElement)
+  }
+  show(blocks)
+  t.after(() => { htmlIframeElements.delete(page.id) })
+  const { editor, shapes } = makeFakeEditor([page, ...marks])
+  let writes = 0
+  const apply = editor.updateShapes
+  editor.updateShapes = updates => { writes += updates.length; apply(updates) }
+  setShownBuild(editor as never, 'bbbbbbbb')
+  const doc = { name: 'p', format: 'markdown', pages: [] } as never
+  return { editor, shapes, show, writes: () => writes, open: () => remapAnnotations(editor as never, doc, undefined, { pageShapeId: page.id }), rebuild: () => remapAnnotations(editor as never, doc) }
+}
+const note = (id: string, y: number, meta: object) => ({ id: `shape:${id}`, type: 'math-note', x: 820, y, meta, props: { text: id } })
+const at = (line: number, content?: string) => ({ anchored: true, shapeId: 'shape:notes-page', file: 'notes.md', line, page: 0, ...(content ? { content } : {}) })
+
+test('on opening a rebuilt page, a mark goes with its words, once', async t => {
+  // "The bucket" was line 3, at 100. A paragraph above it has taken that number.
+  const drawn = note('dragged', 140, { sourceAnchor: at(3, 'The bucket'), anchorCanvasY: 100, anchorBuild: 'aaaaaaa' })
+  const already = note('placed', 175, { sourceAnchor: at(5, 'The bucket'), anchorCanvasY: 200, anchorBuild: 'bbbbbbb' })
+  const { shapes, open, writes } = await pageOfBlocks(t, [[1, 'First'], [3, 'Something new'], [5, 'The bucket']], [drawn, already])
+  assert.deepEqual(await open(), { failed: 0, total: 1 })
+  const moved = shapes.get(drawn.id)
+  assert.equal(moved.y, 240, 'it kept its place, 40 below the line')
+  assert.deepEqual([moved.meta.anchorCanvasY, moved.meta.anchorBuild, moved.meta.sourceAnchor.line], [200, 'bbbbbbb', 5])
+  assert.equal(shapes.get(already.id).y, 175, 'another window had placed this one')
+  assert.equal(writes(), 1)
+  assert.deepEqual(await open(), { failed: 0, total: 0 }, 'nothing to do the next time')
+  assert.equal(writes(), 1)
+})
+
+test('a mark from before marks recorded their line stays put, then follows', async t => {
+  const old = note('old', 700, { sourceAnchor: at(3) })
+  const { shapes, open, show, rebuild } = await pageOfBlocks(t, [[1, 'First'], [3, 'The bucket']], [old])
+  await open()
+  assert.equal(shapes.get(old.id).y, 700)
+  assert.equal(shapes.get(old.id).meta.anchorCanvasY, 100)
+  show([[1, 'First'], [3, 'Something new'], [5, 'The bucket']])
+  assert.deepEqual(await rebuild(), { failed: 0, total: 1 })
+  assert.equal(shapes.get(old.id).y, 800, 'by its words, though line 3 is other text now')
+})
+
+test('a mark moved by its reader while lines are being found keeps the move', async t => {
+  const mark = note('moving', 140, { sourceAnchor: at(3, 'The bucket'), anchorCanvasY: 100, anchorBuild: 'aaaaaaa' })
+  const { editor, shapes, open } = await pageOfBlocks(t, [[1, 'First'], [3, 'Something new'], [5, 'The bucket']], [mark])
+  const placing = open()
+  editor.updateShape({ id: mark.id, x: 900, y: 160 })
+  await placing
+  assert.deepEqual([shapes.get(mark.id).x, shapes.get(mark.id).y], [900, 260])
+})
+
+test('on opening, a line that is not there keeps its anchor, and a mark that need not move is no failure', async t => {
+  const gone = note('gone', 140, { sourceAnchor: at(40, 'Deleted'), anchorCanvasY: 100, anchorBuild: 'aaaaaaa' })
+  const still = note('still', 75, { sourceAnchor: at(3, 'The bucket'), anchorCanvasY: 100, anchorBuild: 'aaaaaaa' })
+  const { shapes, open } = await pageOfBlocks(t, [[1, 'First'], [3, 'The bucket']], [gone, still])
+  assert.deepEqual(await open(), { failed: 1, total: 2 })
+  assert.equal(shapes.get(gone.id).meta.sourceAnchor.anchored, true)
+  assert.equal(shapes.get(still.id).y, 75)
+})
+
+test('repeated words go to the nearest repeat, and the innermost block', async t => {
+  const second = note('second', 200, { sourceAnchor: at(5, 'Same words'), anchorCanvasY: 200, anchorBuild: 'aaaaaaa' })
+  const { shapes, open } = await pageOfBlocks(t, [[1, 'Same words'], [3, 'New'], [4, 'A list holding: Same words'], [6, 'Same words']], [second])
+  await open()
+  assert.equal(shapes.get(second.id).y, 300)
 })

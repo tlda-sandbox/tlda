@@ -5,7 +5,8 @@ import type { ForwardSyncSignal } from '../useYjsSync'
 import { clearLookupCache, loadLookup } from '../synctexLookup'
 import * as sourceMap from '../sourceMap'
 import type { LookupData } from '../synctexLookup'
-import { reloadPages } from '../editorSetup'
+import { placeMarksOnOpening, reloadPages } from '../editorSetup'
+import { setShownBuild } from '../annotationSourceAnchor'
 import type { ReloadResult } from '../editorSetup'
 import { deckReloadNowMs, deckReloadWallMs, emitDeckReloadTelemetry, type DeckReloadTrigger } from '../deckReloadTelemetry'
 import type { SvgDocument } from '../svgDocumentLoader'
@@ -190,6 +191,7 @@ export function useYjsSignals({
     const generation = ++previewReloadGenerationRef.current
     const isLatest = () => isCurrent() && generation === previewReloadGenerationRef.current
     setPreviewResuming(true)
+    setShownBuild(editor, firedHash)
     clearLookupCache(document.name)
     sourceMap.clear()
     proofDataRef.current = null
@@ -251,8 +253,10 @@ export function useYjsSignals({
     observer.setPaused(previewPausedRef.current)
     reloadObserverRef.current = observer
     const stop = editor.store.listen(observer, { source: 'remote', scope: 'all' })
+    const stopPlacing = placeMarksOnOpening(editor, () => currentDocumentRef.current)
     return () => {
       active = false
+      stopPlacing()
       observer.dispose()
       stop()
       if (reloadObserverRef.current === observer) reloadObserverRef.current = null

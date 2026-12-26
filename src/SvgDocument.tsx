@@ -1692,8 +1692,6 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             })
           }
 
-          // Remapping is triggered by YjsSyncProvider after initial sync
-
           // Initialize snapshot store for change tracking across refreshes
           initSnapshots(document.name)
 

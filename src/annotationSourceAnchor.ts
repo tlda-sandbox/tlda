@@ -1,5 +1,5 @@
 import type { Editor, TLShapeId, TLShapePartial } from 'tldraw'
-import { htmlReadyAnchorContext, htmlSourceLineAnchorAtCanvasPoint, htmlSourceLineCanvasPosition, type HtmlSourceLineAnchor } from './htmlSourceAnchors'
+import { htmlReadyAnchorContext, htmlSourceLineAnchorAtCanvasPoint, htmlSourceLineCanvasPosition, htmlSourceLineWords, type HtmlSourceLineAnchor } from './htmlSourceAnchors'
 import { getSourceAnchor, canvasToPdf, pdfToCanvas, resolvAnchor, SYNCTEX_VIEWBOX_OFFSET, type SourceAnchor } from './synctexAnchor'
 import { PDF_WIDTH } from './layoutConstants'
 import { PAGE_SVG } from './pageSvg'
@@ -18,7 +18,8 @@ export type AnnotationSourceAnchor =
   | ({ anchored: false; reason: SourceLocationReason; file?: string; page?: 0; shapeId?: string })
 
 export type ResolvedAnnotationAnchor =
-  | { anchored: true; canvasX?: number; canvasY: number }
+  /** `line` and `content` are given for a rendered page, where the line can have changed. */
+  | { anchored: true; canvasX?: number; canvasY: number; line?: number; content?: string }
   | (Extract<AnnotationSourceAnchor, { anchored: false }>)
 
 type HtmlPageSourceShape = {
@@ -246,7 +247,12 @@ export async function annotationSourceAnchorAtCanvasPoint(
   // What the annotation is placed ON (or beside in its margin) decides which
   // source it anchors to, not what the project as a whole is.
   const htmlPage = htmlPageAtCanvasPoint(editor, x, y)
-  if (htmlPage) return htmlSourceLineAnchorAtCanvasPoint(htmlPage.shape, htmlPage.bounds, { x, y }, false)
+  if (htmlPage) {
+    const anchor = htmlSourceLineAnchorAtCanvasPoint(htmlPage.shape, htmlPage.bounds, { x, y }, false)
+    if (!anchor?.anchored) return anchor
+    const content = htmlSourceLineWords(htmlPage.shape, anchor.line, anchor.file)
+    return content ? { ...anchor, content } : anchor
+  }
 
   if (!hasSourceMapping(document)) return null
 
@@ -267,9 +273,12 @@ export async function resolveAnnotationSourceAnchor(
     const htmlAnchor = anchor as Extract<HtmlSourceLineAnchor, { anchored: true }>
     const page = htmlPageForSource(editor, htmlAnchor)
     if (!page) return { anchored: false, reason: 'unresolved', file: htmlAnchor.file, page: 0, shapeId: htmlAnchor.shapeId || '' }
-    const resolved = htmlSourceLineCanvasPosition(page.shape, page.bounds, htmlAnchor.line, htmlAnchor.file)
+    const resolved = htmlSourceLineCanvasPosition(page.shape, page.bounds, htmlAnchor.line, htmlAnchor.file, htmlAnchor.content)
     if (!resolved) return null
-    if (resolved.anchored) return { anchored: true, canvasY: resolved.canvasY }
+    if (resolved.anchored) {
+      const content = htmlAnchor.content ?? htmlSourceLineWords(page.shape, resolved.line, resolved.file)
+      return { anchored: true, canvasY: resolved.canvasY, line: resolved.line, ...(content ? { content } : {}) }
+    }
     return resolved
   }
 
@@ -277,6 +286,26 @@ export async function resolveAnnotationSourceAnchor(
   if (!pdfPos) return null
   const canvasPos = pdfToCanvas(pdfPos.page, pdfPos.x, pdfPos.y, document.pages)
   return canvasPos ? { anchored: true, canvasX: canvasPos.x, canvasY: canvasPos.y } : null
+}
+
+const shownBuilds = new WeakMap<Editor, string>()
+
+/** The build this window is showing. A paused preview keeps it behind the room's newest. */
+export function shownBuild(editor: Editor): string | undefined {
+  return shownBuilds.get(editor)
+}
+
+export function setShownBuild(editor: Editor, commitHash: string) {
+  shownBuilds.set(editor, commitHash.slice(0, 7))
+}
+
+/**
+ * What a mark keeps beside its anchor so that it can follow its line: where the
+ * line was when the mark was last placed, and in which build.
+ */
+export function linePlace(editor: Editor, canvasY: number): { anchorCanvasY: number; anchorBuild?: string } {
+  const anchorBuild = shownBuild(editor)
+  return { anchorCanvasY: canvasY, ...(anchorBuild ? { anchorBuild } : {}) }
 }
 
 /** Rebase existing margin-cluster source-position metadata against the old deck
