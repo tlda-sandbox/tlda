@@ -15,7 +15,7 @@ test('a skewed iframe clock cannot trap a new chat gesture or split one in progr
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
   } }).outputText, {
     exports: api, Element: window.Element,
-    require: name => name === 'tldraw' ? { Vec: class {}, tlenv: {} } : fence,
+    require: name => name === 'tldraw' ? { Vec: class {}, tlenv: {}, normalizeWheel: () => ({}) } : fence,
   })
   const { document } = window
   const frame = document.querySelector('iframe').contentWindow

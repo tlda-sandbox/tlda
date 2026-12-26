@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { CollaboratorCursorOverlayUtil, DefaultColorStyle, Tldraw, Vec, atom, react, useValue, type Editor, type TLShape, type TLStore, type TLStoreWithStatus } from 'tldraw'
+import { CollaboratorCursorOverlayUtil, DefaultColorStyle, Tldraw, Vec, atom, normalizeWheel, react, useValue, type Editor, type TLShape, type TLStore, type TLStoreWithStatus } from 'tldraw'
 import { LICENSE_KEY } from '../activeConfig'
 import { recordingElapsedMs } from '../recording/recorder'
 import { markingLayerCaptures } from './markingCapture'
@@ -321,11 +321,11 @@ export function AnnotationLayerCanvas({
       bookEditor.dispatch({
         type: 'wheel',
         name: 'wheel',
-        delta: new Vec(-event.deltaX, -event.deltaY, 0),
+        delta: normalizeWheel(event),
         point: new Vec(event.clientX, event.clientY),
         shiftKey: event.shiftKey,
         altKey: event.altKey,
-        ctrlKey: event.ctrlKey,
+        ctrlKey: event.ctrlKey || event.metaKey,
         metaKey: event.metaKey,
         accelKey: event.ctrlKey || event.metaKey,
       })

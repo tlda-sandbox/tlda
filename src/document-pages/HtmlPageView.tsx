@@ -29,7 +29,7 @@ import { clearLiveDeckLayout, recordLiveDeckLayout } from '../loaders/bookDeckIn
 import { holdDeckStill } from '../deckCameraHold'
 import { deckReloadAddress, noteDeckFragmentReport, noteDeckFrameLoaded } from '../deckFramePlace'
 import { isDeckNavActive, postDeckNavActive, slideIframe } from '../deckNavHandshake'
-import { GestureInterpreter } from '@tldraw/editor'
+import { GestureInterpreter, normalizeWheel } from '@tldraw/editor'
 import { PAGES_FROM } from '../activeConfig'
 import { FILES_BASE } from '../pageSource'
 import { resolveShapeUrlForCurrentPage, resolveShapeUrlForServeBase } from '../shapeUrlBase'
@@ -38,6 +38,7 @@ import { retriedPreviewUrl } from '../hooks/docVersionReload'
 import type { PreviewUrl } from '../hooks/docVersionReload'
 import { setHtmlHeadingOutline } from '../htmlHeadingOutline'
 import { attachFleetHudDocumentWheel } from '../overlays/fleet-hud-wheel'
+import { attachFramedPinch } from '../framedPinch'
 
 // A Paper ⇄ Lean name: its preview eye and its click.
 const LEAN_LINK_SELECTOR = '[data-lean-jump-label]'
@@ -868,16 +869,18 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shap
         const point = typeof e.data.clientX === 'number' && typeof e.data.clientY === 'number' && iframeRect
           ? new Vec(iframeRect.left + e.data.clientX * scale, iframeRect.top + e.data.clientY * scale)
           : new Vec(editor.inputs.currentScreenPoint.x, editor.inputs.currentScreenPoint.y)
-        // Negate deltas: browser wheel deltaY>0 = scroll down, but TLDraw's
-        // internal convention (from @use-gesture) uses negative = pan down.
+        const keys = { shiftKey: false, altKey: false, ctrlKey: !!ctrlKey, metaKey: !!metaKey }
         editor.dispatch({
           type: 'wheel',
           name: 'wheel',
-          delta: new Vec(-(deltaX || 0) * deltaScale, -(deltaY || 0) * deltaScale, 0),
+          // The canvas's own reading of a wheel: the signs it pans by and, with
+          // Control or Command held (as Chrome and Firefox report a trackpad
+          // pinch), how far to zoom.
+          delta: normalizeWheel({ deltaX: (deltaX || 0) * deltaScale, deltaY: (deltaY || 0) * deltaScale, ...keys } as WheelEvent),
           point,
           shiftKey: false,
           altKey: false,
-          ctrlKey: !!ctrlKey,
+          ctrlKey: !!(ctrlKey || metaKey),
           metaKey: !!metaKey,
           accelKey: !!(ctrlKey || metaKey),
         })
@@ -1071,6 +1074,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shap
       if (doc) {
         const pencil = attachBrowsePencilGestures(editor, doc, iframe)
         const wheel = viewportId ? () => {} : attachFleetHudDocumentWheel(editor, doc)
+        const pinch = attachFramedPinch(doc, iframe)
         const isPaperLean = Boolean(project?.projectName && PAPER_LEAN_URL_RE.test(shape.props.url || ''))
         // A Paper ⇄ Lean section is generated from the Lean, which is read on
         // the canvas and never edited from it: it has no source to open.
@@ -1132,7 +1136,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shap
           })
         }
         const leanHover = () => { if (leanEyeTimer) clearTimeout(leanEyeTimer); leanEyes() }
-        detach = () => { pencil(); wheel(); source(); leanSource(); leanTypes(); leanHover() }
+        detach = () => { pencil(); wheel(); pinch(); source(); leanSource(); leanTypes(); leanHover() }
       }
     }
     iframe.addEventListener('load', attach)
