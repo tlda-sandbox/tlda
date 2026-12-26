@@ -128,6 +128,22 @@ export async function run({ browser, browserOrigin: origin, project, other, pape
     }
     throw new Error('the panels never came to rest')
   }
+  // Moves the view in small steps, as a hand does.
+  const slide = (page, { dx = 0, zoom = 1 }) => page.evaluate(async ({ dx, zoom }) => {
+    const editor = window.__tldraw_editor__
+    const from = editor.getCamera()
+    const { w, h } = editor.getViewportScreenBounds()
+    for (let i = 1; i <= 15; i++) {
+      const z = from.z * (1 + (zoom - 1) * i / 15)
+      editor.setCamera({ x: from.x + (w / 2 + dx * i / 15) / z - w / 2 / from.z, y: from.y + h / 2 / z - h / 2 / from.z, z })
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    }
+  }, { dx, zoom })
+  const centre = async page => {
+    const { pageLeft } = await page.evaluate(measure)
+    await page.evaluate(by => { const editor = window.__tldraw_editor__; const { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + by / z, y, z }) }, Math.round(contextOptions.viewport.width * 0.4) - pageLeft)
+    await settle(page)
+  }
   const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
 
   if (screen === 'iphone') {
@@ -225,6 +241,24 @@ export async function run({ browser, browserOrigin: origin, project, other, pape
       await page.reload(); await ready(page)
       return compare(start, await page.evaluate(measure))
     })
+
+    // Zooming moves the panels with the page on screen; a reload has to agree.
+    for (const layout of ['3-col', 'both-margins']) for (const [verb, zoom] of [['out', 0.6], ['in', 1.5]]) {
+      await attempt(`zooming ${verb} and reloading keeps ${layout === '3-col' ? 'panels on one side' : 'panels on both sides'} off the page`, async () => {
+        await visit(page, project, `&fleetLayout=${layout}`)
+        await visit(page, project)
+        await centre(page)
+        await slide(page, { dx: 120 }); await settle(page)
+        const before = await page.evaluate(measure)
+        if (!Object.keys(before.panels).length) throw new Error('there were no panels to look at')
+        await slide(page, { zoom }); await settle(page)
+        const zoomed = await page.evaluate(measure)
+        await page.reload(); await ready(page)
+        return [...compare(before, zoomed).map(problem => `after zooming, ${problem}`),
+          ...compare(before, await page.evaluate(measure)).map(problem => `after reloading, ${problem}`)]
+      })
+    }
+    await layOut()
 
     await attempt('going to another document from the list brings your panels along', async () => {
       const problems = []

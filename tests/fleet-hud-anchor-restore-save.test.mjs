@@ -83,6 +83,7 @@ function loadSaveAnchorOffsets(metrics) {
     isDeviceReady: () => true,
     getMyAnchorId: () => ANCHOR_ID,
     writeFleetHudAnchor,
+    getDocumentPageBounds: () => ({ minTop: 0 }),
     computeFleetBoundsFromShapes,
     ownerFleetPredicate: () => (shape) => shape.props?.userId === HUMAN_ID && shape.props?.deviceId === DEVICE_ID,
     hudAnchorBoundsOnScreen,
@@ -107,6 +108,7 @@ function mockEditor({ panels = PANELS, anchorMeta = {} }) {
     getShapePageBounds: (id) => byId.get(id) ?? null,
     getShape: (id) => (id === ANCHOR_ID ? { id: ANCHOR_ID, isLocked: true, meta: anchorMeta } : null),
     run: (fn) => fn(),
+    pageToScreen: ({ x, y }) => ({ x, y: y + 204.8 }),
     updateShape: (shape) => writes.push({ op: 'update', shape }),
     createShape: (shape) => writes.push({ op: 'create', shape }),
   }
@@ -131,7 +133,8 @@ function runRenderInitial({ meta, defaultAnchor }) {
     hudAnchorPositionedRef: positioned,
     readAnchorShapeForTelemetry: () => ({ saved: readStoredAnchor(meta, null) }),
     readFleetHudMarginOffsets,
-    readStoredAnchor,
+    // The view hasn't moved since the save, so a saved place is where it was.
+    storedAnchorHere: readStoredAnchor,
     mainEditor: { getShape: () => ({ meta }) },
     getMyAnchorId: () => ANCHOR_ID,
     fleetHudLayoutAxis: () => 'x',
@@ -193,6 +196,7 @@ test('save: the healthy on-screen anchor is persisted under the current rule', (
     cameraY: HEALTHY_ANCHOR.cameraY,
     rule: 'deck-above-1',
     axis: 'x',
+    deckGap: HEALTHY_ANCHOR.cameraY - 204.8,
   })
   assert.ok(metrics.some((m) => m.msg === 'save'), 'expected the save metric')
 })

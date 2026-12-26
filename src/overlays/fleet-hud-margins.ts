@@ -3,23 +3,30 @@ import { getPaperLeanSections, getVisiblePaperLeanSections } from '../paperLeanV
 import { isMyFleetShape } from '../shapes/fleet-ownership'
 import type { DocumentPageBounds } from '../shapes/fleet-layout-context'
 import { fleetLayoutMarginSide } from '../shapes/fleet-layout-wrap'
+import { fleetHudNearMarginFarEdge } from './fleet-hud-anchor'
 
 export function fleetHudMarginScene(editor: Editor, document: DocumentPageBounds | null) {
   if (!document) return null
-  const panels = editor.getCurrentPageShapes().filter(isMyFleetShape)
-  let leftPanelEnd = -Infinity
+  const left = []
   let rightPanelStart = Infinity
-  for (const shape of panels) {
+  for (const shape of editor.getCurrentPageShapes().filter(isMyFleetShape)) {
     const bounds = editor.getShapePageBounds(shape.id)
     if (!bounds) continue
     if (fleetLayoutMarginSide(shape) === 'right') rightPanelStart = Math.min(rightPanelStart, bounds.minX)
-    else leftPanelEnd = Math.max(leftPanelEnd, bounds.maxX)
+    else left.push({ shape, bounds })
   }
-  if (!Number.isFinite(rightPanelStart) && !panels.some(shape => shape.meta?.fleetMargin === 'left')) return null
+  if (!left.length && !Number.isFinite(rightPanelStart)) return null
 
   const edges = fleetDocumentEdges(editor, document)
   if (!edges) return null
-  return { ...edges, leftPanelEnd: Number.isFinite(leftPanelEnd) ? leftPanelEnd : undefined, rightPanelStart }
+  // Panels from before the margins were recorded don't say which side they are
+  // on, and one of them may stand past the document.
+  const near = fleetHudNearMarginFarEdge(left.filter(panel => !fleetLayoutMarginSide(panel.shape))
+    .map(({ shape, bounds }) => ({ bounds, offset: shape.meta?.fleetLayoutOffset as { x: number; y: number } | undefined })),
+  edges.document.left, 'x')
+  const ends = left.flatMap(({ shape, bounds }) => near === undefined || fleetLayoutMarginSide(shape) ? [bounds.maxX] : [])
+  if (near !== undefined) ends.push(near)
+  return { ...edges, leftPanelEnd: ends.length ? Math.max(...ends) : undefined, rightPanelStart }
 }
 
 export function fleetDocumentEdges(editor: Editor, document: DocumentPageBounds) {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { computeFleetHudDefaultAnchor, fleetHudAnchorForPersistence, fleetHudMarginCameras, fleetHudMarginOffsets, translateFleetHudAnchorForDocumentWrap, translateFleetHudMarginOffsets } from '../src/overlays/fleet-hud-anchor.ts'
+import { computeFleetHudDefaultAnchor, fleetHudAnchorForPersistence, fleetHudDeckCameraY, fleetHudMarginCameras, fleetHudMarginOffsets, translateFleetHudAnchorForDocumentWrap, translateFleetHudMarginOffsets } from '../src/overlays/fleet-hud-anchor.ts'
 import { readFleetHudMarginOffsets } from '../src/overlays/fleet-hud-anchor-rule.ts'
 
 // Measured on the deployed build at 1470x866, project rc-anchored-list-probe.
@@ -117,4 +117,27 @@ test('wrapping around a wider document preserves both gaps at reading zoom', () 
   const cameras = fleetHudMarginCameras(target, offsets)
   assert.equal(target.left - (140 + moved.left + cameras.left), 20)
   assert.equal(820 + moved.right + cameras.right - target.right, 20)
+})
+
+test('panels on one side keep their distance from the page at any zoom', () => {
+  const offsets = fleetHudMarginOffsets({ leftCamera: 1000, leftPanelEnd: -700, rightPanelStart: Infinity,
+    edges: { left: 354, right: 1154 }, paperRight: 1154, defaultGap: 54, positioned: true })
+  for (const edges of [{ left: 354, right: 1154 }, { left: -200, right: 280 }, { left: 900, right: 2500 }]) {
+    assert.equal(edges.left - (fleetHudMarginCameras(edges, offsets).left - 700), 54)
+  }
+})
+
+test('an old bare-pixel position that would cover the page starts again beside it', () => {
+  const at = leftCamera => fleetHudMarginOffsets({ leftCamera, leftPanelEnd: -700, rightPanelStart: Infinity,
+    edges: { left: 354, right: 1154 }, paperRight: 1154, defaultGap: 54, positioned: true }).left
+  assert.equal(at(1324), -54 + 700, 'it was 270 px over the page')
+  assert.equal(at(950), 950 - 354, 'one that was clear of the page stays where it was')
+})
+
+test('a deck puts its panels back at their distance from the slides', () => {
+  const place = (deckTop, savedGap) => fleetHudDeckCameraY({ cameraY: 1500, savedGap, deckTop, panelsEnd: -1000, defaultGap: 54 })
+  assert.equal(place(600, 900), 1500)
+  assert.equal(place(100, 900), 1000)
+  assert.equal(place(100, null), 100 - 54 + 1000, 'an old position that would cover the slides starts again above them')
+  assert.equal(place(600, null), 1500)
 })

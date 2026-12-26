@@ -241,45 +241,8 @@ test('Bug 2a & 2b: SlidesNavigator keeps navKey stable across slide-count growth
   assert.equal(cameraMoves.length, 0, 'null lastNavTargetRef must never be treated as unmoved navigator camera')
 })
 
-test('Bug 3: horizontal deck y-pans do not count as deliberate HUD reposition, while vertical paper x-pans still do', () => {
+test('moving the view never saves or re-derives where the panels sit', () => {
   const hudSource = readFileSync(new URL('../src/overlays/FleetHUD.tsx', import.meta.url), 'utf8')
-  const start = hudSource.indexOf('const isDeliberateReposition =')
-  const end = hudSource.indexOf('const initialCamera = mainEditor.getCamera()', start)
-  assert.ok(start >= 0 && end > start, 'isDeliberateReposition exists in FleetHUD.tsx')
-
-  const snippet = ts.transpileModule(
-    `${hudSource.slice(start, end)}\nglobalThis.isDeliberateReposition = isDeliberateReposition;`,
-    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
-  ).outputText
-  const ctx = { crossAxis: axis => (axis === 'x' ? 'y' : 'x') }
-  runInNewContext(snippet, ctx)
-
-  // Horizontal deck (flowAxis === 'x'):
-  // 1) 3-finger vertical peek at top margin (cam.y: 12 -> 2133.61 -> 12)
-  assert.equal(
-    ctx.isDeliberateReposition({ x: -42415, y: 2133.61 }, { x: -42415, y: 12 }, 'x'),
-    false,
-    'peeking into the top margin above a horizontal deck must not persist an on-slide HUD anchor',
-  )
-  // 2) Stepping from a grown slide (y = 12) to a centered slide (y = 84)
-  assert.equal(
-    ctx.isDeliberateReposition({ x: -40925, y: 84 }, { x: -42415, y: 12 }, 'x'),
-    false,
-    'stepping between grown (y=12) and centered (y=84) slides must not mark the HUD as user-repositioned',
-  )
-
-  // Vertical paper / writing strip (flowAxis === 'y'):
-  // Panning across flow (x) still repositions the side margin; panning along flow (y) does not.
-  assert.equal(
-    ctx.isDeliberateReposition({ x: 180, y: -500 }, { x: 100, y: -500 }, 'y'),
-    true,
-    'side-margin x pan on vertical paper remains a deliberate reposition',
-  )
-  assert.equal(
-    ctx.isDeliberateReposition({ x: 100, y: -900 }, { x: 100, y: -500 }, 'y'),
-    false,
-    'scrolling along vertical paper does not reposition the HUD',
-  )
 
   // Verify updateFromCamera does not re-derive hudAnchorRef from defaultAnchorForBounds(fleetBounds)
   // on camera updates (so adding/removing/resizing canvas shapes never shifts HUD panels on screen).
@@ -292,6 +255,7 @@ test('Bug 3: horizontal deck y-pans do not count as deliberate HUD reposition, w
     false,
     'updateFromCamera must not re-derive HUD anchor from mutated fleetBounds/docBounds on camera updates',
   )
+  assert.equal(updateBody.includes('saveAnchorOffsets('), false, 'a pan or zoom is not a place chosen for the panels')
 
   // Verify panelMovedByUser marks userPannedRef.current = true and horizontal decks
   // never heal an off-screen top-margin HUD onto the slide when fleetBounds updates.
