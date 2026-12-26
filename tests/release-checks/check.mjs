@@ -18,6 +18,7 @@ import * as chatCardsFold from './chat-cards-fold.mjs'
 import * as panelsStayUp from './panels-stay-up.mjs'
 import * as panelsComeAlong from './panels-come-along.mjs'
 import * as linksAndPreviews from './links-and-previews.mjs'
+import * as readingHoldsStill from './reading-holds-still.mjs'
 import * as noWritingLost from './no-writing-lost.mjs'
 
 const { values: options } = parseArgs({ options: {
@@ -29,7 +30,7 @@ const appDir = resolve(options.app)
 const out = resolve(options.out)
 mkdirSync(out, { recursive: true })
 const playwright = createRequire(join(resolve(options.playwright), 'package.json'))('playwright')
-const known = [chatHoldsStill, chatDoesWhatYouAsk, chatStaysAtTheEnd, chatCardsFold, panelsStayUp, panelsComeAlong, linksAndPreviews, noWritingLost]
+const known = [chatHoldsStill, chatDoesWhatYouAsk, chatStaysAtTheEnd, chatCardsFold, panelsStayUp, panelsComeAlong, linksAndPreviews, readingHoldsStill, noWritingLost]
 const checks = options.checks.split(',').map(id => {
   const check = known.find(item => item.id === id)
   if (!check) { console.error(`There is no check called ${id}. The checks are: ${known.map(item => item.id).join(', ')}`); process.exit(2) }
