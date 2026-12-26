@@ -168,8 +168,8 @@ async function placePanel(page, { panel, mode, mine }) {
 }
 
 export class Reader {
-  /** @param {{browser: import('playwright').Browser, origin: string, project: string, screen: string, seat: string, mode: string}} options */
-  static async open({ browser, origin, project, screen, seat, mode, before = null }) {
+  /** @param {{browser: import('playwright').Browser, origin: string, project: string, screen: string, seat: string, mode: string, place?: 'a document' | 'the front page'}} options */
+  static async open({ browser, origin, project, screen, seat, mode, before = null, place = 'a document' }) {
     const reader = new Reader()
     const { context: contextOptions, panel, engine } = SCREENS[screen]
     Object.assign(reader, { seat, screen, touch: engine === 'webkit', arrived: new Set(), pageErrors: [], notes: [], olderPages: 0, held: null })
@@ -200,7 +200,7 @@ export class Reader {
         else deliver()
       })
     })
-    Object.assign(reader, { origin, project, mode, panel })
+    Object.assign(reader, { origin, project, mode, panel, place })
     await reader.load()
     return reader
   }
@@ -209,6 +209,12 @@ export class Reader {
   async load() {
     const { page, origin, project, screen, seat, mode, panel } = this
     let placed = false
+    if (this.place === 'the front page') {
+      // It has one chat, always in the same place, and nothing to lay out.
+      await page.goto(`${origin}/?pw=1&name=reader`)
+      await page.waitForFunction(() => !window.__tldraw_editor__ && document.querySelector('.fleet-chat-log-anchored'), null, { timeout: 60_000 })
+      placed = true
+    }
     for (let attempt = 1; !placed; attempt++) {
       await page.goto(`${origin}/?project=${project}&pw=1&name=reader`)
       await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
@@ -219,6 +225,7 @@ export class Reader {
     await page.waitForFunction(() => window.__painted.visibleMarks().length > 0, null, { timeout: 30_000 }).catch(async () => {
       const seen = await page.evaluate(id => {
         const editor = window.__tldraw_editor__
+        if (!editor) return { address: location.href, text: document.body.innerText.slice(0, 400) }
         const shape = editor.getShape(window.__checksPanel?.id || id)
         return {
           shape: shape && { x: shape.x, y: shape.y, props: shape.props, hidden: editor.isShapeHidden(shape) },
@@ -322,7 +329,7 @@ export class Reader {
     // The app saves where the panels are when a person moves the view, which
     // nobody has here: the check put the panel in place itself. So slide the
     // view a little and back.
-    for (const by of [6, -6]) {
+    if (this.place === 'a document') for (const by of [6, -6]) {
       await this.page.evaluate(by => { const editor = window.__tldraw_editor__; const { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + by / z, y, z }) }, by)
       await sleep(1000)
     }

@@ -55,19 +55,21 @@ export async function dragInPage({ from, path, touch }) {
   window.__checksDrag = { end: () => pointer('pointerup', at, document.elementFromPoint(at.x, at.y) || document.body), move: point => { at = point; pointer('pointermove', point, document.elementFromPoint(point.x, point.y) || document.body) } }
 }
 
-export async function run({ browser, browserOrigin: origin, project, screen, settings, people, oldest, theirs, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, project, screen, settings, people, oldest, theirs, report, only = '', place, skip = [] }) {
   const { mode } = SETTINGS[settings]
-  const reader = await Reader.open({ browser, origin, project, screen, seat: 'one', mode })
+  const reader = await Reader.open({ browser, origin, project, screen, seat: 'one', mode, place })
   const { page, touch } = reader
   const field = page.locator('.fleet-chat-shape:visible textarea').last()
   const target = page.locator('.fleet-chat-send-hint:visible').first()
   const chat = () => page.evaluate(() => {
     const editor = window.__tldraw_editor__
+    if (!editor) return null // the front page's chat isn't on a canvas
     const shape = editor.getShape(window.__checksPanel.id)
     return { filter: JSON.stringify(shape.props.filter), mode: shape.props.trafficMode, chats: editor.getCurrentPageShapes().filter(item => item.type === 'fleet-chat').length }
   })
   const reset = () => page.evaluate(mode => {
     const editor = window.__tldraw_editor__
+    if (!editor) return
     const { id } = window.__checksPanel
     editor.updateShape({ id, type: 'fleet-chat', props: { filter: [[['dm', 'gardener']]], trafficMode: mode } })
   }, mode)
@@ -82,7 +84,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
   const drop = () => touch ? page.evaluate(() => window.__checksDrag.end()) : page.mouse.up()
 
   const step = async (name, body) => {
-    if (!name.includes(only)) return
+    if (!name.includes(only) || skip.some(words => name.includes(words))) return
     const outcome = { name, places: [] }
     try {
       const problems = await body()

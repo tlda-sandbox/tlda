@@ -18,9 +18,9 @@ export const screens = ['laptop', 'ipad', 'iphone']
 export const SETTINGS = CHAT_SETTINGS
 export const prepare = prepareChat
 
-export async function run({ browser, browserOrigin: origin, project, screen, settings, people, theirs, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, project, screen, settings, people, theirs, report, only = '', place, skip = [] }) {
   const { mode } = SETTINGS[settings]
-  const reader = await Reader.open({ browser, origin, project, screen, seat: 'one', mode })
+  const reader = await Reader.open({ browser, origin, project, screen, seat: 'one', mode, place })
   const { page, touch } = reader
   const field = page.locator('.fleet-chat-shape:visible textarea').last()
   const target = page.locator('.fleet-chat-send-hint:visible').first()
@@ -31,7 +31,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
   }, agent)
 
   const step = async (name, body) => {
-    if (!name.includes(only)) return
+    if (!name.includes(only) || skip.some(words => name.includes(words))) return
     const outcome = { name, places: [] }
     let frames = null
     reader.doing = name
@@ -51,13 +51,21 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     try { await reader.toNewest() } catch (error) { report.note(error.message); await reader.load() }
   }
 
+  // Reaching the page isn't enough: staying put is easy when nothing is shown.
+  const shown = async (verdict, mark) => await reader.position(mark) !== null ? verdict
+    : { ...verdict, ok: false, problems: [...(verdict.problems || []), 'it reached the page but never showed in the chat'] }
+
   for (const [what, send] of [
     ['a short message', () => { const m = people.passage(1); return people.helperSays(m.text).then(() => m.mark) }],
     ['a long message', () => { const m = people.passagesOf(12); return people.helperSays(m.text).then(() => m.marks[11]) }],
     ['an image', () => { const m = people.passage(1); return people.sendImage(m.text).then(() => m.mark) }],
     ['what the agent writes in its terminal', () => { const m = people.passagesOf(3); people.helperWrites(m.text); return m.marks[2] }],
   ]) {
-    await step(`${what} arrives`, record => record(async () => { await reader.waitToArrive(await send()) }))
+    await step(`${what} arrives`, async record => {
+      let mark
+      const verdict = await record(async () => { mark = await send(); await reader.waitToArrive(mark) })
+      return shown(verdict, mark)
+    })
   }
 
   await step('ten messages arrive in a row', record => record(async () => {
