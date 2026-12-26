@@ -4,6 +4,10 @@ import { fleetChatTargetForMode, type FleetChatDefaultMode } from './fleet-agent
 
 export type FleetChatFilter = [string, string][][]
 
+// A notice from the app is not someone this person spoke to, and its `last_seen`
+// is only when it last sent one. So neither puts its chat ahead of an agent's.
+const APP_ID = 'fleet:tlda'
+
 function labelsForHuman(humanId: string, humanName?: string) {
   return new Set([humanId, humanName].filter(Boolean))
 }
@@ -50,6 +54,7 @@ function recentChatTargetAgents(
   const result: any[] = []
   for (const { event } of ranked) {
     const from = event.from || event.from_id
+    if (from === APP_ID) continue
     const recipients = Array.isArray(event.recipients) ? event.recipients : []
     const toCandidates = recipients.length ? recipients : [event.to || event.to_id].filter(Boolean)
     const otherLabels = humanLabels.has(from)
@@ -122,8 +127,8 @@ export function defaultFleetLayoutChatFilters({
 }): FleetChatFilter[] {
   const nonHuman = agents.filter((a: any) => a.id !== humanId && !a.human && !a.dead)
   const sorted = [...nonHuman].sort((a: any, b: any) => {
-    const ta = a.last_seen ? new Date(a.last_seen).getTime() : 0
-    const tb = b.last_seen ? new Date(b.last_seen).getTime() : 0
+    const ta = a.last_seen && a.id !== APP_ID ? new Date(a.last_seen).getTime() : 0
+    const tb = b.last_seen && b.id !== APP_ID ? new Date(b.last_seen).getTime() : 0
     return tb - ta
   })
   const seenNames = new Set<string>()
