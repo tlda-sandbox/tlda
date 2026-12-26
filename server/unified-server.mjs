@@ -205,6 +205,7 @@ import * as tldaFeedback from './lib/tlda-feedback.mjs'
 import { injectBridge, injectSlidesBridge, injectChapterTitle } from './lib/html-injector.mjs'
 import { resolveProjectDeckRContext } from './lib/deck-r-context.mjs'
 import { DECK_DEPTH_PREF, mayWriteDeckDepth } from '../shared/deck-workflow.mjs'
+import { arePrefChanges } from '../shared/pref-changes.mjs'
 import { isReview, ordinaryPreferences, ownsReview } from '../shared/index-review.mjs'
 import { injectPresentationSwitch } from './lib/presentation-switch.mjs'
 import { markAppReaderShell } from './lib/app-link-access.mjs'
@@ -9483,7 +9484,8 @@ async function dispatchFleetWsMessage(ws, msg) {
   if (type === 'prefs-set') {
     if (!msg.user || typeof msg.user !== 'string') { error('prefs-set requires user'); return }
     if (!msg.key || typeof msg.key !== 'string') { error('prefs-set requires key'); return }
-    if (msg.value === undefined) { error('prefs-set requires value'); return }
+    const changes = msg.changes !== undefined
+    if (changes ? !arePrefChanges(msg.changes) : msg.value === undefined) { error('prefs-set requires value, or changes as [path] or [path, value]'); return }
     if (msg.key === DECK_DEPTH_PREF && !mayWriteDeckDepth(ws, msg.user)) {
       error('Deck display depth can only be changed by that human in the app'); return
     }
@@ -9491,7 +9493,9 @@ async function dispatchFleetWsMessage(ws, msg) {
       error('Only the reader can approve a Lean statement')
       return
     }
-    await fleetStore.setFleetPref(msg.user, msg.key, msg.value)
+    // A window from before `changes` still sends the whole value.
+    if (changes) await fleetStore.changeFleetPref(msg.user, msg.key, msg.changes)
+    else await fleetStore.setFleetPref(msg.user, msg.key, msg.value)
     reply({ ok: true })
     return
   }

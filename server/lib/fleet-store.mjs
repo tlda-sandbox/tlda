@@ -15,6 +15,7 @@
  *   - lifecycle: name_change, deregister, cleanup, adopt, etc.
  */
 
+import { withPrefChanges } from '../../shared/pref-changes.mjs';
 import { choiceTaskAnswer, validateChoiceTaskDismiss } from './choice-task.mjs';
 import { reviewDigest, actionTitles, destinationKey, checkResult, checkReconciliation } from './reviewed-fleet-action.mjs';
 import { renameDocHistory, renameFleetReferences } from './project-rename-references.mjs'
@@ -7069,6 +7070,11 @@ export class FleetStore {
 
   setFleetPref(userId, key, value) {
     this.db.prepare('INSERT OR REPLACE INTO fleet_prefs (user_id, key, value) VALUES (?, ?, ?)').run(userId, key, JSON.stringify(value));
+  }
+
+  // Reading and writing are one step here, so two windows' changes both land.
+  changeFleetPref(userId, key, changes) {
+    this.setFleetPref(userId, key, withPrefChanges(this.getFleetPref(userId, key), changes));
   }
 
   getFleetPref(userId, key) {
