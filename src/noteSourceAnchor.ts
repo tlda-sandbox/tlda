@@ -8,6 +8,7 @@
  * repair (the defect this replaced in VoiceNoteTool).
  */
 import type { Editor } from 'tldraw'
+import { markSlideMeta, type MarkSlide } from './slideMarks'
 import { currentDocumentInfo } from './svgDocumentLoader'
 import { annotationSourceAnchorAtCanvasPoint, linePlace, resolveAnnotationSourceAnchor, type AnnotationSourceAnchor } from './annotationSourceAnchor'
 
@@ -20,13 +21,13 @@ export async function noteSourceAnchorMeta(
   editor: Editor,
   x: number,
   y: number,
-): Promise<{ sourceAnchor?: AnnotationSourceAnchor; anchorCanvasY?: number; anchorBuild?: string }> {
+): Promise<{ sourceAnchor?: AnnotationSourceAnchor; anchorCanvasY?: number; anchorBuild?: string; anchorSlide?: MarkSlide }> {
   if (!currentDocumentInfo) return {}
   try {
     const anchor = await annotationSourceAnchorAtCanvasPoint(editor, currentDocumentInfo, x, y)
-    if (!anchor) return {}
+    if (!anchor) return markSlideMeta(editor, x, y)
     const line = await resolveAnnotationSourceAnchor(editor, currentDocumentInfo, anchor)
-    return { sourceAnchor: anchor, ...(line?.anchored ? linePlace(editor, line.canvasY) : {}) }
+    return { sourceAnchor: anchor, ...markSlideMeta(editor, x, y), ...(line?.anchored ? linePlace(editor, line.canvasY) : {}) }
   } catch (e) {
     console.warn('[Anchor] note source anchor lookup failed:', (e as Error).message)
     return {}

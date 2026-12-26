@@ -68,11 +68,12 @@ test('deck reload waits for strip geometry, moves margin ink clusters once, and 
   // Legacy on-text stroke (x = 1800 sits directly over the text column 1620..2380): must NOT shift vertically.
   const onTextInk = { id: 'shape:on-text-ink', type: 'draw', x: 1800, y: 50, meta: { sourceAnchor: anchor, clusterId: 'legacy-on-text', anchorCanvasX: 1800, anchorCanvasY: 0 }, props: { segments: ['underline'] } }
   const panel = { id: 'shape:panel', type: 'fleet-chat', x: 100, y: 200, meta: {}, props: {} }
-  const shapes = new Map<string, any>([page, marginInk, marginCompanion, onTextInk, panel].map(s => [s.id, s]))
+  const shapes = new Map<string, any>([page, marginInk, marginCompanion, onTextInk, panel].map(s => [s.id, { ...s, parentId: 'page:page' }]))
   const editor = { getCurrentPageShapes: () => [...shapes.values()], getShape: (id: string) => shapes.get(id),
-    getShapePageBounds: () => bounds,
+    getCurrentPageId: () => 'page:page', getBindingsFromShape: () => [],
+    getShapePageBounds: (id: string) => id === page.id ? bounds : { midX: shapes.get(id).x, midY: shapes.get(id).y },
     run: (fn: () => void) => fn(),
-    updateShapes: (updates: any[]) => updates.forEach(u => shapes.set(u.id, { ...shapes.get(u.id), ...u })),
+    updateShapes: (updates: any[]) => updates.forEach(u => shapes.set(u.id, { ...shapes.get(u.id), ...u, meta: { ...shapes.get(u.id).meta, ...u.meta } })),
   } as unknown as Parameters<typeof remapAnnotations>[0]
   const doc = { name: 'deck', format: 'slides', pages: [] } as unknown as Parameters<typeof remapAnnotations>[1]
   const skipped = await captureDeckClusterAnchorPositions(editor, doc)
@@ -106,7 +107,7 @@ test('deck reload waits for strip geometry, moves margin ink clusters once, and 
   assert.equal(shapes.get(marginInk.id).y, 157, 'margin cluster moves vertically by the real source-line delta once')
   assert.equal(shapes.get(marginCompanion.id).y, 202, 'margin cluster members retain their relative offset')
   assert.equal(shapes.get(onTextInk.id).y, 50, 'on-text ink is NOT blindly shifted vertically')
-  assert.deepEqual(shapes.get(panel.id), panel, 'unrelated panel geometry is untouched')
+  assert.deepEqual(shapes.get(panel.id), { ...panel, parentId: 'page:page' }, 'unrelated panel geometry is untouched')
 
   sourceTop = 0
   const physical = await annotationSourceAnchorAtCanvasPoint(editor, doc, 1600, 37)

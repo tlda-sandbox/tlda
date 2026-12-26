@@ -267,6 +267,7 @@ export async function resolveAnnotationSourceAnchor(
   editor: Editor,
   document: AnchorDocument,
   anchor: AnnotationSourceAnchor,
+  slideId?: string,
 ): Promise<ResolvedAnnotationAnchor | null> {
   if (anchor.anchored === false) return anchor
 
@@ -274,7 +275,7 @@ export async function resolveAnnotationSourceAnchor(
     const htmlAnchor = anchor as Extract<HtmlSourceLineAnchor, { anchored: true }>
     const page = htmlPageForSource(editor, htmlAnchor)
     if (!page) return { anchored: false, reason: 'unresolved', file: htmlAnchor.file, page: 0, shapeId: htmlAnchor.shapeId || '' }
-    const resolved = htmlSourceLineCanvasPosition(page.shape, page.bounds, htmlAnchor.line, htmlAnchor.file, htmlAnchor.content)
+    const resolved = htmlSourceLineCanvasPosition(page.shape, page.bounds, htmlAnchor.line, htmlAnchor.file, htmlAnchor.content, slideId)
     if (!resolved) return null
     if (resolved.anchored) {
       const content = htmlAnchor.content ?? htmlSourceLineWords(page.shape, resolved.line, resolved.file)

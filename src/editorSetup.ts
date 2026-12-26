@@ -20,6 +20,7 @@ import { DECK_FRAME_OUTSET } from './loaders/deckLayout'
 import { isDeckWritingShape } from './loaders/deckWriting'
 import { anchorShape, CLUSTERABLE_MARGIN_TYPES } from './anchorCluster'
 import { remapHighlights } from './highlightRemap'
+import { moveMarksWithSlides, recordMarkSlides, type MarkSlide } from './slideMarks'
 import { snapHighlighterToText, restoreHighlightsFromShapes, showSourceContextCardForShape } from './highlighterSnap'
 import { snapHtmlHighlightToText } from './htmlSelection'
 import { beginHighlightCard, cancelHighlightVoice, highlightSnapped } from './highlightVoice'
@@ -96,6 +97,8 @@ type AnnotationMeta = {
   anchorCanvasY?: number
   /** The build it was last placed in. */
   anchorBuild?: string
+  /** On a deck, the slide it is on. */
+  anchorSlide?: MarkSlide
   placeOnAnchor?: boolean
 }
 
@@ -191,8 +194,9 @@ export async function remapAnnotations(
   skippedDeckClusters?: ReadonlySet<string>,
   opened?: { pageShapeId?: string },
 ): Promise<{ failed: number; total: number }> {
+  if (!opened || opened.pageShapeId) moveMarksWithSlides(editor)
   const build = shownBuild(editor)
-  const groups = new Map<string, { anchor: AnnotationSourceAnchor; ids: TLShapeId[] }>()
+  const groups = new Map<string, { anchor: AnnotationSourceAnchor; slideId?: string; ids: TLShapeId[] }>()
 
   for (const shape of editor.getCurrentPageShapes()) {
     const type = shape.type as string
@@ -202,7 +206,7 @@ export async function remapAnnotations(
     if (opened && (meta?.anchorBuild === build || ('shapeId' in anchor ? anchor.shapeId : undefined) !== opened.pageShapeId)) continue
 
     if (VERTICAL_ANCHORED_TYPES.has(type)) {
-      groups.set(shape.id, { anchor, ids: [shape.id] })
+      groups.set(shape.id, { anchor, slideId: meta?.anchorSlide?.id, ids: [shape.id] })
     } else if (CLUSTERABLE_MARGIN_TYPES.has(type) && meta?.clusterId && !skippedDeckClusters?.has(meta.clusterId)) {
       // Explicit margin clusters always qualify; legacy clusters without
       // `clusterScope` qualify only if their anchor point sits in the margin
@@ -216,16 +220,16 @@ export async function remapAnnotations(
       if (!isMarginCluster) continue
       const group = groups.get(meta.clusterId)
       if (group) group.ids.push(shape.id)
-      else groups.set(meta.clusterId, { anchor, ids: [shape.id] })
+      else groups.set(meta.clusterId, { anchor, slideId: meta.anchorSlide?.id, ids: [shape.id] })
     }
   }
 
   let total = 0
   let failed = 0
   const lines: Array<{ ids: TLShapeId[]; line: ResolvedAnnotationAnchor }> = []
-  for (const { anchor, ids } of groups.values()) {
+  for (const { anchor, slideId, ids } of groups.values()) {
     total += ids.length
-    const line = await resolveAnnotationSourceAnchor(editor, document, anchor).catch(e => {
+    const line = await resolveAnnotationSourceAnchor(editor, document, anchor, slideId).catch(e => {
       console.warn(`[Anchor] Error resolving anchor:`, e)
       return null
     })
@@ -309,7 +313,8 @@ export function placeMarksOnOpening(editor: Editor, currentDocument: () => SvgDo
     editor.run(() => editor.updateShapes(placed.map(id => ({ id: id as TLShapeId, type: 'highlight', meta: { anchorBuild: build } }))), { history: 'ignore' })
   }
   const drawn = (pageShapeId: string, iframe: HTMLIFrameElement) => {
-    if (waiting(pageShapeId).length) void pageSettled(iframe).then(() => place(pageShapeId))
+    const deck = (editor.getShape(pageShapeId as TLShapeId)?.props as { url?: string } | undefined)?.url?.includes('_tldaDeck=1')
+    if (deck || waiting(pageShapeId).length) void pageSettled(iframe).then(() => place(pageShapeId))
   }
   const build = currentBuiltHash(editor)
   if (build) setShownBuild(editor, build)
@@ -802,6 +807,7 @@ export async function reloadPages(
     // Same shape as the count refresh the SVG path does below, and for the same
     // reason.
     const previousCount = document.pages.length
+    recordMarkSlides(editor)
     const skippedDeckClusters = await captureDeckClusterAnchorPositions(editor, document)
     await reconcileSlideLayout(editor, document, beforeHtmlReplacement)
     if (beforeHtmlReplacement?.() === false) return { failedPages: [] }
@@ -834,6 +840,7 @@ export async function reloadPages(
   if (HTML_PAGE_FORMATS.has(document.format || '')) {
     const gen = (htmlLayoutGeneration.get(editor) ?? 0) + 1
     htmlLayoutGeneration.set(editor, gen)
+    recordMarkSlides(editor)
     const skippedDeckClusters = await captureDeckClusterAnchorPositions(editor, document)
     const reconciled = await reconcileHtmlPageLayout(editor, document, gen)
     if (editor.isDisposed || htmlLayoutGeneration.get(editor) !== gen) return { failedPages: [] }

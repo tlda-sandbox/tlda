@@ -27,6 +27,7 @@ import type { Editor, JsonObject, TLShape } from 'tldraw'
 import { currentDocumentInfo } from './svgDocumentLoader'
 import { annotationSourceAnchorAtCanvasPoint, htmlPageAtCanvasPoint, isCanvasPointInMargin, linePlace, resolveAnnotationSourceAnchor, type AnnotationSourceAnchor } from './annotationSourceAnchor'
 import { deckSlideInView } from './loaders/bookDeckInView'
+import { markSlideMeta } from './slideMarks'
 
 const CLUSTER_GAP = 5000 // ms — margin shapes within this window share a vertical cluster
 
@@ -137,6 +138,9 @@ export async function anchorShape(
     if (embedded.version) return
   }
 
+  const onSlide = markSlideMeta(editor, shape.x, shape.y)
+  if (onSlide.anchorSlide) editor.updateShape({ id: shape.id, type: shape.type, meta: onSlide as unknown as JsonObject })
+
   // A deck is one page, so the page says nothing; record the slide the mark
   // is on (or just beside, marked near) for agents reading annotations and
   // deck capture overlays.
@@ -176,8 +180,10 @@ export async function anchorShape(
   // cluster anchor.
   if (!CLUSTERABLE_MARGIN_TYPES.has(shape.type)) return
 
-  const shapePage = htmlPageAtCanvasPoint(editor, shape.x, shape.y)?.shape.id ?? getShapePage(shape.y, doc.pages)
-  if (!shapePage) return
+  const onPage = htmlPageAtCanvasPoint(editor, shape.x, shape.y)?.shape.id ?? getShapePage(shape.y, doc.pages)
+  if (!onPage) return
+  // Marks on two slides are never one group: only one of the slides may move.
+  const shapePage = onSlide.anchorSlide ? `${onPage}#${onSlide.anchorSlide.n}` : onPage
 
   const inMargin = isCanvasPointInMargin(editor, doc, shape.x, shape.y)
 

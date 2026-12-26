@@ -77,7 +77,7 @@ export function htmlSourceLineElement(doc: Document, pageFile: string, file: str
 const MAX_BLOCK_WORDS = 200
 
 /** A block's text as a reader sees it, without the formula source KaTeX hides beside each formula. */
-function blockWords(el: Element): string {
+export function blockWords(el: Element): string {
   let block = el
   if (el.querySelector('.katex')) {
     block = el.cloneNode(true) as Element
@@ -90,20 +90,23 @@ function blockWords(el: Element): string {
  * The block an anchor means now. Its line number is only where the block was:
  * adding a paragraph above gives that number to other text. So the block is the
  * one that still holds the anchor's words, and the line decides between
- * repeats, or alone when no block holds them.
+ * repeats, or alone when no block holds them. On a deck only the anchor's own
+ * slide is looked at: slides often repeat each other's words.
  */
-function anchoredBlock(doc: Document, pageFile: string, file: string, line: number, content?: string): HTMLElement | null {
-  const atLine = htmlSourceLineElement(doc, pageFile, file, line)
+function anchoredBlock(doc: Document, pageFile: string, file: string, line: number, content?: string, slideId?: string): HTMLElement | null {
+  const slide = slideId ? doc.getElementById(slideId)?.closest('.scroll-page') : null
+  const found = htmlSourceLineElement(doc, pageFile, file, line)
+  const atLine = slide && !slide.contains(found) ? null : found
   if (!content) return atLine
   let best: { el: HTMLElement; size: number; away: number } | null = null
-  for (const el of Array.from(doc.querySelectorAll<HTMLElement>(SOURCE_LINE_SELECTOR))) {
+  for (const el of Array.from((slide ?? doc).querySelectorAll<HTMLElement>(SOURCE_LINE_SELECTOR))) {
     const at = sourceLineOfElement(el)
     if (at === null || sourceFileOfElement(el, pageFile) !== file) continue
     const words = blockWords(el)
     if (!words.includes(content)) continue
     // Blocks nest, so the smallest that holds the words is the one they are in.
-    const found = { el, size: words.length, away: Math.abs(at - line) }
-    if (!best || found.size < best.size || (found.size === best.size && found.away < best.away)) best = found
+    const next = { el, size: words.length, away: Math.abs(at - line) }
+    if (!best || next.size < best.size || (next.size === best.size && next.away < best.away)) best = next
   }
   return best?.el ?? atLine
 }
@@ -433,6 +436,7 @@ export function htmlSourceLineCanvasPosition(
   line: number,
   file?: string,
   content?: string,
+  slideId?: string,
 ): (Extract<HtmlSourceLineAnchor, { anchored: true }> & {
   canvasX: number; canvasY: number
   slideLeft?: number; slideRight?: number
@@ -457,12 +461,13 @@ export function htmlSourceLineCanvasPosition(
   }
 
   const sourceFile = normalizeSourceFile(file || '') || context.file
-  const el = anchoredBlock(context.doc, context.file, sourceFile, sourceLine, content)
+  const el = anchoredBlock(context.doc, context.file, sourceFile, sourceLine, content, slideId)
 
   // The line is genuinely gone from the render — the source moved on. That is a
   // real answer about the source and it is kept.
   if (!el) {
-    return unanchoredHtmlAnchor('missing-line-anchor', sourceFile, context.shapeId)
+    // On a deck the mark still has its slide, so its anchor is kept.
+    return slideId ? null : unanchoredHtmlAnchor('missing-line-anchor', sourceFile, context.shapeId)
   }
 
   // The block exists but has no layout box: collapsed inside a callout, or the
