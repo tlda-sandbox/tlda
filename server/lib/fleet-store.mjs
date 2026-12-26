@@ -7396,8 +7396,10 @@ export class FleetStore {
       if (result.changes === 0) return false;
       if (unread && to) {
         const ts = this.db.prepare('SELECT timestamp FROM events WHERE id = ?').get(eventId)?.timestamp || null;
-        this._insertRecipient.run(eventId, to, ts, 0);
-        this.db.prepare('UPDATE recipients SET read = 0 WHERE event_id = ? AND agent_id = ?').run(eventId, to);
+        for (const agentId of [to].flat()) {
+          this._insertRecipient.run(eventId, agentId, ts, 0);
+          this.db.prepare('UPDATE recipients SET read = 0 WHERE event_id = ? AND agent_id = ?').run(eventId, agentId);
+        }
       }
       return true;
     });

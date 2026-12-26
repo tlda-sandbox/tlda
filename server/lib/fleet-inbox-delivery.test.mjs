@@ -384,6 +384,11 @@ test('chat and roster expose broker channel health without changing awake or res
         assert.equal(choiceTaskChips((await inbox()).tasks, human).length, 0)
       } finally { reader.close() }
     })
+    const timer = await mcp.callTool({ name: 'timer', arguments: { seconds: 600, message: 'look in', to: 'recipient | observer' } })
+    assert.match(timer.content[0].text, /It goes to whoever matches "recipient \| observer" when it fires \(now (recipient, observer|observer, recipient)\)/)
+    const lost = await mcp.callTool({ name: 'timer', arguments: { seconds: 600, message: 'look in', to: 'nobody-has-this' } })
+    assert.ok(lost.isError)
+    assert.match(lost.content[0].text, /timer failed: No recipients matched: "nobody-has-this"/)
     const truth = await getJson(`https://127.0.0.1:${port}/api/fleet-roster-truth?filter=recipient`)
     const recipientTruth = truth.agents.find(agent => agent.id === 'fleet:recipient')
     assert.equal(recipientTruth.channel_health.symptom, null)
@@ -621,7 +626,7 @@ test('timer fire crosses the server wake wire', NEED_NATS, async () => {
   const store = new FleetStore(dbPath, { taskDoc: false })
   const now = new Date().toISOString()
   await store.upsertAgent({ id: 'fleet:sender', friendly_name: 'sender', labels: [], registered_at: now, last_seen: now })
-  await store.upsertAgent({ id: 'fleet:recipient', friendly_name: 'recipient', labels: [], registered_at: now, last_seen: now })
+  await store.upsertAgent({ id: 'fleet:recipient', friendly_name: 'recipient', labels: ['night-shift'], registered_at: now, last_seen: now })
   await store.close()
 
   const broker = await startTestBroker(dir)
@@ -672,6 +677,15 @@ test('timer fire crosses the server wake wire', NEED_NATS, async () => {
     ])
     const inbox = await request(ws, 3, 'my-task', { agent: 'fleet:recipient', peek: true })
     assert.deepEqual(inbox.messages.map(message => message.id), [Number(timer.id)])
+
+    // A label is looked up when the timer fires, not when it is set.
+    const set = to => request(ws, `set ${to}`, 'timer-set', { agent: 'fleet:sender', to, message: 'standing check', fire_at: new Date(Date.now() + 60_000).toISOString() })
+    const standing = await set('night-shift')
+    assert.deepEqual([standing.to_address, standing.holders], ['night-shift', ['recipient']])
+    await request(ws, 'hand off', 'label', { agent: 'fleet:recipient', operation: 'remove', labels: 'night-shift' })
+    await request(ws, 'take over', 'label', { agent: 'fleet:sender', operation: 'add', labels: 'night-shift' })
+    assert.equal((await request(ws, 'fire', 'timer-fire', { event_id: standing.id })).to, 'fleet:sender')
+    await assert.rejects(set('nobody-has-this'), /No recipients matched: "nobody-has-this"/)
     ws.close()
   } finally {
     if (child.exitCode == null && child.signalCode == null) {

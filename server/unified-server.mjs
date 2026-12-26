@@ -271,7 +271,7 @@ import { buildInlineKatexCss } from './lib/katex-inline-css.mjs'
 import { readBuildInfo } from './lib/build-info.mjs'
 import { createServerPerfHistory } from './lib/server-perf-history.mjs'
 import { proxyDeepgramVoice } from './lib/deepgram-voice-proxy.mjs'
-import { resolveTimerParticipants, timerDeliveryFailureResult, timerTerminalInputFailureResult } from './lib/timer-routing.mjs'
+import { resolveTimerParticipants, timerAddressLookup, timerDeliveryFailureResult, timerTerminalInputFailureResult } from './lib/timer-routing.mjs'
 import { ServerTimerScheduler } from './lib/timer-scheduler.mjs'
 import { firingOfTimer, timerFiringNoticeId } from '../shared/timer-firing.mjs'
 import { clearTrustedHeartbeatProbes, shouldSkipHeartbeatSweepForLag, shouldTerminateForMissedPong } from '../shared/fleet-ws-flow.mjs'
@@ -2101,9 +2101,12 @@ function broadcastEvent(type, data, options = {}) {
   }
 }
 
+const timerAddressHolders = timerAddressLookup({ store: fleetStore, ownerId: SERVER_OWNER_ID, ownerName: SERVER_OWNER_NAME })
+
 serverTimerScheduler = new ServerTimerScheduler({
   store: fleetStore,
   broadcast: broadcastEvent,
+  holdersOf: timerAddressHolders,
   notify: ({ to, event, message }) => requestWake(
     to,
     event?.metadata?.task_id
@@ -9579,12 +9582,18 @@ async function dispatchFleetWsMessage(ws, msg) {
     // being handed off). A chat panel only renders events whose from/to matches
     // its target agent, so a countdown hardcoded to the server owner never
     // appears in the panel the requester triggered it from.
-    const { from, to } = await resolveTimerParticipants({
-      agent,
-      toAgent,
-      findAgent: fleetStore.findAgent?.bind(fleetStore),
-      fallbackOwner: SERVER_OWNER_ID,
-    })
+    let participants
+    try {
+      participants = await resolveTimerParticipants({
+        agent,
+        toAgent,
+        findAgent: fleetStore.findAgent?.bind(fleetStore),
+        holdersOf: timerAddressHolders,
+        fallbackOwner: SERVER_OWNER_ID,
+      })
+    } catch (e) { error(`bad timer address ${JSON.stringify(toAgent)}: ${e.message}`); return }
+    if (participants.error) { error(participants.error); return }
+    const { from, to, address } = participants
     const metadata = {
       pending: true,
       fire_at,
@@ -9593,10 +9602,12 @@ async function dispatchFleetWsMessage(ws, msg) {
       ...(expires_at ? { expires_at } : {}),
       ...(task_id ? { task_id } : {}),
       ...(trace_id ? { trace_id } : {}),
+      ...(address ? { to_address: address } : {}),
     }
     const event = await fleetStore.share({ type: 'timer', from, to, text: `⏱ ${message}`, metadata })
     await serverTimerScheduler?.refresh()
-    reply({ ok: true, id: event.id })
+    const holders = address && await Promise.all(to.map(async id => (await fleetStore.getAgent(id))?.friendly_name || id))
+    reply({ ok: true, id: event.id, ...(address ? { to_address: address, holders } : {}) })
     return
   }
   if (type === 'timer-fire' || type === 'timer-cancel') {

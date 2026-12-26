@@ -1,3 +1,8 @@
+import { TIMER_MAX_RECIPIENTS, timerAddress } from './timer-routing.mjs'
+
+// How often whoever set a timer is told, again, that nobody is getting it.
+const UNDELIVERED_REMINDER_MS = 12 * 60 * 60 * 1000
+
 export function timerFirePatch({ to, now = new Date().toISOString() }) {
   return {
     pending: false,
@@ -23,7 +28,7 @@ export function timerFireBroadcast({ event, to, metadataPatch, message }) {
     from: event.from || null,
     to,
     from_id: event.from || null,
-    recipients: to ? [to] : [],
+    recipients: to ? [to].flat() : [],
     text: message || event.text || event.metadata?.message || 'Timer fired',
     metadata: {
       ...(event.metadata || {}),
@@ -42,6 +47,8 @@ export class ServerTimerScheduler {
     store,
     broadcast,
     notify,
+    // The living agents an address matches at this moment.
+    holdersOf = async () => [],
     now = () => Date.now(),
     setTimeoutFn = setTimeout,
     clearTimeoutFn = clearTimeout,
@@ -49,6 +56,7 @@ export class ServerTimerScheduler {
     this.store = store
     this.broadcast = broadcast
     this.notify = notify
+    this.holdersOf = holdersOf
     this.now = now
     this.setTimeoutFn = setTimeoutFn
     this.clearTimeoutFn = clearTimeoutFn
@@ -108,8 +116,8 @@ export class ServerTimerScheduler {
   async fire(eventId, { message, scheduledFireAt = null } = {}) {
     const event = await this.store.getEventById(Number(eventId))
     if (!event) return { ok: false, error: `timer fired event ${eventId} not found` }
-    const to = timerTarget(event)
-    if (!to) return { ok: false, error: `timer fired event ${eventId} has no target` }
+    const { to, targets, problem } = await this.targetsOf(event)
+    if (!targets.length && !problem) return { ok: false, error: `timer fired event ${eventId} has no target` }
     if (scheduledFireAt !== null && (!event.metadata?.pending || event.metadata.fire_at !== scheduledFireAt)) {
       return { ok: true, to, notified: false, duplicate: true }
     }
@@ -126,21 +134,27 @@ export class ServerTimerScheduler {
       if (!task || ['done', 'retracted'].includes(task.status)) return this.cancel(eventId, { scheduledFireAt })
     }
     const metadataPatch = timerFirePatch({ to, now: new Date(nowMs).toISOString() })
+    const toldAtMs = Date.parse(event.metadata?.undelivered_told_at || '')
+    const tell = problem && !(nowMs - toldAtMs < UNDELIVERED_REMINDER_MS)
+    if (tell) metadataPatch.undelivered_told_at = metadataPatch.timer_fire_notified_at
+    else if (!problem && event.metadata?.undelivered_told_at) metadataPatch.undelivered_told_at = null
     const claimed = await this.store.claimTimerTerminal(Number(eventId), {
-      to,
+      to: targets,
       metadataPatch,
       unread: true,
       scheduledFireAt,
     })
     if (!claimed) return { ok: true, to, notified: false, duplicate: true }
     this.broadcast?.('event-update', timerFireBroadcast({ event, to, metadataPatch, message }))
-    const wakeResult = await this.notify?.({
-      to,
-      event: { ...event, metadata: { ...(event.metadata || {}), ...metadataPatch } },
-      message,
-    })
+    const fired = { ...event, metadata: { ...(event.metadata || {}), ...metadataPatch } }
+    const wakeResults = await Promise.all(targets.map(target => this.notify?.({ to: target, event: fired, message })))
     // Accepted by the broker; the agent's MCP acknowledges it afterwards.
-    const notified = wakeResult?.ok === true
+    const notified = wakeResults.length > 0 && wakeResults.every(result => result?.ok === true)
+    if (tell) {
+      // Whatever happens here, a repeating timer still has to be set again.
+      await this.tellSetter(event, problem, metadataPatch.timer_fire_notified_at)
+        .catch(e => console.error(`[timer-scheduler] timer ${event.id}: could not tell ${event.from}: ${e?.message || e}`))
+    }
     const repeatSeconds = Number(event.metadata?.repeat_seconds)
     if (Number.isFinite(repeatSeconds) && repeatSeconds > 0) {
       const nextFireAt = new Date(nowMs + repeatSeconds * 1000).toISOString()
@@ -191,6 +205,40 @@ export class ServerTimerScheduler {
       }
     }
     return { ok: true, to, notified, recurring: false }
+  }
+
+  async targetsOf(event) {
+    const address = timerAddress(event)
+    if (!address) {
+      const to = timerTarget(event)
+      return { to, targets: to ? [to] : [] }
+    }
+    if (address === 'me') return { to: event.from, targets: event.from ? [event.from] : [] }
+    let targets
+    // One timer's address must not hold up the rest of the schedule.
+    try { targets = await this.holdersOf(address) } catch (e) { return { to: null, targets: [], problem: `${JSON.stringify(address)} could not be looked up (${e?.message || e})` } }
+    if (targets.length > TIMER_MAX_RECIPIENTS) {
+      return { to: null, targets: [], problem: `${JSON.stringify(address)} now reaches ${targets.length} agents, more than the ${TIMER_MAX_RECIPIENTS} a timer can` }
+    }
+    if (!targets.length) return { to: null, targets, problem: `Nobody matches ${JSON.stringify(address)}` }
+    return { to: targets.length === 1 ? targets[0] : targets, targets }
+  }
+
+  // A timer nobody got is told to whoever set it, as a timer of its own: the
+  // inbox shows an event's text, and the original's is not about this.
+  async tellSetter(event, problem, firedAt) {
+    const text = `⏱ ${problem}, so this timer (#${event.id}) reached no one else: ${event.metadata?.message || event.text || 'Timer'}`
+    console.error(`[timer-scheduler] timer ${event.id}: ${problem}; telling ${event.from || 'nobody: it has no sender'}`)
+    if (!event.from) return
+    const message = text.slice(2)
+    const notice = await this.store.share({
+      type: 'timer', from: event.from, to: event.from, text,
+      metadata: { pending: true, message, undelivered_timer: Number(event.id) },
+    })
+    // Only a firing makes a timer unread.
+    const metadataPatch = timerFirePatch({ to: event.from, now: firedAt })
+    await this.store.claimTimerTerminal(Number(notice.id), { to: event.from, metadataPatch, unread: true })
+    await this.notify?.({ to: event.from, event: { ...notice, metadata: { ...notice.metadata, ...metadataPatch } }, message })
   }
 
   async cancel(eventId, { scheduledFireAt = null } = {}) {

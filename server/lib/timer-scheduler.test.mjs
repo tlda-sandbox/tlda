@@ -3,6 +3,8 @@ import test from 'node:test'
 
 import { FleetStore } from './fleet-store.mjs'
 import { ServerTimerScheduler } from './timer-scheduler.mjs'
+import { timerAddressLookup } from './timer-routing.mjs'
+import { firingOfTimer } from '../../shared/timer-firing.mjs'
 
 test('firing a timer stores, broadcasts, and reports delivered notification ACKs', async () => {
   const event = {
@@ -179,4 +181,65 @@ test('an explicit fire can still fire a recurring timer before its scheduled tim
   assert.equal(result.next_fire_at, iso(nowMs + 60_000))
   assert.equal(notifications[0].message, 'Fire now')
   assert.equal(store.getEventById(timer.id).metadata.timer_fire_notified_at, iso(nowMs))
+})
+
+async function setupLabelTimer(t, { repeat = 60, label = 'on-call' } = {}) {
+  const { store, scheduler, notifications, setNow } = setupScheduler(t)
+  for (const name of ['setter', 'ops', 'next']) {
+    await store.upsertAgent({ id: `fleet:${name}`, friendly_name: name, labels: [], registered_at: iso(nowMs), last_seen: iso(nowMs) })
+  }
+  const hold = async holders => { for (const name of ['setter', 'ops', 'next']) await store.upsertAgent({ id: `fleet:${name}`, friendly_name: name, labels: holders.includes(name) ? [label] : [], registered_at: iso(nowMs), last_seen: iso(nowMs) }) }
+  scheduler.holdersOf = timerAddressLookup({ store, ownerId: 'fleet:owner', ownerName: 'owner' })
+  await hold(['ops'])
+  const timer = await store.share({
+    from: 'fleet:setter', to: ['fleet:ops'], type: 'timer', text: '⏱ check the backup', unread: false,
+    metadata: { pending: true, fire_at: iso(nowMs), message: 'check the backup', repeat_seconds: repeat, to_address: label },
+  })
+  const unread = name => store.getInboxDeliveriesLimited(`fleet:${name}`, 50).map(row => row.text)
+  let at = nowMs
+  const fireNext = async () => { notifications.length = 0; setNow(at); await scheduler.refresh(); at += repeat * 1000; return notifications.map(n => n.to) }
+  return { store, hold, timer, unread, notifications, fireNext }
+}
+
+test('a standing timer to a label follows the label', async t => {
+  const { store, hold, timer, unread, fireNext } = await setupLabelTimer(t)
+  assert.deepEqual(await fireNext(), ['fleet:ops'])
+  assert.deepEqual(unread('ops'), ['⏱ check the backup'])
+  store.markEventsRead('fleet:ops', [timer.id])
+
+  await hold(['next'])
+  assert.deepEqual(await fireNext(), ['fleet:next'])
+  assert.deepEqual([unread('ops'), unread('next')], [[], ['⏱ check the backup']], 'only the new holder has it to read')
+})
+
+test('every holder of a label gets the timer, whoever set it included', async t => {
+  const { hold, unread, fireNext } = await setupLabelTimer(t, { label: 'reviewers' })
+  await hold(['next', 'setter'])
+  assert.deepEqual((await fireNext()).sort(), ['fleet:next', 'fleet:setter'])
+  assert.deepEqual([unread('next').length, unread('setter').length], [1, 1])
+})
+
+test('a timer to a label nobody holds is told to whoever set it, now and then', async t => {
+  const { store, hold, unread, notifications, fireNext } = await setupLabelTimer(t, { repeat: 6 * 60 * 60 })
+  await hold([])
+  assert.deepEqual(await fireNext(), ['fleet:setter'])
+  assert.equal(unread('setter').length, 1)
+  assert.match(unread('setter')[0], /Nobody matches "on-call", so this timer \(#\d+\) reached no one else: check the backup/)
+  assert.equal(store.isUnreadTimerFiring('fleet:setter', firingOfTimer(notifications[0].event)), true, 'the wake sends only a firing still to be read')
+  assert.deepEqual(await fireNext(), [], 'not at every firing')
+  assert.deepEqual(await fireNext(), ['fleet:setter'], 'but again after half a day')
+
+  await hold(['next'])
+  assert.deepEqual(await fireNext(), ['fleet:next'], 'and it is still running when somebody takes the label')
+  await hold([])
+  assert.deepEqual(await fireNext(), ['fleet:setter'], 'a new vacancy is told at once')
+})
+
+test('an address that cannot be read does not hold up other timers', async t => {
+  const { store, scheduler, addTimer, notifications } = setupScheduler(t)
+  scheduler.holdersOf = timerAddressLookup({ store, ownerId: 'fleet:owner', ownerName: 'owner' })
+  await addTimer(nowMs - 1000, { to_address: 'on-call & (' })
+  await addTimer(nowMs)
+  await scheduler.refresh()
+  assert.deepEqual(notifications.map(n => n.to), ['fleet:timer-sender', recipient])
 })
