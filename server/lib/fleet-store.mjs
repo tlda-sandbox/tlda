@@ -2345,6 +2345,7 @@ export class FleetStore {
     // agent's behalf; neither is the agent doing anything.
     if (event.from && isActualFleetActivity(event.type, metadata, event.text)) {
       this._wAwait(this._updateAgentLastActive, [ts, ts, JSON.stringify([event.from])]);
+      this._noteLastActive(event.from, ts);
     }
 
     const inserted = {
@@ -2939,6 +2940,17 @@ export class FleetStore {
       }
     });
     this._agentRegistryLoaded = true;
+  }
+
+  // The same time in memory as `_updateAgentLastActive` wrote, or the roster
+  // shows an agent's old activity until something else about it changes. Not
+  // through `_syncAgentRegistry`: that drops the cached answers to who a message
+  // is for, which this can't change, and it would do so on every message.
+  _noteLastActive(id, ts) {
+    for (const registry of [this._agentRegistry, this._aliveAgentRegistry]) {
+      const agent = registry?.get(id);
+      if (agent && !(agent.last_active >= ts)) registry.upsert({ ...agent, last_active: ts });
+    }
   }
 
   // Resolved-set caching rides this method. It is the ONE place every agent
@@ -6246,7 +6258,10 @@ export class FleetStore {
       this._queueTaskDocChange({ type: 'update', task, actor: from });
       this._queueTaskDelta({ type: 'upsert', task: this.getTask(taskId) });
     }
-    if (event) this._notifyEvent(event);
+    if (event) {
+      this._noteLastActive(from, timestamp);
+      this._notifyEvent(event);
+    }
     return { taskChanged: Boolean(task), eventId: event?.id || null };
   }
 
