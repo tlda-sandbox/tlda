@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { ANCHORED_BOTTOM_TOLERANCE_PX, ANCHORED_FOLLOW_OFF_TOLERANCE_PX } from './shapes/anchoredBottomEps.mjs'
 import {
   anchorChatScrollPosition,
@@ -1363,6 +1364,19 @@ export function MessageList<T extends MessageListItem>({
   // because any change to it fires `rowSizeObserverRef`. Measuring every rendered
   // row on every pass was 27–29% of the samples taken during canvas pans in one
   // profile, re-reading heights it already had.
+  // Rows drawn from inside the size observer's report, to be watched after it.
+  const rowsToWatchRef = useRef<Set<HTMLDivElement> | null>(null)
+  const undrawnRowInView = useCallback(() => {
+    const top = modelTopRef.current
+    let start = 0
+    for (const key of itemKeys) {
+      if (start >= top + viewportHeight - 0.5) return false
+      const end = start + (heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT)
+      if (end > top + 0.5 && !rowElsRef.current.has(key)) return true
+      start = end
+    }
+    return false
+  }, [itemKeys, viewportHeight])
   const reconcileRowHeights = useCallback((observedHeights?: ReadonlyMap<string, number>, deferDomWrites = false, forceTailSync = false) => {
     const dirty = dirtyRowKeysRef.current
     const measureAll = measureAllRowsRef.current
@@ -1580,11 +1594,29 @@ export function MessageList<T extends MessageListItem>({
       const tail = syncSensorExtent()
       syncAtBottom(tail)
       onLayoutChange?.(scrollerRef.current)
+      // Folding a card taller than the overscan brings rows into view that are
+      // not drawn. This runs before the paint and the next render after it, so
+      // their place was painted blank for a frame or more. Draw them now.
+      if (undrawnRowInView()) {
+        const drawn = new Set<HTMLDivElement>()
+        rowsToWatchRef.current = drawn
+        try {
+          flushSync(() => setHeightVersion(version => version + 1))
+        } finally {
+          rowsToWatchRef.current = null
+        }
+        // The commit has measured them. Watching one from inside the observer's
+        // own report is a loop the browser raises as a page error.
+        requestAnimationFrame(() => {
+          for (const row of drawn) if (row.isConnected) rowSizeObserverRef.current?.observe(row, { box: 'border-box' })
+        })
+        return
+      }
     }
     setHeightVersion(version => version + 1)
     // clampTop is deliberately no longer a dependency: this path no longer
     // clamps. It is still the right thing on scroll and on viewport resize.
-  }, [tailTop, viewportHeight, setTailMode, scrollSnapshot, itemKeys, syncAtBottom, syncSensorExtent, onLayoutChange, landReaderShrink])
+  }, [tailTop, viewportHeight, setTailMode, scrollSnapshot, itemKeys, syncAtBottom, syncSensorExtent, onLayoutChange, landReaderShrink, undrawnRowInView])
 
   // A render changes a row's height only through a row that is new (marked in
   // its ref callback), an item that changed, or a new viewport height. Items
@@ -1851,7 +1883,8 @@ export function MessageList<T extends MessageListItem>({
     }
     rowElsRef.current.set(key, el)
     // Watched individually, so a growth reports which row grew.
-    rowSizeObserverRef.current?.observe(el, { box: 'border-box' })
+    if (rowsToWatchRef.current) rowsToWatchRef.current.add(el)
+    else rowSizeObserverRef.current?.observe(el, { box: 'border-box' })
     return () => {
       if (rowElsRef.current.get(key) === el) {
         // The first row can disappear when an older page joins its group.
