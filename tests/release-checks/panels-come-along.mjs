@@ -220,9 +220,7 @@ export async function run({ browser, browserOrigin: origin, project, other, pape
         const [names, since] = [missing().join(', '), Date.now()]
         await until(async () => { start = await page.evaluate(measure); return !missing().length }, 15_000)
         const seconds = Math.round((Date.now() - since) / 100) / 10
-        // On an iPad the left panels blink out for a fraction of a second on
-        // every opening. That is a fault of its own, so only a longer absence counts.
-        if (missing().length || seconds > 1) lateToDraw.push(`${names} ${missing().length ? 'never appeared' : `took ${seconds} seconds more to appear`} after the page had come to rest`)
+        lateToDraw.push(`${names} ${missing().length ? 'never appeared' : `took ${seconds} seconds more to appear`} after the page had come to rest`)
         await settle(page)
         start = await page.evaluate(measure)
       }
