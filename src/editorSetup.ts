@@ -14,7 +14,7 @@ import { pagesForView, documentViewKind } from './loaders/documentFormatRouting'
 import { getSvgText, setSvgText, svgViewBoxStore, anchorIndex, setChangeHighlights, dismissAllChanges, getPageUrl, setPageRenderHash, setBuiltPageCount } from './stores'
 import { extractTextFromSvgAsync, type PageTextData } from './TextSelectionLayer'
 import { setCurrentDocumentInfo, createSvgDocumentLayout, createHtmlDocumentFromPageInfo, type SvgDocument } from './svgDocumentLoader'
-import { createSvgShapes, createHtmlShapes, createSlidesShapes, createImageShapes } from './loaders/createShapes'
+import { createSvgShapes, createHtmlShapes, createSlidesShapes, createImageShapes, removeDocumentPageShapes } from './loaders/createShapes'
 import { loadSlidesDocument } from './loaders/slidesLoader'
 import { DECK_FRAME_OUTSET } from './loaders/deckLayout'
 import { isDeckWritingShape } from './loaders/deckWriting'
@@ -28,7 +28,7 @@ import { snapHtmlHighlightToText } from './htmlSelection'
 import { beginHighlightCard, cancelHighlightVoice, highlightSnapped } from './highlightVoice'
 import { BESIDE_PAPER_ROLE, placeBesidePaper } from './loaders/besidePaper'
 import type { HtmlPageEntry } from './loaders/htmlLoader'
-import { compareColumnRightEdge, watchBesidePaper } from './besidePaperRestack'
+import { compareColumnRightEdge, paperLeanHandleId, watchBesidePaper } from './besidePaperRestack'
 import { getDeviceId, getHumanId, isDeviceReady, subscribe, whenDeviceReady } from './fleet/fleet-data.mjs'
 import { checkLeanLinks, installLeanLinks } from './leanLinks'
 import { installLeanJudgments } from './leanJudgments'
@@ -722,7 +722,11 @@ async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
       compareColumnRight: compareColumnRightEdge(editor),
     })
     document.partPages = partsDoc.pages
-    createHtmlShapes(editor, { ...document, name: partsName, pages: partsDoc.pages, format: 'html' }, { reuseDefaultPage: false })
+    const formerNames = document.formerNames ?? []
+    createHtmlShapes(editor, {
+      ...document, name: partsName, formerNames: formerNames.map(name => `${name}--parts`), pages: partsDoc.pages, format: 'html',
+    }, { reuseDefaultPage: false })
+    removeDocumentPageShapes(editor, formerNames.map(paperLeanHandleId).filter(id => editor.getShape(id)))
     watchBesidePaper(editor, partsDoc.pages, document.pages, document.name, show => {
       // The column can be measured before the app learns who owns its drag handle.
       const showWhenReady = () => {
@@ -898,6 +902,7 @@ export async function reloadPages(
           // Keep the synctex/anchoring snapshot in step with the new page set.
           setCurrentDocumentInfo({
             name: document.name,
+            formerNames: document.formerNames,
             format: document.format,
             pages: document.pages.map(p => ({
               bounds: { x: p.bounds.x, y: p.bounds.y, width: p.bounds.width, height: p.bounds.height },

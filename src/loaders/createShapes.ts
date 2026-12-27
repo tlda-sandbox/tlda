@@ -4,7 +4,7 @@
  * creates them if not, and returns the set of page shape IDs.
  */
 import { BESIDE_PAPER_ROLE } from './besidePaper'
-import type { Editor, TLPageId, TLShapeId } from 'tldraw'
+import type { Editor, TLPageId, TLShape, TLShapeId } from 'tldraw'
 import type { SvgDocument } from './types'
 import { sameDocumentIgnoringReloadToken } from '../html-page-navigation-helpers'
 import { isDeckWritingShape, reconcileDeckWritingShape } from './deckWriting'
@@ -119,7 +119,7 @@ function getAllHtmlPageShapes(editor: Editor): HtmlPageShape[] {
   return getAllPageShapesByType(editor, 'html-page') as unknown as HtmlPageShape[]
 }
 
-function removeDocumentPageShapes(editor: Editor, ids: TLShapeId[]) {
+export function removeDocumentPageShapes(editor: Editor, ids: TLShapeId[]) {
   if (ids.length === 0) return
   editor.run(() => editor.deleteShapes(ids), { ignoreShapeLock: true })
   // In read-only mode `deleteShapes` is a silent no-op; mirror `createHtmlPageShape`'s
@@ -132,6 +132,71 @@ function removeDocumentPageShapes(editor: Editor, ids: TLShapeId[]) {
       editor.store.remove(remaining)
     }
   }
+}
+
+/**
+ * Whether a shape is one of this document's numbered pages. Its ID starts with
+ * the project's name, so a canvas drawn before a rename has it under a former one.
+ */
+function isNumberedPage(id: TLShapeId, names: string[]) {
+  return names.some(name => id.startsWith(`shape:${name}-page-`) && /^\d+$/.test(id.slice(`shape:${name}-page-`.length)))
+}
+
+const fileInDocs = (url: string | undefined) => {
+  const file = /\/docs\/[^/]+\/([^?#]+)/.exec(url || '')?.[1]
+  return file && decodeURIComponent(file)
+}
+
+/** The fields in which a mark names the page it is on. */
+const PAGE_FIELDS = ['pageShapeId', 'htmlPageShapeId', 'contentAnchorPage']
+
+function withPagesRenamed(meta: Record<string, unknown>, renamed: Map<unknown, TLShapeId>) {
+  const next = { ...meta }
+  for (const field of PAGE_FIELDS) if (renamed.has(meta[field])) next[field] = renamed.get(meta[field])
+  const anchor = meta.sourceAnchor as { shapeId?: string } | undefined
+  if (anchor && renamed.has(anchor.shapeId)) next.sourceAnchor = { ...anchor, shapeId: renamed.get(anchor.shapeId) }
+  return next
+}
+
+/**
+ * Give the pages drawn under a project's former names their current IDs. Each
+ * keeps its place and size, so what is written over it stays over the same
+ * words, and marks that name the old page name the new one.
+ */
+function renameFormerPages(editor: Editor, document: SvgDocument): boolean {
+  const formerNames = document.formerNames ?? []
+  if (formerNames.length === 0) return false
+  const former = getAllHtmlPageShapes(editor).filter(shape => isNumberedPage(shape.id, formerNames))
+  if (former.length === 0) return false
+  const renamed = new Map<unknown, TLShapeId>()
+  for (const shape of former) {
+    const file = fileInDocs(shape.props.url)
+    const page = file && document.pages.find(candidate => candidate.file === file)
+    if (!page) continue
+    renamed.set(shape.id, page.shapeId)
+    if (!editor.getShape(page.shapeId)) {
+      createHtmlPageShape(editor, {
+        id: page.shapeId, type: 'html-page', parentId: shape.parentId, x: shape.x, y: shape.y, isLocked: true, meta: shape.meta,
+        props: { h: shape.props.h, w: Math.max(page.bounds.w, shape.props.w), url: page.src, source: htmlPageSourceProp(page.source) },
+      })
+    }
+  }
+  const marks = editor.store.allRecords().filter((record): record is TLShape => {
+    if (record.typeName !== 'shape' || renamed.has(record.id)) return false
+    if (renamed.has(record.parentId)) return true
+    const meta = record.meta as Record<string, unknown>
+    return PAGE_FIELDS.some(field => renamed.has(meta[field])) || renamed.has((meta.sourceAnchor as { shapeId?: string } | undefined)?.shapeId)
+  }).map(shape => ({
+    ...shape, parentId: renamed.get(shape.parentId) ?? shape.parentId, meta: withPagesRenamed(shape.meta, renamed),
+  }) as TLShape)
+  const putMarks = () => editor.store.put(marks)
+  if (marks.length > 0) {
+    // A reader who can't write gets the change in this tab only, as with the pages.
+    if (editor.getIsReadonly()) editor.store.mergeRemoteChanges(putMarks)
+    else editor.run(putMarks, { history: 'ignore' })
+  }
+  removeDocumentPageShapes(editor, former.map(shape => shape.id))
+  return true
 }
 
 function sendDocumentPagesToBack(editor: Editor) {
@@ -329,8 +394,8 @@ export function createHtmlShapes(
 
   // Both the old single-page layout and the current loader number this
   // document's pages. Other columns, figures and notes have their own IDs.
-  const ownedPrefix = `shape:${document.name}-page-`
-  const numberedPage = (id: TLShapeId) => id.startsWith(ownedPrefix) && /^\d+$/.test(id.slice(ownedPrefix.length))
+  if (renameFormerPages(editor, document)) changed = true
+  const numberedPage = (id: TLShapeId) => isNumberedPage(id, [document.name, ...(document.formerNames ?? [])])
   const staleHtmlShapes = getAllHtmlPageShapes(editor)
     .filter(shape => numberedPage(shape.id) && !expectedIds.has(shape.id))
   // If this project previously rendered as LaTeX/PDF (`svg-page`), remove those

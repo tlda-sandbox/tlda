@@ -643,7 +643,7 @@ function DocumentApp() {
       // The manifest's display name, which is a written title for some documents
       // and the slug for others. The spatial world labelled its own place with
       // the URL slug before this.
-      document = { ...document, title: config.name || projectName }
+      document = { ...document, title: config.name || projectName, formerNames: config.formerNames }
 
       // A stale page count can admit a render that loads to zero pages
       // (e.g. wiped output): same empty states as the gate, not a mount

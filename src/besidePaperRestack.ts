@@ -56,6 +56,8 @@ export function getPaperLeanRailSide(editor: Editor): RailSide {
   return watched.get(editor)?.railSide() ?? 'left'
 }
 
+export const paperLeanHandleId = (project: string) => createShapeId(`paper-lean-handle-${project}`)
+
 export function watchBesidePaper(
   editor: Editor, parts: SvgPage[], paper: SvgPage[], project: string,
   onOwner: (ready: (owner: ManagedSurfaceOwner) => void) => void | (() => void),
@@ -79,7 +81,7 @@ export function watchBesidePaper(
 
   let handle: ColumnHandle | null = null
   let disposed = false
-  const handleId = createShapeId(`paper-lean-handle-${project}`)
+  const handleId = paperLeanHandleId(project)
   const paperMidX = (Math.min(...paper.map(page => page.bounds.minX)) + Math.max(...paper.map(page => page.bounds.maxX))) / 2
   let columnWidth = Math.max(...sections.map(section => section.bounds.w))
   const sideAt = (x: number): RailSide => x + columnWidth / 2 < paperMidX ? 'right' : 'left'
