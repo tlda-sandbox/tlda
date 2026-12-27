@@ -17,6 +17,12 @@ export function readFleetHudMarginOffsets(meta: unknown): FleetMargins | null {
     ? { left: offsets.left, right: offsets.right } : null
 }
 
+/** How far a deck's panels were saved from the slides' top edge, on screen. */
+export function readFleetHudDeckGap(meta: unknown): number | null {
+  const gap = (meta as { deckGap?: unknown } | undefined)?.deckGap
+  return typeof gap === 'number' && Number.isFinite(gap) ? gap : null
+}
+
 /**
  * The placement rule a stored anchor was written under, per flow axis.
  *
@@ -56,6 +62,7 @@ export function writeFleetHudAnchor(
   flowAxis: Axis,
   anchor: StoredAnchor,
   marginOffsets?: FleetMargins,
+  deckGap?: number | null,
 ) {
   const existing = editor.getShape(id)
   const meta = {
@@ -63,6 +70,7 @@ export function writeFleetHudAnchor(
     ...anchor,
     rule: ANCHOR_RULES[flowAxis],
     axis: flowAxis,
+    deckGap: deckGap ?? null,
     ...(marginOffsets || existing?.meta.marginOffsets ? { marginOffsets: marginOffsets ?? null } : {}),
   }
   if (existing) {

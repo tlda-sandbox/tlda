@@ -3,7 +3,7 @@ import test from 'node:test'
 import type { Editor } from 'tldraw'
 import type { SvgDocument } from '../src/loaders/types'
 import { deckArrangementOptions, deckLayout } from '../src/loaders/deckLayout'
-import { deckArrangementLevel, deckArrangementPresented, deckWritingShapeId, deckWritingUrl, pageNearItsViewport, pageOrArrangementNearViewport, reconcileDeckWritingShape } from '../src/loaders/deckWriting'
+import { deckArrangementLevel, deckArrangementPresented, deckWritingShapeId, deckWritingUrl, pageNearBounds, pageNearItsViewport, pageOrArrangementNearViewport, reconcileDeckWritingShape } from '../src/loaders/deckWriting'
 import { keepDeckPresentation, releaseDeckPresentation } from '../src/deckNavHandshake'
 import { documentFlowAxis } from '../src/shapes/document-flow-axis'
 import { isDocumentPageShape, spatialDeckStripInView } from '../src/shapes/document-pages'
@@ -188,4 +188,15 @@ test('both arrangements of the presented deck stay at full detail, so no slide c
   releaseDeckPresentation(editor)
   assert.equal(deckArrangementLevel(editor, primary as never, 'map'), 'map')
   assert.equal(deckArrangementLevel(editor, writing as never, 'map'), 'map')
+})
+
+test('a very tall page is near only when the view is close to it, and slides keep their neighbors', () => {
+  const lean = { x: 848, y: 90_000, props: { w: 800, h: 327_988 } } as never
+  assert.equal(pageNearBounds(lean, { x: 0, y: 0, w: 1600, h: 1200 }, 3), false, 'a paper read from the top')
+  assert.equal(pageNearBounds(lean, { x: 0, y: 80_000, w: 1600, h: 1200 }, 3), true, 'coming up to it')
+  assert.equal(pageNearBounds(lean, { x: 848, y: 250_000, w: 1600, h: 1200 }, 3), true, 'reading it')
+  const slide = { x: 1600 * 3, y: 0, props: { w: 1600, h: 900 } } as never
+  assert.equal(pageNearBounds(slide, { x: 0, y: 0, w: 400, h: 225 }, 3), true, 'three slides on, even zoomed in')
+  const deck = { x: 0, y: 0, props: { w: 100_000, h: 900 } } as never
+  assert.equal(pageNearBounds(deck, { x: 190_000, y: 0, w: 1600, h: 1200 }, 3), true, 'a deck stays loaded while you visit the next document')
 })

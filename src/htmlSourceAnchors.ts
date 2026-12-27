@@ -1,6 +1,7 @@
 import type { Editor, TLViewportId } from 'tldraw'
 import { htmlIframeElements, htmlIframeLayoutReady } from './htmlIframeRegistry'
 import { clientPointToPage } from './wm/viewport-coordinates'
+import { editedPassage } from './editedPassage'
 import type { SourceLocation } from './sourceLocation'
 import { normalizeSourceFile, type SourceLocationReason } from './sourceLocation'
 
@@ -75,40 +76,45 @@ export function htmlSourceLineElement(doc: Document, pageFile: string, file: str
 }
 
 const MAX_BLOCK_WORDS = 200
+/** What an anchor keeps of a block's words. */
+const startOf = (words: string) => words.slice(0, MAX_BLOCK_WORDS).trim()
 
 /** A block's text as a reader sees it, without the formula source KaTeX hides beside each formula. */
 export function blockWords(el: Element): string {
-  let block = el
-  if (el.querySelector('.katex')) {
-    block = el.cloneNode(true) as Element
-    block.querySelectorAll('.katex').forEach(node => node.remove())
-  }
-  return (block.textContent || '').replace(/\s+/g, ' ').trim()
+  // Read around the formulas: this is asked of every block on a page at once,
+  // and each formula is a hundred nodes or more.
+  const read = (node: Node): string => node.nodeType === 3 ? node.nodeValue ?? ''
+    : node.nodeType === 1 && (node === el || !(node as Element).classList.contains('katex')) ? Array.from(node.childNodes, read).join('') : ''
+  return read(el).replace(/\s+/g, ' ').trim()
 }
 
 /**
  * The block an anchor means now. Its line number is only where the block was:
  * adding a paragraph above gives that number to other text. So the block is the
  * one that still holds the anchor's words, and the line decides between
- * repeats, or alone when no block holds them. On a deck only the anchor's own
- * slide is looked at: slides often repeat each other's words.
+ * repeats. When none holds them, it is the one they were edited into, which
+ * comes with its words now, or else the line decides alone. On a deck only the
+ * anchor's own slide is looked at: slides often repeat each other's words.
  */
-function anchoredBlock(doc: Document, pageFile: string, file: string, line: number, content?: string, slideId?: string): HTMLElement | null {
+function anchoredBlock(doc: Document, pageFile: string, file: string, line: number, content?: string, slideId?: string): { el: HTMLElement | null; words?: string } {
   const slide = slideId ? doc.getElementById(slideId)?.closest('.scroll-page') : null
   const found = htmlSourceLineElement(doc, pageFile, file, line)
   const atLine = slide && !slide.contains(found) ? null : found
-  if (!content) return atLine
+  if (!content) return { el: atLine }
+  const others: Array<{ el: HTMLElement; words: string; away: number }> = []
   let best: { el: HTMLElement; size: number; away: number } | null = null
   for (const el of Array.from((slide ?? doc).querySelectorAll<HTMLElement>(SOURCE_LINE_SELECTOR))) {
     const at = sourceLineOfElement(el)
     if (at === null || sourceFileOfElement(el, pageFile) !== file) continue
     const words = blockWords(el)
-    if (!words.includes(content)) continue
+    if (!words.includes(content)) { others.push({ el, words, away: Math.abs(at - line) }); continue }
     // Blocks nest, so the smallest that holds the words is the one they are in.
     const next = { el, size: words.length, away: Math.abs(at - line) }
     if (!best || next.size < best.size || (next.size === best.size && next.away < best.away)) best = next
   }
-  return best?.el ?? atLine
+  if (best) return { el: best.el }
+  const edited = editedPassage(content, others)
+  return edited ? { el: edited.el, words: startOf(edited.words) } : { el: atLine }
 }
 
 /** The words an anchor at `line` keeps, or undefined while the page cannot answer. */
@@ -119,7 +125,7 @@ export function htmlSourceLineWords(
 ): string | undefined {
   const context = htmlReadyAnchorContext(shape)
   const el = context && htmlSourceLineElement(context.doc, context.file, normalizeSourceFile(file || '') || context.file, line)
-  return (el && blockWords(el).slice(0, MAX_BLOCK_WORDS).trim()) || undefined
+  return (el && startOf(blockWords(el))) || undefined
 }
 
 /** Whether the page holds any block from `file`. */
@@ -461,7 +467,7 @@ export function htmlSourceLineCanvasPosition(
   }
 
   const sourceFile = normalizeSourceFile(file || '') || context.file
-  const el = anchoredBlock(context.doc, context.file, sourceFile, sourceLine, content, slideId)
+  const { el, words } = anchoredBlock(context.doc, context.file, sourceFile, sourceLine, content, slideId)
 
   // The line is genuinely gone from the render — the source moved on. That is a
   // real answer about the source and it is kept.
@@ -489,6 +495,7 @@ export function htmlSourceLineCanvasPosition(
     anchored: true,
     file: sourceFile,
     line: (content && sourceLineOfElement(el)) || sourceLine,
+    ...(words ? { content: words } : {}),
     page: 0,
     shapeId: context.shapeId,
     canvasX: context.pageX + localX,

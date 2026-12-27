@@ -539,8 +539,21 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     }
   }
 
+  // A linked checkout exists before it is linked, so a missing one was moved or
+  // removed. An empty folder in its place would read as a checkout on the wrong
+  // branch. Only a source room's tree is the app's own to create.
+  function missingCheckout({ project, sourceDir }) {
+    if (preserveAcceptedBuildTree) return null
+    try { fs.statSync(sourceDir) } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
+      return Object.assign(new Error(`${project}: its linked folder ${sourceDir} is missing (looked ${new Date().toISOString()}); nothing was synced or created. `
+        + `It syncs again if the folder comes back. If it is gone for good: tlda project unlink ${project} '${sourceDir.replaceAll("'", "'\\''")}'`), { code: 'ERR_SOURCE_DIR_MISSING' })
+    }
+    return null
+  }
+
   async function ensureRepo(item) {
-    fs.mkdirSync(item.sourceDir, { recursive: true })
+    if (preserveAcceptedBuildTree) fs.mkdirSync(item.sourceDir, { recursive: true })
     let initialized = false
     try { await execFile('git', ['rev-parse', '--git-dir'], { cwd: item.sourceDir }) } catch {
       await execFile('git', ['init', '-b', 'main'], { cwd: item.sourceDir })
@@ -1055,6 +1068,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     if (item.sourceOwner) {
       return Promise.reject(new Error(`projection ${item.project} has no runtime; source owner ${item.sourceOwner} is the sole watcher`))
     }
+    const missing = missingCheckout(item)
+    if (missing) return Promise.reject(missing)
     if (runtimes.has(item.project)) {
       const runtime = runtimes.get(item.project)
       return Promise.resolve(runtime)
@@ -1510,6 +1525,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
           prepared.push(await start(current, { prepareOnly: true, deferRemotePoll: !prepareOnly }))
         } catch (error) {
           if (error.code === 'ERR_SOURCE_START_CANCELLED') continue
+          // Nobody is losing a save, so it is the log's to say.
+          if (error.code === 'ERR_SOURCE_DIR_MISSING') { log.warn(error.message); continue }
           await reportSourceStartupWarning(item, `watcher initialization failed: ${error.message}`)
           failures.push(new Error(`${item.project}: ${error.message}`, { cause: error }))
         } finally { progress.opened++ }
@@ -1547,7 +1564,14 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     if (item.sourceOwner) return { skipped: true, reason: 'projection-owned', sourceOwner: item.sourceOwner }
     // A cold source room must observe this head before publishing its retained
     // checkout. The room owner reconciles text after this mirror operation.
-    const runtime = await start(item, { prepareOnly: preserveAcceptedBuildTree })
+    let runtime
+    try { runtime = await start(item, { prepareOnly: preserveAcceptedBuildTree }) } catch (error) {
+      // The server announces heads to every binding in turn; one whose folder
+      // is missing has nothing to bring up to date.
+      if (error.code !== 'ERR_SOURCE_DIR_MISSING') throw error
+      log.warn(error.message)
+      return { skipped: true, reason: 'source-dir-missing', sourceDir: item.sourceDir }
+    }
     if (!automaticEdits) {
       // Persisted room text includes genuine held drafts. Neither the open
       // cluster nor post-mirror dirt is permission to publish those bytes.

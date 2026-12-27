@@ -87,7 +87,7 @@ export function compare(before, after, { resized = {} } = {}) {
     if (!now.drawn) { problems.push(`${name} was not drawn`); continue }
     const width = resized[id] ?? was.width
     if (Math.abs(now.width - width) > 2 || Math.abs(now.height - was.height) > 2) problems.push(`${name} changed size, from ${width}×${was.height} to ${now.width}×${now.height}`)
-    if (now.side !== was.side) problems.push(`${name} went to the other side of the page`)
+    if (now.side !== was.side) problems.push(`${name} went to the other side of the page, ${now.gap} px from it (the page’s left edge was at ${after.pageLeft})`)
     else if (Math.abs(now.gap - was.gap) > 2) problems.push(`${name} went ${Math.abs(now.gap - was.gap)} px ${now.gap > was.gap ? 'further from' : 'closer to'} the page`)
     if (Math.abs(now.top - was.top) > 2) problems.push(`${name} went ${Math.abs(now.top - was.top)} px ${now.top > was.top ? 'down' : 'up'}`)
   }
@@ -127,6 +127,24 @@ export async function run({ browser, browserOrigin: origin, project, other, pape
       await sleep(150)
     }
     throw new Error('the panels never came to rest')
+  }
+  // Moves the view in small steps, as a hand does.
+  const slide = (page, { dx = 0, zoom = 1 }) => page.evaluate(async ({ dx, zoom }) => {
+    const editor = window.__tldraw_editor__
+    const from = editor.getCamera()
+    const { w, h } = editor.getViewportScreenBounds()
+    for (let i = 1; i <= 15; i++) {
+      const z = from.z * (1 + (zoom - 1) * i / 15)
+      editor.setCamera({ x: from.x + (w / 2 + dx * i / 15) / z - w / 2 / from.z, y: from.y + h / 2 / z - h / 2 / from.z, z })
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    }
+  }, { dx, zoom })
+  // Zooming holds the middle of the screen, so the page's edge has to start well
+  // away from it for a zoom to move the page past its panels.
+  const toTheSide = async page => {
+    const { pageLeft } = await page.evaluate(measure)
+    await page.evaluate(by => { const editor = window.__tldraw_editor__; const { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + by / z, y, z }) }, Math.round(contextOptions.viewport.width * 0.15) - pageLeft)
+    await settle(page)
   }
   const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
 
@@ -185,6 +203,7 @@ export async function run({ browser, browserOrigin: origin, project, other, pape
     page.setDefaultTimeout(20_000)
     page.on('pageerror', error => pageErrors.push(String(error?.message || error).slice(0, 300)))
     let start
+    const lateToDraw = []
     // Chats left of the page, a source editor right of it, as the ship offers.
     const layOut = async () => {
       await visit(page, project, '&fleetLayout=both-margins')
@@ -195,6 +214,16 @@ export async function run({ browser, browserOrigin: origin, project, other, pape
       // The page opens where it was left, which after a failure can be anywhere.
       if (start && await documentNow() !== start.document) await goTo(NOTES)
       start = await page.evaluate(measure)
+      // A panel not drawn yet has no side, and would seem to change sides later.
+      const missing = () => Object.values(start.panels).filter(panel => !panel.drawn).map(panel => panel.type.replace('fleet-', ''))
+      if (missing().length) {
+        const [names, since] = [missing().join(', '), Date.now()]
+        await until(async () => { start = await page.evaluate(measure); return !missing().length }, 15_000)
+        const seconds = Math.round((Date.now() - since) / 100) / 10
+        lateToDraw.push(`${names} ${missing().length ? 'never appeared' : `took ${seconds} seconds more to appear`} after the page had come to rest`)
+        await settle(page)
+        start = await page.evaluate(measure)
+      }
       if (new Set(Object.values(start.panels).map(panel => panel.side)).size < 2) throw new Error(`the panels were not in both margins: ${JSON.stringify(start)}`)
     }
     await layOut()
@@ -225,6 +254,46 @@ export async function run({ browser, browserOrigin: origin, project, other, pape
       await page.reload(); await ready(page)
       return compare(start, await page.evaluate(measure))
     })
+
+    // Zooming moves the panels with the page on screen; a reload has to agree.
+    for (const layout of ['3-col', 'both-margins']) for (const [verb, zoom] of [['out', 0.6], ['in', 1.5]]) {
+      await attempt(`zooming ${verb} and reloading keeps ${layout === '3-col' ? 'panels on one side' : 'panels on both sides'} off the page`, async () => {
+        await visit(page, project, `&fleetLayout=${layout}`)
+        // Laying out replaces the panels from the step before, a moment after opening.
+        const sides = layout === '3-col' ? 1 : 2
+        if (!await until(async () => { const { panels } = await page.evaluate(measure); return Object.values(panels).every(panel => panel.drawn) && new Set(Object.values(panels).map(panel => panel.side)).size === sides })) throw new Error(`the ${layout} layout never appeared`)
+        await settle(page)
+        await visit(page, project)
+        await toTheSide(page)
+        await slide(page, { dx: 120 }); await settle(page)
+        const before = await page.evaluate(measure)
+        if (!Object.keys(before.panels).length) throw new Error('there were no panels to look at')
+        await slide(page, { zoom }); await settle(page)
+        const zoomed = await page.evaluate(measure)
+        await page.reload(); await ready(page)
+        return [...compare(before, zoomed).map(problem => `after zooming, ${problem}`),
+          ...compare(before, await page.evaluate(measure)).map(problem => `after reloading, ${problem}`)]
+      })
+    }
+    for (const when of ['before', 'after', 'without']) await attempt(`closing the panel next to the page, ${when} sliding it, leaves the others where they were after a reload`, async () => {
+      await visit(page, project, '&fleetLayout=3-col')
+      if (!await until(async () => { const { panels } = await page.evaluate(measure); return Object.values(panels).every(panel => panel.drawn && panel.side === 'left') })) throw new Error('the 3-col layout never appeared')
+      await settle(page)
+      await visit(page, project)
+      const slideNow = async () => { await slide(page, { dx: 40 }); await settle(page) }
+      if (when === 'after') await slideNow()
+      const before = await page.evaluate(measure)
+      const nearest = Math.min(...Object.values(before.panels).map(panel => panel.gap))
+      const closed = Object.keys(before.panels).filter(id => before.panels[id].gap <= nearest + 2)
+      if (closed.length === Object.keys(before.panels).length) throw new Error('every panel was next to the page, so closing them would leave nothing to look at')
+      await page.evaluate(ids => { const editor = window.__tldraw_editor__; editor.run(() => editor.deleteShapes(ids), { ignoreShapeLock: true }) }, closed)
+      for (const id of closed) delete before.panels[id]
+      await settle(page)
+      if (when === 'before') await slideNow()
+      await page.reload(); await ready(page)
+      return compare(before, await page.evaluate(measure))
+    })
+    await layOut()
 
     await attempt('going to another document from the list brings your panels along', async () => {
       const problems = []
@@ -466,5 +535,7 @@ export async function run({ browser, browserOrigin: origin, project, other, pape
         return [...problems, ...compare(start, await page.evaluate(measure)).map(problem => `in the first window, ${problem}`)]
       } finally { await second.close() }
     })
+
+    await step(page, 'your panels are there once the page has opened', async () => lateToDraw)
   }
 }

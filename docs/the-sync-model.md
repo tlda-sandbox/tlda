@@ -80,6 +80,12 @@ changes nothing.
 `ensureRepo`, with no person standing in it. It is exempt from the branch rule,
 because gating it would stop the browser editor's path entirely.
 
+**A linked folder that is missing stays missing.** Only the app's own tree is
+created. When someone has moved or removed a checkout, the daemon logs the path
+and the `tlda project unlink` command, creates nothing, and starts the others;
+an explicit submit is refused with the same message. The binding is kept, so the
+project syncs again if the folder comes back.
+
 **An untracked file is submitted only when a document reaches it.** Staging is
 `git add -u` for tracked paths, plus the untracked files that the dependency
 walk from a Markdown or Quarto root reaches: an include, an image, a data file

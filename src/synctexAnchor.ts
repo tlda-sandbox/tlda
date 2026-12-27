@@ -29,6 +29,8 @@ export interface PdfPosition {
   page: number    // 1-indexed page
   x: number       // X in PDF points
   y: number       // Y in PDF points
+  /** The anchor's line was edited: where it is, and what it says now. */
+  edited?: { line: number; content: string }
 }
 
 export interface SourceLineLookupEntry extends PdfPosition {

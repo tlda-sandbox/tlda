@@ -32,6 +32,8 @@ function makeStatusError(message: string, httpStatus?: number): FetchStatusError
 
 export interface DocConfig {
   name: string
+  /** The names this project had before it was renamed; absent when it never was. */
+  formerNames?: string[]
   pages: number
   basePath: string
   format?: 'svg' | 'png' | 'html' | 'slides' | 'markdown' | 'qmd' | 'pdf'

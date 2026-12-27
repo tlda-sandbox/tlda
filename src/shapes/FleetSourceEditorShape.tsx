@@ -7,6 +7,7 @@
  * participant and pushes checkpoints through the normal project authority path.
  */
 import { firstDeclaredRootPath } from '../projectRoots'
+import { currentDocumentInfo } from '../svgDocumentLoader'
 import { onBackendRecovered } from '../tailscale/connectionRecovery'
 import { recoverySnapshotStore } from '../tailscale/sessionSnapshot'
 import {
@@ -2548,7 +2549,8 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         const main = (window as Window & { __tldraw_editor__?: typeof editor }).__tldraw_editor__ || editor
         const highlighter = main.getShapeUtil<HighlightShapeUtil>('highlight')
         stopReview = trackReviewMarks(main, view, doc!.projectName, sourcePath,
-          shape => getDisplayValues(highlighter, shape).strokeColor)
+          shape => getDisplayValues(highlighter, shape).strokeColor,
+          currentDocumentInfo?.name === doc!.projectName ? currentDocumentInfo.formerNames : undefined)
         if (reviewRef.current) view.dispatch({ effects: reviewing.of(true) })
         foldChunksOnOpen(view, file)
         if (/\.qmd$/i.test(file) && qmdFaceRef.current === 'outline') {

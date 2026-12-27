@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { computeFleetHudDefaultAnchor, fleetHudAnchorForPersistence, fleetHudMarginCameras, fleetHudMarginOffsets, translateFleetHudAnchorForDocumentWrap, translateFleetHudMarginOffsets } from '../src/overlays/fleet-hud-anchor.ts'
+import { computeFleetHudDefaultAnchor, fleetHudAnchorForPersistence, fleetHudDeckCameraY, fleetHudMarginCameras, fleetHudMarginOffsets, translateFleetHudAnchorForDocumentWrap, translateFleetHudMarginOffsets } from '../src/overlays/fleet-hud-anchor.ts'
 import { readFleetHudMarginOffsets } from '../src/overlays/fleet-hud-anchor-rule.ts'
 
 // Measured on the deployed build at 1470x866, project rc-anchored-list-probe.
@@ -90,7 +90,7 @@ test('a paper document-root jump cannot move the HUD above the screen', () => {
 test('both HUD margins keep their pixel gaps as the paper zooms and Lean opens', () => {
   const edges = { left: 200, right: 900 }
   const offsets = fleetHudMarginOffsets({
-    leftCamera: 0, rightPanelStart: 920, edges, paperRight: 900, defaultGap: 20, positioned: false,
+    leftCamera: 0, rightPanelStart: 920, edges, defaultGap: 20, positioned: false,
   })
   const restored = readFleetHudMarginOffsets({ marginOffsets: offsets })
   for (const projected of [edges, { left: 120, right: 1040 }, { left: 120, right: 1570 }]) {
@@ -101,10 +101,10 @@ test('both HUD margins keep their pixel gaps as the paper zooms and Lean opens',
   }
 })
 
-test('a legacy right group overlapping just Lean starts outside the column', () => {
+test('a right group with no saved margin starts outside the Lean column', () => {
   const edges = { left: 200, right: 1300 }
   const offsets = fleetHudMarginOffsets({
-    leftCamera: 0, rightPanelStart: 920, edges, paperRight: 900, defaultGap: 20, positioned: true,
+    leftCamera: 0, rightPanelStart: 920, edges, defaultGap: 20, positioned: false,
   })
   assert.deepEqual(fleetHudMarginCameras(edges, offsets), { left: 0, right: 400 })
 })
@@ -117,4 +117,28 @@ test('wrapping around a wider document preserves both gaps at reading zoom', () 
   const cameras = fleetHudMarginCameras(target, offsets)
   assert.equal(target.left - (140 + moved.left + cameras.left), 20)
   assert.equal(820 + moved.right + cameras.right - target.right, 20)
+})
+
+test('panels on one side keep their distance from the page at any zoom', () => {
+  const offsets = fleetHudMarginOffsets({ leftCamera: 1000, leftPanelEnd: -700, rightPanelStart: Infinity,
+    edges: { left: 354, right: 1154 }, defaultGap: 54, positioned: true })
+  for (const edges of [{ left: 354, right: 1154 }, { left: -200, right: 280 }, { left: 900, right: 2500 }]) {
+    assert.equal(edges.left - (fleetHudMarginCameras(edges, offsets).left - 700), 54)
+  }
+})
+
+test('an old bare-pixel position starts again beside the page, wherever it pointed', () => {
+  const edges = { left: 354, right: 1154 }
+  for (const leftCamera of [1324, 600, -900]) {
+    const cameras = fleetHudMarginCameras(edges, fleetHudMarginOffsets({ leftCamera, leftPanelEnd: -700, rightPanelStart: 200, edges, defaultGap: 54, positioned: false }))
+    assert.deepEqual([edges.left - (cameras.left - 700), 200 + cameras.right - edges.right], [54, 54])
+  }
+})
+
+test('a deck puts its panels back at their distance from the slides', () => {
+  const place = (deckTop, savedGap) => fleetHudDeckCameraY({ cameraY: 1500, savedGap, deckTop, panelsEnd: -1000, defaultGap: 54 })
+  assert.equal(place(600, 900), 1500)
+  assert.equal(place(100, 900), 1000)
+  assert.equal(place(100, null), 100 - 54 + 1000, 'an old position that would cover the slides starts again above them')
+  assert.equal(place(600, null), 1500)
 })

@@ -149,7 +149,7 @@ index 9aaf850..0f61473 100644
      ctx.lineCap = "round";
      ctx.lineJoin = "round";
 diff --git a/node_modules/tldraw/dist-cjs/lib/shapes/shared/defaultStyleDefs.js b/node_modules/tldraw/dist-cjs/lib/shapes/shared/defaultStyleDefs.js
-index e85fa54..5973493 100644
+index e85fa54..79b5fd5 100644
 --- a/node_modules/tldraw/dist-cjs/lib/shapes/shared/defaultStyleDefs.js
 +++ b/node_modules/tldraw/dist-cjs/lib/shapes/shared/defaultStyleDefs.js
 @@ -70,9 +70,17 @@ function getFillDefForCanvas() {
@@ -192,6 +192,38 @@ index e85fa54..5973493 100644
    for (let i = minLod; i <= maxLod; i++) {
      levels.push(Math.pow(2, i));
    }
+@@ -243,27 +251,12 @@ function usePattern() {
+   return { defs, isReady };
+ }
+ function PatternFillDefForCanvas() {
+-  const editor = (0, import_editor.useEditor)();
+   const containerRef = (0, import_react.useRef)(null);
+   const { defs, isReady } = usePattern();
+-  (0, import_react.useEffect)(() => {
+-    if (isReady && import_editor.tlenv.isSafari) {
+-      const htmlLayer = findHtmlLayerParent(containerRef.current);
+-      if (htmlLayer) {
+-        editor.timers.requestAnimationFrame(() => {
+-          htmlLayer.style.display = "none";
+-          editor.timers.requestAnimationFrame(() => {
+-            htmlLayer.style.display = "";
+-          });
+-        });
+-      }
+-    }
+-  }, [editor, isReady]);
++  // tlda: upstream hides and shows the shapes layer above these defs, to make
++  // Safari redraw a pattern fill. A canvas's defs are beside its layer, not in
++  // it, so that did nothing for an ordinary canvas, and for one inside a panel
++  // it blanked every panel in the layer around it.
+   return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("g", { ref: containerRef, "data-testid": isReady ? "ready-pattern-fill-defs" : void 0, children: defs });
+ }
+-function findHtmlLayerParent(element) {
+-  if (element.classList.contains("tl-html-layer")) return element;
+-  if (element.parentElement) return findHtmlLayerParent(element.parentElement);
+-  return null;
+-}
+ //# sourceMappingURL=defaultStyleDefs.js.map
 diff --git a/node_modules/tldraw/dist-esm/lib/overlays/CollaboratorCursorOverlayUtil.mjs b/node_modules/tldraw/dist-esm/lib/overlays/CollaboratorCursorOverlayUtil.mjs
 index 8ab0f3f..730b22a 100644
 --- a/node_modules/tldraw/dist-esm/lib/overlays/CollaboratorCursorOverlayUtil.mjs
@@ -343,7 +375,7 @@ index 3418934..50efb8b 100644
      ctx.lineCap = "round";
      ctx.lineJoin = "round";
 diff --git a/node_modules/tldraw/dist-esm/lib/shapes/shared/defaultStyleDefs.mjs b/node_modules/tldraw/dist-esm/lib/shapes/shared/defaultStyleDefs.mjs
-index 5d9181e..b5b5169 100644
+index 5d9181e..03584d2 100644
 --- a/node_modules/tldraw/dist-esm/lib/shapes/shared/defaultStyleDefs.mjs
 +++ b/node_modules/tldraw/dist-esm/lib/shapes/shared/defaultStyleDefs.mjs
 @@ -57,9 +57,17 @@ function getFillDefForCanvas() {
@@ -386,3 +418,37 @@ index 5d9181e..b5b5169 100644
    for (let i = minLod; i <= maxLod; i++) {
      levels.push(Math.pow(2, i));
    }
+@@ -230,29 +238,14 @@ function usePattern() {
+   return { defs, isReady };
+ }
+ function PatternFillDefForCanvas() {
+-  const editor = useEditor();
+   const containerRef = useRef(null);
+   const { defs, isReady } = usePattern();
+-  useEffect(() => {
+-    if (isReady && tlenv.isSafari) {
+-      const htmlLayer = findHtmlLayerParent(containerRef.current);
+-      if (htmlLayer) {
+-        editor.timers.requestAnimationFrame(() => {
+-          htmlLayer.style.display = "none";
+-          editor.timers.requestAnimationFrame(() => {
+-            htmlLayer.style.display = "";
+-          });
+-        });
+-      }
+-    }
+-  }, [editor, isReady]);
++  // tlda: upstream hides and shows the shapes layer above these defs, to make
++  // Safari redraw a pattern fill. A canvas's defs are beside its layer, not in
++  // it, so that did nothing for an ordinary canvas, and for one inside a panel
++  // it blanked every panel in the layer around it.
+   return /* @__PURE__ */ jsx("g", { ref: containerRef, "data-testid": isReady ? "ready-pattern-fill-defs" : void 0, children: defs });
+ }
+-function findHtmlLayerParent(element) {
+-  if (element.classList.contains("tl-html-layer")) return element;
+-  if (element.parentElement) return findHtmlLayerParent(element.parentElement);
+-  return null;
+-}
+ export {
+   getFillDefForCanvas,
+   getFillDefForExport,

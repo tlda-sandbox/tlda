@@ -17,7 +17,9 @@ The published `tldraw@5.2.0` wrapper carries a local patch
 across five modules: `CollaboratorCursorOverlayUtil`,
 `SelectionForegroundOverlayUtil`, `ShapeHandleOverlayUtil`,
 `ShapeIndicatorOverlayUtil`, and `defaultStyleDefs` (which also caps
-pattern-fill raster generation at 16,384 pixels for extended zoom).
+pattern-fill raster generation at 16,384 pixels for extended zoom, and drops
+upstream's Safari redraw of the layer above a pattern fill, which blanked the
+panels around a canvas nested in one).
 `postinstall` applies the patch with `patch-package`; a context mismatch is an
 installation failure, not a skipped patch.
 

@@ -1,7 +1,7 @@
 import { createShapeId, getPointsFromDrawSegments } from 'tldraw'
 import type { Editor, TLHighlightShape, TLShapeId } from 'tldraw'
 import { htmlIframeElements } from './htmlIframeRegistry'
-import { htmlSourceLineElement, iframeCanvasPlacement, iframeViewportId } from './htmlSourceAnchors'
+import { blockWords, htmlSourceLineElement, iframeCanvasPlacement, iframeViewportId } from './htmlSourceAnchors'
 import { anchoredSourceLocation, normalizeSourceFile, unanchoredSourceLocation } from './sourceLocation'
 import { locateSpanInLine, spanFromCharHits } from './htmlHighlightSpan.mjs'
 import { resolveHtmlHighlightInPage } from './highlightRemap'
@@ -150,21 +150,15 @@ function sourceLineElement(el: Element): Element | null {
   return el.closest('[data-source-line], [data-line], [id^="line-"]')
 }
 
-function textFromElement(el: Element) {
-  // Fix-3a seam: KaTeX renders each formula twice (a MathML copy plus the
-  // visible HTML), so block text would double every formula. Strip math
-  // subtrees here; mapping them back via their annotation nodes is fix 3b.
-  const clone = el.cloneNode(true) as Element
-  clone.querySelectorAll('.katex').forEach(node => node.remove())
-  return (clone.textContent || '').replace(/\s+/g, ' ').trim()
-}
+/** Whether a reader can see it: a slide's later steps are laid out before they are shown. */
+export const isShown = (el: Element) => el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) ?? true
 
 function renderedTextLineElements(doc: Document): Element[] {
   const anchored = [...doc.querySelectorAll('[data-source-line], [data-line], [id^="line-"]')]
-    .filter(el => textFromElement(el))
+    .filter(el => blockWords(el))
   if (anchored.length > 0) return anchored
   return [...doc.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th')]
-    .filter(el => textFromElement(el))
+    .filter(el => blockWords(el))
 }
 
 type ElementSpan = { hlStart: number; hlEnd: number; span: string } | null
@@ -192,7 +186,7 @@ function elementSpanInHighlight(
   scrollX: number,
   scrollY: number,
 ): ElementSpan {
-  // textFromElement strips KaTeX subtrees, so text under them is unmappable.
+  // blockWords strips KaTeX subtrees, so text under them is unmappable.
   if (el.closest('.katex')) return null
   const nodes: Text[] = []
   const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
@@ -301,8 +295,8 @@ function htmlPageFallbackSelection(
 
     const sources: FallbackSource[] = []
     for (const el of renderedTextLineElements(doc)) {
-      const text = textFromElement(el)
-      if (!text) continue
+      const text = blockWords(el)
+      if (!text || !isShown(el)) continue
       const lineEl = sourceLineElement(el) || el
       sources.push({ el, line: lineFromElement(lineEl), file: fileFromElement(lineEl), text })
     }
@@ -311,7 +305,7 @@ function htmlPageFallbackSelection(
     // so this covers KaTeX-rendered pages only.)
     for (const math of [...doc.querySelectorAll('.katex')]) {
       const tex = math.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim()
-      if (!tex) continue
+      if (!tex || !isShown(math)) continue
       const lineEl = sourceLineElement(math)
       const display = !!math.closest('.katex-display')
       sources.push({ el: math, line: lineEl ? lineFromElement(lineEl) : undefined, file: lineEl ? fileFromElement(lineEl) : undefined, text: display ? `$$${tex}$$` : `$${tex}$`, mathOnly: true })
@@ -514,7 +508,7 @@ function expandSelectionToLineContext(
   if (!doc || line == null || !selection.text) return base
   const lineEl = htmlSourceLineElement(doc, pageFile, sourceAnchor.file, line)
   if (!lineEl) return base
-  const fullText = textFromElement(lineEl)
+  const fullText = blockWords(lineEl)
   if (!fullText) return base
   const span = selection.text.replace(/\s+/g, ' ').trim()
   if (selection.offset != null && fullText.startsWith(span, selection.offset)) {
@@ -629,6 +623,36 @@ export function applyHtmlSelectionToHighlight(editor: Editor, highlightId: TLSha
   return true
 }
 
+/** What a mark records about the words it is on. */
+function wordTags(editor: Editor, { selection, htmlShape }: BestHtmlSelection) {
+  const iframeDoc = highlightFrame(editor, htmlShape.id)?.contentDocument ?? null
+  const { sourceLines, sourceAnchor, lines } = buildHtmlHighlightMeta(htmlShape, selection, iframeDoc)
+  const initialResolved = resolveHtmlHighlightInPage(htmlShape, {
+    highlightText: selection.text,
+    highlightedText: selection.text,
+    sourceLines: sourceLines as unknown as import('./sourceLocation').SourceLineMeta[],
+    sourceAnchor,
+    htmlPageShapeId: String(htmlShape.id),
+  })
+  return {
+    highlightText: selection.text,
+    highlightedText: selection.text,
+    highlightLines: lines.length > 0 ? lines : [selection.text],
+    sourceLines,
+    sourceAnchor,
+    htmlPageShapeId: htmlShape.id,
+    ...(initialResolved.status === 'resolved' ? { anchoredRects: initialResolved.rects } : {}),
+    sourceDetached: initialResolved.status === 'detached',
+  }
+}
+
+/** The same for the words in a box on one page, or null if they can't be found again there. */
+export function htmlWordTags(editor: Editor, pageId: TLShapeId, box: { minX: number; minY: number; maxX: number; maxY: number }) {
+  const best = htmlPageFallbackSelection(editor, box)
+  const tags = best?.htmlShape.id === pageId ? wordTags(editor, best) : null
+  return tags?.anchoredRects?.length ? tags : null
+}
+
 /**
  * Snap an HTML/markdown highlight stroke to the rendered text beneath it.
  * Same selection resolution as applyHtmlSelectionToHighlight, but writes only
@@ -646,17 +670,7 @@ export function snapHtmlHighlightToText(editor: Editor, highlightId: TLShapeId, 
   const best = findBestHtmlSelection(editor, highlightBounds, highlight.parentId)
   if (!best) return false
 
-  const { selection, htmlShape } = best
-  const iframeDoc = highlightFrame(editor, htmlShape.id)?.contentDocument ?? null
-  const { sourceLines, sourceAnchor, lines } = buildHtmlHighlightMeta(htmlShape, selection, iframeDoc)
-  const initialResolved = resolveHtmlHighlightInPage(htmlShape, {
-    highlightText: selection.text,
-    highlightedText: selection.text,
-    sourceLines: sourceLines as unknown as import('./sourceLocation').SourceLineMeta[],
-    sourceAnchor,
-    htmlPageShapeId: String(htmlShape.id),
-  })
-  const anchoredRects = initialResolved.status === 'resolved' ? initialResolved.rects : undefined
+  const { sourceDetached, ...tags } = wordTags(editor, best)
   const fresh = editor.getShape(highlightId)
   if (!fresh) return false
 
@@ -666,14 +680,8 @@ export function snapHtmlHighlightToText(editor: Editor, highlightId: TLShapeId, 
     meta: {
       ...fresh.meta,
       ...(projectName ? { projectName } : {}),
-      highlightText: selection.text,
-      highlightedText: selection.text,
-      highlightLines: lines.length > 0 ? lines : [selection.text],
-      sourceLines,
-      sourceAnchor,
-      htmlPageShapeId: htmlShape.id,
-      ...(anchoredRects ? { anchoredRects } : {}),
-      sourceDetached: initialResolved.status === 'detached',
+      ...tags,
+      sourceDetached,
     },
   } as unknown as Parameters<Editor['updateShape']>[0])
 
