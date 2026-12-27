@@ -139,9 +139,11 @@ export async function run({ browser, browserOrigin: origin, project, other, pape
       await new Promise(resolve => requestAnimationFrame(resolve))
     }
   }, { dx, zoom })
-  const centre = async page => {
+  // Zooming holds the middle of the screen, so the page's edge has to start well
+  // away from it for a zoom to move the page past its panels.
+  const toTheSide = async page => {
     const { pageLeft } = await page.evaluate(measure)
-    await page.evaluate(by => { const editor = window.__tldraw_editor__; const { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + by / z, y, z }) }, Math.round(contextOptions.viewport.width * 0.4) - pageLeft)
+    await page.evaluate(by => { const editor = window.__tldraw_editor__; const { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + by / z, y, z }) }, Math.round(contextOptions.viewport.width * 0.15) - pageLeft)
     await settle(page)
   }
   const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
@@ -201,6 +203,7 @@ export async function run({ browser, browserOrigin: origin, project, other, pape
     page.setDefaultTimeout(20_000)
     page.on('pageerror', error => pageErrors.push(String(error?.message || error).slice(0, 300)))
     let start
+    const lateToDraw = []
     // Chats left of the page, a source editor right of it, as the ship offers.
     const layOut = async () => {
       await visit(page, project, '&fleetLayout=both-margins')
@@ -211,6 +214,15 @@ export async function run({ browser, browserOrigin: origin, project, other, pape
       // The page opens where it was left, which after a failure can be anywhere.
       if (start && await documentNow() !== start.document) await goTo(NOTES)
       start = await page.evaluate(measure)
+      // A panel not drawn yet has no side, and would seem to change sides later.
+      const missing = () => Object.values(start.panels).filter(panel => !panel.drawn).map(panel => panel.type.replace('fleet-', ''))
+      if (missing().length) {
+        const [names, since] = [missing().join(', '), Date.now()]
+        await until(async () => { start = await page.evaluate(measure); return !missing().length }, 15_000)
+        lateToDraw.push(`${names} ${missing().length ? 'never appeared' : `took ${Math.round((Date.now() - since) / 100) / 10} seconds more to appear`} after the page had come to rest`)
+        await settle(page)
+        start = await page.evaluate(measure)
+      }
       if (new Set(Object.values(start.panels).map(panel => panel.side)).size < 2) throw new Error(`the panels were not in both margins: ${JSON.stringify(start)}`)
     }
     await layOut()
@@ -246,8 +258,12 @@ export async function run({ browser, browserOrigin: origin, project, other, pape
     for (const layout of ['3-col', 'both-margins']) for (const [verb, zoom] of [['out', 0.6], ['in', 1.5]]) {
       await attempt(`zooming ${verb} and reloading keeps ${layout === '3-col' ? 'panels on one side' : 'panels on both sides'} off the page`, async () => {
         await visit(page, project, `&fleetLayout=${layout}`)
+        // Laying out replaces the panels from the step before, a moment after opening.
+        const sides = layout === '3-col' ? 1 : 2
+        if (!await until(async () => { const { panels } = await page.evaluate(measure); return Object.values(panels).every(panel => panel.drawn) && new Set(Object.values(panels).map(panel => panel.side)).size === sides })) throw new Error(`the ${layout} layout never appeared`)
+        await settle(page)
         await visit(page, project)
-        await centre(page)
+        await toTheSide(page)
         await slide(page, { dx: 120 }); await settle(page)
         const before = await page.evaluate(measure)
         if (!Object.keys(before.panels).length) throw new Error('there were no panels to look at')
@@ -500,5 +516,7 @@ export async function run({ browser, browserOrigin: origin, project, other, pape
         return [...problems, ...compare(start, await page.evaluate(measure)).map(problem => `in the first window, ${problem}`)]
       } finally { await second.close() }
     })
+
+    await step(page, 'your panels are there once the page has opened', async () => lateToDraw)
   }
 }
