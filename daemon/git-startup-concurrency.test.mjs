@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { execFile as execFileCallback } from 'node:child_process'
 import { promisify } from 'node:util'
+import { mkdirSync } from 'node:fs'
 import { mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -28,6 +29,9 @@ async function startupScenario(t, options) {
     } } : {}),
   })
   t.after(async () => { await manager.closeAll(); await rm(root, { recursive: true, force: true }) })
+  // A checkout exists before it is linked.
+  const { bindSource } = manager
+  manager.bindSource = (project, sourceDir, ...rest) => { mkdirSync(sourceDir, { recursive: true }); return bindSource(project, sourceDir, ...rest) }
   return { root, manager }
 }
 
