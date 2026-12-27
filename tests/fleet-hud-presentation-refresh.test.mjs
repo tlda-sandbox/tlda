@@ -241,7 +241,7 @@ test('Bug 2a & 2b: SlidesNavigator keeps navKey stable across slide-count growth
   assert.equal(cameraMoves.length, 0, 'null lastNavTargetRef must never be treated as unmoved navigator camera')
 })
 
-test('moving the view never saves or re-derives where the panels sit', () => {
+test('moving the view never re-derives where the panels sit, or saves it as bare pixels', () => {
   const hudSource = readFileSync(new URL('../src/overlays/FleetHUD.tsx', import.meta.url), 'utf8')
 
   // Verify updateFromCamera does not re-derive hudAnchorRef from defaultAnchorForBounds(fleetBounds)
@@ -255,7 +255,7 @@ test('moving the view never saves or re-derives where the panels sit', () => {
     false,
     'updateFromCamera must not re-derive HUD anchor from mutated fleetBounds/docBounds on camera updates',
   )
-  assert.equal(updateBody.includes('saveAnchorOffsets('), false, 'a pan or zoom is not a place chosen for the panels')
+  assert.equal(updateBody.includes('saveAnchorOffsets('), false, 'what a slide keeps is the distance from the page, through keepMargins')
 
   // Verify panelMovedByUser marks userPannedRef.current = true and horizontal decks
   // never heal an off-screen top-margin HUD onto the slide when fleetBounds updates.

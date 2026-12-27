@@ -277,6 +277,24 @@ export async function run({ browser, browserOrigin: origin, project, other, pape
           ...compare(before, await page.evaluate(measure)).map(problem => `after reloading, ${problem}`)]
       })
     }
+    for (const when of ['before', 'after', 'without']) await attempt(`closing the panel next to the page, ${when} sliding it, leaves the others where they were after a reload`, async () => {
+      await visit(page, project, '&fleetLayout=3-col')
+      if (!await until(async () => { const { panels } = await page.evaluate(measure); return Object.values(panels).every(panel => panel.drawn && panel.side === 'left') })) throw new Error('the 3-col layout never appeared')
+      await settle(page)
+      await visit(page, project)
+      const slideNow = async () => { await slide(page, { dx: 40 }); await settle(page) }
+      if (when === 'after') await slideNow()
+      const before = await page.evaluate(measure)
+      const nearest = Math.min(...Object.values(before.panels).map(panel => panel.gap))
+      const closed = Object.keys(before.panels).filter(id => before.panels[id].gap <= nearest + 2)
+      if (closed.length === Object.keys(before.panels).length) throw new Error('every panel was next to the page, so closing them would leave nothing to look at')
+      await page.evaluate(ids => { const editor = window.__tldraw_editor__; editor.run(() => editor.deleteShapes(ids), { ignoreShapeLock: true }) }, closed)
+      for (const id of closed) delete before.panels[id]
+      await settle(page)
+      if (when === 'before') await slideNow()
+      await page.reload(); await ready(page)
+      return compare(before, await page.evaluate(measure))
+    })
     await layOut()
 
     await attempt('going to another document from the list brings your panels along', async () => {
