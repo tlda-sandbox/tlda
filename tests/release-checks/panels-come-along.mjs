@@ -87,7 +87,7 @@ export function compare(before, after, { resized = {} } = {}) {
     if (!now.drawn) { problems.push(`${name} was not drawn`); continue }
     const width = resized[id] ?? was.width
     if (Math.abs(now.width - width) > 2 || Math.abs(now.height - was.height) > 2) problems.push(`${name} changed size, from ${width}×${was.height} to ${now.width}×${now.height}`)
-    if (now.side !== was.side) problems.push(`${name} went to the other side of the page`)
+    if (now.side !== was.side) problems.push(`${name} went to the other side of the page, ${now.gap} px from it (the page’s left edge was at ${after.pageLeft})`)
     else if (Math.abs(now.gap - was.gap) > 2) problems.push(`${name} went ${Math.abs(now.gap - was.gap)} px ${now.gap > was.gap ? 'further from' : 'closer to'} the page`)
     if (Math.abs(now.top - was.top) > 2) problems.push(`${name} went ${Math.abs(now.top - was.top)} px ${now.top > was.top ? 'down' : 'up'}`)
   }
