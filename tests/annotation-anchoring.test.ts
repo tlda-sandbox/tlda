@@ -540,6 +540,33 @@ test('a pen line under words on a paper goes with them and keeps its shape; othe
   assert.deepEqual(shapes.get('shape:plain'), was['shape:plain'])
 })
 
+test('a highlight whose words are not found is not counted as placed, and is looked for again', async t => {
+  setupDomEnv(t)
+  const { remapHighlights } = await import('../src/highlightRemap')
+  const doc = { name: 'paper', format: 'svg', pages: [{ shapeId: 'shape:paper-page-0', bounds: { x: 0, y: 0, width: 612, height: 792 }, width: 612, height: 792 }] } as never
+  // Drawn over "sparsity", but matched to "relies on" in the source.
+  const mark = {
+    id: 'shape:conflicting', type: 'highlight', x: 300, y: 300, props: { segments: [{ type: 'free', path: b64Vecs.encodePoints([{ x: 0, y: 0, z: 0.5 }, { x: 40, y: 0, z: 0.5 }]) }] },
+    meta: {
+      highlightText: 'sparsity', highlightedText: 'relies on', highlightLines: ['sparsity'], pageShapeId: 'shape:paper-page-0', anchoredRects: [{ x: 300, y: 294, w: 40, h: 11.5 }], sourceDetached: false,
+      sourceLines: [{ anchored: true, file: 'main.tex', line: 42, content: 'Our proof relies on a few bounds.', highlighted: true, hlStart: 10, hlEnd: 19 }],
+    },
+  }
+  const { editor, shapes } = makeFakeEditor([mark])
+  const before = structuredClone(shapes.get(mark.id))
+  const words = (text: string) => `<svg xmlns='http://www.w3.org/2000/svg' viewBox='-72 -72 612 792'><style>text.f8 {font-size:10px}</style><text class='f8' x='0' y='100'>${text}</text></svg>`
+  let page = words('Our proof relies on a few bounds.')
+  const options = {
+    serverBase: 'https://example.test', readPage: async () => page,
+    fetchImpl: (async () => ({ ok: true, json: async () => ({ results: [{ id: mark.id, status: 'resolved', file: 'main.tex', startLine: 42, endLine: 42, page: 1, pdfSpans: [], sourceLines: mark.meta.sourceLines }] }) })) as unknown as typeof fetch,
+    measure: async (_page: unknown, letters: { run: { x: number }; at: number }[]) => letters.map(({ run, at }) => [run.x + at * 5, run.x + at * 5 + 5] as [number, number]),
+  }
+  assert.deepEqual((await remapHighlights(editor as never, doc, options)).placed, [])
+  assert.deepEqual(shapes.get(mark.id), before, 'it is left as it was')
+  page = words('Our proof uses sparsity and a few bounds.')
+  assert.deepEqual((await remapHighlights(editor as never, doc, options)).placed, [mark.id], 'the word it was drawn over is back')
+})
+
 test('createSvgDocumentLayout preserves 72pt dvisvgm viewBoxOffset for LaTeX with pageSizes, and 0 for PDF', async () => {
   const { createSvgDocumentLayout } = await import('../src/loaders/svgLoader')
   const texDoc = createSvgDocumentLayout('tex-geom', '/docs/tex-geom/', [{

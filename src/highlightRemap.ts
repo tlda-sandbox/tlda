@@ -746,7 +746,7 @@ function sameSourceLines(a: SourceLineMeta[] | undefined, b: SourceLineMeta[] | 
  *
  * `placed` names the highlights it could answer for: moved, left where they
  * belong, or detached. One it could not check, because its page or the server
- * could not be reached, is not there.
+ * could not be reached, is not there, nor is one whose words it did not find.
  *
  * Of what is drawn with the pen, only lines tied to words are touched here.
  */
@@ -962,8 +962,10 @@ async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOp
         if (!current || current.x !== entry.shape.x || current.y !== entry.shape.y || current.props.segments !== entry.shape.props.segments) continue
         if (!on) {
           if (!checked) continue
-          placed.push(current.id)
+          // Neither on the page nor known to be deleted, as when the text under
+          // it and the source text it was matched to are different words.
           if (source?.status !== 'detached') { unchanged += 1; continue }
+          placed.push(current.id)
           detached += 1
           if (meta.sourceDetached !== true) updates.push({ id: current.id, type: current.type, meta: { ...current.meta, sourceDetached: true } })
           continue
