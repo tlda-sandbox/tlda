@@ -43,6 +43,8 @@ interface Props {
   /** Every build and every name; null until they arrive. */
   history: VersionHistory | null
   historyError?: string | null
+  /** Why the checkout's own tags are missing. */
+  tagsError?: string | null
   /** The versions the slider stops at, oldest first, and where the active one is among them. */
   stops: ShadowVersion[]
   place: { at: number; exact: boolean }
@@ -90,7 +92,7 @@ interface Props {
 }
 
 export function ShadowHistoryOverlay({
-  history, historyError, stops, place, namedOnly, onNamedOnly, onNameVersion, onUnnameVersion,
+  history, historyError, tagsError, stops, place, namedOnly, onNamedOnly, onNameVersion, onUnnameVersion,
   activeVersion, loading, layoutError, onPick, onStep, onClose, onRealign, changelog,
   onToggleWholeDocumentDiff, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffUnverified,
   wholeDocumentDiffProgress,
@@ -112,7 +114,7 @@ export function ShadowHistoryOverlay({
   let labelText: React.ReactNode
   if (layoutError) {
     labelText = <span title={layoutError}>Shadow unavailable</span>
-  } else if (loading) {
+  } else if (loading && !activeVersion) {
     labelText = <span className="shadow-scrubber-loading">Loading…</span>
   } else if (isCurrent) {
     labelText = <span className="shadow-current-badge">Current</span>
@@ -226,6 +228,7 @@ export function ShadowHistoryOverlay({
         <VersionLabel
           version={activeVersion}
           history={history}
+          tagsError={tagsError}
           namedOnly={namedOnly}
           onPick={onPick}
           onNamedOnly={onNamedOnly}

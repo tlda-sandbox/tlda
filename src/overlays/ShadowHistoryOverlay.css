@@ -226,7 +226,10 @@ button.shadow-scrubber-label:not(:disabled) {
   text-align: left;
   cursor: pointer;
 }
-.shadow-scrubber-found button:hover,
+.shadow-scrubber-found button:disabled {
+  cursor: default;
+}
+.shadow-scrubber-found button:hover:not(:disabled),
 .shadow-scrubber-found button:focus-visible {
   background: rgba(148, 163, 184, 0.15);
 }
@@ -441,6 +444,10 @@ button.shadow-scrubber-label:not(:disabled) {
   border-radius: 4px;
   cursor: pointer;
   transition: background 0.15s;
+}
+@media (max-width: 480px) {
+  /* Beside the version label, rather than on a row of its own. */
+  .shadow-scrubber-source-revision { max-width: 120px; }
 }
 .shadow-scrubber-source-revision:hover:not(:disabled) {
   background: rgba(148, 163, 184, 0.28);

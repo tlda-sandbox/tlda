@@ -26,6 +26,7 @@ import { classroomPrincipal } from './classroom-api.mjs'
 import { readProject, updateProject, outputDir, projectDir, sourceDir as getSourceDir, sourceLifecycleStore, validateSourceFilePath } from '../lib/project-store.mjs'
 import { isPassagePreview, passageSection } from '../lib/tex-section-locks.mjs'
 import { listVersions, listVersionRange, versionAt, versionTimestamp, checkoutSource, getShadowRepoDir, historicalRenderInput, getTimeBounds, adjacentVersion, ensureShadowDvi } from '../lib/shadow-repo.mjs'
+import { versionsOfTags } from '../lib/checkout-tags.mjs'
 import { nameVersion, unnameVersion, versionIndex } from '../lib/named-versions.mjs'
 import { ensure, historicalCtx } from '../lib/ensure.mjs'
 import { announcePageJson } from '../../shared/pagination-announce.mjs'
@@ -892,6 +893,23 @@ router.get('/version-index', requireRead, async (req, res) => {
     res.json(await versionIndex(name))
   } catch (e) {
     res.status(503).json({ error: `Versions unavailable for ${name}: ${e.message}` })
+  }
+})
+
+/**
+ * GET /checkout-tags — the Git tags in the project's linked checkout, and the
+ * version each is of. Asked of the machine that has the checkout, so it can
+ * be unavailable when the rest of the history is not.
+ */
+router.get('/checkout-tags', requireRead, async (req, res) => {
+  const { name } = req.params
+  if (!await readProject(name)) return res.status(404).json({ error: 'Project not found' })
+  res.set('Cache-Control', 'no-store')
+  try {
+    const { tags } = await req.app.locals.sendProjectSourceDaemon(name, 'project-git-remote', { operation: 'checkout-tags' })
+    res.json({ tags: await versionsOfTags(name, tags) })
+  } catch (e) {
+    res.status(503).json({ error: `The tags in this project's checkout couldn't be read: ${e.message}` })
   }
 })
 
