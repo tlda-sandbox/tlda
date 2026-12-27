@@ -6,6 +6,7 @@ import type { Editor, TLHighlightShape, TLShapeId } from 'tldraw'
 import { normalizeSourceFile, type SourceLineMeta } from '../sourceLocation'
 import type { PaperRow, PendingPaperReview, SourceJump } from '../sourceEditorJump'
 import { textDigest } from '../historyPageProof'
+import { currentDocumentInfo } from '../loaders/types'
 import { getCameraLinked, subscribeCameraLinked } from '../cameraLink'
 import { onReviewHighlight, reviewLocation } from '../useYjsSync'
 
@@ -330,6 +331,8 @@ export function stepReview(view: EditorView, direction: 1 | -1) {
 
 export function trackReviewMarks(editor: Editor, view: EditorView, project: string, file: string,
   strokeColor: (shape: TLHighlightShape) => string) {
+  // A highlight keeps the project name it was made under.
+  const names = () => [project, ...(currentDocumentInfo?.name === project && currentDocumentInfo.formerNames || [])]
   const refresh = () => {
     const marks: Mark[] = []
     const comments = new Map<string, HighlightComment[]>()
@@ -337,7 +340,7 @@ export function trackReviewMarks(editor: Editor, view: EditorView, project: stri
       if (shape.type !== 'highlight') continue
       const { meta, id } = shape
       if (editor.isShapeHidden(id) || meta.onEmbedded || meta.unresolved || meta.sourceDetached || meta.diffTrigger || meta.draft ||
-          (meta.projectName && meta.projectName !== project)) continue
+          (meta.projectName && !names().includes(String(meta.projectName)))) continue
       if (!Array.isArray(meta.sourceLines)) continue
       for (const comment of highlightComments(meta)) {
         for (const passage of comment.passages?.length ? comment.passages : [id]) {
