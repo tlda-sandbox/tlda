@@ -63,10 +63,16 @@ export function pageNearItsViewport(editor: Editor, shape: PageBox, pages: numbe
   return !!clip && pageNearBounds(shape, clip, pages)
 }
 
+// A Lean page can be hundreds of thousands of units tall. Counted at that size
+// it is near everything, so it loaded in every viewer that could draw it. This
+// is taller than any slide. Width has no limit: a deck is one wide page, and its
+// margin keeps it loaded while you visit the document beside it.
+const NEAR_PAGE_MAX_HEIGHT = 4000
+
 /** Within `pages` page-sizes of `bounds` on both axes. */
 export function pageNearBounds(page: PageBox, bounds: { x: number; y: number; w: number; h: number }, pages: number): boolean {
   const marginX = page.props.w * pages
-  const marginY = page.props.h * pages
+  const marginY = Math.min(page.props.h, NEAR_PAGE_MAX_HEIGHT) * pages
   return page.x + page.props.w > bounds.x - marginX && page.x < bounds.x + bounds.w + marginX
     && page.y + page.props.h > bounds.y - marginY && page.y < bounds.y + bounds.h + marginY
 }

@@ -1,8 +1,9 @@
 // Marks stay on their text when the text moves.
 //
 // A highlight belongs to its words and goes where they go, onto another line
-// too. Pen marks in the margin and sticky notes belong to a place down the
-// page: they go up or down with their paragraph, and stay together.
+// too, and so does a line drawn under or through words. Pen marks in the margin
+// and sticky notes belong to a place down the page: they go up or down with
+// their paragraph, and stay together.
 import { createProject } from './app-copy.mjs'
 import { openPeople } from './people.mjs'
 import { changer } from './reading-holds-still.mjs'
@@ -25,9 +26,9 @@ const TEXT = 'The north bed dried out faster than the south one, so I moved the 
 const BUCKET = 'cracked blue bucket'
 const LADDER = 'long ladder'
 /** The paragraphs, with what a step changes about them. */
-const paragraphs = ({ above = '', lead = '', bucket = BUCKET, ladderLead = '' } = {}) => [
+const paragraphs = ({ above = '', lead = '', bucket = BUCKET, moved = 'moved', ladderLead = '' } = {}) => [
   'This is what is in the garden.', above,
-  `${lead}By the gate there is a ${bucket} that nobody has moved since the spring, and the hose runs past it to the north bed.`,
+  `${lead}By the gate there is a ${bucket} that nobody has ${moved} since the spring, and the hose runs past it to the north bed.`,
   `${ladderLead}The ${LADDER} leans on the shed, and when it rains somebody has to bring the ${LADDER} inside again before it gets dark.`,
 ].filter(Boolean)
 const DOCUMENTS = {
@@ -122,6 +123,16 @@ function whereMarks() {
     const box = editor.getShapePageBounds(shape.id)
     return { id: shape.id, type: shape.type, name: shape.meta?.checksName ?? null, left: box.minX, right: box.maxX, top: box.minY, bottom: box.maxY, tied: !!(shape.meta?.sourceLines?.length || shape.meta?.sourceAnchor?.anchored || shape.meta?.sourceAnchor?.line) }
   })
+}
+
+// Runs in the page: the strokes a mark is painted with, as boxes on the canvas,
+// without the width of the pen.
+function whereInk(name) {
+  const editor = window.__tldraw_editor__
+  const mark = editor.getCurrentPageShapes().find(shape => shape.meta?.checksName === name)
+  const wide = { s: 2, m: 3.5, l: 5, xl: 10 }[mark.props.size] + 1
+  const painted = [...document.querySelectorAll(`.tl-canvas .tl-shape[data-shape-id="${mark.id}"]:not(.tl-shape-background) path`)].map(path => path.getBoundingClientRect()).filter(box => box.width > 1)
+  return painted.map(box => { const a = editor.screenToPage({ x: box.left, y: box.top }), b = editor.screenToPage({ x: box.right, y: box.bottom }); return { left: a.x + wide / 2, right: b.x - wide / 2, top: a.y + wide / 2, bottom: b.y - wide / 2 } }).sort((a, b) => a.top - b.top)
 }
 
 export async function run({ browser, browserOrigin: origin, change, screen, report, only = '' }) {
@@ -386,6 +397,79 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
       const problem = on((await marks(page)).find(mark => mark.name === 'the highlight'), now)
       return problem ? [problem] : []
     })
+    /** Draws a line under some words, or through them. */
+    const line = async (page, phrase, how) => {
+      const at = await words(page, phrase), y = how === 'under' ? at.bottom - (at.bottom - at.top) * 0.05 : (at.top + at.bottom) / 2
+      if (at.lines.length > 1) throw new Error(`“${phrase}” was on two lines to begin with`)
+      await draw(page, 'draw', `the line ${how} “${phrase}”`, { x: at.left - 1, y }, { x: at.right + 1, y: y + 1 })
+      await sleep(1500)
+    }
+    /** What is wrong with where a line is, or null if there is one under, or through, each line its words are on. */
+    const lineOn = async (page, phrase, how) => {
+      const now = await words(page, phrase)
+      // What is off the screen isn't drawn, and on a phone the words can go that far.
+      await bring(page, { x: (now.left + now.right) / 2, y: now.top })
+      const at = await words(page, phrase), ink = await page.evaluate(whereInk, `the line ${how} “${phrase}”`)
+      const name = `the line ${how} “${phrase}”`
+      if (ink.length !== at.lines.length) return `${name} was in ${ink.length} piece(s), with its words on ${at.lines.length} line(s)`
+      for (const [i, { left, right, top, bottom }] of at.lines.entries()) {
+        const across = Math.max(Math.abs(ink[i].left - left), Math.abs(ink[i].right - right)), y = ((ink[i].top + ink[i].bottom) / 2 - top) / (bottom - top)
+        if (across > 14) return `${name} was ${Math.round(across)} px to the side of its words, or the wrong length`
+        if (ink[i].bottom - ink[i].top > 8 || (how === 'under' ? y < 0.8 || y > 1.2 : y < 0.3 || y > 0.7)) return `${name} was not ${how} its words`
+      }
+      return null
+    }
+    const LINES = [[BUCKET, 'under'], [LADDER, 'through']]
+    const bothLines = async page => { const wrong = []; for (const [phrase, how] of LINES) wrong.push(await lineOn(page, phrase, how)); return wrong.filter(Boolean) }
+    const LEAD = 'After a good deal of thought about where everything in the garden really ought to go in the end, I looked again. '
+    await step('lines drawn under and through words follow them, and break where they do', async () => {
+      for (const [phrase, how] of LINES) await line(page, phrase, how)
+      await backTo(page, BUCKET)
+      const start = await bothLines(page)
+      if (start.length) throw new Error(`before any change, ${start.join('; ')}`)
+      const problems = [], broken = new Set()
+      for (let length = 12; length <= LEAD.length && broken.size < LINES.length; length += 9) {
+        const lead = `Edit ${++edit}. ${LEAD.slice(0, length).trim()} `
+        await put({ lead, ladderLead: lead }); await arrives(page, `Edit ${edit}.`)
+        for (const [phrase] of LINES) if ((await words(page, phrase)).lines.length > 1) broken.add(phrase)
+        problems.push(...(await bothLines(page)).map(problem => `with ${lead.length} letters added before them, ${problem}`))
+      }
+      if (!broken.size) throw new Error('the words never broke over two lines, so this proves only part')
+      await put({}); await arrives(page, `Edit ${edit}.`, true)
+      return [...problems, ...(await bothLines(page)).map(problem => `with the text as it was, ${problem}`)]
+    })
+    await step('a line drawn further on, on another page of a paper, follows its words', async () => {
+      const phrase = 'striped umbrella', saying = `Edit ${++edit}. By the wall there is a ${phrase}.`
+      await put({ later: saying })
+      const place = what === 'a paper' ? await page.evaluate(() => { const editor = window.__tldraw_editor__, box = editor.getShapePageBounds(editor.getCurrentPageShapes().find(item => item.type === 'svg-page' && item.props.pageIndex === 1).id); return { x: box.midX, y: box.minY + 250 } })
+        // Notes are on the canvas twice: go down the copy the other steps mark.
+        : await page.evaluate(at => { const editor = window.__tldraw_editor__, box = editor.getCurrentPageShapes().filter(item => item.type === 'html-page').map(item => editor.getShapePageBounds(item.id)).find(box => box.minX <= at.left && box.maxX >= at.right); return { x: box.midX, y: box.maxY - 200 } }, await words(page, BUCKET))
+      await bring(page, place)
+      await arrives(page, phrase)
+      await line(page, phrase, 'under')
+      await put({ later: saying.replace('the wall', 'the old wall on the far side of the garden') }); await arrives(page, 'the old wall on the far side')
+      return [await lineOn(page, phrase, 'under')].filter(Boolean)
+    })
+    await step('lines drawn under and through words follow them when nobody has it open, and once when two people do', async () => {
+      for (const [phrase, how] of LINES) await line(page, phrase, how)
+      await page.context().close(); page = null
+      await put({ above: ABOVE(), lead: LEAD, ladderLead: LEAD })
+      page = await open(project); await backTo(page, BUCKET); await arrives(page, `Something new, number ${edit}.`)
+      const problems = await bothLines(page), other = await open(project, 'colleague')
+      try {
+        await backTo(other, BUCKET)
+        await put({ lead: LEAD.slice(0, 60) }); await Promise.all([page, other].map(page => arrives(page, `Something new, number ${edit}.`, true)))
+        return [...problems, ...await bothLines(page), ...(await bothLines(other)).map(problem => `for the other person, ${problem}`)]
+      } finally { await other.context().close() }
+    })
+    await step('pen drawn over the text that is not a line under or through words stays where it is', async () => {
+      const at = await words(page, BUCKET)
+      await draw(page, 'draw', 'the slash', { x: at.left + 10, y: at.top - 25 }, { x: at.left + 50, y: at.bottom + 25 })
+      const [before] = await marks(page)
+      await put({ above: ABOVE() }); await backTo(page, BUCKET); await arrives(page, `Something new, number ${edit}.`)
+      const [after] = await marks(page)
+      return Math.hypot(after.left - before.left, after.top - before.top) > 1 ? ['it moved'] : []
+    })
     await step('a highlight on the second of two identical phrases stays on the second', async () => {
       await highlight(page, LADDER, 1)
       await put({ ladderLead: 'One more thing to say about tools. ' }); await arrives(page, 'One more thing to say')
@@ -411,6 +495,16 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
       await highlight(page, BUCKET)
       await put({ bucket: 'gap' }); await arrives(page, BUCKET, true)
       return (await marks(page)).some(mark => mark.name === 'the highlight') ? [] : ['the highlight was gone']
+    })
+    await step('marks stay beside their paragraph when it is edited, and then moves', async () => {
+      await markAll()
+      const [before, at] = [await marks(page), await words(page, BUCKET)]
+      const edited = { lead: 'As far as anybody can remember, ', moved: 'touched or even looked at' }
+      await put(edited); await arrives(page, 'As far as anybody')
+      await put({ ...edited, above: ABOVE() }); await arrives(page, `Something new, number ${edit}.`)
+      const now = await words(page, BUCKET)
+      if (now.top - at.top < 20) throw new Error('the text did not move, so this proves nothing')
+      return kept(before, at, await marks(page), now)
     })
     await step('marks go with their text when nobody has it open', async () => {
       await markAll()

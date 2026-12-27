@@ -1,8 +1,11 @@
 /**
  * Source-span highlight remapping across document rebuilds.
  *
- * Unlike drawn pen ink (which stays where it was drawn), highlights are tagged
- * to actual source text spans (`meta.sourceLines` + `meta.highlightedText`).
+ * Unlike other pen ink (which stays where it was drawn), highlights are tagged
+ * to actual source text spans (`meta.sourceLines` + `meta.highlightedText`), and
+ * so are lines drawn under or through words (`penLineWords.ts`). What is said of
+ * highlights here goes for those lines too, except that the line itself is
+ * moved, never redrawn (`penLines.ts`).
  * After a rebuild:
  *   - On Markdown / Quarto / HTML pages (`html-page`): re-locates the tagged
  *     text in the reloaded iframe DOM, measures exact per-visual-line rects via
@@ -20,15 +23,16 @@
  */
 
 import { b64Vecs } from '@tldraw/tlschema'
-import type { Editor, JsonObject, TLHighlightShape, TLShapePartial } from 'tldraw'
+import type { Editor, JsonObject, TLDrawShape, TLHighlightShape, TLShapePartial } from 'tldraw'
 import { STORE_HTTP } from './activeConfig'
 import { hasSourceMapping } from '../shared/document-formats.mjs'
 import { buildSavedSpanRef, resolveSavedSpanInCandidates } from '../shared/highlight-span-match.mjs'
-import { htmlReadyAnchorContext } from './htmlSourceAnchors'
+import { blockWords, htmlReadyAnchorContext } from './htmlSourceAnchors'
 import { normalizeWithMap } from './htmlHighlightSpan.mjs'
 import { anchoredSourceLocation, normalizeSourceFile, type SourceLineMeta } from './sourceLocation'
 import { currentPaperBuild, readPaperPageSvg } from './pageSvgCache'
 import { farFrom, findLetters, letterBoxes, lettersOf, measureLetters, readPaperPage, rememberLetters, roughly, type HighlightLetters, type Letter, type MeasureLetters, type PaperPage } from './paperLetters'
+import { besideWords, isTiedToWords, moveLine, partOfDrawing, strokeInk } from './penLines'
 import type { SvgDocument } from './svgDocumentLoader'
 
 export type CanvasHighlightRect = {
@@ -230,12 +234,6 @@ export function extractTaggedSourceSpan(meta: HighlightMeta): {
 
 // ---- HTML / Markdown / Quarto DOM Range span resolution ----
 
-function textFromHtmlElement(el: Element): string {
-  const clone = el.cloneNode(true) as Element
-  clone.querySelectorAll('.katex').forEach(node => node.remove())
-  return (clone.textContent || '').replace(/\s+/g, ' ').trim()
-}
-
 function lineFromHtmlElement(el: Element): number | undefined {
   const raw = el.getAttribute('data-source-line') || el.getAttribute('data-line') || el.id.match(/^line-(\d+)$/)?.[1]
   const line = raw == null ? NaN : Number(raw)
@@ -326,10 +324,10 @@ export function rangeCanvasRectsForElementSpan(
 
 function renderedHtmlCandidates(doc: Document): Element[] {
   const marked = Array.from(doc.querySelectorAll('[data-source-line], [data-line], [id^="line-"]'))
-    .filter(el => el.getClientRects().length > 0 && textFromHtmlElement(el).length > 0)
+    .filter(el => el.getClientRects().length > 0 && blockWords(el).length > 0)
   if (marked.length > 0) return marked
   return Array.from(doc.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th'))
-    .filter(el => el.getClientRects().length > 0 && textFromHtmlElement(el).length > 0)
+    .filter(el => el.getClientRects().length > 0 && blockWords(el).length > 0)
 }
 
 type HtmlResolveResult =
@@ -411,7 +409,7 @@ export function resolveHtmlHighlightInPage(
 
   const candidates = renderedHtmlCandidates(ctx.doc).map(el => ({
     el,
-    text: textFromHtmlElement(el),
+    text: blockWords(el),
     line: lineFromHtmlElement(el),
     file: fileFromHtmlElement(el, ctx.file),
   }))
@@ -577,7 +575,9 @@ function wantedLetters(meta: HighlightMeta, around: { before: string; after: str
 type FoundOnPaper = { found: Letter[][]; letters: HighlightLetters[] }
 
 /** Finds and measures highlights' letters on the pages of the current build. */
-class PaperLetters {
+type PaperWord = { text: string; baseline: number; glow: CanvasHighlightRect; rect: CanvasHighlightRect }
+
+export class PaperLetters {
   private pages = new Map<number, Promise<PaperPage | null>>()
   unreadable = false
 
@@ -637,6 +637,46 @@ class PaperLetters {
       }
     }
     return null
+  }
+
+  /** The words printed near some ink, with where each is. */
+  async wordsNear(index: number, ink: CanvasHighlightRect): Promise<PaperWord[]> {
+    const page = await this.page(index)
+    if (!page) return []
+    const toCanvas = this.toCanvas(page)
+    const near = page.letters.filter(({ run }) => {
+      const { y, h } = toCanvas({ x: run.x, y: run.y - run.size * 0.85, w: 0, h: run.size * 1.15 })
+      return y < ink.y + ink.h && y + h * 2 > ink.y
+    })
+    if (near.length === 0) return []
+    const edges = await this.measure(page, near)
+    const placed = near.map((letter, i) => ({ letter, left: edges[i][0], right: edges[i][1] }))
+      .sort((a, b) => a.letter.run.y - b.letter.run.y || a.left - b.left)
+    const words: Array<typeof placed> = []
+    for (const next of placed) {
+      const last = words.at(-1)?.at(-1)
+      if (last && last.letter.run.y === next.letter.run.y && next.left - last.right <= next.letter.run.size * 0.1) words.at(-1)!.push(next)
+      else words.push([next])
+    }
+    return words.map(word => {
+      const { run } = word[0].letter
+      const left = word[0].left, right = Math.max(...word.map(letter => letter.right))
+      const glow = { x: left, y: run.y - run.size * 0.85, w: right - left, h: run.size * 1.15 }
+      // A ligature is one character and several letters.
+      const text = word.filter(({ letter }, i) => i === 0 || letter.run !== word[i - 1].letter.run || letter.at !== word[i - 1].letter.at)
+        .map(({ letter }) => page.texts[letter.run.text].childNodes[letter.run.node].textContent![letter.at]).join('')
+      return { text, baseline: run.y, glow, rect: toCanvas(glow) }
+    })
+  }
+
+  /** What a mark over some of a page's words remembers of them, or null if they can't be found again. */
+  async tie(index: number, text: string, box: CanvasHighlightRect) {
+    const page = await this.page(index)
+    const ink = lettersOf(text)
+    const found = page && findLetters(page.letters, { before: '', ink, after: '' }, { inSource: true, distance: letter => farFrom(box, roughly(letter)) })
+    if (!page || !found) return null
+    const [{ rects, glowRects }] = await this.boxes([found])
+    return { letters: [rememberLetters(page.letters, found)], anchoredRects: rects, glowRects }
   }
 
   /** Where found letters are, on the canvas and in their page's own units. */
@@ -706,9 +746,9 @@ function sameSourceLines(a: SourceLineMeta[] | undefined, b: SourceLineMeta[] | 
  *
  * `placed` names the highlights it could answer for: moved, left where they
  * belong, or detached. One it could not check, because its page or the server
- * could not be reached, is not there.
+ * could not be reached, is not there, nor is one whose words it did not find.
  *
- * Pen strokes and other drawn shapes are never touched here.
+ * Of what is drawn with the pen, only lines tied to words are touched here.
  */
 export function remapHighlights(editor: Editor, document: SvgDocument, options?: RemapOptions): Promise<RemapResult> {
   // One at a time: two overlapping passes could finish in the wrong order and
@@ -716,6 +756,30 @@ export function remapHighlights(editor: Editor, document: SvgDocument, options?:
   const next = (passes.get(editor) ?? Promise.resolve()).then(() => remapNow(editor, document, options))
   passes.set(editor, next.catch(() => {}))
   return next
+}
+
+type WordMark = TLHighlightShape | TLDrawShape
+
+/** Where a mark goes when its words are now in `rects`, or null if it stays. */
+function follow(editor: Editor, shape: WordMark, was: CanvasHighlightRect[] | undefined, rects: CanvasHighlightRect[]): Pick<TLShapePartial<WordMark>, 'x' | 'y' | 'rotation' | 'props'> | null {
+  if (shape.type === 'highlight') {
+    const projected = highlightRectsChanged(was, rects, editor.getShapePageBounds(shape.id)) ? projectHighlightFromRects(rects) : null
+    return projected && { x: projected.x, y: projected.y, props: { ...shape.props, segments: projected.segments, scaleX: 1, scaleY: 1 } }
+  }
+  if (!was?.length || !highlightRectsChanged(was, rects)) return null
+  const pieces = strokeInk(editor, shape)
+  // One that somebody has since dragged off its words stays where they put it,
+  // and one that has become part of a drawing stays with that.
+  if (!besideWords(pieces, was) || partOfDrawing(editor, shape, was)) return null
+  const [old, next] = [was[0], rects[0]]
+  if (shape.parentId !== editor.getCurrentPageId() || (was.length === 1 && rects.length === 1 && Math.abs(old.w - next.w) <= 4)) {
+    return { x: shape.x + next.x - old.x, y: shape.y + next.y + next.h / 2 - old.y - old.h / 2 }
+  }
+  const ink = moveLine(pieces, was, rects), points = ink.flat()
+  if (points.length === 0) return null
+  const x = Math.min(...points.map(point => point.x)), y = Math.min(...points.map(point => point.y))
+  const segments = ink.map(piece => ({ type: 'free' as const, path: b64Vecs.encodePoints(piece.map(point => ({ x: point.x - x, y: point.y - y, z: point.z ?? 0.5 }))) }))
+  return { x, y, rotation: 0, props: { ...shape.props, segments, scaleX: 1, scaleY: 1 } }
 }
 
 type RemapOptions = {
@@ -732,12 +796,12 @@ const passes = new WeakMap<Editor, Promise<unknown>>()
 async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOptions): Promise<RemapResult> {
   const allShapes = editor.getCurrentPageShapes()
   const highlights = allShapes.filter(s => {
-    if ((s.type as string) !== 'highlight' || (options?.only && !options.only.has(s.id))) return false
+    if (((s.type as string) !== 'highlight' && !isTiedToWords(s)) || (options?.only && !options.only.has(s.id))) return false
     const meta = s.meta as HighlightMeta | undefined
     // On a card pinned to one build, the words stay where they are.
     if (!meta || meta.onEmbedded?.version) return false
     return true
-  }) as TLHighlightShape[]
+  }) as WordMark[]
 
   if (highlights.length === 0) return { remapped: 0, detached: 0, unchanged: 0, total: 0, placed: [] }
 
@@ -748,7 +812,7 @@ async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOp
   let unchanged = 0
 
   const svgBatch: Array<{
-    shape: TLHighlightShape
+    shape: WordMark
     meta: HighlightMeta
     query: {
       id: string
@@ -784,9 +848,7 @@ async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOp
         continue
       }
 
-      const bounds = editor.getShapePageBounds(shape.id)
-      const moved = highlightRectsChanged(meta.anchoredRects, result.rects, bounds)
-      const projected = moved ? projectHighlightFromRects(result.rects) : null
+      const projected = follow(editor, shape, meta.anchoredRects, result.rects)
       const metaChanged =
         meta.sourceDetached === true ||
         !meta.anchoredRects ||
@@ -799,14 +861,7 @@ async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOp
         updates.push({
           id: shape.id,
           type: shape.type,
-          x: projected.x,
-          y: projected.y,
-          props: {
-            ...shape.props,
-            segments: projected.segments,
-            scaleX: 1,
-            scaleY: 1,
-          },
+          ...projected,
           meta: {
             ...shape.meta,
             sourceLines: result.sourceLines as unknown as JsonObject[],
@@ -826,7 +881,8 @@ async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOp
               ...shape.meta,
               sourceLines: result.sourceLines as unknown as JsonObject[],
               sourceAnchor: result.sourceAnchor as unknown as JsonObject,
-              anchoredRects: result.rects as unknown as JsonObject[],
+              // Kept, so that differences too small to follow can't add up.
+              anchoredRects: (meta.anchoredRects ?? result.rects) as unknown as JsonObject[],
               htmlPageShapeId: htmlPage.id,
               sourceDetached: false,
             },
@@ -877,7 +933,7 @@ async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOp
       const paper = new PaperLetters(editor, document, options?.readPage ?? (index => readPaperPageSvg(editor, document, index)), options?.measure ?? measureLetters)
       const pageAt = (y: number) => document.pages.findIndex(({ bounds }) => y >= bounds.y && y < bounds.y + bounds.height)
 
-      const results: Array<{ shape: TLHighlightShape; meta: HighlightMeta; source: ResolvedSpanResponseItem | undefined; on: FoundOnPaper | null; checked: boolean }> = []
+      const results: Array<{ shape: WordMark; meta: HighlightMeta; source: ResolvedSpanResponseItem | undefined; on: FoundOnPaper | null; checked: boolean }> = []
       for (const { shape, meta } of svgBatch) {
         const source = byId.get(shape.id)
         const inSource = source?.status === 'resolved'
@@ -901,13 +957,15 @@ async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOp
       const superseded = editor.isDisposed || JSON.stringify(currentPaperBuild(editor)) !== build
       for (const entry of superseded ? [] : results) {
         const { meta, source, on, checked } = entry
-        const current = editor.getShape(entry.shape.id) as TLHighlightShape | undefined
+        const current = editor.getShape(entry.shape.id) as WordMark | undefined
         // Somebody moved or removed it while its letters were looked up.
         if (!current || current.x !== entry.shape.x || current.y !== entry.shape.y || current.props.segments !== entry.shape.props.segments) continue
         if (!on) {
           if (!checked) continue
-          placed.push(current.id)
+          // Neither on the page nor known to be deleted, as when the text under
+          // it and the source text it was matched to are different words.
           if (source?.status !== 'detached') { unchanged += 1; continue }
+          placed.push(current.id)
           detached += 1
           if (meta.sourceDetached !== true) updates.push({ id: current.id, type: current.type, meta: { ...current.meta, sourceDetached: true } })
           continue
@@ -915,7 +973,7 @@ async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOp
         const { page, rects, glowRects } = boxes.get(entry)!
         if (rects.length === 0) continue
         placed.push(current.id)
-        const projected = highlightRectsChanged(meta.anchoredRects, rects, editor.getShapePageBounds(current.id)) ? projectHighlightFromRects(rects) : null
+        const projected = follow(editor, current, meta.anchoredRects, rects)
         const pageShapeId = document.pages[page].shapeId
         const firstHl = source?.status === 'resolved' ? source.sourceLines.find(sl => sl.anchored && sl.highlighted) : undefined
         const sourceMeta = source?.status === 'resolved' ? {
@@ -937,7 +995,7 @@ async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOp
         updates.push({
           id: current.id,
           type: current.type,
-          ...(projected ? { x: projected.x, y: projected.y, props: { ...current.props, segments: projected.segments, scaleX: 1, scaleY: 1 } } : {}),
+          ...projected,
           meta: {
             ...current.meta,
             ...sourceMeta,
