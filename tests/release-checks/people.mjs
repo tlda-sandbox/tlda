@@ -119,6 +119,24 @@ export async function openPeople({ origin, appDir, dir }) {
       await seatAgent(line, agent)
       return { ...agent, says: () => chatFrom(line, agent.id, HELPER.name, passage(1).text) }
     },
+    /** A subagent of `parent`, made known the way a machine does when one of its agents starts one. `works` counts as being active. */
+    addSubagent: async (parent, name) => {
+      const { observeNativeSubagent } = await load('daemon/jsonl-ingestor.mjs')
+      const ask = message => new Promise((resolve, reject) => {
+        const id = `subagent-${++extras}`
+        const timer = setTimeout(() => { daemon.socket.off('message', hear); reject(new Error(`the copy didn't answer about the subagent ${name}`)) }, 15_000)
+        const hear = raw => {
+          const answer = JSON.parse(String(raw))
+          if (answer.id !== id) return
+          clearTimeout(timer); daemon.socket.off('message', hear)
+          if (answer.error) reject(new Error(String(answer.error))); else resolve(answer.result ?? answer)
+        }
+        daemon.socket.on('message', hear)
+        daemon.socket.send({ ...message, id })
+      })
+      const id = await observeNativeSubagent(ask, `${MACHINE}:${ENVIRONMENT}`, parent.id, { harnessKind: 'claude', harnessChildId: `child-${extras}-${name}`, childName: name })
+      return { id, name: `${parent.name}:${name}`, works: () => activity({ tool: '_text', arg: passage(1).text }, { id }) }
+    },
     helperSays: (message, extra) => chatFrom(helperLine, HELPER.id, READER.name, message, extra),
     readerSays: message => chatFrom(readerLine, READER.id, HELPER.name, message),
     /** The other agent sends a chat, writes in its terminal and runs a tool. */

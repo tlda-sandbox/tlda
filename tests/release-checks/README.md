@@ -24,13 +24,13 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `chat-cards-fold.mjs` | `cards`: cards in a chat fold and unfold when you press them, and stay as you left them. |
 | `panels-stay-up.mjs` | `panels`: panels don't crash, and the message box doesn't flicker or vanish. |
 | `panels-come-along.mjs` | `layout`: your panels are still there after a reload or after going to another document, and a first panel opens where you put it. |
-| `links-and-previews.mjs` | `links`: links and the table of contents take you to the right place, and previews show the right thing. |
+| `links-and-previews.mjs` | `links`: links and the table of contents take you to the right place, and previews show the right thing and scroll. |
 | `reading-holds-still.mjs` | `reading`: what you're reading stays put, and in its own typeface, while files change and rebuild; pages stay on screen as you scroll. |
 | `paper-and-lean.mjs` | `lean`: a paper and its Lean stay lined up, the column moves only by hand, and what can be pressed works. |
 | `marks-stay-on-text.mjs` | `marks`: highlights, margin marks and sticky notes stay with their text when it moves, also when nobody was looking. |
 | `settings-stay-put.mjs` | `settings`: text size, theme and how new chats start stay the way you left them, whatever another device does. |
 | `dictation.mjs` | `voice`: what you say goes into the message you're writing, all of it, once and in order. |
-| `agents-panel.mjs` | `agents`: the agents panel lists everybody, keeps its order, shows who was just active, and its form for starting an agent can be used. Names cut short are a known fault. |
+| `agents-panel.mjs` | `agents`: the agents panel lists everybody, keeps its order, shows who was just active, and its form for starting an agent can be used. There and in a chat's filter, which is all a phone has, subagents fold under their parent. Names cut short are a known fault. |
 | `scroll-under-pointer.mjs` | `scroll`: scrolling, pinching, a mouse's side buttons and fingers move what is under them, as far as they go. Runs in Chromium at every size, because the test WebKit can't be given fingers. |
 | `front-page.mjs` | `front`: chat, dictation and settings pass the same steps on the front page, the list of projects, as in a document. |
 | `notebook.mjs` | `notebook`: a paper published as the notebook's static pages can be read, marked and scrolled, and its Lean behaves, as in tlda. |
