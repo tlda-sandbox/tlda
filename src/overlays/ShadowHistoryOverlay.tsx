@@ -1,29 +1,30 @@
 /**
  * ShadowHistoryOverlay — floating scrubber for navigating shadow repo history.
  *
- * Shows as a slim bar at the bottom of the canvas. The slider is a TIME AXIS
- * spanning from the oldest build to now. Dragging to a position queries the
- * server for the nearest real build at that timestamp. Step buttons move to
- * the actual adjacent build (one save at a time), so any historical version
- * is reachable even in projects with hundreds of thousands of builds.
+ * Shows as a slim bar at the bottom of the canvas. The slider has ONE STEP FOR
+ * EACH VERSION, oldest at the left, so two hundred builds made in one afternoon
+ * take up as much of it as two hundred made over a year. It is a short slider:
+ * dragging gets near a version in a long history, and the step buttons or the
+ * arrow keys go one at a time from there. With named versions only, its steps
+ * are those.
  *
  * When changelog data is provided, a 2D space-time scatter panel appears
- * above the scrubber: X = time (shared axis with slider), Y = page position.
+ * above the scrubber: X = version (the slider's own steps), Y = page position.
  * Each dot marks which document pages changed at each build.
  *
  * Pointer events are handled by BrowseIdle.markEventAsHandled, which prevents
  * TLDraw from calling setPointerCapture on the canvas and stealing the drag.
  */
 
-import { useCallback, useRef, useState } from 'react'
+import { useCallback } from 'react'
 import type { DiffPagePrompt } from '../historyPageProof'
 import type { UnverifiedChange } from '../hooks/useWholeDocumentDiff'
-import type { ShadowVersion, ShadowTimeBounds } from '../historyStore'
+import type { ShadowVersion } from '../historyStore'
+import { namesOf, type VersionHistory } from '../historyVersions'
+import { VersionLabel } from './VersionLabel'
 import { SpaceTimeDots, type ChangelogCommit } from './SpaceTimeDots'
 import { timeShort } from '../../shared/time-short.mjs'
 import './ShadowHistoryOverlay.css'
-
-const SLIDER_STEPS = 1000  // resolution of the time-axis slider
 
 function formatTime(ts: number): string {
   const now = Date.now()
@@ -38,32 +39,24 @@ function formatTime(ts: number): string {
   return timeShort(ts)
 }
 
-// Map slider integer position (0=oldest, SLIDER_STEPS=current) to a timestamp
-function sliderPosToTimestamp(pos: number, bounds: ShadowTimeBounds): number {
-  if (pos >= SLIDER_STEPS) return Date.now()
-  const t = pos / SLIDER_STEPS  // 0=oldest, 1≈newest
-  return Math.round(bounds.oldest.timestamp + t * (bounds.newest.timestamp - bounds.oldest.timestamp))
-}
-
-// Map an active version's timestamp back to a slider position
-function timestampToSliderPos(ts: number, bounds: ShadowTimeBounds): number {
-  const span = bounds.newest.timestamp - bounds.oldest.timestamp
-  if (span === 0) return 0
-  const t = (ts - bounds.oldest.timestamp) / span
-  return Math.round(Math.max(0, Math.min(SLIDER_STEPS - 1, t * SLIDER_STEPS)))
-}
-
 interface Props {
-  timeBounds: ShadowTimeBounds
+  /** Every build and every name; null until they arrive. */
+  history: VersionHistory | null
+  historyError?: string | null
+  /** The versions the slider stops at, oldest first, and where the active one is among them. */
+  stops: ShadowVersion[]
+  place: { at: number; exact: boolean }
+  namedOnly: boolean
+  onNamedOnly: (namedOnly: boolean) => void
+  onNameVersion: (name: string) => Promise<void>
+  onUnnameVersion: (name: string) => Promise<void>
   /** Currently displayed version. null = current (no shadow column). */
   activeVersion: ShadowVersion | null
   loading: boolean
   /** Historical-layout failure for the active version; shown in the label. */
   layoutError?: string | null
-  onScrubTime: (timestamp: number) => void
+  onPick: (version: ShadowVersion) => void
   onStep: (dir: 'older' | 'newer') => void
-  /** Jump straight to the oldest build, instead of stepping to it. */
-  onJumpOldest?: () => void
   /* What to do with the version you have scrubbed to. The
      compare affordances sit on the same control as the version scrubber, rather
      than behind a button in the table of contents that would replicate it.
@@ -97,44 +90,20 @@ interface Props {
 }
 
 export function ShadowHistoryOverlay({
-  timeBounds, activeVersion, loading, layoutError, onScrubTime, onStep, onClose, onRealign, onJumpOldest, changelog,
+  history, historyError, stops, place, namedOnly, onNamedOnly, onNameVersion, onUnnameVersion,
+  activeVersion, loading, layoutError, onPick, onStep, onClose, onRealign, changelog,
   onToggleWholeDocumentDiff, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffUnverified,
   wholeDocumentDiffProgress,
   onToggleEditBridge, bridgeVisible, bridgeLoading, bridgeError, bridgeBuildCount,
   sourceRevisions, sourceRevisionsError, onSelectSourceRevision,
 }: Props) {
-  const resolvedSliderVal = activeVersion
-    ? timestampToSliderPos(activeVersion.timestamp, timeBounds)
-    : SLIDER_STEPS  // rightmost = current
-
-  // Optimistic local position: tracks the drag position immediately so the
-  // slider doesn't snap back while waiting for the server to resolve a version.
-  // Reset to null when activeVersion changes (server resolved).
-  const [localPos, setLocalPos] = useState<number | null>(null)
-  const sliderVal = localPos ?? resolvedSliderVal
-
-  // When the server resolves a new version, clear the local optimistic position
-  const prevHashRef = useRef<string | null>(null)
-  const activeHash = activeVersion?.hash ?? null
-  if (activeHash !== prevHashRef.current) {
-    prevHashRef.current = activeHash
-    if (localPos !== null) setLocalPos(null)
-  }
-
-  const lastScrubRef = useRef<number>(0)
-  const handleRange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const pos = parseInt(e.target.value, 10)
-    const now = Date.now()
-    // Update local position immediately for smooth dragging
-    setLocalPos(Math.min(pos, SLIDER_STEPS - 1))
-    if (now - lastScrubRef.current < 50) return  // 50ms throttle for server calls
-    lastScrubRef.current = now
-    const clamped = Math.min(pos, SLIDER_STEPS - 1)
-    onScrubTime(sliderPosToTimestamp(clamped, timeBounds))
-  }, [onScrubTime, timeBounds])
-
   const isCurrent = activeVersion === null
-  const isAtOldest = activeVersion?.hash === timeBounds.oldest.hash
+  const isAtOldest = place.at < (place.exact ? 1 : 0)
+  // Past the newest build is the document as it is now. Past the newest name
+  // are builds without one, which aren't being gone through.
+  const isAtNewest = namedOnly && place.at >= stops.length - 1
+  const what = namedOnly ? 'named version' : 'build'
+  const names = namesOf(history, activeVersion?.hash)
 
   // All hooks above — hide via CSS instead of returning null (keeps hooks stable)
   const isHidden = isCurrent
@@ -152,15 +121,20 @@ export function ShadowHistoryOverlay({
     const shortHash = activeVersion.hash.slice(0, 7)
     labelText = (
       <>
-        <span className="shadow-time">{time}</span>
+        {names.length ? <span className="shadow-name" title={names.map(({ name }) => name).join(', ')}>{names[0].name}</span> : <span className="shadow-time">{time}</span>}
         <span style={{ opacity: 0.45, marginLeft: 4, fontFamily: 'monospace', fontSize: 10 }}>{shortHash}</span>
       </>
     )
   }
 
   const handleDotClick = useCallback((commit: ChangelogCommit) => {
-    onScrubTime(commit.timestamp)
-  }, [onScrubTime])
+    onPick({ hash: commit.hash, timestamp: commit.timestamp })
+  }, [onPick])
+  // A dot stands over its version's step.
+  const dotPosition = useCallback((commit: ChangelogCommit) => {
+    const at = stops.findIndex(stop => stop.hash === commit.hash)
+    return at < 0 ? null : at / Math.max(stops.length - 1, 1)
+  }, [stops])
 
   // The selected revision is identified by hash, so the control keeps showing
   // which one is compared after the version label has moved on.
@@ -179,11 +153,11 @@ export function ShadowHistoryOverlay({
     >
       {/* Space-time dots panel — above the scrubber bar */}
       {changelog && (
-        <SpaceTimeDots changelog={changelog} onSelect={handleDotClick} />
+        <SpaceTimeDots changelog={changelog} position={dotPosition} onSelect={handleDotClick} />
       )}
 
-      {(layoutError || wholeDocumentDiffError) && (
-        <div role="alert" className="shadow-history-error">{layoutError || wholeDocumentDiffError}</div>
+      {(layoutError || wholeDocumentDiffError || historyError) && (
+        <div role="alert" className="shadow-history-error">{layoutError || wholeDocumentDiffError || historyError}</div>
       )}
       {loading && activeVersion && !layoutError && !wholeDocumentDiffError && (
         <div role="status" className="shadow-history-error">
@@ -215,40 +189,49 @@ export function ShadowHistoryOverlay({
         {/* An overnight run is as many steps as the agent made builds, so the
             far end of the history needs one click rather than N. The slider
             reaches it too; a button says so. */}
-        {onJumpOldest && (
-          <button
-            className="shadow-scrubber-step"
-            disabled={isAtOldest}
-            onClick={onJumpOldest}
-            title="Oldest build — the start of the history"
-          >⏮</button>
-        )}
+        <button
+          className="shadow-scrubber-step"
+          disabled={isAtOldest}
+          onClick={() => stops[0] && onPick(stops[0])}
+          title={`Oldest ${what}`}
+        >⏮</button>
 
         <button
           className="shadow-scrubber-step"
           disabled={isAtOldest}
           onClick={() => onStep('older')}
-          title="Older (one build)"
+          title={`Older (one ${what})`}
         >‹</button>
 
         <input
           type="range"
-          className="shadow-scrubber-range"
+          className={`shadow-scrubber-range${place.exact ? '' : ' between'}`}
           min={0}
-          max={SLIDER_STEPS}
-          value={sliderVal}
-          onChange={handleRange}
-          title="Drag to scrub history by time — right = current, left = older"
+          // At the right until the builds arrive: history opens on the newest.
+          max={history ? Math.max(stops.length - 1, 0) : 1}
+          value={history ? Math.max(place.at, 0) : 1}
+          disabled={!stops.length}
+          onChange={event => { const stop = stops[Number(event.target.value)]; if (stop) onPick(stop) }}
+          title={`Drag to go through the ${what}s: newest at the right. Arrow keys go one at a time.`}
+          aria-valuetext={activeVersion ? `${names[0]?.name ?? formatTime(activeVersion.timestamp)}, ${activeVersion.hash.slice(0, 7)}` : undefined}
         />
 
         <button
           className="shadow-scrubber-step"
-          disabled={isCurrent}
+          disabled={isCurrent || isAtNewest}
           onClick={() => onStep('newer')}
-          title="Newer (one build)"
+          title={`Newer (one ${what})`}
         >›</button>
 
-        <span className="shadow-scrubber-label">{labelText}</span>
+        <VersionLabel
+          version={activeVersion}
+          history={history}
+          namedOnly={namedOnly}
+          onPick={onPick}
+          onNamedOnly={onNamedOnly}
+          onName={onNameVersion}
+          onUnname={onUnnameVersion}
+        >{labelText}</VersionLabel>
 
         {/* The compare affordances are on the same
             control as the scrubber for versions. Choosing a source
