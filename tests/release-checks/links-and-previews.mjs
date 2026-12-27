@@ -404,6 +404,47 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
     return problems
   })
 
+  // Only with a mouse: the test WebKit can't scroll with a finger.
+  if (!touch) await step('scrolling over a preview scrolls what is in it, and nothing else', async () => {
+    const problems = []
+    /** Where some words in the preview are, whether or not they are in view. */
+    const wordsAt = words => page.evaluate(words => {
+      const window_ = [...document.querySelectorAll('.annotation-viewer')].find(item => item.getClientRects().length)
+      for (const [root, frame] of [[window_, null], ...[...window_?.querySelectorAll('iframe') ?? []].map(frame => [frame.contentDocument?.body, frame])]) {
+        if (!root) continue
+        const texts = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+        for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+          if (!node.data.replace(/\s+/g, '').includes(words.replace(/\s+/g, ''))) continue
+          const at = node.parentElement.getBoundingClientRect(), outer = frame?.getBoundingClientRect(), scale = frame ? outer.width / frame.offsetWidth : 1
+          if (at.width) return (outer?.top ?? 0) + at.top * scale
+        }
+      }
+      return null
+    }, words)
+    const chatAt = () => page.evaluate(() => [...document.querySelectorAll('.fleet-chat-log')].map(log => log.scrollTop).join())
+    for (const [what, open, words] of [
+      ['a shared file', () => press(inChat('shared.md')), SHARED.first],
+      ['a reference to a paper', () => press(inChat('the lemma').locator('xpath=preceding-sibling::*[1][contains(@class,"tlda-preview-eye")]')), 'Lemma'],
+    ]) {
+      await closePreview(); await bringChatIn(); await open()
+      if (!await until(async () => (await preview())?.words.replace(/\s+/g, '').includes(words.replace(/\s+/g, '')), 15_000)) { problems.push(`the preview of ${what} never showed “${words}”`); continue }
+      await sleep(1500)
+      const [left, top, w, h] = (await preview()).box.split(',').map(Number)
+      await page.mouse.move(left + w / 2, top + h / 2, { steps: 5 }); await sleep(600)
+      for (const by of [80, -80]) {
+        const [from, paper, chat] = [await wordsAt(words), await view(), await chatAt()]
+        await page.mouse.wheel(0, by); await sleep(700)
+        if (!await preview()) { problems.push(`scrolling over ${what} closed it`); break }
+        const went = await wordsAt(words) - from
+        if (Math.abs(went + by) > 20) problems.push(`scrolling ${by} px over ${what} moved it ${Math.round(-went)}`)
+        if (await view() !== paper) problems.push(`scrolling over ${what} moved the page behind it`)
+        if (await chatAt() !== chat) problems.push(`scrolling over ${what} scrolled the chat`)
+      }
+    }
+    await closePreview(); await page.keyboard.press('Escape')
+    return problems
+  })
+
   if (screen !== 'iphone') await step('opening a previewed document brings your panels along', async () => {
     await closePreview()
     await bringChatIn()
