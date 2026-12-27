@@ -9,6 +9,7 @@ import type { PageTextData } from '../TextSelectionLayer'
 // Global document info for synctex anchoring
 export let currentDocumentInfo: {
   name: string
+  formerNames?: string[]
   format?: SvgDocument['format']
   pages: Array<{
     bounds: { x: number, y: number, width: number, height: number }
@@ -116,6 +117,8 @@ export interface TargetInfo {
 
 export interface SvgDocument {
   name: string
+  /** The names this project had before it was renamed. */
+  formerNames?: string[]
   title?: string
   pages: SvgPage[]
   slideInfo?: SlideInfo[]
