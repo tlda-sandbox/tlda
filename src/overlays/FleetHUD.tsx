@@ -43,6 +43,7 @@ import { shouldRenderLockedFleetViewportShape } from './fleet-viewport-predicate
 import { SuggestionTip } from '../shapes/FleetChatShape'
 import { shouldSuppressFleetGuide } from '../classroom/classroomSurface'
 import { log } from '../logger'
+import { cameraIsAppMade } from '../appCameraMoves'
 import { computeFleetBoundsFromShapes, createFleetBoundsTracker, type FleetBoundsResult } from './fleet-bounds'
 import {
   computeFleetHudDefaultAnchor, fleetHudDeckCameraY, fleetHudNearMarginFarEdge, fleetHudAnchorForPersistence, fleetHudMarginCameras,
@@ -609,6 +610,10 @@ export function FleetHUD({
   // which arms the heals: a mount-restored anchor must heal (userPanned false)
   // and must not be re-derived (positioned true).
   const hudAnchorPositionedRef = useRef(false)
+  // True once the user has deliberately panned this session. Guards the
+  // adopt-anchor-on-late-arrival listener so a late-syncing anchor can't
+  // snap the HUD back after the user has intentionally moved it.
+  const userPannedRef = useRef(false)
   const hudBaseCameraRef = useRef<{ x: number; y: number; z: number }>(mainEditor.getCamera())
   const hudDocumentOriginRef = useRef<{ x: number; y: number } | null>(null)
   const [cameraReady, setCameraReady] = useState(isDocumentCameraRestored)
@@ -955,6 +960,18 @@ export function FleetHUD({
   }, [applyHudAnchor, expanded, mainEditor])
   const persistMarginPlacement = useCallback((ids: string[]) => finishHudMove(mainEditor, ids), [mainEditor])
 
+  // Until a person does something with the panels they stand at the default place,
+  // which depends on which panels there are. The first time the page is slid
+  // sideways or a panel is closed, keep their distances from the page instead,
+  // so the rest are still where they were after a reload.
+  const keepMargins = useCallback(() => {
+    const anchor = readHudCameraAnchor()
+    if (!anchor || !marginOffsetsRef.current || hudAnchorPositionedRef.current) return
+    hudAnchorPositionedRef.current = true
+    userPannedRef.current = true
+    saveAnchorOffsets(mainEditor, anchor.panOffset, anchor.cameraY, 'y', marginOffsetsRef.current)
+  }, [mainEditor, readHudCameraAnchor])
+
   const resetFleetBoundsTracker = useCallback((): ClipBounds | null => {
     const tracker = createFleetBoundsTracker<any>({
       isFleetShape: ownerFleetPredicate(),
@@ -1140,10 +1157,6 @@ export function FleetHUD({
   const TOP_PAD = FLEET_HUD_DEFAULT_TOP_PAD_PX
   const ignoreSavedAnchorRef = useRef(false)
   const lastAnchorReadMetricRef = useRef('')
-  // True once the user has deliberately panned this session. Guards the
-  // adopt-anchor-on-late-arrival listener so a late-syncing anchor can't
-  // snap the HUD back after the user has intentionally moved it.
-  const userPannedRef = useRef(false)
   if (cameraReady && !ignoreSavedAnchorRef.current && hudAnchorRef.current === null) {
     const { saved } = readAnchorShapeForTelemetry(mainEditor, 'render-initial-saved-anchor', signature => {
       if (signature === lastAnchorReadMetricRef.current) return false
@@ -1267,7 +1280,9 @@ export function FleetHUD({
         draggingRef.current = false
         const result = fleetBoundsTrackerRef.current?.applyChanges(changes)
         if (result) logFleetBoundsResult(result)
-        setFleetBounds(result?.bounds ?? readMaintainedFleetBounds())
+        const remaining = result?.bounds ?? readMaintainedFleetBounds()
+        setFleetBounds(remaining)
+        if (hasRemoval && !hasAddition && remaining) keepMargins()
         if (probe.isEnabled('hud')) {
           probe.record('hud', 'hud-bounds-add-remove', performance.now() - t0, {
             added: Object.values(changes.added).filter(isFleetChange).length,
@@ -1369,7 +1384,7 @@ export function FleetHUD({
       unsub()
       window.removeEventListener('pointerup', handlePointerUp, true)
     }
-  }, [mainEditor, readHudCameraAnchor, readMaintainedFleetBounds, resetFleetBoundsTracker])
+  }, [keepMargins, mainEditor, readHudCameraAnchor, readMaintainedFleetBounds, resetFleetBoundsTracker])
 
   // Watch for SVG/HTML page shapes to arrive (async on browser restore).
   // If no saved panOffset exists, reset so it recomputes with real shape bounds.
@@ -1493,9 +1508,7 @@ export function FleetHUD({
     if (!expanded) return
     // Recompute on any camera move, on either axis. The overlay layer's policy
     // decides which axis it rides, and three-finger pans through the main camera
-    // reach the panels only through here. Moving the view never saves a position:
-    // the panels are placed by their distance from the document, and panning and
-    // zooming leave that alone.
+    // reach the panels only through here.
     const cameraMoved = (
       cam: { x: number; y: number },
       last: { x: number; y: number },
@@ -1592,6 +1605,7 @@ export function FleetHUD({
             userPanned: userPannedRef.current,
           })
         }
+        if (cam.x !== lastCam.x && cam.z === lastCam.z && !suppressCameraTracking && !cameraIsAppMade(mainEditor, cam)) keepMargins()
         if (probe.isEnabled('hud')) {
           probe.record('hud', 'hud-pan-camera-change', performance.now() - t0, { dx: cam.x - lastCam.x })
         }
@@ -1618,7 +1632,7 @@ export function FleetHUD({
       if (frame !== null) cancelAnimationFrame(frame)
       window.removeEventListener('camera-restored', onCameraRestored)
     }
-  }, [activeTopPad, configureHudCamera, mainEditor, marginScene, expanded, hudWm, logHudAnchorStateChange, readHudCameraAnchor, viewportId])
+  }, [activeTopPad, configureHudCamera, keepMargins, mainEditor, marginScene, expanded, hudWm, logHudAnchorStateChange, readHudCameraAnchor, viewportId])
 
   // Adopt the saved anchor when it arrives in the store — even if the WM anchor
   // is already set to a provisional recomputed default. In large multi-machine
