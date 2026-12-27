@@ -4,7 +4,7 @@
 
 import { getPageFilename } from './stores/pageUrlStore'
 import { STORE_HTTP } from './activeConfig'
-import { readVersionIndex, type VersionHistory } from './historyVersions'
+import { readVersionIndex, type CheckoutTag, type VersionHistory } from './historyVersions'
 
 const serverBase = STORE_HTTP
 
@@ -65,6 +65,11 @@ async function answerOf(res: Response, what: string) {
 /** Every build and every name. Throws what the server said when it can't tell. */
 export async function fetchVersionHistory(projectName: string): Promise<VersionHistory> {
   return readVersionIndex(await answerOf(await fetch(`${serverBase}/api/projects/${projectName}/history/version-index`), 'Versions unavailable'))
+}
+
+/** The Git tags in the project's checkout. Throws when the machine that has it can't be asked. */
+export async function fetchCheckoutTags(projectName: string): Promise<CheckoutTag[]> {
+  return (await answerOf(await fetch(`${serverBase}/api/projects/${projectName}/history/checkout-tags`), "The checkout's tags are unavailable")).tags
 }
 
 /** Names a build, on the server's own history. Returns the name as it was saved. */

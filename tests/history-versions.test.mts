@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { findVersions, placeAmong, readDate, readVersionIndex, stepFrom, versionStops, type VersionHistory } from '../src/historyVersions'
+import { findVersions, placeAmong, readDate, readVersionIndex, stepFrom, versionStops, withCheckoutTags, type VersionHistory } from '../src/historyVersions'
 
 const hash = (n: number) => n.toString(16).padStart(8, '0').repeat(5)
 const day = (d: number, h = 12) => new Date(2026, 11, d, h).getTime()
@@ -33,7 +33,7 @@ test('from an unnamed build, the steps go to the named ones on either side', () 
 })
 
 test('typed text finds a name, a hash or a date', () => {
-  const find = (text: string) => findVersions(text, history, day(27)).map(({ version, name }) => name ?? version.hash)
+  const find = (text: string) => findVersions(text, history, day(27)).map(({ version, name }) => name ?? version?.hash)
   assert.deepEqual(find(''), ['pre-submission', 'submission'])
   assert.deepEqual(find('submission'), ['submission', 'pre-submission'], 'the whole name first')
   assert.deepEqual(find('Pre Sub'), ['pre-submission'])
@@ -42,6 +42,20 @@ test('typed text finds a name, a hash or a date', () => {
   assert.deepEqual(find('12/5 12:10'), [hash(20)])
   assert.deepEqual(find('nov 3'), [], 'before the first build')
   assert.deepEqual(find('nothing like this'), [])
+})
+
+test("the checkout's named tags are stops, and its bookmarks are found by typing", () => {
+  const joined = withCheckoutTags(history, [
+    { name: 'v1', named: true, hash: hash(3), at: day(1) }, { name: 'v0', named: true, hash: 'f'.repeat(40), at: day(2), source: true },
+    { name: 'before-cleanup', named: false, hash: hash(900), at: day(20) }, { name: 'lost', named: true, hash: null, at: day(4) }, { name: 'submission', named: true, hash: hash(2), at: day(3) },
+  ])
+  assert.deepEqual(versionStops(joined, true).map(stop => stop.hash), ['f'.repeat(40), hash(2), hash(50)], 'an unbuilt revision by its time; v1 is of a build that is not here')
+  assert.equal(joined.names.filter(({ name }) => name === 'submission').length, 1, 'named in both places, once')
+  assert.equal(stepFrom(versionStops(joined, true), builds[1], joined, 'older')?.hash, 'f'.repeat(40))
+  const find = (text: string) => findVersions(text, joined, day(27)).map(({ version, name }) => [name, version?.hash ?? null])
+  assert.deepEqual(find('').map(([name]) => name), ['pre-submission', 'submission', 'v0'], 'bookmarks only when asked for')
+  assert.deepEqual(find('before'), [['before-cleanup', hash(900)]])
+  assert.deepEqual(find('lost'), [['lost', null]], 'of nothing here, and it says so')
 })
 
 test('dates read the ways people type them', () => {

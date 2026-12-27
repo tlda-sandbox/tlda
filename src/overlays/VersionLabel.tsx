@@ -12,17 +12,18 @@ import { timeShort } from '../../shared/time-short.mjs'
 const SHOWN = 8
 
 const Tag = ({ stacked = false }) => (
-  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
-    {stacked && <path d="M6.2 2H13.6V9.2" opacity="0.6" />}
-    <path d={stacked ? 'M2 4.6H7.4L12 9.4L7.6 13.8L2 8.6Z' : 'M2 2.6H8L14 8.8L8.8 14L2 7.6Z'} />
-    <circle cx={stacked ? 4.8 : 5.2} cy={stacked ? 7 : 5.6} r="0.9" fill="currentColor" stroke="none" />
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+    {stacked && <path d="M8.2 2L14.6 8.4L11.4 11.6" />}
+    <path d={stacked ? 'M1.6 3.4H6.4L11.6 8.6L7 13.2L1.6 7.8Z' : 'M2 2.4H8L14 8.4L8.4 14L2 7.6Z'} />
+    <circle cx={stacked ? 4.4 : 5} cy={stacked ? 6.1 : 5.4} r="1" fill="currentColor" stroke="none" />
   </svg>
 )
 
-export function VersionLabel({ children, version, history, namedOnly, onPick, onNamedOnly, onName, onUnname }: {
+export function VersionLabel({ children, version, history, tagsError, namedOnly, onPick, onNamedOnly, onName, onUnname }: {
   children: ReactNode
   version: ShadowVersion | null
   history: VersionHistory | null
+  tagsError?: string | null
   namedOnly: boolean
   onPick: (version: ShadowVersion) => void
   onNamedOnly: (namedOnly: boolean) => void
@@ -46,7 +47,7 @@ export function VersionLabel({ children, version, history, namedOnly, onPick, on
     event.stopPropagation()
     if (event.key === 'Escape') open(null)
     if (event.key !== 'Enter') return
-    if (typing === 'find' && found.length && text.trim()) pick(found[0].version)
+    if (typing === 'find' && found[0]?.version && text.trim()) pick(found[0].version)
     if (typing === 'name' && text.trim()) attempt(onName(text))
   }
 
@@ -94,19 +95,20 @@ export function VersionLabel({ children, version, history, namedOnly, onPick, on
         <span className="shadow-scrubber-found">
           {problem && <span role="alert" className="shadow-scrubber-note">{problem}</span>}
           {typing === 'find' && found.slice(0, SHOWN).map(({ version, name }, i) => (
-            <button type="button" key={`${version.hash}-${name ?? i}`} onClick={() => pick(version)}>
+            <button type="button" key={`${version?.hash}-${name ?? i}`} disabled={!version} onClick={() => version && pick(version)}>
               {name && <b>{name}</b>}
-              <span>{timeShort(version.timestamp)}</span>
-              <code>{version.hash.slice(0, 7)}</code>
+              <span>{version ? timeShort(version.timestamp) : 'no version here has its text'}</span>
+              {version && <code>{version.hash.slice(0, 7)}</code>}
             </button>
           ))}
           {typing === 'find' && found.length > SHOWN && <span className="shadow-scrubber-note">{found.length - SHOWN} more; keep typing</span>}
           {typing === 'find' && !found.length && <span className="shadow-scrubber-note">{text.trim() ? `No version matches “${text.trim()}”` : 'No version has a name yet. Type a hash or a date.'}</span>}
-          {typing === 'name' && names.map(({ name, by, at }) => (
-            <button type="button" key={name} title={`Take the name “${name}” off this version`} onClick={() => attempt(onUnname(name))}>
+          {typing === 'find' && tagsError && <span className="shadow-scrubber-note">{tagsError}</span>}
+          {typing === 'name' && names.map(({ name, by, at, inCheckout }) => (
+            <button type="button" key={name} disabled={inCheckout} title={inCheckout ? undefined : `Take the name “${name}” off this version`} onClick={() => attempt(onUnname(name))}>
               <b>{name}</b>
-              <span>{[by, at && timeShort(at)].filter(Boolean).join(', ')}</span>
-              <code>remove</code>
+              <span>{inCheckout ? "a tag in the checkout's Git" : [by, at && timeShort(at)].filter(Boolean).join(', ')}</span>
+              {!inCheckout && <code>remove</code>}
             </button>
           ))}
         </span>

@@ -14,8 +14,8 @@ import { useWorkshopEffects } from '../workshopEffects'
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import type { TLShapeId, Editor } from 'tldraw'
 import { useValue } from 'tldraw'
-import { fetchShadowTimeBounds, fetchShadowMeta, fetchSourceRevisions, fetchVersionHistory, removeVersionName, saveVersionName, versionAtTime } from '../historyStore'
-import { placeAmong, stepFrom, versionStops, type VersionHistory } from '../historyVersions'
+import { fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchSourceRevisions, fetchVersionHistory, removeVersionName, saveVersionName, versionAtTime } from '../historyStore'
+import { placeAmong, stepFrom, versionStops, withCheckoutTags, type CheckoutTag, type VersionHistory } from '../historyVersions'
 import type { ShadowVersion, ShadowTimeBounds } from '../historyStore'
 import type { ChangelogCommit } from '../overlays/SpaceTimeDots'
 import type { SvgDocument } from '../svgDocumentLoader'
@@ -213,7 +213,9 @@ export function useShadowOverlay(
   useEffect(() => { fetchBounds() }, [fetchBounds])
 
   // Read each time history opens, for the builds and names since.
-  const [history, setHistory] = useState<VersionHistory | null>(null)
+  const [ownHistory, setHistory] = useState<VersionHistory | null>(null)
+  const [checkoutTags, setCheckoutTags] = useState<CheckoutTag[]>([])
+  const [tagsError, setTagsError] = useState<string | null>(null)
   const [historyError, setHistoryError] = useState<string | null>(null)
   const [namedOnly, setNamedOnly] = useState(false)
   useEffect(() => {
@@ -224,8 +226,14 @@ export function useShadowOverlay(
       next => { if (!cancelled) setHistory(next) },
       error => { if (!cancelled) setHistoryError(error instanceof Error ? error.message : String(error)) },
     )
+    // From another machine, which can be asleep: the rest doesn't wait for it.
+    fetchCheckoutTags(projectName).then(
+      tags => { if (!cancelled) { setCheckoutTags(tags); setTagsError(null) } },
+      error => { if (!cancelled) setTagsError(error instanceof Error ? error.message : String(error)) },
+    )
     return () => { cancelled = true }
   }, [visible, projectName, workshopEffects])
+  const history = useMemo(() => ownHistory && withCheckoutTags(ownHistory, checkoutTags), [ownHistory, checkoutTags])
   const stops = useMemo(() => history ? versionStops(history, namedOnly) : [], [history, namedOnly])
   const place = useMemo(() => history && activeVersion ? placeAmong(stops, activeVersion, history) : { at: -1, exact: false }, [history, stops, activeVersion])
 
@@ -677,6 +685,7 @@ export function useShadowOverlay(
     pickShadowVersion: pickVersion,
     shadowHistory: history,
     shadowHistoryError: historyError,
+    shadowTagsError: tagsError,
     shadowStops: stops,
     shadowPlace: place,
     shadowNamedOnly: namedOnly,
