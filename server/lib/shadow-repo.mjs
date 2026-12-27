@@ -709,8 +709,8 @@ export async function versionAt(name, time) {
   }
 
   try {
-    const { stdout } = await execAsync(
-      `git log --format="%H %at %s" --before="${beforeArg}" -n 1`,
+    const { stdout } = await execFileAsync(
+      'git', ['log', '--format=%H %at %s', `--before=${beforeArg}`, '-n', '1'],
       { cwd: repoDir, timeout: 10000 },
     )
     if (!stdout.trim()) return null
@@ -872,7 +872,7 @@ export async function listVersionRange(name, from, to) {
 /** True only when git reads this repository and finds `ref` as a commit. */
 async function repoHasCommit(repoDir, ref) {
   try {
-    await execAsync(`git -C "${repoDir}" cat-file -e "${ref}^{commit}"`, { timeout: 10000 })
+    await execFileAsync('git', ['-C', repoDir, 'cat-file', '-e', `${ref}^{commit}`], { timeout: 10000 })
     return true
   } catch {
     return false
