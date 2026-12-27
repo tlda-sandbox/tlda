@@ -2,10 +2,9 @@ import { useWorkshopEffects } from '../workshopEffects'
 /**
  * useShadowOverlay — manages the shadow history scrubber and canvas overlay.
  *
- * Uses a time-axis model: the scrubber slider maps position to a timestamp,
- * then queries the server for the nearest real build at that time. Step buttons
- * move to the actual adjacent build (one save at a time). This handles repos
- * with hundreds of thousands of builds without sending the full version list.
+ * The scrubber goes through versions, not time: opening it fetches a compact
+ * list of every build (`historyVersions.ts`), and the slider, the step buttons
+ * and the lookup all work from that list without asking the server again.
  *
  * Shape creation is delegated to usePageColumn, which only creates shapes
  * for visible pages (plus prefetch) — avoiding the TLDraw hooks crash
@@ -15,12 +14,13 @@ import { useWorkshopEffects } from '../workshopEffects'
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import type { TLShapeId, Editor } from 'tldraw'
 import { useValue } from 'tldraw'
-import { fetchShadowTimeBounds, fetchAdjacentShadowVersion, fetchShadowMeta, fetchSourceRevisions, versionAtTime } from '../historyStore'
+import { fetchShadowTimeBounds, fetchShadowMeta, fetchSourceRevisions, fetchVersionHistory, removeVersionName, saveVersionName, versionAtTime } from '../historyStore'
+import { placeAmong, stepFrom, versionStops, type VersionHistory } from '../historyVersions'
 import type { ShadowVersion, ShadowTimeBounds } from '../historyStore'
 import type { ChangelogCommit } from '../overlays/SpaceTimeDots'
 import type { SvgDocument } from '../svgDocumentLoader'
 // @ts-ignore — vanilla JS module
-import { getDeviceId, getHumanId, isDeviceReady } from '../fleet/fleet-data.mjs'
+import { getDeviceId, getHumanId, getHumanName, isDeviceReady } from '../fleet/fleet-data.mjs'
 import { readIdentityEpoch } from '../fleet/identity-epoch.mjs'
 
 // @ts-ignore — vanilla JS module
@@ -211,6 +211,23 @@ export function useShadowOverlay(
   }, [projectName, workshopEffects])
 
   useEffect(() => { fetchBounds() }, [fetchBounds])
+
+  // Read each time history opens, for the builds and names since.
+  const [history, setHistory] = useState<VersionHistory | null>(null)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [namedOnly, setNamedOnly] = useState(false)
+  useEffect(() => {
+    if (!visible || !workshopEffects) return
+    let cancelled = false
+    setHistoryError(null)
+    fetchVersionHistory(projectName).then(
+      next => { if (!cancelled) setHistory(next) },
+      error => { if (!cancelled) setHistoryError(error instanceof Error ? error.message : String(error)) },
+    )
+    return () => { cancelled = true }
+  }, [visible, projectName, workshopEffects])
+  const stops = useMemo(() => history ? versionStops(history, namedOnly) : [], [history, namedOnly])
+  const place = useMemo(() => history && activeVersion ? placeAmong(stops, activeVersion, history) : { at: -1, exact: false }, [history, stops, activeVersion])
 
   // The project's accepted source revisions, for comparing against a revision
   // older than the first build. Fetched when history is actually open, because
@@ -542,8 +559,11 @@ export function useShadowOverlay(
     }
   }, [timeBounds, fetchBounds, projectName])
 
+  const scrubTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
   // Hide the overlay
   const hide = useCallback(() => {
+    if (scrubTimerRef.current) { clearTimeout(scrubTimerRef.current); scrubTimerRef.current = null }
     setVisible(false)
     setActiveVersion(null)
     setCommittedVersion(null)
@@ -558,24 +578,18 @@ export function useShadowOverlay(
   // Debounces column creation to avoid destroy/create churn while dragging.
   const settersRef = useRef({ setVisible, setActiveVersion, setCommittedVersion, setLoading })
   settersRef.current = { setVisible, setActiveVersion, setCommittedVersion, setLoading }
-  const scrubTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Handle scrub by timestamp: query server for nearest build, then update UI.
-  const handleScrubTime = useCallback((timestamp: number) => {
-    const s = settersRef.current
-    if (scrubTimerRef.current) { clearTimeout(scrubTimerRef.current); scrubTimerRef.current = null }
-    s.setVisible(true)
-    s.setLoading(true)
-    scrubTimerRef.current = setTimeout(async () => {
+  // The label follows at once. The page waits for the slider or the step
+  // buttons to settle, so passing a hundred builds doesn't draw a hundred.
+  const pickVersion = useCallback((version: ShadowVersion) => {
+    if (scrubTimerRef.current) clearTimeout(scrubTimerRef.current)
+    setVisible(true)
+    setActiveVersion(version)
+    scrubTimerRef.current = setTimeout(() => {
       scrubTimerRef.current = null
-      const version = await versionAtTime(projectName, timestamp)
-      if (version) {
-        settersRef.current.setActiveVersion(version)
-        settersRef.current.setCommittedVersion(version)
-      }
-      settersRef.current.setLoading(false)
+      setCommittedVersion(version)
     }, 200)
-  }, [projectName])
+  }, [])
 
   // Handle scrub by known version object (from VersionStamp clicks)
   const handleScrubVersion = useCallback((version: ShadowVersion | null, page?: {
@@ -608,28 +622,24 @@ export function useShadowOverlay(
     handleScrubVersion({ hash, timestamp })
   }, [handleScrubVersion])
 
-  // Handle step: fetch adjacent build and jump to it
-  const handleStep = useCallback(async (dir: 'older' | 'newer') => {
-    const s = settersRef.current
-    if (dir === 'newer' && !activeVersion) return  // already at current
-    const hash = activeVersion?.hash ?? timeBounds?.newest?.hash
-    if (!hash) return
-    if (dir === 'newer' && hash === timeBounds?.newest?.hash) {
-      // step to current
-      s.setVisible(false)
-      s.setActiveVersion(null)
-      s.setCommittedVersion(null)
-      return
-    }
-    s.setLoading(true)
-    const adjacent = await fetchAdjacentShadowVersion(projectName, hash, dir)
-    s.setLoading(false)
-    if (adjacent) {
-      s.setVisible(true)
-      s.setActiveVersion(adjacent)
-      s.setCommittedVersion(adjacent)
-    }
-  }, [activeVersion, timeBounds, projectName])
+  const handleStep = useCallback((dir: 'older' | 'newer') => {
+    if (!history || !activeVersion) return
+    const next = stepFrom(stops, activeVersion, history, dir)
+    if (next) pickVersion(next)
+    // Newer than the newest build is the document as it is now.
+    else if (dir === 'newer' && !namedOnly) handleScrubVersion(null)
+  }, [history, stops, activeVersion, namedOnly, pickVersion, handleScrubVersion])
+
+  const nameVersion = useCallback(async (name: string) => {
+    if (!activeVersion) return
+    const { hash } = activeVersion, by = getHumanName()
+    const saved = await saveVersionName(projectName, hash, name, by)
+    setHistory(prev => prev && { ...prev, names: [...prev.names, { name: saved, hash, by: by ?? undefined, at: Date.now() }] })
+  }, [activeVersion, projectName])
+  const unnameVersion = useCallback(async (name: string) => {
+    await removeVersionName(projectName, name)
+    setHistory(prev => prev && { ...prev, names: prev.names.filter(named => named.name !== name) })
+  }, [projectName])
 
   // Re-run SyncTeX alignment on the current version without changing it.
   const realignShadow = useCallback(() => {
@@ -664,7 +674,15 @@ export function useShadowOverlay(
     showShadowOverlay: show,
     hideShadowOverlay: hide,
     toggleShadowOverlay: toggle,
-    handleShadowScrubTime: handleScrubTime,
+    pickShadowVersion: pickVersion,
+    shadowHistory: history,
+    shadowHistoryError: historyError,
+    shadowStops: stops,
+    shadowPlace: place,
+    shadowNamedOnly: namedOnly,
+    setShadowNamedOnly: setNamedOnly,
+    nameShadowVersion: nameVersion,
+    unnameShadowVersion: unnameVersion,
     handleShadowStep: handleStep,
     handleShadowScrubVersion: handleScrubVersion,
     refreshShadowTimeBounds: fetchBounds,

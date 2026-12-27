@@ -4,6 +4,7 @@
 
 import { getPageFilename } from './stores/pageUrlStore'
 import { STORE_HTTP } from './activeConfig'
+import { readVersionIndex, type VersionHistory } from './historyVersions'
 
 const serverBase = STORE_HTTP
 
@@ -55,24 +56,27 @@ export async function fetchShadowTimeBounds(projectName: string): Promise<Shadow
   }
 }
 
-/**
- * Get the build immediately adjacent to a known hash.
- */
-export async function fetchAdjacentShadowVersion(
-  projectName: string,
-  hash: string,
-  dir: 'older' | 'newer',
-): Promise<ShadowVersion | null> {
-  try {
-    const res = await fetch(
-      `${serverBase}/api/projects/${projectName}/history/shadow/adjacent?hash=${encodeURIComponent(hash)}&dir=${dir}`
-    )
-    if (!res.ok) return null
-    const data = await res.json()
-    return data.version ?? null
-  } catch {
-    return null
-  }
+async function answerOf(res: Response, what: string) {
+  const body = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(body?.error || `${what} (${res.status})`)
+  return body
+}
+
+/** Every build and every name. Throws what the server said when it can't tell. */
+export async function fetchVersionHistory(projectName: string): Promise<VersionHistory> {
+  return readVersionIndex(await answerOf(await fetch(`${serverBase}/api/projects/${projectName}/history/version-index`), 'Versions unavailable'))
+}
+
+/** Names a build, on the server's own history. Returns the name as it was saved. */
+export async function saveVersionName(projectName: string, version: string, name: string, by: string | null): Promise<string> {
+  const res = await fetch(`${serverBase}/api/projects/${projectName}/history/version-names`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, name, by }),
+  })
+  return (await answerOf(res, 'The name was not saved')).name
+}
+
+export async function removeVersionName(projectName: string, name: string): Promise<void> {
+  await answerOf(await fetch(`${serverBase}/api/projects/${projectName}/history/version-names?name=${encodeURIComponent(name)}`, { method: 'DELETE' }), 'The name was not taken off')
 }
 
 /**
