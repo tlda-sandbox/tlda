@@ -184,6 +184,11 @@ export async function run({ browser, browserOrigin: origin, project, hash, scree
     return [...!now.old ? ['the old pages went away'] : [], ...!now.bar ? ['the handle went away'] : []]
   })
 
+  await step('the address of a version that isn’t there says so', async () => {
+    await page.goto(`${origin}/?project=${project}&name=reader&history=0000000`)
+    return await until(() => page.evaluate(() => /has no version “0000000”/.test(document.body.innerText)), 60_000) ? [] : ['nothing was said']
+  })
+
   report.page([{ pageErrors, notes: [] }])
   await context.close()
 }
