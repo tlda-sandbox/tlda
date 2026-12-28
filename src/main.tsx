@@ -21,12 +21,16 @@ import { setRecordingLogger } from './recording/recorder'
 import { setStickyTranscriber } from './sticky/stickySession'
 import { captureRecordingTranscript } from './recording/recordingTranscript'
 import { subscribeRecordingTranscript } from './voice.mjs'
-import { getPref } from './preferences'
+import { getPref, keepPrefsInBrowser } from './preferences'
 import { setSocketTransitionContext } from './socketTransitions.mjs'
 import { readPerfContext } from './livePerfViewer'
 import { installEditableFocusLog } from './editableFocusLog'
 import { initAppConnectionRecovery } from './tailscale/appRecovery'
 import { registerOfflineShellSw } from './tailscale/registerSw'
+
+// Start at the reader's own text size. The settings come from the server a moment
+// after the first paint, and the front page draws its chat before then.
+keepPrefsInBrowser(['readability-profiles'], 'tlda:appearance')
 
 setSocketTransitionContext(readPerfContext)
 setRecordingLogger(log)
