@@ -115,7 +115,7 @@ const context = vm.createContext({
 })
 vm.runInContext(source.slice(source.indexOf('const listTools ='), source.indexOf('// Track last ping')) + '\nglobalThis.catalog = listTools();', context)
 vm.runInContext(source.slice(source.indexOf('function toPreparedBlock('), source.indexOf('// PNG bytes for one captured state')), context)
-vm.runInContext(source.slice(source.indexOf('server.setRequestHandler(CallToolRequestSchema'), source.indexOf('// Run synctex lookup')), context)
+vm.runInContext(source.slice(source.indexOf('server.setRequestHandler(CallToolRequestSchema'), source.indexOf('// Start MCP server')), context)
 
 test('every advertised local tool exposes the shared output option', () => {
   assert.ok(context.catalog.tools.length > 25)

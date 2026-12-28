@@ -153,7 +153,7 @@ let _agentCwdCache = null;
 function getAgentCwd() {
   if (_agentCwdCache !== null) return _agentCwdCache;
   try {
-    const out = execSync(`lsof -a -d cwd -p ${process.ppid} 2>/dev/null`, { encoding: 'utf8', timeout: 3000 });
+    const out = execFileSync('lsof', ['-a', '-d', 'cwd', '-p', String(process.ppid)], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
     const line = out.trim().split('\n').find(l => /\s+cwd\s+/.test(l));
     if (line) {
       const cwd = line.trim().split(/\s+/).pop();
