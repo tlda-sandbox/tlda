@@ -73,10 +73,14 @@ export async function addSpeechService(page, { delayMs = 120 } = {}) {
     let at = 0
     for (; at + FRAME <= all.length; at += FRAME) {
       const word = wordIn(all.subarray(at, at + FRAME))
-      if (word === run.word) run.frames++
+      if (word === run.word) { run.frames++; run.odd = undefined }
+      // The test WebKit sometimes puts a click in the sound before the app gets it,
+      // and that slice can pass for another word. One such slice doesn't end a word.
+      // A silent one does: that is sound gone missing.
+      else if (word >= 0 && run.word >= 0 && run.odd === undefined) run.odd = word
       else {
         if (run.word >= 0 && run.frames >= 3) { words.push(VOCABULARY[run.word]); result(epoch, false) }
-        run = { word, frames: 1 }
+        run = { word, frames: word === run.odd ? 2 : 1 }
       }
       quiet = word < 0 ? quiet + 20 : 0
       if (quiet === 400 && words.length) { finish(false); later({ type: 'utterance_end', timestamp: Date.now(), epoch }) }
