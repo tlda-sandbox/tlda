@@ -105,7 +105,7 @@ export async function loadSynctex(projectName, texBase, opts = {}) {
     if (variant) return null
     if (!texBase) return null
     const ctx = historicalCtx(projectName, version, texBase)
-    synctexPath = opts.cachedOnly ? join(ctx.outDir, `${texBase}.synctex.gz`) : await ensure(ctx, `${texBase}.synctex.gz`)
+    synctexPath = await ensure(ctx, `${texBase}.synctex.gz`)
   } else if (variant === 'word') {
     if (!texBase) return null
     synctexPath = join(outDir, `${texBase}-word.synctex.gz`)

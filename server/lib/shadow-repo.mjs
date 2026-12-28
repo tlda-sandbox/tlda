@@ -896,7 +896,7 @@ async function repoHasCommit(repoDir, ref) {
  *
  * **This is how far into the past the viewer can see.** Every historical
  * artifact -- the compare column's rendered pages, its measured page counts,
- * its SyncTeX lookup, and the deletion side of the latexdiff overlay -- is
+ * its SyncTeX lookup, and the old side of Show diff -- is
  * extracted by `checkoutSource` below, so whichever repository that function
  * reads is the whole of the comparison's reach.
  *

@@ -10,9 +10,9 @@ export interface PageProof {
 type Pages = readonly { shapeId: TLShapeId }[]
 interface PageShape { id: TLShapeId; type: string; props: { compareRef?: string; pageIndex?: number } }
 type DiffShape = Parameters<Editor['createShapes']>[0][number] & { id: TLShapeId }
-type PanePage = Pick<PageProof, 'pane' | 'page'>
-export interface DiffPagePrompt extends PanePage { action: 'verify' | 'view' }
-export interface DiffPageResult { page: number; proofs: PageProof[]; shapes: DiffShape[] }
+export type PanePage = Pick<PageProof, 'pane' | 'page'>
+/** The highlights for one page, and the page they were measured on. */
+export interface DiffPageResult extends PageProof { shapes: DiffShape[] }
 
 function historicalRows(editor: Editor, version: string) {
   const rows = new Map<number, PageShape | null>()
@@ -31,15 +31,13 @@ function displayedShape(editor: Editor, proof: PageProof, pages: Pages, rows: Re
   }
   if (proof.pane === 'current') {
     const row = pages[proof.page - 1]
-    if (!row) throw new Error(`Unknown current page ${proof.page}`)
+    if (!row) return undefined // a build just added it, or took it away
     const shape = editor.getShape(row.shapeId) as PageShape | undefined
     if (shape && shape.type !== 'svg-page') throw new Error(`Invalid current page ${proof.page}`)
     return shape
   }
   if (proof.pane !== 'historical') throw new Error('Unknown diff pane')
-  const shape = rows.get(proof.page)
-  if (shape === null) throw new Error(`Cannot verify ambiguous historical page ${proof.page}`)
-  return shape
+  return rows.get(proof.page) ?? undefined // two rows for one page: the column is being replaced
 }
 
 export async function textDigest(bytes: string) {
@@ -67,39 +65,25 @@ export async function verifyHistoryPage(
   return { shapeId: shape.id, bytes, check }
 }
 
-// A shifted passage can require page witnesses too far apart to mount together.
-// Keep successful checks for this one occurrence and comparison. A highlight
-// additionally needs its own displayed page to pass again after every remount.
+// Pages load as they come near the window, and again after a build. A page's
+// highlights show while the page on screen is the one they were measured on.
+// Until then they wait: after a build, the comparison is usually ready first.
 export function watchDiffPages(
-  editor: Editor, pages: Pages, version: string, results: DiffPageResult[],
-  checkOccurrence: () => void, show: (shapes: DiffShape[], next: DiffPagePrompt | null) => void,
+  editor: Editor, pages: Pages, version: string,
+  isCurrent: () => boolean,
+  /** The highlights that can show now; with none, a page that has some; and pages on screen from another build. */
+  show: (shapes: DiffShape[], next: PanePage | null, behind: PanePage[]) => void,
   fail: (error: unknown) => void,
 ) {
-  const proofs = new Map<string, PageProof>()
+  const results = new Map<string, DiffPageResult>()
   const key = (p: PanePage) => `${p.pane}:${p.page}`
-  function group(result: DiffPageResult) {
-    if (result.shapes.length && !result.proofs.length) throw new Error(`Missing display proof for page ${result.page}`)
-    for (const p of result.proofs) {
-      const prior = proofs.get(key(p))
-      if (prior && prior.sha256 !== p.sha256) throw new Error(`Compared SVG changed for ${key(p)}`)
-      proofs.set(key(p), p)
-    }
-    const marks = result.shapes.map(shape => {
-      const type = shape.meta?.diffType
-      const pane = type === 'addition' ? 'current' : type === 'deletion' ? 'historical' : undefined
-      const target = result.proofs.find(p => p.pane === pane && p.page === shape.meta?.diffPage)
-      if (!target) throw new Error(`Missing display-page identity for a highlight on comparison page ${result.page}. Reload this tab and try Show diff again.`)
-      return { shape, target }
-    })
-    return { witnesses: result.proofs, marks }
-  }
-  const groups = results.map(group)
+  const place = ({ pane, page }: PanePage) => ({ pane, page })
   let stopped = false
   let generation = 0
   const listeners = new Map<TLShapeId, () => void>()
-  // An absent key still needs proof. A null value means the exact digest
-  // matched before eviction, with no SVG bytes retained for the evicted row.
-  const verified = new Map<string, { id: TLShapeId; bytes: string } | null>()
+  // What each page on screen was last found to be, so the same bytes are
+  // not read twice.
+  const checked = new Map<string, { id: TLShapeId; bytes: string; sha256: string; matches: boolean }>()
   let unlisten: (() => void) | undefined
   function stop() {
     stopped = true
@@ -107,63 +91,41 @@ export function watchDiffPages(
     for (const unsubscribe of listeners.values()) unsubscribe()
     listeners.clear()
   }
-  function displayVerified() {
-    const shapes: DiffShape[] = []
-    let offscreen: PanePage | undefined
-    for (const { witnesses, marks } of groups) {
-      if (!witnesses.every(p => verified.has(key(p)))) continue
-      for (const { shape, target } of marks) {
-        if (verified.get(key(target))) shapes.push(shape)
-        else offscreen ??= target
-      }
-    }
-    const missing = [...proofs.values()].find(p => !verified.has(key(p)))
-    if (missing) show(shapes, { action: 'verify', pane: missing.pane, page: missing.page })
-    else if (!shapes.length && offscreen) show(shapes, { action: 'view', pane: offscreen.pane, page: offscreen.page })
-    else show(shapes, null)
+  function display(checking = false) {
+    const all = [...results]
+    const shown = all.filter(([k]) => checked.get(k)?.matches).flatMap(([, result]) => result.shapes)
+    const elsewhere = shown.length || checking ? undefined : all.find(([k]) => !checked.has(k))?.[1]
+    show(shown, elsewhere ? place(elsewhere) : null, all.filter(([k]) => checked.get(k)?.matches === false).map(([, result]) => place(result)))
   }
   async function refresh() {
-    if (stopped) return
+    if (stopped || !isCurrent()) return
     const run = ++generation
     try {
-      checkOccurrence()
       const rows = historicalRows(editor, version)
       const watching = new Set<TLShapeId>()
-      const checks: [string, PageProof][] = []
-      for (const [k, proof] of proofs) {
-        const shape = displayedShape(editor, proof, pages, rows)
+      const checks: { k: string; id: TLShapeId; bytes: string; sha256: string }[] = []
+      for (const [k, { sha256, ...proof }] of results) {
+        const shape = displayedShape(editor, { ...proof, sha256 }, pages, rows)
         if (shape) {
           watching.add(shape.id)
           if (!listeners.has(shape.id)) listeners.set(shape.id, subscribeSvgText(shape.id, refresh))
         }
         const bytes = shape && getSvgText(shape.id)
-        if (!shape || bytes === undefined) {
-          if (verified.has(k)) verified.set(k, null)
-          continue
-        }
-        const known = verified.get(k)
-        if (known?.id === shape.id) {
-          if (known.bytes !== bytes) throw new Error(`Displayed SVG changed during comparison for ${proof.pane} page ${proof.page}`)
-          continue
-        }
-        verified.delete(k)
-        checks.push([k, proof])
+        const known = checked.get(k)
+        if (shape && bytes !== undefined && known?.id === shape.id && known.bytes === bytes && known.sha256 === sha256) continue
+        checked.delete(k)
+        if (shape && bytes !== undefined) checks.push({ k, id: shape.id, bytes, sha256 })
       }
       for (const [id, unsubscribe] of listeners) {
         if (!watching.has(id)) { unsubscribe(); listeners.delete(id) }
       }
-      displayVerified()
+      display(checks.length > 0)
       if (!checks.length) return
-      const newlyVerified = await Promise.all(checks.map(async ([k, proof]) =>
-        [k, await verifyHistoryPage(editor, proof, pages, version, rows)] as const))
+      const digests = await Promise.all(checks.map(({ bytes }) => textDigest(bytes)))
+      // A page that changed meanwhile has called this again.
       if (stopped || generation !== run) return
-      checkOccurrence()
-      const now = historicalRows(editor, version)
-      for (const [k, witness] of newlyVerified) {
-        witness.check(now)
-        verified.set(k, { id: witness.shapeId, bytes: witness.bytes })
-      }
-      displayVerified()
+      checks.forEach(({ k, ...check }, i) => checked.set(k, { ...check, matches: digests[i] === check.sha256 }))
+      display()
     } catch (error) {
       if (!stopped && generation === run) { stop(); fail(error) }
     }
@@ -175,10 +137,9 @@ export function watchDiffPages(
           Object.values(changes.updated).some(([,r]) => r.typeName === 'shape' && String(r.type) === 'svg-page')) void refresh()
     }, { scope: 'document' })
   }
-  void refresh()
-  return Object.assign(stop, { add(result: DiffPageResult) {
+  return Object.assign(stop, { add(...found: DiffPageResult[]) {
     if (stopped) return
-    groups.push(group(result))
+    for (const result of found) results.set(key(result), result)
     void refresh()
   } })
 }

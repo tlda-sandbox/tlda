@@ -27,14 +27,19 @@ import test from 'node:test'
 import type { Editor, TLShapeId } from 'tldraw'
 
 const FAIL_ONCE = new Response('{}', { status: 500 })
-const RECOVERED = Response.json({ shapeIds: [], shapes: [], pageProofs: [] })
+const side = (extra = {}) => ({ pages: ['f'.repeat(64)], marks: [] as unknown[], figures: [] as number[], unreadable: [] as unknown[], ...extra })
+const RECOVERED = Response.json({ current: side(), historical: side({ first: 1 }) })
 const pages = [{ shapeId: 'shape:test-page' as TLShapeId }]
 
-async function setup(fetchImpl: (url: string, init?: RequestInit) => Promise<Response>, paper = pages, viewportY = () => 0) {
+let projects = 0
+async function setup(fetchImpl: (url: string, init?: RequestInit) => Promise<Response>, paper = pages, viewportY = () => 0, files = ['notes-page-1.svg']) {
+  const { clearPageUrls, setPageUrl } = await import('../src/stores/pageUrlStore')
+  clearPageUrls()
+  files.forEach((file, i) => setPageUrl(i, `/docs/test-proj/${file}?v=3`))
   const published: unknown[] = []
   const positions = new Map<string, number>(paper.map(({ shapeId }, i) => [shapeId, i * 1000]))
   const editor = {
-    getShape: (id: string) => positions.has(id) ? { id, type: 'svg-page', y: positions.get(id) } : undefined,
+    getShape: (id: string) => positions.has(id) ? { id, type: 'svg-page', x: 0, y: positions.get(id) } : undefined,
     getViewportPageBounds: () => ({ y: viewportY() }),
     // A filed note is present on the canvas but has no row in the paper.
     getCurrentPageShapes: () => [{ id: 'shape:note', type: 'html-page', props: { source: 'note.md' } }],
@@ -54,14 +59,18 @@ async function setup(fetchImpl: (url: string, init?: RequestInit) => Promise<Res
   const { createRoot } = await import('react-dom/client')
   const { useWholeDocumentDiff } = await import('../src/hooks/useWholeDocumentDiff')
 
+  let notes: string[] = []
+  // The page keeps a comparison it has already made; each test starts without one.
+  const project = `test-proj-${++projects}`
   function Harness() {
     const editorRef = useRef(editor)
     const {
       wholeDocumentDiffVisible,
       wholeDocumentDiffLoading,
       wholeDocumentDiffError,
+      wholeDocumentDiffNotes,
       toggleWholeDocumentDiff,
-    } = useWholeDocumentDiff(editorRef, 'test-proj', 'abcdef123456', paper, 500, 0)
+    } = useWholeDocumentDiff(editorRef, project, 'abcdef123456', paper, 500, 0)
     // Same expression as the scrubber button in src/panels/TocTab.tsx.
     const label = wholeDocumentDiffLoading
       ? 'Diffing…'
@@ -70,6 +79,7 @@ async function setup(fetchImpl: (url: string, init?: RequestInit) => Promise<Res
         : wholeDocumentDiffVisible
           ? 'Hide diff'
           : 'Show diff'
+    notes = wholeDocumentDiffNotes
     return createElement('button', { type: 'button', onClick: toggleWholeDocumentDiff }, label)
   }
 
@@ -87,23 +97,46 @@ async function setup(fetchImpl: (url: string, init?: RequestInit) => Promise<Res
     })
     await flush()
   }
-  return { button, click, flush, published, cleanup: () => { act(() => root.unmount()); dom.window.close() } }
+  return { button, click, flush, published, notes: () => notes, cleanup: () => { act(() => root.unmount()); dom.window.close() } }
 }
 
-test('moving during comparison prioritizes the new location without repeating or skipping pages', async () => {
-  const paper = Array.from({ length: 7 }, (_, i) => ({ shapeId: `shape:p${i}` as TLShapeId }))
-  let y = 1950
-  const requests: number[] = []
-  const ui = await setup(async (_, init) => {
-    requests.push(JSON.parse(String(init?.body)).page)
-    if (requests.length === 2) y = 5950
-    if (requests.length === 4) y = 0
-    return Response.json({ shapes: [], pageProofs: [] })
-  }, paper, () => y)
+const asked = (url: string) => new URL(url, 'https://example.invalid').searchParams.get('target')
+
+test('the document you are looking at is compared first, and moving brings another forward', async () => {
+  const files = ['paper', 'paper', 'supplement', 'supplement', 'letter', 'combined'].map((name, i, all) => `${name}-page-${i - all.indexOf(name) + 1}.svg`)
+  const paper = files.map((_, i) => ({ shapeId: `shape:p${i}` as TLShapeId }))
+  let y = 2100
+  const requests: (string | null)[] = []
+  const ui = await setup(async url => {
+    requests.push(asked(url))
+    if (requests.length === 1) y = 5000
+    return RECOVERED.clone()
+  }, paper, () => y, files)
   try {
     await ui.click()
-    assert.deepEqual(requests, [3, 2, 7, 6, 1, 4, 5])
+    await ui.flush(8)
+    assert.deepEqual(requests, ['supplement', 'combined', 'letter', 'paper'])
     assert.equal(ui.button().textContent, 'Hide diff')
+    assert.deepEqual(ui.notes(), ['Nothing printed has changed'])
+  } finally { ui.cleanup() }
+})
+
+test('one document failing, or missing from the old version, leaves the others compared', async () => {
+  const files = ['paper-page-1.svg', 'supplement-page-1.svg', 'letter-page-1.svg']
+  const ui = await setup(async url => asked(url) === 'paper' ? Response.json({ error: 'Could not compare paper with abcdef1: disk full' }, { status: 500 })
+    : asked(url) === 'supplement' ? Response.json({ absent: true })
+      : Response.json({ current: side({ figures: [1] }), historical: side({ first: 2, unreadable: [{ page: 1, reason: 'invalid SVG markup' }] }) }),
+  files.map((_, i) => ({ shapeId: `shape:p${i}` as TLShapeId })), () => 0, files)
+  try {
+    await ui.click()
+    await ui.flush(8)
+    assert.equal(ui.button().textContent, 'Hide diff')
+    assert.deepEqual(ui.notes(), [
+      'Could not compare paper with abcdef1: disk full',
+      'This version has no supplement',
+      'A figure on page 3 is new or changed',
+      'Old page 2 couldn’t be compared: invalid SVG markup',
+    ])
   } finally { ui.cleanup() }
 })
 
@@ -139,20 +172,16 @@ test('positive control: re-showing the diff after recovery renders it', async ()
 })
 
 
-test('Show diff refuses a stale pane digest before creating a collected highlight', async () => {
+test('Show diff marks nothing on a page other than the one compared', async () => {
   const { setSvgText, clearSvgTextStore } = await import('../src/stores/svgTextStore')
   setSvgText(pages[0].shapeId, 'a different displayed publication')
-  let request: Record<string, unknown> | undefined
-  const ui = await setup(async (_url, init) => {
-    request = JSON.parse(String(init?.body))
-    return Response.json({ shapes: [{ id: 'shape:must-not-appear', meta: { diffType: 'addition', diffPage: 1 } }],
-      pageProofs: [{ pane: 'current', page: 1, sha256: 'f'.repeat(64) }] })
-  })
+  const ui = await setup(async () => Response.json({
+    current: side({ marks: [{ page: 1, x: 0.2, w: 0.1, y: 0.3, h: 0.01 }] }), historical: side({ first: 1 }),
+  }))
   try {
     await ui.click()
-    assert.equal(request?.historicalRevision, 'abcdef123456')
-    assert.equal(request?.verifyRuns, true)
-    assert.equal(ui.button().textContent, 'Diff failed')
+    await ui.flush(8)
+    assert.equal(ui.button().textContent, 'Hide diff', 'the page may still be on its way')
     assert.deepEqual(ui.published, [])
   } finally { ui.cleanup(); clearSvgTextStore() }
 })
