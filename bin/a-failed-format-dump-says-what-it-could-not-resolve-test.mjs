@@ -139,9 +139,8 @@ try {
   // bare error threw the LaTeX message away and left only the shell wrapper.
   console.log('\nthe failing command\'s output reaches the caller that has to explain it')
   const wireDir = caseDir('wire-missing-package', '\\usepackage{this-package-does-not-exist}')
-  const wireCmd =
-    `"${PDFLATEX}" -ini -interaction=nonstopmode -output-format=dvi ` +
-    `-jobname="${FMT_BASE}" "&pdflatex" mylatexformat.ltx "${FMT_BASE}.hdr"`
+  const wireCmd = [PDFLATEX, '-ini', '-interaction=nonstopmode', '-output-format=dvi',
+    `-jobname=${FMT_BASE}`, '&pdflatex', 'mylatexformat.ltx', `${FMT_BASE}.hdr`]
   let rejected = null
   try {
     await trackedExec('test-build', wireCmd, { cwd: wireDir, timeout: 60000, maxBuffer: 50 * 1024 * 1024 })

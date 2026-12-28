@@ -49,7 +49,8 @@ async function build({ seedRecord }) {
   const logs = []
   await compileLaTeX({
     name: 'paper', srcDir, texDir: srcDir, buildDir, projDir: root, texBase: 'main', texPath: join(srcDir, 'main.tex'), addLog: line => logs.push(line),
-    async run(command) {
+    async run(argv) {
+      const command = argv.join(' ')
       commands.push(command)
       if (command.startsWith('pdflatex ')) {
         writeFileSync(join(buildDir, 'main.aux'), '\\bibstyle{plain}\n\\bibdata{refs}\n')

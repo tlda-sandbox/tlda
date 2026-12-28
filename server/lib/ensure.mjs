@@ -26,13 +26,13 @@
  * by runBuild on success. Compared against source.stamp.
  */
 
-import { exec as execCb, execFile } from 'child_process'
+import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { isMissingCommandError, missingToolchainError } from '../../shared/toolchain-errors.mjs'
-const _execRaw = promisify(execCb)
-const execFileAsync = promisify(execFile)
-const execAsync = (cmd, opts = {}) => _execRaw(cmd, { maxBuffer: 50 * 1024 * 1024, ...opts })
+const _execFile = promisify(execFile)
+// A TeX run can print more than the megabyte allowed by default.
+const execFileAsync = (program, args, opts = {}) => _execFile(program, args, { maxBuffer: 50 * 1024 * 1024, ...opts })
 
 import {
   existsSync, statSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync,
@@ -54,12 +54,12 @@ export const PDF_EXPORT_RECIPE_VERSION = 5
 // pdfTeX writes the absolute path of every included PDF into the output
 // (PTEX.FileName), which names the server's account and data directory in a
 // PDF any reader can download. Every pass suppresses all of pdfTeX's PTEX
-// entries. A shell double-quoted string keeps these backslashes literally.
+// entries.
 const PDFTEX_NO_PTEX_INFO = '\\pdfsuppressptexinfo=-1'
 export function pdfExportCommands(texBase, buildDir) {
   return {
-    latexmk: `latexmk -pdf -f -interaction=nonstopmode -usepretex="${PDFTEX_NO_PTEX_INFO}" -output-directory="${buildDir}" "${texBase}.tex"`,
-    pdflatex: `pdflatex -interaction=nonstopmode -output-directory="${buildDir}" -jobname="${texBase}" "${PDFTEX_NO_PTEX_INFO}\\input{${texBase}.tex}"`,
+    latexmk: ['-pdf', '-f', '-interaction=nonstopmode', `-usepretex=${PDFTEX_NO_PTEX_INFO}`, `-output-directory=${buildDir}`, `${texBase}.tex`],
+    pdflatex: ['-interaction=nonstopmode', `-output-directory=${buildDir}`, `-jobname=${texBase}`, `${PDFTEX_NO_PTEX_INFO}\\input{${texBase}.tex}`],
   }
 }
 let coldSvgActive = 0
@@ -795,9 +795,8 @@ async function buildSvgPageNow(ctx, pageNum, target) {
   catch (error) { console.warn(`[ensure] page reading unavailable: ${error.message}`) }
 
   try {
-    await execAsync(
-      `dvisvgm --page=${pageNum} --font-format=woff2 --bbox=papersize --linkmark=none ` +
-      `--output="${tmpSvg}" "${dviFile}"`,
+    await execFileAsync(
+      'dvisvgm', [`--page=${pageNum}`, '--font-format=woff2', '--bbox=papersize', '--linkmark=none', `--output=${tmpSvg}`, dviFile],
       { cwd: ctx.outDir, timeout: 30000 },
     )
   } catch (error) {
@@ -811,8 +810,8 @@ async function buildSvgPageNow(ctx, pageNum, target) {
 
   if (ctx.srcDir) {
     try {
-      await execAsync(
-        `node "${join(SCRIPTS_DIR, 'patch-svg-images.mjs')}" "${ctx.outDir}" "${ctx.srcDir}"`,
+      await execFileAsync(
+        'node', [join(SCRIPTS_DIR, 'patch-svg-images.mjs'), ctx.outDir, ctx.srcDir],
         { timeout: 60000 },
       )
     } catch (e) {
@@ -978,7 +977,7 @@ export async function buildPdfExport(ctx, target) {
     let execErr = null
     let execTool = 'latexmk'
     try {
-      await execAsync(commands.latexmk, compileOpts)
+      await execFileAsync('latexmk', commands.latexmk, compileOpts)
     } catch (e) { execErr = e; execTool = 'latexmk' }
 
     // If the compiled target did not load hyperref (its regenerated .aux lacks
@@ -1005,12 +1004,12 @@ export async function buildPdfExport(ctx, target) {
       if (strippedAny) {
         const beforePassMainAux = existsSync(mainAuxPath) ? readFileSync(mainAuxPath, 'latin1') : ''
         try {
-          await execAsync(commands.pdflatex, compileOpts)
+          await execFileAsync('pdflatex', commands.pdflatex, compileOpts)
         } catch (e) { execErr = e; execTool = 'pdflatex' }
         const afterPassMainAux = existsSync(mainAuxPath) ? readFileSync(mainAuxPath, 'latin1') : ''
         if (afterPassMainAux !== beforePassMainAux) {
           try {
-            await execAsync(commands.pdflatex, compileOpts)
+            await execFileAsync('pdflatex', commands.pdflatex, compileOpts)
           } catch (e) { execErr = e; execTool = 'pdflatex' }
         }
       }
@@ -1053,8 +1052,8 @@ async function buildMacros(ctx, target) {
   if (!ctx.srcDir) return
   const macrosPath = artifactPath(ctx, target)
   try {
-    await execAsync(
-      `node "${join(SCRIPTS_DIR, 'extract-preamble.js')}" "${ctx.srcDir}" "${macrosPath}"`,
+    await execFileAsync(
+      'node', [join(SCRIPTS_DIR, 'extract-preamble.js'), ctx.srcDir, macrosPath],
       { timeout: 30000 },
     )
   } catch (e) {

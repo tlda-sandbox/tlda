@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -32,10 +32,10 @@ const privatePaths = pdf => {
 test('the exported PDF names no server path: neither latexmk nor the pdflatex rerun writes PTEX entries', { skip: !haveTex && 'no latexmk/pdflatex on PATH' }, async t => {
   const { source, buildDir } = paper(t)
   const commands = pdfExportCommands('main', buildDir)
-  execSync(commands.latexmk, { cwd: source, stdio: 'ignore' })
+  execFileSync('latexmk', commands.latexmk, { cwd: source, stdio: 'ignore' })
   assert.deepEqual(privatePaths(join(buildDir, 'main.pdf')), { ptex: 0, paths: false }, 'latexmk pass')
   rmSync(join(buildDir, 'main.pdf'))
-  execSync(commands.pdflatex, { cwd: source, stdio: 'ignore' })
+  execFileSync('pdflatex', commands.pdflatex, { cwd: source, stdio: 'ignore' })
   assert.ok(existsSync(join(buildDir, 'main.pdf')), 'the rerun writes the job named for the target')
   assert.deepEqual(privatePaths(join(buildDir, 'main.pdf')), { ptex: 0, paths: false }, 'pdflatex rerun')
 })
