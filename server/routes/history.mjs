@@ -909,6 +909,8 @@ router.get('/checkout-tags', requireRead, async (req, res) => {
     const { tags } = await req.app.locals.sendProjectSourceDaemon(name, 'project-git-remote', { operation: 'checkout-tags' })
     res.json({ tags: await versionsOfTags(name, tags) })
   } catch (e) {
+    // A project written in the browser has no checkout, so no tags of its own.
+    if (e.code === 'NO_CHECKOUT') return res.json({ tags: [] })
     res.status(503).json({ error: `The tags in this project's checkout couldn't be read: ${e.message}` })
   }
 })
