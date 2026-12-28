@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { findPassage, markNew, placeInVersions, comparisonMessage, readable } from './compare-text.mjs'
+import { findPassage, markNew, placeInVersions, comparisonMessage, readable, replacePassage } from './compare-text.mjs'
 
 const before = 'Beans need water every day in July. Small errors in the timing\nlead to large losses in the harvest.\n\n'
 const after = ' Our beds are small, and they drain well.\nWe planted twelve of them in the spring.\n'
@@ -86,4 +86,18 @@ test('an edit already made ends with what the paper says now', () => {
 
 test('paragraphs stay apart and lines within one run together', () => {
   assert.equal(readable('One\nline.\n\n  Another\n  paragraph.\n', 'beds.tex'), 'One line.\n\nAnother paragraph.')
+})
+
+test('replacing a passage leaves every other byte and every comment', () => {
+  const next = 'In contrast, we water by the soil \\citep{moss2001}.'
+  const { text, line } = replacePassage(current, 'In contrast, we choose the water to fit the soil, which avoids a schedule \\citep{moss2001,fern2010}.', next, 'beds.tex')
+  assert.equal(line, 4)
+  assert.equal(text, `${before}% coauthor's\n${next} A longer account is in Appendix B.${after}`)
+  assert.equal(replacePassage(current, 'gone', next, 'beds.tex').error, 'missing')
+})
+
+test('putting the old passage back restores the file', () => {
+  const file = 'One two three.\n\nFour five\nsix.\n'
+  const edited = replacePassage(file, 'Four five six.', 'Seven.', 'a.tex').text
+  assert.equal(replacePassage(edited, 'Seven.', 'Four five\nsix.', 'a.tex').text, file)
 })

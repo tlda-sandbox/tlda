@@ -17,6 +17,7 @@
 
 import { Router } from 'express'
 import { overlaySvgProblem } from '../../shared/overlay-svg.mjs'
+import { replacePassage } from '../../shared/compare-text.mjs'
 import { isLockedSourceCardRetarget } from '../../shared/document-shape-schemas.mjs'
 import { describeSilent, firstAnsweringViewer, mostRecentConnection, VIEWER_PING_WAIT_MS } from '../lib/viewer-capture-target.mjs'
 import { execFile } from 'child_process'
@@ -3047,6 +3048,30 @@ async function submitOpenedFile(req, name, path, content, expectedRevision, edit
     files: [{ path, content, encoding: 'utf8' }], expectedRevision, ...(editedBy && { editedBy }),
   }, { restoredProse })
 }
+
+// Puts one version of a passage in the paper: `passage` as the file has it,
+// and `next` to go there. Only that passage changes. When it is no longer in
+// the file as given, somebody has edited it since, and nothing is written.
+router.post('/:name/passage', requireOperatorWrite, async (req, res) => {
+  const { name } = req.params
+  const { file, passage, next, editedBy } = req.body || {}
+  if ([file, passage, next].some(value => typeof value !== 'string') || !passage.trim()) {
+    return res.status(400).json({ error: 'file, passage and next are required', written: false })
+  }
+  try {
+    const head = await (await (await sourceLifecycleStore(name)).gitRepository()).head(name)
+    if (!head) return res.status(404).json({ error: `${name} has no accepted source`, written: false })
+    const replaced = replacePassage(await readAcceptedText(name, head, file), passage, next, file)
+    if (replaced.error) {
+      return res.status(409).json({ written: false, error: replaced.error === 'repeated'
+        ? 'This passage is in the file more than once.' : 'This passage has changed since. Nothing was written.' })
+    }
+    const submitted = await submitOpenedFile(req, name, file, replaced.text, head, editedBy)
+    return res.status(submitted.status).json({ ...submitted.body, line: replaced.line, written: submitted.status < 300 && submitted.body?.ok === true })
+  } catch (error) {
+    return res.status(error.status || 500).json({ error: error.message, written: false })
+  }
+})
 
 // The outline of one accepted source file. A .tex outline is an editable
 // draft; a .md or .qmd outline is the same view of the file, read-only.
