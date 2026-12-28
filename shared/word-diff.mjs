@@ -8,8 +8,15 @@
  *
  * `diffTokens(a, b)` returns, for each side, which token indices changed, and
  * the pairs of indices that matched. Tokens are compared as strings.
+ *
+ * @returns {NonNullable<ReturnType<typeof diffTokensWithin>>}
  */
 export function diffTokens(a, b) {
+  return diffTokensWithin(a, b, Infinity)
+}
+
+/** The same, or null when they are more than `limit` changes apart, without looking further than that. */
+export function diffTokensWithin(a, b, limit) {
   const n = a.length
   const m = b.length
   // Common prefix and suffix are matched outright; Myers runs on the middle.
@@ -21,7 +28,8 @@ export function diffTokens(a, b) {
 
   const matches = []
   for (let i = 0; i < start; i++) matches.push([i, i])
-  const middle = myers(a, b, start, endA, start, endB)
+  const middle = myers(a, b, start, endA, start, endB, limit)
+  if (!middle) return null
   for (const pair of middle) matches.push(pair)
   for (let i = 0; i < n - endA; i++) matches.push([endA + i, endB + i])
 
@@ -34,11 +42,11 @@ export function diffTokens(a, b) {
   return { matches, deleted, added }
 }
 
-function myers(a, b, a0, a1, b0, b1) {
+function myers(a, b, a0, a1, b0, b1, limit) {
   const n = a1 - a0
   const m = b1 - b0
-  if (n === 0 || m === 0) return []
-  const max = n + m
+  if (n === 0 || m === 0) return n + m > limit ? null : []
+  const max = Math.min(n + m, limit)
   const offset = max
   const v = new Int32Array(2 * max + 2)
   const trace = []
@@ -56,6 +64,7 @@ function myers(a, b, a0, a1, b0, b1) {
     }
     if (found >= 0) break
   }
+  if (found < 0) return null
   // Walk the trace back to recover the matched diagonals.
   const pairs = []
   let x = n

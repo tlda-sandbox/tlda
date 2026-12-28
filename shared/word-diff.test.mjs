@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { diffTokens } from './word-diff.mjs'
+import { diffTokens, diffTokensWithin } from './word-diff.mjs'
 
 const words = s => s.split(/\s+/).filter(Boolean)
 
@@ -33,5 +33,15 @@ test('matches are a valid, increasing alignment on a long page with one edit', (
   assert.deepEqual(deleted, [2500])
   for (let k = 1; k < matches.length; k++) {
     assert.ok(matches[k][0] > matches[k - 1][0] && matches[k][1] > matches[k - 1][1])
+  }
+})
+
+test('a limit gives the same answer up to it, and nothing beyond', () => {
+  let seed = 7
+  const random = n => (seed = (seed * 48271) % 2147483647) % n
+  for (let i = 0; i < 400; i++) {
+    const a = Array.from({ length: random(24) }, () => 'abcd'[random(4)]), b = a.flatMap(token => [[], [token], [token], [token], ['x', token]][random(5)])
+    const whole = diffTokens(a, b), apart = whole.deleted.length + whole.added.length
+    for (const limit of [0, 2, 5, 8]) assert.deepEqual(diffTokensWithin(a, b, limit), apart <= limit ? whole : null, `${a.join('')} ${b.join('')} within ${limit}`)
   }
 })
