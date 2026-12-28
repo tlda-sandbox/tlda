@@ -35,7 +35,7 @@ import { loadProofInfo, dryRunInvalidation } from '../lib/invalidation-graph.mjs
 import { loadSynctex } from '../lib/synctex-query.mjs'
 import { readPublishedAcceptSeq } from '../lib/build-runner.mjs'
 import { builtSavesOf } from '../lib/build-dispatch.mjs'
-import { comparePrinted } from '../lib/printed-diff.mjs'
+import { comparePrinted, locatePrintedPassages } from '../lib/printed-diff.mjs'
 import { retainedBuildFile } from '../lib/retained-build-file.mjs'
 
 async function pathExists(path) {
@@ -1123,6 +1123,46 @@ router.get('/printed-diff', requireRead, async (req, res) => {
   } catch (error) {
     console.error(`[history] comparing ${name}/${texBase} with ${hash7}: ${error.message}`)
     res.status(500).json({ error: `Could not compare ${texBase} with ${hash7}: ${error.message}` })
+  }
+})
+
+/**
+ * POST /passage-boxes { slots: [{ slot_id, file, line, readable, target? }] }
+ * — where each passage is printed on the current pages, from its first word to
+ * its last (server/lib/passage-boxes.mjs). Answers
+ * `{ slots: { [slot_id]: { target, page, anchorY, boxes: [{ page, x, y, w, h }] } | { error } } }`,
+ * with pages numbered within the target and positions as fractions of the
+ * page, as /printed-diff gives them. A slot without `target` is looked for in
+ * the document whose line table has its file.
+ */
+router.post('/passage-boxes', requireRead, async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  const { name } = req.params
+  const slots = req.body?.slots
+  if (!Array.isArray(slots) || slots.length > 500 || slots.some(slot => !slot || typeof slot.slot_id !== 'string' || typeof slot.readable !== 'string' ||
+      (slot.file != null && typeof slot.file !== 'string') || (slot.line != null && !Number.isInteger(slot.line)) || (slot.target != null && typeof slot.target !== 'string'))) {
+    return res.status(400).json({ error: 'Required: slots, an array of at most 500 { slot_id, readable, file?, line?, target? }' })
+  }
+  const project = await readProject(name)
+  if (!project) return res.status(404).json({ error: 'Project not found' })
+  const known = (project.targets ?? []).filter(t => t?.texBase && Number.isInteger(t.pages) && t.pages > 0)
+  const named = new Set(slots.map(slot => slot.target).filter(Boolean))
+  const targets = named.size === slots.length ? known.filter(t => named.has(t.texBase)) : known
+  if (!targets.length) return res.status(409).json({ error: `${name} has no built TeX document with a recorded page count. Its documents are: ${(project.targets ?? []).map(t => t?.texBase).filter(Boolean).join(', ') || 'none recorded'}.` })
+  try {
+    const dir = outputDir(name)
+    const located = await locatePrintedPassages(await Promise.all(targets.map(async t => ({
+      texBase: t.texBase,
+      lookupPath: join(dir, `${t.texBase}-lookup.json`),
+      pages: await printedPages(t.pages, async page => {
+        const path = join(dir, `${t.texBase}-page-${page}.svg`)
+        return await pathExists(path) ? path : buildCurrentPage(name, page, t.texBase)
+      }),
+    }))), slots.map(({ slot_id, file, line, readable, target }) => ({ slot_id, file, line, readable, target })))
+    res.json({ slots: located })
+  } catch (error) {
+    console.error(`[history] locating passages in ${name}: ${error.message}`)
+    res.status(500).json({ error: `Could not locate passages on the pages of ${name}: ${error.message}` })
   }
 })
 
