@@ -652,7 +652,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   const [bridgeDeckGapApplied, setBridgeDeckGapApplied] = useState(0)
   const {
     shadowTimeBounds, shadowActiveVersion, shadowLoading, shadowVisible,
-    shadowColumnX, shadowYOffset, shadowLayoutError, shadowChangelog,
+    shadowColumnX, shadowLayoutError, shadowChangelog,
+    diffActiveVersion, diffLoading, diffColumnX, diffYOffset, diffColumnId,
     shadowSourceRevisions, shadowSourceRevisionsError,
     shadowHistory, shadowHistoryError, shadowTagsError, shadowStops, shadowTaggedOnly, setShadowTaggedOnly,
     hideShadowOverlay, handleShadowScrubVersion, realignShadow,
@@ -721,7 +722,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   }, [document, editorMounted])
 
   // Divider diff: draw on the gap between columns to trigger word-level diff
-  useDividerDiff(editorRef, projectName, shadowActiveVersion?.hash ?? null, document.pages, shadowColumnX, shadowYOffset, editorMounted, focusedId)
+  useDividerDiff(editorRef, projectName, diffActiveVersion?.hash ?? null, document.pages, diffColumnX, diffYOffset, editorMounted, diffColumnId)
   const {
     wholeDocumentDiffVisible,
     wholeDocumentDiffLoading,
@@ -731,12 +732,12 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   } = useWholeDocumentDiff(
     editorRef,
     projectName,
-    shadowActiveVersion?.hash ?? null,
+    diffActiveVersion?.hash ?? null,
     document.pages,
-    shadowColumnX,
-    shadowYOffset,
-    shadowLoading,
-    focusedId,
+    diffColumnX,
+    diffYOffset,
+    diffLoading,
+    diffColumnId,
   )
 
   // Side-by-side version comparison — relay Yjs signal to window event

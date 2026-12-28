@@ -377,6 +377,14 @@ export function useShadowOverlay(
     if (idx < 0) handleScrubVersion(null)
   }
 
+  // Keep whole-document diff attached to an open Whole version column even
+  // while another column (such as Edits) is focused, so opening Edits beside
+  // a diffed version dims Show diff instead of wiping it.
+  const diffSlot = (focused?.mode === 'whole-version' && focused.version ? focused : null)
+    ?? displayed.find(s => s.mode === 'whole-version' && s.version)
+    ?? null
+  const diffCol = diffSlot ? columns.find(c => c.id === diffSlot.id) : null
+
   return {
     shadowTimeBounds: timeBounds,
     shadowActiveVersion: activeVersion,
@@ -384,6 +392,11 @@ export function useShadowOverlay(
     shadowVisible: visible,
     shadowColumnX: columnX,
     shadowYOffset,
+    diffActiveVersion: diffSlot?.version ?? null,
+    diffLoading: !!diffSlot?.version && (diffSlot.status?.loading ?? true),
+    diffColumnX: diffCol?.x ?? firstX,
+    diffYOffset: diffCol?.yOffset ?? 0,
+    diffColumnId: diffSlot?.id,
     shadowLayoutError: focused?.status?.error ?? null,
     wholeVersionHosts, columns, openVersionRefs, dragColumn, closeColumn,
     focusedId: focused?.id, hasLean, focusColumn: setFocus, switchMode, addColumn,

@@ -330,7 +330,20 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ slots: found.map(({ slot_id, file, line, readable, target }) => ({ slot_id, file, line, readable, ...(target ? { target } : {}) })) }),
       }), 'Finding the passages on the page')
-      if (mine === generation.current) setPlacements(located?.slots ?? {})
+      if (mine === generation.current) {
+        const incoming = located?.slots ?? {}
+        // Keep a slot's last known page position while a rebuild is catching up
+        // to a `Use this` edit, so an open slot never jumps to the top of the page.
+        setPlacements(prev => {
+          const next: Record<string, SlotPlacement> = {}
+          for (const slot of found) {
+            const fresh = incoming[slot.slot_id]
+            const prior = prev[slot.slot_id]
+            next[slot.slot_id] = fresh && fresh.error === undefined ? fresh : (prior && prior.error === undefined ? prior : fresh)
+          }
+          return next
+        })
+      }
     } catch (error) {
       if (mine === generation.current) setLoadError(error instanceof Error ? error.message : String(error))
     }
@@ -359,14 +372,24 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     if (openId === slot.slot_id) { setOpenId(null); setHeld(null) } else { setOpenId(slot.slot_id); setHeld(slot) }
   }
   const showUpdates = () => { if (latestOpen) setHeld(latestOpen); else { setOpenId(null); setHeld(null) } }
-  // The reader's own Use this: what arrives next is theirs to see.
+  // The reader's own Use this: wait until the server's accepted revision has
+  // settled (not a transient stale read mid-commit) before updating the open
+  // slot, so context sentences and live state stay intact.
   const awaitingOwn = useRef(false)
   const applied = useCallback(() => { awaitingOwn.current = true; void refetch() }, [refetch])
   useEffect(() => {
-    if (!awaitingOwn.current || !openId) return
-    awaitingOwn.current = false
-    if (latestOpen) setHeld(latestOpen)
-  }, [slots, openId, latestOpen])
+    if (!openId || !latestOpen) return
+    if (awaitingOwn.current) {
+      if (latestOpen.stale) {
+        const retry = setTimeout(() => void refetch(), 400)
+        return () => clearTimeout(retry)
+      }
+      awaitingOwn.current = false
+      setHeld(latestOpen)
+      return
+    }
+    if (held?.stale && !latestOpen.stale) setHeld(latestOpen)
+  }, [slots, openId, latestOpen, held?.stale, refetch])
 
   // Rows level with the paper, each below the one before when they would meet.
   const targets = useMemo(() => canvasTargets(pages), [pages])

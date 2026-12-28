@@ -62,7 +62,7 @@ function markShapes(key: string, rects: readonly CanvasRect[]) {
     type: 'highlight' as const,
     x: rect.x,
     y: rect.y + rect.h / 2,
-    opacity: 0.62,
+    opacity: 0.4,
     isLocked: true,
     props: {
       segments: [{ type: 'free' as const, path: b64Vecs.encodePoints([{ x: 0, y: 0, z: 0.5 }, { x: rect.w, y: 0, z: 0.5 }]) }],
