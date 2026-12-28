@@ -389,7 +389,8 @@ const FILE_PATH_RE = new RegExp(String.raw`(?<![\w/:.~&#@;"'-])((?:~\/|\/)?(?:[\
 const TASK_ID_RE = /(?<![\w:-])fleet:[0-9a-f]{4}-[0-9a-z]{6,12}(?![\w-])/g
 const FLEET_HANDLE_RE = /(?<![\w:-])fleet:[A-Za-z0-9][\w-]*(?![\w-])/g
 const HEX = '(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}'
-const PROJECT_VERSION_RE = new RegExp(String.raw`(?<![\w/-])[a-z0-9][\w-]*@${HEX}(?![\w-])`, 'gi')
+// After a project's name a hash can be all digits, as one version in 27 is.
+const PROJECT_VERSION_RE = /(?<![\w/-])[a-z0-9][\w-]*@[0-9a-f]{7,40}(?![\w-])/gi
 const COMMIT_RANGE_RE = new RegExp(String.raw`(?<![\w/.-])${HEX}\.\.${HEX}(?![\w.-])`, 'g')
 const AT_VERSION_RE = new RegExp(String.raw`(?<![\w/@-])@${HEX}(?![\w-])`, 'g')
 const BARE_COMMIT_RE = new RegExp(String.raw`(?<![\w#@/.:&;-])${HEX}(?![\w./-])`, 'g')
