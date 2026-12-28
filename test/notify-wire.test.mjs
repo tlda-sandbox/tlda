@@ -25,6 +25,7 @@ const LIVE = 'fleet:notify-live'
 const SLEEPER = 'fleet:notify-sleeper'
 const TARGET = 'fleet:notify-target'
 const OBSERVER = 'fleet:notify-observer'
+const BATCHED_OBSERVER = 'fleet:notify-batched-observer'
 const UNSUBSCRIBED = 'fleet:notify-unsubscribed'
 const BATCHED = 'fleet:notify-batched'
 const DEAD = 'fleet:notify-dead'
@@ -90,16 +91,17 @@ const { FleetStore } = await import('../server/lib/fleet-store.mjs')
 {
   const seed = new FleetStore(dbPath, { taskDoc: false })
   const stamp = new Date().toISOString()
-  for (const id of [SENDER, LIVE, SLEEPER, TARGET, OBSERVER, UNSUBSCRIBED, BATCHED, DEAD, OTHER]) {
+  for (const id of [SENDER, LIVE, SLEEPER, TARGET, OBSERVER, BATCHED_OBSERVER, UNSUBSCRIBED, BATCHED, DEAD, OTHER]) {
     // A real agent's name is one of its labels; subscriptions match labels.
     await seed.upsertAgent({ id, friendly_name: id.slice(6), labels: [id.slice(6)], registered_at: stamp, last_seen: stamp, dead: id === DEAD, human: false })
   }
   // The slot every minted agent holds. UNSUBSCRIBED deliberately has none.
   for (const id of [LIVE, SLEEPER, TARGET, DEAD, OTHER]) seed.ensureSubscription({ owner: id, query: 'to:me', notificationPolicy: 'immediate' })
   seed.ensureSubscription({ owner: BATCHED, query: 'to:me', notificationPolicy: 'batch(2s)' })
-  // An observer: matches mail addressed to TARGET, which never names it.
+  // Observers: match mail addressed to TARGET, which never names them.
   seed.ensureSubscription({ owner: OBSERVER, query: 'to:notify-target', notificationPolicy: 'immediate' })
-  for (const id of [LIVE, SLEEPER, TARGET, OBSERVER, UNSUBSCRIBED, BATCHED, DEAD, OTHER]) seed.setAgentDaemonRoute(id, 'mini:testing')
+  seed.ensureSubscription({ owner: BATCHED_OBSERVER, query: 'to:notify-target', notificationPolicy: 'batch(2s)' })
+  for (const id of [LIVE, SLEEPER, TARGET, OBSERVER, BATCHED_OBSERVER, UNSUBSCRIBED, BATCHED, DEAD, OTHER]) seed.setAgentDaemonRoute(id, 'mini:testing')
   seed.close()
 }
 const { initFleet, noteClientRequest, __closeFleetChannelForTest, __stopBrokerInboxForTest } = await import('../mcp-server/fleet-tools.mjs')
@@ -256,12 +258,29 @@ os.setPriority = (...args) => {
   assert.deepEqual(symptomsFor(SLEEPER), ['no-channel'])
   assert.deepEqual((await held(SLEEPER, 'msg')).map(n => n.text.includes('wake up')), [true], 'the notification waits for it')
 
-  // 7. An observer is notified when its subscription matches, and woken.
-  // Addressed by name, as people do; the observer's query matches the address.
-  assert.ok((await sendChat(senderWs, { message: 'for the target', to: 'notify-target' })).ok)
-  await waitUntil(() => symptomsFor(OBSERVER).length === 1, `a wake report for the observer ${OBSERVER}`)
-  assert.deepEqual((await held(OBSERVER, 'msg')).map(n => n.text.includes('for the target')), [true])
-  assert.deepEqual(symptomsFor(TARGET), ['no-channel'], 'the addressed agent too')
+  // 7. An observer is notified when its subscription matches, and woken —
+  // clearly distinguished from direct mail so it knows who the mail was
+  // addressed to and does not look in inbox(). Send a second message right away
+  // before any 1s consumer fetches so both land in BATCHED_OBSERVER's 2s window.
+  const targetSent = await sendChat(senderWs, { message: 'for the target', to: 'notify-target' })
+  assert.ok(targetSent.ok)
+  assert.ok((await sendChat(senderWs, { message: 'second for the target', to: 'notify-target' })).ok)
+  await waitUntil(() => symptomsFor(OBSERVER).length === 2, `two wake reports for the observer ${OBSERVER}`)
+  const observerHeld = await held(OBSERVER, 'msg')
+  assert.equal(observerHeld.length, 1)
+  assert.match(observerHeld[0].text, /^📬 \[Subscription · not addressed to you\] notify-sender → notify-target \(id:\d+; not in your inbox — read with thread\(\{ message_id: \d+ \}\)\): second for the target$/)
+  assert.doesNotMatch(observerHeld[0].text, /Check your inbox\s*\(/i)
+  assert.doesNotMatch(observerHeld[0].text, /You have a message from/i)
+  assert.deepEqual(symptomsFor(TARGET), ['no-channel', 'no-channel'], 'the addressed agent too')
+  const targetHeld = await held(TARGET, 'msg')
+  assert.equal(targetHeld.length, 1)
+  assert.match(targetHeld[0].text, /^📬 Check your inbox\(\)\. You have a message from notify-sender: second for the target \(2 unread\)$/)
+
+  await waitUntil(() => symptomsFor(BATCHED_OBSERVER).length === 1, `one batched wake report for ${BATCHED_OBSERVER}`, 15_000)
+  const batchedObserverHeld = await held(BATCHED_OBSERVER, 'msg')
+  assert.equal(batchedObserverHeld.length, 1)
+  assert.match(batchedObserverHeld[0].text, /^📬 \[Subscription · not addressed to you\] 2 subscribed messages \(latest: notify-sender → notify-target, id:\d+; not in your inbox — read with thread\(\{ message_id: \d+ \}\)\): second for the target$/)
+  assert.doesNotMatch(batchedObserverHeld[0].text, /Check your inbox\s*\(/i)
 
   // 8. Directed: an addressed agent with no matching subscription is not
   // notified (and so not woken); neither is a dead one.

@@ -58,6 +58,7 @@ import { adoptClickedSourceDocument, clickedSourceOwner } from './lib/clicked-so
 import { companionViewFormat } from './lib/reader-companion.mjs'
 import { spaFallbackRefusal } from '../shared/spa-fallback-refusal.mjs'
 import { coalesceInflight } from '../shared/inflight-coalesce.mjs'
+import { formatObserverBatchWakeText, formatObserverChatWakeText } from '../shared/observer-wake-text.mjs'
 import { addChatMark, removeChatMark, restatusChatMark } from '../shared/chat-marks.mjs'
 import { observedTerminalReport } from '../shared/observed-terminal.mjs'
 import './lib/observability/otel-node.mjs'
@@ -10968,8 +10969,15 @@ async function dispatchFleetWsMessage(ws, msg) {
   const agentDisplayName = async (id) => (id ? (await fleetStore.getAgent?.(id))?.friendly_name || id : 'someone')
   const wakeText = ({ what, preview }) => `${NOTIFICATION_MARKER} Check your inbox(). You have ${what}${preview ? `: ${preview}` : '.'}`
   const chatWakeText = async (text, agentId, from) => wakeText({ what: `a message from ${await agentDisplayName(from)}`, preview: previewForWake(text) })
-  const subscriptionBatchKey = (delivery) => `${delivery.recipient}\u0000${delivery.subscription_id}\u0000${delivery.notification_policy}`
-  const reserveSubscriptionBatch = (delivery) => {
+  const observerChatWakeText = async (text, from, toIds, eventId) => formatObserverChatWakeText({
+    marker: NOTIFICATION_MARKER,
+    fromName: await agentDisplayName(from),
+    toNames: await Promise.all((toIds || []).map(agentDisplayName)),
+    eventId,
+    preview: previewForWake(text),
+  })
+  const subscriptionBatchKey = (delivery, addressed = true) => `${delivery.recipient}\u0000${delivery.subscription_id}\u0000${delivery.notification_policy}\u0000${addressed ? 'direct' : 'observer'}`
+  const reserveSubscriptionBatch = (delivery, { addressed = true } = {}) => {
     // A subscription-less recipient resolves no deliveryDecision (null). Without
     // this guard the chat insert crashed here dereferencing null instead of
     // recording the bounded `no_direct_subscription` failure the entry already
@@ -10980,12 +10988,13 @@ async function dispatchFleetWsMessage(ws, msg) {
     // it the receipt records `no_direct_subscription`.
     if (!delivery) return delivery
     if (delivery.delivery !== 'batched' || !delivery.notifyBy) return delivery
-    const key = subscriptionBatchKey(delivery)
+    const key = subscriptionBatchKey(delivery, addressed)
     const now = Date.now()
     let state = _subscriptionBatchWakes.get(key)
     if (!state || (Date.parse(state.notifyBy) || 0) <= now) {
       state = {
         key,
+        addressed,
         recipient: delivery.recipient,
         subscriptionId: delivery.subscription_id,
         notifyBy: delivery.notifyBy,
@@ -10993,6 +11002,8 @@ async function dispatchFleetWsMessage(ws, msg) {
         timer: null,
         preview: null,
         from: null,
+        recipients: null,
+        latestEventId: null,
         traceId: null,
         priority: null,
       }
@@ -11004,14 +11015,22 @@ async function dispatchFleetWsMessage(ws, msg) {
   // is kept only for the address today, so there is no row to ask. (Inbox and
   // read state as a per-reader subscription view is separate work; see
   // docs/messaging-broker.md.)
-  const queueDirectSubscriptionBatchWake = ({ delivery, eventId, text, from, traceId, priority, unreadCheck = true }) => {
+  const queueDirectSubscriptionBatchWake = ({ delivery, eventId, text, from, recipients = null, addressed = true, traceId, priority, unreadCheck = true }) => {
     if (delivery?.delivery !== 'batched' || !delivery.batch_key) return
     const state = _subscriptionBatchWakes.get(delivery.batch_key)
     if (!state) return
     state.unreadCheck = unreadCheck
+    state.addressed = addressed
     state.eventIds.add(eventId)
-    state.preview ||= text
-    state.from ||= from
+    if (addressed) {
+      state.preview ||= text
+      state.from ||= from
+    } else {
+      state.preview = text
+      state.from = from
+      state.recipients = recipients || []
+      state.latestEventId = eventId
+    }
     state.traceId ||= traceId
     state.priority ||= priority
     if (state.timer) return
@@ -11024,10 +11043,20 @@ async function dispatchFleetWsMessage(ws, msg) {
         if (await unreadPendingFor(id, state.recipient)) pending = true
       }
       if (!pending) return
-      await requestWake(state.recipient, wakeText({
-        what: `messages from ${await agentDisplayName(state.from)}`,
-        preview: previewForWake(state.preview),
-      }), state.from, state.traceId, {
+      const textToSend = state.addressed
+        ? wakeText({
+            what: `messages from ${await agentDisplayName(state.from)}`,
+            preview: previewForWake(state.preview),
+          })
+        : formatObserverBatchWakeText({
+            marker: NOTIFICATION_MARKER,
+            fromName: await agentDisplayName(state.from),
+            toNames: await Promise.all((state.recipients || []).map(agentDisplayName)),
+            count: state.eventIds.size,
+            latestEventId: state.latestEventId,
+            preview: previewForWake(state.preview),
+          })
+      await requestWake(state.recipient, textToSend, state.from, state.traceId, {
         sourceEventIds: [...state.eventIds],
         priority: state.priority,
         subscriptionId: state.subscriptionId,
@@ -11714,9 +11743,9 @@ async function dispatchFleetWsMessage(ws, msg) {
       observersNotified.add(observed.recipient)
       if (observed.delivery === 'notified') {
         const offBroker = !!hostedEvents?.configured(observed.recipient) || !!(await cloudMachineWake?.route(observed.recipient))
-        wakeRequests.push({ to: observed.recipient, addressed: false, offBroker, text: await chatWakeText(text, observed.recipient, from), asker: from, traceId, source: { sourceEventId: eventId, priority: basePriority } })
+        wakeRequests.push({ to: observed.recipient, addressed: false, offBroker, text: await observerChatWakeText(text, from, recipients, eventId), asker: from, traceId, source: { sourceEventId: eventId, priority: basePriority } })
       } else {
-        queueDirectSubscriptionBatchWake({ delivery: reserveSubscriptionBatch(observed), eventId, text, from, traceId, priority: basePriority, unreadCheck: false })
+        queueDirectSubscriptionBatchWake({ delivery: reserveSubscriptionBatch(observed, { addressed: false }), eventId, text, from, recipients, addressed: false, traceId, priority: basePriority, unreadCheck: false })
       }
     }
     // Broker acceptance and a live reader are separate observations. A held
