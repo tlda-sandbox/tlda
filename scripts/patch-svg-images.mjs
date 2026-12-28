@@ -13,22 +13,22 @@
  *   - Raster (PNG/JPG/etc): embedded as <image> with base64 data URI
  *
  * Usage:
- *   node scripts/patch-svg-images.mjs <svg-dir> <source-dir>
+ *   node scripts/patch-svg-images.mjs <page.svg | svg-dir> <source-dir>...
  *
- * Processes all page-*.svg files in svg-dir, looking for image files in source-dir.
+ * Processes one page, or all page-*.svg files in svg-dir, looking for image
+ * files in each source-dir in turn.
  */
 
-import { readdirSync, readFileSync, writeFileSync, existsSync, unlinkSync } from 'fs'
+import { readdirSync, readFileSync, statSync, writeFileSync, existsSync, unlinkSync } from 'fs'
 import { join, extname, basename } from 'path'
 import { execFileSync } from 'child_process'
 import { createHash } from 'crypto'
 import { tmpdir } from 'os'
 
-const SVG_DIR = process.argv[2]
-const SRC_DIR = process.argv[3]
+const [PAGES, ...SRC_DIRS] = process.argv.slice(2)
 
-if (!SVG_DIR || !SRC_DIR) {
-  console.error('Usage: node patch-svg-images.mjs <svg-dir> <source-dir>')
+if (!PAGES || !SRC_DIRS.length) {
+  console.error('Usage: node patch-svg-images.mjs <page.svg | svg-dir> <source-dir>...')
   process.exit(1)
 }
 
@@ -262,17 +262,17 @@ function pdfToSvg(pdfPath) {
 /**
  * Build a replacement SVG element for an image.
  */
-function buildReplacement(placeholder, srcDir) {
+function buildReplacement(placeholder, srcDirs) {
   const { filename, x, y, width, height } = placeholder
   let ext = extname(filename).toLowerCase()
 
   // Search for the file in source dir (might be in subdirectories)
-  let imagePath = findFile(srcDir, filename)
+  let imagePath = findFile(srcDirs, filename)
 
   // For unsupported formats (PDF, EPS), try SVG fallback with same basename
   if ((!imagePath || !MIME[ext]) && (ext === '.pdf' || ext === '.eps')) {
     const svgName = filename.replace(/\.[^.]+$/, '.svg')
-    const svgPath = findFile(srcDir, svgName)
+    const svgPath = findFile(srcDirs, svgName)
     if (svgPath) {
       console.log(`  [patch] Using SVG fallback: ${svgName} for ${filename}`)
       imagePath = svgPath
@@ -309,16 +309,19 @@ function buildReplacement(placeholder, srcDir) {
 }
 
 /**
- * Search for a file by name in a directory tree.
+ * Search for a file by name: at that path under any of the directories, then
+ * by its own name anywhere in them.
  */
-function findFile(dir, filename) {
-  // Try exact path first
-  const exact = join(dir, filename)
-  if (existsSync(exact)) return exact
-
-  // Search recursively
-  const base = basename(filename)
-  return searchDir(dir, base)
+function findFile(dirs, filename) {
+  for (const dir of dirs) {
+    const exact = join(dir, filename)
+    if (existsSync(exact)) return exact
+  }
+  for (const dir of dirs) {
+    const found = searchDir(dir, basename(filename))
+    if (found) return found
+  }
+  return null
 }
 
 function searchDir(dir, target) {
@@ -339,7 +342,7 @@ function searchDir(dir, target) {
 /**
  * Patch a single SVG file.
  */
-function patchSvg(svgPath, srcDir) {
+function patchSvg(svgPath, srcDirs) {
   let svgText = readFileSync(svgPath, 'utf8')
   const placeholders = findPlaceholders(svgText)
 
@@ -347,7 +350,7 @@ function patchSvg(svgPath, srcDir) {
 
   let patched = 0
   for (const ph of placeholders) {
-    const replacement = buildReplacement(ph, srcDir)
+    const replacement = buildReplacement(ph, srcDirs)
     if (!replacement) continue
 
     // Remove the filename text
@@ -393,15 +396,15 @@ function patchSvg(svgPath, srcDir) {
 
 // --- Main ---
 
-const svgFiles = readdirSync(SVG_DIR)
-  .filter(f => /page-\d+\.svg$/.test(f))
-  .sort()
+const svgFiles = statSync(PAGES).isDirectory()
+  ? readdirSync(PAGES).filter(f => /page-\d+\.svg$/.test(f)).sort().map(f => join(PAGES, f))
+  : [PAGES]
 
 let totalPatched = 0
 for (const f of svgFiles) {
-  const count = patchSvg(join(SVG_DIR, f), SRC_DIR)
+  const count = patchSvg(f, SRC_DIRS)
   if (count > 0) {
-    console.log(`  [patch] ${f}: replaced ${count} image(s)`)
+    console.log(`  [patch] ${basename(f)}: replaced ${count} image(s)`)
     totalPatched += count
   }
 }

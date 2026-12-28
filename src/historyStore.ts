@@ -4,6 +4,7 @@
 
 import { getPageFilename } from './stores/pageUrlStore'
 import { STORE_HTTP } from './activeConfig'
+import { historicalPagePath } from '../shared/historical-tex.mjs'
 import { readVersionIndex, versionCalled, versionHistory, type CheckoutTag } from './historyVersions'
 
 const serverBase = STORE_HTTP
@@ -137,7 +138,7 @@ export async function fetchSourceRevisions(projectName: string, limit = 200): Pr
  */
 export function shadowSnapshotPageUrl(projectName: string, hash: string, page: number): string {
   const filename = getPageFilename(page - 1) ?? `page-${page}.svg`
-  return `${serverBase}/docs/${projectName}/history/shadow-${hash.slice(0, 7)}/${filename}`
+  return serverBase + historicalPagePath(projectName, hash, filename)
 }
 
 /**

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { deflateSync } from 'node:zlib'
 
-import { pngBoundingBox, jpegBoundingBox, pdfBoundingBox, figureBoundingBox } from './build-runner.mjs'
+import { pngBoundingBox, jpegBoundingBox, pdfBoundingBox, figureBoundingBox } from './tex-figures.mjs'
 
 // A wrong bounding box is the silent-and-destructive case this file exists for:
 // the build SUCCEEDS and every figure is laid out at the wrong size, so nothing
@@ -143,7 +143,7 @@ test('unreadable input yields no box rather than a wrong one', () => {
 import { mkdtempSync, writeFileSync as write, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { generateRasterBoundingBoxes } from './build-runner.mjs'
+import { generateRasterBoundingBoxes } from './tex-figures.mjs'
 
 function withFixture(files, fn) {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-bbtest-'))

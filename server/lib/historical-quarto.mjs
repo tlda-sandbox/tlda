@@ -1,7 +1,7 @@
 /**
  * An old version of a Quarto document, rendered on demand.
  *
- * The Quarto counterpart of `ensureShadowDvi`: the compare view asks for a
+ * The Quarto counterpart of `buildHistoricalDvi`: the compare view asks for a
  * version from the shadow history, and this renders it the way the build
  * renders the current one, then keeps the result under
  * `history/shadow-<hash7>/quarto/` so the next request is a file read.

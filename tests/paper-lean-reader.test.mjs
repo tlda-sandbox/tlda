@@ -8,6 +8,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import { readingBlocksFor, readingIndex } from '../server/lib/lean-reading.mjs'
+import { historicalPagePath } from '../shared/historical-tex.mjs'
 import * as parser from '../shared/symbolic-reading.mjs'
 
 const require = createRequire(import.meta.url)
@@ -216,7 +217,7 @@ test('paper citations use the column and existing pinned cards still read and re
   })
   const { usePageColumn } = load('../src/hooks/usePageColumn.ts', {
     tldraw, '../layoutConstants': dimensions, '../stores': { ...store, svgViewBoxStore: new Map() },
-    '../stores/pageUrlStore': { getPageFilename: () => undefined },
+    '../stores/pageUrlStore': { getPageFilename: () => undefined }, '../../shared/historical-tex.mjs': { historicalPagePath },
     '../wm/page-column-surface': { createPageColumnSurfaceRequest: p => p, pageColumnShapeMeta: () => ({}),
       createPageColumnHandleSurfaceRequest: p => p, pageColumnHandleShapeMeta: () => ({}) },
     '../wm/managed-surfaces': { requestManagedSurface: (_window, request) => request },
@@ -247,7 +248,7 @@ test('paper citations use the column and existing pinned cards still read and re
   await act(async () => window.__shadowScrubVersion({ hash: b, timestamp: 2000 }))
   await click('#card button')
   assert.deepEqual(metaReads, [b, a])
-  assert.deepEqual(pageReads, ['/docs/example/history/shadow-aaaaaaa/main-page-4.svg'])
+  assert.deepEqual(pageReads, [historicalPagePath('example', a, 'main-page-4.svg')])
   const reopenedShape = [...columnShapes.values()].find(s => s.props.compareRef === a)
   assert.equal(reopenedShape.props.pageIndex, 5, 'history resolves the target-local page behind the sibling')
   assert.deepEqual(result.centres.at(-1), { x: reopenedShape.x + 306, y: reopenedShape.y + 115 })
