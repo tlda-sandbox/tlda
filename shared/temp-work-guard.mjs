@@ -30,9 +30,11 @@
  *   `node --test`, a compiler's own temp files. Only what a tool call itself
  *   names is read; a command that only runs a program names no temp path.
  *
- * Claude's scratchpad (/tmp/claude-<uid>/…/scratchpad, /private/tmp/… on
- * macOS) is temp like any other: notes and output are allowed there, work
- * files and worktrees are not.
+ * Claude's session scratchpad (/tmp/claude-<uid>/…/scratchpad, /private/tmp/…
+ * on macOS) is where Claude Code tells agents to put throwaway drafts when
+ * they should not add files to the repo, so scratch draft files (including
+ * .tex/.qmd/.lean snippets) are allowed there while git worktrees and clones
+ * remain refused.
  */
 import path from 'node:path'
 import { fileWriteTargets } from './course-lock.mjs'
@@ -40,6 +42,7 @@ import { fileWriteTargets } from './course-lock.mjs'
 export const TEMP_GUARD_ROUTE = 'Put a temporary worktree in ~/work/.worktrees/<name>, and verification work in the repository\'s verification/ directory.'
 
 const RUNTIME_PATHS = [/^\/(?:private\/)?tmp\/cc-socks(?:\/|$)/, /^\/(?:private\/)?tmp\/tlda-fence-env(?:\/|$)/, /^\/(?:private\/)?tmp\/tlda-pw-[^/]*(?:\/|$)/]
+const CLAUDE_SCRATCHPAD = /^\/(?:private\/)?tmp\/claude-\d+\/[^/]+\/[^/]+\/scratchpad(?:\/|$)/
 
 /** The temp root a path is under, or null. `tmpdir` is the process's $TMPDIR. */
 export function tempRootOf(file, { tmpdir = '' } = {}) {
@@ -53,7 +56,8 @@ export function tempRootOf(file, { tmpdir = '' } = {}) {
 }
 
 function isRuntimePath(file) {
-  return RUNTIME_PATHS.some(pattern => pattern.test(path.resolve(file)))
+  const resolved = path.resolve(file)
+  return RUNTIME_PATHS.some(pattern => pattern.test(resolved)) || CLAUDE_SCRATCHPAD.test(resolved)
 }
 
 /** Why a path is a work file, or null. `repoRootOf(path)` names the git working tree holding it. */

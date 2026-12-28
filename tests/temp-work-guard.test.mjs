@@ -128,13 +128,18 @@ test('exemptions: runtime paths, ordinary temp output, and programs that use tem
     assert.equal(write(file).allow, true, file)
 })
 
-test("Claude's scratchpad is temp: notes and output allowed, work files refused", () => {
+test("Claude's session scratchpad allows draft files while still refusing git worktrees and clones", () => {
   const scratch = '/private/tmp/claude-501/-Users-someone-work-paper/0f1e/scratchpad'
   assert.equal(write(`${scratch}/notes.md`).allow, true)
   assert.equal(write(`${scratch}/run.log`).allow, true)
+  assert.equal(write(`${scratch}/mine.tex`).allow, true)
+  assert.equal(write(`${scratch}/Main.lean`).allow, true)
+  assert.equal(shell(`cat > ${scratch}/mine.tex <<EOF\nhi\nEOF`).allow, true)
   assert.equal(shell(`echo done > ${scratch}/status.txt`).allow, true)
-  assert.equal(write(`${scratch}/Main.lean`).allow, false)
   assert.equal(shell(`git worktree add ${scratch}/wt main`).allow, false)
+  assert.equal(shell(`git clone /srv/work/paper ${scratch}/repo`).allow, false)
+  // Outside the session scratchpad directory, work files under /tmp are still refused.
+  assert.equal(write('/private/tmp/claude-501/loose.tex').allow, false)
 })
 
 test('reads and other tools are untouched', () => {
