@@ -6,8 +6,10 @@ import os, { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { resolveClaudeCenterLaunch } from '../agent-launch/claude-center.mjs'
-import { collectSeatUsage } from '../agent-launch/provider-usage.mjs'
-import { mintSeatOf, mintSeatVerdictFrom } from './mint-seat-verdict.mjs'
+import { collectSeatUsage, createSeatUsageCache } from '../agent-launch/provider-usage.mjs'
+import { createClaudeStatusState, extractClaudeStatusFacts } from '../agent-runtime/claude-status.mjs'
+import { createAgentStatus } from './agent-status.mjs'
+import { claudeSessionLogin, mintSeatOf, mintSeatVerdictFrom } from './mint-seat-verdict.mjs'
 
 const NOW = Date.parse('2026-11-29T12:00:00Z')
 const win = usedPercent => [{ name: 'weekly', usedPercent, resetsAtMs: NOW + 86_400_000 }]
@@ -70,8 +72,12 @@ test('Claude preflight matches the launch account and current credential source'
   assert.deepEqual(afterReset.usage.windows.map(({ name, remainingPercent }) => [name, remainingPercent]), [['weekly', 67]])
   assert.deepEqual([afterReset.usage.signedIn, afterReset.usage.extraUsageEnabled], [true, true])
 
+  const heldReading = mintSeatVerdictFrom(explicit, seats, { ...opts, fresh: false })
+  assert.match(heldReading.verdict.refuse, /seat is exhausted.*resets in/)
+  assert.deepEqual(heldReading.usage.windows.map(w => w.name), ['5h'], 'only dated windows can be held')
+  assert.equal(mintSeatVerdictFrom(explicit, seats, { ...opts, fresh: false, now: NOW + 1000 }).verdict, null)
   for (const unverified of [
-    mintSeatVerdictFrom(explicit, seats, { ...opts, fresh: false }),
+    mintSeatVerdictFrom(noLane, seats, { ...opts, fresh: false }),
     mintSeatVerdictFrom(explicit, JSON.parse(JSON.stringify(seats)), opts),
     mintSeatVerdictFrom({ ...explicit, spawnConfig: { accounts } }, seats, opts),
     mintSeatVerdictFrom(noLane, seats, { ...opts, env: { ANTHROPIC_BASE_URL: 'https://example.test' } }),
@@ -81,6 +87,7 @@ test('Claude preflight matches the launch account and current credential source'
   }
   writeFileSync(values.team.token, 'a different fake team token')
   assert.equal(mintSeatVerdictFrom(explicit, seats, opts).usage.status, 'unknown')
+  assert.equal(mintSeatVerdictFrom(explicit, seats, { ...opts, fresh: false }).verdict, null)
 })
 
 test('a mint without an account declaration uses only the selected default Claude usage', async t => {
@@ -163,4 +170,165 @@ test('unknown, unread, and bot mints are never refused', () => {
   assert.equal(mintSeatVerdictFrom(plan('agy', 'gemini'), held, { now: NOW }).verdict, null)
   assert.equal(mintSeatVerdictFrom(plan('codex', 'gpt-6'), null, { now: NOW }).verdict, null, 'no reading held yet')
   assert.equal(mintSeatOf({ explicitKind: 'bot', modelSpec: { harness: 'bot' } }), null)
+})
+
+function session(t) {
+  const root = mkdtempSync(join(tmpdir(), 'claude-session-usage-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const values = Object.fromEntries(['max', 'team', 'other'].map(name => {
+    const configRoot = join(root, name)
+    mkdirSync(join(configRoot, 'lane', 'claude'), { recursive: true })
+    const token = join(configRoot, 'token')
+    writeFileSync(token, `fake-${name}`)
+    return [name, { configRoot, token }]
+  }))
+  const accounts = { claude: { default: 'max', values } }
+  const spawnConfig = { accounts, agentConfigDir: join(values.max.configRoot, 'lane') }
+  let clock = new Date(2026, 10, 16, 9).getTime()
+  const now = () => clock
+  const restart = () => createSeatUsageCache({ now, persistPath: join(root, 'cache.json'), getClaudeAccounts: () => accounts })
+  const cache = restart()
+  const agent = { id: 'fleet:one', session_id: 'one', tmux_session: 'session' }
+  const facts = { sessionId: agent.session_id, launchRecipe: { config: spawnConfig, claudeCenter: 'team' },
+    processState: { harness: 'claude', tmux_session: agent.tmux_session } }
+  const select = center => resolveClaudeCenterLaunch({ ...spawnConfig, center, resume: true,
+    onToken: identity => { facts.processState.claude_seat = { ...identity, startedAt: clock } } })
+  select('team')
+  const observe = (id, evidence) => {
+    assert.equal(id, agent.id)
+    cache.observeClaude(claudeSessionLogin(facts, evidence, accounts, {}), evidence)
+  }
+  let pane
+  const status = createAgentStatus({
+    getAgents: () => [agent], getAdmit: () => () => ({}), harnessForAgent: () => ({ kind: 'claude' }),
+    isConnected: () => true, statusScanMs: 1000, now, capturePanes: async () => new Map([[agent.tmux_session, pane]]),
+    onClaudeUsage: observe,
+  })
+  const scan = async text => { pane = text; status.armAgent(agent.id); await status.scanStatus() }
+  const mint = (account = 'team', force = false, store = cache) => {
+    const request = account === 'codex' ? plan('codex', 'gpt') : { ...plan('claude', 'opus', account), spawnConfig }
+    const held = store.peek()
+    return mintSeatVerdictFrom(request, held?.seats, { now: clock, force, fresh: held?.fresh, env: {} })
+  }
+  const transcript = createClaudeStatusState()
+  const record = row => {
+    const ts = new Date(++clock).toISOString()
+    const result = extractClaudeStatusFacts({ ...row, timestamp: ts, sessionId: agent.session_id }, transcript, agent.session_id)
+    if (result?.claudeUsage) observe(agent.id, { ...result.claudeUsage, sessionId: agent.session_id })
+  }
+  return { cache, now, scan, mint, restart, values, facts, accounts, record, select, advance: ms => { clock += ms } }
+}
+
+const waiting = readFileSync(new URL('../agent-runtime/fixtures/claude-usage-limit-waiting.pane', import.meta.url), 'utf8')
+const menu = readFileSync(new URL('./fixtures/claude-rate-limit-menu.pane.txt', import.meta.url), 'utf8')
+
+for (const [label, pane] of [['footer', waiting], ['menu', menu]]) {
+  test(`Claude ${label} refuses the next mint only on its own account, including before the first provider check`, async t => {
+    const h = session(t)
+    await h.scan(`${pane}\n❯\n? for shortcuts`)
+    assert.equal(h.mint().verdict, null, 'old scrollback')
+    await h.scan(pane)
+    assert.match(h.mint().verdict.refuse, /claude account team.*exhausted.*resets in 2h 0m/)
+    assert.match(h.mint('team', true).verdict.warn, /Minted anyway/)
+    for (const target of ['max', 'other', 'codex']) assert.equal(h.mint(target).verdict, null)
+    await h.cache(async () => [{ harness: 'claude', account: 'team', status: 'unknown', reason: 'HTTP 429' }])
+    h.advance(3_600_000)
+    assert.match(h.mint().verdict.refuse, /resets in 1h 0m/)
+    assert.match(h.mint('team', false, h.restart()).verdict.refuse, /resets in 1h 0m/)
+    h.advance(3_600_000)
+    await h.scan(pane)
+    assert.equal(h.mint().verdict, null)
+    assert.equal(h.mint('team', false, h.restart()).verdict, null)
+  })
+}
+
+test('an old session cannot lock or release a replacement token, even after its banner changes', async t => {
+  const h = session(t)
+  await h.cache(previous => collectSeatUsage({ config: { accounts: h.accounts }, previous, installed: { claude: true },
+    deps: { now: h.now, fetchFn: async () => ({ status: 429, ok: false, text: async () => '{}' }) } }))
+  await h.scan(waiting)
+  assert.ok(h.mint().verdict.refuse)
+  const old = h.facts.processState.claude_seat
+  writeFileSync(h.values.team.token, 'new-login')
+  assert.equal(h.mint().verdict, null)
+  await h.scan(waiting.replaceAll('11am', '12pm'))
+  assert.equal(h.mint().verdict, null)
+  h.select('team')
+  h.record({ type: 'rate_limit', resetsAt: h.now() + 300_000 })
+  assert.ok(h.mint().verdict.refuse)
+  h.facts.processState.claude_seat = old
+  h.record({ type: 'user', uuid: 'a' })
+  h.record({ type: 'assistant', uuid: 'b', parentUuid: 'a', message: { stop_reason: 'end_turn' } })
+  h.record({ type: 'system', subtype: 'turn_duration', uuid: 'c', parentUuid: 'b' })
+  assert.ok(h.mint().verdict.refuse)
+})
+
+test('a new token path supersedes the previous provider check without crossing credential sources', async t => {
+  const h = session(t)
+  await h.cache(previous => collectSeatUsage({ config: { accounts: h.accounts }, previous, installed: { claude: true },
+    deps: { now: h.now, fetchFn: async () => ({ status: 429, ok: false, text: async () => '{}' }) } }))
+  const original = h.values.team.token
+  h.values.team.token = join(h.values.team.configRoot, 'replacement')
+  writeFileSync(h.values.team.token, 'new-login')
+  h.select('team')
+  await h.scan(waiting)
+  assert.ok(h.mint().verdict.refuse)
+  h.values.team.token = original
+  assert.equal(h.mint().verdict, null)
+})
+
+test('a missing reset gets one bounded cooldown and never replaces an explicit reset', async t => {
+  const h = session(t)
+  const warning = '⚠ Usage limit reached'
+  await h.scan(warning)
+  assert.match(h.mint().verdict.refuse, /estimated reset.*resets in 10m/)
+  h.advance(600_000)
+  await h.scan(warning)
+  assert.equal(h.mint().verdict, null)
+  await h.scan(waiting)
+  await h.scan(warning)
+  assert.match(h.mint().verdict.refuse, /resets in 1h 50m/)
+})
+
+test('JSONL refusal and pane survive error turns, then a successful turn releases only that login', async t => {
+  const h = session(t)
+  const turn = error => {
+    h.record({ type: 'user', uuid: 'input' })
+    h.record({ type: 'assistant', uuid: 'reply', parentUuid: 'input', isApiErrorMessage: !!error, error,
+      message: { stop_reason: 'end_turn', content: error ? 'Limit reached · resets 11am' : 'done' } })
+    h.record({ type: 'system', subtype: 'turn_duration', uuid: 'duration', parentUuid: 'reply' })
+  }
+  turn('rate_limit')
+  assert.match(h.mint().verdict.refuse, /resets in 2h 0m/)
+  await h.scan(waiting)
+  turn('server_error')
+  h.select('max')
+  turn()
+  assert.ok(h.mint().verdict.refuse)
+  h.select('team')
+  turn()
+  await h.scan(waiting)
+  assert.equal(h.mint().verdict, null)
+  assert.equal(h.mint('team', false, h.restart()).verdict, null)
+})
+
+test('a pre-upgrade process needs its recorded account, unchanged file and matching binding', t => {
+  const { facts, accounts } = session(t)
+  delete facts.processState.claude_seat
+  const atMs = Date.now() + 1000
+  const evidence = { sessionId: 'one', tmuxSession: 'session', atMs }
+  facts.createdAt = new Date(atMs).toISOString()
+  const read = (extra, env = {}) => claudeSessionLogin(facts, { ...evidence, ...extra }, accounts, env)
+  assert.equal(read().account, 'team')
+  assert.equal(read({ sessionId: 'unbound' }), null)
+  assert.equal(read({ tmuxSession: 'unbound' }), null)
+  assert.equal(read({}, { ANTHROPIC_BASE_URL: 'https://example.invalid' }), null)
+  facts.processState.model = 'muse-test'
+  assert.equal(read(), null)
+  delete facts.processState.model
+  facts.createdAt = new Date(0).toISOString()
+  assert.equal(read(), null)
+  facts.createdAt = new Date(atMs).toISOString()
+  delete facts.launchRecipe.claudeCenter
+  assert.equal(read(), null, 'the configured default is not the process account')
 })

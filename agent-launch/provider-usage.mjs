@@ -1,16 +1,15 @@
 // Remaining allowance per seat a launch on this machine can use, read from each
 // provider with the login the launch itself would use (launch-credentials.mjs).
 //
-// A token is read where it already is and never refreshed. Every failure is
-// `unknown` with a fixed reason; a provider's own response text and a
-// credential never leave this module. The endpoints are undocumented and may
-// change, which is one more reason a failure must read as unknown, not as a
-// number.
+// A token is read where it already is and never refreshed. A failed check
+// supplies no allowance. An earlier reading can still cover an active
+// window. A provider's response body and credentials stay private.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { claudeAccountTokens, codexHomeFor } from './launch-credentials.mjs'
-import { defaultClaudeAccount } from './claude-center.mjs'
+import { claudeAccounts, defaultClaudeAccount } from './claude-center.mjs'
+import { jwtExpiresAt, readClaudeTokenFile, tokenFileVersion } from './claude-token-file.mjs'
 
 const DEFAULT_TIMEOUT_MS = 5_000
 // `muse usage --json` is a local process, not an HTTP call: measured on the
@@ -19,6 +18,8 @@ const DEFAULT_TIMEOUT_MS = 5_000
 const MUSE_USAGE_TIMEOUT_MS = 20_000
 const MUSE_NO_USAGE_REASON = "Muse's server sent no usage data this time"
 const CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage?at_wall=1&skip_spend=1'
+const CLAUDE_POLL_MS = 5 * 60_000
+const CLAUDE_BACKOFF_MS = 10 * 60_000
 const CODEX_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage'
 const AGY_USAGE_TIMEOUT_MS = 15_000
 const AGY_KEYRING_REASON = 'logged in via Keychain; usage unknown'
@@ -49,7 +50,7 @@ async function fetchJson(ctx, url, headers) {
   }
   let json = null
   try { json = JSON.parse(await res.text()) } catch { json = null }
-  return { ok: !!res.ok, status: res.status || 0, json }
+  return { ok: !!res.ok, status: res.status || 0, json, retryAfter: res.headers?.get?.('retry-after') }
 }
 
 function httpReason(res) {
@@ -61,13 +62,6 @@ function httpReason(res) {
 }
 
 const nonEmpty = value => (typeof value === 'string' && value ? value : null)
-
-function jwtExpiresAt(token) {
-  try {
-    const payload = JSON.parse(Buffer.from(String(token).split('.')[1] || '', 'base64url').toString('utf8'))
-    return Number.isFinite(payload.exp) ? payload.exp * 1000 : null
-  } catch { return null }
-}
 
 function jwtExpired(token, nowMs) {
   const expiresAt = jwtExpiresAt(token)
@@ -88,29 +82,51 @@ function claudeWindows(j) {
 }
 
 const EXPIRED = Symbol('expired login')
-const CLAUDE_TOKEN_FILE_VERSION = Symbol('Claude token file version')
+// Private to the daemon. A reading round-tripped through an RPC cannot gate a mint.
+const CLAUDE_LOGIN = Symbol('Claude login')
+const NEXT_POLL = Symbol('Next Claude usage check')
 
-// Compare the existing credential source without retaining or re-reading the
-// credential. The file version travels only with this in-memory reading.
-function tokenFileVersion(file) {
-  if (!file) return null
-  try {
-    const stat = fs.statSync(file, { bigint: true })
-    if (!stat.isFile()) return null
-    return `${file}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
-  } catch { return null }
+function currentLogin(login, file, now) {
+  return !!login?.tokenFileVersion
+    && (login.expiresAt === null || now < login.expiresAt)
+    && login.tokenFileVersion === tokenFileVersion(file)
 }
 
 export function claudeUsageMatchesTokenFile(reading, file, now) {
-  const observed = reading?.[CLAUDE_TOKEN_FILE_VERSION]
-  return !!observed && (observed.expiresAt === null || now < observed.expiresAt)
-    && observed.version === tokenFileVersion(file)
+  const login = reading?.[CLAUDE_LOGIN]
+  return currentLogin(login, file, now) && login.account === reading.account
 }
 
-async function claudeSeat(ctx, base, token) {
+// An undated window is usable only on the fresh check. A weekly window
+// with room remaining cannot extend an exhausted five-hour window.
+export function heldClaudeUsage(reading, file, now, fresh) {
+  if (!claudeUsageMatchesTokenFile(reading, file, now)) return null
+  if (fresh && !reading.stale) return reading
+  const windows = reading.windows.filter(w => w.resetsAtMs > now)
+  if (!windows.length || (reading.status === 'exhausted' && !windows.some(w => w.usedPercent >= 100))) return null
+  return { ...reading, windows, stale: true }
+}
+
+function retryAt(header, now) {
+  const value = String(header || '').trim()
+  const at = /^\d+$/.test(value) ? now + Number(value) * 1000 : Date.parse(value)
+  return Number.isFinite(at) && at > now ? Math.max(now + CLAUDE_POLL_MS, at) : now + CLAUDE_BACKOFF_MS
+}
+
+async function claudeSeat(ctx, base, token, login = null) {
   const unverified = { ...base, signedIn: null, extraUsageEnabled: null, windows: [] }
   if (token === EXPIRED || (token && jwtExpired(token, ctx.now))) return unknown(unverified, 'login expired', ctx.now)
   if (!token) return unknown(unverified, 'no Claude login found where a launch reads it', ctx.now)
+  const prior = ctx.previous?.find(s => s.harness === 'claude' && s.account === base.account)
+  const sameLogin = login && prior?.[CLAUDE_LOGIN]?.tokenFileVersion === login.tokenFileVersion
+  // The Keychain has no file identity. Throttle its check too, but never
+  // transfer an allowance across two unidentifiable logins.
+  if (ctx.now < prior?.[NEXT_POLL]) {
+    if (sameLogin || (!login && prior.status === 'unknown')) return prior
+    if (!login) return { ...unknown(unverified, 'no current Claude usage reading', prior.observedAt), [NEXT_POLL]: prior[NEXT_POLL] }
+  }
+  if (login) unverified[CLAUDE_LOGIN] = login
+  unverified[NEXT_POLL] = ctx.now + CLAUDE_POLL_MS
   const version = nonEmpty(ctx.env?.CLAUDE_CLI_VERSION) || '2.1.311'
   const userAgent = `claude-cli/${version} (external, cli)`
   const res = await fetchJson(ctx, CLAUDE_USAGE_URL, {
@@ -119,7 +135,13 @@ async function claudeSeat(ctx, base, token) {
     'Content-Type': 'application/json',
     'User-Agent': userAgent,
   })
-  if (!res.ok) return unknown(unverified, httpReason(res), ctx.now)
+  if (!res.ok) {
+    if (res.status === 429) unverified[NEXT_POLL] = retryAt(res.retryAfter, ctx.now)
+    if (sameLogin && (res.status === 429 || res.status === 0 || res.status >= 500) && prior.status !== 'unknown') {
+      return { ...prior, stale: true, [NEXT_POLL]: unverified[NEXT_POLL] }
+    }
+    return unknown(unverified, httpReason(res), ctx.now)
+  }
 
   const windows = claudeWindows(res.json || {})
   const extra = res.json?.extra_usage?.is_enabled
@@ -143,17 +165,14 @@ async function claudeDefaultToken(ctx) {
   } catch { return null }
 }
 
-async function claudeAccountSeat(ctx, { name, token }) {
+async function claudeAccountSeat(ctx, account) {
+  const { name, token } = account
   const base = { harness: 'claude', account: name, label: `Claude ${name}`, source: 'api.anthropic.com oauth/usage' }
-  const version = tokenFileVersion(token)
-  let held = null
-  try { held = nonEmpty(String(ctx.readFile(token)).trim()) } catch { /* an unreadable login is unknown */ }
-  if (held && (!version || version !== tokenFileVersion(token))) {
+  const { token: held, identity } = readClaudeTokenFile(account, ctx.readFile)
+  if (held && !identity) {
     return unknown({ ...base, signedIn: null, extraUsageEnabled: null, windows: [] }, 'Claude login could not be matched to the token file', ctx.now)
   }
-  const result = await claudeSeat(ctx, base, held)
-  if (held) Object.defineProperty(result, CLAUDE_TOKEN_FILE_VERSION, { value: { version, expiresAt: jwtExpiresAt(held) } })
-  return result
+  return claudeSeat(ctx, base, held, identity && { ...identity, file: token })
 }
 
 function codexWindow(w) {
@@ -329,9 +348,9 @@ async function museSeat(ctx) {
  * in place and each declared account, or the launch default on daemons without
  * an account declaration.
  */
-export async function collectSeatUsage({ config = {}, installed = {}, env = process.env, home = os.homedir(), museConfigHome = null, musePath = null, agyPath = null, deps = {} } = {}) {
+export async function collectSeatUsage({ config = {}, installed = {}, env = process.env, home = os.homedir(), museConfigHome = null, musePath = null, agyPath = null, previous = null, deps = {} } = {}) {
   const ctx = {
-    config, env, home, museConfigHome, musePath, agyPath,
+    config, env, home, museConfigHome, musePath, agyPath, previous,
     run: deps.run,
     fetchFn: deps.fetchFn || globalThis.fetch,
     readFile: deps.readFile || (file => fs.readFileSync(file, 'utf8')),
@@ -389,7 +408,20 @@ function sanitizePersistedSeat(s) {
   }
 }
 
-function loadPersistedLastGood(persistPath) {
+// Only the launch account, a fingerprint of the file metadata and times
+// survive a restart. Never persist a pane, transcript, file path or login.
+function observedClaudeSeat(login, observedAt, resetsAtMs, estimated) {
+  return seat({
+    harness: 'claude', account: login.account, label: `Claude ${login.account}`,
+    source: 'observed session rate-limit', signedIn: null, extraUsageEnabled: null,
+    [CLAUDE_LOGIN]: login, ...(estimated ? { estimated: true } : {}),
+  }, {
+    windows: [{ name: estimated ? 'session (estimated reset)' : 'session', usedPercent: 100, remainingPercent: 0, resetsAtMs }],
+    now: observedAt,
+  })
+}
+
+function loadPersistedLastGood(persistPath, observed, getClaudeAccounts, now) {
   const map = new Map()
   if (!persistPath) return map
   try {
@@ -399,18 +431,34 @@ function loadPersistedLastGood(persistPath) {
       const clean = sanitizePersistedSeat(entry)
       if (clean) map.set(seatKey(clean), clean)
     }
+    if (Array.isArray(raw?.claudeLimits) && raw.claudeLimits.length) {
+      const accounts = claudeAccounts({ accounts: getClaudeAccounts() }).values
+      for (const limit of raw.claudeLimits) {
+        if (!Number.isFinite(limit?.observedAt) || !Number.isFinite(limit.resetsAtMs)
+          || limit.observedAt > now || limit.resetsAtMs <= now
+          || !(limit.expiresAt === null || Number.isFinite(limit.expiresAt))) continue
+        const file = accounts.find(a => a.name === limit.account)?.token
+        const { account, tokenFileVersion, expiresAt } = limit
+        const reading = observedClaudeSeat({ account, tokenFileVersion, expiresAt, file }, limit.observedAt, limit.resetsAtMs, limit.estimated === true)
+        if (claudeUsageMatchesTokenFile(reading, file, now)) observed.set(account, reading)
+      }
+    }
   } catch { /* missing or corrupt cache starts clean */ }
   return map
 }
 
-function savePersistedLastGood(persistPath, lastGood) {
+function savePersistedLastGood(persistPath, lastGood, observed) {
   if (!persistPath) return
   try {
     const seats = [...lastGood.values()].map(sanitizePersistedSeat).filter(Boolean)
+    const claudeLimits = [...observed.values()].map(s => {
+      const { account, tokenFileVersion, expiresAt } = s[CLAUDE_LOGIN]
+      return { account, tokenFileVersion, expiresAt, observedAt: s.observedAt, resetsAtMs: s.windows[0].resetsAtMs, estimated: s.estimated }
+    })
     const dir = path.dirname(persistPath)
     fs.mkdirSync(dir, { recursive: true })
     const tmp = `${persistPath}.tmp-${process.pid}-${Date.now()}`
-    fs.writeFileSync(tmp, JSON.stringify({ schema: 1, seats }, null, 2) + '\n', { mode: 0o600 })
+    fs.writeFileSync(tmp, JSON.stringify({ schema: 1, seats, claudeLimits }, null, 2) + '\n', { mode: 0o600 })
     fs.renameSync(tmp, persistPath)
   } catch { /* persistence failure is non-fatal */ }
 }
@@ -428,23 +476,71 @@ function savePersistedLastGood(persistPath, lastGood) {
 // background. `waitMs` bounds how long a caller with no reading at all will
 // wait for that refresh (the Mint UI and the CLI, briefly); 0 never waits (a
 // mint). `peek()` reads what is held without starting anything.
-export function createSeatUsageCache({ ttlMs = 60_000, staleOnRateLimitMs = 6 * 60 * 60_000, persistPath = null, now = Date.now } = {}) {
+export function createSeatUsageCache({ ttlMs = 60_000, staleOnRateLimitMs = 6 * 60 * 60_000, persistPath = null, now = Date.now, getClaudeAccounts = () => undefined } = {}) {
   let cached = null
   let inFlight = null
-  const lastGood = loadPersistedLastGood(persistPath)
+  const observed = new Map()
+  const recovered = new Map()
+  const lastGood = loadPersistedLastGood(persistPath, observed, getClaudeAccounts, now())
+  const save = () => savePersistedLastGood(persistPath, lastGood, observed)
+
+  // Keep session observations separate from the HTTP refresh. A slow
+  // response cannot overwrite a later refusal or successful API turn.
+  function observeClaude(login, { atMs, resetsAtMs, success, estimated }) {
+    const time = now()
+    if (!login?.account || !Number.isFinite(atMs) || atMs > time) return
+    const { account, file, tokenFileVersion } = login
+    if (!currentLogin(login, file, time)) return
+    const previous = observed.get(account)
+    const sameLogin = previous?.[CLAUDE_LOGIN].tokenFileVersion === tokenFileVersion
+    const recovery = recovered.get(account)
+    if (recovery?.tokenFileVersion === tokenFileVersion && recovery.atMs >= atMs) return
+    if (sameLogin && previous.observedAt > atMs && !(previous.estimated && !estimated && !success)) return
+    if (success) {
+      recovered.set(account, { tokenFileVersion, atMs })
+      if (sameLogin && observed.delete(account)) save()
+    } else if (Number.isFinite(resetsAtMs) && resetsAtMs > time) {
+      if (sameLogin && estimated && !previous.estimated && previous.windows[0].resetsAtMs > time) return
+      observed.set(account, observedClaudeSeat(login, atMs, resetsAtMs, estimated))
+      save()
+    }
+  }
+
   function heldValue() {
-    if (!cached) return null
-    if (now() - cached.at < ttlMs) return cached.value
-    return cached.value.map(s => s.harness === 'claude'
-      ? unknown({ harness: s.harness, account: s.account, label: s.label, source: s.source,
+    const time = now()
+    for (const [account, s] of observed) {
+      if (s.windows[0].resetsAtMs <= time || !claudeUsageMatchesTokenFile(s, s[CLAUDE_LOGIN].file, time)) {
+        observed.delete(account)
+      }
+    }
+    if (!cached && !observed.size) return null
+    const seats = (cached?.value || []).map(s => {
+      if (s.harness !== 'claude') return s
+      const login = s[CLAUDE_LOGIN]
+      const limit = observed.get(s.account)
+      // The provider may still hold a reading for the previous credential.
+      // The mint checks the observation against its own selected file.
+      if (limit) return limit
+      const recovery = recovered.get(s.account)
+      const cleared = recovery && recovery.tokenFileVersion === login?.tokenFileVersion
+        && s.status === 'exhausted' && s.observedAt <= recovery.atMs
+      const fresh = time - s.observedAt < ttlMs
+      if (!login && (fresh || s.status === 'unknown')) return s
+      const held = !cleared && heldClaudeUsage(s, login?.file, time, fresh || s.status === 'unknown')
+      if (held) return held
+      return unknown({ harness: s.harness, account: s.account, label: s.label, source: s.source,
         signedIn: null, extraUsageEnabled: null, windows: [] }, 'no current Claude usage reading', s.observedAt)
-      : s)
+    })
+    for (const limit of observed.values()) {
+      if (!seats.some(s => s.harness === 'claude' && s.account === limit.account)) seats.push(limit)
+    }
+    return seats
   }
   function refresh(collect) {
     inFlight = (async () => {
       try {
         let updatedLastGood = false
-        const seats = (await collect()).map(s => {
+        const seats = (await collect(cached?.value)).map(s => {
           if (s.harness === 'claude') return s
           if (s.status === 'ok' || s.status === 'exhausted') {
             const key = seatKey(s)
@@ -460,9 +556,9 @@ export function createSeatUsageCache({ ttlMs = 60_000, staleOnRateLimitMs = 6 * 
           const prev = transient && lastGood.get(seatKey(s))
           return prev && now() - prev.observedAt <= staleOnRateLimitMs ? { ...prev, stale: true } : s
         })
-        if (updatedLastGood) savePersistedLastGood(persistPath, lastGood)
+        if (updatedLastGood) save()
         cached = { at: now(), value: seats }
-        return seats
+        return heldValue()
       } catch {
         // A failed refresh keeps the last reading; the next read tries again.
         return heldValue()
@@ -473,16 +569,19 @@ export function createSeatUsageCache({ ttlMs = 60_000, staleOnRateLimitMs = 6 * 
     return inFlight
   }
   async function usage(collect, { waitMs = Infinity } = {}) {
-    if (cached && now() - cached.at < ttlMs) return cached.value
+    if (cached && now() - cached.at < ttlMs) return heldValue()
     const pending = inFlight || refresh(collect)
-    if (cached) return heldValue()
-    if (waitMs <= 0) return null
+    if (cached || observed.size || waitMs <= 0) return heldValue()
     if (waitMs === Infinity) return pending
     let timer
     const giveUp = new Promise(resolve => { timer = setTimeout(() => resolve(null), waitMs); timer.unref?.() })
     try { return await Promise.race([pending, giveUp]) } finally { clearTimeout(timer) }
   }
-  usage.peek = () => (cached ? { seats: heldValue(), observedAt: cached.at, fresh: now() - cached.at < ttlMs } : null)
+  usage.peek = () => {
+    const seats = heldValue()
+    return seats && { seats, observedAt: cached?.at ?? Math.max(...seats.map(s => s.observedAt)), fresh: !!cached && now() - cached.at < ttlMs }
+  }
+  usage.observeClaude = observeClaude
   usage.refreshing = () => inFlight !== null
   return usage
 }

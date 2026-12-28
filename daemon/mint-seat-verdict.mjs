@@ -1,9 +1,36 @@
 // Which seat a mint lands on, and what the seat-usage policy says about it, from
 // a daemon's held reading. rpcMint enforces this; the `seat-usage` RPC answers it
 // for a caller asking before it reserves anything. Same function, same answer.
-import { claudeAccountApplies, defaultClaudeAccount, resolveClaudeCenterLaunch } from '../agent-launch/claude-center.mjs'
-import { claudeUsageMatchesTokenFile } from '../agent-launch/provider-usage.mjs'
+import { claudeAccounts, defaultClaudeAccount, resolveClaudeCenterLaunch, usesClaudeLogin } from '../agent-launch/claude-center.mjs'
+import { readClaudeTokenFile } from '../agent-launch/claude-token-file.mjs'
+import { heldClaudeUsage } from '../agent-launch/provider-usage.mjs'
 import { seatMintVerdict, seatUsageSummary } from '../shared/spawn-model-options.mjs'
+
+// Never infer the running account from today's switch or the transcript
+// directory. A resume can retain both the session and its original directory.
+export function claudeSessionLogin(facts, evidence, accounts, env = process.env) {
+  const state = facts?.processState
+  const recipe = facts?.launchRecipe
+  if (state?.harness !== 'claude' || !state.tmux_session) return null
+  if (evidence.tmuxSession && evidence.tmuxSession !== state.tmux_session) return null
+  if (evidence.sessionId && evidence.sessionId !== (facts.sessionId || state.provisional_session_id)) return null
+  const recorded = state.claude_seat
+  const name = recorded === undefined ? recipe?.claudeCenter : recorded?.account
+  const startedAt = recorded?.startedAt ?? Date.parse(facts.createdAt)
+  if (!name || !Number.isFinite(startedAt) || evidence.atMs < startedAt) return null
+  try {
+    const account = claudeAccounts({ accounts }).values.find(a => a.name === name)
+    if (!account) return null
+    if (recorded) return { ...recorded, file: account.token }
+    // Already running at upgrade: accept only an explicitly recorded source
+    // that has remained unchanged since before the original mint.
+    if (!usesClaudeLogin(recipe.modelSpec, env) || !usesClaudeLogin({ id: state.model }, env)) return null
+    const original = claudeAccounts({ accounts: recipe.config?.accounts }).values.find(a => a.name === name)
+    if (original?.token !== account.token) return null
+    const { identity } = readClaudeTokenFile(account, undefined, startedAt)
+    return identity && { ...identity, file: account.token }
+  } catch { return null }
+}
 
 // Resolve the source of a center-selected token without reading its contents.
 // A login inherited from a shell or lane is not identified by the daemon's
@@ -11,9 +38,7 @@ import { seatMintVerdict, seatUsageSummary } from '../shared/spawn-model-options
 function claudeMintAccount(plan, env) {
   const config = plan.spawnConfig
   const model = plan.modelSpec
-  if (!config || !claudeAccountApplies({ model: model?.id, harnessOptions: model?.harnessOptions })) return null
-  const overrides = model?.harnessOptions?.env
-  if (['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'].some(key => env[key] || overrides?.[key])) return null
+  if (!config || !usesClaudeLogin(model, env)) return null
   const { accounts, agentConfigDir } = config
   const requested = plan.mintClaudeCenter
   if (requested !== undefined && !agentConfigDir) return null
@@ -47,8 +72,7 @@ export function mintSeatVerdictFrom(plan, heldSeats, { force = false, now = Date
   if (!selected) return { seat: null, verdict: null }
   const { seat, tokenFile } = selected
   const held = (heldSeats || []).find(s => s.harness === seat.harness && (s.account || null) === seat.account) || null
-  const matched = seat.harness !== 'claude' || (fresh && !held?.stale && claudeUsageMatchesTokenFile(held, tokenFile, now))
-  const reading = matched ? held : null
+  const reading = seat.harness === 'claude' ? heldClaudeUsage(held, tokenFile, now, fresh) : held
   const seatTag = seat.account
     ? (seat.harness === 'claude' ? ` (claude account ${seat.account})` : ` (${seat.harness} ${seat.account})`)
     : ''

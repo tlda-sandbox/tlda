@@ -1,6 +1,7 @@
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { classifyPane, paneReadyForInput, paneAllowsCompletedTurn, shouldDisarm, THINKING_SCAN_LINES } from '../agent-runtime/status-classifier.mjs'
+import { classifyPane, claudeLimitNotice, paneReadyForInput, paneAllowsCompletedTurn, shouldDisarm, THINKING_SCAN_LINES } from '../agent-runtime/status-classifier.mjs'
+import { claudeLimitReset } from '../agent-runtime/claude-status.mjs'
 import { isObservableDaemonProcessBinding } from '../agent-runtime/daemon-process-binding.mjs'
 import { captureTmuxPanes } from './tmux-pane-batch.mjs'
 import { BACKGROUND_TASK_CAP_MS } from './harness-background-work.mjs'
@@ -37,16 +38,20 @@ const RATE_LIMIT_MENU_TITLE = 'What do you want to do?'
 const RATE_LIMIT_MENU_FIRST_RE = /^(?:❯ )?1\. Stop and wait for limit to reset$/
 const RATE_LIMIT_MENU_OPTION_RE = /^(?:❯ )?\d+\. \S.*$/
 const RATE_LIMIT_MENU_GUIDE_RE = /^[Ee]nter to confirm · [Ee]sc to cancel$/
-export function claudeRateLimitMenu(pane = '') {
+function claudeLimitOptions(pane) {
   const lines = String(pane).replace(PANE_ANSI_RE, '').split('\n').map(line => line.trim())
   const rule = lines.findLastIndex(line => /^─+$/.test(line))
-  if (rule < 0) return false
+  if (rule < 0) return null
   const frame = lines.slice(rule + 1).filter(Boolean)
-  if (frame.length < 3 || frame[0] !== RATE_LIMIT_MENU_TITLE || !RATE_LIMIT_MENU_GUIDE_RE.test(frame.at(-1))) return false
+  if (frame.length < 3 || frame[0] !== RATE_LIMIT_MENU_TITLE || !RATE_LIMIT_MENU_GUIDE_RE.test(frame.at(-1))) return null
   const options = frame.slice(1, -1)
   return RATE_LIMIT_MENU_FIRST_RE.test(options[0])
     && options.every((line, i) => RATE_LIMIT_MENU_OPTION_RE.test(line) && line.replace(/^❯ /, '').startsWith(`${i + 1}. `))
-    && options.filter(line => line.startsWith('❯ ')).length === 1
+    && options.filter(line => line.startsWith('❯ ')).length === 1 ? options : null
+}
+
+export function claudeRateLimitMenu(pane = '') {
+  return !!claudeLimitOptions(pane)
 }
 
 function decideActivityEdge(prev, pending, next, confirm = 2) {
@@ -65,6 +70,7 @@ export function createAgentStatus({
   getAgent = agentId => getAgents().find(row => row.id === agentId),
   getAdmit,
   getTranscriptEvidence = null,
+  onClaudeUsage = null,
   // What a session is waiting on: open background tasks and a due wakeup
   // (harness-background-work.mjs). Null when the harness has none to report.
   getBackgroundWork = null,
@@ -398,8 +404,23 @@ export function createAgentStatus({
     if (completedQuiet && endsCompleted) presentTenseReady.add(agent.id)
     else presentTenseReady.delete(agent.id)
     const kind = harnessForAgent(agent).kind
+    const menu = kind === 'claude' && claudeLimitOptions(pane)
+    if (kind === 'claude' && facts && onClaudeUsage) {
+      const label = menu
+        ? menu.join('\n').match(/continue automatically at ([^\n]+)/i)?.[1] ?? ''
+        : claudeLimitNotice(pane)
+      // One observation per frame. A waiting pane can outlive its reset,
+      // or another agent on this same account can already be working.
+      if (label !== null && facts.claudeLimit !== label) {
+        const resetsAtMs = claudeLimitReset(label, atMs)
+        if (resetsAtMs > atMs) onClaudeUsage(agent.id, {
+          tmuxSession: agent.tmux_session, sessionId: agent.session_id, atMs, resetsAtMs, estimated: !label,
+        })
+      }
+      facts.claudeLimit = label
+    }
     const ready = paneReadyForInput(kind, pane)
-      || (kind === 'claude' && claudeRateLimitMenu(pane))
+      || !!menu
       || !!completedQuiet
     // The store says when its completed turn ended. Idle began then, not at
     // this scan: after a restart the scan is the first look, and starting the

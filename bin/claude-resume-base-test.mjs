@@ -6,9 +6,12 @@
 // fails permanent before anything spawns.
 
 import assert from 'node:assert/strict'
-import { readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { launchMintProcess } from '../agent-launch/index.mjs'
+import { tokenFileVersion } from '../agent-launch/claude-token-file.mjs'
 
 const SID = '4477355f-52da-4342-9dca-e345fec801db'
 const CONFIGURED_DIR = '/fake/.tlda/configs/app'
@@ -24,7 +27,8 @@ const DEFAULT_BASE = '/fake/.claude/projects'
 // measuring its runner.
 async function withoutInheritedHarnessConfig(run) {
   const saved = {}
-  for (const key of ['CLAUDE_CONFIG_DIR', 'TLDA_AGENT_CONFIG_DIR', 'CODEX_HOME', 'AGENTS_HOME']) {
+  for (const key of ['CLAUDE_CONFIG_DIR', 'TLDA_AGENT_CONFIG_DIR', 'CODEX_HOME', 'AGENTS_HOME',
+    'ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) {
     saved[key] = process.env[key]
     delete process.env[key]
   }
@@ -172,6 +176,37 @@ function launchParams({ found, searched }, overrides = {}) {
   assert.match(error.message, /muse/)
   assert.match(error.message, /claude/)
   assert.equal(spawned(), null)
+}
+
+// A moved login keeps the conversation tree while the process records
+// exactly the credential source selected at resume.
+{
+  const root = mkdtempSync(join(tmpdir(), 'resume-login-'))
+  try {
+    const { params, spawned } = launchParams({
+      found: { kind: 'bundle', agentConfigDir: CONFIGURED_DIR, projectsBase: CONFIGURED_BASE },
+    })
+    const token = join(root, 'selected')
+    writeFileSync(token, 'disposable-login')
+    params.config.accounts = { claude: { default: 'original', values: {
+      original: { configRoot: '/fake/.tlda/configs', token: join(root, 'original') },
+      selected: { configRoot: root, token },
+    } } }
+    params.claudeCenter = 'selected'
+    const result = await withoutInheritedHarnessConfig(() => launchMintProcess(params))
+    assert.match(spawned().cmd, /CLAUDE_CODE_OAUTH_TOKEN='disposable-login'/)
+    assert.equal(result.claude_seat.account, 'selected')
+    assert.equal(result.claude_seat.tokenFileVersion, tokenFileVersion(token))
+    assert.ok(Number.isFinite(result.claude_seat.startedAt))
+    assert.ok(!JSON.stringify(result).includes('disposable-login'))
+    const routed = await withoutInheritedHarnessConfig(() => {
+      process.env.ANTHROPIC_BASE_URL = 'https://example.invalid'
+      return launchMintProcess(params)
+    })
+    assert.equal(routed.claude_seat, null)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 }
 
 console.log('claude-resume-base ok')

@@ -194,8 +194,8 @@ import {
 import { agentCapFromConfig, createAgentCapGate } from '../daemon/agent-cap.mjs'
 import { loadLocallyBoundProjects as loadBoundProjectMetadata } from '../daemon/locally-bound-projects.mjs'
 import { recipeForWake } from '../shared/bot-declaration.mjs'
-import { cachedSeatUsage } from '../agent-launch/availability.mjs'
-import { mintSeatVerdictFrom } from '../daemon/mint-seat-verdict.mjs'
+import { cachedSeatUsage, observeClaudeUsage } from '../agent-launch/availability.mjs'
+import { claudeSessionLogin, mintSeatVerdictFrom } from '../daemon/mint-seat-verdict.mjs'
 const log = createLogger('daemon')
 const recordSourceTiming = createSourceTimingLog(log)
 
@@ -659,6 +659,7 @@ jsonlIngestor = createJsonlIngestor({
   permissionLedger,
   bufferActivity,
   getAdmit: () => admitEvidence,
+  onClaudeUsage,
   onWatcherCaughtUp: agentId => agentStatus?.armAgent?.(agentId),
   bufferHistoricalActivity,
   // Evaluated per backfill batch, long after module evaluation -- the closure
@@ -1502,6 +1503,13 @@ function statusProcessBinding(row) {
   } : null
 }
 
+function onClaudeUsage(agentId, evidence) {
+  const facts = mintStore.getByFleetId(agentId)
+  if (facts?.processState?.daemon_key !== `${MACHINE_ID}:${ACTIVE_ENV}`) return
+  const login = claudeSessionLogin(facts, evidence, _lastGoodDaemon.accounts)
+  if (login) observeClaudeUsage(login, evidence)
+}
+
 const agentStatus = createAgentStatus({
   tmuxArgs: TMUX_ARGS,
   sendMsg,
@@ -1514,6 +1522,7 @@ const agentStatus = createAgentStatus({
   harnessForAgent: harnessRuntime.harnessForAgent,
   isConnected: () => _serverReady && brokerLink.connected,
   statusScanMs: getStatusScanMs(),
+  onClaudeUsage,
   getAdmit: () => admitEvidence,
   // Each harness answers for the store it actually reads. The JSONL ingestor
   // watches Claude sessions only, so asking it about an agy agent returns an

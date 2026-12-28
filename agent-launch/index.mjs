@@ -37,7 +37,7 @@ import * as goose from './harness/goose.mjs'
 import * as muse from './harness/muse.mjs'
 import * as bot from './harness/bot.mjs'
 import { liveIdentityResolverMap } from './live-identity-resolvers.mjs'
-import { assertClaudeCenterModel, claudeAccountLaneDir, defaultClaudeAccountToken, resolveClaudeCenterLaunch } from './claude-center.mjs'
+import { assertClaudeCenterModel, claudeAccountLaneDir, defaultClaudeAccountToken, resolveClaudeCenterLaunch, usesClaudeLogin } from './claude-center.mjs'
 import { randomUUID } from 'node:crypto'
 
 // Whether this launch must DISCOVER its session id after the process starts,
@@ -330,7 +330,7 @@ export function resolveHarnessAgentConfigDir(effectiveDir, requestedKind, { exis
   return candidate
 }
 
-function spawnEnv(params = {}, config = {}, requestedKind = '', { resume = false } = {}) {
+function spawnEnv(params = {}, config = {}, requestedKind = '', { resume = false, onToken } = {}) {
   const env = { ...process.env }
   if (params.activeEnvName) env.TLDA_ENV = params.activeEnvName
   if (params.machineId) env.TLDA_MACHINE_ID = params.machineId
@@ -347,7 +347,7 @@ function spawnEnv(params = {}, config = {}, requestedKind = '', { resume = false
   if (requestedKind === 'claude' && !agentConfigDir) {
     // No lane: the session stays in the default tree, but the account switch,
     // not a token inherited from the launcher's shell, decides who it bills to.
-    const selected = defaultClaudeAccountToken({ accounts: config.accounts })
+    const selected = defaultClaudeAccountToken({ accounts: config.accounts, onToken })
     if (selected) env.CLAUDE_CODE_OAUTH_TOKEN = selected.oauthToken
   }
   if (agentConfigDir) {
@@ -358,7 +358,7 @@ function spawnEnv(params = {}, config = {}, requestedKind = '', { resume = false
     let effectiveDir = agentConfigDir
     if (requestedKind === 'claude') {
       delete env.CLAUDE_CODE_OAUTH_TOKEN
-      const center = resolveClaudeCenterLaunch({ agentConfigDir, resume, center: params.claudeCenter, accounts: config.accounts })
+      const center = resolveClaudeCenterLaunch({ agentConfigDir, resume, center: params.claudeCenter, accounts: config.accounts, onToken })
       if (center) {
         effectiveDir = center.agentConfigDir
         env.CLAUDE_CODE_OAUTH_TOKEN = center.oauthToken
@@ -768,6 +768,9 @@ export async function launchMintProcess(params) {
     tmuxSession,
     daemonKey,
   })
+  // A wake may bill a different account while keeping the same transcript.
+  // Record the version actually read for this process, including lane-less launches.
+  let claudeSeat = null
   const { cmd, sendKeys, cleanupCommand } = await buildCommand({
     requestedKind,
     adapter,
@@ -794,7 +797,14 @@ export async function launchMintProcess(params) {
     enforceFence: !!params.enforceFence,
     harnessOptions: launchPolicy.harnessOptions,
     config: launchConfig,
-    env: spawnEnv(params, launchConfig, requestedKind, { resume: !!resumeId }),
+    env: spawnEnv(params, launchConfig, requestedKind, {
+      resume: !!resumeId,
+      onToken: identity => {
+        if (identity && usesClaudeLogin({ id: model, harnessOptions: launchPolicy.harnessOptions })) {
+          claudeSeat = { ...identity, startedAt: Date.now() }
+        }
+      },
+    }),
     // Same rule as the wake path below: the caller wins field by field, and the
     // declaration supplies what it did not say. A fresh mint that passes a script
     // and no env used to reach the bot with neither.
@@ -864,6 +874,7 @@ export async function launchMintProcess(params) {
     // provenance — observed under `session_id`, emission under
     // `provisional_session_id` — so the join gate never reads the emission.
     session_id: requestedKind === 'bot' ? (resumeId || mintId) : (resumeObserved ? resumeId : null),
+    ...(requestedKind === 'claude' ? { claude_seat: claudeSeat } : {}),
     ...(requestedKind !== 'bot' && !resumeObserved && (resumeId || freshSessionId)
       ? { provisional_session_id: resumeId || freshSessionId }
       : {}),

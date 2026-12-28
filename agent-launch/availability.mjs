@@ -16,7 +16,12 @@ const DEFAULT_USAGE_CACHE_PATH = path.join(
   process.env.TLDA_CONFIG_DIR || path.join(os.homedir(), '.config', 'tlda'),
   'seat-usage-cache.json',
 )
-const seatUsage = createSeatUsageCache({ persistPath: DEFAULT_USAGE_CACHE_PATH })
+const seatUsage = createSeatUsageCache({
+  persistPath: DEFAULT_USAGE_CACHE_PATH,
+  getClaudeAccounts: () => readDaemonConfig().accounts,
+})
+
+export const observeClaudeUsage = seatUsage.observeClaude
 
 const execFileP = promisify(execFile)
 const DEFAULT_TIMEOUT_MS = 2500
@@ -274,8 +279,8 @@ export async function probeSpawnAvailability({ cwd = null, env = process.env, no
     },
   }
   if (usage) {
-    const seats = await (deps.usageCache || seatUsage)(() => (deps.collectSeatUsage || collectSeatUsage)({
-      config, env, museConfigHome, musePath, agyPath,
+    const seats = await (deps.usageCache || seatUsage)(previous => (deps.collectSeatUsage || collectSeatUsage)({
+      config, env, museConfigHome, musePath, agyPath, previous,
       installed: { claude: !!claudePath, codex: !!codexPath, agy: !!agyPath, muse: !!musePath },
       deps: { run: runner.run },
     }), { waitMs: usageWaitMs })

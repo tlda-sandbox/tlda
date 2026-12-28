@@ -448,6 +448,7 @@ export function createJsonlIngestor({
   museSessionsRoot = path.join(os.homedir(), '.local', 'share', 'muse', 'sessions'),
   museSessionIndexPath = path.join(os.homedir(), '.local', 'share', 'muse', 'session-index.db'),
   getAdmit = null,
+  onClaudeUsage = null,
   onWatcherCaughtUp = null,
   // Walk backpressure: the child is stop-and-wait (one job-batch per job-ack),
   // so delaying the ack pauses the history walk without any child change. When
@@ -1942,6 +1943,13 @@ export function createJsonlIngestor({
         // verdicts from yesterday's turns (record-ts staleness at admission
         // is the backstop, this skip is the gate).
         if (pw.catchupUntilOffset != null || !pw.statusLive || pw.nativeSubagent) continue
+        if (output.type === 'claudeStatus' && output.facts?.claudeUsage) {
+          if (pw.desiredLive && Number.isSafeInteger(output.recordKey)) {
+            onClaudeUsage?.(agentId, { ...output.facts.claudeUsage, sessionId: pw.sessionId })
+          }
+          // A standalone quota event says nothing about the current activity.
+          if (!output.facts.turn && !output.facts.work) continue
+        }
         const admit = typeof getAdmit === 'function' ? getAdmit() : null
         if (typeof admit !== 'function') continue
         const envelope = harnessFactsToEnvelope(output.facts, agentId)

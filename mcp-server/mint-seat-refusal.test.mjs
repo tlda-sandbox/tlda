@@ -25,7 +25,7 @@ writeFileSync(join(CONFIG_DIR_FIXTURE, 'daemon.yaml'), [
 
 const { __setFleetTransportForTest, handleFleetTool } = await import('./fleet-tools.mjs')
 
-function stub({ verdict }) {
+function stub({ verdict, seats = [] }) {
   const spawns = []
   const asked = []
   __setFleetTransportForTest({
@@ -42,7 +42,7 @@ function stub({ verdict }) {
     asked.push(Object.fromEntries(u.searchParams))
     const force = u.searchParams.get('force') === '1'
     const v = typeof verdict === 'function' ? verdict(force) : verdict
-    return { ok: true, status: 200, json: async () => ({ ok: true, machine_id: 'mini', seats: [], mint: { seat: { harness: 'codex', account: null }, verdict: v } }) }
+    return { ok: true, status: 200, json: async () => ({ ok: true, machine_id: 'mini', seats, mint: { seat: { harness: 'codex', account: null }, verdict: v } }) }
   }
   return { spawns, asked }
 }
@@ -53,11 +53,17 @@ const exhausted = force => (force
 const text = result => result.content.map(c => c.text).join('\n')
 
 test('exhausted, no force: refused with the numbers and reset, and nothing is minted', async () => {
-  const { spawns, asked } = stub({ verdict: exhausted })
+  const { spawns, asked } = stub({ verdict: exhausted, seats: [
+    { harness: 'claude', account: 'team', status: 'ok', windows: [{ name: '5h', usedPercent: 28 }] },
+    { harness: 'agy', status: 'unknown', reason: 'no usage reading' },
+  ] })
   const result = await handleFleetTool('delegate', { mint: { name: 'x' }, message: 'work' })
   assert.equal(result.isError, true)
   assert.match(text(result), /^mint refused: gpt-6's seat is exhausted \(5h 100% used; exhausted · resets in 1h\)\..*`force: true` in `mint`/)
   assert.equal(spawns.length, 0)
+  assert.match(text(result), /claude account team: 5h 72% left/)
+  assert.match(text(result), /agy: usage unknown/)
+  assert.equal(asked.length, 1, 'refusal lists the seats already held')
   assert.equal(asked[0].force, undefined)
 })
 

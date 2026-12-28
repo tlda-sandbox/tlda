@@ -9,16 +9,60 @@ const id = value => typeof value === 'string' && value.length > 0 && value.lengt
 // turn, so no turn closed and no Claude agent could be confirmed idle.
 const METADATA_TYPES = new Set(['attachment', 'api-request', 'api-request-blob', 'api-request-shape', 'last-prompt',
   'ai-title', 'mode', 'permission-mode', 'atis-latch', 'tools-used', 'cost-state', 'file-history-delta',
-  'file-history-snapshot', 'data-flow-records', 'data-flow-incomplete', 'derived-from'])
+  'file-history-snapshot', 'data-flow-records', 'data-flow-incomplete', 'derived-from', 'rate_limit', 'rate_limit_event'])
 // The record types that carry turn meaning. Any other type is one a newer
 // Claude Code added: it is read as bookkeeping, like those above, and counted
 // in state.unrecognized so its reader can report it. Reading it as unknown
 // instead stopped every Claude turn from closing when 2.1.330 added three.
 const TURN_TYPES = new Set(['assistant', 'user', 'system', 'queue-operation'])
 
+// Interpret wall-clock labels in the same local time as Claude Code. Use
+// the record's clock, so replaying a late observation cannot extend a limit.
+export function claudeLimitReset(value, atMs) {
+  const text = String(value ?? '').trim()
+  if (!text) return atMs + 10 * 60_000
+  if (/^\d{10}(?:\d{3})?$/.test(text)) return Number(text) * (text.length === 10 ? 1000 : 1)
+  if (/^\d{4}-\d\d-\d\dT/.test(text)) return Date.parse(text)
+  const match = /^(?:([a-z]{3,9})\s+(\d{1,2})(?:,?\s+(\d{4}))?\s+at\s+)?(\d{1,2})(?::([0-5]\d))?\s*([ap]m)(?:\s+\([^)]+\))?$/i.exec(text)
+  if (!match || +match[4] < 1 || +match[4] > 12) return null
+  const [, month, day, year, hour, minute, period] = match
+  const local = new Date(atMs)
+  if (month) {
+    const index = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(month.slice(0, 3).toLowerCase())
+    if (index < 0) return null
+    const rollover = !year && local.getMonth() === 11 && index === 0
+    local.setFullYear(year ? +year : local.getFullYear() + Number(rollover), index, +day)
+    if (local.getMonth() !== index) return null
+  }
+  local.setHours(+hour % 12 + (/pm/i.test(period) ? 12 : 0), Number(minute || 0), 0, 0)
+  // A clock-only reset can span midnight. A just-expired label left on
+  // screen must not turn into another full day of exhaustion.
+  if (!month && atMs - local.getTime() > 12 * 3_600_000) local.setDate(local.getDate() + 1)
+  return local.getTime()
+}
+
+function resetField(value) {
+  return value?.resetsAtMs ?? value?.resetsAt ?? value?.resets_at ?? value?.resetAt ?? value?.reset_at ?? value?.reset_time
+}
+
+function rateLimit(record) {
+  const info = record.rate_limit_info || record.rate_limit || record
+  if (record.type === 'rate_limit' || record.type === 'rate_limit_event') {
+    if ((record.type === 'rate_limit_event' || info.status) && info.status !== 'rejected') return null
+  } else if (record.type !== 'assistant' || !(record.error === 'rate_limit' || record.error?.type === 'rate_limit'
+    || record.apiError === 'usage_limit_reached' || record.message?.type === 'rate_limit')) return null
+  const content = record.message?.content
+  const text = Array.isArray(content) ? content.map(b => b?.text).join(' ') : String(content || record.error?.message || record.message || '')
+  const reset = resetField(info) ?? resetField(record) ?? resetField(record.error) ?? resetField(record.message)
+    ?? text.match(/\bresets?\b\s*(?:at\s+|:\s*)?([^·\n]*)/i)?.[1]
+  const atMs = Date.parse(record.timestamp)
+  const resetsAtMs = claudeLimitReset(reset, atMs)
+  return Number.isFinite(atMs) && resetsAtMs > atMs ? { atMs, resetsAtMs, ...(!reset ? { estimated: true } : {}) } : null
+}
+
 export function createClaudeStatusState() {
   return { sessionId: null, turnId: null, records: new Set(), tools: new Set(), correlated: false,
-    ended: false, errored: false, hookOK: true, queue: [], queueUnknown: false, idleCompaction: null, awaited: new Set(),
+    ended: false, errored: false, apiSuccess: false, hookOK: true, queue: [], queueUnknown: false, idleCompaction: null, awaited: new Set(),
     unrecognized: new Map() }
 }
 
@@ -29,6 +73,12 @@ export function extractClaudeStatusFacts(record, state, sessionId) {
   if (record.type === 'file-history-delta' || record.type === 'file-history-snapshot') return null
   if (record.sessionId !== sessionId) return { ts: record.timestamp, turn: 'unknown' }
   if (state.sessionId !== sessionId) Object.assign(state, createClaudeStatusState(), { sessionId, unrecognized: state.unrecognized })
+  const limit = rateLimit(record)
+  const facts = turnFacts(record, state)
+  return limit ? { ts: record.timestamp, ...facts, claudeUsage: limit } : facts
+}
+
+function turnFacts(record, state) {
   const unrecognized = !TURN_TYPES.has(record.type) && !METADATA_TYPES.has(record.type)
   if (unrecognized) state.unrecognized.set(String(record.type), (state.unrecognized.get(String(record.type)) || 0) + 1)
   const base = { ts: record.timestamp, turnId: state.turnId }
@@ -102,6 +152,7 @@ export function extractClaudeStatusFacts(record, state, sessionId) {
     state.correlated = true
     state.ended = false
     state.errored = false
+    state.apiSuccess = false
     state.hookOK = true
     if (state.queue.length === 0) state.queueUnknown = false
     return { ts: record.timestamp, turnId: record.uuid, turn: 'open', pendingInput: state.queue.length > 0 || state.queueUnknown }
@@ -149,6 +200,8 @@ export function extractClaudeStatusFacts(record, state, sessionId) {
     if (apiErrorFinal) state.errored = true
     else if (final) state.errored = false
     state.ended = final && opened.length === 0
+    state.apiSuccess = state.ended && !apiErrorFinal && !record.apiError && record.message?.model !== '<synthetic>'
+      && record.message?.type !== 'rate_limit'
     return { ...base, openedToolIds: opened, work: true }
   }
   if (record.type === 'system' && record.subtype === 'stop_hook_summary') {
@@ -160,11 +213,13 @@ export function extractClaudeStatusFacts(record, state, sessionId) {
     const complete = state.correlated && state.ended && state.hookOK && state.tools.size === 0
       && state.queue.length === 0 && !state.queueUnknown && state.awaited.size === 0 && id(record.uuid)
     const outcome = complete && state.errored ? 'error' : undefined
+    const success = complete && !outcome && state.apiSuccess
     state.turnId = null
     state.records.clear()
     state.awaited.clear()
     state.errored = false
-    return { ...base, turn: complete ? 'close' : 'unknown', ...(outcome ? { outcome } : {}) }
+    return { ...base, turn: complete ? 'close' : 'unknown', ...(outcome ? { outcome } : {}),
+      ...(success ? { claudeUsage: { atMs: Date.parse(record.timestamp), success: true } } : {}) }
   }
   // These records carry transcript metadata, not an idle verdict. Their UUID
   // ancestry still participates in correlation above.
