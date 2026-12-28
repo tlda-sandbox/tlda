@@ -77,6 +77,25 @@
 .edits-col__text--new strong { background: color-mix(in srgb, var(--green) 26%, transparent); }
 .tl-theme__dark .edits-col__text--was strong { background: color-mix(in srgb, var(--red) 34%, transparent); }
 .tl-theme__dark .edits-col__text--new strong { background: color-mix(in srgb, var(--green) 34%, transparent); }
+.edits-col__text s {
+  color: var(--text-dim);
+  text-decoration: line-through;
+  background: color-mix(in srgb, var(--red) 18%, transparent);
+  border-radius: 3px;
+  padding: 0 2px;
+  margin: 0 -2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.tl-theme__dark .edits-col__text s { background: color-mix(in srgb, var(--red) 26%, transparent); }
+.edits-col__text s .katex-html > .base::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  border-top: 1px solid currentColor;
+  pointer-events: none;
+}
 
 .edits-col__act {
   position: absolute;
@@ -225,7 +244,8 @@
   overflow-x: hidden;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 10px 14px calc(14px + env(safe-area-inset-bottom));
+  /* Reserve space below the last item so the floating History/mode bar stays clear of sheet text. */
+  padding: 10px 14px calc(128px + env(safe-area-inset-bottom));
 }
 .edits-col--sheet .edits-col__place { position: static; margin-bottom: 14px; }
 .edits-col--sheet .edits-col__slot,

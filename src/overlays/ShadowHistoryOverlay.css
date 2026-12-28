@@ -24,6 +24,12 @@
 .shadow-scrubber-container.active {
   opacity: 0.85;
 }
+@media (max-width: 639px) {
+  /* Stay above the narrow-screen Edits bottom sheet so mode and column controls remain reachable. */
+  .shadow-scrubber-container {
+    z-index: calc(var(--tlda-z-canvas-overlay, 8300) + 1);
+  }
+}
 
 /* The scrubber bar itself */
 .shadow-scrubber-bar {
