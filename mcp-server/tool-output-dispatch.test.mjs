@@ -65,6 +65,8 @@ globalThis.fetch = async url => {
   const pathname = new URL(url).pathname
   if (pathname === '/api/fleet-table') return Response.json({ agents: [], totals: { awake: 0, hibernating: 0, dead: 0, total: 0 } })
   if (pathname === '/api/projects/paper/source/paper.md') return new Response(event.text)
+  if (pathname === '/api/projects/paper/passage-options') return Response.json({ slots: [{ slot_id: 'bed' }] })
+  if (pathname === '/api/projects/paper/passage-options/bed/rank') return Response.json({ ordered_option_ids: ['live'] })
   if (pathname === '/api/fleet/viewing') return Response.json({ doc: 'paper', sourceFiles: ['paper.md'] })
   if (pathname === '/api/capture-pane') return Response.json({ pane: event.text })
   if (pathname === '/api/health') return Response.json({ machines: [] })
@@ -145,6 +147,8 @@ const toolCases = [
   ['login', {}], ['chat', { amend_id: 12, message: 'Accepted' }],
   ['rehearse', { action: 'status', rehearsalId: 'deck-1' }], ['attend', { action: 'status', attendanceId: 'deck-1-att-1' }],
   ['compare', { project: 'paper', file: 'paper.md', before: 'Accepted', after: 'Agreed', edited: false, why: 'Plainer.' }],
+  ['list_options', { project: 'paper', slot_id: 'bed' }],
+  ['rank_options', { project: 'paper', slot_id: 'bed', ranking: ['live'] }],
   ['region_transfer', { source_file: path.join(dir, 'source.md'), source_start_line: 1, source_end_line: 1, target_file: path.join(dir, 'target.md'), target_start_line: 1, target_end_line: 1, expected: 'before' }],
 ]
 test('overview resolves the requested build and still defaults to the current build', async () => {

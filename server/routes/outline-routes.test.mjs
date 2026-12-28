@@ -66,8 +66,8 @@ async function withApp(fn, files = { 'main.tex': TEX }) {
     await initProjectStore(join(root, 'projects'))
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
     const base = `http://127.0.0.1:${server.address().port}/api/projects`
-    const created = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'paper', mainFile: 'main.tex', format: 'svg' }) })
-    assert.equal(created.status, 201)
+    const created = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'paper', documentRoots: ['main.tex'] }) })
+    assert.equal(created.status, 201, await created.clone().text())
     const git = await (await sourceLifecycleStore('paper')).gitRepository()
     const first = await git.acceptRevision({ project: 'paper', files: Object.entries(files).map(([path, content]) => ({ path, content })) })
     await git.advanceHead('paper', first, null)
@@ -469,4 +469,28 @@ test('a CRLF source: the sentences are exact, and applying the second writes exa
     assert.equal(applied.status, 202, JSON.stringify(applied.body))
     assert.equal(await accepted(), CRLF_PAPER.replace(CRLF_S2, 'A replacement sentence.'))
   }, { 'main.tex': CRLF_PAPER })
+})
+
+test('one version of a passage goes into the file, comes back out, and never overwrites a later edit', async () => {
+  await withApp(async ({ call, head, accepted, submitted, first }) => {
+    const was = 'We now bound the error term.', next = 'We bound the error.'
+    const used = await call('POST', '/passage', { file: 'main.tex', passage: was, next })
+    assert.equal(used.status, 202, JSON.stringify(used.body))
+    assert.equal(used.body.written, true)
+    assert.equal(used.body.line, 4)
+    assert.deepEqual(submitted, [{ project: 'paper', expectedRevision: first, path: 'main.tex' }])
+    assert.equal(await accepted(), TEX.replace(was, next))
+
+    // A second tap on the same version, or one from a message that is now out of date.
+    const after = await head()
+    const stale = await call('POST', '/passage', { file: 'main.tex', passage: was, next: 'Something else.' })
+    assert.equal(stale.status, 409)
+    assert.deepEqual(stale.body, { written: false, error: 'This passage has changed since. Nothing was written.' })
+    assert.equal(await head(), after)
+
+    const back = await call('POST', '/passage', { file: 'main.tex', passage: next, next: was })
+    assert.equal(back.body.written, true)
+    assert.equal(await accepted(), TEX)
+    assert.equal((await call('POST', '/passage', { file: 'main.tex', passage: was })).status, 400)
+  })
 })

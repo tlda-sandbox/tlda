@@ -17,6 +17,8 @@
 
 import { Router } from 'express'
 import { overlaySvgProblem } from '../../shared/overlay-svg.mjs'
+import { reversibleSpan } from '../../shared/compare-text.mjs'
+import { passageOptionsRouter, persistOptions, prepareSelection } from './passage-options.mjs'
 import { isLockedSourceCardRetarget } from '../../shared/document-shape-schemas.mjs'
 import { describeSilent, firstAnsweringViewer, mostRecentConnection, VIEWER_PING_WAIT_MS } from '../lib/viewer-capture-target.mjs'
 import { execFile } from 'child_process'
@@ -3047,6 +3049,43 @@ async function submitOpenedFile(req, name, path, content, expectedRevision, edit
     files: [{ path, content, encoding: 'utf8' }], expectedRevision, ...(editedBy && { editedBy }),
   }, { restoredProse })
 }
+
+router.use(passageOptionsRouter({ requireRead, requireOperatorWrite }))
+
+// Puts one version of a passage in the paper: `passage` as the file has it,
+// and `next` to go there. Only that passage changes. When it is no longer in
+// the file as given, somebody has edited it since, and nothing is written.
+router.post('/:name/passage', requireOperatorWrite, (req, res) => serializeProjectStoreOperation(req.params.name, async () => {
+  const { name } = req.params
+  const { file, passage, next, editedBy } = req.body || {}
+  if ([file, passage, next].some(value => typeof value !== 'string') || !passage.trim() || !file || /[\r\n\0]/.test(file)) {
+    return res.status(400).json({ error: 'file, passage and next are required', written: false })
+  }
+  try {
+    const head = await (await (await sourceLifecycleStore(name)).gitRepository()).head(name)
+    if (!head) return res.status(404).json({ error: `${name} has no accepted source`, written: false })
+    try { validateSourceFilePath(name, file) } catch (e) { return res.status(400).json({ error: e.message, written: false }) }
+    const text = await readAcceptedText(name, head, file)
+    const replaced = reversibleSpan(text, passage, next, file)
+    if (replaced.error === 'empty') return res.status(400).json({ written: false, error: 'No words would remain to locate this passage for undo.' })
+    if (replaced.error) {
+      return res.status(409).json({ written: false, error: replaced.error === 'repeated'
+        ? 'This passage is in the file more than once.' : 'This passage has changed since. Nothing was written.' })
+    }
+    const { slots, slot } = await prepareSelection(name, text, head, req.body, replaced)
+    const submitted = await submitOpenedFile(req, name, file, replaced.text, head, editedBy)
+    const written = submitted.status < 300 && submitted.body?.ok === true
+    if (written) {
+      try { await persistOptions(name, slots, slot, 'apply') }
+      catch (error) {
+        return res.status(500).json({ written, revision: submitted.body.revision, error: 'Source written, but saving the displaced passage failed: ' + error.message })
+      }
+    }
+    return res.status(submitted.status).json({ ...submitted.body, line: replaced.line, slot_id: slot.slot_id, written })
+  } catch (error) {
+    return res.status(error.status || 500).json({ error: error.message, written: false })
+  }
+}))
 
 // The outline of one accepted source file. A .tex outline is an editable
 // draft; a .md or .qmd outline is the same view of the file, read-only.

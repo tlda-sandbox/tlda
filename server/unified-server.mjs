@@ -7892,6 +7892,7 @@ app.use('/docs', async (req, res, next) => {
 // ---------- API routes ----------
 
 app.locals.fleetStore = fleetStore
+app.locals.sendPassageCritique = payload => dispatchInternalChat(payload)
 app.locals.humanPresence = humanPresence
 app.locals.sendFleetPush = sendFleetPush
 app.locals.sendDaemonEphemeral = sendDaemonEphemeral

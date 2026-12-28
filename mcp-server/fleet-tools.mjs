@@ -25,7 +25,7 @@ import { formatMessage, formatActivity, formatAnnotationRef } from './format-ann
 import { displayZoneOptions } from '../shared/display-time.mjs';
 import { loadServerConfig } from '../shared/config.mjs';
 import { formatViewingHint } from './viewing-hint.mjs';
-import { comparisonMessage, findPassage, placeInVersions, printedNames } from '../shared/compare-text.mjs';
+import { comparisonMessage, findPassage, passageSpan, placeInVersions, printedNames } from '../shared/compare-text.mjs';
 import { parseTimestamp } from './lib/parse-timestamp.mjs';
 import { missingLocalReferences, processMessageText } from '../shared/message-processing.mjs';
 import { announcePageTop, announcePageBottom } from '../shared/pagination-announce.mjs';
@@ -533,7 +533,7 @@ const _fleetTransportRecoveredAgents = new Set();
 const WS_REQUEST_IDLE_MS = 45_000;
 
 const ENV_SCOPED_TOOL_NAMES = new Set([
-  'delegate', 'chat', 'compare',
+  'delegate', 'chat', 'compare', 'list_options', 'rank_options',
   'tasks', 'terminal', 'inbox', 'configuration',
   'label', 'lifecycle',
   'search', 'thread', 'interrupt', 'roster', 'viewer',
@@ -2200,7 +2200,7 @@ export function getFleetTools() {
     {
       name: 'compare',
       mutates: 'yes',
-      description: 'Show someone a change to the text of a paper or document, next to what it is being compared with. It does not ask permission: if you were asked for an edit, make the edit, then call this with edited: true. Use edited: false only when the person is still choosing the wording and asked to see it first. They get one message with that place in the version they have open in History, then before the change, then after, each labelled. The app reads those from the files, so do not paste or describe the comparison yourself. It changes no file. Returns the message.',
+      description: 'Register an option in Edits and show the reader one message comparing all their open History versions, before and after. For a requested edit, make the edit first and call with edited: true. Use edited: false when showing proposed wording first. The app reads the versions from the files. This tool leaves source unchanged and returns the message.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -2214,6 +2214,33 @@ export function getFleetTools() {
         },
         required: ['project', 'file', 'before', 'after', 'edited', 'why'],
         additionalProperties: false,
+      },
+    },
+    {
+      name: 'list_options',
+      mutates: 'no',
+      description: 'Read verbatim passage options, neighboring sentences, attribution and rankings in document order. Use slot_id and option_id from this result to rank options.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          project: { type: 'string' }, file: { type: 'string' }, slot_id: { type: 'string' },
+          include_superseded: { type: 'boolean', description: 'Include older proposals from the same author.' },
+        },
+        required: ['project'], additionalProperties: false,
+      },
+    },
+    {
+      name: 'rank_options',
+      mutates: 'yes',
+      description: 'Record or replace your own ranking for a passage. List option IDs best first. A single choice or partial ranking is fine. Returns the updated order.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          project: { type: 'string' }, slot_id: { type: 'string' },
+          ranking: { type: 'array', items: { type: 'string' }, minItems: 1, uniqueItems: true },
+          note: { type: 'string', maxLength: 120 },
+        },
+        required: ['project', 'slot_id', 'ranking'], additionalProperties: false,
       },
     },
     {
@@ -3623,20 +3650,44 @@ function shouldSkipNativeChildLookup(name) {
 const EDIT_ARRIVES_MS = 20_000;
 const REVISIONS_BACK = 40;
 
-/** The message for `compare`: the place in the version the reader has open, then before the change, then after. */
+async function passageCaller() {
+  const id = activeAgentId();
+  if (!id) throw new Error('Not logged in. Call login() first.');
+  const agent = await resolveAgent(id);
+  if (agent?.id !== id) throw new Error(`Fleet could not identify the caller ${id}.`);
+  return { id, name: agent.friendly_name || id };
+}
+
+const passageHeaders = _tldaToken ? { Authorization: `Bearer ${_tldaToken}` } : {};
+
+async function passageRequest(project, suffix, body) {
+  const url = `${TLDA_SERVER}/api/projects/${encodeURIComponent(project)}/passage-options${suffix}`;
+  const res = await fleetFetch(url, {
+    headers: { ...passageHeaders, ...(body && { 'Content-Type': 'application/json' }) },
+    ...(body && { method: 'POST', body: JSON.stringify(body) }),
+  });
+  const result = await res.json();
+  if (!res.ok) throw new Error(result.error || `Passage options returned HTTP ${res.status} for ${project}`);
+  return result;
+}
+
+/** Read the open versions and register exactly the revision compared. */
 async function comparisonWithOpenVersions({ project, file, before, after, edited, why, to }) {
   const api = `${TLDA_SERVER}/api/projects/${encodeURIComponent(project)}`;
   const source = `${api}/source/${encodeURIComponent(file)}`;
+  const get = url => fleetFetch(url, { headers: passageHeaders });
   const read = async (url, what) => {
-    const res = await fleetFetch(url);
+    const res = await get(url);
     if (!res.ok) throw new Error(`${what}: ${(await res.json().catch(() => null))?.error || res.status}`);
     return res;
   };
   const wanted = edited ? after : before;
   const giveUp = Date.now() + (edited ? EDIT_ARRIVES_MS : 0);
-  let current, range;
+  let current, range, revision;
   for (;;) {
-    current = await (await read(source, `${file} in ${project} could not be read`)).text();
+    const response = await read(source, `${file} in ${project} could not be read`);
+    revision = response.headers.get('X-TLDA-Source-Revision');
+    current = await response.text();
     range = findPassage(current, wanted, file);
     if (range.error !== 'missing' || Date.now() >= giveUp) break;
     await new Promise(resolve => setTimeout(resolve, 2000));
@@ -3650,39 +3701,49 @@ async function comparisonWithOpenVersions({ project, file, before, after, edited
 
   const versions = [];
   const viewing = await (await read(`${TLDA_FLEET_SERVER}/api/fleet/viewing?user=${encodeURIComponent(to)}`, `what ${to} has open could not be read`)).json();
-  const openVersion = viewing.doc === project ? viewing.compareRef : null;
-  if (openVersion) {
-    const version = openVersion;
+  const refs = Array.isArray(viewing.compareRefs) && viewing.compareRefs.length ? viewing.compareRefs : [viewing.compareRef];
+  const openVersions = viewing.doc === project ? [...new Set(refs.filter(Boolean))] : [];
+  if (openVersions.length) {
     // A version is known by its date; the names people and Git tags gave it are extra.
-    const extra = path => fleetFetch(`${api}/history/${path}`).then(res => res.json()).catch(() => ({}));
-    const [res, { names = [] }, { tags = [] }] = await Promise.all([
-      fleetFetch(`${api}/history/shadow/source?version=${encodeURIComponent(version)}&file=${encodeURIComponent(file)}`), extra('version-index'), extra('checkout-tags')]);
-    const body = await res.json().catch(() => ({}));
-    const called = [...new Set([...names, ...tags.filter(tag => tag.named && tag.hash)].filter(({ hash }) => hash.startsWith(version)).map(({ name }) => name))];
-    const date = body.timestamp && new Date(body.timestamp).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...displayZoneOptions() });
-    const label = `${called.map(name => `${name}, `).join('') || 'Version '}${date ? `from ${date}` : version} (open in History)`;
-    versions.push(res.ok ? { name: label, text: body.content } : { name: label, missing: `${file} could not be read in that version.` });
+    const extra = path => get(`${api}/history/${path}`).then(res => res.json()).catch(() => ({}));
+    const [{ names = [] }, { tags = [] }] = await Promise.all([extra('version-index'), extra('checkout-tags')]);
+    for (const version of openVersions) {
+      const res = await get(`${api}/history/shadow/source?version=${encodeURIComponent(version)}&file=${encodeURIComponent(file)}`);
+      const body = await res.json().catch(() => ({}));
+      const called = [...new Set([...names, ...tags.filter(tag => tag.named && tag.hash)].filter(({ hash }) => hash.startsWith(version)).map(({ name }) => name))];
+      const date = body.timestamp && new Date(body.timestamp).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...displayZoneOptions() });
+      let label = `${called.map(name => `${name}, `).join('') || 'Version '}${date ? `from ${date}` : version} (open in History)`;
+      if (versions.some(v => v.name === label)) label += ' ' + version.slice(0, 7);
+      versions.push(res.ok ? { name: label, text: body.content } : { name: label, missing: `${file} could not be read in that version.` });
+    }
   }
   if (edited) {
     // What it said before comes from the paper's own history, not from the caller.
     const { versions: revisions } = await (await read(`${api}/history/source-revisions?limit=${REVISIONS_BACK}`, 'the earlier text could not be read')).json();
     let old = null;
     for (const { hash } of revisions) {
-      const res = await fleetFetch(`${source}?revision=${encodeURIComponent(hash)}`);
+      const res = await get(`${source}?revision=${encodeURIComponent(hash)}`);
       const text = res.ok ? await res.text() : '';
-      if (text !== current && !findPassage(text, before, file).error) { old = text; break; }
+      const prior = findPassage(text, before, file);
+      if (text !== current && !prior.error) {
+        old = text;
+        before = passageSpan(text, prior, file).source;
+        break;
+      }
     }
     if (old === null) throw new Error(`\`before\` is not in any of the last ${revisions.length} versions of ${file}. Copy the text your edit replaced.`);
     versions.push({ name: 'Before this edit', text: old });
   }
   // Citations and references as the paper prints them, and as the open version
   // did for what only it cites. Without a build they show as their keys.
-  const { targets } = await fleetFetch(api).then(res => res.json()).catch(() => ({}));
+  const { targets } = await get(api).then(res => res.json()).catch(() => ({}));
   const built = async (folder, suffix, as) => (await Promise.all((targets || []).map(({ texBase }) =>
-    fleetFetch(`${TLDA_SERVER}/docs/${encodeURIComponent(project)}/${folder}${encodeURIComponent(texBase)}${suffix}`).then(res => res.ok ? res[as]() : null).catch(() => null)))).filter(Boolean);
+    get(`${TLDA_SERVER}/docs/${encodeURIComponent(project)}/${folder}${encodeURIComponent(texBase)}${suffix}`).then(res => res.ok ? res[as]() : null).catch(() => null)))).filter(Boolean);
   const [bibliographies, older, labelMaps] = !/\.tex$/i.test(file) ? [[], [], []] : await Promise.all([built('', '.bbl', 'text'),
-    openVersion ? built(`history/shadow-${encodeURIComponent(openVersion.slice(0, 7))}/`, '.bbl', 'text') : [], built('', '-theorem-map.json', 'json')]);
+    Promise.all(openVersions.map(ref => built(`history/shadow-${encodeURIComponent(ref.slice(0, 7))}/`, '.bbl', 'text'))).then(rows => rows.flat()), built('', '-theorem-map.json', 'json')]);
   const place = placeInVersions(current, range, versions, file);
+  const caller = await passageCaller();
+  await passageRequest(project, '', { file, before, after, edited, why, base_revision: revision, author: caller.id, author_name: caller.name });
   return comparisonMessage({ file, line: range.line, why, versions: place.versions, now: place.now, names: printedNames([...bibliographies, ...older], labelMaps),
     ...(edited ? {} : { option: [place.lead, after.trim(), place.tail].filter(Boolean).join(' ') }) });
 }
@@ -4283,6 +4344,27 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       return { content: [{ type: 'text', text: `Dismissed ${names}. The block is lifted; you can proceed. (Logged for Skip with your reason.)` }] };
     } catch (e) {
       return { content: [{ type: 'text', text: `Dismiss failed: ${e.message}` }], isError: true };
+    }
+  }
+
+  if (name === 'list_options' || name === 'rank_options') {
+    try {
+      let result;
+      if (name === 'list_options') {
+        const query = new URLSearchParams();
+        if (args.file) query.set('file', args.file);
+        if (args.include_superseded) query.set('includeSuperseded', '1');
+        result = await passageRequest(args.project, '?' + query);
+        if (args.slot_id) result.slots = result.slots.filter(slot => slot.slot_id === args.slot_id);
+      } else {
+        const caller = await passageCaller();
+        result = await passageRequest(args.project, '/' + encodeURIComponent(args.slot_id) + '/rank', {
+          voter_id: caller.id, voter_name: caller.name, ranking: args.ranking, note: args.note,
+        });
+      }
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    } catch (e) {
+      return { content: [{ type: 'text', text: `${name} failed: ${e.message}` }], isError: true };
     }
   }
 

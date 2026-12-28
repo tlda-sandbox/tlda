@@ -41,6 +41,45 @@ export function findPassage(text, passage, file) {
 
 const slice = (text, all, start, end) => start < end ? text.slice(all[start].start, all[end - 1].end) : ''
 
+/** Widen a candidate by copying the exact intervening source, including line breaks. */
+export function passageSpan(text, range, file) {
+  const all = words(text, file)
+  const start = all[range.start].start, end = all[range.end - 1].end
+  return {
+    offset: start,
+    source: text.slice(start, end),
+    line: text.slice(0, start).split('\n').length,
+    widen(inner, replacement) {
+      return text.slice(start, all[inner.start].start) + replacement + text.slice(all[inner.end - 1].end, end)
+    },
+  }
+}
+
+/** Keep the splice visible, including any fragment of a sentence cut by the range. */
+export function surroundingSentences(text, range, file, count = 1) {
+  const all = words(text, file)
+  if (!count || !all[range.start] || !all[range.end - 1]) return { before: '', after: '' }
+  const boundary = i => {
+    const gap = text.slice(all[i - 1].end, all[i].start)
+    if (/\r?\n\s*\r?\n/.test(gap)) return true
+    return !isTex(file) && gap.includes('\n')
+      && /^\s*#{1,6}\s/.test(text.slice(text.lastIndexOf('\n', all[i - 1].start - 1) + 1, all[i - 1].end))
+  }
+  const heading = i => isTex(file)
+    ? /^\\(?:begin|end|chapter|part|(?:sub)*(?:section|paragraph))\b/.test(all[i].word)
+    : /^#{1,6}$/.test(all[i].word)
+  const ends = i => /[.!?]["'”’)}\]]*$/.test(all[i].word) && !/^(?:e\.g|i\.e|Dr|Mr|Mrs|Prof|Fig|Eq|vs|al)\.$/i.test(all[i].word)
+  let i = range.start, j = range.end
+  for (let n = 0; i > 0 && !boundary(i) && !heading(i - 1);) {
+    if (i < range.start && ends(i - 1) && ++n >= count) break
+    i--
+  }
+  for (let n = 0; j < all.length && !boundary(j) && !heading(j);) {
+    if (ends(j++) && ++n >= count) break
+  }
+  return { before: slice(text, all, i, range.start), after: slice(text, all, range.end, j) }
+}
+
 /**
  * The same place in every version. The words just before and after it have to be
  * in all of them, once, so where a version changed those too the place grows to
@@ -66,12 +105,47 @@ function lineUp(current, range, versions, file) {
   let j = range.end, ends
   while (!(ends = after(j, starts))) j++
   return {
+    start: i, end: j,
     grown: range.start - i + j - range.end,
     lead: slice(current, now, i, range.start),
     tail: slice(current, now, range.end, j),
     now: slice(current, now, i, j),
     versions: others.map(({ all, text, ...version }, k) => ({ ...version, passage: slice(text, all, starts[k], ends[k]),
       previous: slice(text, all, Math.max(0, starts[k] - 5), starts[k]), next: slice(text, all, ends[k], Math.min(all.length, ends[k] + 5)) })),
+  }
+}
+
+/**
+ * The file with `passage` replaced by `next` and every other byte as it was.
+ * A TeX comment inside the passage that `next` doesn't have is kept, on its own
+ * line above: comments aren't what was compared, so they aren't what is chosen.
+ */
+export function replacePassage(text, passage, next, file) {
+  const range = findPassage(text, passage, file)
+  if (range.error) return range
+  const all = words(text, file), start = all[range.start].start, end = all[range.end - 1].end
+  const comments = !isTex(file) ? [] : [...text.slice(start, end).matchAll(/(?<!\\)%[^\n]*/g)]
+    .map(match => match[0].trimEnd()).filter(comment => comment.length > 1 && !next.includes(comment))
+  const line = text.lastIndexOf('\n', start - 1) + 1
+  const above = comments.map(comment => `${comment}\n`).join('')
+  return { line: range.line, text: text.slice(0, line) + above + text.slice(line, start) + next.trim() + text.slice(end) }
+}
+
+/** A cut or a repeated replacement needs neighboring words to anchor its undo. */
+export function reversibleSpan(text, passage, next, file) {
+  const range = findPassage(text, passage, file)
+  if (range.error) return range
+  const all = words(text, file)
+  let start = range.start, end = range.end
+  for (;;) {
+    const before = slice(text, all, start, end)
+    const after = (text.slice(all[start].start, all[range.start].start) + next.trim()
+      + text.slice(all[range.end - 1].end, all[end - 1].end)).trim()
+    const replaced = replacePassage(text, before, after, file)
+    if (!findPassage(replaced.text, after, file).error) return { before, after, ...replaced }
+    if (start === 0 && end === all.length) return { error: 'empty' }
+    start = Math.max(0, start - 1)
+    end = Math.min(all.length, end + 1)
   }
 }
 
