@@ -26,7 +26,7 @@ import MarkdownIt from 'markdown-it'
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createShapeId, type Editor } from 'tldraw'
-import { markNew } from '../../shared/compare-text.mjs'
+import { inlineDiff, markNew } from '../../shared/compare-text.mjs'
 import { STORE_HTTP } from '../activeConfig'
 import { getDeviceId, getHumanId, isDeviceReady, subscribe, whenDeviceReady } from '../fleet/fleet-data.mjs'
 import { ColumnHandle, RAIL_GAP } from '../hooks/columnHandle'
@@ -100,10 +100,12 @@ function placeSlot(editor: Editor, pages: readonly SvgPage[], targets: readonly 
   return { rects: [] as CanvasRect[], anchor: top + placement.anchorY * height }
 }
 
-/** The text of a version, with what differs from the paper marked. */
+/** The text of a version, with inline cuts and additions marked against the paper. */
 function MarkedText({ option, live, tone }: { option: PassageOption; live: PassageOption | null; tone: 'was' | 'new' }) {
   const html = useMemo(() => {
-    const marked = live && option !== live && live.readable.trim() ? markNew(option.readable, [live.readable]) : null
+    const marked = live && option !== live && live.readable.trim()
+      ? (inlineDiff(live.readable, option.readable) ?? markNew(option.readable, [live.readable]))
+      : null
     return inline(marked ?? option.readable)
   }, [option, live])
   return <span className={`edits-col__text edits-col__text--${tone}`} dangerouslySetInnerHTML={{ __html: html || '<em>Cut.</em>' }} />

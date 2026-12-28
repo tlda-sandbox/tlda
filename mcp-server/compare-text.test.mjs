@@ -58,7 +58,7 @@ __setFleetTransportForTest({
 })
 const option = args => handleFleetTool('compare', { project: 'garden', file: 'parts/beds.tex', before: 'We choose the water to fit the soil.',
   after: 'We water by the soil and not by the clock.', edited: false, why: 'The aim is missing.', to: 'fleet:reader', ...args })
-const names = message => message.match(/^\*\*[^`*]+\*\*$/gm)
+const names = message => message.match(/^\*\*[^`\n]+$/gm)
 
 test('the comparison registers its revision and caller and shows each open ref once', async () => {
   viewing = { doc: 'garden', compareRefs: ['abc1234', 'def5678', 'abc1234'], compareRef: 'other' }
@@ -84,13 +84,13 @@ test('list filters slots verbatim and rank uses the authenticated caller', async
   assert.deepEqual(writes.pop(), { voter_id: 'fleet:writer', voter_name: 'writer', ranking: ['live'], note: 'Clearer.' })
 })
 
-test('the reader gets the version they have open, named, then now, then the option', async () => {
+test('the reader gets the version they have open, named, then one inline diff of the option', async () => {
   viewing = { doc: 'garden', compareRef: 'abc1234' }
   const result = await option()
   assert.ok(!result.isError, JSON.stringify(result))
   const { operation, body } = sent.pop()
   assert.equal(operation, 'chat')
-  assert.match(body.message, /^\*\*`parts\/beds\.tex`, line 3\.\*\* The aim is missing\. · \[Open in Edits\]\(\/\?project=garden&edits=beds\)\n\n\*\*submitted, from May 18, .+ \(open in History\)\*\*\n\n> We water by the soil\.\n\n\*\*Now\*\*\n\n> We choose the water to fit the soil\.\n\n\*\*Option, not in the paper \(changes in bold\)\*\*\n\n> We water by the soil \*\*and not by the clock\.\*\*$/)
+  assert.match(body.message, /^\*\*`parts\/beds\.tex`, line 3\.\*\* The aim is missing\. · \[Open in Edits\]\(\/\?project=garden&edits=beds\)\n\n\*\*submitted, from May 18, .+ \(open in History\)\*\*\n\n> We water by the soil\.\n\n\*\*Option, not in the paper\*\* \(~~cut~~ \/ \*\*added\*\*\)\n\n> We ~~choose the~~ water ~~to fit~~ \*\*by\*\* the soil \*\*and not by the clock\*\*\.$/)
   assert.ok(asked.some(url => url.startsWith('/api/fleet/viewing?user=fleet%3Areader')))
 })
 
@@ -99,7 +99,7 @@ test('with nothing open, or another project open, it is shown against the text n
     await option()
     const { message } = sent.pop().body
     assert.doesNotMatch(message, /History/)
-    assert.match(message, /\*\*Now\*\*\n\n> We choose/)
+    assert.match(message, /\*\*Option, not in the paper\*\* \(~~cut~~ \/ \*\*added\*\*\)\n\n> We ~~choose the~~ water/)
   }
 })
 
@@ -126,13 +126,13 @@ test('a file name in the text stays words, even when the writer has that file', 
   assert.doesNotMatch(result.content[0].text, /⚠/)
 })
 
-test('an edit shows the open version, the text before it from the history, and now', async () => {
+test('an edit shows the open version and an inline diff of before vs now', async () => {
   viewing = { doc: 'garden', compareRef: 'abc1234' }
   await option({ edited: true, before: 'We choose the water for each kind of soil.', after: 'We choose the water to fit the soil.' })
   assert.equal(writes.pop().edited, true)
   const { message } = sent.pop().body
-  assert.deepEqual(names(message).map(name => name.replace(/from .* \(/, '(')), ['**submitted, (open in History)**', '**Before this edit**', '**Now (changes in bold)**'])
-  assert.match(message, /> We choose the water for each kind of soil\.\n\n\*\*Now[^\n]+\n\n> We choose the water \*\*to fit\*\* the soil\.$/)
+  assert.deepEqual(names(message).map(name => name.replace(/from .* \(/, '(')), ['**submitted, (open in History)**', '**Now** (~~cut~~ / **added**)'])
+  assert.match(message, /> We choose the water ~~for each kind of~~ \*\*to fit the\*\* soil\.$/)
 })
 
 test('an edit whose earlier text was never in the paper is refused', async () => {
@@ -148,7 +148,7 @@ test('each version\'s citations are named, including ones only the old version h
   await option({ before: 'Moss knew it \\citep{moss}.', after: 'Everybody knew it.' })
   const { message } = sent.pop().body
   assert.match(message, /Fern knew it \(Fern, 1998\)\./)
-  assert.match(message, /Moss knew it \(Moss, 2001\)\./)
+  assert.match(message, /~~Moss~~ \*\*Everybody\*\* knew it ~~\(Moss, 2001\)~~\./)
 })
 
 test('the message is set with the macros of the paper compared', async () => {

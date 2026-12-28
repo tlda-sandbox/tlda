@@ -451,10 +451,10 @@ export function renderMarkdown(html, extraMacros, { proposals = false } = {}) {
     } catch {}
     if (!display) return ph(withMdSource(rendered || `<span class="math-inline">${esc(tex)}</span>`, math, tex))
     let placeholder = ph(withMdSource(rendered || `<div class="math-display">${esc(tex)}</div>`, math, tex), true)
-    // Keep attached strike delimiters next to the equation token.
-    if (/(?<![\\~])~~$/.test(source.slice(Math.max(0, offset - 3), offset))) placeholder = placeholder.trimStart()
+    // Keep attached strike/bold delimiters next to the equation token.
+    if (/(?<![\\~])~~$|(?<![\\*])\*\*$/.test(source.slice(Math.max(0, offset - 3), offset))) placeholder = placeholder.trimStart()
     const rightEdge = offset + math.length
-    if (/^~~(?!~)/.test(source.slice(rightEdge, rightEdge + 3))) placeholder = placeholder.trimEnd()
+    if (/^~~(?!~)|^\*\*(?!\*)/.test(source.slice(rightEdge, rightEdge + 3))) placeholder = placeholder.trimEnd()
     return placeholder
   })
 

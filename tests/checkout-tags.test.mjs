@@ -55,6 +55,22 @@ test("each tag in a checkout is of the build with its text, or of nothing", asyn
   const first = calls
   await readCheckoutTags(checkout, run)
   assert.equal(calls, first + 1, 'with the same tags, only the list is read again')
+
+  // Repeated versionsOfTags on the same shadow HEAD hits the cache (only rev-parse, no git log).
+  const cachedCalls = []
+  const track = (cmd, args, opts) => { cachedCalls.push(args[0]); return promisify(execFile)(cmd, args, opts) }
+  const again = Object.fromEntries((await versionsOfTags('paper', JSON.parse(JSON.stringify(tags)), track)).map(({ name, named, hash }) => [name, [named, hash]]))
+  assert.deepEqual(again, found)
+  assert.deepEqual(cachedCalls, ['rev-parse'], 'unchanged shadow HEAD reuses cached build map without re-running git log')
+
+  // A new build commit updates incrementally via prevHead..head and resolves a newly matching tag.
+  const newlyBuilt = commit(builds, { 'main.tex': 'never built', 'paper.tex': 'four' }, 40)
+  const incCalls = []
+  const trackInc = (cmd, args, opts) => { incCalls.push(args); return promisify(execFile)(cmd, args, opts) }
+  await versionsOfTags('paper', JSON.parse(JSON.stringify(tags)), trackInc)
+  assert.ok(incCalls.some(args => args[0] === 'log' && args.at(-1)?.includes('..')), 'advancing shadow HEAD walks only the new range')
+  assert.ok(newlyBuilt)
+
   git(checkout, 'tag', '-d', 'before-cleanup')
   assert.equal((await readCheckoutTags(checkout, run)).tags.length, 3)
 })

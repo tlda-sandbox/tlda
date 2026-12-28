@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { findPassage, markNew, placeInVersions, comparisonMessage, printedNames, readable, replacePassage, reversibleSpan, surroundingSentences } from './compare-text.mjs'
+import { findPassage, inlineDiff, markNew, placeInVersions, comparisonMessage, printedNames, readable, replacePassage, reversibleSpan, surroundingSentences } from './compare-text.mjs'
 
 test('a cut or repeated replacement stays uniquely selectable for undo', () => {
   const text = 'Here. We water. There. Here.'
@@ -35,21 +35,21 @@ const compare = (passage, proposed, versions, file = current) => {
     option: [place.lead, proposed, place.tail].filter(Boolean).join(' ') })
 }
 
-test('a proposal shows what each open version says there, by name', () => {
+test('a proposal shows what each open version says there, by name, and one merged inline diff for the edit', () => {
   const text = compare('In contrast, we choose the water to fit the soil, which avoids a schedule \\citep{moss2001,fern2010}.',
     'In contrast, we water by the soil and not by the clock \\citep{moss2001}.', [{ name: 'May 18 version', text: submitted }])
   assert.match(text, /^\*\*`beds\.tex`, line 4\.\*\* It says why\./)
-  const [, old, now, proposed] = text.split(/\n\n(?=\*\*)/)
+  const [, old, proposed] = text.split(/\n\n(?=\*\*)/)
   assert.match(old, /^\*\*May 18 version\*\*\n\n> In contrast, we water by the soil \(moss2001\)\./)
-  assert.match(now, /^\*\*Now\*\*\n\n> In contrast, we choose the water to fit the soil, which avoids a schedule \(moss2001; fern2010\)\./)
-  assert.match(proposed, /^\*\*Option, not in the paper \(changes in bold\)\*\*/)
-  assert.match(proposed, /we water by the soil \*\*and not by the clock\*\* \(moss2001\)/)
+  assert.match(proposed, /^\*\*Option, not in the paper\*\* \(~~cut~~ \/ \*\*added\*\*\)/)
+  assert.match(proposed, /we ~~choose the~~ water ~~to fit~~ \*\*by\*\* the soil ~~, which avoids a schedule \(moss2001; fern2010\)~~ \*\*and not by the clock \(moss2001\)\*\*\./)
 })
 
 test('two open versions are both shown, and the place grows until it is the same in each', () => {
   const april = submitted.replace('Our beds are small,', 'Our beds are few,')
   const text = compare('A longer account is in Appendix B.', '', [{ name: 'April version', text: april }, { name: 'May 18 version', text: submitted }])
-  for (const name of ['April version', 'May 18 version', 'Now', 'Option']) assert.match(text, new RegExp(`\\*\\*${name}`))
+  for (const name of ['April version', 'May 18 version', 'Option, not in the paper']) assert.match(text, new RegExp(`\\*\\*${name}`))
+  assert.match(text, /~~A longer account is in Appendix B\.~~/)
   assert.match(text, /Our beds are few,/)
   assert.ok(text.indexOf('April version') < text.indexOf('May 18 version'))
 })
@@ -62,8 +62,9 @@ test('text that a version did not have says so, with what was around it', () => 
 
 test('a version that says the same as now is named with it, not repeated', () => {
   const text = compare('We planted twelve of them in the spring.', 'We planted twelve.', [{ name: 'May 18 version', text: submitted }])
-  assert.match(text, /\*\*May 18 version, and the same in Now\*\*/)
-  assert.equal(text.match(/^> /gm).length, 2)
+  assert.match(text, /\*\*Option, not in the paper\*\* \(vs\. May 18 version and Now; ~~cut~~\)/)
+  assert.match(text, /^> We planted twelve ~~of them in the spring~~\.$/m)
+  assert.equal(text.match(/^> /gm).length, 1)
 })
 
 test('a passage is found across line breaks, and refused when it is not there or not unique', () => {
@@ -105,7 +106,24 @@ test('an edit already made ends with what the paper says now', () => {
   const range = findPassage(current, 'we choose the water to fit the soil,', 'beds.tex')
   const { versions, now } = placeInVersions(current, range, [{ name: 'May 18 version', text: submitted }, { name: 'Before this edit', text: current.replace('to fit the soil', 'by the soil') }], 'beds.tex')
   const text = comparisonMessage({ file: 'beds.tex', line: 4, why: 'x', versions, now })
-  assert.deepEqual(text.match(/^\*\*[^`*]+\*\*$/gm), ['**May 18 version**', '**Before this edit**', '**Now (changes in bold)**'])
+  assert.deepEqual(text.match(/^\*\*[^`\n]+$/gm), ['**May 18 version**', '**Now** (~~cut~~ / **added**)'])
+  assert.match(text, /water ~~by~~ \*\*to fit\*\* the soil/)
+})
+
+test('readable strips TeX layout directives, double paragraph periods, and theorem environments', () => {
+  const names = printedNames([], [{ 'prop:bal': { number: '1', envName: 'Proposition' } }])
+  const tex = '\\sloppy\n\\noindent\n\\paragraph{Data structure.}\nFirst.\n\\begin{proposition}[Balance]\\label{prop:bal}\nWeights sum to one.\n\\end{proposition}'
+  assert.equal(readable(tex, 'beds.tex', names), '§ Data structure. First.\n\nProposition 1 (Balance). Weights sum to one.')
+})
+
+test('inlineDiff keeps math spans indivisible and falls back to null on full rewrites', () => {
+  assert.equal(inlineDiff('Take $x_1 + y$ now.', 'Take $x_1 + z$ now.'), 'Take ~~$x_1 + y$~~ **$x_1 + z$** now.')
+  assert.equal(inlineDiff('The cat sat on the mat.', 'Dogs run fast in winter.'), null)
+  const fullRewrite = comparisonMessage({
+    file: 'beds.tex', line: 1, why: 'Rewrite completely.', versions: [],
+    now: 'The cat sat on the mat.', option: 'Dogs run fast in winter.',
+  })
+  assert.match(fullRewrite, /\*\*Now\*\*\n\n> The cat sat on the mat\.\n\n\*\*Option, not in the paper\*\*\n\n> Dogs run fast in winter\./)
 })
 
 test('paragraphs stay apart and lines within one run together', () => {

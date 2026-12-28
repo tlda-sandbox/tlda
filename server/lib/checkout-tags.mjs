@@ -29,16 +29,17 @@ function filesOfTags(tags) {
   })
 }
 
-/** For each tag, the hash of the build with its text, or null. */
-async function buildsWithText(repoDir, tags) {
-  const { stdout } = await execFile('git', ['log', '--reverse', '--first-parent', '-m', '-z', '--raw', '--no-abbrev', '--no-renames', '--format=%x01%H %at'], { cwd: repoDir, encoding: 'utf8', timeout: 60_000, maxBuffer: 256 * 1024 * 1024 })
-  const text = new Map()
-  // How many of the build's files each tag has differently: none is a match.
-  const differ = tags.map(() => 0)
-  const best = tags.map(() => null)
+// Memoize the shadow-repo git log walk per repo by (shadowHead, tagsKey) and
+// advance incrementally across new first-parent builds so opening Edits or
+// fetching checkout-tags takes milliseconds instead of rescanning thousands of
+// builds on every request or after every rebuild.
+const buildsCache = new Map()
+
+function foldCommits(stdout, tags, state) {
+  const { text, differ, best } = state
   for (const commit of stdout.split('\x01').slice(1)) {
-    const [head, ...fields] = commit.replace(/^([^\0\n]*)[\0\n]+/, '$1\0').split('\0')
-    const [hash, at] = head.split(' ')
+    const [headLine, ...fields] = commit.replace(/^([^\0\n]*)[\0\n]+/, '$1\0').split('\0')
+    const [hash, at] = headLine.split(' ')
     for (let i = 0; i + 1 < fields.length; i += 2) {
       const path = fields[i + 1], [, , , blob, status] = fields[i].trim().split(' ')
       if (!isText(path)) continue
@@ -46,7 +47,7 @@ async function buildsWithText(repoDir, tags) {
       if (status === 'D') text.delete(path); else text.set(path, blob)
       const now = text.get(path)
       tags.forEach(({ files }, t) => {
-        const held = files.get(path), apart = blob => (blob !== undefined && !(held && blob.startsWith(held)) ? 1 : 0)
+        const held = files.get(path), apart = b => (b !== undefined && !(held && b.startsWith(held)) ? 1 : 0)
         differ[t] += apart(now) - apart(was)
       })
     }
@@ -55,15 +56,64 @@ async function buildsWithText(repoDir, tags) {
       if (!differ[t] && (!best[t] || away < best[t].away)) best[t] = { hash, away }
     })
   }
-  return best.map(found => found?.hash ?? null)
+  return state
+}
+
+const LOG_ARGS = ['log', '--reverse', '--first-parent', '-m', '-z', '--raw', '--no-abbrev', '--no-renames', '--format=%x01%H %at %P']
+
+/** For each tag, the hash of the build with its text, or null. */
+async function buildsWithText(repoDir, tags, run = execFile) {
+  let head = null
+  try {
+    head = (await run('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8', timeout: 5_000 })).stdout.trim()
+  } catch { head = null }
+  const tagsKey = JSON.stringify(tags.map(t => [t.name, t.commit, t.at]))
+  const prev = head ? buildsCache.get(repoDir) : null
+  if (prev && prev.head === head && prev.tagsKey === tagsKey) return (await prev.promise).hashes
+
+  const work = (async () => {
+    const opts = { cwd: repoDir, encoding: 'utf8', timeout: 60_000, maxBuffer: 256 * 1024 * 1024 }
+    if (prev && prev.tagsKey === tagsKey && head) {
+      try {
+        const base = await prev.promise
+        const { stdout } = await run('git', [...LOG_ARGS, `${prev.head}..${head}`], opts)
+        const firstCommit = stdout.split('\x01')[1]
+        const firstParent = firstCommit?.split(/[\0\n]/, 1)[0]?.split(' ')[2]
+        if (firstParent === prev.head) {
+          const state = {
+            text: new Map(base.text),
+            differ: [...base.differ],
+            best: base.best.map(b => b ? { ...b } : null),
+          }
+          foldCommits(stdout, tags, state)
+          return { ...state, hashes: state.best.map(found => found?.hash ?? null) }
+        }
+      } catch { /* fall through to full walk */ }
+    }
+    const { stdout } = await run('git', LOG_ARGS, opts)
+    const state = foldCommits(stdout, tags, {
+      text: new Map(),
+      differ: tags.map(() => 0),
+      best: tags.map(() => null),
+    })
+    return { ...state, hashes: state.best.map(found => found?.hash ?? null) }
+  })()
+
+  if (head) {
+    buildsCache.set(repoDir, { head, tagsKey, promise: work })
+    work.catch(() => {
+      if (buildsCache.get(repoDir)?.promise === work) buildsCache.delete(repoDir)
+    })
+  }
+  return (await work).hashes
 }
 
 /** [{ name, named, hash, at, source? }]: `hash` is null for a tag that is of nothing here. */
-export async function versionsOfTags(name, listed) {
+export async function versionsOfTags(name, listed, run = execFile) {
   if (!listed.length) return []
   const tags = filesOfTags(listed)
   const repoDir = shadowRepoDir(name)
-  const builds = existsSync(join(repoDir, '.git')) ? await buildsWithText(repoDir, tags) : tags.map(() => null)
+  const builds = existsSync(join(repoDir, '.git')) ? await buildsWithText(repoDir, tags, run) : tags.map(() => null)
   let source = null
   const inSource = async commit => {
     source ??= (async () => {

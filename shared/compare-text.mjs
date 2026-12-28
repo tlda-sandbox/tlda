@@ -208,9 +208,27 @@ const NO_NAMES = printedNames()
 /** Paper source as a person reads it in chat. Markdown is that already. */
 export function readable(tex, file, names = NO_NAMES) {
   if (!isTex(file)) return tex.trim()
+  const theoremEnv = (_, kind, opt, body) => {
+    const label = body.match(/\\label\{([^{}]*)\}/)?.[1]
+    const num = label && names.labels.get(label)?.number
+    const title = kind.charAt(0).toUpperCase() + kind.slice(1) + (num ? ` ${num}` : '') + (opt ? ` (${opt.trim()})` : '')
+    const head = kind === 'proof' ? `*${title}.*` : `${title}.`
+    const inner = body.replace(/\\label\{[^{}]*\}/g, '').trim()
+    return `\n\n${head} ${inner}\n\n`
+  }
+  const openTheorem = (_, kind, opt) => {
+    const title = kind.charAt(0).toUpperCase() + kind.slice(1) + (opt ? ` (${opt.trim()})` : '')
+    return `\n\n${kind === 'proof' ? `*${title}.*` : `${title}.`} `
+  }
+  const THEOREM_KINDS = 'theorem|proposition|lemma|corollary|definition|remark|assumption|example|claim|proof'
   return tex
     .replace(/(?<!\\)%[^\n]*\n?/g, '')
+    .replace(new RegExp(`\\\\begin\\{(${THEOREM_KINDS})\\*?\\}(?:\\s*\\[([^\\]]*)\\])?([\\s\\S]*?)\\\\end\\{\\1\\*?\\}`, 'g'), theoremEnv)
+    .replace(new RegExp(`\\\\begin\\{(${THEOREM_KINDS})\\*?\\}(?:\\s*\\[([^\\]]*)\\])?\\s*`, 'g'), openTheorem)
+    .replace(new RegExp(`\\s*\\\\end\\{(${THEOREM_KINDS})\\*?\\}`, 'g'), '\n\n')
     .replace(/\\label\{[^{}]*\}/g, '')
+    .replace(/\\(?:sloppy|fussy|noindent|smallskip|medskip|bigskip|clearpage|newpage|pagebreak|linebreak|allowbreak|nonumber|notag)\b\s*/g, '')
+    .replace(/\\(?:vspace|hspace)\*?\{[^{}]*\}\s*/g, '')
     .replace(/\\begin\{(equation|displaymath|align|gather|multline)(\*?)\}([\s\S]*?)\\end\{\1\2\}|\\\[([\s\S]*?)\\\]/g, (_, kind, star, inside, bracketed) => {
       const formula = (inside ?? bracketed).trim().replace(/\s*\n\s*/g, ' ')
       return ` $$${kind === 'align' ? `\\begin{aligned} ${formula} \\end{aligned}` : kind === 'gather' || kind === 'multline' ? `\\begin{gathered} ${formula} \\end{gathered}` : formula}$$ `
@@ -222,28 +240,154 @@ export function readable(tex, file, names = NO_NAMES) {
     // Bold is what marks a change in these messages, so the paper's own is dropped.
     .replace(/\\text(?:bf|rm|sf|tt|sc)\{([^{}]*)\}/g, '$1')
     .replace(/\\\(\s*([\s\S]*?)\s*\\\)/g, (_, formula) => `$${formula}$`)
-    .replace(/\\(?:sub)*(?:section|paragraph)\*?\{([^{}]*)\}/g, '§ $1.')
+    .replace(/\\(?:sub)*(?:section|paragraph)\*?\{([^{}]*)\}/g, (_, title) => {
+      const clean = title.trim()
+      return `§ ${/[.!?:]$/.test(clean) ? clean : `${clean}.`}`
+    })
     .replace(/(?<!\\)~/g, ' ')
     .replace(/\\([%&#_])/g, '$1')
     .replace(/``|''/g, '"')
     .split(/\n\s*\n/).map(paragraph => paragraph.trim().replace(/\s*\n\s*/g, ' ')).filter(Boolean).join('\n\n')
 }
 
-/** Which of `next`'s words line up, in order, with words of `base`. */
-function shared(base, next) {
+/** Matched `(i, j)` token index pairs in order via LCS. */
+function lcsPairs(base, next) {
   const rows = Array.from({ length: base.length + 1 }, () => new Uint16Array(next.length + 1))
   for (let i = base.length - 1; i >= 0; i--) for (let j = next.length - 1; j >= 0; j--) {
     rows[i][j] = base[i] === next[j] ? rows[i + 1][j + 1] + 1 : Math.max(rows[i + 1][j], rows[i][j + 1])
   }
-  const kept = new Set()
+  const pairs = []
   for (let i = 0, j = 0; i < base.length && j < next.length;) {
-    if (base[i] === next[j]) { kept.add(j); i++; j++ } else if (rows[i + 1][j] >= rows[i][j + 1]) i++; else j++
+    if (base[i] === next[j]) { pairs.push([i, j]); i++; j++ } else if (rows[i + 1][j] >= rows[i][j + 1]) i++; else j++
   }
-  return kept
+  return pairs
+}
+
+/** Which of `next`'s words line up, in order, with words of `base`. */
+function shared(base, next) {
+  return new Set(lcsPairs(base, next).map(([, j]) => j))
 }
 
 // Words kept between two changes are part of one change when there are this few.
 const SMALL_GAP = 2
+const READABLE_TOKEN = /\$\$[\s\S]+?\$\$|\$[^$\n]+\$|\S+/g
+// Keep every math span indivisible, while splitting trailing sentence/clause
+// punctuation off words so cutting the end of a sentence keeps its period
+// outside ~~cut~~ instead of printing "twelve. ~~of them.~~".
+const DIFF_TOKEN = /\$\$[\s\S]+?\$\$|\$[^$\n]+\$|[^\s]+?(?=[.,;:!?]+(?=\s|$))|[.,;:!?]+(?=\s|$)|\S+/g
+const stripOutsideMath = (chunk, char) => chunk
+  .split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+\$)/g)
+  .map((part, i) => i % 2 === 1 ? part : part.replaceAll(char, ''))
+  .join('')
+
+function wrapDiffSpan(text, marker, stripChar) {
+  // Split around paragraph breaks and display equations so neither ~~ nor **
+  // ever straddles a blank line or mixes prose with a block-padded $$...$$.
+  return text.split(/(\n\s*\n|\$\$[\s\S]+?\$\$)/g).map(part => {
+    if (!part || /^\n\s*\n$/.test(part)) return part
+    if (/^\$\$[\s\S]+?\$\$$/.test(part)) return `${marker}${part}${marker}`
+    const trimmed = part.trim()
+    if (!trimmed) return part
+    const clean = stripOutsideMath(trimmed, stripChar).trim()
+    if (!clean) return part
+    const lead = part.slice(0, part.indexOf(trimmed))
+    const tail = part.slice(part.indexOf(trimmed) + trimmed.length)
+    return `${lead}${marker}${clean}${marker}${tail}`
+  }).join('')
+}
+
+const isPunctStart = s => /^[^\p{L}\p{N}\s$]/u.test(s)
+const isPunctEnd = s => /[^\p{L}\p{N}\s$]$/u.test(s)
+const isWordChar = ch => Boolean(ch) && /[\p{L}\p{N}]/u.test(ch)
+
+function inlineDiffDetail(before, after) {
+  if (!before?.trim() || !after?.trim() || before.trim() === after.trim()) return null
+  const split = value => [...value.matchAll(DIFF_TOKEN)].map(m => ({
+    text: m[0], start: m.index, end: m.index + m[0].length,
+  }))
+  const bTokens = split(before), aTokens = split(after)
+  if (!bTokens.length || !aTokens.length || bTokens.length * aTokens.length > 2_000_000) return null
+  const pairs = lcsPairs(bTokens.map(t => t.text), aTokens.map(t => t.text))
+  const deleted = bTokens.length - pairs.length
+  const added = aTokens.length - pairs.length
+  if (deleted === 0 && added === 0) return null
+  if (pairs.length === 0) return null
+  // Full rewrite threshold: when both sides changed and less than 45% of the
+  // shorter passage survives unchanged, clean whole blocks beat word salad.
+  if (added > 0 && deleted > 0 && pairs.length / Math.min(bTokens.length, aTokens.length) < 0.45) return null
+
+  const tokenSlice = (src, tokens, first, last) =>
+    first <= last ? src.slice(tokens[first].start, tokens[last].end) : ''
+
+  const anchors = [[-1, -1], ...pairs, [bTokens.length, aTokens.length]]
+  const parts = []
+  const lastChar = () => {
+    for (let p = parts.length - 1; p >= 0; p--) if (parts[p].length) return parts[p].at(-1)
+    return ''
+  }
+  let aCursor = 0
+  let hasAnyCut = false, hasAnyAdd = false
+  for (let k = 0; k < anchors.length - 1; k++) {
+    const [bPrev, aPrev] = anchors[k]
+    const [bNext, aNext] = anchors[k + 1]
+    const bDelStart = bPrev + 1, bDelEnd = bNext - 1
+    const aAddStart = aPrev + 1, aAddEnd = aNext - 1
+    const hasDel = bDelStart <= bDelEnd
+    const hasAdd = aAddStart <= aAddEnd
+
+    if (hasDel || hasAdd) {
+      const delRaw = hasDel ? tokenSlice(before, bTokens, bDelStart, bDelEnd) : ''
+      const addRaw = hasAdd ? tokenSlice(after, aTokens, aAddStart, aAddEnd) : ''
+      const bLeadSep = hasDel && bPrev >= 0 ? before.slice(bTokens[bPrev].end, bTokens[bDelStart].start) : ''
+      const bTrailSep = hasDel && bNext < bTokens.length ? before.slice(bTokens[bDelEnd].end, bTokens[bNext].start) : ''
+      const aLeadSep = hasAdd ? after.slice(aCursor, aTokens[aAddStart].start) : ''
+
+      // Leading separator before the edit hunk.
+      let leadSep = hasAdd ? (aLeadSep || bLeadSep) : bLeadSep
+      // CommonMark flanking: an opening ~~ or ** before punctuation cannot follow
+      // a word character with no space (e.g. "Hello~~,~~" leaks literal ~~).
+      const firstRaw = hasDel ? delRaw : addRaw
+      if (!leadSep && isPunctStart(firstRaw) && isWordChar(lastChar())) leadSep = ' '
+      if (leadSep) parts.push(leadSep)
+
+      if (hasDel) {
+        hasAnyCut = true
+        parts.push(wrapDiffSpan(delRaw, '~~', '~'))
+        if (hasAdd) parts.push(' ')
+      }
+      if (hasAdd) {
+        hasAnyAdd = true
+        parts.push(wrapDiffSpan(addRaw, '**', '*'))
+        aCursor = aTokens[aAddEnd].end
+      }
+
+      if (aNext < aTokens.length) {
+        const nextTok = aTokens[aNext]
+        let trailSep = hasAdd ? after.slice(aCursor, nextTok.start) : bTrailSep
+        const lastRaw = hasAdd ? addRaw : delRaw
+        if (!trailSep && isPunctEnd(lastRaw) && isWordChar(nextTok.text[0])) trailSep = ' '
+        if (trailSep) parts.push(trailSep)
+        parts.push(nextTok.text)
+        aCursor = nextTok.end
+      }
+    } else if (aNext < aTokens.length) {
+      const nextTok = aTokens[aNext]
+      parts.push(after.slice(aCursor, nextTok.end))
+      aCursor = nextTok.end
+    }
+  }
+  if (aCursor < after.length) parts.push(after.slice(aCursor))
+  return { text: parts.join(''), hasCut: hasAnyCut, hasAdd: hasAnyAdd }
+}
+
+/**
+ * One merged passage showing ~~cut~~ and **added** words inline, keeping every
+ * `$…$` and `$$…$$` math span whole. Returns null for identical text or full
+ * rewrites where showing both clean versions reads better than word salad.
+ */
+export function inlineDiff(before, after) {
+  return inlineDiffDetail(before, after)?.text ?? null
+}
 
 /**
  * The text with what is in none of `others` in bold, or null when so much is
@@ -251,7 +395,7 @@ const SMALL_GAP = 2
  * as opposed to one added beside sentences that are all still there.
  */
 export function markNew(text, others) {
-  const split = value => [...value.matchAll(/\$\$[^$]+\$\$|\$[^$]+\$|\S+/g)]
+  const split = value => [...value.matchAll(READABLE_TOKEN)]
   // "soil" and "soil." are one word: where a sentence ends is not a new word.
   const bare = match => match[0].replace(/(?<=.)[.,;:]+$/, '')
   const next = split(text)
@@ -271,7 +415,7 @@ export function markNew(text, others) {
   let out = '', from = 0
   for (const [first, last] of runs) {
     const start = next[first].index, end = next[last].index + next[last][0].length
-    out += `${text.slice(from, start)}**${text.slice(start, end).replaceAll('*', '')}**`
+    out += `${text.slice(from, start)}${wrapDiffSpan(text.slice(start, end), '**', '*')}`
     from = end
   }
   return out + text.slice(from)
@@ -280,8 +424,10 @@ export function markNew(text, others) {
 const quote = text => text.split('\n').map(line => `> ${line}`.trimEnd()).join('\n')
 
 /**
- * The message a person gets: the place, the reason, then every version by name.
- * The last one is the new text, and says whether it is in the paper yet.
+ * The message a person gets: the place, the reason, then any distinct open
+ * History version(s), and either one merged inline diff (~~cut~~ / **added**)
+ * for surgical edits or clean whole Before/Now + Option/Now blocks for full
+ * rewrites.
  */
 export function comparisonMessage({ file, line, why, versions, now, option = null, names, editsHref = null }) {
   const latest = option === null ? { name: 'Now', text: now } : { name: 'Option, not in the paper', text: option }
@@ -294,12 +440,35 @@ export function comparisonMessage({ file, line, why, versions, now, option = nul
     if (same) same.names.push(version.name)
     else groups.push({ ...version, names: [version.name] })
   }
-  const text = readable(latest.text, file, names), seen = groups.filter(group => !group.missing).map(group => group.shown)
-  const marked = text && seen.some(Boolean) ? markNew(text, seen.filter(Boolean)) : null
+  const text = readable(latest.text, file, names)
   const block = (name, body) => `**${name}**\n\n${quote(body)}`
   const openLink = editsHref ? ` · [Open in Edits](${editsHref})` : ''
+  const header = `**\`${file}\`, line ${line}.** ${why.trim()}${openLink}`
+
+  // Prefer one merged inline diff (~~cut~~ / **added**) against the immediate
+  // baseline (Now for a proposal, or Before this edit for an applied edit)
+  // whenever the edit is surgical, instead of repeating the whole passage twice.
+  const baselineName = option !== null ? 'Now' : 'Before this edit'
+  const baselineGroup = groups.find(group => !group.missing && group.names.includes(baselineName))
+  const merged = baselineGroup && text ? inlineDiffDetail(baselineGroup.shown, text) : null
+  if (merged) {
+    const otherGroups = groups.filter(group => group !== baselineGroup)
+    const alsoNames = baselineGroup.names.filter(n => n !== baselineName)
+    const vsPart = alsoNames.length ? `vs. ${alsoNames.join(', ')} and ${baselineName}; ` : ''
+    const legend = [merged.hasCut && '~~cut~~', merged.hasAdd && '**added**'].filter(Boolean).join(' / ')
+    return [
+      header,
+      ...otherGroups.map(group => block(group.names.join(', and the same in '), group.missing ? `*${group.missing}*`
+        : group.shown || (group.previous === undefined ? '*Nothing here.*'
+          : `*Nothing here. It went straight from "…${readable(group.previous, file, names)}" to "${readable(group.next, file, names)}…"*`))),
+      `**${latest.name}** (${vsPart}${legend})\n\n${quote(merged.text)}`,
+    ].join('\n\n')
+  }
+
+  const seen = groups.filter(group => !group.missing).map(group => group.shown)
+  const marked = text && seen.some(Boolean) ? markNew(text, seen.filter(Boolean)) : null
   return [
-    `**\`${file}\`, line ${line}.** ${why.trim()}${openLink}`,
+    header,
     ...groups.map(group => block(group.names.join(', and the same in '), group.missing ? `*${group.missing}*`
       : group.shown || (group.previous === undefined ? '*Nothing here.*'
         : `*Nothing here. It went straight from "…${readable(group.previous, file, names)}" to "${readable(group.next, file, names)}…"*`))),

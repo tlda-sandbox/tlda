@@ -6,6 +6,7 @@ import test from 'node:test'
 import { Marked } from 'marked'
 import { JSDOM } from 'jsdom'
 import { checkChatRender } from '../shared/chat-render-check.mjs'
+import { comparisonMessage, printedNames } from '../shared/compare-text.mjs'
 import { renderMarkdownColumnHtml } from '../server/lib/build-markdown.mjs'
 
 const repoRoot = path.resolve(import.meta.dirname, '..')
@@ -223,4 +224,37 @@ test('The page header reports plain-English read-only status with the failure re
   assert.doesNotMatch(htmlPage, /Preview · Filing unconfirmed/)
   assert.match(htmlPage, /markdownPartError/)
   assert.match(htmlPage, /Read-only copy of clicked file/)
+})
+
+test('compare inline diff renders cut and added display math cleanly in chat without leaking delimiters or TeX directives', () => {
+  const names = printedNames([], [{ 'prop:bal': { number: '1', envName: 'Proposition' } }])
+  const beforeTex = [
+    '\\sloppy',
+    '\\paragraph{Data structure.}',
+    'We observe $i = 1, \\dots, n$.',
+    '\\begin{equation}\\begin{split} a &= b \\\\ c &= d \\end{split}\\end{equation}',
+    '\\begin{proposition}\\label{prop:bal}',
+    'Weights sum to one.',
+    '\\end{proposition}',
+  ].join('\n')
+  const afterTex = [
+    '\\sloppy',
+    '\\paragraph{Data structure.}',
+    'We observe $i = 1, \\dots, n$.',
+    '\\begin{proposition}\\label{prop:bal}',
+    'Weights sum to one. This holds uniformly.',
+    '\\begin{equation} e = f \\end{equation}',
+    '\\end{proposition}',
+  ].join('\n')
+  const msg = comparisonMessage({
+    file: 'sections/setup.tex', line: 14, why: 'Swap the display equation.',
+    versions: [], now: beforeTex, option: afterTex, names, editsHref: '/?project=garden&edits=slot-1',
+  })
+  assert.deepEqual(checkChatRender(msg, {}).validity, [])
+  const rendered = render(msg)
+  assert.doesNotMatch(rendered.textContent, /~~|\*\*|\\sloppy|\\paragraph|\\begin\{proposition\}|\.\./)
+  assert.ok(rendered.querySelector('del .katex-display'), 'cut display equation is struck through')
+  assert.ok(rendered.querySelector('strong .katex-display'), 'added display equation is wrapped cleanly')
+  assert.match(rendered.textContent, /Proposition 1\./)
+  assert.match(rendered.textContent, /§ Data structure\./)
 })
