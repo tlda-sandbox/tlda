@@ -31,15 +31,13 @@ function displayedShape(editor: Editor, proof: PageProof, pages: Pages, rows: Re
   }
   if (proof.pane === 'current') {
     const row = pages[proof.page - 1]
-    if (!row) throw new Error(`Unknown current page ${proof.page}`)
+    if (!row) return undefined // a build just added it, or took it away
     const shape = editor.getShape(row.shapeId) as PageShape | undefined
     if (shape && shape.type !== 'svg-page') throw new Error(`Invalid current page ${proof.page}`)
     return shape
   }
   if (proof.pane !== 'historical') throw new Error('Unknown diff pane')
-  const shape = rows.get(proof.page)
-  if (shape === null) throw new Error(`Cannot verify ambiguous historical page ${proof.page}`)
-  return shape
+  return rows.get(proof.page) ?? undefined // two rows for one page: the column is being replaced
 }
 
 export async function textDigest(bytes: string) {
@@ -67,21 +65,25 @@ export async function verifyHistoryPage(
   return { shapeId: shape.id, bytes, check }
 }
 
-// Pages load as they come near the window. A page's highlights show once the
-// page on screen is the one they were measured on, and go when it does.
+// Pages load as they come near the window, and again after a build. A page's
+// highlights show while the page on screen is the one they were measured on.
+// Until then they wait: after a build, the comparison is usually ready first.
 export function watchDiffPages(
   editor: Editor, pages: Pages, version: string,
-  checkOccurrence: () => void, show: (shapes: DiffShape[], next: PanePage | null) => void,
+  isCurrent: () => boolean,
+  /** The highlights that can show now; with none, a page that has some; and pages on screen from another build. */
+  show: (shapes: DiffShape[], next: PanePage | null, behind: PanePage[]) => void,
   fail: (error: unknown) => void,
 ) {
   const results = new Map<string, DiffPageResult>()
   const key = (p: PanePage) => `${p.pane}:${p.page}`
+  const place = ({ pane, page }: PanePage) => ({ pane, page })
   let stopped = false
   let generation = 0
   const listeners = new Map<TLShapeId, () => void>()
-  // An absent key still needs proof. A null value means the exact digest
-  // matched before eviction, with no SVG bytes retained for the evicted row.
-  const verified = new Map<string, { id: TLShapeId; bytes: string } | null>()
+  // What each page on screen was last found to be, so the same bytes are
+  // not read twice.
+  const checked = new Map<string, { id: TLShapeId; bytes: string; sha256: string; matches: boolean }>()
   let unlisten: (() => void) | undefined
   function stop() {
     stopped = true
@@ -89,54 +91,41 @@ export function watchDiffPages(
     for (const unsubscribe of listeners.values()) unsubscribe()
     listeners.clear()
   }
-  /** The highlights that can show now or, with none, a page that has some. */
-  function displayVerified(checking = false) {
-    const shown = [...results].filter(([k]) => verified.get(k)).flatMap(([, result]) => result.shapes)
-    const elsewhere = shown.length || checking ? undefined : [...results.values()][0]
-    show(shown, elsewhere ? { pane: elsewhere.pane, page: elsewhere.page } : null)
+  function display(checking = false) {
+    const all = [...results]
+    const shown = all.filter(([k]) => checked.get(k)?.matches).flatMap(([, result]) => result.shapes)
+    const elsewhere = shown.length || checking ? undefined : all.find(([k]) => !checked.has(k))?.[1]
+    show(shown, elsewhere ? place(elsewhere) : null, all.filter(([k]) => checked.get(k)?.matches === false).map(([, result]) => place(result)))
   }
   async function refresh() {
-    if (stopped) return
+    if (stopped || !isCurrent()) return
     const run = ++generation
     try {
-      checkOccurrence()
       const rows = historicalRows(editor, version)
       const watching = new Set<TLShapeId>()
-      const checks: [string, PageProof][] = []
-      for (const [k, proof] of results) {
-        const shape = displayedShape(editor, proof, pages, rows)
+      const checks: { k: string; id: TLShapeId; bytes: string; sha256: string }[] = []
+      for (const [k, { sha256, ...proof }] of results) {
+        const shape = displayedShape(editor, { ...proof, sha256 }, pages, rows)
         if (shape) {
           watching.add(shape.id)
           if (!listeners.has(shape.id)) listeners.set(shape.id, subscribeSvgText(shape.id, refresh))
         }
         const bytes = shape && getSvgText(shape.id)
-        if (!shape || bytes === undefined) {
-          if (verified.has(k)) verified.set(k, null)
-          continue
-        }
-        const known = verified.get(k)
-        if (known?.id === shape.id) {
-          if (known.bytes !== bytes) throw new Error(`Displayed SVG changed during comparison for ${proof.pane} page ${proof.page}`)
-          continue
-        }
-        verified.delete(k)
-        checks.push([k, proof])
+        const known = checked.get(k)
+        if (shape && bytes !== undefined && known?.id === shape.id && known.bytes === bytes && known.sha256 === sha256) continue
+        checked.delete(k)
+        if (shape && bytes !== undefined) checks.push({ k, id: shape.id, bytes, sha256 })
       }
       for (const [id, unsubscribe] of listeners) {
         if (!watching.has(id)) { unsubscribe(); listeners.delete(id) }
       }
-      displayVerified(checks.length > 0)
+      display(checks.length > 0)
       if (!checks.length) return
-      const newlyVerified = await Promise.all(checks.map(async ([k, proof]) =>
-        [k, await verifyHistoryPage(editor, proof, pages, version, rows)] as const))
+      const digests = await Promise.all(checks.map(({ bytes }) => textDigest(bytes)))
+      // A page that changed meanwhile has called this again.
       if (stopped || generation !== run) return
-      checkOccurrence()
-      const now = historicalRows(editor, version)
-      for (const [k, witness] of newlyVerified) {
-        witness.check(now)
-        verified.set(k, { id: witness.shapeId, bytes: witness.bytes })
-      }
-      displayVerified()
+      checks.forEach(({ k, ...check }, i) => checked.set(k, { ...check, matches: digests[i] === check.sha256 }))
+      display()
     } catch (error) {
       if (!stopped && generation === run) { stop(); fail(error) }
     }

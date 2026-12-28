@@ -53,9 +53,9 @@ function canvas(t: { after(done: () => void): void }) {
     getShape: (id: TLShapeId) => rows.find(item => item.id === id), getCurrentPageShapes: () => rows,
     store: { listen(fn: Function) { changed = () => fn({ changes: { added: { s: { typeName: 'shape', type: 'svg-page' } }, removed: {}, updated: {} } }); return () => {} } },
   } as unknown as Editor
-  const seen = { shown: [] as string[], prompt: null as PanePage | null, failure: null as unknown }
-  const watcher = watchDiffPages(editor, pages, version, () => {}, (shapes, prompt) => {
-    seen.shown = shapes.map(shape => shape.id); seen.prompt = prompt; settled()
+  const seen = { shown: [] as string[], prompt: null as PanePage | null, behind: [] as PanePage[], failure: null as unknown }
+  const watcher = watchDiffPages(editor, pages, version, () => true, (shapes, prompt, behind) => {
+    Object.assign(seen, { shown: shapes.map(shape => shape.id), prompt, behind }); settled()
   }, error => { seen.shown = []; seen.failure = error; settled() })
   t.after(() => { watcher(); clearSvgTextStore() })
   async function until(check: () => boolean) {
@@ -86,11 +86,26 @@ test('a page’s highlights need only that page, and come and go with it', async
   await until(() => seen.shown.length === 2)
 })
 
-test('highlights never go on a page other than the one they were measured on', async t => {
+test('after a build the highlights wait for each rebuilt page to arrive', async t => {
   const { seen, watcher, until, mount } = canvas(t)
-  watcher.add(changes('current', 73))
-  mount({ pane: 'current', page: 73 }, 'another build of the page')
-  await until(() => seen.failure !== null)
-  assert.match(String(seen.failure), /current page 73/)
-  assert.deepEqual(seen.shown, [])
+  const page = { pane: 'current' as const, page: 2 }
+  // The page on screen is still the last build's when the comparison is ready.
+  mount(page, 'the last build')
+  watcher.add(changes('current', 2), changes('current', 73))
+  await until(() => seen.behind.length === 1)
+  assert.deepEqual([seen.shown, seen.behind, seen.failure], [[], [page], null])
+  mount(page)
+  await until(() => seen.shown.length === 1)
+  assert.deepEqual([seen.shown, seen.behind, seen.prompt], [['shape:current-2'], [], null])
+  // And the other way round: the next build's page arrives first.
+  mount(page, 'the next build')
+  await until(() => seen.behind.length === 1)
+  assert.deepEqual([seen.shown, seen.failure], [[], null])
+})
+
+test('a page the build has only just added is waited for', async t => {
+  const { seen, watcher, until } = canvas(t)
+  watcher.add(changes('current', pages.length + 1))
+  await until(() => seen.prompt !== null)
+  assert.equal(seen.failure, null)
 })

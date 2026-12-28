@@ -181,7 +181,7 @@ test('Show diff marks nothing on a page other than the one compared', async () =
   try {
     await ui.click()
     await ui.flush(8)
-    assert.equal(ui.button().textContent, 'Diff failed')
+    assert.equal(ui.button().textContent, 'Hide diff', 'the page may still be on its way')
     assert.deepEqual(ui.published, [])
   } finally { ui.cleanup(); clearSvgTextStore() }
 })

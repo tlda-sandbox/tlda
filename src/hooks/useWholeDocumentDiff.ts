@@ -24,6 +24,9 @@ function* nearestFirst(editor: Editor, pages: readonly { shapeId: TLShapeId }[],
   }
 }
 
+/** How long a rebuilt page may take to arrive before the reader is told why it has no highlights. */
+const PAGE_ARRIVES_MS = 10_000
+
 export function useWholeDocumentDiff(
   editorRef: React.MutableRefObject<Editor | null>,
   projectName: string,
@@ -42,6 +45,7 @@ export function useWholeDocumentDiff(
   const [progress, setProgress] = useState('')
   const [pagePrompt, setPagePrompt] = useState<PanePage | null>(null)
   const [notes, setNotes] = useState<string[]>([])
+  const [behind, setBehind] = useState<PanePage[]>([])
   const shapeIdsRef = useRef<Set<TLShapeId>>(new Set())
 
   const clear = useCallback(() => {
@@ -75,6 +79,7 @@ export function useWholeDocumentDiff(
     clear()
     setPagePrompt(null)
     setNotes([])
+    setBehind([])
     setLoading(true)
     setError(null)
     const triggerId = `whole-doc:${activeHash}`
@@ -82,12 +87,11 @@ export function useWholeDocumentDiff(
     void (async () => {
       const collected: any[] = []
       const editorNow = editorRef.current
-      function checkOccurrence() {
+      // A new build ends this comparison, and this effect runs again for it.
+      function isCurrent() {
         const now = displayedPublication(editorRef.current)
-        if (editorNow !== editorRef.current || now?.commitHash !== commitHash || now?.sourceRevision !== sourceRevision ||
-            now?.acceptSeq !== acceptSeq || now?.buildReadyAt !== buildReadyAt) {
-          throw new Error('Displayed publication changed during comparison')
-        }
+        return editorNow === editorRef.current && now?.commitHash === commitHash && now?.sourceRevision === sourceRevision &&
+          now?.acceptSeq === acceptSeq && now?.buildReadyAt === buildReadyAt
       }
       try {
         if (!editorNow) throw new Error('Editor unavailable for comparison')
@@ -95,7 +99,7 @@ export function useWholeDocumentDiff(
         function fail(error: unknown) {
           if (cancelled) return
           cancelled = true
-              watcher?.()
+          watcher?.()
           clear()
           setLoading(false)
           setPagePrompt(null)
@@ -129,7 +133,10 @@ export function useWholeDocumentDiff(
           const targets = printedTargets(pageCount), build = JSON.stringify([commitHash, sourceRevision, acceptSeq, buildReadyAt])
           const said: string[] = [], failed: string[] = []
           let changed = false
-          watcher = watchDiffPages(editorNow, pages, activeHash, checkOccurrence, (shapes, pending) => {
+          let late: ReturnType<typeof setTimeout> | undefined
+          let waiting: PanePage[] = []
+          unsubscribe.push(() => clearTimeout(late))
+          watcher = watchDiffPages(editorNow, pages, activeHash, isCurrent, (shapes, pending, notYet) => {
             const ids = new Set(shapes.map(s => s.id))
             const remove = [...shapeIdsRef.current].filter(id => !ids.has(id))
             const add = shapes.filter(s => !shapeIdsRef.current.has(s.id))
@@ -137,6 +144,9 @@ export function useWholeDocumentDiff(
             if (add.length) editorNow.createShapes(add)
             shapeIdsRef.current = ids
             setPagePrompt(pending)
+            waiting = notYet
+            if (!waiting.length) { clearTimeout(late); late = undefined; setBehind([]) }
+            else late ??= setTimeout(() => setBehind(waiting), PAGE_ARRIVES_MS)
           }, fail)
           unsubscribe.push(watcher)
           let done = 0
@@ -144,14 +154,12 @@ export function useWholeDocumentDiff(
             setProgress(targets.length > 1 ? `${++done}/${targets.length}` : '')
             try {
               const diff = await fetchPrintedDiff(projectName, activeHash, target.texBase, build)
-              if (cancelled) return
-              checkOccurrence()
+              if (cancelled || !isCurrent()) return
               const found = printedPages(editorNow, pages, target, diff, columnX, shadowYOffset, triggerId)
               if (found.length) { changed = true; watcher.add(...found) }
               said.push(...printedNotes(target, diff))
             } catch (error) {
-              if (cancelled) return
-              checkOccurrence()
+              if (cancelled || !isCurrent()) return
               failed.push(error instanceof Error ? error.message : String(error))
             }
             setNotes([...failed, ...said])
@@ -186,5 +194,6 @@ export function useWholeDocumentDiff(
 
   const toggle = useCallback(() => setVisible(value => !value), [])
   return { wholeDocumentDiffVisible: visible, wholeDocumentDiffLoading: loading, wholeDocumentDiffError: error,
-    wholeDocumentDiffProgress: progress, wholeDocumentDiffPending: pagePrompt, wholeDocumentDiffNotes: notes, toggleWholeDocumentDiff: toggle }
+    wholeDocumentDiffProgress: progress, wholeDocumentDiffPending: pagePrompt,
+    wholeDocumentDiffNotes: [...notes, ...behind.map(({ pane, page }) => `${pane === 'current' ? 'Page' : 'Old page'} ${page} is still on screen from another build, so its changes aren’t marked`)], toggleWholeDocumentDiff: toggle }
 }

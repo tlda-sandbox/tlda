@@ -62,7 +62,7 @@ export function printedPages(
       const page = first + i
       const marks = side.marks.filter(mark => mark.page === i + 1)
       if (!marks.length) continue
-      const live = pane === 'current' ? editor.getShape(pages[page - 1]?.shapeId) : null
+      const live = pane === 'current' && pages[page - 1] ? editor.getShape(pages[page - 1].shapeId) : null
       const top = live?.y ?? (page - 1) * (PAGE_HEIGHT + PAGE_GAP) + (pane === 'historical' ? shadowYOffset : 0)
       const left = live?.x ?? (pane === 'historical' ? columnX : 0)
       const shapes = marks
