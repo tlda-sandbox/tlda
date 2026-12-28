@@ -71,6 +71,15 @@ export function stepFrom(stops: ShadowVersion[], version: ShadowVersion, history
   return stops[direction === 'newer' ? at + 1 : exact ? at - 1 : at]
 }
 
+/** The version a link names: the start of its hash, or a Git tag as written. */
+export function versionCalled(name: string, { builds, tags, otherTags, unbuilt }: VersionHistory): ShadowVersion | undefined {
+  const versions = [...builds, ...unbuilt], hash = name.toLowerCase()
+  const byHash = /^[0-9a-f]{7,40}$/.test(hash) ? versions.filter(version => version.hash.startsWith(hash)) : []
+  if (byHash.length === 1) return byHash[0]
+  const tagged = [...tags, ...otherTags].find(tag => tag.name === name)?.hash
+  return versions.find(version => version.hash === tagged)
+}
+
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 const DAY = 24 * 60 * 60 * 1000
 

@@ -27,6 +27,7 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `links-and-previews.mjs` | `links`: links and the table of contents take you to the right place, and previews show the right thing and scroll. |
 | `reading-holds-still.mjs` | `reading`: what you're reading stays put, and in its own typeface, while files change and rebuild; pages stay on screen as you scroll. |
 | `paper-and-lean.mjs` | `lean`: a paper and its Lean stay lined up, the column moves only by hand, and what can be pressed works. |
+| `old-versions.mjs` | `history`: any link to an old version opens it beside the paper, and its handle brings the two level. |
 | `marks-stay-on-text.mjs` | `marks`: highlights, margin marks and sticky notes stay with their text when it moves, also when nobody was looking. |
 | `settings-stay-put.mjs` | `settings`: text size, theme and how new chats start stay the way you left them, whatever another device does. |
 | `dictation.mjs` | `voice`: what you say goes into the message you're writing, all of it, once and in order. |
@@ -38,7 +39,7 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `no-writing-lost.mjs` | `writing`: a person and an agent edit one paper, and every word arrives. |
 | `try.mjs` | Runs your own script instead of the checks; see below. |
 
-Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,marks,settings,voice,agents,scroll,front,notebook,classroom,writing`, `--screens laptop,ipad,iphone`,
+Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,front,notebook,classroom,writing`, `--screens laptop,ipad,iphone`,
 `--settings changed,standard`, `--only <words in a step's name>`, `--runs N`,
 `--together N`.
 Recordings and screenshots of failures go to `.scratch/release-checks/`.

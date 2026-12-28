@@ -78,7 +78,7 @@ export async function prepare({ copy, appDir, dir }) {
 
 // Runs in the page: where some words are, on screen and on the canvas, one box
 // for each line they are on.
-function whereWords({ words, occurrence = 0 }) {
+export function whereWords({ words, occurrence = 0 }) {
   const editor = window.__tldraw_editor__
   const wanted = words.replace(/\s+/g, '')
   const letters = []

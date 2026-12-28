@@ -1,0 +1,309 @@
+// An old version opens beside the paper from any link to it, and the two can be
+// brought level.
+//
+// The handle that does that is part of every side-by-side column, not an extra
+// (docs/side-by-side-columns.md). `lean` drags it beside the paper's Lean.
+//
+// An old version shows the figures it had, and comparing the two marks the
+// words that changed and nothing else.
+import { createProject } from './app-copy.mjs'
+import { openPeople } from './people.mjs'
+import { whereWords } from './marks-stay-on-text.mjs'
+import { changer } from './reading-holds-still.mjs'
+import { SCREENS } from './reader.mjs'
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const until = async (check, ms = 10_000) => {
+  const deadline = Date.now() + ms
+  let last
+  while (!(last = await check())) { if (Date.now() > deadline) return last; await sleep(100) }
+  return last
+}
+
+export const id = 'history'
+export const title = 'An old version opens beside the paper, and can be brought level with it'
+export const screens = ['laptop', 'ipad', 'iphone']
+export const SETTINGS = { standard: { label: 'standard settings' } }
+
+const PROJECT = 'paper-with-history', FILE = 'main.tex'
+const TEXT = 'The north bed dried out faster than the south one, so I moved the hose and checked it again after lunch. '
+const paper = draft => `\\documentclass{article}\\usepackage[letterpaper,margin=1in]{geometry}\\begin{document}\n${['Tomatoes', 'Beans', 'Squash', 'Soil'].map(name => `\\section{${name}}\\label{sec:${name.toLowerCase()}}\n${draft} draft. ${TEXT.repeat(12)}\n`).join('\\newpage\n')}\\end{document}\n`
+
+// Between these two the paragraph by the gate moved to a file of its own, one
+// word changed above the figure and one below it, and so did the figure.
+const FIGURED = 'paper-with-a-figure'
+const figure = fill => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 288 144"><rect width="288" height="144" fill="${fill}"/></svg>\n`
+const GATE = bucket => `By the gate there is a cracked ${bucket} bucket that nobody has moved since the spring.\n`
+const SHED = ladder => `The ${ladder} ladder leans on the shed until somebody brings it inside again.\n`
+const figured = files => ({
+  'main.tex': `\\documentclass{article}\\usepackage[letterpaper,margin=1in]{geometry}\\usepackage{graphicx}\\begin{document}\n${files.map(name => `\\input{${name}}`).join('\n')}\n\\end{document}\n`,
+})
+const PLOT = '\n\\includegraphics[width=3in]{figures/plot}\n\n'
+const THEN = { ...figured(['beds', 'shed']), 'beds.tex': `${TEXT.repeat(3)}\n\n${GATE('cobalt')}`, 'shed.tex': `${PLOT}${TEXT.repeat(4)}\n\n${SHED('wooden')}`, 'figures/plot.svg': figure('#d01010') }
+const NOW = { ...figured(['beds', 'gate', 'shed']), 'beds.tex': `${TEXT.repeat(3)}\n\n`, 'gate.tex': GATE('emerald'), 'shed.tex': `${PLOT}${TEXT.repeat(4)}\n\n${SHED('iron')}`, 'figures/plot.svg': figure('#1010d0') }
+const CHANGED = { above: ['cobalt', 'emerald'], below: ['wooden', 'iron'] }
+
+export async function prepare({ copy, appDir, dir }) {
+  const versions = async project => (await (await fetch(`${copy.origin}/api/projects/${project}/history/version-index`)).json()).hashes?.match(/.{40}/g) ?? []
+  const twoDrafts = async (name, title, first, second) => {
+    await createProject(copy.origin, { name, title, files: Object.entries(first), roots: [FILE] })
+    const [old] = await until(async () => { const all = await versions(name); return all.length && all }, 60_000)
+    await changer(copy, name, { ...first })(second)
+    if (!await until(async () => (await versions(name))[0] !== old, 60_000)) throw new Error(`the second draft of ${title} never became a version`)
+    return old.slice(0, 7)
+  }
+  const hash = await twoDrafts(PROJECT, 'A paper with a history', { [FILE]: paper('First') }, { [FILE]: paper('Second') })
+  const figuredHash = await twoDrafts(FIGURED, 'A paper with a figure', THEN, NOW)
+  const people = await openPeople({ origin: copy.origin, appDir, dir })
+  await people.helperSays(`The first draft is [the first draft](/?project=${PROJECT}&history=${hash}&page=2), or ${PROJECT}@${hash}.`)
+  return { project: PROJECT, hash, figuredHash, people, close: () => people.close() }
+}
+
+// Runs in the page: the old pages, the handle and the paper, on screen.
+function whereIs() {
+  const editor = window.__tldraw_editor__
+  const shapes = editor.getCurrentPageShapes(), zoom = editor.getZoomLevel()
+  const at = shape => { const point = editor.pageToScreen({ x: shape.x, y: shape.y }); return { x: point.x, y: point.y } }
+  const old = shapes.filter(shape => /^shape:col-.*-shadow-.*-p\d+$/.test(shape.id)).sort((a, b) => a.y - b.y)[0]
+  const bar = shapes.find(shape => shape.id.startsWith('shape:shadow-col-handle-'))
+  const pages = shapes.filter(shape => shape.type === 'svg-page' && !/^shape:col-/.test(shape.id)).sort((a, b) => a.y - b.y)
+  const middle = editor.screenToPage({ x: innerWidth / 2, y: innerHeight / 2 })
+  return {
+    version: old && /-shadow-([0-9a-f]+)-/.exec(old.id)[1], old: old && at(old), paper: at(pages[0]), zoom,
+    bar: bar && { ...at(bar), length: bar.props.points.a2.y * zoom, opacity: Number(getComputedStyle(document.querySelector(`[data-shape-id="${bar.id}"]`) ?? document.body).opacity) },
+    page: 1 + pages.findIndex(page => middle.y >= page.y && middle.y <= page.y + page.props.h),
+  }
+}
+
+// Runs in the page: how much of the first page of the paper, and of the old
+// version, is painted red and blue.
+async function paintedColours() {
+  const share = async svg => {
+    if (!svg) return null
+    const copy = svg.cloneNode(true), box = svg.viewBox.baseVal
+    copy.setAttribute('width', 400); copy.setAttribute('height', 400 * box.height / box.width)
+    const image = new Image()
+    await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = () => reject(new Error('the page could not be drawn again to look at its colours')); image.src = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)], { type: 'image/svg+xml' })) })
+    const canvas = document.createElement('canvas'); canvas.width = 400; canvas.height = Math.round(400 * box.height / box.width)
+    const paint = canvas.getContext('2d'); paint.drawImage(image, 0, 0, canvas.width, canvas.height)
+    const { data } = paint.getImageData(0, 0, canvas.width, canvas.height)
+    let red = 0, blue = 0
+    for (let i = 0; i < data.length; i += 4) { if (data[i] > 150 && data[i + 1] < 80 && data[i + 2] < 80 && data[i + 3] > 200) red++; if (data[i + 2] > 150 && data[i] < 80 && data[i + 1] < 80 && data[i + 3] > 200) blue++ }
+    return { red: red * 400 / data.length, blue: blue * 400 / data.length }
+  }
+  const editor = window.__tldraw_editor__
+  const pages = editor.getCurrentPageShapes().filter(shape => shape.type === 'svg-page').sort((a, b) => a.y - b.y)
+  const page = old => { const shape = pages.find(shape => /^shape:col-/.test(shape.id) === old); return shape && document.querySelector(`.tl-canvas [data-shape-id="${shape.id}"] .svg-page-content > svg`) }
+  return { now: await share(page(false)), then: await share(page(true)) }
+}
+
+// Runs in the page: the middle of every mark a comparison made, and what asked for it.
+function comparisonMarks() {
+  const editor = window.__tldraw_editor__
+  return editor.getCurrentPageShapes().filter(shape => shape.meta?.diffTrigger).map(shape => {
+    const box = editor.getShapePageBounds(shape.id)
+    return { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, by: shape.meta.diffTrigger }
+  })
+}
+
+export async function run({ browser, browserOrigin: origin, project, hash, figuredHash, screen, report, only = '' }) {
+  const { context: contextOptions, engine } = SCREENS[screen]
+  const touch = engine === 'webkit'
+  const { width, height } = contextOptions.viewport
+  const context = await browser.newContext(contextOptions)
+  await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
+  const page = await context.newPage()
+  page.setDefaultTimeout(20_000)
+  const pageErrors = []
+  page.on('pageerror', error => pageErrors.push(String(error?.message || error).slice(0, 300)))
+  const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
+  const look = () => page.evaluate(whereIs)
+  const open = async (place = '') => {
+    await page.goto(`${origin}/?project=${project}&name=reader${place}`)
+    await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+    await sleep(1500)
+  }
+  const step = async (name, body) => {
+    if (!name.includes(only)) return
+    const outcome = { name, places: [] }
+    try {
+      const problems = await body()
+      outcome.places.push({ where: 'on the page', problems, ok: !problems.length })
+    } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
+    outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
+    if (!outcome.ok) await report.evidence(name, { page }, await look().catch(() => null))
+    report.step(outcome)
+  }
+  /** The first draft beside the paper, with its handle, still there once everything has settled. */
+  const beside = async () => {
+    const shown = await until(async () => { const now = await look(); return now.version === hash && now.bar && now }, 60_000)
+    if (!shown) { const now = await look(); return [!now.version ? 'the old version never appeared' : now.version !== hash ? `version ${now.version} opened, not ${hash}` : 'the old version has no handle'] }
+    await sleep(3000)
+    const now = await look()
+    if (now.old && !(now.old.x < width - 60 && now.old.x + 800 * now.zoom > 60)) return ['the old version is off the screen']
+    return [...!now.old ? ['the old pages went away again'] : [], ...!now.bar ? ['the handle went away again'] : now.bar.opacity < 0.25 ? [`the handle can hardly be seen: its opacity is ${now.bar.opacity}`] : []]
+  }
+  /** Drags the handle by hand each way. The old pages go as far as the hand, and the paper doesn't move. */
+  const drags = async () => {
+    const problems = []
+    const start = await look()
+    await page.evaluate(dx => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + dx / z, y, z }) }, width * 0.4 - start.bar.x)
+    await sleep(1500)
+    for (const [way, dx, dy] of [['up', 0, -90], ['down', 0, 150], ['right', 80, 0], ['left', -60, 0]]) {
+      const from = await look(), x = from.bar.x
+      // Where nothing covers it, with room to go: a panel can stand in the way.
+      const y = await page.evaluate(([x, dy]) => {
+        const free = []
+        for (let y = 60; y < innerHeight - 60; y += 10) if (y + dy > 10 && y + dy < innerHeight - 10 && document.elementFromPoint(x, y)?.closest('[data-shape-id^="shape:shadow-col-handle-"]')) free.push(y)
+        return free[Math.floor(free.length / 2)] ?? null
+      }, [x, dy])
+      if (y === null) { problems.push(`dragging ${way}: there was nowhere to take hold of the handle`); break }
+      await page.mouse.move(x, y); await page.mouse.down()
+      for (let i = 1; i <= 12; i++) { await page.mouse.move(x + dx * i / 12, y + dy * i / 12); await sleep(25) }
+      await page.mouse.up(); await sleep(2500)
+      const to = await look()
+      if (!to.old) { problems.push(`dragging ${way}: the old pages went away`); break }
+      const went = { x: to.old.x - from.old.x, y: to.old.y - from.old.y }
+      if (Math.abs(went.x - dx) > 4 || Math.abs(went.y - dy) > 4) problems.push(`dragging ${way} by ${dx || dy} px moved the old version ${Math.round(went.x)} across and ${Math.round(went.y)} down`)
+      if (Math.abs(to.bar.x - from.bar.x - dx) > 4) problems.push(`dragging ${way}: the handle isn’t beside the old version any more`)
+      if (Math.abs(to.paper.x - from.paper.x) > 2 || Math.abs(to.paper.y - from.paper.y) > 2) problems.push(`dragging ${way} moved the paper`)
+    }
+    return problems
+  }
+  /** Brings something in the chat onto the screen, wherever the view was left, and clear of the tools at the sides. */
+  const bringIn = async thing => {
+    await thing.waitFor({ state: 'attached' })
+    for (let i = 0; i < 12; i++) {
+      const box = await thing.boundingBox()
+      if (box && box.x > 80 && box.x + box.width < width - 80 && box.y > 60 && box.y + box.height < height - 60) return
+      const dx = box ? Math.max(-400, Math.min(400, width / 2 - box.x - box.width / 2)) : 200, dy = box ? Math.max(-300, Math.min(300, height / 2 - box.y - box.height / 2)) : 0
+      await page.evaluate(([dx, dy]) => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + dx / z, y: y + dy / z, z }) }, [dx, dy])
+      await sleep(500)
+    }
+    throw new Error('the chat with the links could not be brought onto the screen')
+  }
+  const inTab = async (what, link) => {
+    // A phone gets a chat by itself; elsewhere people choose where theirs goes.
+    await open(screen === 'iphone' ? '' : '&fleetLayout=both-margins')
+    await bringIn(link)
+    if ((await look()).version) return ['an old version was already open']
+    await page.evaluate(() => { window.__sameTab = true })
+    const tabs = context.pages().length
+    await press(link)
+    const problems = await beside()
+    if (context.pages().length !== tabs) problems.push(`${what} opened another tab`)
+    if (!await page.evaluate(() => window.__sameTab)) problems.push(`${what} loaded the page again`)
+    return problems
+  }
+
+  await step('the address of a version opens it beside the paper, and its handle brings them level', async () => {
+    await open(`&history=${hash}`)
+    const problems = await beside()
+    return problems.length ? problems : drags()
+  })
+  await step('reloading leaves you where you were reading', async () => {
+    await open(`&history=${hash}`)
+    const problems = await beside()
+    if (problems.length) return problems
+    await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + 900, y: y - 300, z }) })
+    await sleep(2000)
+    const before = await look()
+    await page.reload()
+    await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+    await sleep(6000)
+    const after = await look()
+    return Math.abs(after.paper.x - before.paper.x) > 4 || Math.abs(after.paper.y - before.paper.y) > 4 ? [`the view went ${Math.round(after.paper.x - before.paper.x)} across and ${Math.round(after.paper.y - before.paper.y)} down`] : []
+  })
+  await step('a link to a version and a page opens that version here, at that page', async () => {
+    const problems = await inTab('the link', page.locator('.fleet-chat-log a', { hasText: 'the first draft' }).first())
+    if (problems.length) return problems
+    const { page: at } = await look()
+    return at === 2 ? drags() : [`it went to page ${at}, not page 2`]
+  })
+  await step('pressing a version named in a message opens it here', () =>
+    inTab('the version', page.locator(`.fleet-chat-log [data-commit-ref="${project}@${hash}"]`).first()))
+  await step('someone else opening the paper takes nothing away', async () => {
+    await open(`&history=${hash}`)
+    const problems = await beside()
+    if (problems.length) return problems
+    const other = await browser.newContext(contextOptions)
+    try {
+      const theirs = await other.newPage()
+      await theirs.goto(`${origin}/?project=${project}&name=reader`)
+      await theirs.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+      await sleep(5000)
+    } finally { await other.close() }
+    const now = await look()
+    return [...!now.old ? ['the old pages went away'] : [], ...!now.bar ? ['the handle went away'] : []]
+  })
+
+  /** The paper with a figure beside its first draft, both in view. */
+  const openFigured = async () => {
+    await page.goto(`${origin}/?project=${FIGURED}&name=reader&history=${figuredHash}`)
+    await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+    const shown = await until(async () => { const now = await look(); return now.version === figuredHash && now.bar && now }, 60_000)
+    if (!shown) throw new Error('the first draft never appeared')
+    await sleep(2500)
+  }
+  await step('an old version shows the figure it had, and the paper the one it has', async () => {
+    await openFigured()
+    const seen = await until(async () => { const { now, then } = await page.evaluate(paintedColours); return (screen === 'iphone' || now) && then && { now, then } }, 20_000)
+    if (!seen) return ['the pages never appeared']
+    const problems = []
+    for (const [which, painted, own, other] of [['the first draft', seen.then, 'red', 'blue'], ...seen.now ? [['the paper', seen.now, 'blue', 'red']] : []]) {
+      if (painted[own] < 3) problems.push(`${which} has ${painted[other] > 3 ? 'the other version’s figure' : 'a blank where its figure goes'}`)
+    }
+    return problems
+  })
+  /** The marks a comparison made, against the words that changed. */
+  const compared = async (pairs, by = null) => {
+    const words = pairs.flatMap(([then, now]) => [then, now])
+    const boxes = {}
+    for (const word of words) { boxes[word] = await page.evaluate(whereWords, { words: word }); if (!boxes[word]) return [`“${word}” wasn’t on the page`] }
+    const on = (mark, box) => mark.x > box.left - 2 && mark.x < box.right + 2 && mark.y > box.top - 6 && mark.y < box.bottom + 8
+    const ours = async () => (await page.evaluate(comparisonMarks)).filter(mark => !by || mark.by === by)
+    await until(async () => { const marks = await ours(); return words.every(word => marks.some(mark => on(mark, boxes[word]))) }, 30_000)
+    await sleep(1500)
+    const marks = await ours(), stray = marks.filter(mark => !words.some(word => on(mark, boxes[word])))
+    return [...words.filter(word => !marks.some(mark => on(mark, boxes[word]))).map(word => `“${word}” isn’t marked`), ...stray.length ? [`${stray.length} of the ${marks.length} marks are on words that didn’t change`] : []]
+  }
+  // A phone never has both versions in view.
+  if (screen !== 'iphone') {
+    const bothInView = async () => {
+      await openFigured()
+      await page.evaluate(() => { const editor = window.__tldraw_editor__, z = Math.min(1, innerWidth / 1750); editor.setCamera({ x: 40, y: -60, z }) })
+      await sleep(3000)
+    }
+    await step('Show diff marks the words that changed, and only those, when text moved to another file', async () => {
+      await bothInView()
+      await press(page.locator('.shadow-scrubber-action', { hasText: 'Show diff' }))
+      const problems = await compared([CHANGED.above, CHANGED.below])
+      const error = await page.locator('.shadow-history-error[role="alert"]').allInnerTexts()
+      return [...problems, ...error.map(words => `it said “${words}”`)]
+    })
+    await step('a stroke between the two versions marks only what changed beside it', async () => {
+      await bothInView()
+      const at = await page.evaluate(whereWords, { words: CHANGED.above[1] }), { bar } = await look()
+      if (!at) return ['the changed word wasn’t on the page']
+      const from = await page.evaluate(({ top, bottom }) => { const editor = window.__tldraw_editor__; return { top: editor.pageToScreen({ x: 0, y: top }).y, bottom: editor.pageToScreen({ x: 0, y: bottom }).y } }, at)
+      await page.evaluate(() => { window.__tldraw_editor__.setCurrentTool('highlight') })
+      const x = bar.x - 8
+      await page.mouse.move(x, from.top - 6); await page.mouse.down()
+      for (let i = 1; i <= 10; i++) { await page.mouse.move(x + i % 3, from.top - 6 + (from.bottom - from.top + 12) * i / 10); await sleep(25) }
+      await page.mouse.up()
+      const stroke = await page.evaluate(() => { const editor = window.__tldraw_editor__; editor.setCurrentTool('select'); return editor.getCurrentPageShapes().filter(shape => shape.type === 'highlight' && !shape.meta?.diffTrigger).at(-1)?.id })
+      if (!stroke) return ['the stroke wasn’t drawn']
+      const problems = await compared([CHANGED.above], stroke)
+      await page.evaluate(id => { window.__tldraw_editor__.deleteShapes([id]) }, stroke)
+      if (!await until(async () => !(await page.evaluate(comparisonMarks)).length, 5000)) problems.push('erasing the stroke left its marks behind')
+      return problems
+    })
+  }
+  await step('the address of a version that isn’t there says so', async () => {
+    await page.goto(`${origin}/?project=${project}&name=reader&history=0000000`)
+    return await until(() => page.evaluate(() => /has no version “0000000”/.test(document.body.innerText)), 60_000) ? [] : ['nothing was said']
+  })
+
+  report.page([{ pageErrors, notes: [] }])
+  await context.close()
+}

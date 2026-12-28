@@ -179,7 +179,7 @@ import { fleetInteractionFrame, fleetPointerEventPagePoint, type FleetInteractio
 import { useFleetInteractionFrame } from '../wm/useFleetInteractionFrame'
 import { cancelWMDrop, finishWMDrop, registerWMDropTarget, updateWMDrop, type WMDropPayload } from '../wm/drop-targets'
 import { CHAT_DOC_LINK_SELECTOR, chatPlaceLink, chatRecordReference, followLink, type ChatLinkActions } from '../tlda-ui/chatLinks'
-import { openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchChatDocument, forgetPrefetchedChatDocument, noteSharedChatMessages, preopenSharedChatDocuments, openChatMarkdownColumn, openMarkdownChipFromTarget as openMarkdownChipFromTargetElement, openProjectPageLink, paperItemViewerContent, openSourceLineChip, openSourcePlaceChip } from './fleet-chat-markdown-open'
+import { openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchChatDocument, forgetPrefetchedChatDocument, noteSharedChatMessages, preopenSharedChatDocuments, openChatMarkdownColumn, openMarkdownChipFromTarget as openMarkdownChipFromTargetElement, openProjectPageLink, openVersionReference, paperItemViewerContent, openSourceLineChip, openSourcePlaceChip } from './fleet-chat-markdown-open'
 import { MINI_CHAT_TYPE, miniChatClassName } from './miniChatType'
 import { consumeBulletContexts, subscribeBulletContext, getBulletContexts } from '../stores/bulletContextStore'
 import { clearComposerDraft, peekClearedComposerDraft, stashClearedComposerDraft, takeClearedComposerDraft, dropClearedComposerDraft } from '../stores/composerDraftStore'
@@ -4642,6 +4642,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
       openPage: link => { openChatPlaceLink(editor, link.element, beside, showError) },
       // A link to a page of the project being read moves this reader there.
       goToProjectPlace: link => openProjectPageLink(editor, link, doc, showError),
+      openVersion: reference => openVersionReference(reference, doc?.projectName, showError),
       // An outline link opens its outline here, over the chat it was sent in.
       openOutline: openOutlineLink,
       showAnnotation: chip => showAnnotationChip(chip, true),
