@@ -81,6 +81,29 @@ id:1234567
 kept the oldest or newest end; narrow with `since:`/`before:` and read the next
 page.
 
+## Propose wording: `propose_text()`
+
+When you want somebody to choose or approve wording, use this instead of
+`chat()`. They need to see what the text is being compared with, and the app
+fills that in.
+
+```text
+propose_text(project: "garden", file: "parts/beds.tex",
+  passage: "the text to replace, copied from the file",
+  proposed: "the text to put there",
+  why: "one plain sentence")
+```
+
+- They get one message: that place in the version they have open in History,
+  under its name and date, then the text now, then the proposal. Words that are
+  in none of the others are bold.
+- With no version of that project open, it is shown against the text now.
+- `passage` must occur once in the file. If it doesn't, nothing is sent and the
+  reply says why.
+- To add text, give the sentence it goes next to and repeat it in `proposed`.
+- `to` defaults to `fleet:skip`. The open version is the recipient's.
+- No file changes. Make the edit yourself once they agree.
+
 ## Mark a planning conversation: `chat_mark()`
 
 When Skip plans in chat, mark the words that are his current ask, the words a

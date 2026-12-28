@@ -25,6 +25,7 @@ import { formatMessage, formatActivity, formatAnnotationRef } from './format-ann
 import { displayZoneOptions } from '../shared/display-time.mjs';
 import { loadServerConfig } from '../shared/config.mjs';
 import { formatViewingHint } from './viewing-hint.mjs';
+import { findPassage, placeInVersions, proposalMessage } from '../shared/proposed-text.mjs';
 import { parseTimestamp } from './lib/parse-timestamp.mjs';
 import { missingLocalReferences, processMessageText } from '../shared/message-processing.mjs';
 import { announcePageTop, announcePageBottom } from '../shared/pagination-announce.mjs';
@@ -532,7 +533,7 @@ const _fleetTransportRecoveredAgents = new Set();
 const WS_REQUEST_IDLE_MS = 45_000;
 
 const ENV_SCOPED_TOOL_NAMES = new Set([
-  'delegate', 'chat',
+  'delegate', 'chat', 'propose_text',
   'tasks', 'terminal', 'inbox', 'configuration',
   'label', 'lifecycle',
   'search', 'thread', 'interrupt', 'roster', 'viewer',
@@ -2197,6 +2198,24 @@ export function getFleetTools() {
       },
     },
     {
+      name: 'propose_text',
+      mutates: 'yes',
+      description: 'Show someone a proposed change to the text of a paper or document. Use this, not chat, whenever you want a person to choose or approve wording. You give the passage as it is now, your replacement and one line of why. They get a message with that place in the version they have open in History, the text now, and your proposal, each labelled; the app reads the versions from the files, so do not describe or paste what you are comparing with. With no version open it is shown against the text now. It changes no file. Returns the message they were sent.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          project: { type: 'string', description: 'The tlda project the file is in.' },
+          file: { type: 'string', description: 'The source file, by its path in the project (sections/introduction.tex).' },
+          passage: { type: 'string', description: 'The text to replace, exactly as the file has it now; line breaks do not matter. It must occur once. To add text, give the sentence it goes next to and repeat that sentence in `proposed`.' },
+          proposed: { type: 'string', description: 'What to put in place of the whole passage, as source. Empty cuts the passage.' },
+          why: { type: 'string', description: 'One plain sentence on what is wrong now or what this fixes.' },
+          to: { type: 'string', description: 'Who is choosing. Default fleet:skip. The open version is theirs.' },
+        },
+        required: ['project', 'file', 'passage', 'proposed', 'why'],
+        additionalProperties: false,
+      },
+    },
+    {
       name: 'login',
       mutates: 'yes',
       description: 'Log this agent process into an existing server-created shell. Minted agents call this at session start.',
@@ -3599,6 +3618,40 @@ function shouldSkipNativeChildLookup(name) {
   return name === 'login' && isPreLoginTopLevelMint();
 }
 
+/** The message for `propose_text`: the place in each version the reader has open, then now, then proposed. */
+async function proposalAgainstOpenVersions({ project, file, passage, proposed, why, to }) {
+  const api = `${TLDA_SERVER}/api/projects/${encodeURIComponent(project)}`;
+  const read = async (url, what) => {
+    const res = await fleetFetch(url);
+    if (!res.ok) throw new Error(`${what}: ${(await res.json().catch(() => null))?.error || res.status}`);
+    return res;
+  };
+  const current = await (await read(`${api}/source/${encodeURIComponent(file)}`, `${file} in ${project} could not be read`)).text();
+  const range = findPassage(current, passage, file);
+  if (range.error) {
+    throw new Error(range.error === 'repeated'
+      ? `that passage is in ${file} more than once. Give more of the text around it.`
+      : `that passage is not in ${file} as ${project} has it now. Copy it from the file.`);
+  }
+  const viewing = await (await read(`${TLDA_FLEET_SERVER}/api/fleet/viewing?user=${encodeURIComponent(to)}`, `what ${to} has open could not be read`)).json();
+  const open = viewing.doc === project && viewing.compareRef ? [viewing.compareRef] : [];
+  // A version is known by its date; the names people and Git tags gave it are extra.
+  const extra = path => fleetFetch(`${api}/history/${path}`).then(res => res.json()).catch(() => ({}));
+  const [{ names = [] }, { tags = [] }] = open.length ? await Promise.all([extra('version-index'), extra('checkout-tags')]) : [{}, {}];
+  const named = [...names, ...tags.filter(tag => tag.named && tag.hash)];
+  const versions = await Promise.all(open.map(async version => {
+    const res = await fleetFetch(`${api}/history/shadow/source?version=${version}&file=${encodeURIComponent(file)}`);
+    const body = await res.json().catch(() => ({}));
+    const called = [...new Set(named.filter(({ hash }) => hash.startsWith(version)).map(({ name }) => name))].map(name => `${name},`).join(' ');
+    const date = body.timestamp && new Date(body.timestamp).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...displayZoneOptions() });
+    const label = `${called || 'Version'} ${date ? `from ${date}` : version}, open in your History`;
+    return res.ok ? { name: label, text: body.content } : { name: label, missing: `${file} could not be read in that version.` };
+  }));
+  const place = placeInVersions(current, range, versions, file);
+  return proposalMessage({ file, line: range.line, why, now: place.now, versions: place.versions,
+    proposed: [place.lead, proposed.trim(), place.tail].filter(Boolean).join(' ') });
+}
+
 export async function handleFleetTool(name, args, context = {}) {
   if (TOOL_IDENTITY.getStore()) return handleFleetToolWithIdentity(name, args, context);
   let nativeBinding = null;
@@ -4198,6 +4251,21 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     }
   }
 
+  if (name === 'propose_text') {
+    const missing = ['project', 'file', 'passage', 'why'].filter(key => typeof args[key] !== 'string' || !args[key].trim());
+    if (typeof args.proposed !== 'string') missing.push('proposed');
+    if (missing.length) return { content: [{ type: 'text', text: `Not sent: ${missing.join(', ')} missing.` }], isError: true };
+    const to = args.to || 'fleet:skip';
+    let message;
+    try {
+      message = await proposalAgainstOpenVersions({ ...args, to });
+    } catch (e) {
+      return { content: [{ type: 'text', text: `Not sent: ${e.message}` }], isError: true };
+    }
+    const sent = await handleFleetToolWithIdentity('chat', { to, message }, { ...context, quoted: true });
+    return { ...sent, content: [...sent.content, { type: 'text', text: sent.isError ? 'The proposal was not sent.' : `The message:\n\n${message}` }] };
+  }
+
   if (name === 'chat') {
     if (!activeAgentId()) return { content: [{ type: 'text', text: 'Cannot send chat: not logged in. Call login() first.' }], isError: true };
     if (args.request_id !== undefined && (typeof args.request_id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(args.request_id))) return { content: [{ type: 'text', text: 'Invalid request_id.' }], isError: true };
@@ -4228,6 +4296,8 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
 
     // Use the same attachment and warning policy on new messages and amendments.
     async function prepareChat(preserveBarePath) {
+      // The words of a paper: a file name in them is not a file to send.
+      if (context.quoted) return { resolvedMessage: message, inlineAttachments: [] };
       const server = activeFleetServerUrl();
       try {
         if (source?.file) {
