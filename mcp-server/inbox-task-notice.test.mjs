@@ -139,3 +139,29 @@ test('a failed build inbox row preserves the observed failure and error', async 
   assert.match(resolved.line, /Errors:\n- Unknown format live-html/)
   assert.match(resolved.line, /Build failed on page 2/)
 })
+
+test('a subscribed/wiretap inbox row from Skip stays in BACKGROUND and names the actual addressee', async () => {
+  const watched = await resolveInboxMessage({
+    id: 9006,
+    type: 'chat',
+    from: 'fleet:skip',
+    recipients: ['fleet:writer-b'],
+    text: 'tighten section 2',
+    metadata: {
+      addressed_to: ['fleet:writer-b'],
+      wiretap_cc: ['fleet:test-agent'],
+    },
+    timestamp: '2026-12-28T17:24:09.000Z',
+  }, resolvers)
+
+  assert.equal(watched.kind, 'watch')
+  assert.match(watched.line, /\*\*\[Subscription · not addressed to you\] fleet:skip → fleet:writer-b\*\*/)
+  assert.match(watched.line, /open `thread\(\{ message_id: 9006 \}\)`/)
+  assert.doesNotMatch(watched.line, /reply `chat\(to: "fleet:skip"\)`/)
+
+  const rendered = formatInboxText({ mode: 'default', messages: [watched], tasks: [] })
+  const nowSection = rendered.slice(rendered.indexOf('## NOW'), rendered.indexOf('## BATCHED'))
+  const bgSection = rendered.slice(rendered.indexOf('## BACKGROUND'))
+  assert.doesNotMatch(nowSection, /tighten section 2/)
+  assert.match(bgSection, /\[Subscription · not addressed to you\]/)
+})
