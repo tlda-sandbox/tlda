@@ -53,6 +53,7 @@ export const TOOL_MUTATION_CLASS = Object.freeze({
   propose_lecture_interval: 'yes',
   delegate: 'yes',
   chat: 'yes',                // participation-exempt, still classified
+  compare: 'yes',
   chat_mark: 'yes',           // writes a highlight on a message
   chat_plan: 'no',            // reads the marks
   dismiss: 'yes',

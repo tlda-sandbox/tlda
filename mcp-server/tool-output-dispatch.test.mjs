@@ -56,6 +56,7 @@ __setFleetTransportForTest({ ephemeral: async (operation, params) => {
   if (['timer-cancel', 'inbox-status', 'rename', 'hibernate-session'].includes(operation)) return { ok: true }
   if (operation === 'report-close') return { ok: true, task: { description: 'Read accepted text' } }
   if (operation === 'login') return { agent: { id: 'fleet:reader', friendly_name: 'reader' } }
+  if (operation === 'chat') return { ok: true, event_ids: [12] }
   if (operation === 'amend') return { ok: true, id: 12 }
   throw new Error(`unexpected mutation ${operation}`)
 } })
@@ -63,6 +64,7 @@ const originalFetch = globalThis.fetch
 globalThis.fetch = async url => {
   const pathname = new URL(url).pathname
   if (pathname === '/api/fleet-table') return Response.json({ agents: [], totals: { awake: 0, hibernating: 0, dead: 0, total: 0 } })
+  if (pathname === '/api/projects/paper/source/paper.md') return new Response(event.text)
   if (pathname === '/api/fleet/viewing') return Response.json({ doc: 'paper', sourceFiles: ['paper.md'] })
   if (pathname === '/api/capture-pane') return Response.json({ pane: event.text })
   if (pathname === '/api/health') return Response.json({ machines: [] })
@@ -142,6 +144,7 @@ const toolCases = [
   ['propose_lecture_interval', { project: 'paper', recording_id: 'recording', start_ms: 0, end_ms: 1000 }],
   ['login', {}], ['chat', { amend_id: 12, message: 'Accepted' }],
   ['rehearse', { action: 'status', rehearsalId: 'deck-1' }], ['attend', { action: 'status', attendanceId: 'deck-1-att-1' }],
+  ['compare', { project: 'paper', file: 'paper.md', before: 'Accepted', after: 'Agreed', edited: false, why: 'Plainer.' }],
   ['region_transfer', { source_file: path.join(dir, 'source.md'), source_start_line: 1, source_end_line: 1, target_file: path.join(dir, 'target.md'), target_start_line: 1, target_end_line: 1, expected: 'before' }],
 ]
 test('overview resolves the requested build and still defaults to the current build', async () => {

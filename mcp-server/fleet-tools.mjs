@@ -25,6 +25,7 @@ import { formatMessage, formatActivity, formatAnnotationRef } from './format-ann
 import { displayZoneOptions } from '../shared/display-time.mjs';
 import { loadServerConfig } from '../shared/config.mjs';
 import { formatViewingHint } from './viewing-hint.mjs';
+import { comparisonMessage, findPassage, placeInVersions } from '../shared/compare-text.mjs';
 import { parseTimestamp } from './lib/parse-timestamp.mjs';
 import { missingLocalReferences, processMessageText } from '../shared/message-processing.mjs';
 import { announcePageTop, announcePageBottom } from '../shared/pagination-announce.mjs';
@@ -532,7 +533,7 @@ const _fleetTransportRecoveredAgents = new Set();
 const WS_REQUEST_IDLE_MS = 45_000;
 
 const ENV_SCOPED_TOOL_NAMES = new Set([
-  'delegate', 'chat',
+  'delegate', 'chat', 'compare',
   'tasks', 'terminal', 'inbox', 'configuration',
   'label', 'lifecycle',
   'search', 'thread', 'interrupt', 'roster', 'viewer',
@@ -2197,6 +2198,25 @@ export function getFleetTools() {
       },
     },
     {
+      name: 'compare',
+      mutates: 'yes',
+      description: 'Show someone a change to the text of a paper or document, next to what it is being compared with. It does not ask permission: if you were asked for an edit, make the edit, then call this with edited: true. Use edited: false only when the person is still choosing the wording and asked to see it first. They get one message with that place in the version they have open in History, then before the change, then after, each labelled. The app reads those from the files, so do not paste or describe the comparison yourself. It changes no file. Returns the message.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          project: { type: 'string', description: 'The tlda project the file is in.' },
+          file: { type: 'string', description: 'The source file, by its path in the project (sections/introduction.tex).' },
+          before: { type: 'string', description: 'The passage as it was before the change, copied from the file. It must occur once; line breaks do not matter.' },
+          after: { type: 'string', description: 'The whole passage as it is after the change, as source. When adding or cutting a sentence, include the one next to it in both.' },
+          edited: { type: 'boolean', description: 'true: the change is in the file. false: it is not, because they asked to see the wording first.' },
+          why: { type: 'string', description: 'One plain sentence on what the change fixes.' },
+          to: { type: 'string', description: 'Who is reading. Default fleet:skip. The open version is theirs.' },
+        },
+        required: ['project', 'file', 'before', 'after', 'edited', 'why'],
+        additionalProperties: false,
+      },
+    },
+    {
       name: 'login',
       mutates: 'yes',
       description: 'Log this agent process into an existing server-created shell. Minted agents call this at session start.',
@@ -3599,6 +3619,66 @@ function shouldSkipNativeChildLookup(name) {
   return name === 'login' && isPreLoginTopLevelMint();
 }
 
+// An edit in a checkout takes a moment to reach the server.
+const EDIT_ARRIVES_MS = 20_000;
+const REVISIONS_BACK = 40;
+
+/** The message for `compare`: the place in the version the reader has open, then before the change, then after. */
+async function comparisonWithOpenVersions({ project, file, before, after, edited, why, to }) {
+  const api = `${TLDA_SERVER}/api/projects/${encodeURIComponent(project)}`;
+  const source = `${api}/source/${encodeURIComponent(file)}`;
+  const read = async (url, what) => {
+    const res = await fleetFetch(url);
+    if (!res.ok) throw new Error(`${what}: ${(await res.json().catch(() => null))?.error || res.status}`);
+    return res;
+  };
+  const wanted = edited ? after : before;
+  const giveUp = Date.now() + (edited ? EDIT_ARRIVES_MS : 0);
+  let current, range;
+  for (;;) {
+    current = await (await read(source, `${file} in ${project} could not be read`)).text();
+    range = findPassage(current, wanted, file);
+    if (range.error !== 'missing' || Date.now() >= giveUp) break;
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+  if (range.error) {
+    const which = edited ? '`after`' : '`before`';
+    throw new Error(range.error === 'repeated' ? `${which} is in ${file} more than once. Include more of the text around it.`
+      : range.error === 'empty' ? `${which} has no words to find the place by. Include the sentence next to it in both.`
+        : `${which} is not in ${file} as ${project} has it now${edited ? ', so the edit has not reached the app' : ''}. Copy it from the file.`);
+  }
+
+  const versions = [];
+  const viewing = await (await read(`${TLDA_FLEET_SERVER}/api/fleet/viewing?user=${encodeURIComponent(to)}`, `what ${to} has open could not be read`)).json();
+  if (viewing.doc === project && viewing.compareRef) {
+    const version = viewing.compareRef;
+    // A version is known by its date; the names people and Git tags gave it are extra.
+    const extra = path => fleetFetch(`${api}/history/${path}`).then(res => res.json()).catch(() => ({}));
+    const [res, { names = [] }, { tags = [] }] = await Promise.all([
+      fleetFetch(`${api}/history/shadow/source?version=${encodeURIComponent(version)}&file=${encodeURIComponent(file)}`), extra('version-index'), extra('checkout-tags')]);
+    const body = await res.json().catch(() => ({}));
+    const called = [...new Set([...names, ...tags.filter(tag => tag.named && tag.hash)].filter(({ hash }) => hash.startsWith(version)).map(({ name }) => name))];
+    const date = body.timestamp && new Date(body.timestamp).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...displayZoneOptions() });
+    const label = `${called.map(name => `${name}, `).join('') || 'Version '}${date ? `from ${date}` : version} (open in History)`;
+    versions.push(res.ok ? { name: label, text: body.content } : { name: label, missing: `${file} could not be read in that version.` });
+  }
+  if (edited) {
+    // What it said before comes from the paper's own history, not from the caller.
+    const { versions: revisions } = await (await read(`${api}/history/source-revisions?limit=${REVISIONS_BACK}`, 'the earlier text could not be read')).json();
+    let old = null;
+    for (const { hash } of revisions) {
+      const res = await fleetFetch(`${source}?revision=${encodeURIComponent(hash)}`);
+      const text = res.ok ? await res.text() : '';
+      if (text !== current && !findPassage(text, before, file).error) { old = text; break; }
+    }
+    if (old === null) throw new Error(`\`before\` is not in any of the last ${revisions.length} versions of ${file}. Copy the text your edit replaced.`);
+    versions.push({ name: 'Before this edit', text: old });
+  }
+  const place = placeInVersions(current, range, versions, file);
+  return comparisonMessage({ file, line: range.line, why, versions: place.versions, now: place.now,
+    ...(edited ? {} : { option: [place.lead, after.trim(), place.tail].filter(Boolean).join(' ') }) });
+}
+
 export async function handleFleetTool(name, args, context = {}) {
   if (TOOL_IDENTITY.getStore()) return handleFleetToolWithIdentity(name, args, context);
   let nativeBinding = null;
@@ -4198,6 +4278,22 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     }
   }
 
+  if (name === 'compare') {
+    const missing = ['project', 'file', 'before', 'why'].filter(key => typeof args[key] !== 'string' || !args[key].trim());
+    if (typeof args.after !== 'string') missing.push('after');
+    if (typeof args.edited !== 'boolean') missing.push('edited');
+    if (missing.length) return { content: [{ type: 'text', text: `Not sent: ${missing.join(', ')} missing.` }], isError: true };
+    const to = args.to || 'fleet:skip';
+    let message;
+    try {
+      message = await comparisonWithOpenVersions({ ...args, to });
+    } catch (e) {
+      return { content: [{ type: 'text', text: `Not sent: ${e.message}` }], isError: true };
+    }
+    const sent = await handleFleetToolWithIdentity('chat', { to, message }, { ...context, quoted: true });
+    return { ...sent, content: [...sent.content, { type: 'text', text: sent.isError ? 'The comparison was not sent.' : `The message:\n\n${message}` }] };
+  }
+
   if (name === 'chat') {
     if (!activeAgentId()) return { content: [{ type: 'text', text: 'Cannot send chat: not logged in. Call login() first.' }], isError: true };
     if (args.request_id !== undefined && (typeof args.request_id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(args.request_id))) return { content: [{ type: 'text', text: 'Invalid request_id.' }], isError: true };
@@ -4228,6 +4324,8 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
 
     // Use the same attachment and warning policy on new messages and amendments.
     async function prepareChat(preserveBarePath) {
+      // The words of a paper: a file name in them is not a file to send.
+      if (context.quoted) return { resolvedMessage: message, inlineAttachments: [] };
       const server = activeFleetServerUrl();
       try {
         if (source?.file) {
