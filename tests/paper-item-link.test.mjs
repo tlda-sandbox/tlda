@@ -12,6 +12,6 @@ test('a paper item link names the item as printed and round-trips through the cl
   const href = paperItemHref({ project: 'idiosyncratic-randomization', label: 'prop:permutation', target: 'supplement' })
   assert.equal(href, '/?project=idiosyncratic-randomization&item=prop:permutation&target=supplement')
   assert.deepEqual(projectLinkTarget(href, 'https://app.example.test/?project=idiosyncratic-randomization'),
-    { project: 'idiosyncratic-randomization', page: null, item: 'prop:permutation', target: 'supplement' })
+    { project: 'idiosyncratic-randomization', history: null, historyTime: null, page: null, item: 'prop:permutation', target: 'supplement' })
   assert.equal(paperItemMarkdownLink({ project: 'p', label: 'thm:exact', type: 'thm', number: '1' }), '[Theorem 1](/?project=p&item=thm:exact)')
 })

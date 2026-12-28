@@ -4,6 +4,7 @@ import { convertChatEvent } from './convert-chat-event.mjs'
 import { isAssetDocPath, parseDocPlace } from '../../shared/doc-place.mjs'
 import { CANONICAL_RANGE_REFERENCE_SOURCE, CANONICAL_REFERENCE_SOURCE } from '../../shared/canonical-references.mjs'
 import { GUIDANCE_PROJECT, skillNamesFromManifest } from '../../shared/guidance-project.mjs'
+import { readProjectLink } from '../../shared/project-link.mjs'
 import { isTldaUrl } from './tldaUrl.mjs'
 
 /** A native chat reference used as a link, on this instance only. */
@@ -353,7 +354,7 @@ export function documentPreviewTarget(value, baseUrl) {
   return { path, project, version, file, place: { kind: /** @type {const} */ ('slide'), slideId: '' }, href: `${target.origin}${target.pathname}` }
 }
 
-/** A viewer link `/?project=<name>(&page=N)` on this origin, or null. */
+/** What a link to a project on this origin names (shared/project-link.mjs), or null. */
 export function projectLinkTarget(value, baseUrl) {
   if (!value) return null
   try {
@@ -361,14 +362,7 @@ export function projectLinkTarget(value, baseUrl) {
     const target = new URL(value, base)
     if (target.origin !== base.origin || target.username || target.password) return null
     if (target.pathname !== '/' && target.pathname !== '/index.html') return null
-    const project = target.searchParams.get('project') || ''
-    if (!/^[A-Za-z0-9_-]+$/.test(project)) return null
-    const page = Number(target.searchParams.get('page'))
-    // A paper item by its \label (shared/paper-item-link.mjs), and the TeX
-    // target that defines it when that is not the first.
-    const item = target.searchParams.get('item') || null
-    const texTarget = target.searchParams.get('target') || null
-    return { project, page: Number.isSafeInteger(page) && page > 0 ? page : null, item, target: texTarget }
+    return readProjectLink(target.searchParams)
   } catch { return null }
 }
 

@@ -22,6 +22,7 @@ import { DocumentWithLayers } from './classroom/DocumentWithLayers'
 import { IdentityPicker } from './IdentityPicker'
 import { getHeldFleetAgents, sendMessage, useFleetAgents, useFleetIdentity, useFleetProjectChoices } from './fleet-data-adapter'
 import { projectPickerRows, duplicateProjectTitles } from '../shared/project-picker.mjs'
+import { projectLinkHref } from '../shared/project-link.mjs'
 import { useIndexTags } from './IndexTags'
 import type { IndexTags } from './paperIndexModel'
 import { subscribeChatArrivals } from './fleet/chat-subscription.mjs'
@@ -1751,10 +1752,8 @@ function DocumentPicker({
 
   const openHistoryPoint = (project: string, commit: ChangelogCommit, page: number) => {
     const url = new URL(window.location.href)
-    url.searchParams.set('project', project)
-    url.searchParams.set('history', commit.hash)
-    url.searchParams.set('historyTime', String(commit.timestamp))
-    url.searchParams.set('page', String(page))
+    const place = new URLSearchParams(projectLinkHref({ project, history: commit.hash, page }).slice(2))
+    for (const [name, value] of place) url.searchParams.set(name, value)
     window.location.assign(url.toString())
   }
 

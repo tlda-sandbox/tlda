@@ -1904,6 +1904,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
                     window.dispatchEvent(new Event('phone-camera-ready'))
                   }
                   // Try immediately, retry after SVG injection
+                  readinessWindow.__tldaPhoneCameraSettlingUntil = Date.now() + 500
                   fitToContent()
                   setTimeout(() => {
                     // The visit may have landed on another document by now, and

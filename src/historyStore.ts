@@ -5,7 +5,7 @@
 import { getPageFilename } from './stores/pageUrlStore'
 import { STORE_HTTP } from './activeConfig'
 import { historicalPagePath } from '../shared/historical-tex.mjs'
-import { readVersionIndex, type CheckoutTag } from './historyVersions'
+import { readVersionIndex, versionCalled, versionHistory, type CheckoutTag } from './historyVersions'
 
 const serverBase = STORE_HTTP
 
@@ -71,6 +71,23 @@ export async function fetchVersionHistory(projectName: string): Promise<ShadowVe
 /** The Git tags in the project's checkout. Throws when the machine that has it can't be asked. */
 export async function fetchCheckoutTags(projectName: string): Promise<CheckoutTag[]> {
   return (await answerOf(await fetch(`${serverBase}/api/projects/${projectName}/history/checkout-tags`), "The checkout's tags are unavailable")).tags
+}
+
+/**
+ * The version a link names, by the start of its hash or by a Git tag. Throws
+ * what was looked through when there is none.
+ */
+export async function findVersion(projectName: string, name: string): Promise<ShadowVersion> {
+  const builds = await fetchVersionHistory(projectName)
+  const built = versionCalled(name, versionHistory(builds, []))
+  if (built) return built
+  // Neither of these is needed for a build, and the tags are on another machine.
+  const [tags, revisions] = await Promise.allSettled([fetchCheckoutTags(projectName), fetchSourceRevisions(projectName)])
+  const found = versionCalled(name, versionHistory(builds, tags.status === 'fulfilled' ? tags.value : []))
+    ?? (revisions.status === 'fulfilled' ? versionCalled(name, versionHistory(revisions.value, [])) : undefined)
+  if (found) return found
+  const why = [tags, revisions].flatMap(answer => answer.status === 'rejected' ? [answer.reason instanceof Error ? answer.reason.message : String(answer.reason)] : [])
+  throw new Error(`${projectName} has no version “${name}”: it is not among its ${builds.length} builds, its Git tags or its source revisions.${why.length ? ` ${why.join(' ')}` : ''}`)
 }
 
 /**

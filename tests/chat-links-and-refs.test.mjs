@@ -20,6 +20,7 @@ import * as markdownChipHover from '../src/shapes/markdown-chip-hover.mjs'
 import { convertChatEvent } from '../src/fleet/convert-chat-event.mjs'
 import { parseDocPlace } from '../shared/doc-place.mjs'
 import * as paperItemLink from '../shared/paper-item-link.mjs'
+import * as projectLink from '../shared/project-link.mjs'
 import * as canonical from '../shared/canonical-references.mjs'
 import { fleetSearchResultAgentChatFilter, fleetSearchResultParticipantLabel } from '../shared/filter-semantics.mjs'
 import { fleetFilterForPillDrop } from '../src/shapes/fleet-pill-drop-filter.ts'
@@ -111,6 +112,8 @@ function setup(html = '', overrides = {}, fetchImpl = null) {
     '../../shared/markdown-title.mjs': {},
     '../../shared/doc-place.mjs': { parseDocPlace },
     '../../shared/paper-item-link.mjs': paperItemLink,
+    '../../shared/project-link.mjs': projectLink,
+    '../openHistoryVersion': { openHistoryVersion() {} },
     './InlineDocShape': { docPlaceCard, createDocCardBeside: (...args) => opened.push(args), createDocCard: (editor, point, card) => { opened.push([editor, point, null, card]); return 'shape:card' } },
     './MiniChatShape': { createMiniChat: async (...args) => { opened.push(args); return 'shape:card' } },
     './fleet-utils': {},
