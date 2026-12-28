@@ -598,13 +598,100 @@ test('parkedDoorbell: the typed record is bounded and a doorbell typed again aft
   const gate = createTerminalNoticeGate({ stateDir, now: () => clock })
   const scope = { agentId: 'fleet:a', session: 'fleet-a' }
   const doorbell = n => `📬 Check your inbox(). You have a message from x: ${n}`
-  for (let n = 0; n < 12; n++) { clock += 1; gate.noteNoticeSubmitted({ ...scope, harness: 'agy', text: doorbell(n), eventIds: [100 + n] }) }
-  assert.equal(gate.loadState(scope).typedNotices.length, 8)
+  for (let n = 0; n < 28; n++) { clock += 1; gate.noteNoticeSubmitted({ ...scope, harness: 'agy', text: doorbell(n), eventIds: [100 + n] }) }
+  assert.equal(gate.loadState(scope).typedNotices.length, 24)
   assert.equal(gate.parkedDoorbell({ ...scope, holds: text => text === doorbell(0) }), null, 'the oldest records age out')
   clock += 1
   gate.noteInboxRead({ ...scope, harness: 'agy', eventIds: [], drainedAll: true })
   clock += 1
-  gate.noteNoticeSubmitted({ ...scope, harness: 'agy', text: doorbell(11), eventIds: [200] })
-  assert.deepEqual(gate.parkedDoorbell({ ...scope, holds: text => text === doorbell(11) }), { text: doorbell(11), read: false },
+  gate.noteNoticeSubmitted({ ...scope, harness: 'agy', text: doorbell(27), eventIds: [200] })
+  assert.deepEqual(gate.parkedDoorbell({ ...scope, holds: text => text === doorbell(27) }), { text: doorbell(27), read: false },
     'the same text typed again after the read points at mail that read never saw')
+})
+
+test('parkedDoorbell: recognises multiple stacked doorbells joined in an agy composer and rejects any human addition', () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'notice-gate-stacked-'))
+  let clock = 1_000
+  const gate = createTerminalNoticeGate({ stateDir, now: () => clock })
+  const scope = { agentId: 'fleet:a', session: 'fleet-a' }
+  const B1 = '📬 Check your inbox(). You have a message from alice: first note'
+  const B2 = '📬 Check your inbox(). You have a message from bob: second note that wraps across lines cleanly'
+  const B3 = '📬 Check your inbox(). You have a message from alice: third note'
+  gate.noteNoticeSubmitted({ ...scope, harness: 'agy', text: B1, eventIds: [1] })
+  clock += 10
+  gate.noteInboxRead({ ...scope, harness: 'agy', eventIds: [1], drainedAll: true })
+  clock += 10
+  gate.noteNoticeSubmitted({ ...scope, harness: 'agy', text: B2, eventIds: [2] })
+  clock += 10
+  gate.noteNoticeSubmitted({ ...scope, harness: 'agy', text: B3, eventIds: [3] })
+
+  const stackedComposer = [
+    `> ${B1}`,
+    '  📬 Check your inbox(). You have a message from bob: second note that',
+    '  wraps across lines cleanly',
+    `  ${B3}`,
+  ].join('\n')
+
+  assert.deepEqual(gate.parkedDoorbell({ ...scope, composer: stackedComposer }), {
+    text: B3,
+    read: false,
+    count: 3,
+    texts: [B1, B2, B3],
+  })
+  // Even one trailing character typed by a human disqualifies the match.
+  assert.equal(gate.parkedDoorbell({ ...scope, composer: `${stackedComposer}x` }), null)
+  assert.equal(gate.parkedDoorbell({ ...scope, composer: `> wait ${B1}\n  ${B2}` }), null)
+
+  clock += 10
+  gate.noteInboxRead({ ...scope, harness: 'agy', eventIds: [2, 3], drainedAll: true })
+  assert.deepEqual(gate.parkedDoorbell({ ...scope, composer: stackedComposer }), {
+    text: B3,
+    read: true,
+    count: 3,
+    texts: [B1, B2, B3],
+  })
+})
+
+test('evaluateNotice: holds extra ordinary agy doorbells while a busy pane already has one queued even after mid-turn inbox()', async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'notice-gate-queued-'))
+  let clock = 10_000
+  const gate = createTerminalNoticeGate({ stateDir, now: () => clock })
+  const scope = { agentId: 'fleet:a', session: 'fleet-a', harness: 'agy' }
+  const B1 = '📬 Check your inbox(). You have a message from alice: one'
+  const B2 = '📬 Check your inbox(). You have a message from alice: two'
+
+  gate.noteNoticeSubmitted({ ...scope, text: B1, eventIds: [10] })
+  clock += 5_000
+  // Agent called inbox() mid-turn, clearing unconsumedNotice, while B1 is still queued in agy.
+  gate.noteInboxRead({ ...scope, eventIds: [10], drainedAll: true })
+  assert.equal(gate.loadState(scope).unconsumedNotice, null)
+
+  const busyWithQueued = [
+    '⠹ Running command',
+    `  ▸ ${B1} (alt+m to send immediately)`,
+    '────────────────────────────────────────',
+    '>',
+    '────────────────────────────────────────',
+    'Press up to edit queued messages',
+  ].join('\n')
+  const held = await gate.evaluateNotice({
+    ...scope,
+    text: B2,
+    eventIds: [11],
+    unread: 1,
+    fromBroker: true,
+    getPaneText: async () => busyWithQueued,
+  })
+  assert.deepEqual(held, { action: 'hold', reason: 'busy-pane-queued-doorbell' })
+
+  const idlePane = ['● Done', '────────────────────────────────────────', '>', '────────────────────────────────────────', '? for shortcuts'].join('\n')
+  const delivered = await gate.evaluateNotice({
+    ...scope,
+    text: B2,
+    eventIds: [11],
+    unread: 1,
+    fromBroker: true,
+    getPaneText: async () => idlePane,
+  })
+  assert.deepEqual(delivered, { action: 'deliver', reason: 'fresh-notice' })
 })

@@ -32,7 +32,7 @@ import {
   classifyPane,
   dialogAwaitingKeypress,
 } from '../../agent-runtime/status-classifier.mjs'
-import { stripAgyComposerHint } from '../../shared/agy-composer.mjs'
+import { agyComposerDoorbellSequence, agyHasQueuedInboxDoorbell, stripAgyComposerHint } from '../../shared/agy-composer.mjs'
 import { paneInputLockDir } from '../../shared/pane-input-lock.mjs'
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
@@ -45,8 +45,9 @@ const STATE_STALE_MS = 12 * 60 * 60 * 1000
 export const DEFAULT_BURST_COALESCE_MS = 2_500
 export const DEFAULT_MAX_ACKED_EVENT_IDS = 1024
 // Doorbells typed into a pane, kept after inbox() reads them so a doorbell
-// that comes back into the composer can be recognised as ours.
-const MAX_TYPED_NOTICES = 8
+// (or stacked sequence of doorbells) that comes back into the composer can be
+// recognised as ours.
+const MAX_TYPED_NOTICES = 24
 
 export function isInboxNoticeText(text) {
   return typeof text === 'string' && INBOX_NOTICE_RE.test(text)
@@ -387,23 +388,51 @@ export function createTerminalNoticeGate({
     return next
   }
 
-  // The doorbell this pane's composer holds, when it is exactly one this gate
-  // typed into that pane, and whether the mail behind it has been read.
-  // `holds(text)` is the caller's reading of its composer. A doorbell is read
-  // when inbox() acknowledged every event it carried, or a complete inbox()
-  // read ran after it was typed: either way nothing it pointed at is unread.
-  // Anything else in the composer -- a person's draft, or a doorbell with text
-  // added -- matches no record and is not ours.
-  function parkedDoorbell({ agentId = null, session = null, holds } = {}) {
-    if (!session || typeof holds !== 'function') return null
+  // The doorbell (or stacked sequence of doorbells) this pane's composer holds,
+  // when every character belongs to doorbells this gate typed into that pane,
+  // and whether all mail behind them has been read.
+  // Callers may pass `composer` (full composer text/region, matching 1 or more
+  // stacked doorbells) or legacy `holds(text)` (matching a single doorbell).
+  // A doorbell is read when inbox() acknowledged every event it carried, or a
+  // complete inbox() read ran after it was typed: either way nothing it pointed
+  // at is unread. Anything else in the composer -- a person's draft, or a
+  // doorbell with text added -- matches no record and is not ours.
+  function parkedDoorbell({ agentId = null, session = null, holds, composer = undefined } = {}) {
+    if (!session) return null
     const { state } = loadState({ agentId, session })
-    const matches = state.typedNotices.filter(n => n.session === String(session) && holds(n.text))
-    if (!matches.length) return null
+    const sessionNotices = state.typedNotices.filter(n => n.session === String(session))
+    if (!sessionNotices.length) return null
     const acked = new Set(state.ackedEventIds)
-    const read = notice => state.lastDrainedReadAtMs >= notice.submittedAtMs
+    const isRead = notice => state.lastDrainedReadAtMs >= notice.submittedAtMs
       || (notice.eventIds.length > 0 && notice.eventIds.every(id => acked.has(id) || atOrBelowWatermark(id, state.watermarkEventId)))
+    if (composer !== undefined) {
+      const sequence = agyComposerDoorbellSequence(composer, sessionNotices.map(n => n.text))
+      if (!sequence?.length) return null
+      const norm = text => String(text).replace(/\s+/g, '')
+      const allRead = sequence.every(text => {
+        const key = norm(text)
+        const copies = sessionNotices.filter(n => norm(n.text) === key)
+        return copies.length > 0 && copies.every(isRead)
+      })
+      return {
+        text: sequence.at(-1),
+        read: allRead,
+        ...(sequence.length > 1 ? { count: sequence.length, texts: sequence } : {}),
+      }
+    }
+    if (typeof holds !== 'function') return null
+    const matches = sessionNotices.filter(n => holds(n.text))
+    if (!matches.length) return null
     const latest = matches.at(-1)
-    return { text: latest.text, read: matches.every(read) }
+    return { text: latest.text, read: matches.every(isRead) }
+  }
+
+  function clearUnconsumedNotice({ agentId = null, session = null } = {}) {
+    const { keys, state, currentMs } = loadState({ agentId, session })
+    if (!state.unconsumedNotice) return false
+    if (session && state.unconsumedNotice.session && state.unconsumedNotice.session !== String(session)) return false
+    saveState(keys, { ...state, unconsumedNotice: null, updatedAtMs: currentMs })
+    return true
   }
 
   async function evaluateNotice({
@@ -505,6 +534,24 @@ export function createTerminalNoticeGate({
       return { action: 'deliver', reason: 'idle-recovery-after-unconsumed' }
     }
 
+    // Even after a mid-turn inbox() clears unconsumedNotice, agy still holds
+    // the previous doorbell in its pending-turn queue (`▸ 📬 Check your inbox()`).
+    // Do not stack a second, third, fourth doorbell behind an already-queued one:
+    // the queued doorbell will run after the turn, and stacking them dumps a
+    // multi-line pile into the composer if the turn is interrupted.
+    if (ordinaryAgy && typeof getPaneText === 'function') {
+      let paneText = null
+      try {
+        paneText = await getPaneText()
+        paneText = stripAgyComposerHint(paneText)
+      } catch {
+        paneText = null
+      }
+      if (paneText && isPaneBusyForInboxCoalesce('agy', paneText) && agyHasQueuedInboxDoorbell(paneText)) {
+        return { action: 'hold', reason: 'busy-pane-queued-doorbell' }
+      }
+    }
+
     return { action: 'deliver', reason: 'fresh-notice' }
   }
 
@@ -532,6 +579,7 @@ export function createTerminalNoticeGate({
     noteInboxRead,
     noteNoticeSubmitted,
     parkedDoorbell,
+    clearUnconsumedNotice,
     loadState: scope => loadState(scope).state,
     reset,
   }

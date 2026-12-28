@@ -39,21 +39,46 @@ const DOORBELL = '📬 Check your inbox(). You have a message from appm-pm-sonne
 const NEXT = '📬 Check your inbox(). You have a message from appm-pm-sonnet: Task C1...'
 const PANE = draft => `
 const RULE = '${'─'.repeat(64)}'
-let draft = ${JSON.stringify(draft)}
+let lines = ${JSON.stringify(String(draft).split('\n'))}
+let row = lines.length - 1
+let col = lines[row].length
 const submitted = []
 const frame = () => {
   process.stdout.write('\\x1b[2J\\x1b[H')
-  const lines = ['● Bash(sleep 600)', '  ⎿  Interrupted · What should Antigravity CLI do instead?']
-  for (const text of submitted) lines.push('> ' + text, '${MARKER}' + text)
-  lines.push(RULE, '> ' + draft, RULE, '                                    auto · Gemini 4 Neon · low')
-  process.stdout.write(lines.join('\\r\\n'))
+  const out = ['● Bash(sleep 600)', '  ⎿  Interrupted · What should Antigravity CLI do instead?']
+  for (const text of submitted) out.push('> ' + text, '${MARKER}' + text)
+  out.push(RULE)
+  if (lines.length === 1 && lines[0] === '') out.push('>')
+  else lines.forEach((l, i) => out.push((i === 0 ? '> ' : '  ') + l))
+  out.push(RULE, '                                    auto · Gemini 4 Neon · low')
+  process.stdout.write(out.join('\\r\\n'))
 }
 process.stdin.setRawMode(true)
 process.stdin.on('data', data => {
-  for (const ch of data.toString('utf8').replace(/\\x1b\\[20[01]~/g, '')) {
-    if (ch === '\\r' || ch === '\\n') { if (draft) { submitted.push(draft); draft = '' } }
-    else if (ch === '\\x15') draft = ''
-    else draft += ch
+  const s = data.toString('utf8').replace(/\\x1b\\[20[01]~/g, '')
+  for (let i = 0; i < s.length; i++) {
+    if (s.slice(i, i + 3) === '\\x1b[B') {
+      if (row < lines.length - 1) { row++; col = Math.min(col, lines[row].length) }
+      i += 2
+      continue
+    }
+    const ch = s[i]
+    if (ch === '\\r' || ch === '\\n') {
+      const joined = lines.join('\\n')
+      if (joined) { submitted.push(joined); lines = ['']; row = 0; col = 0 }
+    } else if (ch === '\\x05') {
+      col = lines[row].length
+    } else if (ch === '\\x15') {
+      // agy 1.6.4: C-u clears only the current line before the cursor.
+      lines[row] = lines[row].slice(col)
+      col = 0
+    } else if (ch === '\\x7f' || ch === '\\x08') {
+      if (col > 0) { lines[row] = lines[row].slice(0, col - 1) + lines[row].slice(col); col-- }
+      else if (row > 0) { col = lines[row - 1].length; lines[row - 1] += lines[row]; lines.splice(row, 1); row-- }
+    } else {
+      lines[row] = lines[row].slice(0, col) + ch + lines[row].slice(col)
+      col++
+    }
   }
   frame()
 })
@@ -78,11 +103,13 @@ function startPane(draft) {
   // Wait until the pane has drawn its composer holding the draft. A delivery
   // made before the frame is drawn reads no composer and holds the notice,
   // which is not the behaviour under test.
-  const composer = `> ${draft}`.replace(/\s+/g, '')
+  const firstLine = `> ${String(draft).split('\n')[0]}`.replace(/\s+/g, '')
+  const lastLine = String(draft).split('\n').at(-1).replace(/\s+/g, '')
   let pane = ''
   for (const deadline = Date.now() + 10_000; Date.now() < deadline; execFileSync('sleep', ['0.05'])) {
     pane = capture(name)
-    if (pane.split('\n').some(line => line.replace(/\s+/g, '') === composer)) return name
+    const compactPane = pane.replace(/\s+/g, '')
+    if (compactPane.includes(firstLine) && (!lastLine || compactPane.includes(lastLine))) return name
   }
   killPane(name)
   throw new Error(`the test pane ${name} did not draw its composer holding ${JSON.stringify(draft)} within 10 s; it showed:\n${pane}`)
@@ -161,6 +188,44 @@ test('agy: a doorbell in the composer that this gate never typed into the pane i
     const pane = capture(session)
     assert.deepEqual(submittedLines(pane), [], pane)
     assert.ok(pane.replace(/\s+/g, '').includes(`>${DOORBELL}`.replace(/\s+/g, '')), pane)
+    assert.equal(result, 'hold')
+  } finally {
+    killPane(session)
+  }
+})
+
+test('agy: stacked multi-line doorbells left by an interrupt are cleared across every line and the next doorbell delivers cleanly', { skip: skipWithoutTmux }, async () => {
+  const B2 = '📬 Check your inbox(). You have a message from appm-pm-sonnet: Task B2...'
+  const B3 = '📬 Check your inbox(). You have a message from appm-pm-sonnet: Task B3...'
+  for (const allRead of [true, false]) {
+    const session = startPane([DOORBELL, B2, B3].join('\n'))
+    try {
+      const g = gate()
+      g.noteNoticeSubmitted({ agentId: 'fleet:test-agent', session, harness: 'agy', text: DOORBELL, eventIds: [201] })
+      g.noteInboxRead({ agentId: 'fleet:test-agent', session, harness: 'agy', eventIds: [201], drainedAll: true })
+      g.noteNoticeSubmitted({ agentId: 'fleet:test-agent', session, harness: 'agy', text: B2, eventIds: [202] })
+      g.noteNoticeSubmitted({ agentId: 'fleet:test-agent', session, harness: 'agy', text: B3, eventIds: [203] })
+      if (allRead) g.noteInboxRead({ agentId: 'fleet:test-agent', session, harness: 'agy', eventIds: [202, 203], drainedAll: true })
+      const result = await withAgy(session, () => deliverChannelNotice(NEXT, offer(204)))
+      const pane = capture(session)
+      assert.deepEqual(submittedLines(pane), [`${MARKER}${NEXT}`], `allRead=${allRead}: stacked pile cleared and fresh notice delivered\n${pane}`)
+      assert.equal(result, true)
+    } finally {
+      killPane(session)
+    }
+  }
+})
+
+test('agy: stacked doorbells with human text added are never cleared or submitted', { skip: skipWithoutTmux }, async () => {
+  const B2 = '📬 Check your inbox(). You have a message from appm-pm-sonnet: Task B2...'
+  const session = startPane([DOORBELL, `${B2} wait`].join('\n'))
+  try {
+    const g = gate()
+    g.noteNoticeSubmitted({ agentId: 'fleet:test-agent', session, harness: 'agy', text: DOORBELL, eventIds: [301] })
+    g.noteNoticeSubmitted({ agentId: 'fleet:test-agent', session, harness: 'agy', text: B2, eventIds: [302] })
+    const result = await withAgy(session, () => deliverChannelNotice(NEXT, offer(303)))
+    const pane = capture(session)
+    assert.deepEqual(submittedLines(pane), [], pane)
     assert.equal(result, 'hold')
   } finally {
     killPane(session)

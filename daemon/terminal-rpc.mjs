@@ -11,7 +11,7 @@ import {
   trimTerminalSeedBlankRows,
 } from '../shared/terminal-seed.mjs'
 import { acquirePaneInputLock } from '../shared/pane-input-lock.mjs'
-import { agyComposerHoldsExactly, agyComposerRegion } from '../shared/agy-composer.mjs'
+import { agyComposerContent, agyComposerRegion, clearAgyComposer } from '../shared/agy-composer.mjs'
 import { createTerminalNoticeGate } from '../mcp-server/lib/terminal-notice-gate.mjs'
 import { assertTerminalTextInputAllowed } from '../shared/terminal-input-policy.mjs'
 import { systemMessage } from '../shared/terminal-system-markers.mjs'
@@ -452,14 +452,15 @@ export function createTerminalRpc({
     return AGY_QUEUED_HINT_RE.test(tail) || AGY_QUEUED_ITEM_RE.test(tail)
   }
 
-  // agy 1.5.18, measured 2026-11-28: Escape on a turn with a queued
-  // `📬 Check your inbox()` doorbell stops the turn and puts the doorbell back
-  // in the composer, unsubmitted. The notice gate then holds every later
-  // doorbell behind a composer that is not empty. When the composer holds
-  // exactly a doorbell the gate typed into this pane, it is settled: submitted
-  // with Enter if mail behind it is unread, cleared with C-u if inbox() has
-  // already read it (submitting would only run an empty turn). Anything else in
-  // the composer is not ours and is left alone.
+  // agy 1.5.18–1.6.4: Escape on a turn with one or more queued
+  // `📬 Check your inbox()` doorbells stops the turn and puts them back in the
+  // composer, unsubmitted (joined by newlines when multiple were queued). The
+  // notice gate then holds every later doorbell behind a composer that is not
+  // empty. When the composer holds only doorbells the gate typed into this
+  // pane, it is settled: submitted with Enter if mail behind any of them is
+  // unread, cleared if inbox() has already read them all (submitting would
+  // only run an empty turn). Anything else in the composer is not ours and is
+  // left alone.
   async function settleParkedAgyDoorbell(tmuxSession, agentId) {
     const composer = async () => agyComposerRegion(cleanPaneText(await capturePaneTail(tmuxSession), stripAnsi))
     let lock
@@ -474,22 +475,42 @@ export function createTerminalRpc({
       try { region = await composer() } catch { return { settled: false, reason: 'pane unreadable' } }
       let parked = null
       try {
-        parked = noticeGate().parkedDoorbell({ agentId, session: tmuxSession, holds: text => agyComposerHoldsExactly(region, text) })
+        parked = noticeGate().parkedDoorbell({ agentId, session: tmuxSession, composer: region })
       } catch (e) {
         return { settled: false, reason: `notice gate unreadable: ${e.message}` }
       }
       if (!parked) return null
+      const extra = parked.count > 1 ? { count: parked.count } : {}
       const action = parked.read ? 'cleared' : 'submitted'
-      const key = parked.read ? 'C-u' : 'Enter'
-      try { await tmux('send-keys', '-t', tmuxSession, key) } catch (e) {
-        return { settled: false, action, text: parked.text, reason: `${key} could not be sent: ${e.message}` }
+      if (parked.read) {
+        const lineCount = Math.max(String(region || '').split('\n').length, parked.count || 1)
+        const cleared = await clearAgyComposer({
+          sendKey: key => tmux('send-keys', '-t', tmuxSession, key),
+          readEmpty: async () => {
+            try { region = await composer() } catch { return null }
+            const content = agyComposerContent(region)
+            return content === null ? null : content.trim() === ''
+          },
+          stacked: (parked.count || 1) > 1,
+          lineCount,
+          pollMs: agyDoorbellSettlePollMs,
+          singleLinePolls: agyDoorbellSettlePolls,
+        })
+        if (cleared) return { settled: true, action, text: parked.text, ...extra }
+        return { settled: false, action, text: parked.text, ...extra, reason: `the doorbell was still in the composer after C-u: ${JSON.stringify(String(region).slice(-300))}` }
+      }
+      try { await tmux('send-keys', '-t', tmuxSession, 'Enter') } catch (e) {
+        return { settled: false, action, text: parked.text, ...extra, reason: `Enter could not be sent: ${e.message}` }
       }
       for (let i = 0; i < agyDoorbellSettlePolls; i++) {
         await new Promise(r => setTimeout(r, agyDoorbellSettlePollMs))
         try { region = await composer() } catch { continue }
-        if (!agyComposerHoldsExactly(region, parked.text)) return { settled: true, action, text: parked.text }
+        const content = agyComposerContent(region)
+        if (content !== null && (content.trim() === '' || !noticeGate().parkedDoorbell({ agentId, session: tmuxSession, composer: region }))) {
+          return { settled: true, action, text: parked.text, ...extra }
+        }
       }
-      return { settled: false, action, text: parked.text, reason: `the doorbell was still in the composer after ${key}: ${JSON.stringify(String(region).slice(-300))}` }
+      return { settled: false, action, text: parked.text, ...extra, reason: `the doorbell was still in the composer after Enter: ${JSON.stringify(String(region).slice(-300))}` }
     } finally {
       lock.release()
     }

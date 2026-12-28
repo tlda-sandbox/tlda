@@ -115,7 +115,7 @@ import { runtimeStatusName } from '../shared/fleet-runtime-status.mjs';
 import { normalizeRefNumber as _normalizeRefNumber, refTypeForName as _refTypeForName, buildTheoremRefRegex as _buildTheoremRefRegex } from '../shared/doc-refs.mjs';
 import { harnessFromEnv, harnessHydratesMcpImages, harnessKindFromEnv } from './lib/harness-adapters.mjs';
 import { acquirePaneInputLock, readParkedWake, writeParkedWake, clearParkedWake } from '../shared/pane-input-lock.mjs';
-import { agyComposerRegion, stripAgyComposerHint } from '../shared/agy-composer.mjs';
+import { agyComposerRegion, clearAgyComposer, stripAgyComposerHint } from '../shared/agy-composer.mjs';
 import { AGY_CLOUD_MODELS, DEFAULT_AGY_CLOUD_MODEL, isAgyAccount } from '../shared/agy-cloud-model.mjs';
 import { seatUsageLinesFromSeats } from '../shared/spawn-model-options.mjs';
 import { timerSetEventIdFromAck, timerSetMessage } from './lib/timer-protocol.mjs';
@@ -8200,23 +8200,29 @@ async function deliverTerminalNotice(harness, content, hold, meta = {}) {
       catch { return 'hold'; }
       if (parked) write.text = parked;
     }
-    // agy 1.5.18 puts a doorbell queued behind a turn back in the composer,
-    // unsubmitted, when the turn is interrupted, and every later doorbell is
-    // held behind it. A composer holding exactly a doorbell the gate typed into
-    // this pane is ours: unread mail behind it is submitted here, and a
-    // doorbell inbox() has already read is cleared so this notice can follow.
+    // agy 1.5.18–1.6.4 puts queued doorbells back in the composer, unsubmitted
+    // (joined by newlines when multiple were queued), when a turn is
+    // interrupted, and every later doorbell is held behind that non-empty
+    // composer. A composer holding only doorbells the gate typed into this pane
+    // is ours: a single unread doorbell is submitted here, while already-read
+    // or multi-line stacked doorbells are cleared so this fresh notice can
+    // follow cleanly into an empty composer.
     if (!write.text && harness === 'agy') {
       let parked;
+      let composer;
       try {
-        const composer = agyComposerText(await tmuxCapturePaneStyled(session));
+        composer = agyComposerText(await tmuxCapturePaneStyled(session));
         parked = composer
-          ? _terminalNoticeGate.parkedDoorbell({ agentId: activeAgentId() || null, session, holds: text => noticeText(composer) === noticeText(text) })
+          ? _terminalNoticeGate.parkedDoorbell({ agentId: activeAgentId() || null, session, composer })
           : null;
       } catch { return 'hold'; }
-      if (parked && !parked.read) { write.text = parked.text; write.seen = true; }
+      const stacked = (parked?.count || 1) > 1;
+      if (parked && !parked.read && !stacked) { write.text = parked.text; write.seen = true; }
       else if (parked) {
-        const cleared = await clearParkedAgyDoorbell(session, parked.text);
-        logEvent({ type: 'notice-stale-cleared', harness, tmuxSession: session, cleared, text: parked.text });
+        const lineCount = Math.max(String(composer || '').split('\n').length, parked.count || 1);
+        const cleared = await clearParkedAgyDoorbell(session, { stacked, lineCount });
+        if (cleared) _terminalNoticeGate.clearUnconsumedNotice({ agentId: activeAgentId() || null, session });
+        logEvent({ type: 'notice-stale-cleared', harness, tmuxSession: session, cleared, text: parked.text, count: parked.count || 1, stacked, wasRead: parked.read });
         if (!cleared) return 'hold';
       }
     }
@@ -8365,18 +8371,24 @@ async function deliverTerminalNotice(harness, content, hold, meta = {}) {
 
 const noticeText = text => String(text).replace(/\s+/g, '');
 
-// Clear a doorbell whose mail inbox() already read from agy's composer (C-u,
-// measured on agy 1.5.20 to empty a wrapped single-line composer). True once
-// the composer no longer holds it.
-async function clearParkedAgyDoorbell(session, text) {
-  try { execFileSync('tmux', ['send-keys', '-t', session, 'C-u'], { timeout: 5000 }); } catch { return false; }
-  for (let i = 0; i < 6; i++) {
-    await new Promise(resolve => setTimeout(resolve, 250));
-    let composer;
-    try { composer = agyComposerText(await tmuxCapturePaneStyled(session)); } catch { continue; }
-    if (composer !== null && noticeText(composer) !== noticeText(text)) return true;
-  }
-  return false;
+// Clear parked doorbell(s) from agy's composer (single-line C-u, or multi-line
+// Down + C-e/C-u/BSpace verified live on agy 1.6.4). True once empty.
+async function clearParkedAgyDoorbell(session, { stacked = false, lineCount = 1 } = {}) {
+  return clearAgyComposer({
+    sendKey: key => { execFileSync('tmux', ['send-keys', '-t', session, key], { timeout: 5000 }); },
+    readEmpty: async () => {
+      try {
+        const composer = agyComposerText(await tmuxCapturePaneStyled(session));
+        return composer === null ? null : composer.trim() === '';
+      } catch {
+        return null;
+      }
+    },
+    stacked,
+    lineCount,
+    pollMs: 250,
+    singleLinePolls: 6,
+  });
 }
 
 // How many times a notice's text shows anywhere on a captured pane.

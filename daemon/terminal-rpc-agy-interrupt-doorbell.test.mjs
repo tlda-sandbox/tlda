@@ -181,3 +181,106 @@ test('other harnesses keep the interrupt as it was: Escape only', async () => {
     assert.equal(result.doorbell, undefined, String(kind))
   }
 })
+
+// agy 1.6.4 (measured live 2026-12-28): Escape with multiple queued doorbells
+// puts all of them into the composer separated by newlines, and C-u only clears
+// the current line (a second C-u at column 0 is a no-op).
+function makeMultiLineAgyRpc(initialLines, { stateDir } = {}) {
+  const keys = []
+  let working = true
+  let lines = [...initialLines]
+  let row = lines.length - 1
+  let col = lines[row].length
+  const render = () => {
+    if (working) return WORKING
+    const body = lines.map((line, i) => (i === 0 ? `> ${line}` : `  ${line}`))
+    if (lines.length === 1 && lines[0] === '') body[0] = '>'
+    return ['● Bash(sleep 600)', '  ⎿  Interrupted · What should Antigravity CLI do instead?', RULE, ...body, RULE, FOOTER].join('\n')
+  }
+  const rpc = createTerminalRpc({
+    tmuxArgs: [],
+    log: { info() {}, warn() {}, error() {} },
+    sendMsg() {},
+    detectPrompt: () => ({ type: 'none' }),
+    stripAnsi: null,
+    promptCooldowns: new Map(),
+    surfacedPrompts: new Map(),
+    alivenessCache: new Map(),
+    thinkingSpinnerRe: /[✢✳✶✻✽·*]\s+\S+…|[A-Z][a-z]+ing…/,
+    interruptHintRe: /\b(?:esc|ctrl\+c)\s+to\s+(?:interrupt|cancel)\b/i,
+    thinkingScanLines: 20,
+    terminalSizePollMs: 5000,
+    decideTerminalWatchExit: () => ({ terminalDead: false }),
+    onArmAgent() {},
+    onArmBySession() {},
+    onSessionInventoryChanged() {},
+    onPlanModeSeen() {},
+    onPlanModeGone() {},
+    hasPlanMode: () => false,
+    resolveAgentRoute: () => ({ agent_id: 'fleet:test', session_id: 'session-1', tmux_session: 'fleet-test', session_kind: 'agy' }),
+    resolveTerminalAgent: () => null,
+    validateTmuxOwner: () => true,
+    resolveMuseServeInterrupt: async () => null,
+    resolveMuseServeState: () => null,
+    noticeGate: () => gateIn(stateDir),
+    agyDoorbellSettlePollMs: 1,
+    execFileImpl: async (cmd, args) => {
+      if (args.includes('send-keys')) {
+        const key = args.at(-1)
+        keys.push(key)
+        if (key === 'Escape') working = false
+        else if (key === 'Enter') { lines = ['']; row = 0; col = 0 }
+        else if (key === 'Down') { if (row < lines.length - 1) { row++; col = Math.min(col, lines[row].length) } }
+        else if (key === 'C-e') { col = lines[row].length }
+        else if (key === 'C-u') { lines[row] = lines[row].slice(col); col = 0 }
+        else if (key === 'BSpace') {
+          if (col > 0) { lines[row] = lines[row].slice(0, col - 1) + lines[row].slice(col); col-- }
+          else if (row > 0) { col = lines[row - 1].length; lines[row - 1] += lines[row]; lines.splice(row, 1); row-- }
+        }
+        return { stdout: '' }
+      }
+      return { stdout: render() }
+    },
+  })
+  return { rpc, keys, text: () => lines.join('\n') }
+}
+
+test('agy: an interrupt that leaves multiple already-read doorbells stacked in the composer clears every line', async () => {
+  const stateDir = fresh()
+  const B1 = '📬 Check your inbox(). You have a message from alice: first'
+  const B2 = '📬 Check your inbox(). You have a message from bob: second'
+  const B3 = '📬 Check your inbox(). You have a message from alice: third'
+  const g = gateIn(stateDir)
+  g.noteNoticeSubmitted({ agentId: 'fleet:test', session: 'fleet-test', harness: 'agy', text: B1, eventIds: [101] })
+  g.noteNoticeSubmitted({ agentId: 'fleet:test', session: 'fleet-test', harness: 'agy', text: B2, eventIds: [102] })
+  g.noteNoticeSubmitted({ agentId: 'fleet:test', session: 'fleet-test', harness: 'agy', text: B3, eventIds: [103] })
+  g.noteInboxRead({ agentId: 'fleet:test', session: 'fleet-test', harness: 'agy', eventIds: [101, 102, 103], drainedAll: true })
+
+  const { rpc, text } = makeMultiLineAgyRpc([B1, B2, B3], { stateDir })
+  const result = await rpc.handlers.interrupt({ agent: 'fleet:test' })
+  assert.equal(result.stopped, true)
+  assert.deepEqual(result.doorbell, { settled: true, action: 'cleared', text: B3, count: 3 })
+  assert.equal(text(), '')
+})
+
+test('agy: an interrupt that leaves stacked doorbells with unread mail submits them, and leaves human edits alone', async () => {
+  const stateDir = fresh()
+  const B1 = '📬 Check your inbox(). You have a message from alice: first'
+  const B2 = '📬 Check your inbox(). You have a message from bob: second'
+  const g = gateIn(stateDir)
+  g.noteNoticeSubmitted({ agentId: 'fleet:test', session: 'fleet-test', harness: 'agy', text: B1, eventIds: [101] })
+  g.noteInboxRead({ agentId: 'fleet:test', session: 'fleet-test', harness: 'agy', eventIds: [101], drainedAll: true })
+  g.noteNoticeSubmitted({ agentId: 'fleet:test', session: 'fleet-test', harness: 'agy', text: B2, eventIds: [102] })
+
+  const { rpc, keys, text } = makeMultiLineAgyRpc([B1, B2], { stateDir })
+  const result = await rpc.handlers.interrupt({ agent: 'fleet:test' })
+  assert.deepEqual(keys, ['Escape', 'Enter'])
+  assert.deepEqual(result.doorbell, { settled: true, action: 'submitted', text: B2, count: 2 })
+  assert.equal(text(), '')
+
+  const edited = makeMultiLineAgyRpc([B1, `${B2} wait`], { stateDir })
+  const res2 = await edited.rpc.handlers.interrupt({ agent: 'fleet:test' })
+  assert.deepEqual(edited.keys, ['Escape'])
+  assert.equal(res2.doorbell, undefined)
+  assert.equal(edited.text(), `${B1}\n${B2} wait`)
+})
