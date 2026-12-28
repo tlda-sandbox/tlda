@@ -1489,13 +1489,11 @@ async function renderSnapshot() {
 
 // HTTP server for receiving snapshots
 const httpServer = http.createServer(async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-
-  if (req.method === 'OPTIONS') {
-    res.writeHead(200);
-    res.end();
+  // A browser names the page a request comes from. No page of ours calls this,
+  // and any other page open on this machine could.
+  if (req.headers.origin) {
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Not for web pages' }));
     return;
   }
 
@@ -1821,7 +1819,8 @@ httpServer.on('error', (err) => {
   }
   throw err;
 });
-httpServer.listen(HTTP_PORT, '0.0.0.0', () => {
+// This machine only: nothing here asks who is calling.
+httpServer.listen(HTTP_PORT, '127.0.0.1', () => {
   httpRunning = true;
   console.error(`Feedback HTTP server running on port ${HTTP_PORT}`);
 });
@@ -1832,7 +1831,7 @@ let wss = null;
 const wsClients = new Set();
 
 try {
-  wss = new WebSocketServer({ port: WS_PORT });
+  wss = new WebSocketServer({ host: '127.0.0.1', port: WS_PORT, verifyClient: ({ origin }) => !origin });
   wss.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {
       console.error(`Port ${WS_PORT} in use — skipping WebSocket server (collab instance likely running)`);
@@ -1885,7 +1884,7 @@ function broadcast(message) {
     const endpoint = `/${data.type}`; // /scroll, /highlight, /note, /reply
     const body = JSON.stringify(data);
     const req = http.request({
-      hostname: 'localhost', port: HTTP_PORT, path: endpoint, method: 'POST',
+      hostname: '127.0.0.1', port: HTTP_PORT, path: endpoint, method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
     });
     req.on('error', (err) => {
