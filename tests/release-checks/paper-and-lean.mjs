@@ -6,7 +6,7 @@
 import { createProject } from './app-copy.mjs'
 import { openPeople } from './people.mjs'
 import { changer, judge, watchWords } from './reading-holds-still.mjs'
-import { SCREENS } from './reader.mjs'
+import { SCREENS, findCanvas } from './reader.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 10_000) => {
@@ -40,7 +40,7 @@ export async function prepare({ copy, appDir, dir }) {
 // Runs in the page: where a theorem's link, its words in the paper and its
 // Lean statement are on screen, and where the bar and the column are.
 function whereIs({ label, words }) {
-  const editor = window.__tldraw_editor__
+  const editor = window.__checksCanvas()
   const { x, y, z } = editor.getCamera()
   const onPage = item => !item.closest('.fleet-docview, .fleet-shape, .annotation-viewer')
   const link = [...document.querySelectorAll(`.paper-lean-citation[data-label="${label}"]`)].find(onPage)
@@ -73,11 +73,12 @@ function whereIs({ label, words }) {
   }
 }
 
-export async function run({ browser, browserOrigin: origin, project, change, screen, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, project, change, screen, report, only = '', address = null, skip = [] }) {
   const { context: contextOptions, engine } = SCREENS[screen]
   const touch = engine === 'webkit'
   const context = await browser.newContext(contextOptions)
   await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
+  await context.addInitScript(findCanvas)
   await context.addInitScript(`window.__checksWatch = ${JSON.stringify(watchWords.toString())}`)
   const page = await context.newPage()
   page.setDefaultTimeout(20_000)
@@ -87,7 +88,7 @@ export async function run({ browser, browserOrigin: origin, project, change, scr
   const { width, height } = contextOptions.viewport
   const look = (name = 'rows') => page.evaluate(whereIs, { label: `thm:${name}`, words: `Two ${name} and one more` })
   const ready = async () => {
-    await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+    await page.waitForFunction(published => window.__checksCanvas() && (published || window.__tldaCameraRestoredAt), !!address, { timeout: 60_000 }).catch(() => { throw new Error('the paper never opened') })
     if (!await until(async () => { const { bar, statement } = await look('beds'); return bar && statement }, 30_000)) throw new Error('the Lean column never appeared')
     await sleep(2000)
   }
@@ -96,17 +97,17 @@ export async function run({ browser, browserOrigin: origin, project, change, scr
   let home = null
   /** Opens the paper again with the column where it starts out. */
   const afresh = async () => {
-    await page.goto(`${origin}/?project=${project}&name=reader`)
+    await page.goto(address || `${origin}/?project=${project}&name=reader`)
     await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('tlda-paper-lean-offset:')).forEach(key => localStorage.removeItem(key)))
     await page.reload(); await ready()
     home ??= (await look('beds')).paperTop.x
   }
-  const slide = (dx, dy) => page.evaluate(([dx, dy]) => { const editor = window.__tldraw_editor__; const { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + dx / z, y: y + dy / z, z }) }, [dx, dy])
+  const slide = (dx, dy) => page.evaluate(([dx, dy]) => { const editor = window.__checksCanvas(); const { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + dx / z, y: y + dy / z, z }) }, [dx, dy])
   /** Brings a theorem to a third of the way down; `both` also puts the bar mid-screen, so paper and Lean both show. */
   const goTo = async (name, { both = false } = {}) => {
     const index = THINGS.indexOf(name)
     await page.evaluate(index => {
-      const editor = window.__tldraw_editor__
+      const editor = window.__checksCanvas()
       const paper = editor.getCurrentPageShapes().find(shape => shape.type === 'svg-page' && shape.props.pageIndex === index)
       editor.setCamera({ ...editor.getCamera(), y: -editor.getShapePageBounds(paper.id).minY })
     }, index)
@@ -121,7 +122,7 @@ export async function run({ browser, browserOrigin: origin, project, change, scr
     return look(name)
   }
   const step = async (name, body) => {
-    if (!name.includes(only)) return
+    if (!name.includes(only) || skip.some(words => name.includes(words))) return
     const outcome = { name, places: [] }
     try {
       await afresh()
@@ -186,8 +187,32 @@ export async function run({ browser, browserOrigin: origin, project, change, scr
     return problems
   }
 
-  await step('a theorem’s Lean link brings its Lean level with it, and the paper stays put', async () => {
+  // Where there is no room to read the column, the notebook shows the Lean in a
+  // window over the paper. Zoomed out, a laptop and an iPad have room.
+  const zoomOut = () => page.evaluate(() => { const canvas = window.__checksCanvas(); canvas.setCamera({ ...canvas.getCamera(), z: 0.5 }) })
+  if (address) await step('with no room for the Lean, its link shows it in a window, and nothing moves', async () => {
+    const before = await goTo('rows')
+    const at = [before.link.left + before.link.clear / 2, before.link.y]
+    if (touch) await page.touchscreen.tap(...at); else await page.mouse.click(...at)
+    const shows = () => page.evaluate(() => {
+      const viewer = [...document.querySelectorAll('.annotation-viewer')].find(item => item.getBoundingClientRect().width)
+      if (!viewer) return null
+      const box = viewer.getBoundingClientRect()
+      return [...viewer.querySelectorAll('iframe')].some(frame => {
+        const found = [...frame.contentDocument?.querySelectorAll('pre') ?? []].find(item => item.textContent.includes('theorem rows_add'))
+        if (!found) return false
+        const outer = frame.getBoundingClientRect(), scale = outer.width / frame.offsetWidth, top = outer.top + found.getBoundingClientRect().top * scale
+        return top >= box.top - 2 && top < box.bottom - 10
+      })
+    })
+    if (!await until(shows)) return [await shows() === null ? 'nothing opened' : 'what opened didn’t show the theorem’s Lean']
+    await sleep(1000)
+    const after = await look(), moved = went(before, after)
+    return [...Math.abs(moved.x) > 2 || Math.abs(moved.y) > 2 ? ['the Lean column moved'] : [], ...paperMoved(before, after) ? ['the paper moved'] : []]
+  })
+  if (!address || screen !== 'iphone') await step('a theorem’s Lean link brings its Lean level with it, and the paper stays put', async () => {
     const problems = []
+    if (address) { await zoomOut(); await sleep(800) }
     for (const name of ['rows', 'pots']) {
       await pullAway(90)
       const before = await goTo(name)

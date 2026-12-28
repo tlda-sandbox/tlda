@@ -8,6 +8,43 @@ export const SCREENS = {
   iphone: { engine: 'webkit', label: 'WebKit, iPhone', context: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true }, panel: { x: 12, y: 90, w: 366, h: 600 } },
 }
 
+// Runs in the page before anything else. The app leaves its canvas where a check
+// can find it; the notebook doesn't, so there it is found through React. It gets
+// a name of its own, since the app behaves differently when it finds its own.
+export function findCanvas() {
+  let found = null
+  window.__checksCanvas = () => {
+    if (window.__tldraw_editor__) return window.__tldraw_editor__
+    if (found?.element.isConnected) return found.editor
+    for (const element of document.querySelectorAll('.tl-canvas')) {
+      if (element.closest('.annotation-viewer')) continue
+      const key = Object.keys(element).find(name => name.startsWith('__reactFiber$'))
+      for (let fiber = element[key]; fiber; fiber = fiber.return) {
+        const editor = fiber.memoizedProps?.value
+        if (typeof editor?.getCurrentPageShapes === 'function') { found = { element, editor }; return editor }
+      }
+    }
+    return null
+  }
+}
+
+/** What is wrong with the round pen button on a page just opened. Needs `findCanvas` in the page. */
+export async function penButtonTaps(page, touch) {
+  const button = page.locator('.phone-hl-btn:visible').first(), problems = []
+  const tool = () => page.evaluate(() => window.__checksCanvas().getCurrentToolId())
+  const tap = async () => { if (touch) await button.tap(); else await button.click(); await sleep(900) } // it waits to see whether a second tap is coming
+  await button.waitFor()
+  for (const from of ['the pointer', 'the pen']) {
+    if (from === 'the pen') await page.evaluate(() => { window.__checksCanvas().setCurrentTool('draw') })
+    await sleep(500)
+    const was = await tool(); await tap(); const now = await tool()
+    if (now !== 'highlight') { problems.push(`from ${from} (${was}), a tap left it on ${now}`); continue }
+    await tap()
+    if (await tool() === 'highlight') problems.push('a second tap didn’t put the highlighter down')
+  }
+  return problems
+}
+
 // Runs in the page. Positions are read by an IntersectionObserver made afresh
 // on each frame: its first report carries the geometry the browser is about to
 // paint, after resize observers have made their corrections. Reading in the
@@ -168,8 +205,8 @@ async function placePanel(page, { panel, mode, mine }) {
 }
 
 export class Reader {
-  /** @param {{browser: import('playwright').Browser, origin: string, project: string, screen: string, seat: string, mode: string}} options */
-  static async open({ browser, origin, project, screen, seat, mode, before = null }) {
+  /** @param {{browser: import('playwright').Browser, origin: string, project: string, screen: string, seat: string, mode: string, place?: 'a document' | 'the front page'}} options */
+  static async open({ browser, origin, project, screen, seat, mode, before = null, place = 'a document' }) {
     const reader = new Reader()
     const { context: contextOptions, panel, engine } = SCREENS[screen]
     Object.assign(reader, { seat, screen, touch: engine === 'webkit', arrived: new Set(), pageErrors: [], notes: [], olderPages: 0, held: null })
@@ -200,7 +237,7 @@ export class Reader {
         else deliver()
       })
     })
-    Object.assign(reader, { origin, project, mode, panel })
+    Object.assign(reader, { origin, project, mode, panel, place })
     await reader.load()
     return reader
   }
@@ -209,6 +246,12 @@ export class Reader {
   async load() {
     const { page, origin, project, screen, seat, mode, panel } = this
     let placed = false
+    if (this.place === 'the front page') {
+      // It has one chat, always in the same place, and nothing to lay out.
+      await page.goto(`${origin}/?pw=1&name=reader`)
+      await page.waitForFunction(() => !window.__tldraw_editor__ && document.querySelector('.fleet-chat-log-anchored'), null, { timeout: 60_000 })
+      placed = true
+    }
     for (let attempt = 1; !placed; attempt++) {
       await page.goto(`${origin}/?project=${project}&pw=1&name=reader`)
       await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
@@ -219,6 +262,7 @@ export class Reader {
     await page.waitForFunction(() => window.__painted.visibleMarks().length > 0, null, { timeout: 30_000 }).catch(async () => {
       const seen = await page.evaluate(id => {
         const editor = window.__tldraw_editor__
+        if (!editor) return { address: location.href, text: document.body.innerText.slice(0, 400) }
         const shape = editor.getShape(window.__checksPanel?.id || id)
         return {
           shape: shape && { x: shape.x, y: shape.y, props: shape.props, hidden: editor.isShapeHidden(shape) },
@@ -322,7 +366,7 @@ export class Reader {
     // The app saves where the panels are when a person moves the view, which
     // nobody has here: the check put the panel in place itself. So slide the
     // view a little and back.
-    for (const by of [6, -6]) {
+    if (this.place === 'a document') for (const by of [6, -6]) {
       await this.page.evaluate(by => { const editor = window.__tldraw_editor__; const { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + by / z, y, z }) }, by)
       await sleep(1000)
     }

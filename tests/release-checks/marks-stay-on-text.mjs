@@ -7,7 +7,7 @@
 import { createProject } from './app-copy.mjs'
 import { openPeople } from './people.mjs'
 import { changer } from './reading-holds-still.mjs'
-import { SCREENS } from './reader.mjs'
+import { findCanvas, penButtonTaps, SCREENS } from './reader.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 10_000) => {
@@ -54,7 +54,15 @@ const phraseOf = name => `${name} bucket`
 const longPaper = (added = '') => `\\documentclass{article}\\usepackage[letterpaper,margin=1in]{geometry}\\begin{document}\n${Array.from({ length: BUCKETS.length / 4 }, (_, sheet) => BUCKETS.slice(sheet * 4, sheet * 4 + 4).map((name, i) =>
   `${sheet === 2 && i === 2 ? `${added}\n\n` : ''}${TEXT}Next to the ${phraseOf(name)} there is a trowel. ${TEXT.repeat(1 + i % 2)}`).join('\n\n')).join('\n\n\\newpage\n')}\n\\end{document}\n`
 
+// The same slides in a short deck and a long one. Release 1 made a stroke wait
+// while every slide's words and formulas were read.
+const DECKS = { short: ['short-deck', 3], long: ['long-deck', 70] }
+const FORMULAS = Array.from({ length: 6 }, (_, i) => `$\\hat{\\mu}_{${i}}(x) = \\sum_{j=1}^{n} \\frac{K_h(x - X_j) Y_j}{\\sum_{k} K_h(x - X_k)} + \\int_0^{${i + 1}} \\sqrt{t^2 + ${i}}\\,dt$`)
+// KaTeX's formulas are the ones the app has to take apart to read the words.
+const deckOf = slides => `---\ntitle: "The garden"\nformat:\n  revealjs:\n    html-math-method: katex\n---\n\n${Array.from({ length: slides }, (_, n) => `## Bed ${n + 1}\n\n${FORMULAS.map((formula, i) => `- Row ${i + 1} grows as ${formula} by the end of June.`).join('\n')}\n`).join('\n')}`
+
 export async function prepare({ copy, appDir, dir }) {
+  for (const [name, slides] of Object.values(DECKS)) await createProject(copy.origin, { name, title: `A deck of ${slides} slides`, files: [['deck.qmd', deckOf(slides)]] })
   const change = {}
   const files = { [LONG.file]: longPaper() }
   await createProject(copy.origin, { name: LONG.project, title: 'A well-marked paper', files: Object.entries(files) })
@@ -217,6 +225,67 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
   const note = async (page, phrase) => {
     const { x, y } = await inMargin(page, phrase)
     await draw(page, 'math-note', 'the sticky note', { x: x + 180, y }, { x: x + 180, y })
+  }
+
+  const atOnce = 'a pen stroke starts as quickly on a deck of 70 slides as on one of 3'
+  if (atOnce.includes(only)) {
+    const outcome = { name: atOnce, places: [] }
+    let page
+    const took = {}
+    try {
+      for (const [which, [project, slides]] of Object.entries(DECKS)) {
+        page = await open(project)
+        if (!await until(() => page.evaluate(slides => [...document.querySelectorAll('iframe')].some(frame => (frame.contentDocument?.querySelectorAll('.scroll-page').length ?? 0) >= slides), slides), 60_000)) throw new Error(`the deck of ${slides} slides never finished opening`)
+        if (!await until(() => page.evaluate(least => [...document.querySelectorAll('iframe')].some(frame => (frame.contentDocument?.querySelectorAll('.katex').length ?? 0) >= least), slides * FORMULAS.length), 60_000)) throw new Error(`the formulas on the deck of ${slides} slides were never drawn, so this proves nothing`)
+        await sleep(3000)
+        await page.evaluate(() => {
+          window.__tldraw_editor__.setCurrentTool('draw')
+          let last = performance.now(); window.__checksFrames = []
+          const frame = () => { const now = performance.now(); window.__checksFrames.push(now - last); last = now; requestAnimationFrame(frame) }
+          requestAnimationFrame(frame)
+        })
+        const freezes = []
+        for (let stroke = 0; stroke < 7; stroke++) {
+          const x = width * 0.4 + stroke * 12, y = height * 0.5
+          await page.mouse.move(x, y); await sleep(400)
+          const before = (await marks(page)).length
+          await page.evaluate(() => { window.__checksFrames.length = 0 })
+          await page.mouse.down(); for (let part = 1; part <= 6; part++) { await page.mouse.move(x + part * 5, y + part * 4); await sleep(16) }
+          await sleep(250)
+          freezes.push(await page.evaluate(() => Math.max(...window.__checksFrames)))
+          await page.mouse.up(); await sleep(300)
+          if ((await marks(page)).length <= before) throw new Error(`stroke ${stroke + 1} on the deck of ${slides} slides was not drawn`)
+        }
+        took[which] = Math.round(freezes.sort((a, b) => a - b)[3])
+        await page.context().close()
+      }
+      // Against the short deck as well as the clock, because this machine is shared.
+      // Good versions were up to 21 ms slower than the short deck on a laptop, and 77
+      // on the others. The slow one was at least 114 and 175.
+      const problems = took.long > took.short + (screen === 'laptop' ? 65 : 140) ? [`the page stopped for ${took.long} ms as a stroke began, and for ${took.short} ms on the short deck`] : []
+      outcome.places.push({ where: 'on the page', problems, ok: !problems.length })
+    } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
+    outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
+    if (!outcome.ok && page) await report.evidence(atOnce, { page }, took)
+    report.note(`longest stop as a stroke began: ${JSON.stringify(took)} ms`)
+    report.step(outcome)
+    if (page) await page.context().close().catch(() => {})
+  }
+
+  const oneTap = 'one tap on the round pen button takes up the highlighter'
+  if (oneTap.includes(only)) {
+    const outcome = { name: oneTap, places: [] }
+    let page
+    try {
+      page = await open(LONG.project)
+      await page.evaluate(findCanvas)
+      const problems = await penButtonTaps(page, !!contextOptions.hasTouch)
+      outcome.places.push({ where: 'on the page', problems, ok: !problems.length })
+    } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
+    outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
+    if (!outcome.ok && page) await report.evidence(oneTap, { page }, null)
+    report.step(outcome)
+    if (page) await page.context().close().catch(() => {})
   }
 
   const manyMarks = 'in a paper marked all the way through, only the marks whose text moved go anywhere'
@@ -433,6 +502,29 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
       await put({ later: `Edit ${++edit} is here, further on.` }); await sleep(6000)
       const after = await marks(page)
       return before.flatMap(was => { const now = after.find(mark => mark.name === was.name); const far = now && Math.max(Math.abs(now.left - was.left), Math.abs(now.top - was.top)); return !now ? [`${was.name} was gone`] : far > 1.5 ? [`${was.name} moved ${Math.round(far)} px`] : [] })
+    })
+    await step('a highlight breaks over two lines where its words do', async () => {
+      await highlight(page, BUCKET)
+      const LEAD = 'After a good deal of thought about where everything in the garden really ought to go in the end, I looked again. '
+      let at = null
+      for (let length = 6; length <= LEAD.length && !(at?.lines.length > 1); length += 6) {
+        await put({ lead: `Edit ${++edit}. ${LEAD.slice(0, length).trim()} ` }); await arrives(page, `Edit ${edit}.`)
+        at = await words(page, BUCKET)
+      }
+      if (!(at?.lines.length > 1)) throw new Error('the words never broke over two lines, so this proves nothing')
+      await bring(page, { x: (at.left + at.right) / 2, y: at.top }); await sleep(800)
+      const lines = (await words(page, BUCKET)).lines
+      // What is painted: one piece of ink for each line the words are on.
+      const ink = await page.evaluate(() => {
+        const canvas = window.__tldraw_editor__, mark = canvas.getCurrentPageShapes().find(shape => shape.meta?.checksName === 'the highlight')
+        const boxes = [...document.querySelectorAll(`.tl-canvas .tl-shape[data-shape-id="${mark.id}"]:not(.tl-shape-background) path`)].map(path => path.getBoundingClientRect()).filter(box => box.width > 1)
+        return boxes.map(box => { const from = canvas.screenToPage({ x: box.left, y: box.top }), to = canvas.screenToPage({ x: box.right, y: box.bottom }); return { left: from.x, right: to.x, top: from.y, bottom: to.y } }).sort((a, b) => a.top - b.top)
+      })
+      if (ink.length !== lines.length) return [`it was painted in ${ink.length} piece${ink.length === 1 ? '' : 's'}, with its words on ${lines.length} lines`]
+      return lines.flatMap((line, i) => {
+        const middle = (ink[i].top + ink[i].bottom) / 2, across = Math.max(Math.abs(ink[i].left - line.left), Math.abs(ink[i].right - line.right))
+        return [...middle < line.top || middle > line.bottom ? [`its piece for line ${i + 1} was not on that line`] : [], ...across > 25 ? [`its piece for line ${i + 1} was ${Math.round(across)} px too long, too short or to the side`] : []]
+      })
     })
     await step('a highlight follows its words onto another line', async () => {
       await highlight(page, BUCKET)

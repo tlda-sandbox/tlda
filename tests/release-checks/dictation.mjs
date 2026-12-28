@@ -31,7 +31,8 @@ export async function prepare({ copy, appDir, dir }) {
 const spoken = text => (text.toLowerCase().match(/[a-z]+/g) ?? []).filter(word => VOCABULARY.includes(word))
 const list = words => words.length ? `“${words.join(' ')}”` : 'nothing'
 
-export async function run({ browser, browserOrigin: origin, project, screen, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, project, screen, report, only = '', place = 'a document' }) {
+  const front = place === 'the front page' // which has one chat, on no canvas
   const { context: contextOptions, engine } = SCREENS[screen]
   const touch = engine === 'webkit'
   const pageErrors = []
@@ -43,11 +44,11 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
   page.on('pageerror', error => pageErrors.push(String(error?.message || error).slice(0, 300)))
   const speech = await addSpeechService(page)
   const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
-  await page.goto(`${origin}/?project=${project}&name=reader${screen === 'iphone' ? '' : '&fleetLayout=3-col'}`)
-  await page.waitForFunction(() => window.__tldraw_editor__ && document.querySelector('.fleet-chat-shape textarea'), null, { timeout: 60_000 })
+  await page.goto(front ? `${origin}/?name=reader` : `${origin}/?project=${project}&name=reader${screen === 'iphone' ? '' : '&fleetLayout=3-col'}`)
+  await page.waitForFunction(front => !!window.__tldraw_editor__ !== front && document.querySelector('.fleet-chat-shape textarea'), front, { timeout: 60_000 })
   await sleep(5000)
   // A phone's chat starts beside the page; slide it in, as a person does.
-  await page.evaluate(() => {
+  if (!front) await page.evaluate(() => {
     const box = [...document.querySelectorAll('.fleet-chat-shape')].map(item => item.getBoundingClientRect()).filter(item => item.width).sort((a, b) => a.x - b.x)[0]
     if (box.x >= 0 && box.x + box.width <= innerWidth) return
     const editor = window.__tldraw_editor__, camera = editor.getCamera()
@@ -57,12 +58,12 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
 
   // By name, left to right: using a chat brings it forward, which changes their
   // order in the page.
-  const names = await page.evaluate(() => [...document.querySelectorAll('.fleet-hud [data-shape-type="fleet-chat"]')]
+  const names = front ? ['the only one'] : await page.evaluate(() => [...document.querySelectorAll('.fleet-hud [data-shape-type="fleet-chat"]')]
     .map(item => ({ id: item.dataset.shapeId, box: item.getBoundingClientRect() }))
     .filter(({ box }) => box.width && box.x >= 0 && box.right <= innerWidth && box.bottom <= innerHeight)
     .sort((a, b) => a.box.x - b.box.x || a.box.y - b.box.y).map(({ id }) => id))
   if (!names.length) throw new Error('no chat was on screen')
-  const chat = i => page.locator(`.fleet-hud [data-shape-id="${names[i]}"]`).first()
+  const chat = i => front ? page.locator('.fleet-chat-shape:visible').first() : page.locator(`.fleet-hud [data-shape-id="${names[i]}"]`).first()
   const boxOf = i => chat(i).locator('textarea').last()
   const inBox = async i => spoken(await boxOf(i).inputValue())
   const sent = async i => spoken(await chat(i).innerText())
