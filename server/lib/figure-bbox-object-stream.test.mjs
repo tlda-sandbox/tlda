@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { deflateSync } from 'node:zlib'
 
-import { extractbbBoundingBox, generateRasterBoundingBoxes, pdfBoundingBox } from './build-runner.mjs'
+import { extractbbBoundingBox, generateRasterBoundingBoxes, pdfBoundingBox } from './tex-figures.mjs'
 
 // 252 x 201.6 bp, the size of fine-balance's scratch/gap-1d-easy.pdf.
 function objectStreamPdf() {
