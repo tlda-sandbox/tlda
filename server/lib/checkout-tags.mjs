@@ -60,6 +60,7 @@ async function buildsWithText(repoDir, tags) {
 
 /** [{ name, named, hash, at, source? }]: `hash` is null for a tag that is of nothing here. */
 export async function versionsOfTags(name, listed) {
+  if (!listed.length) return []
   const tags = filesOfTags(listed)
   const repoDir = shadowRepoDir(name)
   const builds = existsSync(join(repoDir, '.git')) ? await buildsWithText(repoDir, tags) : tags.map(() => null)
