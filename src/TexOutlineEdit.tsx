@@ -65,8 +65,8 @@ export interface TexOutlineSnapshot {
   source: string
   spans: Record<string, [number, number]>
   sections: Array<{ value: string; rank: number; title: string }>
-  meta: { project: string; file: string; expectedRevision: string; section: string | null; depth: number; lock: 'moves' | 'none' }
-  /** Markdown and Quarto: the outline is a view of the file, never a draft. */
+  meta: { project: string; file: string; expectedRevision: string | null; section: string | null; depth: number; lock: 'moves' | 'none' }
+  /** Markdown, Quarto and live scratch files are read-only. */
   readOnly?: boolean
 }
 

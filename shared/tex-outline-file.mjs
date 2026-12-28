@@ -2,17 +2,23 @@ import { parse, stringify } from 'yaml'
 
 const format = 'tlda-tex-outline-v1'
 
-const relative = file => typeof file === 'string' && !file.includes('\\') && !file.split('/').some(p => !p || p === '..' || p === '.')
+const relative = file => typeof file === 'string' && !/[\\\0\r\n]/.test(file) && !/^[a-z]:\//i.test(file) && !file.split('/').some(p => !p || p === '..' || p === '.')
 
-// Which parser reads `file`. TeX outlines are editable; Markdown and Quarto
-// outlines are a way to read the file.
+export function isScratchOutline(file) {
+  return relative(file) && file.startsWith('scratch/') && /\.(?:tex|md|markdown|qmd)$/i.test(file)
+}
+
+// The extension selects the parser even when the outline is read-only.
 export function outlineSourceFormat(file) {
-  const format = !relative(file) ? null : /\.tex$/i.test(file) ? 'tex' : /\.(?:md|qmd)$/i.test(file) ? 'markdown' : null
-  if (!format) throw new Error('Expected a project-relative .tex, .md or .qmd file')
-  return format
+  if (relative(file)) {
+    if (/\.tex$/i.test(file)) return 'tex'
+    if (/\.(?:md|qmd)$/i.test(file) || isScratchOutline(file)) return 'markdown'
+  }
+  throw new Error('Expected a project-relative .tex, .md or .qmd file')
 }
 
 export function validateTexPath(file) {
+  if (isScratchOutline(file)) throw new Error('The outline of ' + file + ' is read-only. Scratch drafts cannot be previewed or committed.')
   if (relative(file) && /\.(?:md|qmd)$/i.test(file)) throw new Error('The outline of ' + file + ' is read-only: Markdown and Quarto outlines cannot be previewed or committed, so edit ' + file + ' itself')
   if (!relative(file) || !/\.tex$/i.test(file)) throw new Error('Expected a project-relative TeX file')
 }
@@ -28,6 +34,7 @@ export function readTexOutlineFile(text) {
   if (meta?.format !== format) throw new Error('Expected outline format ' + format)
   if (typeof meta.project !== 'string' || !meta.project) throw new Error('Missing outline project')
   validateTexPath(meta.file)
+  if (meta.readOnly === true) throw new Error('The outline of ' + meta.file + ' is read-only.')
   if (typeof meta.expectedRevision !== 'string' || !/^[a-f0-9]{40}$/i.test(meta.expectedRevision)) throw new Error('Expected the 40-character source revision from outline open')
   if (meta.section !== null && typeof meta.section !== 'string') throw new Error('Expected a section selector or null')
   if (!Number.isInteger(meta.depth) || meta.depth < 1 || meta.depth > 5) throw new Error('Expected depth 1 through 5')

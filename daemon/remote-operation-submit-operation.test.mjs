@@ -9,7 +9,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile as execFileCb } from 'node:child_process'
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -54,6 +54,34 @@ function recordingManager(root) {
   })
   return { manager, submitted }
 }
+
+test('opening a scratch outline reads only draft files in the bound scratch directory and stages nothing', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'tlda-outline-operation-'))
+  const checkout = await checkoutWithCommit(root)
+  const { manager, submitted } = recordingManager(root)
+  t.after(async () => { await manager.closeAll(); rmSync(root, { recursive: true, force: true }) })
+  manager.bindSource('paper', checkout, { documentRoots: [{ path: 'paper.md', format: 'markdown' }] })
+  const open = file => manager.remoteOperation('paper', 'read-checkout-outline-source', { file })
+  mkdirSync(join(checkout, 'scratch', 'notes'), { recursive: true })
+  for (const ext of ['md', 'markdown', 'qmd', 'tex']) {
+    const file = 'scratch/notes/draft.' + ext
+    writeFileSync(join(checkout, file), 'Current.')
+    assert.deepEqual(await open(file), { file, content: 'Current.' })
+  }
+  for (const file of ['paper.md', 'scratchpad/a.tex', 'scratch/../paper.md', 'scratch/notes/../a.md',
+    'scratch/..\\paper.md', 'scratch/./a.md', 'scratch//a.tex', 'scratch/a.pdf', join(checkout, 'scratch/notes/draft.tex')]) {
+    await assert.rejects(open(file), /under scratch\//)
+  }
+  writeFileSync(join(root, 'outside.tex'), 'Outside.')
+  symlinkSync(join(root, 'outside.tex'), join(checkout, 'scratch/out.tex'))
+  symlinkSync(join(checkout, 'paper.md'), join(checkout, 'scratch/in.md'))
+  mkdirSync(join(checkout, 'scratch/directory.tex'))
+  await assert.rejects(open('scratch/out.tex'), /outside the bound checkout/)
+  await assert.rejects(open('scratch/in.md'), /under scratch\//)
+  await assert.rejects(open('scratch/directory.tex'), /under scratch\//)
+  assert.equal((await git(checkout, ['status', '--porcelain'])).stdout, '?? scratch/\n')
+  assert.deepEqual(submitted, [])
+})
 
 test('adopting a checkout document submits it as an edit', async () => {
   const root = mkdtempSync(join(tmpdir(), 'tlda-adopt-operation-'))

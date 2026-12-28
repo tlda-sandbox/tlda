@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { formatEditableTexOutline as format, previewTexOutlineEdits as preview, applyTexOutlineEdits as apply, parseTexOutline } from './tex-outline.mjs'
+import { formatTexOutlineFile, outlineSourceFormat, readTexOutlineFile } from './tex-outline-file.mjs'
 import { CHOSEN_DEPTH_PAPER } from '../server/lib/outline/chosen-depth-paper.fixture.mjs'
 import { STRUCTURED_PAPER } from '../server/lib/outline/structured-paper.fixture.mjs'
 
@@ -29,6 +30,21 @@ const settings = (baseSource, editedOutlineMarkdown, extra = {}) => ({ baseSourc
 const md = (source, opts = {}) => format(source, { depth: 4, ...opts })
 const lines = source => md(source).trimEnd().split('\n')
 const edit = (source, rows) => apply(settings(source, rows.join('\n')))
+
+test('scratch TeX uses the TeX parser but cannot be made editable by changing frontmatter', () => {
+  const meta = { project: 'paper', file: 'main.tex', expectedRevision: 'a'.repeat(40), section: null, depth: 3, lock: 'none' }
+  const parse = fields => readTexOutlineFile(formatTexOutlineFile({ ...meta, ...fields }, ''))
+  assert.deepEqual(parse({}).meta, { format: 'tlda-tex-outline-v1', ...meta })
+  for (const ext of ['tex', 'md', 'markdown', 'qmd']) {
+    const file = 'scratch/section/draft.' + ext
+    assert.equal(outlineSourceFormat(file), ext === 'tex' ? 'tex' : 'markdown')
+    assert.throws(() => parse({ file, readOnly: true, expectedRevision: null }), /read-only/)
+    assert.throws(() => parse({ file, readOnly: false }), /read-only/)
+    assert.throws(() => parse({ file }), /read-only/)
+  }
+  assert.throws(() => parse({ readOnly: true }), /read-only/)
+  assert.equal(parse({ file: 'scratchpad/draft.tex' }).meta.file, 'scratchpad/draft.tex')
+})
 
 test('each projection round-trips all source bytes and has no changes', () => {
   for (const source of [paper, paper.replaceAll('\n', '\r\n'), ...Object.values(STRUCTURED_PAPER), ...Object.values(CHOSEN_DEPTH_PAPER)]) {

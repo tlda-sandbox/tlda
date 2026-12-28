@@ -30,11 +30,11 @@ export const SOURCE_TOOL = {
 export const TEX_OUTLINE_TOOL = {
   name: 'tex_outline',
   mutates: 'conditional',
-  description: 'Open a source file as an outline of its own sentences: headings, paragraph leads, sentences, clauses. A .tex outline is a revision-pinned editable draft: use output to write it to a local file, edit that file, then preview or commit with draft set to its path. A .locked line accepts structural moves; remove .locked to edit its text. A stale commit returns 409. A .md or .qmd outline is read-only. To hand a person the outline instead of a document to read, link /?project=PROJECT&outline=FILE (optional &section= and &depth=).',
+  description: 'Open a source file as an outline of its headings, paragraph leads, sentences and clauses. Drafts under scratch/ open directly from the linked checkout, including uncommitted changes. Scratch drafts and all Markdown and Quarto outlines are read-only. For other .tex files, use output to save a revision-pinned draft, edit that file, then preview or commit with draft set to its path. A .locked line accepts structural moves. Remove .locked to edit its text. A stale commit returns 409. To share the outline, link /?project=PROJECT&outline=FILE (optional &section= and &depth=).',
   inputSchema: { type: 'object', required: ['action'], properties: {
     action: { type: 'string', enum: ['open', 'preview', 'commit'] },
     project: { type: 'string', description: 'Project to open; recorded in the draft.' },
-    file: { type: 'string', description: 'Project-relative .tex, .md or .qmd source to open, by its path in the source (revision/sections/introduction.tex, not introduction.tex).' },
+    file: { type: 'string', description: 'Project-relative .tex, .md or .qmd path, such as revision/sections/introduction.tex or scratch/draft.md.' },
     section: { type: 'string', description: 'Exact heading title, label, or 1-based section index. Omit for the whole file.' },
     depth: { type: 'integer', minimum: 1, maximum: 5, description: '1 headings, 2 named blocks, 3 paragraph leads, 4 sentences, displays and footnotes, 5 nested prose clauses. Defaults to 4 for a section, 3 for a file.' },
     lock: { type: 'string', enum: ['moves', 'none'], description: 'Existing lines default to moves-only.' },

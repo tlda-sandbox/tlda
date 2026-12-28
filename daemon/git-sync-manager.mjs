@@ -9,6 +9,7 @@ import { historySeedRef } from '../shared/history-seed-ref.mjs'
 import { createGitRemotes } from '../shared/git-remotes.mjs'
 import { readPassageHistory } from './passage-history.mjs'
 import { readCheckoutTags } from './checkout-tags.mjs'
+import { isScratchOutline } from '../shared/tex-outline-file.mjs'
 import { nearestEnclosingProjects } from '../shared/project-picker.mjs'
 import { documentRootsToDeclare, normalizeDocumentRoots } from '../shared/document-roots.mjs'
 import { redactProcessError, redactUrlCredentials } from '../shared/redact-url-credentials.mjs'
@@ -1924,14 +1925,23 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     if (operation === 'read-file') return remotes.readFile(params.revision, params.file)
     if (operation === 'checkout-tags') return readCheckoutTags(item.sourceDir, rawExecFile)
     if (operation === 'passage-history') return readPassageHistory(item.sourceDir, params)
-    if (operation === 'read-checkout-markdown') {
-      const file = String(params.file || '')
-      if (!file || path.isAbsolute(file) || file.split(/[\\/]/).includes('..') || !/\.(md|markdown|qmd)$/i.test(file)) {
+    if (operation === 'read-checkout-markdown' || operation === 'read-checkout-outline-source') {
+      const outline = operation === 'read-checkout-outline-source'
+      const file = outline ? params.file : String(params.file || '')
+      if (outline) {
+        if (!isScratchOutline(file)) throw new Error('Expected a .tex, .md, .markdown or .qmd file under scratch/')
+      } else if (!file || path.isAbsolute(file) || file.split(/[\\/]/).includes('..') || !/\.(md|markdown|qmd)$/i.test(file)) {
         throw new Error('a project-relative Markdown or Quarto (.qmd) file is required')
       }
       const root = await fs.promises.realpath(item.sourceDir)
       const absolute = await fs.promises.realpath(path.join(root, file))
-      if (!absolute.startsWith(`${root}${path.sep}`)) throw new Error('Markdown file is outside the bound checkout')
+      if (!absolute.startsWith(`${root}${path.sep}`)) throw new Error(`${file} is outside the bound checkout`)
+      if (outline) {
+        const resolved = path.relative(root, absolute).split(path.sep).join('/')
+        if (!isScratchOutline(resolved) || !(await fs.promises.stat(absolute)).isFile()) {
+          throw new Error(`${file} does not resolve to an outline source under scratch/`)
+        }
+      }
       return { file, content: await fs.promises.readFile(absolute, 'utf8') }
     }
     // Not a remote operation, and neither is `read-file` beside it. Both are
