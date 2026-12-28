@@ -4838,7 +4838,7 @@ app.get('/api/katex-inline.css', (_req, res) => {
 // SIGKILL leaves profile.exit_type=Crashed behind, so the next test-browser
 // launch replays the restore bubble — clear the flag after the kill so the
 // relaunch stays bubble-free (same helper the pw wrapper uses pre-launch).
-app.post('/api/voice/kill-playwright', async (req, res) => {
+app.post('/api/voice/kill-playwright', requireOperatorWrite, async (req, res) => {
   try {
     const { execSync } = await import('child_process')
     const { readdirSync, readFileSync, writeFileSync, existsSync } = await import('fs')
@@ -4886,11 +4886,13 @@ app.post('/api/voice/kill-playwright', async (req, res) => {
 // Full Chrome restart — kills Chrome, waits, reopens with saved tabs.
 // Called by voice.mjs triple-shift when the speech service is wedged.
 // Only works when the server runs on the same machine as the browser.
-app.post('/api/voice/restart-chrome', async (req, res) => {
-  const { tabs } = req.body || {}
+app.post('/api/voice/restart-chrome', requireOperatorWrite, async (req, res) => {
+  const tabs = req.body?.tabs ?? []
+  const isPage = url => { try { return typeof url === 'string' && /^https?:$/.test(new URL(url).protocol) } catch { return false } }
+  if (!Array.isArray(tabs) || !tabs.every(isPage)) return res.status(400).json({ ok: false, error: 'tabs must be a list of http or https addresses' })
   res.json({ ok: true }) // respond immediately — Chrome is about to die
   try {
-    const { execSync, exec } = await import('child_process')
+    const { execSync, execFile } = await import('child_process')
     // Kill playwright first
     try { execSync('pkill -9 -f playwright_chromiumdev_profile 2>/dev/null', { timeout: 5000 }) } catch {}
     // Force-kill Chrome (graceful quit doesn't always work)
@@ -4902,9 +4904,10 @@ app.post('/api/voice/restart-chrome', async (req, res) => {
     }
     execSync('sleep 1')
     // Reopen Chrome with debug flags
-    const tabUrls = (tabs && tabs.length > 0) ? tabs : [`http://localhost:${DEFAULT_PORT}/`]
-    const urlArgs = tabUrls.map(u => `"${u}"`).join(' ')
-    exec(`open -a "Google Chrome" --args --remote-debugging-port=9222 --user-data-dir=$HOME/.chrome-debug --remote-allow-origins='*' ${urlArgs}`)
+    const tabUrls = tabs.length > 0 ? tabs : [`http://localhost:${DEFAULT_PORT}/`]
+    execFile('open', ['-a', 'Google Chrome', '--args', '--remote-debugging-port=9222', `--user-data-dir=${process.env.HOME}/.chrome-debug`, '--remote-allow-origins=*', ...tabUrls], error => {
+      if (error) console.error('[voice] restart-chrome could not open Chrome:', error.message)
+    })
     console.log('[voice] Chrome restarted with', tabUrls.length, 'tabs')
   } catch (err) {
     console.error('[voice] restart-chrome failed:', err.message)
@@ -4913,7 +4916,7 @@ app.post('/api/voice/restart-chrome', async (req, res) => {
 
 // Lazy-start the whisper bridge. Browser hits this when voice=whisper is selected.
 // Chrome Web Speech is the default; whisper only spins up when explicitly requested.
-app.post('/api/voice/whisper/start', async (req, res) => {
+app.post('/api/voice/whisper/start', requireOperatorWrite, async (req, res) => {
   try {
     const WS = (await import('ws')).default
     // Already up?
@@ -4951,7 +4954,7 @@ app.post('/api/voice/whisper/start', async (req, res) => {
   }
 })
 
-app.post('/api/voice/whisper/stop', async (req, res) => {
+app.post('/api/voice/whisper/stop', requireOperatorWrite, async (req, res) => {
   try {
     const { execSync } = await import('child_process')
     try { execSync('pkill -f "whisper-bridge.mjs" 2>/dev/null', { timeout: 3000 }) } catch {}

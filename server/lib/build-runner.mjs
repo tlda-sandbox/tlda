@@ -15,7 +15,7 @@
 
 import { owningFormat } from '../../shared/document-formats.mjs'
 import { findFiguresByExtension, svgFigures } from './svg-figures.mjs'
-import { exec as execCb, execFileSync, execSync, spawn } from 'child_process'
+import { exec as execCb, execFile, execFileSync, execSync, spawn } from 'child_process'
 import { promisify } from 'util'
 // Same read as server/routes/projects.mjs and mcp-server/lib/pdfCoords.mjs — one
 // JSON file is the source of truth for page geometry, and this is how the
@@ -30,6 +30,7 @@ import {
   childFailureDetail,
 } from './child-output.mjs'
 const _execAsync = promisify(execCb)
+const execFileAsync = promisify(execFile)
 // Ensure TeX binaries are available (launchd doesn't inherit full shell PATH).
 // Check common TeX locations across platforms.
 for (const texbin of ['/Library/TeX/texbin', '/usr/local/texlive/2024/bin/x86_64-linux', '/usr/local/texlive/2025/bin/x86_64-linux']) {
@@ -210,7 +211,7 @@ export async function adoptShadowHistoryRef({ name, gitDir, ref, head }) {
   if (!name || !gitDir || !ref || !/^[0-9a-f]{40}$/i.test(String(head || ''))) {
     throw new Error('adoptShadowHistoryRef requires a project name, Git repository, ref, and commit')
   }
-  const advertised = (await execAsync(`git --git-dir="${gitDir}" rev-parse --verify "${ref}^{commit}"`, { encoding: 'utf8' })).stdout.trim()
+  const advertised = (await execFileAsync('git', [`--git-dir=${gitDir}`, 'rev-parse', '--verify', `${ref}^{commit}`], { encoding: 'utf8' })).stdout.trim()
   if (advertised !== head) throw new Error(`${name} history ref ${ref} does not point at ${head}`)
   const shadowDir = shadowRepoDir(name)
   if (existsSync(join(shadowDir, '.git'))) {
@@ -2138,7 +2139,7 @@ async function maybeBootstrapShadowFromProjectRepo(name) {
     const stale = staleOut.trim()
     if (stale) {
       const tagList = stale.split('\n').filter(Boolean)
-      await _execAsync(`git tag -d ${tagList.map(t => `"${t}"`).join(' ')}`, { cwd: sourceDir, timeout: 5000 })
+      await execFileAsync('git', ['tag', '-d', '--', ...tagList], { cwd: sourceDir, timeout: 5000 })
       console.log(`[build:${name}] cleared ${tagList.length} stale shadow/* tags from working copy after bootstrap`)
     }
   } catch (e) {

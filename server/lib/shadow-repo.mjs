@@ -113,10 +113,10 @@ export async function createShadowBundleBase64(name, hash) {
   if (!/^[0-9a-f]{40}$/i.test(safeHash)) {
     throw new Error(`Invalid shadow hash for ${name}: ${hash}`)
   }
-  await execAsync(`git cat-file -e "${safeHash}^{commit}"`, { cwd: repoDir, timeout: 5000 })
+  await execFileAsync('git', ['cat-file', '-e', `${safeHash}^{commit}`], { cwd: repoDir, timeout: 5000 })
   const bundlePath = join(tmpdir(), `tlda-shadow-${name}-${safeHash.slice(0, 7)}-${Date.now()}.bundle`)
   try {
-    await execAsync(`git bundle create "${bundlePath}" --all`, { cwd: repoDir, timeout: 30000 })
+    await execFileAsync('git', ['bundle', 'create', bundlePath, '--all'], { cwd: repoDir, timeout: 30000 })
     return readFileSync(bundlePath).toString('base64')
   } finally {
     rmSync(bundlePath, { force: true })
@@ -171,8 +171,8 @@ export async function ensureShadowRepo(name, { gitDir = null, gitRef = null, pro
     // checked-out branch even before the first commit. Land the immutable seed
     // under a private ref first, then move main locally after the fetch ends.
     const seedRef = 'refs/tlda/adopted/HEAD'
-    await execAsync(`git fetch "${gitDir}" "${gitRef}:${seedRef}"`, { cwd: repoDir, timeout: 120000 })
-    await execAsync(`git update-ref refs/heads/main "${seedRef}"`, { cwd: repoDir, timeout: 5000 })
+    await execFileAsync('git', ['fetch', gitDir, `${gitRef}:${seedRef}`], { cwd: repoDir, timeout: 120000 })
+    await execFileAsync('git', ['update-ref', 'refs/heads/main', seedRef], { cwd: repoDir, timeout: 5000 })
     await execAsync('git symbolic-ref HEAD refs/heads/main', { cwd: repoDir, timeout: 5000 })
     await execAsync('git reset --hard', { cwd: repoDir, timeout: 30000 })
   } else if (projectRepoPath) {
@@ -182,11 +182,11 @@ export async function ensureShadowRepo(name, { gitDir = null, gitRef = null, pro
     if (!Array.isArray(paperScope) || paperScope.length === 0) {
       throw new Error('paperScope must be a non-empty list of paths')
     }
-    await execAsync(`git clone --no-local "${projectRepoPath}" "${repoDir}"`, { timeout: 120000 })
+    await execFileAsync('git', ['clone', '--no-local', projectRepoPath, repoDir], { timeout: 120000 })
     // git-filter-repo refuses to run on a non-fresh clone by default.
-    const pathArgs = paperScope.map(p => `--path "${p.replace(/"/g, '\\"')}"`).join(' ')
+    const pathArgs = paperScope.flatMap(p => ['--path', p])
     try {
-      await execAsync(`git-filter-repo ${pathArgs} --force`, { cwd: repoDir, timeout: 600000 })
+      await execFileAsync('git-filter-repo', [...pathArgs, '--force'], { cwd: repoDir, timeout: 600000, maxBuffer: 50 * 1024 * 1024 })
     } catch (error) {
       if (isMissingCommandError(error, 'git-filter-repo')) throw missingToolchainError('git-filter-repo', 'git-filter-repo', error)
       throw error
@@ -374,7 +374,7 @@ export async function readShadowSourceScope(name) {
     const { stdout: commitsRaw } = await execAsync('git log --format=%H', { cwd: repoDir, timeout: 10000 })
     const commits = commitsRaw.split('\n').map(line => line.trim()).filter(Boolean)
     for (const commit of commits) {
-      const { stdout: filesRaw } = await execAsync(`git ls-tree -rz --name-only "${commit}"`, { cwd: repoDir, timeout: 10000 })
+      const { stdout: filesRaw } = await execFileAsync('git', ['ls-tree', '-rz', '--name-only', commit], { cwd: repoDir, timeout: 10000, maxBuffer: 50 * 1024 * 1024 })
       for (const rel of filesRaw.split('\0')) {
         if (!rel || rel === '.gitignore' || rel === 'CLAUDE.md') continue
         if (BUILD_ARTIFACT_RE.test(rel)) continue
@@ -601,7 +601,7 @@ export async function commitSnapshot(name, sourceRevision = null, { forceEmpty =
     const message = empty
       ? `Build at ${timestamp} (background drain complete)`
       : `Build at ${timestamp}`
-    await execAsync(`git commit ${empty ? '--allow-empty ' : ''}-m "${message}"`, { cwd: repoDir, timeout: 15000 })
+    await execFileAsync('git', ['commit', ...(empty ? ['--allow-empty'] : []), '-m', message], { cwd: repoDir, timeout: 15000, maxBuffer: 50 * 1024 * 1024 })
 
     const { stdout: hash } = await execAsync('git rev-parse HEAD', { cwd: repoDir, timeout: 5000 })
     return { status: 'committed', hash: hash.trim(), timestamp, ...(empty ? { empty: true } : {}) }
@@ -799,7 +799,7 @@ export async function versionTimestamp(name, ref) {
   if (!existsSync(join(repoDir, '.git'))) return null
   if (!/^[0-9a-f]{7,40}$/i.test(ref)) return null
   try {
-    const { stdout } = await execAsync(`git log -1 --format="%at" "${ref}"`, { cwd: repoDir, timeout: 5000 })
+    const { stdout } = await execFileAsync('git', ['log', '-1', '--format=%at', ref], { cwd: repoDir, timeout: 5000 })
     const seconds = parseInt(stdout.trim(), 10)
     return Number.isFinite(seconds) ? seconds * 1000 : null
   } catch {
@@ -845,8 +845,8 @@ export async function listVersionRange(name, from, to) {
   // so every build summarised to "no textual change" while the history plainly
   // had changes in it. The file list comes out of the patch's own headers
   // instead, which is one source for both rather than two that can disagree.
-  const { stdout } = await execAsync(
-    `git log --reverse -p -U1 --format="%x1e%H %at %s%x1f" "${from}..${to}"`,
+  const { stdout } = await execFileAsync(
+    'git', ['log', '--reverse', '-p', '-U1', '--format=%x1e%H %at %s%x1f', `${from}..${to}`],
     { cwd: repoDir, timeout: 30000, maxBuffer: 64 * 1024 * 1024 },
   )
 
@@ -871,6 +871,7 @@ export async function listVersionRange(name, from, to) {
 
 /** True only when git reads this repository and finds `ref` as a commit. */
 async function repoHasCommit(repoDir, ref) {
+  if (String(ref).startsWith('-')) return false // an option, not a commit
   try {
     await execFileAsync('git', ['-C', repoDir, 'cat-file', '-e', `${ref}^{commit}`], { timeout: 10000 })
     return true
@@ -966,9 +967,9 @@ export async function historicalMainFile(name, version, mainFile, srcDir) {
     const git = await (await sourceLifecycleStore(name)).gitRepository()
     const head = await git.head(name)
     if (head) {
-      const { stdout } = await execAsync(
-        `git --git-dir "${git.gitDir}" log --follow --diff-filter=R --name-status --format=%x00 "${head}" -- "${mainFile}"`,
-        { timeout: 15000 },
+      const { stdout } = await execFileAsync(
+        'git', ['--git-dir', git.gitDir, 'log', '--follow', '--diff-filter=R', '--name-status', '--format=%x00', head, '--', mainFile],
+        { timeout: 15000, maxBuffer: 50 * 1024 * 1024 },
       )
       renames = stdout.split('\n')
         .map(line => line.split('\t'))
@@ -1301,9 +1302,9 @@ export async function compileHistoricalDvi({ srcDir, mainFile }) {
 
   let execErr = null
   try {
-    await execAsync(
-      `latexmk -dvi -synctex=1 -f -interaction=nonstopmode -usepretex='${PAPER_SIZE_TEX}' "${texBase}.tex"`,
-      { cwd: compileDir, timeout: 180000 },
+    await execFileAsync(
+      'latexmk', ['-dvi', '-synctex=1', '-f', '-interaction=nonstopmode', `-usepretex=${PAPER_SIZE_TEX}`, `${texBase}.tex`],
+      { cwd: compileDir, timeout: 180000, maxBuffer: 50 * 1024 * 1024 },
     )
   } catch (e) { execErr = e }
 
@@ -1417,9 +1418,9 @@ export async function ensureShadowDvi(name, hash7) {
             // extractor fails, and the catch below downgrades it to a warning
             // -- the lookup silently absent and the column unaligned.
             const texFilePath = join(tmpSrc, historicalRoot)
-            await execAsync(
-              `node "${join(SCRIPTS_DIR, 'extract-synctex-lookup.mjs')}" "${texFilePath}" "${lookupPath}"`,
-              { timeout: 30000 },
+            await execFileAsync(
+              'node', [join(SCRIPTS_DIR, 'extract-synctex-lookup.mjs'), texFilePath, lookupPath],
+              { timeout: 30000, maxBuffer: 50 * 1024 * 1024 },
             )
             // Save synctex.gz alongside lookup so ensure recipes find it.
             copyFileSync(synctexPath, join(cacheDir, `${texBase}.synctex.gz`))
