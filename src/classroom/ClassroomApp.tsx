@@ -8,7 +8,7 @@ import { DATABASE_HTTP, STORE_HTTP, STORE_WS, LICENSE_KEY, ACTIVE_CONFIG } from 
 import { INLINE_ASSETS } from '../inlineAssets'
 import { appendToken } from '../authToken'
 import { classroomApi, classroomDraftHref, fetchRoomCapabilities, type Assignment, type ClassroomIdentity, type CourseStatus, type RoomCapability, type Submission } from './api'
-import { classroomCourseId, forgetClassroomToken, readClassroomToken, rememberClassroomToken } from './classroomToken'
+import { classroomCourseId, forgetClassroomToken, readClassroomToken, rememberClassroomToken, rememberedClassroomReader } from './classroomToken'
 import { activateClassroomCredential, ClassroomAccountChip } from './ClassroomAccountMenu'
 import { CLASSROOM_SESSION_READY } from './privateTransport'
 import { ClassroomReaderConnection } from './ClassroomReaderConnection'
@@ -67,6 +67,29 @@ const CLASSROOM_TOOL_IDS = classroomToolIds()
 const readerComponents = { PageMenu: null, MainMenu: null, SharePanel: null, CursorChatBubble: null,
   Toolbar: () => <FormatToolbar toolIds={CLASSROOM_TOOL_IDS} />, HelperButtons: () => <PenHelperButtons /> }
 
+/**
+ * The slide size a page list declares for a deck, or null for any other page. A
+ * deck built with other pages is listed as `slides`; one built alone is listed
+ * with only its slides.
+ */
+function declaredDeckSize(entry: { variant?: string; slides?: unknown[]; width?: number; height?: number } | null | undefined) {
+  if (!entry?.width || !entry.height || !(entry.variant === 'slides' || entry.slides?.length)) return null
+  return { width: entry.width, height: entry.height, fixedSize: true }
+}
+
+/**
+ * A page of a project on the server. Opened without knowing it is a deck, a deck
+ * loads as an ordinary page and then again as slides, so the project's page list
+ * is read first. Without a list, the page's first load still says what it is.
+ */
+async function projectPage(page: ClassroomPage): Promise<ClassroomPage> {
+  if (!/\.html?$/i.test(page.file)) return page
+  const pageInfo = await fetch(`${STORE_HTTP}/docs/${encodeURIComponent(page.documentKey)}/page-info.json`)
+    .then(response => response.ok ? response.json() : []).catch(() => [])
+  const declared = Array.isArray(pageInfo) ? pageInfo.find(entry => entry?.file === page.file) : null
+  return { ...page, ...declaredDeckSize(declared) }
+}
+
 export async function resolvePublishedPage(location: string, anchor = ''): Promise<ClassroomPage> {
   if (!location || location.startsWith('/') || location.split('/').includes('..')) {
     throw new Error('The requested page is outside this published reader.')
@@ -82,8 +105,8 @@ export async function resolvePublishedPage(location: string, anchor = ''): Promi
   // The publication's page-info declares a deck's slide size; use it.
   const pageInfo = await fetch(`${FILES_BASE}page-info.json`).then(response => response.ok ? response.json() : []).catch(() => [])
   const declared = Array.isArray(pageInfo) ? pageInfo.find(entry => entry?.file === location) : null
-  if (declared?.variant === 'slides' && declared.width > 0 && declared.height > 0)
-    return { documentKey: names[0], file: location, sourceUrl: target.href, width: declared.width, height: declared.height, fixedSize: true, anchor }
+  const deckSize = declaredDeckSize(declared)
+  if (deckSize) return { documentKey: names[0], file: location, sourceUrl: target.href, ...deckSize, anchor }
   // A posted solution keeps its declaration, which pairs it with the reader's own hand-in.
   if (declared?.variant === 'solutions')
     return { documentKey: names[0], file: location, sourceUrl: target.href, width: 1041, anchor, variant: declared.variant, source: declared.source }
@@ -97,11 +120,11 @@ export async function openClassroomPage(): Promise<ClassroomPage | null> {
   const documentKey = params().get('document')
   const file = params().get('file')
   const anchor = window.location.hash.slice(1)
-  if (documentKey && file && !params().get('location') && !file.startsWith('/') && !file.split('/').includes('..')) return { documentKey, file, anchor }
+  if (documentKey && file && !params().get('location') && !file.startsWith('/') && !file.split('/').includes('..')) return projectPage({ documentKey, file, anchor })
   const location = params().get('location')
   const privateProject = params().get('privateProject')
   if (!location || location.startsWith('/') || location.split('/').includes('..')) return null
-  if (privateProject) return { documentKey: privateProject, file: location, anchor }
+  if (privateProject) return projectPage({ documentKey: privateProject, file: location, anchor })
   if (ACTIVE_CONFIG.pages !== 'files') return null
   return resolvePublishedPage(location, anchor)
 }
@@ -413,6 +436,12 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   const media = /\.(?:pdf|png|jpe?g|webp)$/i.test(page.file)
   const book = usePublicationPageInfo(!!page.sourceUrl, 'book')
   const owner = identity?.role === 'student' ? identity.studentId : identity?.instructorId
+  // The page is drawn before the server says who is reading. Its canvas is kept by
+  // reader, and changing the reader replaces the canvas and loads the page again,
+  // so it starts with whoever this browser has signed in. Read on every render: a
+  // sign-in the server refuses is forgotten, and what somebody signed out draws
+  // must not be kept as that reader's.
+  const canvasOwner = owner || rememberedClassroomReader(classroomCourseId()) || 'local'
   const roomId = `doc-${page.documentKey}`
   // A static site is one document, and each page opens alone at the canvas
   // origin, so its layers are the page's own: without the page part, ink drawn
@@ -488,7 +517,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
         const resolved = await resolvePublishedPage(nextFile, anchor || '')
         onPage(title ? { ...resolved, title } : resolved)
       } else {
-        onPage({ documentKey: page.documentKey, file: nextFile, title: title || undefined, anchor: anchor || undefined })
+        onPage(await projectPage({ documentKey: page.documentKey, file: nextFile, title: title || undefined, anchor: anchor || undefined }))
       }
     })().catch(failure => setMediaError(failure.message))
   } }), [page, onPage, shapeId, chapter, readerKey])
@@ -579,7 +608,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   // follows its load would never happen.
   return <ClassroomNavigation.Provider value={navigation}><section className="classroom-reader" aria-label={page.title || 'Homework reader'}>
     <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><VisibilityViewportProvider fullDetail><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={readerComponents} forceMobile
-      persistenceKey={`${readerKey}:${owner || 'local'}`}
+      persistenceKey={`${readerKey}:${canvasOwner}`}
       onMount={documentEditor => {
         ensureEditorPenWheel(documentEditor, documentEditor)
         setEditor(documentEditor)

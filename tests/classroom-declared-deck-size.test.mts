@@ -59,6 +59,11 @@ test('published slides deck takes declared page-info size, restores a shrunk per
       const url = new URL(String(input), dom.window.location.href).pathname
       if (url === '/course/manifest.json') return Response.json({ documents: { qtm285: {} } })
       if (url === '/course/page-info.json') return Response.json(pageInfo)
+      if (url === '/docs/lecture-2/page-info.json') return Response.json([{ file: 'deck.html', width: 1050, height: 700, slides: [{ id: 'one' }] }])
+      if (url === '/docs/course/page-info.json') return Response.json([
+        { file: 'deck.html', variant: 'slides', width: 1050, height: 700, slides: [{ id: 'one' }] }, { file: 'main.html', width: 800, height: 900 }])
+      if (url === '/docs/broken/page-info.json') return new Response('<html>', { status: 200 })
+      if (url === '/docs/offline/page-info.json') throw new TypeError('Failed to fetch')
       return new Response('', { status: 404 })
     },
   })
@@ -111,6 +116,19 @@ test('published slides deck takes declared page-info size, restores a shrunk per
     variant: 'solutions',
     source: { file: 'homework/hw.qmd' },
   })
+
+  // A page of a project on the server is asked about too: a deck there was opened
+  // as an ordinary page first, and so loaded twice.
+  const open = async (query: string) => {
+    dom.window.history.replaceState(null, '', `/course/app.html?course=qtm285&${query}`)
+    return openClassroomPage()
+  }
+  const size = { width: 1050, height: 700, fixedSize: true }
+  assert.deepEqual(await open('document=lecture-2&file=deck.html#/2'), { documentKey: 'lecture-2', file: 'deck.html', anchor: '/2', ...size }, 'a deck built alone')
+  assert.deepEqual(await open('document=course&file=deck.html'), { documentKey: 'course', file: 'deck.html', anchor: '', ...size }, 'a deck built with other pages')
+  assert.deepEqual(await open('privateProject=lecture-2&location=deck.html'), { documentKey: 'lecture-2', file: 'deck.html', anchor: '', ...size })
+  for (const [documentKey, file] of [['course', 'main.html'], ['broken', 'deck.html'], ['offline', 'deck.html'], ['missing', 'deck.html'], ['lecture-2', 'notes.pdf']])
+    assert.deepEqual(await open(`document=${documentKey}&file=${file}`), { documentKey, file, anchor: '' }, `${documentKey}/${file} opens as it did`)
 
   // (b) & (c) Persisted shape restoration, a slide's own height ignored on a fixedSize deck,
   // and the multi-slide strip kept once the navigator presents, not clobbered back to 1000.
