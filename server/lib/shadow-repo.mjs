@@ -116,7 +116,9 @@ export async function createShadowBundleBase64(name, hash) {
   await execFileAsync('git', ['cat-file', '-e', `${safeHash}^{commit}`], { cwd: repoDir, timeout: 5000 })
   const bundlePath = join(tmpdir(), `tlda-shadow-${name}-${safeHash.slice(0, 7)}-${Date.now()}.bundle`)
   try {
-    await execFileAsync('git', ['bundle', 'create', bundlePath, '--all'], { cwd: repoDir, timeout: 30000 })
+    // Git copies any tag it finds in a bundle. The names people give versions
+    // (named-versions.mjs) stay here, out of the author's repository.
+    await execFileAsync('git', ['bundle', 'create', bundlePath, '--exclude=refs/tags/*', '--all'], { cwd: repoDir, timeout: 30000 })
     return readFileSync(bundlePath).toString('base64')
   } finally {
     rmSync(bundlePath, { force: true })

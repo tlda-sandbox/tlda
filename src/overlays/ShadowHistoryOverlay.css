@@ -157,6 +157,18 @@
   border: 2px solid rgba(255, 255, 255, 0.2);
 }
 
+/* A version that isn't one of the steps is somewhere after this one. */
+.shadow-scrubber-range.between::-webkit-slider-thumb { opacity: 0.45; }
+.shadow-scrubber-range.between::-moz-range-thumb { opacity: 0.45; }
+
+.shadow-scrubber-version {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 /* Label area — fixed width prevents layout shift */
 .shadow-scrubber-label {
   flex: none;
@@ -166,6 +178,79 @@
   text-overflow: ellipsis;
   color: rgba(148, 163, 184, 0.75);
   font-size: 11px;
+}
+button.shadow-scrubber-label,
+.shadow-scrubber-entry {
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+}
+button.shadow-scrubber-label:not(:disabled) {
+  cursor: text;
+}
+.shadow-scrubber-entry {
+  outline: none;
+  color: inherit;
+  user-select: text;
+}
+.shadow-scrubber-label .shadow-name {
+  color: rgba(226, 232, 240, 0.9);
+}
+
+/* What the typed text finds, over the bar while typing. */
+.shadow-scrubber-found {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: -8px;
+  min-width: 220px;
+  max-width: min(340px, 80vw);
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.96);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+}
+.shadow-scrubber-found button {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.shadow-scrubber-found button:disabled {
+  cursor: default;
+}
+.shadow-scrubber-found button:hover:not(:disabled),
+.shadow-scrubber-found button:focus-visible {
+  background: rgba(148, 163, 184, 0.15);
+}
+.shadow-scrubber-found b {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shadow-scrubber-found button span {
+  opacity: 0.6;
+  white-space: nowrap;
+}
+.shadow-scrubber-found code {
+  margin-left: auto;
+  font-size: 10px;
+  opacity: 0.45;
+}
+.shadow-scrubber-note {
+  padding: 4px 6px;
+  opacity: 0.7;
 }
 .shadow-scrubber-label .shadow-current-badge {
   color: rgba(99, 102, 241, 0.85);
@@ -204,7 +289,14 @@
   justify-content: center;
   transition: color 0.15s, background 0.15s;
 }
-.shadow-scrubber-realign:hover {
+.shadow-scrubber-realign:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.shadow-scrubber-realign.active {
+  color: rgba(129, 140, 248, 0.95);
+}
+.shadow-scrubber-realign:hover:not(:disabled) {
   color: rgba(99, 102, 241, 0.9);
   background: rgba(148, 163, 184, 0.15);
 }
@@ -352,6 +444,10 @@
   border-radius: 4px;
   cursor: pointer;
   transition: background 0.15s;
+}
+@media (max-width: 480px) {
+  /* Beside the version label, rather than on a row of its own. */
+  .shadow-scrubber-source-revision { max-width: 120px; }
 }
 .shadow-scrubber-source-revision:hover:not(:disabled) {
   background: rgba(148, 163, 184, 0.28);
