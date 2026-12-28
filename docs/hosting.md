@@ -137,7 +137,7 @@ use the self-contained bundle shipped in this repository:
 
 - `Dockerfile.selfhost` — published as `ghcr.io/tlda-app/tlda-selfhost` by the
   `selfhost-image` workflow; builds the viewer and packages Node 22, TeX Live
-  (`latexmk`, `dvisvgm`, `latexdiff`), `nats-server`, Tailscale, the `tlda` CLI
+  (`latexmk`, `dvisvgm`), `nats-server`, Tailscale, the `tlda` CLI
   (`/usr/local/bin/tlda`), and `@anthropic-ai/claude-code` (`claude`, for
   dispatching follow-ups to Claude cloud workers) into one image with no private
   build payloads.

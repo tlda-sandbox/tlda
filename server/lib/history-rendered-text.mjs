@@ -1,17 +1,13 @@
+import { createHash } from 'node:crypto'
 import { DOMParser } from '@xmldom/xmldom'
 import { create as openFont } from 'fontkit'
 
-// This is the positioned-text subset emitted by dvisvgm. Other layouts need
-// their own measured glyph positions; never estimate an advance from font size.
-const attributes = {
-  svg: ['xmlns', 'xmlns:xlink', 'version', 'width', 'height', 'viewBox'],
-  g: ['id'], a: ['xlink:href', 'xlink:title'], style: ['type'],
-  text: ['class', 'x', 'y'], tspan: ['x', 'y', 'fill'],
-  rect: ['x', 'y', 'width', 'height'], metadata: ['id'],
-  // hyperref anchors: dvisvgm writes one named view per link target. A view
-  // draws nothing, so it is admitted only directly inside the page's defs.
-  defs: [], view: ['id', 'viewBox'],
-}
+// This reads the positioned text dvisvgm emits. A figure is drawn in its own
+// coordinates, so anything transformed, and any drawing, counts as one figure
+// and lends no positions. Text attributes that would shift a glyph without
+// saying where are refused; never estimate an advance from font size.
+const textAttributes = ['class', 'x', 'y', 'fill']
+const drawings = new Set(['path', 'circle', 'ellipse', 'line', 'polygon', 'polyline', 'image', 'use', 'svg', 'foreignObject'])
 const fail = message => { throw new Error(message) }
 const tight = text => text.replace(/\s+/gu, '')
 const unique = (haystack, needle) => needle.length && haystack.indexOf(needle) >= 0 &&
@@ -38,22 +34,10 @@ export function positionedPage(svg, number) {
   // The existing TeX canvas transform is for a US Letter dvisvgm viewBox.
   if (vb.length !== 4 || vb[0] !== -72 || vb[1] !== -72 || vb[2] !== 612 ||
       !Number.isFinite(vb[3]) || Math.abs(vb[3] - 792) > 0.0001) fail('unsupported page viewBox')
-  const elements = Array.from(doc.getElementsByTagName('*'))
-  for (const el of elements) {
-    const allowed = attributes[el.nodeName]
-    if (el.namespaceURI !== root.namespaceURI || !Array.isArray(allowed) ||
-        Array.from(el.attributes).some(a => !allowed.includes(a.name))) fail('unsupported SVG layout')
-    if (el.nodeName === 'defs' ? el.parentNode !== root : el.nodeName === 'view' ? el.parentNode.nodeName !== 'defs'
-      : el.parentNode.nodeName === 'defs') fail('unsupported SVG nesting')
-    if (el !== root && !['svg','g','a','defs'].includes(el.parentNode.nodeName) &&
-        !(el.nodeName === 'tspan' && el.parentNode.nodeName === 'text')) fail('unsupported SVG nesting')
-    if (el.hasAttribute('fill') && !/^#(?:[a-f\d]{3}|[a-f\d]{6})$/i.test(el.getAttribute('fill'))) fail('unsupported text fill')
-    if (el !== root && el.nodeName === 'svg') fail('nested SVG viewport')
-  }
   const fonts = new Map(), styles = new Map()
-  const stylesheets = elements.filter(el => el.nodeName === 'style')
-  if (stylesheets.length !== 1) fail('missing or ambiguous page stylesheet')
-  const rest = stylesheets[0].textContent
+  const stylesheets = Array.from(root.childNodes).filter(el => el.nodeName === 'style')
+  if (stylesheets.length > 1) fail('missing or ambiguous page stylesheet')
+  const rest = (stylesheets[0]?.textContent ?? '')
     .replace(/@font-face\s*\{font-family:([\w-]+);src:url\(data:application\/x-font-woff2;base64,([a-zA-Z0-9+/=]+)\) format\('woff2'\);\}/g, (_, family, bytes) => {
       if (fonts.has(family)) fail('ambiguous embedded font')
       fonts.set(family, bytes)
@@ -65,8 +49,10 @@ export function positionedPage(svg, number) {
       return ''
     })
   if (rest.trim()) fail('unsupported SVG text styles')
-  const glyphs = []
-  for (const el of elements.filter(e => e.nodeName === 'text')) {
+  // Everything printed, in the order TeX set it.
+  const items = [], rules = []
+  function readText(el, inherited) {
+    if (Array.from(el.attributes).some(a => !textAttributes.includes(a.name))) fail('unsupported SVG layout')
     const style = styles.get(el.getAttribute('class'))
     if (!style || !fonts.has(style.family)) fail('missing embedded font')
     let font = fonts.get(style.family)
@@ -88,16 +74,20 @@ export function positionedPage(svg, number) {
       }
     }
     position(el)
+    const fill = el.getAttribute('fill') || inherited
     for (const node of Array.from(el.childNodes)) {
       if (node.nodeType === 8) continue
-      let value
+      let value, color = fill
       if (node.nodeType === 3) {
         value = node.data
         if (!value.trim()) continue
       } else {
         if (node.nodeName !== 'tspan') fail('unsupported text run')
+        if (Array.from(node.attributes).some(a => !textAttributes.includes(a.name))) fail('unsupported SVG layout')
+        if (Array.from(node.childNodes).some(child => child.nodeType === 1)) fail('unsupported SVG nesting')
         position(node)
         value = node.textContent
+        color = node.getAttribute('fill') || fill
       }
       for (const c of value) {
         if (/\s/u.test(c) || c.length !== 1 || !font.hasGlyphForCodePoint(c.codePointAt(0))) fail('unsupported glyph')
@@ -107,21 +97,43 @@ export function positionedPage(svg, number) {
         // Zero is a measured advance: TeX's \mapstochar and \not slash are
         // zero-width by design and overprint the glyph that follows.
         if (!Number.isFinite(x+y+width) || !(width >= 0)) fail('unmeasured glyph')
-        glyphs.push({ c, spelling:texSpellings[c] ?? c, page:number, x, y, end: x + width, glyph, scale, size: style.size, fill: node.nodeType === 1 && node.getAttribute('fill') })
+        items.push({ c, spelling:texSpellings[c] ?? c, page:number, x, y, end: x + width, glyph, scale, size: style.size, fill: color })
         x += width
       }
     }
   }
-  glyphs.sort((a,b) => a.y-b.y || a.x-b.x)
-  const rules = elements.filter(el => el.nodeName === 'rect').map(el => {
-    const values = ['x', 'y', 'width', 'height'].map(key => Number(el.getAttribute(key)))
-    if (!values.every(Number.isFinite)) fail('unsupported SVG rule bounds')
-    return values
-  })
+  function read(el, fill = null) {
+    if (el.nodeType !== 1) return
+    const own = el.getAttribute('fill') || fill
+    if (el.hasAttribute('transform') || /transform/.test(el.getAttribute('style') || '') || drawings.has(el.nodeName)) {
+      if (el.parentNode === root && el.nodeName === 'g') fail('unsupported SVG layout')
+      // The parts of one drawing follow each other. Where it sits is not part of it.
+      const drawn = Array.from(el.childNodes).map(String).join('') || String(el)
+      const last = items.at(-1)
+      if (last?.drawn) last.drawn.push(drawn)
+      else items.push({ page: number, drawn: [drawn] })
+    } else if (el.nodeName === 'text') readText(el, fill)
+    else if (el.nodeName === 'rect') {
+      const values = ['x', 'y', 'width', 'height'].map(key => Number(el.getAttribute(key)))
+      if (!values.every(Number.isFinite)) fail('unsupported SVG rule bounds')
+      rules.push(values)
+    } else if (el.nodeName === 'g' || el.nodeName === 'a') for (const child of Array.from(el.childNodes)) read(child, own)
+    // Anything else (definitions, link targets, metadata) draws nothing itself.
+  }
+  for (const child of Array.from(root.childNodes)) read(child)
+  for (const item of items) if (item.drawn) {
+    // Names inside a drawing are numbered afresh on every build.
+    const names = new Map(), text = item.drawn.join('\n')
+    for (const [, id] of text.matchAll(/\sid=["']([^"']+)["']/g)) if (!names.has(id)) names.set(id, `#${names.size}`)
+    const plain = text.replace(/(\sid=["']|#)([^"')\s]+)/g, (all, before, id) => names.has(id) ? before + names.get(id) : all)
+    item.figure = createHash('sha256').update(plain).digest('hex')
+    delete item.drawn
+  }
+  const glyphs = items.filter(item => !item.figure).sort((a,b) => a.y-b.y || a.x-b.x)
   // Discard dashes only in this fast rejection index. matchContext below
   // still consumes every original glyph and checks every printed break.
   const searchable = glyphs.map(g => g.spelling).join('').replaceAll('-','')
-  return { number, glyphs, text: glyphs.map(g => g.c).join(''), rules, searchable }
+  return { number, viewBox: vb, items, glyphs, text: glyphs.map(g => g.c).join(''), rules, searchable }
 }
 
 // Compare a word break against measured whitespace in this font. Reject the
@@ -338,19 +350,4 @@ export function renderedSpanOnPages(pages, source, line, info, records) {
     }
     if (!before.length && !after.length) fail(missedBaseline ? 'rendered baseline does not match this source line' : 'no unique rendered occurrence in source context')
   }
-}
-
-// Only the caller's own source input can nominate a page. The title argument
-// is typeset at the actual maketitle invocation, not at its declaration.
-export function changedLineRecords(map, inputId, lines, info) {
-  if (!map || inputId == null) fail('no exact SyncTeX input')
-  let line = info.lineNum
-  let records = map.records.filter(r => r.inputId === inputId && r.line === line)
-  if (!records.length && /^\s*\\title\{/.test(lines[line-1]) &&
-      lines.filter(s => /^\s*\\title\{/.test(s)).length === 1) {
-    const calls = lines.flatMap((s,i) => /^\s*\\maketitle(?![A-Za-z])/.test(s) ? [i+1] : [])
-    if (calls.length === 1) records = map.records.filter(r => r.inputId === inputId && r.line === calls[0])
-  }
-  if (!records.length) fail('no SyncTeX position for changed text')
-  return records
 }
