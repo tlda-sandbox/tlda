@@ -93,6 +93,7 @@
 .edits-col__use,
 .edits-col__summary,
 .edits-col__close,
+.edits-col__earlier-toggle,
 .edits-col__updates {
   appearance: none;
   border: 0;
@@ -107,6 +108,7 @@
 .edits-col__use:focus-visible,
 .edits-col__summary:focus-visible,
 .edits-col__close:focus-visible,
+.edits-col__earlier-toggle:focus-visible,
 .edits-col__updates:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 
 .edits-col__note { color: var(--text-dim); }
@@ -147,6 +149,9 @@
 .edits-col__close { color: var(--text-dim); margin-bottom: 6px; }
 
 .edits-col__option { margin-bottom: 12px; }
+.edits-col__option--superseded { opacity: 0.85; }
+.edits-col__earlier { margin-bottom: 10px; }
+.edits-col__earlier-toggle { color: var(--text-dim); margin-bottom: 8px; }
 .edits-col__header {
   display: flex;
   align-items: baseline;

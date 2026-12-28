@@ -27,19 +27,43 @@ test('a bridging proposal unifies both slots without normalizing unrelated bytes
   assert.equal(presentSlot(slot, { text: 'Something else.' }).stale, true)
 })
 
-test('only unstarred older proposals by the same writer fold', () => {
+test('only unstarred, unranked older proposals by the same writer fold', () => {
   const slots = []
   const put = (source, author) => write(slots, 'the beans', source, author)
   const saved = put('peas').option
   saved.starred = true
+  const voted = put('leeks').option
+  recordRanking(slots[0], { voter_id: 'fleet:cal', voter_name: 'cal', ranking: [voted.option_id] }, new Set([voted.option_id]))
   const old = put('roots').option
   const other = put('soil', 'ben').option
   const { slot, option } = put('seeds')
   assert.equal(old.superseded_by, option.option_id)
   assert.equal(saved.superseded_by, null)
+  assert.equal(voted.superseded_by, null)
   assert.equal(other.superseded_by, null)
-  assert.equal(presentSlot(slot, { text }).options.length, 4)
-  assert.equal(presentSlot(slot, { text, includeSuperseded: true }).options.length, 5)
+  const activeView = presentSlot(slot, { text })
+  assert.equal(activeView.options.length, 5)
+  assert.equal(activeView.options[0].option_id, voted.option_id)
+  assert.equal(activeView.top_attribution, '#1 by cal')
+  assert.deepEqual(activeView.options.find(o => o.option_id === option.option_id).rankings, [])
+  const fullView = presentSlot(slot, { text, includeSuperseded: true })
+  assert.equal(fullView.options.length, 6)
+  assert.equal(fullView.options.at(-1).option_id, old.option_id)
+})
+
+test('hidden superseded-only votes do not produce a dangling top_attribution', () => {
+  const slots = []
+  const b1 = write(slots, 'the beans', 'peas', 'ben').option
+  const b2 = write(slots, 'the beans', 'roots', 'ben').option
+  assert.equal(b1.superseded_by, b2.option_id)
+  recordRanking(slots[0], { voter_id: 'fleet:cal', voter_name: 'cal', ranking: [b1.option_id] }, new Set([b1.option_id]))
+  const hidden = presentSlot(slots[0], { text })
+  assert.equal(hidden.top_attribution, '')
+  assert.deepEqual(hidden.options.find(o => o.option_id === b2.option_id).rankings, [])
+  const withEarlier = presentSlot(slots[0], { text, includeSuperseded: true })
+  assert.equal(withEarlier.top_attribution, '')
+  assert.equal(withEarlier.options[0].option_id, 'live')
+  assert.equal(withEarlier.options.at(-1).option_id, b1.option_id)
 })
 
 test('an edit already in the file keeps the previous version and its vote', () => {

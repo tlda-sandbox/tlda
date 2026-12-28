@@ -1,16 +1,19 @@
 /** What the Edits column decides from a slot's data alone: which options show, how a place reads closed, where rows go. */
 import type { PassageOption, PassageSlot } from './types'
 
-/** The live option, and the others in their ranked order, without a writer's superseded drafts. */
+/** The live option, the active others in their ranked order, and any superseded drafts whose text isn't already active. */
 export function splitOptions(slot: PassageSlot) {
   const live = slot.options.find(option => option.is_live) ?? null
-  return { live, others: slot.options.filter(option => option !== live && !option.superseded_by) }
+  const others = slot.options.filter(option => option !== live && !option.superseded_by)
+  const activeSources = new Set([live, ...others].filter((option): option is PassageOption => Boolean(option)).map(option => option.source))
+  const superseded = slot.options.filter(option => Boolean(option.superseded_by) && !activeSources.has(option.source))
+  return { live, others, superseded }
 }
 
-/** A place with one other version and no competing proposal reads as one line. */
+/** A place with one other version and no competing proposal or earlier drafts reads as one line. */
 export function isSimple(slot: PassageSlot) {
-  const { others } = splitOptions(slot)
-  return others.length === 1 && others[0].kind !== 'proposal'
+  const { others, superseded } = splitOptions(slot)
+  return others.length === 1 && others[0].kind !== 'proposal' && superseded.length === 0
 }
 
 /** `#1 by ada, ben · #2 by cal`, read off the votes recorded; empty when there are none. */
