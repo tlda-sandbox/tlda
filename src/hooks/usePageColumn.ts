@@ -12,6 +12,7 @@ import { createShapeId } from 'tldraw'
 import type { Editor, TLShapeId } from 'tldraw'
 import { setSvgText, deleteSvgText, svgViewBoxStore } from '../stores'
 import { getPageFilename } from '../stores/pageUrlStore'
+import { historicalPagePath } from '../../shared/historical-tex.mjs'
 import { TARGET_WIDTH, PAGE_GAP, PDF_WIDTH, PDF_HEIGHT } from '../layoutConstants'
 import {
   createPageColumnHandleSurfaceRequest,
@@ -93,9 +94,9 @@ function pageUrl(source: PageSource, projectName: string, pageNum: number): stri
             `Historical row ${pageNum} is outside the measured layout (${layout})`,
           )
         }
-        return `/docs/${projectName}/history/shadow-${hash7}/${explicit}`
+        return historicalPagePath(projectName, hash7, explicit)
       }
-      return `/docs/${projectName}/history/shadow-${hash7}/${filename}`
+      return historicalPagePath(projectName, hash7, filename)
     }
   }
 }

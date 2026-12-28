@@ -1,3 +1,4 @@
+import { historicalPagePath } from '../../shared/historical-tex.mjs'
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { Box, createShapeId, useValue } from 'tldraw'
 import { paperSuggestionsFor, pendingPaperFor } from '../sourceEditorJump'
@@ -1375,8 +1376,7 @@ function useAppSvgPage(page: ReaderSvgPage, isNearViewport: boolean, content: Re
           hash7 = ref.slice(0, 7)
         }
         const filename = getPageFilename(pageIdx) ?? `page-${pageIdx + 1}.svg`
-        const url = `/docs/${projectName}/history/shadow-${hash7}/${filename}`
-        const res = await fetch(url)
+        const res = await fetch(historicalPagePath(projectName, hash7, filename))
         if (!res.ok) throw new Error(`compare SVG failed: ${res.status}`)
         const text = await res.text()
         setSvgText(shape.id as string, text)

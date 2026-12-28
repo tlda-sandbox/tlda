@@ -35,7 +35,7 @@ const _execFile = promisify(execFile)
 const execFileAsync = (program, args, opts = {}) => _execFile(program, args, { maxBuffer: 50 * 1024 * 1024, ...opts })
 
 import {
-  existsSync, statSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync,
+  existsSync, statSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync,
   copyFileSync, renameSync, rmSync,
 } from 'fs'
 import { join, dirname, resolve, basename, relative } from 'path'
@@ -46,6 +46,8 @@ import { parseAuxLabels } from '../../shared/tex-aux-labels.mjs'
 import { acceptedReadingFiles, collectReadingBlocks, historicalReadingIndex, pageReading, stampReadingPage } from './lean-reading.mjs'
 import { projectDir, outputDir, sourceDir, readProject } from './project-store.mjs'
 import { svgFigures } from './svg-figures.mjs'
+import { keepPlacedFigures } from './tex-figures.mjs'
+import { HISTORICAL_TEX_RECIPE } from '../../shared/historical-tex.mjs'
 
 const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../scripts')
 const COLD_SVG_RENDER_LIMIT = Math.max(1, availableParallelism() - 1)
@@ -132,6 +134,28 @@ function decodeTarget(target) {
 
 // ─── Staleness ───────────────────────────────────────────────────────────────
 
+const historicalRecipePath = (ctx, texBase) => artifactPath(ctx, `${texBase}.dvi.recipe.json`)
+
+/** What an old version's compile was made with, or null if it doesn't say. */
+function historicalRecipe(ctx, texBase) {
+  try { return JSON.parse(readFileSync(historicalRecipePath(ctx, texBase), 'utf8')) } catch { return null }
+}
+
+/** Whether this version was compiled, and the way old versions are now. */
+export function historicalCompileCurrent(ctx) {
+  return existsSync(artifactPath(ctx, `${ctx.texBase}.dvi`))
+    && historicalRecipe(ctx, ctx.texBase)?.version === HISTORICAL_TEX_RECIPE
+}
+
+/** Where the figures on this document's pages are: the project's source, or
+ * for an old version the ones its own compile placed. TeX names a figure from
+ * the document's folder. */
+function figureDirs(ctx) {
+  if (!ctx.version) return ctx.srcDir ? [ctx.srcDir] : []
+  const kept = artifactPath(ctx, `${ctx.texBase}-figures`)
+  return [...new Set([join(kept, historicalRecipe(ctx, ctx.texBase)?.folder || '.'), kept])]
+}
+
 /**
  * Returns true if `target` needs to be (re)built.
  *
@@ -145,7 +169,10 @@ export function isStale(ctx, target, deps = []) {
   const tp = artifactPath(ctx, target)
   if (!existsSync(tp)) return true
 
-  const tMtime = statSync(tp).mtimeMs
+  // An old version's page can be a link to the same page of another version.
+  // What dates it is when the link was made: the page it leads to may since
+  // have been redrawn, with that version's figures.
+  const tMtime = (ctx.version ? lstatSync(tp) : statSync(tp)).mtimeMs
 
   for (const dep of deps) {
     const dp = artifactPath(ctx, dep)
@@ -186,6 +213,9 @@ export function isStale(ctx, target, deps = []) {
   // lookup so any consumer triggers the full chain.
   const LOOKUP_VERSION = 2
   if (ctx.version && decoded && (decoded.kind === 'dvi' || decoded.kind === 'synctex')) {
+    // Only showing the version compiles it again. A comparison with it uses the
+    // compile its pages came from.
+    if (ctx.shown && historicalRecipe(ctx, decoded.texBase)?.version !== HISTORICAL_TEX_RECIPE) return true
     const synctex = `${decoded.texBase}.synctex.gz`
     const lookup = `${decoded.texBase}-lookup.json`
     if (!existsSync(artifactPath(ctx, synctex))) return true
@@ -322,8 +352,8 @@ const RECIPES = [
 
   // ── <texBase>.bbl ─────────────────────────────────────────────────────────
   // The target's generated bibliography bytes for a historical version.
-  // Fresh historical builds preserve it inline (buildHistoricalDvi and
-  // ensureShadowDvi copy it next to the DVI); this recipe backfills it for
+  // Fresh historical builds preserve it inline (buildHistoricalDvi
+  // copies it next to the DVI); this recipe backfills it for
   // caches built before that publish existed. Deps ensure the DVI exists
   // first; a missing DVI compiles fresh (which publishes a fresh .bbl, so
   // the build below is then a no-op) and a fresh DVI is never rebuilt for
@@ -651,6 +681,10 @@ async function buildHistoricalDvi(ctx) {
         throw new Error(`Cannot remove stale ${texBase}.bbl at ${staleBbl} for ${ctx.name}@${ctx.version}: ${e.message}`)
       }
     }
+    // Off while the compile and its figures are being replaced, and written
+    // last, so a build cut short is done again.
+    rmSync(historicalRecipePath(ctx, texBase), { force: true })
+    keepPlacedFigures({ srcDir: tmpSrc, compileDir, texBase: basename(historicalRoot, '.tex'), keepDir: artifactPath(ctx, `${texBase}-figures`) })
     copyFileSync(dviPath, artifactPath(ctx, `${texBase}.dvi`))
 
     if (synctexPath) {
@@ -768,6 +802,7 @@ async function buildHistoricalDvi(ctx) {
       JSON.stringify({ ...(leanReading && { leanReading }), ...(labels && { labels }), texBase, pages, version: ctx.version, compiledAt: Date.now() }),
     )
     renameSync(sidecarTmp, sidecarDest)
+    writeFileSync(historicalRecipePath(ctx, texBase), JSON.stringify({ version: HISTORICAL_TEX_RECIPE, folder: dirname(historicalRoot) }))
     console.log(`[ensure] DVI ready: ${ctx.name}@${ctx.version} (${pages ?? '?'} pages)`)
   } finally {
     if (readingDir) rmSync(readingDir, { recursive: true, force: true })
@@ -806,18 +841,18 @@ async function buildSvgPageNow(ctx, pageNum, target) {
   if (!existsSync(tmpSvg)) throw new Error(`dvisvgm did not produce page-${pageNum} for ${ctx.name}/${texBase}`)
   try { stampReadingPage(tmpSvg, reading) }
   catch (error) { console.warn(`[ensure] page reading unavailable: ${error.message}`) }
-  renameSync(tmpSvg, svgFile)
-
-  if (ctx.srcDir) {
+  const dirs = figureDirs(ctx)
+  if (dirs.length) {
     try {
-      await execFileAsync(
-        'node', [join(SCRIPTS_DIR, 'patch-svg-images.mjs'), ctx.outDir, ctx.srcDir],
-        { timeout: 60000 },
-      )
+      await execFileAsync(process.execPath, [join(SCRIPTS_DIR, 'patch-svg-images.mjs'), tmpSvg, ...dirs], { timeout: 60000 })
     } catch (e) {
-      console.warn(`[ensure] image patching failed for ${ctx.name} ${texBase} p${pageNum}: ${e.message.split('\n')[0]}`)
+      const message = `[ensure] image patching failed for ${ctx.name}${ctx.version ? `@${ctx.version}` : ''} ${texBase} p${pageNum}: ${String(e.stderr || e.message).trim().split('\n')[0]}`
+      // An old page is kept for good, so one without its figures is not saved.
+      if (ctx.version) { rmSync(tmpSvg, { force: true }); throw new Error(message) }
+      console.warn(message)
     }
   }
+  renameSync(tmpSvg, svgFile)
 }
 
 /**

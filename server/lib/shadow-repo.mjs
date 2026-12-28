@@ -8,7 +8,7 @@
  */
 
 import { owningFormat } from '../../shared/document-formats.mjs'
-import { defaultTexTarget, firstDeclaredRoot } from '../../shared/document-roots.mjs'
+import { firstDeclaredRoot } from '../../shared/document-roots.mjs'
 import { isMissingCommandError, missingToolchainError } from '../../shared/toolchain-errors.mjs'
 import { execFile, exec as execCb } from 'child_process'
 import { promisify } from 'util'
@@ -16,7 +16,7 @@ const execFileAsync = promisify(execFile)
 const _execAsyncRaw = promisify(execCb)
 const execAsync = (cmd, opts = {}) => _execAsyncRaw(cmd, { maxBuffer: 50 * 1024 * 1024, ...opts })
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, copyFileSync, renameSync, cpSync, rmSync, symlinkSync, lstatSync, statSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, copyFileSync, cpSync, rmSync, symlinkSync, lstatSync, statSync } from 'fs'
 import { mkdtemp, readdir as readdirAsync, rm as rmAsync, cp as cpAsync, lstat as lstatAsync, readlink as readlinkAsync, readFile as readFileAsync } from 'fs/promises'
 import { join, relative, basename, dirname, resolve } from 'path'
 import lockfile from 'proper-lockfile'
@@ -24,9 +24,6 @@ import lockfile from 'proper-lockfile'
 // The ref the daemon maintains in the working copy and bundles on a move: the
 // tip of that project's mirrored version history.
 const SHADOW_HEAD_REF = 'refs/tlda/shadow/HEAD'
-import { fileURLToPath } from 'url'
-
-const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../scripts')
 
 // Ensure TeX binaries are on PATH (launchd doesn't inherit shell PATH).
 for (const texbin of ['/Library/TeX/texbin', '/usr/local/texlive/2024/bin/x86_64-linux', '/usr/local/texlive/2025/bin/x86_64-linux']) {
@@ -51,7 +48,7 @@ import { committedVersionOrigin } from './source-lifecycle.mjs'
 import { markdownVersionTriggerProjection } from '../../shared/markdown-volatile.mjs'
 import { parseBuildTreeTrailer } from '../../shared/build-tree-trailers.mjs'
 import { isOsMetadataPath } from '../../shared/source-manifest.mjs'
-import { PAPER_SIZE_TEX } from './paper-size.mjs'
+import { PRETEX, sizeTexFigures } from './tex-figures.mjs'
 
 const GITIGNORE_CONTENT = `# Build artifacts
 *.aux
@@ -1258,10 +1255,6 @@ export function getShadowRepoDir(name) {
 
 // ── On-demand shadow page generation ─────────────────────────────────────────
 
-// Active DVI compiles: "name:hash7" → Promise<void>
-// First request for a hash7 starts the compile; all subsequent requests wait on the same promise.
-const _activeDviBuilds = new Map()
-
 /**
  * Compile a checked-out historical source tree to a DVI — the ONE place that
  * runs latexmk for a shadow/historical version. Directory-aware: latexmk runs
@@ -1314,10 +1307,13 @@ export async function compileHistoricalDvi({ srcDir, mainFile }) {
     console.warn(`[shadow] could not write scratch-template override in ${compileDir}: ${e.message}`)
   }
 
+  // The figures, prepared as a current build prepares them.
+  sizeTexFigures([compileDir, srcDir], line => console.log(`[shadow] ${line}`))
+
   let execErr = null
   try {
     await execFileAsync(
-      'latexmk', ['-dvi', '-synctex=1', '-f', '-interaction=nonstopmode', `-usepretex=${PAPER_SIZE_TEX}`, `${texBase}.tex`],
+      'latexmk', ['-dvi', '-recorder', '-synctex=1', '-f', '-interaction=nonstopmode', `-usepretex=${PRETEX}`, `${texBase}.tex`],
       { cwd: compileDir, timeout: 180000, maxBuffer: 50 * 1024 * 1024 },
     )
   } catch (e) { execErr = e }
@@ -1357,106 +1353,6 @@ export async function compileHistoricalDvi({ srcDir, mainFile }) {
 }
 
 /**
- * Compile shadow source at hash7 to a DVI file cached at
- * history/shadow-{hash7}/<texBase>.dvi. No-op if DVI already exists.
- * Serializes concurrent callers for the same hash7.
- */
-export async function ensureShadowDvi(name, hash7) {
-  const project = await readProject(name)
-  const mainFile = defaultTexTarget(project)?.mainFile || 'main.tex'
-  const texBase = basename(mainFile, '.tex')
-
-  const cacheDir = join(historyDir(name), `shadow-${hash7}`)
-  const dviFile = join(cacheDir, `${texBase}.dvi`)
-  if (existsSync(dviFile)) return
-
-  const key = `${name}:${hash7}`
-  if (!_activeDviBuilds.has(key)) {
-    const promise = (async () => {
-      if (existsSync(dviFile)) return
-
-      console.log(`[shadow] Compiling ${name}@${hash7}...`)
-      const tmpSrc = await checkoutHistoricalRenderInput(name, hash7)
-      try {
-        mkdirSync(cacheDir, { recursive: true })
-        // Directory-aware, loud-on-failure compile (shared with ensure.mjs).
-        // The root as this revision names it: today's name when it is there,
-        // its former name across a rename. The artifacts this writes into the
-        // cache keep TODAY's basename, because that is what every reader of
-        // this cache asks for; only the names read out of the compile
-        // directory follow the historical root.
-        const historicalRoot = await historicalMainFile(name, hash7, mainFile, tmpSrc)
-        const historicalBase = basename(historicalRoot, '.tex')
-        const { dviPath, synctexPath, logPath, compileDir } = await compileHistoricalDvi({ srcDir: tmpSrc, mainFile: historicalRoot })
-        // Delete any preserved .bbl BEFORE the new DVI lands (same atomic-pair
-        // reasoning as the live publish): a failure or crash between the copies
-        // must leave a missing .bbl for the recipe to backfill, never the
-        // previous render's bytes next to new geometry. Only a measured ENOENT
-        // is ignored; any other delete failure throws and stops this build.
-        const staleBbl = join(cacheDir, `${texBase}.bbl`)
-        try {
-          rmSync(staleBbl)
-        } catch (e) {
-          if (e?.code !== 'ENOENT') {
-            throw new Error(`Cannot remove stale ${texBase}.bbl at ${staleBbl} for ${name}@${hash7}: ${e.message}`)
-          }
-        }
-        copyFileSync(dviPath, dviFile)
-
-        // Preserve the generated bibliography alongside the DVI (same
-        // contract as buildHistoricalDvi in ensure.mjs): .bbl-only regions
-        // compare .bbl bytes with .bbl-line geometry. Bib-less targets
-        // produce no .bbl; nothing is written for them.
-        const bblSrc = join(compileDir, `${historicalBase}.bbl`)
-        if (existsSync(bblSrc)) {
-          // Atomic tmp+rename (same shape as ensure.mjs): a failed copy
-          // must never leave truncated bytes at the final path.
-          const bblDest = join(cacheDir, `${texBase}.bbl`)
-          copyFileSync(bblSrc, `${bblDest}.partial`)
-          renameSync(`${bblDest}.partial`, bblDest)
-        }
-
-        let pages = null
-        if (logPath && existsSync(logPath)) {
-          const m = readFileSync(logPath, 'utf8').match(/Output written on .+?\((\d+) pages?\)/)
-          if (m) pages = parseInt(m[1], 10)
-        }
-        writeFileSync(join(cacheDir, 'meta.json'), JSON.stringify({ pages, hash7, compiledAt: Date.now() }))
-        console.log(`[shadow] DVI ready: ${name}@${hash7} (${pages ?? '?'} pages)`)
-
-        const lookupPath = join(cacheDir, `${texBase}-lookup.json`)
-        if (synctexPath && !existsSync(lookupPath)) {
-          try {
-            // The checked-out root under the name THIS revision gives it.
-            // With today's name across a rename this path does not exist, the
-            // extractor fails, and the catch below downgrades it to a warning
-            // -- the lookup silently absent and the column unaligned.
-            const texFilePath = join(tmpSrc, historicalRoot)
-            await execFileAsync(
-              'node', [join(SCRIPTS_DIR, 'extract-synctex-lookup.mjs'), texFilePath, lookupPath],
-              { timeout: 30000, maxBuffer: 50 * 1024 * 1024 },
-            )
-            // Save synctex.gz alongside lookup so ensure recipes find it.
-            copyFileSync(synctexPath, join(cacheDir, `${texBase}.synctex.gz`))
-            console.log(`[shadow] ${texBase}-lookup.json ready for ${name}@${hash7}`)
-          } catch (e) {
-            console.warn(`[shadow] lookup generation failed for ${name}@${hash7}:`, e.message)
-          }
-        }
-      } finally {
-        rmSync(tmpSrc, { recursive: true, force: true })
-      }
-    })()
-    _activeDviBuilds.set(key, promise)
-    promise.finally(() => {
-      if (_activeDviBuilds.get(key) === promise) _activeDviBuilds.delete(key)
-    })
-  }
-
-  await _activeDviBuilds.get(key)
-}
-
-/**
  * Build and return the path to a shadow history page SVG.
  * Cascade: cached SVG → generate from cached DVI → compile DVI then generate.
  * Throws if the page cannot be produced.
@@ -1473,7 +1369,7 @@ export async function ensureShadowDvi(name, hash7) {
 export async function buildShadowPage(name, hash7, pageNum, texBase) {
   const { ensure, historicalCtx } = await import('./ensure.mjs')
   if (!texBase) throw new Error(`buildShadowPage requires a texBase: which target's page ${pageNum} of ${name}@${hash7} is this?`)
-  const ctx = historicalCtx(name, hash7, texBase)
+  const ctx = { ...historicalCtx(name, hash7, texBase), shown: true }
   return ensure(ctx, `${texBase}-page-${pageNum}.svg`)
 }
 
