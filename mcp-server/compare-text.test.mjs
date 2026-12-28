@@ -90,7 +90,7 @@ test('the reader gets the version they have open, named, then now, then the opti
   assert.ok(!result.isError, JSON.stringify(result))
   const { operation, body } = sent.pop()
   assert.equal(operation, 'chat')
-  assert.match(body.message, /^\*\*`parts\/beds\.tex`, line 3\.\*\* The aim is missing\.\n\n\*\*submitted, from May 18, .+ \(open in History\)\*\*\n\n> We water by the soil\.\n\n\*\*Now\*\*\n\n> We choose the water to fit the soil\.\n\n\*\*Option, not in the paper \(changes in bold\)\*\*\n\n> We water by the soil \*\*and not by the clock\.\*\*$/)
+  assert.match(body.message, /^\*\*`parts\/beds\.tex`, line 3\.\*\* The aim is missing\. · \[Open in Edits\]\(\/\?project=garden&edits=beds\)\n\n\*\*submitted, from May 18, .+ \(open in History\)\*\*\n\n> We water by the soil\.\n\n\*\*Now\*\*\n\n> We choose the water to fit the soil\.\n\n\*\*Option, not in the paper \(changes in bold\)\*\*\n\n> We water by the soil \*\*and not by the clock\.\*\*$/)
   assert.ok(asked.some(url => url.startsWith('/api/fleet/viewing?user=fleet%3Areader')))
 })
 

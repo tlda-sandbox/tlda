@@ -13,7 +13,7 @@ import { sourceChipFallbackTitle } from '../../shared/markdown-title.mjs'
 import { parseDocPlace } from '../../shared/doc-place.mjs'
 import { paperItemName } from '../../shared/paper-item-link.mjs'
 import { projectLinkHref, readProjectLink, readProjectVersion } from '../../shared/project-link.mjs'
-import { openHistoryVersion } from '../openHistoryVersion'
+import { openEditsColumn, openHistoryVersion } from '../openHistoryVersion'
 import { createDocCard, createReadingCard, docPlaceCard, paperCardPoint } from './InlineDocShape'
 import { documentSourceFile } from './document-download.mjs'
 import { createMiniChat } from './MiniChatShape'
@@ -137,7 +137,7 @@ export function openProjectPageLink(editor: Editor, target: HTMLElement, doc: Pi
   if (!element || !doc?.projectName) return false
   const href = element.getAttribute('href') || ''
   const link = projectLinkTarget(href, window.location.href)
-  if (!link || link.project !== doc.projectName || (!link.page && !link.item && !link.history)) return false
+  if (!link || link.project !== doc.projectName || (!link.page && !link.item && !link.history && !link.edits)) return false
   const mainEditor = (window as Window & { __tldraw_editor__?: Editor }).__tldraw_editor__ || editor
   if (link.item) openPaperItem(mainEditor, doc, link.item, link.target, message => showError?.(message))
   else if (link.page && link.page > doc.pages.length) {
@@ -148,8 +148,9 @@ export function openProjectPageLink(editor: Editor, target: HTMLElement, doc: Pi
     if (anchor) navigateToAnchor(mainEditor, doc, link.page, anchor)
     else navigateToPage(mainEditor, doc, link.page)
   }
-  // After the move: the old version is lined up with the paper where it is read.
+  // After the move: the old version or Edits column is lined up with the paper where it is read.
   if (link.history) openHistoryVersion(doc.projectName, link, showError)
+  if (link.edits) openEditsColumn(doc.projectName, link.edits)
   return true
 }
 

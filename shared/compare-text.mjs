@@ -283,7 +283,7 @@ const quote = text => text.split('\n').map(line => `> ${line}`.trimEnd()).join('
  * The message a person gets: the place, the reason, then every version by name.
  * The last one is the new text, and says whether it is in the paper yet.
  */
-export function comparisonMessage({ file, line, why, versions, now, option = null, names }) {
+export function comparisonMessage({ file, line, why, versions, now, option = null, names, editsHref = null }) {
   const latest = option === null ? { name: 'Now', text: now } : { name: 'Option, not in the paper', text: option }
   const plain = versions.map(version => ({ ...version, shown: version.missing ? '' : readable(version.passage, file, names) }))
   if (option !== null) plain.push({ name: 'Now', shown: readable(now, file, names) })
@@ -297,8 +297,9 @@ export function comparisonMessage({ file, line, why, versions, now, option = nul
   const text = readable(latest.text, file, names), seen = groups.filter(group => !group.missing).map(group => group.shown)
   const marked = text && seen.some(Boolean) ? markNew(text, seen.filter(Boolean)) : null
   const block = (name, body) => `**${name}**\n\n${quote(body)}`
+  const openLink = editsHref ? ` · [Open in Edits](${editsHref})` : ''
   return [
-    `**\`${file}\`, line ${line}.** ${why.trim()}`,
+    `**\`${file}\`, line ${line}.** ${why.trim()}${openLink}`,
     ...groups.map(group => block(group.names.join(', and the same in '), group.missing ? `*${group.missing}*`
       : group.shown || (group.previous === undefined ? '*Nothing here.*'
         : `*Nothing here. It went straight from "…${readable(group.previous, file, names)}" to "${readable(group.next, file, names)}…"*`))),
