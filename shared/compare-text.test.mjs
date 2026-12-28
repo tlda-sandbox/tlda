@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { findPassage, markNew, placeInVersions, comparisonMessage, readable } from './compare-text.mjs'
+import { findPassage, markNew, placeInVersions, comparisonMessage, printedNames, readable } from './compare-text.mjs'
 
 const before = 'Beans need water every day in July. Small errors in the timing\nlead to large losses in the harvest.\n\n'
 const after = ' Our beds are small, and they drain well.\nWe planted twelve of them in the spring.\n'
@@ -20,10 +20,10 @@ test('a proposal shows what each open version says there, by name', () => {
     'In contrast, we water by the soil and not by the clock \\citep{moss2001}.', [{ name: 'May 18 version', text: submitted }])
   assert.match(text, /^\*\*`beds\.tex`, line 4\.\*\* It says why\./)
   const [, old, now, proposed] = text.split(/\n\n(?=\*\*)/)
-  assert.match(old, /^\*\*May 18 version\*\*\n\n> In contrast, we water by the soil \[moss2001\]\./)
-  assert.match(now, /^\*\*Now\*\*\n\n> In contrast, we choose the water to fit the soil, which avoids a schedule \[moss2001; fern2010\]\./)
-  assert.match(proposed, /^\*\*Option, not in the paper \(new words in bold\)\*\*/)
-  assert.match(proposed, /we water by the soil \*\*and not by the clock\*\* \[moss2001\]/)
+  assert.match(old, /^\*\*May 18 version\*\*\n\n> In contrast, we water by the soil \(moss2001\)\./)
+  assert.match(now, /^\*\*Now\*\*\n\n> In contrast, we choose the water to fit the soil, which avoids a schedule \(moss2001; fern2010\)\./)
+  assert.match(proposed, /^\*\*Option, not in the paper \(changes in bold\)\*\*/)
+  assert.match(proposed, /we water by the soil \*\*and not by the clock\*\* \(moss2001\)/)
 })
 
 test('two open versions are both shown, and the place grows until it is the same in each', () => {
@@ -53,8 +53,12 @@ test('a passage is found across line breaks, and refused when it is not there or
 })
 
 test('formulas stay whole, and citations and references read as words', () => {
-  assert.equal(readable('Take~$x_1 + y$ from \\eqref{eq:one}, as in \\citet[p.~3]{moss2001}.', 'beds.tex'), 'Take $x_1 + y$ from (eq:one), as in [p. 3 moss2001].')
+  assert.equal(readable('Take~$x_1 + y$ from \\eqref{eq:one}, as in \\citet[p.~3]{moss2001}.', 'beds.tex'), 'Take $x_1 + y$ from (eq:one), as in moss2001, p. 3.')
   assert.equal(markNew('Take $x + z$ now', ['Take $x + y$ now']), 'Take **$x + z$** now')
+})
+
+test("a paper's bold is plain, and its inline math is math", () => {
+  assert.equal(readable('\\textbf{Bal} uses \\( x + y \\) here', 'beds.tex'), 'Bal uses $x + y$ here')
 })
 
 test('displayed equations stay equations', () => {
@@ -81,9 +85,33 @@ test('an edit already made ends with what the paper says now', () => {
   const range = findPassage(current, 'we choose the water to fit the soil,', 'beds.tex')
   const { versions, now } = placeInVersions(current, range, [{ name: 'May 18 version', text: submitted }, { name: 'Before this edit', text: current.replace('to fit the soil', 'by the soil') }], 'beds.tex')
   const text = comparisonMessage({ file: 'beds.tex', line: 4, why: 'x', versions, now })
-  assert.deepEqual(text.match(/^\*\*[^`*]+\*\*$/gm), ['**May 18 version**', '**Before this edit**', '**Now (new words in bold)**'])
+  assert.deepEqual(text.match(/^\*\*[^`*]+\*\*$/gm), ['**May 18 version**', '**Before this edit**', '**Now (changes in bold)**'])
 })
 
 test('paragraphs stay apart and lines within one run together', () => {
   assert.equal(readable('One\nline.\n\n  Another\n  paragraph.\n', 'beds.tex'), 'One line.\n\nAnother paragraph.')
+})
+
+test('citations and references read the way the paper prints them', () => {
+  const names = printedNames([`\\bibitem[{Moss et~al.(2001)Moss, Fern \\&\n  Reed}]{moss2001}\nMoss.\n\\bibitem[{Fern \\& Reed(2010{\\natexlab{a}})}]{fern2010}\nFern.`],
+    [{ 'eq:rain': { number: '{17}' }, 'sec:more': { number: '{B}' }, 'thm:grow': { number: '{1}', envName: 'Theorem' }, 'sec:in': { number: '{2}.{1}' } }])
+  const read = tex => readable(tex, 'beds.tex', names)
+  assert.equal(read('Water \\citep{moss2001,fern2010}.'), 'Water (Moss et al., 2001; Fern & Reed, 2010a).')
+  assert.equal(read('See \\citep[e.g.][p.~3]{moss2001} and \\citep[p.~4]{fern2010}.'), 'See (e.g. Moss et al., 2001, p. 3) and (Fern & Reed, 2010a, p. 4).')
+  assert.equal(read('As \\citet{fern2010} and \\citet[Section~2]{moss2001} say'), 'As Fern & Reed (2010a) and Moss et al. (2001, Section 2) say')
+  assert.equal(read('beds (\\citealp{moss2001, fern2010}; see \\Appref{sec:more})'), 'beds (Moss et al., 2001; Fern & Reed, 2010a; see Appendix B)')
+  assert.equal(read('by~\\eqref{eq:rain}, \\Cref{thm:grow} and Section~\\ref{sec:in}'), 'by (17), Theorem 1 and Section 2.1')
+  assert.equal(read('\\citep{gone1999} and \\eqref{eq:gone}'), '(gone1999) and (eq:gone)')
+})
+
+test('a sentence that was rewritten is not covered in bold, and one that was added is', () => {
+  const old = 'We generalize balancing methods, which choose weights to satisfy conditions rather than plugging estimates into a formula. A fuller discussion is in the appendix, with more references to earlier work.'
+  assert.equal(markNew('We generalize augmented methods to make this adjustment, using weights chosen to balance a model for the error of the fit instead of inverting probabilities.', [old]), null)
+  const added = `${old} The beds were planted in the spring, the rain came early that year, and nobody had to water them until the middle of July, when the soil was already dry to the depth of a hand and the first beans had failed.`
+  assert.match(markNew(added, [old]), /earlier work\. \*\*The beds were planted.*had failed\.\*\*$/)
+})
+
+test('a word or two kept between changes is part of one change', () => {
+  assert.equal(markNew('Our beds are few and they were watered by hand each day of that summer', ['Our beds are small, and drain well each day of that summer']),
+    'Our beds are **few and they were watered by hand** each day of that summer')
 })

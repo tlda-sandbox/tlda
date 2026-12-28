@@ -100,7 +100,9 @@ Use `edited: false` only when the person is still choosing the wording and
 asked to see it first. It is then labelled as an option that isn't in the paper.
 
 - The reader gets one message: the version they have open in History, under its
-  name and date, then before, then after. New words are bold.
+  name and date, then before, then after. What changed is bold, unless the
+  passage was mostly rewritten. Citations and references read as the paper
+  prints them.
 - All of it but an option's own words is read from the files. An edit you say
   you made has to be there, and `before` has to be in the paper's history.
 - Each passage must occur once in the file. If one doesn't, nothing is sent and

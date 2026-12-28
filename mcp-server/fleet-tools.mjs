@@ -25,7 +25,7 @@ import { formatMessage, formatActivity, formatAnnotationRef } from './format-ann
 import { displayZoneOptions } from '../shared/display-time.mjs';
 import { loadServerConfig } from '../shared/config.mjs';
 import { formatViewingHint } from './viewing-hint.mjs';
-import { comparisonMessage, findPassage, placeInVersions } from '../shared/compare-text.mjs';
+import { comparisonMessage, findPassage, placeInVersions, printedNames } from '../shared/compare-text.mjs';
 import { parseTimestamp } from './lib/parse-timestamp.mjs';
 import { missingLocalReferences, processMessageText } from '../shared/message-processing.mjs';
 import { announcePageTop, announcePageBottom } from '../shared/pagination-announce.mjs';
@@ -3650,8 +3650,9 @@ async function comparisonWithOpenVersions({ project, file, before, after, edited
 
   const versions = [];
   const viewing = await (await read(`${TLDA_FLEET_SERVER}/api/fleet/viewing?user=${encodeURIComponent(to)}`, `what ${to} has open could not be read`)).json();
-  if (viewing.doc === project && viewing.compareRef) {
-    const version = viewing.compareRef;
+  const openVersion = viewing.doc === project ? viewing.compareRef : null;
+  if (openVersion) {
+    const version = openVersion;
     // A version is known by its date; the names people and Git tags gave it are extra.
     const extra = path => fleetFetch(`${api}/history/${path}`).then(res => res.json()).catch(() => ({}));
     const [res, { names = [] }, { tags = [] }] = await Promise.all([
@@ -3674,8 +3675,15 @@ async function comparisonWithOpenVersions({ project, file, before, after, edited
     if (old === null) throw new Error(`\`before\` is not in any of the last ${revisions.length} versions of ${file}. Copy the text your edit replaced.`);
     versions.push({ name: 'Before this edit', text: old });
   }
+  // Citations and references as the paper prints them, and as the open version
+  // did for what only it cites. Without a build they show as their keys.
+  const { targets } = await fleetFetch(api).then(res => res.json()).catch(() => ({}));
+  const built = async (folder, suffix, as) => (await Promise.all((targets || []).map(({ texBase }) =>
+    fleetFetch(`${TLDA_SERVER}/docs/${encodeURIComponent(project)}/${folder}${encodeURIComponent(texBase)}${suffix}`).then(res => res.ok ? res[as]() : null).catch(() => null)))).filter(Boolean);
+  const [bibliographies, older, labelMaps] = !/\.tex$/i.test(file) ? [[], [], []] : await Promise.all([built('', '.bbl', 'text'),
+    openVersion ? built(`history/shadow-${encodeURIComponent(openVersion.slice(0, 7))}/`, '.bbl', 'text') : [], built('', '-theorem-map.json', 'json')]);
   const place = placeInVersions(current, range, versions, file);
-  return comparisonMessage({ file, line: range.line, why, versions: place.versions, now: place.now,
+  return comparisonMessage({ file, line: range.line, why, versions: place.versions, now: place.now, names: printedNames([...bibliographies, ...older], labelMaps),
     ...(edited ? {} : { option: [place.lead, after.trim(), place.tail].filter(Boolean).join(' ') }) });
 }
 
@@ -4290,7 +4298,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     } catch (e) {
       return { content: [{ type: 'text', text: `Not sent: ${e.message}` }], isError: true };
     }
-    const sent = await handleFleetToolWithIdentity('chat', { to, message }, { ...context, quoted: true });
+    const sent = await handleFleetToolWithIdentity('chat', { to, message }, { ...context, quotedProject: args.project });
     return { ...sent, content: [...sent.content, { type: 'text', text: sent.isError ? 'The comparison was not sent.' : `The message:\n\n${message}` }] };
   }
 
@@ -4320,12 +4328,13 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     const choiceSections = inlineSuggestions.sections || [];
     let source = resolvedBody.source;
     let sharedFileUploadError = null;
-    const macros = await getMacrosForAgent();
+    // The words of a paper are set with that paper's macros, whoever sends them.
+    const macros = context.quotedProject ? await getMacrosForDoc(context.quotedProject) : await getMacrosForAgent();
 
     // Use the same attachment and warning policy on new messages and amendments.
     async function prepareChat(preserveBarePath) {
       // The words of a paper: a file name in them is not a file to send.
-      if (context.quoted) return { resolvedMessage: message, inlineAttachments: [] };
+      if (context.quotedProject) return { resolvedMessage: message, inlineAttachments: [] };
       const server = activeFleetServerUrl();
       try {
         if (source?.file) {
@@ -4528,7 +4537,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     // the sender's preamble (not the reader's). { doc, version } — version is
     // captured for the future but ignored on resolution today.
     let preambleRef = null;
-    const configuredPreamble = await getAgentPreambleRef();
+    const configuredPreamble = context.quotedProject ? { doc: context.quotedProject } : await getAgentPreambleRef();
     const preambleDoc = configuredPreamble?.doc || await getAgentDoc();
     if (preambleDoc) {
       const pv = configuredPreamble?.version || await fetchCurrentDocVersion(preambleDoc);

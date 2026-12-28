@@ -9,18 +9,21 @@ const HASH = 'abc1234' + '0'.repeat(33)
 const now = 'Beans need water every day in July, and more when it is hot.\n\nWe choose the water to fit the soil.\n\nOur beds are small, and they drain well.\n'
 const before = now.replace('to fit the soil', 'for each kind of soil')
 const old = now.replace('We choose the water to fit the soil.', 'We water by the soil.')
-let viewing = {}
+let viewing = {}, cited = false
 const asked = []
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://x')
   asked.push(url.pathname + url.search)
   const json = (body, status = 200) => { res.statusCode = status; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(body)) }
-  if (url.pathname === '/api/projects/garden/source/parts%2Fbeds.tex') return res.end({ r2: now, r1: before }[url.searchParams.get('revision')] ?? now)
+  if (url.pathname === '/api/projects/garden/source/parts%2Fbeds.tex') return res.end(cited ? `${now}Moss knew it \\citep{moss}.\n` : { r2: now, r1: before }[url.searchParams.get('revision')] ?? now)
   if (url.pathname === '/api/projects/garden/history/shadow/source') {
-    return url.searchParams.get('version') === 'abc1234' ? json({ content: old, timestamp: '2026-05-18T19:42:00.000Z' }) : json({ error: 'no' }, 404)
+    return url.searchParams.get('version') === 'abc1234' ? json({ content: cited ? `${old}Fern knew it \\citep{fern}.\n` : old, timestamp: '2026-05-18T19:42:00.000Z' }) : json({ error: 'no' }, 404)
   }
   if (url.pathname === '/api/projects/garden/history/version-index') return json({ hashes: HASH, times: [1], names: [{ name: 'submitted', hash: HASH }] })
   if (url.pathname === '/api/projects/garden/history/source-revisions') return json({ versions: [{ hash: 'r2' }, { hash: 'r1' }] })
+  if (url.pathname === '/api/projects/garden') return json({ targets: [{ texBase: 'main' }] })
+  if (url.pathname === '/docs/garden/main.bbl') return res.end(cited && '\\bibitem[{Moss(2001)}]{moss}')
+  if (url.pathname === '/docs/garden/history/shadow-abc1234/main.bbl') return res.end(cited && '\\bibitem[{Fern(1998)}]{fern}')
   if (url.pathname === '/api/fleet/viewing') return json(viewing)
   json({ error: 'File not found' }, 404)
 })
@@ -51,7 +54,7 @@ test('the reader gets the version they have open, named, then now, then the opti
   assert.ok(!result.isError, JSON.stringify(result))
   const { operation, body } = sent.pop()
   assert.equal(operation, 'chat')
-  assert.match(body.message, /^\*\*`parts\/beds\.tex`, line 3\.\*\* The aim is missing\.\n\n\*\*submitted, from May 18, .+ \(open in History\)\*\*\n\n> We water by the soil\.\n\n\*\*Now\*\*\n\n> We choose the water to fit the soil\.\n\n\*\*Option, not in the paper \(new words in bold\)\*\*\n\n> We water by the soil \*\*and not by the clock\.\*\*$/)
+  assert.match(body.message, /^\*\*`parts\/beds\.tex`, line 3\.\*\* The aim is missing\.\n\n\*\*submitted, from May 18, .+ \(open in History\)\*\*\n\n> We water by the soil\.\n\n\*\*Now\*\*\n\n> We choose the water to fit the soil\.\n\n\*\*Option, not in the paper \(changes in bold\)\*\*\n\n> We water by the soil \*\*and not by the clock\.\*\*$/)
   assert.ok(asked.some(url => url.startsWith('/api/fleet/viewing?user=fleet%3Areader')))
 })
 
@@ -91,7 +94,7 @@ test('an edit shows the open version, the text before it from the history, and n
   viewing = { doc: 'garden', compareRef: 'abc1234' }
   await option({ edited: true, before: 'We choose the water for each kind of soil.', after: 'We choose the water to fit the soil.' })
   const { message } = sent.pop().body
-  assert.deepEqual(names(message).map(name => name.replace(/from .* \(/, '(')), ['**submitted, (open in History)**', '**Before this edit**', '**Now (new words in bold)**'])
+  assert.deepEqual(names(message).map(name => name.replace(/from .* \(/, '(')), ['**submitted, (open in History)**', '**Before this edit**', '**Now (changes in bold)**'])
   assert.match(message, /> We choose the water for each kind of soil\.\n\n\*\*Now[^\n]+\n\n> We choose the water \*\*to fit\*\* the soil\.$/)
 })
 
@@ -99,4 +102,19 @@ test('an edit whose earlier text was never in the paper is refused', async () =>
   const result = await option({ edited: true, before: 'We choose the water by the moon.', after: 'We choose the water to fit the soil.' })
   assert.match(result.content[0].text, /^Not sent: `before` is not in any of the last 2 versions/)
   assert.equal(sent.length, 0)
+})
+
+test('each version\'s citations are named, including ones only the old version has', async t => {
+  viewing = { doc: 'garden', compareRef: 'abc1234' }
+  cited = true
+  t.after(() => { cited = false })
+  await option({ before: 'Moss knew it \\citep{moss}.', after: 'Everybody knew it.' })
+  const { message } = sent.pop().body
+  assert.match(message, /Fern knew it \(Fern, 1998\)\./)
+  assert.match(message, /Moss knew it \(Moss, 2001\)\./)
+})
+
+test('the message is set with the macros of the paper compared', async () => {
+  await option()
+  assert.equal(sent.pop().body.preambleRef?.doc, 'garden')
 })

@@ -84,8 +84,55 @@ export function placeInVersions(current, range, versions, file) {
   return { ...placed, versions: checked.map(version => version.missing ? version : placed.versions.find(({ name }) => name === version.name)) }
 }
 
+const plainTex = tex => tex.replace(/\\natexlab|[{}]/g, '').replace(/\\([%&#_])/g, '$1').replace(/~/g, ' ').replace(/\s+/g, ' ').trim()
+
+/**
+ * What the paper prints for its citations and references, from its last build:
+ * the bibliography (.bbl) and the numbers its labels got (theorem-map.json).
+ */
+export function printedNames(bibliographies = [], labelMaps = []) {
+  const cites = new Map(), labels = new Map()
+  for (const bbl of bibliographies) {
+    for (const [, label, key] of bbl.matchAll(/\\bibitem\s*\[((?:(?!\\bibitem)[\s\S])*?)\]\s*\{([^{}]+)\}/g)) {
+      const named = /^([\s\S]*?)\(((?:[^()])*)\)/.exec(label)
+      if (named && !cites.has(key)) cites.set(key, { authors: plainTex(named[1]), year: plainTex(named[2]) })
+    }
+  }
+  for (const map of labelMaps) for (const [label, { number, envName, crefName }] of Object.entries(map)) {
+    if (number && !labels.has(label)) labels.set(label, { number: plainTex(String(number)), name: crefName || envName || '' })
+  }
+  return { cites, labels }
+}
+
+/** A citation the way natbib prints it. A key it doesn't know stays a key. */
+function citation(command, notes, keys, { cites }) {
+  const [before, after] = notes.length > 1 ? notes : ['', notes[0] ?? '']
+  const inText = /^[Cc]ite(t|alt)/.test(command), bare = /^[Cc]ite(alt|alp|author|year)/.test(command)
+  const each = keys.split(',').map(key => key.trim()).map(key => {
+    const known = cites.get(key)
+    if (!known) return key
+    if (/^[Cc]iteauthor/.test(command)) return known.authors
+    if (/^citeyear/.test(command)) return known.year
+    if (inText) return bare ? `${known.authors} ${known.year}` : `${known.authors} (${known.year}${after && !keys.includes(',') ? `, ${after}` : ''})`
+    return `${known.authors}, ${known.year}`
+  })
+  if (inText || bare) return [before, each.join(inText ? ', ' : '; ')].filter(Boolean).join(' ') + (after && (bare || keys.includes(',') || !cites.has(keys.trim())) ? `, ${after}` : '')
+  return `(${[before, each.join('; ')].filter(Boolean).join(' ')}${after ? `, ${after}` : ''})`
+}
+
+/** A reference the way the paper prints it. A paper's own command for its appendix has "app" in its name. */
+function reference(command, label, { labels }) {
+  const known = labels.get(label)
+  if (command === 'eqref') return `(${known?.number ?? label})`
+  if (!known) return /^(ref|pageref)$/.test(command) ? label : `(${label})`
+  const name = /app/i.test(command) ? 'Appendix' : /^[cC]ref|^autoref/.test(command) ? known.name : ''
+  return [name, known.number].filter(Boolean).join(' ')
+}
+
+const NO_NAMES = printedNames()
+
 /** Paper source as a person reads it in chat. Markdown is that already. */
-export function readable(tex, file) {
+export function readable(tex, file, names = NO_NAMES) {
   if (!isTex(file)) return tex.trim()
   return tex
     .replace(/(?<!\\)%[^\n]*\n?/g, '')
@@ -94,9 +141,13 @@ export function readable(tex, file) {
       const formula = (inside ?? bracketed).trim().replace(/\s*\n\s*/g, ' ')
       return ` $$${kind === 'align' ? `\\begin{aligned} ${formula} \\end{aligned}` : kind === 'gather' || kind === 'multline' ? `\\begin{gathered} ${formula} \\end{gathered}` : formula}$$ `
     })
-    .replace(/\\cite[a-zA-Z]*\*?(?:\[([^\]]*)\])?(?:\[([^\]]*)\])?\{([^{}]*)\}/g, (_, a, b, keys) => `[${[a, keys.split(',').map(key => key.trim()).join('; '), b].filter(Boolean).join(' ')}]`)
-    .replace(/\\(?!href\b)[a-zA-Z]*ref\*?\{([^{}]*)\}/g, '($1)')
+    .replace(/\\([cC]ite[a-zA-Z]*)\*?((?:\s*\[[^\]]*\]){0,2})\s*\{([^{}]*)\}/g, (_, command, notes, keys) =>
+      citation(command, [...notes.matchAll(/\[([^\]]*)\]/g)].map(note => note[1].trim()), keys, names))
+    .replace(/\\(?!href\b)([a-zA-Z]*ref)\*?\{([^{}]*)\}/g, (_, command, label) => reference(command, label, names))
     .replace(/\\(?:emph|textit)\{([^{}]*)\}/g, '*$1*')
+    // Bold is what marks a change in these messages, so the paper's own is dropped.
+    .replace(/\\text(?:bf|rm|sf|tt|sc)\{([^{}]*)\}/g, '$1')
+    .replace(/\\\(\s*([\s\S]*?)\s*\\\)/g, (_, formula) => `$${formula}$`)
     .replace(/\\(?:sub)*(?:section|paragraph)\*?\{([^{}]*)\}/g, '§ $1.')
     .replace(/(?<!\\)~/g, ' ')
     .replace(/\\([%&#_])/g, '$1')
@@ -117,22 +168,37 @@ function shared(base, next) {
   return kept
 }
 
-/** The text with the words that are in none of `others` in bold. */
+// Words kept between two changes are part of one change when there are this few.
+const SMALL_GAP = 2
+
+/**
+ * The text with what is in none of `others` in bold, or null when so much is
+ * different that marking it would only mark everything: a sentence rewritten,
+ * as opposed to one added beside sentences that are all still there.
+ */
 export function markNew(text, others) {
-  const split = value => [...value.matchAll(/\$\$[^$]+\$\$|\$[^$]+\$|\[[^\]]*\]|\S+/g)]
+  const split = value => [...value.matchAll(/\$\$[^$]+\$\$|\$[^$]+\$|\S+/g)]
   // "soil" and "soil." are one word: where a sentence ends is not a new word.
   const bare = match => match[0].replace(/(?<=.)[.,;:]+$/, '')
   const next = split(text)
-  const kept = others.map(other => shared(split(other).map(bare), next.map(bare)))
-  let out = '', from = 0
+  const kept = others.map(other => ({ words: split(other).length, at: shared(split(other).map(bare), next.map(bare)) }))
+  const old = next.map((_, i) => kept.some(({ at }) => at.has(i)))
+  const paragraph = i => /\n\s*\n/.test(text.slice(next[i].index, next[i + 1].index))
+  const runs = []
   for (let i = 0; i < next.length; i++) {
-    if (kept.some(set => set.has(i))) continue
-    let last = i
-    while (last + 1 < next.length && !kept.some(set => set.has(last + 1)) && !/\n\s*\n/.test(text.slice(next[last].index, next[last + 1].index))) last++
-    const [start, end] = [next[i].index, next[last].index + next[last][0].length]
+    if (old[i]) continue
+    const run = runs.at(-1)
+    const joins = run && i - run[1] - 1 <= SMALL_GAP && !Array.from({ length: i - run[1] }, (_, k) => paragraph(run[1] + k)).some(Boolean)
+    if (joins) run[1] = i; else runs.push([i, i])
+  }
+  const changed = runs.reduce((sum, [first, last]) => sum + last - first + 1, 0)
+  const lost = Math.min(...kept.map(({ words, at }) => words ? 1 - at.size / words : 1))
+  if (changed > next.length / 2 && lost > 1 / 3) return null
+  let out = '', from = 0
+  for (const [first, last] of runs) {
+    const start = next[first].index, end = next[last].index + next[last][0].length
     out += `${text.slice(from, start)}**${text.slice(start, end).replaceAll('*', '')}**`
     from = end
-    i = last
   }
   return out + text.slice(from)
 }
@@ -143,10 +209,10 @@ const quote = text => text.split('\n').map(line => `> ${line}`.trimEnd()).join('
  * The message a person gets: the place, the reason, then every version by name.
  * The last one is the new text, and says whether it is in the paper yet.
  */
-export function comparisonMessage({ file, line, why, versions, now, option = null }) {
+export function comparisonMessage({ file, line, why, versions, now, option = null, names }) {
   const latest = option === null ? { name: 'Now', text: now } : { name: 'Option, not in the paper', text: option }
-  const plain = versions.map(version => ({ ...version, shown: version.missing ? '' : readable(version.passage, file) }))
-  if (option !== null) plain.push({ name: 'Now', shown: readable(now, file) })
+  const plain = versions.map(version => ({ ...version, shown: version.missing ? '' : readable(version.passage, file, names) }))
+  if (option !== null) plain.push({ name: 'Now', shown: readable(now, file, names) })
   // Versions that say the same thing are one block under all their names.
   const groups = []
   for (const version of plain) {
@@ -154,13 +220,14 @@ export function comparisonMessage({ file, line, why, versions, now, option = nul
     if (same) same.names.push(version.name)
     else groups.push({ ...version, names: [version.name] })
   }
-  const text = readable(latest.text, file), seen = groups.filter(group => !group.missing).map(group => group.shown)
+  const text = readable(latest.text, file, names), seen = groups.filter(group => !group.missing).map(group => group.shown)
+  const marked = text && seen.some(Boolean) ? markNew(text, seen.filter(Boolean)) : null
   const block = (name, body) => `**${name}**\n\n${quote(body)}`
   return [
     `**\`${file}\`, line ${line}.** ${why.trim()}`,
     ...groups.map(group => block(group.names.join(', and the same in '), group.missing ? `*${group.missing}*`
       : group.shown || (group.previous === undefined ? '*Nothing here.*'
-        : `*Nothing here. It went straight from "…${readable(group.previous, file)}" to "${readable(group.next, file)}…"*`))),
-    block(`${latest.name}${text && seen.length ? ' (new words in bold)' : ''}`, text ? (seen.length ? markNew(text, seen) : text) : '*Cut.*'),
+        : `*Nothing here. It went straight from "…${readable(group.previous, file, names)}" to "${readable(group.next, file, names)}…"*`))),
+    block(`${latest.name}${marked ? ' (changes in bold)' : ''}`, marked || text || '*Cut.*'),
   ].join('\n\n')
 }
