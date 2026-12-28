@@ -7,15 +7,16 @@
  *
  * On hit:
  *  1. Recolor the trigger highlight to 'light-blue' (diff-active indicator, still erasable)
- *  2. POST /api/projects/:name/history/diff-region → server runs latexdiff, creates
- *     highlight shapes directly in the Yjs room, returns shapeIds
+ *  2. Highlight the words that differ in that band, on both sides
  *  3. Track shapeIds keyed by trigger shape id — erasing the trigger removes results
  */
 
 import { useEffect, useRef } from 'react'
 import type { Editor, TLShapeId } from 'tldraw'
-import { SCALE_FACTOR, TARGET_WIDTH, PDF_HEIGHT } from '../layoutConstants'
+import { TARGET_WIDTH } from '../layoutConstants'
 import { diffHtmlPages } from '../htmlCompare'
+import { fetchPrintedDiff, printedPages, printedTargets } from '../printedDiff'
+import { displayedPublication } from './useWholeDocumentDiff'
 
 const OLD_PAGE_GAP = 48   // canvas units gap between main and shadow column
 
@@ -71,7 +72,6 @@ export function useDividerDiff(
     const editor = editorRef.current
     if (!editor) return
 
-    const hash7 = activeHash.slice(0, 7)
     // Compute actual gap: find right edge of main document pages
     const mainPages = pages.map(p => editor.getShape(p.shapeId)).filter(p => p !== undefined)
     let mainRightEdge = 0
@@ -99,7 +99,7 @@ export function useDividerDiff(
         if (shapeRight < gapLeft - 20 || bounds.x > gapRight + 20) continue
 
         // It's a divider hit — trigger the diff (async, fire-and-forget)
-        triggerDiff(editor, shape, bounds, projectName, hash7, columnX, shadowYOffset, resultMap, pages)
+        triggerDiff(editor, shape, bounds, projectName, activeHash, columnX, shadowYOffset, resultMap, pages)
       }
 
     })
@@ -113,7 +113,7 @@ async function triggerDiff(
   shape: any,
   bounds: { x: number; y: number; w: number; h: number },
   projectName: string,
-  hash7: string,
+  hash: string,
   columnX: number,
   shadowYOffset: number,
   resultMap: Map<string, string[]>,
@@ -129,7 +129,7 @@ async function triggerDiff(
   const mainPages = pages.map(p => editor.getShape(p.shapeId)).filter(p => p !== undefined)
   const htmlCurrent = mainPages.find(s => String(s.type) === 'html-page' && 'source' in s.props && s.props.source && overlaps(s))
   if (htmlCurrent) {
-    const oldPattern = new RegExp(`^shape:col-\\d+-shadow-${hash7}-p\\d+$`)
+    const oldPattern = new RegExp(`^shape:col-\\d+-shadow-${hash.slice(0, 7)}-p\\d+$`)
     const htmlOld = (editor.getCurrentPageShapes() as any[])
       .find((s: any) => s.type === 'html-page' && oldPattern.test(s.id as string) && overlaps(s))
     if (!htmlOld) return
@@ -142,7 +142,7 @@ async function triggerDiff(
         if (records.length) editor.createShapes(records as any)
         resultMap.set(shape.id as string, records.map(r => r.id as string))
       } catch (e) {
-        console.error('[diff-region] html', e)
+        console.error('[divider-diff] html', e)
         editor.updateShape({ id: triggerShapeId, type: 'highlight', props: { color: 'violet' } })
       }
     }, 0)
@@ -169,8 +169,6 @@ async function triggerDiff(
   if (!targetPage) return
 
   const pageNum: number = (targetPage.props as any).pageIndex + 1
-  const pdfYMin = Math.max(0, (hlTop - targetPage.y) / SCALE_FACTOR)
-  const pdfYMax = Math.min(PDF_HEIGHT, (hlBottom - targetPage.y) / SCALE_FACTOR)
 
   // Mark trigger as diff-active (teal color, still erasable).
   // Deferred: can't write to the store synchronously inside a store.listen callback.
@@ -182,24 +180,17 @@ async function triggerDiff(
   }, 0)
 
   try {
-    const resp = await fetch(`/api/projects/${projectName}/history/diff-region`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ hash7, page: pageNum, pdfYMin, pdfYMax, columnX, shadowYOffset, triggerId: shape.id }),
-    })
-    if (!resp.ok) {
-      console.warn('[diff-region] API error', resp.status)
-      if (editor.getShape(shapeId)) {
-        editor.updateShape({ id: shapeId, type: 'highlight', props: { color: 'violet' } })
-      }
-      return
-    }
-
-    // Server created highlight shapes directly in the Yjs room — just track the IDs
-    const { shapeIds } = await resp.json() as { shapeIds: string[] }
-    resultMap.set(shape.id as string, shapeIds ?? [])
+    const target = printedTargets(pages.length).find(({ first, count }) => pageNum >= first && pageNum < first + count)
+    if (!target) throw new Error(`Page ${pageNum} belongs to no document here`)
+    const { commitHash, sourceRevision, acceptSeq, buildReadyAt } = displayedPublication(editor) ?? {}
+    const diff = await fetchPrintedDiff(projectName, hash, target.texBase, JSON.stringify([commitHash, sourceRevision, acceptSeq, buildReadyAt]))
+    // Erased while the comparison was running.
+    if (!editor.getShape(shapeId)) return
+    const records = printedPages(editor, pages, target, diff, columnX, shadowYOffset, String(shape.id), { minY: hlTop, maxY: hlBottom }).flatMap(page => page.shapes)
+    if (records.length) editor.createShapes(records)
+    resultMap.set(shape.id as string, records.map(r => r.id as string))
   } catch (e) {
-    console.error('[diff-region]', e)
+    console.error('[divider-diff]', e)
     if (editor.getShape(shapeId)) {
       editor.updateShape({ id: shapeId, type: 'highlight', props: { color: 'violet' } })
     }

@@ -5,9 +5,7 @@ import { gzipSync } from 'node:zlib'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import express from 'express'
 
-import historyRoutes, { _latexdiffFullFiles, compareRenderSources, locateSemanticChanges, normalizeLatexdiffPair, runLatexdiffFiles } from '../server/routes/history.mjs'
 import { PDF_EXPORT_RECIPE_VERSION, buildPdfExport, currentCtx, isStale, stripHyperrefNewlabels } from '../server/lib/ensure.mjs'
 import { extractSynctex } from '../server/lib/build-runner.mjs'
 import { clearSynctexCache, loadSynctex } from '../server/lib/synctex-query.mjs'
@@ -42,67 +40,6 @@ function makeSynctexGz(inputs, records) {
   ].join('\n'))
 }
 
-test('latexdiff preamble normalization: counterfactual fails on empty old vs full standalone new, repaired pair succeeds', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'tlda-ldiff-preamble-'))
-  const bin = join(root, 'bin')
-  const oldPathEnv = process.env.PATH
-  try {
-    mkdirSync(bin, { recursive: true })
-    // Fake latexdiff that enforces the real latexdiff preamble invariant:
-    // "Either both texts must have preamble or neither text must have the preamble."
-    const latexdiffBin = join(bin, 'latexdiff')
-    writeFileSync(latexdiffBin, [
-      '#!/usr/bin/env node',
-      'const fs = require("fs");',
-      'const args = process.argv.slice(2).filter(a => !a.startsWith("-"));',
-      'const oldText = fs.readFileSync(args[0], "utf8");',
-      'const newText = fs.readFileSync(args[1], "utf8");',
-      'const hasPreamble = s => { const i = s.indexOf("\\\\begin{document}"); return i > 0; };',
-      'if (hasPreamble(oldText) !== hasPreamble(newText)) {',
-      '  process.stderr.write("Either both texts must have preamble or neither text must have the preamble.\\n");',
-      '  process.exit(255);',
-      '}',
-      'process.stdout.write("\\\\DIFaddbegin \\\\DIFadd{Response to Referee 1} \\\\DIFaddend\\n");',
-      '',
-    ].join('\n'))
-    chmodSync(latexdiffBin, 0o755)
-    process.env.PATH = `${bin}:${oldPathEnv}`
-
-    const standaloneNew = [
-      '\\documentclass[11pt]{article}',
-      '\\usepackage{amsmath}',
-      '\\begin{document}',
-      'Response to Referee 1',
-      '\\end{document}',
-      '',
-    ].join('\n')
-
-    // Counterfactual: passing raw empty historical file against standalone new file fails with 255
-    const rawOldFile = join(root, 'raw-old.tex')
-    const rawNewFile = join(root, 'raw-new.tex')
-    writeFileSync(rawOldFile, '')
-    writeFileSync(rawNewFile, standaloneNew)
-    await assert.rejects(
-      runLatexdiffFiles(rawOldFile, rawNewFile),
-      err => /Either both texts must have preamble or neither text must have the preamble/.test(err.stderr || err.message),
-      'counterfactual must fail when empty old file lacks preamble against standalone new file',
-    )
-
-    // Repaired path: _latexdiffFullFiles normalizes the empty side with a matching preamble + empty body
-    const { addTexts, delTexts } = await _latexdiffFullFiles('', standaloneNew)
-    assert.deepEqual(addTexts, ['Response to Referee 1'])
-    assert.deepEqual(delTexts, [])
-
-    // Fragment inputs without \begin{document} (e.g. \input files or .bbl) stay preamble-free on both sides
-    const fragPair = normalizeLatexdiffPair('', '\\bibitem{cui2023} Cui et al. (2023).\n')
-    assert.equal(fragPair.oldText, '')
-    assert.ok(!fragPair.oldText.includes('\\begin{document}'))
-  } finally {
-    process.env.PATH = oldPathEnv
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
 test('stripHyperrefNewlabels converts 5-tuple PRETEX hyperref aux labels to 2-tuple for non-hyperref xr exports', () => {
   const cachedDviAux = [
     '\\relax',
@@ -131,7 +68,7 @@ test('stripHyperrefNewlabels converts 5-tuple PRETEX hyperref aux labels to 2-tu
   assert.match(cleaned, /\\newlabel\{thm:already-two\}\{\{1\}\{4\}\}\[Theorem\]/)
 })
 
-test('loadSynctex and diff-region read coherent synctex + bbl from outputDir when source mirror was refreshed, and carryLiveRenderMapsIntoStagedSource preserves source maps on source-only publish', async t => {
+test('loadSynctex reads coherent synctex from outputDir when source mirror was refreshed, and carryLiveRenderMapsIntoStagedSource preserves source maps on source-only publish', async t => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'tlda-synctex-output-coherence-'))
   const projects = join(root, 'projects')
   const bin = join(root, 'bin')
@@ -188,131 +125,6 @@ test('loadSynctex and diff-region read coherent synctex + bbl from outputDir whe
   assert.ok(loadedFromOut, 'loadSynctex must fall back to outputDir when source mirror lacks synctex.gz')
   assert.equal(loadedFromOut.synctexPath, join(outDir, 'arXiv_v2.synctex.gz'))
 
-  // Set up shadow-repo historical version with both .tex and .bbl
-  const repo = join(projectDir('coherence-fixture'), 'shadow-repo')
-  mkdirSync(repo, { recursive: true })
-  git(repo, ['init'])
-  git(repo, ['config', 'user.email', 'test@example.invalid'])
-  git(repo, ['config', 'user.name', 'test'])
-  const histTex = '\\documentclass{article}\n\\begin{document}\nOld main text.\n\\end{document}\n'
-  const histBbl = '\\begin{thebibliography}{1}\n\\bibitem{cui2023} Cui et al. (2023) Old.\n\\end{thebibliography}\n'
-  writeFileSync(join(repo, 'arXiv_v2.tex'), histTex)
-  git(repo, ['add', 'arXiv_v2.tex'])
-  git(repo, ['commit', '-m', 'historical'])
-  const hash7 = git(repo, ['rev-parse', '--short=7', 'HEAD'])
-
-  const histDir = join(projectDir('coherence-fixture'), 'history', `shadow-${hash7}`)
-  mkdirSync(histDir, { recursive: true })
-  writeFileSync(join(histDir, 'arXiv_v2.dvi'), 'hist-dvi')
-  writeFileSync(join(histDir, 'arXiv_v2.meta.json'), JSON.stringify({ pages: 1 }))
-  writeFileSync(join(histDir, 'arXiv_v2.bbl'), histBbl)
-  writeFileSync(join(histDir, 'arXiv_v2-lookup.json'), JSON.stringify({
-    meta: { version: 2 },
-    lines: { 3: { page: 1, x: 100, y: 100 } },
-  }))
-  writeFileSync(join(histDir, 'arXiv_v2.synctex.gz'), makeSynctexGz(
-    [join(root, 'hist', 'arXiv_v2.tex'), join(histDir, 'arXiv_v2.bbl')],
-    [
-      { inputId: 1, line: 3, x: 100, y: 100 },
-      { inputId: 2, line: 2, x: 100, y: 200 },
-    ],
-  ))
-
-  mkdirSync(bin, { recursive: true })
-  const latexdiffBin = join(bin, 'latexdiff')
-  const semanticStub = [
-    '#!/usr/bin/env node',
-    'const fs = require("node:fs")',
-    'const input = fs.readFileSync(process.argv.at(-1), "utf8")',
-    'const added = input.includes("Updated main text") ? "Updated" : "New"',
-    'console.log("\\DIFdel{Old}\\DIFadd{" + added + "}")',
-  ].join('\n')
-  writeFileSync(latexdiffBin, semanticStub)
-  chmodSync(latexdiffBin, 0o755)
-  process.env.PATH = `${bin}:${oldPath}`
-
-  const app = express()
-  app.use(express.json())
-  app.use('/api/projects/:name/history', historyRoutes)
-  server = app.listen(0, '127.0.0.1')
-  await new Promise(resolve => server.once('listening', resolve))
-  const { port } = server.address()
-
-  // Query diff-region covering both .tex and .bbl regions (y=80..220) while source/ has NO synctex.gz or .bbl
-  const res = await fetch(`http://127.0.0.1:${port}/api/projects/coherence-fixture/history/diff-region`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      hash7, page: 1, pdfYMin: 80, pdfYMax: 220, publish: false,
-    }),
-  })
-  const text = await res.text()
-  assert.equal(res.status, 200, `diff-region on .tex + .bbl region should succeed via outputDir pair: ${text}`)
-
-  // Simulate an on-demand page/PDF write into outputDir after synctex was cached from outputDir:
-  // outputDir mtime advances while arXiv_v2.synctex.gz and arXiv_v2.bbl inodes/mtimes stay unchanged.
-  writeFileSync(join(outDir, 'page-1.svg'), '<svg/>')
-  const resAfterOutputWrite = await fetch(`http://127.0.0.1:${port}/api/projects/coherence-fixture/history/diff-region`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      hash7, page: 1, pdfYMin: 180, pdfYMax: 220, publish: false,
-    }),
-  })
-  const textAfterOutputWrite = await resAfterOutputWrite.text()
-  assert.equal(resAfterOutputWrite.status, 200, `outputDir fallback must not return permanent 409 stale-read after on-demand write: ${textAfterOutputWrite}`)
-
-  writeFileSync(latexdiffBin, '#!/bin/sh\necho \'\\DIFdel{absent old}\\DIFadd{absent new}\'\n')
-  const incomplete = await fetch(`http://127.0.0.1:${port}/api/projects/coherence-fixture/history/diff-region`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ hash7, page: 1, pdfYMin: 80, pdfYMax: 220, publish: false }),
-  })
-  assert.equal(incomplete.status, 422)
-  const failure = await incomplete.json()
-  assert.match(failure.detail, /arXiv_v2.tex.*additions 0\/1, deletions 0\/1/)
-  assert.equal(failure.coverage.deletions.unmatched[0].index, 0)
-  assert.equal(failure.shapes, undefined)
-  writeFileSync(latexdiffBin, semanticStub)
-
-  // Show diff must distinguish an exactly located source edit without printed
-  // geometry from a page with no changes. Only line 3 has manuscript geometry.
-  writeFileSync(join(srcDir, 'arXiv_v2.tex'), currentTex.replace('\\begin{document}', '\\title{Coastal survey}\n\\begin{document}'))
-  writeFileSync(latexdiffBin, "#!/bin/sh\nprintf '%s\\n' '\\DIFadd{Coastal survey}'\n")
-  const missingGeometry = await fetch(`http://127.0.0.1:${port}/api/projects/coherence-fixture/history/diff-region`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ hash7, page: 1, pdfYMin: 85, pdfYMax: 115, publish: false, triggerId: `whole-doc:${hash7}` }),
-  })
-  assert.equal(missingGeometry.status, 422)
-  const missing = await missingGeometry.json()
-  assert.match(missing.detail, /current.*arXiv_v2\.tex:2.*SyncTeX/i)
-  assert.equal(missing.shapes, undefined)
-  writeFileSync(latexdiffBin, semanticStub)
-
-  // Compare the same source and bibliography through the region request itself.
-  writeFileSync(join(srcDir, 'arXiv_v2.tex'), histTex)
-  writeFileSync(join(outDir, 'arXiv_v2.bbl'), histBbl)
-  const identicalRegion = await fetch(`http://127.0.0.1:${port}/api/projects/coherence-fixture/history/diff-region`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ hash7, page: 1, pdfYMin: 80, pdfYMax: 220, publish: false }),
-  })
-  assert.equal(identicalRegion.status, 200)
-  assert.deepEqual(await identicalRegion.json(), { shapeIds: [], shapes: [] })
-  // Equal author source and a retained historical BBL do not establish the
-  // generated bytes consumed by the current render.
-  rmSync(join(outDir, 'arXiv_v2.bbl'))
-  const unpublishedBbl = await fetch(`http://127.0.0.1:${port}/api/projects/coherence-fixture/history/diff-region`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ hash7, page: 1, pdfYMin: 180, pdfYMax: 220, publish: false, triggerId: `whole-doc:${hash7}` }),
-  })
-  assert.equal(unpublishedBbl.status, 404)
-  assert.equal((await unpublishedBbl.json()).unsupported, 'bbl-not-published')
-  writeFileSync(join(srcDir, 'arXiv_v2.tex'), currentTex)
-  writeFileSync(join(outDir, 'arXiv_v2.bbl'), currentBbl)
-
   // Verify extractSynctex publishes and removes output/<texBase>.bbl alongside output/<texBase>.synctex.gz
   const extractRoot = mkdtempSync(join(root, 'extract-synctex-'))
   const exSrc = join(extractRoot, 'source')
@@ -367,6 +179,8 @@ test('loadSynctex and diff-region read coherent synctex + bbl from outputDir whe
   writeFileSync(join(cacheDir, 'arXiv_v2.aux'), '\\relax\n\\providecommand\\hyper@newdestlabel[2]{}\n\\newlabel{sec:intro}{{1}{1}{Intro}{section.1}{}}\n')
 
   // Stub latexmk and pdflatex in bin/ to record the companion supplement.aux seen on each pass
+  mkdirSync(bin, { recursive: true })
+  process.env.PATH = `${bin}:${oldPath}`
   const latexmkBin = join(bin, 'latexmk')
   const pdflatexBin = join(bin, 'pdflatex')
   writeFileSync(latexmkBin, [
@@ -534,146 +348,4 @@ test('loadSynctex and diff-region read coherent synctex + bbl from outputDir whe
   assert.equal(deckPub.published, true)
   assert.equal(existsSync(join(deckSrcDir, 'slides.synctex.gz')), false, 'HTML deck source-only publish must not run LaTeX map carry')
   assert.equal(readFileSync(join(deckSrcDir, 'slides.qmd'), 'utf8'), '# Slides v2\n')
-})
-
-test('identical TeX produces zero changes without launching latexdiff', async () => {
-  const tex = '\\documentclass{article}\n\\begin{document}\nIdentical text.\n\\end{document}'
-  assert.deepEqual(await _latexdiffFullFiles(tex, tex), { addTexts: [], delTexts: [] })
-})
-
-test('standalone layout, title and float edits map only their authored text', async t => {
-  try { execFileSync('latexdiff', ['--version'], { stdio: 'ignore' }) }
-  catch (error) {
-    if (error.code !== 'ENOENT') throw error
-    t.skip('requires latexdiff')
-    return
-  }
-  const recent = '\\documentclass{article}\n\\begin{document}\n\\title{Coastal survey}\nSome text.\n\\end{document}\n'
-  const current = recent.replace('Some text.', '\\clearpage\n\\null\n\\newpage\nSome text.')
-  assert.deepEqual(await _latexdiffFullFiles(recent, current, true), { addedSpans: [], deletedSpans: [] })
-  const older = recent.replace('Coastal survey', 'Northern Coastal survey')
-  assert.deepEqual(await _latexdiffFullFiles(older, current, true), {
-    addedSpans: [], deletedSpans: [{ lineNum: 3, colStart: 7, colEnd: 15 }],
-  })
-  const caption = recent.replace('Some text.', '\\begin{figure}\n\\caption{A wide map.}\n\\end{figure}')
-  assert.deepEqual(await _latexdiffFullFiles(caption, caption.replace('wide', 'narrow'), true), {
-    addedSpans: [{ lineNum: 5, colStart: 11, colEnd: 17 }],
-    deletedSpans: [{ lineNum: 5, colStart: 11, colEnd: 15 }],
-  })
-})
-
-test('ordered repeated multiline additions and deletions map to distinct original columns', () => {
-  for (const token of ['added', 'deleted']) {
-    const line = token + ' phrase'
-    const source = [line, line, ' second', line, '\tsecond'].join('\n')
-    const ranges = new Map([1, 2, 3, 4].map(i => [i, [[0, 4]]]))
-    const phrase = line + ' second'
-    const result = locateSemanticChanges([phrase, phrase], source, ranges)
-    assert.equal(result.mapped, 2)
-    assert.deepEqual(result.spans.map(span => [span.lineNum, span.colStart, span.colEnd]),
-      [[2, 0, line.length], [3, 0, 7], [4, 0, line.length], [5, 0, 7]])
-    assert.equal(locateSemanticChanges([phrase], source, ranges).unmatched.length, 1)
-  }
-})
-
-test('full latexdiff context identifies overlapping repeated phrases in each input', async t => {
-  try { execFileSync('latexdiff', ['--version'], { stdio: 'ignore' }) }
-  catch (error) {
-    if (error.code !== 'ENOENT') throw error
-    return t.skip('requires latexdiff')
-  }
-  const old = 'One: the red bead.\nTwo: the red bead.\nEnd: the red bead.'
-  const current = 'One: a blue bead and the red cube.\nTwo: the red cube.\nEnd: the red bead.'
-  assert.deepEqual(await compareRenderSources({}, old, current), {
-    deletedSpans: [{ lineNum: 1, colStart: 5, colEnd: 17 }, { lineNum: 2, colStart: 13, colEnd: 17 }],
-    addedSpans: [{ lineNum: 1, colStart: 5, colEnd: 33 }, { lineNum: 2, colStart: 13, colEnd: 17 }],
-  })
-})
-
-test('rewritten whitespace in multiline deletion markers maps to authored columns', async t => {
-  try { execFileSync('latexdiff', ['--version'], { stdio: 'ignore' }) }
-  catch (error) {
-    if (error.code !== 'ENOENT') throw error
-    return t.skip('requires latexdiff')
-  }
-  const old = 'The brass clamp: it closes.\nIn the lip, the seal slips.\nThe upper clasp: it opens.'
-  const current = 'No clamp.\nOn the lip the seal slips;\nthe upper clasp opens.'
-  assert.deepEqual(await compareRenderSources({}, old, current), {
-    deletedSpans: [
-      { lineNum: 1, colStart: 0, colEnd: 27 }, { lineNum: 2, colStart: 0, colEnd: 11 },
-      { lineNum: 2, colStart: 26, colEnd: 27 }, { lineNum: 3, colStart: 0, colEnd: 19 },
-    ],
-    addedSpans: [
-      { lineNum: 1, colStart: 0, colEnd: 9 }, { lineNum: 2, colStart: 0, colEnd: 10 },
-      { lineNum: 2, colStart: 25, colEnd: 26 }, { lineNum: 3, colStart: 0, colEnd: 15 },
-    ],
-  })
-})
-
-test('recovery requires complete ordered projections and changed tokens on both sides', async t => {
-  const bin = mkdtempSync(join(tmpdir(), 'tlda-marked-source-'))
-  const previous = process.env.PATH
-  process.env.PATH = `${bin}:${previous}`
-  t.after(() => { process.env.PATH = previous; rmSync(bin, { recursive: true, force: true }) })
-  const command = join(bin, 'latexdiff')
-  writeFileSync(command, '#!/usr/bin/env node\nprocess.stdout.write(require("fs").readFileSync(__dirname + "/marked"))\n')
-  chmodSync(command, 0o755)
-  const old = 'First left pin.\nNext left pin.\nFixed text.'
-  const current = 'First gold ring and blue tab.\nNext blue tab.\nFixed text.'
-  const mark = (side, value) => `\\DIF${side}begin \\DIF${side}{${value}}\\DIF${side}end `
-  // The deleted wrapper lost a space. Both the short and long markers also
-  // occur inside other changed phrases. The final line never changed.
-  const marked = 'First ' + mark('del', 'leftpin') + mark('add', 'gold ring and blue tab') + '.\nNext ' +
-    mark('del', 'left pin') + mark('add', 'blue tab') + '.\nFixed text.'
-  const compare = output => {
-    writeFileSync(join(bin, 'marked'), output)
-    return compareRenderSources({}, old, current)
-  }
-  assert.deepEqual(await compare(marked), {
-    deletedSpans: [{ lineNum: 1, colStart: 6, colEnd: 14 }, { lineNum: 2, colStart: 5, colEnd: 13 }],
-    addedSpans: [{ lineNum: 1, colStart: 6, colEnd: 28 }, { lineNum: 2, colStart: 5, colEnd: 13 }],
-  })
-  for (const [reason, output] of [
-    ['wrong deletion', marked.replace('leftpin', 'leftpeg')],
-    ['wrong addition', marked.replace('gold ring', 'gold link')],
-    ['missing trailing context', marked.replace('Fixed text.', '')],
-    ['different unmarked word boundary', marked.replace('Fixed text.', 'Fixedtext.')],
-    ['mismatched block', marked.replace('\\DIFdelend', '\\DIFaddend')],
-    ['unchanged source marked', marked.replace('Fixed text.', mark('del', 'Fixed') + mark('add', 'Fixed') + 'text.')],
-  ]) {
-    await assert.rejects(compare(output), err => err.coverage && /Exact source mapping incomplete/.test(err.message), reason)
-  }
-})
-
-test('math-only edits map on both sides and identical unchanged formulas stay clear', async t => {
-  try { execFileSync('latexdiff', ['--version'], { stdio: 'ignore' }) }
-  catch (error) {
-    if (error.code !== 'ENOENT') throw error
-    t.skip('requires latexdiff')
-    return
-  }
-  const before = 'Unchanged $x^2$ and $x^3$.\nHere $x^2$ ends.'
-  const after = 'Unchanged $x^2$ and $x^3$.\nHere $x^3$ ends.'
-  const span = { lineNum: 2, colStart: 5, colEnd: 10 }
-  assert.deepEqual(await _latexdiffFullFiles(before, after, true), {
-    addedSpans: [span], deletedSpans: [span],
-  })
-})
-
-test('whole-document comparison reuses exact source bytes only within one render and retries failures', async () => {
-  const render = {}
-  let calls = 0
-  const compare = async () => {
-    calls++
-    return { addedSpans: [], deletedSpans: [] }
-  }
-  await Promise.all([1, 2].map(() => compareRenderSources(render, 'old', 'recent', compare)))
-  await compareRenderSources(render, 'old', 'recent', compare)
-  assert.equal(calls, 1)
-  await compareRenderSources(render, 'old', 'changed', compare)
-  await compareRenderSources({}, 'old', 'recent', compare)
-  assert.equal(calls, 3)
-  await assert.rejects(compareRenderSources(render, 'older', 'recent', async () => { throw new Error('failed') }))
-  await compareRenderSources(render, 'older', 'recent', compare)
-  assert.equal(calls, 4)
 })

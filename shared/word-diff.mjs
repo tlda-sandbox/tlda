@@ -49,14 +49,21 @@ function myers(a, b, a0, a1, b0, b1, limit) {
   const max = Math.min(n + m, limit)
   const offset = max
   const v = new Int32Array(2 * max + 2)
+  // One bit for each step and diagonal: did the furthest path there arrive by
+  // adding a word (down) or by deleting one? Keeping the positions themselves
+  // took hundreds of megabytes on a long paper.
   const trace = []
   let found = -1
   for (let d = 0; d <= max; d++) {
-    trace.push(v.slice())
+    const down = new Uint8Array((d >> 3) + 1)
+    trace.push(down)
     for (let k = -d; k <= d; k += 2) {
       let x
-      if (k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])) x = v[offset + k + 1]
-      else x = v[offset + k - 1] + 1
+      if (k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])) {
+        x = v[offset + k + 1]
+        const at = (k + d) >> 1
+        down[at >> 3] |= 1 << (at & 7)
+      } else x = v[offset + k - 1] + 1
       let y = x - k
       while (x < n && y < m && a[a0 + x] === b[b0 + y]) { x++; y++ }
       v[offset + k] = x
@@ -65,22 +72,20 @@ function myers(a, b, a0, a1, b0, b1, limit) {
     if (found >= 0) break
   }
   if (found < 0) return null
-  // Walk the trace back to recover the matched diagonals.
-  const pairs = []
-  let x = n
-  let y = m
-  for (let d = found; d > 0; d--) {
-    const vPrev = trace[d]
-    const k = x - y
-    let prevK
-    if (k === -d || (k !== d && vPrev[offset + k - 1] < vPrev[offset + k + 1])) prevK = k + 1
-    else prevK = k - 1
-    const prevX = vPrev[offset + prevK]
-    const prevY = prevX - prevK
-    while (x > prevX && y > prevY) { x--; y--; pairs.push([a0 + x, b0 + y]) }
-    x = prevX
-    y = prevY
+  // The bits give the path back to the start; walking it forward from there
+  // recovers the matches, since each step runs as far as the words agree.
+  const steps = new Uint8Array(found + 1)
+  for (let d = found, k = n - m; d > 0; d--) {
+    const at = (k + d) >> 1
+    steps[d] = (trace[d][at >> 3] >> (at & 7)) & 1
+    k += steps[d] ? 1 : -1
   }
-  while (x > 0 && y > 0) { x--; y--; pairs.push([a0 + x, b0 + y]) }
-  return pairs.reverse()
+  const pairs = []
+  let x = 0
+  let y = 0
+  for (let d = 0; d <= found; d++) {
+    if (d) { if (steps[d]) y++; else x++ }
+    while (x < n && y < m && a[a0 + x] === b[b0 + y]) { pairs.push([a0 + x, b0 + y]); x++; y++ }
+  }
+  return pairs
 }

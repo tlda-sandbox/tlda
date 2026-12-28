@@ -17,8 +17,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { DiffPagePrompt } from '../historyPageProof'
-import type { UnverifiedChange } from '../hooks/useWholeDocumentDiff'
+import type { PanePage } from '../historyPageProof'
 import type { ShadowVersion } from '../historyStore'
 import { namesOf, placeAmong, stepFrom, type VersionHistory } from '../historyVersions'
 import { VersionLabel } from './VersionLabel'
@@ -68,8 +67,8 @@ interface Props {
   wholeDocumentDiffLoading?: boolean
   wholeDocumentDiffError?: string | null
   wholeDocumentDiffProgress?: string
-  wholeDocumentDiffPending?: DiffPagePrompt | null
-  wholeDocumentDiffUnverified?: readonly UnverifiedChange[]
+  wholeDocumentDiffPending?: PanePage | null
+  wholeDocumentDiffNotes?: readonly string[]
   onToggleEditBridge?: () => void
   bridgeVisible?: boolean
   bridgeLoading?: boolean
@@ -93,7 +92,7 @@ interface Props {
 export function ShadowHistoryOverlay({
   history, historyError, tagsError, stops, namedOnly, onNamedOnly, onNameVersion, onUnnameVersion,
   activeVersion: shownVersion, loading: loadingShown, layoutError: errorShown, onPick: show, onClose, onRealign, changelog,
-  onToggleWholeDocumentDiff, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffUnverified,
+  onToggleWholeDocumentDiff, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffNotes,
   wholeDocumentDiffProgress,
   onToggleEditBridge, bridgeVisible, bridgeLoading, bridgeError, bridgeBuildCount,
   sourceRevisions, sourceRevisionsError, onSelectSourceRevision,
@@ -191,24 +190,17 @@ export function ShadowHistoryOverlay({
       )}
       {wholeDocumentDiffPending && !wholeDocumentDiffError && (
         <div role="status" className="shadow-history-error">
-          Scroll to page {wholeDocumentDiffPending.page} in the {wholeDocumentDiffPending.pane} column
-          {wholeDocumentDiffPending.action === 'verify'
-            ? ' to check the comparison. You can visit the two columns separately.'
-            : ' to see the verified change.'}
+          Scroll to page {wholeDocumentDiffPending.page} in the {wholeDocumentDiffPending.pane === 'current' ? 'current' : 'old'} column to see a change.
         </div>
       )}
-      {wholeDocumentDiffUnverified && wholeDocumentDiffUnverified.length > 0 && !wholeDocumentDiffError && (
-        <details className="shadow-history-error">
-          <summary>{wholeDocumentDiffUnverified.length} changed {wholeDocumentDiffUnverified.length === 1 ? 'passage is' : 'passages are'} unverified and not marked</summary>
-          <ul>
-            {wholeDocumentDiffUnverified.map(change => (
-              <li key={`${change.pane}:${change.file}:${change.line}:${change.text}`}>
-                {change.pane === 'current' ? 'Current' : 'Old'} {change.file}:{change.line}{change.pages.length ? `, page ${change.pages.join('–')}` : ''} ({change.reason})
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      {wholeDocumentDiffNotes && wholeDocumentDiffNotes.length > 0 && !wholeDocumentDiffError && (wholeDocumentDiffNotes.length === 1
+        ? <div role="status" className="shadow-history-error">{wholeDocumentDiffNotes[0]}</div>
+        : (
+          <details className="shadow-history-error">
+            <summary>{wholeDocumentDiffNotes.length} things the highlights don’t show</summary>
+            <ul>{wholeDocumentDiffNotes.map(note => <li key={note}>{note}</li>)}</ul>
+          </details>
+        ))}
       {/* Scrubber bar */}
       <div className="shadow-scrubber-bar">
         {/* An overnight run is as many steps as the agent made builds, so the
