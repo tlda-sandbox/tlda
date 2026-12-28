@@ -69,6 +69,11 @@ test('prose forms: events, ranges, tasks, agents, versions, files, skills and pl
   ]) assert.ok(out.includes(attr), attr)
 })
 
+test('a version named with its project is one even when its hash is all digits', () => {
+  assert.match(deref('<p>see homework-07@7413598.</p>'), /data-commit-ref="homework-07@7413598"/)
+  assert.doesNotMatch(deref('<p>call 7413598 or @7413598</p>'), /ref-chip/)
+})
+
 test('look-alikes are left alone', () => {
   for (const text of ['color #aaaaaa', 'on 2026-11-14', 'id e221dfaa-a619-4ff7', 'deadbeef', 'fleet:nobody-known', 'Skip said', 'import \'./a.mjs\'']) {
     assert.equal(deref(`<p>${text}</p>`), `<p>${text}</p>`, text)

@@ -286,7 +286,7 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
       const at = await page.evaluate(whereWords, { words: CHANGED.above[1] }), { bar } = await look()
       if (!at) return ['the changed word wasn’t on the page']
       const from = await page.evaluate(({ top, bottom }) => { const editor = window.__tldraw_editor__; return { top: editor.pageToScreen({ x: 0, y: top }).y, bottom: editor.pageToScreen({ x: 0, y: bottom }).y } }, at)
-      await page.evaluate(() => window.__tldraw_editor__.setCurrentTool('highlight'))
+      await page.evaluate(() => { window.__tldraw_editor__.setCurrentTool('highlight') })
       const x = bar.x - 8
       await page.mouse.move(x, from.top - 6); await page.mouse.down()
       for (let i = 1; i <= 10; i++) { await page.mouse.move(x + i % 3, from.top - 6 + (from.bottom - from.top + 12) * i / 10); await sleep(25) }
@@ -294,7 +294,7 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
       const stroke = await page.evaluate(() => { const editor = window.__tldraw_editor__; editor.setCurrentTool('select'); return editor.getCurrentPageShapes().filter(shape => shape.type === 'highlight' && !shape.meta?.diffTrigger).at(-1)?.id })
       if (!stroke) return ['the stroke wasn’t drawn']
       const problems = await compared([CHANGED.above], stroke)
-      await page.evaluate(id => window.__tldraw_editor__.deleteShapes([id]), stroke)
+      await page.evaluate(id => { window.__tldraw_editor__.deleteShapes([id]) }, stroke)
       if (!await until(async () => !(await page.evaluate(comparisonMarks)).length, 5000)) problems.push('erasing the stroke left its marks behind')
       return problems
     })
