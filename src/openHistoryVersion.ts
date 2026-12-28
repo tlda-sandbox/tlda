@@ -6,11 +6,16 @@ import { TARGET_WIDTH } from './layoutConstants'
 import { beginJump } from './canvasJump'
 import { recordPlaceDeparture } from './placeStack'
 
-type AppWindow = Window & { __tldaCameraRestoredAt?: number; __tldraw_editor__?: Editor; __shadowScrubVersion?: (version: ShadowVersion | null) => void }
+type AppWindow = Window & { __tldaCameraRestoredAt?: number; __tldaPhoneCameraSettlingUntil?: number; __tldaPhoneCameraReadyAt?: number; __tldraw_editor__?: Editor; __shadowScrubVersion?: (version: ShadowVersion | null) => void }
 
-const showOnCanvas = (message: string) => {
-  const editor = (window as AppWindow).__tldraw_editor__
-  if (editor) void import('./document-pages/navigateToast').then(({ showNavigateToast }) => showNavigateToast(editor, 'shape:none' as TLShapeId, message))
+/** Waits for the canvas: in a tab just opened there may be nowhere to show it yet. */
+async function showOnCanvas(message: string) {
+  const { showNavigateToast } = await import('./document-pages/navigateToast')
+  for (let i = 0; i < 600; i++) {
+    const { __tldraw_editor__: editor, __tldaCameraRestoredAt: restored } = window as AppWindow
+    if (editor && restored) { showNavigateToast(editor, 'shape:none' as TLShapeId, message); return }
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
 }
 
 let latest = 0
@@ -22,8 +27,11 @@ let latest = 0
  */
 async function bringIntoView({ hash }: ShadowVersion) {
   const handle = () => (window as AppWindow).__tldraw_editor__?.getCurrentPageShapes().find(shape => shape.id === `shape:shadow-col-handle-${hash.slice(0, 7)}`)
-  // In a tab just opened, the view goes where it was left before it is this one's to move.
-  const ready = () => handle() && (window as AppWindow).__tldaCameraRestoredAt
+  // In a tab just opened, the view first goes where it was left, and a phone fits the page to it.
+  const ready = () => {
+    const { __tldaCameraRestoredAt: restored, __tldaPhoneCameraSettlingUntil: fitting, __tldaPhoneCameraReadyAt: fitted } = window as AppWindow
+    return handle() && restored && (!fitting || fitted)
+  }
   for (let i = 0; i < 200 && !ready(); i++) await new Promise(resolve => setTimeout(resolve, 50))
   const beside = handle(), editor = (window as AppWindow).__tldraw_editor__
   if (!editor || !beside) return
@@ -40,7 +48,7 @@ async function bringIntoView({ hash }: ShadowVersion) {
  * the start of its hash or a Git tag, where it can be seen. One that can't be
  * found says so. `stay` leaves the view alone.
  */
-export function openHistoryVersion(project: string, { history, historyTime }: { history: string | null; historyTime?: number | null }, showError: (message: string) => void = showOnCanvas, { stay = false } = {}) {
+export function openHistoryVersion(project: string, { history, historyTime }: { history: string | null; historyTime?: number | null }, showError: (message: string) => unknown = showOnCanvas, { stay = false } = {}) {
   if (!history) return
   const mine = ++latest
   // An old link has the time beside the whole hash, and needs no lookup.
