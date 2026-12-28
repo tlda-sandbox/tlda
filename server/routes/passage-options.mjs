@@ -31,27 +31,66 @@ async function comparisonRefs(req) {
   if (!send) return []
   try {
     const { tags } = await send(name, 'project-git-remote', { operation: 'checkout-tags' })
-    return (await versionsOfTags(name, tags)).filter(tag => tag.hash)
+    // Match History (src/historyVersions.ts): only annotated milestone tags
+    // appear automatically in Edits; lightweight backup/scratch tags stay out
+    // unless explicitly opened in a Whole version column.
+    return (await versionsOfTags(name, tags)).filter(tag => tag.hash && tag.named)
   } catch (e) {
     if (e.code === 'NO_CHECKOUT') return []
     throw problem(503, 'Could not read checkout tags for ' + name + ': ' + e.message)
   }
 }
 
-async function readVersions(name, file, refs) {
-  const versions = []
-  for (const { hash, name: tag } of refs) {
+// Historical Git commits are immutable, so memoize `(storeProject, hash, file)`
+// text reads across Edits refreshes and fetch uncached versions in parallel.
+const VERSION_CACHE_MAX = 512
+const versionFileCache = new Map()
+
+function cacheVersionFile(key, value) {
+  if (versionFileCache.has(key)) versionFileCache.delete(key)
+  versionFileCache.set(key, value)
+  if (versionFileCache.size > VERSION_CACHE_MAX) {
+    versionFileCache.delete(versionFileCache.keys().next().value)
+  }
+}
+
+async function readOneVersion(name, file, hash) {
+  const key = `${outputDir(name)}\0${hash}\0${file}`
+  const hit = versionFileCache.get(key)
+  if (hit) return hit
+  const work = (async () => {
     try {
       const { repoDir, input, revision, timestamp } = await historicalRenderInput(name, hash)
       const { stdout: text } = await run('git', ['show', input + ':' + file], {
         cwd: repoDir, encoding: 'utf8', timeout: 10000, maxBuffer: 20 * 1024 * 1024,
       })
-      const short = revision.slice(0, 7), date = new Date(timestamp).toISOString()
-      versions.push({ name: tag ? tag + ' · ' + short : short + ' · ' + date.slice(0, 10), hash: revision, date, text })
+      return { revision, date: new Date(timestamp).toISOString(), text }
     } catch (error) {
       // An unresolvable ref or a file which did not exist has no selectable text.
       if (!error.message.startsWith('No version ') && !/does not exist|exists on disk, but not in/.test(error.message)) throw error
+      return null
     }
+  })()
+  cacheVersionFile(key, work)
+  work.catch(() => { if (versionFileCache.get(key) === work) versionFileCache.delete(key) })
+  return work
+}
+
+async function readVersions(name, file, refs) {
+  const versions = []
+  const CONCURRENCY = 6
+  const fetched = new Array(refs.length)
+  for (let i = 0; i < refs.length; i += CONCURRENCY) {
+    const slice = refs.slice(i, i + CONCURRENCY)
+    const results = await Promise.all(slice.map(({ hash }) => readOneVersion(name, file, hash)))
+    results.forEach((value, k) => { fetched[i + k] = value })
+  }
+  for (let i = 0; i < refs.length; i++) {
+    const found = fetched[i]
+    if (!found) continue
+    const tag = refs[i].name
+    const short = found.revision.slice(0, 7)
+    versions.push({ name: tag ? tag + ' · ' + short : short + ' · ' + found.date.slice(0, 10), hash: found.revision, date: found.date, text: found.text })
   }
   return versions
 }

@@ -47,6 +47,7 @@ test('accepted Git source, history, rankings, critique, selection and undo', asy
     return revision
   }
   const original = 'See \\citep{fern}.\nWe water\nthe beans. See \\eqref{rain}.'
+  const backup = await commit(original.replace('We water\nthe beans.', 'We soak the beans.'))
   const old = await commit(original.replace('We water\nthe beans.', 'We plant seeds.'))
   const head = await commit(original)
   const accepted = async () => (await git.readRevisionFiles(await git.head(name), [file])).get(file).toString()
@@ -88,8 +89,15 @@ test('accepted Git source, history, rankings, critique, selection and undo', asy
   assert.deepEqual(slot.options.map(o => o.option_id), slot.ordered_option_ids)
   assert.equal(slot.options.find(o => o.option_id === version).source, 'We plant seeds.')
   assert.deepEqual((await call(root + '?file=pots.tex')).slots, [])
-  app.locals.sendProjectSourceDaemon = async () => ({ tags: [{ name: 'spring', commit: old, at: 1, changes: {} }] })
-  assert.equal((await call(root)).slots[0].options.find(o => o.option_id === version).label, 'spring · ' + old.slice(0, 7))
+  app.locals.sendProjectSourceDaemon = async () => ({
+    tags: [
+      { name: 'pre-cleanup-backup', named: false, commit: backup, at: 1, changes: {} },
+      { name: 'spring', named: true, commit: old, at: 2, changes: {} },
+    ],
+  })
+  const byTag = (await call(root)).slots[0].options
+  assert.equal(byTag.find(o => o.option_id === version).label, 'spring · ' + old.slice(0, 7))
+  assert.equal(byTag.find(o => o.option_id === 'ver:' + backup.slice(0, 7)), undefined, 'lightweight backup tags stay out of default Edits')
   const route = root + '/' + slot_id
   const vote = { voter_id: 'fleet:ben', voter_name: 'ben', ranking: [option_id, 'live'] }
   for (const ranking of [['other'], ['ver:0000000'], ['live', 'live'], []]) await call(route + '/rank', { ...vote, ranking }, 400)
