@@ -150,9 +150,10 @@ function OptionCard({ slot, option, live, state, onUse }: { slot: PassageSlot; o
   const ranked = rankedBy(option), notes = rankNotes(option)
   const whyHtml = useMemo(() => (option.why ? inline(option.why) : ''), [option.why])
   return (
-    <div className="edits-col__option" data-option-id={option.option_id}>
+    <div className={option.superseded_by ? 'edits-col__option edits-col__option--superseded' : 'edits-col__option'} data-option-id={option.option_id}>
       <div className="edits-col__header">
         <span className="edits-col__label">{option.is_live ? 'In paper now' : option.label}</span>
+        {option.superseded_by && <span className="edits-col__note">earlier draft</span>}
         {ranked && <span className="edits-col__ranked" title={notes || undefined}>{ranked}</span>}
         {!option.is_live && <UseButton option={option} state={state} onUse={onUse} />}
       </div>
@@ -205,8 +206,10 @@ interface SlotViewProps {
 }
 
 function SlotView({ projectName, slot, open, updates, onToggle, onShowUpdates, onApplied, onFocus }: SlotViewProps) {
-  const { live, others } = splitOptions(slot)
+  const { live, others, superseded } = splitOptions(slot)
   const { states, apply } = useUseThis(projectName, slot, onApplied)
+  const [showEarlier, setShowEarlier] = useState(false)
+  useEffect(() => { if (!open) setShowEarlier(false) }, [open])
   const events = { onPointerEnter: () => onFocus(true), onPointerLeave: () => onFocus(false) }
 
   if (!open && isSimple(slot)) {
@@ -242,6 +245,21 @@ function SlotView({ projectName, slot, open, updates, onToggle, onShowUpdates, o
         {shown.length} options{slot.top_attribution ? ` · ${slot.top_attribution}` : ''}
       </button>
       {shown.map(option => <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} onUse={apply} />)}
+      {superseded.length > 0 && (
+        <div className="edits-col__earlier">
+          <button
+            type="button"
+            className="edits-col__earlier-toggle"
+            aria-expanded={showEarlier}
+            onClick={() => setShowEarlier(v => !v)}
+          >
+            {showEarlier ? 'Hide' : 'Show'} {superseded.length} earlier {superseded.length === 1 ? 'draft' : 'drafts'}
+          </button>
+          {showEarlier && superseded.map(option => (
+            <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} onUse={apply} />
+          ))}
+        </div>
+      )}
       <Critique projectName={projectName} slot={slot} />
       {updates > 0 && <button type="button" className="edits-col__updates" onClick={onShowUpdates}>+{updates} new {updates === 1 ? 'update' : 'updates'} — Show</button>}
     </div>
@@ -319,8 +337,9 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   const refetch = useCallback(async () => {
     const mine = ++generation.current
     try {
-      const query = versions ? `?versions=${encodeURIComponent(versions)}` : ''
-      const options = await readJson<PassageOptionsResponse>(await fetch(api(projectName, `/passage-options${query}`)), 'Reading the edits')
+      const params = new URLSearchParams({ includeSuperseded: '1' })
+      if (versions) params.set('versions', versions)
+      const options = await readJson<PassageOptionsResponse>(await fetch(api(projectName, `/passage-options?${params}`)), 'Reading the edits')
       if (mine !== generation.current) return
       const found = Array.isArray(options?.slots) ? options.slots : []
       setSlots(found)
