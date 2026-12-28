@@ -22,10 +22,14 @@ test('one older version beside the paper reads as one line; a proposal or two ve
   assert.equal(isSimple(slot([live, option('v1', { kind: 'version' }), option('v2', { kind: 'version' })])), false)
 })
 
-test("a writer's superseded draft is not shown among the options", () => {
-  const { live: found, others } = splitOptions(slot([option('p1', { superseded_by: 'p2' }), live, option('p2')]))
+test("a writer's superseded drafts stay separate from active options and drop once their text is active", () => {
+  const { live: found, others, superseded } = splitOptions(slot([option('p1', { superseded_by: 'p2' }), live, option('p2')]))
   assert.equal(found?.option_id, 'live')
   assert.deepEqual(others.map(o => o.option_id), ['p2'])
+  assert.deepEqual(superseded.map(o => o.option_id), ['p1'])
+  const sameAsLive = splitOptions(slot([option('p1', { source: live.source, superseded_by: 'p2' }), live, option('p2')]))
+  assert.deepEqual(sameAsLive.superseded, [])
+  assert.equal(isSimple(slot([live, option('v1', { kind: 'version' }), option('p1', { superseded_by: 'p2' })])), false)
 })
 
 test('who ranked an option is read off the votes, and nothing is said without votes', () => {

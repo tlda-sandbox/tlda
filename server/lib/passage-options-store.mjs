@@ -90,8 +90,9 @@ export function registerOption(slots, text, revision, input, applying = false) {
   let option = applying && slot.options.find(o => !o.superseded_by && o.source === source)
   if (!option) option = append(edited ? 'applied' : 'proposal', source)
   if (!edited) {
+    const ranked = new Set(Object.values(slot.rankings).flatMap(v => v.ranking))
     for (const old of slot.options) {
-      if (old !== option && old.kind === 'proposal' && old.author === author && !old.starred && !old.superseded_by) {
+      if (old !== option && old.kind === 'proposal' && old.author === author && !old.starred && !old.superseded_by && !ranked.has(old.option_id)) {
         old.superseded_by = option.option_id
       }
     }
@@ -110,20 +111,27 @@ export function recordRanking(slot, { voter_id, voter_name, ranking, note = '' }
   slot.rankings = { ...slot.rankings, [voter_id]: { voter_id, voter_name, ranking, note, updated_at: slot.updated_at } }
 }
 
-// Partial Borda. An unlisted option gets zero. A single pick gets one point.
+// Partial Borda over active options; superseded drafts follow newest-first and
+// hidden/superseded-only votes never drive top_attribution.
 export function aggregate(options, rankings) {
-  const points = new Map(options.map(o => [o.option_id, 0]))
+  const active = options.filter(o => !o.superseded_by)
+  const superseded = options.filter(o => o.superseded_by)
+  const points = new Map(active.map(o => [o.option_id, 0]))
   for (const vote of rankings) {
     vote.ranking.forEach((id, i) => {
       if (points.has(id)) points.set(id, points.get(id) + vote.ranking.length - i)
     })
   }
-  const ordered = [...options].reverse().sort((a, b) =>
+  const orderedActive = [...active].reverse().sort((a, b) =>
     points.get(b.option_id) - points.get(a.option_id) || Number(b.is_live) - Number(a.is_live)
     || b.created_at.localeCompare(a.created_at))
+  const orderedSuperseded = [...superseded].reverse().sort((a, b) => b.created_at.localeCompare(a.created_at))
+  const ordered = [...orderedActive, ...orderedSuperseded]
   const ordered_option_ids = ordered.map(o => o.option_id)
-  const first = rankings.filter(v => v.ranking[0] === ordered_option_ids[0]).map(v => v.voter_name)
-  const top_attribution = first.length ? '#1 by ' + first.join(', ') : rankings.length ? 'Ranked by ' + rankings.map(v => v.voter_name).join(', ') : ''
+  const activeRankings = rankings.filter(v => v.ranking.some(id => points.has(id)))
+  const first = activeRankings.filter(v => v.ranking[0] === ordered_option_ids[0]).map(v => v.voter_name)
+  const top_attribution = first.length ? '#1 by ' + first.join(', ')
+    : activeRankings.length ? 'Ranked by ' + activeRankings.map(v => v.voter_name).join(', ') : ''
   return { options: ordered, ordered_option_ids, top_attribution }
 }
 

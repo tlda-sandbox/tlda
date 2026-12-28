@@ -127,3 +127,89 @@ test('accepted Git source, history, rankings, critique, selection and undo', asy
   await commit('Changed elsewhere.')
   assert.equal((await call(root + '?versions=')).slots[0].stale, true)
 })
+
+test('ranked earlier wording stays visible and retains #1 attribution across B2, apply, and undo; unranked earlier drafts remain recoverable', async t => {
+  const name = 'earlier-wording', file = 'beds.tex'
+  const dir = await mkdtemp(join(tmpdir(), 'passage-options-earlier-'))
+  await initProjectStore(dir)
+  const app = express()
+  app.use(express.json())
+  app.use('/api/projects', routes)
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise(resolve => server.once('listening', resolve))
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    await closeProjectStore()
+    await rm(dir, { recursive: true, force: true })
+  })
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/projects'
+  async function call(path, data, status = 200) {
+    const r = await fetch(base + (path ? '/' + name + path : ''), data && {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    })
+    const body = await r.json()
+    assert.equal(r.status, status, JSON.stringify(body))
+    return body
+  }
+  await call('', { name, documentRoots: [file] }, 201)
+  const git = await (await sourceLifecycleStore(name)).gitRepository()
+  const commit = async content => {
+    const parent = await git.head(name)
+    const revision = await git.acceptRevision({ project: name, parent, files: [{ path: file, content }] })
+    await git.advanceHead(name, revision, parent)
+    return revision
+  }
+  const original = 'Lead. We water the beans at dawn. Tail.\n'
+  await commit(original)
+  const accepted = async () => (await git.readRevisionFiles(await git.head(name), [file])).get(file).toString()
+  app.locals.sourceRoomDaemon = {
+    async submitFiles(project, { files, expectedRevision }) {
+      assert.equal(project, name)
+      assert.equal(expectedRevision, await git.head(name))
+      return { status: 202, body: { ok: true, revision: await commit(files[0].content) } }
+    },
+  }
+  const root = '/passage-options'
+  const P0 = 'We water the beans at dawn.'
+  const A1 = 'We soak the beans at sunrise.'
+  const B0 = 'We sprinkle the beans before breakfast.'
+  const B1 = 'We mist the beans when morning dew settles.'
+  const B2 = 'Fixed-hour irrigation is replaced by morning probe checks.'
+  const rA1 = await call(root, { file, before: P0, after: A1, edited: false, why: 'Direct.', author: 'fleet:ada', author_name: 'ada' })
+  const rB0 = await call(root, { file, before: P0, after: B0, edited: false, why: 'Draft zero.', author: 'fleet:ben', author_name: 'ben' })
+  const rB1 = await call(root, { file, before: P0, after: B1, edited: false, why: 'Highlights dew.', author: 'fleet:ben', author_name: 'ben' })
+  const slotId = rA1.slot_id
+  await call(root + '/' + slotId + '/rank', { voter_id: 'fleet:cal', voter_name: 'cal', ranking: [rB1.option_id] })
+  const rB2 = await call(root, { file, before: P0, after: B2, edited: false, why: 'Different framing.', author: 'fleet:ben', author_name: 'ben' })
+
+  const afterB2 = (await call(root + '?versions=&includeSuperseded=1')).slots[0]
+  assert.equal(afterB2.top_attribution, '#1 by cal')
+  assert.equal(afterB2.options[0].option_id, rB1.option_id)
+  assert.deepEqual(afterB2.options[0].rankings, [{ voter_id: 'fleet:cal', voter_name: 'cal', rank: 1, note: '' }])
+  assert.equal(afterB2.options.find(o => o.option_id === rB1.option_id).superseded_by, null)
+  assert.deepEqual(afterB2.options.find(o => o.option_id === rB2.option_id).rankings, [])
+  assert.equal(afterB2.options.find(o => o.option_id === rB0.option_id).superseded_by, rB1.option_id)
+
+  // Apply B1 -> exact bytes, live keeps #1 by cal; undo restores original with B1 still #1 by cal.
+  await call('/passage', { file, slot_id: slotId, option_id: rB1.option_id, passage: P0, next: B1 }, 202)
+  assert.equal(await accepted(), original.replace(P0, B1))
+  const appliedB1 = (await call(root + '?versions=&includeSuperseded=1')).slots[0]
+  assert.equal(appliedB1.top_attribution, '#1 by cal')
+  assert.equal(appliedB1.options[0].option_id, 'live')
+  assert.deepEqual(appliedB1.options[0].rankings, [{ voter_id: 'fleet:cal', voter_name: 'cal', rank: 1, note: '' }])
+  assert.deepEqual(appliedB1.options.find(o => o.option_id === rB2.option_id).rankings, [])
+  const prev = appliedB1.options.find(o => o.kind === 'previous')
+  await call('/passage', { file, slot_id: slotId, option_id: prev.option_id, passage: B1, next: P0 }, 202)
+  assert.equal(await accepted(), original)
+  const undone = (await call(root + '?versions=&includeSuperseded=1')).slots[0]
+  assert.equal(undone.top_attribution, '#1 by cal')
+  assert.equal(undone.options[0].option_id, rB1.option_id)
+
+  // Unranked superseded B0 stays recoverable via Use this and undoes byte-for-byte.
+  await call('/passage', { file, slot_id: slotId, option_id: rB0.option_id, passage: P0, next: B0 }, 202)
+  assert.equal(await accepted(), original.replace(P0, B0))
+  const appliedB0 = (await call(root + '?versions=&includeSuperseded=1')).slots[0]
+  const prevAfterB0 = appliedB0.options.find(o => o.kind === 'previous' && o.source === P0)
+  await call('/passage', { file, slot_id: slotId, option_id: prevAfterB0.option_id, passage: B0, next: P0 }, 202)
+  assert.equal(await accepted(), original)
+})
