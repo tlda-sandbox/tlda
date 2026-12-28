@@ -26,6 +26,7 @@ import { displayZoneOptions } from '../shared/display-time.mjs';
 import { loadServerConfig } from '../shared/config.mjs';
 import { formatViewingHint } from './viewing-hint.mjs';
 import { comparisonMessage, findPassage, passageSpan, placeInVersions, printedNames } from '../shared/compare-text.mjs';
+import { projectLinkHref } from '../shared/project-link.mjs';
 import { parseTimestamp } from './lib/parse-timestamp.mjs';
 import { missingLocalReferences, processMessageText } from '../shared/message-processing.mjs';
 import { announcePageTop, announcePageBottom } from '../shared/pagination-announce.mjs';
@@ -3743,8 +3744,9 @@ async function comparisonWithOpenVersions({ project, file, before, after, edited
     Promise.all(openVersions.map(ref => built(`history/shadow-${encodeURIComponent(ref.slice(0, 7))}/`, '.bbl', 'text'))).then(rows => rows.flat()), built('', '-theorem-map.json', 'json')]);
   const place = placeInVersions(current, range, versions, file);
   const caller = await passageCaller();
-  await passageRequest(project, '', { file, before, after, edited, why, base_revision: revision, author: caller.id, author_name: caller.name });
-  return comparisonMessage({ file, line: range.line, why, versions: place.versions, now: place.now, names: printedNames([...bibliographies, ...older], labelMaps),
+  const registered = await passageRequest(project, '', { file, before, after, edited, why, base_revision: revision, author: caller.id, author_name: caller.name });
+  const editsHref = projectLinkHref({ project, edits: registered?.slot_id || '1' });
+  return comparisonMessage({ file, line: range.line, why, versions: place.versions, now: place.now, names: printedNames([...bibliographies, ...older], labelMaps), editsHref,
     ...(edited ? {} : { option: [place.lead, after.trim(), place.tail].filter(Boolean).join(' ') }) });
 }
 

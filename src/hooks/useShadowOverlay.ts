@@ -26,7 +26,8 @@ import { readIdentityEpoch } from '../fleet/identity-epoch.mjs'
 // @ts-ignore — vanilla JS module
 import { hasSourceMapping } from '../../shared/document-formats.mjs'
 import { readProjectLink } from '../../shared/project-link.mjs'
-import { openHistoryVersion } from '../openHistoryVersion'
+import { openEditsColumn, openHistoryVersion } from '../openHistoryVersion'
+import { requestOpenEditsSlot } from '../columns/EditsColumnHost'
 import { isActiveColumnShape, usePageColumn } from './usePageColumn'
 import { deckAlignmentX, htmlAlignmentOffset } from '../htmlCompare'
 import type { PageColumnOptions } from './usePageColumn'
@@ -191,6 +192,18 @@ export function useShadowOverlay(
     const version = focused.version ?? others.find(s => s.version)?.version ?? timeBounds?.newest
     setSlots(prev => [...prev, { id, mode, version }])
     setFocus(id)
+  }
+
+  const openEdits = (slotId?: string | null) => {
+    const existing = slots.find(s => s.mode === 'edits')
+    const id = existing?.id ?? String(++nextColumn)
+    if (!existing) {
+      const version = focused?.version ?? others.find(s => s.version)?.version ?? timeBounds?.newest
+      setSlots(prev => [...prev, { id, mode: 'edits', version }])
+    }
+    setFocus(id)
+    if (slotId && slotId !== '1') requestOpenEditsSlot(projectName, slotId)
+    return id
   }
 
   // The wheel, a chat link and a citation all open a whole version, even
@@ -362,16 +375,19 @@ export function useShadowOverlay(
   useEffect(() => {
     if (initialHistoryHandledRef.current) return
     const link = readProjectLink(new URLSearchParams(window.location.search))
-    if (!link?.history) return
+    if (!link?.history && !link?.edits) return
     initialHistoryHandledRef.current = true
     // Reloaded, the tab stays where its reader had got to.
     const [opened] = window.performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
-    openHistoryVersion(projectName, link, undefined, { stay: !!opened && opened.type !== 'navigate' })
+    const stay = !!opened && opened.type !== 'navigate'
+    if (link.history) openHistoryVersion(projectName, link, undefined, { stay })
+    if (link.edits) openEditsColumn(projectName, link.edits, { stay })
   }, [projectName])
 
-  // Expose on window for VersionStamp.
+  // Expose on window for VersionStamp and chat links.
   // __shadowScrubVersion: accepts ShadowVersion | null (null = back to current)
   ;(window as any).__shadowScrubVersion = handleScrubVersion
+  ;(window as any).__openEditsColumn = openEdits
   // Legacy alias kept for compatibility
   ;(window as any).__shadowScrub = (idx: number) => {
     if (idx < 0) handleScrubVersion(null)
