@@ -437,12 +437,12 @@ function PhoneHighlighterButton() {
 
   const performSingleTap = useCallback(() => {
     if (mode === 'hand') {
-      // Switch to highlight with current color
-      activateSlot(colorIdx)
+      // Highlight in the current color, whichever tool the button is showing
+      activateSlot(colorIdxRef.current)
     } else {
       editor.setCurrentTool('hand')
     }
-  }, [editor, mode, colorIdx, activateSlot])
+  }, [editor, mode, activateSlot])
 
   const handleTap = useCallback(() => {
     const now = Date.now()
