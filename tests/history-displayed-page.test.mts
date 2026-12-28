@@ -28,6 +28,13 @@ test('verify the exact displayed bytes on each side and again immediately before
   await assert.rejects(verifyHistoryPage(editor,historical,pages,'fedcba9'),/Cannot verify/)
   rows.push({...old,id:'shape:col-9-shadow-0123456-p1' as TLShapeId})
   await assert.rejects(verifyHistoryPage(editor,historical,pages,version),/Cannot verify/)
+  const highlighted = new Promise<void>((resolve, reject) => {
+    const watcher = watchDiffPages(editor, pages, version, () => true, shapes => {
+      if (shapes.length) { watcher(); resolve() }
+    }, reject, '8')
+    watcher.add({ ...historical, shapes: changes('historical', 1).shapes })
+  })
+  await highlighted
   rows.pop()
   setSvgText(latest.id,'changed while another page was being checked')
   assert.throws(checkCurrent.check,/changed during comparison/)

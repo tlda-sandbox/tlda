@@ -11,7 +11,7 @@ import { useWorkshopEffects } from '../workshopEffects'
  * that occurred when all pages were created at once.
  */
 
-import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
+import { createElement, useLayoutEffect, useSyncExternalStore, useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import type { TLShapeId, Editor } from 'tldraw'
 import { useValue } from 'tldraw'
 import { fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchSourceRevisions, fetchVersionHistory, versionAtTime } from '../historyStore'
@@ -31,6 +31,9 @@ import { isActiveColumnShape, usePageColumn } from './usePageColumn'
 import { deckAlignmentX, htmlAlignmentOffset } from '../htmlCompare'
 import type { PageColumnOptions } from './usePageColumn'
 import { PAGE_GAP, PDF_HEIGHT, PDF_WIDTH, TARGET_WIDTH } from '../layoutConstants'
+
+import type { SideColumnMode, SideColumnSpec } from '../columns/types'
+import { hasActivePaperLean, isPaperLeanVisible, setPaperLeanVisible, subscribePaperLeanVisibility } from '../paperLeanVisibility'
 
 const OLD_PAGE_GAP = 48
 // A shadow DVI that is compiling finishes in seconds; one that cannot compile
@@ -98,6 +101,17 @@ export function compareColumnX(pages: SvgDocument['pages']): number {
   return firstPage.bounds.x + firstPage.bounds.width + OLD_PAGE_GAP
 }
 
+type ReturnPage = { project: string; target: string; page: number; finish: (id: TLShapeId | null) => void }
+type Slot = Pick<SideColumnSpec, 'id' | 'mode' | 'version'> & {
+  manualX?: number
+  manualY?: number
+  alignCounter?: number
+  taggedOnly?: boolean
+  returnPage?: ReturnPage
+  status?: { y: number; deckX: number | null; loading: boolean; error: string | null }
+}
+let nextColumn = 0
+
 export function useShadowOverlay(
   editorRef: React.MutableRefObject<Editor | null>,
   document: SvgDocument,
@@ -126,47 +140,76 @@ export function useShadowOverlay(
 ) {
   const workshopEffects = useWorkshopEffects()
   const [timeBounds, setTimeBounds] = useState<ShadowTimeBounds | null>(null)
-  // activeVersion: null = showing current (no shadow column)
-  const [activeVersion, setActiveVersion] = useState<ShadowVersion | null>(null)
-  // committedVersion: debounced — column only updates after drag settles
-  const [committedVersion, setCommittedVersion] = useState<ShadowVersion | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [visible, setVisible] = useState(false)
-  // Historical layout keyed by its owning project + version. Render exposes
-  // it only when it belongs to the committed version — a new hash therefore
-  // renders zero rows and no layout from its first render, not after an
-  // effect reset. (An effect reset alone cannot fix the stale first render,
-  // which already instantiated the column with the preceding counts.)
-  // A failed layout is a visible error, never a substitution.
-  const [shadowLayout, setShadowLayout] = useState<{
-    projectName: string
-    hash: string
-    totalPages: number
-    targets: { texBase: string; pages: number }[] | null
-    error: string | null
-  } | null>(null)
-  const layoutForRender =
-    shadowLayout &&
-    committedVersion &&
-    shadowLayout.projectName === projectName &&
-    shadowLayout.hash === committedVersion.hash
-      ? shadowLayout
-      : null
-  // No committed version: current-length rows (the column is hidden anyway).
-  // Committed but unmeasured: zero rows until this version's meta arrives.
-  const shadowTotalPages = layoutForRender?.totalPages ?? (committedVersion ? 0 : document.pages.length)
-  const shadowTargets = layoutForRender?.targets ?? null
-  const shadowLayoutError = layoutForRender?.error ?? null
-  // Y offset for the shadow column — aligned to viewport center on scrub
-  const [alignedYOffset, setShadowYOffset] = useState(0)
-  const [placement, setPlacement] = useState<{ project: string; x: number; y: number | null } | null>(null)
-  const manual = visible && placement?.project === projectName ? placement : null
-  useEffect(() => { if (!visible) setPlacement(null) }, [visible])
-  const rememberPlacement = useCallback((x: number, y: number) => {
-    setPlacement({ project: projectName, x: x - columnXOffset, y })
-  }, [projectName, columnXOffset])
-  const [deckColumnX, setDeckColumnX] = useState<number | null>(null)
-  const [alignmentError, setAlignmentError] = useState<string | null>(null)
+  const [slots, setSlots] = useState<Slot[]>([])
+  const [focus, setFocus] = useState<string | null>(null)
+  const hasLean = useSyncExternalStore(subscribePaperLeanVisibility, () => hasActivePaperLean(projectName))
+  const leanVisible = useSyncExternalStore(subscribePaperLeanVisibility, () => isPaperLeanVisible(projectName))
+  // Lean is already on the canvas. Give it a tab while comparing, without
+  // opening the history bar just because the document has Lean sections.
+  const lean = slots.find(slot => slot.mode === 'lean')
+  const others = slots.filter(slot => slot.mode !== 'lean')
+  const displayed: Slot[] = hasLean && leanVisible && slots.length
+    ? [...others, lean ?? { id: 'lean', mode: 'lean', version: timeBounds?.newest ?? others[0]?.version }]
+    : others
+  const focused = displayed.find(slot => slot.id === focus) ?? displayed[0]
+  const visible = !!focused
+  const activeVersion = focused?.mode === 'whole-version' ? focused.version ?? null : null
+  const taggedOnly = focused?.taggedOnly ?? false
+  useEffect(() => {
+    if (lean && (!hasLean || !leanVisible)) setSlots(prev => prev.filter(slot => slot.mode !== 'lean'))
+  }, [lean, hasLean, leanVisible])
+
+  const update = useCallback((id: string, changes: Partial<Slot>) => {
+    setSlots(prev => prev.map(slot => slot.id === id ? { ...slot, ...changes } : slot))
+  }, [])
+  const closeColumn = (id: string) => {
+    const closing = displayed.find(slot => slot.id === id)
+    if (closing?.mode === 'lean') setPaperLeanVisible(projectName, false)
+    const remaining = displayed.filter(slot => slot.id !== id && slots.includes(slot))
+    setSlots(remaining)
+    if (focused?.id === id) {
+      const index = displayed.findIndex(slot => slot.id === id)
+      setFocus((remaining[index] ?? remaining.at(-1))?.id ?? null)
+    }
+  }
+  const hide = () => { if (focused) closeColumn(focused.id) }
+  const setShadowTaggedOnly = (taggedOnly: boolean) => update(focused.id, { taggedOnly })
+  const realignShadow = () => update(focused.id, { manualY: undefined, alignCounter: (focused.alignCounter ?? 0) + 1 })
+  const switchMode = (mode: SideColumnMode) => {
+    if (!focused || mode === focused.mode || (mode === 'lean' && !hasLean)) return
+    if (focused.mode === 'lean' || mode === 'lean') setPaperLeanVisible(projectName, mode === 'lean')
+    // The section shapes and their local placement are unique to the paper.
+    const id = focused.id === 'lean' ? String(++nextColumn) : focused.id
+    const next = { ...focused, id, mode, status: undefined, returnPage: undefined }
+    const rest = slots.filter(s => mode !== 'lean' || s.mode !== 'lean')
+    setSlots(rest.some(s => s.id === next.id) ? rest.map(s => s.id === next.id ? next : s) : [...rest, next])
+    setFocus(next.id)
+  }
+  const addColumn = () => {
+    const id = String(++nextColumn)
+    const mode = focused.mode === 'whole-version' ? 'edits' : 'whole-version'
+    const version = focused.version ?? others.find(s => s.version)?.version ?? timeBounds?.newest
+    setSlots(prev => [...prev, { id, mode, version }])
+    setFocus(id)
+  }
+
+  // The wheel, a chat link and a citation all open a whole version, even
+  // when the tab the reader last touched holds edits or Lean.
+  const handleScrubVersion = (version: ShadowVersion | null, page?: ReturnPage) => {
+    if (page && page.project !== projectName) { page.finish(null); return }
+    if (!version) {
+      if (activeVersion) hide()
+      return
+    }
+    const selected = activeVersion ? focused : others.find(s => s.mode === 'whole-version' && s.version?.hash === version.hash)
+    const id = selected?.id ?? String(++nextColumn)
+    const slot: Slot = { id, mode: 'whole-version', version, returnPage: page }
+    setSlots(prev => selected ? prev.map(s => s.id === id
+      ? { ...s, ...slot, status: s.version?.hash === version.hash ? s.status : undefined }
+      : s) : [...prev, slot])
+    setFocus(id)
+    return id
+  }
   const isDeck = isDeckDocument(document.pages)
   // A deck's old column sits below the live deck, whose height changes as its
   // slides lay out. Follow the live shape's height rather than reading it once.
@@ -179,31 +222,9 @@ export function useShadowOverlay(
   // The bridge's room for cards, on top of the ordinary gap below a live deck.
   const deckBridgeExtraY = isDeck && deckBridgeGapY > DECK_COMPARE_GAP ? deckBridgeGapY - DECK_COMPARE_GAP : 0
   const deckYOffset = (liveDeckHeight ?? document.pages[0]?.bounds.height ?? 0) + DECK_COMPARE_GAP
-  const shadowYOffset = (isDeck ? deckYOffset : manual?.y ?? alignedYOffset) + deckBridgeExtraY
-  // Incrementing this re-runs the alignment effect without changing activeVersion
-  const [alignCounter, setAlignCounter] = useState(0)
   // Changelog dots are absent until event history is available through the
   // subscription/search boundary instead of direct server-loop JSONL reads.
   const [changelog] = useState<{ commits: ChangelogCommit[]; totalPages: number }>({ commits: [], totalPages: 0 })
-  // Ref so the alignment effect always reads the latest pages without re-triggering
-  const documentRef = useRef(document)
-  documentRef.current = document
-
-  // An HTML document compares page against page: each root's old render
-  // beside its current self. A deck uses its own rendered slide IDs.
-  const htmlPages = useMemo(() => {
-    const pages = document.pages
-    if (!pages.length) return null
-    const html = pages.every(p => /\.html?(?:[?#]|$)/i.test(String((p as any).src || '')))
-    if (!html) return null
-    const roots = pages
-      .map(p => ({ root: String((p as any).source?.file || ''), shapeId: String(p.shapeId) }))
-      .filter(p => p.root)
-    return roots.length ? roots : null
-  }, [document.pages])
-  const htmlPagesRef = useRef(htmlPages)
-  htmlPagesRef.current = htmlPages
-
   // Fetch time bounds on mount and after new builds
   const fetchBounds = useCallback(async () => {
     if (!workshopEffects) return null
@@ -219,7 +240,6 @@ export function useShadowOverlay(
   const [checkoutTags, setCheckoutTags] = useState<CheckoutTag[]>([])
   const [tagsError, setTagsError] = useState<string | null>(null)
   const [historyError, setHistoryError] = useState<string | null>(null)
-  const [taggedOnly, setTaggedOnly] = useState(false)
   useEffect(() => {
     if (!visible || !workshopEffects) return
     let cancelled = false
@@ -291,17 +311,166 @@ export function useShadowOverlay(
     return () => clearTimeout(timer)
   }, [])
 
-  const columnX = useMemo(
-    // A deck keeps its slide-by-slide x alignment while the bridge is open.
-    () => isDeck ? (deckColumnX ?? document.pages[0].bounds.x) : (manual?.x ?? compareColumnX(document.pages)) + columnXOffset,
-    [document.pages, columnXOffset, isDeck, deckColumnX, manual?.x],
-  )
+  const width = document.pages[0]?.bounds.width ?? TARGET_WIDTH
+  const firstX = compareColumnX(document.pages)
+  let nextX = firstX
+  const columns: SideColumnSpec[] = displayed.map((slot, index) => {
+    const below = isDeck && index === 0 && slot.mode === 'whole-version'
+    const x = below ? slot.manualX ?? slot.status?.deckX ?? document.pages[0].bounds.x
+      : (slot.manualX ?? nextX) + (slot.id === focused.id ? columnXOffset : 0)
+    const yOffset = slot.manualY ?? (below ? deckYOffset + deckBridgeExtraY : slot.status?.y ?? 0)
+    nextX = x + width + OLD_PAGE_GAP
+    return { id: slot.id, mode: slot.mode, version: slot.version, width, x, yOffset }
+  })
+  const selectedColumn = columns.find(c => c.id === focused?.id)
+  const columnX = selectedColumn?.x ?? firstX
+  const shadowYOffset = selectedColumn?.yOffset ?? 0
+  const dragColumn = (id: string, x: number, y: number) => {
+    const column = columns.find(c => c.id === id)
+    if (!column) return
+    const gap = !isDeck && focused.id === id ? columnXOffset : 0
+    update(id, { ...(column.x !== x && { manualX: x - gap }), manualY: y })
+  }
+  const refKey = columns.flatMap(c => c.mode === 'whole-version' && c.version ? [c.version.hash.slice(0, 7)] : []).join(',')
+  const openVersionRefs = useMemo(() => refKey ? refKey.split(',') : [], [refKey])
+  useLayoutEffect(() => {
+    const host = window as any
+    host.__tlda_compare_refs__ = openVersionRefs
+    host.__tlda_compare_ref__ = openVersionRefs[0] ?? null
+    return () => {
+      host.__tlda_compare_refs__ = []
+      host.__tlda_compare_ref__ = null
+    }
+  }, [openVersionRefs])
+
+  const wholeVersionHosts = columns.map((column, i) => column.mode === 'whole-version' && column.version
+    ? createElement(WholeVersionColumn, {
+        key: column.id, editorRef, document, projectName, editorMounted, column,
+        version: column.version, slot: displayed[i], update, dragColumn, isDeck: isDeck && i === 0,
+      })
+    : null)
+
+  const show = async () => {
+    const bounds = timeBounds ?? await fetchBounds()
+    if (!bounds) return
+    const version = await versionAtTime(projectName, bounds.newest.timestamp)
+    if (version) handleScrubVersion(version)
+  }
+  const toggle = () => visible ? hide() : show()
+
+  const initialHistoryHandledRef = useRef(false)
+  useEffect(() => {
+    if (initialHistoryHandledRef.current) return
+    const link = readProjectLink(new URLSearchParams(window.location.search))
+    if (!link?.history) return
+    initialHistoryHandledRef.current = true
+    // Reloaded, the tab stays where its reader had got to.
+    const [opened] = window.performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
+    openHistoryVersion(projectName, link, undefined, { stay: !!opened && opened.type !== 'navigate' })
+  }, [projectName])
+
+  // Expose on window for VersionStamp.
+  // __shadowScrubVersion: accepts ShadowVersion | null (null = back to current)
+  ;(window as any).__shadowScrubVersion = handleScrubVersion
+  // Legacy alias kept for compatibility
+  ;(window as any).__shadowScrub = (idx: number) => {
+    if (idx < 0) handleScrubVersion(null)
+  }
+
+  return {
+    shadowTimeBounds: timeBounds,
+    shadowActiveVersion: activeVersion,
+    shadowLoading: !!activeVersion && (focused.status?.loading ?? true),
+    shadowVisible: visible,
+    shadowColumnX: columnX,
+    shadowYOffset,
+    shadowLayoutError: focused?.status?.error ?? null,
+    wholeVersionHosts, columns, openVersionRefs, dragColumn, closeColumn,
+    focusedId: focused?.id, hasLean, focusColumn: setFocus, switchMode, addColumn,
+    shadowChangelog: changelog,
+    shadowSourceRevisions: sourceRevisions,
+    shadowSourceRevisionsError: sourceRevisionsError,
+    showShadowOverlay: show,
+    hideShadowOverlay: hide,
+    toggleShadowOverlay: toggle,
+    shadowHistory: history,
+    shadowHistoryError: historyError,
+    shadowTagsError: tagsError,
+    shadowStops: stops,
+    shadowTaggedOnly: taggedOnly,
+    setShadowTaggedOnly,
+    handleShadowScrubVersion: handleScrubVersion,
+    refreshShadowTimeBounds: fetchBounds,
+    realignShadow,
+  }
+}
+
+/** A mounted column keeps its measurements and alignment when another tab gets focus. */
+function WholeVersionColumn({
+  editorRef, document, projectName, editorMounted, column: spec, slot, version: committedVersion, update, dragColumn, isDeck,
+}: {
+  editorRef: React.MutableRefObject<Editor | null>
+  document: SvgDocument
+  projectName: string
+  editorMounted: number
+  column: SideColumnSpec
+  slot: Slot
+  version: ShadowVersion
+  update: (id: string, changes: Partial<Slot>) => void
+  dragColumn: (id: string, x: number, y: number) => void
+  isDeck: boolean
+}) {
+  const { id, x: columnX, yOffset: shadowYOffset } = spec
+  const { alignCounter, returnPage } = slot
+  const [alignedYOffset, setShadowYOffset] = useState(0)
+  // Historical layout keyed by its owning project + version. Render exposes
+  // it only when it belongs to the committed version — a new hash therefore
+  // renders zero rows and no layout from its first render, not after an
+  // effect reset. (An effect reset alone cannot fix the stale first render,
+  // which already instantiated the column with the preceding counts.)
+  // A failed layout is a visible error, never a substitution.
+  const [shadowLayout, setShadowLayout] = useState<{
+    projectName: string
+    hash: string
+    totalPages: number
+    targets: { texBase: string; pages: number }[] | null
+    error: string | null
+  } | null>(null)
+  const layoutForRender =
+    shadowLayout &&
+    shadowLayout.projectName === projectName &&
+    shadowLayout.hash === committedVersion.hash
+      ? shadowLayout
+      : null
+  // Committed but unmeasured: zero rows until this version's meta arrives.
+  const shadowTotalPages = layoutForRender?.totalPages ?? 0
+  const shadowTargets = layoutForRender?.targets ?? null
+  const shadowLayoutError = layoutForRender?.error ?? null
+  const [deckColumnX, setDeckColumnX] = useState<number | null>(null)
+  const [alignmentError, setAlignmentError] = useState<string | null>(null)
+  // Ref so the alignment effect always reads the latest pages without re-triggering
+  const documentRef = useRef(document)
+  documentRef.current = document
+
+  // An HTML document compares page against page: each root's old render
+  // beside its current self. A deck uses its own rendered slide IDs.
+  const htmlPages = useMemo(() => {
+    const pages = document.pages
+    if (!pages.length) return null
+    const html = pages.every(p => /\.html?(?:[?#]|$)/i.test(String((p as any).src || '')))
+    if (!html) return null
+    const roots = pages
+      .map(p => ({ root: String((p as any).source?.file || ''), shapeId: String(p.shapeId) }))
+      .filter(p => p.root)
+    return roots.length ? roots : null
+  }, [document.pages])
+  const htmlPagesRef = useRef(htmlPages)
+  htmlPagesRef.current = htmlPages
 
   // Fetch historical layout when committed version changes. Late responses
   // for a superseded version are ignored; the render gate above already
   // withholds stale measurements, so no reset is needed here.
   useEffect(() => {
-    if (!committedVersion) return
     // An HTML document's column is its pages, not measured PDF rows.
     if (htmlPagesRef.current) {
       setShadowLayout({ projectName, hash: committedVersion.hash, totalPages: htmlPagesRef.current.length, targets: null, error: null })
@@ -336,7 +505,7 @@ export function useShadowOverlay(
       },
     )
     return () => { cancelled = true }
-  }, [committedVersion?.hash, projectName, document.pages.length])
+  }, [committedVersion.hash, projectName, document.pages.length])
 
   const shadowYOffsetRef = useRef(0)
   shadowYOffsetRef.current = shadowYOffset
@@ -346,7 +515,7 @@ export function useShadowOverlay(
   // bounded like the SyncTeX retry.
   useEffect(() => {
     const pages = htmlPagesRef.current
-    if (!committedVersion || !editorRef.current || !pages) return
+    if (!editorRef.current || !pages) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | null = null
     let attemptsLeft = ALIGN_ATTEMPTS * 5
@@ -366,7 +535,7 @@ export function useShadowOverlay(
         const b = editor.getShapePageBounds(p.shapeId as TLShapeId)
         if (b && centerY >= b.y && centerY <= b.y + b.h) index = i
       })
-      const oldShape = editor.getCurrentPageShapes().find(s => new RegExp(`^shape:col-\\d+-shadow-${hash7}-p${index + 1}$`).test(s.id as string))
+      const oldShape = editor.getShape(`shape:col-${id}-shadow-${hash7}-p${index + 1}` as TLShapeId)
       if (isDeck && oldShape) {
         try {
           const x = deckAlignmentX(editor, pages[0].shapeId, oldShape.id, vp.x + vp.w / 2)
@@ -391,7 +560,7 @@ export function useShadowOverlay(
       cancelled = true
       if (timer) clearTimeout(timer)
     }
-  }, [committedVersion?.hash, projectName, alignCounter, isDeck, editorMounted])
+  }, [committedVersion.hash, projectName, alignCounter, isDeck, editorMounted])
 
   // Align shadow column Y to viewport center using SyncTeX label matching.
   // 1. Find the source line nearest to the viewport center in the current doc's lookup.
@@ -410,7 +579,7 @@ export function useShadowOverlay(
   // predicate the server gates the compile on, so the two cannot disagree
   // about which documents have one.
   useEffect(() => {
-    if (!committedVersion || !editorRef.current) { setShadowYOffset(0); return }
+    if (!editorRef.current) { setShadowYOffset(0); return }
     if (htmlPagesRef.current) return
     if (!hasSourceMapping({
       format: document.format,
@@ -504,7 +673,7 @@ export function useShadowOverlay(
       cancelled = true
       if (retryTimer) clearTimeout(retryTimer)
     }
-  }, [committedVersion?.hash, projectName, alignCounter, editorMounted, document.format, document.source?.format, document.source?.renderer])
+  }, [committedVersion.hash, projectName, alignCounter, editorMounted, document.format, document.source?.format, document.source?.renderer])
 
   // Re-evaluate the gate below when login, register, or device-ready
   // lands: identity lives in module state that resolves after mount, and
@@ -513,150 +682,40 @@ export function useShadowOverlay(
   const identityEpoch = useValue('shadow-identity-epoch', () => readIdentityEpoch(), [])
 
   const columnOptions: PageColumnOptions | null = useMemo(() => {
-    if (!committedVersion || !visible) return null
     if (!isDeviceReady()) return null
     const userId = getHumanId()
     const deviceId = getDeviceId()
     if (!userId || !deviceId) return null
-	    return {
-	      projectName,
-	      source: { type: 'shadow' as const, projectName, ref: committedVersion.hash, shadowTargets: shadowTargets ?? undefined },
-	      owner: { userId, deviceId },
-	      columnX,
-      totalPages: shadowTotalPages,
-      onDragPosition: !isDeck && !htmlPages ? rememberPlacement : undefined,
-      prefetch: 1,
-      opacity: 0.9,
-      yOffset: shadowYOffset,
+    return {
+      columnId: id, width: spec.width, projectName,
+      source: { type: 'shadow', projectName, ref: committedVersion.hash, shadowTargets: shadowTargets ?? undefined },
+      owner: { userId, deviceId },
+      columnX, totalPages: shadowTotalPages, yOffset: shadowYOffset,
+      onDragPosition: (x, y) => dragColumn(id, x, y),
+      prefetch: 1, opacity: 0.9,
       ...(htmlPages ? { htmlPages } : {}),
     }
-  }, [committedVersion?.hash, visible, projectName, columnX, shadowTotalPages, shadowTargets, shadowYOffset, identityEpoch, htmlPages, isDeck, rememberPlacement])
+  }, [id, spec.width, committedVersion.hash, projectName, columnX, shadowTotalPages, shadowTargets, shadowYOffset, identityEpoch, htmlPages, dragColumn])
 
   const column = usePageColumn(editorRef.current, columnOptions)
-  const [returnPage, setReturnPage] = useState<{
-    hash: string; project: string; target: string; page: number; finish: (id: TLShapeId | null) => void
-  } | null>(null)
+  const loading = !htmlPages && !layoutForRender
+  const error = shadowLayoutError ?? alignmentError
+  useLayoutEffect(() => {
+    update(id, { status: { y: alignedYOffset, deckX: deckColumnX, loading, error } })
+  }, [id, committedVersion.hash, alignedYOffset, deckColumnX, loading, error, update])
+
   const loadTargetPage = column?.loadTargetPage
   useEffect(() => {
-    if (!returnPage) return
-    if (!visible || committedVersion?.hash !== returnPage.hash || projectName !== returnPage.project) {
-      setReturnPage(null)
-      return
-    }
-    if (!layoutForRender) return
+    if (!returnPage || !layoutForRender || !loadTargetPage) return
     let current = true
-    const request = loadTargetPage && !layoutForRender.error
-      ? loadTargetPage(returnPage.target, returnPage.page) : Promise.resolve(null)
-    void request.then(id => {
+    const request = layoutForRender.error ? Promise.resolve(null) : loadTargetPage(returnPage.target, returnPage.page)
+    void request.then(pageId => {
       if (current) {
-        returnPage.finish(id)
-        setReturnPage(null)
+        returnPage.finish(pageId)
+        update(id, { returnPage: undefined })
       }
     })
     return () => { current = false }
-  }, [returnPage, layoutForRender, loadTargetPage, visible, committedVersion?.hash, projectName])
-
-  // Show the overlay — navigate to most recent historical build so slider is visible
-  const show = useCallback(async () => {
-    let bounds = timeBounds
-    if (!bounds) bounds = await fetchBounds()
-    if (!bounds) return
-    setVisible(true)
-    // Start at the newest build (one step back from "current")
-    const version = await versionAtTime(projectName, bounds.newest.timestamp)
-    if (version) {
-      setActiveVersion(version)
-      setCommittedVersion(version)
-    }
-  }, [timeBounds, fetchBounds, projectName])
-
-  // Hide the overlay
-  const hide = useCallback(() => {
-    setVisible(false)
-    setActiveVersion(null)
-    setCommittedVersion(null)
-  }, [])
-
-  const toggle = useCallback(() => {
-    if (visible) hide()
-    else show()
-  }, [visible, hide, show])
-
-  // Scrub handler — stable ref so the window-exposed function always has live setters.
-  // Debounces column creation to avoid destroy/create churn while dragging.
-  const settersRef = useRef({ setVisible, setActiveVersion, setCommittedVersion, setLoading })
-  settersRef.current = { setVisible, setActiveVersion, setCommittedVersion, setLoading }
-
-  // Handle scrub by known version object (from VersionStamp clicks)
-  const handleScrubVersion = useCallback((version: ShadowVersion | null, page?: {
-    project: string; target: string; page: number; finish: (id: TLShapeId | null) => void
-  }) => {
-    if (page && page.project !== projectName) { page.finish(null); return }
-    setReturnPage(version && page ? { ...page, hash: version.hash } : null)
-    const s = settersRef.current
-    if (!version) {
-      s.setVisible(false)
-      s.setActiveVersion(null)
-      s.setCommittedVersion(null)
-    } else {
-      s.setVisible(true)
-      s.setActiveVersion(version)
-      s.setCommittedVersion(version)
-    }
-  }, [projectName])
-
-  const initialHistoryHandledRef = useRef(false)
-  useEffect(() => {
-    if (initialHistoryHandledRef.current) return
-    const link = readProjectLink(new URLSearchParams(window.location.search))
-    if (!link?.history) return
-    initialHistoryHandledRef.current = true
-    // Reloaded, the tab stays where its reader had got to.
-    const [opened] = window.performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
-    openHistoryVersion(projectName, link, undefined, { stay: !!opened && opened.type !== 'navigate' })
-  }, [projectName])
-
-  // Re-run SyncTeX alignment on the current version without changing it.
-  const realignShadow = useCallback(() => {
-    setPlacement(prev => prev && { ...prev, y: null })
-    setAlignCounter(c => c + 1)
-  }, [])
-
-  // Expose on window for VersionStamp.
-  // __shadowScrubVersion: accepts ShadowVersion | null (null = back to current)
-  ;(window as any).__shadowScrubVersion = handleScrubVersion
-  // Legacy alias kept for compatibility
-  ;(window as any).__shadowScrub = (idx: number) => {
-    if (idx < 0) handleScrubVersion(null)
-  }
-
-  // A committed LaTeX version has zero pages in the column until its /meta
-  // layout arrives; expose that wait in shadowLoading so the scrubber never
-  // looks settled beside an empty column while historical targets compile.
-  const metaPending = Boolean(committedVersion && !htmlPages && !layoutForRender)
-
-  return {
-    shadowTimeBounds: timeBounds,
-    shadowActiveVersion: activeVersion,
-    shadowLoading: loading || metaPending,
-    shadowVisible: visible,
-    shadowColumnX: columnX,
-    shadowYOffset,
-    shadowLayoutError: shadowLayoutError ?? alignmentError,
-    shadowChangelog: changelog,
-    shadowSourceRevisions: sourceRevisions,
-    shadowSourceRevisionsError: sourceRevisionsError,
-    showShadowOverlay: show,
-    hideShadowOverlay: hide,
-    toggleShadowOverlay: toggle,
-    shadowHistory: history,
-    shadowHistoryError: historyError,
-    shadowTagsError: tagsError,
-    shadowStops: stops,
-    shadowTaggedOnly: taggedOnly,
-    setShadowTaggedOnly: setTaggedOnly,
-    handleShadowScrubVersion: handleScrubVersion,
-    refreshShadowTimeBounds: fetchBounds,
-    realignShadow,
-  }
+  }, [id, returnPage, layoutForRender, loadTargetPage, update])
+  return null
 }

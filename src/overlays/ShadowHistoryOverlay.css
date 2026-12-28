@@ -44,6 +44,33 @@
   font-family: var(--tl-font-sans, system-ui, sans-serif);
 }
 
+.shadow-column-modes,
+.shadow-column-tabs,
+.shadow-column-tab {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.shadow-column-tabs {
+  flex: 1 1 210px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.shadow-column-tab[data-focused="true"] {
+  background: rgba(148, 163, 184, 0.2);
+  border-radius: 4px;
+}
+.tl-theme__dark .shadow-column-tab[data-focused="true"] {
+  background: rgba(148, 163, 184, 0.25);
+}
+.shadow-column-modes {
+  flex: 1 0 auto;
+}
+.shadow-column-modes .shadow-scrubber-step {
+  margin-left: auto;
+}
+
 /* Open button — attached to the bottom bar, activates the scrubber */
 .shadow-scrubber-open-btn {
   position: fixed;

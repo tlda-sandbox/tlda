@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PanePage } from '../historyPageProof'
 import type { ShadowVersion } from '../historyStore'
+import type { SideColumnMode, SideColumnSpec } from '../columns/types'
 import { placeAmong, stepFrom, tagsOf, type VersionHistory } from '../historyVersions'
 import { VersionLabel } from './VersionLabel'
 import { SpaceTimeDots, type ChangelogCommit } from './SpaceTimeDots'
@@ -38,7 +39,16 @@ function formatTime(ts: number): string {
   return timeShort(ts)
 }
 
+const modes: Record<SideColumnMode, string> = { 'whole-version': 'Whole version', edits: 'Edits', lean: 'Lean' }
+
 interface Props {
+  columns: SideColumnSpec[]
+  focusedId: string
+  hasLean: boolean
+  onFocusColumn: (id: string) => void
+  onCloseColumn: (id: string) => void
+  onAddColumn: () => void
+  onSwitchMode: (mode: SideColumnMode) => void
   /** Every build and the checkout's Git tags; null until the builds arrive. */
   history: VersionHistory | null
   historyError?: string | null
@@ -88,6 +98,7 @@ interface Props {
 }
 
 export function ShadowHistoryOverlay({
+  columns, focusedId, hasLean, onFocusColumn, onCloseColumn, onAddColumn, onSwitchMode,
   history, historyError, tagsError, stops, taggedOnly, onTaggedOnly,
   activeVersion: shownVersion, loading: loadingShown, layoutError: errorShown, onPick: show, onClose, onRealign, changelog,
   onToggleWholeDocumentDiff, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffNotes,
@@ -99,8 +110,9 @@ export function ShadowHistoryOverlay({
   // slider or the step buttons settle, so passing a hundred builds doesn't
   // update everything a hundred times.
   const [passing, setPassing] = useState<ShadowVersion | null>(null)
+  const mode = columns.find(c => c.id === focusedId)!.mode
   const settling = useRef<ReturnType<typeof setTimeout>>(undefined)
-  useEffect(() => { clearTimeout(settling.current); setPassing(null) }, [shownVersion])
+  useEffect(() => { clearTimeout(settling.current); setPassing(null) }, [shownVersion, mode])
   useEffect(() => () => clearTimeout(settling.current), [])
   const onPick = useCallback((version: ShadowVersion) => {
     clearTimeout(settling.current)
@@ -127,8 +139,7 @@ export function ShadowHistoryOverlay({
   const what = taggedOnly ? 'tagged version' : 'build'
   const tags = tagsOf(history, activeVersion?.hash)
 
-  // All hooks above — hide via CSS instead of returning null (keeps hooks stable)
-  const isHidden = isCurrent
+  const whole = mode === 'whole-version'
   const comparing = wholeDocumentDiffVisible && !wholeDocumentDiffError
 
   let labelText: React.ReactNode
@@ -169,10 +180,8 @@ export function ShadowHistoryOverlay({
   }, [sourceRevisions, onSelectSourceRevision])
 
   return (
-    <div
-      className={`shadow-scrubber-container${!isCurrent ? ' active' : ''}`}
-      style={isHidden ? { display: 'none' } : undefined}
-    >
+    <div className="shadow-scrubber-container active">
+      {whole && <>
       {/* Space-time dots panel — above the scrubber bar */}
       {changelog && (
         <SpaceTimeDots changelog={changelog} position={dotPosition} onSelect={handleDotClick} />
@@ -199,8 +208,37 @@ export function ShadowHistoryOverlay({
             <ul>{wholeDocumentDiffNotes.map(note => <li key={note}>{note}</li>)}</ul>
           </details>
         ))}
-      {/* Scrubber bar */}
+      </>}
       <div className="shadow-scrubber-bar">
+        {columns.length > 1 && (
+          <div className="shadow-column-tabs" role="group" aria-label="Open columns">
+            {columns.map((column, i) => {
+              const label = column.mode === 'whole-version' ? column.version?.hash.slice(0, 7) : modes[column.mode]
+              const title = `Column ${i + 1} · ${label}`
+              return (
+                <span key={column.id} className="shadow-column-tab" data-focused={column.id === focusedId}>
+                  <button type="button" className="shadow-scrubber-action" aria-pressed={column.id === focusedId}
+                    title={title} onClick={() => onFocusColumn(column.id)}>{i + 1} · {label}</button>
+                  <button type="button" className="shadow-scrubber-close" aria-label={`Close ${title}`}
+                    onClick={() => onCloseColumn(column.id)}>×</button>
+                </span>
+              )
+            })}
+          </div>
+        )}
+        <div className="shadow-column-modes" role="group" aria-label="Column mode">
+          {(Object.keys(modes) as SideColumnMode[]).map(value => (value !== 'lean' || hasLean) && (
+            <button key={value} type="button" aria-pressed={mode === value}
+              className={`shadow-scrubber-action${mode === value ? ' active' : ''}`}
+              onClick={() => onSwitchMode(value)}>{modes[value]}</button>
+          ))}
+          <button type="button" className="shadow-scrubber-step" onClick={onAddColumn}
+            title={whole ? 'Add Edits column' : 'Add Whole version column'} aria-label="Add column">+</button>
+          {columns.length === 1 && (
+            <button className="shadow-scrubber-close" onClick={onClose} title={whole ? 'Close history' : 'Close column'}>×</button>
+          )}
+        </div>
+        {whole && <>
         {/* An overnight run is as many steps as the agent made builds, so the
             far end of the history needs one click rather than N. The slider
             reaches it too; a button says so. */}
@@ -306,9 +344,7 @@ export function ShadowHistoryOverlay({
           >⊙</button>
         )}
 
-        <button className="shadow-scrubber-close" onClick={onClose} title="Close history">
-          ×
-        </button>
+        </>}
       </div>
 
     </div>

@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import { readingBlocksFor, readingIndex } from '../server/lib/lean-reading.mjs'
 import { historicalPagePath } from '../shared/historical-tex.mjs'
+import { readProjectLink } from '../shared/project-link.mjs'
 import * as parser from '../shared/symbolic-reading.mjs'
 
 const require = createRequire(import.meta.url)
@@ -221,10 +222,18 @@ test('paper citations use the column and existing pinned cards still read and re
     '../wm/page-column-surface': { createPageColumnSurfaceRequest: p => p, pageColumnShapeMeta: () => ({}),
       createPageColumnHandleSurfaceRequest: p => p, pageColumnHandleShapeMeta: () => ({}) },
     '../wm/managed-surfaces': { requestManagedSurface: (_window, request) => request },
-    './columnHandle': load('../src/hooks/columnHandle.ts', {}),
+    './columnHandle': { RAIL_GAP: 10, ColumnHandle: class {
+      constructor(_, options) { this.id = options.id }
+      create(x) { columnShapes.set(this.id, { id: this.id, x, props: {} }) }
+      moveTo(x) { this.create(x) }
+      destroy() { columnShapes.delete(this.id) }
+    } },
   })
   const metaReads = [], pageReads = []
+  const leanVisibility = load('../src/paperLeanVisibility.ts', {})
   const { useShadowOverlay } = load('../src/hooks/useShadowOverlay.ts', {
+    '../paperLeanVisibility': leanVisibility,
+    '../../shared/project-link.mjs': { readProjectLink },
     tldraw, './usePageColumn': { usePageColumn }, '../layoutConstants': dimensions,
     '../fleet/fleet-data.mjs': { getHumanId: () => 'fixture', getDeviceId: () => 'fixture', isDeviceReady: () => true },
     '../workshopEffects': { useWorkshopEffects: () => false }, '../fleet/identity-epoch.mjs': { readIdentityEpoch: () => 1 },
@@ -236,9 +245,10 @@ test('paper citations use the column and existing pinned cards still read and re
   }, true)
   const paperDoc = { format: 'svg', pages: [{ shapeId: original.id, src: 'main-page-4.svg', bounds: { x: 50, y: 90, width:612, height:792 } }] }
   const history = createRoot(document.body.appendChild(document.createElement('div')))
+  let controller
   function History() {
-    useShadowOverlay({ current: editor }, paperDoc, 'example', { current: new Set() }, { current: [] }, { current: null })
-    return null
+    controller = useShadowOverlay({ current: editor }, paperDoc, 'example', { current: new Set() }, { current: [] }, { current: null })
+    return controller.wholeVersionHosts
   }
   t.mock.method(globalThis, 'fetch', async url => {
     pageReads.push(url)
@@ -252,7 +262,44 @@ test('paper citations use the column and existing pinned cards still read and re
   const reopenedShape = [...columnShapes.values()].find(s => s.props.compareRef === a)
   assert.equal(reopenedShape.props.pageIndex, 5, 'history resolves the target-local page behind the sibling')
   assert.deepEqual(result.centres.at(-1), { x: reopenedShape.x + 306, y: reopenedShape.y + 115 })
+  const firstId = controller.focusedId
+  await act(async () => controller.addColumn())
+  assert.deepEqual(controller.columns.map(c => [c.mode, c.x]), [['whole-version', 710], ['edits', 1370]])
+  assert.deepEqual(window.__tlda_compare_refs__, [a.slice(0, 7)])
+  const secondId = controller.focusedId
+  await act(async () => controller.switchMode('whole-version'))
+  const handles = () => [...columnShapes.keys()].filter(id => id.startsWith('shape:shadow-col-handle-'))
+  assert.equal(handles().length, 2, 'even identical versions have two handles')
+  assert.deepEqual(window.__tlda_compare_refs__, [a.slice(0, 7), a.slice(0, 7)])
+  await act(async () => controller.dragColumn(secondId, 1450, -70))
+  await act(async () => window.__shadowScrubVersion({ hash: b, timestamp: 2000 }))
+  assert.deepEqual(controller.columns.map(c => [c.version.hash, c.x, c.yOffset]), [[a, 710, 0], [b, 1450, -70]])
+  assert.deepEqual(window.__tlda_compare_refs__, [a.slice(0, 7), b.slice(0, 7)])
+  assert.equal(window.__tlda_compare_ref__, a.slice(0, 7))
+  await act(async () => controller.closeColumn(firstId))
+  assert.equal(handles().length, 1)
+  assert.equal(controller.columns[0].x, 1450)
+  assert.equal(window.__tlda_compare_ref__, b.slice(0, 7))
+  let unregisterColumn
+  await act(async () => { unregisterColumn = leanVisibility.registerPaperLeanEditor(editor, 'example', [paperDoc.pages[0]]) })
+  assert.deepEqual(controller.columns.map(c => c.mode), ['whole-version', 'lean'])
+  await act(async () => controller.switchMode('lean'))
+  assert.deepEqual(controller.columns.map(c => c.mode), ['lean'])
+  assert.equal(handles().length, 0)
+  await act(async () => controller.switchMode('whole-version'))
+  assert.equal(leanVisibility.isPaperLeanVisible('example'), false)
+  await act(async () => leanVisibility.togglePaperLeanVisible('example'))
+  assert.equal(controller.columns.length, 2)
+  await act(async () => controller.focusColumn(controller.columns[1].id))
+  await act(async () => controller.switchMode('edits'))
+  await act(async () => leanVisibility.togglePaperLeanVisible('example'))
+  assert.equal(new Set(controller.columns.map(c => c.id)).size, 3)
+  await act(async () => controller.closeColumn(controller.focusedId))
+  await act(async () => unregisterColumn())
   await act(async () => window.__shadowScrubVersion(null))
+  assert.deepEqual(window.__tlda_compare_refs__, [])
+  assert.equal(window.__tlda_compare_ref__, null)
+  assert.equal(handles().length, 0)
   await act(async () => history.unmount())
   await show('<svg/>', b)
   assert.equal(document.querySelector('#overlay .paper-lean-citation'), null)

@@ -34,15 +34,19 @@ function writeOffset(project: string, offset: Offset) {
   try { localStorage.setItem(offsetKey(project), JSON.stringify(offset)) } catch { /* this visit only */ }
 }
 
-function isCompareColumnShape(shape: TLShape | undefined): boolean {
-  return (shape?.meta as { managedKind?: string } | undefined)?.managedKind === 'page-column'
+export function isCompareColumnShape(shape: TLShape): boolean {
+  const kind = shape.meta?.managedKind
+  return kind === 'page-column' || kind === 'edits-column' || typeof shape.meta?.sideColumnWidth === 'number'
 }
 
 export function compareColumnRightEdge(editor: Editor): number | null {
   let maxRight: number | null = null
   for (const shape of editor.getCurrentPageShapes()) {
     if (!isCompareColumnShape(shape)) continue
-    const w = (shape.props as { w?: number } | undefined)?.w ?? 0
+    // The handle reserves the column's width while its lazy pages are absent.
+    const w = typeof shape.meta.sideColumnWidth === 'number'
+      ? RAIL_GAP + shape.meta.sideColumnWidth
+      : (shape.props as { w?: number } | undefined)?.w ?? 0
     const right = shape.x + w
     if (Number.isFinite(right)) maxRight = maxRight === null ? right : Math.max(maxRight, right)
   }

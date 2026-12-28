@@ -6,7 +6,7 @@ import { TARGET_WIDTH } from './layoutConstants'
 import { beginJump } from './canvasJump'
 import { recordPlaceDeparture } from './placeStack'
 
-type AppWindow = Window & { __tldaCameraRestoredAt?: number; __tldaPhoneCameraSettlingUntil?: number; __tldaPhoneCameraReadyAt?: number; __tldraw_editor__?: Editor; __shadowScrubVersion?: (version: ShadowVersion | null) => void }
+type AppWindow = Window & { __tldaCameraRestoredAt?: number; __tldaPhoneCameraSettlingUntil?: number; __tldaPhoneCameraReadyAt?: number; __tldraw_editor__?: Editor; __shadowScrubVersion?: (version: ShadowVersion | null) => string | undefined }
 
 /** Waits for the canvas: in a tab just opened there may be nowhere to show it yet. */
 async function showOnCanvas(message: string) {
@@ -25,8 +25,8 @@ let latest = 0
  * somewhere it can't be seen from: a chat off to the side, or any phone. Up and
  * down the view stays, since the two are level.
  */
-async function bringIntoView({ hash }: ShadowVersion) {
-  const handle = () => (window as AppWindow).__tldraw_editor__?.getCurrentPageShapes().find(shape => shape.id === `shape:shadow-col-handle-${hash.slice(0, 7)}`)
+async function bringIntoView({ hash }: ShadowVersion, columnId: string) {
+  const handle = () => (window as AppWindow).__tldraw_editor__?.getShape(`shape:shadow-col-handle-${columnId}-shadow-${hash.slice(0, 7)}` as TLShapeId)
   // In a tab just opened, the view first goes where it was left, and a phone fits the page to it.
   const ready = () => {
     const { __tldaCameraRestoredAt: restored, __tldaPhoneCameraSettlingUntil: fitting, __tldaPhoneCameraReadyAt: fitted } = window as AppWindow
@@ -56,8 +56,8 @@ export function openHistoryVersion(project: string, { history, historyTime }: { 
   version.then(
     found => {
       if (mine !== latest) return
-      ;(window as AppWindow).__shadowScrubVersion?.(found)
-      if (!stay) void bringIntoView(found)
+      const columnId = (window as AppWindow).__shadowScrubVersion?.(found)
+      if (!stay && columnId) void bringIntoView(found, columnId)
     },
     error => { log.error('history', String(error?.message ?? error)); showError(error instanceof Error ? error.message : String(error)) },
   )

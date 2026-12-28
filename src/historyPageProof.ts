@@ -14,9 +14,10 @@ export type PanePage = Pick<PageProof, 'pane' | 'page'>
 /** The highlights for one page, and the page they were measured on. */
 export interface DiffPageResult extends PageProof { shapes: DiffShape[] }
 
-function historicalRows(editor: Editor, version: string) {
+function historicalRows(editor: Editor, version: string, columnId?: string) {
   const rows = new Map<number, PageShape | null>()
   for (const s of editor.getCurrentPageShapes() as PageShape[]) {
+    if (columnId && !s.id.startsWith(`shape:col-${columnId}-`)) continue
     if (s.type !== 'svg-page' || s.props.compareRef !== version || s.props.pageIndex === undefined ||
         !/^shape:col-\d+-shadow-/.test(s.id)) continue
     const page = s.props.pageIndex + 1
@@ -74,6 +75,7 @@ export function watchDiffPages(
   /** The highlights that can show now; with none, a page that has some; and pages on screen from another build. */
   show: (shapes: DiffShape[], next: PanePage | null, behind: PanePage[]) => void,
   fail: (error: unknown) => void,
+  columnId?: string,
 ) {
   const results = new Map<string, DiffPageResult>()
   const key = (p: PanePage) => `${p.pane}:${p.page}`
@@ -101,7 +103,7 @@ export function watchDiffPages(
     if (stopped || !isCurrent()) return
     const run = ++generation
     try {
-      const rows = historicalRows(editor, version)
+      const rows = historicalRows(editor, version, columnId)
       const watching = new Set<TLShapeId>()
       const checks: { k: string; id: TLShapeId; bytes: string; sha256: string }[] = []
       for (const [k, { sha256, ...proof }] of results) {

@@ -154,6 +154,7 @@ import { useEditBridge } from './hooks/useEditBridge'
 import { useDividerDiff } from './hooks/useDividerDiff'
 import { useWholeDocumentDiff } from './hooks/useWholeDocumentDiff'
 import { ShadowHistoryOverlay } from './overlays/ShadowHistoryOverlay'
+import { EditsColumnHost } from './columns/EditsColumnHost'
 import { PlaybackPill } from './pills/PlaybackPill'
 import { SlidesNavigator } from './SlidesNavigator'
 import { deckPositionKey, resolveInitialSlide } from './slidesFragmentState'
@@ -655,6 +656,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     shadowSourceRevisions, shadowSourceRevisionsError,
     shadowHistory, shadowHistoryError, shadowTagsError, shadowStops, shadowTaggedOnly, setShadowTaggedOnly,
     hideShadowOverlay, handleShadowScrubVersion, realignShadow,
+    columns, focusedId, focusColumn, closeColumn, addColumn, switchMode, hasLean,
+    wholeVersionHosts, openVersionRefs, dragColumn,
   } = useShadowOverlay(editorRef, document, projectName, shapeIdSetRef, shapeIdsArrayRef, updateCameraBoundsRef, bridgeColumnOffsetApplied, editorMounted, bridgeDeckGapApplied)
 
   const {
@@ -665,7 +668,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     projectName,
     shadowActiveVersion?.hash ?? null,
     shadowTimeBounds?.newest?.hash ?? null,
-    compareColumnX(document.pages),
+    shadowActiveVersion ? shadowColumnX - bridgeColumnOffsetApplied : compareColumnX(document.pages),
     isDeckDocument(document.pages) ? String(document.pages[0].shapeId) : null,
   )
   useEffect(() => {
@@ -718,7 +721,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   }, [document, editorMounted])
 
   // Divider diff: draw on the gap between columns to trigger word-level diff
-  useDividerDiff(editorRef, projectName, shadowActiveVersion?.hash ?? null, document.pages, shadowColumnX, shadowYOffset, editorMounted)
+  useDividerDiff(editorRef, projectName, shadowActiveVersion?.hash ?? null, document.pages, shadowColumnX, shadowYOffset, editorMounted, focusedId)
   const {
     wholeDocumentDiffVisible,
     wholeDocumentDiffLoading,
@@ -733,6 +736,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     shadowColumnX,
     shadowYOffset,
     shadowLoading,
+    focusedId,
   )
 
   // Side-by-side version comparison — relay Yjs signal to window event
@@ -1303,8 +1307,30 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
       {panelsLocal && getFormatConfig(document.format).showScrollyOverlay && editorMounted && editorRef.current && (
         <ScrollyOverlay mainEditor={editorRef.current} />
       )}
-      {shadowVisible && shadowTimeBounds && (
+      {wholeVersionHosts}
+      {editorRef.current && columns.map(column => column.mode === 'edits' && (
+        <EditsColumnHost
+          key={column.id}
+          editor={editorRef.current!}
+          projectName={projectName}
+          document={document}
+          column={column}
+          openVersionRefs={openVersionRefs}
+          wholeDocDiffVisible={wholeDocumentDiffVisible}
+          onColumnDragPosition={(x, y) => dragColumn(column.id, x, y)}
+          onClose={() => closeColumn(column.id)}
+        />
+      ))}
+      {shadowVisible && (
         <ShadowHistoryOverlay
+          key={focusedId}
+          columns={columns}
+          focusedId={focusedId}
+          hasLean={hasLean}
+          onFocusColumn={focusColumn}
+          onCloseColumn={closeColumn}
+          onAddColumn={addColumn}
+          onSwitchMode={switchMode}
           history={shadowHistory}
           stops={shadowStops}
           taggedOnly={shadowTaggedOnly}
