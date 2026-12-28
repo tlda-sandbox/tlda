@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Nothing is inserted into a shell command on the server.
+// Nothing is inserted into a shell command on the server, or in the tools
+// server each agent runs.
 //
 // Until December 2026 `GET …/history/shadow/at?time=` put its `time` straight
 // into `git log --before="…"`, so anyone who could read a project could run a
@@ -75,11 +76,11 @@ export function shellCallsWithInsertions(text, file = 'file.mjs') {
 }
 
 if (import.meta.main) {
-  const files = execFileSync('git', ['ls-files', '--', 'server/*.mjs', 'shared/*.mjs'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(file => file && !/\.test\.mjs$|\/(fixtures|test-support)\//.test(file))
+  const files = execFileSync('git', ['ls-files', '--', 'server/*.mjs', 'shared/*.mjs', 'mcp-server/*.mjs'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(file => file && !/\.test\.mjs$|\/(fixtures|test-support)\//.test(file))
   const problems = files.flatMap(file => shellCallsWithInsertions(readFileSync(join(ROOT, file), 'utf8'), file).map(({ line, text }) => `${file}:${line}  ${text}`))
   if (problems.length) {
     console.error(`server-shell-guard: ${problems.length} shell command(s) with something inserted. Use execFile or spawn, with the inserted parts as arguments:\n  ${problems.join('\n  ')}`)
     process.exit(1)
   }
-  console.log(`server-shell-guard: ${files.length} server and shared files; no shell command has anything inserted`)
+  console.log(`server-shell-guard: ${files.length} server, shared and tools-server files; no shell command has anything inserted`)
 }

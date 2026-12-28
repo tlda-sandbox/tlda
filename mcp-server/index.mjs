@@ -29,7 +29,7 @@ import http from 'http';
 import fs from 'fs';
 import os from 'os';
 import crypto from 'crypto';
-import { spawn, execSync, execFileSync } from 'child_process';
+import { spawn, execFileSync } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { connectSSE } from '../shared/sse-parser.mjs';
@@ -1283,21 +1283,7 @@ async function highlightLine(doc, file, line) {
     return { ok: true, page: linePos.page, x: canvasPos.x, y: canvasPos.y };
   }
 
-  // Fall back to synctex-reverse.mjs
-  try {
-    const result = execSync(
-      `node "${path.join(PROJECT_ROOT, 'synctex-reverse.mjs')}" "${file}" ${line}`,
-      { encoding: 'utf8', cwd: PROJECT_ROOT, stdio: ['pipe', 'pipe', 'pipe'] }
-    );
-    const jsonMatch = result.match(/JSON: ({.*})/);
-    if (jsonMatch) {
-      const coords = JSON.parse(jsonMatch[1]);
-      await sendHighlightSignal(coords.tldrawX, coords.tldrawY, coords.page);
-      return { ok: true, page: coords.page, x: coords.tldrawX, y: coords.tldrawY };
-    }
-  } catch (e) { process.stderr.write(`[mcp] synctex flash lookup failed: ${e.message}\n`); }
-
-  return { ok: false, error: `Line ${line} not found in lookup or synctex` };
+  return { ok: false, error: `Line ${line} not found in lookup.json for "${doc}"` };
 }
 
 /**
@@ -3606,78 +3592,6 @@ const handleToolWithOutput = withToolOutput(async (request) => {
     isError: true,
   };
 });
-
-// Run synctex lookup for a single TLDraw coordinate
-function synctexLookupCoord(x, y) {
-  try {
-    const result = execSync(
-      `node "${path.join(PROJECT_ROOT, 'synctex-lookup.mjs')}" ${x} ${y}`,
-      { encoding: 'utf8', cwd: PROJECT_ROOT, stdio: ['pipe', 'pipe', 'pipe'] }
-    );
-    // Parse the JSON output at the end
-    const jsonMatch = result.match(/JSON: ({.*})/);
-    if (jsonMatch) {
-      return JSON.parse(jsonMatch[1]);
-    }
-    return null;
-  } catch (e) {
-    return null;
-  }
-}
-
-async function getAnnotationSummary() {
-  if (!fs.existsSync(SNAPSHOT_PATH)) {
-    return 'No snapshot file found.';
-  }
-
-  try {
-    const snapshot = JSON.parse(fs.readFileSync(SNAPSHOT_PATH, 'utf8'));
-    const annotations = [];
-
-    for (const [id, record] of Object.entries(snapshot.store || {})) {
-      if (record.typeName === 'shape' && record.type !== 'image') {
-        const ann = {
-          type: record.type,
-          x: Math.round(record.x),
-          y: Math.round(record.y),
-          color: record.props?.color,
-        };
-
-        // Look up TeX source location
-        const lookup = synctexLookupCoord(record.x, record.y);
-        if (lookup) {
-          ann.source = {
-            file: lookup.file,
-            line: lookup.line,
-            page: lookup.page,
-          };
-        }
-
-        annotations.push(ann);
-      }
-    }
-
-    if (annotations.length === 0) {
-      return 'No annotations found.';
-    }
-
-    let summary = `Found ${annotations.length} annotation(s):\n`;
-    annotations.forEach((a, i) => {
-      const colorStr = a.color ? ` (${a.color})` : '';
-      summary += `  ${i + 1}. ${a.type}${colorStr} at (${a.x}, ${a.y})`;
-      if (a.source) {
-        const relPath = path.relative(PROJECT_ROOT, a.source.file);
-        summary += `\n     → ${relPath}:${a.source.line}`;
-        summary += `\n     → texsync://file${a.source.file}:${a.source.line}`;
-      }
-      summary += '\n';
-    });
-
-    return summary;
-  } catch (e) {
-    return `Error reading snapshot: ${e.message}`;
-  }
-}
 
 // Start MCP server
 const transport = new StdioServerTransport();
