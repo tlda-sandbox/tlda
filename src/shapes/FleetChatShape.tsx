@@ -9110,14 +9110,8 @@ function SendHint({
         {/* Both choices size the same grid cell, even while hidden. */}
         <span>↵</span>
         <span className="send-hint-choice" aria-hidden={kind !== 'newline'}>newline</span>
-        <span className="send-hint-choice" aria-hidden={kind === 'newline'}>
-          {hasTargets && <>→&nbsp;</>}
-          {sendTargets.map((t, i) => (
-            <span key={t} className="send-hint-target">
-              {i > 0 ? ' + ' : null}
-              <PrettyName prettyName={t} />
-            </span>
-          ))}
+        <span className="send-hint-choice send-hint-target" aria-hidden={kind === 'newline'}>
+          {hasTargets && <>→&nbsp;{sendTargets.join(' + ')}</>}
         </span>
         {dragTier > 0 && <span className="send-hint-tier">{INTERRUPT_TIER_LABEL[dragTier]}</span>}
       </button>

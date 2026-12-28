@@ -302,6 +302,8 @@ body.phone-mode .fleet-composer-line {
   right: 8px;
   top: 0;
   height: var(--composer-line-height);
+  /* Leave some of the field bare to press, however long the target's name. */
+  max-width: 45%;
   display: flex;
   font-size: var(--fleet-font-secondary);
   white-space: nowrap;
@@ -329,6 +331,7 @@ body.phone-mode .fleet-composer-line {
 .fleet-composer-actions .fleet-composer-mic-toggle {
   cursor: pointer;
   padding: 0 4px;
+  flex: none;
   display: flex;
   align-items: center;
 }
@@ -340,15 +343,18 @@ body.phone-mode .fleet-composer-line {
   grid-template-columns: auto auto;
   align-items: center;
   column-gap: 0.3em;
+  min-width: 0;
   cursor: grab;
 }
 .send-hint-choice {
   grid-area: 1 / 2;
   justify-self: start;
 }
-.send-hint-choice, .send-hint-target {
-  display: inline-flex;
-  align-items: center;
+/* Only the names give way; "newline" always shows whole. */
+.send-hint-target {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .fleet-chat-send-hint[aria-hidden='true'],
 .send-hint-choice[aria-hidden='true'],
