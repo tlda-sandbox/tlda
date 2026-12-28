@@ -232,7 +232,9 @@ function SlotView({ projectName, slot, open, updates, onToggle, onShowUpdates, o
       </div>
     )
   }
-  const shown = [...(live ? [live] : []), ...others]
+  const shown = slot.rankings.length > 0
+    ? slot.options.filter(option => !option.superseded_by)
+    : [...(live ? [live] : []), ...others]
   return (
     <div className="edits-col__slot edits-col__slot--open" {...events}>
       <button type="button" className="edits-col__close" onClick={onToggle} aria-expanded>
@@ -447,7 +449,7 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
 
   if (phone) {
     return createPortal(
-      <div className="edits-col edits-col--sheet" {...own}>
+      <div className="edits-col edits-col--sheet" data-edits-column={column.id} {...own}>
         <div className="edits-col__sheet-bar">
           <span>Edits</span>
           <button type="button" className="edits-col__use" onClick={onClose} aria-label="Close Edits">×</button>
@@ -461,7 +463,7 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   const layer = editor.getContainer().querySelector('.tl-html-layer.tl-shapes')
   if (!layer) return null
   return createPortal(
-    <div className="edits-col edits-col--canvas" style={{ left: position.x, top: position.yOffset, width }}>
+    <div className="edits-col edits-col--canvas" data-edits-column={column.id} style={{ left: position.x, top: position.yOffset, width }}>
       {quiet && <div className="edits-col__place" style={{ top: extent.top }} {...own}>{quiet}</div>}
       {slotViews(false)}
     </div>,
