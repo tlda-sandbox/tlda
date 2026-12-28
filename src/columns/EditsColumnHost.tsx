@@ -45,6 +45,17 @@ import './EditsColumnHost.css'
 const SLOT_GAP = 10
 const PHONE = '(max-width: 639px)'
 const REFETCH_MS = 150
+const OPEN_SLOT_EVENT = 'tlda:open-edits-slot'
+
+let pendingOpenSlot: { projectName: string; slotId: string } | null = null
+
+/** Ask an open (or mounting) Edits column for `projectName` to expand `slotId`. */
+export function requestOpenEditsSlot(projectName: string, slotId: string) {
+  pendingOpenSlot = { projectName, slotId }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(OPEN_SLOT_EVENT, { detail: { projectName, slotId } }))
+  }
+}
 
 // Agents write the reasons and proposals shown here: no HTML of theirs is rendered.
 const md = new MarkdownIt({ html: false, breaks: false, linkify: false })
@@ -371,6 +382,23 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   const toggle = (slot: PassageSlot) => {
     if (openId === slot.slot_id) { setOpenId(null); setHeld(null) } else { setOpenId(slot.slot_id); setHeld(slot) }
   }
+  const openRequestedSlot = useCallback((slotId: string) => {
+    const match = slots?.find(slot => slot.slot_id === slotId)
+    if (!match) return false
+    setOpenId(match.slot_id)
+    setHeld(match)
+    if (pendingOpenSlot?.projectName === projectName && pendingOpenSlot.slotId === slotId) pendingOpenSlot = null
+    return true
+  }, [projectName, slots])
+  useEffect(() => {
+    if (pendingOpenSlot?.projectName === projectName) openRequestedSlot(pendingOpenSlot.slotId)
+    const onRequest = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectName?: string; slotId?: string }>).detail
+      if (detail?.projectName === projectName && detail.slotId) openRequestedSlot(detail.slotId)
+    }
+    window.addEventListener(OPEN_SLOT_EVENT, onRequest)
+    return () => window.removeEventListener(OPEN_SLOT_EVENT, onRequest)
+  }, [projectName, openRequestedSlot])
   const showUpdates = () => { if (latestOpen) setHeld(latestOpen); else { setOpenId(null); setHeld(null) } }
   // The reader's own Use this: wait until the server's accepted revision has
   // settled (not a transient stale read mid-commit) before updating the open
