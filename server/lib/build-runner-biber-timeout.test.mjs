@@ -13,7 +13,7 @@ import test from 'node:test'
 import { compileLaTeX, setBuildReporter } from './build-runner.mjs'
 
 const commandFailed = (cmd, fields) => Object.assign(new Error(`Command failed: ${cmd}\n`), { cmd, ...fields })
-// What `exec` rejects with when a command overruns its timeout, and when it exits 2.
+// What `execFile` rejects with when a command overruns its timeout, and when it exits 2.
 const TIMED_OUT = cmd => commandFailed(cmd, { killed: true, signal: 'SIGTERM', code: null })
 const CRASHED = cmd => commandFailed(cmd, { killed: false, signal: null, code: 2 })
 
@@ -37,7 +37,8 @@ async function compileWithBiber(t, firstBiberFailure) {
   const log = []
   const calls = []
   let biberRuns = 0
-  const run = async (cmd, opts = {}) => {
+  const run = async (argv, opts = {}) => {
+    const cmd = argv.join(' ')
     calls.push({ cmd, timeout: opts.timeout })
     if (cmd.startsWith('biber')) {
       biberRuns += 1

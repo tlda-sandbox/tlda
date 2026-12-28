@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { exec } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -40,8 +40,8 @@ function paper(t) {
     const logs = []
     await compileLaTeX({
       name: 'paper', srcDir, texDir: srcDir, buildDir, projDir: root, texBase: 'main', texPath: join(srcDir, 'main.tex'), addLog: line => logs.push(line),
-      async run(command, opts) {
-        if (command.startsWith('pdflatex -ini ')) return promisify(exec)(`"${PDFLATEX}"${command.slice('pdflatex'.length)}`, { ...opts, maxBuffer: 50 * 1024 * 1024 })
+      async run([program, ...args], opts) {
+        if (program === 'pdflatex' && args[0] === '-ini') return promisify(execFile)(PDFLATEX, args, { ...opts, maxBuffer: 50 * 1024 * 1024 })
       },
     }).catch(() => {})
     return logs

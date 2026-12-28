@@ -157,7 +157,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve))
   const startedAt = Date.now()
   setBuildOutputSink((name, line) => seen.push({ at: Date.now() - startedAt, name, line }))
 
-  await trackedExec('probe', "sh -c 'echo first; sleep 1; echo second'")
+  await trackedExec('probe', ['sh', '-c', 'echo first; sleep 1; echo second'])
   const elapsed = Date.now() - startedAt
   setBuildOutputSink(null)
 
