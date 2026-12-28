@@ -73,7 +73,7 @@ import { checkLabelInsert } from '../lib/outline/label-insert.mjs'
 import { formatEditableTexOutline, previewTexOutlineEdits, texOutlineEditorData } from '../../shared/tex-outline.mjs'
 import { outlineHeadings, parseTexOutline, selectTexOutline } from '../../shared/tex-outline-parser.mjs'
 import { addTexOutlineClauses } from '../lib/outline/tex-outline-clauses.mjs'
-import { formatTexOutlineFile, outlineSourceFormat, readTexOutlineFile } from '../../shared/tex-outline-file.mjs'
+import { formatTexOutlineFile, isScratchOutline, outlineSourceFormat, readTexOutlineFile } from '../../shared/tex-outline-file.mjs'
 import { parseMarkdownOutline } from '../../shared/md-outline-parser.mjs'
 import { findHighlightSpanInSource, findTextNearSourceLine, sourceHighlightSpanToPdfSpans, sourceTextSpanToPdfSpans } from '../lib/synctex-query.mjs'
 import { compareHighlightFeedbackBySource, highlightFeedbackFromShape } from '../lib/highlight-feedback.mjs'
@@ -3023,18 +3023,47 @@ async function rederiveAfterSubmit(name, slug, base, submitted, edit) {
   }
 }
 
+// Scratch drafts live in the checkout. Even a tracked draft can be newer
+// than the accepted revision, so never substitute Git bytes for a failed read.
+async function readScratchOutline(req, name, file) {
+  if (!await readRequestProject(req, name)) throw Object.assign(new Error('Project not found'), { status: 404 })
+  const send = req.app.locals.sendProjectSourceDaemon
+  const read = async operation => send(name, 'project-git-remote', { operation, file })
+  try {
+    if (!send) throw new Error('project source daemon routing is not configured')
+    const { content } = await read('read-checkout-outline-source').catch(error => {
+      // A daemon predating scratch outlines can already read live Markdown.
+      if (outlineSourceFormat(file) === 'markdown' && /unsupported Git remote operation: read-checkout-outline-source/.test(error.message)) {
+        return read('read-checkout-markdown')
+      }
+      throw error
+    })
+    if (typeof content !== 'string') throw new Error('the source daemon returned no text')
+    return { path: file, text: content, expectedRevision: null }
+  } catch (error) {
+    const status = error.code === 'ENOENT' || /ENOENT/.test(error.message) ? 404 : 503
+    throw Object.assign(new Error(`${name}: could not read ${file} from the checkout: ${error.message}`), { status })
+  }
+}
+
 // A viewer names an included file by its bare name (introduction.tex) and the
 // source holds it deeper (revision/sections/introduction.tex). When exactly one
 // accepted file ends with the name given, that file is the one meant; otherwise
 // the refusal names the candidates.
-async function readOutlineSource(git, name, revision, file) {
+async function readOutlineSource(req, name, file) {
+  if (isScratchOutline(file)) return readScratchOutline(req, name, file)
+  const git = await (await sourceLifecycleStore(name)).gitRepository()
+  const expectedRevision = req.query.revision ?? await git.head(name)
+  if (!expectedRevision) throw Object.assign(new Error(name + ' has no accepted source revision'), { status: 404 })
+  if (typeof expectedRevision !== 'string' || !/^[a-f0-9]{40}$/i.test(expectedRevision)) throw new Error('Expected a 40-character source revision')
+  const accepted = async path => ({ path, text: await readAcceptedText(name, expectedRevision, path), expectedRevision })
   try {
-    return { path: file, text: await readAcceptedText(name, revision, file) }
+    return await accepted(file)
   } catch (error) {
     if (error.status !== 404) throw error
-    const paths = (await git.readManifest(revision)).map(entry => entry.path)
+    const paths = (await git.readManifest(expectedRevision)).map(entry => entry.path)
     const ending = paths.filter(path => path.toLowerCase().endsWith('/' + file.toLowerCase()))
-    if (ending.length === 1) return { path: ending[0], text: await readAcceptedText(name, revision, ending[0]) }
+    if (ending.length === 1) return isScratchOutline(ending[0]) ? readScratchOutline(req, name, ending[0]) : accepted(ending[0])
     const base = file.split('/').at(-1).toLowerCase()
     const near = ending.length ? ending : paths.filter(path => path.split('/').at(-1).toLowerCase() === base)
     error.message += near.length ? `; it holds ${near.map(path => JSON.stringify(path)).join(', ')}` : `; it holds no file named ${JSON.stringify(base)}`
@@ -3087,24 +3116,20 @@ router.post('/:name/passage', requireOperatorWrite, (req, res) => serializeProje
   }
 }))
 
-// The outline of one accepted source file. A .tex outline is an editable
-// draft; a .md or .qmd outline is the same view of the file, read-only.
+// Only a TeX file opened from an accepted revision is editable.
 router.get('/:name/tex-outline', requireRead, async (req, res) => {
   const { name: project } = req.params
   const { file, section = null } = req.query
   const depth = Number(req.query.depth ?? (section ? 4 : 3))
   try {
-    const readOnly = outlineSourceFormat(file) === 'markdown'
-    const lock = readOnly ? 'none' : req.query.lock ?? 'moves'
+    const markdownSource = outlineSourceFormat(file) === 'markdown'
     if (section !== null && typeof section !== 'string') throw new Error('Expected a single section selector')
-    const git = await (await sourceLifecycleStore(project)).gitRepository()
-    const expectedRevision = req.query.revision ?? await git.head(project)
-    if (!expectedRevision) return res.status(404).json({ error: project + ' has no accepted source revision' })
-    if (typeof expectedRevision !== 'string' || !/^[a-f0-9]{40}$/i.test(expectedRevision)) throw new Error('Expected a 40-character source revision')
-    const { path, text } = await readOutlineSource(git, project, expectedRevision, file)
-    const meta = { project, file: path, expectedRevision, section, depth, lock }
-    const settings = { ...meta, softBreaks: readOnly }
-    const fileRoot = readOnly ? parseMarkdownOutline(text) : parseTexOutline(text)
+    const { path, text, expectedRevision } = await readOutlineSource(req, project, file)
+    const readOnly = markdownSource || expectedRevision === null
+    const lock = readOnly ? 'none' : req.query.lock ?? 'moves'
+    const meta = { project, file: path, expectedRevision, section, depth, lock, ...(readOnly && { readOnly }) }
+    const settings = { ...meta, softBreaks: markdownSource }
+    const fileRoot = markdownSource ? parseMarkdownOutline(text) : parseTexOutline(text)
     const root = selectTexOutline(fileRoot, section)
     if (depth === 5) await addTexOutlineClauses(text, root)
     if (req.query.editor === '1') {

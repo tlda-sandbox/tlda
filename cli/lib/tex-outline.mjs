@@ -7,7 +7,7 @@ export const outlineUsage = [
   'tlda outline preview DRAFT.md [--allow-locked-edit]',
   'tlda outline commit DRAFT.md [--allow-locked-edit]',
   'Open prints Markdown unless --out names a new file. Preview and commit print the structural changes and exact text edits.',
-  'A .md or .qmd outline is read-only: preview and commit refuse it.',
+  'Open reads drafts under scratch/ directly from the linked checkout. Scratch drafts and all Markdown and Quarto outlines are read-only.',
   'Move tagged lines with their children. Remove .locked to change a line. A .lead bullet is the first sentence; add a plain parent above it and indent it to give the paragraph a % outline: handle.',
   'A [^fN] reference keeps a footnote at its place in a sentence. Indented | lines continue multiline TeX.',
   'At depth 5, split sentences show their clauses as nested bullets. Edit the full sentence or the clauses in a single draft.',

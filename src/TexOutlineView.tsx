@@ -66,7 +66,7 @@ export function openTexOutline(target: OutlineTarget) {
 
 export function TexOutlineView({ endpoint, file, editedBy, section, depth: openDepth, onClose }: OutlineTarget & { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const revision = useRef('')
+  const revision = useRef<string | null>(null)
   const [scope, setScope] = useState(section ?? '')
   const [depth, setDepth] = useState(openDepth ?? (section ? 4 : 3))
   const [reload, setReload] = useState(0)
@@ -105,14 +105,13 @@ export function TexOutlineView({ endpoint, file, editedBy, section, depth: openD
     return () => abort.abort()
   }, [endpoint, file, scope, depth, reload])
 
-  // A Markdown or Quarto outline is a way to read the file; only TeX is edited here.
   const readOnly = snapshot?.readOnly === true
   const dirty = snapshot && !readOnly && !submitted && draft !== snapshot.body
   const mayDiscard = () => !busy && (!dirty || window.confirm('Discard the edited outline draft?'))
   const close = () => { if (mayDiscard()) onClose() }
   const report = preview?.draft === draft ? preview.report : null
   async function run(action: 'preview' | 'commit') {
-    if (!snapshot || busy) return
+    if (!snapshot || readOnly || busy) return
     setBusy(action); setNotice('')
     try {
       const res = await fetch(endpoint + '/' + action, {
@@ -165,7 +164,7 @@ export function TexOutlineView({ endpoint, file, editedBy, section, depth: openD
     {notice && <p role="status">{notice}</p>}
     <footer>
       {(loadError || stale || submitted) && <button onClick={() => {
-        if (mayDiscard()) { revision.current = ''; setScope(''); setDepth(3); setReload(reload + 1) }
+        if (mayDiscard()) { revision.current = null; setScope(''); setDepth(3); setReload(reload + 1) }
       }}>Open current source</button>}
       {!readOnly && <button disabled={!snapshot || !!busy || submitted} onClick={() => void run('preview')}>{busy === 'preview' ? 'Previewing…' : 'Preview'}</button>}
       {!readOnly && <button disabled={!report?.ok || !dirty || !!busy || !!stale || submitted ||
