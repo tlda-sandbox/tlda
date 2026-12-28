@@ -30,6 +30,7 @@ test('history version selects recorded snapshot bytes with or without structured
     assert.ok(!result.isError, JSON.stringify(result.content))
     assert.match(result.content[0].text, /@1040302.*lines 2–2 of 3/)
     assert.match(result.content[0].text, /\nold second\n/)
+    assert.match(result.content[0].text, /Link this version in chat: \[source-contract at 1040302\]\(\/\?project=source-contract&history=1040302\)/)
     if (withIdentity) {
       assert.equal(result.structuredContent.version, version)
       assert.equal(Object.hasOwn(result.structuredContent, 'sourceRevision'), false)
@@ -47,6 +48,7 @@ test('current source retains the revision supplied by the source response', asyn
   const result = await f.reader.readSource({ project, lines: 1 }, { withIdentity: true })
   assert.equal(result.structuredContent.sourceRevision, sourceRevision)
   assert.equal(result.structuredContent.content, 'current first')
+  assert.doesNotMatch(result.content[0].text, /history=/)
   assert.deepEqual(f.calls, [base, sourceUrl])
 })
 
