@@ -1489,13 +1489,11 @@ async function renderSnapshot() {
 
 // HTTP server for receiving snapshots
 const httpServer = http.createServer(async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-
-  if (req.method === 'OPTIONS') {
-    res.writeHead(200);
-    res.end();
+  // A browser names the page a request comes from. No page of ours calls this,
+  // and any other page open on this machine could.
+  if (req.headers.origin) {
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Not for web pages' }));
     return;
   }
 
@@ -1833,7 +1831,7 @@ let wss = null;
 const wsClients = new Set();
 
 try {
-  wss = new WebSocketServer({ host: '127.0.0.1', port: WS_PORT });
+  wss = new WebSocketServer({ host: '127.0.0.1', port: WS_PORT, verifyClient: ({ origin }) => !origin });
   wss.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {
       console.error(`Port ${WS_PORT} in use — skipping WebSocket server (collab instance likely running)`);
