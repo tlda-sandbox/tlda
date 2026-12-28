@@ -25,6 +25,8 @@ import { readIdentityEpoch } from '../fleet/identity-epoch.mjs'
 
 // @ts-ignore — vanilla JS module
 import { hasSourceMapping } from '../../shared/document-formats.mjs'
+import { readProjectLink } from '../../shared/project-link.mjs'
+import { openHistoryVersion } from '../openHistoryVersion'
 import { isActiveColumnShape, usePageColumn } from './usePageColumn'
 import { deckAlignmentX, htmlAlignmentOffset } from '../htmlCompare'
 import type { PageColumnOptions } from './usePageColumn'
@@ -606,14 +608,11 @@ export function useShadowOverlay(
   const initialHistoryHandledRef = useRef(false)
   useEffect(() => {
     if (initialHistoryHandledRef.current) return
-    const params = new URLSearchParams(window.location.search)
-    const hash = params.get('history')
-    const historyTime = params.get('historyTime')
-    const timestamp = Number(historyTime)
-    if (!hash || historyTime === null || !Number.isFinite(timestamp)) return
+    const link = readProjectLink(new URLSearchParams(window.location.search))
+    if (!link?.history) return
     initialHistoryHandledRef.current = true
-    handleScrubVersion({ hash, timestamp })
-  }, [handleScrubVersion])
+    openHistoryVersion(projectName, link)
+  }, [projectName])
 
   // Re-run SyncTeX alignment on the current version without changing it.
   const realignShadow = useCallback(() => {

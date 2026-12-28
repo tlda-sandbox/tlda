@@ -12,6 +12,8 @@ import { CHAT_DOC_LINK_SELECTOR, CHAT_FILE_SELECTOR, chatPlaceLink } from '../tl
 import { sourceChipFallbackTitle } from '../../shared/markdown-title.mjs'
 import { parseDocPlace } from '../../shared/doc-place.mjs'
 import { paperItemName } from '../../shared/paper-item-link.mjs'
+import { projectLinkHref, readProjectLink, readProjectVersion } from '../../shared/project-link.mjs'
+import { openHistoryVersion } from '../openHistoryVersion'
 import { createDocCard, createReadingCard, docPlaceCard, paperCardPoint } from './InlineDocShape'
 import { documentSourceFile } from './document-download.mjs'
 import { createMiniChat } from './MiniChatShape'
@@ -127,28 +129,37 @@ export function openSourceLineChip(target: HTMLElement): boolean {
  * `/?project=<this project>&page=N` (with an optional `#anchor`), moves this
  * reader there, as the table of contents does, and records the place it left
  * so Back returns to it; `&item=<label>` moves it to that paper item
- * (openPaperItem). A link to another project is not claimed.
+ * (openPaperItem). `&history=<version>` opens that version beside the paper,
+ * here and not in another tab. A link to another project is not claimed.
  */
 export function openProjectPageLink(editor: Editor, target: HTMLElement, doc: Pick<ProjectContextValue, 'pages' | 'projectName'> | null | undefined, showError?: (message: string) => void): boolean {
   const element = target.closest<HTMLAnchorElement>('a[href]')
   if (!element || !doc?.projectName) return false
   const href = element.getAttribute('href') || ''
   const link = projectLinkTarget(href, window.location.href)
-  if (!link || link.project !== doc.projectName || (!link.page && !link.item)) return false
+  if (!link || link.project !== doc.projectName || (!link.page && !link.item && !link.history)) return false
   const mainEditor = (window as Window & { __tldraw_editor__?: Editor }).__tldraw_editor__ || editor
-  if (link.item) {
-    openPaperItem(mainEditor, doc, link.item, link.target, message => showError?.(message))
-    return true
-  }
-  if (!link.page) return false
-  if (link.page > doc.pages.length) {
+  if (link.item) openPaperItem(mainEditor, doc, link.item, link.target, message => showError?.(message))
+  else if (link.page && link.page > doc.pages.length) {
     showError?.(`${href}: ${doc.projectName} has ${doc.pages.length} page${doc.pages.length === 1 ? '' : 's'} in this reader, so page ${link.page} cannot be shown.`)
-    return true
+  } else if (link.page) {
+    const anchor = decodeURIComponent(new URL(href, window.location.href).hash.slice(1))
+    recordPlaceDeparture(mainEditor)
+    if (anchor) navigateToAnchor(mainEditor, doc, link.page, anchor)
+    else navigateToPage(mainEditor, doc, link.page)
   }
-  const anchor = decodeURIComponent(new URL(href, window.location.href).hash.slice(1))
-  recordPlaceDeparture(mainEditor)
-  if (anchor) navigateToAnchor(mainEditor, doc, link.page, anchor)
-  else navigateToPage(mainEditor, doc, link.page)
+  // After the move: the old version is lined up with the paper where it is read.
+  if (link.history) openHistoryVersion(doc.projectName, link, showError)
+  return true
+}
+
+/** A click on `paper@1a2b3c4` or `@1a2b3c4`: that version, beside the paper open here or in another paper's own tab. */
+export function openVersionReference(reference: string, openProject: string | null | undefined, showError: (message: string) => void): boolean {
+  const version = readProjectVersion(reference)
+  const project = version && (version.project || openProject)
+  if (!version || !project) return false
+  if (project === openProject) openHistoryVersion(project, version, showError)
+  else window.open(appendToken(new URL(projectLinkHref({ project, history: version.history }), window.location.href).toString()), '_blank', 'noopener,noreferrer')
   return true
 }
 
@@ -282,11 +293,11 @@ let initialItemHandled = ''
  * address, so a reload does not jump again.
  */
 export function openInitialPaperItem(editor: Editor, projectName: string) {
-  const params = new URLSearchParams(window.location.search)
-  const item = params.get('item')
-  if (!item || params.get('project') !== projectName || initialItemHandled === window.location.href) return
+  const params = new URLSearchParams(window.location.search), link = readProjectLink(params)
+  const item = link?.item
+  if (!item || link.project !== projectName || initialItemHandled === window.location.href) return
   initialItemHandled = window.location.href
-  const texTarget = params.get('target')
+  const texTarget = link.target
   const started = Date.now()
   const attempt = () => {
     if (editor.isDisposed) return

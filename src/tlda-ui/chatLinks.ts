@@ -66,7 +66,9 @@ export function chatRecordReference(target: HTMLElement) {
  */
 export type ChatLinkActions = {
   openPage(link: ChatPlaceLink): void
-  /** A link to a page or an item of the project open here. */
+  /** A version of a project, written `paper@1a2b3c4` or `@1a2b3c4`. */
+  openVersion(reference: string): boolean
+  /** A link to a page, an item or a version of the project open here. */
   goToProjectPlace(link: HTMLAnchorElement): boolean
   /** False for a link that is not an outline, which then opens in a tab. Left out, both are the browser's. */
   openOutline(href: string): boolean
@@ -113,6 +115,8 @@ export function followLink(target: HTMLElement, actions: Partial<ChatLinkActions
     if (record.pillType === 'task') actions.openTask(record.value, record.element)
     return 'opened'
   }
+  const version = target.closest<HTMLElement>('.ref-chip[data-commit-ref]')?.dataset.commitRef
+  if (version && actions.openVersion?.(version)) return 'opened'
   const agentId = target.closest<HTMLElement>('.agent-nick[data-agent-id]')?.dataset.agentId
   if (agentId) {
     const glyph = target.closest<HTMLElement>('.agent-mode-glyph')

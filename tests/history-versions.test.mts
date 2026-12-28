@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { findVersions, placeAmong, readDate, readVersionIndex, stepFrom, versionHistory, versionStops } from '../src/historyVersions'
+import { findVersions, placeAmong, readDate, readVersionIndex, stepFrom, versionCalled, versionHistory, versionStops } from '../src/historyVersions'
 
 const hash = (n: number) => n.toString(16).padStart(8, '0').repeat(5)
 const day = (d: number, h = 12) => new Date(2026, 11, d, h).getTime()
@@ -56,6 +56,17 @@ test('annotated tags are stops, and plain ones are found by typing', () => {
   assert.deepEqual(find('').map(([name]) => name), ['pre-submission', 'submission', 'v0'], 'plain tags only when asked for')
   assert.deepEqual(find('before'), [['before-cleanup', hash(900)]])
   assert.deepEqual(find('lost'), [['lost', null]], 'of nothing here, and it says so')
+})
+
+test('a link names a version by the start of its hash or by any tag, exactly', () => {
+  const joined = versionHistory(builds, [tag('pre-submission', 50), tag('before-cleanup', 900, false), { name: 'v0', named: true, hash: 'f'.repeat(40), at: day(2), source: true }, { name: 'lost', named: true, hash: null, at: day(4) }])
+  const called = (name: string) => versionCalled(name, joined)?.hash
+  assert.equal(called(hash(30).slice(0, 8)), hash(30))
+  assert.equal(called(hash(30)), hash(30))
+  assert.equal(called('pre-submission'), hash(50))
+  assert.equal(called('before-cleanup'), hash(900))
+  assert.equal(called('v0'), 'f'.repeat(40), 'a source revision that was never built')
+  for (const name of ['0000000', 'pre-sub', 'lost', 'nothing', '']) assert.equal(called(name), undefined, name)
 })
 
 test('dates read the ways people type them', () => {
