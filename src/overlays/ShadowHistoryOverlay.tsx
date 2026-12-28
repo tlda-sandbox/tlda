@@ -16,11 +16,11 @@
  * TLDraw from calling setPointerCapture on the canvas and stealing the drag.
  */
 
-import { useCallback } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DiffPagePrompt } from '../historyPageProof'
 import type { UnverifiedChange } from '../hooks/useWholeDocumentDiff'
 import type { ShadowVersion } from '../historyStore'
-import { namesOf, type VersionHistory } from '../historyVersions'
+import { namesOf, placeAmong, stepFrom, type VersionHistory } from '../historyVersions'
 import { VersionLabel } from './VersionLabel'
 import { SpaceTimeDots, type ChangelogCommit } from './SpaceTimeDots'
 import { timeShort } from '../../shared/time-short.mjs'
@@ -45,20 +45,19 @@ interface Props {
   historyError?: string | null
   /** Why the checkout's own tags are missing. */
   tagsError?: string | null
-  /** The versions the slider stops at, oldest first, and where the active one is among them. */
+  /** The versions the slider stops at, oldest first. */
   stops: ShadowVersion[]
-  place: { at: number; exact: boolean }
   namedOnly: boolean
   onNamedOnly: (namedOnly: boolean) => void
-  onNameVersion: (name: string) => Promise<void>
+  onNameVersion: (hash: string, name: string) => Promise<void>
   onUnnameVersion: (name: string) => Promise<void>
   /** Currently displayed version. null = current (no shadow column). */
   activeVersion: ShadowVersion | null
   loading: boolean
   /** Historical-layout failure for the active version; shown in the label. */
   layoutError?: string | null
-  onPick: (version: ShadowVersion) => void
-  onStep: (dir: 'older' | 'newer') => void
+  /** Show a version, or null for the document as it is now. */
+  onPick: (version: ShadowVersion | null) => void
   /* What to do with the version you have scrubbed to. The
      compare affordances sit on the same control as the version scrubber, rather
      than behind a button in the table of contents that would replicate it.
@@ -92,13 +91,37 @@ interface Props {
 }
 
 export function ShadowHistoryOverlay({
-  history, historyError, tagsError, stops, place, namedOnly, onNamedOnly, onNameVersion, onUnnameVersion,
-  activeVersion, loading, layoutError, onPick, onStep, onClose, onRealign, changelog,
+  history, historyError, tagsError, stops, namedOnly, onNamedOnly, onNameVersion, onUnnameVersion,
+  activeVersion: shownVersion, loading: loadingShown, layoutError: errorShown, onPick: show, onClose, onRealign, changelog,
   onToggleWholeDocumentDiff, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffUnverified,
   wholeDocumentDiffProgress,
   onToggleEditBridge, bridgeVisible, bridgeLoading, bridgeError, bridgeBuildCount,
   sourceRevisions, sourceRevisionsError, onSelectSourceRevision,
 }: Props) {
+  // The bar moves at once, on its own. The document hears of a version when the
+  // slider or the step buttons settle, so passing a hundred builds doesn't
+  // update everything a hundred times.
+  const [passing, setPassing] = useState<ShadowVersion | null>(null)
+  const settling = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => { clearTimeout(settling.current); setPassing(null) }, [shownVersion])
+  useEffect(() => () => clearTimeout(settling.current), [])
+  const onPick = useCallback((version: ShadowVersion) => {
+    clearTimeout(settling.current)
+    setPassing(version)
+    settling.current = setTimeout(() => { setPassing(null); show(version) }, 200)
+  }, [show])
+  const activeVersion = passing ?? shownVersion
+  const loading = loadingShown && !passing
+  const layoutError = passing ? null : errorShown
+  const place = useMemo(() => history && activeVersion ? placeAmong(stops, activeVersion, history) : { at: -1, exact: false }, [history, stops, activeVersion])
+  const onStep = (direction: 'older' | 'newer') => {
+    if (!history || !activeVersion) return
+    const next = stepFrom(stops, activeVersion, history, direction)
+    if (next) onPick(next)
+    // Newer than the newest build is the document as it is now.
+    else if (direction === 'newer' && !namedOnly) show(null)
+  }
+
   const isCurrent = activeVersion === null
   const isAtOldest = place.at < (place.exact ? 1 : 0)
   // Past the newest build is the document as it is now. Past the newest name
@@ -232,7 +255,7 @@ export function ShadowHistoryOverlay({
           namedOnly={namedOnly}
           onPick={onPick}
           onNamedOnly={onNamedOnly}
-          onName={onNameVersion}
+          onName={async name => { if (activeVersion) await onNameVersion(activeVersion.hash, name) }}
           onUnname={onUnnameVersion}
         >{labelText}</VersionLabel>
 

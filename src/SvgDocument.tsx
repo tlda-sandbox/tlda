@@ -653,8 +653,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     shadowTimeBounds, shadowActiveVersion, shadowLoading, shadowVisible,
     shadowColumnX, shadowYOffset, shadowLayoutError, shadowChangelog,
     shadowSourceRevisions, shadowSourceRevisionsError,
-    shadowHistory, shadowHistoryError, shadowTagsError, shadowStops, shadowPlace, shadowNamedOnly, setShadowNamedOnly, nameShadowVersion, unnameShadowVersion,
-    hideShadowOverlay, pickShadowVersion, handleShadowStep, handleShadowScrubVersion, realignShadow,
+    shadowHistory, shadowHistoryError, shadowTagsError, shadowStops, shadowNamedOnly, setShadowNamedOnly, nameShadowVersion, unnameShadowVersion,
+    hideShadowOverlay, handleShadowScrubVersion, realignShadow,
   } = useShadowOverlay(editorRef, document, projectName, shapeIdSetRef, shapeIdsArrayRef, updateCameraBoundsRef, bridgeColumnOffsetApplied, editorMounted, bridgeDeckGapApplied)
 
   const {
@@ -1307,7 +1307,6 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
         <ShadowHistoryOverlay
           history={shadowHistory}
           stops={shadowStops}
-          place={shadowPlace}
           namedOnly={shadowNamedOnly}
           onNamedOnly={setShadowNamedOnly}
           onNameVersion={nameShadowVersion}
@@ -1317,8 +1316,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           layoutError={shadowLayoutError}
           historyError={shadowHistoryError}
           tagsError={shadowTagsError}
-          onPick={pickShadowVersion}
-          onStep={handleShadowStep}
+          onPick={handleShadowScrubVersion}
           onClose={hideShadowOverlay}
           onRealign={realignShadow}
           onToggleWholeDocumentDiff={shadowActiveVersion ? toggleWholeDocumentDiff : undefined}

@@ -15,7 +15,7 @@ import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import type { TLShapeId, Editor } from 'tldraw'
 import { useValue } from 'tldraw'
 import { fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchSourceRevisions, fetchVersionHistory, removeVersionName, saveVersionName, versionAtTime } from '../historyStore'
-import { placeAmong, stepFrom, versionStops, withCheckoutTags, type CheckoutTag, type VersionHistory } from '../historyVersions'
+import { versionStops, withCheckoutTags, type CheckoutTag, type VersionHistory } from '../historyVersions'
 import type { ShadowVersion, ShadowTimeBounds } from '../historyStore'
 import type { ChangelogCommit } from '../overlays/SpaceTimeDots'
 import type { SvgDocument } from '../svgDocumentLoader'
@@ -235,7 +235,6 @@ export function useShadowOverlay(
   }, [visible, projectName, workshopEffects])
   const history = useMemo(() => ownHistory && withCheckoutTags(ownHistory, checkoutTags), [ownHistory, checkoutTags])
   const stops = useMemo(() => history ? versionStops(history, namedOnly) : [], [history, namedOnly])
-  const place = useMemo(() => history && activeVersion ? placeAmong(stops, activeVersion, history) : { at: -1, exact: false }, [history, stops, activeVersion])
 
   // The project's accepted source revisions, for comparing against a revision
   // older than the first build. Fetched when history is actually open, because
@@ -567,11 +566,8 @@ export function useShadowOverlay(
     }
   }, [timeBounds, fetchBounds, projectName])
 
-  const scrubTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
   // Hide the overlay
   const hide = useCallback(() => {
-    if (scrubTimerRef.current) { clearTimeout(scrubTimerRef.current); scrubTimerRef.current = null }
     setVisible(false)
     setActiveVersion(null)
     setCommittedVersion(null)
@@ -587,18 +583,6 @@ export function useShadowOverlay(
   const settersRef = useRef({ setVisible, setActiveVersion, setCommittedVersion, setLoading })
   settersRef.current = { setVisible, setActiveVersion, setCommittedVersion, setLoading }
 
-  // The label follows at once. The page waits for the slider or the step
-  // buttons to settle, so passing a hundred builds doesn't draw a hundred.
-  const pickVersion = useCallback((version: ShadowVersion) => {
-    if (scrubTimerRef.current) clearTimeout(scrubTimerRef.current)
-    setVisible(true)
-    setActiveVersion(version)
-    scrubTimerRef.current = setTimeout(() => {
-      scrubTimerRef.current = null
-      setCommittedVersion(version)
-    }, 200)
-  }, [])
-
   // Handle scrub by known version object (from VersionStamp clicks)
   const handleScrubVersion = useCallback((version: ShadowVersion | null, page?: {
     project: string; target: string; page: number; finish: (id: TLShapeId | null) => void
@@ -606,7 +590,6 @@ export function useShadowOverlay(
     if (page && page.project !== projectName) { page.finish(null); return }
     setReturnPage(version && page ? { ...page, hash: version.hash } : null)
     const s = settersRef.current
-    if (scrubTimerRef.current) { clearTimeout(scrubTimerRef.current); scrubTimerRef.current = null }
     if (!version) {
       s.setVisible(false)
       s.setActiveVersion(null)
@@ -630,20 +613,11 @@ export function useShadowOverlay(
     handleScrubVersion({ hash, timestamp })
   }, [handleScrubVersion])
 
-  const handleStep = useCallback((dir: 'older' | 'newer') => {
-    if (!history || !activeVersion) return
-    const next = stepFrom(stops, activeVersion, history, dir)
-    if (next) pickVersion(next)
-    // Newer than the newest build is the document as it is now.
-    else if (dir === 'newer' && !namedOnly) handleScrubVersion(null)
-  }, [history, stops, activeVersion, namedOnly, pickVersion, handleScrubVersion])
-
-  const nameVersion = useCallback(async (name: string) => {
-    if (!activeVersion) return
-    const { hash } = activeVersion, by = getHumanName()
+  const nameVersion = useCallback(async (hash: string, name: string) => {
+    const by = getHumanName()
     const saved = await saveVersionName(projectName, hash, name, by)
     setHistory(prev => prev && { ...prev, names: [...prev.names, { name: saved, hash, by: by ?? undefined, at: Date.now() }] })
-  }, [activeVersion, projectName])
+  }, [projectName])
   const unnameVersion = useCallback(async (name: string) => {
     await removeVersionName(projectName, name)
     setHistory(prev => prev && { ...prev, names: prev.names.filter(named => named.name !== name) })
@@ -682,17 +656,14 @@ export function useShadowOverlay(
     showShadowOverlay: show,
     hideShadowOverlay: hide,
     toggleShadowOverlay: toggle,
-    pickShadowVersion: pickVersion,
     shadowHistory: history,
     shadowHistoryError: historyError,
     shadowTagsError: tagsError,
     shadowStops: stops,
-    shadowPlace: place,
     shadowNamedOnly: namedOnly,
     setShadowNamedOnly: setNamedOnly,
     nameShadowVersion: nameVersion,
     unnameShadowVersion: unnameVersion,
-    handleShadowStep: handleStep,
     handleShadowScrubVersion: handleScrubVersion,
     refreshShadowTimeBounds: fetchBounds,
     realignShadow,
