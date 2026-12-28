@@ -309,7 +309,7 @@ function remember(map, key, compute) {
   return map.get(key)
 }
 
-function addSymbolicDependencies(root, sources, assets, exclude, mainFile, documentRoots, onCompanions, memo) {
+function addSymbolicDependencies(root, sources, assets, exclude, mainFile, documentRoots, onCompanions, companionsOnly, memo) {
   if (!fs.lstatSync(path.join(root, 'checks'), { throwIfNoEntry: false })?.isDirectory()) return
   let realRoot
   try { realRoot = fs.realpathSync.native(root) } catch { return }
@@ -326,7 +326,7 @@ function addSymbolicDependencies(root, sources, assets, exclude, mainFile, docum
   const blocksOf = companion => remember(scope.blocks, companion.file, () => parseSymbolicBlocks(companion.content))
   const { associations, refusals } = symbolicCompanionReadings(reached, companions, { mainFile, siblings: siblings(), blocksOf })
   if (associations.length || refusals.length) onCompanions?.({ sources: reached, companions, associations, refusals })
-  if (!associations.length) return
+  if (companionsOnly || !associations.length) return
   const isFile = rel => remember(scope.isFile, rel, () => {
     if (!confined(rel)) return false
     try { return fs.statSync(path.join(realRoot, rel)).isFile() } catch { return false }
@@ -594,12 +594,13 @@ function scanTexSources(mainFile, root, allowed = null, tree) {
   return { main, tex, assets, missing, sources }
 }
 
-export function scanTexDependencyClosure(mainFile, sourceDir, { exclude, documentRoots = [mainFile], companionRoot = mainFile, onCompanions, memo = createTexClosureMemo() } = {}) {
+/** `companionsOnly` is for a caller that wants `onCompanions` alone: it stops there, before following every import those Lean files make. */
+export function scanTexDependencyClosure(mainFile, sourceDir, { exclude, documentRoots = [mainFile], companionRoot = mainFile, onCompanions, companionsOnly = false, memo = createTexClosureMemo() } = {}) {
   const root = path.resolve(sourceDir)
   const { main, tex, assets, missing, sources } = scanTexSources(mainFile, root)
   // A nested projection walk may resolve ordinary TeX edges from this file.
   // Only the full target walk can tell whether a companion's owner is unique.
-  if (companionRoot === mainFile) addSymbolicDependencies(root, sources, assets, exclude, main, documentRoots, onCompanions, memo)
+  if (companionRoot === mainFile) addSymbolicDependencies(root, sources, assets, exclude, main, documentRoots, onCompanions, companionsOnly, memo)
 
   return {
     mainFile: main,
