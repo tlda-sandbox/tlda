@@ -7,7 +7,7 @@
  */
 
 import { ColumnHandle, RAIL_GAP } from './columnHandle'
-import { useRef, useCallback } from 'react'
+import { useRef, useCallback, useLayoutEffect } from 'react'
 import { createShapeId } from 'tldraw'
 import type { Editor, TLShapeId } from 'tldraw'
 import { setSvgText, deleteSvgText, svgViewBoxStore } from '../stores'
@@ -34,6 +34,8 @@ export interface PageSource {
 }
 
 export interface PageColumnOptions {
+  columnId: string
+  width: number
   projectName: string
   source: PageSource
   owner?: Partial<ManagedSurfaceOwner>
@@ -135,8 +137,6 @@ function resolveHistoricalFilename(
   return null
 }
 
-let columnSession = 0
-
 function makeShapeId(columnId: string, pageNum: number): TLShapeId {
   return `shape:col-${columnId}-p${pageNum}` as TLShapeId
 }
@@ -195,17 +195,12 @@ class PageColumn {
   private handle: ColumnHandle | null = null
 
   constructor(editor: Editor, options: PageColumnOptions) {
-    columnSession++
     this.editor = editor
     this.options = options
-    this.columnId = `${columnSession}-${options.source.type}-${(options.source.ref || 'live').slice(0, 7)}`
+    this.columnId = `${options.columnId}-${options.source.type}-${(options.source.ref || 'live').slice(0, 7)}`
     this.columnX = options.columnX
     this.yOffset = options.yOffset ?? 0
     activeColumns.add(this)
-    // Expose compare ref for chat metadata
-    if (options.source.ref) {
-      ;(window as any).__tlda_compare_ref__ = options.source.ref.slice(0, 7)
-    }
   }
 
   private pageMeta(pageNum: number, bounds: { x: number; y: number; w: number; h: number }) {
@@ -251,8 +246,8 @@ class PageColumn {
       if ((s.id as string).startsWith('shape:shadow-col-handle-') && !isActiveColumnShape(s.id)) this.editor.deleteShapes([s.id])
     }
     this.handle = new ColumnHandle(this.editor, {
-      id: createShapeId(`shadow-col-handle-${(this.options.source.ref || 'live').slice(0, 7)}`),
-      meta: bounds => this.handleMeta(bounds),
+      id: createShapeId(`shadow-col-handle-${this.columnId}`),
+      meta: bounds => ({ ...this.handleMeta(bounds), sideColumnWidth: this.options.width }),
       onDrag: (dx, dy) => {
         if (dy) this.setYOffset(this.yOffset + dy)
         if (dx) this.setColumnX(this.columnX + dx)
@@ -455,8 +450,6 @@ class PageColumn {
   destroy() {
     this.destroyed = true
     activeColumns.delete(this)
-    // Clear compare ref from chat metadata
-    delete (window as any).__tlda_compare_ref__
     // Stop following drags and remove the handle
     this.handle?.destroy()
     this.handle = null
@@ -485,6 +478,7 @@ class PageColumn {
 
   setColumnX(x: number) {
     const delta = x - this.columnX
+    if (!delta) return
     this.columnX = x
     for (const p of this.loaded) {
       const shapeId = makeShapeId(this.columnId, p)
@@ -501,6 +495,7 @@ class PageColumn {
 
   setYOffset(dy: number) {
     const delta = dy - this.yOffset
+    if (!delta) return
     this.yOffset = dy
     for (const p of this.loaded) {
       const shapeId = makeShapeId(this.columnId, p)
@@ -521,151 +516,60 @@ export function usePageColumn(
   editor: Editor | null,
   options: PageColumnOptions | null,
 ): PageColumnHandle | null {
-  // Manage column imperatively via refs — render-time reconciliation avoids
-  // React Strict Mode double-fire issues that destroy columns mid-fetch.
   const columnRef = useRef<PageColumn | null>(null)
-  // '__startup__' sentinel so the first null→null transition fires reconcile for orphan cleanup
-  const activeKeyRef = useRef<string | null>('__startup__')
-  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const unsubRef = useRef<(() => void) | null>(null)
-
-  // A shadow column's identity includes its measured layout: meta resolution
-  // recreates the column with the measured rows, and a new hash instantiates
-  // from its reset state first — never from another version's counts. The
-  // live key is byte-identical to before.
-  const optionsKey = options
-    ? options.source.type === 'shadow'
-      ? `shadow:${options.source.ref || 'live'}:${options.projectName}:${options.totalPages}:${layoutSignature(options.source.shadowTargets)}:${(options.htmlPages || []).map(p => p.root).join(',')}`
-      : `${options.source.type}:${options.source.ref || 'live'}:${options.projectName}`
-    : null
-
-  // Reconcile column state on every render.
-  // Key equality alone must not sustain an absent column: when inputs are
-  // present but no column object exists, enter reconciliation so the key's
-  // column is constructed. Existing-column and null-input renders are unchanged.
-  if (optionsKey !== activeKeyRef.current || (editor && options && !columnRef.current)) {
-    // Destroy previous column.
-    // Unsub camera listener synchronously (prevents new shape creation).
-    // Defer shape deletion to avoid mutating TLDraw store during render.
-    const prevCol = columnRef.current
-    if (unsubRef.current) { unsubRef.current(); unsubRef.current = null }
-    if (prevCol) {
+  const cleanup = useRef<(() => void) | null>(null)
+  // Each keyed host owns precisely one column. Only replace its rows when
+  // their source or measured layout changes, never on focus or a drag.
+  const key = options && JSON.stringify([
+    options.columnId, sourceKey(options.source), options.width, options.totalPages,
+    layoutSignature(options.source.shadowTargets), options.htmlPages,
+    options.owner?.userId, options.owner?.deviceId,
+  ])
+  useLayoutEffect(() => {
+    if (!editor || !options) return
+    const col = new PageColumn(editor, options)
+    columnRef.current = col
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const schedule = () => {
+      if (timer || col.destroyed) return
+      timer = setTimeout(() => { timer = undefined; col.sync() }, 150)
+    }
+    const unsubscribe = editor.store.listen(schedule, { source: 'user', scope: 'all' })
+    const swept = editor.store.listen(({ changes }) => {
+      if (Object.keys(changes.removed).some(id => col.owns(id))) schedule()
+    }, { source: 'remote', scope: 'document' })
+    col.sync()
+    const dispose = () => {
+      if (col.destroyed) return
+      clearTimeout(timer)
+      unsubscribe()
+      swept()
+      col.destroy()
       columnRef.current = null
-      prevCol.destroyed = true  // stop in-flight fetches immediately
-      // Defer shape deletion — must happen after React finishes rendering.
-      // Use requestAnimationFrame (not setTimeout/queueMicrotask) because
-      // React may still be in its commit phase during setTimeout(0).
-      requestAnimationFrame(() => { if (prevCol.destroyed) prevCol.destroy() })
+      cleanup.current = null
     }
-    if (syncTimerRef.current) {
-      clearTimeout(syncTimerRef.current)
-      syncTimerRef.current = null
-    }
-    activeKeyRef.current = optionsKey
+    cleanup.current = dispose
+    return dispose
+  }, [editor, key])
 
-    // Startup orphan cleanup: on the first transition (from '__startup__' sentinel to null),
-    // sweep handle shapes AND page column shapes left over from previous sessions.
-    if (!options && editor) {
-      requestAnimationFrame(() => {
-        if (columnRef.current) return  // column was created before rAF fired
-        for (const s of editor.getCurrentPageShapes()) {
-          const id = s.id as string
-          const shouldDelete =
-            id.startsWith('shape:shadow-col-handle-') ||
-            /^shape:col-\d+-shadow-/.test(id)
-          if (shouldDelete) {
-            if (s.isLocked) editor.updateShape({ id: s.id, type: s.type, isLocked: false })
-            editor.deleteShapes([s.id])
-          }
-        }
-      })
-    }
-
-    // Create new column
-    if (editor && options) {
-      const col = new PageColumn(editor, options)
-      columnRef.current = col
-
-      // Deferred initial sync
-      syncTimerRef.current = setTimeout(() => {
-        syncTimerRef.current = null
-        if (col.destroyed) return
-        col.sync()
-      }, 100)
-
-      // Store listener (throttled): camera moves AND document changes.
-      // Scope 'all' (not 'session') so this column's own swept/deleted
-      // shapes invoke sync() — a session-scoped listener never fires on
-      // pure shape changes, leaving swept pages unrestored while the
-      // camera is still. Remote changes stay excluded (source 'user').
-      let timer: ReturnType<typeof setTimeout> | null = null
-      const unsub = editor.store.listen(() => {
-        if (timer || col.destroyed) return
-        timer = setTimeout(() => {
-          timer = null
-          if (!col.destroyed) col.sync()
-        }, 150)
-      }, { source: 'user', scope: 'all' })
-      // Another tab opening the paper sweeps away what it takes for leftovers.
-      const unsubSwept = editor.store.listen(({ changes }) => {
-        if (Object.keys(changes.removed).some(id => col.owns(id))) setTimeout(() => col.sync(), 150)
-      }, { source: 'remote', scope: 'document' })
-      unsubRef.current = () => {
-        if (timer) clearTimeout(timer)
-        unsub()
-        unsubSwept()
-      }
-    }
-  }
-
-  // Propagate yOffset changes to an existing column without destroying it.
-  // The optionsKey doesn't include yOffset, so this handles SyncTeX alignment updates.
-  const col = columnRef.current
-  if (col && options && col.options.onDragPosition !== options.onDragPosition) {
-    col.options = { ...col.options, onDragPosition: options.onDragPosition }
-  }
-  if (col && options && options.columnX !== col.options.columnX) {
-    const newX = options.columnX
-    col.options = { ...col.options, columnX: newX }
-    requestAnimationFrame(() => { if (!col.destroyed) col.setColumnX(newX) })
-  }
-  if (col && options && options.yOffset !== undefined && options.yOffset !== col.options.yOffset) {
-    const newOffset = options.yOffset
-    col.options = { ...col.options, yOffset: newOffset }
-    requestAnimationFrame(() => { if (!col.destroyed) col.setYOffset(newOffset) })
-  }
-
-  // No useEffect for cleanup — React Strict Mode double-fires effects,
-  // which destroys columns mid-fetch. Cleanup happens via reconciliation
-  // when optionsKey changes to null (consumer sets options to null).
-
-  const destroy = useCallback(() => {
+  useLayoutEffect(() => {
     const col = columnRef.current
-    const unsub = unsubRef.current
-    columnRef.current = null
-    unsubRef.current = null
-    if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
-    activeKeyRef.current = null
-    // Defer store mutations to avoid crashing during React render
-    setTimeout(() => {
-      col?.destroy()
-      unsub?.()
-    }, 0)
-  }, [])
+    if (!col || !options) return
+    col.options = options
+    col.setColumnX(options.columnX)
+    col.setYOffset(options.yOffset ?? 0)
+  }, [options])
 
+  const destroy = useCallback(() => cleanup.current?.(), [])
   const setColumnX = useCallback((x: number) => { columnRef.current?.setColumnX(x) }, [])
   const setYOffset = useCallback((dy: number) => { columnRef.current?.setYOffset(dy) }, [])
-
   const loadTargetPage = useCallback(async (target: string, page: number) =>
     columnRef.current?.loadTargetPage(target, page) ?? null, [])
 
   if (!editor || !options) return null
-
   return {
     loadTargetPage,
-    loadedPages: columnRef.current?.loaded ?? new Set(),
-    destroy,
-    setColumnX,
-    setYOffset,
+    get loadedPages() { return columnRef.current?.loaded ?? new Set<number>() },
+    destroy, setColumnX, setYOffset,
   }
 }

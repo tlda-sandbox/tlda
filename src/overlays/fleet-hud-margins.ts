@@ -1,4 +1,5 @@
 import type { Editor, TLShapeId } from 'tldraw'
+import { compareColumnRightEdge, isCompareColumnShape } from '../besidePaperRestack'
 import { getPaperLeanSections, getVisiblePaperLeanSections } from '../paperLeanVisibility'
 import { isMyFleetShape } from '../shapes/fleet-ownership'
 import type { DocumentPageBounds } from '../shapes/fleet-layout-context'
@@ -32,7 +33,7 @@ export function fleetHudMarginScene(editor: Editor, document: DocumentPageBounds
 export function fleetDocumentEdges(editor: Editor, document: DocumentPageBounds) {
   const leanIds = new Set(getPaperLeanSections(editor).map(section => section.shapeId))
   const paperBounds = document.pageShapes.flatMap(shape => {
-    if (leanIds.has(shape.id) || shape.meta?.managedKind === 'page-column') return []
+    if (leanIds.has(shape.id) || isCompareColumnShape(shape)) return []
     const bounds = editor.getShapePageBounds(shape.id)
     return bounds ? [bounds] : []
   })
@@ -48,7 +49,7 @@ export function fleetDocumentEdges(editor: Editor, document: DocumentPageBounds)
   return {
     document: {
       left: Math.min(paperLeft, ...leanBounds.map(bounds => bounds.minX)),
-      right: Math.max(paperRight, ...leanBounds.map(bounds => bounds.maxX)),
+      right: Math.max(paperRight, compareColumnRightEdge(editor) ?? paperRight, ...leanBounds.map(bounds => bounds.maxX)),
     },
     paperRight,
     leanLeft: leanBounds.length ? Math.min(...leanBounds.map(bounds => bounds.minX)) : null,

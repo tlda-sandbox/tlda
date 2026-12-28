@@ -64,6 +64,7 @@ export function useDividerDiff(
   shadowYOffset = 0,
   /** Changes when the editor becomes available: History opened from a link picks its version before that. */
   editorMounted = 0,
+  columnId?: string,
 ) {
   // Map: trigger shape id → result shape ids (for cascade delete)
   const resultMapRef = useRef<Map<string, string[]>>(new Map())
@@ -81,7 +82,7 @@ export function useDividerDiff(
       const b = editor.getShapePageBounds(p.id)
       if (b && b.x + b.w > mainRightEdge) mainRightEdge = b.x + b.w
     }
-    const gapLeft = mainRightEdge > 0 ? mainRightEdge : columnX - OLD_PAGE_GAP
+    const gapLeft = Math.max(mainRightEdge, columnX - OLD_PAGE_GAP)
     const gapRight = columnX
     const resultMap = resultMapRef.current
 
@@ -101,13 +102,13 @@ export function useDividerDiff(
         if (shapeRight < gapLeft - 20 || bounds.x > gapRight + 20) continue
 
         // It's a divider hit — trigger the diff (async, fire-and-forget)
-        triggerDiff(editor, shape, bounds, projectName, activeHash, columnX, shadowYOffset, resultMap, pages)
+        triggerDiff(editor, shape, bounds, projectName, activeHash, columnX, shadowYOffset, resultMap, pages, columnId)
       }
 
     })
 
     return unsub
-  }, [editorRef, projectName, activeHash, pages, columnX, shadowYOffset, editorMounted])
+  }, [editorRef, projectName, activeHash, pages, columnX, shadowYOffset, editorMounted, columnId])
 }
 
 async function triggerDiff(
@@ -120,6 +121,7 @@ async function triggerDiff(
   shadowYOffset: number,
   resultMap: Map<string, string[]>,
   pages: readonly { shapeId: TLShapeId }[],
+  columnId?: string,
 ) {
   const hlTop = bounds.y
   const hlBottom = bounds.y + Math.max(bounds.h, 4) // at least 4px tall
@@ -133,7 +135,7 @@ async function triggerDiff(
   if (htmlCurrent) {
     const oldPattern = new RegExp(`^shape:col-\\d+-shadow-${hash.slice(0, 7)}-p\\d+$`)
     const htmlOld = (editor.getCurrentPageShapes() as any[])
-      .find((s: any) => s.type === 'html-page' && oldPattern.test(s.id as string) && overlaps(s))
+      .find((s: any) => s.type === 'html-page' && (!columnId || s.id.startsWith(`shape:col-${columnId}-`)) && oldPattern.test(s.id as string) && overlaps(s))
     if (!htmlOld) return
     const triggerShapeId = shape.id as any
     setTimeout(() => {

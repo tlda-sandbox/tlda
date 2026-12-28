@@ -201,6 +201,38 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
     const problems = await beside()
     return problems.length ? problems : drags()
   })
+  await step('two columns can show the same version, switch modes, and close independently', async () => {
+    await open(`&history=${hash}`)
+    const problems = await beside()
+    if (problems.length) return problems
+    const modes = page.locator('.shadow-column-modes')
+    const tabs = page.locator('.shadow-column-tab')
+    const state = () => page.evaluate(() => {
+      const shapes = window.__tldraw_editor__.getCurrentPageShapes()
+      const rails = shapes.filter(s => s.id.startsWith('shape:shadow-col-handle-')).sort((a, b) => a.x - b.x)
+      return { refs: window.__tlda_compare_refs__, first: window.__tlda_compare_ref__, xs: rails.map(s => s.x) }
+    })
+    await press(modes.getByRole('button', { name: 'Add column' }))
+    await tabs.nth(1).waitFor()
+    if (!(await tabs.nth(1).innerText()).includes('Edits')) return ['the additional column did not open in Edits']
+    if ((await state()).refs.join() !== hash) problems.push('Edits changed which versions were open')
+    await press(modes.getByText('Whole version', { exact: true }))
+    const two = await until(async () => { const value = await state(); return value.xs.length === 2 && value })
+    if (!two) return ['the two versions did not have separate handles']
+    if (two.xs[1] - two.xs[0] !== 848) problems.push(`the gutters were ${two.xs[1] - two.xs[0]} apart`)
+    if (two.refs.join() !== [hash, hash].join() || two.first !== hash) problems.push('the two open versions were not both reported')
+    await press(tabs.first().locator('.shadow-scrubber-action'))
+    await press(modes.getByText('Edits', { exact: true }))
+    const one = await state()
+    if (one.xs.length !== 1 || one.xs[0] !== two.xs[1] || one.first !== hash) problems.push('switching the first column changed the second')
+    await press(tabs.first().locator('.shadow-scrubber-close'))
+    await modes.getByTitle('Close history').waitFor()
+    if ((await state()).refs.join() !== hash) problems.push('closing Edits lost the other version')
+    await press(modes.getByTitle('Close history'))
+    const closed = await state()
+    if (closed.xs.length || closed.refs.length || closed.first !== null) problems.push('the last column left a handle or a version behind')
+    return problems
+  })
   await step('reloading leaves you where you were reading', async () => {
     await open(`&history=${hash}`)
     const problems = await beside()

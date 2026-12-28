@@ -126,6 +126,8 @@ export function useEditBridge(
   // Fetch the interval whenever the endpoints or the mode change.
   useEffect(() => {
     if (!visible || !compareHash || !upperHash || compareHash === upperHash) {
+      setLoading(false)
+      if (!compareHash) setVisible(false)
       // Functional updates that return the same value when there is nothing
       // to clear: no new state, so no cascading render, and no need to read
       // builds or error here -- which would put them in this effect's deps

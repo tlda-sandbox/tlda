@@ -35,6 +35,7 @@ export function useWholeDocumentDiff(
   columnX: number,
   shadowYOffset: number,
   waitingForLayout = false,
+  columnId?: string,
 ) {
   const pageCount = pages.length
   const occurrence = useValue('whole-diff-current-occurrence', () => displayedPublication(editorRef.current), [editorRef.current])
@@ -116,7 +117,7 @@ export function useWholeDocumentDiff(
           const hash7 = activeHash.slice(0, 7)
           const oldPattern = new RegExp(`^shape:col-\\d+-shadow-${hash7}-p(\\d+)$`)
           for (let attempt = 0; ; attempt += 1) {
-            const olds = (editorNow.getCurrentPageShapes() as any[]).filter(s => s.type === 'html-page' && oldPattern.test(String(s.id)))
+            const olds = (editorNow.getCurrentPageShapes() as any[]).filter(s => s.type === 'html-page' && (!columnId || s.id.startsWith(`shape:col-${columnId}-`)) && oldPattern.test(String(s.id)))
             const pairs = htmlCurrent.map((current, i) => [current, olds.find(o => Number(oldPattern.exec(String(o.id))?.[1]) === i + 1)])
             try {
               if (pairs.some(([, old]) => !old)) throw new Error('the old version has not been placed yet')
@@ -147,7 +148,7 @@ export function useWholeDocumentDiff(
             waiting = notYet
             if (!waiting.length) { clearTimeout(late); late = undefined; setBehind([]) }
             else late ??= setTimeout(() => setBehind(waiting), PAGE_ARRIVES_MS)
-          }, fail)
+          }, fail, columnId)
           unsubscribe.push(watcher)
           let done = 0
           for (const target of nearestFirst(editorNow, pages, targets)) {
@@ -190,7 +191,7 @@ export function useWholeDocumentDiff(
       for (const stop of unsubscribe) stop()
       clear()
     }
-  }, [visible, activeHash, commitHash, sourceRevision, acceptSeq, buildReadyAt, pages, pageCount, columnX, shadowYOffset, projectName, editorRef, clear, waitingForLayout])
+  }, [visible, activeHash, commitHash, sourceRevision, acceptSeq, buildReadyAt, pages, pageCount, columnX, shadowYOffset, projectName, editorRef, clear, waitingForLayout, columnId])
 
   const toggle = useCallback(() => setVisible(value => !value), [])
   return { wholeDocumentDiffVisible: visible, wholeDocumentDiffLoading: loading, wholeDocumentDiffError: error,

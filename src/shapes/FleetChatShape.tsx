@@ -1356,6 +1356,7 @@ function gatherViewerContext(editor: any, doc: any, chatShapeId?: string, versio
     doc: doc.projectName || doc.name || null,
     version: version || null,
     compareRef,
+    compareRefs: (window as any).__tlda_compare_refs__ ?? (compareRef ? [compareRef] : []),
     page: visiblePages.length === 1 ? visiblePages[0] : visiblePages.length > 1 ? visiblePages : null,
     sourceFiles: [...new Set(openSources)],
     camera: { x: Math.round(camera.x), y: Math.round(camera.y), z: Math.round(camera.z * 100) / 100 },

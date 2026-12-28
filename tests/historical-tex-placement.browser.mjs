@@ -24,7 +24,7 @@ export async function verifyHistoryPlacement(page) {
     for (const [dx, dy] of [[110, 0], [0, 145]]) {
       await page.evaluate(({ first, dx, dy }) => {
         const editor = window.__tldraw_editor__
-        const handle = editor.getShape('shape:shadow-col-handle-' + first)
+        const handle = editor.getCurrentPageShapes().find(s => s.id.startsWith('shape:shadow-col-handle-') && s.id.endsWith('-shadow-' + first))
         editor.updateShape({ id: handle.id, type: handle.type, x: handle.x + dx, y: handle.y + dy })
       }, { first, dx, dy })
       await page.waitForFunction(({ first, x, y }) => {
