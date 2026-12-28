@@ -7304,6 +7304,26 @@ app.use('/docs', async (req, res, next) => {
         console.warn(`[docs] history renderer lookup failed for ${name}/${quartoMatch[2]}, serving the cached page: ${e.message}`)
       }
     }
+    // An old version's typeset page. Asked for even when it is on disk, because
+    // the file there may be from an earlier way of typesetting old versions.
+    const shadowPageMatch = filePath.match(/^history\/shadow-([a-f0-9]{7})\/([^/]+)-page-(\d+)\.svg$/)
+    if (shadowPageMatch) {
+      const [, hash7, texBase, page] = shadowPageMatch
+      let svgPath
+      try {
+        const { buildShadowPage } = await import('./lib/shadow-repo.mjs')
+        svgPath = await buildShadowPage(name, hash7, parseInt(page, 10), texBase)
+        res.set('Cache-Control', 'public, max-age=86400')
+      } catch (e) {
+        const saved = await docPathExists(histPath)
+        console.error(`[shadow] on-demand page failed: ${name}@${hash7} p${page}${saved ? ', serving the page it already had' : ''}: ${e.message}`)
+        if (!saved) return res.status(404).json({ error: 'Shadow page unavailable', detail: e.message })
+        svgPath = histPath
+        res.set('Cache-Control', 'no-store')
+      }
+      return sendArtifactFile(res, svgPath, { dotfiles: 'allow' })
+    }
+
     if (!cachedPageNeedsDispatch && await docPathExists(histPath)) {
       // A cached `.html` under `quarto/` gets the bridge exactly as a freshly
       // rendered one does, non-root resources included; every other file goes
@@ -7311,24 +7331,6 @@ app.use('/docs', async (req, res, next) => {
       if (quartoMatch && /\.html$/i.test(quartoMatch[2])) return sendHistoricalPage(histPath)
       res.set('Cache-Control', 'public, max-age=86400') // snapshots are immutable
       return sendArtifactFile(res, histPath, { dotfiles: 'allow' })
-    }
-
-    // On-demand shadow page generation: history/shadow-{hash7}/<texBase>-page-N.svg.
-    // texBase is required so we know which target's page to render.
-    const shadowPageMatch = filePath.match(/^history\/(shadow-([a-f0-9]{7}))\/(.+)-page-(\d+)\.svg$/)
-    if (shadowPageMatch) {
-      const hash7 = shadowPageMatch[2]
-      const texBase = shadowPageMatch[3]
-      const pageNum = parseInt(shadowPageMatch[4], 10)
-      try {
-        const { buildShadowPage } = await import('./lib/shadow-repo.mjs')
-        const svgPath = await buildShadowPage(name, hash7, pageNum, texBase)
-        res.set('Cache-Control', 'public, max-age=86400')
-        return await sendArtifactFile(res, svgPath, { dotfiles: 'allow' })
-      } catch (e) {
-        console.error(`[shadow] on-demand page failed: ${name}@${hash7} p${pageNum}: ${e.message}`)
-        return res.status(404).json({ error: 'Shadow page unavailable', detail: e.message })
-      }
     }
 
     if (quartoMatch && /\.html$/i.test(quartoMatch[2])) {

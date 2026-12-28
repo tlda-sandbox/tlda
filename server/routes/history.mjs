@@ -15,7 +15,7 @@ import { Router } from 'express'
 import { join, basename, dirname } from 'path'
 import { access, cp, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
-import { openSync, closeSync, fstatSync, readFileSync, statSync } from 'fs'
+import { existsSync, openSync, closeSync, fstatSync, readFileSync, statSync } from 'fs'
 import { exec as execCb, execFile as execFileCb } from 'child_process'
 import { promisify } from 'util'
 import { createHash } from 'crypto'
@@ -25,10 +25,10 @@ import { may, requireRead, requireOperatorWrite } from '../lib/auth.mjs'
 import { classroomPrincipal } from './classroom-api.mjs'
 import { readProject, updateProject, outputDir, projectDir, sourceDir as getSourceDir, sourceLifecycleStore, validateSourceFilePath } from '../lib/project-store.mjs'
 import { isPassagePreview, passageSection } from '../lib/tex-section-locks.mjs'
-import { listVersions, listVersionRange, versionAt, versionTimestamp, checkoutSource, getShadowRepoDir, historicalRenderInput, getTimeBounds, adjacentVersion, ensureShadowDvi } from '../lib/shadow-repo.mjs'
+import { listVersions, listVersionRange, versionAt, versionTimestamp, checkoutSource, getShadowRepoDir, historicalRenderInput, getTimeBounds, adjacentVersion } from '../lib/shadow-repo.mjs'
 import { versionsOfTags } from '../lib/checkout-tags.mjs'
 import { nameVersion, unnameVersion, versionIndex } from '../lib/named-versions.mjs'
-import { ensure, historicalCtx } from '../lib/ensure.mjs'
+import { ensure, historicalCompileCurrent, historicalCtx, isStale } from '../lib/ensure.mjs'
 import { announcePageJson } from '../../shared/pagination-announce.mjs'
 import { broadcastSignal, getRecord, putShape, upsertShape } from '../lib/sync-rooms.mjs'
 import { EDIT_CARD_H, EDIT_CARD_W } from '../../shared/edit-card-metrics.mjs'
@@ -750,13 +750,17 @@ router.get('/shadow/:hash7/meta', requireRead, async (req, res) => {
     // manuscript + supplement + appendices) do not serialize full TeX compiles
     // while the history column sits waiting for /meta.
     const results = await Promise.all(liveTargets.map(async (t) => {
+      const ctx = { ...historicalCtx(name, hash7, t.texBase), shown: true }
       let sidecar = await readJsonOr(join(shadowDir, `${t.texBase}.meta.json`), null)
-      if (!sidecar || !Number.isInteger(sidecar.pages) || sidecar.pages < 1) {
+      const counted = Number.isInteger(sidecar?.pages) && sidecar.pages > 0
+      if (!counted || !historicalCompileCurrent(ctx)) {
         try {
-          await ensure(historicalCtx(name, hash7, t.texBase), `${t.texBase}.meta.json`)
+          await ensure(ctx, `${t.texBase}.meta.json`)
         } catch (e) {
           if (e.code === 'HISTORICAL_DOCUMENT_ABSENT') return { absent: true }
-          return { error: `Historical build failed for target ${t.texBase}: ${e.message}` }
+          if (!counted) return { error: `Historical build failed for target ${t.texBase}: ${e.message}` }
+          // The compile it already had still shows, pages and count together.
+          console.error(`[history] ${name}@${hash7} ${t.texBase} could not be compiled again, showing its earlier compile: ${e.message}`)
         }
         sidecar = await readJsonOr(join(shadowDir, `${t.texBase}.meta.json`), null)
       }
@@ -2064,6 +2068,9 @@ router.post('/diff-region', requireRead, async (req, res) => {
       // Read only the exact cached artifact. A request for comparison never
       // makes a new render to fill a gap in the evidence.
       const filename = `${texBase}-page-${localPage}.svg`
+      if (version && existsSync(join(dir, filename)) && existsSync(join(dir, `${texBase}.dvi`)) && isStale(historicalCtx(name, version, texBase), filename, [`${texBase}.dvi`])) {
+        throw new Error(`cached historical ${filename} is from an earlier compile than the one it is compared with`)
+      }
       const bytes = await readFile(join(dir, filename)).catch(error => {
         if (error.code === 'ENOENT') throw new Error(`cached ${pane} ${filename} missing (ENOENT)`)
         throw error
