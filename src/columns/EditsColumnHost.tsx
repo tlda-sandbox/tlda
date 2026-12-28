@@ -148,6 +148,7 @@ function UseButton({ option, state, onUse, label = 'Use this' }: { option: Passa
 
 function OptionCard({ slot, option, live, state, onUse }: { slot: PassageSlot; option: PassageOption; live: PassageOption | null; state: UseState | undefined; onUse: (option: PassageOption) => void }) {
   const ranked = rankedBy(option), notes = rankNotes(option)
+  const whyHtml = useMemo(() => (option.why ? inline(option.why) : ''), [option.why])
   return (
     <div className="edits-col__option" data-option-id={option.option_id}>
       <div className="edits-col__header">
@@ -155,7 +156,7 @@ function OptionCard({ slot, option, live, state, onUse }: { slot: PassageSlot; o
         {ranked && <span className="edits-col__ranked" title={notes || undefined}>{ranked}</span>}
         {!option.is_live && <UseButton option={option} state={state} onUse={onUse} />}
       </div>
-      {option.why && <div className="edits-col__why">{option.why}</div>}
+      {whyHtml && <div className="edits-col__why" dangerouslySetInnerHTML={{ __html: whyHtml }} />}
       <Splice slot={slot} option={option} live={live} />
     </div>
   )
@@ -463,7 +464,7 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   const layer = editor.getContainer().querySelector('.tl-html-layer.tl-shapes')
   if (!layer) return null
   return createPortal(
-    <div className="edits-col edits-col--canvas" data-edits-column={column.id} style={{ left: position.x, top: position.yOffset, width }}>
+    <div className="edits-col edits-col--canvas" data-edits-column={column.id} style={{ left: position.x, top: position.yOffset, width, minHeight: Math.max(extent.height, 1) }}>
       {quiet && <div className="edits-col__place" style={{ top: extent.top }} {...own}>{quiet}</div>}
       {slotViews(false)}
     </div>,

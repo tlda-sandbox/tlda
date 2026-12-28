@@ -4,7 +4,6 @@
 
 .edits-col--canvas {
   position: absolute;
-  height: 0;
   pointer-events: none;
   /* Over the paper and its highlights, under the agents' panels and the column handles. */
   z-index: calc(var(--tlda-z-fleet-shape, 8200) - 2);
