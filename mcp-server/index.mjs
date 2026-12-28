@@ -1821,7 +1821,8 @@ httpServer.on('error', (err) => {
   }
   throw err;
 });
-httpServer.listen(HTTP_PORT, '0.0.0.0', () => {
+// This machine only: nothing here asks who is calling.
+httpServer.listen(HTTP_PORT, '127.0.0.1', () => {
   httpRunning = true;
   console.error(`Feedback HTTP server running on port ${HTTP_PORT}`);
 });
@@ -1832,7 +1833,7 @@ let wss = null;
 const wsClients = new Set();
 
 try {
-  wss = new WebSocketServer({ port: WS_PORT });
+  wss = new WebSocketServer({ host: '127.0.0.1', port: WS_PORT });
   wss.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {
       console.error(`Port ${WS_PORT} in use — skipping WebSocket server (collab instance likely running)`);
@@ -1885,7 +1886,7 @@ function broadcast(message) {
     const endpoint = `/${data.type}`; // /scroll, /highlight, /note, /reply
     const body = JSON.stringify(data);
     const req = http.request({
-      hostname: 'localhost', port: HTTP_PORT, path: endpoint, method: 'POST',
+      hostname: '127.0.0.1', port: HTTP_PORT, path: endpoint, method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
     });
     req.on('error', (err) => {
