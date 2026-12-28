@@ -195,7 +195,7 @@ button.shadow-scrubber-label:not(:disabled) {
   color: inherit;
   user-select: text;
 }
-.shadow-scrubber-label .shadow-name {
+.shadow-scrubber-label .shadow-tag {
   color: rgba(226, 232, 240, 0.9);
 }
 

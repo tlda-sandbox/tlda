@@ -14,18 +14,18 @@ import { useWorkshopEffects } from '../workshopEffects'
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import type { TLShapeId, Editor } from 'tldraw'
 import { useValue } from 'tldraw'
-import { fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchSourceRevisions, fetchVersionHistory, removeVersionName, saveVersionName, versionAtTime } from '../historyStore'
-import { versionStops, withCheckoutTags, type CheckoutTag, type VersionHistory } from '../historyVersions'
+import { fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchSourceRevisions, fetchVersionHistory, versionAtTime } from '../historyStore'
+import { versionHistory, versionStops, type CheckoutTag } from '../historyVersions'
 import type { ShadowVersion, ShadowTimeBounds } from '../historyStore'
 import type { ChangelogCommit } from '../overlays/SpaceTimeDots'
 import type { SvgDocument } from '../svgDocumentLoader'
 // @ts-ignore — vanilla JS module
-import { getDeviceId, getHumanId, getHumanName, isDeviceReady } from '../fleet/fleet-data.mjs'
+import { getDeviceId, getHumanId, isDeviceReady } from '../fleet/fleet-data.mjs'
 import { readIdentityEpoch } from '../fleet/identity-epoch.mjs'
 
 // @ts-ignore — vanilla JS module
 import { hasSourceMapping } from '../../shared/document-formats.mjs'
-import { usePageColumn } from './usePageColumn'
+import { isActiveColumnShape, usePageColumn } from './usePageColumn'
 import { deckAlignmentX, htmlAlignmentOffset } from '../htmlCompare'
 import type { PageColumnOptions } from './usePageColumn'
 import { PAGE_GAP, PDF_HEIGHT, PDF_WIDTH, TARGET_WIDTH } from '../layoutConstants'
@@ -212,18 +212,18 @@ export function useShadowOverlay(
 
   useEffect(() => { fetchBounds() }, [fetchBounds])
 
-  // Read each time history opens, for the builds and names since.
-  const [ownHistory, setHistory] = useState<VersionHistory | null>(null)
+  // Read each time history opens, for the builds and tags since.
+  const [builds, setBuilds] = useState<ShadowVersion[] | null>(null)
   const [checkoutTags, setCheckoutTags] = useState<CheckoutTag[]>([])
   const [tagsError, setTagsError] = useState<string | null>(null)
   const [historyError, setHistoryError] = useState<string | null>(null)
-  const [namedOnly, setNamedOnly] = useState(false)
+  const [taggedOnly, setTaggedOnly] = useState(false)
   useEffect(() => {
     if (!visible || !workshopEffects) return
     let cancelled = false
     setHistoryError(null)
     fetchVersionHistory(projectName).then(
-      next => { if (!cancelled) setHistory(next) },
+      next => { if (!cancelled) setBuilds(next) },
       error => { if (!cancelled) setHistoryError(error instanceof Error ? error.message : String(error)) },
     )
     // From another machine, which can be asleep: the rest doesn't wait for it.
@@ -233,8 +233,8 @@ export function useShadowOverlay(
     )
     return () => { cancelled = true }
   }, [visible, projectName, workshopEffects])
-  const history = useMemo(() => ownHistory && withCheckoutTags(ownHistory, checkoutTags), [ownHistory, checkoutTags])
-  const stops = useMemo(() => history ? versionStops(history, namedOnly) : [], [history, namedOnly])
+  const history = useMemo(() => builds && versionHistory(builds, checkoutTags), [builds, checkoutTags])
+  const stops = useMemo(() => history ? versionStops(history, taggedOnly) : [], [history, taggedOnly])
 
   // The project's accepted source revisions, for comparing against a revision
   // older than the first build. Fetched when history is actually open, because
@@ -269,6 +269,8 @@ export function useShadowOverlay(
       const present = new Set(shapes.map(s => s.id as string))
       const toDelete = shapes.filter(s => {
         const id = s.id as string
+        // History opened by its address is already showing by now.
+        if (isActiveColumnShape(id)) return false
         if (id.startsWith('shape:shadow-col-handle-')) return true
         if (/^shape:col-\d+-shadow-/.test(id)) return true
         // Diff results left by an earlier session: a whole-document diff is
@@ -613,16 +615,6 @@ export function useShadowOverlay(
     handleScrubVersion({ hash, timestamp })
   }, [handleScrubVersion])
 
-  const nameVersion = useCallback(async (hash: string, name: string) => {
-    const by = getHumanName()
-    const saved = await saveVersionName(projectName, hash, name, by)
-    setHistory(prev => prev && { ...prev, names: [...prev.names, { name: saved, hash, by: by ?? undefined, at: Date.now() }] })
-  }, [projectName])
-  const unnameVersion = useCallback(async (name: string) => {
-    await removeVersionName(projectName, name)
-    setHistory(prev => prev && { ...prev, names: prev.names.filter(named => named.name !== name) })
-  }, [projectName])
-
   // Re-run SyncTeX alignment on the current version without changing it.
   const realignShadow = useCallback(() => {
     setPlacement(prev => prev && { ...prev, y: null })
@@ -660,10 +652,8 @@ export function useShadowOverlay(
     shadowHistoryError: historyError,
     shadowTagsError: tagsError,
     shadowStops: stops,
-    shadowNamedOnly: namedOnly,
-    setShadowNamedOnly: setNamedOnly,
-    nameShadowVersion: nameVersion,
-    unnameShadowVersion: unnameVersion,
+    shadowTaggedOnly: taggedOnly,
+    setShadowTaggedOnly: setTaggedOnly,
     handleShadowScrubVersion: handleScrubVersion,
     refreshShadowTimeBounds: fetchBounds,
     realignShadow,

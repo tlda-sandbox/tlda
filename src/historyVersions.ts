@@ -1,51 +1,49 @@
 /**
  * A project's versions as the history scrubber goes through them: every build
- * in order, or only the ones somebody has named.
+ * in order, or only the ones somebody has tagged in Git.
  *
  * One list answers where the slider's thumb is, where the step buttons go and
  * where a dot is drawn, so they can't disagree.
  */
 import type { ShadowVersion } from './historyStore'
 
-export interface VersionName { name: string; hash: string; by?: string; at?: number; /** A Git tag in the checkout, which is not ours to take off. */ inCheckout?: boolean }
+/** A Git tag in the project's checkout, and the version it is of (server/lib/checkout-tags.mjs). `named` is Git's annotated tag. */
+export interface CheckoutTag { name: string; named: boolean; hash: string | null; at: number; source?: boolean }
+
 export interface VersionHistory {
   /** Every build, oldest first. */
   builds: ShadowVersion[]
-  names: VersionName[]
-  /** Named or bookmarked revisions of the source that were never built. */
-  unbuilt?: ShadowVersion[]
-  /** The checkout's plain Git tags: private bookmarks, for finding by typing. No hash for one that is of nothing here. */
-  bookmarks?: Array<{ name: string; hash: string | null }>
+  /** The checkout's annotated tags that are of a version here. */
+  tags: Array<{ name: string; hash: string }>
+  /** Its other tags, for finding by typing. No hash for one that is of nothing here. */
+  otherTags: Array<{ name: string; hash: string | null }>
+  /** Tagged revisions of the source that were never built. */
+  unbuilt: ShadowVersion[]
 }
 
-/** A Git tag in the project's checkout, and the version it is of (server/lib/checkout-tags.mjs). */
-export interface CheckoutTag { name: string; named: boolean; hash: string | null; at: number; source?: boolean }
-
-export function withCheckoutTags(history: VersionHistory, tags: CheckoutTag[]): VersionHistory {
-  const known = new Set(history.names.map(({ name, hash }) => `${name} ${hash}`))
+export function versionHistory(builds: ShadowVersion[], tags: CheckoutTag[]): VersionHistory {
   return {
-    ...history,
-    names: [...history.names, ...tags.flatMap(({ name, named, hash }) => named && hash && !known.has(`${name} ${hash}`) ? [{ name, hash, inCheckout: true }] : [])],
-    bookmarks: tags.filter(tag => !tag.named || !tag.hash).map(({ name, hash }) => ({ name, hash })),
+    builds,
+    tags: tags.flatMap(({ name, named, hash }) => named && hash ? [{ name, hash }] : []),
+    otherTags: tags.filter(tag => !tag.named || !tag.hash).map(({ name, hash }) => ({ name, hash })),
     unbuilt: tags.flatMap(({ hash, at, source }) => source && hash ? [{ hash, timestamp: at }] : []),
   }
 }
 
-/** Unpacks `GET /history/version-index`. */
-export function readVersionIndex({ hashes, times, names }: { hashes: string; times: number[]; names: VersionName[] }): VersionHistory {
+/** Unpacks `GET /history/version-index`: every build, oldest first. */
+export function readVersionIndex({ hashes, times }: { hashes: string; times: number[] }): ShadowVersion[] {
   let seconds = 0
-  const builds = times.map((step, i) => ({ hash: hashes.slice(i * 40, i * 40 + 40), timestamp: (seconds += step) * 1000 }))
-  return { builds: builds.reverse(), names }
+  return times.map((step, i) => ({ hash: hashes.slice(i * 40, i * 40 + 40), timestamp: (seconds += step) * 1000 })).reverse()
 }
 
-export const namesOf = (history: VersionHistory | null, hash: string | undefined) => history?.names.filter(named => named.hash === hash) ?? []
+export const tagsOf = (history: VersionHistory | null, hash: string | undefined) => history?.tags.filter(tag => tag.hash === hash) ?? []
 
 /** The versions the scrubber stops at, oldest first. */
-export function versionStops(history: VersionHistory, namedOnly: boolean): ShadowVersion[] {
-  if (!namedOnly) return history.builds
-  const named = new Set(history.names.map(name => name.hash)), place = placeIn(history)
-  const revisions = new Map((history.unbuilt ?? []).filter(({ hash }) => named.has(hash)).map(version => [version.hash, version]))
-  return [...history.builds.filter(build => named.has(build.hash)), ...revisions.values()].sort((a, b) => place(a) - place(b))
+export function versionStops(history: VersionHistory, taggedOnly: boolean): ShadowVersion[] {
+  if (!taggedOnly) return history.builds
+  const tagged = new Set(history.tags.map(tag => tag.hash)), place = placeIn(history)
+  const revisions = new Map(history.unbuilt.filter(({ hash }) => tagged.has(hash)).map(version => [version.hash, version]))
+  return [...history.builds.filter(build => tagged.has(build.hash)), ...revisions.values()].sort((a, b) => place(a) - place(b))
 }
 
 /** Where a version comes in the history: a build by its place in it, since build times can repeat or run backwards, and anything else by its time. */
@@ -56,7 +54,7 @@ function placeIn({ builds }: VersionHistory) {
 
 /**
  * Where a version is among the stops. One that isn't a stop, such as an
- * unnamed build with only named ones showing, is between two: `at` is the
+ * untagged build with only tagged ones showing, is between two: `at` is the
  * older of them, or -1 before the first.
  */
 export function placeAmong(stops: ShadowVersion[], version: ShadowVersion, history: VersionHistory): { at: number; exact: boolean } {
@@ -114,20 +112,20 @@ export function readDate(text: string, now = Date.now()): number | null {
 /** `version` is null for a tag that is of nothing here. */
 export interface FoundVersion { version: ShadowVersion | null; name?: string }
 
-/** What typed text can mean, best first: names, then a hash, then the build showing at a date. */
-export function findVersions(text: string, { builds, names, unbuilt = [], bookmarks = [] }: VersionHistory, now = Date.now()): FoundVersion[] {
+/** What typed text can mean, best first: tags, then a hash, then the build showing at a date. */
+export function findVersions(text: string, { builds, tags, otherTags, unbuilt }: VersionHistory, now = Date.now()): FoundVersion[] {
   const typed = text.trim().toLowerCase().replace(/\s+/g, '-')
   const byHash = new Map([...unbuilt, ...builds].map(version => [version.hash, version]))
-  const newestFirst = (tags: Array<{ name: string; hash: string | null }>): Array<FoundVersion & { name: string }> => tags
+  const newestFirst = (some: Array<{ name: string; hash: string | null }>): Array<FoundVersion & { name: string }> => some
     .map(({ name, hash }) => ({ version: (hash && byHash.get(hash)) || null, name }))
     .sort((a, b) => (b.version?.timestamp ?? 0) - (a.version?.timestamp ?? 0))
-  if (!typed) return newestFirst(names).filter(({ version }) => version)
-  const named = [...newestFirst(names), ...newestFirst(bookmarks)].map(found => ({ found, at: found.name.toLowerCase().indexOf(typed) })).filter(({ at }) => at >= 0)
-    // A name that is, starts with or holds the text, in that order.
+  if (!typed) return newestFirst(tags).filter(({ version }) => version)
+  const tagged = [...newestFirst(tags), ...newestFirst(otherTags)].map(found => ({ found, at: found.name.toLowerCase().indexOf(typed) })).filter(({ at }) => at >= 0)
+    // A tag that is, starts with or holds the text, in that order.
     .sort((a, b) => Number(!a.found.version) - Number(!b.found.version) || Number(b.found.name.length === typed.length) - Number(a.found.name.length === typed.length) || Number(a.at > 0) - Number(b.at > 0))
     .map(({ found }) => found)
   const hashes = /^[0-9a-f]{4,40}$/.test(typed) ? builds.filter(build => build.hash.startsWith(typed)).map(version => ({ version })) : []
   const date = readDate(text.trim(), now)
   const then = date === null ? undefined : builds.filter(build => build.timestamp <= date).at(-1)
-  return [...named, ...hashes, ...(then ? [{ version: then }] : [])]
+  return [...tagged, ...hashes, ...(then ? [{ version: then }] : [])]
 }

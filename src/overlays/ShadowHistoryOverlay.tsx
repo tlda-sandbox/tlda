@@ -5,7 +5,7 @@
  * EACH VERSION, oldest at the left, so two hundred builds made in one afternoon
  * take up as much of it as two hundred made over a year. It is a short slider:
  * dragging gets near a version in a long history, and the step buttons or the
- * arrow keys go one at a time from there. With named versions only, its steps
+ * arrow keys go one at a time from there. With tagged versions only, its steps
  * are those.
  *
  * When changelog data is provided, a 2D space-time scatter panel appears
@@ -20,7 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DiffPagePrompt } from '../historyPageProof'
 import type { UnverifiedChange } from '../hooks/useWholeDocumentDiff'
 import type { ShadowVersion } from '../historyStore'
-import { namesOf, placeAmong, stepFrom, type VersionHistory } from '../historyVersions'
+import { placeAmong, stepFrom, tagsOf, type VersionHistory } from '../historyVersions'
 import { VersionLabel } from './VersionLabel'
 import { SpaceTimeDots, type ChangelogCommit } from './SpaceTimeDots'
 import { timeShort } from '../../shared/time-short.mjs'
@@ -40,17 +40,15 @@ function formatTime(ts: number): string {
 }
 
 interface Props {
-  /** Every build and every name; null until they arrive. */
+  /** Every build and the checkout's Git tags; null until the builds arrive. */
   history: VersionHistory | null
   historyError?: string | null
   /** Why the checkout's own tags are missing. */
   tagsError?: string | null
   /** The versions the slider stops at, oldest first. */
   stops: ShadowVersion[]
-  namedOnly: boolean
-  onNamedOnly: (namedOnly: boolean) => void
-  onNameVersion: (hash: string, name: string) => Promise<void>
-  onUnnameVersion: (name: string) => Promise<void>
+  taggedOnly: boolean
+  onTaggedOnly: (taggedOnly: boolean) => void
   /** Currently displayed version. null = current (no shadow column). */
   activeVersion: ShadowVersion | null
   loading: boolean
@@ -91,7 +89,7 @@ interface Props {
 }
 
 export function ShadowHistoryOverlay({
-  history, historyError, tagsError, stops, namedOnly, onNamedOnly, onNameVersion, onUnnameVersion,
+  history, historyError, tagsError, stops, taggedOnly, onTaggedOnly,
   activeVersion: shownVersion, loading: loadingShown, layoutError: errorShown, onPick: show, onClose, onRealign, changelog,
   onToggleWholeDocumentDiff, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffUnverified,
   wholeDocumentDiffProgress,
@@ -119,16 +117,16 @@ export function ShadowHistoryOverlay({
     const next = stepFrom(stops, activeVersion, history, direction)
     if (next) onPick(next)
     // Newer than the newest build is the document as it is now.
-    else if (direction === 'newer' && !namedOnly) show(null)
+    else if (direction === 'newer' && !taggedOnly) show(null)
   }
 
   const isCurrent = activeVersion === null
   const isAtOldest = place.at < (place.exact ? 1 : 0)
-  // Past the newest build is the document as it is now. Past the newest name
+  // Past the newest build is the document as it is now. Past the newest tag
   // are builds without one, which aren't being gone through.
-  const isAtNewest = namedOnly && place.at >= stops.length - 1
-  const what = namedOnly ? 'named version' : 'build'
-  const names = namesOf(history, activeVersion?.hash)
+  const isAtNewest = taggedOnly && place.at >= stops.length - 1
+  const what = taggedOnly ? 'tagged version' : 'build'
+  const tags = tagsOf(history, activeVersion?.hash)
 
   // All hooks above — hide via CSS instead of returning null (keeps hooks stable)
   const isHidden = isCurrent
@@ -146,7 +144,7 @@ export function ShadowHistoryOverlay({
     const shortHash = activeVersion.hash.slice(0, 7)
     labelText = (
       <>
-        {names.length ? <span className="shadow-name" title={names.map(({ name }) => name).join(', ')}>{names[0].name}</span> : <span className="shadow-time">{time}</span>}
+        {tags.length ? <span className="shadow-tag" title={tags.map(({ name }) => name).join(', ')}>{tags[0].name}</span> : <span className="shadow-time">{time}</span>}
         <span style={{ opacity: 0.45, marginLeft: 4, fontFamily: 'monospace', fontSize: 10 }}>{shortHash}</span>
       </>
     )
@@ -238,7 +236,7 @@ export function ShadowHistoryOverlay({
           disabled={!stops.length}
           onChange={event => { const stop = stops[Number(event.target.value)]; if (stop) onPick(stop) }}
           title={`Drag to go through the ${what}s: newest at the right. Arrow keys go one at a time.`}
-          aria-valuetext={activeVersion ? `${names[0]?.name ?? formatTime(activeVersion.timestamp)}, ${activeVersion.hash.slice(0, 7)}` : undefined}
+          aria-valuetext={activeVersion ? `${tags[0]?.name ?? formatTime(activeVersion.timestamp)}, ${activeVersion.hash.slice(0, 7)}` : undefined}
         />
 
         <button
@@ -249,14 +247,11 @@ export function ShadowHistoryOverlay({
         >›</button>
 
         <VersionLabel
-          version={activeVersion}
           history={history}
           tagsError={tagsError}
-          namedOnly={namedOnly}
+          taggedOnly={taggedOnly}
           onPick={onPick}
-          onNamedOnly={onNamedOnly}
-          onName={async name => { if (activeVersion) await onNameVersion(activeVersion.hash, name) }}
-          onUnname={onUnnameVersion}
+          onTaggedOnly={onTaggedOnly}
         >{labelText}</VersionLabel>
 
         {/* The compare affordances are on the same

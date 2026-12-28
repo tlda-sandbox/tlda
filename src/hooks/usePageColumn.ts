@@ -6,7 +6,7 @@
  * imperative (outside React render cycles) to avoid TLDraw hooks crashes.
  */
 
-import { ColumnHandle } from './columnHandle'
+import { ColumnHandle, RAIL_GAP } from './columnHandle'
 import { useRef, useCallback } from 'react'
 import { createShapeId } from 'tldraw'
 import type { Editor, TLShapeId } from 'tldraw'
@@ -144,14 +144,6 @@ function sourceKey(source: PageSource): string {
   return `${source.type}:${source.projectName}:${source.ref || 'live'}`
 }
 
-/** Find minimum x coordinate of <text> elements in SVG (PDF points), or null if none found */
-function parseSvgTextMinX(svgText: string): number | null {
-  const matches = [...svgText.matchAll(/<text[^>]+\bx="([\d.]+)"/g)]
-  if (matches.length === 0) return null
-  const xs = matches.map(m => parseFloat(m[1])).filter(x => x > 0)
-  return xs.length > 0 ? Math.min(...xs) : null
-}
-
 function parseSvgDimensions(svgText: string) {
   const vbMatch = svgText.match(/viewBox=["']([^"']+)["']/)
   if (vbMatch) {
@@ -185,6 +177,10 @@ function visiblePageRange(
 // ── Imperative column manager ──────────────────────────────────────────────
 
 
+const activeColumns = new Set<PageColumn>()
+/** Whether a shape is of a column showing in this tab, so a sweep for what earlier sessions left passes it by. */
+export const isActiveColumnShape = (id: string) => [...activeColumns].some(column => column.owns(id))
+
 class PageColumn {
   editor: Editor
   options: PageColumnOptions
@@ -196,8 +192,6 @@ class PageColumn {
   private yOffset: number
   // The column's handle: drag it to move the column (src/hooks/columnHandle.ts).
   private handle: ColumnHandle | null = null
-  get handleId(): TLShapeId | null { return this.handle?.id ?? null }
-  private textLeftMarginPx: number | null = null  // set from page-1 SVG; null = use fallback
 
   constructor(editor: Editor, options: PageColumnOptions) {
     columnSession++
@@ -206,18 +200,11 @@ class PageColumn {
     this.columnId = `${columnSession}-${options.source.type}-${(options.source.ref || 'live').slice(0, 7)}`
     this.columnX = options.columnX
     this.yOffset = options.yOffset ?? 0
-    // An HTML page has no PDF margin to measure; the handle sits at its edge.
-    if (options.htmlPages) this.textLeftMarginPx = 0
+    activeColumns.add(this)
     // Expose compare ref for chat metadata
     if (options.source.ref) {
       ;(window as any).__tlda_compare_ref__ = options.source.ref.slice(0, 7)
     }
-  }
-
-  private handleXFromMargin(): number {
-    // Use parsed SVG text margin if available; fall back to geometry margin=1.2in
-    const marginPx = this.textLeftMarginPx ?? (1.2 * 72 * (TARGET_WIDTH / PDF_WIDTH))
-    return this.columnX + marginPx - 10
   }
 
   private pageMeta(pageNum: number, bounds: { x: number; y: number; w: number; h: number }) {
@@ -254,58 +241,24 @@ class PageColumn {
     }
   }
 
-  /** Create a draggable handle line near the left text edge of the shadow column */
-  createHandle(_mainRightEdge: number) {
-    const handleX = this.handleXFromMargin()
+  owns(id: string) { return id === this.handle?.id || id.startsWith(`shape:col-${this.columnId}-`) }
 
-    // Deterministic ID based on source ref — stable across sessions so Yjs doesn't accumulate
-    const hash7 = (this.options.source.ref || 'live').slice(0, 7)
-
-    // Sweep ALL existing shadow column handles (any hash7, any session) before creating new one
+  /** Its handle comes before its pages, and with every column: without it the two can't be brought level. */
+  private createHandle() {
+    // Handles left in the document by earlier sessions, when they were synced.
     for (const s of this.editor.getCurrentPageShapes()) {
-      if ((s.id as string).startsWith('shape:shadow-col-handle-')) {
-        if (s.isLocked) this.editor.updateShape({ id: s.id, type: s.type, isLocked: false })
-        this.editor.deleteShapes([s.id])
-      }
+      if ((s.id as string).startsWith('shape:shadow-col-handle-') && !isActiveColumnShape(s.id)) this.editor.deleteShapes([s.id])
     }
-
-    // A drag moves the column: up or down by default, sideways when strongly horizontal.
     this.handle = new ColumnHandle(this.editor, {
-      id: createShapeId(`shadow-col-handle-${hash7}`),
+      id: createShapeId(`shadow-col-handle-${(this.options.source.ref || 'live').slice(0, 7)}`),
       meta: bounds => this.handleMeta(bounds),
-      onDrag: (applyDx, applyDy) => {
-        if (this.destroyed) return
-        // Apply Y offset to all column pages
-        if (Math.abs(applyDy) > 0.5) {
-          this.yOffset += applyDy
-          for (const p of this.loaded) {
-            const shapeId = makeShapeId(this.columnId, p)
-            const shape = this.editor.getShape(shapeId)
-            if (shape) {
-              if (shape.isLocked) this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: false })
-              const nextY = shape.y + applyDy
-              this.editor.updateShape({ id: shapeId, type: shape.type, y: nextY, meta: this.updatePageMeta(p, shape, { y: nextY }) })
-              this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: true })
-            }
-          }
-        }
-        // Apply X gap change to all column pages
-        if (Math.abs(applyDx) > 0.5) {
-          this.columnX += applyDx
-          for (const p of this.loaded) {
-            const shapeId = makeShapeId(this.columnId, p)
-            const shape = this.editor.getShape(shapeId)
-            if (shape) {
-              if (shape.isLocked) this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: false })
-              this.editor.updateShape({ id: shapeId, type: shape.type, x: this.columnX, meta: this.updatePageMeta(p, shape, { x: this.columnX }) })
-              this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: true })
-            }
-          }
-        }
-        this.options.onDragPosition?.(this.columnX, this.yOffset)
+      onDrag: (dx, dy) => {
+        if (dy) this.setYOffset(this.yOffset + dy)
+        if (dx) this.setColumnX(this.columnX + dx)
+        if (dx || dy) this.options.onDragPosition?.(this.columnX, this.yOffset)
       },
     })
-    this.handle.create(handleX, this.yOffset)
+    this.handle.create(this.columnX - RAIL_GAP)
   }
 
   private removePages(pages: number[]) {
@@ -402,7 +355,6 @@ class PageColumn {
         return
       }
       let svgText: string
-      let isErrorRow = false
       try {
         const url = pageUrl(this.options.source, this.options.projectName, pageNum)
         const resp = await fetch(url)
@@ -412,7 +364,6 @@ class PageColumn {
         // An explicitly unmappable shadow row renders its failure visibly
         // instead of substituting another file or leaving a silent gap.
         if (!(e instanceof UnmappableRowError) || this.destroyed) throw e
-        isErrorRow = true
         svgText = unmappableRowSvg(TARGET_WIDTH, PAGE_HEIGHT, e.message)
       }
       if (this.destroyed) return
@@ -422,16 +373,6 @@ class PageColumn {
       const shapeId = makeShapeId(this.columnId, pageNum)
       setSvgText(shapeId as string, svgText)
 
-      // On page 1, compute text left margin from SVG and update handle if needed
-      // (error rows carry no real text geometry, so they never set the margin)
-      if (pageNum === 1 && !isErrorRow && this.textLeftMarginPx === null) {
-        const minX = parseSvgTextMinX(svgText)
-        if (minX !== null) {
-          this.textLeftMarginPx = minX * (TARGET_WIDTH / dims.width)
-          const h = this.handle && this.editor.getShape(this.handle.id)
-          if (h) this.handle!.moveTo(this.handleXFromMargin(), h.y)
-        }
-      }
       svgViewBoxStore.set(shapeId as string, dims.viewBox)
 
       if (this.destroyed) return  // final check before creating shape
@@ -464,6 +405,7 @@ class PageColumn {
 
   sync() {
     if (this.destroyed) return
+    if (!this.handle) this.createHandle()
     // Repair shapes deleted out from under us (startup sweep, eraser):
     // loaded accrues only after successful creation, so a missing shape
     // is genuinely gone — drop it so it re-creates below.
@@ -511,6 +453,7 @@ class PageColumn {
 
   destroy() {
     this.destroyed = true
+    activeColumns.delete(this)
     // Clear compare ref from chat metadata
     delete (window as any).__tlda_compare_ref__
     // Stop following drags and remove the handle
@@ -552,7 +495,7 @@ class PageColumn {
         this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: true })
       }
     }
-    this.moveHandle(delta, 0)
+    this.handle?.moveTo(this.columnX - RAIL_GAP)
   }
 
   setYOffset(dy: number) {
@@ -568,11 +511,6 @@ class PageColumn {
         this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: true })
       }
     }
-    this.moveHandle(0, delta)
-  }
-
-  private moveHandle(dx: number, dy: number) {
-    this.handle?.moveBy(dx, dy)
   }
 }
 
@@ -647,22 +585,11 @@ export function usePageColumn(
       const col = new PageColumn(editor, options)
       columnRef.current = col
 
-      // Deferred initial sync + handle creation
+      // Deferred initial sync
       syncTimerRef.current = setTimeout(() => {
         syncTimerRef.current = null
         if (col.destroyed) return
         col.sync()
-        // Create handle after first sync — compute main document edge
-        if (!col.handleId) {
-          const mainPages = editor.getCurrentPageShapes()
-            .filter(s => (s as any).type === 'svg-page' && !(s.id as string).includes('col-'))
-          let mainEdge = 0
-          for (const p of mainPages) {
-            const b = editor.getShapePageBounds(p.id)
-            if (b && b.x + b.w > mainEdge) mainEdge = b.x + b.w
-          }
-          col.createHandle(mainEdge)
-        }
       }, 100)
 
       // Store listener (throttled): camera moves AND document changes.
@@ -678,9 +605,14 @@ export function usePageColumn(
           if (!col.destroyed) col.sync()
         }, 150)
       }, { source: 'user', scope: 'all' })
+      // Another tab opening the paper sweeps away what it takes for leftovers.
+      const unsubSwept = editor.store.listen(({ changes }) => {
+        if (Object.keys(changes.removed).some(id => col.owns(id))) setTimeout(() => col.sync(), 150)
+      }, { source: 'remote', scope: 'document' })
       unsubRef.current = () => {
         if (timer) clearTimeout(timer)
         unsub()
+        unsubSwept()
       }
     }
   }
