@@ -142,6 +142,7 @@ import { createChannelDiagnostics } from './lib/channel-diagnostics.mjs';
 import { createTerminalNoticeGate, isInboxNoticeText, isOrdinaryAgyMail } from './lib/terminal-notice-gate.mjs';
 import { enqueueCodexInboxNotice, findPendingCodexInboxDoorbell, isOrdinaryCodexInboxNotice } from './lib/codex-inbox-queue.mjs';
 import { firingOfTimer, timerFiringNoticeId } from '../shared/timer-firing.mjs';
+import { formatAddressees } from '../shared/observer-wake-text.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BIN = path.join(__dirname, 'bin');
@@ -2984,12 +2985,14 @@ function inboxTaskBlocks(tasks, briefSeen, reminders) {
 
 // `watch` is a property of the READER, not of the event: a message is a watch
 // only for someone who is tapping it. An event's direct recipients read it as a
-// message even when somebody else taps it.
+// message even when somebody else taps it. Check this before `from === 'fleet:skip'`
+// so subscribed/tapped mail from Skip never lands in `## NOW` as a direct DM.
 function inboxMessageKind(message, readerId) {
+  const addressed = message.metadata?.addressed_to || message.recipients || [];
+  const tapping = (message.metadata?.wiretap_cc || []).includes(readerId);
+  if (tapping && !addressed.includes(readerId)) return 'watch';
   if (message.from === 'fleet:skip') return 'user';
   if (message.type === 'delegate') return 'task';
-  const tapping = (message.metadata?.wiretap_cc || []).includes(readerId);
-  if (tapping && !(message.recipients || []).includes(readerId)) return 'watch';
   return 'message';
 }
 
@@ -3148,6 +3151,11 @@ export async function resolveInboxMessage(message, resolvers) {
   const isReminder = message.type === 'timer' && !message.metadata?.task_expiry;
   const taskId = message.task_id || (isReminder && message.metadata?.task_id) || null;
   const taskOpenHint = taskId ? ` · open \`thread({ task_id: "${taskId}" })\`` : '';
+  const kind = inboxMessageKind(message, readerId);
+  const addressed = message.metadata?.addressed_to || message.recipients || [];
+  const headerLine = kind === 'watch'
+    ? `**[Subscription · not addressed to you] ${fromLabel} → ${formatAddressees(addressed)}**${idHint}${docHint}${message.id ? `  ·  open \`thread({ message_id: ${message.id} })\`` : ''}${taskOpenHint}`
+    : `**${fromLabel}**${idHint}${docHint}  ·  reply \`chat(to: "${message.from}")\`${taskOpenHint}`;
   return {
     id: message.id,
     task_id: taskId,
@@ -3161,7 +3169,7 @@ export async function resolveInboxMessage(message, resolvers) {
     // timestamp on them, so it passed against a build where the real path had
     // no timestamp to read.
     timestamp: message.timestamp,
-    kind: inboxMessageKind(message, readerId),
+    kind,
     priority: message.metadata?.priority || 'normal',
     inboxDelivery: subscriptionDelivery?.delivery || recipientDelivery?.delivery || 'notified',
     inboxStatus: recipientDelivery?.status || null,
@@ -3175,7 +3183,7 @@ export async function resolveInboxMessage(message, resolvers) {
     // Every field is preserved (sender, id, viewing/machine, reply target) —
     // this is a formatter, not a filter. `\n` renders as a line break (marked
     // `breaks:true`).
-    line: `**${fromLabel}**${idHint}${docHint}  ·  reply \`chat(to: "${message.from}")\`${taskOpenHint}\n${viewSummary}${imgResolvedText}${imageBlock}${pendingFootnote}${reminder}`,
+    line: `${headerLine}\n${viewSummary}${imgResolvedText}${imageBlock}${pendingFootnote}${reminder}`,
   };
 }
 
