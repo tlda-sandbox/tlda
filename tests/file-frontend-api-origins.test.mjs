@@ -53,9 +53,12 @@ test('file-shell backend effects use their configured backend, never the static 
     setQueue() {}, onBuildQueueSignal: () => () => {}, getSignalReplayMs: () => 0,
     setTimeout: () => 1, clearTimeout() {},
   }
+  env.listenToProjectEvents = load('projectEvents.ts', {
+    './authToken': env, './activeConfig': config, './classroom/privateTransport': env,
+  }, env).listenToProjectEvents
   for (const [file, marker, path, origin] of [
     ['hooks/useSyncedPlayback.ts', '/api/playback/stream', '/api/playback/stream', database],
-    ['hooks/useDocAutoOpen.ts', '/api/projects/events/stream', '/api/projects/events/stream', store],
+    ['hooks/useDocAutoOpen.ts', "'doc-arrived'", '/api/projects/events/stream', store],
     ['overlays/SpatialWorldMap.tsx', '/document-associations', '/api/projects/project/document-associations', store],
     ['panels/TocTab.tsx', '/toc-marks', '/api/projects/project/toc-marks', store],
     ['pills/BuildProgressPill.tsx', '// Mount seed:', '/api/projects/project/signal/signal%3Abuild-queue?optional=1', store],
