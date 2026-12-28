@@ -7,7 +7,7 @@ import { useWorkshopEffects } from '../workshopEffects'
  *   - If it's the current doc: trigger a page reload (re-fetch SVGs)
  *   - If it's a different doc: create SvgPageShapes to the right of existing content
  *
- * Uses SSE (Server-Sent Events) via GET /api/projects/events/stream.
+ * Hears of them on the tab's one project event stream (projectEvents.ts).
  */
 
 import { useEffect, useRef, useCallback, useState } from 'react'
@@ -17,9 +17,8 @@ import type { SvgDocument } from '../svgDocumentLoader'
 import { TARGET_WIDTH } from '../layoutConstants'
 import { setSvgText } from '../stores/svgTextStore'
 import { svgViewBoxStore } from '../stores'
-import { appendToken } from '../authToken'
 import { STORE_HTTP } from '../activeConfig'
-import { privateCredentials } from '../classroom/privateTransport'
+import { listenToProjectEvents } from '../projectEvents'
 import { fetchDocumentManifest, loadDocumentByFormat } from '../loaders/documentFormatLoader'
 
 const INBOX_GAP = 120  // gap between current doc and auto-opened docs
@@ -179,38 +178,11 @@ export function useDocAutoOpen(
     }
   }, [editorRef, document, projectName, onReloadRequest])
 
-  // SSE connection
   useEffect(() => {
     if (!workshopEffects) return
-    const url = appendToken(`${STORE_HTTP}/api/projects/events/stream`)
-    let es: EventSource | null = null
-    let retryTimer: ReturnType<typeof setTimeout> | null = null
-
-    function connect() {
-      es = new EventSource(url, { withCredentials: privateCredentials(url) === 'include' })
-
-      es.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data)
-          if (data.type === 'doc-arrived') {
-            handleDocArrived(data as DocArrivedEvent)
-          }
-        } catch {}
-      }
-
-      es.onerror = () => {
-        es?.close()
-        // Retry after 5s
-        retryTimer = setTimeout(connect, 5000)
-      }
-    }
-
-    connect()
-
-    return () => {
-      es?.close()
-      if (retryTimer) clearTimeout(retryTimer)
-    }
+    return listenToProjectEvents({
+      onEvent: event => { if (event.type === 'doc-arrived') void handleDocArrived(event as unknown as DocArrivedEvent) },
+    })
   }, [handleDocArrived, workshopEffects])
 
   return { foreignDocNames }

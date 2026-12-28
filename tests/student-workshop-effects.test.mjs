@@ -28,8 +28,14 @@ function callback(file, hook, marker) {
   assert.ok(found, marker)
   return transpile('const selected = ' + found + '; exports.selected = selected;')
 }
+// The tab's one project event stream, as it is, over a test's stand-in EventSource.
+function withProjectEvents(env) {
+  const out = {}
+  runInNewContext(transpile(read('projectEvents.ts')), { ...env, exports: out, require: () => env })
+  return { ...env, listenToProjectEvents: out.listenToProjectEvents }
+}
 const effects = [
-  ['hooks/useDocAutoOpen.ts', 'useEffect', '/api/projects/events/stream'],
+  ['hooks/useDocAutoOpen.ts', 'useEffect', "'doc-arrived'"],
   ['hooks/useSyncedPlayback.ts', 'useEffect', '/api/playback/stream'],
   ['hooks/useSyncedPlayback.ts', 'useEffect', "new BroadcastChannel('fleet-playback')"],
   ['overlays/SpatialWorldMap.tsx', 'useEffect', '/document-associations'],
@@ -45,7 +51,7 @@ test('mounted workshop effects stay inert for student/pending identity; default 
   t.after(async () => { await act(async () => root.unmount()); dom.window.close() })
   for (const [file, hook, marker] of effects) {
     const calls = [], channels = [], timers = new Map()
-    const env = {
+    const env = withProjectEvents({
       window: dom.window, AbortController, projectName: 'submitted-fixture', document: { name: 'submitted-fixture' },
       STORE_HTTP: 'https://store.example.test', DATABASE_HTTP: 'https://database.example.test', privateCredentials: () => 'include',
       documentRefs: [], markProjectsKey: 'submitted-fixture', tocProjectName: 'submitted-fixture',
@@ -55,11 +61,11 @@ test('mounted workshop effects stay inert for student/pending identity; default 
       fetchShadowTimeBounds: async project => { calls.push({ url: 'bounds:' + project }); return null },
       onBuildQueueSignal: () => { const entry = { kind: 'queue', closed: false }; channels.push(entry); return () => { entry.closed = true } },
       getSignalReplayMs: () => 0,
-      EventSource: class { constructor(url) { this.url = url; this.closed = false; channels.push(this) } close() { this.closed = true } },
+      EventSource: class { static CLOSED = 2; readyState = 1; constructor(url) { this.url = url; this.closed = false; channels.push(this) } close() { this.closed = true } },
       BroadcastChannel: class { constructor(name) { this.name = name; this.closed = false; channels.push(this) } close() { this.closed = true } },
       setTimeout: (fn, ms) => { const id = timers.size + 1; timers.set(id, { fn, ms }); return id },
       clearTimeout: id => timers.delete(id),
-    }
+    })
     function Probe() {
       const workshopEffects = policy.useWorkshopEffects()
       const out = {}
@@ -165,7 +171,7 @@ test('returned DocumentApp boundaries start no workshop effects for students and
   t.after(async () => { await act(async () => root.unmount()); dom.window.close() })
   for (const boundary of boundaries) {
     const calls = []
-    const env = {
+    const env = withProjectEvents({
       window: dom.window, AbortController, STORE_HTTP: 'https://store.example.test', DATABASE_HTTP: 'https://database.example.test',
       privateCredentials: () => 'include', projectName: 'returned', document: { name: 'returned' }, documentRefs: [],
       markProjectsKey: 'returned', tocProjectName: 'returned', setAssociations() {}, setMarksByProject() {}, setQueue() {}, setTimeBounds() {},
@@ -176,7 +182,7 @@ test('returned DocumentApp boundaries start no workshop effects for students and
       EventSource: class { constructor(url) { calls.push(url) } close() {} },
       BroadcastChannel: class { constructor(name) { calls.push(name) } close() {} },
       setTimeout: () => 1, clearTimeout() {},
-    }
+    })
     function Probe() {
       const workshopEffects = policy.useWorkshopEffects()
       for (const [file, hook, marker] of effects) {
