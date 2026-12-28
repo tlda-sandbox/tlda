@@ -1380,3 +1380,100 @@ for (const zoom of [1, 0.75]) test(`a long ordinary message holds the reader's l
     await h.cleanup(root)
   }
 })
+
+async function mountPlainChat(h: Awaited<ReturnType<typeof setupStraddleDomHarness>>, resetKey: string) {
+  const root = h.createRoot(document.getElementById('root')!)
+  const listRef = h.createRef<{ scrollToTail: () => void }>()
+  const render = (count: number) => h.act(async () => {
+    const items = Array.from({ length: count }, (_, i) => ({ key: `m${i}` }))
+    for (const item of items) h.rowSimpleHeights.set(item.key, 120)
+    h.setItems(items)
+    root.render(h.createElement(h.MessageList, {
+      ref: listRef, items, resetKey, renderItem: (item: { key: string }) => h.createElement('div', null, item.key),
+    }))
+  })
+  await render(30)
+  await h.act(async () => listRef.current!.scrollToTail())
+  const scroller = document.querySelector<HTMLElement>('.fleet-chat-log-anchored')!
+  const scrollBy = (step: number) => h.act(async () => {
+    noteReaderWheel(scroller)
+    scroller.scrollTop += step
+    scroller.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
+  })
+  return { root, scroller, scrollBy, render }
+}
+
+test('a slow scroll moves the words as far as a fast one, by finger or by trackpad', async () => {
+  const h = await setupStraddleDomHarness()
+  const { scrollFleetChatWheel } = await import('../src/overlays/fleet-hud-wheel')
+  const { root, scroller, scrollBy } = await mountPlainChat(h, 'slow-scroll')
+  try {
+    await scrollBy(-600)
+    for (const way of [-1, 1]) {
+      const from = h.readModelTop()
+      for (let i = 0; i < 20; i++) await scrollBy(way * 0.5)
+      assert.equal(h.readModelTop() - from, way * 10, 'by finger, half a pixel at a time')
+    }
+
+    // Chrome places a scroller on whole pixels when a script sets it.
+    let nativeTop = scroller.scrollTop
+    Object.defineProperty(scroller, 'scrollTop', { configurable: true, get: () => nativeTop, set: (top: number) => { nativeTop = Math.round(top) } })
+    for (const [step, steps] of [[-0.5, 20], [0.5, 20], [-0.3, 30], [0.3, 30]]) {
+      const from = h.readModelTop()
+      for (let i = 0; i < steps; i++) {
+        await h.act(async () => {
+          scrollFleetChatWheel(scroller, new h.dom.window.WheelEvent('wheel', { deltaY: step }), 'chat')
+          scroller.dispatchEvent(new h.dom.window.Event('scroll'))
+        })
+      }
+      assert.ok(Math.abs(h.readModelTop() - from - step * steps) <= 1, `by trackpad, ${step} px at a time: moved ${h.readModelTop() - from} of ${step * steps}`)
+    }
+  } finally {
+    await h.cleanup(root)
+  }
+})
+
+test('the scroller goes back to the middle once the reader pauses, never under a finger, and nothing moves', async () => {
+  const h = await setupStraddleDomHarness()
+  const { ANCHORED_SENSOR_MID } = await import('../src/MessageList.tsx')
+  const { root, scroller, scrollBy, render } = await mountPlainChat(h, 'drift')
+  const pause = (ms: number) => h.act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
+  const touch = (type: string) => h.act(async () => { scroller.dispatchEvent(new h.dom.window.Event(type, { bubbles: true })) })
+  try {
+    // Pushing past the oldest message moves the scroller and not the words.
+    await touch('touchstart')
+    await scrollBy(-60_000)
+    const drifted = scroller.scrollTop, words = h.paintedCssY('[data-chat-item-key="m0"]')
+    assert.ok(drifted < ANCHORED_SENSOR_MID - 50_000)
+    await pause(700)
+    assert.equal(scroller.scrollTop, drifted, 'not while a finger rests on it')
+    await touch('touchend')
+    await pause(700)
+    assert.equal(scroller.scrollTop, ANCHORED_SENSOR_MID)
+    assert.equal(h.paintedCssY('[data-chat-item-key="m0"]'), words)
+
+    await scrollBy(-60_000)
+    await pause(300)
+    await scrollBy(-10)
+    await pause(300)
+    assert.notEqual(scroller.scrollTop, ANCHORED_SENSOR_MID, 'a glide that is still going is left alone')
+    await pause(400)
+    assert.equal(scroller.scrollTop, ANCHORED_SENSOR_MID)
+
+    // Messages arrive before the pause is over.
+    const toTheEnd = () => scroller.scrollHeight - h.VIEWPORT_H - scroller.scrollTop
+    for (const [finger, count] of [[false, 35], [true, 40]] as const) {
+      if (finger) await touch('touchstart')
+      await scrollBy(-60_000)
+      await pause(100)
+      await render(count)
+      if (finger) { await pause(600); await touch('touchend') }
+      const [left, at] = [toTheEnd(), h.paintedCssY('[data-chat-item-key="m0"]')]
+      await pause(700)
+      assert.equal(scroller.scrollTop, ANCHORED_SENSOR_MID)
+      assert.deepEqual([toTheEnd(), h.paintedCssY('[data-chat-item-key="m0"]')], [left, at], `${count} messages, ${finger ? 'a finger resting' : 'no finger'}`)
+    }
+  } finally {
+    await h.cleanup(root)
+  }
+})

@@ -26,10 +26,19 @@ export function dispatchMainCanvasWheel(mainEditor: Editor, e: Pick<WheelEvent,
   })
 }
 
+// What a browser rounded off the last step. It can place a scroller on whole
+// pixels only, so by itself a slow scroll in half pixels stood still one way and
+// went twice as far the other.
+const roundedOff = new WeakMap<HTMLElement, number>()
+
 export function scrollFleetChatWheel(log: HTMLElement, e: WheelEvent, owner?: 'chat') {
   const previousTop = log.scrollTop
-  log.scrollTop = previousTop + e.deltaY
-  const clampedDown = e.deltaY > 0 && Math.abs(e.deltaX) <= e.deltaY && log.scrollTop === previousTop
+  const wanted = e.deltaY + (roundedOff.get(log) ?? 0)
+  log.scrollTop = previousTop + wanted
+  const moved = log.scrollTop - previousTop
+  // A whole pixel or more short is an end of the list, not rounding.
+  roundedOff.set(log, Math.abs(wanted - moved) < 1 ? wanted - moved : 0)
+  const clampedDown = e.deltaY > 0 && Math.abs(e.deltaX) <= e.deltaY && moved === 0 && wanted >= 1
   const scroller = log as HTMLElement & {
     __tldaNoteWheelIntent?: MessageListWheelIntent
   }
