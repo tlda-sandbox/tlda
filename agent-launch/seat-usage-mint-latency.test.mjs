@@ -10,7 +10,7 @@ import { createSeatUsageCache } from './provider-usage.mjs'
 
 const SLOW_MS = 1500
 const slowSeats = () => new Promise(resolve => setTimeout(() => resolve([{ harness: 'codex', account: null, status: 'exhausted', windows: [{ name: 'weekly', usedPercent: 100, resetsAtMs: null }] }]), SLOW_MS))
-const run = async (command, args = []) => (command === 'zsh' && /command -v codex/.test(args[1] || '') ? { ok: true, stdout: '/bin/codex\n' } : { ok: false, stdout: '' })
+const run = async (command, args = []) => (command === 'zsh' && /command -v/.test(args[1] || '') && args[3] === 'codex' ? { ok: true, stdout: '/bin/codex\n' } : { ok: false, stdout: '' })
 
 test('what the mint path read before: a usage probe waits on the slowest provider', async () => {
   const usageCache = createSeatUsageCache()

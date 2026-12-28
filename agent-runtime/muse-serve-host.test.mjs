@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -48,6 +49,16 @@ test('serve pane command runs the bridge with no fifos and secrets out of argv',
   assert.ok(!cmd.includes('serve.stdin') && !cmd.includes('serve.stdout'))
   assert.ok(!cmd.includes('META_API_KEY'))
   rmSync(dir, { recursive: true, force: true })
+})
+
+test('serve pane command hands the bridge its arguments as they were, whatever is in them', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "muse serve's cmd-"))
+  try {
+    const bridgePath = path.join(dir, 'bridge.mjs'), given = ['--note', `it's; touch ${path.join(dir, 'ran')} $(id)`]
+    writeFileSync(bridgePath, 'console.log(JSON.stringify(process.argv.slice(2)))')
+    const out = execFileSync('/bin/sh', ['-c', servePaneCommand({ stateDir: dir, serveArgs: given, bridgePath })], { encoding: 'utf8' })
+    assert.deepEqual(JSON.parse(out.trim().split('\n').at(-1)), ['--state-dir', dir, '--', ...given])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('serve pane command refuses to run without a state dir', () => {

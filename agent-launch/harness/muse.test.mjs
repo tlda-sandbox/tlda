@@ -192,7 +192,7 @@ test('availability checks the model-configured native account root', async t => 
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   mkdirSync(path.join(dir, 'muse'))
   const config = { modelSpecs: { muse: { alias: 'muse', id: model, harness: 'muse', harnessOptions: { env: { XDG_CONFIG_HOME: dir } } } } }
-  const run = async (_command, args) => args[1] === 'command -v muse' ? { ok: true, stdout: '/example/muse' } : { ok: false, stdout: '' }
+  const run = async (_command, args) => args[1]?.startsWith('command -v') && args[3] === 'muse' ? { ok: true, stdout: '/example/muse' } : { ok: false, stdout: '' }
   const options = { env: {}, deps: { config, run } }
   assert.equal((await probeSpawnAvailability(options)).harnesses.muse.available, false)
   writeFileSync(path.join(dir, 'muse', 'auth.json'), JSON.stringify({ providers: { meta: { storage: 'test-storage' } } }))
@@ -362,8 +362,8 @@ test('an unidentifiable pane resolves to null rather than a guess', async () => 
 test('availability accepts deployment API authentication without an account auth file', async () => {
   const config = { modelSpecs: { muse: { alias: 'muse', id: model, harness: 'muse' } } }
   const run = async (_command, args) => {
-    if (args[1] === 'command -v muse') return { ok: true, stdout: '/example/muse' }
-    if (args[1]?.includes('META_API_KEY')) return { ok: true, stdout: 'deployment-secret' }
+    if (args[1]?.startsWith('command -v') && args[3] === 'muse') return { ok: true, stdout: '/example/muse' }
+    if (args[3] === 'META_API_KEY') return { ok: true, stdout: 'deployment-secret' }
     return { ok: false, stdout: '' }
   }
   const result = await probeSpawnAvailability({ env: { META_API_KEY: 'deployment-secret' }, deps: { config, run } })

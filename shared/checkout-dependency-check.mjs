@@ -220,8 +220,8 @@ export async function readServerBindingRegistry({
       return { bindings: [], errors: [{ source: label, detail: `cannot read server binding registry ${label}: ${error.message}` }] }
     }
   } else {
-    const [cmd, ...args] = Array.isArray(registryCommand) ? registryCommand : ['/bin/sh', '-c', String(registryCommand)]
-    label = Array.isArray(registryCommand) ? registryCommand.join(' ') : String(registryCommand)
+    const [cmd, ...args] = registryCommand
+    label = registryCommand.join(' ')
     try {
       const { stdout } = await execFile(cmd, args, { encoding: 'utf8', timeout: 15000, maxBuffer: 32 * 1024 * 1024 })
       rawText = stdout

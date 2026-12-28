@@ -17,7 +17,7 @@ test.after(() => rmSync(home, { recursive: true, force: true }))
 const binaries = { claude: '/bin/claude', codex: '/bin/codex', goose: null, muse: null, agy: null }
 const run = async (command, args = []) => {
   if (command === 'zsh' && /command -v/.test(args[1] || '')) {
-    const name = String(args[1]).replace(/^command -v /, '')
+    const name = args[3]
     const found = Object.entries(binaries).find(([key]) => name === key)?.[1]
     return found ? { ok: true, stdout: `${found}\n` } : { ok: false, stdout: '' }
   }

@@ -51,7 +51,7 @@ async function run(command, args = [], { timeoutMs = DEFAULT_TIMEOUT_MS, env = p
 }
 
 async function commandPath(command, deps) {
-  const r = await deps.run('zsh', ['-lc', `command -v ${command}`])
+  const r = await deps.run('zsh', ['-lc', 'command -v -- "$1"', 'zsh', command])
   return r.ok ? r.stdout.trim().split('\n')[0] || null : null
 }
 
@@ -106,8 +106,7 @@ async function hasClaudeAuth(deps) {
 }
 
 async function loginShellEnv(name, deps) {
-  const script = `print -r -- "$${name}"`
-  const r = await deps.run('zsh', ['-lc', script])
+  const r = await deps.run('zsh', ['-lc', 'print -r -- "${(P)1}"', 'zsh', name])
   return r.ok ? r.stdout.trim() : ''
 }
 

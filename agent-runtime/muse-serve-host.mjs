@@ -67,10 +67,7 @@ export function servePaneCommand({ stateDir, serveArgs = [], envAssignments = {}
   const bridge = bridgePath || path.join(path.dirname(fileURLToPath(import.meta.url)), 'muse-serve-bridge.mjs')
   const inner = [
     ...assignments,
-    'node', bridge,
-    '--state-dir', stateDir,
-    '--',
-    ...serveArgs,
+    ...['node', bridge, '--state-dir', stateDir, '--', ...serveArgs].map(sq),
   ].join(' ')
   return `zsh -lc ${sq(inner)}`
 }

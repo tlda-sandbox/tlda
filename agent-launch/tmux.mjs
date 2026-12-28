@@ -920,7 +920,7 @@ export async function spawnTmux(session, cwd, cmd, { autoDismiss = true, sendKey
   if (launchViaShell) {
     const script = path.join(os.tmpdir(), `tlda-launch-${process.pid}-${Date.now()}.sh`)
     fs.writeFileSync(script, `${launchCommand}\n`, { mode: 0o600 })
-    await tmuxExec(tmuxSocket, 'send-keys', '-t', report.paneId, '--', `source ${script}`)
+    await tmuxExec(tmuxSocket, 'send-keys', '-t', report.paneId, '--', `source ${shellQuote(script)}`)
     await tmuxExec(tmuxSocket, 'send-keys', '-t', report.paneId, 'Enter')
   }
   if (validClaudePaneIdentity(claudePaneIdentity, paneId)) {

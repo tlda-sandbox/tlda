@@ -513,7 +513,7 @@ test('live session identity resolves from process plus conversation store', asyn
 test('availability reports the agy binary and auth from `agy models`', async () => {
   const cfg = { modelSpecs: { agy: { alias: 'agy', id: AGY_MODEL, harness: 'agy' } } }
   const run = async (command, args) => {
-    if (args[1] === 'command -v agy') return { ok: true, stdout: '/Users/skip/.local/bin/agy' }
+    if (args[1]?.startsWith('command -v') && args[3] === 'agy') return { ok: true, stdout: '/Users/skip/.local/bin/agy' }
     if (command === '/Users/skip/.local/bin/agy') return { ok: true, stdout: 'gemini-3.8-flash-medium' }
     return { ok: false, stdout: '' }
   }

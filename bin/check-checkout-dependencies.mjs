@@ -47,7 +47,7 @@ function parseArgs(argv) {
     if (a === '--config-dir') { opts.configDir = argv[++i]; continue }
     if (a === '--env') { opts.envs.push(argv[++i]); continue }
     if (a === '--server-registry') { opts.serverRegistryPath = argv[++i]; continue }
-    if (a === '--server-registry-cmd') { opts.serverRegistryCommand = argv[++i]; continue }
+    if (a === '--server-registry-cmd') { opts.serverRegistryCommand = ['/bin/sh', '-c', argv[++i]]; continue }
     if (a === '--ignore-project') { opts.ignoreProjects.push(argv[++i]); continue }
     if (a === '-h' || a === '--help') { opts.help = true; continue }
     if (a.startsWith('-')) throw new Error(`Unknown option: ${a}`)
