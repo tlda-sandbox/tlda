@@ -296,12 +296,32 @@ body.phone-mode .fleet-composer-line {
   width: var(--fleet-font-body);
   height: var(--fleet-font-body);
 }
-.fleet-composer-actions {
-  /* Keep both buttons on the first line as the field grows. */
+.fleet-composer-overlay {
+  /* Keep the buttons on the first line as the field grows. */
   position: absolute;
+  left: 6px;
   right: 8px;
   top: 0;
   height: var(--composer-line-height);
+  display: flex;
+  align-items: flex-start;
+  pointer-events: none;
+}
+/* Bare field to press. The target's names give way to it before it narrows. */
+.fleet-composer-overlay::before {
+  content: '';
+  flex: 1 1 60px;
+}
+.fleet-composer-line .fleet-composer-overlay > .fleet-composer-gutter {
+  position: relative;
+  left: auto;
+  flex: none;
+  order: -1;
+}
+.fleet-composer-actions {
+  position: relative;
+  flex: 0 1000 auto;
+  height: 100%;
   display: flex;
   font-size: var(--fleet-font-secondary);
   white-space: nowrap;
@@ -329,6 +349,7 @@ body.phone-mode .fleet-composer-line {
 .fleet-composer-actions .fleet-composer-mic-toggle {
   cursor: pointer;
   padding: 0 4px;
+  flex: none;
   display: flex;
   align-items: center;
 }
@@ -346,9 +367,16 @@ body.phone-mode .fleet-composer-line {
   grid-area: 1 / 2;
   justify-self: start;
 }
-.send-hint-choice, .send-hint-target {
-  display: inline-flex;
-  align-items: center;
+/* One line of names, ending in an ellipsis where they run out of room. Breaking
+   anywhere lets them shrink, down to the width of "newline", which stays whole. */
+.send-hint-target {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+  white-space: normal;
+  word-break: break-all;
+  text-align: left;
 }
 .fleet-chat-send-hint[aria-hidden='true'],
 .send-hint-choice[aria-hidden='true'],

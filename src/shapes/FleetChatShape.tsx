@@ -8326,24 +8326,6 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
             <FleetUsageLimitNotice key={sendTargetsKey} target={usageLimitTarget} loadOffer={loadUsageLimitOffer} move={moveUsageLimitedAgent} />
           )}
           <div className="fleet-composer-line" style={{ position: 'relative' }}>
-            <SendHint
-              sendTargets={sendTargets}
-              inputRef={inputRef}
-              recording={composerRecording}
-              onToggleMic={toggleComposerVoice}
-              onSubmit={() => {
-                const target = composerVoiceTargetSnapshotRef.current?.()
-                if (!target) { sendTapLog('submit without composer handle'); return }
-                if (submitWhenVoiceFinal(() => target.submitCurrent())) { sendTapLog('submit waiting on dictation'); return }
-                sendTapLog('submit', { accepted: target.submitCurrent() })
-              }}
-              onInterruptTier={(tier) => runInterruptTierRef.current(tier, 'rail')}
-              onActivateVoice={() => {
-                const ta = inputRef.current as HTMLTextAreaElement | null
-                if (ta) setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
-              }}
-              voiceGlyph={voiceIndicator.glyph ? { glyph: voiceIndicator.glyph, label: voiceIndicator.glyphLabel } : null}
-            />
             {/* Ghost drop preview — purple lozenges per dragged file (picture
                 glyph for images, document glyph otherwise) shown while a file is
                 dragged over the field. */}
@@ -8369,6 +8351,26 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
             )}
             {/* Highlight underlay — mirrors textarea text, highlights <<ref>> tokens */}
             <InputHighlightUnderlay inputRef={inputRef} />
+            {/* One row over the field: the rail, bare field to press, the send target. */}
+            <div className="fleet-composer-overlay">
+            <SendHint
+              sendTargets={sendTargets}
+              inputRef={inputRef}
+              recording={composerRecording}
+              onToggleMic={toggleComposerVoice}
+              onSubmit={() => {
+                const target = composerVoiceTargetSnapshotRef.current?.()
+                if (!target) { sendTapLog('submit without composer handle'); return }
+                if (submitWhenVoiceFinal(() => target.submitCurrent())) { sendTapLog('submit waiting on dictation'); return }
+                sendTapLog('submit', { accepted: target.submitCurrent() })
+              }}
+              onInterruptTier={(tier) => runInterruptTierRef.current(tier, 'rail')}
+              onActivateVoice={() => {
+                const ta = inputRef.current as HTMLTextAreaElement | null
+                if (ta) setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
+              }}
+              voiceGlyph={voiceIndicator.glyph ? { glyph: voiceIndicator.glyph, label: voiceIndicator.glyphLabel } : null}
+            />
             {/* Left gutter control cluster — terminal peek and traffic toggle
                 laid out as a tight flex row
                 so they sit adjacent regardless of the traffic label's width
@@ -8541,6 +8543,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
               </button>
             )}
             </PersistentCornerButtonSlider>
+            </div>
             <ChatComposer
               sendTargets={sendTargets}
               agentNames={agentNames}
@@ -9110,14 +9113,8 @@ function SendHint({
         {/* Both choices size the same grid cell, even while hidden. */}
         <span>↵</span>
         <span className="send-hint-choice" aria-hidden={kind !== 'newline'}>newline</span>
-        <span className="send-hint-choice" aria-hidden={kind === 'newline'}>
-          {hasTargets && <>→&nbsp;</>}
-          {sendTargets.map((t, i) => (
-            <span key={t} className="send-hint-target">
-              {i > 0 ? ' + ' : null}
-              <PrettyName prettyName={t} />
-            </span>
-          ))}
+        <span className="send-hint-choice send-hint-target" aria-hidden={kind === 'newline'}>
+          {hasTargets && <>→&nbsp;{sendTargets.join(' + ')}</>}
         </span>
         {dragTier > 0 && <span className="send-hint-tier">{INTERRUPT_TIER_LABEL[dragTier]}</span>}
       </button>
