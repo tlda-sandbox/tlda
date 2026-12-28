@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { parentPort } from 'node:worker_threads'
 import { comparePrintedPages, pageWords } from './printed-words.mjs'
+import { locatePassages, lookupHasFile } from './passage-boxes.mjs'
 
 // Reading a page takes about a tenth of a second, and most pages of a paper
 // are the same from one build to the next.
@@ -21,7 +22,36 @@ async function page(path, number) {
   return { ...result, number, sha256 }
 }
 
-parentPort.on('message', async ({ id, historical, current }) => {
+/** A line table, or null when the build left none or it can't be read. */
+async function lookupAt(path) {
+  try { return JSON.parse(await readFile(path, 'utf8')) } catch { return null }
+}
+
+/**
+ * Passages located on the current pages. Each target is one document with its
+ * page files and line table; a slot naming no target goes to the first whose
+ * line table has its file.
+ */
+async function locate({ targets, slots }) {
+  const read = await Promise.all(targets.map(async target => ({ ...target, lookup: await lookupAt(target.lookupPath) })))
+  const located = {}
+  for (const target of read) {
+    const mine = slots.filter(slot => slot.target ? slot.target === target.texBase
+      : (read.find(each => lookupHasFile(each.lookup, slot.file)) ?? read[0]) === target)
+    if (!mine.length) continue
+    const pages = []
+    for (const [i, path] of target.pages.entries()) pages.push(await page(path, i + 1))
+    for (const [slotId, result] of Object.entries(locatePassages(pages, mine, target.lookup))) located[slotId] = result.error ? result : { ...result, target: target.texBase }
+  }
+  for (const slot of slots) located[slot.slot_id] ??= { error: slot.target ? `This project has no document ${slot.target}.` : 'This project has no built document.' }
+  return located
+}
+
+parentPort.on('message', async ({ id, historical, current, passages }) => {
+  if (passages) {
+    try { parentPort.postMessage({ id, result: await locate(passages) }) } catch (error) { parentPort.postMessage({ id, error: error.message }) }
+    return
+  }
   try {
     const sides = {}
     for (const [side, paths] of Object.entries({ historical, current })) {

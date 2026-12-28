@@ -23,3 +23,94 @@ export interface EditsColumnHostProps {
   onColumnDragPosition: (x: number, y: number) => void
   onClose: () => void
 }
+
+// The Edits column's own types, beyond the column contract above.
+
+/** One voter's place for an option, read off the votes recorded by `rank_options`. */
+export interface OptionRanking {
+  voter_id: string
+  voter_name: string
+  /** 1 is first. */
+  rank: number
+  note?: string | null
+}
+
+/** One voter's whole ranking of a slot's options, best first. */
+export interface SlotRanking {
+  voter_id: string
+  voter_name: string
+  ranking: string[]
+  note?: string | null
+  updated_at: string
+}
+
+/**
+ * One version of a passage: what the paper says now (`is_live`), an earlier
+ * version, what was there before a `Use this`, or a writer's proposal.
+ */
+export interface PassageOption {
+  option_id: string
+  kind: 'live' | 'version' | 'proposal' | 'applied' | 'previous'
+  /** `In paper now`, `<git-tag> · <shortHash>`, or the writer's name: never a summary of the text. */
+  label: string
+  author?: string | null
+  author_name?: string | null
+  /** The writer's own reason, when they gave one. */
+  why?: string | null
+  /** Exact source for the slot's span. */
+  source: string
+  /** The source as a person reads it (`readable` in shared/compare-text.mjs). */
+  readable: string
+  is_live: boolean
+  superseded_by?: string | null
+  rankings: OptionRanking[]
+}
+
+/** One place in the paper with more than one version, its options in ranked order. */
+export interface PassageSlot {
+  slot_id: string
+  file: string
+  line: number
+  /** The document the file is printed in, when the server knows it. */
+  target?: string | null
+  /** The slot's span exactly as the accepted source has it now: the `passage` `Use this` replaces. */
+  anchor_source: string
+  /** The live option's `readable`: what is looked for on the page. */
+  readable: string
+  context_before_readable: string
+  context_after_readable: string
+  stale: boolean
+  /** Who ranked the first option first; empty when nobody has. */
+  top_attribution: string
+  ordered_option_ids: string[]
+  /** Already in `ordered_option_ids` order. */
+  options: PassageOption[]
+  rankings: SlotRanking[]
+}
+
+export interface PassageOptionsResponse {
+  project: string
+  revision: string | null
+  slots: PassageSlot[]
+}
+
+/** `{ type: 'passage-options-changed', name, slot_id, file, action }` on the project event stream. */
+export interface PassageOptionsChangedEvent {
+  type: 'passage-options-changed'
+  name: string
+  slot_id?: string
+  file?: string
+  action?: string
+}
+
+/** A box on a printed page, as fractions of it: `y` is the baseline and `h` the size of the type. */
+export interface PrintedBox { page: number; x: number; y: number; w: number; h: number }
+
+/**
+ * Where a slot's span is printed. Pages are numbered within `target`. With
+ * `approximate`, its words weren't found (a formula, say): the place is its
+ * source line's and there are no boxes.
+ */
+export type SlotPlacement =
+  | { target: string; page: number; anchorY: number; boxes: PrintedBox[]; approximate?: string; error?: undefined }
+  | { error: string }

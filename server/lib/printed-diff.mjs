@@ -24,13 +24,26 @@ function start() {
   return started
 }
 
-/** Compare the printed words of two builds, given each one's page files in order. Off the main thread. */
-export function comparePrinted(historical, current) {
+function ask(message) {
   worker ??= start()
   return new Promise((resolve, reject) => {
     const id = ++next
     waiting.set(id, { resolve, reject })
     worker.ref()
-    worker.postMessage({ id, historical, current })
+    worker.postMessage({ id, ...message })
   })
+}
+
+/** Compare the printed words of two builds, given each one's page files in order. Off the main thread. */
+export function comparePrinted(historical, current) {
+  return ask({ historical, current })
+}
+
+/**
+ * Where passages are printed on the current pages (passage-boxes.mjs), off the
+ * main thread. `targets` are `{ texBase, pages: [path, …], lookupPath }`;
+ * `slots` are `{ slot_id, file, line, readable, target? }`.
+ */
+export function locatePrintedPassages(targets, slots) {
+  return ask({ passages: { targets, slots } })
 }
