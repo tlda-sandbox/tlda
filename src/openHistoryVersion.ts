@@ -6,7 +6,14 @@ import { TARGET_WIDTH } from './layoutConstants'
 import { beginJump } from './canvasJump'
 import { recordPlaceDeparture } from './placeStack'
 
-type AppWindow = Window & { __tldaCameraRestoredAt?: number; __tldaPhoneCameraSettlingUntil?: number; __tldaPhoneCameraReadyAt?: number; __tldraw_editor__?: Editor; __shadowScrubVersion?: (version: ShadowVersion | null) => string | undefined }
+type AppWindow = Window & {
+  __tldaCameraRestoredAt?: number
+  __tldaPhoneCameraSettlingUntil?: number
+  __tldaPhoneCameraReadyAt?: number
+  __tldraw_editor__?: Editor
+  __shadowScrubVersion?: (version: ShadowVersion | null) => string | undefined
+  __openEditsColumn?: (slotId?: string | null) => string | undefined
+}
 
 /** Waits for the canvas: in a tab just opened there may be nowhere to show it yet. */
 async function showOnCanvas(message: string) {
@@ -20,13 +27,8 @@ async function showOnCanvas(message: string) {
 
 let latest = 0
 
-/**
- * Slide the view across to the old version, when the link was pressed
- * somewhere it can't be seen from: a chat off to the side, or any phone. Up and
- * down the view stays, since the two are level.
- */
-async function bringIntoView({ hash }: ShadowVersion, columnId: string) {
-  const handle = () => (window as AppWindow).__tldraw_editor__?.getShape(`shape:shadow-col-handle-${columnId}-shadow-${hash.slice(0, 7)}` as TLShapeId)
+async function bringHandleIntoView(handleId: TLShapeId, slotId?: string | null) {
+  const handle = () => (window as AppWindow).__tldraw_editor__?.getShape(handleId)
   // In a tab just opened, the view first goes where it was left, and a phone fits the page to it.
   const ready = () => {
     const { __tldaCameraRestoredAt: restored, __tldaPhoneCameraSettlingUntil: fitting, __tldaPhoneCameraReadyAt: fitted } = window as AppWindow
@@ -35,12 +37,42 @@ async function bringIntoView({ hash }: ShadowVersion, columnId: string) {
   for (let i = 0; i < 200 && !ready(); i++) await new Promise(resolve => setTimeout(resolve, 50))
   const beside = handle(), editor = (window as AppWindow).__tldraw_editor__
   if (!editor || !beside) return
+  let targetY: number | null = null
+  if (slotId && slotId !== '1') {
+    const selector = `.edits-col__place[data-slot-id="${CSS.escape(slotId)}"]`
+    for (let i = 0; i < 60; i++) {
+      const placeEl = document.querySelector<HTMLElement>(selector)
+      const colEl = placeEl?.closest<HTMLElement>('.edits-col--canvas')
+      const top = placeEl ? Number.parseFloat(placeEl.style.top) : NaN
+      const colTop = colEl ? Number.parseFloat(colEl.style.top) : 0
+      if (Number.isFinite(top)) { targetY = (Number.isFinite(colTop) ? colTop : 0) + top + 120; break }
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+  }
   const { x, w, y, h } = editor.getViewportPageBounds(), left = beside.x + RAIL_GAP
   const seen = Math.min(x + w, left + TARGET_WIDTH) - Math.max(x, left)
-  if (seen >= Math.min(w, TARGET_WIDTH) / 4) return
+  const yVisible = targetY === null || (targetY >= y + 40 && targetY <= y + h - 40)
+  if (seen >= Math.min(w, TARGET_WIDTH) / 4 && yVisible) return
   recordPlaceDeparture(editor)
   // Both of them where there is room, and otherwise the one asked for.
-  beginJump(editor).centerOnPoint({ x: w > TARGET_WIDTH * 1.5 ? beside.x : left + TARGET_WIDTH / 2, y: y + h / 2 })
+  beginJump(editor).centerOnPoint({ x: w > TARGET_WIDTH * 1.5 ? beside.x : left + TARGET_WIDTH / 2, y: targetY ?? (y + h / 2) })
+}
+
+/**
+ * Slide the view across to the old version, when the link was pressed
+ * somewhere it can't be seen from: a chat off to the side, or any phone. Up and
+ * down the view stays, since the two are level.
+ */
+async function bringIntoView({ hash }: ShadowVersion, columnId: string) {
+  await bringHandleIntoView(`shape:shadow-col-handle-${columnId}-shadow-${hash.slice(0, 7)}` as TLShapeId)
+}
+
+/** Open the Edits column beside the paper (and expand a named slot when given). */
+export function openEditsColumn(_project: string, edits: string | null | undefined, { stay = false } = {}) {
+  if (!edits) return
+  const slotId = edits === '1' ? null : edits
+  const columnId = (window as AppWindow).__openEditsColumn?.(slotId)
+  if (!stay && columnId) void bringHandleIntoView(`shape:edits-col-handle-${columnId}` as TLShapeId, slotId)
 }
 
 /**
