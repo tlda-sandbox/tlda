@@ -4,7 +4,7 @@
 
 import { getPageFilename } from './stores/pageUrlStore'
 import { STORE_HTTP } from './activeConfig'
-import { readVersionIndex, type CheckoutTag, type VersionHistory } from './historyVersions'
+import { readVersionIndex, type CheckoutTag } from './historyVersions'
 
 const serverBase = STORE_HTTP
 
@@ -62,26 +62,14 @@ async function answerOf(res: Response, what: string) {
   return body
 }
 
-/** Every build and every name. Throws what the server said when it can't tell. */
-export async function fetchVersionHistory(projectName: string): Promise<VersionHistory> {
+/** Every build. Throws what the server said when it can't tell. */
+export async function fetchVersionHistory(projectName: string): Promise<ShadowVersion[]> {
   return readVersionIndex(await answerOf(await fetch(`${serverBase}/api/projects/${projectName}/history/version-index`), 'Versions unavailable'))
 }
 
 /** The Git tags in the project's checkout. Throws when the machine that has it can't be asked. */
 export async function fetchCheckoutTags(projectName: string): Promise<CheckoutTag[]> {
   return (await answerOf(await fetch(`${serverBase}/api/projects/${projectName}/history/checkout-tags`), "The checkout's tags are unavailable")).tags
-}
-
-/** Names a build, on the server's own history. Returns the name as it was saved. */
-export async function saveVersionName(projectName: string, version: string, name: string, by: string | null): Promise<string> {
-  const res = await fetch(`${serverBase}/api/projects/${projectName}/history/version-names`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, name, by }),
-  })
-  return (await answerOf(res, 'The name was not saved')).name
-}
-
-export async function removeVersionName(projectName: string, name: string): Promise<void> {
-  await answerOf(await fetch(`${serverBase}/api/projects/${projectName}/history/version-names?name=${encodeURIComponent(name)}`, { method: 'DELETE' }), 'The name was not taken off')
 }
 
 /**

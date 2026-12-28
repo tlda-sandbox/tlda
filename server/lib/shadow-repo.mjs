@@ -116,9 +116,7 @@ export async function createShadowBundleBase64(name, hash) {
   await execFileAsync('git', ['cat-file', '-e', `${safeHash}^{commit}`], { cwd: repoDir, timeout: 5000 })
   const bundlePath = join(tmpdir(), `tlda-shadow-${name}-${safeHash.slice(0, 7)}-${Date.now()}.bundle`)
   try {
-    // Git copies any tag it finds in a bundle. The names people give versions
-    // (named-versions.mjs) stay here, out of the author's repository.
-    await execFileAsync('git', ['bundle', 'create', bundlePath, '--exclude=refs/tags/*', '--all'], { cwd: repoDir, timeout: 30000 })
+    await execFileAsync('git', ['bundle', 'create', bundlePath, '--all'], { cwd: repoDir, timeout: 30000 })
     return readFileSync(bundlePath).toString('base64')
   } finally {
     rmSync(bundlePath, { force: true })
@@ -757,6 +755,20 @@ export async function adjacentVersion(name, hash, dir) {
   const index = versions.findIndex(matches)
   if (index < 0 || (prefix.length < 40 && versions.findLastIndex(matches) !== index)) return null
   return versionRef(versions[index + (dir === 'older' ? 1 : -1)])
+}
+
+/**
+ * Every build, small enough to send whole: 40 characters and a time for each,
+ * newest first, in the order the history list has them. `times` holds seconds,
+ * each as the difference from the one before it.
+ */
+export async function versionIndex(name) {
+  const versions = await listVersions(name, { limit: null })
+  let last = 0
+  const times = versions.map(({ timestamp }) => { const seconds = timestamp / 1000, step = seconds - last; last = seconds; return step })
+  // Tabs opened before 28 December 2026 expect `names` here, and break without
+  // it. Take it out in the next release.
+  return { hashes: versions.map(version => version.hash).join(''), times, names: [] }
 }
 
 /**

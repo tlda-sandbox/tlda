@@ -653,7 +653,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     shadowTimeBounds, shadowActiveVersion, shadowLoading, shadowVisible,
     shadowColumnX, shadowYOffset, shadowLayoutError, shadowChangelog,
     shadowSourceRevisions, shadowSourceRevisionsError,
-    shadowHistory, shadowHistoryError, shadowTagsError, shadowStops, shadowNamedOnly, setShadowNamedOnly, nameShadowVersion, unnameShadowVersion,
+    shadowHistory, shadowHistoryError, shadowTagsError, shadowStops, shadowTaggedOnly, setShadowTaggedOnly,
     hideShadowOverlay, handleShadowScrubVersion, realignShadow,
   } = useShadowOverlay(editorRef, document, projectName, shapeIdSetRef, shapeIdsArrayRef, updateCameraBoundsRef, bridgeColumnOffsetApplied, editorMounted, bridgeDeckGapApplied)
 
@@ -1307,10 +1307,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
         <ShadowHistoryOverlay
           history={shadowHistory}
           stops={shadowStops}
-          namedOnly={shadowNamedOnly}
-          onNamedOnly={setShadowNamedOnly}
-          onNameVersion={nameShadowVersion}
-          onUnnameVersion={unnameShadowVersion}
+          taggedOnly={shadowTaggedOnly}
+          onTaggedOnly={setShadowTaggedOnly}
           activeVersion={shadowActiveVersion ?? null}
           loading={shadowLoading}
           layoutError={shadowLayoutError}

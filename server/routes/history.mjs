@@ -25,9 +25,8 @@ import { may, requireRead, requireOperatorWrite } from '../lib/auth.mjs'
 import { classroomPrincipal } from './classroom-api.mjs'
 import { readProject, updateProject, outputDir, projectDir, sourceDir as getSourceDir, sourceLifecycleStore, validateSourceFilePath } from '../lib/project-store.mjs'
 import { isPassagePreview, passageSection } from '../lib/tex-section-locks.mjs'
-import { listVersions, listVersionRange, versionAt, versionTimestamp, checkoutSource, getShadowRepoDir, historicalRenderInput, getTimeBounds, adjacentVersion, ensureShadowDvi } from '../lib/shadow-repo.mjs'
+import { listVersions, listVersionRange, versionAt, versionTimestamp, versionIndex, checkoutSource, getShadowRepoDir, historicalRenderInput, getTimeBounds, adjacentVersion, ensureShadowDvi } from '../lib/shadow-repo.mjs'
 import { versionsOfTags } from '../lib/checkout-tags.mjs'
-import { nameVersion, unnameVersion, versionIndex } from '../lib/named-versions.mjs'
 import { ensure, historicalCtx } from '../lib/ensure.mjs'
 import { announcePageJson } from '../../shared/pagination-announce.mjs'
 import { broadcastSignal, getRecord, putShape, upsertShape } from '../lib/sync-rooms.mjs'
@@ -882,7 +881,7 @@ router.get('/shadow', requireRead, async (req, res) => {
 })
 
 /**
- * GET /version-index — every build and every name, for the history scrubber,
+ * GET /version-index — every build, for the history scrubber,
  * which goes through them one at a time and looks them up without asking again.
  */
 router.get('/version-index', requireRead, async (req, res) => {
@@ -912,27 +911,6 @@ router.get('/checkout-tags', requireRead, async (req, res) => {
     // A project written in the browser has no checkout, so no tags of its own.
     if (e.code === 'NO_CHECKOUT') return res.json({ tags: [] })
     res.status(503).json({ error: `The tags in this project's checkout couldn't be read: ${e.message}` })
-  }
-})
-
-/** POST /version-names { version, name, by } names a build; DELETE /version-names?name= takes a name off. */
-router.post('/version-names', requireOperatorWrite, async (req, res) => {
-  const { name } = req.params
-  if (!await readProject(name)) return res.status(404).json({ error: 'Project not found' })
-  try {
-    res.json({ name: await nameVersion(name, { version: req.body?.version, label: req.body?.name, by: req.body?.by }) })
-  } catch (e) {
-    res.status(e.status || 500).json({ error: e.message })
-  }
-})
-router.delete('/version-names', requireOperatorWrite, async (req, res) => {
-  const { name } = req.params
-  if (!await readProject(name)) return res.status(404).json({ error: 'Project not found' })
-  try {
-    await unnameVersion(name, String(req.query.name || ''))
-    res.json({ ok: true })
-  } catch (e) {
-    res.status(e.status || 500).json({ error: e.message })
   }
 })
 
