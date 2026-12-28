@@ -10,9 +10,9 @@ export interface PageProof {
 type Pages = readonly { shapeId: TLShapeId }[]
 interface PageShape { id: TLShapeId; type: string; props: { compareRef?: string; pageIndex?: number } }
 type DiffShape = Parameters<Editor['createShapes']>[0][number] & { id: TLShapeId }
-type PanePage = Pick<PageProof, 'pane' | 'page'>
-export interface DiffPagePrompt extends PanePage { action: 'verify' | 'view' }
-export interface DiffPageResult { page: number; proofs: PageProof[]; shapes: DiffShape[] }
+export type PanePage = Pick<PageProof, 'pane' | 'page'>
+/** The highlights for one page, and the page they were measured on. */
+export interface DiffPageResult extends PageProof { shapes: DiffShape[] }
 
 function historicalRows(editor: Editor, version: string) {
   const rows = new Map<number, PageShape | null>()
@@ -67,33 +67,15 @@ export async function verifyHistoryPage(
   return { shapeId: shape.id, bytes, check }
 }
 
-// A shifted passage can require page witnesses too far apart to mount together.
-// Keep successful checks for this one occurrence and comparison. A highlight
-// additionally needs its own displayed page to pass again after every remount.
+// Pages load as they come near the window. A page's highlights show once the
+// page on screen is the one they were measured on, and go when it does.
 export function watchDiffPages(
-  editor: Editor, pages: Pages, version: string, results: DiffPageResult[],
-  checkOccurrence: () => void, show: (shapes: DiffShape[], next: DiffPagePrompt | null) => void,
+  editor: Editor, pages: Pages, version: string,
+  checkOccurrence: () => void, show: (shapes: DiffShape[], next: PanePage | null) => void,
   fail: (error: unknown) => void,
 ) {
-  const proofs = new Map<string, PageProof>()
+  const results = new Map<string, DiffPageResult>()
   const key = (p: PanePage) => `${p.pane}:${p.page}`
-  function group(result: DiffPageResult) {
-    if (result.shapes.length && !result.proofs.length) throw new Error(`Missing display proof for page ${result.page}`)
-    for (const p of result.proofs) {
-      const prior = proofs.get(key(p))
-      if (prior && prior.sha256 !== p.sha256) throw new Error(`Compared SVG changed for ${key(p)}`)
-      proofs.set(key(p), p)
-    }
-    const marks = result.shapes.map(shape => {
-      const type = shape.meta?.diffType
-      const pane = type === 'addition' ? 'current' : type === 'deletion' ? 'historical' : undefined
-      const target = result.proofs.find(p => p.pane === pane && p.page === shape.meta?.diffPage)
-      if (!target) throw new Error(`Missing display-page identity for a highlight on comparison page ${result.page}. Reload this tab and try Show diff again.`)
-      return { shape, target }
-    })
-    return { witnesses: result.proofs, marks }
-  }
-  const groups = results.map(group)
   let stopped = false
   let generation = 0
   const listeners = new Map<TLShapeId, () => void>()
@@ -107,20 +89,11 @@ export function watchDiffPages(
     for (const unsubscribe of listeners.values()) unsubscribe()
     listeners.clear()
   }
-  function displayVerified() {
-    const shapes: DiffShape[] = []
-    let offscreen: PanePage | undefined
-    for (const { witnesses, marks } of groups) {
-      if (!witnesses.every(p => verified.has(key(p)))) continue
-      for (const { shape, target } of marks) {
-        if (verified.get(key(target))) shapes.push(shape)
-        else offscreen ??= target
-      }
-    }
-    const missing = [...proofs.values()].find(p => !verified.has(key(p)))
-    if (missing) show(shapes, { action: 'verify', pane: missing.pane, page: missing.page })
-    else if (!shapes.length && offscreen) show(shapes, { action: 'view', pane: offscreen.pane, page: offscreen.page })
-    else show(shapes, null)
+  /** The highlights that can show now or, with none, a page that has some. */
+  function displayVerified(checking = false) {
+    const shown = [...results].filter(([k]) => verified.get(k)).flatMap(([, result]) => result.shapes)
+    const elsewhere = shown.length || checking ? undefined : [...results.values()][0]
+    show(shown, elsewhere ? { pane: elsewhere.pane, page: elsewhere.page } : null)
   }
   async function refresh() {
     if (stopped) return
@@ -130,7 +103,7 @@ export function watchDiffPages(
       const rows = historicalRows(editor, version)
       const watching = new Set<TLShapeId>()
       const checks: [string, PageProof][] = []
-      for (const [k, proof] of proofs) {
+      for (const [k, proof] of results) {
         const shape = displayedShape(editor, proof, pages, rows)
         if (shape) {
           watching.add(shape.id)
@@ -152,7 +125,7 @@ export function watchDiffPages(
       for (const [id, unsubscribe] of listeners) {
         if (!watching.has(id)) { unsubscribe(); listeners.delete(id) }
       }
-      displayVerified()
+      displayVerified(checks.length > 0)
       if (!checks.length) return
       const newlyVerified = await Promise.all(checks.map(async ([k, proof]) =>
         [k, await verifyHistoryPage(editor, proof, pages, version, rows)] as const))
@@ -175,10 +148,9 @@ export function watchDiffPages(
           Object.values(changes.updated).some(([,r]) => r.typeName === 'shape' && String(r.type) === 'svg-page')) void refresh()
     }, { scope: 'document' })
   }
-  void refresh()
-  return Object.assign(stop, { add(result: DiffPageResult) {
+  return Object.assign(stop, { add(...found: DiffPageResult[]) {
     if (stopped) return
-    groups.push(group(result))
+    for (const result of found) results.set(key(result), result)
     void refresh()
   } })
 }
