@@ -653,7 +653,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     shadowTimeBounds, shadowActiveVersion, shadowLoading, shadowVisible,
     shadowColumnX, shadowYOffset, shadowLayoutError, shadowChangelog,
     shadowSourceRevisions, shadowSourceRevisionsError,
-    hideShadowOverlay, handleShadowScrubTime, handleShadowStep, handleShadowScrubVersion, realignShadow,
+    shadowHistory, shadowHistoryError, shadowTagsError, shadowStops, shadowNamedOnly, setShadowNamedOnly, nameShadowVersion, unnameShadowVersion,
+    hideShadowOverlay, handleShadowScrubVersion, realignShadow,
   } = useShadowOverlay(editorRef, document, projectName, shapeIdSetRef, shapeIdsArrayRef, updateCameraBoundsRef, bridgeColumnOffsetApplied, editorMounted, bridgeDeckGapApplied)
 
   const {
@@ -1304,13 +1305,18 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
       )}
       {shadowVisible && shadowTimeBounds && (
         <ShadowHistoryOverlay
-          timeBounds={shadowTimeBounds}
+          history={shadowHistory}
+          stops={shadowStops}
+          namedOnly={shadowNamedOnly}
+          onNamedOnly={setShadowNamedOnly}
+          onNameVersion={nameShadowVersion}
+          onUnnameVersion={unnameShadowVersion}
           activeVersion={shadowActiveVersion ?? null}
           loading={shadowLoading}
           layoutError={shadowLayoutError}
-          onScrubTime={handleShadowScrubTime}
-          onStep={handleShadowStep}
-          onJumpOldest={shadowTimeBounds ? () => handleShadowScrubVersion(shadowTimeBounds.oldest) : undefined}
+          historyError={shadowHistoryError}
+          tagsError={shadowTagsError}
+          onPick={handleShadowScrubVersion}
           onClose={hideShadowOverlay}
           onRealign={realignShadow}
           onToggleWholeDocumentDiff={shadowActiveVersion ? toggleWholeDocumentDiff : undefined}

@@ -16,6 +16,8 @@ interface SpaceTimeDotsProps {
   changelog: { commits: ChangelogCommit[]; totalPages: number }
   timeRange?: TimeRange
   timeScale?: 'linear' | 'log-age'
+  /** Where a commit goes across the strip, from 0 to 1, or null to leave it out. By its time if not given. */
+  position?: (commit: ChangelogCommit) => number | null
   showPageLabels?: boolean
   editLabel?: (page: number, time: string) => string
   className?: string
@@ -59,6 +61,7 @@ export function SpaceTimeDots({
   changelog,
   timeRange,
   timeScale = 'linear',
+  position,
   showPageLabels = true,
   editLabel,
   className = '',
@@ -82,7 +85,9 @@ export function SpaceTimeDots({
       newest: timeRange?.newest ?? Math.max(...commitTimes),
     }
     const dots = changelog.commits.flatMap(commit => {
-      const xPct = timeAxisProgress(commit.timestamp, range, timeScale) * 100
+      const across = position ? position(commit) : timeAxisProgress(commit.timestamp, range, timeScale)
+      if (across === null) return []
+      const xPct = across * 100
       // Formatted once per changelog, not once per dot per render.
       const time = formatTime(commit.timestamp)
       return commit.changedPages.map(page => ({
@@ -114,7 +119,7 @@ export function SpaceTimeDots({
     }
 
     return { dots, yLabels }
-  }, [changelog, timeRange, timeScale, editLabel])
+  }, [changelog, timeRange, timeScale, position, editLabel])
 
   if (dots.length === 0) return null
 
