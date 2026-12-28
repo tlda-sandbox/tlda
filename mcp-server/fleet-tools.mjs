@@ -4141,7 +4141,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
         }
         const seatReading = await mintSeatUsage({ model: seatModel, cwd: agentCwd, force, machine, permissionRequest: spawnOpts.permissionRequest });
         const seatNotice = mintSeatNotice(seatReading);
-        if (seatNotice?.refuse) return { content: [{ type: 'text', text: `mint refused: ${seatNotice.refuse} (\`force: true\` in \`mint\`)` }], isError: true };
+        if (seatNotice?.refuse) return { content: [{ type: 'text', text: `mint refused: ${seatNotice.refuse} (\`force: true\` in \`mint\`)\n${formatMintSeats(seatReading)}` }], isError: true };
         if (seatNotice?.warn) seatWarning = `${seatNotice.warn}\n`;
         if (seatReading?.mint?.lane_warning) seatWarning += `${seatReading.mint.lane_warning}\n`;
         spawnResult = await mcpFleetTransport.durable('spawn', {

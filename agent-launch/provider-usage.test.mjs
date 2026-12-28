@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { collectSeatUsage, createSeatUsageCache } from './provider-usage.mjs'
+import { claudeUsageMatchesTokenFile, collectSeatUsage, createSeatUsageCache } from './provider-usage.mjs'
+import { readClaudeTokenFile } from './claude-token-file.mjs'
 
 const NOW = Date.parse('2026-11-29T12:00:00Z')
 const response = (status, body, headers = {}) => ({
@@ -81,7 +82,7 @@ test('each seat a launch can use reports what is left and when it resets, read w
   assert.equal(JSON.stringify(seats).includes('setup-token-team'), false, 'no credential leaves the module')
 })
 
-test('a rejected or rate-limited Claude usage read stays unknown even with header or cached evidence', async t => {
+test('a rejected Claude check cannot infer usage from headers or a prior undated window', async t => {
   const { root, config } = machine(t)
   const asked = []
   let clock = NOW
@@ -92,8 +93,8 @@ test('a rejected or rate-limited Claude usage read stays unknown even with heade
       'anthropic-ratelimit-unified-7d-utilization': '0.45',
     })
   }
-  const collect = () => collectSeatUsage({
-    config: { accounts: config.accounts }, home: root, env: {}, installed: { claude: true },
+  const collect = previous => collectSeatUsage({
+    previous, config: { accounts: config.accounts }, home: root, env: {}, installed: { claude: true },
     deps: { fetchFn, run: async () => ({ ok: false }), now: () => clock },
   })
   const team = seats => seats.find(s => s.harness === 'claude' && s.account === 'team')
@@ -101,7 +102,7 @@ test('a rejected or rate-limited Claude usage read stays unknown even with heade
   assert.equal(team(await cache(collect)).status, 'ok')
   for (const code of [403, 429]) {
     status = code
-    clock += 120_000
+    clock += 300_000
     assert.equal(team(await cache(collect)).status, 'unknown', 'even the held reading is unknown while refreshing')
     await new Promise(resolve => setImmediate(resolve))
     const current = team(await cache(collect))
@@ -109,6 +110,109 @@ test('a rejected or rate-limited Claude usage read stays unknown even with heade
     assert.match(current.reason, new RegExp(`HTTP ${code}`))
   }
   assert.deepEqual(asked, Array.from({ length: 3 }, () => ['GET', '/api/oauth/usage']))
+})
+
+test('Claude polls independently, honors Retry-After and reuses only active windows for the same token', async t => {
+  const { config } = machine(t)
+  const { team, max } = config.accounts.claude.values
+  writeFileSync(max.token, 'other')
+  let clock = NOW
+  const now = () => clock
+  const cache = createSeatUsageCache({ now })
+  const calls = { team: 0, max: 0 }
+  const fetchFn = async (_url, { headers }) => {
+    const account = headers.Authorization === 'Bearer other' ? 'max' : 'team'
+    calls[account]++
+    if (calls[account] === 1) return response(200, {
+      five_hour: { utilization: account === 'team' ? 100 : 50, resets_at: new Date(NOW + 20 * 60_000) },
+      seven_day: { utilization: 12, resets_at: new Date(NOW + 86_400_000) },
+    })
+    return response(429, {}, { 'Retry-After': account === 'team' ? '1200' : new Date(NOW + 16 * 60_000).toUTCString() })
+  }
+  const read = async minute => {
+    clock = NOW + minute * 60_000
+    await cache(previous => collectSeatUsage({ previous, config, installed: { claude: true }, deps: { now, fetchFn } }))
+    await new Promise(resolve => setImmediate(resolve))
+    return Object.fromEntries(cache.peek().seats.map(s => [s.account, s]))
+  }
+  assert.equal((await read(0)).team.status, 'exhausted')
+  const held = (await read(2)).team
+  assert.equal(held.stale, true)
+  assert.ok(claudeUsageMatchesTokenFile(held, team.token, clock))
+  assert.equal(claudeUsageMatchesTokenFile(held, max.token, clock), false)
+  assert.deepEqual(calls, { team: 1, max: 1 })
+  assert.equal((await read(5)).team.status, 'exhausted')
+  assert.equal((await read(15)).max.status, 'ok')
+  assert.deepEqual(calls, { team: 2, max: 2 })
+  await read(16)
+  assert.deepEqual(calls, { team: 2, max: 3 })
+  assert.equal((await read(20)).team.status, 'unknown', 'the exhausted window reset')
+  assert.deepEqual((await read(24)).max.windows.map(w => w.name), ['weekly'])
+  assert.equal(calls.team, 2)
+  await read(25)
+  assert.equal(calls.team, 3)
+  writeFileSync(team.token, 'replacement')
+  assert.equal((await read(26)).team.status, 'unknown')
+  assert.equal(calls.team, 4, 'a new credential has its own backoff')
+})
+
+test('a 429 without Retry-After backs off, never creates exhaustion, and a turn clears even an in-flight OAuth refusal', async t => {
+  const { config } = machine(t)
+  const file = config.accounts.claude.values.team.token
+  const { identity } = readClaudeTokenFile({ name: 'team', token: file })
+  let clock = NOW, calls = 0, finish
+  const now = () => clock
+  const cache = createSeatUsageCache({ now })
+  const fetchFn = async () => ++calls === 1 ? response(429, {}) : new Promise(resolve => { finish = resolve })
+  const collect = previous => collectSeatUsage({ previous, config, installed: { claude: true }, deps: { now, fetchFn } })
+  const current = () => cache.peek().seats.find(s => s.account === 'team')
+  await cache(collect)
+  clock += 9 * 60_000
+  await cache(collect)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(current().status, 'unknown')
+  assert.equal(calls, 1)
+  clock += 60_000
+  await cache(collect)
+  assert.equal(calls, 2)
+  cache.observeClaude({ ...identity, file }, { atMs: ++clock, success: true })
+  finish(response(200, { five_hour: { utilization: 100, resets_at: new Date(clock + 60_000) } }))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(cache.refreshing(), false)
+  assert.equal(current().status, 'unknown')
+})
+
+test('only sanitized session exhaustion survives restart, and a token change or JWT expiry invalidates it', async t => {
+  const { config, root } = machine(t)
+  const file = config.accounts.claude.values.team.token
+  let clock = NOW
+  const persistPath = join(root, 'seat-usage-cache.json')
+  const restart = () => createSeatUsageCache({ now: () => clock, persistPath, getClaudeAccounts: () => config.accounts })
+  const login = () => ({ ...readClaudeTokenFile({ name: 'team', token: file }).identity, file })
+  const old = login()
+  const limit = { atMs: clock, resetsAtMs: clock + 2 * 3_600_000 }
+  restart().observeClaude(old, limit)
+  const disk = readFileSync(persistPath, 'utf8')
+  assert.ok(!disk.includes(file) && !disk.includes('setup-token-team'))
+  assert.equal(JSON.parse(disk).claudeLimits[0].tokenFileVersion, old.tokenFileVersion)
+  clock += 3_600_000
+  const cache = restart()
+  const [held] = cache.peek().seats
+  assert.equal(held.source, 'observed session rate-limit')
+  assert.equal(held.windows[0].resetsAtMs, limit.resetsAtMs)
+  assert.ok(claudeUsageMatchesTokenFile(held, file, clock))
+  assert.equal(JSON.stringify(held).includes(old.tokenFileVersion), false)
+  const payload = Buffer.from(JSON.stringify({ exp: clock / 1000 + 30 })).toString('base64url')
+  writeFileSync(file, `dummy.${payload}.test`)
+  assert.equal(cache.peek(), null)
+  assert.equal(restart().peek(), null)
+  cache.observeClaude(old, limit)
+  assert.equal(cache.peek(), null, 'another event from the old process cannot rebind to the new token')
+  cache.observeClaude(login(), { ...limit, atMs: clock })
+  assert.equal(restart().peek().seats[0].status, 'exhausted')
+  clock += 30_000
+  assert.equal(cache.peek(), null)
+  assert.equal(restart().peek(), null)
 })
 
 test('expired Claude login skips the usage request and partial evidence stays separate', async t => {

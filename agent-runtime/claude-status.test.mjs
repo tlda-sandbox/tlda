@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createClaudeStatusState, extractClaudeStatusFacts } from './claude-status.mjs'
+import { claudeLimitReset, createClaudeStatusState, extractClaudeStatusFacts } from './claude-status.mjs'
 import { applyTranscriptStatusFacts, createTranscriptStatusState } from './transcript-status.mjs'
 
 const sessionId = 'session-a', timestamp = '2026-10-25T22:42:06.897Z'
@@ -202,6 +202,48 @@ test('a record written before its parent still lets the turn close once the pare
   assert.equal(completedAtEnd([h => h.start(),
     { type: 'attachment', uuid: 'orphan', parentUuid: 'another-turn' },
     h => h.end('orphan'), h => h.duration()]), false)
+})
+
+test('Claude resets use local calendar time or the exact provider instant', () => {
+  const local = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getTime()
+  const now = local(28, 9)
+  for (const [label, expected] of [
+    ['11am', local(28, 11)], ['3:30pm', local(28, 15, 30)], ['12pm', local(28, 12)],
+    ['Dec 29 at 2:00 PM', local(29, 14)], ['Dec 29 at 12am', local(29, 0)],
+    [new Date(now + 1234).toISOString(), now + 1234], [now / 1000, now], [now, now],
+    [null, now + 600_000], ['unreadable time', null], ['13pm', null], ['3:88pm', null],
+  ]) assert.equal(claudeLimitReset(label, now), expected, String(label))
+  assert.equal(claudeLimitReset('1am', local(28, 23)), local(29, 1))
+  assert.equal(claudeLimitReset('Jan 1 at 1:00 AM', local(31, 23)), local(32, 1))
+  assert.equal(claudeLimitReset('11am', local(28, 11, 1)), local(28, 11))
+})
+
+test('only a session rate-limit record and a completed non-synthetic API turn give seat evidence', () => {
+  const h = harness()
+  const atMs = Date.parse(timestamp)
+  const resetsAtMs = atMs + 123_000
+  const error = { type: 'assistant', uuid: 'answer', parentUuid: 'user-a', isApiErrorMessage: true, error: 'rate_limit',
+    message: { content: [{ type: 'text', text: `Limit reached · resets ${new Date(resetsAtMs).toISOString()}` }] } }
+  h.start()
+  assert.deepEqual(h.read(error).claudeUsage, { atMs, resetsAtMs })
+  assert.equal(h.duration().claudeUsage, undefined)
+  assert.equal(h.read({ ...error, isSidechain: true }), null)
+  assert.equal(h.read({ ...error, sessionId: 'other' }).claudeUsage, undefined)
+  assert.equal(h.read({ ...error, error: 'server_error' }).claudeUsage, undefined)
+  assert.equal(h.read({ ...error, error: undefined, isApiErrorMessage: false }).claudeUsage, undefined)
+  assert.deepEqual(h.read({ type: 'rate_limit', resets_at: resetsAtMs }).claudeUsage, { atMs, resetsAtMs })
+  assert.equal(h.read({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt: resetsAtMs } }), null)
+  assert.equal(h.read({ type: 'rate_limit_event', rate_limit_info: { resetsAt: resetsAtMs } }), null)
+  assert.deepEqual(h.read({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: resetsAtMs } }).claudeUsage,
+    { atMs, resetsAtMs })
+  assert.equal(h.read({ ...error, message: { content: 'Limit reached · resets later' } }).claudeUsage, undefined)
+  assert.equal(h.read({ ...error, message: { content: 'Limit reached' } }).claudeUsage.resetsAtMs, atMs + 600_000)
+  h.start()
+  h.end('user-a', { message: { model: '<synthetic>', stop_reason: 'stop_sequence' } })
+  assert.equal(h.duration().claudeUsage, undefined)
+  h.start()
+  assert.equal(h.end().claudeUsage, undefined)
+  assert.deepEqual(h.duration().claudeUsage, { atMs, success: true })
 })
 
 test('the usage-limit refusal closes its turn unless a tool is still open', () => {

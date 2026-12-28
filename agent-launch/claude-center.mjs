@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { readClaudeTokenFile } from './claude-token-file.mjs'
 
 // A lane is a config bundle (<configRoot>/<lane>: guidance surface, history,
 // settings). An account (a "center") is the Claude login a launch bills to.
@@ -164,10 +165,10 @@ function accountNamed(list, name) {
   return account
 }
 
-function accountToken(account) {
-  let oauthToken = ''
-  try { oauthToken = fs.readFileSync(account.token, 'utf8').trim() } catch { /* reported below */ }
+function accountToken(account, onToken) {
+  const { token: oauthToken, identity } = readClaudeTokenFile(account)
   if (!oauthToken) throw new Error(`Claude account '${account.name}' has no OAuth token readable at ${account.token}; run the ${account.name} setup-token login`)
+  onToken?.(identity)
   return oauthToken
 }
 
@@ -193,6 +194,14 @@ export function validateClaudeCenter(center, { accounts, home = os.homedir() } =
 // the claude harness. A provider-routed model cannot consume one.
 export function claudeAccountApplies({ kind = 'claude', model, harnessOptions } = {}) {
   return kind === 'claude' && !/^muse-/i.test(model || '') && !harnessOptions?.env?.ANTHROPIC_BASE_URL
+}
+
+// Both preflight and the process record must exclude provider routes
+// and credentials that can take precedence over the selected OAuth file.
+export function usesClaudeLogin(model, env = process.env) {
+  const harnessOptions = model?.harnessOptions
+  return claudeAccountApplies({ model: model?.id, harnessOptions })
+    && !['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'].some(key => env[key] || harnessOptions?.env?.[key])
 }
 
 export function assertClaudeCenterModel({ center, kind = 'claude', model, harnessOptions, accounts } = {}) {
@@ -246,17 +255,17 @@ export function defaultClaudeAccount({ accounts, home = os.homedir() } = {}) {
 // whatever token its launcher's environment carries (on the Mini, Max's, from
 // ~/.zshenv), whatever the account switch says. Null when the default cannot be
 // read or has no token: that launch is left as it was rather than refused.
-export function defaultClaudeAccountToken({ accounts, home = os.homedir() } = {}) {
+export function defaultClaudeAccountToken({ accounts, home = os.homedir(), onToken } = {}) {
   try {
     const account = defaultClaudeAccount({ accounts, home })
-    return { center: account.name, oauthToken: accountToken(account) }
+    return { center: account.name, oauthToken: accountToken(account, onToken) }
   } catch {
     return null
   }
 }
 
 // A preflight can resolve the credential source without opening the token file.
-export function resolveClaudeCenterLaunch({ agentConfigDir, home = os.homedir(), resume = false, center: requestedCenter, accounts, tokenFileOnly = false } = {}) {
+export function resolveClaudeCenterLaunch({ agentConfigDir, home = os.homedir(), resume = false, center: requestedCenter, accounts, tokenFileOnly = false, onToken } = {}) {
   const list = claudeAccounts({ accounts, home })
   const explicit = requestedCenter !== undefined
   const account = accountNamed(list, explicit ? requestedCenter : defaultAccountName(list))
@@ -267,7 +276,7 @@ export function resolveClaudeCenterLaunch({ agentConfigDir, home = os.homedir(),
   }
   const selectedLaunch = agentConfigDir => {
     if (tokenFileOnly) return { center, agentConfigDir, tokenFile: account.token }
-    try { return { center, agentConfigDir, oauthToken: accountToken(account) } } catch (error) {
+    try { return { center, agentConfigDir, oauthToken: accountToken(account, onToken) } } catch (error) {
       if (explicit) error.permanent = true
       throw error
     }

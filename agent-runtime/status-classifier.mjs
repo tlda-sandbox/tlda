@@ -337,8 +337,22 @@ const CLAUDE_FOOTER_NOTICE_RE = /^✘ Auto-update failed: [^\n]+$/
 // Stopped at its usage limit, Claude waits for the reset with two notice lines
 // above the mode footer (measured 2026-11-09). Its turn has ended; the
 // "esc to cancel" there cancels the scheduled resume, not running work.
-const CLAUDE_USAGE_LIMIT_NOTICE_RE = /^⚠ Usage limit reached · limit resets [^\n]+$/
-const CLAUDE_USAGE_LIMIT_RESUME_RE = /^Continuing automatically at [^\n]+ · esc to cancel$/
+const CLAUDE_USAGE_LIMIT_NOTICE_RE = /^⚠ Usage limit reached · limit resets ([^\n]+)$/
+const CLAUDE_USAGE_LIMIT_RESUME_RE = /^Continuing automatically at ([^\n]+) · esc to cancel$/
+// Inspect only the current footer. A quote of an old refusal above the
+// composer is conversation, even if it contains the warning glyph.
+export function claudeLimitNotice(pane) {
+  const lines = String(pane).replace(ANSI_RE, '').split('\n').map(line => line.trim())
+    .filter(line => line && !/^─+$/.test(line) && !CLAUDE_FOOTER_NOTICE_RE.test(line))
+  const prompt = lines.findLastIndex(line => line.startsWith('❯'))
+  const footer = lines.slice(prompt + 1)
+  const label = footer[0] === '⚠ Usage limit reached' ? '' : footer[0]?.match(CLAUDE_USAGE_LIMIT_NOTICE_RE)?.[1]
+  if (label === undefined) return null
+  const resume = footer[1]?.match(CLAUDE_USAGE_LIMIT_RESUME_RE)
+  const tail = footer.slice(resume ? 2 : 1)
+  if (tail.length && !claudeIdleFooter(tail)) return null
+  return label || resume?.[1] || ''
+}
 function claudeIdleFooter(footer) {
   footer = footer.filter(line => !CLAUDE_FOOTER_NOTICE_RE.test(line))
   if (footer.length >= 3 && CLAUDE_USAGE_LIMIT_NOTICE_RE.test(footer[0]) && CLAUDE_USAGE_LIMIT_RESUME_RE.test(footer[1])) {
