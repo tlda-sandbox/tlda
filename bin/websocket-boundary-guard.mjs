@@ -516,6 +516,11 @@ const ALLOWED = {
   'server/lib/fleet-login-route-gate.test.mjs': { count: 2, category: 'tooling', reason: 'Login route gate test: shared /ws/fleet client plus an explicit query-filter distrust socket, both asserted directly.' },
   'server/lib/fleet-store-reanimate-messaging.test.mjs': { count: 1, category: 'tooling', reason: 'Reanimation regression drives the real /ws/fleet send path to prove revived agents retain mandatory messaging subscriptions.' },
   'server/lib/fleet-store-offloop.test.mjs': { count: 1, category: 'tooling', reason: 'Off-loop store test client.' },
+  'mcp-server/local-ports.test.mjs': {
+    count: 1,
+    category: 'tooling',
+    reason: 'Probes the local tools server forward-sync WebSocket on 127.0.0.1:5175 directly with and without a browser Origin header to verify origin refusal; not the fleet transport protocol.',
+  },
 }
 
 // ---------------------------------------------------------------------------
