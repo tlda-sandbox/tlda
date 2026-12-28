@@ -81,6 +81,33 @@ id:1234567
 kept the oldest or newest end; narrow with `since:`/`before:` and read the next
 page.
 
+## Show a change to the text: `compare()`
+
+A reader needs to see what new text is being compared with. This shows that
+place in the version they have open, before the change and after it.
+
+It is not a way to ask permission. If you were asked for an edit, make it, then
+show it:
+
+```text
+compare(project: "garden", file: "parts/beds.tex",
+  before: "the passage your edit replaced",
+  after: "the passage as it is now",
+  edited: true, why: "one plain sentence")
+```
+
+Use `edited: false` only when the person is still choosing the wording and
+asked to see it first. It is then labelled as an option that isn't in the paper.
+
+- The reader gets one message: the version they have open in History, under its
+  name and date, then before, then after. New words are bold.
+- All of it but an option's own words is read from the files. An edit you say
+  you made has to be there, and `before` has to be in the paper's history.
+- Each passage must occur once in the file. If one doesn't, nothing is sent and
+  the reply says why.
+- When adding or cutting a sentence, include the one next to it in both.
+- `to` defaults to `fleet:skip`. The open version is the recipient's.
+
 ## Mark a planning conversation: `chat_mark()`
 
 When Skip plans in chat, mark the words that are his current ask, the words a
