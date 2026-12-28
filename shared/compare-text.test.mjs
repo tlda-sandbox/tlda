@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { findPassage, markNew, placeInVersions, comparisonMessage, printedNames, readable } from './compare-text.mjs'
+import { findPassage, markNew, placeInVersions, comparisonMessage, printedNames, readable, replacePassage } from './compare-text.mjs'
 
 const before = 'Beans need water every day in July. Small errors in the timing\nlead to large losses in the harvest.\n\n'
 const after = ' Our beds are small, and they drain well.\nWe planted twelve of them in the spring.\n'
@@ -114,4 +114,18 @@ test('a sentence that was rewritten is not covered in bold, and one that was add
 test('a word or two kept between changes is part of one change', () => {
   assert.equal(markNew('Our beds are few and they were watered by hand each day of that summer', ['Our beds are small, and drain well each day of that summer']),
     'Our beds are **few and they were watered by hand** each day of that summer')
+})
+
+test('replacing a passage leaves every other byte and every comment', () => {
+  const next = 'In contrast, we water by the soil \\citep{moss2001}.'
+  const { text, line } = replacePassage(current, 'In contrast, we choose the water to fit the soil, which avoids a schedule \\citep{moss2001,fern2010}.', next, 'beds.tex')
+  assert.equal(line, 4)
+  assert.equal(text, `${before}% coauthor's\n${next} A longer account is in Appendix B.${after}`)
+  assert.equal(replacePassage(current, 'gone', next, 'beds.tex').error, 'missing')
+})
+
+test('putting the old passage back restores the file', () => {
+  const file = 'One two three.\n\nFour five\nsix.\n'
+  const edited = replacePassage(file, 'Four five six.', 'Seven.', 'a.tex').text
+  assert.equal(replacePassage(edited, 'Seven.', 'Four five\nsix.', 'a.tex').text, file)
 })

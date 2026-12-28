@@ -75,6 +75,22 @@ function lineUp(current, range, versions, file) {
   }
 }
 
+/**
+ * The file with `passage` replaced by `next` and every other byte as it was.
+ * A TeX comment inside the passage that `next` doesn't have is kept, on its own
+ * line above: comments aren't what was compared, so they aren't what is chosen.
+ */
+export function replacePassage(text, passage, next, file) {
+  const range = findPassage(text, passage, file)
+  if (range.error) return range
+  const all = words(text, file), start = all[range.start].start, end = all[range.end - 1].end
+  const comments = !isTex(file) ? [] : [...text.slice(start, end).matchAll(/(?<!\\)%[^\n]*/g)]
+    .map(match => match[0].trimEnd()).filter(comment => comment.length > 1 && !next.includes(comment))
+  const line = text.lastIndexOf('\n', start - 1) + 1
+  const above = comments.map(comment => `${comment}\n`).join('')
+  return { line: range.line, text: text.slice(0, line) + above + text.slice(line, start) + next.trim() + text.slice(end) }
+}
+
 /** As `lineUp`, with a version that is too different there saying so instead. */
 export function placeInVersions(current, range, versions, file) {
   const far = version => version.text !== undefined && lineUp(current, range, [version], file).grown > MOST_GROWTH
