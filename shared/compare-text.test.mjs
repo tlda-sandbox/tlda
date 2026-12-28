@@ -1,6 +1,26 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { findPassage, markNew, placeInVersions, comparisonMessage, printedNames, readable, replacePassage } from './compare-text.mjs'
+import { findPassage, markNew, placeInVersions, comparisonMessage, printedNames, readable, replacePassage, reversibleSpan, surroundingSentences } from './compare-text.mjs'
+
+test('a cut or repeated replacement stays uniquely selectable for undo', () => {
+  const text = 'Here. We water. There. Here.'
+  for (const next of ['', 'Here.']) {
+    const replaced = reversibleSpan(text, 'We water.', next, 'beds.tex')
+    assert.equal(replaced.text, text.replace('We water.', next))
+    assert.equal(replacePassage(replaced.text, replaced.after, replaced.before, 'beds.tex').text, text)
+  }
+})
+
+test('splice context follows sentences and stops at paragraph and structural boundaries', () => {
+  const around = (text, n, file = 'beds.tex') => surroundingSentences(text, findPassage(text, 'Here.', file), file, n)
+  const text = 'First. Dr. Green\nplants. Here. Why? Last!'
+  assert.deepEqual(around(text), { before: 'Dr. Green\nplants.', after: 'Why?' })
+  assert.deepEqual(around(text, 2), { before: 'First. Dr. Green\nplants.', after: 'Why? Last!' })
+  assert.deepEqual(around('Earlier.\r\n\r\nHere.\n\nLater.'), { before: '', after: '' })
+  assert.deepEqual(around('\\section{New bed} Here. \\begin{proof} Test.'), { before: '', after: '' })
+  assert.deepEqual(around('\\end{proof} Here. \\subsection*{Water}'), { before: '', after: '' })
+  assert.deepEqual(around('## A heading\nHere.\n# More', 1, 'beds.md'), { before: '', after: '' })
+})
 
 const before = 'Beans need water every day in July. Small errors in the timing\nlead to large losses in the harvest.\n\n'
 const after = ' Our beds are small, and they drain well.\nWe planted twelve of them in the spring.\n'

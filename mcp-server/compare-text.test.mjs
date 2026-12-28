@@ -10,11 +10,22 @@ const now = 'Beans need water every day in July, and more when it is hot.\n\nWe 
 const before = now.replace('to fit the soil', 'for each kind of soil')
 const old = now.replace('We choose the water to fit the soil.', 'We water by the soil.')
 let viewing = {}, cited = false
-const asked = []
+const asked = [], writes = []
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://x')
   asked.push(url.pathname + url.search)
   const json = (body, status = 200) => { res.statusCode = status; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(body)) }
+  if (url.pathname.startsWith('/api/projects/garden/passage-options')) {
+    if (req.method === 'GET') return json({ slots: [{ slot_id: 'beds', context_before: 'Wet.', options: [{ source: now }] }, { slot_id: 'pots' }] })
+    let data = ''
+    req.on('data', chunk => { data += chunk })
+    req.on('end', () => {
+      writes.push(JSON.parse(data))
+      json({ slot_id: 'beds', ordered_option_ids: ['live'] })
+    })
+    return
+  }
+  res.setHeader('X-TLDA-Source-Revision', HASH)
   if (url.pathname === '/api/projects/garden/source/parts%2Fbeds.tex') return res.end(cited ? `${now}Moss knew it \\citep{moss}.\n` : { r2: now, r1: before }[url.searchParams.get('revision')] ?? now)
   if (url.pathname === '/api/projects/garden/history/shadow/source') {
     return url.searchParams.get('version') === 'abc1234' ? json({ content: cited ? `${old}Fern knew it \\citep{fern}.\n` : old, timestamp: '2026-05-18T19:42:00.000Z' }) : json({ error: 'no' }, 404)
@@ -41,12 +52,37 @@ after(() => { server.close(); rmSync(dir, { recursive: true, force: true }) })
 
 const sent = []
 __setFleetTransportForTest({
-  ephemeral: async operation => operation === 'store-agents-by-ids' ? [{ id: 'fleet:reader', friendly_name: 'reader', status: 'awake' }] : null,
+  ephemeral: async operation => operation === 'resolve-agent' ? { agent: { id: 'fleet:writer', friendly_name: 'writer' } }
+    : operation === 'store-agents-by-ids' ? [{ id: 'fleet:reader', friendly_name: 'reader', status: 'awake' }] : null,
   durable: async (operation, body) => { sent.push({ operation, body }); return { ok: true, event_ids: [77] } },
 })
 const option = args => handleFleetTool('compare', { project: 'garden', file: 'parts/beds.tex', before: 'We choose the water to fit the soil.',
   after: 'We water by the soil and not by the clock.', edited: false, why: 'The aim is missing.', to: 'fleet:reader', ...args })
 const names = message => message.match(/^\*\*[^`*]+\*\*$/gm)
+
+test('the comparison registers its revision and caller and shows each open ref once', async () => {
+  viewing = { doc: 'garden', compareRefs: ['abc1234', 'def5678', 'abc1234'], compareRef: 'other' }
+  const result = await option({ author: 'fleet:other' })
+  assert.ok(!result.isError, JSON.stringify(result))
+  const { message } = sent.pop().body
+  assert.equal(message.match(/open in History/g).length, 2)
+  assert.match(message, /submitted, from/)
+  assert.match(message, /Version def5678/)
+  assert.deepEqual(writes.pop(), {
+    author: 'fleet:writer', author_name: 'writer', base_revision: HASH, file: 'parts/beds.tex',
+    before: 'We choose the water to fit the soil.', after: 'We water by the soil and not by the clock.', edited: false, why: 'The aim is missing.',
+  })
+})
+
+test('list filters slots verbatim and rank uses the authenticated caller', async () => {
+  const args = { project: 'garden', slot_id: 'beds' }
+  const list = await handleFleetTool('list_options', { ...args, file: 'parts/beds.tex', include_superseded: true })
+  assert.deepEqual(JSON.parse(list.content[0].text).slots, [{ slot_id: 'beds', context_before: 'Wet.', options: [{ source: now }] }])
+  assert.match(asked.at(-1), /file=parts%2Fbeds.tex&includeSuperseded=1/)
+  const rank = await handleFleetTool('rank_options', { ...args, ranking: ['live'], voter_id: 'fleet:other', note: 'Clearer.' })
+  assert.deepEqual(JSON.parse(rank.content[0].text).ordered_option_ids, ['live'])
+  assert.deepEqual(writes.pop(), { voter_id: 'fleet:writer', voter_name: 'writer', ranking: ['live'], note: 'Clearer.' })
+})
 
 test('the reader gets the version they have open, named, then now, then the option', async () => {
   viewing = { doc: 'garden', compareRef: 'abc1234' }
@@ -93,6 +129,7 @@ test('a file name in the text stays words, even when the writer has that file', 
 test('an edit shows the open version, the text before it from the history, and now', async () => {
   viewing = { doc: 'garden', compareRef: 'abc1234' }
   await option({ edited: true, before: 'We choose the water for each kind of soil.', after: 'We choose the water to fit the soil.' })
+  assert.equal(writes.pop().edited, true)
   const { message } = sent.pop().body
   assert.deepEqual(names(message).map(name => name.replace(/from .* \(/, '(')), ['**submitted, (open in History)**', '**Before this edit**', '**Now (changes in bold)**'])
   assert.match(message, /> We choose the water for each kind of soil\.\n\n\*\*Now[^\n]+\n\n> We choose the water \*\*to fit\*\* the soil\.$/)

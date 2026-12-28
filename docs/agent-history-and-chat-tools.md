@@ -84,7 +84,7 @@ page.
 ## Show a change to the text: `compare()`
 
 A reader needs to see what new text is being compared with. This shows that
-place in the version they have open, before the change and after it.
+place in each version they have open, before the change and after it.
 
 It is not a way to ask permission. If you were asked for an edit, make it, then
 show it:
@@ -99,7 +99,7 @@ compare(project: "garden", file: "parts/beds.tex",
 Use `edited: false` only when the person is still choosing the wording and
 asked to see it first. It is then labelled as an option that isn't in the paper.
 
-- The reader gets one message: the version they have open in History, under its
+- The reader gets one message with each open History version under its
   name and date, then before, then after. What changed is bold, unless the
   passage was mostly rewritten. Citations and references read as the paper
   prints them.
@@ -109,6 +109,29 @@ asked to see it first. It is then labelled as an option that isn't in the paper.
   the reply says why.
 - When adding or cutting a sentence, include the one next to it in both.
 - `to` defaults to `fleet:skip`. The open version is the recipient's.
+
+## Read and rank passage options
+
+`compare` also records the proposed or applied wording in Edits. Overlapping
+passages share a slot, with unchanged words added to give every option the
+same replacement boundaries. The displaced text stays available after an edit.
+
+```text
+list_options(project: "garden", file: "parts/beds.tex")
+rank_options(project: "garden", slot_id: "slot_example",
+  ranking: ["opt_example", "live"], note: "The first version gives the reason.")
+```
+
+Use the returned IDs. Omit `file` to read all slots or pass `slot_id` to read
+one. Each slot includes exact source, surrounding sentences, readable text
+and recorded rankings. Set `include_superseded: true` to see older drafts by
+the same writer. A stale slot has lost its unique place in the accepted file.
+
+Rank best first. You can pick one option or rank a subset. Each call replaces
+your own vote under your Fleet identity. The optional note can contain up to
+120 characters. A list of three awards three points, two and one, with zero
+for unlisted options. Ties favor the live passage, then newer options.
+Ranking leaves the paper unchanged.
 
 ## Mark a planning conversation: `chat_mark()`
 

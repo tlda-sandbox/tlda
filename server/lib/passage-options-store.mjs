@@ -1,0 +1,181 @@
+import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { atomicWriteAsync } from '../../shared/atomic-write.mjs'
+import { findPassage, passageSpan, placeInVersions, readable, surroundingSentences } from '../../shared/compare-text.mjs'
+import { liveProjectDir } from './project-store.mjs'
+
+const pathFor = project => join(liveProjectDir(project), 'passage-options.json')
+export async function readSlots(project) {
+  try { return JSON.parse(await readFile(pathFor(project), 'utf8')).slots }
+  catch (e) { if (e.code === 'ENOENT') return []; throw e }
+}
+
+// Callers serialize the whole read/modify/write with serializeProjectStoreOperation.
+export function saveSlots(project, slots) {
+  return atomicWriteAsync(pathFor(project), JSON.stringify({ slots }) + '\n')
+}
+
+export function problem(status, message) {
+  return Object.assign(new Error(message), { status })
+}
+
+export function requireSlot(slots, id) {
+  const slot = slots.find(s => s.slot_id === id)
+  if (!slot) throw problem(404, 'Unknown passage slot ' + id)
+  return slot
+}
+
+const overlaps = (a, b) => a.start < b.end && b.start < a.end
+
+// Work in the file *before* a splice. An applied compare arrives after the
+// edit, so reconstruct that span first to find slots anchored to the old words.
+export function registerOption(slots, text, revision, input, applying = false) {
+  const { file, before, after, edited, author, author_name, why = '', slot_id } = input
+  const alreadyEdited = edited && !applying
+  let range = findPassage(text, alreadyEdited ? after : before, file)
+  if (range.error) throw problem(409, file + ': ' + (alreadyEdited ? 'after' : 'before') + ' is ' + range.error + ' at ' + revision)
+  const { offset, source: live } = passageSpan(text, range, file)
+  if (alreadyEdited) {
+    text = text.slice(0, offset) + before + text.slice(offset + live.length)
+    range = findPassage(text, before, file)
+    if (range.error) throw problem(409, file + ': displaced passage is ' + range.error)
+  }
+  const matches = []
+  for (const slot of slots) {
+    if (slot.file !== file) continue
+    const found = findPassage(text, slot.current_source, file)
+    if (!found.error && overlaps(found, range)) matches.push({ slot, found })
+  }
+  const stamp = new Date().toISOString()
+  const existing = slot_id ? requireSlot(slots, slot_id) : matches[0]?.slot
+  if (existing && !matches.some(m => m.slot === existing)) throw problem(409, 'The slot no longer covers this passage.')
+  const slot = existing || { slot_id: 'slot_' + randomUUID(), file, created_at: stamp, options: [], rankings: {} }
+  const outer = {
+    start: Math.min(range.start, ...matches.map(m => m.found.start)),
+    end: Math.max(range.end, ...matches.map(m => m.found.end)),
+  }
+  const span = passageSpan(text, outer, file)
+  for (const { slot: other, found } of matches) {
+    for (const option of other.options) option.source = span.widen(found, option.source)
+    if (other === slot) continue
+    slot.options.push(...other.options)
+    for (const vote of Object.values(other.rankings)) {
+      const saved = slot.rankings[vote.voter_id]
+      if (!saved || saved.updated_at < vote.updated_at) slot.rankings[vote.voter_id] = vote
+    }
+    slots.splice(slots.indexOf(other), 1)
+  }
+  if (!existing) slots.push(slot)
+  slot.updated_at = stamp
+  slot.current_source = edited ? span.widen(range, applying ? after.trim() : live) : span.source
+  const append = (kind, source) => {
+    const previous = kind === 'previous'
+    const option = {
+      option_id: 'opt_' + randomUUID(), kind, source, base_revision: revision,
+      author: previous ? null : author, author_name: previous ? '' : author_name,
+      why: previous ? '' : why, created_at: stamp, starred: false, superseded_by: null,
+    }
+    slot.options.push(option)
+    return option
+  }
+  if (edited) {
+    const displaced = slot.options.find(o => o.kind !== 'proposal' && o.source === span.source) || append('previous', span.source)
+    // Votes follow the words the reader chose, even when "live" changes.
+    for (const vote of Object.values(slot.rankings)) {
+      vote.ranking = [...new Set(vote.ranking.map(id => id === 'live' ? displaced.option_id : id))]
+    }
+  }
+  const source = edited ? slot.current_source : span.widen(range, after.trim())
+  let option = applying && slot.options.find(o => !o.superseded_by && o.source === source)
+  if (!option) option = append(edited ? 'applied' : 'proposal', source)
+  if (!edited) {
+    for (const old of slot.options) {
+      if (old !== option && old.kind === 'proposal' && old.author === author && !old.starred && !old.superseded_by) {
+        old.superseded_by = option.option_id
+      }
+    }
+  }
+  return { slot, option }
+}
+
+export function recordRanking(slot, { voter_id, voter_name, ranking, note = '' }, ids) {
+  if (typeof voter_id !== 'string' || !voter_id.trim() || typeof voter_name !== 'string' || !voter_name.trim()
+    || !Array.isArray(ranking) || !ranking.length || new Set(ranking).size !== ranking.length
+    || typeof note !== 'string' || [...note].length > 120) {
+    throw problem(400, 'Expected voter_id, voter_name, distinct ranked option IDs and a note of at most 120 characters.')
+  }
+  for (const id of ranking) if (!ids.has(id)) throw problem(400, 'Unknown option ' + id + ' on ' + slot.slot_id)
+  slot.updated_at = new Date().toISOString()
+  slot.rankings = { ...slot.rankings, [voter_id]: { voter_id, voter_name, ranking, note, updated_at: slot.updated_at } }
+}
+
+// Partial Borda. An unlisted option gets zero. A single pick gets one point.
+export function aggregate(options, rankings) {
+  const points = new Map(options.map(o => [o.option_id, 0]))
+  for (const vote of rankings) {
+    vote.ranking.forEach((id, i) => {
+      if (points.has(id)) points.set(id, points.get(id) + vote.ranking.length - i)
+    })
+  }
+  const ordered = [...options].reverse().sort((a, b) =>
+    points.get(b.option_id) - points.get(a.option_id) || Number(b.is_live) - Number(a.is_live)
+    || b.created_at.localeCompare(a.created_at))
+  const ordered_option_ids = ordered.map(o => o.option_id)
+  const first = rankings.filter(v => v.ranking[0] === ordered_option_ids[0]).map(v => v.voter_name)
+  const top_attribution = first.length ? '#1 by ' + first.join(', ') : rankings.length ? 'Ranked by ' + rankings.map(v => v.voter_name).join(', ') : ''
+  return { options: ordered, ordered_option_ids, top_attribution }
+}
+
+export function presentSlot(slot, { text, revision, versions = [], names, includeSuperseded = false }) {
+  const { file, slot_id, current_source } = slot
+  const range = findPassage(text || '', current_source, file)
+  const stale = !!range.error
+  const place = stale ? null : placeInVersions(text, range, versions, file)
+  const span = place && passageSpan(text, place, file)
+  const { before, after } = stale ? { before: '', after: '' } : surroundingSentences(text, place, file)
+  const read = source => readable(source, file, names)
+  const options = []
+  function baseline(option_id, kind, label, source, base_revision, created_at) {
+    options.push({ option_id, kind, label, source, readable: read(source), author: null, author_name: '',
+      why: '', created_at, base_revision, superseded_by: null, is_live: option_id === 'live' })
+  }
+  if (place) {
+    baseline('live', 'live', 'In paper now', place.now, revision, slot.updated_at)
+    for (const version of place.versions) {
+      if (version.missing || options.some(o => o.source === version.passage)) continue
+      baseline('ver:' + version.hash.slice(0, 7), 'version', version.name, version.passage, version.hash, version.date)
+    }
+  }
+  const aliases = new Map()
+  for (const stored of slot.options) {
+    if (!includeSuperseded && stored.superseded_by) continue
+    const source = span ? span.widen(range, stored.source) : stored.source
+    // A version or displaced passage can also be a writer's proposal.
+    // Keep the permanent record for undo, showing the identical text once.
+    const same = !stored.superseded_by && options.find(o => o.source === source && !o.superseded_by
+      && (o.is_live || o.kind !== 'proposal' || stored.kind !== 'proposal'))
+    if (same) {
+      if (stored.author) Object.assign(same, { author: stored.author, author_name: stored.author_name, why: stored.why })
+      aliases.set(stored.option_id, same.option_id)
+      continue
+    }
+    const label = stored.kind === 'previous' ? 'Previous' : stored.author_name || 'Applied'
+    options.push({ ...stored, source, readable: read(source), label, is_live: false })
+  }
+  const rankings = Object.values(slot.rankings).map(v => ({
+    ...v, ranking: [...new Set(v.ranking.map(id => aliases.get(id) || id))],
+  }))
+  for (const option of options) {
+    option.rankings = rankings.flatMap(({ voter_id, voter_name, ranking, note }) => {
+      const rank = ranking.indexOf(option.option_id) + 1
+      return rank ? [{ voter_id, voter_name, rank, note }] : []
+    })
+  }
+  return {
+    slot_id, file, line: span?.line ?? null, start_word: place?.start ?? null, end_word: place?.end ?? null,
+    anchor_source: place?.now ?? current_source, context_before: before, context_after: after,
+    context_before_readable: read(before), context_after_readable: read(after), readable: read(place?.now ?? current_source), stale, rankings,
+    ...aggregate(options, rankings),
+  }
+}
