@@ -521,15 +521,17 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
       : null
 
   if (phone) {
-    return createPortal(
+    // Render directly inside .bottom-panels (not portaled out of its stacking
+    // context) so .shadow-scrubber-container (z-index: 500) stays above the
+    // sheet (z-index: 400) and mode/column controls remain reachable on phones.
+    return (
       <div className="edits-col edits-col--sheet" data-edits-column={column.id} {...own}>
         <div className="edits-col__sheet-bar">
           <span>Edits</span>
           <button type="button" className="edits-col__use" onClick={onClose} aria-label="Close Edits">×</button>
         </div>
         <div className="edits-col__sheet-body">{quiet}{slotViews(true)}</div>
-      </div>,
-      editor.getContainer(),
+      </div>
     )
   }
 
