@@ -1,7 +1,7 @@
-import { createShapeId, react, type Editor, type TLShape, type TLShapeId } from 'tldraw'
+import { createShapeId, type Editor, type TLShape, type TLShapeId } from 'tldraw'
 import type { SvgPage } from './loaders/types'
 import { BESIDE_PAPER_ROLE, besidePaperX, paperPageTop, stackBesidePaper } from './loaders/besidePaper'
-import { ColumnHandle, COLUMN_HANDLE_HEIGHT, isColumnHandleDragging } from './hooks/columnHandle'
+import { ColumnHandle, columnHandleTop, isColumnHandleDragging, RAIL_GAP } from './hooks/columnHandle'
 import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from './wm/page-column-surface'
 import { requestManagedSurface, type ManagedSurfaceOwner } from './wm/managed-surfaces'
 import { isPaperLeanVisible, registerPaperLeanEditor, subscribePaperLeanVisibility } from './paperLeanVisibility'
@@ -19,7 +19,6 @@ import { isPaperLeanVisible, registerPaperLeanEditor, subscribePaperLeanVisibili
 // position that arrives from elsewhere is put back by this viewer's re-stack.
 
 type Offset = { dx: number; dy: number }
-const RAIL_GAP = 10
 type RailSide = 'left' | 'right'
 const offsetKey = (project: string) => `tlda-paper-lean-offset:${project}`
 
@@ -88,7 +87,7 @@ export function watchBesidePaper(
   let railSide = previous?.project === project && isColumnHandleDragging(editor, handleId) ? previous.railSide() : sideAt(currentX())
   const railX = (x: number) => railSide === 'right' ? x + columnWidth + RAIL_GAP : x - RAIL_GAP
 
-  // Local-only visibility & drag-rail hover styling: never mutates shared Yjs shapes.
+  // Local-only visibility: never mutates shared Yjs shapes.
   const styleEl = typeof window !== 'undefined' && window.document?.head
     ? (() => {
         const el = window.document.createElement('style')
@@ -100,52 +99,19 @@ export function watchBesidePaper(
 
   const applyLocalVisibility = () => {
     if (!styleEl || disposed) return
-    if (!isPaperLeanVisible(project)) {
-      const selectors = [...ids, handleId].map(id => `[data-shape-id="${CSS.escape(id)}"]:not(.annotation-viewer *)`).join(',\n')
-      styleEl.textContent = `${selectors} {\n  visibility: hidden !important;\n  opacity: 0 !important;\n  pointer-events: none !important;\n}\n`
-      return
-    }
-    // Give the line a touch target within the gutter. Otherwise the browser
-    // redirects a press on the rail into the nearby iframe and cancels the drag.
-    const rail = `[data-shape-id="${CSS.escape(handleId)}"]`
-    styleEl.textContent = `
-      ${rail} { cursor: grab; transition: opacity 0.15s ease; z-index: calc(var(--tlda-z-fleet-shape) - 1) !important; }
-      ${rail}:hover { opacity: 0.78 !important; }
-      ${rail}::before {
-        content: "";
-        position: absolute;
-        inset: 0 -7px;
-        pointer-events: auto;
-        touch-action: none;
-        cursor: pointer;
-      }
-    `
+    const selectors = [...ids, handleId].map(id => `[data-shape-id="${CSS.escape(id)}"]:not(.annotation-viewer *)`).join(',\n')
+    styleEl.textContent = isPaperLeanVisible(project) ? '' : `${selectors} {\n  visibility: hidden !important;\n  opacity: 0 !important;\n  pointer-events: none !important;\n}\n`
   }
   const unsubVisibility = subscribePaperLeanVisibility(applyLocalVisibility)
   applyLocalVisibility()
 
-  // The bar is a fixed length, and a paper can run longer than it: a bar
-  // centred on the paper's top ends partway down, and past that end there is
-  // nothing to drag. So its middle stays level with where this viewer is
-  // looking, and it is moved only once the view has gone a quarter of its
-  // length away. It is this tab's alone (local), so following the view moves
-  // nothing for anyone else.
-  const handleMiddle = () => {
-    const view = editor.getViewportPageBounds()
-    return view.y + view.h / 2
-  }
   const syncHandle = (x: number) => {
-    const shape = editor.getShape(handleId)
-    const targetX = railX(x)
-    const targetY = handleMiddle() - COLUMN_HANDLE_HEIGHT / 2
-    if (!shape || (Math.abs(shape.x - targetX) <= 0.5 && Math.abs(shape.y - targetY) <= COLUMN_HANDLE_HEIGHT / 4)) return
-    // Never under a drag in progress: the drag is the pointer's, not the bar's place.
-    if (editor.isIn('select.translating') && editor.getSelectedShapeIds().includes(handleId)) return
+    if (handle) { handle.moveTo(railX(x)); return }
     // Until this viewer's identity is known there is no handle to follow
     // drags, but the bar the canvas already holds (where another viewer last
     // put it) is still put beside this viewer's column, in this tab only.
-    if (handle) handle.moveTo(targetX, targetY)
-    else editor.store.mergeRemoteChanges(() => editor.run(() => editor.updateShape({ id: shape.id, type: shape.type, x: targetX, y: targetY }), { history: 'ignore', ignoreShapeLock: true }))
+    const shape = editor.getShape(handleId)
+    if (shape && Math.abs(shape.x - railX(x)) > 0.5) editor.run(() => editor.updateShape({ id: shape.id, type: shape.type, x: railX(x), y: columnHandleTop(editor) }), { history: 'ignore', ignoreShapeLock: true })
   }
 
   const restack = () => {
@@ -220,9 +186,6 @@ export function watchBesidePaper(
     const source = `paper-lean:${project}`
     handle = new ColumnHandle(editor, {
       id: handleId,
-      opacity: 0.3,
-      local: true,
-      finishOnNativeRelease: true,
       meta: bounds => pageColumnHandleShapeMeta(requestManagedSurface(window, createPageColumnHandleSurfaceRequest({ columnKey: `paper-lean-${project}`, bounds, owner, source }))),
       onDrag: (dx, dy) => {
         offset.dx += dx
@@ -231,21 +194,8 @@ export function watchBesidePaper(
         restack()
       },
     })
-    handle.create(railX(currentX()), handleMiddle())
+    handle.create(railX(currentX()))
   })
-  // Keep the bar level with the view as the reader moves down the paper.
-  let followScheduled = false
-  const stopFollow = react('paper-lean handle follows the view', () => {
-    editor.getViewportPageBounds()
-    if (followScheduled) return
-    followScheduled = true
-    queueMicrotask(() => {
-      followScheduled = false
-      if (disposed) return
-      editor.store.mergeRemoteChanges(() => syncHandle(currentX()))
-    })
-  })
-
   // Disposing an editor ends its listeners without deleting a handle from the shared document.
   const detach = () => stop(true)
   const stop = (successor = false) => {
@@ -254,7 +204,6 @@ export function watchBesidePaper(
     editor.disposables.delete(detach)
     watched.delete(editor)
     unsubIdentity?.()
-    stopFollow()
     stops.forEach(s => s())
     unsubVisibility()
     unregisterEditor()

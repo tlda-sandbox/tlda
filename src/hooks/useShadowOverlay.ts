@@ -25,7 +25,7 @@ import { readIdentityEpoch } from '../fleet/identity-epoch.mjs'
 
 // @ts-ignore — vanilla JS module
 import { hasSourceMapping } from '../../shared/document-formats.mjs'
-import { usePageColumn } from './usePageColumn'
+import { isActiveColumnShape, usePageColumn } from './usePageColumn'
 import { deckAlignmentX, htmlAlignmentOffset } from '../htmlCompare'
 import type { PageColumnOptions } from './usePageColumn'
 import { PAGE_GAP, PDF_HEIGHT, PDF_WIDTH, TARGET_WIDTH } from '../layoutConstants'
@@ -269,6 +269,8 @@ export function useShadowOverlay(
       const present = new Set(shapes.map(s => s.id as string))
       const toDelete = shapes.filter(s => {
         const id = s.id as string
+        // History opened by its address is already showing by now.
+        if (isActiveColumnShape(id)) return false
         if (id.startsWith('shape:shadow-col-handle-')) return true
         if (/^shape:col-\d+-shadow-/.test(id)) return true
         // Diff results left by an earlier session: a whole-document diff is
