@@ -237,7 +237,7 @@ function brokerHealthFields(health) {
   return health && typeof health === 'object' ? health : { broker: health }
 }
 
-export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, clearEphemeralState, suppressEchoFor, sendDaemonEphemeral, sendDaemonDurable, resolveRpc, daemonConnections, resolveSpawnTarget, hasOpenFleetSocketForAgent = () => false, reanimateAgent, requireOperationRead, markAgentDeadAndRetire, diskHealth = () => null, brokerHealth = () => null, channelHealth = async () => null, appLane = async () => null, projectAgentForClient = agent => agent, daemonless = () => false }) {
+export function createFleetRouter({ fleetStore, addInboxGuidance = messages => messages, broadcastEvent, broadcastState, clearEphemeralState, suppressEchoFor, sendDaemonEphemeral, sendDaemonDurable, resolveRpc, daemonConnections, resolveSpawnTarget, hasOpenFleetSocketForAgent = () => false, reanimateAgent, requireOperationRead, markAgentDeadAndRetire, diskHealth = () => null, brokerHealth = () => null, channelHealth = async () => null, appLane = async () => null, projectAgentForClient = agent => agent, daemonless = () => false }) {
   const router = Router()
 
   router.get('/api/fleet/operations/:operationId', requireOperationRead, async (req, res) => {
@@ -715,7 +715,7 @@ export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, 
       inbox_view: view,
       task,
       tasks: tasks.length ? tasks : (task ? [task] : []),
-      messages,
+      messages: await addInboxGuidance(messages, agentId, req.query.peek === 'true' || req.query.peek === '1'),
       counts: {
         tasks: taskCount,
         messages: messageCount,

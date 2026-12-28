@@ -114,6 +114,7 @@ import { resolveLocalImage } from '../shared/local-image.mjs'
 import { formatDisplayTimestamp } from '../shared/display-time.mjs'
 import { NOTIFICATION_MARKER, systemMessage } from '../shared/terminal-system-markers.mjs'
 import { docsLinkWarning, docsLinksInChat, lintChatOutbound } from '../shared/chat-linters.mjs'
+import { createInboxGuidanceHints } from './lib/inbox-guidance-hints.mjs'
 import { parseDocPlaceFragment } from '../shared/doc-place.mjs'
 import { listModels as listSpawnModels, resolveModelSpec } from '../agent-launch/models.mjs'
 import { readDaemonConfig, readDaemonConfigForCwd, withDaemonModelAliases } from '../agent-launch/permission-ledger.mjs'
@@ -876,14 +877,14 @@ function sourceBindingsForProject(project) {
     .sort((a, b) => a.bindingId.localeCompare(b.bindingId))
 }
 
-async function sendProjectSourceDaemon(project, operation, params = {}) {
+async function sendProjectSourceDaemon(project, operation, params = {}, { timeoutMs = 120000 } = {}) {
   const bindings = sourceBindingsForProject(project).filter(binding => !params.bindingId || binding.bindingId === params.bindingId)
   if (!bindings.length) throw Object.assign(new Error(`Project ${project} has no source checkout binding`), { code: 'NO_CHECKOUT' })
   const failures = []
   for (const binding of bindings) {
     if (!daemonConnections.has(binding.daemonKey)) continue
     try {
-      return await sendDaemonEphemeral(binding.daemonKey, operation, { ...params, project }, { timeoutMs: 120000 })
+      return await sendDaemonEphemeral(binding.daemonKey, operation, { ...params, project }, { timeoutMs })
     } catch (error) {
       failures.push(`${binding.daemonKey}: ${error.message}`)
     }
@@ -8068,7 +8069,11 @@ app.use('/api/livekit', livekitRoutes)
 function clearEphemeralState(agentId) {
   _contextState.delete(agentId)
 }
+const addInboxGuidance = createInboxGuidanceHints({
+  config: serverRuntimeConfig.inboxGuidanceHints, ownerId: SERVER_OWNER_ID, sendProjectSourceDaemon,
+})
 const fleetRouter = createFleetRouter({
+  addInboxGuidance,
   diskHealth: dataDiskHealth.snapshot,
   channelHealth: async agent => {
     if (!fleetBroker || agent.human || agent.status === 'dead'
@@ -12115,7 +12120,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       inbox_view: view,
       task,
       tasks: tasks.length ? tasks : (task ? [task] : []),
-      messages,
+      messages: await addInboxGuidance(messages, agentId, msg.peek === true),
       counts: {
         tasks: taskCount,
         messages: messageCount,

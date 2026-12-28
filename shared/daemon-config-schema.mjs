@@ -227,6 +227,8 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // ship with the deploy. Absent means every linter is off. See
   // docs/chat-linters.md.
   'chatLinters',
+  // Optional read-time guidance for direct owner chat. See shared/inbox-guidance-hints.mjs.
+  'inboxGuidanceHints',
   // When source, build and configuration operations are refused unless
   // overridden: `{ timeZone, windows: [{ days, start, end }] }`. Read and
   // validated only by shared/teaching-guard.mjs, so a value that does not load
