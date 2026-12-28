@@ -29,6 +29,8 @@ export const maskLeanBlockComments = content => maskLean(content, false)
 export const maskLeanNonCode = content => maskLean(content, true)
 
 export function parseSymbolicBlocks(content) {
+  // Most Lean files in a project cite nothing.
+  if (!String(content || '').includes('\\ref{')) return []
   const lines = String(content || '').split('\n')
   const visible = maskLeanBlockComments(content).split('\n')
   // A final newline ends the last line; it does not start another one.
@@ -183,6 +185,8 @@ function nearbyPassages(text, ranges, quote) {
     if (!anchors.has(key)) anchors.set(key, [])
     anchors.get(key).push(i)
   }
+  // The most a passage can differ by and still be the one quoted.
+  const most = Math.min(8, Math.max(2, Math.floor(values.length * 0.3)))
   let best = Infinity, considered = 0
   const found = new Map()
   for (const range of ranges) {
@@ -200,11 +204,10 @@ function nearbyPassages(text, ranges, quote) {
       if (start + length > tokens.length) continue
       if (++considered > 2560) return []
       const window = tokens.slice(start, start + length)
-      const difference = diffTokens(values, window.map(t => t.text))
+      const difference = diffTokens(values, window.map(t => t.text), Math.min(best, most))
+      if (!difference) continue
       const cost = difference.deleted.length + difference.added.length
-      if (!cost || cost > Math.min(8, Math.max(2, Math.floor(values.length * 0.3)))
-        || difference.matches.length < Math.max(4, Math.ceil(values.length * 0.75))) continue
-      if (cost > best) continue
+      if (!cost || difference.matches.length < Math.max(4, Math.ceil(values.length * 0.75))) continue
       if (cost < best) { best = cost; found.clear() }
       const from = range.start + window[0].start, end = range.start + window.at(-1).end
       found.set(`${from}:${end}`, { start: from, end, placement: 'nearby',
@@ -220,11 +223,13 @@ function nearbyPassages(text, ranges, quote) {
 export function matchReadingQuotes(content, ranges, quotes) {
   const text = maskTexComments(content)
   const positions = [], chars = []
-  for (let i = 0; i < text.length; i++) {
-    if (!ranges.some(r => i >= r.start && i < r.end)) continue
-    const char = /\s/.test(text[i]) ? ' ' : text[i]
-    if (char === ' ' && chars.at(-1) === ' ') continue
-    positions.push(i); chars.push(char)
+  let i = 0
+  for (const { start, end } of [...ranges].sort((a, b) => a.start - b.start)) {
+    for (i = Math.max(i, start); i < Math.min(end, text.length); i++) {
+      const char = /\s/.test(text[i]) ? ' ' : text[i]
+      if (char === ' ' && chars.at(-1) === ' ') continue
+      positions.push(i); chars.push(char)
+    }
   }
   const normalized = chars.join('')
   const exactCandidates = quotes.map(({ quote }) => {

@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, createReadStream, readdirSync, readFileSync, statSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
+import { Worker } from 'node:worker_threads'
 import { scanTexDependencyClosure } from '../../shared/tex-deps.mjs'
 import { parseSymbolicBlocks, readingsInHeader, texReadingScopes, matchReadingQuotes } from '../../shared/symbolic-reading.mjs'
 import { leanBlockDeclaration, leanBlockDeclarations, leanCheckRecordPath, leanCheckStatus, parseLeanCheckRecord } from '../../shared/lean-check-record.mjs'
@@ -85,12 +86,34 @@ export function readingBlocksFor({ sources, companions, associations, records = 
 // label another TeX root also defines, or one no root defines
 // (shared/tex-deps.mjs symbolicCompanionReadings), and a block declaring
 // several theorems.
-export async function collectReadingBlocks(source, root, documentRoots, readAccepted, refusals = []) {
+//
+// On a thread of its own: it reads every Lean file under checks/, which can be
+// thousands, and the server does this whenever an old version is opened.
+export function collectReadingBlocks(source, root, documentRoots, readAccepted, refusals = []) {
+  if (!readAccepted || !existsSync(join(source, 'checks'))) return Promise.resolve([])
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./lean-reading-worker.mjs', import.meta.url), { workerData: { source, root, documentRoots } })
+    let result = null, failure = null
+    worker.on('message', message => {
+      if (message.blocks) { result = message; return }
+      // Which of these files the revision accepted is for the caller to say.
+      Promise.resolve(message.paths).then(readAccepted).then(admitted => worker.postMessage(admitted), error => { failure = error; void worker.terminate() })
+    })
+    worker.on('error', error => { failure = error })
+    worker.on('exit', code => {
+      if (failure || !result) { reject(failure ?? new Error(`Reading the Lean files of ${root} exited ${code} without a result`)); return }
+      refusals.push(...result.refusals)
+      resolve(result.blocks)
+    })
+  })
+}
+
+/** What `collectReadingBlocks` does, on the calling thread. */
+export async function readingBlocksIn(source, root, documentRoots, readAccepted, refusals) {
   let association = null
-  if (!readAccepted || !existsSync(join(source, 'checks'))) return []
-  scanTexDependencyClosure(root, source, { documentRoots, onCompanions: found => { association = found } })
+  scanTexDependencyClosure(root, source, { documentRoots, companionsOnly: true, onCompanions: found => { association = found } })
   const refused = association?.refusals || []
-  if (!association || (!readingBlocksFor(association).length && !refused.length)) return []
+  if (!association) return []
   const paths = [...new Set(association.companions.map(companion => companion.file))]
   // A check record is read only from the accepted tree, like its companion.
   const admitted = await readAccepted([...paths, ...paths.map(leanCheckRecordPath)])
