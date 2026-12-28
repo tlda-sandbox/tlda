@@ -334,6 +334,30 @@ test('a chat link to a page of the open project moves this reader there and open
     assert.equal(openProjectPageLink(editor as never, link('/?project=paper&page=9'), doc, message => errors.push(message)), true)
     assert.match(errors[0], /paper has 5 pages in this reader, so page 9 cannot be shown/)
     assert.deepEqual(opened, [], 'no tab is opened')
+
+    // A version opens beside the paper, in this tab, however it is written.
+    const newer = 'a'.repeat(40), older = 'b'.repeat(40), scrubbed: Array<string | undefined> = [], priorFetch = globalThis.fetch
+    ;(win as unknown as { __shadowScrubVersion: unknown }).__shadowScrubVersion = (version: { hash: string; timestamp: number }) => scrubbed.push(`${version.hash.slice(0, 7)} ${version.timestamp}`)
+    globalThis.fetch = (async (url: string | URL) => String(url).endsWith('/version-index') ? Response.json({ hashes: newer + older, times: [300, -100] })
+      : String(url).endsWith('/checkout-tags') ? Response.json({ tags: [{ name: 'submitted', named: false, hash: older, at: 1 }] }) : Response.json({ versions: [], revisions: [] })) as typeof fetch
+    const settled = () => new Promise(resolve => setTimeout(resolve, 50)), go = async (act: () => boolean) => { assert.equal(act(), true); await settled(); return scrubbed.pop() }
+    try {
+      centered.length = 0
+      assert.equal(await go(() => openProjectPageLink(editor as never, link('/?project=paper&history=bbbbbbb&page=2'), doc)), 'bbbbbbb 200000')
+      assert.deepEqual(centered, [{ x: 400, y: 1500 }], 'and goes to the page')
+      assert.equal(await go(() => openProjectPageLink(editor as never, link('/?project=paper&history=submitted'), doc)), 'bbbbbbb 200000', 'by a Git tag')
+      assert.equal(await go(() => openProjectPageLink(editor as never, link(`/?project=paper&history=${older}&historyTime=5000`), doc)), 'bbbbbbb 5000', 'an older link')
+      const { openVersionReference } = await import('../src/shapes/fleet-chat-markdown-open.ts'), say = (message: string) => errors.push(message)
+      assert.equal(await go(() => openVersionReference('paper@bbbbbbb', 'paper', say)), 'bbbbbbb 200000')
+      assert.equal(await go(() => openVersionReference('@aaaaaaa', 'paper', say)), 'aaaaaaa 300000')
+      errors.length = 0
+      assert.equal(await go(() => openVersionReference('@ccccccc', 'paper', say)), undefined)
+      assert.match(errors[0], /paper has no version “ccccccc”: it is not among its 2 builds/)
+      assert.equal(openVersionReference('aaaaaaa', 'paper', say), false, 'a bare hash can be a commit of anything')
+      assert.deepEqual(opened, [], 'still no tab')
+      assert.equal(openVersionReference('other@bbbbbbb', 'paper', say), true)
+      assert.match(opened.pop() || '', /\/\?project=other&history=bbbbbbb/, "another paper's version is in its own tab")
+    } finally { globalThis.fetch = priorFetch }
   } finally {
     win.open = priorOpen
     Object.defineProperty(globalThis, 'CustomEvent', { configurable: true, writable: true, value: priorCustomEvent })

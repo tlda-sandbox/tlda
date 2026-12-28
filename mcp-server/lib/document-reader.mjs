@@ -2,6 +2,7 @@
 // capture drivers and artifact identity; transports own admission and delivery.
 import { captureFailureMessage } from './capture-failure.mjs';
 import { paperItemMarkdownLink } from '../../shared/paper-item-link.mjs';
+import { projectVersionMarkdownLink } from '../../shared/project-link.mjs';
 import { VOICE_TRANSCRIPT, voiceTranscriptUrl } from '../../shared/voice-transcript.mjs';
 import { randomUUID } from 'node:crypto';
 import { readWholeSource } from './whole-source.mjs';
@@ -505,6 +506,7 @@ function viewUploadCache(recordPath, artifactId) {
     let resolvedRef = null;
     let refNote = '';
     let linkNote = '';
+    const historyLink = /^[0-9a-f]{7,40}$/i.test(args.version || '') ? args.version.slice(0, 7).toLowerCase() : null;
     if (args.ref && !(args.startLine > 0)) {
       // Labels live in per-target source maps; a label resolves through the
       // root that defines it. Without recorded targets this is the one
@@ -645,7 +647,7 @@ function viewUploadCache(recordPath, artifactId) {
       // The link a reader clicks to go to the item in the paper. A later
       // target's label names its target.
       if (compiled) {
-        resolvedRef.link = paperItemMarkdownLink({ project: doc, label: found.label, type: e.type, number: resolvedRef.number,
+        resolvedRef.link = paperItemMarkdownLink({ project: doc, label: found.label, type: e.type, number: resolvedRef.number, history: historyLink,
           target: bases.length > 1 && match.texBase !== bases[0] ? match.texBase : null });
         linkNote = `\nLink it in chat: ${resolvedRef.link}`;
       }
@@ -697,6 +699,8 @@ function viewUploadCache(recordPath, artifactId) {
       body = selected.join('\n');
     } else if (body.length > MAX) { body = body.slice(0, MAX); capNote = `\n→ output capped at ${MAX} chars — narrow the range with endLine.`; }
     const pageNote = end < total ? `\n→ ${total - end} more lines — call again with startLine=${end + 1}.` : '';
+    // Opens this version beside the paper as it is now.
+    if (historyLink && !resolvedRef?.link) linkNote = `\nLink this version in chat: ${projectVersionMarkdownLink({ project: doc, history: historyLink })}`;
     const header = `${doc}/${relFile}${versionNote}${refNote} — lines ${off + 1}–${end} of ${total}:`;
     return { content: [{ type: 'text', text: `${header}${sourceRevision ? ` revision ${sourceRevision}` : ''}${linkNote}\n${body}${capNote}${pageNote}` }],
       ...(withIdentity && { structuredContent: { project: doc, file: relFile, ...(args.version ? { version: historyVersion } : { sourceRevision }), startLine: off + 1, endLine: end, totalLines: total, hasMore: end < total || Boolean(capNote), content: body } }) };

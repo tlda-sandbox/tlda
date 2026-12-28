@@ -5,14 +5,11 @@
 // `target` names the TeX target only when the label is not the first
 // target's. Dependency-free: imported by the MCP reader and the client.
 import { REF_TYPES } from './doc-refs.mjs'
+import { projectLinkHref } from './project-link.mjs'
 
-// A label's colons stay as written: they are legal in a query and the
-// link is read by people before it is clicked.
-const query = value => encodeURIComponent(value).replace(/%3A/gi, ':')
-
-/** @param {{ project: string, label: string, target?: string | null }} item */
-export function paperItemHref({ project, label, target = null }) {
-  return `/?project=${query(project)}&item=${query(label)}${target ? `&target=${query(target)}` : ''}`
+/** @param {{ project: string, label: string, target?: string | null, history?: string | null }} item */
+export function paperItemHref({ project, label, target = null, history = null }) {
+  return projectLinkHref({ project, history, item: label, target })
 }
 
 /** What the paper prints for a source-map label: "Proposition S7.1",
