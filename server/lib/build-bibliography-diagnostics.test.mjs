@@ -23,7 +23,8 @@ for (const tool of ['bibtex', 'biber']) {
     await assert.rejects(compileLaTeX({
       name: 'paper', srcDir, texDir: srcDir, buildDir, projDir: root,
       texBase: 'main', texPath, addLog: line => logs.push(line),
-      async run(command) {
+      async run(argv) {
+        const command = argv.join(' ')
         commands.push(command)
         if (command.startsWith('pdflatex ')) {
           writeFileSync(join(buildDir, 'main.log'), 'Citation key undefined\n'.repeat(6))

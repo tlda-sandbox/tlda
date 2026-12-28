@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { exec as execCb } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,7 +12,7 @@ import { compileLaTeX } from './build-runner.mjs'
 import { buildSvgPage } from './ensure.mjs'
 import { isMissingCommandError, missingToolchainError } from '../../shared/toolchain-errors.mjs'
 
-const execAsync = promisify(execCb)
+const execFileAsync = promisify(execFile)
 
 test('PDF build without Poppler reports Poppler and install instructions instead of raw ENOENT', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-no-poppler-'))
@@ -76,7 +76,7 @@ test('LaTeX build without pdflatex reports TeX Live / MacTeX instead of "DVI fil
       texDir: srcDir,
       texPath: join(srcDir, 'paper.tex'),
       addLog: line => logs.push(line),
-      run: (cmd, opts = {}) => execAsync(cmd, { ...opts, env: { ...opts.env, PATH: '/usr/bin:/bin' } }),
+      run: ([program, ...args], opts = {}) => execFileAsync(program, args, { ...opts, env: { ...opts.env, PATH: '/usr/bin:/bin' } }),
     }),
     error => {
       assert.notEqual(error.message, 'DVI file not created')

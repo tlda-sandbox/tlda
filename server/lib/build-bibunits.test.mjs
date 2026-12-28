@@ -19,22 +19,23 @@ test('a bibunits document runs BibTeX on each unit, and the main file naming no 
   const commands = [], logs = []
   await compileLaTeX({
     name: 'paper', srcDir, texDir: srcDir, buildDir, projDir: root, texBase: 'main', texPath: join(srcDir, 'main.tex'), addLog: line => logs.push(line),
-    async run(command) {
+    async run(argv) {
+      const command = argv.join(' ')
       commands.push(command)
       if (command.startsWith('pdflatex ')) {
         writeFileSync(join(buildDir, 'main.aux'), '\\relax\n')
         for (const unit of ['bu1', 'bu2']) writeFileSync(join(buildDir, `${unit}.aux`), '\\bibstyle{plain}\n\\bibdata{refs}\n\\citation{a}\n')
         const defined = existsSync(join(buildDir, 'bu1.bbl')) && existsSync(join(buildDir, 'bu2.bbl'))
         writeFileSync(join(buildDir, 'main.log'), defined ? 'Output written on main.dvi\n' : "LaTeX Warning: Citation `a' on page 1 undefined\nOutput written on main.dvi\n")
-      } else if (/bibtex "main"/.test(command)) {
+      } else if (/^bibtex main$/.test(command)) {
         throw Object.assign(new Error('I found no \\bibdata command'), { code: 2 })
-      } else if (/bibtex "(bu\d)"/.test(command)) {
-        writeFileSync(join(buildDir, `${command.match(/bibtex "(bu\d)"/)[1]}.bbl`), 'entries')
+      } else if (/^bibtex (bu\d)$/.test(command)) {
+        writeFileSync(join(buildDir, `${command.match(/^bibtex (bu\d)$/)[1]}.bbl`), 'entries')
       }
     },
   }).catch(() => {})
-  assert.ok(commands.some(c => /bibtex "bu1"/.test(c)), JSON.stringify(commands))
-  assert.ok(commands.some(c => /bibtex "bu2"/.test(c)), JSON.stringify(commands))
+  assert.ok(commands.some(c => /^bibtex bu1$/.test(c)), JSON.stringify(commands))
+  assert.ok(commands.some(c => /^bibtex bu2$/.test(c)), JSON.stringify(commands))
   assert.ok(!logs.some(l => l.includes('Citations may show as raw keys')), JSON.stringify(logs))
   assert.ok(!logs.some(l => l.includes('undefined citations after bibtex')), JSON.stringify(logs))
 })

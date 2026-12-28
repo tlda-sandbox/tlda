@@ -15,7 +15,7 @@
 
 import { owningFormat } from '../../shared/document-formats.mjs'
 import { findFiguresByExtension, svgFigures } from './svg-figures.mjs'
-import { exec as execCb, execFileSync, execSync, spawn } from 'child_process'
+import { exec as execCb, execFile, execFileSync, execSync, spawn } from 'child_process'
 import { promisify } from 'util'
 // Same read as server/routes/projects.mjs and mcp-server/lib/pdfCoords.mjs — one
 // JSON file is the source of truth for page geometry, and this is how the
@@ -30,6 +30,7 @@ import {
   childFailureDetail,
 } from './child-output.mjs'
 const _execAsync = promisify(execCb)
+const execFileAsync = promisify(execFile)
 // Ensure TeX binaries are available (launchd doesn't inherit full shell PATH).
 // Check common TeX locations across platforms.
 for (const texbin of ['/Library/TeX/texbin', '/usr/local/texlive/2024/bin/x86_64-linux', '/usr/local/texlive/2025/bin/x86_64-linux']) {
@@ -210,7 +211,7 @@ export async function adoptShadowHistoryRef({ name, gitDir, ref, head }) {
   if (!name || !gitDir || !ref || !/^[0-9a-f]{40}$/i.test(String(head || ''))) {
     throw new Error('adoptShadowHistoryRef requires a project name, Git repository, ref, and commit')
   }
-  const advertised = (await execAsync(`git --git-dir="${gitDir}" rev-parse --verify "${ref}^{commit}"`, { encoding: 'utf8' })).stdout.trim()
+  const advertised = (await execFileAsync('git', [`--git-dir=${gitDir}`, 'rev-parse', '--verify', `${ref}^{commit}`], { encoding: 'utf8' })).stdout.trim()
   if (advertised !== head) throw new Error(`${name} history ref ${ref} does not point at ${head}`)
   const shadowDir = shadowRepoDir(name)
   if (existsSync(join(shadowDir, '.git'))) {
@@ -566,7 +567,8 @@ const buildChildProcesses = new Map() // buildId → Set<ChildProcess>
 let buildIdCounter = 0
 
 /**
- * Run a command, tracking the child process for cleanup.
+ * Run a command, given as [program, ...arguments], tracking the child process
+ * for cleanup. There is no shell: file and project names go in as they are.
  * The build worker owns one process group. Commands inherit it so cancellation
  * reaches the worker and every descendant through the transport's group signal.
  */
@@ -575,10 +577,10 @@ let buildIdCounter = 0
 // and in `latexErrorSummary`, and a proof that exercised only the summary would
 // be the receiver-with-no-sender shape this repository keeps being bitten by.
 // `bin/a-failed-format-dump-says-what-it-could-not-resolve-test.mjs` crosses it.
-export function trackedExec(buildId, cmd, opts = {}) {
+export function trackedExec(buildId, [program, ...args], opts = {}) {
   return new Promise((resolve, reject) => {
     let detachOutput = () => {}
-    const child = execCb(cmd, { maxBuffer: 50 * 1024 * 1024, ...opts, detached: false }, (err, stdout, stderr) => {
+    const child = execFile(program, args, { maxBuffer: 50 * 1024 * 1024, ...opts, detached: false }, (err, stdout, stderr) => {
       detachOutput()
       const children = buildChildProcesses.get(buildId)
       if (children) children.delete(child)
@@ -862,8 +864,8 @@ async function ensureFormat(ctx) {
 
   try {
     await run(
-      `pdflatex -ini -recorder -interaction=nonstopmode -output-format=dvi ` +
-      `-jobname="${fmtBase}" "&pdflatex" mylatexformat.ltx "${fmtBase}.hdr"`,
+      ['pdflatex', '-ini', '-recorder', '-interaction=nonstopmode', '-output-format=dvi',
+        `-jobname=${fmtBase}`, '&pdflatex', 'mylatexformat.ltx', `${fmtBase}.hdr`],
       { cwd: buildDir, timeout: 60000, env: texEnv({ buildDir, texDir, srcDir }) },
     )
   } catch (e) {
@@ -1001,6 +1003,7 @@ export async function compileLaTeX(ctx) {
     ...process.env,
     PAR_GLOBAL_TEMP: parCacheDir,
     BIBINPUTS: `${texDir}:${srcDir}:`,
+    BSTINPUTS: `${texDir}:${srcDir}:`,
   }
 
   // The scratch AUTHORING path (the routes/MCP tools that created new scratch
@@ -1090,8 +1093,8 @@ export async function compileLaTeX(ctx) {
     if (bibliographyReason) {
       const useBiblatex = existsSync(bcfPath)
       const bibCmd = useBiblatex
-        ? `biber --output-directory="${buildDir}" "${texBase}"`
-        : `BIBINPUTS="${texDir}:${srcDir}:" BSTINPUTS="${texDir}:${srcDir}:" bibtex "${texBase}"`
+        ? ['biber', `--output-directory=${buildDir}`, texBase]
+        : ['bibtex', texBase]
       const bibTool = useBiblatex ? 'biber' : 'bibtex'
       bibliographyTool = bibTool
       // Remove stale .bbl — if we're here, citations are broken anyway.
@@ -1149,7 +1152,7 @@ export async function compileLaTeX(ctx) {
         }
         for (const unit of units) {
           try {
-            await run(`BIBINPUTS="${texDir}:${srcDir}:" BSTINPUTS="${texDir}:${srcDir}:" bibtex "${unit}"`, { cwd: buildDir, timeout: BIBLIOGRAPHY_TIMEOUT_MS, env: biberEnv })
+            await run(['bibtex', unit], { cwd: buildDir, timeout: BIBLIOGRAPHY_TIMEOUT_MS, env: biberEnv })
             addLog(`bibtex ${unit} done`)
           } catch (e) {
             addLog(`bibtex ${unit} failed: ${bibliographyFailure('bibtex', e).line}`)
@@ -1208,7 +1211,7 @@ export async function compileLaTeX(ctx) {
           if (existsSync(cacheF)) { try { unlinkSync(cacheF) } catch {} }
         }
         clearBiberParCache(parCacheDir, addLog)
-        const bibCmd2 = `biber --output-directory="${buildDir}" "${texBase}"`
+        const bibCmd2 = ['biber', `--output-directory=${buildDir}`, texBase]
         let recovered = false
         try {
           await run(bibCmd2, { cwd: buildDir, timeout: BIBLIOGRAPHY_TIMEOUT_MS, env: biberEnv })
@@ -1287,11 +1290,10 @@ export async function compileLaTeX(ctx) {
  * inputs the target under its own jobname.
  */
 function pdflatexCommand({ fmtBase, texBase, outputDir, recorder = false }) {
-  const head = `pdflatex --output-format=dvi -synctex=1${recorder ? ' -recorder' : ''} -interaction=nonstopmode ` +
-    `-output-directory="${outputDir}"`
+  const head = ['pdflatex', '--output-format=dvi', '-synctex=1', ...(recorder ? ['-recorder'] : []), '-interaction=nonstopmode', `-output-directory=${outputDir}`]
   return fmtBase
-    ? `${head} -fmt="${fmtBase}" "${texBase}.tex"`
-    : `${head} -jobname="${texBase}" "${texBase}-wrapped.tex"`
+    ? [...head, `-fmt=${fmtBase}`, `${texBase}.tex`]
+    : [...head, `-jobname=${texBase}`, `${texBase}-wrapped.tex`]
 }
 
 /** Phase 3: Extract macros from preamble. */
@@ -1300,7 +1302,7 @@ async function extractMacros(ctx) {
   addLog('Extracting preamble macros...')
   try {
     await run(
-      `node "${join(SCRIPTS_DIR, 'extract-preamble.js')}" "${texPath}" "${join(buildDir, 'macros.json')}"`,
+      ['node', join(SCRIPTS_DIR, 'extract-preamble.js'), texPath, join(buildDir, 'macros.json')],
       { cwd: PROJECT_ROOT },
     )
     publishFile(join(buildDir, 'macros.json'), join(outDir, `${texBase}-macros.json`))
@@ -1340,7 +1342,7 @@ export async function extractSynctex(ctx, { buildLookup = true } = {}) {
   const synctexStart = Date.now()
   try {
     await run(
-      `node "${join(SCRIPTS_DIR, 'extract-synctex-lookup.mjs')}" "${join(srcDir, mainFile)}" "${join(buildDir, 'lookup.json')}"`,
+      ['node', join(SCRIPTS_DIR, 'extract-synctex-lookup.mjs'), join(srcDir, mainFile), join(buildDir, 'lookup.json')],
       { cwd: PROJECT_ROOT, timeout: 600000 },
     )
     publishFile(join(buildDir, 'lookup.json'), join(outDir, `${texBase}-lookup.json`))
@@ -1420,9 +1422,8 @@ async function computeProofPairing(ctx) {
   addLog('Computing proof pairing...')
   try {
     await run(
-      `node "${join(SCRIPTS_DIR, 'compute-proof-pairing.mjs')}" "${texPath}" ` +
-      `"${join(buildDir, 'lookup.json')}" "${join(buildDir, 'proof-info.json')}" ` +
-      `"${join(buildDir, `${texBase}.aux`)}"`,
+      ['node', join(SCRIPTS_DIR, 'compute-proof-pairing.mjs'), texPath,
+        join(buildDir, 'lookup.json'), join(buildDir, 'proof-info.json'), join(buildDir, `${texBase}.aux`)],
       { cwd: PROJECT_ROOT, timeout: 120000 },
     )
     publishFile(join(buildDir, 'proof-info.json'), join(outDir, `${texBase}-proof-info.json`))
@@ -2138,7 +2139,7 @@ async function maybeBootstrapShadowFromProjectRepo(name) {
     const stale = staleOut.trim()
     if (stale) {
       const tagList = stale.split('\n').filter(Boolean)
-      await _execAsync(`git tag -d ${tagList.map(t => `"${t}"`).join(' ')}`, { cwd: sourceDir, timeout: 5000 })
+      await execFileAsync('git', ['tag', '-d', '--', ...tagList], { cwd: sourceDir, timeout: 5000 })
       console.log(`[build:${name}] cleared ${tagList.length} stale shadow/* tags from working copy after bootstrap`)
     }
   } catch (e) {

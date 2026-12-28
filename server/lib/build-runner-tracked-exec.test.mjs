@@ -12,22 +12,27 @@ import { trackedExec, setBuildOutputSink, streamChildOutput } from './build-runn
 // `DVI file not created`. Observed on the executor 2026-09-24 across every
 // LaTeX project; the Quarto engine was unaffected (it never calls this path).
 test('trackedExec runs a command and resolves its output', async () => {
-  const { stdout } = await trackedExec('tracked-exec-test', 'printf hello')
+  const { stdout } = await trackedExec('tracked-exec-test', ['printf', 'hello'])
   assert.equal(stdout, 'hello')
 })
 
 test('trackedExec rejects a failing command with its output attached', async () => {
   await assert.rejects(
-    trackedExec('tracked-exec-test', 'printf oops; exit 3'),
+    trackedExec('tracked-exec-test', ['sh', '-c', 'printf oops; exit 3']),
     /Command failed/,
   )
+})
+
+test('trackedExec passes a name as it is, whatever is in it', async () => {
+  const name = '$(touch made).tex"; `x`'
+  assert.equal((await trackedExec('tracked-exec-test', ['printf', '%s', name])).stdout, name)
 })
 
 test('trackedExec streams child output to the build sink', async () => {
   const seen = []
   setBuildOutputSink((name, line, skipped) => seen.push([name, line, skipped]))
   try {
-    await trackedExec('tracked-exec-stream', 'printf hello')
+    await trackedExec('tracked-exec-stream', ['printf', 'hello'])
   } finally {
     setBuildOutputSink(null)
   }
