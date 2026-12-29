@@ -597,6 +597,7 @@ let _filling = false
 let _editStopped = false  // true after enterEdit() calls stop(), false after onend
 let _removeInputListeners = null
 let _nativeComposition = null
+let _deferredTyping = null
 let _fadeTimer = null
 let _lastTapTime = 0
 let _singleTapTimer = null
@@ -642,6 +643,7 @@ function advanceSpeechEpoch(reason) {
     _carriedSpeechEpoch = null
     _editShownInterim = ''
     _nativeComposition = null
+    clearDeferredTyping()
     _soundMsSinceFinal = 0
   } else {
     _carriedSpeechEpoch = _speechEpoch
@@ -2457,6 +2459,9 @@ function enterEdit(trigger = 'unknown') {
   if (_state === 'edit') {
     if (_backend === 'deepgram' && _recording && isUserEdit) {
       _lastUserEditAt = Date.now()
+      if (inputTrusted === true && _carriedSpeechEpoch !== null && !_nativeComposition && !_documentRecording) {
+        scheduleDeferredTypingFlush()
+      }
     }
     return
   }
@@ -2512,6 +2517,9 @@ function enterEdit(trigger = 'unknown') {
     // "text that was in the composer went missing".
     _asmPrevLeft = ''
     _span = null
+    if (inputTrusted === true && !_nativeComposition && !_documentRecording) {
+      scheduleDeferredTypingFlush()
+    }
     return
   }
   _state = 'edit'
@@ -2524,6 +2532,33 @@ function enterEdit(trigger = 'unknown') {
   }
 }
 
+function clearDeferredTyping() {
+  if (!_deferredTyping) return
+  clearTimeout(_deferredTyping.timer)
+  _deferredTyping = null
+}
+
+// Active typing triggers edit-epoch advances on every keystroke. Hold
+// Deepgram results until typing pauses so speech is never discarded and never
+// spliced into the middle of a word being typed.
+function scheduleDeferredTypingFlush() {
+  if (!_deferredTyping) _deferredTyping = { results: [], timer: null }
+  clearTimeout(_deferredTyping.timer)
+  _deferredTyping.timer = setTimeout(flushDeferredTyping, DEEPGRAM_EDIT_SUPPRESS_MS)
+}
+
+function flushDeferredTyping() {
+  const deferred = _deferredTyping
+  if (!deferred) return
+  clearTimeout(deferred.timer)
+  _deferredTyping = null
+  if (!_recording || _backend !== 'deepgram' || !deferred.results.length) return
+  _carriedSpeechEpoch = _speechEpoch
+  for (const result of deferred.results) {
+    if (_recording) deliverDeepgramTranscript({ ...result, epoch: _speechEpoch })
+  }
+}
+
 // Assigning textarea.value during a browser composition commits its provisional
 // text. The next browser revision then appends the whole phrase again. Hold
 // Deepgram's finals and only its latest partial until the browser releases it.
@@ -2533,8 +2568,10 @@ function beginNativeComposition(event) {
   const adjacent = ta.selectionStart === ta.selectionEnd && ta.selectionStart === ta.value.length - _right.length &&
     ta.value === currentVoiceCompositionText()
   const interim = adjacent ? _interim : ''
+  const carried = _deferredTyping?.results || []
+  clearDeferredTyping()
   enterEdit(event)
-  _nativeComposition = { start: ta.selectionStart, interim, results: [] }
+  _nativeComposition = { start: ta.selectionStart, interim, results: carried }
 }
 
 function endNativeComposition(event) {
@@ -2622,6 +2659,7 @@ export function setVoiceTarget(textarea, targetHandle) {
   // Pending interim words go into the target they were spoken into, so this runs
   // while that target, a voice note's accumulator included, still exists.
   if (!_documentRecording && (_accumulator || textarea !== _activeTextarea || sameTextareaTargetSwitch)) {
+    flushDeferredTyping()
     showPendingTrickleWords()
     keepTranscriptTail()
   }
@@ -2730,7 +2768,10 @@ export function setVoiceTarget(textarea, targetHandle) {
 
 export function clearVoiceTarget(textarea) {
   if (_activeTextarea === textarea) {
-    if (!_documentRecording) showPendingTrickleWords({ allowDisconnectedTextarea: true })
+    if (!_documentRecording) {
+      flushDeferredTyping()
+      showPendingTrickleWords({ allowDisconnectedTextarea: true })
+    }
     _removeInputListeners?.()
     _voiceDumping = false
     setActiveTextarea(null)
@@ -3075,6 +3116,7 @@ export function clearLastInterim() {
 }
 
 export function enterVoiceSink() {
+  flushDeferredTyping()
   showPendingTrickleWords()
   keepTranscriptTail()
   if (_voiceDumping) {
@@ -3943,6 +3985,7 @@ export function submitWhenVoiceFinal(submit) {
   // A second Enter while one is pending is the same send, not another one. Swallow it —
   // returning false would submit the provisional text this exists to avoid.
   if (_pendingVoiceSend) return true
+  flushDeferredTyping()
   _sentBeforeFinal = false
   const tail = voiceTailAwaitingFinal()
   if (!tail && !voiceSpeechUnanswered()) return false
@@ -4637,6 +4680,12 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
     if (msg.is_final) _soundMsSinceFinal = 0
     if (_nativeComposition) {
       const { results } = _nativeComposition
+      if (results.length && !results.at(-1).is_final) results.pop()
+      results.push(msg)
+      return
+    }
+    if (_deferredTyping) {
+      const { results } = _deferredTyping
       if (results.length && !results.at(-1).is_final) results.pop()
       results.push(msg)
       return
@@ -6051,6 +6100,7 @@ function stopRecording() {
   _lostSpeech = null
   _voiceInputFallbackNote = null
   if (_recordingTranscripts.size) recordingTranscriptError('Voice transcription stopped before the sticky was wrapped.')
+  flushDeferredTyping()
   showPendingTrickleWords()
   keepTranscriptTail()
   _transcriptVoiceOwner = null
@@ -6564,6 +6614,8 @@ export const __test = {
     _lastUserEditAt = 0
     _carriedSpeechEpoch = null
     _editShownInterim = ''
+    _nativeComposition = null
+    clearDeferredTyping()
     _asmPrevLeft = ''
     _lastVoiceRetargetTextarea = null
     _lastVoiceRetargetAt = 0

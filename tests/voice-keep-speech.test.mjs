@@ -162,7 +162,9 @@ test('an unreadable relay message leaves the draft and next transcript intact', 
   __test.resetForVoiceTest()
 })
 
-test('editing successive live words keeps the whole edited prefix out of later hypotheses', () => {
+const waitPastTypingPause = () => new Promise(resolve => setTimeout(resolve, 500))
+
+test('editing successive live words keeps the whole edited prefix out of later hypotheses', async () => {
   for (const space of ['', ' ']) {
     recordingWithRelay()
     const ta = __test.state().activeTextarea
@@ -177,10 +179,13 @@ test('editing successive live words keeps the whole edited prefix out of later h
     recognize('one')
     assert.equal(ta.value, 'Start.' + space)
     recognize('one two')
+    assert.equal(ta.value, 'Start.' + space, 'carried speech waits until typing pauses')
+    await waitPastTypingPause()
     assert.equal(ta.value, 'Start. two')
     ta.value = 'Start. edited'
     __test.enterEdit({ type: 'input', isTrusted: true, inputType: 'insertText' })
     recognize('one two three')
+    await waitPastTypingPause()
     assert.equal(ta.value, 'Start. edited three')
     recognize('One two three.', true)
     recognize('one one.', true)
@@ -189,18 +194,41 @@ test('editing successive live words keeps the whole edited prefix out of later h
   }
 })
 
-test('a carried final can retract the last live word without reviving deleted words', () => {
+test('a carried final can retract the last live word without reviving deleted words', async () => {
   recordingWithRelay()
   const ta = __test.state().activeTextarea
   recognize('one')
   ta.value = ''
   __test.enterEdit({ type: 'input', isTrusted: true })
   recognize('one two')
+  await waitPastTypingPause()
   assert.equal(ta.value, 'two')
   recognize('one', true)
   assert.equal(ta.value, '')
   recognize('one one', true)
   assert.equal(ta.value, 'one one')
+  __test.resetForVoiceTest()
+})
+
+test('typing across a carried transcript keeps both intact without interleaving', async () => {
+  recordingWithRelay()
+  const ta = __test.state().activeTextarea
+  const typeChar = (ch) => {
+    const pos = ta.selectionStart ?? ta.value.length
+    ta.value = ta.value.slice(0, pos) + ch + ta.value.slice(ta.selectionEnd ?? pos)
+    ta.selectionStart = ta.selectionEnd = pos + ch.length
+    __test.enterEdit({ type: 'input', isTrusted: true, inputType: 'insertText', data: ch })
+  }
+  recognize('apples')
+  for (const ch of ' near t') typeChar(ch)
+  recognize('apples baskets carrots', true)
+  assert.equal(ta.value, 'apples near t', 'speech does not splice mid-word while typing')
+  for (const ch of 'he gate ') typeChar(ch)
+  assert.equal(ta.value, 'apples near the gate ')
+  await waitPastTypingPause()
+  assert.equal(ta.value, 'apples near the gate baskets carrots')
+  recognize('daisies empties ferns', true)
+  assert.equal(ta.value, 'apples near the gate baskets carrots daisies empties ferns')
   __test.resetForVoiceTest()
 })
 

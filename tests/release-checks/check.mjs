@@ -71,7 +71,8 @@ async function oneRun({ check, screen, settings, run }) {
   const kept = join(out, name)
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true }); mkdirSync(kept, { recursive: true })
-  const result = { check: check.id, screen, settings, run, steps: [], pageErrors: [], notes: [] }
+  const startedAt = Date.now()
+  const result = { check: check.id, screen, settings, run, startedAt: new Date(startedAt).toISOString(), durationMs: 0, steps: [], pageErrors: [], notes: [] }
   let copy, prepared, browser
   try {
     copy = await startCopy({ appDir, dir, withDaemon: ['writing', 'agents'].includes(check.id) })
@@ -103,12 +104,14 @@ async function oneRun({ check, screen, settings, run }) {
     if (copy) { await copy.stop(); copies.delete(copy) }
     rmSync(dir, { recursive: true, force: true })
   }
+  result.durationMs = Date.now() - startedAt
   const passed = !result.error && result.steps.length > 0 && result.steps.every(step => step.ok || step.knownFault)
-  console.log(`  finished ${labelOf(check, screen)}, ${check.SETTINGS[settings].label}, run ${run}: ${passed ? 'ok' : 'problems'}`)
+  console.log(`  finished ${labelOf(check, screen)}, ${check.SETTINGS[settings].label}, run ${run}: ${passed ? 'ok' : 'problems'} (${Math.round(result.durationMs / 1000)}s)`)
   writeJson(join(kept, 'result.json'), result)
   return result
 }
 
+const suiteStartedAt = Date.now()
 const jobs = []
 for (let run = 1; run <= Number(options.runs); run++) {
   for (const check of checks) for (const variant of variants(check)) jobs.push({ ...variant, run })
@@ -119,6 +122,8 @@ await Promise.all(Array.from({ length: Math.min(Number(options.together), jobs.l
   while (waiting.length) results.push(await oneRun(waiting.shift()))
 }))
 await stopEverything()
+const suiteElapsedSec = Math.round((Date.now() - suiteStartedAt) / 1000)
+console.log(`\nFinished ${results.length} run(s) in ${Math.floor(suiteElapsedSec / 60)}m ${suiteElapsedSec % 60}s (together=${options.together})`)
 writeJson(join(out, 'results.json'), results)
 
 let blocked = false
