@@ -5,13 +5,13 @@
 //   node bin/verify-deploy.mjs <expected-sha> [options]
 //
 // Options:
-//   --origin <url>         Served origin (default: TLDA_VERIFY_ORIGIN or https://imac.cormorant-matrix.ts.net)
+//   --origin <url>         Served origin (default: TLDA_VERIFY_ORIGIN or daemon.yaml environments.values.<env>.database)
 //   --env <name>           Daemon environment name (default: testing)
-//   --current-link <path>  Daemon runtime symlink (default: /Users/skip/work/deploy/<env>-current)
+//   --current-link <path>  Daemon runtime symlink (default: daemon.yaml runtimeRoot or $TLDA_DEPLOY_DIR/<env>-current or ~/work/deploy/<env>-current)
 //   --daemon-log <path>    Daemon log with boot stamp (default: ~/.config/tlda/fleet-daemon.<env>.log)
 //   --timeout-ms <ms>      Per-request HTTP timeout (default: 10000)
 //   --max-assets <n>       Max served JS/CSS assets to GET (default: 20)
-//   --skip-daemon          Skip local Mini daemon symlink/log/process checks
+//   --skip-daemon          Skip local daemon symlink/log/process checks
 //   --allow-dirty          Allow dirty=true in /api/build-info
 //   --json                 Emit structured JSON output
 //
@@ -23,9 +23,30 @@ import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { parse as parseYaml } from 'yaml'
 
-const DEFAULT_ORIGIN = 'https://imac.cormorant-matrix.ts.net'
 const HEX_SHA_RE = /^[0-9a-f]{7,40}$/i
+
+export function readDaemonEnvConfig(envName, configDir = join(homedir(), '.config', 'tlda')) {
+  const file = join(configDir, 'daemon.yaml')
+  try {
+    const parsed = parseYaml(readFileSync(file, 'utf8'))
+    const entry = parsed?.environments?.values?.[envName]
+    if (!entry || typeof entry !== 'object') return null
+    return {
+      origin: typeof entry.database === 'string' && entry.database.trim() ? entry.database.trim() : null,
+      runtimeRoot: typeof entry.runtimeRoot === 'string' && entry.runtimeRoot.trim() ? entry.runtimeRoot.trim() : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+export function defaultCurrentLink(envName, envConfig = null, env = process.env, home = homedir()) {
+  if (envConfig?.runtimeRoot) return envConfig.runtimeRoot
+  if (env.TLDA_DEPLOY_DIR) return join(env.TLDA_DEPLOY_DIR, `${envName}-current`)
+  return join(home, 'work', 'deploy', `${envName}-current`)
+}
 
 export function shaMatches(expected, observed) {
   if (typeof expected !== 'string' || typeof observed !== 'string') return false
@@ -114,9 +135,9 @@ async function fetchWithTimeout(fetchImpl, url, timeoutMs) {
 
 export async function verifyDeploy({
   expectedSha,
-  origin = DEFAULT_ORIGIN,
+  origin,
   envName = 'testing',
-  currentLink = `/Users/skip/work/deploy/${envName}-current`,
+  currentLink = defaultCurrentLink(envName),
   daemonLog = join(homedir(), '.config', 'tlda', `fleet-daemon.${envName}.log`),
   configDir = join(homedir(), '.config', 'tlda'),
   timeoutMs = 10_000,
@@ -130,7 +151,10 @@ export async function verifyDeploy({
   lockLookupImpl = readDaemonLockForPid,
   observedAt = new Date().toISOString(),
 }) {
-  const base = origin.replace(/\/+$/, '')
+  if (typeof origin !== 'string' || !origin.trim()) {
+    throw new Error('origin is required (pass --origin <url>, set TLDA_VERIFY_ORIGIN, or declare environments.values.<env>.database in daemon.yaml)')
+  }
+  const base = origin.trim().replace(/\/+$/, '')
   const checks = []
   const record = (name, ok, detail, evidence = {}) => checks.push({ name, ok, detail, evidence })
 
@@ -179,7 +203,7 @@ export async function verifyDeploy({
     record('server.health', false, `request failed for ${healthUrl}: ${error?.message || error}`, { url: healthUrl })
   }
 
-  // 3. Mini daemon symlink, boot stamp, and running process
+  // 3. Local daemon symlink, boot stamp, and running process
   if (!skipDaemon) {
     try {
       const target = String(readlinkImpl(currentLink))
@@ -275,7 +299,7 @@ if (isMain) {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
-      origin: { type: 'string', default: process.env.TLDA_VERIFY_ORIGIN || DEFAULT_ORIGIN },
+      origin: { type: 'string' },
       env: { type: 'string', default: 'testing' },
       'current-link': { type: 'string' },
       'daemon-log': { type: 'string' },
@@ -291,14 +315,22 @@ if (isMain) {
     console.error('Usage: node bin/verify-deploy.mjs <expected-sha> [--origin <url>] [--env <name>] [--current-link <path>] [--daemon-log <path>] [--skip-daemon] [--allow-dirty] [--json]')
     process.exit(2)
   }
+  const configDir = process.env.TLDA_CONFIG_DIR || join(homedir(), '.config', 'tlda')
+  const envConfig = readDaemonEnvConfig(values.env, configDir)
+  const origin = values.origin || process.env.TLDA_VERIFY_ORIGIN || envConfig?.origin || ''
+  if (!origin) {
+    console.error(`No origin configured for env=${values.env}. Pass --origin <url>, set TLDA_VERIFY_ORIGIN, or declare environments.values.${values.env}.database in ${join(configDir, 'daemon.yaml')}.`)
+    process.exit(2)
+  }
   const repoRoot = resolve(fileURLToPath(import.meta.url), '..', '..')
   const expectedSha = resolveCanonicalSha(rawSha, repoRoot)
   const result = await verifyDeploy({
     expectedSha,
-    origin: values.origin,
+    origin,
     envName: values.env,
-    currentLink: values['current-link'] || `/Users/skip/work/deploy/${values.env}-current`,
-    daemonLog: values['daemon-log'] || join(homedir(), '.config', 'tlda', `fleet-daemon.${values.env}.log`),
+    currentLink: values['current-link'] || defaultCurrentLink(values.env, envConfig),
+    daemonLog: values['daemon-log'] || join(configDir, `fleet-daemon.${values.env}.log`),
+    configDir,
     timeoutMs: Number(values['timeout-ms']),
     maxAssets: Number(values['max-assets']),
     skipDaemon: values['skip-daemon'],

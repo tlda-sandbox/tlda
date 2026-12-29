@@ -35,7 +35,7 @@ test('extractServedAssets and parseLatestRuntimeStamp read exact live formats', 
   assert.deepEqual(extractServedAssets(html), ['/assets/a-1.js', '/assets/a-1.css', '/assets/b-2.js'])
   const log = [
     '2026-12-29T15:00:00Z [daemon] tlda-runtime sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa root=/r/a env=testing',
-    '2026-12-29T20:27:36Z [daemon] tlda-runtime sha=3ac48c9d6844a702178fc1c2aee804805c54ae8c root=/Users/skip/work/deploy/testing-releases/3ac48c9d6844a702178fc1c2aee804805c54ae8c env=testing',
+    '2026-12-29T20:27:36Z [daemon] tlda-runtime sha=3ac48c9d6844a702178fc1c2aee804805c54ae8c root=/srv/deploy/testing-releases/3ac48c9d6844a702178fc1c2aee804805c54ae8c env=testing',
     '2026-12-29T20:28:00Z [daemon] heartbeat ok',
   ].join('\n')
   const stamp = parseLatestRuntimeStamp(log)
@@ -48,10 +48,10 @@ test('verifyDeploy passes when server, health, daemon, and assets all match expe
     expectedSha: SHA,
     origin: 'https://example.test',
     fetchImpl: mockFetch(baseRoutes()),
-    readlinkImpl: () => `/Users/skip/work/deploy/testing-releases/${SHA}`,
-    readFileImpl: () => `2026-12-29T20:27:36Z [daemon] tlda-runtime sha=${SHA} root=/Users/skip/work/deploy/testing-releases/${SHA} env=testing\n`,
-    psImpl: () => `55647 1 /opt/homebrew/bin/node --import tsx /Users/skip/work/deploy/testing-current/bin/fleet-daemon.mjs\n`,
-    lockLookupImpl: () => ({ file: '/tmp/lock', pid: 55647, installPath: `/Users/skip/work/deploy/testing-releases/${SHA}/bin/fleet-daemon.mjs` }),
+    readlinkImpl: () => `/srv/deploy/testing-releases/${SHA}`,
+    readFileImpl: () => `2026-12-29T20:27:36Z [daemon] tlda-runtime sha=${SHA} root=/srv/deploy/testing-releases/${SHA} env=testing\n`,
+    psImpl: () => `55647 1 /usr/bin/node --import tsx /srv/deploy/testing-current/bin/fleet-daemon.mjs\n`,
+    lockLookupImpl: () => ({ file: '/tmp/lock', pid: 55647, installPath: `/srv/deploy/testing-releases/${SHA}/bin/fleet-daemon.mjs` }),
     observedAt: '2026-12-29T23:30:00.000Z',
   })
   assert.equal(result.ok, true)
@@ -66,10 +66,10 @@ test('verifyDeploy fails with inline evidence on wrong SHA, bad health, or HTML 
     expectedSha: OTHER_SHA,
     origin: 'https://example.test',
     fetchImpl: mockFetch(routes),
-    readlinkImpl: () => `/Users/skip/work/deploy/testing-releases/${SHA}`,
-    readFileImpl: () => `2026-12-29T20:27:36Z [daemon] tlda-runtime sha=${SHA} root=/Users/skip/work/deploy/testing-releases/${SHA} env=testing\n`,
-    psImpl: () => `55647 1 /opt/homebrew/bin/node --import tsx /Users/skip/work/deploy/testing-current/bin/fleet-daemon.mjs\n`,
-    lockLookupImpl: () => ({ file: '/tmp/lock', pid: 55647, installPath: `/Users/skip/work/deploy/testing-releases/${SHA}/bin/fleet-daemon.mjs` }),
+    readlinkImpl: () => `/srv/deploy/testing-releases/${SHA}`,
+    readFileImpl: () => `2026-12-29T20:27:36Z [daemon] tlda-runtime sha=${SHA} root=/srv/deploy/testing-releases/${SHA} env=testing\n`,
+    psImpl: () => `55647 1 /usr/bin/node --import tsx /srv/deploy/testing-current/bin/fleet-daemon.mjs\n`,
+    lockLookupImpl: () => ({ file: '/tmp/lock', pid: 55647, installPath: `/srv/deploy/testing-releases/${SHA}/bin/fleet-daemon.mjs` }),
     observedAt: '2026-12-29T23:30:00.000Z',
   })
   assert.equal(result.ok, false)

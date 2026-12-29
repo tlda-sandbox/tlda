@@ -196,9 +196,11 @@ node bin/verify-deploy.mjs <pushed-sha>
 ```
 
 That runs the read-only post-deploy check against `/api/build-info`,
-`/api/health`, the Mini daemon symlink/boot stamp/process, and the served
+`/api/health`, the local daemon symlink/boot stamp/process, and the served
 client HTML and `/assets/*` files without mutating any document. Pass
-`--skip-daemon` when verifying from a machine that does not run the daemon.
+`--origin <url>` (or set `TLDA_VERIFY_ORIGIN`) when `daemon.yaml` does not
+declare the environment's URL, and `--skip-daemon` when verifying from a
+machine that does not run the daemon.
 
 ```bash
 curl -fsS <testing-origin>/api/build-info   # gitSha must equal the pushed sha
