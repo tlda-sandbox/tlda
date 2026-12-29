@@ -51,6 +51,29 @@
 .tex-outline-panel select { width: 104px; height: 30px; color: var(--text); text-overflow: ellipsis; }
 .tex-outline-panel option { background: var(--surface); }
 .tex-outline-panel > header button { width: 32px; height: 32px; font-size: 20px; line-height: 1; }
+.tex-outline-panel > header button.tex-outline-mode-btn {
+  width: auto;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--text-muted);
+  transition: color .15s ease, background-color .15s ease;
+}
+.tex-outline-panel > header button.tex-outline-mode-btn:hover:not(:disabled) {
+  color: var(--text-bright);
+  background: var(--glass-5, rgba(127, 127, 127, .12));
+}
+.tex-outline-panel > header button.tex-outline-mode-btn.is-editing {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.tex-outline-panel > header button.tex-outline-mode-btn:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
+}
 .tex-outline-panel > footer {
   padding: 4px 22px 4px 10px;
   border-top: 1px solid var(--border);
@@ -105,6 +128,19 @@
 .tex-outline-editor .tex-outline-handle, .tex-outline-editor .tex-outline-StrongEmphasis { font-weight: 600; }
 .tex-outline-editor .tex-outline-Emphasis { font-style: italic; }
 .tex-outline-editor .tex-outline-InlineCode { font: .9em ui-monospace, monospace; }
+.tex-outline-editor .tex-outline-math { color: inherit; }
+.tex-outline-editor .tex-outline-math--inline { display: inline; }
+.tex-outline-editor .tex-outline-math--inline .katex { font-size: 1.02em; }
+.tex-outline-editor .tex-outline-math--display {
+  display: block;
+  margin: 4px 0;
+  overflow-x: auto;
+  text-indent: 0;
+}
+.tex-outline-editor .tex-outline-math--display .katex-display { margin: .25em 0; }
+.tl-theme__dark .tex-outline-panel > header button.tex-outline-mode-btn.is-editing {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
 .tex-outline-editor .cm-foldGutter { color: var(--text-muted); cursor: pointer; }
 .tex-outline-editor .cm-foldGutter span { display: inline-block; width: 20px; text-align: right; }
 .tex-outline-editor .cm-foldPlaceholder { background: transparent; border: none; color: var(--text-muted); }

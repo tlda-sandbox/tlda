@@ -38,15 +38,18 @@ test('no file in src/ invokes blocking dialog.showModal()', () => {
 test('TexOutlineView keeps snapshot visible during refresh, hides empty Scope, and confirms discard inline', async t => {
   const hooks = registerHooks({
     resolve(specifier, context, next) {
-      if (specifier === './TexOutlineView.css') return { url: 'data:text/javascript,', shortCircuit: true }
+      if (specifier === './TexOutlineView.css' || specifier === 'katex/dist/katex.min.css') {
+        return { url: 'data:text/javascript,', shortCircuit: true }
+      }
       if (specifier === './TexOutlineEdit') {
         return {
           shortCircuit: true,
           url: 'data:text/javascript,' + encodeURIComponent(
-            `export function TexOutlineEdit({ draft, onChange, readOnly }) {
+            `export function TexOutlineEdit({ draft, onChange, readOnly, reading }) {
                return globalThis.React.createElement('textarea', {
                  className: 'tex-outline-editor',
                  'aria-label': 'Mock outline editor',
+                 'data-reading': String(Boolean(reading)),
                  value: draft,
                  readOnly,
                  onChange: e => onChange(e.target.value),
@@ -74,6 +77,7 @@ test('TexOutlineView keeps snapshot visible during refresh, hides empty Scope, a
   })
   let requestCount = 0
   const fakeFetch = async (url: string) => {
+    if (url.includes('/macros')) return Response.json({ macros: {} })
     requestCount++
     if (requestCount === 1) return Response.json(makeSnapshot('# Intro {#h1}\n- Line one {#p1}'))
     if (url.includes('depth=4')) {
@@ -132,8 +136,18 @@ test('TexOutlineView keeps snapshot visible during refresh, hides empty Scope, a
   assert.equal(panel.dataset.refreshing, undefined)
   assert.ok(panel.querySelector('select[aria-label="Scope"]'), 'Scope select appears once sections exist')
 
-  // Dirty close triggers inline footer confirmation instead of window.confirm.
+  // Editable .tex opens read-first (no edit footer yet) until Edit is clicked.
   const editor = panel.querySelector<HTMLTextAreaElement>('.tex-outline-editor')!
+  assert.equal(editor.readOnly, true, '.tex outline opens in read mode by default')
+  assert.equal(panel.querySelector('footer'), null, 'read mode hides edit footer')
+  await act(async () => {
+    const editBtn = [...panel.querySelectorAll('header button')].find(b => b.textContent === 'Edit')!
+    editBtn.click()
+  })
+  assert.equal(editor.readOnly, false, 'Edit button enters edit mode')
+  assert.ok(panel.querySelector('footer'), 'Edit mode shows edit footer')
+
+  // Dirty close triggers inline footer confirmation instead of window.confirm.
   const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value')!.set!
   await act(async () => {
     setValue.call(editor, '# Intro {#h1}\n- Edited sentence {#s1}')

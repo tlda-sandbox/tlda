@@ -1,8 +1,12 @@
-import { createRef, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import { createRef, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { diffTokens } from '../shared/word-diff.mjs'
 import { formatTexOutlineFile } from '../shared/tex-outline-file.mjs'
 import type { TexOutlinePreview } from '../shared/tex-outline.mjs'
+import { FALLBACK_TIP_MACROS } from './deckOutlineRichText'
+import { useProjectPreambleMacros } from './fleet/useProjectPreambleMacros'
+import { getActiveMacros } from './katexMacros'
+import { projectFromOutlineEndpoint, type KatexMacroMap } from './texOutlineMath'
 import { TexOutlineEdit, type TexOutlineSnapshot } from './TexOutlineEdit'
 import './TexOutlineView.css'
 
@@ -139,6 +143,9 @@ function TexOutlineView({ initial, ref, onClose }: {
   const revision = useRef<string | null>(null)
   const [snapshot, setSnapshot] = useState<TexOutlineSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
+  // Editable `.tex` outlines open read-first (clean prose + KaTeX math); the
+  // header's quiet Edit button opts into raw source/anchor editing.
+  const [editing, setEditing] = useState(false)
   const [lock, setLock] = useState<Lock>('moves')
   const [draft, setDraft] = useState('')
   const [preview, setPreview] = useState<{ draft: string; report: Report } | null>(null)
@@ -177,7 +184,15 @@ function TexOutlineView({ initial, ref, onClose }: {
   }, [target, endpoint, file, scope, depth])
 
   const readOnly = snapshot?.readOnly === true
-  const dirty = Boolean(snapshot && !readOnly && !submitted && draft !== snapshot.body)
+  const canEdit = Boolean(snapshot && !readOnly)
+  const reading = readOnly || !editing
+  const dirty = Boolean(snapshot && !readOnly && editing && !submitted && draft !== snapshot.body)
+  const project = snapshot?.meta.project || projectFromOutlineEndpoint(endpoint)
+  const projectMacros = useProjectPreambleMacros(project)
+  const macros = useMemo<KatexMacroMap>(
+    () => ({ ...FALLBACK_TIP_MACROS, ...getActiveMacros(), ...projectMacros }),
+    [projectMacros],
+  )
   useEffect(() => {
     if (!dirty && pendingDiscard) setPendingDiscard(null)
   }, [dirty, pendingDiscard])
@@ -195,6 +210,7 @@ function TexOutlineView({ initial, ref, onClose }: {
   function open(next: OutlineTarget) {
     guardDiscard(() => {
       revision.current = null
+      setEditing(false)
       setTarget({ ...next })
       panel.current?.focus({ preventScroll: true })
     })
@@ -226,10 +242,26 @@ function TexOutlineView({ initial, ref, onClose }: {
 
   const path = snapshot?.meta.file ?? file
   const showScope = Boolean(scope || (snapshot && snapshot.sections.length > 0))
-  const showFooter = Boolean(loadError || pendingDiscard || (snapshot && !readOnly))
+  const showFooter = Boolean(loadError || pendingDiscard || (canEdit && editing))
+
+  const toggleEditing = () => {
+    if (!snapshot || readOnly || busy) return
+    if (editing) {
+      guardDiscard(() => {
+        if (!submitted) setDraft(snapshot.body)
+        setPreview(null)
+        setNotice('')
+        setStale('')
+        setEditing(false)
+      })
+    } else {
+      setEditing(true)
+    }
+  }
 
   return <section ref={panel} className="tex-outline-panel" aria-label="Outline" style={box} tabIndex={-1}
     data-refreshing={loading && snapshot ? 'true' : undefined}
+    data-mode={reading ? 'read' : 'edit'}
     onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}
     onTouchStart={e => e.stopPropagation()} onPointerMove={move}
     onLostPointerCapture={e => { if (drag.current?.id === e.pointerId) drag.current = null }}
@@ -246,7 +278,7 @@ function TexOutlineView({ initial, ref, onClose }: {
       {loading && snapshot && <span className="tex-outline-updating" role="status">Updating…</span>}
       {showScope && <label><span>Scope</span> <select aria-label="Scope" title="Scope" value={scope} disabled={!snapshot || !!busy} onChange={e => {
         const nextSection = e.target.value
-        guardDiscard(() => setTarget({ endpoint, file, editedBy, section: nextSection }))
+        guardDiscard(() => { setEditing(false); setTarget({ endpoint, file, editedBy, section: nextSection }) })
       }}>
         <option value="">Whole file</option>
         {scope && !snapshot?.sections.some(s => s.value === scope) && <option value={scope}>{scope}</option>}
@@ -254,13 +286,23 @@ function TexOutlineView({ initial, ref, onClose }: {
       </select></label>}
       <label><span>Depth</span> <select aria-label="Depth" title="Depth" value={depth} disabled={!!busy} onChange={e => {
         const nextDepth = Number(e.target.value)
-        guardDiscard(() => setTarget({ ...target, depth: nextDepth }))
+        guardDiscard(() => { setEditing(false); setTarget({ ...target, depth: nextDepth }) })
       }}>
         {depths.map((d, i) => <option key={d} value={i + 1}>{i + 1} · {d}</option>)}
       </select></label>
+      {canEdit && (
+        <button
+          type="button"
+          className={`tex-outline-mode-btn${editing ? ' is-editing' : ''}`}
+          aria-pressed={editing}
+          title={editing ? 'Return to read mode' : 'Edit outline source'}
+          disabled={!!busy}
+          onClick={toggleEditing}
+        >{editing ? 'Read' : 'Edit'}</button>
+      )}
       <button type="button" aria-label="Close outline" onClick={close} disabled={!!busy}>×</button>
     </header>
-    {snapshot ? <TexOutlineEdit snapshot={snapshot} draft={draft} onChange={setDraft} onClose={close} readOnly={readOnly || busy === 'commit' || submitted} />
+    {snapshot ? <TexOutlineEdit snapshot={snapshot} draft={draft} onChange={setDraft} onClose={close} reading={reading} macros={macros} readOnly={reading || busy === 'commit' || submitted} />
       : <p role="status">{loadError || 'Loading outline…'}</p>}
     {snapshot && loadError && <p role="alert">{loadError}</p>}
     {report && snapshot && <Changes report={report} snapshot={snapshot} />}
@@ -279,7 +321,7 @@ function TexOutlineView({ initial, ref, onClose }: {
         </span>
       ) : <>
         {(loadError || stale || submitted) && <button type="button" onClick={() => open({ endpoint, file, editedBy })}>Open current source</button>}
-        {snapshot && !readOnly && <><label><input type="checkbox" checked={lock === 'moves'} disabled={!!busy || submitted}
+        {canEdit && editing && <><label><input type="checkbox" checked={lock === 'moves'} disabled={!!busy || submitted}
           onChange={e => {
             const next = e.target.checked ? 'moves' : 'none'
             setLock(next); setDraft(setLineLocks(draft, next)); setPreview(null)
