@@ -17,6 +17,16 @@ export function outlineSourceFormat(file) {
   throw new Error('Expected a project-relative .tex, .md or .qmd file')
 }
 
+// Markdown files (.md/.markdown) are commonly outlines themselves, so opening
+// them at depth 4 shows every heading and nested bullet without clause-splitting.
+// Whole TeX and Quarto prose files default to 3 (headings + paragraph leads) and
+// 4 when scoped to a section.
+/** @param {string} file @param {string | null} [section] */
+export function defaultOutlineDepth(file, section = null) {
+  if (section) return 4
+  return typeof file === 'string' && /\.(?:md|markdown)$/i.test(file) ? 4 : 3
+}
+
 export function validateTexPath(file) {
   if (isScratchOutline(file)) throw new Error('The outline of ' + file + ' is read-only. Scratch drafts cannot be previewed or committed.')
   if (relative(file) && /\.(?:md|qmd)$/i.test(file)) throw new Error('The outline of ' + file + ' is read-only: Markdown and Quarto outlines cannot be previewed or committed, so edit ' + file + ' itself')

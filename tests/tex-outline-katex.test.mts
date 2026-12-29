@@ -167,17 +167,20 @@ test('TexOutlineView opens .tex read-first with preamble macros, guards Edit->Re
   Object.defineProperty(dom.window, 'innerHeight', { value: 820, configurable: true })
   const before = Object.getOwnPropertyDescriptors(globalThis)
 
+  const requestedUrls: string[] = []
   const fakeFetch = async (url: string) => {
+    requestedUrls.push(url)
     if (url.includes('/api/projects/demo-katex/macros')) {
       return Response.json({ macros: { '\\paperhat': '\\widehat{P}' } })
     }
-    if (url.includes('notes.qmd')) {
+    if (url.includes('notes.qmd') || url.includes('plan.md')) {
+      const file = url.includes('plan.md') ? 'scratch/plan.md' : 'notes.qmd'
       return Response.json({
-        body: '# Notes {#h1}\n- Look at $\\paperhat$. {#p1}\n',
-        source: '# Notes\nLook at $\\paperhat$.\n',
+        body: '# Notes {#h1}\n- Look at $\\paperhat$. {#p1}\n  - Nested detail. {#s1}\n',
+        source: '# Notes\n- Look at $\\paperhat$.\n  - Nested detail.\n',
         spans: {},
         sections: [],
-        meta: { project: 'demo-katex', file: 'notes.qmd', expectedRevision: null, section: null, depth: 3, lock: 'none' },
+        meta: { project: 'demo-katex', file, expectedRevision: null, section: null, depth: file.endsWith('.md') ? 4 : 3, lock: 'none' },
         readOnly: true,
       })
     }
@@ -268,7 +271,7 @@ test('TexOutlineView opens .tex read-first with preamble macros, guards Edit->Re
   })
   assert.equal(panel.dataset.mode, 'read', 'changing depth resets to read-first mode')
 
-  // 5. Read-only .qmd opens in read mode with preamble macros and NO Edit button.
+  // 5. Read-only .qmd opens in read mode (default depth 3) with preamble macros and NO Edit button.
   await act(async () => {
     openTexOutline({ endpoint: '/api/projects/demo-katex/tex-outline', file: 'notes.qmd', editedBy: 'tester' })
   })
@@ -277,6 +280,14 @@ test('TexOutlineView opens .tex read-first with preamble macros, guards Edit->Re
   assert.equal(editorWrap().dataset.hasMacro, 'true')
   assert.equal(modeBtn(), null, 'read-only .qmd has no Edit toggle button')
   assert.equal(panel.querySelector('footer'), null)
+  assert.match(requestedUrls.at(-1) ?? '', /file=notes\.qmd&depth=3&/)
+
+  // 6. Markdown outline (.md) defaults to depth 4 so nested bullets show without &depth=4.
+  await act(async () => {
+    openTexOutline({ endpoint: '/api/projects/demo-katex/tex-outline', file: 'scratch/plan.md', editedBy: 'tester' })
+  })
+  assert.match(requestedUrls.at(-1) ?? '', /file=scratch%2Fplan\.md&depth=4&/)
+  assert.equal(panel.querySelector<HTMLSelectElement>('select[aria-label="Depth"]')?.value, '4')
 
   // Clean up singleton panel.
   await act(async () => {

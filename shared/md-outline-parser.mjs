@@ -169,18 +169,27 @@ export function parseMarkdownOutline(source, { section = null } = {}) {
     flushRun()
     // A number is part of what its item says; a bullet is only a marker.
     if (/\d/.test(open[2]) && paragraph) paragraph.start = paragraph.children[0].start = lines[i].start + open[1].length
-    for (let n = nested; n < j;) {
-      const at = itemMarker.exec(lines[n].text)
-      const level = indentOf(n)
-      let stop = n + 1
-      while (stop < j && !(itemMarker.test(lines[stop].text) && indentOf(stop) <= level)) stop++
-      let last = stop
-      while (last > n + 1 && blank(last - 1)) last--
-      const from = lines[n].start + (/\d/.test(at[2]) ? at[1].length : at[0].length)
-      const deeper = lines.slice(n + 1, last).some(line => itemMarker.test(line.text))
-      unit('sentence', from, lines[last - 1].end, deeper ? { opaque: true } : null)
-      n = stop
+    function nestedItems(fromIdx, toIdx, nest) {
+      for (let n = fromIdx; n < toIdx;) {
+        if (blank(n)) { n++; continue }
+        const at = itemMarker.exec(lines[n].text)
+        if (!at) { n++; continue }
+        const level = indentOf(n)
+        let stop = n + 1
+        while (stop < toIdx && !(itemMarker.test(lines[stop].text) && indentOf(stop) <= level)) stop++
+        let child = n + 1
+        while (child < stop && !(itemMarker.test(lines[child].text) && indentOf(child) > level)) child++
+        let ownLast = child
+        while (ownLast > n + 1 && blank(ownLast - 1)) ownLast--
+        const from = lines[n].start + (/\d/.test(at[2]) ? at[1].length : at[0].length)
+        const hasFence = lines.slice(n + 1, ownLast).some(line => fence.test(line.text))
+        const extra = (nest > 1 || hasFence) ? { ...(nest > 1 && { nest }), ...(hasFence && { opaque: true }) } : null
+        unit('sentence', from, lines[ownLast - 1].end, extra)
+        if (child < stop) nestedItems(child, stop, nest + 1)
+        n = stop
+      }
     }
+    if (nested < j) nestedItems(nested, j, 1)
     flushParagraph()
     return j
   }

@@ -73,7 +73,7 @@ import { checkLabelInsert } from '../lib/outline/label-insert.mjs'
 import { formatEditableTexOutline, previewTexOutlineEdits, texOutlineEditorData } from '../../shared/tex-outline.mjs'
 import { outlineHeadings, parseTexOutline, selectTexOutline } from '../../shared/tex-outline-parser.mjs'
 import { addTexOutlineClauses } from '../lib/outline/tex-outline-clauses.mjs'
-import { formatTexOutlineFile, isScratchOutline, outlineSourceFormat, readTexOutlineFile } from '../../shared/tex-outline-file.mjs'
+import { defaultOutlineDepth, formatTexOutlineFile, isScratchOutline, outlineSourceFormat, readTexOutlineFile } from '../../shared/tex-outline-file.mjs'
 import { parseMarkdownOutline } from '../../shared/md-outline-parser.mjs'
 import { findHighlightSpanInSource, findTextNearSourceLine, sourceHighlightSpanToPdfSpans, sourceTextSpanToPdfSpans } from '../lib/synctex-query.mjs'
 import { compareHighlightFeedbackBySource, highlightFeedbackFromShape } from '../lib/highlight-feedback.mjs'
@@ -3162,7 +3162,7 @@ router.post('/:name/passage', requireOperatorWrite, (req, res) => serializeProje
 router.get('/:name/tex-outline', requireRead, async (req, res) => {
   const { name: project } = req.params
   const { file, section = null } = req.query
-  const depth = Number(req.query.depth ?? (section ? 4 : 3))
+  const depth = Number(req.query.depth ?? defaultOutlineDepth(file, section))
   try {
     const markdownSource = outlineSourceFormat(file) === 'markdown'
     if (section !== null && typeof section !== 'string') throw new Error('Expected a single section selector')

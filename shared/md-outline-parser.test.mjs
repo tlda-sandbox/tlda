@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseMarkdownOutline } from './md-outline-parser.mjs'
+import { defaultOutlineDepth } from './tex-outline-file.mjs'
 import { formatEditableTexOutline, texOutlineEditorData } from './tex-outline.mjs'
 
 const outline = (source, depth = 4, section = null) => formatEditableTexOutline(source,
@@ -73,20 +74,19 @@ test('list items are bullets: their sentences and nested items indent under them
     '- First point. {#p3 .lead}',
     '  - With a second sentence. {#s7}',
     '  - Nested point one. {#s8}',
-    '  - Nested point two {#s9}',
-    '    |     continues here.',
-    '    |     - Deeper.',
+    '  - Nested point two continues here. {#s9}',
+    '    - Deeper. {#s10}',
     '- Second point {#p4 .lead}',
     '- 1. Numbered. {#p5 .lead}',
-    '  - Twice. {#s10}',
+    '  - Twice. {#s11}',
     '- Inside a div. {#p6 .lead}',
+    '  - It reads as text. {#s12}',
   ])
 })
 
 test('fenced code and tables are single rows; div fences and front matter are not rows', () => {
   const rows = outline(note)
   assert.deepEqual(rows.slice(22), [
-    '  - It reads as text. {#s11}',
     '- ```r {#p7 .lead}',
     '  | x <- 1. # not a sentence. Really.',
     '  | ```',
@@ -95,6 +95,32 @@ test('fenced code and tables are single rows; div fences and front matter are no
     '  | | 1. x | 2. y |',
   ])
   assert.ok(!rows.some(row => /:::|title: "Note"/.test(row)))
+})
+
+test('deeply nested Markdown bullets keep clean indentation with no stray continuation bars', () => {
+  const deep = [
+    '- Top claim',
+    '  - Second level support',
+    '    - Third level detail one',
+    '    - Third level detail two',
+    '      - Fourth level example',
+  ].join('\n') + '\n'
+  assert.deepEqual(outline(deep), [
+    '- Top claim {#p1 .lead}',
+    '  - Second level support {#s1}',
+    '    - Third level detail one {#s2}',
+    '    - Third level detail two {#s3}',
+    '      - Fourth level example {#s4}',
+  ])
+})
+
+test('defaultOutlineDepth opens .md outlines at depth 4 and whole .tex/.qmd prose at depth 3', () => {
+  assert.equal(defaultOutlineDepth('scratch/after-thm1-outline.md'), 4)
+  assert.equal(defaultOutlineDepth('notes/plan.markdown'), 4)
+  assert.equal(defaultOutlineDepth('chapters/intro.qmd'), 3)
+  assert.equal(defaultOutlineDepth('sections/approach.tex'), 3)
+  assert.equal(defaultOutlineDepth('sections/approach.tex', 'Results'), 4)
+  assert.equal(defaultOutlineDepth('chapters/intro.qmd', 'Overview'), 4)
 })
 
 test('depth folds to headings, then paragraph leads', () => {

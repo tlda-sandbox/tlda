@@ -1,7 +1,7 @@
 import { createRef, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { diffTokens } from '../shared/word-diff.mjs'
-import { formatTexOutlineFile } from '../shared/tex-outline-file.mjs'
+import { defaultOutlineDepth, formatTexOutlineFile } from '../shared/tex-outline-file.mjs'
 import type { TexOutlinePreview } from '../shared/tex-outline.mjs'
 import { FALLBACK_TIP_MACROS } from './deckOutlineRichText'
 import { useProjectPreambleMacros } from './fleet/useProjectPreambleMacros'
@@ -139,7 +139,7 @@ function TexOutlineView({ initial, ref, onClose }: {
     return () => window.removeEventListener('resize', resize)
   }, [])
   const [target, setTarget] = useState(initial)
-  const { endpoint, file, editedBy, section: scope = '', depth = scope ? 4 : 3 } = target
+  const { endpoint, file, editedBy, section: scope = '', depth = defaultOutlineDepth(file, scope) } = target
   const revision = useRef<string | null>(null)
   const [snapshot, setSnapshot] = useState<TexOutlineSnapshot | null>(null)
   const [loading, setLoading] = useState(true)

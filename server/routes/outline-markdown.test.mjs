@@ -57,6 +57,15 @@ test('a Markdown file opens as a read-only outline; a misplaced path names where
   assert.equal(tex.readOnly, false)
   assert.equal(tex.meta.lock, 'moves')
 
+  // Default depth without ?depth=: .md opens at full outline depth (4), while whole .qmd/.tex stay at 3.
+  const defaultMd = await (await fetch(api + '/tex-outline?editor=1&file=note.md')).json()
+  assert.equal(defaultMd.meta.depth, 4)
+  assert.deepEqual(defaultMd.body.trimEnd().split('\n'), rows)
+  const defaultQmd = await (await fetch(api + '/tex-outline?editor=1&file=note.qmd')).json()
+  assert.equal(defaultQmd.meta.depth, 3)
+  const defaultTex = await (await fetch(api + '/tex-outline?editor=1&file=paper/sections/intro.tex')).json()
+  assert.equal(defaultTex.meta.depth, 3)
+
   const { stdout: draft } = await promisify(execFile)(process.execPath, ['cli/tlda.mjs', 'outline', 'open', 'notes', '--file', 'note.md', '--depth', '4'], { env })
   assert.ok(draft.startsWith('---\nformat: tlda-tex-outline-v1\nproject: notes\nfile: note.md\n'), draft)
   assert.ok(draft.endsWith(rows.join('\n') + '\n'), draft)

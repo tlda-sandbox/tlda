@@ -30,8 +30,8 @@ function projection(source, opts, preparedRoot) {
   if (opts.depth === 5 && !preparedRoot) throw new Error('Depth 5 requires a clause analysis of the pinned source')
   const root = preparedRoot ?? parseTexOutline(source, opts)
   const rows = []
-  function row(node, type, text, owner, rank = 0, parentId = owner.id) {
-    rows.push({ id: node.id, node, type, text, owner, rank, parentId })
+  function row(node, type, text, owner, rank = 0, parentId = owner.id, indent = null) {
+    rows.push({ id: node.id, node, type, text, owner, rank, parentId, ...(indent !== null && { indent }) })
   }
   // In Markdown a line break inside a sentence is a space.
   const prose = unit => {
@@ -51,9 +51,11 @@ function projection(source, opts, preparedRoot) {
       for (const [i, unit] of node.children.entries()) {
         const lead = !node.handle && i === 0
         if (!lead && opts.depth < 4) break
-        row(unit, lead ? 'lead' : 'child', prose(unit), node, 0, lead ? parent.id : node.id)
+        const unitIndent = unit.nest ? '  '.repeat(unit.nest) : null
+        row(unit, lead ? 'lead' : 'child', prose(unit), node, 0, lead ? parent.id : node.id, unitIndent)
         if (opts.depth === 5) {
-          for (const clause of unit.clauses ?? []) row(clause, 'clause', prose(clause), unit)
+          const clauseIndent = unit.nest ? '  '.repeat(unit.nest + 1) : null
+          for (const clause of unit.clauses ?? []) row(clause, 'clause', prose(clause), unit, 0, unit.id, clauseIndent)
         }
         if (opts.depth >= 4) {
           for (const note of unit.notes) row(note, 'note', source.slice(note.start, note.end), unit)
@@ -69,7 +71,7 @@ function formatRows(rows, opts) {
   const lines = []
   for (const r of rows) {
     if (r.type === 'close') { lines.push('<!-- end #' + r.id + ' -->'); continue }
-    const indent = ['note', 'clause'].includes(r.type) ? '    ' : r.type === 'child' ? '  ' : ''
+    const indent = r.indent ?? (['note', 'clause'].includes(r.type) ? '    ' : r.type === 'child' ? '  ' : '')
     const marker = r.rank ? '#'.repeat(r.rank) : '-'
     const [first, ...more] = normalized(r.text).split('\n')
     lines.push(indent + marker + ' ' + first + ' {#' + r.id + (r.type === 'lead' ? ' .lead' : '') + (opts.lock === 'moves' ? ' .locked}' : '}'))
