@@ -80,11 +80,13 @@ test('completed-book completion and Edit revalidate their starting state after t
   // Each daemon reply can run a concurrent change before it resolves.
   const requests = []
   let during = null
+  let confirmsClose = true
   app.locals.sendProjectSourceDaemon = async (name, operation, params) => {
     requests.push({ name, operation, params })
     if (during) { const change = during; during = null; await change() }
     if (operation === 'project-book-completion') {
-      return { book: params.book, branch: `tlda/${name}`, revision: params.acceptedRevision, courseBindingId: 'binding-course' }
+      return { book: params.book, branch: `tlda/${name}`, revision: params.acceptedRevision, courseBindingId: 'binding-course',
+        ...(params.preflightClose && confirmsClose ? { closeChecked: true } : {}) }
     }
     if (operation === 'project-book-completion-close') {
       return { ok: true, project: name, closedSourceDir: '/course/_projects/member', branch: params.completedBook.branch }
@@ -109,6 +111,26 @@ test('completed-book completion and Edit revalidate their starting state after t
   assert.deepEqual(await record(), original, 'merge preserves the active project metadata')
   assert.deepEqual(requests.map(request => request.operation), ['project-book-completion'], 'merge never closes the worktree')
   assert.equal(requests[0].params.mergeIntoMain, true)
+  assert.equal(requests[0].params.preflightClose, undefined)
+  requests.length = 0
+
+  // The server and daemon can be on different revisions. An old daemon's
+  // ordinary merge response cannot establish that the item is safe to close.
+  confirmsClose = false
+  const unchecked = await complete()
+  assert.equal(unchecked.status, 409)
+  assert.match((await unchecked.json()).error, /did not confirm the checkout can close/)
+  assert.deepEqual(await record(), original)
+  assert.deepEqual(requests.map(row => row.operation), ['project-book-completion'])
+  assert.equal(requests[0].params.preflightClose, true)
+  confirmsClose = true
+  requests.length = 0
+  during = () => { throw new Error('member: live dependencies hold it') }
+  const held = await complete()
+  assert.equal(held.status, 409)
+  assert.match((await held.json()).error, /live dependencies hold it/)
+  assert.deepEqual(await record(), original)
+  assert.deepEqual(requests.map(row => row.operation), ['project-book-completion'])
   requests.length = 0
 
   // A chapter of the book still needs its retained page to complete: the
@@ -214,6 +236,7 @@ test('completed-book completion and Edit revalidate their starting state after t
   assert.equal(response.status, 200)
   const completed = (await response.json()).completedBook
   assert.equal(completed.book, 'index')
+  assert.ok(!Object.hasOwn(completed, 'closeChecked'))
   assert.equal(typeof completed.id, 'string')
   assert.deepEqual((await record()).completedBook, completed)
   assert.equal((await record()).archived, true)

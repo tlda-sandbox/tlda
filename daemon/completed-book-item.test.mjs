@@ -4,16 +4,22 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { inspectCompletedBookItem, closeCompletedBookItem, editCompletedBookItem } from './completed-book-item.mjs'
+import { inspectCompletedBookItem, closeCompletedBookItem, editCompletedBookItem, auditServerSourceHead } from './completed-book-item.mjs'
+import { createGitProjectSync } from './git-project-sync.mjs'
+import { createShadowMirror } from './shadow-mirror.mjs'
 import { buildTreeMessageBody } from '../shared/build-tree-trailers.mjs'
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
-function item(t) {
+function item(t, { book = false } = {}) {
   const course = mkdtempSync(join(tmpdir(), 'completed-book-'))
   t.after(() => rmSync(course, { recursive: true, force: true }))
   git(course, 'init', '-q', '-b', 'main')
   git(course, 'config', 'user.email', 'test@example.test')
   git(course, 'config', 'user.name', 'test')
+  if (book) {
+    writeFileSync(join(course, '_quarto.yml'), 'project:\n  type: book\nbook:\n  chapters: [chapter.qmd]\n')
+    git(course, 'add', '_quarto.yml')
+  }
   writeFileSync(join(course, 'chapter.qmd'), '# Retained chapter\n')
   git(course, 'add', 'chapter.qmd'); git(course, 'commit', '-qm', 'course')
   const checkout = join(course, '_projects', 'chapter')
@@ -255,6 +261,131 @@ function bookOnItsBranch(t, i) {
 }
 const completeAndMerge = i => inspectCompletedBookItem({ project: 'chapter', book: 'book', acceptedRevision: i.acceptedRevision,
   sourceSync: i.sourceSync, mergeIntoMain: true })
+
+test('the primary book settles item merges on main and Edit submits later course fixes after auditing the completed revision', async t => {
+  const i = item(t, { book: true })
+  const remote = join(i.course, '.git', 'server.git')
+  git(i.course, 'init', '--bare', '-q', remote)
+  const sync = (sourceDir, project) => createGitProjectSync({ sourceDir, project, daemonId: 'local', bindingId: project,
+    remote, documentRoots: ['chapter.qmd'], log: { info() {}, warn() {} } })
+  const owner = sync(i.course, 'book')
+  assert.equal((await owner.standOnWorkBranch()).branch, 'refs/heads/main')
+  const hooks = join(i.course, '.git', 'hooks')
+  mkdirSync(hooks, { recursive: true })
+  git(i.course, 'config', 'core.hooksPath', hooks)
+  writeFileSync(join(hooks, 'pre-commit'), `#!/bin/sh
+if test "$(git branch --show-current)" = main && ! git rev-parse --verify -q MERGE_HEAD; then
+  echo 'direct main commit refused' >&2
+  exit 1
+fi
+`, { mode: 0o755 })
+  assert.throws(() => git(i.course, 'commit', '--allow-empty', '-qm', 'direct write'), /direct main commit refused/)
+  assert.equal((await owner.editClusterSettled()).ok, true)
+  const completedBook = await completeAndMerge(i)
+  assert.equal(git(i.course, 'rev-parse', 'HEAD'), i.itemHead)
+  const settled = await owner.editClusterSettled()
+  assert.equal(settled.ok, true)
+  assert.notEqual(settled.revision, i.itemHead)
+  assert.equal(git(remote, 'show', `${settled.revision}:chapter.qmd`), '# Finished chapter')
+  await closeCompletedBookItem({ project: 'chapter', completedBook, sourceSync: i.sourceSync,
+    unlinkSource: async () => i.bindings.delete('chapter') })
+  assert.equal(git(i.course, 'worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1)
+  writeFileSync(join(i.course, 'chapter.qmd'), '# Course correction\n')
+  assert.equal((await owner.editClusterSettled()).ok, true)
+  const main = git(i.course, 'rev-parse', 'main')
+  assert.equal(git(i.course, 'rev-parse', 'main^'), i.itemHead)
+  assert.equal(git(i.course, 'status', '--porcelain', '--untracked-files=no'), '')
+  assert.equal(git(i.course, 'branch', '--show-current'), 'main')
+  const reopened = await i.edit(completedBook, async ({ project, sourceDir, continueServerSourceHead }, { completedRevision }) => {
+    assert.equal(continueServerSourceHead, true)
+    assert.equal(git(sourceDir, 'rev-parse', 'HEAD'), i.itemHead)
+    assert.equal(completedRevision, i.itemHead)
+    await auditServerSourceHead({ project, sourceDir, serverHead: i.acceptedRevision, linkHead: completedRevision,
+      mirror: createShadowMirror({ getSourceDir: i.sourceSync.getSourceDir }) })
+    const chapter = sync(sourceDir, project)
+    const workBranch = await chapter.standOnWorkBranch()
+    assert.equal(workBranch.branch, 'refs/heads/tlda/chapter')
+    i.bindings.set(project, sourceDir)
+    i.sourceSync.submit = (name, options) => {
+      assert.equal(name, project)
+      return chapter.submitCurrent(options)
+    }
+    return { linked: true, workBranch, submission: await chapter.submitCurrent({ explicitOperation: 'relink' }) }
+  })
+  assert.equal(reopened.mainUpdate.status, 'fast-forwarded', JSON.stringify(reopened.mainUpdate))
+  assert.equal(git(i.checkout, 'rev-parse', 'HEAD'), main)
+  assert.equal(git(remote, 'show', `${reopened.submission.revision}:chapter.qmd`), '# Course correction')
+  assert.equal(git(i.checkout, 'merge-base', '--is-ancestor', i.acceptedRevision, reopened.submission.revision), '')
+})
+
+test('an item can close again when Edit advances only unrelated course files', async t => {
+  const i = item(t, { book: true })
+  const completed = await completeAndMerge(i)
+  const remote = join(i.course, '.git', 'server.git')
+  git(i.course, 'init', '--bare', '-q', remote)
+  const sync = createGitProjectSync({ sourceDir: i.checkout, project: 'chapter', daemonId: 'local', bindingId: 'chapter',
+    remote, documentRoots: ['chapter.qmd'], log: { info() {}, warn() {} } })
+  const before = await sync.submitCurrent()
+  assert.equal(before.ok, true)
+  writeFileSync(join(i.course, 'other.txt'), 'outside the chapter\n')
+  git(i.course, 'add', 'other.txt')
+  git(i.course, 'commit', '-qm', 'unrelated course change')
+  i.sourceSync.submit = (project, options) => sync.submitCurrent(options)
+  const edited = await i.edit(completed)
+  assert.equal(edited.mainUpdate.status, 'fast-forwarded', JSON.stringify(edited.mainUpdate))
+  const again = await inspectCompletedBookItem({ project: 'chapter', book: 'book', acceptedRevision: edited.submission.revision,
+    sourceSync: i.sourceSync, preflightClose: true })
+  assert.equal(again.revision, git(i.course, 'rev-parse', 'main'))
+  assert.equal(git(i.checkout, 'rev-parse', `${edited.submission.revision}^{tree}`), git(i.checkout, 'rev-parse', `${before.revision}^{tree}`))
+})
+
+test('Edit preserves divergent item commits and leaves conflicts open without writing markers', async t => {
+  for (const conflict of [false, true]) {
+    const i = item(t)
+    const completed = await completeAndMerge(i)
+    i.bindings.delete('chapter')
+    writeFileSync(join(i.checkout, 'chapter.qmd'), '# Item edit\n')
+    git(i.checkout, 'commit', '-qam', 'item change')
+    const retained = git(i.checkout, 'rev-parse', 'HEAD')
+    const path = conflict ? 'chapter.qmd' : 'course.md'
+    writeFileSync(join(i.course, path), '# Course change\n')
+    git(i.course, 'add', path)
+    git(i.course, 'commit', '-qm', 'course change')
+    let submissions = 0
+    i.sourceSync.submit = async () => { submissions++; return { ok: true } }
+    const edited = await i.edit(completed)
+    assert.equal(edited.mainUpdate.status, conflict ? 'conflicted' : 'merged', JSON.stringify(edited.mainUpdate))
+    assert.equal(submissions, conflict ? 0 : 1)
+    assert.equal(i.bindings.get('chapter'), i.checkout)
+    assert.equal(git(i.checkout, 'status', '--porcelain'), '')
+    assert.equal(git(i.checkout, 'show', 'HEAD:chapter.qmd'), '# Item edit')
+    if (conflict) {
+      assert.match(edited.mainUpdate.reason, /conflicts with tlda\/chapter.*chapter.qmd/)
+      assert.equal(git(i.checkout, 'rev-parse', 'HEAD'), retained)
+    } else {
+      assert.equal(git(i.checkout, 'rev-parse', 'HEAD^1'), retained)
+      assert.equal(git(i.checkout, 'rev-parse', 'HEAD^2'), git(i.course, 'rev-parse', 'main'))
+    }
+  }
+})
+
+test('completion checks live dependencies before merging, then rechecks before unlinking', async t => {
+  const i = item(t)
+  const complete = () => inspectCompletedBookItem({ project: 'chapter', book: 'book', acceptedRevision: i.acceptedRevision,
+    sourceSync: i.sourceSync, mergeIntoMain: true, preflightClose: true })
+  const before = git(i.course, 'rev-parse', 'main')
+  i.bindings.set('other', i.checkout)
+  await assert.rejects(complete(), /live dependencies hold it: .*other/)
+  assert.equal(git(i.course, 'rev-parse', 'main'), before)
+  assert.equal(i.bindings.get('chapter'), i.checkout)
+  i.bindings.delete('other')
+  const completedBook = await complete()
+  assert.equal(completedBook.closeChecked, true)
+  i.bindings.set('other', i.checkout)
+  await assert.rejects(closeCompletedBookItem({ project: 'chapter', completedBook, sourceSync: i.sourceSync,
+    unlinkSource: async () => i.bindings.delete('chapter') }), /live dependencies hold it: .*other/)
+  assert.equal(i.bindings.get('chapter'), i.checkout)
+})
 
 test('completion carries course main into the book\'s own branch, so the book builds the completed item', async t => {
   const i = item(t)

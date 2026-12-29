@@ -23,7 +23,8 @@ import { isGeneratedSourceHistoryPath, isQuartoRenderOutput, isSourceFilePath } 
 import { DocClosureBuilder, scanQuartoConfigInputs } from '../shared/qmd-doc-closure.mjs'
 import { deriveCourseBookSpec } from '../shared/course-book-spec.mjs'
 import { DECK_PROFILE, SUPPLEMENTAL_PROFILE, qmdChunkSourcedFiles, qmdDeckRenderRoots } from '../shared/qmd-deck-roots.mjs'
-import { BOOK_NAMES, QUARTO_NAMES, bookRootsFrom, findQuartoProjectConfigSync, isAnyProjectConfig } from '../shared/quarto-project-config.mjs'
+import { BOOK_NAMES, QUARTO_NAMES, bookRootsFrom, findQuartoProjectConfigSync, isAnyProjectConfig, isBookProjectType } from '../shared/quarto-project-config.mjs'
+import { parseGitPointerFile } from '../shared/checkout-dependency-check.mjs'
 import { readClosureConfig } from '../shared/closure-config.mjs'
 import { DOCUMENT_FILE, isBookLevelPath, settledTreeWalks, walkDiskSourceMembers, walkMarkdownDependencyClosure } from './disk-source-members.mjs'
 import { renamedToIn } from '../shared/project-renamed.mjs'
@@ -134,19 +135,31 @@ export function safeRefPart(value) {
   return part
 }
 
-/**
- * The branch this project's work is committed to, in one place.
- *
- * The daemon writes here on every settle. A person whose checkout stands on
- * this branch therefore sees their edits committed under them and a clean
- * working tree; a person standing anywhere else sees the daemon commit to a
- * branch they are not on, and is dirty against their own from the first edge.
- *
- * With a daemon-managed branch checked out, it commits and pushes. Otherwise
- * it does not.
- */
+// Ordinary projects and item worktrees each have a project branch.
+// The primary book checkout uses the course's existing main branch.
 export function projectBranchRef(project) {
   return `refs/heads/tlda/${safeRefPart(project)}`
+}
+
+// Item worktrees have the same Quarto config as their book. Only the primary
+// checkout owns main, including a primary checkout with a separate Git dir.
+function isPrimaryBookCheckout(sourceDir, log) {
+  if (!QUARTO_NAMES.some(name => fs.existsSync(path.join(sourceDir, name)))) return false
+  const root = fs.realpathSync(sourceDir)
+  if (root.split(path.sep).includes('_projects')) return false
+  const pointer = parseGitPointerFile(root)
+  if (pointer.dotGit !== path.join(root, '.git') || pointer.commonDirError
+    || (pointer.kind === 'file' && !pointer.gitDirExists)
+    || (pointer.commonDir && pointer.gitDir !== pointer.commonDir)) return false
+  try {
+    const config = findQuartoProjectConfigSync(root, { eligible: isAnyProjectConfig })
+    return QUARTO_NAMES.includes(config?.rel) && isBookProjectType(config.parsed.project?.type)
+  } catch (error) {
+    // A malformed config must still be editable. It cannot establish that
+    // this project may write to main.
+    log.warn?.(`Cannot identify a book owner in ${root}. Keeping the project branch. ${error.message}`)
+    return false
+  }
 }
 
 export function createGitProjectSync({
@@ -198,7 +211,9 @@ export function createGitProjectSync({
   //   workBranchRef the person's branch. The real settled tree, standable,
   //                 advanced under them on every settle.
   const revisionRef = `refs/tlda/project/${projectPart}`
-  const workBranchRef = projectBranchRef(project)
+  const bookOwner = !preserveAcceptedBuildTree && isPrimaryBookCheckout(sourceDir, log)
+  const workBranchRef = bookOwner ? 'refs/heads/main' : projectBranchRef(project)
+  const shortBranch = workBranchRef.slice('refs/heads/'.length)
   const localRef = revisionRef
   const appliedRef = `refs/tlda/applied/${bindingPart}`
   const sharedRef = `refs/tlda/source/${projectPart}`
@@ -517,6 +532,9 @@ export function createGitProjectSync({
    */
   let workBranchAdoption = null
   function adoptWorkBranch() {
+    // Only tlda/<project> ever doubled as a revision chain. Main can contain
+    // an old revision without being that chain.
+    if (bookOwner) return { ok: true }
     workBranchAdoption ||= (async () => {
       try {
         if (await rev('refs/heads/tlda')) {
@@ -917,7 +935,7 @@ export function createGitProjectSync({
     return (await git(['diff', '--name-only', '--diff-filter=U', '-z'])).stdout.split('\0').filter(Boolean)
   }
 
-  async function filteredProjectCommit(workingCommit, { acceptedParent = null, namesBuildTree = false, extraTrailers = null, buildTreeCommit = null, baseTreeCommit = null, sourceOperation = null, acceptedOverlayPaths = null, revisionActor = null } = {}) {
+  async function filteredProjectCommit(workingCommit, { acceptedParent = null, namesBuildTree = false, extraTrailers = null, buildTreeCommit = null, baseTreeCommit = null, sourceOperation = null, acceptedOverlayPaths = null, revisionActor = null, requireSourceCommit = false } = {}) {
     // A pinned overlay changes files within the accepted project. Reuse its
     // recorded roots so a dependency on disk cannot become a new document.
     const pinnedRoots = acceptedOverlayPaths
@@ -1660,7 +1678,10 @@ export function createGitProjectSync({
         sameBuildInputs = !parentBuildTree
       }
 
+      // Edit may advance an item solely over unrelated course changes.
+      // Its next completion still needs proof of the new checkout commit.
       if (!extraTrailers && parent && sameBuildInputs
+          && (!requireSourceCommit || parseSourceCommitTrailer(parentMessage) === workingCommit)
           && (!parentRoots || sameDocumentRoots(parentRoots, candidates))
           && (!acceptedParent || await isAncestor(acceptedParent, parent))
           && (await git(['rev-parse', `${parent}^{tree}`])).stdout.trim() === tree) {
@@ -1873,7 +1894,9 @@ export function createGitProjectSync({
           .split('\0').filter(filePath => filePath && !named.has(filePath))
         if (absent.length) await git(['--literal-pathspecs', 'reset', '-q', head, '--', ...absent], { env })
       }
-      await discardGeneratedOutputs(env)
+      // Generated files are filtered from the proposal separately. Linking a
+      // book must not remove anything the course already tracks on main.
+      if (!bookOwner) await discardGeneratedOutputs(env)
       // Attribution needs the paths in THIS edit, not every member of the
       // project. The temporary index already contains exactly the settle Git is
       // about to commit, so compare it with HEAD while it is available. Listing
@@ -1950,7 +1973,7 @@ export function createGitProjectSync({
     return dropped.filter(file => changed.has(file))
   }
 
-  async function commitSettledTree({ sourceOperation = null } = {}) {
+  async function commitSettledTree({ sourceOperation = null, requireSourceCommit = false } = {}) {
     const conflicts = await unresolved()
     if (conflicts.length) return { ok: false, status: 'conflicted', conflicted: conflicts }
     // A merge the PERSON started is theirs to finish, and MERGE_HEAD is theirs too.
@@ -2035,7 +2058,7 @@ export function createGitProjectSync({
     // `build-worker.mjs`'s scope read. A full-tree revision would version `_extensions` and
     // the library, and would make one library edit trigger rebuilds across every book root,
     // which the spec forbids by name.
-    const filtered = await filteredProjectCommit(settled, { namesBuildTree: true, buildTreeCommit, acceptedParent, sourceOperation })
+    const filtered = await filteredProjectCommit(settled, { namesBuildTree: true, buildTreeCommit, acceptedParent, sourceOperation, requireSourceCommit })
     // The branch CAS also needs Git's index lock through index publication.
     // Otherwise a merge can start after the CAS and lose its staged result to
     // our later reset. Compare the captured index after taking the lock so a
@@ -2045,7 +2068,15 @@ export function createGitProjectSync({
     // differs from HEAD) takes no lock: holding theirs for nothing is what made
     // a `git add` right after a save fail on index.lock, since 97b014d31 made
     // writing a watched include settle on its own.
-    const updatesAuthorIndex = settled !== previousHead && await currentBranchRef() === workBranchRef
+    if (bookOwner) {
+      const status = await workBranchStatus()
+      if (!status.ok) return status
+      if (previousHead && settled !== previousHead && !(await isAncestorStrict(previousHead, settled))) {
+        return { ok: false, status: 'checkout-head-changed', previousHead,
+          reason: `${project}: the settled tree at ${settled} does not continue course main at ${previousHead}. Main was preserved.` }
+      }
+    }
+    const updatesAuthorIndex = settled !== previousHead && (bookOwner || await currentBranchRef() === workBranchRef)
     const indexLockPath = `${indexPath}.lock`
     const publicationIndex = path.join(os.tmpdir(), `tlda-publish-${projectPart}-${process.pid}-${Date.now()}.index`)
     let indexLock = null
@@ -2364,7 +2395,7 @@ export function createGitProjectSync({
   }
 
   function notOnWorkBranchReason(head) {
-    return `${project} is not syncing because this checkout is on ${head || 'a detached HEAD'} rather than its work branch tlda/${projectPart}. Run \`git checkout tlda/${projectPart}\` to sync.`
+    return `${project} is not syncing because this checkout is on ${head || 'a detached HEAD'} rather than its work branch ${shortBranch}. Run \`git checkout ${shortBranch}\` to sync.`
   }
 
   async function settle({ explicitOperation = 'unknown' } = {}) {
@@ -2954,9 +2985,10 @@ export function createGitProjectSync({
           '-m', 'tlda settled edit cluster', '-m', candidateBody,
         ])).stdout.trim()
       }
-      if (adoptingAccepted && await currentBranchRef() !== workBranchRef) return { ok: false, status: 'not-on-work-branch' }
       if (!acceptedOnly) {
-        await git(['update-ref', workBranchRef, candidate, ...(adoptingAccepted ? [baselineState?.previousHead || '0'.repeat(40)] : [])])
+        const guardedBranch = adoptingAccepted || bookOwner
+        if (guardedBranch && await currentBranchRef() !== workBranchRef) return { ok: false, status: 'not-on-work-branch' }
+        await git(['update-ref', workBranchRef, candidate, ...(guardedBranch ? [baselineState?.previousHead || '0'.repeat(40)] : [])])
         if (!adoptingAccepted) await git(['update-ref', localRef, roomRevision.commit])
       }
       // Materialize narrowly: requested paths unconditionally, plus genuine
@@ -3126,7 +3158,13 @@ export function createGitProjectSync({
   }
 
   async function submitCurrent(options = {}) {
-    const committed = await commitSettledTree({ sourceOperation: options.explicitOperation })
+    // Link submits even when Git refused the checkout. Never publish another
+    // branch's tree to main in that case.
+    if (bookOwner) {
+      const status = await workBranchStatus()
+      if (!status.ok) return status
+    }
+    const committed = await commitSettledTree({ sourceOperation: options.explicitOperation, requireSourceCommit: options.requireSourceCommit })
     if (!committed.ok) return committed
     // Same dedup as settle(): the watcher echo of this explicit submit yields
     // the same revision and must not push it again. Missing here is what made
@@ -3365,6 +3403,7 @@ export function createGitProjectSync({
     const fullInputs = !preserveAcceptedBuildTree
       ? parseBuildTreeTrailer((await git(['log', '-1', '--format=%B', fetched])).stdout)
       : null
+    if (bookOwner && !fullInputs) return false
     const head = await rev('HEAD')
     if (!head) return false
     if (fullInputs && await isClosureBuildTree(fullInputs)) {
@@ -3757,10 +3796,12 @@ export function createGitProjectSync({
     // history and a closure is a tlda revision, and this function's job is standing the
     // checkout on its branch rather than deciding what that branch contains.
     if (head === workBranchRef) return { ok: true, status: 'already-on-it', branch: workBranchRef }
-    const shortBranch = `tlda/${projectPart}`
     const branchTip = await rev(workBranchRef)
     try {
-      if (!branchTip) {
+      if (bookOwner) {
+        // Never create, reset or reparent course main during a link.
+        await git(['switch', '--no-guess', shortBranch])
+      } else if (!branchTip) {
         // A tree with NO COMMITS AT ALL is a fresh checkout of this project, and
         // a fresh checkout of a project starts at the project's head -- that is
         // what cloning it would give you. Creating the branch at nothing instead
@@ -3895,7 +3936,7 @@ export function createGitProjectSync({
     const target = onto ? await rev(onto) : null
     if (!target) return { ok: false, status: 'unknown-commit', onto: onto || null, reason: `${project}: ${onto ? `${onto} names no commit in this checkout` : 'reline needs --onto <commit>'}; nothing moved` }
     const from = await rev(workBranchRef)
-    if (target === from) return { ok: true, status: 'unchanged', from, onto: target }
+    if (target === from) return { ok: true, status: 'unchanged', branch: shortBranch, from, onto: target }
     const count = async range => Number((await git(['rev-list', '--count', range])).stdout.trim())
     const leaving = await count(`${target}..${from}`)
     const arriving = await count(`${from}..${target}`)
@@ -3903,7 +3944,9 @@ export function createGitProjectSync({
     const targetPaths = new Set((await git(['ls-tree', '-r', '-z', '--name-only', target])).stdout.split('\0').filter(Boolean))
     const onDisk = (await git(['ls-files', '--others', '-z'])).stdout.split('\0').filter(Boolean)
     const collisions = onDisk.filter(file => targetPaths.has(file))
-    const plan = { from, onto: target, leaving, arriving, pending, collisions }
+    const plan = { branch: shortBranch, from, onto: target, leaving, arriving, pending, collisions }
+    if (bookOwner && leaving) return { ok: false, status: 'non-fast-forward', ...plan,
+      reason: `${project}: reline would remove ${leaving} commit(s) from course main at ${from}. Only a fast-forward is allowed.` }
     if (!apply) return { ok: true, status: 'dry-run', ...plan }
     const listed = files => `${files.slice(0, 20).join(', ')}${files.length > 20 ? `, and ${files.length - 20} more` : ''}`
     if (pending.length) return { ok: false, status: 'unsettled-edits', ...plan, reason: `${project}: ${pending.length} tracked file(s) hold edits no settle has taken (${listed(pending)}); nothing moved` }
@@ -3912,7 +3955,7 @@ export function createGitProjectSync({
     // the new one, as a checkout would, without leaving the branch.
     await git(['read-tree', '-m', '-u', from, target])
     await git(['update-ref', '-m', `tlda reline from ${from}`, workBranchRef, target, from])
-    log.info?.(`${project}: relined tlda/${projectPart} from ${from.slice(0, 12)} onto ${target.slice(0, 12)} (${leaving} commit(s) left the branch, ${arriving} arrived)`)
+    log.info?.(`${project}: relined ${shortBranch} from ${from.slice(0, 12)} onto ${target.slice(0, 12)} (${leaving} commit(s) left the branch, ${arriving} arrived)`)
     const settled = await settle({ explicitOperation: 'reline' })
     return { ...settled, ok: settled?.ok !== false, status: settled?.ok === false ? settled.status : 'relined', settle: settled?.status || null, revision: settled?.revision || null, ...plan }
   }

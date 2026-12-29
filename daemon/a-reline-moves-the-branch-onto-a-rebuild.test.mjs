@@ -3,8 +3,7 @@
 // latest, kept changes on top), the working tree follows, and the move is
 // settled at once. The server admits a proposal only when its accepted head is
 // an ancestor (git-proposals' WrongHead rule); a revision's first parent is the
-// previous revision, so the relined one is admitted without any new authority,
-// and the old branch line stays in the history it was published in.
+// previous revision. Each revision names its checkout commit in a trailer.
 import assert from 'node:assert/strict'
 import { execFile as execFileCb } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -13,6 +12,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
 
+import { parseSourceCommitTrailer } from '../shared/build-tree-trailers.mjs'
 import { createGitProjectSync } from './git-project-sync.mjs'
 
 const execFile = promisify(execFileCb)
@@ -84,8 +84,12 @@ test('applied, the branch and the tree are the rebuild, and the settled revision
   assert.ok(revision && revision !== served, JSON.stringify(result))
   // The server's admission rule: the accepted head is an ancestor of the proposal.
   assert.equal(await isAncestor(checkout, served, revision), true, 'the relined revision descends from the one served before')
-  assert.equal(await isAncestor(checkout, upstream, revision), true, 'the collaborator\'s commit is in the served history')
-  assert.equal(await isAncestor(checkout, oldTip, revision), true, 'the old branch line stays reachable through the history')
+  // The checkout keeps the collaborator's history. Only the closure is served.
+  assert.equal(await isAncestor(checkout, upstream, rebuild), true)
+  assert.equal(parseSourceCommitTrailer(await git(checkout, ['log', '-1', '--format=%B', revision])), rebuild)
+  assert.equal(parseSourceCommitTrailer(await git(checkout, ['log', '-1', '--format=%B', served])), oldTip)
+  assert.equal(await isAncestor(checkout, upstream, revision), false)
+  assert.equal(await isAncestor(checkout, oldTip, revision), false)
   assert.equal(await git(checkout, ['show', `${revision}:body.tex`]), 'The collaborator\'s text, with our kept change.')
   assert.equal(await git(checkout, ['show', `${served}:body.tex`]), 'The served text, on a root of its own.')
   assert.match(await git(checkout, ['log', '-1', '--format=%B', revision]), /^Tlda-Source-Operation: reline$/m)

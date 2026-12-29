@@ -34,6 +34,7 @@ import { surfaceServesPublishRawApp } from './lib/publish-capability.mjs'
 import { getFunnelUrl, findTailscaleIPv4, findLanIPv4, selectDevShareBase, selectDocShareBase, viewerLoginUrl, detectAuthMode, shareLinkFor } from './lib/share-url.mjs'
 import { scanMarkdownDependencyClosure } from '../shared/markdown-deps.mjs'
 import { bookItemProjectName, bookItemTitle, bookRootsFrom, findQuartoProjectConfigSync, isAnyProjectConfig } from '../shared/quarto-project-config.mjs'
+import { existingBookItemWorktree } from '../shared/course-book-spec.mjs'
 import { planLaunchdApply } from './lib/config-apply-plan.mjs'
 import { assertOwnerCapableLaunchdManager, transitionLaunchdJob } from './lib/config-apply-transition.mjs'
 import { appliedJobState, plistValue, restoredDaemonRuntimeText } from './lib/config-apply-verification.mjs'
@@ -266,11 +267,11 @@ const command = args[0]
 // Per-command help (shown with --help)
 const COMMAND_HELP = {
   'build-executor': `${buildExecutorUpUsage}\n\n  Start an attended QTM allocation for project builds. Ctrl-C closes the allocation and its forwards.`,
-  reline:  'tlda project reline <project> --onto <commit> [--apply]\n\n  Move the project\'s work branch, tlda/<project>, onto a commit in its linked\n  checkout -- a rebuild on the collaborator\'s history, say -- and settle the move\n  at once. Without --apply it only reports: the commits that leave the branch and\n  arrive, tracked edits no settle has taken, and files on disk the commit would\n  overwrite. --apply refuses, moving nothing, while either of those last two is\n  non-empty. Earlier revisions stay in the project\'s history, and the branch\n  line they carried stays reachable through them.',
+  reline:  'tlda project reline <project> --onto <commit> [--apply]\n\n  Move the work branch to a commit in the linked checkout and settle the move.\n  The primary book checkout uses main and permits only fast-forwards. Other\n  checkouts use tlda/<project>. Without --apply the command previews commits\n  leaving and arriving, unsettled edits, and files the move would overwrite.\n  Unsettled edits and collisions block the move. Earlier revisions remain in\n  the project history.',
   'merge-main': 'tlda project merge-main <project>\n\n  Merge the accepted book-item branch into course main. Keep the project active,\n  its source binding, worktree and branch. Conflicts refuse without closing it.',
   scratch: 'tlda project scratch <file.md> [--title "Title"]\n\n  Publish a scratch markdown file as a standalone page.\n  Creates a markdown project and pushes the file.\n  Subsequent edits are auto-pushed by watch-all.\n\n  --title    Display title (default: first heading or filename)',
-  book:    'tlda book link [dir]\n\n  Reads the Quarto book manifest in [dir] and creates one project per manifest item,\n  each on its own Git worktree under [dir]/_projects, with that item as its live root.\n  Append-only: an item whose project exists is left alone, an item whose branch exists\n  attaches to it, and a project is never removed when its item leaves the manifest.\n\n  A book is not a project. The manifest names the items; the items are the projects.\n  Nothing here creates or needs a project standing for the book itself.\n\ntlda book path <project>\n\n  Print only the directory containing the project\'s main QMD, using its existing\n  source binding and any already-mounted NFS export. Exact names or unique prefixes\n  are accepted; ambiguous names or checkouts fail. --list lists bound QMD projects\n  for shell completion. To enable bookcd in zsh, source cli/bookcd.zsh from the\n  installed tlda checkout in ~/.zshrc.\n\ntlda book complete <project>\n\n  Close a finished item whose tlda/<project> branch is already in course main: run\n  tlda project merge-main <project> first; completion refuses unmerged work. Keeps its\n  compiled page readable (in the book for a chapter; as its own project page for an\n  item outside the chapter list, such as a homework), unbinds its watcher, and removes\n  its _projects/<project> worktree and branch.\n\ntlda book edit <project>\n\n  Recreate the _projects/<project> worktree and tlda/<project> branch for a completed\n  item and re-link its watcher for active editing.',
-  link:    'tlda project link <name> <root> [root ...] [--restore] [--source-owner <project>] [--version <branch>@<commit>] [--github] [--title "Title"] [--format slides|html|markdown|qmd]\n\n  Create a project from the current existing Git repository. Positional paths are document roots (.tex, .qmd, .md, .html or .pdf); each root and its include graph seed project history. To read an existing PDF, commit it to a Git repository first (git init; git add paper.pdf; git commit), then run tlda project link <name> paper.pdf from that repository. --source-owner creates a declared-root projection of an existing project bound to this checkout; the owner remains the only branch and watcher. --version selects the branch and endpoint (default: the checked-out branch at HEAD). --github creates a private repository with the authenticated gh account and adds it through the ordinary Git remote path.\n  --restore registers this checkout and explicit roots for an EXISTING project only. It preserves the branch, files, index and history; it does not seed history or submit source. Ordinary later synchronization still requires tlda/<project>, with off-branch notices unchanged. Cannot combine with history, source-owner, title, format or main-file options.\n  An existing different binding is refused until it is explicitly unlinked.',
+  book:    'tlda book link [dir]\n\n  Reads the Quarto book manifest in [dir] and creates one project per manifest item,\n  each on its own Git worktree under [dir]/_projects, with that item as its live root.\n  Append-only: an item whose project exists is left alone, an item whose branch exists\n  attaches to it, and a project is never removed when its item leaves the manifest.\n\n  The primary book checkout stays on main. Each item uses tlda/<project>.\n\ntlda book path <project>\n\n  Print only the directory containing the project\'s main QMD, using its existing\n  source binding and any already-mounted NFS export. Exact names or unique prefixes\n  are accepted; ambiguous names or checkouts fail. --list lists bound QMD projects\n  for shell completion. To enable bookcd in zsh, source cli/bookcd.zsh from the\n  installed tlda checkout in ~/.zshrc.\n\ntlda book complete <project>\n\n  Check that the item can close and merge its accepted branch into course main.\n  Completion keeps the compiled page readable, unbinds the watcher, and removes\n  the item worktree and branch.\n\ntlda book edit <project>\n\n  Recreate the _projects/<project> worktree and tlda/<project> branch for a completed\n  item. Reconnect its watcher, then bring in changes from course main. A conflict\n  leaves the item open on its retained branch and reports the affected files.',
+  link:    'tlda project link <name> <root> [root ...] [--restore] [--source-owner <project>] [--version <branch>@<commit>] [--github] [--title "Title"] [--format slides|html|markdown|qmd]\n\n  Create a project from the current existing Git repository. Positional paths are document roots (.tex, .qmd, .md, .html or .pdf); each root and its include graph seed project history. To read an existing PDF, commit it to a Git repository first (git init; git add paper.pdf; git commit), then run tlda project link <name> paper.pdf from that repository. --source-owner creates a declared-root projection of an existing project bound to this checkout; the owner remains the only branch and watcher. --version selects the branch and endpoint (default: the checked-out branch at HEAD). --github creates a private repository with the authenticated gh account and adds it through the ordinary Git remote path.\n  --restore registers this checkout and explicit roots for an EXISTING project only. It preserves the branch, files, index and history; it does not seed history or submit source. Synchronization uses main for the primary book checkout and tlda/<project> otherwise. Cannot combine with history, source-owner, title, format or main-file options.\n  An existing different binding is refused until it is explicitly unlinked.',
   unlink:  'tlda project unlink <name> <source>\n\n  Detach exactly the local checkout currently linked to the project. The source must match the existing binding.',
   add:     'tlda project add <file> [file ...] [--project <name>] [--from <branch>]\n\n  Put files into the project this checkout is linked to, by putting them on its\n  tlda branch. The existing branch and history are preserved: this never\n  unlinks or reseeds. Running it twice adds nothing the second time.\n\n  A file that is present but untracked is staged with `git add` first, so the\n  settle includes it in the project branch.\n  --from  Take a file that is not in this working tree from another branch\n          (`git checkout <branch> -- <file>`), which is how you pull a file\n          that only exists on main into the project.',
   merge:   'tlda project merge [project] [--into <branch>] [--repo <path>] [--ff-only] [--from <repo>]\ntlda project merge --continue | --abort | --status [--repo <path>]\n\n  Land the version history tlda accumulated for a project on a real branch —\n  your own repository, or a linked remote such as Overleaf.\n\n  The app\'s copy shares no commit identity with your repository, so this is a\n  replay rather than a merge: every change is re-applied as its own commit,\n  keeping its author, date and message. Commits already present are recognised\n  by content, so running it twice lands nothing the second time.\n\n  --ff-only  Play the whole sequence or move nothing. This is the mode the\n             server runs unattended; it never resolves a conflict.\n  (default)  Play patches until one needs a decision, then stop with that\n             conflict in a scratch working tree for you to resolve.\n\n  --into     Branch to land on (default: the checked-out branch).\n  --repo     Repository to land in (default: the current directory).\n  --from     Replay from a repository already on this box instead of fetching.',
@@ -1197,6 +1198,9 @@ async function cmdBookPath() {
   console.log(bookMainDirectory(name, qmd, bindings))
 }
 
+// Worktree creation, source closure and submission can outlast the default request timeout.
+const BOOK_OPERATION_TIMEOUT_MS = 180_000
+
 async function cmdBookComplete() {
   const positionals = getPositionals()
   const name = positionals[1]
@@ -1206,7 +1210,7 @@ async function cmdBookComplete() {
   const result = await api('PATCH', `/api/projects/${encodeURIComponent(name)}/archive`, {
     archived: true,
     completeBook: true,
-  })
+  }, { timeoutMs: BOOK_OPERATION_TIMEOUT_MS })
   console.log(green(`✓ Completed ${name} (merged into ${result.completedBook?.book || 'book'} main at ${result.completedBook?.revision?.slice(0, 8) || 'HEAD'}, worktree closed)`))
 }
 
@@ -1214,7 +1218,7 @@ async function cmdProjectMergeMain() {
   const positionals = getPositionals()
   const name = positionals[0]
   if (positionals.length !== 1 || !name) throw new Error('Usage: tlda project merge-main <project>')
-  const result = await api('POST', `/api/projects/${encodeURIComponent(name)}/merge-book`, {})
+  const result = await api('POST', `/api/projects/${encodeURIComponent(name)}/merge-book`, {}, { timeoutMs: BOOK_OPERATION_TIMEOUT_MS })
   console.log(green(`✓ Merged ${name} into ${result.mergedBook.book} main; project remains open`))
 }
 
@@ -1224,9 +1228,10 @@ async function cmdBookEdit() {
   if (positionals.length !== 2 || !name) {
     throw new Error('Usage: tlda book edit <project>')
   }
-  const result = await api('POST', `/api/projects/${encodeURIComponent(name)}/edit`, {})
+  const result = await api('POST', `/api/projects/${encodeURIComponent(name)}/edit`, {}, { timeoutMs: BOOK_OPERATION_TIMEOUT_MS })
   const reopened = result.document?.documentRoots?.[0]
   console.log(green(`✓ Reopened ${name} for editing (${(typeof reopened === 'string' ? reopened : reopened?.path) || name})`))
+  if (result.mainUpdate?.ok === false) console.warn(result.mainUpdate.reason)
 }
 
 /**
@@ -1289,6 +1294,7 @@ async function cmdBookLinkManifest() {
   console.log(`Book manifest: ${dim(config.rel)} — ${items.length} item(s)`)
   console.log(`Checkout: ${dim(dir)}`)
 
+  const common = execFileSync('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' }).trim()
   const created = []
   const existing = []
   const failed = []
@@ -1309,10 +1315,11 @@ async function cmdBookLinkManifest() {
     if (!created.length && !failed.length) await requireProjectCreationAllowed()
     const worktree = join(dir, '_projects', name)
     const branch = `tlda/${name}`
+    let added = false
     try {
       // Based on the checkout's current HEAD, so the item starts from the book as it
       // stands rather than from whatever `main` happens to be.
-      if (!existsSync(worktree)) {
+      if (!await existingBookItemWorktree({ project: name, sourceDir: worktree, common, branch, action: 'Book link' })) {
         const haveBranch = runGitForBookLink(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok
         const add = haveBranch
           ? ['worktree', 'add', worktree, branch]
@@ -1322,6 +1329,7 @@ async function cmdBookLinkManifest() {
         // worktree" are different problems with the same shape from out here, and the
         // reader of this line is the person whose command just refused.
         if (!result.ok) throw new Error(`git ${add.join(' ')} failed: ${result.stderr || result.error}`)
+        added = true
         if (haveBranch) console.log(`  ${dim('·')} ${name} ${dim(`attached to existing ${branch}`)}`)
       }
       await createProjectApi({ name, title: bookItemTitle(item), documentRoots: [{ path: item, format: 'qmd' }] })
@@ -1341,7 +1349,7 @@ async function cmdBookLinkManifest() {
       // The worktree path is carried because a half-created item is state a person has
       // to undo by hand, and `git worktree remove` needs the path. A bare project name
       // does not say where it is.
-      failed.push({ name, item, worktree, message: error?.message || String(error) })
+      failed.push({ worktree, added })
       console.log(`  ${red('x')} ${name} ${dim(item)} — ${error?.message || error}`)
     }
   }
@@ -1352,10 +1360,11 @@ async function cmdBookLinkManifest() {
     console.log(dim('Each item is a project on its own worktree, with that item as its live root:'))
     console.log(dim(`  git -C ${dir} worktree list`))
   }
-  if (failed.length) {
+  const left = failed.filter(row => row.added)
+  if (left.length) {
     console.log('')
     console.log(red('Left half-created, with their worktrees still on disk:'))
-    for (const row of failed) console.log(dim(`    git -C ${dir} worktree remove ${row.worktree}`))
+    for (const row of left) console.log(dim(`    git -C ${dir} worktree remove ${row.worktree}`))
   }
   // A failure is reported as a failure. Half a book is not a linked book, and the
   // exit status is what a script or a person reads.
@@ -9343,9 +9352,10 @@ async function cmdProjectReline() {
   const apply = hasFlag('apply')
   if (apply) await cliQuietWindowPrecheck('reline', 'tlda project reline')
   const result = await callLocalDaemonLifecycle('project-source-reline', { project: name, onto, apply })
+  const branch = result?.branch || `tlda/${name}`
   const short = commit => String(commit || '').slice(0, 12)
-  if (result?.from && result?.onto) {
-    console.log(`tlda/${name}: ${short(result.from)} -> ${short(result.onto)}`)
+  if (result?.from && result?.onto && result.status !== 'unchanged') {
+    console.log(`${branch}: ${short(result.from)} -> ${short(result.onto)}`)
     console.log(`  ${result.leaving} commit(s) leave the branch, ${result.arriving} arrive`)
     const show = (label, files) => {
       if (!files?.length) return
@@ -9357,7 +9367,7 @@ async function cmdProjectReline() {
     show('file(s) on disk that the commit would overwrite', result.collisions)
   }
   if (result?.ok === false) throw new Error(result.reason || `reline refused: ${result.status}`)
-  if (result?.status === 'unchanged') { console.log(`tlda/${name} is already at ${short(result.onto)}; nothing to do.`); return }
+  if (result?.status === 'unchanged') { console.log(`${branch} is already at ${short(result.onto)}; nothing to do.`); return }
   if (result?.status === 'dry-run') {
     console.log(result.pending.length || result.collisions.length
       ? red('Not applicable as it stands: --apply would refuse until the files above are dealt with.')

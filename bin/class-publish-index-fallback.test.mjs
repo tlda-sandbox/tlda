@@ -107,6 +107,22 @@ function makeEnv(t, { bindings, boundIndexPath = null }) {
   }
 }
 
+test('a missing main points back to the primary course checkout from the index, refresh and preparation', t => {
+  const base = mkdtempSync(join(tmpdir(), 'cp-primary-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const { course, chapterWt } = makeCourseRepo(base)
+  const index = join(course, '_projects/index')
+  git(course, 'worktree', 'add', '--quiet', '-b', 'tlda/index', index)
+  git(course, 'switch', '--quiet', '-c', 'tlda/book')
+  const { env } = makeEnv(t, { bindings: { chapter: { sourceDir: chapterWt } } })
+  for (const args of [['--resolve-worktrees', '--bound-index', index], ['--resolve-worktrees', '--refresh', 'chapter'], [index]]) {
+    const run = spawnSync(process.execPath, [CLASS_PUBLISH_SPEC, ...args], { env, encoding: 'utf8' })
+    assert.notEqual(run.status, 0)
+    assert.ok(run.stderr.includes(`git -C ${course} checkout main`), run.stderr)
+    assert.doesNotMatch(run.stderr, /worktree add/)
+  }
+})
+
 test('bound index keeps existing _projects/index behavior and refuses course main while index is bound', t => {
   const base = mkdtempSync(join(tmpdir(), 'cp-bound-'))
   t.after(() => rmSync(base, { recursive: true, force: true }))

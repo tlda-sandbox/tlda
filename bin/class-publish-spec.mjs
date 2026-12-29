@@ -7,7 +7,15 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { CONFIG_DIR, getActiveEnvName } from '../shared/config.mjs'
 import { daemonStateSuffix } from '../shared/daemon-socket-path.mjs'
 import { bookGit, bookSourceBindings, localMountedPath } from '../cli/lib/book-path.mjs'
-import { courseItemPlacement, courseMainWorktree, deriveCourseBookSpec, liveCourseSources } from '../shared/course-book-spec.mjs'
+import { courseItemPlacement, courseMainWorktree, coursePrimaryWorktree, deriveCourseBookSpec, liveCourseSources } from '../shared/course-book-spec.mjs'
+
+function missingCourseMain(checkout, git, resolvePath) {
+  const path = coursePrimaryWorktree(checkout, { git })
+  if (!path) return new Error(`Git reports no primary course checkout for ${checkout}.`)
+  const primary = resolvePath(path)
+  const dir = /^[\w./-]+$/.test(primary) ? primary : `'${primary.replaceAll("'", "'\\''")}'`
+  return new Error(`Course main is not checked out for ${checkout}. The primary checkout is ${primary}. Use \`git -C ${dir} checkout main\`.`)
+}
 
 function loadClassPublishBindings() {
   let environment
@@ -65,9 +73,7 @@ export function resolveClassPublishWorktrees({
       throw new Error(`bound index ${indexDir} is not inside a course's _projects directory`)
     }
     const courseDir = canonicalMain(indexDir)
-    if (!courseDir) {
-      throw new Error(`no worktree of course main exists; create one with: git -C ${indexDir} worktree add <path> main`)
-    }
+    if (!courseDir) throw missingCourseMain(indexDir, git, resolvePath)
     return { indexDir, courseDir, source: 'bound-index' }
   }
 
@@ -85,9 +91,7 @@ export function resolveClassPublishWorktrees({
     }
     const mounted = realpathSync(resolvePath(target.sourceDir))
     const courseDir = canonicalMain(mounted)
-    if (!courseDir) {
-      throw new Error(`no worktree of course main exists for ${refreshProject} (${mounted}); create one with: git -C ${mounted} worktree add <path> main`)
-    }
+    if (!courseDir) throw missingCourseMain(mounted, git, resolvePath)
     return { indexDir: courseDir, courseDir, source: 'course-main' }
   }
 
@@ -135,7 +139,7 @@ export async function prepareClassPublishSpec(directory) {
   const root = realpathSync(directory)
   const bindings = loadClassPublishBindings()
   const mainPath = courseMainWorktree(root, { git: bookGit })
-  if (!mainPath) throw new Error(`No worktree of course main exists for ${root}; create one with: git -C ${root} worktree add <path> main`)
+  if (!mainPath) throw missingCourseMain(root, bookGit, localMountedPath)
   const main = localMountedPath(mainPath)
   const mainReal = realpathSync(main)
   if (bindings.index) {

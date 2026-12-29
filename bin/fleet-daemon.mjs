@@ -951,7 +951,7 @@ function daemonQuietWindowPrecheck(operation, project, teaching = {}) {
   })
 }
 
-async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null, kind = null, remote = null, branch = null, mirrorMode = null, sourceOwner = null, seedBranch = null, seedRevision = 'HEAD', documentRoots = null, forceRebuild = false, acceptContainedServerHistory = false, continueServerSourceHead = false, preflightOnly = false, restore = false, server = null, token = null, teaching = {} }) {
+async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null, kind = null, remote = null, branch = null, mirrorMode = null, sourceOwner = null, seedBranch = null, seedRevision = 'HEAD', documentRoots = null, forceRebuild = false, acceptContainedServerHistory = false, continueServerSourceHead = false, preflightOnly = false, restore = false, server = null, token = null, teaching = {} }, { completedRevision = null } = {}) {
   if (!preflightOnly && (restore || projectMetadata?.name === project)) await daemonQuietWindowPrecheck('relink', project, teaching)
   if (!project || !sourceDir) throw new Error('project and sourceDir are required')
   assertLinkNamesThisDaemonsServer(project, server)
@@ -1019,10 +1019,17 @@ async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null
         throw new Error(`${project} was not linked: the server reports no accepted source head to continue (source-head answered ${JSON.stringify(serverHead ?? null)})`)
       }
       const linkHead = await shadowMirror.resolveCommit({ sourceDir, ref: 'HEAD' })
-      const relation = await auditServerSourceHead({ project, sourceDir, serverHead, linkHead, mirror: shadowMirror })
+      // Only Edit supplies a completion, separately from the caller's RPC
+      // parameters. A retained branch can have additional commits. Audit the
+      // completed source exactly and pin the actual tip through registration.
+      const auditHead = completedRevision || linkHead
+      if (auditHead !== linkHead && !(await shadowMirror.containsCommitsInHistory({ sourceDir, ref: linkHead, hashes: [auditHead] })).ok) {
+        throw new Error(`${project} was not linked: HEAD ${linkHead} no longer contains completed revision ${auditHead}`)
+      }
+      const relation = await auditServerSourceHead({ project, sourceDir, serverHead, linkHead: auditHead, mirror: shadowMirror })
       log.info(relation === 'descends'
         ? `${project}: HEAD ${linkHead} descends from the server's accepted source head ${serverHead}; relinking without adopting history (the binding still submits, and later builds add to the server's history)`
-        : `${project}: the server's accepted source head ${serverHead} was formed from HEAD ${linkHead} and HEAD carries every accepted file; relinking without adopting history (the binding still submits, and later builds add to the server's history)`)
+        : `${project}: the server's accepted source head ${serverHead} was formed from ${auditHead}, which carries every accepted file. Relinking at HEAD ${linkHead} without adopting history.`)
       auditedHeads = { linkHead, serverHead, readServerHead }
       serverHistoryContained = true
     }
@@ -3014,8 +3021,8 @@ machineRpc.register({
   },
   'project-course-location': ({ project, courseProject }) => courseSourceLocation(
     sourceSync.getSourceDir(project), sourceSync.getSourceDir(courseProject)),
-  'project-book-completion': ({ project, book, acceptedRevision, mergeIntoMain = true }) =>
-    inspectCompletedBookItem({ project, book, acceptedRevision, sourceSync, mergeIntoMain }),
+  'project-book-completion': ({ project, book, acceptedRevision, mergeIntoMain = true, preflightClose }) =>
+    inspectCompletedBookItem({ project, book, acceptedRevision, sourceSync, mergeIntoMain, preflightClose }),
   'project-book-completion-close': ({ project, completedBook }) =>
     closeCompletedBookItem({ project, completedBook, sourceSync, unlinkSource: rpcUnlinkProjectSource }),
   'project-book-edit': ({ itemProject, completedBook, projectMetadata }) =>

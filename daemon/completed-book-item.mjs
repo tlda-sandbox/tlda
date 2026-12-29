@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process'
-import { lstat, mkdir, realpath, rm } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { isClosureBuildTreeMessage, parseBuildTreeTrailer, parseSourceCommitTrailer } from '../shared/build-tree-trailers.mjs'
 import { checkCheckoutDependencies } from '../shared/checkout-dependency-check.mjs'
+import { existingBookItemWorktree } from '../shared/course-book-spec.mjs'
 import { isBookLevelPath } from './disk-source-members.mjs'
 
 const run = promisify(execFile)
@@ -173,12 +174,8 @@ async function mergeItemBranchIntoCourseMain({ project, course, branch, revision
   }
 }
 
-// The book is built from its own work branch in the course checkout
-// (tlda/<book>), while items merge into course main in its own worktree. Without
-// this step the book never saw a completed item: one book was built from old
-// source for 13 days while course main moved on. An ordinary merge, never a
-// reset or a forced one; a course checkout that is itself on main already
-// carries it.
+// The primary checkout already carries the merge on main. A book still on
+// its old tlda/<book> branch needs the ordinary merge as well.
 async function mergeCourseMainIntoBook({ book, course }) {
   const branch = await git(course.sourceDir, 'symbolic-ref', '--short', 'HEAD')
   if (branch === 'main') return
@@ -198,19 +195,13 @@ async function mergeCourseMainIntoBook({ book, course }) {
 }
 
 /** Audit (and optionally merge into course main) the item branch before completing it. */
-export async function inspectCompletedBookItem({ project, book, acceptedRevision, sourceSync, mergeIntoMain = false }) {
+export async function inspectCompletedBookItem({ project, book, acceptedRevision, sourceSync, mergeIntoMain = false, preflightClose = false }) {
   const course = await courseCheckout(sourceSync, book)
   const sourceDir = sourceSync.getSourceDir(project)
   if (!sourceDir) throw new Error(`${project}: no linked item checkout on this machine`)
-  await cleanGeneratedUntracked(sourceDir)
-  const [common, branch, revision, status] = await Promise.all([
-    git(sourceDir, 'rev-parse', '--path-format=absolute', '--git-common-dir'),
-    git(sourceDir, 'symbolic-ref', '--short', 'HEAD'), git(sourceDir, 'rev-parse', 'HEAD'),
-    git(sourceDir, 'status', '--porcelain', '--untracked-files=all'),
-  ])
-  if (common !== course.common) throw new Error(`${project}: its checkout and ${book} do not share course Git history`)
-  if (branch !== `tlda/${project}`) throw new Error(`${project}: completion requires its existing editing branch tlda/${project}, but ${sourceDir} is on ${branch}`)
-  if (status) throw new Error(`${project}: completion refused because ${sourceDir} has unsaved or untracked work: ${status}`)
+  const branch = `tlda/${project}`
+  const revision = await inspectItemCheckout({ project, sourceDir, course, branch, sourceSync, closing: preflightClose })
+  if (!revision) throw new Error(`${project}: the linked item checkout ${sourceDir} is missing`)
   // Check that the item branch has no unaccepted commits and matches the
   // accepted source. Closure-only revisions record `Tlda-Source-Commit` (or
   // are adopted onto the branch via `Tlda-Adopted-Revision`) instead of
@@ -240,27 +231,20 @@ export async function inspectCompletedBookItem({ project, book, acceptedRevision
   }
   await git(sourceDir, 'merge-base', '--is-ancestor', revision, 'refs/heads/main')
     .catch(() => { throw new Error(`${project}: item branch ${branch} at ${revision} has not been merged into course main`) })
-  return { book, branch, revision, courseBindingId: course.bindingId }
+  return { book, branch, revision, courseBindingId: course.bindingId, ...(preflightClose ? { closeChecked: true } : {}) }
 }
 
-/** Close a completed book item's editing checkout: unbind from sourceSync, remove the worktree, and delete the merged branch. */
-export async function closeCompletedBookItem({ project, completedBook, sourceSync, unlinkSource }) {
+// Check before the server archives the item and again before removing it.
+// Merge alone leaves the checkout in use, so dependencies do not block it.
+async function inspectItemCheckout({ project, sourceDir, course, branch, sourceSync, closing }) {
   if (basename(project) !== project || project === '.' || project === '..') throw new Error('Invalid book item project name')
-  const course = await courseCheckout(sourceSync, completedBook.book)
-  const boundDir = sourceSync.getSourceDir(project)
-  const sourceDir = boundDir || join(course.sourceDir, '_projects', project)
-  await git(course.sourceDir, 'merge-base', '--is-ancestor', completedBook.revision, 'refs/heads/main')
-    .catch(() => { throw new Error(`${project}: completed revision ${completedBook.revision} is not in course main`) })
-  const exists = await lstat(sourceDir).catch(error => { if (error.code === 'ENOENT') return null; throw error })
-  if (exists) {
-    await cleanGeneratedUntracked(sourceDir)
-    const status = await git(sourceDir, 'status', '--porcelain', '--untracked-files=all')
-    if (status) throw new Error(`${project}: worktree ${sourceDir} was not removed because it has unsaved or untracked work: ${status}`)
+  if (branch !== `tlda/${project}`) throw new Error(`${project}: cannot close branch ${branch}, expected tlda/${project}`)
+  if (!await existingBookItemWorktree({ project, sourceDir, common: course.common, branch, action: 'Completion' })) return null
+  if (closing) {
     const depReport = await checkCheckoutDependencies([sourceDir], {
       includeLocalBindingFiles: false,
       extraBindings: sourceSync.bindingRecords(),
       ignoreProjects: [project],
-      ignoreSourceDirs: [sourceDir],
     })
     const target = depReport.targets[0]
     if (!depReport.ok || !target?.ok) {
@@ -273,10 +257,28 @@ export async function closeCompletedBookItem({ project, completedBook, sourceSyn
       throw new Error(`${project}: worktree ${sourceDir} was not removed because live dependencies hold it: ${reasons.join('; ')}`)
     }
   }
+  await cleanGeneratedUntracked(sourceDir)
+  const status = await git(sourceDir, 'status', '--porcelain', '--untracked-files=all')
+  if (status) throw new Error(`${project}: completion refused because ${sourceDir} has unsaved or untracked work: ${status}`)
+  return git(sourceDir, 'rev-parse', 'HEAD')
+}
+
+/** Close a completed book item's editing checkout: unbind from sourceSync, remove the worktree, and delete the merged branch. */
+export async function closeCompletedBookItem({ project, completedBook, sourceSync, unlinkSource }) {
+  const course = await courseCheckout(sourceSync, completedBook.book)
+  if (course.bindingId !== completedBook.courseBindingId) throw new Error(`${project}: the retained course binding has changed`)
+  const boundDir = sourceSync.getSourceDir(project)
+  const sourceDir = boundDir || join(course.sourceDir, '_projects', project)
+  await git(course.sourceDir, 'merge-base', '--is-ancestor', completedBook.revision, 'refs/heads/main')
+    .catch(() => { throw new Error(`${project}: completed revision ${completedBook.revision} is not in course main`) })
+  const revision = await inspectItemCheckout({ project, sourceDir, course, branch: completedBook.branch, sourceSync, closing: true })
+  if (revision && revision !== completedBook.revision) {
+    throw new Error(`${project}: ${sourceDir} moved from ${completedBook.revision} to ${revision} before close. The checkout was preserved.`)
+  }
   if (boundDir && unlinkSource) {
     await unlinkSource({ project, sourceDir: boundDir })
   }
-  if (exists) {
+  if (revision) {
     await git(course.sourceDir, 'worktree', 'remove', sourceDir)
   }
   const branchRef = `refs/heads/${completedBook.branch}`
@@ -289,6 +291,33 @@ export async function closeCompletedBookItem({ project, completedBook, sourceSyn
     }
   }
   return { ok: true, project, closedSourceDir: sourceDir, branch: completedBook.branch }
+}
+
+// Only advance after linking. The server must first confirm continuity at
+// the recorded completion. Check a divergent merge away from the index so
+// a conflict leaves the newly opened checkout ready for editing.
+async function updateReopenedItem({ project, sourceDir, branch, sourceSync }) {
+  const [head, main] = await Promise.all([
+    git(sourceDir, 'rev-parse', 'HEAD'), git(sourceDir, 'rev-parse', 'refs/heads/main'),
+  ])
+  if (head === main) return null
+  const base = await git(sourceDir, 'merge-base', head, main)
+  if (base === main) return null
+  const fastForward = base === head
+  if (!fastForward) {
+    try {
+      await git(sourceDir, 'merge-tree', '--write-tree', '--name-only', head, main)
+    } catch (error) {
+      if (error.code !== 1) throw error
+      const paths = error.stdout.split('\n\n')[0].split('\n').slice(1).join(', ')
+      return { mainUpdate: { ok: false, status: 'conflicted', main,
+        reason: `${project}: course main at ${main} conflicts with ${branch} at ${head}${paths ? ` in ${paths}` : ''}. ${sourceDir} remains open at ${head}.` } }
+    }
+  }
+  await git(sourceDir, 'merge', fastForward ? '--ff-only' : '--no-ff', '--no-edit', '--no-overwrite-ignore', main)
+  const submission = await sourceSync.submit(project, { explicitOperation: 'relink', requireSourceCommit: true })
+  if (!submission?.ok) throw new Error(`merged course main at ${main}, but submission failed (${submission?.reason || submission?.status || 'no confirmation'})`)
+  return { submission, mainUpdate: { ok: true, status: fastForward ? 'fast-forwarded' : 'merged', main } }
 }
 
 /** Explicit Edit only: recreate the retained worktree (and branch if closed), then use normal linking. */
@@ -308,18 +337,8 @@ export async function editCompletedBookItem({ project, completedBook, projectMet
   }
   const linked = sourceSync.getSourceDir(project)
   if (linked && linked !== sourceDir) throw new Error(`${project}: already linked at ${linked}; Edit did not replace it with ${sourceDir}`)
-  const destination = await lstat(sourceDir).catch(error => { if (error.code === 'ENOENT') return null; throw error })
-  if (destination) {
-    if (!destination.isDirectory() || destination.isSymbolicLink()) throw new Error(`${project}: Edit destination ${sourceDir} already exists and is not an item worktree`)
-    const [root, common, branch, status] = await Promise.all([
-      git(sourceDir, 'rev-parse', '--show-toplevel'),
-      git(sourceDir, 'rev-parse', '--path-format=absolute', '--git-common-dir'),
-      git(sourceDir, 'symbolic-ref', '--short', 'HEAD'),
-      git(sourceDir, 'status', '--porcelain', '--untracked-files=all'),
-    ])
-    if (await realpath(root) !== await realpath(sourceDir) || common !== course.common || branch !== completedBook.branch) {
-      throw new Error(`${project}: Edit destination ${sourceDir} belongs to a different checkout or branch; it was preserved`)
-    }
+  if (await existingBookItemWorktree({ project, sourceDir, common: course.common, branch: completedBook.branch, action: 'Edit' })) {
+    const status = await git(sourceDir, 'status', '--porcelain', '--untracked-files=all')
     if (status) throw new Error(`${project}: Edit destination ${sourceDir} has unsaved or untracked work and was preserved: ${status}`)
   } else {
     await mkdir(dirname(sourceDir), { recursive: true })
@@ -331,12 +350,18 @@ export async function editCompletedBookItem({ project, completedBook, projectMet
   }
   try {
     const documentRoots = (projectMetadata.documentRoots || []).map(root => typeof root === 'string' ? root : root.path)
-    const result = await linkSource({ project, sourceDir, projectMetadata, documentRoots, continueServerSourceHead: true })
+    const result = await linkSource({ project, sourceDir, projectMetadata, documentRoots, continueServerSourceHead: true },
+      { completedRevision: completedBook.revision })
     if (!result.workBranch?.ok || sourceSync.getSourceDir(project) !== sourceDir
       || await git(sourceDir, 'symbolic-ref', '--short', 'HEAD') !== completedBook.branch) {
       throw new Error(`link did not confirm the retained branch and checkout (${result.workBranch?.reason || result.workBranch?.status || 'no branch result'})`)
     }
-    return { project, sourceDir, branch: completedBook.branch, ...result }
+    // The link is live. An update failure must not strand this checkout
+    // behind an archived item or report the initial submission as current.
+    const update = await updateReopenedItem({ project, sourceDir, branch: completedBook.branch, sourceSync })
+      .catch(error => ({ submission: null, mainUpdate: { ok: false, status: 'failed',
+        reason: `${project}: ${sourceDir} is open, but updating from course main failed. ${String(error.stderr || error.message).trim()}` } }))
+    return { project, sourceDir, branch: completedBook.branch, ...result, ...update }
   } catch (error) {
     throw new Error(`${project}: Edit did not finish. Checkout ${sourceDir} and branch ${completedBook.branch} were retained: ${error.message}`)
   }

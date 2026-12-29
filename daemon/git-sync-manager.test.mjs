@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile as execFileCb } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -21,6 +21,56 @@ function testWatcher() {
 
 const execFile = promisify(execFileCb)
 const git = (cwd, args) => execFile('git', args, { cwd, encoding: 'utf8', timeout: 30000 })
+
+test('link refuses a standalone repository in _projects and accepts an item worktree', async t => {
+  const course = mkdtempSync(join(tmpdir(), 'book-link-'))
+  t.after(() => rmSync(course, { recursive: true, force: true }))
+  await git(course, ['init', '-b', 'main'])
+  writeFileSync(join(course, '_quarto.yml'), 'project:\n  type: book\n')
+  await git(course, ['add', '_quarto.yml'])
+  await git(course, ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'book'])
+  const nested = join(course, '_projects', 'other')
+  const chapter = join(course, '_projects', 'chapter')
+  await git(course, ['init', '-b', 'tlda/other', nested])
+  await git(course, ['worktree', 'add', '-b', 'tlda/chapter', chapter])
+  const manager = createGitSyncManager({ bindingsFile: join(course, 'bindings.json'), daemonId: 'test', server: 'http://example.test' })
+  t.after(() => manager.closeAll())
+  assert.throws(() => manager.assertCanBindSource('other', nested), /must be a Git worktree.*tlda book edit other/)
+  assert.throws(() => manager.bindSource('other', nested), /must be a Git worktree.*tlda classroom new/)
+  assert.deepEqual(manager.bindingRecords(), [])
+  assert.equal(manager.bindSource('chapter', chapter).linked, true)
+})
+
+test('startup neither inherits course Git nor initializes a broken or missing item repository', async t => {
+  const course = mkdtempSync(join(tmpdir(), 'book-start-'))
+  t.after(() => rmSync(course, { recursive: true, force: true }))
+  await git(course, ['init', '-b', 'main'])
+  const sourceDir = join(course, '_projects', 'chapter')
+  mkdirSync(sourceDir, { recursive: true })
+  const bindingsFile = join(course, 'bindings.json')
+  writeFileSync(bindingsFile, JSON.stringify({ chapter: { sourceDir, bindingId: 'chapter' } }))
+  const calls = []
+  const manager = createGitSyncManager({ bindingsFile, daemonId: 'test', server: 'http://example.test',
+    execFile: (file, args, opts) => {
+      calls.push(args[0])
+      if (args[0] === 'rev-parse') throw new Error('cannot read the Git directory')
+      return execFile(file, args, opts)
+    },
+    log: { info() {}, warn() {}, error() {} } })
+  t.after(() => manager.closeAll())
+  const start = () => manager.sync([{ name: 'chapter' }], { prepareOnly: true })
+  await assert.rejects(start(), /must be a Git worktree.*tlda book edit chapter/)
+  assert.equal(existsSync(join(sourceDir, '.git')), false)
+  writeFileSync(join(sourceDir, '.git'), 'gitdir: missing\n')
+  await assert.rejects(start(), /must be a Git worktree.*tlda book edit chapter/)
+  rmSync(join(sourceDir, '.git'))
+  await git(course, ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '--allow-empty', '-qm', 'book'])
+  await git(course, ['worktree', 'add', '-b', 'tlda/chapter', sourceDir])
+  await assert.rejects(start(), /cannot read the Git directory.*tlda book edit chapter/)
+  assert.ok(calls.includes('rev-parse'))
+  assert.ok(!calls.includes('init'))
+  assert.equal((await git(course, ['remote'])).stdout, '')
+})
 
 test('bound working-copy event settles through the one Git proposal path', async t => {
   // `warnings` was used twice below and declared only in the NEXT test, so this

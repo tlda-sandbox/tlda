@@ -1904,13 +1904,19 @@ router.patch('/:name/archive', requireOperatorWrite, async (req, res) => {
       const start = await bookActionContext(req.params.name, false, { requireMember: 'if-member' })
       const send = req.app?.locals?.sendProjectSourceDaemon
       if (!send) throw new Error('Project source daemon routing is not configured')
-      const audited = await send(start.project.name, 'project-book-completion', { book: start.primary.owner, acceptedRevision: start.acceptedRevision })
-      if (audited?.book !== start.primary.owner || !audited.branch || !audited.revision || !audited.courseBindingId) {
+      const audited = await send(start.project.name, 'project-book-completion', {
+        book: start.primary.owner, acceptedRevision: start.acceptedRevision, preflightClose: true,
+      })
+      if (audited?.book !== start.primary.owner || audited.branch !== `tlda/${start.project.name}` || !audited.revision || !audited.courseBindingId) {
         throw new Error(`${start.project.name}: the source daemon did not confirm its completed course branch`)
+      }
+      if (audited.closeChecked !== true) {
+        throw new Error(`${start.project.name}: the source daemon did not confirm the checkout can close. The project remains open.`)
       }
       const committed = await serializeBookPublication(start.project.name, start.primary.owner, async () => {
         sameBookActionContext(start, await bookActionContext(start.project.name, false, { requireMember: 'if-member' }), true)
-        const completedBook = { ...audited, id: randomUUID() }
+        const { book, branch, revision, courseBindingId } = audited
+        const completedBook = { book, branch, revision, courseBindingId, id: randomUUID() }
         const project = await commitBookAction(start,
           { [start.project.name]: start.acceptedRevision, ...(start.member ? { [start.primary.owner]: start.primary.manifestRev } : {}) },
           { archived: true, completedBook })

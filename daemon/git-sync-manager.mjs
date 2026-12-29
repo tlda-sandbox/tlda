@@ -4,6 +4,7 @@ import { execFile as execFileCb } from 'node:child_process'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { createEditClusterDebouncer } from './edit-cluster.mjs'
 import { createGitProjectSync, projectBranchRef, safeRefPart } from './git-project-sync.mjs'
+import { parseGitPointerFile } from '../shared/checkout-dependency-check.mjs'
 import { createRemoteGitBridge } from './remote-git-bridge.mjs'
 import { historySeedRef } from '../shared/history-seed-ref.mjs'
 import { createGitRemotes } from '../shared/git-remotes.mjs'
@@ -260,6 +261,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   async function initializeRepository(item, reservation) {
     const repository = await withStartupSlot(async () => {
       assertCurrentStart(item, reservation)
+      const courseItem = itemRepository(item.project, item.sourceDir)
+      if (courseItem) return courseItem.common
       await fs.promises.mkdir(item.sourceDir, { recursive: true })
       assertCurrentStart(item, reservation)
       const sourceDir = await fs.promises.realpath(item.sourceDir)
@@ -554,10 +557,36 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     return null
   }
 
+  // A plain _projects/<item> directory inherits the course's rev-parse
+  // answers. A nested git init answers for itself. Neither is a worktree.
+  function itemRepository(project, sourceDir) {
+    const parent = path.dirname(path.resolve(sourceDir))
+    if (path.basename(parent) !== '_projects') return null
+    const course = path.dirname(parent)
+    if (!fs.lstatSync(path.join(course, '.git'), { throwIfNoEntry: false })) return null
+    const owner = parseGitPointerFile(course)
+    const item = parseGitPointerFile(sourceDir)
+    const common = owner.commonDir || owner.gitDir
+    const refuse = detail => new Error(`${project}: ${sourceDir} must be a Git worktree of ${course}. ${detail} For a completed item use \`tlda book edit ${project}\`, or create a new item with \`tlda classroom new\`.`)
+    if (!common || owner.commonDirError || item.kind !== 'file' || !item.gitDirExists
+      || item.dotGit !== path.join(checkoutIdentity(sourceDir), '.git') || item.commonDirError || item.commonDir !== common) {
+      throw refuse(owner.error || owner.commonDirError || item.error || item.commonDirError
+        || `Expected a worktree sharing ${common}, found ${item.dotGit || 'no Git checkout'} (${item.commonDir || item.gitDir || 'no Git directory'}).`)
+    }
+    return { common, refuse }
+  }
+
   async function ensureRepo(item) {
+    const repository = itemRepository(item.project, item.sourceDir)
     if (preserveAcceptedBuildTree) fs.mkdirSync(item.sourceDir, { recursive: true })
     let initialized = false
-    try { await execFile('git', ['rev-parse', '--git-dir'], { cwd: item.sourceDir }) } catch {
+    try {
+      if (repository) {
+        const { stdout } = await execFile('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: item.sourceDir, encoding: 'utf8' })
+        if (stdout.trim() !== repository.common) throw new Error(`Git reported ${stdout.trim()} instead of ${repository.common}.`)
+      } else await execFile('git', ['rev-parse', '--git-dir'], { cwd: item.sourceDir })
+    } catch (error) {
+      if (repository) throw repository.refuse(error.message)
       await execFile('git', ['init', '-b', 'main'], { cwd: item.sourceDir })
       initialized = true
     }
@@ -1108,6 +1137,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   // bindSource repeats the same check immediately before writing the binding.
   function assertCanBindSource(project, sourceDir, metadata = {}) {
     const absolute = path.resolve(sourceDir)
+    itemRepository(project, absolute)
     const identity = checkoutIdentity(absolute)
     const all = load()
     const existing = all[project]
@@ -1518,12 +1548,12 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
         // document the server no longer has or miss one it does.
         let current = item
         const serverRoots = rootPaths(project?.documentRoots)
-        if (!preserveAcceptedBuildTree && serverRoots.length && !samePaths(serverRoots, rootPaths(item.documentRoots))) {
-          log.info?.(`${item.project}: document roots follow the server's record: ${serverRoots.join(', ')} (the binding had ${rootPaths(item.documentRoots).join(', ') || 'none'})`)
-          bindSource(item.project, item.sourceDir, { documentRoots: project.documentRoots })
-          current = { ...item, documentRoots: project.documentRoots }
-        }
         try {
+          if (!preserveAcceptedBuildTree && serverRoots.length && !samePaths(serverRoots, rootPaths(item.documentRoots))) {
+            log.info?.(`${item.project}: document roots follow the server's record: ${serverRoots.join(', ')} (the binding had ${rootPaths(item.documentRoots).join(', ') || 'none'})`)
+            bindSource(item.project, item.sourceDir, { documentRoots: project.documentRoots })
+            current = { ...item, documentRoots: project.documentRoots }
+          }
           prepared.push(await start(current, { prepareOnly: true, deferRemotePoll: !prepareOnly }))
         } catch (error) {
           if (error.code === 'ERR_SOURCE_START_CANCELLED') continue

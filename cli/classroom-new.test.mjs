@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { daemonLifecycleSocketPath } from '../shared/daemon-socket-path.mjs'
+import { bookItemProjectName, bookRootsFrom, findQuartoProjectConfigSync } from '../shared/quarto-project-config.mjs'
 
 const require = createRequire(import.meta.url)
 const { classroomSubmissionMetadata } = require('../extensions/tlda-classroom-positron/src/classroom-upload.js')
@@ -94,13 +95,17 @@ async function transport(t, root) {
 }
 
 function run(cwd, link, ...args) {
+  return runCli(cwd, link, 'classroom', 'new', ...args)
+}
+
+function runCli(cwd, link, ...args) {
   return new Promise(resolve => {
     const env = { ...process.env, TLDA_CONFIG_DIR: link.configDir, TLDA_DEV_CLI: '' }
     delete env.TLDA_ENV
     delete env.TLDA_SERVER
     delete env.TLDA_TOKEN
     delete env.TLDA_CONFIG
-    const child = spawn(process.execPath, [CLI, 'classroom', 'new', ...args, '--server', link.server], {
+    const child = spawn(process.execPath, [CLI, ...args, '--server', link.server], {
       cwd, env,
     })
     let stdout = ''
@@ -122,12 +127,39 @@ function assertCanonicalItem(course, link, { kind, name, path, frontMatter }) {
   // No drifted config copy and no math setup of its own: the course supplies both.
   assert.equal(git(course, 'ls-tree', '-r', '--name-only', `tlda/${name}`).split('\n').filter(file => /_quarto\.ya?ml$/.test(file)).join(','), '_quarto.yml')
   assert.doesNotMatch(frontMatter, /mathjax|html-math-method|include-in-header/i)
-  assert.deepEqual(link.projects.get(name), { name, title: link.projects.get(name).title, format: 'qmd', mainFile: path })
+  const { actor, ...project } = link.projects.get(name)
+  assert.deepEqual(project, { name, title: project.title, documentRoots: [{ path, format: 'qmd' }] })
   const linkCall = link.calls.find(call => call.daemon === 'project-source-link' && call.params.project === name)
   assert.equal(linkCall.params.sourceDir, worktree)
   assert.deepEqual(linkCall.params.documentRoots, [path])
   assert.equal(kind in { deck: 1, chapter: 1, homework: 1 }, true)
 }
+
+test('book link reuses only the course worktree at the requested root on the correct item branch', async t => {
+  const { root, course } = courseClone(t)
+  const link = await transport(t, root)
+  const available = ['index', 'chapter-sampling', 'homework-setup', 'homework-descriptive']
+  for (const path of bookRootsFrom(findQuartoProjectConfigSync(course).parsed)) {
+    const name = bookItemProjectName(path)
+    if (!available.includes(name)) link.projects.set(name, { name })
+  }
+  const checkout = name => join(course, '_projects', name)
+  git(course, 'worktree', 'add', '-q', '-b', 'tlda/index', checkout('index'))
+  git(course, 'worktree', 'add', '-q', '-b', 'other', checkout('chapter-sampling'))
+  git(course, 'init', '-q', '-b', 'tlda/homework-setup', checkout('homework-setup'))
+  mkdirSync(checkout('homework-descriptive'))
+  const before = git(course, 'worktree', 'list', '--porcelain')
+  const result = await runCli(course, link, 'book', 'link', '.')
+  assert.equal(result.code, 1, result.stderr)
+  assert.match(result.stdout, /1 created, \d+ already existed, 3 failed/)
+  assert.doesNotMatch(result.stdout, /worktree remove/)
+  for (const name of available.slice(1)) {
+    assert.equal(link.projects.has(name), false)
+    assert.ok(result.stdout.includes(`${name}: Book link destination ${checkout(name)} belongs to a different checkout or branch`))
+  }
+  assert.deepEqual(link.calls.filter(call => call.daemon).map(call => call.params.sourceDir), [checkout('index')])
+  assert.equal(git(course, 'worktree', 'list', '--porcelain'), before)
+})
 
 test('classroom new deck, chapter and homework each scaffold a canonical scheduled project', async t => {
   const { root, course } = courseClone(t)

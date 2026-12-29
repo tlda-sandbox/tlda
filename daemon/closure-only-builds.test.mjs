@@ -202,7 +202,6 @@ test('R_legacy -> R_new transition merges closure edits cleanly without deleting
   await git(checkout, ['push', 'tlda', `${rLegacy}:refs/tlda/source/ch1`])
   await git(checkout, ['update-ref', 'refs/tlda/project/ch1', rLegacy])
   await git(checkout, ['update-ref', 'refs/tlda/fetched/ch1', rLegacy])
-  await git(checkout, ['checkout', '-qb', 'tlda/ch1'])
 
   // Construct an incoming peer/room R_new (-p rLegacy) with a CLOSURE-ONLY build tree B_new
   // that edits line-2 of chapters/ch1.qmd and deletes chapters/old-note.qmd.
@@ -239,6 +238,7 @@ test('R_legacy -> R_new transition merges closure edits cleanly without deleting
     documentRoots: ['chapters/ch1.qmd'],
     log: quiet,
   })
+  assert.equal(sync.refs.workBranchRef, 'refs/heads/main')
   const merged = await sync.headChanged(rNew)
   assert.equal(merged.status, 'merged', JSON.stringify(merged))
 
@@ -322,7 +322,6 @@ test('R_legacy -> R_new from a full-repo legacy shadow-mirror seed preserves all
     await git(checkout, ['push', 'tlda', `${rLegacyFullSeed}:refs/tlda/source/ch1`])
     await git(checkout, ['update-ref', 'refs/tlda/project/ch1', rLegacyFullSeed])
     await git(checkout, ['update-ref', 'refs/tlda/fetched/ch1', rLegacyFullSeed])
-    await git(checkout, ['checkout', '-qb', 'tlda/ch1'])
 
     // Incoming closure-only revision R_new (-p rLegacyFullSeed) with closure-only
     // B_new editing line-2 of chapters/ch1.qmd and deleting chapters/old-note.qmd.
@@ -362,6 +361,7 @@ test('R_legacy -> R_new from a full-repo legacy shadow-mirror seed preserves all
       documentRoots: ['chapters/ch1.qmd'],
       log: quiet,
     })
+    assert.equal(sync.refs.workBranchRef, 'refs/heads/main')
     const res = await sync.headChanged(rNew)
     assert.equal(res.status, mode === 'clean-advance' ? 'advanced' : 'merged', JSON.stringify(res))
 

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { lstat, realpath } from 'node:fs/promises'
 import { execFile, execFileSync } from 'node:child_process'
 import { basename, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -59,6 +60,28 @@ export function coursePrimaryWorktree(anyCheckout, { git = localGit } = {}) {
 /** The worktree that has the course's `main` checked out, or null. */
 export function courseMainWorktree(anyCheckout, { git = localGit } = {}) {
   return courseWorktrees(anyCheckout, git).main || null
+}
+
+// A plain subdirectory inherits the surrounding repository's Git answers.
+// Require all three identities before reusing or retiring an item's checkout.
+export async function existingBookItemWorktree({ project, sourceDir, common, branch, action }) {
+  const destination = await lstat(sourceDir).catch(error => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  if (!destination) return false
+  const label = `${project}: ${action} destination ${sourceDir}`
+  if (!destination.isDirectory()) throw new Error(`${label} already exists and is not an item worktree`)
+  const git = async (...args) => (await execFileAsync('git', ['-C', sourceDir, ...args])).stdout.trim()
+  const [root, actualCommon, actualBranch] = await Promise.all([
+    git('rev-parse', '--show-toplevel'),
+    git('rev-parse', '--path-format=absolute', '--git-common-dir'),
+    git('branch', '--show-current'),
+  ])
+  if (await realpath(root) !== await realpath(sourceDir) || actualCommon !== common || actualBranch !== branch) {
+    throw new Error(`${label} belongs to a different checkout or branch; it was preserved. Found root ${root}, Git directory ${actualCommon}, branch ${actualBranch || 'detached HEAD'}. Expected ${common} on ${branch}.`)
+  }
+  return true
 }
 
 /**
@@ -292,7 +315,7 @@ function enclosingCourse(dir) {
  * A course item lives in one place: `<course checkout>/_projects/<name>` on
  * branch `tlda/<name>`, which `tlda classroom new` creates. The course
  * checkout is the repository's primary worktree, the one that holds
- * `_projects/`; course `main` is usually checked out somewhere else. Linked from
+ * `_projects/` and normally stands on course `main`. Linked from
  * anywhere else in a course -- another item's checkout, a copy, a subdirectory,
  * the wrong branch -- it is a second copy nobody can tell from the first, and
  * its edits never reach the course (2026-11-14: homework projects linked from
