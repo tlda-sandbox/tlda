@@ -692,6 +692,83 @@ body.index-chat-phone-maximized #voice-hud {
   padding-left: 28px;
 }
 
+/* Foldable part rows inside multi-part books: match the book fold's quiet
+   grid alignment without adding heavy chrome. */
+.book-part-row--foldable .project-index-name {
+  padding-left: 20px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+
+.book-part-row--foldable .project-index-name > * {
+  grid-column: 2;
+}
+
+.book-part-row--foldable .project-index-name > .book-part-fold-button {
+  grid-column: 1;
+  grid-row: 1 / span 4;
+}
+
+.book-part-fold-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin: 0 2px 0 -8px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  opacity: var(--ui-tone-rest);
+  touch-action: manipulation;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+
+.book-part-fold-button:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
+  opacity: var(--ui-tone-full);
+}
+
+@media (hover: hover) {
+  .book-part-fold-button:hover {
+    opacity: var(--ui-tone-full);
+    background: rgba(127, 127, 127, 0.15);
+  }
+}
+
+@media (pointer: coarse) {
+  .book-part-fold-button {
+    width: 40px;
+    height: 40px;
+    margin-left: -10px;
+    font-size: 22px;
+  }
+}
+
+.book-part-row .project-index-name > a,
+.book-part-row .project-index-name > .picker-archived-name {
+  font-weight: 500;
+}
+
+.book-part-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.book-part-child-row .project-index-name {
+  padding-left: 48px;
+}
+
+.tl-theme__dark .book-part-fold-button {
+  color: var(--text);
+}
+
 .book-unlinked-row {
   cursor: default;
 }

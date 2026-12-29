@@ -43,6 +43,8 @@ import { fetchBookCollections, fetchDocConfig, fetchManifest, joinServedBase, ty
 import { requireProjectUpdate } from './projectUpdateResponse'
 import type { BookMember, DerivedCollectionMember } from './BookContext'
 import { resolveBookMembers } from './bookCollection'
+import { groupBookIndexMembers, toggleBookPart, visibleBookMembers } from './bookIndexParts'
+import { BookPartFoldButton } from './BookPartFoldButton'
 import { logAgeDateTicks, SpaceTimeDots, type ChangelogCommit } from './overlays/SpaceTimeDots'
 import { matchesProjectSearchText, parseProjectSearchQuery, type CommitCountFilter, type CreatedAgeFilter, type ProjectSearchQuery } from './projectSearch'
 import { useFleetTheme } from './hooks/useFleetTheme'
@@ -1142,6 +1144,9 @@ function DocumentPicker({
   // Every book starts folded, the primary one too: the index opens on the
   // book's row and the projects below it, and the reader unfolds the chapters.
   const [expandedBooks, setExpandedBooks] = useState<Set<string>>(() => new Set())
+  // Named parts inside a multi-part book also start folded until toggled or
+  // auto-expanded by an active search / tag filter.
+  const [expandedParts, setExpandedParts] = useState<Set<string>>(() => new Set())
   useEffect(() => {
     let active = true
     let pending = false
@@ -1362,12 +1367,16 @@ function DocumentPicker({
     })
   }
 
+  type BookPartRowMeta =
+    | { role: 'part-header'; partKey: string; childCount: number; expanded: boolean; foldable: boolean }
+    | { role: 'part-child'; partKey: string }
   type IndexRow =
     | { kind: 'project'; key: string; config: DocConfig }
-    | { kind: 'container'; owner: string; collection: BookCollection }
-    | { kind: 'child'; owner: string; key: string; config: DocConfig; memberTitle: string }
-    | { kind: 'completed'; owner: string; member: BookCollectionMember }
-    | { kind: 'unlinked'; owner: string; member: { name: string; title: string; item: string; state: string } }
+    | { kind: 'container'; owner: string; collection: BookCollection; expanded: boolean; partCount: number }
+    | { kind: 'child'; owner: string; key: string; config: DocConfig; memberTitle: string; partMeta?: BookPartRowMeta }
+    | { kind: 'completed'; owner: string; member: BookCollectionMember; partMeta?: BookPartRowMeta }
+    | { kind: 'unlinked'; owner: string; member: { name: string; title: string; item: string; state: string }; partMeta?: BookPartRowMeta }
+  const filtering = Boolean(search.trim()) || indexTags.active
   const directoryVisibleKeys = new Set(projectPickerRows(baseEntries.filter(([key]) => !groupedNames.includes(key)).map(([key]) => key), directoryParents,
     key => rowMatches(key, baseEntriesByKey[key])).map(row => row.project))
   const orderedRows: IndexRow[] = baseEntries.flatMap(([key, config]): IndexRow[] => {
@@ -1378,19 +1387,51 @@ function DocumentPicker({
     // from the index — a book is not a project and keeps no project row.
     const showContainer = !!collection && (containerMatches(collection) || directoryVisibleKeys.has(key))
     if (showContainer) {
-      rows.push({ kind: 'container', owner: key, collection })
-      if (expandedBooks.has(key) || indexTags.active) {
-        for (const member of collection.members) {
-          if (member.completed && unlinkedMatches(member)) {
-            rows.push({ kind: 'completed', owner: key, member })
+      const eligibleMembers = collection.members.filter(member => {
+        if (member.completed) return true
+        if (member.state === 'linked') {
+          if (!collection.primary && Object.hasOwn(directoryParents, member.name)) return false
+          return Boolean(baseEntriesByKey[member.name])
+        }
+        return true
+      })
+      const memberMatches = (member: BookCollectionMember) => {
+        if (member.completed) return unlinkedMatches(member)
+        if (member.state === 'linked') {
+          const childConfig = baseEntriesByKey[member.name]
+          return Boolean(childConfig) && rowMatches(member.name, childConfig, member.title)
+        }
+        return unlinkedMatches(member)
+      }
+      const { partCount } = groupBookIndexMembers(key, eligibleMembers)
+      const visibleMembers = (expandedBooks.has(key) || filtering)
+        ? visibleBookMembers(key, eligibleMembers, { expandedParts, filtering, matches: memberMatches })
+        : []
+      const bookExpanded = expandedBooks.has(key) || (filtering && visibleMembers.length > 0)
+      rows.push({ kind: 'container', owner: key, collection, expanded: bookExpanded, partCount })
+      if (bookExpanded) {
+        for (const item of visibleMembers) {
+          const { member } = item
+          const partMeta: BookPartRowMeta | undefined = item.role === 'part-header'
+            ? {
+                role: 'part-header',
+                partKey: item.partKey!,
+                childCount: item.childCount ?? 0,
+                expanded: Boolean(item.expanded),
+                foldable: Boolean(item.foldable),
+              }
+            : item.role === 'part-child'
+              ? { role: 'part-child', partKey: item.partKey! }
+              : undefined
+          if (member.completed) {
+            rows.push({ kind: 'completed', owner: key, member, partMeta })
           } else if (member.state === 'linked') {
-            if (!collection.primary && Object.hasOwn(directoryParents, member.name)) continue
             const childConfig = baseEntriesByKey[member.name]
-            if (childConfig && rowMatches(member.name, childConfig, member.title)) {
-              rows.push({ kind: 'child', owner: key, key: member.name, config: childConfig, memberTitle: member.title })
+            if (childConfig) {
+              rows.push({ kind: 'child', owner: key, key: member.name, config: childConfig, memberTitle: member.title, partMeta })
             }
-          } else if (unlinkedMatches(member)) {
-            rows.push({ kind: 'unlinked', owner: key, member })
+          } else {
+            rows.push({ kind: 'unlinked', owner: key, member, partMeta })
           }
         }
       }
@@ -1769,6 +1810,9 @@ function DocumentPicker({
       return next
     })
   }
+  const togglePart = (partKey: string) => {
+    setExpandedParts(prev => toggleBookPart(prev, partKey))
+  }
 
   const duplicateTitles = duplicateProjectTitles([
     ...projectChoices,
@@ -1788,7 +1832,25 @@ function DocumentPicker({
     } catch (error) { setBookItemErrors(previous => ({ ...previous, [key]: String(error) })) }
   }
 
-  const renderProjectRow = (key: string, config: DocConfig, reactKey: string, extraClass = '', displayName?: string, depth = 0) => {
+  const partRowClass = (partMeta?: BookPartRowMeta) => {
+    if (!partMeta) return ''
+    if (partMeta.role === 'part-child') return ' book-part-child-row'
+    return partMeta.foldable ? ' book-part-row book-part-row--foldable' : ' book-part-row'
+  }
+  const partCountText = (partMeta?: BookPartRowMeta) =>
+    partMeta?.role === 'part-header' && partMeta.childCount > 0
+      ? `${partMeta.childCount} ${partMeta.childCount === 1 ? 'item' : 'items'}`
+      : ''
+
+  const renderProjectRow = (
+    key: string,
+    config: DocConfig,
+    reactKey: string,
+    extraClass = '',
+    displayName?: string,
+    depth = 0,
+    partMeta?: BookPartRowMeta,
+  ) => {
     // A collection-derivation failure surfaces on its owner row unless the
     // server already reports the project broken — it is never hidden behind
     // a healthy sync state, and server breakage keeps its own message.
@@ -1803,10 +1865,13 @@ function DocumentPicker({
     const preview = dragPreview?.key === key ? dragPreview : null
     const changelog = changelogs[key]
     const hasPageEdits = changelog?.commits.some(commit => commit.changedPages.length > 0)
+    const labelText = pickerTitle(key, displayName || config.name || key)
+    const countLabel = partCountText(partMeta)
     return (
       <div
         key={reactKey}
-        className={`project-index-row${extraClass}${isBroken ? ' picker-row-broken' : ''}${isStarred ? ' project-index-row-starred' : ''}${preview ? ` is-swiping is-swiping-${preview.action}` : ''}`}
+        className={`project-index-row${extraClass}${partRowClass(partMeta)}${isBroken ? ' picker-row-broken' : ''}${isStarred ? ' project-index-row-starred' : ''}${preview ? ` is-swiping is-swiping-${preview.action}` : ''}`}
+        data-book-part-key={partMeta?.partKey}
         style={preview ? { transform: `translateX(${preview.dx}px)` } : undefined}
         onPointerDown={(e) => onRowPointerDown(key, false, e)}
         onPointerMove={(e) => onRowPointerMove(key, e)}
@@ -1821,9 +1886,20 @@ function DocumentPicker({
           // said quietly, never as a red row.
           title={health?.sync === 'unknown' ? `Sync state unknown: ${health.reason}` : undefined}
         >
+          {partMeta?.role === 'part-header' && partMeta.foldable && (
+            <BookPartFoldButton
+              partKey={partMeta.partKey}
+              partTitle={labelText}
+              expanded={partMeta.expanded}
+              onToggle={togglePart}
+            />
+          )}
           {isBroken && <span className="picker-health-dot" title={health.error || 'Sync error'} />}
-          <a href={`?project=${key}`} onClick={e => e.preventDefault()}>{pickerTitle(key, displayName || config.name || key)}</a>
-          <span className="picker-date">{relativeTime(meta[key]?.lastBuild || config.lastBuild)}{displayName && displayName !== key ? ` · ${key}` : ''}</span>
+          <a href={`?project=${key}`} onClick={e => e.preventDefault()}>{labelText}</a>
+          <span className="picker-date">
+            {countLabel && <span className="book-part-count">{countLabel} · </span>}
+            {relativeTime(meta[key]?.lastBuild || config.lastBuild)}{displayName && displayName !== key ? ` · ${key}` : ''}
+          </span>
           {tagState === 'ready' && indexTags.button(key)}
           {isBroken && <span className="picker-error-hint">{health.error?.substring(0, 60)}</span>}
         </div>
@@ -1895,8 +1971,7 @@ function DocumentPicker({
     )
   }
 
-  const renderContainerRow = (owner: string, collection: BookCollection, depth = 0) => {
-    const expanded = expandedBooks.has(owner)
+  const renderContainerRow = (owner: string, collection: BookCollection, depth = 0, expanded = expandedBooks.has(owner), partCount = 0) => {
     const displayTitle = collection.title || 'Untitled'
     // The container carries the errors the suppressed owner row used to: a
     // collection that could not be derived, or an owner the server reports
@@ -1926,7 +2001,10 @@ function DocumentPicker({
           >{expanded ? '▾' : '▸'}</button>
           {isBroken && <span className="picker-health-dot" title={health.error || 'Sync error'} />}
           <a href={`?project=${owner}`} onClick={e => e.preventDefault()}>{pickerTitle(owner, displayTitle)}</a>
-          <span className="picker-date">{collection.members.length} chapters · {owner}</span>
+          <span className="picker-date">
+            {partCount > 0 ? `${partCount} ${partCount === 1 ? 'part' : 'parts'} · ` : ''}
+            {collection.members.length} chapters · {owner}
+          </span>
           {tagState === 'ready' && indexTags.button(owner)}
           {!collection.title && (
             <span className="picker-date">No book title declared</span>
@@ -1940,39 +2018,75 @@ function DocumentPicker({
     )
   }
 
-  const renderUnlinkedRow = (owner: string, member: { name: string; title: string; state: string }) => (
-    <div
-      key={`book:${owner}:${member.name}`}
-      className="project-index-row book-child-row book-unlinked-row"
-      title={member.state === 'no-project'
-        ? `${member.name}: the manifest names it, but no such project exists`
-        : member.state === 'unbound'
-          ? `${member.name}: a project by that name binds this manifest item, but no live checkout is bound to it`
-          : `${member.name}: a project by that name exists, but it is not bound to this manifest item`}
-    >
-      <div className="project-index-name">
-        <span className="picker-health-dot" title="Unlinked chapter" />
-        <span className="picker-archived-name">{pickerTitle(member.name, member.title)}</span>
-        <span className="picker-date">{member.state === 'no-project' ? 'No project' : member.state === 'unbound' ? 'Not bound' : 'Root mismatch'}</span>
+  const renderUnlinkedRow = (owner: string, member: { name: string; title: string; state: string }, partMeta?: BookPartRowMeta) => {
+    const labelText = pickerTitle(member.name, member.title)
+    const countLabel = partCountText(partMeta)
+    return (
+      <div
+        key={`book:${owner}:${member.name}`}
+        className={`project-index-row book-child-row book-unlinked-row${partRowClass(partMeta)}`}
+        data-book-part-key={partMeta?.partKey}
+        title={member.state === 'no-project'
+          ? `${member.name}: the manifest names it, but no such project exists`
+          : member.state === 'unbound'
+            ? `${member.name}: a project by that name binds this manifest item, but no live checkout is bound to it`
+            : `${member.name}: a project by that name exists, but it is not bound to this manifest item`}
+      >
+        <div className="project-index-name">
+          {partMeta?.role === 'part-header' && partMeta.foldable && (
+            <BookPartFoldButton
+              partKey={partMeta.partKey}
+              partTitle={labelText}
+              expanded={partMeta.expanded}
+              onToggle={togglePart}
+            />
+          )}
+          <span className="picker-health-dot" title="Unlinked chapter" />
+          <span className="picker-archived-name">{labelText}</span>
+          <span className="picker-date">
+            {countLabel && <span className="book-part-count">{countLabel} · </span>}
+            {member.state === 'no-project' ? 'No project' : member.state === 'unbound' ? 'Not bound' : 'Root mismatch'}
+          </span>
+        </div>
+        <div className="project-index-agents" />
+        <div className="project-index-history" />
+        <div className="project-row-actions" />
       </div>
-      <div className="project-index-agents" />
-      <div className="project-index-history" />
-      <div className="project-row-actions" />
-    </div>
-  )
+    )
+  }
 
-  const renderCompletedRow = (owner: string, member: BookCollectionMember) => (
-    <div key={`book:${owner}:${member.name}`} className="project-index-row book-child-row book-completed-row">
-      <div className="project-index-name">
-        <a href={`?project=${encodeURIComponent(member.name)}`} onClick={event => { event.preventDefault(); void openCompletedBookItem(member.name) }}>{pickerTitle(member.name, member.title)}</a>
-        <span className="picker-date">Completed · Read</span>
-        {bookItemErrors[member.name] && <span className="picker-error-hint" role="alert">{bookItemErrors[member.name]}</span>}
+  const renderCompletedRow = (owner: string, member: BookCollectionMember, partMeta?: BookPartRowMeta) => {
+    const labelText = pickerTitle(member.name, member.title)
+    const countLabel = partCountText(partMeta)
+    return (
+      <div
+        key={`book:${owner}:${member.name}`}
+        className={`project-index-row book-child-row book-completed-row${partRowClass(partMeta)}`}
+        data-book-part-key={partMeta?.partKey}
+        onClick={() => void openCompletedBookItem(member.name)}
+      >
+        <div className="project-index-name">
+          {partMeta?.role === 'part-header' && partMeta.foldable && (
+            <BookPartFoldButton
+              partKey={partMeta.partKey}
+              partTitle={labelText}
+              expanded={partMeta.expanded}
+              onToggle={togglePart}
+            />
+          )}
+          <a href={`?project=${encodeURIComponent(member.name)}`} onClick={event => { event.preventDefault(); event.stopPropagation(); void openCompletedBookItem(member.name) }}>{labelText}</a>
+          <span className="picker-date">
+            {countLabel && <span className="book-part-count">{countLabel} · </span>}
+            Completed · Read
+          </span>
+          {bookItemErrors[member.name] && <span className="picker-error-hint" role="alert">{bookItemErrors[member.name]}</span>}
+        </div>
+        <div className="project-index-agents" />
+        <div className="project-index-history" />
+        <div className="project-row-actions" />
       </div>
-      <div className="project-index-agents" />
-      <div className="project-index-history" />
-      <div className="project-row-actions" />
-    </div>
-  )
+    )
+  }
 
   return (
     <div className={`PickerScreen${isDark ? ' tl-theme__dark' : ''}`} style={{ fontSize }}>
@@ -2073,10 +2187,10 @@ function DocumentPicker({
           <div className="project-index-rows">
             {renderedRows.map(row => {
               if (row.kind === 'project' && associationOnlyKeys.has(row.key)) return renderAssociationRow(row.key, row.depth)
-              if (row.kind === 'container') return renderContainerRow(row.owner, row.collection, row.depth)
-              if (row.kind === 'unlinked') return renderUnlinkedRow(row.owner, row.member)
-              if (row.kind === 'completed') return renderCompletedRow(row.owner, row.member)
-              if (row.kind === 'child') return renderProjectRow(row.key, row.config, `book:${row.owner}:${row.key}`, ' book-child-row', row.memberTitle)
+              if (row.kind === 'container') return renderContainerRow(row.owner, row.collection, row.depth, row.expanded, row.partCount)
+              if (row.kind === 'unlinked') return renderUnlinkedRow(row.owner, row.member, row.partMeta)
+              if (row.kind === 'completed') return renderCompletedRow(row.owner, row.member, row.partMeta)
+              if (row.kind === 'child') return renderProjectRow(row.key, row.config, `book:${row.owner}:${row.key}`, ' book-child-row', row.memberTitle, 0, row.partMeta)
               return renderProjectRow(row.key, row.config, row.key, '', undefined, row.depth)
             })}
           </div>
