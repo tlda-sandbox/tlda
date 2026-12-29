@@ -23,7 +23,7 @@ writeFileSync(join(dir, 'server.yaml'), JSON.stringify({ tokenGating: true, toke
 process.env.TLDA_TOKEN_AGENT = 'thread-task-admission-control'
 const { __setFleetTransportForTest, handleFleetTool } = await import('./fleet-tools.mjs')
 const { FleetStore } = await import('../server/lib/fleet-store.mjs')
-const { appendTaskLifecycle } = await import('../server/lib/task-lifecycle.mjs')
+const { appendTaskLifecycle, transferTaskLifecycle } = await import('../server/lib/task-lifecycle.mjs')
 const { normalizeTaskThreadCursor } = await import('../shared/task-thread-page.mjs')
 const { fleetSearchLimit } = await import('../shared/fleet-search-limits.mjs')
 const { documentProjectFilter, documentResultFilter, resultKindFilter } = await import('../shared/fleet-search-query.mjs')
@@ -38,7 +38,7 @@ const end = source.indexOf('  const previewForWake = ', start)
 assert.ok(start > 0 && end > start)
 const dispatchSearch = new (Object.getPrototypeOf(async function () {}).constructor)(
   'type', 'msg', 'fleetSearchStore', 'reply', 'error', 'stampNames', 'randomUUID', 'normalizeTaskThreadCursor', 'fleetSearchLimit',
-  'documentProjectFilter', 'documentResultFilter', 'resultKindFilter', source.slice(start, end),
+  'documentProjectFilter', 'documentResultFilter', 'resultKindFilter', 'recordSlowFleetSearch', source.slice(start, end),
 )
 
 async function setup(t) {
@@ -88,7 +88,7 @@ async function setup(t) {
         await dispatchSearch('fleet-search', payload, store,
           value => { result = value }, message => { throw new Error(message) },
           async rows => rows, randomUUID, normalizeTaskThreadCursor, fleetSearchLimit,
-          documentProjectFilter, documentResultFilter, resultKindFilter)
+          documentProjectFilter, documentResultFilter, resultKindFilter, () => {})
         return result
       }
       throw new Error(`unexpected operation ${operation}`)
@@ -230,6 +230,58 @@ test('task since includes its boundary and until excludes its boundary', async t
 })
 
 const briefNextOf = result => JSON.parse(/thread\((\{[^\n]*"brief_offset"[^\n]*\})\)/.exec(textOf(result))?.[1] || 'null')
+
+test('latest handoff excludes old events and its own delegation even across a one-row page', async t => {
+  const f = await setup(t)
+  const task = f.store.getTask(f.taskA)
+  const { event } = await transferTaskLifecycle({
+    fleetStore: f.store, task, fromAgentId: task.agent, toAgentId: 'fleet:reader',
+    handoff: true, delegatedAt: f.at(10), message: 'Current instructions',
+    eventMetadata: { handoff: true, message: 'Current instructions' },
+  })
+  // The event is written later than the heading. A lower-id row at the
+  // identical event timestamp must not leak through the inclusive since bound.
+  f.store.db.prepare('UPDATE events SET timestamp = ? WHERE id IN (?, ?)').run(f.at(11), f.current.id, event.id)
+  const args = { task_id: task.id, page_size: 1 }
+  const empty = await handleFleetTool('thread', args)
+  assert.match(textOf(empty), /Current instructions/)
+  assert.deepEqual(idsOf(empty), [], textOf(empty))
+  assert.match(textOf(empty), /1 earlier section omitted \(0 handovers\)/)
+  const later = await f.store.share({ type: 'report', taskId: task.id, from: 'fleet:reader', text: 'newer', timestamp: f.at(11) })
+  const last = await f.store.share({ type: 'report', taskId: task.id, from: 'fleet:reader', text: 'last', timestamp: f.at(12) })
+  const first = await handleFleetTool('thread', args)
+  assert.deepEqual(idsOf(first), [later.id], textOf(first))
+  const next = await handleFleetTool('thread', nextOf(first))
+  assert.deepEqual(idsOf(next), [last.id])
+  assert.doesNotMatch(textOf(next), /Current instructions|earlier section/)
+  for (const options of [briefNextOf(first), { since: f.at(0) }, { until: f.at(13) }, { types: [] }]) {
+    const history = await handleFleetTool('thread', { task_id: task.id, ...options })
+    assert.match(textOf(history), /## Current brief\n\nrequested task/)
+    assert.ok(idsOf(history).includes(f.initial.id))
+    assert.doesNotMatch(textOf(history), /earlier section/)
+  }
+})
+
+test('a long latest handoff pages in UTF-8 without switching back to old history', async t => {
+  const f = await setup(t)
+  const task = f.store.getTask(f.taskA)
+  const { task: moved } = await transferTaskLifecycle({
+    fleetStore: f.store, task, fromAgentId: task.agent, toAgentId: 'fleet:reader',
+    handoff: true, message: '🦆漢é'.repeat(6000), eventMetadata: { handoff: true },
+  })
+  let args = { task_id: task.id }
+  let joined = ''
+  for (let i = 0; args; i++) {
+    assert.ok(i < 4)
+    const page = textOf(await handleFleetTool('thread', args))
+    assert.ok(Buffer.byteLength(page) <= 25000)
+    assert.doesNotMatch(page, /�|requested task|delegate#|previous-owner/)
+    joined += page.split(/## Current brief[^\n]*\n\n/)[1].split(/\n\n(?:\[Current brief: bytes|1 earlier section)/)[0]
+    args = JSON.parse(/thread\((\{[^\n]*"handoff_offset"[^\n]*\})\)/.exec(page)?.[1] || 'null')
+    if (!args) assert.match(page, /"brief_offset":0/)
+  }
+  assert.equal(joined, moved.message.slice(moved.message.indexOf('### Handed off')))
+})
 
 // Reads every page of a long brief, returning the pages and the brief text
 // they carry, joined.

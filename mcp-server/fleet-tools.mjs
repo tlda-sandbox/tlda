@@ -36,6 +36,7 @@ import { canonicalEventReference, parseCanonicalEventReference } from '../shared
 import { chatCardMarkdown } from '../src/fleet/chat-card-markdown.mjs';
 import { eventBodyMarkdown } from '../src/fleet/thread-markdown.mjs';
 import { formatTaskThreadPage, normalizeTaskThreadCursor } from '../shared/task-thread-page.mjs';
+import { latestTaskHandoff } from '../shared/task-brief.mjs';
 import { MAX_THREAD_PAGE_SIZE } from '../shared/fleet-search-limits.mjs';
 
 // What a thread read is FOR, when the caller did not say otherwise.
@@ -2541,8 +2542,9 @@ export function getFleetTools() {
         properties: {
           agent: { type: 'string', description: 'The other party — name, friendly name, or fleet: id. Returns the conversation between you and them: everything either of you said to the other, both directions (shorthand for filter="me <> <agent>"). Try this first; it is what you want unless you specifically want someone else\'s wider traffic. Required unless task_id or filter is given.' },
           filter: { type: 'string', description: 'Explicit unified message filter, for reads that are NOT between you and one other agent. What the shapes mean: "me <> skip" is the conversation between you and Skip, which is what agent: "skip" already gives you; "from:skip" is Skip talking to EVERYONE, most of it to other agents and not to you; "skip <> tabby" is someone else\'s two-party conversation; "from:(chief | tabby) & type:chat" combines terms. If what you want is what someone said to you, use agent instead.' },
-          task_id: { type: 'string', description: 'Task ID — reads the current brief on the first page, then recorded task events oldest first across ownership transfers. Task bounds are since inclusive and until exclusive. Scope confirmation is a receiver-version handshake, not proof about individual rows. The brief and events share the 25,000-byte text budget; a longer brief pages with brief_offset, and the events start on the page where it ends.' },
-          brief_offset: { type: 'integer', minimum: 0, description: 'Task-only: continue reading a long brief from this UTF-8 byte offset. Pass the value a thread page gave, with the same task, bounds and environment.' },
+          task_id: { type: 'string', description: 'Task ID — reads the latest handoff and later additions and events by default. Without a handoff, or with brief_offset, since, until or types, reads the full brief and requested history oldest first. Task bounds are since inclusive and until exclusive. Scope confirmation is a receiver-version handshake, not proof about individual rows. Brief and events share the 25,000-byte text budget. Events start where the brief ends.' },
+          brief_offset: { type: 'integer', minimum: 0, description: 'Task-only: 0 opens the full brief and history from the beginning. Continue with the UTF-8 byte offset a thread page gave, with the same task, bounds and environment.' },
+          handoff_offset: { type: 'integer', minimum: 0, description: 'Task-only: continue a long latest handoff from the UTF-8 byte offset a thread page gave.' },
           cursor: { type: 'object', description: 'Task-only continuation returned by thread. Pass it unchanged with the same task, bounds, types, limit and environment; it advances after timestamp plus event id and suppresses the already-shown current brief.', properties: { timestamp: { type: 'string', format: 'date-time' }, id: { type: 'integer', minimum: 1 } }, required: ['timestamp', 'id'], additionalProperties: false },
           message_id: { type: ['number', 'string'], description: 'Read ONE message by the id the system already gave you — the number in inbox()\'s `id:2923649`, the id chat() returns, the id approval_id and amend_id take. Accepts the bare number or its canonical form ("chat#2923649"). Use it whenever you have an id and want the message it names; the other arguments read conversations, this one dereferences a single id.' },
           hydrate: { type: 'boolean', description: 'Deliver attached images as image content alongside the text (default false — history reads describe images without loading pixels). A single message_id read hydrates by default.' },
@@ -6331,13 +6333,19 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
     // about the caller and X and not about X's history.
     let pairName = null;
 
-    let resolvedSince, resolvedUntil, taskCursor;
+    let resolvedSince, resolvedUntil, taskCursor, handoff;
     try {
       taskCursor = normalizeTaskThreadCursor(args.cursor);
       if (taskCursor && (!args.task_id || args.message_id)) throw new Error('A task continuation cursor requires task_id only.');
       if (args.brief_offset !== undefined) {
         if (!Number.isSafeInteger(args.brief_offset) || args.brief_offset < 0) throw new Error('brief_offset must be a non-negative integer byte offset.');
         if (!args.task_id || args.message_id || args.cursor) throw new Error('brief_offset requires task_id, without cursor or message_id.');
+      }
+      if (isTaskRead && !taskCursor && args.brief_offset === undefined && args.since === undefined && args.until === undefined && args.types === undefined) {
+        handoff = latestTaskHandoff(task, activeEnvName());
+      }
+      if (args.handoff_offset !== undefined && (!handoff || !Number.isSafeInteger(args.handoff_offset) || args.handoff_offset < 0)) {
+        throw new Error('handoff_offset requires a non-negative byte offset and a task with a handoff, without history filters or other continuations.');
       }
       resolvedSince = parseTimestamp(args.since);
       resolvedUntil = parseTimestamp(args.until);
@@ -6419,6 +6427,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       + `Requested page_size ${pageSize}, since ${resolvedSince || '(unbounded)'}, until ${resolvedUntil || '(unbounded)'}. No query result was received.`,
     );
 
+    const byTimeAndId = (a, b) => (a.timestamp ?? '').localeCompare(b.timestamp ?? '') || (isTaskRead ? a.id - b.id : 0);
     const fetchEventsForTask = async (taskId) => {
       // Fetch one extra row so we can detect "there's more" without a COUNT.
       const params = {
@@ -6430,7 +6439,8 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         eventOnly: true,
         limit: pageSize + 1,
       };
-      if (resolvedSince) params.since = resolvedSince;
+      if (handoff) params.since = handoff.at;
+      else if (resolvedSince) params.since = resolvedSince;
       if (resolvedUntil) params.before = resolvedUntil;
       applyThreadTypeFilter(params, args.types);
       const data = await mcpFleetTransport.ephemeral('fleet-search', params, { makeDeadlineError: threadReadDeadlineError });
@@ -6439,9 +6449,17 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       // never render its global history as though it confirmed this task scope.
       if (data?.task_id !== taskId) throw new Error(`Task history scope was not confirmed: requested ${taskId}, server response task_id ${JSON.stringify(data?.task_id ?? null)}.`);
       if (taskCursor && JSON.stringify(data.task_cursor) !== JSON.stringify(taskCursor)) throw new Error('The receiving server did not confirm support for the task continuation cursor.');
-      for (const e of (data.results || []).filter(r => r.source === 'fleet')) {
-        filtered.push(toThreadMessage(e));
+      const events = (data.results || []).filter(r => r.source === 'fleet');
+      // The delegate event is written after the brief's At timestamp. Use its
+      // actual position, including the id tie-breaker, to skip the duplicate.
+      const boundary = handoff ? events.sort(byTimeAndId).findLastIndex(e => e.type === 'delegate' && parseEventMetadata(e.metadata).handoff) : -1;
+      if (boundary >= 0 && events.length === params.limit) {
+        // Refill a full page so skipping the handoff cannot lose a continuation.
+        const { timestamp, id } = events[boundary];
+        taskCursor = { timestamp, id };
+        return fetchEventsForTask(taskId);
       }
+      for (const e of events.slice(boundary + 1)) filtered.push(toThreadMessage(e));
     };
 
     const fetchEventsForFilter = async (filterExpression) => {
@@ -6609,7 +6627,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
     }
 
     // Sort by time and deduplicate (server already filters by since/until)
-    filtered.sort((a, b) => (a.timestamp ?? '').localeCompare(b.timestamp ?? '') || (isTaskRead ? a.id - b.id : 0));
+    filtered.sort(byTimeAndId);
     const seen = new Set();
     filtered = filtered.filter(m => {
       const key = m.id != null ? `id:${m.id}` : `${m.timestamp}|${m.from}|${m.type || ''}|${(m.text ?? '')}`;
@@ -6631,7 +6649,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
     }
 
     if (filtered.length === 0) {
-      if (isTaskRead) return { content: [{ type: 'text', text: formatTaskThreadPage({ task, args, rows: [], env: activeEnvName(), since: resolvedSince, until: resolvedUntil, budget: taskBudget }) }] };
+      if (isTaskRead) return { content: [{ type: 'text', text: formatTaskThreadPage({ task, args, rows: [], env: activeEnvName(), since: resolvedSince, until: resolvedUntil, handoff, budget: taskBudget }) }] };
       // Same rule as search: a name nothing answers to must not read as an
       // empty history.
       if (threadUnresolvedNames.length) {
@@ -6995,7 +7013,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       context.threadPage.entries.at(-1)?.images.push(...threadImageBlocks);
     }
     const text = isTaskRead
-      ? formatTaskThreadPage({ task, args, rows: taskRows, overflow, env: activeEnvName(), since: resolvedSince, until: resolvedUntil, imageNote: hydrateNote, budget: taskBudget })
+      ? formatTaskThreadPage({ task, args, rows: taskRows, overflow, env: activeEnvName(), since: resolvedSince, until: resolvedUntil, handoff, imageNote: hydrateNote, budget: taskBudget })
       : `${header}${provenanceNote}\n\n${lines.join(SEP)}${tail}${hydrateNote}`;
     const content = [{ type: 'text', text }];
     if (hydratesMcpImages) {

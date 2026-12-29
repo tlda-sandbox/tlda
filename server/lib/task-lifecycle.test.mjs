@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { isMarkedLine, NOTIFICATION_MARKER } from '../../shared/terminal-system-markers.mjs'
+import { inboxTaskBriefs } from '../../shared/task-brief.mjs'
 import { appendDelegationMessage, appendTaskLifecycle, appendTaskMessage, canAppendTask, canReportTask, completeTaskLifecycle, transferTaskLifecycle } from './task-lifecycle.mjs'
 
 const task = (id, agent, delegatedBy, delegatedAt) => ({
@@ -66,6 +67,19 @@ test('appends existing-task delegation text without replacing the original brief
   assert.match(message, /From: worker/)
   assert.match(message, /Continue with the remaining verification\./)
   assert.ok(message.indexOf('Original assignment text.') < message.indexOf('Continue with the remaining verification.'))
+})
+
+test('the first handoff hides the original assignment, ordinary transfer and marked follow-up', () => {
+  const row = { id: 'task', description: 'Original assignment' }
+  row.message = appendDelegationMessage(row, { toAgentId: 'next', message: 'Transfer' })
+  row.message = appendTaskMessage(row, { fromAgentId: 'next', message: 'Old detail', operationId: 'one' })
+  assert.equal(inboxTaskBriefs(row, []).task.message, row.message)
+  row.message = appendDelegationMessage(row, { toAgentId: 'reader', handoff: true, message: 'Current detail' })
+  const visible = inboxTaskBriefs(row, [])
+  assert.equal(visible.task, visible.tasks[0])
+  assert.match(visible.task.message, /^### Handed off to reader\n\nAt: .*\n\nCurrent detail\n\n3 earlier sections omitted/)
+  assert.doesNotMatch(visible.task.message, /Old detail|Transfer|Original assignment/)
+  assert.match(row.message, /^Original assignment/)
 })
 
 test('appends a follow-up without transferring ownership', () => {

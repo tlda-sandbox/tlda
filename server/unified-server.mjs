@@ -50,6 +50,7 @@ import { launchMetadataDiffPatch, preserveRecordedLaunchMetadata } from './lib/a
 import { createSyncWarningNotices, daemonWarningDetails } from './lib/sync-warning-notices.mjs'
 import { createFigureProseMemory, figureProseChangesInShadow } from './lib/figure-prose-lint.mjs'
 import { normalizeTaskThreadCursor } from '../shared/task-thread-page.mjs'
+import { inboxTaskBriefs } from '../shared/task-brief.mjs'
 import { fleetSearchLimit } from '../shared/fleet-search-limits.mjs'
 import { GUIDANCE_PROJECT } from '../shared/guidance-project.mjs'
 import { agentRowToSend, changedDaemonCapabilities, createOutageRowLedger, createRoutedDaemonKeys, daemonCapabilityEntries, seedAgentKeys, sendDaemonCapabilities } from './lib/agent-broadcast-key.mjs'
@@ -12118,8 +12119,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       : null
     reply({
       inbox_view: view,
-      task,
-      tasks: tasks.length ? tasks : (task ? [task] : []),
+      ...inboxTaskBriefs(task, tasks, getActiveEnvName()),
       messages: await addInboxGuidance(messages, agentId, msg.peek === true),
       counts: {
         tasks: taskCount,

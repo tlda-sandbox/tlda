@@ -20,7 +20,7 @@ function utf8Prefix(text, limit) {
   return encoded.subarray(0, end).toString('utf8')
 }
 
-export function formatTaskThreadPage({ task, args, rows, overflow = false, env, since, until,
+export function formatTaskThreadPage({ task, args, rows, overflow = false, env, since, until, handoff,
   emptyMessage = 'No messages found for the given criteria.', imageNote = '', budget = 25000 }) {
   const options = { task_id: task.id, env }
   for (const key of ['types', 'page_size', 'limit', 'project', 'hydrate', 'include_delegations']) {
@@ -37,19 +37,21 @@ export function formatTaskThreadPage({ task, args, rows, overflow = false, env, 
   if (!args.cursor) {
     // A brief longer than one page pages by byte offset, like the events after
     // it; the events start on the page where the brief ends.
-    const brief = Buffer.from(task.message || task.description || '(No stored brief.)', 'utf8')
-    const from = args.brief_offset ?? 0
+    const brief = Buffer.from(handoff?.message || task.message || task.description || '(No stored brief.)', 'utf8')
+    const offset = handoff ? 'handoff_offset' : 'brief_offset'
+    const from = args[offset] ?? 0
     if (from > brief.length || (from < brief.length && (brief[from] & 0xc0) === 0x80)) {
-      throw new Error(`brief_offset ${from} is not a character boundary of this task's ${brief.length}-byte brief; pass the offset a thread page gave.`)
+      throw new Error(`${offset} ${from} is not a character boundary of this task's ${brief.length}-byte brief; pass the offset a thread page gave.`)
     }
     const rest = brief.subarray(from).toString('utf8')
     const title = from ? `## Current brief, from byte ${from} of ${brief.length}\n\n` : '## Current brief\n\n'
-    const whole = from && !rest ? '' : `${title}${rest}\n\n`
+    const note = handoff ? `${handoff.note}\n\n` : ''
+    const whole = (from && !rest ? '' : `${title}${rest}\n\n`) + note
     // Room left for at least the first event once the brief is shown.
     const eventRoom = 4000
     if (bytes(top + whole + eventsHeading) + eventRoom > budget) {
       const footer = end => `\n\n[Current brief: bytes ${from}–${end} of ${brief.length} shown.] `
-        + `Continue with \`thread(${JSON.stringify({ ...options, brief_offset: end })})\`; the task's recorded events follow the end of the brief.`
+        + `Continue with \`thread(${JSON.stringify({ ...options, [offset]: end })})\`; the task's recorded events follow the end of the brief.`
       const room = budget - bytes(top + title + footer(brief.length))
       const chunk = utf8Prefix(rest, room)
       return top + title + chunk + footer(from + bytes(chunk))

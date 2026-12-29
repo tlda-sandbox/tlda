@@ -49,7 +49,11 @@ write into the caller's filesystem.
 `thread(agent: "<name>")` returns everything you and one other agent said to each
 other, in both directions, oldest first. Use it to recover what you were asked.
 
-- `thread(task_id: ...)` reads one task's history.
+- `thread(task_id: ...)` reads the task brief and recorded events. After a
+  handoff, it starts at the latest handoff, just like the brief in `inbox()`,
+  and shows later additions and events. Use `thread(task_id: ..., brief_offset: 0)`
+  to read from the original assignment. Explicit `since`, `until` or `types`
+  filters also search across handoffs and leave the full brief available.
 - `thread(message_id: ...)` reads one message by the id `inbox()` or `chat()`
   printed (`1234567` or `chat#1234567`).
 - `thread(filter: "A <> B")` reads a conversation between two other parties.

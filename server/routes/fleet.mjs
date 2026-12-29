@@ -26,7 +26,8 @@ import { bookPickerParents } from '../../shared/project-picker.mjs'
 import { shadowRepoDir } from '../lib/shadow-repo.mjs'
 import { messageNamesPath, readCurrentMessageEvent, readHumanMessagePath, readSharedDocumentThroughOwner } from '../lib/document-association-sources.mjs'
 import { fileWindow, parseCommitReference, resolveCommitReference } from '../lib/chat-reference-lookup.mjs'
-import { DEFAULT_PORT, loadServerConfig, resolveConfig } from '../../shared/config.mjs'
+import { DEFAULT_PORT, getActiveEnvName, loadServerConfig, resolveConfig } from '../../shared/config.mjs'
+import { inboxTaskBriefs } from '../../shared/task-brief.mjs'
 import { parseFilter, evalExpr, labelsForAgent } from '../../shared/fleet-labels.mjs'
 import { fleetRosterCategory } from '../../shared/fleet-runtime-status.mjs'
 import { resolveSpawnMachine } from '../lib/spawn-routing.mjs'
@@ -713,8 +714,7 @@ export function createFleetRouter({ fleetStore, addInboxGuidance = messages => m
     const messageCount = await fleetStore?.getInboxDeliveryCount?.(agentId) ?? messages.length
     res.json({
       inbox_view: view,
-      task,
-      tasks: tasks.length ? tasks : (task ? [task] : []),
+      ...inboxTaskBriefs(task, tasks, getActiveEnvName()),
       messages: await addInboxGuidance(messages, agentId, req.query.peek === 'true' || req.query.peek === '1'),
       counts: {
         tasks: taskCount,
