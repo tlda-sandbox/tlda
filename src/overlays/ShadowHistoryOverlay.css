@@ -9,8 +9,8 @@
   transform: translateX(-50%);
   z-index: 500;
 
-  width: 560px;
-  max-width: 90vw;
+  width: min(820px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
   pointer-events: all;
   user-select: none;
 
@@ -24,19 +24,13 @@
 .shadow-scrubber-container.active {
   opacity: 0.85;
 }
-@media (max-width: 720px) {
-  /* Stay clear of the bottom-left corner pills row on phones and narrow tablets. */
-  .shadow-scrubber-container {
-    bottom: calc(96px + env(safe-area-inset-bottom));
-  }
-}
 
 /* The scrubber bar itself */
 .shadow-scrubber-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 7px;
   padding: 6px 10px;
   border-radius: 10px;
 
@@ -134,8 +128,8 @@
 /* Multi-dot timeline track: one dot per open Version column. */
 .shadow-track {
   position: relative;
-  flex: 1;
-  min-width: 120px;
+  flex: 1 1 110px;
+  min-width: 110px;
   height: 22px;
   display: flex;
   align-items: center;
@@ -202,7 +196,7 @@
 /* Label area — fixed width prevents layout shift */
 .shadow-scrubber-label {
   flex: none;
-  width: 120px;
+  width: 112px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -461,26 +455,52 @@ button.shadow-scrubber-label:not(:disabled) {
 }
 
 /* Source-revision picker — the scrubber's own type and spacing, so it reads as
-   part of the control rather than a second one bolted beside it. */
+   part of the control rather than a second one bolted beside it. appearance: none
+   + color-scheme: dark prevent WebKit/iOS from painting a white native pill
+   behind light slate text. */
 .shadow-scrubber-source-revision {
   flex: none;
-  max-width: 170px;
+  -webkit-appearance: none;
+  appearance: none;
+  color-scheme: dark;
+  max-width: 140px;
+  height: 22px;
+  line-height: 18px;
   border: none;
-  background: rgba(148, 163, 184, 0.15);
-  color: inherit;
+  background-color: rgba(148, 163, 184, 0.18);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2.5 3.75 5 6.25l2.5-2.5' fill='none' stroke='%23cbd5e1' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  color: rgba(226, 232, 240, 0.9);
   font: inherit;
   font-size: 11px;
-  padding: 2px 5px;
+  padding: 2px 20px 2px 7px;
   border-radius: 4px;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background-color 0.15s;
 }
-@media (max-width: 480px) {
-  /* Beside the version label, rather than on a row of its own. */
-  .shadow-scrubber-source-revision { max-width: 120px; }
+.shadow-scrubber-source-revision option {
+  background: #0f172a;
+  color: #e2e8f0;
+}
+@media (max-width: 720px) {
+  /* Stay clear of the stacked bottom-left corner pills (build status, column
+     toggles, and jump controls reach ~124px above the bottom safe area). */
+  .shadow-scrubber-container {
+    bottom: calc(138px + env(safe-area-inset-bottom));
+  }
+  .shadow-scrubber-bar {
+    gap: 5px 6px;
+    padding: 5px 8px;
+  }
+  .shadow-scrubber-label {
+    width: auto;
+    max-width: 112px;
+  }
+  .shadow-scrubber-source-revision { max-width: 124px; }
 }
 .shadow-scrubber-source-revision:hover:not(:disabled) {
-  background: rgba(148, 163, 184, 0.28);
+  background-color: rgba(148, 163, 184, 0.3);
 }
 .shadow-scrubber-source-revision:disabled {
   opacity: 0.45;
