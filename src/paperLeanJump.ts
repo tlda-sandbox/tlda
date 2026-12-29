@@ -3,7 +3,7 @@ import { beginJump } from './canvasJump'
 import { paperLeanAnchor } from '../shared/paper-lean-anchor.mjs'
 import { describeHtmlIframeLayout, htmlIframeElements, whenHtmlIframeLoaded } from './htmlIframeRegistry'
 import { ANCHOR_RESOLVE_TIMEOUT_MS } from './html-page-navigation-helpers'
-import { getPaperLeanPlacement, getPaperLeanSections, isPaperLeanHidden, subscribePaperLeanVisibility } from './paperLeanVisibility'
+import { activatePaperLeanForEditor, getPaperLeanPlacement, getPaperLeanSections, isPaperLeanHidden, subscribePaperLeanVisibility } from './paperLeanVisibility'
 import type { SvgPage } from './loaders/types'
 import type { LeanCheck, ReadingEntry } from './leanReading'
 import { isLeanVerificationDocView } from './shapes/docViewTarget'
@@ -280,6 +280,7 @@ export async function paperLeanEntryBounds(
 
 function canJumpToLean(editor: Editor, onError?: (message: string) => void) {
   if (!isPaperLeanHidden(editor)) return true
+  if (activatePaperLeanForEditor(editor)) return true
   onError?.('The Paper ⇄ Lean column is hidden.')
   return false
 }

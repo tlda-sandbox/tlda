@@ -201,36 +201,130 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
     const problems = await beside()
     return problems.length ? problems : drags()
   })
-  await step('two columns can show the same version, switch modes, and close independently', async () => {
+  await step('columns stack in a lane, detach side by side, keep Edits on the canvas, and give each version a slider dot', async () => {
     await open(`&history=${hash}`)
     const problems = await beside()
     if (problems.length) return problems
-    const modes = page.locator('.shadow-column-modes')
-    const tabs = page.locator('.shadow-column-tab')
     const state = () => page.evaluate(() => {
       const shapes = window.__tldraw_editor__.getCurrentPageShapes()
-      const rails = shapes.filter(s => s.id.startsWith('shape:shadow-col-handle-')).sort((a, b) => a.x - b.x)
-      return { refs: window.__tlda_compare_refs__, first: window.__tlda_compare_ref__, xs: rails.map(s => s.x) }
+      const versionRails = shapes.filter(s => s.id.startsWith('shape:shadow-col-handle-')).sort((a, b) => a.x - b.x)
+      const editsRails = shapes.filter(s => s.id.startsWith('shape:edits-col-handle-')).sort((a, b) => a.x - b.x)
+      const dots = [...document.querySelectorAll('[data-version-column-dot]')].map(el => ({
+        id: el.getAttribute('data-version-column-dot'),
+        selected: el.getAttribute('data-selected') === 'true',
+      }))
+      return {
+        refs: window.__tlda_compare_refs__,
+        first: window.__tlda_compare_ref__,
+        versionXs: versionRails.map(s => s.x),
+        editsXs: editsRails.map(s => s.x),
+        hasLegacyConsole: Boolean(document.querySelector('.shadow-column-modes, .shadow-column-tabs')),
+        hasEditsSheet: Boolean(document.querySelector('.edits-col--sheet')),
+        hasEditsCanvas: Boolean(document.querySelector('.edits-col--canvas[data-column-active="true"]')),
+        scrubberVisible: Boolean(document.querySelector('.shadow-scrubber-bar')),
+        dots,
+      }
     })
-    await press(modes.getByRole('button', { name: 'Add column' }))
-    await tabs.nth(1).waitFor()
-    if (!(await tabs.nth(1).innerText()).includes('Edits')) return ['the additional column did not open in Edits']
-    if ((await state()).refs.join() !== hash) problems.push('Edits changed which versions were open')
-    await press(modes.getByText('Whole version', { exact: true }))
-    const two = await until(async () => { const value = await state(); return value.xs.length === 2 && value })
-    if (!two) return ['the two versions did not have separate handles']
-    if (two.xs[1] - two.xs[0] !== 848) problems.push(`the gutters were ${two.xs[1] - two.xs[0]} apart`)
-    if (two.refs.join() !== [hash, hash].join() || two.first !== hash) problems.push('the two open versions were not both reported')
-    await press(tabs.first().locator('.shadow-scrubber-action'))
-    await press(modes.getByText('Edits', { exact: true }))
-    const one = await state()
-    if (one.xs.length !== 1 || one.xs[0] !== two.xs[1] || one.first !== hash) problems.push('switching the first column changed the second')
-    await press(tabs.first().locator('.shadow-scrubber-close'))
-    await modes.getByTitle('Close history').waitFor()
-    if ((await state()).refs.join() !== hash) problems.push('closing Edits lost the other version')
-    await press(modes.getByTitle('Close history'))
-    const closed = await state()
-    if (closed.xs.length || closed.refs.length || closed.first !== null) problems.push('the last column left a handle or a version behind')
+    const initial = await state()
+    if (initial.hasLegacyConsole) problems.push('History bar still renders the old column console')
+    // Add Edits into Lane 0 via the lane header `+` menu: stacks on top, hides History bar, stays on canvas (never a bottom sheet).
+    const firstHeader = page.locator('.column-lane-header').first()
+    await firstHeader.waitFor()
+    await press(firstHeader.getByRole('button', { name: 'Add column' }))
+    await press(firstHeader.getByRole('menuitem', { name: 'Edits' }))
+    const stackedEdits = await until(async () => {
+      const s = await state()
+      return s.hasEditsCanvas && s.editsXs.length === 1 && s
+    })
+    if (!stackedEdits) return ['Edits did not open as a canvas column with a ColumnHandle']
+    if (stackedEdits.hasEditsSheet) problems.push('Edits opened as a bottom-sheet popup instead of a canvas column')
+    if (stackedEdits.scrubberVisible) problems.push('History bar stayed open while viewing Edits')
+    if (stackedEdits.versionXs.length !== 0) problems.push('inactive stacked Version tab kept a gutter handle')
+    if (stackedEdits.refs.join() !== hash) problems.push('stacking Edits dropped the open version ref')
+    // Verify Edits' own ColumnHandle drags vertically on the canvas (docs/side-by-side-columns.md).
+    const editsBar = await page.evaluate(() => {
+      const editor = window.__tldraw_editor__
+      const bar = editor.getCurrentPageShapes().find(s => s.id.startsWith('shape:edits-col-handle-'))
+      if (!bar) return null
+      const pt = editor.pageToScreen({ x: bar.x, y: bar.y })
+      const col = document.querySelector('.edits-col--canvas[data-column-active="true"]')
+      return { x: pt.x, top: col ? Number.parseFloat(col.style.top) : NaN, zoom: editor.getZoomLevel() }
+    })
+    if (editsBar && Number.isFinite(editsBar.top)) {
+      await page.evaluate(dx => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + dx / z, y, z }) }, width * 0.4 - editsBar.x)
+      await sleep(600)
+      const dragStart = await page.evaluate(() => {
+        const editor = window.__tldraw_editor__
+        const bar = editor.getCurrentPageShapes().find(s => s.id.startsWith('shape:edits-col-handle-'))
+        const pt = bar ? editor.pageToScreen({ x: bar.x, y: bar.y }) : null
+        const col = document.querySelector('.edits-col--canvas[data-column-active="true"]')
+        const free = []
+        if (pt) {
+          for (let y = 70; y < innerHeight - 70; y += 10) {
+            if (document.elementFromPoint(pt.x, y)?.closest('[data-shape-id^="shape:edits-col-handle-"]')) free.push(y)
+          }
+        }
+        return { x: pt?.x ?? null, y: free[Math.floor(free.length / 2)] ?? null, top: col ? Number.parseFloat(col.style.top) : NaN, zoom: editor.getZoomLevel() }
+      })
+      if (dragStart.x !== null && dragStart.y !== null) {
+        await page.mouse.move(dragStart.x, dragStart.y); await page.mouse.down()
+        for (let i = 1; i <= 8; i++) { await page.mouse.move(dragStart.x, dragStart.y + 80 * i / 8); await sleep(20) }
+        await page.mouse.up(); await sleep(400)
+        const afterTop = await page.evaluate(() => Number.parseFloat(document.querySelector('.edits-col--canvas[data-column-active="true"]')?.style.top ?? 'NaN'))
+        const expectedDelta = 80 / dragStart.zoom
+        if (!Number.isFinite(afterTop) || Math.abs((afterTop - dragStart.top) - expectedDelta) > 6 / dragStart.zoom) {
+          problems.push(`dragging the Edits handle moved Edits by ${Math.round(afterTop - dragStart.top)} instead of ${Math.round(expectedDelta)}`)
+        }
+      }
+    }
+    // Detach Edits side by side: both columns become visible with separate handles 848px apart.
+    await press(firstHeader.getByRole('button', { name: 'Detach column side by side' }))
+    const tiledEdits = await until(async () => {
+      const s = await state()
+      return s.versionXs.length === 1 && s.editsXs.length === 1 && s.scrubberVisible && s
+    })
+    if (!tiledEdits) return ['detaching Edits did not put Version and Edits side by side']
+    if (Math.abs(tiledEdits.editsXs[0] - tiledEdits.versionXs[0] - 848) > 4) {
+      problems.push(`detached Edits handle was ${Math.round(tiledEdits.editsXs[0] - tiledEdits.versionXs[0])} from the Version handle`)
+    }
+    // Close Edits cleanly via its quiet corner toggle (works at every viewport width even when Lane 1 is off-screen).
+    await press(page.locator('[data-testid="column-edits-toggle"]'))
+    await until(async () => (await state()).editsXs.length === 0)
+    await press(firstHeader.getByRole('button', { name: 'Add column' }))
+    await press(firstHeader.getByRole('menuitem', { name: 'Old version' }))
+    await press(firstHeader.getByRole('button', { name: 'Detach column side by side' }))
+    const twoVersions = await until(async () => {
+      const s = await state()
+      return s.versionXs.length === 2 && s.dots.length === 2 && s
+    })
+    if (!twoVersions) return ['two detached Version columns did not show two handles and two slider dots']
+    if (Math.abs(twoVersions.versionXs[1] - twoVersions.versionXs[0] - 848) > 4) {
+      problems.push(`two Version gutters were ${Math.round(twoVersions.versionXs[1] - twoVersions.versionXs[0])} apart`)
+    }
+    if (twoVersions.refs.join() !== [hash, hash].join() || twoVersions.first !== hash) {
+      problems.push('both open versions were not reported')
+    }
+    // Clicking the unselected peer dot on the History track transfers selection to that column.
+    const peerDot = twoVersions.dots.find(d => !d.selected)
+    if (!peerDot) return ['multi-dot History track had no unselected peer dot']
+    await press(page.locator(`[data-version-column-dot="${peerDot.id}"]`))
+    const switched = await until(async () => {
+      const s = await state()
+      return s.dots.some(d => d.id === peerDot.id && d.selected) && s
+    })
+    if (!switched) problems.push('clicking a peer dot on the History track did not select that Version column')
+    // Close both columns independently and confirm clean teardown.
+    await press(firstHeader.locator('.column-lane-tab__close').first())
+    await until(async () => (await state()).versionXs.length === 1)
+    if ((await state()).refs.join() !== hash) problems.push('closing the first version lost the second')
+    await press(page.locator('.shadow-scrubber-close'))
+    const closed = await until(async () => {
+      const s = await state()
+      return s.versionXs.length === 0 && !s.scrubberVisible && s
+    })
+    if (!closed || closed.refs.length || closed.first !== null) {
+      problems.push('closing the last column left a handle, scrubber, or version ref behind')
+    }
     return problems
   })
   await step('reloading leaves you where you were reading', async () => {

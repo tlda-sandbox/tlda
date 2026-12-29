@@ -155,6 +155,7 @@ import { useDividerDiff } from './hooks/useDividerDiff'
 import { useWholeDocumentDiff } from './hooks/useWholeDocumentDiff'
 import { ShadowHistoryOverlay } from './overlays/ShadowHistoryOverlay'
 import { EditsColumnHost } from './columns/EditsColumnHost'
+import { ColumnLaneHeader } from './columns/ColumnLaneHeader'
 import { PlaybackPill } from './pills/PlaybackPill'
 import { SlidesNavigator } from './SlidesNavigator'
 import { deckPositionKey, resolveInitialSlide } from './slidesFragmentState'
@@ -653,11 +654,14 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   const {
     shadowTimeBounds, shadowActiveVersion, shadowLoading, shadowVisible,
     shadowColumnX, shadowLayoutError, shadowChangelog,
-    diffActiveVersion, diffLoading, diffColumnX, diffYOffset, diffColumnId,
+    diffActiveVersion, diffLoading, diffColumnX, diffYOffset, diffColumnId, diffColumnActive,
     shadowSourceRevisions, shadowSourceRevisionsError,
     shadowHistory, shadowHistoryError, shadowTagsError, shadowStops, shadowTaggedOnly, setShadowTaggedOnly,
     hideShadowOverlay, handleShadowScrubVersion, realignShadow,
-    columns, focusedId, focusColumn, closeColumn, addColumn, switchMode, hasLean,
+    lanes, columns, versionColumns, selectedVersionColumnId,
+    hasLean, leanVisible, editsOpen, editsActive,
+    activateColumn, selectVersionColumn, closeColumn, detachColumn, attachColumn,
+    addColumn, addVersionColumn, toggleEdits, toggleHistory,
     wholeVersionHosts, openVersionRefs, dragColumn,
   } = useShadowOverlay(editorRef, document, projectName, shapeIdSetRef, shapeIdsArrayRef, updateCameraBoundsRef, bridgeColumnOffsetApplied, editorMounted, bridgeDeckGapApplied)
 
@@ -722,7 +726,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   }, [document, editorMounted])
 
   // Divider diff: draw on the gap between columns to trigger word-level diff
-  useDividerDiff(editorRef, projectName, diffActiveVersion?.hash ?? null, document.pages, diffColumnX, diffYOffset, editorMounted, diffColumnId)
+  useDividerDiff(editorRef, projectName, diffColumnActive ? diffActiveVersion?.hash ?? null : null, document.pages, diffColumnX, diffYOffset, editorMounted, diffColumnId)
   const {
     wholeDocumentDiffVisible,
     wholeDocumentDiffLoading,
@@ -738,6 +742,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     diffYOffset,
     diffLoading,
     diffColumnId,
+    diffColumnActive,
   )
 
   // Side-by-side version comparison — relay Yjs signal to window event
@@ -1309,6 +1314,27 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
         <ScrollyOverlay mainEditor={editorRef.current} />
       )}
       {wholeVersionHosts}
+      {editorRef.current && lanes.length > 0 && (
+        <ColumnLaneHeader
+          editor={editorRef.current}
+          lanes={lanes}
+          history={shadowHistory}
+          selectedVersionColumnId={selectedVersionColumnId}
+          versionColumnCount={versionColumns.length}
+          hasLean={hasLean}
+          leanVisible={leanVisible}
+          editsOpen={editsOpen}
+          onActivateColumn={activateColumn}
+          onSelectVersionColumn={selectVersionColumn}
+          onCloseColumn={closeColumn}
+          onDetachColumn={detachColumn}
+          onAttachColumn={attachColumn}
+          onAddColumn={(mode, laneId) => {
+            if (mode === 'whole-version') void addVersionColumn({ laneId })
+            else addColumn(mode, { laneId })
+          }}
+        />
+      )}
       {editorRef.current && columns.map(column => column.mode === 'edits' && (
         <EditsColumnHost
           key={column.id}
@@ -1319,19 +1345,14 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           openVersionRefs={openVersionRefs}
           wholeDocDiffVisible={wholeDocumentDiffVisible}
           onColumnDragPosition={(x, y) => dragColumn(column.id, x, y)}
-          onClose={() => closeColumn(column.id)}
+          onFocus={() => activateColumn(column.id)}
         />
       ))}
-      {shadowVisible && (
+      {shadowVisible && selectedVersionColumnId && (
         <ShadowHistoryOverlay
-          key={focusedId}
-          columns={columns}
-          focusedId={focusedId}
-          hasLean={hasLean}
-          onFocusColumn={focusColumn}
-          onCloseColumn={closeColumn}
-          onAddColumn={addColumn}
-          onSwitchMode={switchMode}
+          versionColumns={versionColumns.map(col => ({ id: col.id, version: col.version!, active: col.active }))}
+          selectedColumnId={selectedVersionColumnId}
+          onSelectColumn={selectVersionColumn}
           history={shadowHistory}
           stops={shadowStops}
           taggedOnly={shadowTaggedOnly}
@@ -1362,7 +1383,20 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           onSelectSourceRevision={handleShadowScrubVersion}
         />
       )}
-      <ReaderPills projectName={document.name} after={controls.pills(controlState)}>
+      <ReaderPills
+        projectName={document.name}
+        columns={{
+          canShowEdits: document.format !== 'pdf' && document.format !== 'png' && !isDeckDocument(document.pages),
+          editsActive,
+          editsOpen,
+          onToggleEdits: toggleEdits,
+          canShowHistory: Boolean(shadowTimeBounds || versionColumns.length > 0),
+          historyActive: shadowVisible,
+          historyOpen: versionColumns.length > 0,
+          onToggleHistory: toggleHistory,
+        }}
+        after={controls.pills(controlState)}
+      >
         <PresentationModeSwitch document={document} />
         {showOfflineBadge && (
           <span className="sync-offline-badge" title="Connection lost — signals and sync paused">⚡ offline</span>

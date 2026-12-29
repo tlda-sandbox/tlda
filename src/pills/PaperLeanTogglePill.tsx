@@ -2,47 +2,70 @@ import { useSyncExternalStore } from 'react'
 import {
   getPaperLeanReturn,
   hasActivePaperLean,
-  isPaperLeanVisible,
+  isPaperLeanShownOnCanvas,
   returnPaperLeanBack,
   subscribePaperLeanVisibility,
   togglePaperLeanVisible,
 } from '../paperLeanVisibility'
 import './PaperLeanTogglePill.css'
 
+export interface SideColumnPillControls {
+  canShowEdits?: boolean
+  editsActive?: boolean
+  editsOpen?: boolean
+  onToggleEdits?: () => void
+  canShowHistory?: boolean
+  historyActive?: boolean
+  historyOpen?: boolean
+  onToggleHistory?: () => void
+}
+
 /**
- * Quiet toggle in the paper chrome to show or hide the Paper ⇄ Lean column
- * locally for this viewer, plus a one-click return pill after following an
- * in-column "Uses" jump. Renders nothing on documents without a Lean column.
+ * Quiet corner toggle strip for side-by-side columns (`Paper ⇄ Lean`, `Edits`,
+ * `History`), plus the one-click Lean return pill after following an in-column
+ * "Uses" jump. Uses the same resting-faint dot grammar as the other corner
+ * controls; when `columns` is omitted (published paper reader), renders only
+ * the Lean toggle on documents that have Lean.
  */
-export function PaperLeanTogglePill({ projectName }: { projectName: string }) {
+export function PaperLeanTogglePill({
+  projectName,
+  columns,
+}: {
+  projectName: string
+  columns?: SideColumnPillControls
+}) {
   const hasColumn = useSyncExternalStore(
     subscribePaperLeanVisibility,
     () => hasActivePaperLean(projectName),
   )
   const visible = useSyncExternalStore(
     subscribePaperLeanVisibility,
-    () => isPaperLeanVisible(projectName),
+    () => isPaperLeanShownOnCanvas(projectName),
   )
   const returnTarget = useSyncExternalStore(
     subscribePaperLeanVisibility,
     () => getPaperLeanReturn(projectName),
   )
-  if (!hasColumn) return null
+  const showEdits = Boolean(columns?.canShowEdits && columns.onToggleEdits)
+  const showHistory = Boolean(columns?.canShowHistory && columns.onToggleHistory)
+  if (!hasColumn && !showEdits && !showHistory) return null
   return (
     <span className="paper-lean-pill-group">
-      <button
-        type="button"
-        className={`paper-lean-toggle${visible ? '' : ' hidden'}`}
-        aria-pressed={visible}
-        data-testid="paper-lean-toggle"
-        title={visible ? 'Hide Paper ⇄ Lean column (local to your view)' : 'Show Paper ⇄ Lean column'}
-        onPointerDown={e => e.stopPropagation()}
-        onClick={() => togglePaperLeanVisible(projectName)}
-      >
-        <span className="paper-lean-toggle-dot" aria-hidden="true" />
-        <span>Paper ⇄ Lean</span>
-      </button>
-      {visible && returnTarget && (
+      {hasColumn && (
+        <button
+          type="button"
+          className={`paper-lean-toggle${visible ? '' : ' hidden'}`}
+          aria-pressed={visible}
+          data-testid="paper-lean-toggle"
+          title={visible ? 'Hide Paper ⇄ Lean column (local to your view)' : 'Show Paper ⇄ Lean column'}
+          onPointerDown={e => e.stopPropagation()}
+          onClick={() => togglePaperLeanVisible(projectName)}
+        >
+          <span className="paper-lean-toggle-dot" aria-hidden="true" />
+          <span>Paper ⇄ Lean</span>
+        </button>
+      )}
+      {hasColumn && visible && returnTarget && (
         <button
           type="button"
           className="paper-lean-toggle paper-lean-return"
@@ -52,6 +75,34 @@ export function PaperLeanTogglePill({ projectName }: { projectName: string }) {
           onClick={() => returnPaperLeanBack(projectName)}
         >
           ← {returnTarget.label}
+        </button>
+      )}
+      {showEdits && (
+        <button
+          type="button"
+          className={`column-toggle-btn${columns!.editsActive ? '' : ' hidden'}`}
+          aria-pressed={!!columns!.editsActive}
+          data-testid="column-edits-toggle"
+          title={columns!.editsActive ? 'Close Edits column' : columns!.editsOpen ? 'Show Edits column' : 'Open Edits column beside the paper'}
+          onPointerDown={e => e.stopPropagation()}
+          onClick={columns!.onToggleEdits}
+        >
+          <span className="paper-lean-toggle-dot" aria-hidden="true" />
+          <span>Edits</span>
+        </button>
+      )}
+      {showHistory && (
+        <button
+          type="button"
+          className={`column-toggle-btn${columns!.historyActive ? '' : ' hidden'}`}
+          aria-pressed={!!columns!.historyActive}
+          data-testid="column-history-toggle"
+          title={columns!.historyActive ? 'Close History version column' : columns!.historyOpen ? 'Show History version column' : 'Compare an earlier version beside the paper'}
+          onPointerDown={e => e.stopPropagation()}
+          onClick={columns!.onToggleHistory}
+        >
+          <span className="paper-lean-toggle-dot" aria-hidden="true" />
+          <span>History</span>
         </button>
       )}
     </span>

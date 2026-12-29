@@ -231,8 +231,16 @@ test('paper citations use the column and existing pinned cards still read and re
   })
   const metaReads = [], pageReads = []
   const leanVisibility = load('../src/paperLeanVisibility.ts', {})
+  const sideColumnsModel = load('../src/columns/sideColumnsModel.ts', {})
+  const useSideColumns = load('../src/columns/useSideColumns.ts', {
+    '../paperLeanVisibility': leanVisibility,
+    './openEditsSlot': { requestOpenEditsSlot: () => {} },
+    './sideColumnsModel': sideColumnsModel,
+  })
   const { useShadowOverlay } = load('../src/hooks/useShadowOverlay.ts', {
     '../paperLeanVisibility': leanVisibility,
+    '../columns/useSideColumns': useSideColumns,
+    '../columns/sideColumnsModel': sideColumnsModel,
     '../../shared/project-link.mjs': { readProjectLink },
     tldraw, './usePageColumn': { usePageColumn }, '../layoutConstants': dimensions,
     '../fleet/fleet-data.mjs': { getHumanId: () => 'fixture', getDeviceId: () => 'fixture', isDeviceReady: () => true },
@@ -262,14 +270,29 @@ test('paper citations use the column and existing pinned cards still read and re
   const reopenedShape = [...columnShapes.values()].find(s => s.props.compareRef === a)
   assert.equal(reopenedShape.props.pageIndex, 5, 'history resolves the target-local page behind the sibling')
   assert.deepEqual(result.centres.at(-1), { x: reopenedShape.x + 306, y: reopenedShape.y + 115 })
-  const firstId = controller.focusedId
-  await act(async () => controller.addColumn())
-  assert.deepEqual(controller.columns.map(c => [c.mode, c.x]), [['whole-version', 710], ['edits', 1370]])
-  assert.deepEqual(window.__tlda_compare_refs__, [a.slice(0, 7)])
-  const secondId = controller.focusedId
-  await act(async () => controller.switchMode('whole-version'))
+  const firstId = controller.selectedVersionColumnId
   const handles = () => [...columnShapes.keys()].filter(id => id.startsWith('shape:shadow-col-handle-'))
-  assert.equal(handles().length, 2, 'even identical versions have two handles')
+  assert.equal(handles().length, 1)
+  // Opening Edits stacks it in Lane 0 on top of the Version column: History bar hides
+  // while Edits is active, yet the Version column stays open in __tlda_compare_refs__.
+  let editsId
+  await act(async () => { editsId = controller.addColumn('edits') })
+  assert.equal(controller.lanes.length, 1)
+  assert.deepEqual(controller.columns.map(c => [c.mode, c.active, c.x]), [['whole-version', false, 710], ['edits', true, 710]])
+  assert.equal(controller.shadowVisible, false, 'History scrubber hides while Edits is active in Lane 0')
+  assert.equal(handles().length, 0, 'inactive stacked Version tab releases its gutter handle')
+  assert.deepEqual(window.__tlda_compare_refs__, [a.slice(0, 7)])
+  // Detaching Edits tiles both columns side by side and restores the Version column handle.
+  await act(async () => controller.detachColumn(editsId))
+  assert.equal(controller.lanes.length, 2)
+  assert.deepEqual(controller.columns.map(c => [c.mode, c.active, c.x]), [['whole-version', true, 710], ['edits', true, 1370]])
+  assert.equal(controller.shadowVisible, true)
+  assert.equal(handles().length, 1)
+  await act(async () => controller.closeColumn(editsId))
+  // Adding a second detached Version column gives both identical versions separate handles.
+  let secondId
+  await act(async () => { secondId = controller.addColumn('whole-version', { detach: true, version: { hash: a, timestamp: 1000 } }) })
+  assert.equal(handles().length, 2, 'even identical versions have two handles when tiled')
   assert.deepEqual(window.__tlda_compare_refs__, [a.slice(0, 7), a.slice(0, 7)])
   await act(async () => controller.dragColumn(secondId, 1450, -70))
   await act(async () => window.__shadowScrubVersion({ hash: b, timestamp: 2000 }))
@@ -280,21 +303,22 @@ test('paper citations use the column and existing pinned cards still read and re
   assert.equal(handles().length, 1)
   assert.equal(controller.columns[0].x, 1450)
   assert.equal(window.__tlda_compare_ref__, b.slice(0, 7))
+  // Lean joins Lane 0 as a stackable tab without pushing the Version column away.
   let unregisterColumn
   await act(async () => { unregisterColumn = leanVisibility.registerPaperLeanEditor(editor, 'example', [paperDoc.pages[0]]) })
-  assert.deepEqual(controller.columns.map(c => c.mode), ['whole-version', 'lean'])
-  await act(async () => controller.switchMode('lean'))
-  assert.deepEqual(controller.columns.map(c => c.mode), ['lean'])
-  assert.equal(handles().length, 0)
-  await act(async () => controller.switchMode('whole-version'))
+  assert.deepEqual(controller.columns.map(c => [c.mode, c.active]), [['lean', false], ['whole-version', true]])
+  assert.equal(leanVisibility.isPaperLeanShownOnCanvas('example'), false)
+  await act(async () => controller.activateColumn('lean'))
+  assert.equal(leanVisibility.isPaperLeanShownOnCanvas('example'), true)
+  assert.equal(handles().length, 0, 'activating Lean hides the stacked Version column handle')
+  await act(async () => leanVisibility.togglePaperLeanVisible('example'))
   assert.equal(leanVisibility.isPaperLeanVisible('example'), false)
+  assert.deepEqual(controller.columns.map(c => c.mode), ['whole-version'])
+  assert.equal(handles().length, 1)
   await act(async () => leanVisibility.togglePaperLeanVisible('example'))
-  assert.equal(controller.columns.length, 2)
-  await act(async () => controller.focusColumn(controller.columns[1].id))
-  await act(async () => controller.switchMode('edits'))
-  await act(async () => leanVisibility.togglePaperLeanVisible('example'))
+  await act(async () => controller.addColumn('edits'))
   assert.equal(new Set(controller.columns.map(c => c.id)).size, 3)
-  await act(async () => controller.closeColumn(controller.focusedId))
+  await act(async () => controller.closeColumn(controller.columns.find(c => c.mode === 'edits').id))
   await act(async () => unregisterColumn())
   await act(async () => window.__shadowScrubVersion(null))
   assert.deepEqual(window.__tlda_compare_refs__, [])

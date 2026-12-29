@@ -8,7 +8,7 @@ import { LeanCircuit } from '../LeanCircuit'
 import { LeanLinkNumbers } from '../LeanLinkNumbers'
 import { getVisiblePaperLeanSections, subscribePaperLeanVisibility } from '../paperLeanVisibility'
 import { isPhoneViewport } from '../phoneViewport'
-import { PaperLeanTogglePill } from '../pills/PaperLeanTogglePill'
+import { PaperLeanTogglePill, type SideColumnPillControls } from '../pills/PaperLeanTogglePill'
 import { FormatToolbar } from '../toolbar/FormatToolbar'
 import { PenHelperButtons } from '../toolbar/ToolbarComponents'
 import './ReaderControls.css'
@@ -46,8 +46,9 @@ export function readerComponents({ format, toolIds, ToolbarAccessory }: Componen
   }
 }
 
-export function ReaderPills({ projectName, children, after }: {
+export function ReaderPills({ projectName, columns, children, after }: {
   projectName: string
+  columns?: SideColumnPillControls
   children?: ReactNode
   after?: ReactNode
 }) {
@@ -56,7 +57,7 @@ export function ReaderPills({ projectName, children, after }: {
     jumpHistory(editor, { activateSpatialDocument, currentSpatialDocument, spatialNavigationDocuments }).get(), [editor])
   return <div className="build-pills-row">
     {children}
-    <PaperLeanTogglePill projectName={projectName} />
+    <PaperLeanTogglePill projectName={projectName} columns={columns} />
     {after}
     <JumpControls
       onBack={back.length ? () => followJump(editor, 'back') : undefined}

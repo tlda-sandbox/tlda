@@ -17,10 +17,9 @@
  *
  * The column has the handle every side-by-side column has, made with it and
  * before anything is fetched (docs/side-by-side-columns.md). The column is
- * drawn in the canvas's own layer, so it pans and zooms with the paper; it is
- * this tab's alone and nothing of it is synced. Its handle carries the
- * column's width, so Lean and the margins keep clear of it. Under 640px wide it is a sheet
- * over the bottom of the screen instead.
+ * drawn in the canvas's own layer, so it pans and zooms with the paper at every
+ * viewport size; it is this tab's alone and nothing of it is synced. Its handle
+ * carries the column's width, so Lean and the margins keep clear of it.
  */
 import MarkdownIt from 'markdown-it'
 import { createPortal } from 'react-dom'
@@ -39,23 +38,15 @@ import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from 
 import { requestManagedSurface } from '../wm/managed-surfaces'
 import { boxesOnCanvas, SlotHighlight, type CanvasRect, type CanvasTarget } from './editsHighlight'
 import { isSimple, rankedBy, rankNotes, splitOptions, stackRows, updatesBetween } from './editsSlots'
+import { clearPendingEditsSlot, OPEN_EDITS_SLOT_EVENT, peekPendingEditsSlot, requestOpenEditsSlot } from './openEditsSlot'
 import type { EditsColumnHostProps, PassageOption, PassageOptionsResponse, PassageSlot, SlotPlacement } from './types'
 import './EditsColumnHost.css'
 
+export { requestOpenEditsSlot }
+
 const SLOT_GAP = 10
-const PHONE = '(max-width: 639px)'
 const REFETCH_MS = 150
-const OPEN_SLOT_EVENT = 'tlda:open-edits-slot'
-
-let pendingOpenSlot: { projectName: string; slotId: string } | null = null
-
-/** Ask an open (or mounting) Edits column for `projectName` to expand `slotId`. */
-export function requestOpenEditsSlot(projectName: string, slotId: string) {
-  pendingOpenSlot = { projectName, slotId }
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent(OPEN_SLOT_EVENT, { detail: { projectName, slotId } }))
-  }
-}
+const INTERACTIVE_TARGET = 'button, input, textarea, select, a, label'
 
 // Agents write the reasons and proposals shown here: no HTML of theirs is rendered.
 const md = new MarkdownIt({ html: false, breaks: false, linkify: false })
@@ -292,19 +283,10 @@ function useOwner() {
   return owner
 }
 
-const usePhone = () => {
-  const [phone, setPhone] = useState(() => typeof window !== 'undefined' && window.matchMedia(PHONE).matches)
-  useEffect(() => {
-    const query = window.matchMedia(PHONE), change = () => setPhone(query.matches)
-    query.addEventListener('change', change)
-    return () => query.removeEventListener('change', change)
-  }, [])
-  return phone
-}
-
-export function EditsColumnHost({ editor, projectName, document, column, openVersionRefs, wholeDocDiffVisible, onColumnDragPosition, onClose }: EditsColumnHostProps) {
+export function EditsColumnHost({ editor, projectName, document, column, openVersionRefs, wholeDocDiffVisible, onColumnDragPosition, onFocus }: EditsColumnHostProps) {
   const pages = document.pages
   const width = column.width || TARGET_WIDTH
+  const active = column.active
   const [position, setPosition] = useState({ x: column.x, yOffset: column.yOffset })
   const positionRef = useRef(position)
   positionRef.current = position
@@ -314,12 +296,12 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   const dragRef = useRef(onColumnDragPosition)
   dragRef.current = onColumnDragPosition
   const owner = useOwner()
-  const phone = usePhone()
 
-  // The handle, before anything is fetched. Rail on the column's left, as the history column's.
+  // The handle, before anything is fetched — at every viewport size, whenever
+  // this column is active in its lane (docs/side-by-side-columns.md).
   const handleRef = useRef<ColumnHandle | null>(null)
   useLayoutEffect(() => {
-    if (!owner || phone) return
+    if (!owner || !active) return
     const columnKey = `edits-${projectName}-${column.id}`
     const handle = new ColumnHandle(editor, {
       id: createShapeId(`edits-col-handle-${column.id}`),
@@ -336,7 +318,7 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     handle.create(positionRef.current.x - RAIL_GAP)
     handleRef.current = handle
     return () => { handle.destroy(); handleRef.current = null }
-  }, [editor, projectName, column.id, owner, phone])
+  }, [editor, projectName, column.id, owner, active])
   useEffect(() => { handleRef.current?.moveTo(position.x - RAIL_GAP) }, [position.x])
 
   const extent = useMemo(() => paperExtent(pages), [pages])
@@ -408,17 +390,18 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     if (!match) return false
     setOpenId(match.slot_id)
     setHeld(match)
-    if (pendingOpenSlot?.projectName === projectName && pendingOpenSlot.slotId === slotId) pendingOpenSlot = null
+    clearPendingEditsSlot(projectName, slotId)
     return true
   }, [projectName, slots])
   useEffect(() => {
-    if (pendingOpenSlot?.projectName === projectName) openRequestedSlot(pendingOpenSlot.slotId)
+    const pendingId = peekPendingEditsSlot(projectName)
+    if (pendingId) openRequestedSlot(pendingId)
     const onRequest = (event: Event) => {
       const detail = (event as CustomEvent<{ projectName?: string; slotId?: string }>).detail
       if (detail?.projectName === projectName && detail.slotId) openRequestedSlot(detail.slotId)
     }
-    window.addEventListener(OPEN_SLOT_EVENT, onRequest)
-    return () => window.removeEventListener(OPEN_SLOT_EVENT, onRequest)
+    window.addEventListener(OPEN_EDITS_SLOT_EVENT, onRequest)
+    return () => window.removeEventListener(OPEN_EDITS_SLOT_EVENT, onRequest)
   }, [projectName, openRequestedSlot])
   const showUpdates = () => { if (latestOpen) setHeld(latestOpen); else { setOpenId(null); setHeld(null) } }
   // The reader's own Use this: wait until the server's accepted revision has
@@ -484,27 +467,36 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   // The exact span on the paper while a place is focused.
   const [hoverId, setHoverId] = useState<string | null>(null)
   const highlight = useMemo(() => new SlotHighlight(editor, column.id), [editor, column.id])
-  const focusedId = openId ?? hoverId
+  const focusedId = active ? (openId ?? hoverId) : null
   const focusedRects = focusedId ? places.get(focusedId)?.rects : undefined
   useEffect(() => {
-    if (focusedRects?.length) highlight.show(focusedRects, wholeDocDiffVisible)
+    if (active && focusedRects?.length) highlight.show(focusedRects, wholeDocDiffVisible)
     else highlight.clear()
-  }, [highlight, focusedRects, wholeDocDiffVisible])
+  }, [active, highlight, focusedRects, wholeDocDiffVisible])
   useEffect(() => () => highlight.clear(), [highlight])
 
-  // Pointer presses in the column are the column's: not the start of a selection on the canvas.
+  // Mouse presses select text inside the column instead of starting a canvas
+  // marquee; touch presses on prose pass through so panning and pinch-zoom work
+  // naturally on tablets and phones, while interactive controls stay owned here.
   const own = {
-    onPointerDown: (event: ReactPointerEvent) => event.stopPropagation(),
-    onPointerUp: (event: ReactPointerEvent) => event.stopPropagation(),
+    onPointerDown: (event: ReactPointerEvent) => {
+      onFocus?.()
+      const interactive = event.target instanceof Element && !!event.target.closest(INTERACTIVE_TARGET)
+      if (event.pointerType !== 'touch' || interactive) event.stopPropagation()
+    },
+    onPointerUp: (event: ReactPointerEvent) => {
+      const interactive = event.target instanceof Element && !!event.target.closest(INTERACTIVE_TARGET)
+      if (event.pointerType !== 'touch' || interactive) event.stopPropagation()
+    },
     onDoubleClick: (event: ReactMouseEvent) => event.stopPropagation(),
   }
-  const slotViews = (asSheet: boolean) => ordered.map(({ slot, top }) => {
+  const slotViews = ordered.map(({ slot, top }) => {
     const open = openId === slot.slot_id
     const shown = open && held ? held : slot
     return (
       <div
         key={slot.slot_id} data-slot-id={slot.slot_id} ref={rowRef(slot.slot_id)}
-        className="edits-col__place" style={asSheet ? undefined : { top }} {...own}
+        className="edits-col__place" style={{ top }} {...own}
       >
         <SlotView
           projectName={projectName} slot={shown} open={open} updates={open ? updates : 0}
@@ -520,27 +512,23 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
       ? <div className="edits-col__empty">Other versions of a passage show here once someone compares one, or a version you have open differs from the paper.</div>
       : null
 
-  if (phone) {
-    // Render directly inside .bottom-panels (not portaled out of its stacking
-    // context) so .shadow-scrubber-container (z-index: 500) stays above the
-    // sheet (z-index: 400) and mode/column controls remain reachable on phones.
-    return (
-      <div className="edits-col edits-col--sheet" data-edits-column={column.id} {...own}>
-        <div className="edits-col__sheet-bar">
-          <span>Edits</span>
-          <button type="button" className="edits-col__use" onClick={onClose} aria-label="Close Edits">×</button>
-        </div>
-        <div className="edits-col__sheet-body">{quiet}{slotViews(true)}</div>
-      </div>
-    )
-  }
-
   const layer = editor.getContainer().querySelector('.tl-html-layer.tl-shapes')
   if (!layer) return null
   return createPortal(
-    <div className="edits-col edits-col--canvas" data-edits-column={column.id} style={{ left: position.x, top: position.yOffset, width, minHeight: Math.max(extent.height, 1) }}>
+    <div
+      className="edits-col edits-col--canvas"
+      data-edits-column={column.id}
+      data-column-active={active ? 'true' : 'false'}
+      style={{
+        left: position.x,
+        top: position.yOffset,
+        width,
+        minHeight: Math.max(extent.height, 1),
+        ...(active ? undefined : { display: 'none' }),
+      }}
+    >
       {quiet && <div className="edits-col__place" style={{ top: extent.top }} {...own}>{quiet}</div>}
-      {slotViews(false)}
+      {slotViews}
     </div>,
     layer,
   )

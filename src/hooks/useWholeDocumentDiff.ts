@@ -36,6 +36,7 @@ export function useWholeDocumentDiff(
   shadowYOffset: number,
   waitingForLayout = false,
   columnId?: string,
+  columnActive = true,
 ) {
   const pageCount = pages.length
   const occurrence = useValue('whole-diff-current-occurrence', () => displayedPublication(editorRef.current), [editorRef.current])
@@ -48,6 +49,33 @@ export function useWholeDocumentDiff(
   const [notes, setNotes] = useState<string[]>([])
   const [behind, setBehind] = useState<PanePage[]>([])
   const shapeIdsRef = useRef<Set<TLShapeId>>(new Set())
+
+  // When the diffed Version column is tucked behind another tab in a stacked
+  // lane, keep current-paper highlights alive while hiding historical-pane
+  // deletion marks locally so they never float on top of Edits or Lean.
+  useEffect(() => {
+    if (!visible || columnActive || !activeHash || typeof window === 'undefined' || !window.document?.head) return
+    const editor = editorRef.current
+    const escapeAttr = (value: string) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(value)
+      : value.replace(/["\\]/g, '\\$&'))
+    const prefix = `shape:diff-whole-doc${activeHash.replace(/[^A-Za-z0-9-]/g, '')}-historical-`
+    const deletionIds = editor
+      ? editor.getCurrentPageShapes()
+        .filter(s => String((s.meta as { diffTrigger?: unknown })?.diffTrigger || '') === `whole-doc:${activeHash}`
+          && (s.meta as { diffType?: unknown })?.diffType === 'deletion')
+        .map(s => `[data-shape-id="${escapeAttr(s.id)}"]:not(.annotation-viewer *)`)
+      : []
+    const selectors = [
+      `[data-shape-id^="${escapeAttr(prefix)}"]:not(.annotation-viewer *)`,
+      ...deletionIds,
+    ]
+    const style = window.document.createElement('style')
+    style.dataset.wholeDiffHistoricalHidden = activeHash
+    style.textContent = `${selectors.join(',\n')} {\n  visibility: hidden !important;\n  opacity: 0 !important;\n  pointer-events: none !important;\n}\n`
+    window.document.head.appendChild(style)
+    return () => { style.remove() }
+  }, [visible, columnActive, activeHash, editorRef])
 
   const clear = useCallback(() => {
     const editor = editorRef.current

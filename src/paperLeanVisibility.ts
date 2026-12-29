@@ -1,9 +1,14 @@
 /**
- * Per-viewer local visibility for the Paper ⇄ Lean column.
+ * Per-viewer local visibility and lane placement for the Paper ⇄ Lean column.
  *
  * Visibility is purely local (persisted per project in localStorage and applied
  * via local CSS in besidePaperRestack.ts) so hiding the column never mutates
  * shared tldraw shapes in a collaborative room.
+ *
+ * When Lean is tucked behind another tab in a stacked side-column lane, its
+ * shapes and handle hide locally via `stackedHidden` without altering the
+ * user's saved `localStorage` visibility preference, and clicking a Lean link
+ * in the paper activates its tab back to the front.
  */
 import type { Editor } from 'tldraw'
 import type { SvgPage } from './loaders/types'
@@ -15,11 +20,14 @@ export interface PaperLeanReturnTarget {
 
 const STORAGE_PREFIX = 'tlda-paper-lean-visible:'
 const memoryVisible = new Map<string, boolean>()
+const stackedHidden = new Map<string, boolean>()
+const laneXOverrides = new Map<string, number | null>()
+const activators = new Map<string, () => void>()
 const listeners = new Set<() => void>()
 interface PaperLeanPlacement {
   minimumX: () => number
   moveBy: (dx: number, dy: number) => boolean
-  /** The paper page shape a TeX target prints as its `page` (1-based within the target). */
+  /** The paper page a TeX target prints as its `page` (1-based within the target). */
   paperPage?: (target: string, page: number) => SvgPage | undefined
 }
 const editorColumn = new WeakMap<Editor, { project: string; sections: readonly SvgPage[]; placement?: PaperLeanPlacement }>()
@@ -45,6 +53,62 @@ export function isPaperLeanVisible(project: string): boolean {
   return true
 }
 
+export function isPaperLeanStackedHidden(project: string): boolean {
+  if (!project) return false
+  return stackedHidden.get(project) === true
+}
+
+/** True when the Lean column is both enabled by the user and currently on top in its lane. */
+export function isPaperLeanShownOnCanvas(project: string): boolean {
+  return isPaperLeanVisible(project) && !isPaperLeanStackedHidden(project)
+}
+
+export function setPaperLeanStackedHidden(project: string, hidden: boolean): void {
+  if (!project) return
+  const prev = stackedHidden.get(project) === true
+  if (prev === hidden) return
+  if (hidden) stackedHidden.set(project, true)
+  else stackedHidden.delete(project)
+  emit()
+}
+
+export function getPaperLeanLaneX(project: string): number | null {
+  if (!project) return null
+  return laneXOverrides.get(project) ?? null
+}
+
+export function setPaperLeanLaneX(project: string, x: number | null): void {
+  if (!project) return
+  const normalized = x !== null && Number.isFinite(x) ? x : null
+  const prev = laneXOverrides.get(project) ?? null
+  if (prev === normalized) return
+  if (normalized === null) laneXOverrides.delete(project)
+  else laneXOverrides.set(project, normalized)
+  emit()
+}
+
+export function registerPaperLeanActivator(project: string, activate: () => void): () => void {
+  if (!project) return () => {}
+  activators.set(project, activate)
+  return () => {
+    if (activators.get(project) === activate) activators.delete(project)
+  }
+}
+
+/** Bring a stacked-behind Lean tab to the front of its lane when a paper link jumps to Lean. */
+export function activatePaperLeanForEditor(editor: Editor): boolean {
+  const column = editorColumn.get(editor)
+  if (!column) return false
+  const { project } = column
+  if (!isPaperLeanVisible(project) || !isPaperLeanStackedHidden(project)) return false
+  const activate = activators.get(project)
+  if (!activate) return false
+  stackedHidden.delete(project)
+  activate()
+  emit()
+  return true
+}
+
 export function setPaperLeanVisible(project: string, visible: boolean): void {
   if (!project) return
   const prev = isPaperLeanVisible(project)
@@ -52,11 +116,23 @@ export function setPaperLeanVisible(project: string, visible: boolean): void {
   try {
     globalThis.localStorage?.setItem(`${STORAGE_PREFIX}${project}`, visible ? 'true' : 'false')
   } catch { /* ignore storage errors */ }
-  if (!visible) returnTargets.delete(project)
+  if (!visible) {
+    returnTargets.delete(project)
+    stackedHidden.delete(project)
+  }
   if (prev !== visible) emit()
 }
 
 export function togglePaperLeanVisible(project: string): boolean {
+  if (isPaperLeanVisible(project) && isPaperLeanStackedHidden(project)) {
+    const activate = activators.get(project)
+    if (activate) {
+      stackedHidden.delete(project)
+      activate()
+      emit()
+      return true
+    }
+  }
   const next = !isPaperLeanVisible(project)
   setPaperLeanVisible(project, next)
   return next
@@ -84,6 +160,8 @@ export function registerPaperLeanEditor(editor: Editor, project: string, section
     if (next <= 0) {
       activeCounts.delete(project)
       returnTargets.delete(project)
+      stackedHidden.delete(project)
+      laneXOverrides.delete(project)
     } else {
       activeCounts.set(project, next)
     }
@@ -97,7 +175,7 @@ export function getPaperLeanSections(editor: Editor): readonly SvgPage[] {
 
 export function getVisiblePaperLeanSections(editor: Editor): readonly SvgPage[] {
   const column = editorColumn.get(editor)
-  return column && isPaperLeanVisible(column.project) ? column.sections : emptySections
+  return column && isPaperLeanShownOnCanvas(column.project) ? column.sections : emptySections
 }
 
 export function getPaperLeanPlacement(editor: Editor): PaperLeanPlacement | undefined {
@@ -110,7 +188,7 @@ export function hasActivePaperLean(project: string): boolean {
 
 export function isPaperLeanHidden(editor: Editor): boolean {
   const column = editorColumn.get(editor)
-  return !!column && !isPaperLeanVisible(column.project)
+  return !!column && !isPaperLeanShownOnCanvas(column.project)
 }
 
 export function getPaperLeanReturn(project: string): PaperLeanReturnTarget | null {

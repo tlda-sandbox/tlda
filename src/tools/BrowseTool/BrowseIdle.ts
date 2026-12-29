@@ -201,10 +201,10 @@ export class BrowseIdle extends StateNode {
         this.editor.markEventAsHandled(e)
       }
 
-      // Mark scrubber interactions as handled — prevents TLDraw from calling
-      // setPointerCapture on the canvas, which would steal the drag from the
-      // range input and make the slider unresponsive.
-      if (target?.closest('.shadow-scrubber-container')) {
+      // Mark scrubber and column lane header interactions as handled — prevents
+      // TLDraw from calling setPointerCapture on the canvas, which would steal
+      // slider scrubs or tab detach drags.
+      if (target?.closest('.shadow-scrubber-container, .column-lane-header')) {
         this.editor.markEventAsHandled(e)
         return
       }

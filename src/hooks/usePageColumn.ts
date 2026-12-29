@@ -45,6 +45,8 @@ export interface PageColumnOptions {
   opacity?: number
   onDragPosition?: (x: number, y: number) => void
   yOffset?: number
+  /** False when tucked behind another tab in a stacked lane: hides shapes locally and frees the gutter handle. */
+  active?: boolean
   /**
    * An HTML document's pages, current shapes first: the column then holds each
    * page's old render (an html-page shape) level with its current self instead
@@ -181,6 +183,8 @@ function visiblePageRange(
 const activeColumns = new Set<PageColumn>()
 /** Whether a shape is of a column showing in this tab, so a sweep for what earlier sessions left passes it by. */
 export const isActiveColumnShape = (id: string) => [...activeColumns].some(column => column.owns(id))
+/** Whether a shape belongs to a stacked-behind (locally hidden) page column tab. */
+export const isHiddenPageColumnShape = (id: string) => [...activeColumns].some(column => !column.isActive() && column.owns(id))
 
 class PageColumn {
   editor: Editor
@@ -191,8 +195,10 @@ class PageColumn {
   destroyed = false
   columnX: number
   private yOffset: number
+  private active: boolean
   // The column's handle: drag it to move the column (src/hooks/columnHandle.ts).
   private handle: ColumnHandle | null = null
+  private hiddenStyleEl: HTMLStyleElement | null = null
 
   constructor(editor: Editor, options: PageColumnOptions) {
     this.editor = editor
@@ -200,7 +206,43 @@ class PageColumn {
     this.columnId = `${options.columnId}-${options.source.type}-${(options.source.ref || 'live').slice(0, 7)}`
     this.columnX = options.columnX
     this.yOffset = options.yOffset ?? 0
+    this.active = options.active ?? true
     activeColumns.add(this)
+    this.applyVisibility()
+  }
+
+  private applyVisibility() {
+    if (this.destroyed) return
+    if (this.active) {
+      if (this.hiddenStyleEl) this.hiddenStyleEl.textContent = ''
+      return
+    }
+    // Inactive tab in a stacked lane: drop the gutter handle so only the active
+    // tab owns it, and hide shapes purely locally without mutating synced state.
+    if (this.handle) {
+      this.handle.destroy()
+      this.handle = null
+    }
+    const doc = typeof window !== 'undefined' ? window.document : undefined
+    if (doc?.head) {
+      if (!this.hiddenStyleEl) {
+        this.hiddenStyleEl = doc.createElement('style')
+        this.hiddenStyleEl.dataset.pageColumnVisibility = this.columnId
+        doc.head.appendChild(this.hiddenStyleEl)
+      }
+      const prefix = `shape:col-${this.columnId}-`
+      const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(prefix)
+        : prefix.replace(/["\\]/g, '\\$&')
+      this.hiddenStyleEl.textContent = `[data-shape-id^="${escaped}"]:not(.annotation-viewer *) {\n  visibility: hidden !important;\n  opacity: 0 !important;\n  pointer-events: none !important;\n}\n`
+    }
+  }
+
+  setActive(active: boolean) {
+    if (this.active === active) return
+    this.active = active
+    this.applyVisibility()
+    if (active) this.sync()
   }
 
   private pageMeta(pageNum: number, bounds: { x: number; y: number; w: number; h: number }) {
@@ -238,6 +280,7 @@ class PageColumn {
   }
 
   owns(id: string) { return id === this.handle?.id || id.startsWith(`shape:col-${this.columnId}-`) }
+  isActive() { return this.active }
 
   /** Its handle comes before its pages, and with every column: without it the two can't be brought level. */
   private createHandle() {
@@ -400,7 +443,7 @@ class PageColumn {
   }
 
   sync() {
-    if (this.destroyed) return
+    if (this.destroyed || !this.active) return
     if (!this.handle) this.createHandle()
     // Repair shapes deleted out from under us (startup sweep, eraser):
     // loaded accrues only after successful creation, so a missing shape
@@ -453,6 +496,8 @@ class PageColumn {
     // Stop following drags and remove the handle
     this.handle?.destroy()
     this.handle = null
+    this.hiddenStyleEl?.remove()
+    this.hiddenStyleEl = null
     // Clean up orphan handles from old session-counter-based naming scheme
     for (const s of this.editor.getCurrentPageShapes()) {
       if (/^shape:col-\d+.*-handle$/.test(s.id as string)) {
@@ -556,6 +601,7 @@ export function usePageColumn(
     const col = columnRef.current
     if (!col || !options) return
     col.options = options
+    col.setActive(options.active ?? true)
     col.setColumnX(options.columnX)
     col.setYOffset(options.yOffset ?? 0)
   }, [options])

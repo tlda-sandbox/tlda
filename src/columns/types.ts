@@ -7,10 +7,24 @@ export type SideColumnMode = 'whole-version' | 'edits' | 'lean'
 export interface SideColumnSpec {
   id: string
   mode: SideColumnMode
+  laneId: string
+  /** Whether this column is currently visible on top in its lane. */
+  active: boolean
   x: number
   yOffset: number
   width: number
   version?: ShadowVersion | null
+}
+
+export interface SideColumnLaneSpec {
+  id: string
+  index: number
+  x: number
+  width: number
+  columns: SideColumnSpec[]
+  activeColumnId: string
+  /** True when the lane uses a deck's below-deck horizontal comparison layout. */
+  belowDeck?: boolean
 }
 
 export interface EditsColumnHostProps {
@@ -21,7 +35,7 @@ export interface EditsColumnHostProps {
   openVersionRefs: string[]
   wholeDocDiffVisible: boolean
   onColumnDragPosition: (x: number, y: number) => void
-  onClose: () => void
+  onFocus?: () => void
 }
 
 // The Edits column's own types, beyond the column contract above.

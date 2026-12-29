@@ -1,14 +1,15 @@
 .paper-lean-pill-group {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
 }
 
 /* Text and its dot at the intensity of the other corner controls (the build
    warning badge): no button boundaries or backgrounds, and the same alpha as
    everything else in that area. The dot is filled while the column shows and
-   hollow while it is hidden. */
-.paper-lean-toggle {
+   hollow while it is hidden or tucked behind another tab. */
+.paper-lean-toggle,
+.column-toggle-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -27,7 +28,8 @@
   transition: color 0.3s, opacity 0.3s;
 }
 
-.paper-lean-toggle:hover {
+.paper-lean-toggle:hover,
+.column-toggle-btn:hover {
   color: var(--pill-icon-color-hover, rgba(0, 0, 0, 1));
   opacity: 0.5;
 }
@@ -39,15 +41,18 @@
   background: currentColor;
 }
 
-.paper-lean-toggle.hidden .paper-lean-toggle-dot {
+.paper-lean-toggle.hidden .paper-lean-toggle-dot,
+.column-toggle-btn.hidden .paper-lean-toggle-dot {
   background: transparent;
   box-shadow: inset 0 0 0 1.2px currentColor;
 }
 
-html[data-theme="dark"] .paper-lean-toggle {
+html[data-theme="dark"] .paper-lean-toggle,
+html[data-theme="dark"] .column-toggle-btn {
   color: var(--pill-icon-color, rgba(255, 255, 255, 1));
 }
 
-html[data-theme="dark"] .paper-lean-toggle:hover {
+html[data-theme="dark"] .paper-lean-toggle:hover,
+html[data-theme="dark"] .column-toggle-btn:hover {
   color: var(--pill-icon-color-hover, rgba(255, 255, 255, 1));
 }

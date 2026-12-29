@@ -2,9 +2,10 @@ import { createShapeId, type Editor, type TLShape, type TLShapeId } from 'tldraw
 import type { SvgPage } from './loaders/types'
 import { BESIDE_PAPER_ROLE, besidePaperX, paperPageTop, stackBesidePaper } from './loaders/besidePaper'
 import { ColumnHandle, columnHandleTop, isColumnHandleDragging, RAIL_GAP } from './hooks/columnHandle'
+import { isHiddenPageColumnShape } from './hooks/usePageColumn'
 import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from './wm/page-column-surface'
 import { requestManagedSurface, type ManagedSurfaceOwner } from './wm/managed-surfaces'
-import { isPaperLeanVisible, registerPaperLeanEditor, subscribePaperLeanVisibility } from './paperLeanVisibility'
+import { getPaperLeanLaneX, isPaperLeanShownOnCanvas, registerPaperLeanEditor, subscribePaperLeanVisibility } from './paperLeanVisibility'
 
 // The paper's Lean sections, kept beside their pages. They grow to their
 // content once they render; when one does, the sections below it move down so
@@ -35,6 +36,7 @@ function writeOffset(project: string, offset: Offset) {
 }
 
 export function isCompareColumnShape(shape: TLShape): boolean {
+  if (isHiddenPageColumnShape(shape.id)) return false
   const kind = shape.meta?.managedKind
   return kind === 'page-column' || kind === 'edits-column' || typeof shape.meta?.sideColumnWidth === 'number'
 }
@@ -78,7 +80,11 @@ export function watchBesidePaper(
   const start = paper[0].bounds.y
   const offset = readOffset(project)
   const readingOffset = previous?.project === project ? { ...previous.readingOffset } : { dx: 0, dy: 0 }
-  const minimumX = () => besidePaperX(paper, { compareColumnRight: compareColumnRightEdge(editor) })
+  const minimumX = () => {
+    const laneX = getPaperLeanLaneX(project)
+    if (laneX !== null && Number.isFinite(laneX)) return laneX
+    return besidePaperX(paper, { compareColumnRight: compareColumnRightEdge(editor) })
+  }
   const currentX = () => minimumX() + offset.dx + readingOffset.dx
   const currentY = () => start + offset.dy + readingOffset.dy
 
@@ -104,9 +110,8 @@ export function watchBesidePaper(
   const applyLocalVisibility = () => {
     if (!styleEl || disposed) return
     const selectors = [...ids, handleId].map(id => `[data-shape-id="${CSS.escape(id)}"]:not(.annotation-viewer *)`).join(',\n')
-    styleEl.textContent = isPaperLeanVisible(project) ? '' : `${selectors} {\n  visibility: hidden !important;\n  opacity: 0 !important;\n  pointer-events: none !important;\n}\n`
+    styleEl.textContent = isPaperLeanShownOnCanvas(project) ? '' : `${selectors} {\n  visibility: hidden !important;\n  opacity: 0 !important;\n  pointer-events: none !important;\n}\n`
   }
-  const unsubVisibility = subscribePaperLeanVisibility(applyLocalVisibility)
   applyLocalVisibility()
 
   const syncHandle = (x: number) => {
@@ -157,6 +162,10 @@ export function watchBesidePaper(
     scheduled = true
     queueMicrotask(() => { scheduled = false; restack() })
   }
+  const unsubVisibility = subscribePaperLeanVisibility(() => {
+    applyLocalVisibility()
+    scheduleRestack()
+  })
 
   const stops = [
     editor.store.sideEffects.registerAfterChangeHandler('shape', (before, after, source) => {
