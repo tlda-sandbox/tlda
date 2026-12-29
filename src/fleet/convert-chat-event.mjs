@@ -158,6 +158,9 @@ export function convertChatEvent(e) {
   if (e.metadata?.preambleRef) {
     msg.metadata = { ...(msg.metadata || {}), preambleRef: e.metadata.preambleRef }
   }
+  if (e.metadata?.compare && typeof e.metadata.compare === 'object') {
+    msg.metadata = { ...(msg.metadata || {}), compare: e.metadata.compare }
+  }
   // Highlighter marks (shared/chat-marks.mjs). chat-render draws them from
   // `metadata.chat_marks`, and this allowlist had no entry for them, so a panel
   // drew no mark -- planning or yank -- while the server held them.

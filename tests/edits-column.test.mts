@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { boxesOnCanvas, SHOW_DIFF_DIMMED, SlotHighlight } from '../src/columns/editsHighlight'
-import { isSimple, rankedBy, splitOptions, stackRows, updatesBetween } from '../src/columns/editsSlots'
+import { isSimple, nextEditsSlotIndex, rankedBy, splitOptions, stackRows, updatesBetween } from '../src/columns/editsSlots'
 import type { PassageOption, PassageSlot } from '../src/columns/types'
+import { renderChatLine } from '../src/fleet/chat-render.mjs'
+import { parseCompareMessage } from '../src/fleet/compare-card.mjs'
+import { convertChatEvent } from '../src/fleet/convert-chat-event.mjs'
 
 // tldraw keeps the process alive.
 test.after(() => { setTimeout(() => process.exit(), 200) })
@@ -143,4 +146,93 @@ test('moving the mark to another slot replaces its shapes rather than adding to 
   assert.equal(editor.shapes.size, 2)
   mark.clear()
   assert.equal(editor.shapes.size, 0)
+})
+
+test('nextEditsSlotIndex jumps single slot, wraps around, and picks relative to viewport before focus', () => {
+  assert.equal(nextEditsSlotIndex([], null, 1, 0), null)
+  assert.equal(nextEditsSlotIndex([400], null, -1, 0), 0)
+  assert.equal(nextEditsSlotIndex([400], null, 0, 0), 0)
+  assert.equal(nextEditsSlotIndex([400], null, 1, 0), 0)
+
+  const tops = [100, 600, 1200]
+  // Focused slot steps cyclically in vertical order.
+  assert.equal(nextEditsSlotIndex(tops, 0, 1, 100), 1)
+  assert.equal(nextEditsSlotIndex(tops, 2, 1, 1200), 0)
+  assert.equal(nextEditsSlotIndex(tops, 0, -1, 100), 2)
+  assert.equal(nextEditsSlotIndex(tops, 1, 0, 1200), 1)
+
+  // No focused slot yet: step relative to current viewport midpoint.
+  assert.equal(nextEditsSlotIndex(tops, null, 1, 400), 1)
+  assert.equal(nextEditsSlotIndex(tops, null, -1, 400), 0)
+  assert.equal(nextEditsSlotIndex(tops, null, 0, 400), 1)
+  assert.equal(nextEditsSlotIndex(tops, null, 1, 1500), 0)
+  assert.equal(nextEditsSlotIndex(tops, null, -1, 50), 2)
+})
+
+test('compare() chat messages render as subtle cards for both new metadata and already-sent history', () => {
+  const ctx = {
+    agentLabel: (id: string) => id.replace('fleet:', ''),
+    getNickClass: () => 'nick-agent-0',
+    isHumanId: (id: string) => id === 'fleet:reader',
+    getAgents: () => [{ id: 'fleet:writer', friendly_name: 'writer' }, { id: 'fleet:reader', friendly_name: 'reader', human: true }],
+    getTasks: () => [],
+    tldaToken: null,
+    renderMarkdown: (escaped: string) => `<p>${escaped}</p>`,
+    sendTargets: [],
+  }
+
+  // Already-sent historical proposal message (no metadata.compare): still cards cleanly.
+  const legacyText = [
+    '**`sections/method.tex`, line 67.** Drops the extra citation to save space. · [Open in Edits](/?project=demo-paper&edits=slot_abc)',
+    '**Option, not in the paper** (~~cut~~)',
+    '> We use a kernel norm ~~(Smith et al., 2013)~~.',
+  ].join('\n\n')
+  const legacyHtml = renderChatLine({
+    type: 'chat',
+    from: 'fleet:writer',
+    recipients: ['fleet:reader'],
+    text: legacyText,
+    timestamp: '2026-01-01T12:00:00Z',
+    _dbId: 101,
+  }, ctx)
+  assert.match(legacyHtml, /class="compare-card compare-card--proposed"/)
+  assert.match(legacyHtml, /<span class="compare-card__badge">Proposed edit<\/span>/)
+  assert.match(legacyHtml, /class="chat-link compare-card__open"/)
+  assert.match(legacyHtml, /href="\/\?project=demo-paper&amp;edits=slot_abc"/)
+  assert.match(legacyHtml, /<div class="compare-card__why"><p>Drops the extra citation to save space\.<\/p><\/div>/)
+
+  // New applied edit carrying metadata.compare survives convertChatEvent allowlist.
+  const appliedText = [
+    '**`sections/method.tex`, line 12.** Tightened the opening sentence. · [Open in Edits](/?project=demo-paper&edits=slot_xyz)',
+    '**Now** (**added**)',
+    '> A clearer **opening** sentence.',
+  ].join('\n\n')
+  const converted = convertChatEvent({
+    id: 102,
+    type: 'chat',
+    from_id: 'fleet:writer',
+    recipients: ['fleet:reader'],
+    text: appliedText,
+    timestamp: '2026-01-01T12:05:00Z',
+    metadata: {
+      compare: {
+        project: 'demo-paper',
+        file: 'sections/method.tex',
+        line: 12,
+        edited: true,
+        slot_id: 'slot_xyz',
+        edits_href: '/?project=demo-paper&edits=slot_xyz',
+      },
+    },
+  })
+  assert.equal(converted.metadata?.compare?.edited, true)
+  const appliedHtml = renderChatLine(converted, ctx)
+  assert.match(appliedHtml, /class="compare-card compare-card--applied"/)
+  assert.match(appliedHtml, /<span class="compare-card__badge">Applied edit<\/span>/)
+
+  // Ordinary chat prose citing a file/line does not falsely render as a compare card.
+  assert.equal(parseCompareMessage('**`sections/method.tex`, line 67.** Take a look at that paragraph.'), null)
+  // Unsafe edits_href is stripped.
+  const unsafe = parseCompareMessage(legacyText, { edited: false, edits_href: 'javascript:alert(1)' })
+  assert.equal(unsafe?.editsHref, null)
 })

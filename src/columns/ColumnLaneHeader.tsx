@@ -18,7 +18,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { useValue, type Editor } from 'tldraw'
 import { tagsOf, type VersionHistory } from '../historyVersions'
 import { getVisiblePaperLeanSections } from '../paperLeanVisibility'
-import type { SideColumnLaneSpec, SideColumnMode, SideColumnSpec } from './types'
+import type { EditsNavigationHandle, SideColumnLaneSpec, SideColumnMode, SideColumnSpec } from './types'
 import './ColumnLaneHeader.css'
 
 const DETACH_DRAG_PX = 56
@@ -33,6 +33,7 @@ export interface ColumnLaneHeaderProps {
   hasLean: boolean
   leanVisible: boolean
   editsOpen: boolean
+  editsNav?: EditsNavigationHandle | null
   onActivateColumn: (columnId: string) => void
   onSelectVersionColumn: (columnId: string) => void
   onCloseColumn: (columnId: string) => void
@@ -79,6 +80,7 @@ export function ColumnLaneHeader({
   hasLean,
   leanVisible,
   editsOpen,
+  editsNav,
   onActivateColumn,
   onSelectVersionColumn,
   onCloseColumn,
@@ -244,7 +246,8 @@ export function ColumnLaneHeader({
         // Hide the lane header when the entire lane is panned off screen.
         if (rawRight < 24 || rawLeft > vw - 24) return null
 
-        const minWidth = narrow ? 132 : 168
+        const showEditsNav = activeCol?.mode === 'edits' && Boolean(editsNav && editsNav.count > 0)
+        const minWidth = narrow ? (showEditsNav ? 168 : 132) : (showEditsNav ? 200 : 168)
         const left = Math.max(leftMargin, Math.min(vw - rightMargin - minWidth, rawLeft))
         const maxWidth = Math.max(minWidth, Math.min(Math.max(laneWidthPx, 240), vw - left - rightMargin))
         const stacked = lane.columns.length > 1
@@ -309,6 +312,35 @@ export function ColumnLaneHeader({
                 )
               })}
             </div>
+
+            {showEditsNav && editsNav && (
+              <div className="column-lane-nav" role="group" aria-label="Jump between edits">
+                <button
+                  type="button"
+                  className="column-lane-action"
+                  aria-label="Previous edit"
+                  title="Previous edit passage"
+                  onPointerDown={event => event.stopPropagation()}
+                  onClick={() => editsNav.step(-1)}
+                >‹</button>
+                <button
+                  type="button"
+                  className="column-lane-nav__count"
+                  aria-label={`Jump to edit ${editsNav.currentIndex ?? 1} of ${editsNav.count}`}
+                  title="Center on edit passage"
+                  onPointerDown={event => event.stopPropagation()}
+                  onClick={() => editsNav.step(0)}
+                >{editsNav.currentIndex ?? 1}/{editsNav.count}</button>
+                <button
+                  type="button"
+                  className="column-lane-action"
+                  aria-label="Next edit"
+                  title="Next edit passage"
+                  onPointerDown={event => event.stopPropagation()}
+                  onClick={() => editsNav.step(1)}
+                >›</button>
+              </div>
+            )}
 
             <div className="column-lane-header__actions">
               {stacked && activeCol && (

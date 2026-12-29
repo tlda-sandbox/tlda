@@ -158,7 +158,13 @@ export function placeInVersions(current, range, versions, file) {
   return { ...placed, versions: checked.map(version => version.missing ? version : placed.versions.find(({ name }) => name === version.name)) }
 }
 
-const plainTex = tex => tex.replace(/\\natexlab|[{}]/g, '').replace(/\\([%&#_])/g, '$1').replace(/~/g, ' ').replace(/\s+/g, ' ').trim()
+const plainTex = tex => tex
+  .replace(/\\natexlab|[{}]/g, '')
+  .replace(/\\([%&#_])/g, '$1')
+  .replace(/(?<!\\)((?:\\\\)*)\\[ \t]+/g, '$1 ')
+  .replace(/~/g, ' ')
+  .replace(/\s+/g, ' ')
+  .trim()
 
 /**
  * What the paper prints for its citations and references, from its last build:
@@ -247,6 +253,11 @@ export function readable(tex, file, names = NO_NAMES) {
     .replace(/(?<!\\)~/g, ' ')
     .replace(/\\([%&#_])/g, '$1')
     .replace(/``|''/g, '"')
+    // Strip TeX control-space (`\ ` / `\<newline>`) in prose only, keeping `\\`
+    // linebreaks, `\command` names, and math-mode spacing (`$a \ b$`) intact.
+    .split(/(\$\$[\s\S]*?\$\$|\$[^$\n]+\$)/g)
+    .map((part, i) => (i % 2 === 1 ? part : part.replace(/(?<!\\)((?:\\\\)*)\\(?:[ \t]+|(?:\r?\n(?!\s*\r?\n)))/g, '$1 ')))
+    .join('')
     .split(/\n\s*\n/).map(paragraph => paragraph.trim().replace(/\s*\n\s*/g, ' ')).filter(Boolean).join('\n\n')
 }
 

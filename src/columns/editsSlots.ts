@@ -56,3 +56,45 @@ export function stackRows<T extends { id: string; anchor?: number }>(rows: reado
     return { ...row, top }
   })
 }
+
+/**
+ * Pick the next Edits slot index in vertical document order.
+ *
+ * When a slot is already focused, step cyclically by `delta` (`-1`, `0`, or `+1`).
+ * When no slot is focused yet, step relative to `viewportMidY` so `›` jumps to
+ * the first edit below the reader's gaze and `‹` jumps to the last edit above it
+ * (wrapping cleanly at the document ends). A single slot always resolves to 0.
+ */
+export function nextEditsSlotIndex(
+  tops: readonly number[],
+  currentIndex: number | null,
+  delta: -1 | 0 | 1,
+  viewportMidY: number,
+): number | null {
+  const count = tops.length
+  if (count === 0) return null
+  if (count === 1) return 0
+  if (currentIndex !== null && currentIndex >= 0 && currentIndex < count) {
+    return (currentIndex + delta + count) % count
+  }
+  if (delta > 0) {
+    const below = tops.findIndex(y => y > viewportMidY + 1)
+    return below >= 0 ? below : 0
+  }
+  if (delta < 0) {
+    for (let i = count - 1; i >= 0; i--) {
+      if (tops[i] < viewportMidY - 1) return i
+    }
+    return count - 1
+  }
+  let best = 0
+  let bestDist = Math.abs(tops[0] - viewportMidY)
+  for (let i = 1; i < count; i++) {
+    const dist = Math.abs(tops[i] - viewportMidY)
+    if (dist < bestDist) {
+      bestDist = dist
+      best = i
+    }
+  }
+  return best
+}

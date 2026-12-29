@@ -3101,13 +3101,44 @@ router.post('/:name/passage', requireOperatorWrite, (req, res) => serializeProje
       return res.status(409).json({ written: false, error: replaced.error === 'repeated'
         ? 'This passage is in the file more than once.' : 'This passage has changed since. Nothing was written.' })
     }
-    const { slots, slot } = await prepareSelection(name, text, head, req.body, replaced)
+    const { slots, slot, selectedOption } = await prepareSelection(name, text, head, req.body, replaced)
     const submitted = await submitOpenedFile(req, name, file, replaced.text, head, editedBy)
     const written = submitted.status < 300 && submitted.body?.ok === true
     if (written) {
       try { await persistOptions(name, slots, slot, 'apply') }
       catch (error) {
         return res.status(500).json({ written, revision: submitted.body.revision, error: 'Source written, but saving the displaced passage failed: ' + error.message })
+      }
+      // Best-effort notice to the proposing agent so it knows its edit landed.
+      const send = req.app.locals.sendPassageCritique
+      const rawSender = typeof req.identity?.id === 'string' ? req.identity.id : ''
+      const from = /^fleet:[\w-]+$/.test(rawSender) ? rawSender : 'fleet:tlda'
+      if (
+        send
+        && selectedOption
+        && selectedOption.kind !== 'previous'
+        && typeof selectedOption.author === 'string'
+        && /^fleet:[\w-]+$/.test(selectedOption.author)
+        && selectedOption.author !== from
+      ) {
+        try {
+          await send({
+            from,
+            to: selectedOption.author,
+            metadata: {
+              type: 'passage_applied',
+              project: name,
+              file,
+              line: replaced.line,
+              slot_id: slot.slot_id,
+              option_id: selectedOption.option_id,
+            },
+            message: `Applied your proposed edit in ${file}, line ${replaced.line} (${slot.slot_id}).`,
+          })
+        } catch (error) {
+          // Best-effort notification: source edit already committed and must still return 202.
+          console.warn(`[projects/passage] Failed to notify ${selectedOption.author} for ${name}/${file}: ${error?.message || error}`)
+        }
       }
     }
     return res.status(submitted.status).json({ ...submitted.body, line: replaced.line, slot_id: slot.slot_id, written })

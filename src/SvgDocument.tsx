@@ -156,6 +156,7 @@ import { useWholeDocumentDiff } from './hooks/useWholeDocumentDiff'
 import { ShadowHistoryOverlay } from './overlays/ShadowHistoryOverlay'
 import { EditsColumnHost } from './columns/EditsColumnHost'
 import { ColumnLaneHeader } from './columns/ColumnLaneHeader'
+import type { EditsNavigationHandle } from './columns/types'
 import { PlaybackPill } from './pills/PlaybackPill'
 import { SlidesNavigator } from './SlidesNavigator'
 import { deckPositionKey, resolveInitialSlide } from './slidesFragmentState'
@@ -1169,6 +1170,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     },
   }), [])
 
+  const [editsNav, setEditsNav] = useState<EditsNavigationHandle | null>(null)
+
   // The navigator element rendered by SlideNavSlot in chrome. Memoized on
   // its true inputs so ambient parent renders do not even reconcile the
   // navigator; the element renders inside the Tldraw tree, so the wrappers'
@@ -1318,6 +1321,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           hasLean={hasLean}
           leanVisible={leanVisible}
           editsOpen={editsOpen}
+          editsNav={editsNav}
           onActivateColumn={activateColumn}
           onSelectVersionColumn={selectVersionColumn}
           onCloseColumn={closeColumn}
@@ -1340,6 +1344,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           wholeDocDiffVisible={wholeDocumentDiffVisible}
           onColumnDragPosition={(x, y) => dragColumn(column.id, x, y)}
           onFocus={() => activateColumn(column.id)}
+          onNavigationChange={setEditsNav}
         />
       ))}
       {shadowVisible && selectedVersionColumnId && (

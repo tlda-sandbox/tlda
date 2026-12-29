@@ -27,6 +27,13 @@ export interface SideColumnLaneSpec {
   belowDeck?: boolean
 }
 
+export interface EditsNavigationHandle {
+  count: number
+  /** 1-based index of the currently open/focused edit slot, or null when none is focused yet. */
+  currentIndex: number | null
+  step: (delta: -1 | 0 | 1) => void
+}
+
 export interface EditsColumnHostProps {
   editor: Editor
   projectName: string
@@ -36,6 +43,7 @@ export interface EditsColumnHostProps {
   wholeDocDiffVisible: boolean
   onColumnDragPosition: (x: number, y: number) => void
   onFocus?: () => void
+  onNavigationChange?: (nav: EditsNavigationHandle | null) => void
 }
 
 // The Edits column's own types, beyond the column contract above.

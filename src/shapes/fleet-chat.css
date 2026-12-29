@@ -7414,3 +7414,172 @@ html[data-theme="dark"] .message-body .chat-mark-cut-atom { background: rgba(230
 .fleet-agents-shape .fleet-agents-mint-anyway {
   margin-left: 6px;
 }
+
+/* --- Compare() structured edit cards (canvas chat, inbox, search, previews) --- */
+.compare-card {
+  --compare-accent: var(--accent);
+  display: block;
+  margin: 5px 0 3px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-left: 3px solid var(--compare-accent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface) 82%, var(--tlda-canvas-background));
+  overflow: hidden;
+  max-width: 100%;
+}
+.compare-card--applied {
+  --compare-accent: var(--green);
+}
+.compare-card__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  padding: 5px 10px;
+  background: color-mix(in srgb, var(--compare-accent) 7%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  font-size: var(--fleet-font-secondary);
+}
+.compare-card__badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: var(--fleet-font-micro);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--compare-accent);
+  background: color-mix(in srgb, var(--compare-accent) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--compare-accent) 26%, transparent);
+  white-space: nowrap;
+}
+.compare-card__place {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.compare-card__place code {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+}
+.compare-card a.compare-card__open,
+.compare-card a.compare-card__open:visited,
+.fleet-chat-shape .compare-card a.compare-card__open,
+.fleet-chat-shape .compare-card a.compare-card__open:visited {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: var(--fleet-font-secondary);
+  font-weight: 500;
+  line-height: 1.35;
+  text-decoration: none;
+  white-space: nowrap;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.compare-card a.compare-card__open:hover,
+.fleet-chat-shape .compare-card a.compare-card__open:hover {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
+  text-decoration: none;
+}
+.compare-card a.compare-card__open:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
+}
+.compare-card__why {
+  padding: 6px 10px 4px;
+  color: var(--text);
+  font-size: var(--fleet-font-body);
+  line-height: 1.45;
+}
+.compare-card__why p {
+  margin: 0 0 4px;
+}
+.compare-card__why p:last-child {
+  margin-bottom: 0;
+}
+.compare-card__body {
+  padding: 4px 10px 8px;
+  font-size: var(--fleet-font-body);
+}
+.compare-card__body > p {
+  margin: 6px 0 3px;
+  font-size: var(--fleet-font-secondary);
+  color: var(--text-muted);
+}
+.compare-card__body > p:first-child {
+  margin-top: 2px;
+}
+.compare-card__body > p strong {
+  color: var(--text-bright);
+  font-weight: 600;
+}
+.compare-card__body blockquote {
+  margin: 4px 0 6px;
+  padding: 6px 10px;
+  border-left: 2px solid color-mix(in srgb, var(--border) 92%, var(--text-muted));
+  border-radius: 0 4px 4px 0;
+  background: color-mix(in srgb, var(--tlda-canvas-background) 48%, transparent);
+  color: var(--text-bright);
+  line-height: 1.48;
+}
+.compare-card__body blockquote:last-child {
+  margin-bottom: 0;
+}
+.compare-card__body blockquote p {
+  margin: 0 0 5px;
+}
+.compare-card__body blockquote p:last-child {
+  margin-bottom: 0;
+}
+.compare-card__body blockquote del,
+.compare-card__body blockquote s {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  background: color-mix(in srgb, var(--red) 15%, transparent);
+  border-radius: 3px;
+  padding: 0 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.compare-card__body blockquote strong {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--green) 18%, transparent);
+  border-radius: 3px;
+  padding: 0 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.tl-theme__dark .compare-card,
+html[data-theme="dark"] .compare-card {
+  background: color-mix(in srgb, var(--surface) 92%, #ffffff 3%);
+  border-color: color-mix(in srgb, var(--border) 100%, rgba(255, 255, 255, 0.08));
+}
+.tl-theme__dark .compare-card__header,
+html[data-theme="dark"] .compare-card__header {
+  background: color-mix(in srgb, var(--compare-accent) 11%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--border) 100%, rgba(255, 255, 255, 0.06));
+}
+.tl-theme__dark .compare-card__body blockquote,
+html[data-theme="dark"] .compare-card__body blockquote {
+  background: rgba(255, 255, 255, 0.03);
+}
+.tl-theme__dark .compare-card__body blockquote del,
+.tl-theme__dark .compare-card__body blockquote s,
+html[data-theme="dark"] .compare-card__body blockquote del,
+html[data-theme="dark"] .compare-card__body blockquote s {
+  background: color-mix(in srgb, var(--red) 24%, transparent);
+}
+.tl-theme__dark .compare-card__body blockquote strong,
+html[data-theme="dark"] .compare-card__body blockquote strong {
+  background: color-mix(in srgb, var(--green) 26%, transparent);
+}

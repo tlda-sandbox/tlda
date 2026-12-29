@@ -137,10 +137,38 @@
 .column-lane-tab__btn:focus-visible,
 .column-lane-tab__close:focus-visible,
 .column-lane-action:focus-visible,
+.column-lane-nav__count:focus-visible,
 .column-lane-menu button:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
   border-radius: 2px;
+}
+
+.column-lane-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+  padding-left: 4px;
+  border-left: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+}
+
+.column-lane-nav__count {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  padding: 2px 3px;
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.column-lane-nav__count:hover {
+  color: var(--text-bright);
 }
 
 .column-lane-header__actions {

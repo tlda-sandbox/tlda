@@ -27,17 +27,19 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createShapeId, type Editor } from 'tldraw'
 import { inlineDiff, markNew } from '../../shared/compare-text.mjs'
 import { STORE_HTTP } from '../activeConfig'
+import { beginJump } from '../canvasJump'
 import { getDeviceId, getHumanId, isDeviceReady, subscribe, whenDeviceReady } from '../fleet/fleet-data.mjs'
 import { ColumnHandle, RAIL_GAP } from '../hooks/columnHandle'
 import { PAGE_HEIGHT, TARGET_WIDTH } from '../layoutConstants'
 import type { SvgPage } from '../loaders/types'
+import { recordPlaceDeparture } from '../placeStack'
 import { printedTargets } from '../printedDiff'
 import { listenToProjectEvents } from '../projectEvents'
 import { renderMarkdownMathWith } from '../renderMarkdownMath'
 import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from '../wm/page-column-surface'
 import { requestManagedSurface } from '../wm/managed-surfaces'
 import { boxesOnCanvas, SlotHighlight, type CanvasRect, type CanvasTarget } from './editsHighlight'
-import { isSimple, rankedBy, rankNotes, splitOptions, stackRows, updatesBetween } from './editsSlots'
+import { isSimple, nextEditsSlotIndex, rankedBy, rankNotes, splitOptions, stackRows, updatesBetween } from './editsSlots'
 import { clearPendingEditsSlot, OPEN_EDITS_SLOT_EVENT, peekPendingEditsSlot, requestOpenEditsSlot } from './openEditsSlot'
 import type { EditsColumnHostProps, PassageOption, PassageOptionsResponse, PassageSlot, SlotPlacement } from './types'
 import './EditsColumnHost.css'
@@ -118,9 +120,50 @@ function Splice({ slot, option, live }: { slot: PassageSlot; option: PassageOpti
 
 type UseState = { busy?: boolean; error?: string | null; done?: boolean }
 
+interface AppliedConfirmation {
+  optionId: string
+  source: string
+  previousLiveSource: string
+  slotAtApply: PassageSlot
+  reverted: boolean
+  settled: boolean
+}
+
 function useUseThis(projectName: string, slot: PassageSlot, onApplied: () => void) {
   const [states, setStates] = useState<Record<string, UseState>>({})
+  // Keep confirmation attached to the newly live option after `refetch()` flips
+  // `is_live` (when the server promotes the applied text to `option_id: 'live'`).
+  const [applied, setApplied] = useState<AppliedConfirmation | null>(null)
+  const appliedRef = useRef(applied)
+  appliedRef.current = applied
+
+  const liveSource = slot.options.find(o => o.is_live)?.source?.trim() ?? ''
+  useEffect(() => {
+    const cur = appliedRef.current
+    if (!cur) return
+    if (!cur.settled) {
+      const matchedAppliedText = Boolean(liveSource) && liveSource === cur.source.trim()
+      const liveSwitched = !slot.stale && slot !== cur.slotAtApply && liveSource !== cur.previousLiveSource
+      if (matchedAppliedText || liveSwitched) {
+        setApplied({ ...cur, settled: true })
+        setStates(now => {
+          if (!now[cur.optionId]) return now
+          const next = { ...now }
+          delete next[cur.optionId]
+          return next
+        })
+      }
+      return
+    }
+    // Clear settled confirmation if an external edit later replaces the live text.
+    if (liveSource && liveSource !== cur.source.trim()) {
+      setApplied(null)
+    }
+  }, [liveSource, slot])
+
   const apply = useCallback(async (option: PassageOption) => {
+    const previousLiveSource = slot.options.find(o => o.is_live)?.source?.trim() ?? ''
+    setApplied(null)
     setStates(now => ({ ...now, [option.option_id]: { busy: true } }))
     try {
       const response = await fetch(api(projectName, '/passage'), {
@@ -129,6 +172,14 @@ function useUseThis(projectName: string, slot: PassageSlot, onApplied: () => voi
       })
       const body = await readJson<{ written?: boolean; error?: string }>(response, 'Putting this version in the paper')
       if (body.written === false) throw new Error(body.error || 'Nothing was written.')
+      setApplied({
+        optionId: option.option_id,
+        source: option.source,
+        previousLiveSource,
+        slotAtApply: slot,
+        reverted: option.kind === 'previous',
+        settled: false,
+      })
       setStates(now => ({ ...now, [option.option_id]: { done: true } }))
       onApplied()
     } catch (error) {
@@ -137,26 +188,80 @@ function useUseThis(projectName: string, slot: PassageSlot, onApplied: () => voi
       setStates(now => ({ ...now, [option.option_id]: { error: status === 409 ? message || 'This passage has changed since. Nothing was written.' : message } }))
     }
   }, [projectName, slot, onApplied])
-  return { states, apply }
+  return { states, applied, apply }
 }
 
-function UseButton({ option, state, onUse, label = 'Use this' }: { option: PassageOption; state: UseState | undefined; onUse: (option: PassageOption) => void; label?: string }) {
+function UseButton({
+  option,
+  state,
+  settledConfirmation,
+  onUse,
+  label,
+}: {
+  option: PassageOption
+  state: UseState | undefined
+  settledConfirmation?: { reverted: boolean } | null
+  onUse: (option: PassageOption) => void
+  label?: string
+}) {
+  const isRevert = option.kind === 'previous'
+  const restingLabel = label ?? (isRevert ? 'Revert' : 'Use this')
+  const buttonText = state?.busy
+    ? (isRevert ? 'Reverting…' : 'Applying…')
+    : state?.done
+      ? (isRevert ? 'Reverted ✓' : 'Applied ✓')
+      : restingLabel
   return (
     <span className="edits-col__act">
-      <button type="button" className="edits-col__use" disabled={state?.busy} onClick={() => onUse(option)}>{label}</button>
-      {state?.done && <span className="edits-col__note">In the paper</span>}
+      <button
+        type="button"
+        className={`edits-col__use${isRevert ? ' edits-col__use--revert' : ''}${state?.busy ? ' edits-col__use--busy' : ''}${state?.done ? ' edits-col__use--done' : ''}`}
+        disabled={Boolean(state?.busy || state?.done)}
+        aria-busy={state?.busy ? true : undefined}
+        onClick={() => onUse(option)}
+      >{buttonText}</button>
+      {settledConfirmation && (
+        <span className="edits-col__applied" role="status" data-applied-confirmation="true">
+          {settledConfirmation.reverted ? '✓ Reverted · in paper now' : '✓ Applied · in paper now'}
+        </span>
+      )}
       {state?.error && <span className="edits-col__error" role="alert">{state.error}</span>}
     </span>
   )
 }
 
-function OptionCard({ slot, option, live, state, onUse }: { slot: PassageSlot; option: PassageOption; live: PassageOption | null; state: UseState | undefined; onUse: (option: PassageOption) => void }) {
+function OptionCard({
+  slot,
+  option,
+  live,
+  state,
+  recentlyApplied,
+  onUse,
+}: {
+  slot: PassageSlot
+  option: PassageOption
+  live: PassageOption | null
+  state: UseState | undefined
+  recentlyApplied?: { reverted: boolean } | null
+  onUse: (option: PassageOption) => void
+}) {
   const ranked = rankedBy(option), notes = rankNotes(option)
   const whyHtml = useMemo(() => (option.why ? inline(option.why) : ''), [option.why])
+  const liveApplied = option.is_live && Boolean(recentlyApplied)
   return (
-    <div className={option.superseded_by ? 'edits-col__option edits-col__option--superseded' : 'edits-col__option'} data-option-id={option.option_id}>
+    <div
+      className={`edits-col__option${option.superseded_by ? ' edits-col__option--superseded' : ''}${liveApplied ? ' edits-col__option--applied' : ''}`}
+      data-option-id={option.option_id}
+      data-applied-confirmation={liveApplied ? 'true' : undefined}
+    >
       <div className="edits-col__header">
-        <span className="edits-col__label">{option.is_live ? 'In paper now' : option.label}</span>
+        {liveApplied
+          ? (
+            <span className="edits-col__applied" role="status">
+              {recentlyApplied?.reverted ? '✓ Reverted · in paper now' : '✓ Applied · in paper now'}
+            </span>
+          )
+          : <span className="edits-col__label">{option.is_live ? 'In paper now' : option.label}</span>}
         {option.superseded_by && <span className="edits-col__note">earlier draft</span>}
         {ranked && <span className="edits-col__ranked" title={notes || undefined}>{ranked}</span>}
         {!option.is_live && <UseButton option={option} state={state} onUse={onUse} />}
@@ -202,6 +307,7 @@ interface SlotViewProps {
   projectName: string
   slot: PassageSlot
   open: boolean
+  navFocused: boolean
   updates: number
   onToggle: () => void
   onShowUpdates: () => void
@@ -209,21 +315,30 @@ interface SlotViewProps {
   onFocus: (focused: boolean) => void
 }
 
-function SlotView({ projectName, slot, open, updates, onToggle, onShowUpdates, onApplied, onFocus }: SlotViewProps) {
+function SlotView({ projectName, slot, open, navFocused, updates, onToggle, onShowUpdates, onApplied, onFocus }: SlotViewProps) {
   const { live, others, superseded } = splitOptions(slot)
-  const { states, apply } = useUseThis(projectName, slot, onApplied)
+  const { states, applied, apply } = useUseThis(projectName, slot, onApplied)
   const [showEarlier, setShowEarlier] = useState(false)
-  useEffect(() => { if (!open) setShowEarlier(false) }, [open])
+  useEffect(() => {
+    if (!open) setShowEarlier(false)
+  }, [open])
+  const settledConfirmation = applied?.settled ? { reverted: applied.reverted } : null
   const events = { onPointerEnter: () => onFocus(true), onPointerLeave: () => onFocus(false) }
 
   if (!open && isSimple(slot)) {
     const other = others[0]
     return (
-      <div className="edits-col__slot edits-col__slot--simple" {...events}>
+      <div className={`edits-col__slot edits-col__slot--simple${navFocused ? ' edits-col__slot--focused' : ''}`} {...events}>
         <div className="edits-col__row">
           <span className="edits-col__who">{other.label}</span>
           <MarkedText option={other} live={live} tone={other.kind === 'applied' ? 'new' : 'was'} />
-          <UseButton option={other} state={states[other.option_id]} onUse={apply} label={`Use ${other.label}`} />
+          <UseButton
+            option={other}
+            state={states[other.option_id]}
+            settledConfirmation={settledConfirmation}
+            onUse={apply}
+            label={other.kind === 'previous' ? 'Revert' : `Use ${other.label}`}
+          />
         </div>
       </div>
     )
@@ -231,9 +346,14 @@ function SlotView({ projectName, slot, open, updates, onToggle, onShowUpdates, o
   if (!open) {
     const snippet = (live ?? slot.options[0])?.readable ?? slot.readable
     return (
-      <div className="edits-col__slot edits-col__slot--closed" {...events}>
+      <div className={`edits-col__slot edits-col__slot--closed${navFocused ? ' edits-col__slot--focused' : ''}`} {...events}>
         <button type="button" className="edits-col__summary" onClick={onToggle} aria-expanded={false}>
           <span className="edits-col__snippet" dangerouslySetInnerHTML={{ __html: inline(snippet) }} />
+          {settledConfirmation && (
+            <span className="edits-col__applied" role="status" data-applied-confirmation="true">
+              {settledConfirmation.reverted ? '✓ Reverted' : '✓ Applied'}
+            </span>
+          )}
           <span className="edits-col__pill">{others.length + (live ? 1 : 0)} options</span>
           {slot.top_attribution && <span className="edits-col__ranked">{slot.top_attribution}</span>}
         </button>
@@ -248,7 +368,17 @@ function SlotView({ projectName, slot, open, updates, onToggle, onShowUpdates, o
       <button type="button" className="edits-col__close" onClick={onToggle} aria-expanded>
         {shown.length} options{slot.top_attribution ? ` · ${slot.top_attribution}` : ''}
       </button>
-      {shown.map(option => <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} onUse={apply} />)}
+      {shown.map(option => (
+        <OptionCard
+          key={option.option_id}
+          slot={slot}
+          option={option}
+          live={live}
+          state={states[option.option_id]}
+          recentlyApplied={settledConfirmation}
+          onUse={apply}
+        />
+      ))}
       {superseded.length > 0 && (
         <div className="edits-col__earlier">
           <button
@@ -283,7 +413,7 @@ function useOwner() {
   return owner
 }
 
-export function EditsColumnHost({ editor, projectName, document, column, openVersionRefs, wholeDocDiffVisible, onColumnDragPosition, onFocus }: EditsColumnHostProps) {
+export function EditsColumnHost({ editor, projectName, document, column, openVersionRefs, wholeDocDiffVisible, onColumnDragPosition, onFocus, onNavigationChange }: EditsColumnHostProps) {
   const pages = document.pages
   const width = column.width || TARGET_WIDTH
   const active = column.active
@@ -379,17 +509,27 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
 
   // An open place holds what it showed when opened until the reader asks for more.
   const [openId, setOpenId] = useState<string | null>(null)
+  const [navFocusId, setNavFocusId] = useState<string | null>(null)
   const [held, setHeld] = useState<PassageSlot | null>(null)
   const latestOpen = slots?.find(slot => slot.slot_id === openId)
   const updates = held ? updatesBetween(held, latestOpen) : 0
   const toggle = (slot: PassageSlot) => {
-    if (openId === slot.slot_id) { setOpenId(null); setHeld(null) } else { setOpenId(slot.slot_id); setHeld(slot) }
+    if (openId === slot.slot_id) {
+      setOpenId(null)
+      setHeld(null)
+      setNavFocusId(now => (now === slot.slot_id ? null : now))
+    } else {
+      setOpenId(slot.slot_id)
+      setHeld(slot)
+      setNavFocusId(slot.slot_id)
+    }
   }
   const openRequestedSlot = useCallback((slotId: string) => {
     const match = slots?.find(slot => slot.slot_id === slotId)
     if (!match) return false
     setOpenId(match.slot_id)
     setHeld(match)
+    setNavFocusId(match.slot_id)
     clearPendingEditsSlot(projectName, slotId)
     return true
   }, [projectName, slots])
@@ -464,10 +604,73 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   const ordered = useMemo(() => stackRows((slots ?? []).map(slot => ({ id: slot.slot_id, slot, anchor: places.get(slot.slot_id)?.anchor })), heights, SLOT_GAP, extent.top),
     [slots, places, heights, extent.top])
 
+  // Clear stale navigation focus if its slot disappears after a rebuild/edit.
+  useEffect(() => {
+    if (navFocusId && !ordered.some(row => row.slot.slot_id === navFocusId)) {
+      setNavFocusId(null)
+    }
+  }, [ordered, navFocusId])
+
+  const activeNavId = openId ?? navFocusId
+  const currentNavIndex = useMemo(() => {
+    if (!activeNavId || !ordered.length) return null
+    const idx = ordered.findIndex(row => row.slot.slot_id === activeNavId)
+    return idx >= 0 ? idx : null
+  }, [ordered, activeNavId])
+
+  const orderedRef = useRef(ordered)
+  orderedRef.current = ordered
+  const currentNavIndexRef = useRef(currentNavIndex)
+  currentNavIndexRef.current = currentNavIndex
+  const heightsRef = useRef(heights)
+  heightsRef.current = heights
+
+  const stepToSlot = useCallback((delta: -1 | 0 | 1) => {
+    const list = orderedRef.current
+    if (!list.length) return
+    const vp = editor.getViewportPageBounds()
+    const colTop = positionRef.current.yOffset
+    const tops = list.map(row => colTop + row.top)
+    const targetIdx = nextEditsSlotIndex(tops, currentNavIndexRef.current, delta, vp.y + vp.h / 2)
+    if (targetIdx === null) return
+    const target = list[targetIdx]
+    if (!target) return
+    const slot = target.slot
+    if (isSimple(slot)) {
+      setOpenId(null)
+      setHeld(null)
+      setNavFocusId(slot.slot_id)
+    } else {
+      setNavFocusId(slot.slot_id)
+      setOpenId(slot.slot_id)
+      setHeld(slot)
+    }
+    const rowHeight = heightsRef.current[slot.slot_id] ?? 80
+    const left = positionRef.current.x
+    const colWidth = widthRef.current
+    const targetY = colTop + target.top + Math.min(rowHeight / 2, 120)
+    const targetX = vp.w > colWidth * 1.5 ? left - RAIL_GAP : left + colWidth / 2
+    recordPlaceDeparture(editor)
+    beginJump(editor).centerOnPoint({ x: targetX, y: targetY })
+  }, [editor])
+
+  const navChangeRef = useRef(onNavigationChange)
+  navChangeRef.current = onNavigationChange
+  const navCount = ordered.length
+  const navDisplayIndex = currentNavIndex !== null ? currentNavIndex + 1 : null
+  useEffect(() => {
+    if (!active || navCount === 0) {
+      navChangeRef.current?.(null)
+      return
+    }
+    navChangeRef.current?.({ count: navCount, currentIndex: navDisplayIndex, step: stepToSlot })
+  }, [active, navCount, navDisplayIndex, stepToSlot])
+  useEffect(() => () => navChangeRef.current?.(null), [])
+
   // The exact span on the paper while a place is focused.
   const [hoverId, setHoverId] = useState<string | null>(null)
   const highlight = useMemo(() => new SlotHighlight(editor, column.id), [editor, column.id])
-  const focusedId = active ? (openId ?? hoverId) : null
+  const focusedId = active ? (openId ?? navFocusId ?? hoverId) : null
   const focusedRects = focusedId ? places.get(focusedId)?.rects : undefined
   useEffect(() => {
     if (active && focusedRects?.length) highlight.show(focusedRects, wholeDocDiffVisible)
@@ -499,7 +702,7 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
         className="edits-col__place" style={{ top }} {...own}
       >
         <SlotView
-          projectName={projectName} slot={shown} open={open} updates={open ? updates : 0}
+          projectName={projectName} slot={shown} open={open} navFocused={navFocusId === slot.slot_id} updates={open ? updates : 0}
           onToggle={() => toggle(slot)} onShowUpdates={showUpdates} onApplied={applied}
           onFocus={focused => setHoverId(now => focused ? slot.slot_id : now === slot.slot_id ? null : now)}
         />

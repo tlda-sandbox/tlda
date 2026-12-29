@@ -97,6 +97,7 @@ async function readVersions(name, file, refs) {
 
 export async function prepareSelection(name, text, revision, { file, passage, next, slot_id, option_id, editedBy }, replaced) {
   const slots = await readSlots(name)
+  let selectedOption = null
   if (slot_id || option_id) {
     const slot = slot_id ? requireSlot(slots, slot_id) : slots.find(s => s.options.some(o => o.option_id === option_id))
     const range = findPassage(text, passage, file)
@@ -108,6 +109,7 @@ export async function prepareSelection(name, text, revision, { file, passage, ne
     if (span.source !== passage) throw problem(409, 'The passage has changed since it was opened.')
     if (option_id) {
       const option = slot.options.find(o => o.option_id === option_id)
+      selectedOption = option ?? null
       let expected = option && span.widen(inner, option.source)
       if (/^ver:[a-f0-9]{7}$/.test(option_id)) {
         const versions = await readVersions(name, file, [{ hash: option_id.slice(4) }])
@@ -126,7 +128,7 @@ export async function prepareSelection(name, text, revision, { file, passage, ne
       vote.ranking = vote.ranking.map(id => id === option_id ? option.option_id : id)
     }
   }
-  return { slots, slot }
+  return { slots, slot, selectedOption }
 }
 
 async function buildNames(name, project, refs) {

@@ -167,3 +167,18 @@ test('putting the old passage back restores the file', () => {
   const edited = replacePassage(file, 'Four five six.', 'Seven.', 'a.tex').text
   assert.equal(replacePassage(edited, 'Seven.', 'Four five\nsix.', 'a.tex').text, file)
 })
+
+test('readable strips TeX control-space in prose without breaking linebreaks, commands, or math', () => {
+  assert.equal(
+    readable('Use a norm, e.g.\\ one with i.e.\\\nweak interactions, and $a \\ b$.', 'beds.tex'),
+    'Use a norm, e.g. one with i.e. weak interactions, and $a \\ b$.',
+  )
+  assert.equal(
+    readable('Line one \\\\ line two and \\emph{italic} stays clean.', 'beds.tex'),
+    'Line one \\\\ line two and *italic* stays clean.',
+  )
+  assert.equal(
+    readable('End of para e.g.\\\n\nNext paragraph.', 'beds.tex'),
+    'End of para e.g.\\\n\nNext paragraph.',
+  )
+})

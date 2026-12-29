@@ -1,4 +1,5 @@
 import { leanSourceLocation, missingLiteralLeanReference, sourceLineLocation } from '../../shared/lean-line-reference.mjs'
+import { parseCompareMessage, renderCompareCard } from './compare-card.mjs'
 import { renderReviewedAction } from './reviewed-action-card.mjs'
 // chat-render.mjs — Standalone chat line renderer.
 //
@@ -843,7 +844,13 @@ export function renderChatLine(m, ctx) {
   // Resolve short message-local image refs, and legacy attachment tokens, before
   // renderMarkdown sees them. The stored message never needs the absolute URL.
   const processedText = resolveMarkdownImages(rawText, m._inlineAttachments)
-  let text = m._raw ? esc(processedText) : linkifyCodeUrls(chipifyMarkdownApiFileLinks(renderMarkdown(esc(processedText))))
+  const renderSegment = (segment) => linkifyCodeUrls(chipifyMarkdownApiFileLinks(renderMarkdown(esc(segment))))
+  const parsedCompare = !m._raw ? parseCompareMessage(processedText, m.metadata?.compare || null) : null
+  let text = m._raw
+    ? esc(processedText)
+    : parsedCompare
+      ? renderCompareCard(parsedCompare, { esc, renderSegment })
+      : renderSegment(processedText)
   // Replace «bullet:ID» tokens with card HTML using metadata
   if (m._bullets?.length) {
     text = text.replace(/«bullet:([\w-]+)»/g, (_match, id) => {

@@ -4295,6 +4295,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
           lineMacros === preambleMacros ? 'viewer' : senderPreambleDoc || 'sender',
           previousChatLineTimestamp || '',
           JSON.stringify(renderM.metadata?.source || null),
+          JSON.stringify(renderM.metadata?.compare || null),
           renderM.metadata?.via || '',
           // A mark made or changed on this message redraws it.
           JSON.stringify(renderM.metadata?.chat_marks || null),
@@ -4747,7 +4748,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
     const chipPreviewSelector = `${referenceHoverSelector}, a[href]`
     function chipPreviews(link: HTMLElement) {
       if (link.matches(referenceHoverSelector)) return true
-      if (link.parentElement?.closest('.doc-link, .ref-chip, .apply-ref') || link.matches('.ref-chip, .apply-ref')) return false
+      if (link.parentElement?.closest('.doc-link, .ref-chip, .apply-ref') || link.matches('.ref-chip, .apply-ref, .compare-card__open')) return false
       const href = link.getAttribute('href') || ''
       if (!href || href === '#') return false
       try { return /^https?:$/.test(new URL(href, window.location.href).protocol) } catch { return false }

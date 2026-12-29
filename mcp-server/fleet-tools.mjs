@@ -3756,8 +3756,19 @@ async function comparisonWithOpenVersions({ project, file, before, after, edited
   const caller = await passageCaller();
   const registered = await passageRequest(project, '', { file, before, after, edited, why, base_revision: revision, author: caller.id, author_name: caller.name });
   const editsHref = projectLinkHref({ project, edits: registered?.slot_id || '1' });
-  return comparisonMessage({ file, line: range.line, why, versions: place.versions, now: place.now, names: printedNames([...bibliographies, ...older], labelMaps), editsHref,
+  const message = comparisonMessage({ file, line: range.line, why, versions: place.versions, now: place.now, names: printedNames([...bibliographies, ...older], labelMaps), editsHref,
     ...(edited ? {} : { option: [place.lead, after.trim(), place.tail].filter(Boolean).join(' ') }) });
+  return {
+    message,
+    compare: {
+      project,
+      file,
+      line: range.line,
+      edited: Boolean(edited),
+      slot_id: registered?.slot_id || null,
+      edits_href: editsHref,
+    },
+  };
 }
 
 export async function handleFleetTool(name, args, context = {}) {
@@ -4386,13 +4397,14 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     if (typeof args.edited !== 'boolean') missing.push('edited');
     if (missing.length) return { content: [{ type: 'text', text: `Not sent: ${missing.join(', ')} missing.` }], isError: true };
     const to = args.to || 'fleet:skip';
-    let message;
+    let comparison;
     try {
-      message = await comparisonWithOpenVersions({ ...args, to });
+      comparison = await comparisonWithOpenVersions({ ...args, to });
     } catch (e) {
       return { content: [{ type: 'text', text: `Not sent: ${e.message}` }], isError: true };
     }
-    const sent = await handleFleetToolWithIdentity('chat', { to, message }, { ...context, quotedProject: args.project });
+    const { message, compare } = comparison;
+    const sent = await handleFleetToolWithIdentity('chat', { to, message }, { ...context, quotedProject: args.project, compareMetadata: compare });
     return { ...sent, content: [...sent.content, { type: 'text', text: sent.isError ? 'The comparison was not sent.' : `The message:\n\n${message}` }] };
   }
 
@@ -4652,7 +4664,17 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     // to the group's current members (`to:my_labels` depends on that envelope).
     // The bounded resolution above is only the sender-side recipient/count gate;
     // the server remains the authority that resolves the expression for insert.
-    const chatBody = { message: resolvedMessage, to: args.to, max_recipients: maxRecipients, from: activeAgentId(), metadata: { priority, ...(args.reply_to !== undefined ? { reply_to: args.reply_to } : {}) } };
+    const chatBody = {
+      message: resolvedMessage,
+      to: args.to,
+      max_recipients: maxRecipients,
+      from: activeAgentId(),
+      metadata: {
+        priority,
+        ...(args.reply_to !== undefined ? { reply_to: args.reply_to } : {}),
+        ...(context.compareMetadata ? { compare: context.compareMetadata } : {}),
+      },
+    };
     if (choiceSections.length) chatBody.choiceSections = choiceSections;
     if (inlineAttachments.length) chatBody.inline_attachments = inlineAttachments;
     if (refAttachments.length) chatBody.attachments = refAttachments;

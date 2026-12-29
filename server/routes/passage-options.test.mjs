@@ -124,11 +124,36 @@ test('accepted Git source, history, rankings, critique, selection and undo', asy
   reject = false
   await call('/passage', use, 202)
   assert.equal(await accepted(), original.replace(slot.anchor_source, body.after))
+  // Applying an agent-proposed option notifies its author via sendPassageCritique.
+  assert.equal(sent.length, 2)
+  assert.equal(sent[1].from, 'fleet:tlda')
+  assert.equal(sent[1].to, 'fleet:ada')
+  assert.deepEqual(sent[1].metadata, {
+    type: 'passage_applied',
+    project: name,
+    file,
+    line: 2,
+    slot_id,
+    option_id,
+  })
+  assert.equal(sent[1].message, `Applied your proposed edit in ${file}, line 2 (${slot_id}).`)
   await call('/passage', use, 409)
   const [applied] = (await call(root + '?versions=')).slots
   const back = applied.options.find(o => o.kind === 'previous')
   assert.equal(back.source, slot.anchor_source)
+  // Applying a displaced previous option (no author) sends no notification.
   await call('/passage', { file, slot_id, option_id: back.option_id, passage: applied.anchor_source, next: back.source }, 202)
+  assert.equal(await accepted(), original)
+  assert.equal(sent.length, 2)
+  // Notification failure must not break the 202 response for a committed edit.
+  app.locals.sendPassageCritique = async () => { throw new Error('fleet bus temporarily offline') }
+  const notifiedFail = await call('/passage', use, 202)
+  assert.equal(notifiedFail.written, true)
+  assert.equal(await accepted(), original.replace(slot.anchor_source, body.after))
+  // Restore original before testing historical version apply.
+  const [reapplied] = (await call(root + '?versions=')).slots
+  const backAgain = reapplied.options.find(o => o.kind === 'previous')
+  await call('/passage', { file, slot_id, option_id: backAgain.option_id, passage: reapplied.anchor_source, next: backAgain.source }, 202)
   assert.equal(await accepted(), original)
   await call('/passage', { ...use, option_id: version, next: 'We plant seeds.' }, 202)
   assert.equal(await accepted(), original.replace(slot.anchor_source, 'We plant seeds.'))
