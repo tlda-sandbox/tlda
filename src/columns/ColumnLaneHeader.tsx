@@ -313,34 +313,40 @@ export function ColumnLaneHeader({
               })}
             </div>
 
-            {showEditsNav && editsNav && (
-              <div className="column-lane-nav" role="group" aria-label="Jump between edits">
-                <button
-                  type="button"
-                  className="column-lane-action"
-                  aria-label="Previous edit"
-                  title="Previous edit passage"
-                  onPointerDown={event => event.stopPropagation()}
-                  onClick={() => editsNav.step(-1)}
-                >‹</button>
-                <button
-                  type="button"
-                  className="column-lane-nav__count"
-                  aria-label={`Jump to edit ${editsNav.currentIndex ?? 1} of ${editsNav.count}`}
-                  title="Center on edit passage"
-                  onPointerDown={event => event.stopPropagation()}
-                  onClick={() => editsNav.step(0)}
-                >{editsNav.currentIndex ?? 1}/{editsNav.count}</button>
-                <button
-                  type="button"
-                  className="column-lane-action"
-                  aria-label="Next edit"
-                  title="Next edit passage"
-                  onPointerDown={event => event.stopPropagation()}
-                  onClick={() => editsNav.step(1)}
-                >›</button>
-              </div>
-            )}
+            {showEditsNav && editsNav && (() => {
+              const pendingOnly = Boolean(editsNav.pendingCount && editsNav.totalCount && editsNav.pendingCount < editsNav.totalCount)
+              const scopeText = pendingOnly
+                ? `pending edit ${editsNav.currentIndex ?? 1} of ${editsNav.count} (${editsNav.totalCount} total)`
+                : `edit ${editsNav.currentIndex ?? 1} of ${editsNav.count}`
+              return (
+                <div className="column-lane-nav" role="group" aria-label={pendingOnly ? 'Jump between pending edits' : 'Jump between edits'}>
+                  <button
+                    type="button"
+                    className="column-lane-action"
+                    aria-label={pendingOnly ? 'Previous pending edit' : 'Previous edit'}
+                    title={pendingOnly ? 'Previous pending edit' : 'Previous edit passage'}
+                    onPointerDown={event => event.stopPropagation()}
+                    onClick={() => editsNav.step(-1)}
+                  >‹</button>
+                  <button
+                    type="button"
+                    className="column-lane-nav__count"
+                    aria-label={`Jump to ${scopeText}`}
+                    title={pendingOnly ? `${editsNav.count} pending edits (${editsNav.totalCount} total) — click to center` : 'Center on edit passage'}
+                    onPointerDown={event => event.stopPropagation()}
+                    onClick={() => editsNav.step(0)}
+                  >{editsNav.currentIndex ?? 1}/{editsNav.count}</button>
+                  <button
+                    type="button"
+                    className="column-lane-action"
+                    aria-label={pendingOnly ? 'Next pending edit' : 'Next edit'}
+                    title={pendingOnly ? 'Next pending edit' : 'Next edit passage'}
+                    onPointerDown={event => event.stopPropagation()}
+                    onClick={() => editsNav.step(1)}
+                  >›</button>
+                </div>
+              )
+            })()}
 
             <div className="column-lane-header__actions">
               {stacked && activeCol && (

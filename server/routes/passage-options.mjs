@@ -6,7 +6,7 @@ import { Router } from 'express'
 import { findPassage, passageSpan, placeInVersions, printedNames } from '../../shared/compare-text.mjs'
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
 import { versionsOfTags } from '../lib/checkout-tags.mjs'
-import { presentSlot, problem, readSlots, recordRanking, registerOption, requireSlot, saveSlots } from '../lib/passage-options-store.mjs'
+import { presentSlot, problem, readSlots, recordRanking, registerOption, requireSlot, saveSlots, summarizeSlot } from '../lib/passage-options-store.mjs'
 import { outputDir, readRequestProject, serializeProjectStoreOperation, sourceLifecycleStore, validateSourceFilePath } from '../lib/project-store.mjs'
 import { historicalRenderInput } from '../lib/shadow-repo.mjs'
 import { emitGlobalEvent } from '../lib/sync-rooms.mjs'
@@ -123,13 +123,14 @@ export async function prepareSelection(name, text, revision, { file, passage, ne
   const { slot, option } = registerOption(slots, text, revision, {
     file, before: replaced.before, after: replaced.after, edited: true, slot_id, author: editedBy || null, author_name: editedBy || '',
     why: typeof why === 'string' ? why : '',
+    selected_kind: selectedOption?.kind ?? null,
   }, true)
   if (typeof option_id === 'string' && option_id.startsWith('ver:')) {
     for (const vote of Object.values(slot.rankings)) {
       vote.ranking = vote.ranking.map(id => id === option_id ? option.option_id : id)
     }
   }
-  return { slots, slot, selectedOption }
+  return { slots, slot, option, selectedOption }
 }
 
 async function buildNames(name, project, refs) {
@@ -155,20 +156,41 @@ async function buildNames(name, project, refs) {
   return { names: printedNames(bbl, labels), macros, targets }
 }
 
-async function snapshot(req) {
+async function snapshot(req, { allowMissingRevisionIfEmpty = false } = {}) {
   const { name } = req.params
   const project = await readRequestProject(req, name)
   if (!project) throw problem(404, 'Unknown project ' + name)
+  const slots = await readSlots(name)
   const git = await (await sourceLifecycleStore(name)).gitRepository()
   const revision = await git.head(name)
-  if (!revision) throw problem(404, name + ' has no accepted source')
-  return { name, project, git, revision, slots: await readSlots(name) }
+  if (!revision) {
+    if (allowMissingRevisionIfEmpty && slots.length === 0) return { name, project, git, revision: null, slots }
+    throw problem(404, name + ' has no accepted source')
+  }
+  return { name, project, git, revision, slots }
 }
 
 async function list(req, res) {
-  const { name, project, git, revision, slots } = await snapshot(req)
+  const isSummary = req.query.summary === '1'
+  const { name, project, git, revision, slots } = await snapshot(req, { allowMissingRevisionIfEmpty: isSummary })
   const selected = slots.filter(slot => !req.query.file || slot.file === req.query.file)
   const files = [...new Set(selected.map(slot => slot.file))]
+  if (isSummary) {
+    const summarized = []
+    if (files.length && revision) {
+      const sources = await git.readRevisionFiles(revision, files)
+      for (const file of files) {
+        const text = sources.get(file)?.toString('utf8')
+        for (const slot of selected.filter(s => s.file === file)) {
+          summarized.push(summarizeSlot(slot, { text }))
+        }
+      }
+    }
+    const pending_slots = summarized.filter(s => !s.stale && s.pending_count > 0).length
+    const pending_options = summarized.reduce((acc, s) => acc + (s.stale ? 0 : s.pending_count), 0)
+    res.json({ project: name, revision, pending_slots, pending_options, slots: summarized })
+    return
+  }
   const refs = files.length ? await comparisonRefs(req) : []
   const { names, macros, targets } = await buildNames(name, project, refs)
   const result = []

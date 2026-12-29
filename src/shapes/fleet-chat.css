@@ -7430,6 +7430,17 @@ html[data-theme="dark"] .message-body .chat-mark-cut-atom { background: rgba(230
 .compare-card--applied {
   --compare-accent: var(--green);
 }
+.compare-card--reverted,
+.compare-card--superseded {
+  --compare-accent: var(--text-muted);
+}
+.compare-card--reverted .compare-card__header,
+.compare-card--superseded .compare-card__header {
+  opacity: 0.84;
+}
+.compare-card--stale {
+  --compare-accent: var(--yellow, #c89b3c);
+}
 .compare-card__header {
   display: flex;
   flex-wrap: wrap;

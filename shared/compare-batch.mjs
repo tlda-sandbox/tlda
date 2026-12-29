@@ -104,9 +104,20 @@ function compactPassage(edit, href, names, single, mixed) {
 
 /** One chat envelope. Keep the existing single-passage text and metadata intact. */
 export function compareBatchMessage(project, edits, names) {
-  const entries = edits.map(({ file, line, edited, slot_id }) => ({
-    file, line, edited, slot_id: slot_id || null, edits_href: projectLinkHref({ project, edits: slot_id || '1' }),
-  }))
+  const entries = edits.map(({ file, line, edited, slot_id, option_id, option_ids }) => {
+    const ids = Array.isArray(option_ids) && option_ids.length
+      ? option_ids.filter(Boolean)
+      : (option_id ? [option_id] : [])
+    return {
+      file,
+      line,
+      edited,
+      slot_id: slot_id || null,
+      ...(ids.length ? { option_id: ids[0] } : {}),
+      ...(ids.length > 1 ? { option_ids: ids } : {}),
+      edits_href: projectLinkHref({ project, edits: slot_id || '1' }),
+    }
+  })
   const single = edits.length === 1
   const edited = edits.every(edit => edit.edited)
   const mixed = !edited && edits.some(edit => edit.edited)

@@ -3112,7 +3112,7 @@ router.post('/:name/passage', requireOperatorWrite, (req, res) => serializeProje
       return res.status(409).json({ written: false, error: replaced.error === 'repeated'
         ? 'This passage is in the file more than once.' : 'This passage has changed since. Nothing was written.' })
     }
-    const { slots, slot, selectedOption } = await prepareSelection(name, text, head, req.body, replaced)
+    const { slots, slot, option, selectedOption } = await prepareSelection(name, text, head, req.body, replaced)
     const submitted = await submitOpenedFile(req, name, file, replaced.text, head, editedBy)
     const written = submitted.status < 300 && submitted.body?.ok === true
     if (written) {
@@ -3152,7 +3152,7 @@ router.post('/:name/passage', requireOperatorWrite, (req, res) => serializeProje
         }
       }
     }
-    return res.status(submitted.status).json({ ...submitted.body, line: replaced.line, slot_id: slot.slot_id, written })
+    return res.status(submitted.status).json({ ...submitted.body, line: replaced.line, slot_id: slot.slot_id, option_id: option?.option_id ?? null, written })
   } catch (error) {
     return res.status(error.status || 500).json({ error: error.message, written: false })
   }

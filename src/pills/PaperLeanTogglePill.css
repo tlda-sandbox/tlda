@@ -34,6 +34,14 @@
   opacity: 0.5;
 }
 
+.column-toggle-btn.has-pending {
+  opacity: 0.45;
+  color: var(--accent, var(--pill-icon-color, rgba(0, 0, 0, 1)));
+}
+.column-toggle-btn.has-pending:hover {
+  opacity: 0.85;
+}
+
 .paper-lean-toggle-dot {
   width: 6px;
   height: 6px;
@@ -50,6 +58,17 @@
 html[data-theme="dark"] .paper-lean-toggle,
 html[data-theme="dark"] .column-toggle-btn {
   color: var(--pill-icon-color, rgba(255, 255, 255, 1));
+}
+
+html[data-theme="dark"] .column-toggle-btn.has-pending,
+.tl-theme__dark .column-toggle-btn.has-pending {
+  color: var(--accent, var(--pill-icon-color, rgba(255, 255, 255, 1)));
+  opacity: 0.55;
+}
+
+html[data-theme="dark"] .column-toggle-btn.has-pending:hover,
+.tl-theme__dark .column-toggle-btn.has-pending:hover {
+  opacity: 0.9;
 }
 
 html[data-theme="dark"] .paper-lean-toggle:hover,

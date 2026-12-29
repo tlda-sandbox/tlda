@@ -3833,6 +3833,7 @@ async function registerComparisons(project, edits, revision, names) {
         revision = result.revision;
         edit.line = result.line;
         edit.slot_id = result.slot_id;
+        if (result.option_id) edit.option_ids = [result.option_id];
       } else {
         for (const { after, why } of options) {
           const result = await passageRequest(project, '', {
@@ -3844,6 +3845,7 @@ async function registerComparisons(project, edits, revision, names) {
             throw new Error(`${file}, line ${edit.line}: the server did not confirm a shared Edits slot for these options.`);
           }
           edit.slot_id = result.slot_id;
+          if (result.option_id) edit.option_ids = [...(edit.option_ids || []), result.option_id];
         }
       }
     }

@@ -31,6 +31,10 @@ export interface EditsNavigationHandle {
   count: number
   /** 1-based index of the currently open/focused edit slot, or null when none is focused yet. */
   currentIndex: number | null
+  /** Number of unresolved proposal slots when stepping pending-first, else 0. */
+  pendingCount?: number
+  /** Total visible slots in the Edits column. */
+  totalCount?: number
   step: (delta: -1 | 0 | 1) => void
 }
 
@@ -108,6 +112,36 @@ export interface PassageSlot {
   /** Already in `ordered_option_ids` order. */
   options: PassageOption[]
   rankings: SlotRanking[]
+  /** Server-derived pending/settled status (present on current server; optional for legacy mocks). */
+  pending_count?: number
+  live_is_applied?: boolean
+  live_option_ids?: string[]
+  active_option_ids?: string[]
+  superseded_option_ids?: string[]
+  has_previous?: boolean
+  last_action?: 'applied' | 'reverted' | null
+}
+
+export interface PassageSlotSummary {
+  slot_id: string
+  file: string
+  line: number | null
+  stale: boolean
+  pending_count: number
+  live_is_applied: boolean
+  live_option_ids: string[]
+  active_option_ids: string[]
+  superseded_option_ids: string[]
+  has_previous: boolean
+  last_action: 'applied' | 'reverted' | null
+}
+
+export interface PassageOptionsSummaryResponse {
+  project: string
+  revision: string | null
+  pending_slots: number
+  pending_options: number
+  slots: PassageSlotSummary[]
 }
 
 export interface PassageOptionsResponse {

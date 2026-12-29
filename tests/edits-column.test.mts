@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { boxesOnCanvas, SHOW_DIFF_DIMMED, SlotHighlight } from '../src/columns/editsHighlight'
-import { isSimple, nextEditsSlotIndex, rankedBy, splitOptions, stackRows, updatesBetween } from '../src/columns/editsSlots'
-import type { PassageOption, PassageSlot } from '../src/columns/types'
+import { isHtmlEditsDocument } from '../src/columns/editsHtmlPlacement'
+import { isAppliedSlot, isPendingSlot, isSimple, nextEditsSlotIndex, rankedBy, selectEditsNavSlots, splitOptions, stackRows, updatesBetween, buildSummaryFromSlots } from '../src/columns/editsSlots'
+import type { PassageOption, PassageOptionsSummaryResponse, PassageSlot } from '../src/columns/types'
 import { renderChatLine } from '../src/fleet/chat-render.mjs'
-import { parseCompareMessage } from '../src/fleet/compare-card.mjs'
+import { compareCardLiveStatusKey, latestCompareProjectInMessages, parseCompareMessage, resolveCompareCardStatus } from '../src/fleet/compare-card.mjs'
 import { convertChatEvent } from '../src/fleet/convert-chat-event.mjs'
+import { getRecentUiErrors, reportUiError, resetUiErrorReportingForTests, setUiErrorSinkForTests } from '../src/lib/reportUiError'
 
 // tldraw keeps the process alive.
 test.after(() => { setTimeout(() => process.exit(), 200) })
@@ -235,4 +237,181 @@ test('compare() chat messages render as subtle cards for both new metadata and a
   // Unsafe edits_href is stripped.
   const unsafe = parseCompareMessage(legacyText, { edited: false, edits_href: 'javascript:alert(1)' })
   assert.equal(unsafe?.editsHref, null)
+})
+
+test('pending-first Edits stepping selects undecided proposals first and falls back to all slots when settled', () => {
+  const pendingSlot: PassageSlot = { ...slot([live, option('p1')]), slot_id: 'slot_pending', pending_count: 1, live_is_applied: false }
+  const appliedSlot: PassageSlot = { ...slot([live, option('prev', { kind: 'previous', label: 'Previous' })]), slot_id: 'slot_applied', pending_count: 0, live_is_applied: true }
+  const staleSlot: PassageSlot = { ...slot([live, option('p2')]), slot_id: 'slot_stale', stale: true, pending_count: 0, live_is_applied: false }
+
+  assert.equal(isPendingSlot(pendingSlot), true)
+  assert.equal(isPendingSlot(appliedSlot), false)
+  assert.equal(isPendingSlot(staleSlot), false)
+  assert.equal(isAppliedSlot(appliedSlot), true)
+  assert.equal(isAppliedSlot(pendingSlot), false)
+
+  const mixed = selectEditsNavSlots([
+    { slot: appliedSlot, top: 100 },
+    { slot: pendingSlot, top: 400 },
+    { slot: staleSlot, top: 700 },
+  ])
+  assert.deepEqual(mixed.navRows.map(r => r.slot.slot_id), ['slot_pending'])
+  assert.equal(mixed.pendingCount, 1)
+  assert.equal(mixed.totalCount, 3)
+
+  const allSettled = selectEditsNavSlots([
+    { slot: appliedSlot, top: 100 },
+    { slot: staleSlot, top: 700 },
+  ])
+  assert.deepEqual(allSettled.navRows.map(r => r.slot.slot_id), ['slot_applied', 'slot_stale'])
+  assert.equal(allSettled.pendingCount, 0)
+  assert.equal(allSettled.totalCount, 2)
+
+  const derived = buildSummaryFromSlots('demo', 'rev1', [appliedSlot, pendingSlot, staleSlot])
+  assert.equal(derived.pending_slots, 1)
+  assert.equal(derived.pending_options, 1)
+})
+
+test('isHtmlEditsDocument routes Quarto/Markdown HTML documents off the TeX passage-boxes path', () => {
+  assert.equal(isHtmlEditsDocument({ format: 'html', view: { kind: 'html-pages', capabilities: { presentation: false, sourceMapping: true, searchableText: true } } }), true)
+  assert.equal(isHtmlEditsDocument({ format: 'qmd' }), true)
+  assert.equal(isHtmlEditsDocument({ format: 'markdown' }), true)
+  assert.equal(isHtmlEditsDocument({ format: 'svg', view: { kind: 'svg-pages', capabilities: { presentation: false, sourceMapping: true, searchableText: true } } }), false)
+  assert.equal(isHtmlEditsDocument({ format: 'svg' }), false)
+})
+
+test('compare() chat cards reconcile live status across applied, reverted, superseded, not chosen, stale, and batch cards', () => {
+  const ctx = {
+    agentLabel: (id: string) => id.replace('fleet:', ''),
+    getNickClass: () => 'nick-agent-0',
+    isHumanId: (id: string) => id === 'fleet:reader',
+    getAgents: () => [{ id: 'fleet:writer', friendly_name: 'writer' }, { id: 'fleet:reader', friendly_name: 'reader', human: true }],
+    getTasks: () => [],
+    tldaToken: null,
+    renderMarkdown: (escaped: string) => `<p>${escaped}</p>`,
+    sendTargets: [],
+  }
+  const propText = [
+    '**`chapter.qmd`, line 14.** Clearer explanation. · [Open in Edits](/?project=course-ch&edits=slot_1)',
+    '**Option, not in the paper** (**added**)',
+    '> Clearer **explanation**.',
+  ].join('\n\n')
+  const msg = {
+    type: 'chat',
+    from: 'fleet:writer',
+    recipients: ['fleet:reader'],
+    text: propText,
+    timestamp: '2026-01-01T12:00:00Z',
+    _dbId: 201,
+    metadata: {
+      compare: {
+        project: 'course-ch',
+        file: 'chapter.qmd',
+        line: 14,
+        edited: false,
+        slot_id: 'slot_1',
+        option_id: 'opt_a',
+        edits_href: '/?project=course-ch&edits=slot_1',
+      },
+    },
+  }
+  const summary = (slotPatch: Partial<PassageOptionsSummaryResponse['slots'][number]>): PassageOptionsSummaryResponse => ({
+    project: 'course-ch',
+    revision: 'rev1',
+    pending_slots: 0,
+    pending_options: 0,
+    slots: [{
+      slot_id: 'slot_1',
+      file: 'chapter.qmd',
+      line: 14,
+      stale: false,
+      pending_count: 1,
+      live_is_applied: false,
+      live_option_ids: [],
+      active_option_ids: ['opt_a'],
+      superseded_option_ids: [],
+      has_previous: false,
+      last_action: null,
+      ...slotPatch,
+    }],
+  })
+
+  // Pending -> Applied -> Reverted -> Superseded -> Not chosen -> Passage changed.
+  assert.match(renderChatLine(msg, { ...ctx, editsSummary: summary({}) }), /compare-card--proposed[\s\S]*Proposed edit/)
+  assert.match(renderChatLine(msg, { ...ctx, editsSummary: summary({ pending_count: 0, live_is_applied: true, live_option_ids: ['opt_a'], active_option_ids: [], last_action: 'applied' }) }), /compare-card--applied[\s\S]*Applied · in paper/)
+  assert.match(renderChatLine(msg, { ...ctx, editsSummary: summary({ pending_count: 0, live_is_applied: false, live_option_ids: [], active_option_ids: ['opt_a'], last_action: 'reverted' }) }), /compare-card--reverted[\s\S]*Reverted/)
+  assert.match(renderChatLine(msg, { ...ctx, editsSummary: summary({ superseded_option_ids: ['opt_a'], active_option_ids: ['opt_a2'] }) }), /compare-card--superseded[\s\S]*Superseded/)
+  assert.match(renderChatLine(msg, { ...ctx, editsSummary: summary({ pending_count: 0, live_is_applied: true, live_option_ids: ['opt_b'], active_option_ids: ['opt_a'], last_action: 'applied' }) }), /compare-card--superseded[\s\S]*Not chosen/)
+  assert.match(renderChatLine(msg, { ...ctx, editsSummary: summary({ stale: true, pending_count: 0 }) }), /compare-card--stale[\s\S]*Passage changed/)
+
+  // Legacy card without metadata.compare still reconciles via editsHref.
+  const legacyParsed = parseCompareMessage(propText, null)
+  assert.equal(legacyParsed?.project, 'course-ch')
+  assert.equal(legacyParsed?.slotId, 'slot_1')
+  assert.deepEqual(
+    resolveCompareCardStatus(legacyParsed, summary({ pending_count: 0, live_is_applied: true, live_option_ids: ['opt_a'], last_action: 'applied' })),
+    { kind: 'applied', label: 'Applied · in paper' },
+  )
+
+  // Batch card reconciles mixed and all-applied states cleanly.
+  const batchText = '**2 edits proposed** in course-ch · [Open in Edits](/?project=course-ch&edits=1)\n\nDetails.'
+  const batchParsed = parseCompareMessage(batchText, {
+    project: 'course-ch',
+    edited: false,
+    edits_href: '/?project=course-ch&edits=1',
+    entries: [
+      { file: 'chapter.qmd', line: 10, edited: false, slot_id: 'slot_1', option_id: 'opt_1' },
+      { file: 'chapter.qmd', line: 30, edited: false, slot_id: 'slot_2', option_id: 'opt_2' },
+    ],
+  })
+  const batchSummary: PassageOptionsSummaryResponse = {
+    project: 'course-ch',
+    revision: 'rev2',
+    pending_slots: 1,
+    pending_options: 1,
+    slots: [
+      { slot_id: 'slot_1', file: 'chapter.qmd', line: 10, stale: false, pending_count: 0, live_is_applied: true, live_option_ids: ['opt_1'], active_option_ids: [], superseded_option_ids: [], has_previous: true, last_action: 'applied' },
+      { slot_id: 'slot_2', file: 'chapter.qmd', line: 30, stale: false, pending_count: 1, live_is_applied: false, live_option_ids: [], active_option_ids: ['opt_2'], superseded_option_ids: [], has_previous: false, last_action: null },
+    ],
+  }
+  assert.deepEqual(resolveCompareCardStatus(batchParsed, batchSummary), { kind: 'proposed', label: '2 edits · 1 in paper, 1 pending' })
+  batchSummary.slots[1] = { ...batchSummary.slots[1], pending_count: 0, live_is_applied: true, live_option_ids: ['opt_2'], active_option_ids: [], last_action: 'applied' }
+  assert.deepEqual(resolveCompareCardStatus(batchParsed, batchSummary), { kind: 'applied', label: '2 edits · all in paper' })
+
+  // Non-compare messages produce an empty cache key suffix and latestCompareProjectInMessages finds the card project.
+  assert.equal(compareCardLiveStatusKey({ text: 'Ordinary chat line.' }, batchSummary), '')
+  assert.equal(compareCardLiveStatusKey(msg, summary({ live_is_applied: true, live_option_ids: ['opt_a'], pending_count: 0 })), 'applied:Applied · in paper')
+  assert.equal(latestCompareProjectInMessages([{ text: 'Hi' }, msg]), 'course-ch')
+})
+
+test('reportUiError captures structured diagnostics, deduplicates bursts, and never throws', () => {
+  resetUiErrorReportingForTests()
+  const recorded: Array<{ level: string; ns: string; msg: string; data?: Record<string, unknown> }> = []
+  setUiErrorSinkForTests({
+    warn: (ns, msg, data) => recorded.push({ level: 'warn', ns, msg, data }),
+    error: (ns, msg, data) => recorded.push({ level: 'error', ns, msg, data }),
+  })
+  try {
+    const err = Object.assign(new Error('Passage has changed'), { status: 409 })
+    const m1 = reportUiError({ surface: 'edits', action: 'apply-passage', error: err, context: { project: 'demo', slotId: 'slot_1' } })
+    const m2 = reportUiError({ surface: 'edits', action: 'apply-passage', error: err, context: { project: 'demo', slotId: 'slot_1' } })
+    assert.equal(m1, 'Passage has changed')
+    assert.equal(m2, 'Passage has changed')
+    assert.equal(recorded.length, 1, 'identical error within dedupe window logs once')
+    assert.equal(recorded[0].ns, 'ui-error')
+    assert.equal(recorded[0].data?.status, 409)
+    assert.equal(recorded[0].data?.project, 'demo')
+    assert.equal(getRecentUiErrors().length, 1)
+
+    // Sink throwing must never propagate out of reportUiError.
+    setUiErrorSinkForTests({
+      warn: () => { throw new Error('sink down') },
+      error: () => { throw new Error('sink down') },
+    })
+    const m3 = reportUiError({ surface: 'outline', action: 'load', error: new Error('HTTP 503'), context: { project: 'demo' } })
+    assert.equal(m3, 'HTTP 503')
+  } finally {
+    setUiErrorSinkForTests(null)
+    resetUiErrorReportingForTests()
+  }
 })
