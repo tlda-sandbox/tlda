@@ -37,6 +37,7 @@ import { readPublishedAcceptSeq } from '../lib/build-runner.mjs'
 import { builtSavesOf } from '../lib/build-dispatch.mjs'
 import { comparePrinted, locatePrintedPassages } from '../lib/printed-diff.mjs'
 import { retainedBuildFile } from '../lib/retained-build-file.mjs'
+import { tellAppLaneSafely } from '../lib/build-card-recipients.mjs'
 
 async function pathExists(path) {
   try {
@@ -429,6 +430,30 @@ router.get('/shadow/:hash7/lookup', requireRead, async (req, res) => {
     })
 })
 
+const metaNoticeExpiry = new Map()
+
+function metaFailure(req, res, status, error) {
+  const { name, hash7 } = req.params
+  const now = Date.now()
+  const observedAt = new Date(now).toISOString()
+  const text = `[history] GET /api/projects/${name}/history/shadow/${hash7}/meta returned HTTP ${status} at ${observedAt}. ${error}`
+  console.error(text)
+
+  // Keep every failure in the server log. A repeatedly opened link only
+  // needs one on-call notice per six hours. Entries expire in insertion order.
+  for (const [key, expiry] of metaNoticeExpiry) {
+    if (expiry > now) break
+    metaNoticeExpiry.delete(key)
+  }
+  const key = JSON.stringify([name, hash7, status])
+  const notify = req.app?.locals?.tellAppLane
+  if (notify && !metaNoticeExpiry.has(key)) {
+    metaNoticeExpiry.set(key, now + 6 * 60 * 60 * 1000)
+    void tellAppLaneSafely(notify, text, { type: 'history_meta_error', project: name, hash7, status, error, observedAt })
+  }
+  return res.status(status).json({ error })
+}
+
 /**
  * GET /shadow/:hash7/meta — Page count and compile status for a shadow version.
  * Projects with a per-target build record get measured per-target counts:
@@ -436,6 +461,14 @@ router.get('/shadow/:hash7/lookup', requireRead, async (req, res) => {
  * sum across targets. Anything else keeps the legacy scalar behavior below.
  */
 router.get('/shadow/:hash7/meta', requireRead, async (req, res) => {
+  try {
+    return await shadowMeta(req, res)
+  } catch (error) {
+    return metaFailure(req, res, 500, error.message)
+  }
+})
+
+async function shadowMeta(req, res) {
   const { name, hash7 } = req.params
 
   const project = await readProject(name)
@@ -479,19 +512,19 @@ router.get('/shadow/:hash7/meta', requireRead, async (req, res) => {
       }
     }))
     const failed = results.find(r => r.error)
-    if (failed) return res.status(500).json({ error: failed.error })
+    if (failed) return metaFailure(req, res, 500, failed.error)
     const targets = results.filter(r => r.target).map(r => r.target)
     if (targets.length === 0) {
       let selected
       try {
         selected = await historicalRenderInput(name, hash7)
       } catch (error) {
-        return res.status(409).json({ error: error.message })
+        return metaFailure(req, res, 409, error.message)
       }
       if (!selected.named) {
-        return res.status(409).json({
-          error: `Historical version ${hash7}: the recorded projection contains none of the selected document roots. The producing build input and rendered root could not be verified for this selection.`,
-        })
+        const roots = liveTargets.map(t => t.mainFile).join(', ')
+        return metaFailure(req, res, 409,
+          `Historical version ${hash7} cannot be rendered because the recorded snapshot contains none of this project's document roots (${roots}).`)
       }
       return res.status(404).json({ error: `No selected document root in the verified build input ${selected.input} for ${name}@${hash7}` })
     }
@@ -515,7 +548,7 @@ router.get('/shadow/:hash7/meta', requireRead, async (req, res) => {
   }
 
   res.json({ pages: null, hash7 })
-})
+}
 
 const BUILT_SAVES_PAGE_SIZE = 24
 
