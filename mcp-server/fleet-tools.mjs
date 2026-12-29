@@ -25,8 +25,8 @@ import { formatMessage, formatActivity, formatAnnotationRef } from './format-ann
 import { displayZoneOptions } from '../shared/display-time.mjs';
 import { loadServerConfig } from '../shared/config.mjs';
 import { formatViewingHint } from './viewing-hint.mjs';
-import { comparisonMessage, findPassage, passageSpan, placeInVersions, printedNames } from '../shared/compare-text.mjs';
-import { projectLinkHref } from '../shared/project-link.mjs';
+import { displacedPassage, findPassage, passageSpan, placeInVersions, printedNames, reversibleSpan } from '../shared/compare-text.mjs';
+import { compareBatchMessage, parseCompareBatch } from '../shared/compare-batch.mjs';
 import { parseTimestamp } from './lib/parse-timestamp.mjs';
 import { missingLocalReferences, processMessageText } from '../shared/message-processing.mjs';
 import { announcePageTop, announcePageBottom } from '../shared/pagination-announce.mjs';
@@ -70,7 +70,7 @@ function applyThreadTypeFilter(params, types) {
 }
 import { resolveFilePath, uploadFileToServer } from '../shared/chat-file-processing.mjs';
 import { rewriteMarkdownDepsToUrls } from '../shared/markdown-deps.mjs';
-import { listMarkdownSectionIds, selectMarkdown } from '../shared/markdown-selector.mjs';
+import { listMarkdownSectionIds, markdownSelectionSelector, selectMarkdown } from '../shared/markdown-selector.mjs';
 import { checkChatRender as checkSharedChatRender } from '../shared/chat-render-check.mjs';
 import { formatSpawnModelSummary, validateSpawnModelSelection } from '../shared/spawn-model-validation.mjs';
 import { buildFleetSearchFilters, looksLikeMistypedFilterKey, parseSearchQuery } from '../shared/fleet-search-query.mjs';
@@ -272,13 +272,6 @@ function resolveChatBody(args, agentCwd, { bodyField = 'message', bodyLabel = 'm
   }
   if (hasMessage) return { body: inlineBody, source: null };
   return { error: `Missing ${bodyLabel}: provide \`${bodyField}\`, or \`file\`+\`selector\`.` };
-}
-
-function markdownSelectionSelector(selector) {
-  const value = String(selector ?? '').trim();
-  if (!value) return value;
-  if (/^[A-Za-z][\w:-]*$/.test(value)) return `#${value}`;
-  return value;
 }
 
 function isInInlineCode(line, index) {
@@ -2203,19 +2196,22 @@ export function getFleetTools() {
     {
       name: 'compare',
       mutates: 'yes',
-      description: 'Register an option in Edits and show the reader one message comparing all their open History versions, before and after. For a requested edit, make the edit first and call with edited: true. Use edited: false when showing proposed wording first. The app reads the versions from the files. This tool leaves source unchanged and returns the message.',
+      description: 'Compare passages with the reader’s open History versions in one chat card and register them in Edits. Inline, supply file, before, after, why and edited (or apply: true). For a batch, supply a local Markdown source_file with {.edit} headings, each with one {.before} child and one or more {.option why="…"} children. The body under each child is source text. Proposals leave source unchanged. Use edited: true for changes already made or apply: true to make each requested change with undo. All passages are checked before the first write. Each apply is a separate revision-checked transaction.',
       inputSchema: {
         type: 'object',
         properties: {
           project: { type: 'string', description: 'The tlda project the file is in.' },
-          file: { type: 'string', description: 'The source file, by its path in the project (sections/introduction.tex).' },
+          file: { type: 'string', description: 'Project-relative target path. In a batch, file="…" on the edit or nearest enclosing heading takes precedence.' },
+          source_file: { type: 'string', description: 'Local Markdown path. Use ## Shorten {.edit} with ### Before {.before} and ### Tighter {.option why="Avoid repetition."}. Use more .option headings for alternatives. A single outer code fence is removed. Omit inline before and after.' },
+          selector: { type: 'string', description: 'Optional Markdown selector or bare heading ID in source_file. The default includes all edits.' },
           before: { type: 'string', description: 'The passage as it was before the change, copied from the file. It must occur once; line breaks do not matter.' },
           after: { type: 'string', description: 'The whole passage as it is after the change, as source. When adding or cutting a sentence, include the one next to it in both.' },
-          edited: { type: 'boolean', description: 'true: the change is in the file. false: it is not, because they asked to see the wording first.' },
+          edited: { type: 'boolean', description: 'Use true for a change already in the file or false to propose wording. Batch edits default to proposals and can set edited=true on the .edit heading.' },
+          apply: { type: 'boolean', description: 'Apply the replacement and preserve the previous passage for Revert. May also be set as apply=true on an .edit heading. Incompatible with edited: false. Applying or reporting a completed edit requires one option.' },
           why: { type: 'string', description: 'One plain sentence on what the change fixes.' },
           to: { type: 'string', description: 'Who is reading. Default fleet:skip. The open version is theirs.' },
         },
-        required: ['project', 'file', 'before', 'after', 'edited', 'why'],
+        required: ['project'],
         additionalProperties: false,
       },
     },
@@ -3671,46 +3667,90 @@ async function passageCaller() {
 
 const passageHeaders = _tldaToken ? { Authorization: `Bearer ${_tldaToken}` } : {};
 
-async function passageRequest(project, suffix, body) {
-  const url = `${TLDA_SERVER}/api/projects/${encodeURIComponent(project)}/passage-options${suffix}`;
+async function passageRequest(project, suffix, body, endpoint = 'passage-options') {
+  const url = `${TLDA_SERVER}/api/projects/${encodeURIComponent(project)}/${endpoint}${suffix}`;
   const res = await fleetFetch(url, {
     headers: { ...passageHeaders, ...(body && { 'Content-Type': 'application/json' }) },
     ...(body && { method: 'POST', body: JSON.stringify(body) }),
   });
   const result = await res.json();
-  if (!res.ok) throw new Error(result.error || `Passage options returned HTTP ${res.status} for ${project}`);
+  if (!res.ok) throw new Error(result.error || `${endpoint} returned HTTP ${res.status} for ${project}`);
   return result;
 }
 
-/** Read the open versions and register exactly the revision compared. */
-async function comparisonWithOpenVersions({ project, file, before, after, edited, why, to }) {
+function comparisonInputs(args) {
+  const { project, file, before, after, edited, why, source_file, apply } = args;
+  if (typeof project !== 'string' || !project.trim()) throw new Error('project missing.');
+  if (apply === true && edited === false) throw new Error('apply: true conflicts with edited: false.');
+  if (source_file !== undefined) {
+    if (typeof source_file !== 'string' || !source_file.trim()) throw new Error('source_file must be a local Markdown path.');
+    if (before !== undefined || after !== undefined) throw new Error('Use source_file or inline before and after, not both.');
+    return parseCompareBatch(fs.readFileSync(resolveFilePath(source_file, getAgentCwd()), 'utf8'), args);
+  }
+  if (args.selector !== undefined) throw new Error('selector requires source_file.');
+  const missing = ['file', 'before', 'why'].filter(key => typeof args[key] !== 'string' || !args[key].trim());
+  if (typeof after !== 'string') missing.push('after');
+  if (typeof edited !== 'boolean' && apply !== true) missing.push('edited');
+  if (missing.length) throw new Error(`${missing.join(', ')} missing.`);
+  return [{ file, before, edited: edited === true || apply === true, apply: apply === true, options: [{ after, why }] }];
+}
+
+function locateComparison(current, edit, project) {
+  const { file, before, options, edited, apply } = edit;
+  const already = edited && !apply;
+  const range = findPassage(current, already ? options[0].after : before, file);
+  if (!range.error) return range;
+  const which = already ? '`after`' : '`before`';
+  throw new Error(range.error === 'repeated' ? `${which} is in ${file} more than once. Include more of the text around it.`
+    : range.error === 'empty' ? `${which} has no words to find the place by. Include the sentence next to it in both.`
+      : `${which} is not in ${file} as ${project} has it now${already ? ', so the edit has not reached the app' : ''}. Copy it from the file.`);
+}
+
+// Check every target against its original snapshot before simulating any splice.
+async function comparisonSource(project, file, edits, read, source) {
+  const waiting = edits.filter(edit => edit.edited && !edit.apply);
+  const giveUp = Date.now() + EDIT_ARRIVES_MS;
+  let current, revision;
+  for (;;) {
+    const response = await read(source, `${file} in ${project} could not be read`);
+    revision = response.headers.get('X-TLDA-Source-Revision');
+    current = await response.text();
+    if (Date.now() >= giveUp || !waiting.some(edit => findPassage(current, edit.options[0].after, file).error === 'missing')) break;
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+  const applying = [];
+  for (const edit of edits) {
+    const range = locateComparison(current, edit, project);
+    if (!edit.apply) continue;
+    const conflict = applying.find(other => range.start < other.end && other.start < range.end);
+    if (conflict) throw new Error(`Overlapping apply edits in ${file} at lines ${conflict.line} and ${range.line}.`);
+    applying.push(range);
+  }
+  return { current, revision, source, versions: [] };
+}
+
+/** Read once per distinct target and prepare all comparisons before registration. */
+async function comparisonWithOpenVersions(args) {
+  const { project, to } = args;
+  const edits = comparisonInputs(args);
   const api = `${TLDA_SERVER}/api/projects/${encodeURIComponent(project)}`;
-  const source = `${api}/source/${encodeURIComponent(file)}`;
   const get = url => fleetFetch(url, { headers: passageHeaders });
   const read = async (url, what) => {
     const res = await get(url);
     if (!res.ok) throw new Error(`${what}: ${(await res.json().catch(() => null))?.error || res.status}`);
     return res;
   };
-  const wanted = edited ? after : before;
-  const giveUp = Date.now() + (edited ? EDIT_ARRIVES_MS : 0);
-  let current, range, revision;
-  for (;;) {
-    const response = await read(source, `${file} in ${project} could not be read`);
-    revision = response.headers.get('X-TLDA-Source-Revision');
-    current = await response.text();
-    range = findPassage(current, wanted, file);
-    if (range.error !== 'missing' || Date.now() >= giveUp) break;
-    await new Promise(resolve => setTimeout(resolve, 2000));
-  }
-  if (range.error) {
-    const which = edited ? '`after`' : '`before`';
-    throw new Error(range.error === 'repeated' ? `${which} is in ${file} more than once. Include more of the text around it.`
-      : range.error === 'empty' ? `${which} has no words to find the place by. Include the sentence next to it in both.`
-        : `${which} is not in ${file} as ${project} has it now${edited ? ', so the edit has not reached the app' : ''}. Copy it from the file.`);
+  const files = new Map();
+  let revision;
+  for (const [file, group] of Map.groupBy(edits, edit => edit.file)) {
+    const snapshot = await comparisonSource(project, file, group, read, `${api}/source/${encodeURIComponent(file)}`);
+    if (revision && snapshot.revision && revision !== snapshot.revision) {
+      throw new Error(`${project} changed from ${revision} to ${snapshot.revision} while reading ${file}.`);
+    }
+    revision ||= snapshot.revision;
+    files.set(file, snapshot);
   }
 
-  const versions = [];
   const viewing = await (await read(`${TLDA_FLEET_SERVER}/api/fleet/viewing?user=${encodeURIComponent(to)}`, `what ${to} has open could not be read`)).json();
   const refs = Array.isArray(viewing.compareRefs) && viewing.compareRefs.length ? viewing.compareRefs : [viewing.compareRef];
   const openVersions = viewing.doc === project ? [...new Set(refs.filter(Boolean))] : [];
@@ -3718,7 +3758,7 @@ async function comparisonWithOpenVersions({ project, file, before, after, edited
     // A version is known by its date; the names people and Git tags gave it are extra.
     const extra = path => get(`${api}/history/${path}`).then(res => res.json()).catch(() => ({}));
     const [{ names = [] }, { tags = [] }] = await Promise.all([extra('version-index'), extra('checkout-tags')]);
-    for (const version of openVersions) {
+    for (const [file, { versions }] of files) for (const version of openVersions) {
       const res = await get(`${api}/history/shadow/source?version=${encodeURIComponent(version)}&file=${encodeURIComponent(file)}`);
       const body = await res.json().catch(() => ({}));
       const called = [...new Set([...names, ...tags.filter(tag => tag.named && tag.hash)].filter(({ hash }) => hash.startsWith(version)).map(({ name }) => name))];
@@ -3728,47 +3768,90 @@ async function comparisonWithOpenVersions({ project, file, before, after, edited
       versions.push(res.ok ? { name: label, text: body.content } : { name: label, missing: `${file} could not be read in that version.` });
     }
   }
-  if (edited) {
-    // What it said before comes from the paper's own history, not from the caller.
-    const { versions: revisions } = await (await read(`${api}/history/source-revisions?limit=${REVISIONS_BACK}`, 'the earlier text could not be read')).json();
-    let old = null;
-    for (const { hash } of revisions) {
-      const res = await get(`${source}?revision=${encodeURIComponent(hash)}`);
-      const text = res.ok ? await res.text() : '';
-      const prior = findPassage(text, before, file);
-      if (text !== current && !prior.error) {
-        old = text;
-        before = passageSpan(text, prior, file).source;
-        break;
+  // Replay the changes in memory first. A replacement can make a later
+  // passage ambiguous even when the original spans did not overlap.
+  let revisions;
+  for (const edit of edits) {
+    const { file, before, options: [{ after }] } = edit;
+    const snapshot = files.get(file);
+    const { current, source } = snapshot;
+    const versions = [...snapshot.versions];
+    let range = locateComparison(current, edit, project);
+    if (edit.apply) {
+      const replaced = reversibleSpan(current, before, after, file);
+      if (replaced.error) throw new Error(`${file}, line ${range.line}: no words would remain to locate this passage for undo.`);
+      versions.push({ name: 'Before this edit', text: current });
+      snapshot.current = replaced.text;
+      range = findPassage(replaced.text, replaced.after, file);
+    } else if (edit.edited) {
+      // A previously made edit must be backed by the paper's own history.
+      revisions ??= (await (await read(`${api}/history/source-revisions?limit=${REVISIONS_BACK}`, 'the earlier text could not be read')).json()).versions;
+      let old = null;
+      for (const { hash } of revisions) {
+        const res = await get(`${source}?revision=${encodeURIComponent(hash)}`);
+        const text = res.ok ? await res.text() : '';
+        const prior = findPassage(text, before, file);
+        if (text !== current && !prior.error) {
+          old = text;
+          edit.before = passageSpan(text, prior, file).source;
+          break;
+        }
       }
+      if (old === null) throw new Error(`\`before\` is not in any of the last ${revisions.length} versions of ${file}. Copy the text your edit replaced.`);
+      const displaced = displacedPassage(current, range, edit.before, file);
+      if (displaced.range.error) throw new Error(`${file}: displaced passage is ${displaced.range.error}.`);
+      versions.push({ name: 'Before this edit', text: old });
     }
-    if (old === null) throw new Error(`\`before\` is not in any of the last ${revisions.length} versions of ${file}. Copy the text your edit replaced.`);
-    versions.push({ name: 'Before this edit', text: old });
+    edit.line = range.line;
+    edit.place = placeInVersions(snapshot.current, range, versions, file);
   }
   // Citations and references as the paper prints them, and as the open version
   // did for what only it cites. Without a build they show as their keys.
   const { targets } = await get(api).then(res => res.json()).catch(() => ({}));
   const built = async (folder, suffix, as) => (await Promise.all((targets || []).map(({ texBase }) =>
     get(`${TLDA_SERVER}/docs/${encodeURIComponent(project)}/${folder}${encodeURIComponent(texBase)}${suffix}`).then(res => res.ok ? res[as]() : null).catch(() => null)))).filter(Boolean);
-  const [bibliographies, older, labelMaps] = !/\.tex$/i.test(file) ? [[], [], []] : await Promise.all([built('', '.bbl', 'text'),
+  const [bibliographies, older, labelMaps] = !edits.some(edit => /\.tex$/i.test(edit.file)) ? [[], [], []] : await Promise.all([built('', '.bbl', 'text'),
     Promise.all(openVersions.map(ref => built(`history/shadow-${encodeURIComponent(ref.slice(0, 7))}/`, '.bbl', 'text'))).then(rows => rows.flat()), built('', '-theorem-map.json', 'json')]);
-  const place = placeInVersions(current, range, versions, file);
+  const names = printedNames([...bibliographies, ...older], labelMaps);
+  return registerComparisons(project, edits, revision, names);
+}
+
+async function registerComparisons(project, edits, revision, names) {
   const caller = await passageCaller();
-  const registered = await passageRequest(project, '', { file, before, after, edited, why, base_revision: revision, author: caller.id, author_name: caller.name });
-  const editsHref = projectLinkHref({ project, edits: registered?.slot_id || '1' });
-  const message = comparisonMessage({ file, line: range.line, why, versions: place.versions, now: place.now, names: printedNames([...bibliographies, ...older], labelMaps), editsHref,
-    ...(edited ? {} : { option: [place.lead, after.trim(), place.tail].filter(Boolean).join(' ') }) });
-  return {
-    message,
-    compare: {
-      project,
-      file,
-      line: range.line,
-      edited: Boolean(edited),
-      slot_id: registered?.slot_id || null,
-      edits_href: editsHref,
-    },
-  };
+  const completed = [];
+  try {
+    for (const edit of edits) {
+      const { file, before, edited, options } = edit;
+      if (edit.apply) {
+        const { after, why } = options[0];
+        const result = await passageRequest(project, '', {
+          file, passage: before, next: after, editedBy: caller.name, why, base_revision: revision,
+        }, 'passage');
+        if (result.written !== true) throw new Error(result.error || `The server did not confirm the write to ${file}.`);
+        completed.push(`applied ${file} line ${result.line} at ${result.revision}`);
+        if (!result.slot_id || !result.revision) throw new Error('Missing Edits slot or source revision in the write response.');
+        revision = result.revision;
+        edit.line = result.line;
+        edit.slot_id = result.slot_id;
+      } else {
+        for (const { after, why } of options) {
+          const result = await passageRequest(project, '', {
+            file, before, after, edited, why, base_revision: revision, author: caller.id, author_name: caller.name,
+            ...(edit.slot_id && { slot_id: edit.slot_id }),
+          });
+          completed.push(`registered ${file} line ${edit.line}`);
+          if (options.length > 1 && (!result.slot_id || (edit.slot_id && edit.slot_id !== result.slot_id))) {
+            throw new Error(`${file}, line ${edit.line}: the server did not confirm a shared Edits slot for these options.`);
+          }
+          edit.slot_id = result.slot_id;
+        }
+      }
+    }
+    return { ...compareBatchMessage(project, edits, names), completed };
+  } catch (error) {
+    if (!completed.length) throw error;
+    throw new Error(`${error.message} Already completed: ${completed.join(', ')}.`);
+  }
 }
 
 export async function handleFleetTool(name, args, context = {}) {
@@ -4392,10 +4475,6 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
   }
 
   if (name === 'compare') {
-    const missing = ['project', 'file', 'before', 'why'].filter(key => typeof args[key] !== 'string' || !args[key].trim());
-    if (typeof args.after !== 'string') missing.push('after');
-    if (typeof args.edited !== 'boolean') missing.push('edited');
-    if (missing.length) return { content: [{ type: 'text', text: `Not sent: ${missing.join(', ')} missing.` }], isError: true };
     const to = args.to || 'fleet:skip';
     let comparison;
     try {
@@ -4403,9 +4482,10 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     } catch (e) {
       return { content: [{ type: 'text', text: `Not sent: ${e.message}` }], isError: true };
     }
-    const { message, compare } = comparison;
+    const { message, compare, completed } = comparison;
     const sent = await handleFleetToolWithIdentity('chat', { to, message }, { ...context, quotedProject: args.project, compareMetadata: compare });
-    return { ...sent, content: [...sent.content, { type: 'text', text: sent.isError ? 'The comparison was not sent.' : `The message:\n\n${message}` }] };
+    const failure = args.source_file || args.apply ? `The comparison was not sent. Already completed: ${completed.join(', ')}.` : 'The comparison was not sent.';
+    return { ...sent, content: [...sent.content, { type: 'text', text: sent.isError ? failure : `The message:\n\n${message}` }] };
   }
 
   if (name === 'chat') {

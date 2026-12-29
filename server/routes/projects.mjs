@@ -3094,13 +3094,16 @@ router.use(passageOptionsRouter({ requireRead, requireOperatorWrite }))
 // the file as given, somebody has edited it since, and nothing is written.
 router.post('/:name/passage', requireOperatorWrite, (req, res) => serializeProjectStoreOperation(req.params.name, async () => {
   const { name } = req.params
-  const { file, passage, next, editedBy } = req.body || {}
+  const { file, passage, next, editedBy, base_revision } = req.body || {}
   if ([file, passage, next].some(value => typeof value !== 'string') || !passage.trim() || !file || /[\r\n\0]/.test(file)) {
     return res.status(400).json({ error: 'file, passage and next are required', written: false })
   }
   try {
     const head = await (await (await sourceLifecycleStore(name)).gitRepository()).head(name)
     if (!head) return res.status(404).json({ error: `${name} has no accepted source`, written: false })
+    if (base_revision && base_revision !== head) {
+      return res.status(409).json({ error: `Compared ${base_revision}, accepted revision is ${head}`, written: false })
+    }
     try { validateSourceFilePath(name, file) } catch (e) { return res.status(400).json({ error: e.message, written: false }) }
     const text = await readAcceptedText(name, head, file)
     const replaced = reversibleSpan(text, passage, next, file)

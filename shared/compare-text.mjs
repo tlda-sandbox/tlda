@@ -55,6 +55,13 @@ export function passageSpan(text, range, file) {
   }
 }
 
+/** Reconstruct the pre-edit span for both Edits registration and batch validation. */
+export function displacedPassage(current, range, before, file) {
+  const { offset, source: live } = passageSpan(current, range, file)
+  const text = current.slice(0, offset) + before + current.slice(offset + live.length)
+  return { text, live, range: findPassage(text, before, file) }
+}
+
 /** Keep the splice visible, including any fragment of a sentence cut by the range. */
 export function surroundingSentences(text, range, file, count = 1) {
   const all = words(text, file)
@@ -440,7 +447,7 @@ const quote = text => text.split('\n').map(line => `> ${line}`.trimEnd()).join('
  * for surgical edits or clean whole Before/Now + Option/Now blocks for full
  * rewrites.
  */
-export function comparisonMessage({ file, line, why, versions, now, option = null, names, editsHref = null }) {
+export function comparisonMessage({ file, line, why, versions, now, option = null, names, editsHref = null, applied = false }) {
   const latest = option === null ? { name: 'Now', text: now } : { name: 'Option, not in the paper', text: option }
   const plain = versions.map(version => ({ ...version, shown: version.missing ? '' : readable(version.passage, file, names) }))
   if (option !== null) plain.push({ name: 'Now', shown: readable(now, file, names) })
@@ -465,7 +472,7 @@ export function comparisonMessage({ file, line, why, versions, now, option = nul
   if (merged) {
     const otherGroups = groups.filter(group => group !== baselineGroup)
     const alsoNames = baselineGroup.names.filter(n => n !== baselineName)
-    const vsPart = alsoNames.length ? `vs. ${alsoNames.join(', ')} and ${baselineName}; ` : ''
+    const vsPart = alsoNames.length ? `vs. ${alsoNames.join(', ')} and ${baselineName}; ` : applied ? `vs. ${baselineName}, ` : ''
     const legend = [merged.hasCut && '~~cut~~', merged.hasAdd && '**added**'].filter(Boolean).join(' / ')
     return [
       header,

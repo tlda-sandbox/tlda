@@ -9,6 +9,7 @@
  */
 
 const HEADER_RE = /^\*\*`([^`\n]+)`, line (\d+)\.\*\*\s*([\s\S]*)$/
+const BATCH_HEADER_RE = /^\*\*(\d+ edits(?: applied| proposed)?)\*\* in ([\w-]+) · \[Open in Edits\]\((\/\?project=[^)\s]+)\)$/
 const OPEN_LINK_RE = /(?:\s*·\s*|\s+)\[Open in Edits\]\(([^)\s]+)\)\s*$/
 const OPTION_HEADING_RE = /(?:^|\n)\*\*Option, not in the paper(?:\s*\(changes in bold\))?\*\*/
 const NOW_HEADING_RE = /(?:^|\n)\*\*Now(?:\s*\(changes in bold\))?\*\*/
@@ -28,7 +29,7 @@ function unwrapSingleParagraph(html) {
  * ordinary chat messages.
  *
  * @param {string} rawText
- * @param {{ project?: string, file?: string, line?: number, edited?: boolean, slot_id?: string | null, edits_href?: string | null } | null} [compareMeta]
+ * @param {{ project?: string, file?: string, line?: number, edited?: boolean, slot_id?: string | null, edits_href?: string | null, entries?: object[] } | null} [compareMeta]
  */
 export function parseCompareMessage(rawText, compareMeta = null) {
   if (typeof rawText !== 'string' || !rawText.trim()) return null
@@ -36,6 +37,10 @@ export function parseCompareMessage(rawText, compareMeta = null) {
   const firstPara = (splitAt === -1 ? rawText : rawText.slice(0, splitAt)).trim()
   const rest = splitAt === -1 ? '' : rawText.slice(splitAt + 2).trim()
 
+  const batch = Array.isArray(compareMeta?.entries) && firstPara.match(BATCH_HEADER_RE)
+  if (batch) {
+    return { status: batch[1], project: batch[2], editsHref: batch[3], edited: compareMeta.edited === true, body: rest }
+  }
   const headerMatch = firstPara.match(HEADER_RE)
   if (!headerMatch) return null
 
@@ -83,8 +88,8 @@ export function parseCompareMessage(rawText, compareMeta = null) {
  */
 export function renderCompareCard(parsed, { esc, renderSegment }) {
   const kind = parsed.edited ? 'applied' : 'proposed'
-  const statusLabel = parsed.edited ? 'Applied edit' : 'Proposed edit'
-  const placeHtml = unwrapSingleParagraph(renderSegment(`\`${parsed.file}\`, line ${parsed.line}`))
+  const statusLabel = parsed.status || (parsed.edited ? 'Applied edit' : 'Proposed edit')
+  const placeHtml = parsed.project ? esc(parsed.project) : unwrapSingleParagraph(renderSegment(`\`${parsed.file}\`, line ${parsed.line}`))
   const openHtml = parsed.editsHref
     ? `<a href="${esc(parsed.editsHref)}" target="_blank" rel="noopener noreferrer" class="chat-link compare-card__open">Open in Edits</a>`
     : ''

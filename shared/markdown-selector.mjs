@@ -315,17 +315,29 @@ function nodeMarkdown(node) {
   return node.lines.slice(node.start, node.end).join('\n').replace(/\s+$/, '')
 }
 
-export function selectMarkdown(content, selector) {
+export function markdownSelectionSelector(selector) {
+  const value = String(selector ?? '').trim()
+  return /^[A-Za-z][\w:-]*$/.test(value) ? `#${value}` : value
+}
+
+// Keep parent links available to consumers that inherit heading attributes.
+export function selectMarkdownNodes(root, selector) {
   const want = String(selector ?? '').trim()
   if (!want) return { error: 'The `file` form needs a non-empty CSS `selector`.' }
   let matches
   try {
-    matches = flatten(parseMarkdownDocument(content)).filter(node => matchesAny(node, want))
+    matches = flatten(root).filter(node => matchesAny(node, want))
   } catch (error) {
     return { error: `Invalid CSS selector "${want}": ${error.message}` }
   }
   if (matches.length === 0) return { error: `No markdown elements match CSS selector "${want}".` }
-  return { body: matches.map(nodeMarkdown).join('\n\n').trim() }
+  return { matches }
+}
+
+export function selectMarkdown(content, selector) {
+  const result = selectMarkdownNodes(parseMarkdownDocument(content), selector)
+  if (result.error) return result
+  return { body: result.matches.map(nodeMarkdown).join('\n\n').trim() }
 }
 
 export function filterMarkdown(content, { drop, keep } = {}) {

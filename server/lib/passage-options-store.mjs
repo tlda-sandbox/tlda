@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { atomicWriteAsync } from '../../shared/atomic-write.mjs'
-import { findPassage, passageSpan, placeInVersions, readable, surroundingSentences } from '../../shared/compare-text.mjs'
+import { displacedPassage, findPassage, passageSpan, placeInVersions, readable, surroundingSentences } from '../../shared/compare-text.mjs'
 import { liveProjectDir } from './project-store.mjs'
 
 const pathFor = project => join(liveProjectDir(project), 'passage-options.json')
@@ -35,10 +35,12 @@ export function registerOption(slots, text, revision, input, applying = false) {
   const alreadyEdited = edited && !applying
   let range = findPassage(text, alreadyEdited ? after : before, file)
   if (range.error) throw problem(409, file + ': ' + (alreadyEdited ? 'after' : 'before') + ' is ' + range.error + ' at ' + revision)
-  const { offset, source: live } = passageSpan(text, range, file)
+  let live
   if (alreadyEdited) {
-    text = text.slice(0, offset) + before + text.slice(offset + live.length)
-    range = findPassage(text, before, file)
+    const displaced = displacedPassage(text, range, before, file)
+    text = displaced.text
+    range = displaced.range
+    live = displaced.live
     if (range.error) throw problem(409, file + ': displaced passage is ' + range.error)
   }
   const matches = []
@@ -89,7 +91,9 @@ export function registerOption(slots, text, revision, input, applying = false) {
   const source = edited ? slot.current_source : span.widen(range, after.trim())
   let option = applying && slot.options.find(o => !o.superseded_by && o.source === source)
   if (!option) option = append(edited ? 'applied' : 'proposal', source)
-  if (!edited) {
+  // An explicit slot appends a competing option. A new proposal without a
+  // slot still replaces this writer's earlier unranked drafts.
+  if (!edited && !slot_id) {
     const ranked = new Set(Object.values(slot.rankings).flatMap(v => v.ranking))
     for (const old of slot.options) {
       if (old !== option && old.kind === 'proposal' && old.author === author && !old.starred && !old.superseded_by && !ranked.has(old.option_id)) {

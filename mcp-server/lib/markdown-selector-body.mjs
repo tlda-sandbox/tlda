@@ -1,13 +1,7 @@
 import fs from 'fs'
 import path from 'path'
-import { listMarkdownSectionIds, selectMarkdown } from '../../shared/markdown-selector.mjs'
-
-export function markdownSelectionSelector(selector) {
-  const value = String(selector ?? '').trim()
-  if (!value) return value
-  if (/^[A-Za-z][\w:-]*$/.test(value)) return `#${value}`
-  return value
-}
+import { listMarkdownSectionIds, markdownSelectionSelector, selectMarkdown } from '../../shared/markdown-selector.mjs'
+export { markdownSelectionSelector }
 
 export function resolveMarkdownSelectorBody(args, {
   cwd = process.env.PWD || process.cwd(),

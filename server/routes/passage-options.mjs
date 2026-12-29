@@ -95,7 +95,7 @@ async function readVersions(name, file, refs) {
   return versions
 }
 
-export async function prepareSelection(name, text, revision, { file, passage, next, slot_id, option_id, editedBy }, replaced) {
+export async function prepareSelection(name, text, revision, { file, passage, next, slot_id, option_id, editedBy, why }, replaced) {
   const slots = await readSlots(name)
   let selectedOption = null
   if (slot_id || option_id) {
@@ -122,6 +122,7 @@ export async function prepareSelection(name, text, revision, { file, passage, ne
   }
   const { slot, option } = registerOption(slots, text, revision, {
     file, before: replaced.before, after: replaced.after, edited: true, slot_id, author: editedBy || null, author_name: editedBy || '',
+    why: typeof why === 'string' ? why : '',
   }, true)
   if (typeof option_id === 'string' && option_id.startsWith('ver:')) {
     for (const vote of Object.values(slot.rankings)) {
@@ -187,7 +188,7 @@ async function list(req, res) {
 }
 
 async function register(req, res) {
-  const { file, before, after, edited, why, author, author_name, base_revision } = req.body || {}
+  const { file, before, after, edited, why, author, author_name, base_revision, slot_id } = req.body || {}
   if (![file, before, author, author_name, why].every(nonempty) || /[\r\n\0]/.test(file) || typeof after !== 'string' || typeof edited !== 'boolean') {
     throw problem(400, 'Expected file, before, after, edited, why, author and author_name')
   }
@@ -196,7 +197,7 @@ async function register(req, res) {
   try { validateSourceFilePath(name, file) } catch (e) { throw problem(400, e.message) }
   const text = (await git.readRevisionFiles(revision, [file])).get(file)?.toString('utf8')
   if (text === undefined) throw problem(404, file + ' is absent at ' + revision)
-  const { slot, option } = registerOption(slots, text, revision, { file, before, after, edited, why, author, author_name })
+  const { slot, option } = registerOption(slots, text, revision, { file, before, after, edited, why, author, author_name, slot_id })
   await persistOptions(name, slots, slot, 'register')
   res.json({ slot_id: slot.slot_id, option_id: option.option_id, revision })
 }

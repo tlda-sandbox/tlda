@@ -245,4 +245,26 @@ test('ranked earlier wording stays visible and retains #1 attribution across B2,
   const prevAfterB0 = appliedB0.options.find(o => o.kind === 'previous' && o.source === P0)
   await call('/passage', { file, slot_id: slotId, option_id: prevAfterB0.option_id, passage: B0, next: P0 }, 202)
   assert.equal(await accepted(), original)
+
+  // A writer can submit several competing options in the same slot.
+  const proposal = { file, before: P0, edited: false, author: 'fleet:dee', author_name: 'dee', why: 'Specify when.' }
+  const first = await call(root, { ...proposal, after: 'We irrigate at noon.' })
+  const second = await call(root, { ...proposal, slot_id: first.slot_id, after: 'We irrigate at dusk.' })
+  assert.equal(first.slot_id, second.slot_id)
+  const active = (await call(root + '?versions=')).slots[0].options.filter(o => o.author === proposal.author)
+  assert.deepEqual(new Set(active.map(o => o.option_id)), new Set([first.option_id, second.option_id]))
+  await call(root, { ...proposal, slot_id: 'unknown', after: 'We irrigate.' }, 404)
+
+  // Direct compare apply uses the same guarded transaction and undo as Edits.
+  const apply = { file, passage: P0, next: 'We water at midday.', why: 'Clarify the hour.', editedBy: 'dee' }
+  await call('/passage', { ...apply, base_revision: '0'.repeat(40) }, 409)
+  assert.equal(await accepted(), original)
+  const applied = await call('/passage', { ...apply, base_revision: await git.head(name) }, 202)
+  assert.equal(applied.written, true)
+  assert.equal(applied.slot_id, first.slot_id)
+  const changed = (await call(root + '?versions=')).slots[0]
+  assert.equal(changed.options.find(o => o.is_live).why, apply.why)
+  const previous = changed.options.find(o => o.kind === 'previous' && o.source === P0)
+  await call('/passage', { file, slot_id: first.slot_id, option_id: previous.option_id, passage: apply.next, next: P0 }, 202)
+  assert.equal(await accepted(), original)
 })
