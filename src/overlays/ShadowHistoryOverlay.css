@@ -151,6 +151,7 @@
   position: absolute;
   top: 50%;
   transform: translate(-50%, -50%);
+  box-sizing: border-box;
   padding: 0;
   border-radius: 50%;
   cursor: pointer;
@@ -497,7 +498,28 @@ button.shadow-scrubber-label:not(:disabled) {
     width: auto;
     max-width: 112px;
   }
-  .shadow-scrubber-source-revision { max-width: 124px; }
+}
+/* DocumentPanel.css enforces a 16px select font-size floor on coarse pointers
+   and phone-mode to prevent iOS Safari focus-zoom; give the picker enough
+   height and width so "Source revision…" never clips. */
+@media (pointer: coarse) {
+  .shadow-scrubber-source-revision {
+    height: auto;
+    min-height: 24px;
+    line-height: 1.25;
+    max-width: 168px;
+  }
+}
+body.phone-mode .shadow-scrubber-source-revision {
+  height: auto;
+  min-height: 24px;
+  line-height: 1.25;
+  max-width: 168px;
+}
+/* On phone-mode the bottom-right Fleet basestar sits at bottom: 128px with a
+   44px touch target (128px..172px), so lift the full-width scrubber above it. */
+body.phone-mode .shadow-scrubber-container {
+  bottom: calc(180px + env(safe-area-inset-bottom) + var(--tlda-vv-bottom, 0px));
 }
 .shadow-scrubber-source-revision:hover:not(:disabled) {
   background-color: rgba(148, 163, 184, 0.3);

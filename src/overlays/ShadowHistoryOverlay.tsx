@@ -15,6 +15,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { layoutHistoryTrackDots } from '../columns/sideColumnsModel'
 import type { PanePage } from '../historyPageProof'
 import type { ShadowVersion } from '../historyStore'
 import { placeAmong, stepFrom, tagsOf, type VersionHistory } from '../historyVersions'
@@ -237,8 +238,8 @@ export function ShadowHistoryOverlay({
     }
   }
 
-  // Compute dot positions for every open Version column, offsetting peers slightly
-  // vertically if two columns sit at the same build stop.
+  // Compute dot positions for every open Version column, fanning colliding dots
+  // horizontally along the rail so every dot keeps an unobstructed click/tap target.
   const markers = useMemo(() => {
     const raw = versionColumns.map(col => {
       const isSelected = col.id === selectedColumnId
@@ -256,14 +257,7 @@ export function ShadowHistoryOverlay({
         label: `${name}, ${version.hash.slice(0, 7)}`,
       }
     })
-    const seen = new Map<number, number>()
-    return raw.map(item => {
-      const bucket = Math.round(item.fraction * 40)
-      const count = seen.get(bucket) ?? 0
-      seen.set(bucket, count + 1)
-      const dy = item.isSelected ? 0 : (count % 2 === 1 ? -4 : 4)
-      return { ...item, dy }
-    })
+    return layoutHistoryTrackDots(raw)
   }, [versionColumns, selectedColumnId, activeVersion, history, stops, maxStop, place.exact])
 
   const selectedMarker = markers.find(m => m.isSelected) ?? {
@@ -271,11 +265,14 @@ export function ShadowHistoryOverlay({
     isSelected: true,
     exact: place.exact,
     fraction: stopFraction(place.at),
+    renderFraction: stopFraction(place.at),
     version: activeVersion,
     label: activeVersion ? `${tags[0]?.name ?? formatTime(activeVersion.timestamp)}, ${activeVersion.hash.slice(0, 7)}` : 'Current',
-    dy: 0,
+    dx: 0,
   }
   const peerMarkers = markers.filter(m => !m.isSelected)
+  const dotLeft = (fraction: number, dx: number) =>
+    dx === 0 ? `${fraction * 100}%` : `calc(${fraction * 100}% ${dx > 0 ? '+' : '-'} ${Math.abs(dx)}px)`
 
   return (
     <div className="shadow-scrubber-container active">
@@ -336,7 +333,7 @@ export function ShadowHistoryOverlay({
               className="shadow-track-dot peer"
               data-version-column-dot={marker.id}
               data-selected="false"
-              style={{ left: `${marker.fraction * 100}%`, marginTop: marker.dy }}
+              style={{ left: dotLeft(marker.renderFraction, marker.dx) }}
               aria-label={`Control version column ${marker.label}`}
               title={`${marker.label} — click or drag to control this column`}
               onPointerDown={event => beginTrackScrub(event, marker.id)}
@@ -355,7 +352,7 @@ export function ShadowHistoryOverlay({
             aria-valuemax={maxStop}
             aria-valuenow={history ? Math.max(place.at, 0) : maxStop}
             aria-valuetext={selectedMarker.label}
-            style={{ left: `${selectedMarker.fraction * 100}%` }}
+            style={{ left: dotLeft(selectedMarker.renderFraction, selectedMarker.dx) }}
             onPointerDown={event => beginTrackScrub(event, selectedMarker.id)}
             onKeyDown={onTrackKeyDown}
           />

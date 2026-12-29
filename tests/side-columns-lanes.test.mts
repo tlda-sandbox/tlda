@@ -10,6 +10,7 @@ import {
   createInitialSideColumnsState,
   detachColumnById,
   dragColumnInState,
+  layoutHistoryTrackDots,
   LEAN_COLUMN_ID,
   openEditsColumnInState,
   openLeanColumnInState,
@@ -18,6 +19,8 @@ import {
   resolveSideColumnLanes,
   SIDE_COLUMN_GAP,
   syncLeanPresence,
+  TRACK_DOT_PEER_STEP_PX,
+  TRACK_DOT_SELECTED_CLEARANCE_PX,
 } from '../src/columns/sideColumnsModel'
 
 const v1 = { hash: '1'.repeat(40), timestamp: 1000 }
@@ -157,4 +160,68 @@ test('deck comparison keeps below-deck layout without horizontal bridge offset',
   assert.equal(resolved.lanes[0].belowDeck, true)
   assert.equal(resolved.columns[0].x, 0)
   assert.equal(resolved.columns[0].yOffset, 1120)
+})
+
+test('colliding History track dots fan horizontally clear of the selected dot without overflowing track ends', () => {
+  // Left track end (fraction = 0): selected stays at 0, peers fan rightward only.
+  const atStart = layoutHistoryTrackDots([
+    { id: '1', fraction: 0, isSelected: false },
+    { id: '2', fraction: 0, isSelected: true },
+    { id: '3', fraction: 0, isSelected: false },
+  ])
+  assert.deepEqual(
+    atStart.map(d => [d.id, d.renderFraction, d.dx]),
+    [
+      ['1', 0, TRACK_DOT_SELECTED_CLEARANCE_PX],
+      ['2', 0, 0],
+      ['3', 0, TRACK_DOT_SELECTED_CLEARANCE_PX + TRACK_DOT_PEER_STEP_PX],
+    ],
+  )
+
+  // Right track end (fraction = 1): selected stays at 0, peers fan leftward only.
+  const atEnd = layoutHistoryTrackDots([
+    { id: '1', fraction: 1, isSelected: true },
+    { id: '2', fraction: 1, isSelected: false },
+    { id: '3', fraction: 1, isSelected: false },
+  ])
+  assert.deepEqual(
+    atEnd.map(d => [d.id, d.renderFraction, d.dx]),
+    [
+      ['1', 1, 0],
+      ['2', 1, -TRACK_DOT_SELECTED_CLEARANCE_PX],
+      ['3', 1, -(TRACK_DOT_SELECTED_CLEARANCE_PX + TRACK_DOT_PEER_STEP_PX)],
+    ],
+  )
+
+  // Middle of track (fraction = 0.5): peers alternate +14, -14, +26 around selected dot.
+  const atMid = layoutHistoryTrackDots([
+    { id: '1', fraction: 0.5, isSelected: true },
+    { id: '2', fraction: 0.5, isSelected: false },
+    { id: '3', fraction: 0.5, isSelected: false },
+    { id: '4', fraction: 0.5, isSelected: false },
+  ])
+  assert.deepEqual(
+    atMid.map(d => [d.id, d.renderFraction, d.dx]),
+    [
+      ['1', 0.5, 0],
+      ['2', 0.5, TRACK_DOT_SELECTED_CLEARANCE_PX],
+      ['3', 0.5, -TRACK_DOT_SELECTED_CLEARANCE_PX],
+      ['4', 0.5, TRACK_DOT_SELECTED_CLEARANCE_PX + TRACK_DOT_PEER_STEP_PX],
+    ],
+  )
+
+  // Well-separated stops keep dx = 0; colliding unselected peers also stay unobstructed.
+  const separated = layoutHistoryTrackDots([
+    { id: '1', fraction: 0, isSelected: true },
+    { id: '2', fraction: 1, isSelected: false },
+    { id: '3', fraction: 1, isSelected: false },
+  ])
+  assert.deepEqual(
+    separated.map(d => [d.id, d.renderFraction, d.dx]),
+    [
+      ['1', 0, 0],
+      ['2', 1, 0],
+      ['3', 1, -TRACK_DOT_PEER_STEP_PX],
+    ],
+  )
 })

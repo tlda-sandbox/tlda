@@ -508,3 +508,87 @@ export function resolveSideColumnLanes(
 
   return { lanes, columns, leanActiveOnCanvas, leanLaneX }
 }
+
+export interface HistoryTrackDotInput {
+  id: string
+  fraction: number
+  isSelected: boolean
+}
+
+export type HistoryTrackDotLayout<T extends HistoryTrackDotInput> = T & {
+  /** Track fraction (0..1) shared by a collision cluster so pixel offsets guarantee exact clearance. */
+  renderFraction: number
+  /** Horizontal pixel offset along the rail (0 for the selected dot and uncollided dots). */
+  dx: number
+}
+
+/** Selected dot is 14px (radius 7) and peer dots are 10px (radius 5); 14px center distance leaves a 2px clear gap. */
+export const TRACK_DOT_SELECTED_CLEARANCE_PX = 14
+/** Adjacent fanned peers (10px each) stay 2px apart at 12px center-to-center spacing. */
+export const TRACK_DOT_PEER_STEP_PX = 12
+const TRACK_DOT_COLLISION_FRACTION = 0.04
+
+/**
+ * Fan colliding History timeline dots horizontally along the rail so every dot
+ * has an unobstructed click/tap target, keeping the selected dot at `dx = 0`
+ * and staying inside the track ends (`fraction < 0.1` fans right, `> 0.9` fans left).
+ */
+export function layoutHistoryTrackDots<T extends HistoryTrackDotInput>(
+  items: readonly T[],
+): Array<HistoryTrackDotLayout<T>> {
+  if (items.length === 0) return []
+  const indexed = items.map((item, order) => ({ item, order }))
+  indexed.sort((a, b) => a.item.fraction - b.item.fraction || a.order - b.order)
+
+  const clusters: Array<Array<{ item: T; order: number }>> = []
+  for (const entry of indexed) {
+    const prevCluster = clusters[clusters.length - 1]
+    if (prevCluster && entry.item.fraction - prevCluster[prevCluster.length - 1].item.fraction <= TRACK_DOT_COLLISION_FRACTION) {
+      prevCluster.push(entry)
+    } else {
+      clusters.push([entry])
+    }
+  }
+
+  const placed = new Map<number, HistoryTrackDotLayout<T>>()
+  for (const cluster of clusters) {
+    if (cluster.length === 1) {
+      const { item, order } = cluster[0]
+      placed.set(order, { ...item, renderFraction: item.fraction, dx: 0 })
+      continue
+    }
+
+    const selectedEntry = cluster.find(e => e.item.isSelected)
+    const anchor = selectedEntry ?? cluster[0]
+    const anchorFraction = anchor.item.fraction
+    placed.set(anchor.order, { ...anchor.item, renderFraction: anchorFraction, dx: 0 })
+
+    const others = cluster.filter(e => e.order !== anchor.order)
+    const firstStep = selectedEntry ? TRACK_DOT_SELECTED_CLEARANCE_PX : TRACK_DOT_PEER_STEP_PX
+    const fanRightOnly = anchorFraction < 0.1
+    const fanLeftOnly = anchorFraction > 0.9
+
+    let rightCount = 0
+    let leftCount = 0
+    const nextRight = () => firstStep + rightCount++ * TRACK_DOT_PEER_STEP_PX
+    const nextLeft = () => -(firstStep + leftCount++ * TRACK_DOT_PEER_STEP_PX)
+
+    for (const entry of others) {
+      let dx: number
+      if (fanRightOnly) {
+        dx = nextRight()
+      } else if (fanLeftOnly) {
+        dx = nextLeft()
+      } else if (entry.item.fraction < anchorFraction) {
+        dx = nextLeft()
+      } else if (entry.item.fraction > anchorFraction) {
+        dx = nextRight()
+      } else {
+        dx = rightCount <= leftCount ? nextRight() : nextLeft()
+      }
+      placed.set(entry.order, { ...entry.item, renderFraction: anchorFraction, dx })
+    }
+  }
+
+  return items.map((_, order) => placed.get(order)!)
+}
