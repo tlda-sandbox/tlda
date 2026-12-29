@@ -183,31 +183,54 @@ function slidesProfileFrom(blobs, slidesNames, project, configRevision, revision
   return null
 }
 
-export async function readQuartoConfigAtRevision(project, revision) {
-  if (!revision) return null
-  const names = [...QUARTO_NAMES, ...BOOK_NAMES]
-  const slidesNames = ['_quarto-slides.yml', '_quarto-slides.yaml']
-  let blobs
-  let configRevision = revision
-  let namedConfigPaths = null
+const slidesNames = ['_quarto-slides.yml', '_quarto-slides.yaml']
+const manifestFiles = new Set([...QUARTO_NAMES, ...BOOK_NAMES, ...slidesNames,
+  '_book.yml', '_book.yaml', '_quarto-supplemental.yml', '_quarto-supplemental.yaml'])
+
+// Book membership and individual source reads must use the same immutable
+// inputs. An explicit pin can also name a commit held only by the daemon.
+async function quartoConfigBlobs(project, lifecycle, revision, paths, allowRemote = false) {
   try {
-    const lifecycle = await sourceLifecycleStore(project)
     const meta = await (await lifecycle.gitRepository()).readCommitMeta(revision)
-    if (!meta?.date) throw new Error('commit metadata is unreadable')
-    const buildTree = parseBuildTreeTrailer(meta?.message)
-    if (buildTree) {
-      const inputs = await lifecycle.readRevision(buildTree)
-      if (!inputs) throw new Error(`named build tree ${buildTree} is unavailable`)
-      configRevision = buildTree
-      namedConfigPaths = new Set(inputs.files.map(entry => entry.path).filter(path => names.includes(path)))
+    if (!meta?.date) {
+      if (allowRemote && !await lifecycle.readRevision(revision)) return null
+      throw new Error('commit metadata is unreadable')
     }
-    blobs = await lifecycle.readRevisionFiles(configRevision, [...names, ...slidesNames])
-    for (const path of namedConfigPaths || []) {
-      if (blobs.get(path) == null) throw new Error(`${path} is unreadable in named build tree ${configRevision}`)
+    const buildTree = parseBuildTreeTrailer(meta.message)
+    const inputs = buildTree && await lifecycle.readRevision(buildTree)
+    if (buildTree && !inputs) throw new Error(`named build tree ${buildTree} is unavailable`)
+    const configRevision = buildTree || revision
+    const blobs = await lifecycle.readRevisionFiles(configRevision, paths)
+    for (const path of paths) {
+      if (inputs?.manifest.includes(path) && blobs.get(path) == null) {
+        throw new Error(`${path} is unreadable in named build tree ${configRevision}`)
+      }
     }
+    return { blobs, configRevision }
   } catch (error) {
     throw new Error(`${project}: could not read its accepted manifest at ${revision}: ${error?.message || error}`)
   }
+}
+
+// A named tree owns absence too. Only ordinary reads can fall through to the
+// checkout for files the source repository does not hold.
+export async function readQuartoManifestFile(project, file, revision) {
+  if (!manifestFiles.has(file) || (revision && !/^[a-f0-9]{4,40}$/i.test(revision))) return null
+  const lifecycle = await sourceLifecycleStore(project)
+  const sourceRevision = revision || await (await lifecycle.gitRepository()).head(project)
+  if (!sourceRevision) return null
+  const result = await quartoConfigBlobs(project, lifecycle, sourceRevision, [file], Boolean(revision))
+  if (!result) return null
+  const content = result.blobs.get(file) ?? null
+  if (content === null && result.configRevision === sourceRevision) return null
+  return { content, sourceRevision }
+}
+
+export async function readQuartoConfigAtRevision(project, revision) {
+  if (!revision) return null
+  const names = [...QUARTO_NAMES, ...BOOK_NAMES]
+  const lifecycle = await sourceLifecycleStore(project)
+  const { blobs, configRevision } = await quartoConfigBlobs(project, lifecycle, revision, [...names, ...slidesNames])
   for (const name of names) {
     const bytes = blobs.get(name)
     if (!bytes) continue

@@ -12,10 +12,10 @@
  *      source mapping mark: ATX headings and visible paragraphs take a
  *      trailing inline comment — before the heading's trailing `{...}`
  *      attribute block when it has one, because pandoc parses that block only
- *      while it ends the line; top-level fenced code and display math take
- *      an own-line comment before the block. Tight-list content uses an empty
- *      inline span instead: a trailing comment loosens `<li>a</li>` into
- *      `<li><p>a</p></li>`. Setext underlines, tables, div fences, shortcodes,
+ *      while it ends the line. Top-level fenced code, display math and tables
+ *      at a block boundary take a comment on its own line. Tight-list content
+ *      uses an empty inline span: a trailing comment loosens `<li>a</li>` into
+ *      `<li><p>a</p></li>`. Setext underlines, div fences, shortcodes,
  *      footnotes, raw HTML, thematic breaks, and YAML front matter are skipped.
  *      Skipped blocks degrade gracefully through the reader's
  *      nearest-anchor fallback.
@@ -201,6 +201,9 @@ export function injectQuartoSourceLines(sourceText, { fileIndex = null } = {}) {
       if (start >= end) continue
       const first = lines[start] ?? ''
       const last = lines[end - 1] ?? ''
+      // A blank line makes markdown-it report a caption as a paragraph.
+      // A trailing comment would turn its Quarto float label into visible text.
+      if (/^\s*(?:Table)?:\s+/.test(first) && /\{#tbl-[^}]+\}\s*$/.test(last)) continue
       // Display-math opener: a lone `$$` paragraph at top level marks
       // own-line so the math block itself never carries inline content.
       if (token.level === 0 && end - start === 1 && DISPLAY_MATH_RE.test(first)) {
@@ -234,8 +237,14 @@ export function injectQuartoSourceLines(sourceText, { fileIndex = null } = {}) {
         ? `[]{data-tlda-line="${start + 1}"${fileIndex === null ? '' : ` data-tlda-file="${fileIndex}"`}}`
         : SENTINEL(start + 1, fileIndex)
       mark(end - 1, ` ${marker}`, 'trailing', start + 1, { endLine: end })
-    } else if (token.type === 'fence' || token.type === 'code') {
+    } else if (token.type === 'fence' || token.type === 'code' || token.type === 'table_open') {
       if (token.level !== 0) continue
+      // A comment between adjacent prose and a pipe table can make Pandoc
+      // parse both as one paragraph. Only mark an unambiguous block start.
+      if (token.type === 'table_open' && start > 0) {
+        const previous = lines[start - 1] ?? ''
+        if (!/^\s*$/.test(previous) && !DIV_FENCE_RE.test(previous)) continue
+      }
       mark(start, SENTINEL(start + 1, fileIndex), 'own-line', start + 1, { endLine: end })
     }
     // Every other token (containers, closers, hrs, html blocks, inline):
@@ -307,10 +316,17 @@ export function stampQuartoSourceLines(html, { files = [], ranges = {} } = {}) {
     }
     const file = match[2] == null ? null : files[Number(match[2])]
     if (target && !target.hasAttribute('data-source-line') && (match[2] == null || file)) {
-      target.setAttribute('data-source-line', match[1])
       const endLine = ranges[file || '']?.[match[1]]
-      if (Number.isInteger(endLine)) target.setAttribute('data-source-end-line', String(endLine))
-      if (file) target.setAttribute('data-source-file', file)
+      // Scrolling uses the float wrapper. Chapter view measures the caption
+      // and table separately, so both need the same source span.
+      const figure = target.classList.contains('quarto-float') && target.querySelector('figure.quarto-float-tbl')
+      const elements = figure ? [target, ...figure.querySelectorAll('figcaption, table')] : [target]
+      for (const element of elements) {
+        if (element.hasAttribute('data-source-line')) continue
+        element.setAttribute('data-source-line', match[1])
+        if (Number.isInteger(endLine)) element.setAttribute('data-source-end-line', String(endLine))
+        if (file) element.setAttribute('data-source-file', file)
+      }
       stamped++
     } else {
       unstamped++

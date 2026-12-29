@@ -46,7 +46,7 @@ import {
   beginProjectSourceTransaction,
   updateClientSourceManifest,
   replaceSourceFilesAsync,
-  sourceLifecycleStore,
+  sourceLifecycleStore, readQuartoManifestFile,
   checkpointProjectPartWritebackOffloop,
   liveProjectDir,
   serializeProjectStoreOperation,
@@ -2582,9 +2582,11 @@ router.get('/:name/source/:file', requireRead, async (req, res) => {
       res.set('Content-Disposition', `${req.query.download === '1' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(basename(req.params.file))}`)
       return res.send(bytes)
     }
-    if (req.query.revision) {
-      const revision = String(req.query.revision)
-      const accepted = await (await sourceLifecycleStore(req.params.name)).readRevisionFile(revision, req.params.file)
+    const revision = req.query.revision ? String(req.query.revision) : null
+    const manifest = await readQuartoManifestFile(req.params.name, req.params.file, revision)
+    if (manifest?.content === null) return res.status(404).json({ error: 'File not found in the named build tree' })
+    if (revision) {
+      const accepted = manifest?.content ?? await (await sourceLifecycleStore(req.params.name)).readRevisionFile(revision, req.params.file)
       if (accepted !== null && accepted !== undefined) {
         res.set('X-TLDA-Source-Revision', revision)
         if (req.query.download === '1') res.attachment(basename(req.params.file))
@@ -2601,7 +2603,7 @@ router.get('/:name/source/:file', requireRead, async (req, res) => {
       if (req.query.download === '1') res.attachment(basename(req.params.file))
       return res.set('Content-Type', 'text/plain; charset=utf-8').send(result.content)
     }
-    const current = await (await sourceLifecycleStore(req.params.name)).readCurrentFile(req.params.file)
+    const current = manifest ?? await (await sourceLifecycleStore(req.params.name)).readCurrentFile(req.params.file)
     if (current) {
       if (current.content === null) return res.status(404).json({ error: 'File not found' })
       res.set('X-TLDA-Source-Revision', current.sourceRevision)

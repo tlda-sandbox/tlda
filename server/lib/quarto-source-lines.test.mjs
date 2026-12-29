@@ -1,6 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { JSDOM } from 'jsdom'
+import { CHAPTER_CANDIDATES, resolveViewAnchors, selectViewBlocks } from '../../mcp-server/lib/document-view.mjs'
 import { injectQuartoSourceLines, stampQuartoSourceLines } from './quarto-source-lines.mjs'
 
 // Render-side source lines for quarto HTML.
@@ -46,17 +51,76 @@ test('fences take an own-line marker before the block, never inside it', () => {
   assert.ok(!lines.slice(fence, fence + 3).some(l => l.includes('tlda:')))
 })
 
-test('tight lists and div text mark; setext, tables and div fences are skipped', () => {
+test('tight lists, tables and div text mark while setext and div fences are skipped', () => {
   const src = `# T\n\n- alpha\n- beta\n\nSetext\n======\n\n| a |\n|---|\n| 1 |\n\n::: {.callout-note}\nBody.\n:::\n`
   const { text, markers } = injectQuartoSourceLines(src)
-  // Tight items use spans; the setext title spans two lines and the
-  // table rows have no 1:1 block. markdown-it reads the `:::` div (fences and
+  // Tight items use spans and the table takes one marker for the entire
+  // block. markdown-it reads the `:::` div (fences and
   // body together) as one paragraph; its body is marked, its fences are not.
-  assert.deepEqual(markers.map(m => m.line), [1, 3, 4, 14])
+  assert.deepEqual(markers.map(m => m.line), [1, 3, 4, 9, 14])
+  assert.deepEqual(markers[3], { mode: 'own-line', line: 9, endLine: 11 })
   assert.match(text, /- alpha \[\]\{data-tlda-line="3"\}/)
   assert.match(text, /^::: \{\.callout-note\}$/m)
   assert.match(text, /^Body\. <!--tlda:14-->$/m)
   assert.match(text, /^:::$/m)
+})
+
+const table = '| Topic | Day |\n|---|---|\n| Sampling | Tuesday |'
+
+test('table markers respect Pandoc block boundaries and stay out of nested tables', () => {
+  for (const before of ['', 'Intro.\n\n', '::: {.callout-note}\n']) {
+    const line = before.split('\n').length
+    const marked = injectQuartoSourceLines(before + table, { fileIndex: 0 })
+    assert.ok(marked.text.endsWith(`<!--tlda:${line}@0-->\n${table}`))
+    assert.deepEqual(marked.markers.at(-1), { mode: 'own-line', line, endLine: line + 2 })
+    assert.deepEqual(injectQuartoSourceLines(marked.text, { fileIndex: 0 }), marked)
+  }
+  assert.equal(injectQuartoSourceLines('Intro.\n' + table).text, 'Intro. <!--tlda:1-->\n' + table)
+  assert.equal(injectQuartoSourceLines(table.replace(/^/gm, '> ')).markers.length, 0)
+})
+
+test('Quarto renders the same tables and view selects the caption and rows by interior lines', {
+  skip: process.env.SKIP_QUARTO_RENDER_TESTS === '1',
+}, t => {
+  const dir = mkdtempSync(join(tmpdir(), 'quarto-tables-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const source = ['# Schedule', '', table, '', table, ': Dates {#tbl-dates}', '',
+    table, '', ': Topics {#tbl-topics}', '', 'Intro.', table, ''].join('\n')
+  const render = text => {
+    writeFileSync(join(dir, 'index.qmd'), text)
+    execFileSync('quarto', ['render', 'index.qmd', '--to', 'html', '--quiet'], { cwd: dir })
+    return readFileSync(join(dir, 'index.html'), 'utf8')
+  }
+  const main = html => new JSDOM(html).window.document.querySelector('main')
+  const clean = main(render(source))
+  const { text, markers } = injectQuartoSourceLines(source)
+  const ranges = { '': Object.fromEntries(markers.map(m => [m.line, m.endLine])) }
+  const rendered = render(text)
+  const stamped = main(stampQuartoSourceLines(rendered, { ranges }).html)
+  const body = element => element.innerHTML.replace(/ data-source-(?:end-)?line="\d+"/g, '').replace(/\n+/g, '\n')
+  assert.equal(body(stamped), body(clean))
+  const blocks = [...stamped.querySelectorAll(CHAPTER_CANDIDATES)].map(el => ({
+    tag: el.localName, text: el.textContent, sourceLine: Number(el.dataset.sourceLine),
+    sourceEndLine: Number(el.dataset.sourceEndLine), sourceFile: el.dataset.sourceFile,
+  }))
+  const select = line => {
+    const window = { startLine: line, endLine: line }
+    const anchors = resolveViewAnchors(blocks, window)
+    assert.equal(anchors.error, undefined)
+    const selected = selectViewBlocks(blocks, window)
+    assert.deepEqual(selected.blocks, blocks.slice(anchors.startIndex, anchors.endIndex))
+    return selected.blocks.map(block => [block.tag, block.sourceLine, block.sourceEndLine])
+  }
+  assert.deepEqual(select(5), [['table', 3, 5]])
+  assert.deepEqual(select(9), [['figcaption', 7, 10], ['table', 7, 10]])
+  assert.deepEqual(select(14), [['figcaption', 12, 14], ['table', 12, 14]])
+  assert.ok(stamped.querySelector('#tbl-dates.quarto-float[data-source-line="7"][data-source-end-line="10"]'))
+  const included = main(stampQuartoSourceLines(rendered.replaceAll(/<!--tlda:(\d+)-->/g, '<!--tlda:$1@0-->'), {
+    files: ['part.qmd'], ranges: { 'part.qmd': ranges[''] },
+  }).html)
+  for (const selector of ['#tbl-dates', '#tbl-dates figcaption', '#tbl-dates table']) {
+    assert.equal(included.querySelector(selector).dataset.sourceFile, 'part.qmd')
+  }
 })
 
 test('tight-list spans stamp individual fragments without changing list structure', () => {
