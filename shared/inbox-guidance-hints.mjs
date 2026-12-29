@@ -6,6 +6,7 @@ const duration = (value, fallback) => Number.isSafeInteger(value) && value >= 0 
 export function normalizeInboxGuidanceHints(raw) {
   if (raw?.enabled !== true || !nonempty(raw.sourceFile) || !Array.isArray(raw.rules)) return null
   if (raw.sourceProject != null && !nonempty(raw.sourceProject)) return null
+  if (raw.senderId != null && !nonempty(raw.senderId)) return null
   const rules = new Map()
   for (const rule of raw.rules) {
     if (!nonempty(rule?.id) || !nonempty(rule.section) || !nonempty(rule.pattern)) continue
@@ -17,6 +18,7 @@ export function normalizeInboxGuidanceHints(raw) {
   }
   if (!rules.size) return null
   return {
+    senderId: raw.senderId,
     sourceProject: raw.sourceProject,
     sourceFile: raw.sourceFile,
     rules: [...rules.values()],

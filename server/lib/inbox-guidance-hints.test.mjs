@@ -37,6 +37,18 @@ test('absent configuration and mismatched source paths leave inbox reads alone',
   assert.equal(calls, 0)
 })
 
+test('configured senderId overrides SERVER_OWNER_ID when host login and fleet id differ', async () => {
+  const add = createInboxGuidanceHints({
+    config: { ...config, senderId: 'fleet:human-sender' },
+    ownerId: 'fleet:host-account',
+    sendProjectSourceDaemon: async () => ({ content }),
+  })
+  const fromHost = [{ ...chat, from: 'fleet:host-account' }]
+  assert.equal(await add(fromHost, reader), fromHost)
+  const fromHuman = [{ ...chat, from: 'fleet:human-sender' }]
+  assert.ok(reminder(await add(fromHuman, reader)).endsWith(body))
+})
+
 test('peeks, bursts, concurrent reads and cooldowns across agents and rules', async () => {
   let time = 0
   const add = createInboxGuidanceHints({

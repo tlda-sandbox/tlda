@@ -10,6 +10,7 @@ export function createInboxGuidanceHints({ config, ownerId, sendProjectSourceDae
   const settings = normalizeInboxGuidanceHints(config)
   if (!settings) return messages => messages
   const { sourceProject, sourceFile, rules, cooldownMs, cacheTtlMs } = settings
+  const senderId = settings.senderId || ownerId
   // A project path is relative to the checkout. A server file has no base directory.
   if (sourceProject ? isAbsolute(sourceFile) : !isAbsolute(sourceFile)) return messages => messages
   const filename = basename(sourceFile)
@@ -43,7 +44,7 @@ export function createInboxGuidanceHints({ config, ownerId, sendProjectSourceDae
   }
 
   return async function addInboxGuidance(messages, agentId, peek = false) {
-    const matches = matchInboxGuidance(messages, agentId, ownerId, rules)
+    const matches = matchInboxGuidance(messages, agentId, senderId, rules)
     if (!matches.length) return messages
     const start = now()
     for (const [key, until] of cooldowns) {

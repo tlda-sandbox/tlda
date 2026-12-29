@@ -14,10 +14,11 @@ const chat = { type: 'chat', from: owner, text: 'An outline, please.' }
 test('the server accepts the key and ignores absent, disabled or malformed hints', () => {
   validateServerConfigTopLevel({ inboxGuidanceHints: config })
   for (const raw of [undefined, {}, { ...config, enabled: false }, { ...config, sourceFile: '' },
-    { ...config, rules: [null, {}, { ...rule, pattern: '[' }] }]) {
+    { ...config, senderId: '' }, { ...config, rules: [null, {}, { ...rule, pattern: '[' }] }]) {
     assert.equal(normalizeInboxGuidanceHints(raw), null)
   }
-  const { rules, cooldownMs, cacheTtlMs } = normalizeInboxGuidanceHints({ ...config, rules: [rule, null] })
+  const { senderId, rules, cooldownMs, cacheTtlMs } = normalizeInboxGuidanceHints({ ...config, senderId: owner, rules: [rule, null] })
+  assert.equal(senderId, owner)
   assert.equal(rules.length, 1)
   assert.equal(cooldownMs, 3_600_000)
   assert.equal(cacheTtlMs, 30_000)
