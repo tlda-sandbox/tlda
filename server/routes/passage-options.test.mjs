@@ -268,3 +268,135 @@ test('ranked earlier wording stays visible and retains #1 attribution across B2,
   await call('/passage', { file, slot_id: first.slot_id, option_id: previous.option_id, passage: apply.next, next: P0 }, 202)
   assert.equal(await accepted(), original)
 })
+
+test('GET /passage-options?summary=1 tracks pending, applied, reverted, superseded, and stale without reading Git history tags', async t => {
+  const name = 'summary-book', file = 'chapter.qmd'
+  const dir = await mkdtemp(join(tmpdir(), 'passage-summary-'))
+  await initProjectStore(dir)
+  const app = express()
+  app.use(express.json())
+  app.use('/api/projects', routes)
+  let daemonTagReads = 0
+  app.locals.sendProjectSourceDaemon = async () => {
+    daemonTagReads++
+    return { tags: [] }
+  }
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise(resolve => server.once('listening', resolve))
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    await closeProjectStore()
+    await rm(dir, { recursive: true, force: true })
+  })
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/projects'
+  async function call(path, data, status = 200) {
+    const r = await fetch(base + (path ? '/' + name + path : ''), data && {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    })
+    const body = await r.json()
+    assert.equal(r.status, status, JSON.stringify(body))
+    return body
+  }
+
+  await call('', { name, documentRoots: [file] }, 201)
+  // Empty project before first source commit still answers 200 with 0 pending.
+  const empty = await call('/passage-options?summary=1')
+  assert.equal(empty.pending_slots, 0)
+  assert.equal(empty.pending_options, 0)
+  assert.deepEqual(empty.slots, [])
+  assert.equal(daemonTagReads, 0)
+
+  const git = await (await sourceLifecycleStore(name)).gitRepository()
+  const commit = async content => {
+    const parent = await git.head(name)
+    const revision = await git.acceptRevision({ project: name, parent, files: [{ path: file, content }] })
+    await git.advanceHead(name, revision, parent)
+    return revision
+  }
+  const P1 = 'First paragraph in the Quarto chapter.'
+  const P2 = 'Second paragraph discussing calibration.'
+  const original = `# Chapter\n\n${P1}\n\n${P2}\n`
+  await commit(original)
+  app.locals.sourceRoomDaemon = {
+    async submitFiles(_project, { files }) {
+      return { status: 202, body: { ok: true, revision: await commit(files[0].content) } }
+    },
+  }
+
+  // Two writers propose alternatives on P1; one writer proposes on P2.
+  const a1 = await call('/passage-options', {
+    file, before: P1, after: 'First clearer paragraph in the Quarto chapter.', edited: false,
+    why: 'Tighter.', author: 'fleet:ada', author_name: 'ada',
+  })
+  const b1 = await call('/passage-options', {
+    file, before: P1, after: 'Opening paragraph in the Quarto chapter.', edited: false,
+    why: 'More direct.', author: 'fleet:ben', author_name: 'ben',
+  })
+  const c1 = await call('/passage-options', {
+    file, before: P2, after: 'Second paragraph explaining calibration.', edited: false,
+    why: 'Clearer verb.', author: 'fleet:cal', author_name: 'cal',
+  })
+  assert.equal(a1.slot_id, b1.slot_id)
+
+  // Ada revises her own draft -> a1 is superseded by a2.
+  const a2 = await call('/passage-options', {
+    file, before: P1, after: 'First concise paragraph in the Quarto chapter.', edited: false,
+    why: 'Tighter v2.', author: 'fleet:ada', author_name: 'ada',
+  })
+  const s1 = await call('/passage-options?summary=1')
+  assert.equal(daemonTagReads, 0, 'summary never invokes daemon checkout-tags')
+  assert.equal(s1.pending_slots, 2)
+  assert.equal(s1.pending_options, 3)
+  const slot1 = s1.slots.find(s => s.slot_id === a1.slot_id)
+  assert.ok(slot1.superseded_option_ids.includes(a1.option_id))
+  assert.ok(slot1.active_option_ids.includes(a2.option_id))
+  assert.ok(slot1.active_option_ids.includes(b1.option_id))
+
+  // Reader accepts a2 on slot 1 -> slot 1 settles (even with Ben's unchosen option still present),
+  // response includes option_id, and pending_slots drops from 2 to 1.
+  const applied = await call('/passage', {
+    file, slot_id: a1.slot_id, option_id: a2.option_id,
+    passage: P1, next: 'First concise paragraph in the Quarto chapter.',
+  }, 202)
+  assert.equal(applied.option_id, a2.option_id)
+  const s2 = await call('/passage-options?summary=1')
+  assert.equal(s2.pending_slots, 1)
+  const slot1Applied = s2.slots.find(s => s.slot_id === a1.slot_id)
+  assert.equal(slot1Applied.pending_count, 0)
+  assert.equal(slot1Applied.live_is_applied, true)
+  assert.equal(slot1Applied.last_action, 'applied')
+  assert.ok(slot1Applied.live_option_ids.includes(a2.option_id))
+
+  // Reverting slot 1 sets last_action='reverted' and live_is_applied=false without re-nagging old options.
+  const full1 = (await call('/passage-options?versions=')).slots.find(s => s.slot_id === a1.slot_id)
+  const prevOpt = full1.options.find(o => o.kind === 'previous')
+  await call('/passage', {
+    file, slot_id: a1.slot_id, option_id: prevOpt.option_id,
+    passage: full1.anchor_source, next: prevOpt.source,
+  }, 202)
+  const s3 = await call('/passage-options?summary=1')
+  const slot1Reverted = s3.slots.find(s => s.slot_id === a1.slot_id)
+  assert.equal(slot1Reverted.live_is_applied, false)
+  assert.equal(slot1Reverted.last_action, 'reverted')
+  assert.equal(slot1Reverted.pending_count, 0)
+  assert.equal(s3.pending_slots, 1)
+
+  // A brand-new proposal arriving after the decision immediately makes slot 1 pending again.
+  const d1 = await call('/passage-options', {
+    file, before: P1, after: 'Fresh intro paragraph for the Quarto chapter.', edited: false,
+    why: 'New take.', author: 'fleet:dee', author_name: 'dee',
+  })
+  const s4 = await call('/passage-options?summary=1')
+  assert.equal(s4.pending_slots, 2)
+  assert.equal(s4.slots.find(s => s.slot_id === a1.slot_id).pending_count, 1)
+  assert.ok(s4.slots.find(s => s.slot_id === a1.slot_id).active_option_ids.includes(d1.option_id))
+
+  // External rewrite invalidating P2 marks slot 2 stale and removes it from pending_slots.
+  await commit(`# Chapter\n\n${P1}\n\nCompletely rewritten second section.\n`)
+  const s5 = await call('/passage-options?summary=1')
+  assert.equal(s5.pending_slots, 1)
+  const slot2Stale = s5.slots.find(s => s.slot_id === c1.slot_id)
+  assert.equal(slot2Stale.stale, true)
+  assert.equal(slot2Stale.pending_count, 0)
+  assert.equal(daemonTagReads, 0)
+})

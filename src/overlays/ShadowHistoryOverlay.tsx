@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { layoutHistoryTrackDots } from '../columns/sideColumnsModel'
+import { reportUiError } from '../lib/reportUiError'
 import type { PanePage } from '../historyPageProof'
 import type { ShadowVersion } from '../historyStore'
 import { placeAmong, stepFrom, tagsOf, type VersionHistory } from '../historyVersions'
@@ -271,6 +272,28 @@ export function ShadowHistoryOverlay({
     dx: 0,
   }
   const peerMarkers = markers.filter(m => !m.isSelected)
+  useEffect(() => {
+    if (layoutError) {
+      reportUiError({
+        surface: 'history',
+        action: 'layout',
+        error: layoutError,
+        context: { version: activeVersion?.hash?.slice(0, 7) ?? null },
+      })
+    }
+  }, [layoutError, activeVersion?.hash])
+
+  useEffect(() => {
+    if (wholeDocumentDiffError) {
+      reportUiError({
+        surface: 'history',
+        action: 'whole-doc-diff',
+        error: wholeDocumentDiffError,
+        context: { version: activeVersion?.hash?.slice(0, 7) ?? null },
+      })
+    }
+  }, [wholeDocumentDiffError, activeVersion?.hash])
+
   const dotLeft = (fraction: number, dx: number) =>
     dx === 0 ? `${fraction * 100}%` : `calc(${fraction * 100}% ${dx > 0 ? '+' : '-'} ${Math.abs(dx)}px)`
 
