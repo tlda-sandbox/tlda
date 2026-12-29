@@ -89,6 +89,8 @@ const eyeMarker = new EyeMarker()
 export interface OutlineEditorOptions {
   doc: string
   useVim: boolean
+  /** Non-deck outlines supply their own row and anchor decorations. */
+  deckFormatting?: boolean
   onChange?: (doc: string) => void
   /** Hovering a line's eye: show what the line stands for. */
   onPeek?: (lineText: string, anchor: HTMLElement) => void
@@ -120,8 +122,7 @@ export function createOutlineEditor(parent: HTMLElement, options: OutlineEditorO
     keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
     EditorView.lineWrapping,
     outlineTheme,
-    idTokenPlugin,
-    linePlugin,
+    ...(options.deckFormatting === false ? [] : [idTokenPlugin, linePlugin]),
     ...(options.extensions ?? []),
     ...(options.onPeek ? [gutter({
       class: 'cm-outline-eye-gutter',

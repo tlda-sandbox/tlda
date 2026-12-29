@@ -1,35 +1,112 @@
-.tex-outline-dialog {
-  width: min(68rem, 92vw);
-  max-height: 90vh;
-  height: min(54rem, 86vh);
-  padding: 0;
-  border: 1px solid var(--glass-15, #8888);
+.tex-outline-panel {
+  position: fixed;
+  z-index: var(--tlda-z-managed-surface, 950);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  container-type: inline-size;
+  overflow: hidden;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--surface, Canvas);
-  color: var(--text, CanvasText);
-  font: 14px/1.45 system-ui, sans-serif;
+  outline: none;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 8px 32px var(--shadow-lg);
+  font: 13px/1.45 system-ui, sans-serif;
 }
-.tex-outline-dialog[open] { display: flex; flex-direction: column; }
-.tex-outline-dialog::backdrop { background: #1118; }
-.tex-outline-dialog header, .tex-outline-dialog footer, .tex-outline-controls {
-  display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; padding: .55rem .9rem;
+.tex-outline-panel > header, .tex-outline-panel > footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  user-select: none;
+  -webkit-user-select: none;
 }
-.tex-outline-dialog header span { overflow-wrap: anywhere; }
-.tex-outline-dialog header button { margin-left: auto; }
-.tex-outline-dialog footer { justify-content: flex-end; }
-.tex-outline-controls select { max-width: min(30rem, 50vw); }
-.tex-outline-dialog button, .tex-outline-dialog select { font: inherit; }
-.tex-outline-editor {
-  flex: 1; min-height: 4rem; overflow: hidden; border-block: 1px solid var(--glass-15, #8886);
+.tex-outline-panel > header {
+  padding: 2px 3px 2px 12px;
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+  touch-action: none;
 }
-.tex-outline-editor .cm-outline-id { font-size: .85em; opacity: .53; }
-.tex-outline-editor .tex-outline-heading { font-weight: 700; }
-.tex-outline-editor .tex-outline-handle { font-weight: 600; }
-.tex-outline-editor .tex-outline-lead { font-style: italic; }
-.tex-outline-editor .cm-foldGutter { cursor: pointer; }
+.tex-outline-panel > header:active { cursor: grabbing; }
+.tex-outline-panel > header strong {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--text);
+}
+.tex-outline-panel label { display: flex; align-items: center; gap: 4px; }
+.tex-outline-panel button, .tex-outline-panel select {
+  background: transparent;
+  color: inherit;
+  border: none;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.tex-outline-panel select { width: 104px; height: 30px; color: var(--text); text-overflow: ellipsis; }
+.tex-outline-panel option { background: var(--surface); }
+.tex-outline-panel > header button { width: 32px; height: 32px; font-size: 20px; line-height: 1; }
+.tex-outline-panel > footer {
+  padding: 4px 22px 4px 10px;
+  border-top: 1px solid var(--border);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.tex-outline-panel > footer label { margin-right: auto; }
+.tex-outline-panel > footer button { color: var(--text-bright); min-height: 28px; }
+.tex-outline-panel button:disabled { opacity: .45; cursor: default; }
+@container (max-width: 480px) {
+  .tex-outline-panel > header span { display: none; }
+  .tex-outline-panel select { width: min(28cqw, 100px); }
+  .tex-outline-panel > header { gap: 4px; }
+}
+.tex-outline-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 22px;
+  height: 22px;
+  z-index: 5;
+  touch-action: none;
+  cursor: nwse-resize;
+}
+.tex-outline-resize::after {
+  content: '';
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--text-muted);
+  border-bottom: 2px solid var(--text-muted);
+  opacity: .5;
+}
+.tex-outline-editor { flex: 1; min-height: 0; overflow: hidden; }
+.tex-outline-editor .cm-editor .cm-scroller {
+  overscroll-behavior: contain;
+  font: 14px/1.55 system-ui, sans-serif;
+}
+.tex-outline-editor .cm-content { caret-color: var(--text-bright); padding-right: 12px; }
+.tex-outline-editor .cm-line { padding-block: 2px; }
+.tex-outline-editor .cm-outline-id { font: 11px ui-monospace, monospace; opacity: .42; }
+.tex-outline-editor .tex-outline-heading { color: var(--text-bright); font-weight: 600; padding-top: 7px; }
+.tex-outline-editor .tex-outline-h1 { font-size: 1.2em; font-weight: 700; }
+.tex-outline-editor .tex-outline-h2 { font-size: 1.08em; }
+.tex-outline-editor .tex-outline-handle, .tex-outline-editor .tex-outline-StrongEmphasis { font-weight: 600; }
+.tex-outline-editor .tex-outline-Emphasis { font-style: italic; }
+.tex-outline-editor .tex-outline-InlineCode { font: .9em ui-monospace, monospace; }
+.tex-outline-editor .cm-foldGutter { color: var(--text-muted); cursor: pointer; }
+.tex-outline-editor .cm-foldGutter span { display: inline-block; width: 20px; text-align: right; }
+.tex-outline-editor .cm-foldPlaceholder { background: transparent; border: none; color: var(--text-muted); }
+.tex-outline-editor .cm-tooltip { background: var(--surface-raised); color: var(--text); border-color: var(--border); }
 .tex-outline-raw { max-width: min(48rem, 75vw); max-height: 35vh; overflow: auto; white-space: pre-wrap; margin: 0; padding: .6rem; }
-.tex-outline-dialog p { margin: .5rem .9rem; overflow-wrap: anywhere; }
-.tex-outline-changes { max-height: 28vh; overflow: auto; padding: .6rem .9rem; white-space: pre-wrap; }
+.tex-outline-panel > p { margin: 8px 12px; overflow-wrap: anywhere; max-height: 25%; overflow: auto; }
+.tex-outline-changes { max-height: 32%; overflow: auto; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tex-outline-changes ul { margin: .3rem 0 .6rem; }
 .tex-outline-changes del { background: #dd555530; }
 .tex-outline-changes ins { background: #33bb7730; }
