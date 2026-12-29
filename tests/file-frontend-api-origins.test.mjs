@@ -71,12 +71,17 @@ test('file-shell backend effects use their configured backend, never the static 
   }
 })
 
+function loadHistory(fetch, logger) {
+  return load('historyStore.ts', {
+    './stores/pageUrlStore': { getPageFilename: () => 'page-1.svg' }, './activeConfig': config,
+    '../shared/historical-tex.mjs': {}, './historyVersions': load('historyVersions.ts', {}), './logger': logger,
+  }, { fetch })
+}
+
 test('shadow history and LiveKit probes use configured origins', async () => {
   const calls = []
   const fetch = async url => { calls.push(url); return { ok: true, json: async () => ({ configured: false }) } }
-  const history = load('historyStore.ts', {
-    './stores/pageUrlStore': { getPageFilename: () => 'page-1.svg' }, './activeConfig': config,
-  }, { fetch })
+  const history = loadHistory(fetch, {})
   await history.fetchShadowTimeBounds('project')
   assert.equal(calls.pop(), store + '/api/projects/project/history/shadow/bounds')
   const live = load('livekit/liveSession.ts', { '../activeConfig': config }, { fetch })
@@ -84,8 +89,9 @@ test('shadow history and LiveKit probes use configured origins', async () => {
   assert.equal(calls.pop(), database + '/api/livekit/config')
 })
 
-test('log batches and perf samples use the configured file-shell log sink', async () => {
+function logSink() {
   const calls = []
+  const entries = []
   const timers = []
   const window = { location: { search: '' }, __TLDA_CONFIG__: {
     pages: 'files', database: { http: database },
@@ -93,7 +99,12 @@ test('log batches and perf samples use the configured file-shell log sink', asyn
   const globals = { window, localStorage: { getItem: () => null }, URLSearchParams, Blob, TextEncoder,
     console: { warn() {}, info() {}, debug() {}, error() {}, log() {} },
     setTimeout: fn => { timers.push(fn); return timers.length }, clearTimeout() {},
-    fetch: async url => { calls.push(url); return { ok: true } },
+    fetch: async (url, init) => {
+      calls.push(url)
+      assert.equal(init.method, 'POST')
+      entries.push(...JSON.parse(init.body).entries)
+      return { ok: true }
+    },
     navigator: { onLine: true, sendBeacon: url => { calls.push(url); return true } },
   }
   const crash = load('crashBeacon.ts', {}, globals)
@@ -101,17 +112,43 @@ test('log batches and perf samples use the configured file-shell log sink', asyn
   // The logger posts asynchronously and refuses to flush while a post is in
   // flight, so each flush is allowed to finish before the next step.
   const settle = () => new Promise(resolve => setImmediate(resolve))
+  return { calls, entries, timers, globals, logger, settle }
+}
+
+test('log batches and perf samples use the configured file-shell log sink', async () => {
+  const { calls, timers, globals, logger, settle } = logSink()
   logger.log.warn('routing-test', 'check')
   await timers.shift()()
   await settle()
   assert.equal(calls.pop(), database + '/api/log')
-  const perf = load('livePerfUpload.ts', { './logger': logger,
+  const perf = load('livePerfUpload.ts', { './logger.ts': logger,
     './perfTelemetry.ts': { stringifyPerfTelemetry: JSON.stringify },
   }, globals)
   perf.postLivePerf({ kind: 'routing-test' })
   await timers.shift()()
   await settle()
   assert.equal(calls.pop(), database + '/api/log')
+})
+
+test('failed history requests retain their errors and reach the configured client log', async () => {
+  const { calls, entries, logger, settle } = logSink()
+  const history = loadHistory(async url => {
+    if (url.endsWith('/shadow/abcdef0/meta')) return Response.json({ error: 'Missing main.tex' }, { status: 409 })
+    if (url.endsWith('/version-index')) return Response.json({ error: 'Cannot read builds' }, { status: 503 })
+    if (url.includes('/source-revisions?')) return new Response('Bad gateway', { status: 502 })
+    throw new Error(`Unexpected request ${url}`)
+  }, logger)
+  await assert.rejects(history.fetchShadowMeta('project', 'abcdef0123'), /Shadow layout unavailable \(409\).*Missing main.tex/)
+  await assert.rejects(history.fetchVersionHistory('project'), /Cannot read builds/)
+  await assert.rejects(history.fetchSourceRevisions('project'), /Source revisions unavailable \(502\)/)
+  logger.log.flush()
+  await settle()
+  assert.equal(calls.pop(), database + '/api/log')
+  assert.deepEqual(entries.filter(row => row.ns === 'history' && row.level === 'error').map(row => row.data), [
+    { project: 'project', version: 'abcdef0', status: 409, error: 'Missing main.tex' },
+    { project: 'project', version: null, status: 503, error: 'Cannot read builds' },
+    { project: 'project', version: null, status: 502, error: 'Source revisions unavailable (502)' },
+  ])
 })
 
 test('app-shell freshness asks the configured backend in files mode', async () => {

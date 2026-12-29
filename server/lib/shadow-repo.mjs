@@ -11,6 +11,7 @@ import { owningFormat } from '../../shared/document-formats.mjs'
 import { firstDeclaredRoot } from '../../shared/document-roots.mjs'
 import { isMissingCommandError, missingToolchainError } from '../../shared/toolchain-errors.mjs'
 import { execFile, exec as execCb } from 'child_process'
+import { pipeline } from 'node:stream/promises'
 import { promisify } from 'util'
 const execFileAsync = promisify(execFile)
 const _execAsyncRaw = promisify(execCb)
@@ -728,8 +729,7 @@ export async function versionAt(name, time) {
  * range for the history scrubber without transferring the full version list.
  */
 export async function getTimeBounds(name) {
-  // The repository root can be an empty init commit, which the list omits.
-  const versions = await listVersions(name, { limit: null })
+  const versions = await listRenderableVersions(name)
   if (!versions.length) return null
   return { newest: versionRef(versions[0]), oldest: versionRef(versions.at(-1)) }
 }
@@ -746,7 +746,7 @@ function versionRef(version) {
  */
 export async function adjacentVersion(name, hash, dir) {
   if (typeof hash !== 'string' || !/^[0-9a-f]{7,40}$/i.test(hash)) return null
-  const versions = await listVersions(name, { limit: null })
+  const versions = await listRenderableVersions(name)
   const prefix = hash.toLowerCase()
   const matches = v => v.hash.startsWith(prefix)
   const index = versions.findIndex(matches)
@@ -760,12 +760,87 @@ export async function adjacentVersion(name, hash, dir) {
  * each as the difference from the one before it.
  */
 export async function versionIndex(name) {
-  const versions = await listVersions(name, { limit: null })
+  const versions = await listRenderableVersions(name)
   let last = 0
   const times = versions.map(({ timestamp }) => { const seconds = timestamp / 1000, step = seconds - last; last = seconds; return step })
   // Tabs opened before 28 December 2026 expect `names` here, and break without
   // it. Take it out in the next release.
   return { hashes: versions.map(version => version.hash).join(''), times, names: [] }
+}
+
+async function gitBatch(cwd, args, input) {
+  const run = execFileAsync('git', args, { cwd, timeout: 15000, maxBuffer: 50 * 1024 * 1024 })
+  const [result] = await Promise.all([run, pipeline([input], run.child.stdin)])
+  return result.stdout
+}
+
+// listVersions carries only subjects. Read the full messages for the exceptions
+// in one pass per repository, including accepted revisions off the current head.
+async function commitsWithBuildTree(repo, hashes) {
+  const named = new Set()
+  if (!hashes.length) return named
+  const stdout = await gitBatch(repo, ['log', '--no-walk', '--ignore-missing', '--stdin', '-z', '--format=%H%x00%B'],
+    hashes.join('\n') + '\n')
+  const fields = stdout.split('\0')
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    try {
+      if (parseBuildTreeTrailer(fields[i + 1])) named.add(fields[i])
+    } catch (error) {
+      // One malformed trailer cannot establish a build tree for that commit.
+      console.warn(`[history] Cannot identify the build tree for ${fields[i]}. ${error.message}`)
+    }
+  }
+  return named
+}
+
+function versionOrigins(row) {
+  return [...(row.priorVersionOrigins || []), committedVersionOrigin(row)].filter(Boolean)
+}
+
+// The scrubber, bounds and arrows must agree even when the imported history
+// predates the document, or a root briefly disappeared between two builds.
+export async function listRenderableVersions(name) {
+  const project = await readProject(name)
+  const liveTargets = Array.isArray(project?.targets) ? project.targets.filter(t => t?.mainFile) : []
+  const versions = await listVersions(name, { limit: null })
+  if (!liveTargets.length || !versions.length) return versions
+
+  const mainFiles = [...new Set(liveTargets.map(t => t.mainFile))]
+  const formerNames = await formerRootNames(name, mainFiles)
+  const paths = [...new Set([...mainFiles, ...formerNames])]
+  const repo = shadowRepoDir(name)
+  const queries = versions.flatMap(({ hash }) => paths.map(path => `${hash}:${path}\0`))
+  // Missing paths are echoed back. If a filename contains a newline, use
+  // NULs for the replies too so it cannot shift the following results.
+  const multiline = paths.some(path => path.includes('\n'))
+  const output = await gitBatch(repo, ['cat-file', '--batch-check=%(objecttype)', multiline ? '-Z' : '-z'], queries.join(''))
+  const types = output.split(multiline ? '\0' : '\n')
+  const missing = new Set()
+  for (const [i, version] of versions.entries()) {
+    if (!paths.some((_, j) => types[i * paths.length + j] === 'blob')) missing.add(version.hash)
+  }
+  if (!missing.size) return versions
+
+  // A rootless projection can still render from a named build tree. As in
+  // historicalRenderInput, only the producing admission can name that tree.
+  for (const hash of await commitsWithBuildTree(repo, [...missing])) missing.delete(hash)
+  if (missing.size && hasSourceHistory(name)) {
+    const lifecycle = await sourceLifecycleStore(name, { existingProject: project })
+    const sources = new Map()
+    for (const row of lifecycle.listRevisionLifecycles(name)) {
+      for (const { shadowVersion } of versionOrigins(row)) {
+        if (!missing.has(shadowVersion)) continue
+        // More than one origin leaves the producing build unresolved.
+        sources.set(shadowVersion, sources.has(shadowVersion) ? null : row.sourceRevision)
+      }
+    }
+    if (sources.size) {
+      const git = await lifecycle.gitRepository()
+      const named = await commitsWithBuildTree(git.gitDir, [...sources.values()].filter(Boolean))
+      for (const [hash, source] of sources) if (named.has(source)) missing.delete(hash)
+    }
+  }
+  return versions.filter(v => !missing.has(v.hash))
 }
 
 /**
@@ -938,6 +1013,31 @@ export async function historicalRepoDir(name, ref) {
   )
 }
 
+// gitRepository() would initialize a new bare repository on a history read.
+function hasSourceHistory(name) {
+  return existsSync(join(liveProjectDir(name), '.source-lifecycle', 'git', 'HEAD'))
+}
+
+async function formerRootNames(name, mainFiles) {
+  if (!hasSourceHistory(name)) return []
+  const git = await (await sourceLifecycleStore(name)).gitRepository()
+  const head = await git.head(name)
+  if (!head) return []
+
+  // --follow takes one path and must start where the current name exists.
+  const former = []
+  for (const mainFile of mainFiles) {
+    const { stdout } = await execFileAsync(
+      'git', ['--git-dir', git.gitDir, '--literal-pathspecs', 'log', '--follow', '--diff-filter=R', '--name-status', '-z', '--format=', head, '--', mainFile],
+      { timeout: 15000, maxBuffer: 50 * 1024 * 1024 },
+    )
+    // Each rename is a status, old path and new path, newest rename first.
+    const fields = stdout.split('\0')
+    for (let i = 0; i + 2 < fields.length; i += 3) former.push(fields[i + 1])
+  }
+  return former
+}
+
 /**
  * Which file was this document's root at a historical version.
  *
@@ -969,24 +1069,10 @@ export async function historicalRepoDir(name, ref) {
 export async function historicalMainFile(name, version, mainFile, srcDir) {
   if (existsSync(join(srcDir, mainFile))) return mainFile
 
-  // The names this root has had, newest rename first. Walked from the accepted
-  // head rather than from `version`, because `--follow` needs to start where
-  // the path exists and at `version` it does not.
   const tried = [mainFile]
-  let renames = []
+  let renames
   try {
-    const git = await (await sourceLifecycleStore(name)).gitRepository()
-    const head = await git.head(name)
-    if (head) {
-      const { stdout } = await execFileAsync(
-        'git', ['--git-dir', git.gitDir, 'log', '--follow', '--diff-filter=R', '--name-status', '--format=%x00', head, '--', mainFile],
-        { timeout: 15000, maxBuffer: 50 * 1024 * 1024 },
-      )
-      renames = stdout.split('\n')
-        .map(line => line.split('\t'))
-        .filter(parts => parts.length === 3 && /^R\d*$/.test(parts[0]))
-        .map(parts => parts[1])
-    }
+    renames = await formerRootNames(name, [mainFile])
   } catch (error) {
     throw new Error(
       `Cannot resolve the document root for ${name}@${version}: ${mainFile} is not in that revision, ` +
@@ -1053,12 +1139,9 @@ export async function historicalRenderInput(name, ref) {
     const lifecycles = lifecycle.listRevisionLifecycles(name)
     const rows = lifecycles.filter(row =>
       row.version?.state === 'versioned' && row.version.result?.shadowVersion === revision)
-    const origins = lifecycles.flatMap(row => {
-      const current = committedVersionOrigin(row)
-      return [...(row.priorVersionOrigins || []), current]
-        .filter(origin => origin?.shadowVersion === revision)
-        .map(origin => ({ sourceRevision: row.sourceRevision, acceptSeq: origin.acceptSeq }))
-    })
+    const origins = lifecycles.flatMap(row => versionOrigins(row)
+      .filter(origin => origin.shadowVersion === revision)
+      .map(origin => ({ sourceRevision: row.sourceRevision, acceptSeq: origin.acceptSeq })))
     if (rows.length || origins.length) {
       if (origins.length !== 1) {
         if (!origins.length && rows.length === 1 && rows[0].version.result.disposition === 'unchanged'

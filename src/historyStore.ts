@@ -4,6 +4,7 @@
 
 import { getPageFilename } from './stores/pageUrlStore'
 import { STORE_HTTP } from './activeConfig'
+import { log } from './logger'
 import { historicalPagePath } from '../shared/historical-tex.mjs'
 import { readVersionIndex, versionCalled, versionHistory, type CheckoutTag } from './historyVersions'
 
@@ -57,15 +58,19 @@ export async function fetchShadowTimeBounds(projectName: string): Promise<Shadow
   }
 }
 
-async function answerOf(res: Response, what: string) {
-  const body = await res.json().catch(() => null)
-  if (!res.ok) throw new Error(body?.error || `${what} (${res.status})`)
-  return body
+async function answerOf(res: Response, what: string, context?: { project: string; version?: string; includeStatus?: boolean }) {
+  if (res.ok) return res.json()
+  const detail = (await res.json().catch(() => null))?.error
+  const summary = `${what} (${res.status})`
+  const error = detail || summary
+  if (context) log.error('history', what, { project: context.project, version: context.version ?? null, status: res.status, error })
+  throw new Error(detail && context?.includeStatus ? `${summary}: ${detail}` : error)
 }
 
 /** Every build. Throws what the server said when it can't tell. */
 export async function fetchVersionHistory(projectName: string): Promise<ShadowVersion[]> {
-  return readVersionIndex(await answerOf(await fetch(`${serverBase}/api/projects/${projectName}/history/version-index`), 'Versions unavailable'))
+  const res = await fetch(`${serverBase}/api/projects/${projectName}/history/version-index`)
+  return readVersionIndex(await answerOf(res, 'Versions unavailable', { project: projectName }))
 }
 
 /** The Git tags in the project's checkout. Throws when the machine that has it can't be asked. */
@@ -118,15 +123,7 @@ export async function fetchShadowVersions(projectName: string, limit = 9999): Pr
  */
 export async function fetchSourceRevisions(projectName: string, limit = 200): Promise<ShadowVersion[]> {
   const res = await fetch(`${serverBase}/api/projects/${projectName}/history/source-revisions?limit=${limit}`)
-  if (!res.ok) {
-    let detail = ''
-    try {
-      const body = await res.json()
-      if (body?.error) detail = `: ${body.error}`
-    } catch { /* non-JSON error body; the status alone must do */ }
-    throw new Error(`Source revisions unavailable (${res.status})${detail}`)
-  }
-  const data = await res.json()
+  const data = await answerOf(res, 'Source revisions unavailable', { project: projectName, includeStatus: true })
   if (!Array.isArray(data.versions)) {
     throw new Error('Source revisions unavailable: the reply carried no versions array')
   }
@@ -155,17 +152,8 @@ export interface ShadowMeta {
 export async function fetchShadowMeta(projectName: string, hash: string): Promise<ShadowMeta> {
   const hash7 = hash.slice(0, 7)
   const res = await fetch(`${serverBase}/api/projects/${projectName}/history/shadow/${hash7}/meta`)
-  if (!res.ok) {
-    // A failed meta is a failed historical layout — never a silent null.
-    // Only a 200 with pages:null means "nothing built yet".
-    let detail = ''
-    try {
-      const body = await res.json()
-      if (body?.error) detail = `: ${body.error}`
-    } catch { /* non-JSON error body; the status alone must do */ }
-    throw new Error(`Shadow layout unavailable (${res.status})${detail}`)
-  }
-  return await res.json()
+  // Only a 200 with pages:null means "nothing built yet".
+  return answerOf(res, 'Shadow layout unavailable', { project: projectName, version: hash7, includeStatus: true })
 }
 
 export interface RibbonStaleResult { stale: boolean; reason?: string }
