@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { fleetDurable, fleetEphemeral } from './fleet/fleet-data.mjs'
 import { reviewKey } from '../shared/index-review.mjs'
 import {
@@ -9,6 +9,7 @@ import './indexTags.css'
 
 type Tags = Record<string, IndexTags>
 type Check = PaperChecks & { approvals: ReviewedResults; user: string | null; reviewError?: string }
+type AnchorRect = { left: number; top: number; bottom: number; width: number }
 const errorMessage = (err: unknown) => err instanceof Error ? err.message : String(err)
 
 async function request(url: string, init?: RequestInit) {
@@ -34,14 +35,33 @@ async function readCheck(base: string, name: string, user: string | null, signal
   return result
 }
 
+function popoverPosition(anchor: AnchorRect | null) {
+  const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1200
+  const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
+  const width = Math.min(384, Math.max(260, vw - 24))
+  if (!anchor || (!anchor.width && !anchor.top && !anchor.bottom)) {
+    return { width, left: Math.max(12, Math.round((vw - width) / 2)), top: Math.max(16, Math.round(vh * 0.14)) }
+  }
+  const left = Math.max(12, Math.min(anchor.left, vw - width - 12))
+  const preferBelow = anchor.bottom + 320 <= vh || anchor.bottom <= vh / 2
+  const top = preferBelow
+    ? Math.max(12, Math.min(anchor.bottom + 6, vh - 160))
+    : Math.max(12, anchor.top - 320)
+  return { width, left, top }
+}
+
 export function useIndexTags(base: string, user: string | null, names: string[], tags: Tags, saved: (name: string, tags: IndexTags) => void) {
   const [filter, filterBy] = useState<TagFilter>({})
-  const [editing, edit] = useState<string>()
+  const [editing, setEditing] = useState<{ name: string; anchor: AnchorRect | null } | null>(null)
+  const [reviewing, setReviewing] = useState<{ name: string; focusKey?: string } | null>(null)
   const [checks, setChecks] = useState<Record<string, Check>>({})
   const active = Object.values(filter).some(value => Array.isArray(value) ? value.length : !!value)
   const papers = names.filter(name => tags[name]?.kind === 'Paper')
   const requested = filter.lean ? JSON.stringify([...new Set(papers)].sort()) : null
   const [refresh, reload] = useState(0)
+  const editingName = editing?.name
+  const activeInspectName = editingName ?? reviewing?.name
+
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
@@ -52,7 +72,7 @@ export function useIndexTags(base: string, user: string | null, names: string[],
       for (const name of list) {
         if (signal.aborted) return
         const result = await readCheck(base, name, user, signal)
-        // A dialog opened during the scan may already have a newer result.
+        // A popover opened during the scan may already have a newer result.
         if (!signal.aborted) setChecks(old => old[name] ? old : { ...old, [name]: result })
       }
     }
@@ -65,15 +85,15 @@ export function useIndexTags(base: string, user: string | null, names: string[],
   const [reviewReady, setReviewReady] = useState(false)
   useEffect(() => {
     setReviewReady(false)
-    if (!editing) return
+    if (!activeInspectName) return
     const controller = new AbortController()
-    void readCheck(base, editing, user, controller.signal).then(result => {
+    void readCheck(base, activeInspectName, user, controller.signal).then(result => {
       if (controller.signal.aborted) return
-      setChecks(old => ({ ...(requested ? old : {}), [editing]: result }))
+      setChecks(old => ({ ...(requested ? old : {}), [activeInspectName]: result }))
       setReviewReady(true)
     })
     return () => controller.abort()
-  }, [base, user, editing, requested, refresh])
+  }, [base, user, activeInspectName, requested, refresh])
 
   const check = (key: string) => checks[key]?.user === user ? checks[key] : undefined
   function matches(key: string) {
@@ -85,7 +105,14 @@ export function useIndexTags(base: string, user: string | null, names: string[],
     const item = tags[key]
     const label = [item?.kind, ...(item?.tags || [])].filter(Boolean).join(' · ')
     return <button type="button" className="index-tag-edit" aria-label={`Edit tags for ${key}`}
-      onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); edit(key) }}>
+      onPointerDown={e => e.stopPropagation()} onClick={e => {
+        e.stopPropagation()
+        const rect = e.currentTarget.getBoundingClientRect()
+        setEditing(prev => prev?.name === key ? null : {
+          name: key,
+          anchor: { left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width },
+        })
+      }}>
       {label || 'Tags'}
     </button>
   }
@@ -126,38 +153,81 @@ export function useIndexTags(base: string, user: string | null, names: string[],
       })}</div>}
     </div>
   }
-  const editor = editing && <TagEditor key={editing} name={editing} initial={tags[editing] || {}}
-    primaries={papers.filter(key => key !== editing && !tags[key].samePaperAs)}
-    close={() => edit(undefined)} check={reviewReady ? check(editing) : undefined}
-    save={async (previous, value) => {
-      const data = await request(`${base}/api/projects/${encodeURIComponent(editing)}/index-tags`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ previous, value }),
-      })
-      saved(editing, data.indexTags)
-      edit(undefined)
-    }}
-    review={async approvals => {
-      if (!user) throw new Error('Sign in to approve a result')
-      const result = await fleetDurable('prefs-set', { user, key: reviewKey(editing), value: approvals })
-      if (result?.queued) throw new Error('Approval queued. Reopen after reconnecting to confirm it was saved.')
-      if (!result?.ok) throw new Error('Could not save your approval')
-      setChecks(old => ({ ...old, [editing]: { ...old[editing], approvals } }))
-    }}/>
+
+  const saveReview = async (targetName: string, approvals: ReviewedResults) => {
+    if (!user) throw new Error('Sign in to approve a result')
+    const result = await fleetDurable('prefs-set', { user, key: reviewKey(targetName), value: approvals })
+    if (result?.queued) throw new Error('Approval queued. Reopen after reconnecting to confirm it was saved.')
+    if (!result?.ok) throw new Error('Could not save your approval')
+    setChecks(old => ({ ...old, [targetName]: { ...old[targetName], approvals } }))
+  }
+
+  const editor = <>
+    {editing && <TagPopover
+      key={`tags:${editing.name}`}
+      name={editing.name}
+      anchor={editing.anchor}
+      initial={tags[editing.name] || {}}
+      primaries={papers.filter(key => key !== editing.name && !tags[key].samePaperAs)}
+      close={() => setEditing(null)}
+      check={reviewReady ? check(editing.name) : undefined}
+      onOpenReview={focusKey => setReviewing({ name: editing.name, focusKey })}
+      save={async (previous, value) => {
+        const data = await request(`${base}/api/projects/${encodeURIComponent(editing.name)}/index-tags`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ previous, value }),
+        })
+        saved(editing.name, data.indexTags)
+        setEditing(null)
+      }}
+    />}
+    {reviewing && <LeanReviewDrawer
+      key={`review:${reviewing.name}`}
+      name={reviewing.name}
+      focusKey={reviewing.focusKey}
+      check={reviewReady || check(reviewing.name) ? check(reviewing.name) : undefined}
+      close={() => setReviewing(null)}
+      review={approvals => saveReview(reviewing.name, approvals)}
+    />}
+  </>
   return { active, matches, button, controls, editor }
 }
 
-function TagEditor({ name, initial, primaries, close, check, save, review }: {
-  name: string; initial: IndexTags; primaries: string[]; close: () => void; check?: Check
+function TagPopover({ name, anchor, initial, primaries, close, check, onOpenReview, save }: {
+  name: string; anchor: AnchorRect | null; initial: IndexTags; primaries: string[]
+  close: () => void; check?: Check; onOpenReview: (focusKey?: string) => void
   save: (previous: IndexTags, tags: IndexTags) => Promise<void>
-  review: (approvals: ReviewedResults) => Promise<void>
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const panel = useRef<HTMLElement>(null)
   const [previous] = useState(initial)
   const [value, set] = useState(initial)
   const [text, setText] = useState(initial.tags?.join(', ') || '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => { dialog.current?.showModal() }, [])
+  const [style, setStyle] = useState(() => popoverPosition(anchor))
+
+  useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }) }, [])
+  useEffect(() => {
+    const onResize = () => setStyle(popoverPosition(anchor))
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null
+      if (!target) return
+      if (panel.current?.contains(target)) return
+      if (target.closest('.index-tag-edit, .index-review-drawer')) return
+      close()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close()
+    }
+    window.addEventListener('resize', onResize)
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('resize', onResize)
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [anchor, close])
+
   async function run(action: () => Promise<void>) {
     setBusy(true)
     setError('')
@@ -169,12 +239,15 @@ function TagEditor({ name, initial, primaries, close, check, save, review }: {
       <option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option>
     </select></label>
   }
-  return <dialog ref={dialog} className="index-tag-dialog" onCancel={close} aria-label={`Tags for ${name}`}>
+  return <section ref={panel} className="index-tag-popover" aria-label={`Tags for ${name}`} tabIndex={-1} style={style}>
     <form onSubmit={e => {
       e.preventDefault()
       void run(() => save(previous, { ...value, tags: text.split(',').map(s => s.trim()).filter(Boolean) }))
     }}>
-      <strong>{name}</strong>
+      <header className="index-tag-popover__head">
+        <strong>{name}</strong>
+        <button type="button" className="index-tag-popover__close" aria-label="Close tags" onClick={close}>×</button>
+      </header>
       <label>Kind<select value={value.kind || ''} onChange={e => set({ ...value, kind: (e.target.value || undefined) as IndexTags['kind'] })}>
         <option value="">Untagged</option>{kinds.map(k => <option key={k}>{k}</option>)}
       </select></label>
@@ -191,29 +264,87 @@ function TagEditor({ name, initial, primaries, close, check, save, review }: {
       <footer><button type="button" onClick={close}>Cancel</button><button disabled={busy}>Save tags</button></footer>
     </form>
     {error && <p role="alert">{error}</p>}
-    {value.kind === 'Paper' && <section>
-      {!check ? 'Checking labelled results…' : check.error || (!check.results.length ? 'No Lean record for labelled results' : <>
-        <b>{reviewSummary(check.results, check.approvals).checked} of {check.results.length} labelled results checked</b>
-        <p>{check.reviewError || 'Lean ✓ records your judgment that the statements and assumptions match. Each approval saves separately.'}</p>
-        {check.results.map(result => {
-          const old = check.approvals[result.key]
-          const same = sameStatements(result, old)
-          const approved = same && result.checked
-          return <details key={result.key}>
-            <summary>{old && !approved ? 'Review ' : ''}{result.name} · {approved ? 'Lean ✓' : result.status}</summary>
-            <div className="index-review">
-              {old && !same && <div>Previously approved<pre>{old.paper}</pre><pre>{old.formal}</pre></div>}
-              <div>Current paper<pre>{result.paper}</pre>Lean<pre>{result.formal}</pre></div>
-            </div>
-            {check.user && !check.reviewError && result.checked && <button type="button" disabled={busy} onClick={() => {
-              const next = { ...check.approvals }
-              if (approved) delete next[result.key]
-              else next[result.key] = { paper: result.paper, formal: result.formal }
-              void run(() => review(next))
-            }}>{approved ? 'Withdraw approval' : 'Approve match'}</button>}
-          </details>
-        })}
-      </>)}
-    </section>}
-  </dialog>
+    {value.kind === 'Paper' && <div className="index-tag-popover__lean">
+      {!check ? <span>Checking labelled results…</span>
+        : check.error ? <span>{check.error}</span>
+        : !check.results.length ? <span>No Lean record for labelled results</span>
+        : <>
+          <div className="index-tag-popover__lean-head">
+            <b>{reviewSummary(check.results, check.approvals).checked} of {check.results.length} labelled results checked</b>
+            <button type="button" className="index-tag-popover__review-btn" onClick={() => onOpenReview()}>Review statements →</button>
+          </div>
+          <ul className="index-tag-popover__lean-list">
+            {check.results.map(result => {
+              const old = check.approvals[result.key]
+              const approved = sameStatements(result, old) && result.checked
+              return <li key={result.key}>
+                <button type="button" className="index-tag-popover__lean-item" onClick={() => onOpenReview(result.key)}>
+                  {old && !approved ? 'Review ' : ''}{result.name} · {approved ? 'Lean ✓' : result.status}
+                </button>
+              </li>
+            })}
+          </ul>
+        </>}
+    </div>}
+  </section>
+}
+
+function LeanReviewDrawer({ name, focusKey, check, close, review }: {
+  name: string; focusKey?: string; check?: Check; close: () => void
+  review: (approvals: ReviewedResults) => Promise<void>
+}) {
+  const drawer = useRef<HTMLElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useLayoutEffect(() => { drawer.current?.focus({ preventScroll: true }) }, [])
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [close])
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true)
+    setError('')
+    try { await action() } catch (err) { setError(errorMessage(err)) } finally { setBusy(false) }
+  }
+
+  return <aside ref={drawer} className="index-review-drawer" aria-label={`Lean review for ${name}`} tabIndex={-1}>
+    <header className="index-review-drawer__head">
+      <strong>Lean review · {name}</strong>
+      <button type="button" onClick={close} aria-label="Close Lean review">×</button>
+    </header>
+    {error && <p role="alert">{error}</p>}
+    <div className="index-review-drawer__body">
+      {!check ? <p role="status">Checking labelled results…</p>
+        : check.error ? <p role="alert">{check.error}</p>
+        : !check.results.length ? <p>No Lean record for labelled results.</p>
+        : <>
+          <b>{reviewSummary(check.results, check.approvals).checked} of {check.results.length} labelled results checked</b>
+          <p>{check.reviewError || 'Lean ✓ records your judgment that the statements and assumptions match. Each approval saves separately.'}</p>
+          {check.results.map((result, idx) => {
+            const old = check.approvals[result.key]
+            const same = sameStatements(result, old)
+            const approved = same && result.checked
+            const defaultOpen = focusKey ? result.key === focusKey : idx === 0
+            return <details key={result.key} open={defaultOpen}>
+              <summary>{old && !approved ? 'Review ' : ''}{result.name} · {approved ? 'Lean ✓' : result.status}</summary>
+              <div className="index-review">
+                {old && !same && <div>Previously approved<pre>{old.paper}</pre><pre>{old.formal}</pre></div>}
+                <div>Current paper<pre>{result.paper}</pre>Lean<pre>{result.formal}</pre></div>
+              </div>
+              {check.user && !check.reviewError && result.checked && <button type="button" disabled={busy} onClick={() => {
+                const next = { ...check.approvals }
+                if (approved) delete next[result.key]
+                else next[result.key] = { paper: result.paper, formal: result.formal }
+                void run(() => review(next))
+              }}>{approved ? 'Withdraw approval' : 'Approve match'}</button>}
+            </details>
+          })}
+        </>}
+    </div>
+  </aside>
 }

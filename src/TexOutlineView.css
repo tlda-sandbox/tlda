@@ -60,6 +60,11 @@
 .tex-outline-panel > footer label { margin-right: auto; }
 .tex-outline-panel > footer button { color: var(--text-bright); min-height: 28px; }
 .tex-outline-panel button:disabled { opacity: .45; cursor: default; }
+.tex-outline-updating { font-size: 11px; color: var(--text-muted); opacity: .75; white-space: nowrap; }
+.tex-outline-confirm { display: flex; align-items: center; gap: 10px; width: 100%; color: var(--text); }
+.tex-outline-confirm > span { margin-right: auto; }
+.tex-outline-confirm__discard { color: var(--red, #d94343) !important; font-weight: 600; }
+.tex-outline-panel[data-refreshing="true"] .tex-outline-editor { opacity: .68; transition: opacity .15s ease; }
 @container (max-width: 480px) {
   .tex-outline-panel > header span { display: none; }
   .tex-outline-panel select { width: min(28cqw, 100px); }

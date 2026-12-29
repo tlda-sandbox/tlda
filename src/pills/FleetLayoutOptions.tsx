@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { Editor, TLShapePartial } from 'tldraw'
 import { subscribePref } from '../preferences'
@@ -6,6 +6,31 @@ import { getFleetNudgeStrengthPx, getLayoutReadabilityTokens, readabilityStyleVa
 import { hudPanels, hudPlacement, panelPosition, rememberHudPlacement, type HudPlacement } from '../shapes/fleet-placement'
 import { deviceLayouts, readingLayout, recallLayout, storeLayout } from '../shapes/fleet-layout-slots'
 import type { FleetMarginSide } from '../shapes/fleet-layout-wrap'
+
+type Position = { left: number; top: number; width: number }
+
+function clampPosition(pos: Position): Position {
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const width = Math.min(pos.width, Math.max(280, vw - 24))
+  return {
+    width,
+    left: Math.max(12, Math.min(pos.left, vw - width - 12)),
+    top: Math.max(12, Math.min(pos.top, Math.max(12, vh - 120))),
+  }
+}
+
+function initialPosition(): Position {
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const width = Math.min(580, Math.max(280, vw - 24))
+  const estimatedHeight = Math.min(440, vh - 32)
+  return clampPosition({
+    width,
+    left: vw < 640 ? 12 : 24,
+    top: Math.max(16, vh - estimatedHeight - 64),
+  })
+}
 
 function Overview({ editor, view }: { editor: Editor; view: HudPlacement }) {
   const { left, right } = view.edges
@@ -66,18 +91,57 @@ function Overview({ editor, view }: { editor: Editor; view: HudPlacement }) {
 export function FleetLayoutOptions({ editor, hasLean, close }: {
   editor: Editor; hasLean: boolean; close: () => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const panel = useRef<HTMLElement>(null)
+  const [pos, setPos] = useState(initialPosition)
+  const drag = useRef<{ id: number; x: number; y: number; pos: Position } | null>(null)
   const [side, setSide] = useState<FleetMarginSide>('left')
   const slots = useSyncExternalStore(subscribePref, deviceLayouts)
   const view = hudPlacement(editor)
+
+  useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }) }, [])
   useEffect(() => {
-    const el = dialog.current!
-    el.showModal()
-    return () => el.close()
+    const onResize = () => setPos(clampPosition)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
   }, [])
-  return createPortal(<dialog ref={dialog} className="fleet-layout-options" aria-label="Custom layouts" style={readabilityStyleVars()}
-    onCancel={close} onPointerDown={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
-    <header><strong>Move panels between margins</strong><button onClick={close}>Done</button></header>
+
+  function startDrag(e: React.PointerEvent<HTMLElement>) {
+    if (e.button !== 0 || !e.isPrimary || (e.target as Element).closest('button')) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    panel.current?.focus({ preventScroll: true })
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, pos }
+  }
+  function moveDrag(e: React.PointerEvent<HTMLElement>) {
+    const start = drag.current
+    if (!start || e.pointerId !== start.id) return
+    setPos(clampPosition({
+      ...start.pos,
+      left: start.pos.left + (e.clientX - start.x),
+      top: start.pos.top + (e.clientY - start.y),
+    }))
+  }
+
+  return createPortal(<section
+    ref={panel}
+    className="fleet-layout-options"
+    aria-label="Custom layouts"
+    tabIndex={-1}
+    style={{ ...readabilityStyleVars(), left: pos.left, top: pos.top, width: pos.width }}
+    onPointerDown={e => e.stopPropagation()}
+    onWheel={e => e.stopPropagation()}
+    onTouchStart={e => e.stopPropagation()}
+    onPointerMove={moveDrag}
+    onLostPointerCapture={e => { if (drag.current?.id === e.pointerId) drag.current = null }}
+    onKeyDown={e => {
+      e.stopPropagation()
+      if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); close() }
+    }}
+  >
+    <header onPointerDown={startDrag}>
+      <strong>Move panels between margins</strong>
+      <button type="button" onClick={close}>Done</button>
+    </header>
     {view ? <>
       <Overview editor={editor} view={view}/>
       <section><strong>Reading layout</strong>
@@ -86,18 +150,18 @@ export function FleetLayoutOptions({ editor, hasLean, close }: {
           <option value="right">{view.leanLeft === null ? 'Right of paper' : 'Right of Lean'}</option>
         </select>
         {(['Chat', 'Editor', 'Stack'] as const).map(mode =>
-          <button key={mode} onClick={() => { readingLayout(editor, mode, side); close() }}>
+          <button key={mode} type="button" onClick={() => { readingLayout(editor, mode, side); close() }}>
             {mode === 'Stack' ? 'Chat over editor' : mode}
           </button>)}
-        {hasLean && <button onClick={() => { readingLayout(editor, 'Lean', 'right'); close() }}>Lean</button>}
+        {hasLean && <button type="button" onClick={() => { readingLayout(editor, 'Lean', 'right'); close() }}>Lean</button>}
       </section>
       <section><strong>Saved on this device</strong>
         {[1,2,3].map(i => <span key={i}>
-          {slots[i] && <button onClick={() => { recallLayout(editor, i); close() }}>Recall {i}</button>}
-          <button onClick={() => storeLayout(editor, i)}>{slots[i] ? 'Update' : 'Save'} {i}</button>
-          {slots[i] && <button aria-label={`Clear slot ${i}`} title={`Clear slot ${i}`} onClick={() => storeLayout(editor, i, true)}>×</button>}
+          {slots[i] && <button type="button" onClick={() => { recallLayout(editor, i); close() }}>Recall {i}</button>}
+          <button type="button" onClick={() => storeLayout(editor, i)}>{slots[i] ? 'Update' : 'Save'} {i}</button>
+          {slots[i] && <button type="button" aria-label={`Clear slot ${i}`} title={`Clear slot ${i}`} onClick={() => storeLayout(editor, i, true)}>×</button>}
         </span>)}
       </section>
     </> : <p>Side margins are available with the HUD open on a vertical document.</p>}
-  </dialog>, document.body)
+  </section>, document.body)
 }

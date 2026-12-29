@@ -15,7 +15,6 @@ test('opening a filtered paper refreshes its statements and leaves the other pap
   } })
   const dom = new JSDOM('<main></main>')
   const document = dom.window.document
-  dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true }
   const before = Object.getOwnPropertyDescriptors(globalThis)
   const reads: string[] = []
   let statement = 'A'
@@ -57,11 +56,15 @@ test('opening a filtered paper refreshes its statements and leaves the other pap
   assert.equal(main.querySelector('output')?.textContent, '2 of 2 papers')
   statement = 'Weaker assumption'
   await act(async () => main.querySelector<HTMLButtonElement>('.index-tag-edit')!.click())
+  assert.equal(main.querySelector('dialog'), null, 'tag popover is non-modal (no <dialog>)')
   assert.deepEqual(reads, ['first', 'second', 'first'])
   assert.equal(main.querySelector('output')?.textContent, '1 of 2 papers')
-  assert.match(main.querySelector('dialog')!.textContent!, /Review Theorem.*Weaker assumption/)
+  assert.match(main.querySelector('.index-tag-popover')!.textContent!, /Review Theorem/)
+  await click('Review statements →')
+  assert.match(main.querySelector('.index-review-drawer')!.textContent!, /Review Theorem.*Weaker assumption/)
 
   // Start another scan, then open the editor before its first result arrives.
+  await act(async () => main.querySelector<HTMLButtonElement>('button[aria-label="Close Lean review"]')!.click())
   await click('Cancel')
   await click('Lean ✓')
   const pending = Promise.withResolvers<void>()
@@ -70,8 +73,9 @@ test('opening a filtered paper refreshes its statements and leaves the other pap
   statement = 'Latest statement'
   pause = undefined
   await act(async () => main.querySelector<HTMLButtonElement>('.index-tag-edit')!.click())
-  assert.match(main.querySelector('dialog')!.textContent!, /Latest statement/)
+  await click('Review statements →')
+  assert.match(main.querySelector('.index-review-drawer')!.textContent!, /Latest statement/)
   await act(async () => pending.resolve())
-  assert.match(main.querySelector('dialog')!.textContent!, /Latest statement/)
+  assert.match(main.querySelector('.index-review-drawer')!.textContent!, /Latest statement/)
   assert.equal(main.querySelector('output')?.textContent, '1 of 2 papers')
 })
