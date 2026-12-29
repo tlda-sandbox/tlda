@@ -63,11 +63,6 @@ export interface PanelContextValue {
   wholeDocumentDiffLoading?: boolean
   wholeDocumentDiffError?: string | null
   onToggleWholeDocumentDiff?: () => void
-  bridgeVisible?: boolean
-  bridgeLoading?: boolean
-  bridgeError?: string | null
-  bridgeBuildCount?: number
-  onToggleEditBridge?: () => void
   onHandOffCleanup?: () => void
   bridgeFromHash?: string | null
   bridgeToHash?: string | null

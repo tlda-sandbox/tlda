@@ -405,8 +405,8 @@ test('a tablet reader can tap Close history with all comparison controls present
     await page.goto(url.href)
     const bar = page.locator('.shadow-scrubber-bar')
     await bar.getByRole('combobox').waitFor()
-    await bar.getByRole('button', { name: 'Show edit bridge' }).waitFor()
     await bar.getByRole('button', { name: 'Show diff' }).waitFor()
+    assert.equal(await bar.getByRole('button', { name: 'Show edit bridge' }).count(), 0)
     const close = bar.getByTitle('Close history', { exact: true })
     for (const width of [1400, 390, 768]) {
       await page.setViewportSize({ width, height: 920 })

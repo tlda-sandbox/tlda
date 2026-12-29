@@ -9,7 +9,7 @@
   transform: translateX(-50%);
   z-index: 500;
 
-  width: min(820px, calc(100vw - 24px));
+  width: min(710px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
   pointer-events: all;
   user-select: none;

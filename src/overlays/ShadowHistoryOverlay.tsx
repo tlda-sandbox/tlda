@@ -71,11 +71,6 @@ interface Props {
   wholeDocumentDiffProgress?: string
   wholeDocumentDiffPending?: PanePage | null
   wholeDocumentDiffNotes?: readonly string[]
-  onToggleEditBridge?: () => void
-  bridgeVisible?: boolean
-  bridgeLoading?: boolean
-  bridgeError?: string | null
-  bridgeBuildCount?: number
   onClose: () => void
   onRealign?: () => void
   /** Changelog data for space-time dots overlay */
@@ -91,7 +86,6 @@ export function ShadowHistoryOverlay({
   activeVersion: shownVersion, loading: loadingShown, layoutError: errorShown, onPick: show, onClose, onRealign, changelog,
   onToggleWholeDocumentDiff, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffNotes,
   wholeDocumentDiffProgress,
-  onToggleEditBridge, bridgeVisible, bridgeLoading, bridgeError, bridgeBuildCount,
   sourceRevisions, sourceRevisionsError, onSelectSourceRevision,
 }: Props) {
   // The bar moves at once, on its own. The document hears of a version when the
@@ -412,24 +406,6 @@ export function ShadowHistoryOverlay({
             title={wholeDocumentDiffError ? 'Dismiss comparison error' : comparing ? 'Stop comparing changes' : 'Highlight changes between the current and historical document'}
           >
             {wholeDocumentDiffError ? 'Dismiss error' : wholeDocumentDiffLoading ? `Cancel ${wholeDocumentDiffProgress || ''}` : comparing ? 'Hide diff' : 'Show diff'}
-          </button>
-        )}
-
-        {onToggleEditBridge && (
-          <button
-            type="button"
-            className={`shadow-scrubber-action${bridgeVisible ? ' active' : ''}`}
-            onClick={onToggleEditBridge}
-            disabled={bridgeLoading}
-            title={bridgeError || 'Expand the builds between these two versions into the gap'}
-          >
-            {bridgeLoading
-              ? 'Expanding…'
-              : bridgeError
-                ? 'Bridge failed'
-                : bridgeVisible
-                  ? `Hide edit bridge${bridgeBuildCount ? ` (${bridgeBuildCount})` : ''}`
-                  : 'Show edit bridge'}
           </button>
         )}
 

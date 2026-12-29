@@ -666,7 +666,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   } = useShadowOverlay(editorRef, document, projectName, shapeIdSetRef, shapeIdsArrayRef, updateCameraBoundsRef, bridgeColumnOffsetApplied, editorMounted, bridgeDeckGapApplied)
 
   const {
-    bridgeVisible, bridgeLoading, bridgeError, bridgeBuilds, bridgeColumnOffset, bridgeDeckGapY, toggleEditBridge, handOffCleanup,
+    bridgeVisible, bridgeBuilds, bridgeColumnOffset, bridgeDeckGapY, handOffCleanup,
     bridgeFromHash, bridgeToHash, bridgeUpperPinned, pinUpperToCompare,
   } = useEditBridge(
     editorRef,
@@ -1003,19 +1003,13 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     wholeDocumentDiffLoading,
     wholeDocumentDiffError,
     onToggleWholeDocumentDiff: shadowActiveVersion ? toggleWholeDocumentDiff : undefined,
-    bridgeVisible,
-    bridgeLoading,
-    bridgeError,
-    bridgeBuildCount: bridgeBuilds.length,
-    // The bridge expands a comparison, so it is offered only once there is one.
-    onToggleEditBridge: shadowActiveVersion ? toggleEditBridge : undefined,
     // Offered only with an interval on screen: an empty brief helps nobody.
     onHandOffCleanup: bridgeVisible && bridgeBuilds.length > 0 ? handOffCleanup : undefined,
     bridgeFromHash,
     bridgeToHash,
     bridgeUpperPinned,
     onPinBridgeUpper: bridgeVisible ? pinUpperToCompare : undefined,
-  }), [previewUpdatesPaused, pendingPreviewVersion, heldPreviewUrls, previewUrls, previewResuming, togglePreviewUpdates, document.format, proofMode, proofLoading, proofDataReady, toggleProof, role, panelsLocal, togglePanelsLocal, buildErrors, buildWarnings, timelineActive, toggleTimeline, shadowVisible, shadowActiveVersion, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, toggleWholeDocumentDiff, bridgeVisible, bridgeLoading, bridgeError, bridgeBuilds.length, toggleEditBridge, handOffCleanup, bridgeFromHash, bridgeToHash, bridgeUpperPinned, pinUpperToCompare])
+  }), [previewUpdatesPaused, pendingPreviewVersion, heldPreviewUrls, previewUrls, previewResuming, togglePreviewUpdates, document.format, proofMode, proofLoading, proofDataReady, toggleProof, role, panelsLocal, togglePanelsLocal, buildErrors, buildWarnings, timelineActive, toggleTimeline, shadowVisible, shadowActiveVersion, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, toggleWholeDocumentDiff, bridgeVisible, bridgeBuilds.length, handOffCleanup, bridgeFromHash, bridgeToHash, bridgeUpperPinned, pinUpperToCompare])
 
   // Hide non-owned fleet shapes (belong to another user or orphans). Owned fleet
   // shapes must remain visible to custom WM viewports; the HUD renders from the
@@ -1372,11 +1366,6 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           wholeDocumentDiffPending={wholeDocumentDiffPending}
           wholeDocumentDiffNotes={wholeDocumentDiffNotes}
           wholeDocumentDiffProgress={wholeDocumentDiffProgress}
-          onToggleEditBridge={shadowActiveVersion ? toggleEditBridge : undefined}
-          bridgeVisible={bridgeVisible}
-          bridgeLoading={bridgeLoading}
-          bridgeError={bridgeError}
-          bridgeBuildCount={bridgeBuilds.length}
           changelog={shadowChangelog.commits.length > 0 ? shadowChangelog : undefined}
           sourceRevisions={shadowSourceRevisions}
           sourceRevisionsError={shadowSourceRevisionsError}
