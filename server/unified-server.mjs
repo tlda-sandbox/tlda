@@ -8070,10 +8070,12 @@ app.use('/api/livekit', livekitRoutes)
 function clearEphemeralState(agentId) {
   _contextState.delete(agentId)
 }
+const inboxEnv = getActiveEnvName()
 const addInboxGuidance = createInboxGuidanceHints({
   config: serverRuntimeConfig.inboxGuidanceHints, ownerId: SERVER_OWNER_ID, sendProjectSourceDaemon,
 })
 const fleetRouter = createFleetRouter({
+  inboxEnv,
   addInboxGuidance,
   diskHealth: dataDiskHealth.snapshot,
   channelHealth: async agent => {
@@ -12119,7 +12121,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       : null
     reply({
       inbox_view: view,
-      ...inboxTaskBriefs(task, tasks, getActiveEnvName()),
+      ...inboxTaskBriefs(task, tasks, inboxEnv),
       messages: await addInboxGuidance(messages, agentId, msg.peek === true),
       counts: {
         tasks: taskCount,

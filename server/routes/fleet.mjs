@@ -26,7 +26,7 @@ import { bookPickerParents } from '../../shared/project-picker.mjs'
 import { shadowRepoDir } from '../lib/shadow-repo.mjs'
 import { messageNamesPath, readCurrentMessageEvent, readHumanMessagePath, readSharedDocumentThroughOwner } from '../lib/document-association-sources.mjs'
 import { fileWindow, parseCommitReference, resolveCommitReference } from '../lib/chat-reference-lookup.mjs'
-import { DEFAULT_PORT, getActiveEnvName, loadServerConfig, resolveConfig } from '../../shared/config.mjs'
+import { DEFAULT_PORT, loadServerConfig, resolveConfig } from '../../shared/config.mjs'
 import { inboxTaskBriefs } from '../../shared/task-brief.mjs'
 import { parseFilter, evalExpr, labelsForAgent } from '../../shared/fleet-labels.mjs'
 import { fleetRosterCategory } from '../../shared/fleet-runtime-status.mjs'
@@ -238,7 +238,7 @@ function brokerHealthFields(health) {
   return health && typeof health === 'object' ? health : { broker: health }
 }
 
-export function createFleetRouter({ fleetStore, addInboxGuidance = messages => messages, broadcastEvent, broadcastState, clearEphemeralState, suppressEchoFor, sendDaemonEphemeral, sendDaemonDurable, resolveRpc, daemonConnections, resolveSpawnTarget, hasOpenFleetSocketForAgent = () => false, reanimateAgent, requireOperationRead, markAgentDeadAndRetire, diskHealth = () => null, brokerHealth = () => null, channelHealth = async () => null, appLane = async () => null, projectAgentForClient = agent => agent, daemonless = () => false }) {
+export function createFleetRouter({ fleetStore, inboxEnv, addInboxGuidance = messages => messages, broadcastEvent, broadcastState, clearEphemeralState, suppressEchoFor, sendDaemonEphemeral, sendDaemonDurable, resolveRpc, daemonConnections, resolveSpawnTarget, hasOpenFleetSocketForAgent = () => false, reanimateAgent, requireOperationRead, markAgentDeadAndRetire, diskHealth = () => null, brokerHealth = () => null, channelHealth = async () => null, appLane = async () => null, projectAgentForClient = agent => agent, daemonless = () => false }) {
   const router = Router()
 
   router.get('/api/fleet/operations/:operationId', requireOperationRead, async (req, res) => {
@@ -714,7 +714,7 @@ export function createFleetRouter({ fleetStore, addInboxGuidance = messages => m
     const messageCount = await fleetStore?.getInboxDeliveryCount?.(agentId) ?? messages.length
     res.json({
       inbox_view: view,
-      ...inboxTaskBriefs(task, tasks, getActiveEnvName()),
+      ...inboxTaskBriefs(task, tasks, inboxEnv),
       messages: await addInboxGuidance(messages, agentId, req.query.peek === 'true' || req.query.peek === '1'),
       counts: {
         tasks: taskCount,
