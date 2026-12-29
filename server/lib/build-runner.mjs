@@ -820,7 +820,10 @@ export async function compileLaTeX(ctx) {
   // cached .bbl (seeded from build-cache with it). Written once the .bbl is current.
   const bibInputsPath = join(buildDir, `${texBase}.bib-inputs.json`)
   const readText = path => existsSync(path) ? readFileSync(path, 'utf8') : ''
-  const currentBibInputs = bibliographyInputs({ auxText: readText(join(buildDir, `${texBase}.aux`)), bcfText: readText(bcfPath), searchDirs: [texDir, srcDir] })
+  const currentBibInputs = bibliographyInputs({
+    auxText: readText(join(buildDir, `${texBase}.aux`)), bcfText: readText(bcfPath),
+    searchDirs: [texDir, srcDir], auxDir: buildDir,
+  })
   let recordedBibInputs = null
   try { recordedBibInputs = existsSync(bibInputsPath) ? JSON.parse(readFileSync(bibInputsPath, 'utf8')) : null } catch { recordedBibInputs = null }
   let bibliographyCurrent = true
