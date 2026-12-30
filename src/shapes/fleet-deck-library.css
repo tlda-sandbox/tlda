@@ -541,6 +541,12 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  overflow-x: auto;
+}
+
+.fleet-deck-library-rich-body .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .fleet-deck-library-fallback-subhead {
@@ -703,11 +709,21 @@
 }
 
 @media (any-pointer: coarse) {
-  .fleet-deck-library-slide-copy,
+  .fleet-deck-library-slide-copy {
+    position: static;
+    opacity: 1;
+    justify-content: flex-end;
+    padding: 4px 6px;
+    border-top: 1px solid var(--border);
+    background: var(--glass-1);
+  }
   .fleet-deck-library-slide-copy > .fleet-deck-copy-btn,
   .fleet-deck-library-stream-actions,
   .fleet-deck-library-stream-actions > .fleet-deck-copy-btn {
     opacity: 1;
+  }
+  .fleet-deck-library-fallback-title {
+    padding-right: 0;
   }
 }
 
