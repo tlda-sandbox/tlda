@@ -517,6 +517,7 @@ export function partitionConversationalTurns<T>(
   const detailsByTurn = new Map<T, T[]>()
   let pendingDetails: T[] = []
   let lastPrimaryEvent: T | null = null
+  let lastPrimaryIsFromHuman = false
   let unrelatedCount = 0
 
   for (let i = 0; i < events.length; i++) {
@@ -545,6 +546,17 @@ export function partitionConversationalTurns<T>(
       pendingDetails = []
     }
     lastPrimaryEvent = event
+    lastPrimaryIsFromHuman = isFromHuman
+  }
+
+  // If follow-up tool steps arrive after the last assistant reply (before the
+  // human speaks again), attach them directly to that reply now so Details
+  // sits at the exact same distance on every turn and never snaps when the
+  // human sends their next message (#12652674).
+  if (pendingDetails.length > 0 && lastPrimaryEvent && !lastPrimaryIsFromHuman) {
+    const existing = detailsByTurn.get(lastPrimaryEvent)
+    detailsByTurn.set(lastPrimaryEvent, existing ? [...existing, ...pendingDetails] : pendingDetails)
+    pendingDetails = []
   }
 
   return {

@@ -118,13 +118,26 @@ test('partitionConversationalTurns attaches folded details to their owning turn 
   const a1 = { id: 4, type: 'chat', from: 'fleet:agent1', to: 'fleet:human', text: 'Max weight drops to 2.14.' }
   const u2 = { id: 5, type: 'chat', from: 'fleet:human', to: 'fleet:agent1', text: 'What about cubic basis?' }
   const a2 = { id: 6, type: 'chat', from: 'fleet:agent1', to: 'fleet:human', text: 'Stays strictly convex.' }
-  const wip = { id: 7, type: 'activity', from: 'fleet:agent1', text: 'running follow-up' }
+  const postTool = { id: 7, type: 'activity', from: 'fleet:agent1', text: 'running follow-up' }
+  const u3 = { id: 8, type: 'chat', from: 'fleet:human', to: 'fleet:agent1', text: 'Check the next bound' }
+  const activeWip = { id: 9, type: 'activity', from: 'fleet:agent1', text: 'running live step' }
 
-  const res = partitionConversationalTurns([u1, tool1, toolErr, a1, u2, a2, wip], active, 'fleet:human')
-  assert.deepEqual(res.primary.map(e => e.id), [1, 4, 5, 6])
-  assert.deepEqual(res.detailsByTurn.get(a1)?.map(e => e.id), [2, 3])
-  assert.equal(res.detailsByTurn.get(a2), undefined)
-  assert.deepEqual(res.trailingDetails.map(e => e.id), [7])
+  // Clean thread: a2 with no follow-up tools stays free of Details; follow-up tool
+  // after assistant reply attaches directly to a2 (zero snap on subsequent send).
+  const clean = partitionConversationalTurns([u1, tool1, toolErr, a1, u2, a2], active, 'fleet:human')
+  assert.deepEqual(clean.primary.map(e => e.id), [1, 4, 5, 6])
+  assert.deepEqual(clean.detailsByTurn.get(a1)?.map(e => e.id), [2, 3])
+  assert.equal(clean.detailsByTurn.get(a2), undefined)
+  assert.deepEqual(clean.trailingDetails, [])
+
+  const postReply = partitionConversationalTurns([u1, tool1, toolErr, a1, u2, a2, postTool], active, 'fleet:human')
+  assert.deepEqual(postReply.detailsByTurn.get(a2)?.map(e => e.id), [7])
+  assert.deepEqual(postReply.trailingDetails, [])
+
+  // Work in progress after a user message stays in trailingDetails until the reply lands.
+  const midTurn = partitionConversationalTurns([u1, tool1, toolErr, a1, u2, a2, u3, activeWip], active, 'fleet:human')
+  assert.equal(midTurn.detailsByTurn.get(a2), undefined)
+  assert.deepEqual(midTurn.trailingDetails.map(e => e.id), [9])
 })
 
 test('resolveConversationalPlainReferences turns raw fleet IDs into plain text without color or chip markup', () => {
