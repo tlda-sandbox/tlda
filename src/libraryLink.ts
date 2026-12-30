@@ -2,7 +2,7 @@ import type { Editor, TLShapeId } from 'tldraw'
 import { libraryLinkTarget, type LibraryLinkTarget } from '../shared/library-link.mjs'
 import { FLEET_TOOL_DIMS } from './shapes/fleet-panel-registry'
 import { sendCanvasPageShapesToBack } from './shapes/document-pages'
-import { createHudPanel, createFleetShape, getDocumentPageBounds, isMyFleetShape, selectFleetShapeForLayout } from './shapes/fleet-utils'
+import { createHudPanel, createFleetShape, getDocumentPageBounds, isMyFleetShape } from './shapes/fleet-utils'
 import { hudOrigins, panelPreview } from './shapes/fleet-placement'
 import { getHudEditor, getMainEditor, dispatchFleetHudToggle } from './wm/editor-host-bridge'
 import { isFleetHudHidden } from './wm/fleet-hud-state'
@@ -147,7 +147,6 @@ export function openLibrary(target: LibraryLinkTarget): boolean {
       } else {
         revealIfOffscreen(ed, existing.id)
       }
-      void selectFleetShapeForLayout(ed, existing)
       if (target.itemId) {
         window.dispatchEvent(new CustomEvent('tlda-library-focus', { detail: { project: target.project, file: sourceFile, itemId: target.itemId } }))
       }
