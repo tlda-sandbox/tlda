@@ -30,9 +30,155 @@ import { isPhoneScreen } from '../phoneViewport'
 import { postLivePerf } from '../livePerfUpload'
 import { readPerfContext } from '../livePerfViewer'
 // @ts-ignore — vanilla JS module
+import { parseCanonicalEventReference } from '../../shared/canonical-references.mjs'
+// @ts-ignore — vanilla JS module
+import { fleetSearchResultAgentChatFilter } from '../../shared/filter-semantics.mjs'
+import { fleetFilterForPillDrop } from '../shapes/fleet-pill-drop-filter'
+// @ts-ignore — vanilla JS module
 import { getDeviceId } from './fleet-data.mjs'
 
-type ChatFilter = [string, string][][]
+export type ChatFilter = [string, string][][]
+
+export type MessageLinkEvent = {
+  id?: number | string
+  type?: string
+  from?: string
+  from_id?: string
+  to?: string
+  to_id?: string
+  recipients?: string[]
+  agent?: string
+  agent_id?: string
+  fromName?: string
+  fromNameNow?: string
+  toName?: string
+  toNameNow?: string
+  agentName?: string
+  agentNameNow?: string
+}
+
+export type MessageDeepLinkState =
+  | { status: 'ready'; ref: string; homeMessage: string; filter: ChatFilter }
+  | { status: 'error'; ref: string; error: string }
+
+type MessageLinkAgent = {
+  id?: string
+  friendly_name?: string
+  human?: boolean
+  runtime_status?: { kind?: string } | null
+}
+
+/**
+ * Parse a `?message=` query value. Accepts canonical event references like
+ * `chat#12570915` as well as bare positive integer ids (including shorter ids
+ * than `parseCanonicalEventReference`'s 6-digit untyped shorthand).
+ */
+export function parseMessageLinkParam(raw: string | null | undefined): { type: string | null; id: number; canonical: string } | null {
+  const value = String(raw ?? '').trim()
+  if (!value) return null
+  const parsed = parseCanonicalEventReference(value)
+  if (parsed) return parsed
+  if (/^\d+$/.test(value)) {
+    const id = Number(value)
+    if (Number.isSafeInteger(id) && id > 0) return { type: null, id, canonical: `#${id}` }
+  }
+  return null
+}
+
+/**
+ * Derive the agent conversation filter for a deep-linked event returned by
+ * `/api/events/by-id/:id`. Uses `fleetSearchResultAgentChatFilter` (supplying
+ * `recipients` as `to` candidates since hydrated DB rows omit scalar `to`),
+ * and falls back to the first non-human participant so a human-sent message
+ * opens its agent's thread instead of the human's own traffic.
+ */
+export function resolveMessageLinkFilter(
+  event: MessageLinkEvent,
+  agents: readonly MessageLinkAgent[] = [],
+  humanId?: string | null,
+): ChatFilter {
+  const sender = event.from || event.from_id || ''
+  const owner = event.agent_id || event.agent || ''
+  const recipients = Array.isArray(event.recipients) ? event.recipients.filter(Boolean) : []
+  const candidates = [event.to || event.to_id || '', ...recipients].filter(Boolean)
+  const isHuman = (id: string) => Boolean(id && (
+    (humanId && id === humanId)
+    || agents.some(agent => agent?.id === id && (agent.human || agent.runtime_status?.kind === 'human'))
+  ))
+  const context = { agents, humanId: humanId || undefined }
+  for (const to of candidates.length ? candidates : ['']) {
+    const filter = fleetSearchResultAgentChatFilter(
+      { ...event, from: sender, to: to || undefined, agentId: owner || undefined },
+      context,
+    ) as ChatFilter
+    if (filter.length) return filter
+  }
+  const fallback = [owner, sender, ...candidates].find(id => id && !isHuman(id)) || sender || candidates[0] || ''
+  return fallback ? fleetFilterForPillDrop('agent', fallback) : []
+}
+
+/**
+ * Resolve a `?message=` URL parameter to its event id and conversation filter.
+ * Errors return `{ status: 'error' }` so callers surface the failure instead of
+ * falling back to an unrelated initial chat agent.
+ */
+export async function resolveMessageDeepLink(
+  raw: string,
+  apiBase: string,
+  knownAgents: readonly MessageLinkAgent[] = [],
+  humanId?: string | null,
+  fetchFn: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<MessageDeepLinkState> {
+  const ref = raw.trim()
+  const parsed = parseMessageLinkParam(ref)
+  if (!parsed) return { status: 'error', ref, error: 'invalid message reference' }
+  const base = apiBase.replace(/\/$/, '')
+  const route = parsed.type ? `${encodeURIComponent(parsed.type)}/${parsed.id}` : `by-id/${parsed.id}`
+  try {
+    const response = await fetchFn(`${base}/api/events/${route}?versions=1`, { signal })
+    if (!response.ok) return { status: 'error', ref: parsed.canonical, error: `HTTP ${response.status}` }
+    const body = await response.json()
+    const event = body?.event as MessageLinkEvent | undefined
+    if (!event || Number(event.id) !== parsed.id || (parsed.type && event.type !== parsed.type)) {
+      return { status: 'error', ref: parsed.canonical, error: 'message unavailable' }
+    }
+    const participantIds = [...new Set([
+      event.from || event.from_id || '',
+      event.to || event.to_id || '',
+      event.agent_id || event.agent || '',
+      ...(Array.isArray(event.recipients) ? event.recipients : []),
+    ].filter(Boolean))]
+    let agents: readonly MessageLinkAgent[] = knownAgents
+    const missingIds = participantIds.filter(id => !knownAgents.some(agent => agent?.id === id && agent.friendly_name))
+    if (missingIds.length > 0) {
+      try {
+        const rosterRes = await fetchFn(
+          `${base}/api/fleet-table?filter=${encodeURIComponent(missingIds.join(' | '))}&limit=20`,
+          { signal },
+        )
+        if (rosterRes.ok) {
+          const rosterBody = await rosterRes.json()
+          if (Array.isArray(rosterBody?.agents) && rosterBody.agents.length > 0) {
+            const byId = new Map<string, MessageLinkAgent>()
+            for (const agent of [...knownAgents, ...rosterBody.agents]) {
+              if (agent?.id) byId.set(agent.id, agent)
+            }
+            agents = [...byId.values()]
+          }
+        }
+      } catch (err) {
+        if (signal?.aborted) throw err
+      }
+    }
+    const filter = resolveMessageLinkFilter(event, agents, humanId)
+    if (!filter.length) return { status: 'error', ref: parsed.canonical, error: 'conversation unavailable' }
+    return { status: 'ready', ref: parsed.canonical, homeMessage: String(event.id), filter }
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return { status: 'error', ref: parsed.canonical, error: error instanceof Error ? error.message : String(error) }
+  }
+}
 
 /**
  * Each mount is its own panel with its own state, so it gets its own shape id.
@@ -47,8 +193,9 @@ function standaloneChatShape(
   id: string,
   filter: ChatFilter,
   trafficMode: 'normal' | 'quiet' | 'chat' = 'normal',
+  homeMessage?: string,
 ): IndexEditorShape {
-  return {
+  const shape: IndexEditorShape & { meta?: Record<string, unknown> } = {
     id,
     type: 'fleet-chat',
     x: 0,
@@ -57,6 +204,8 @@ function standaloneChatShape(
     // identity. Both are written once they are known rather than guessed here.
     props: { w: 0, h: 0, filter, trafficMode, userId: '', deviceId: '' },
   }
+  if (homeMessage) shape.meta = { homeMessage }
+  return shape
 }
 
 type StandaloneChatProps = {
@@ -66,6 +215,8 @@ type StandaloneChatProps = {
   className?: string
   /** Distinguishes one panel's state from another's. See panelShapeId. */
   panelKey?: string
+  homeMessage?: string
+  initialMaximized?: boolean
   maximize?: PanelMaximizeControl
   senderDragCanvas?: FleetChatDragCanvas
   /** What this page does differently with a link in the chat. */
@@ -108,8 +259,15 @@ function describeTarget(target: EventTarget | null): string | undefined {
   return (label || `${target.tagName.toLowerCase()}${typeof target.className === 'string' && target.className ? '.' + target.className.trim().split(/\s+/)[0] : ''}`).slice(0, 60)
 }
 
-export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'trafficMode' | 'onFilterCommit'>) {
-  const [maximized, setMaximized] = useState(false)
+export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized'>) {
+  const initialMaximize = Boolean(props.initialMaximized ?? (props.homeMessage && isPhoneScreen()))
+  const [maximized, setMaximized] = useState(initialMaximize)
+  const autoMaximizedForRef = useRef<string | undefined>(initialMaximize ? props.homeMessage : undefined)
+  useEffect(() => {
+    if (!props.homeMessage || autoMaximizedForRef.current === props.homeMessage) return
+    autoMaximizedForRef.current = props.homeMessage
+    if (isPhoneScreen()) setMaximized(true)
+  }, [props.homeMessage])
   // On a phone the maximized chat keeps clear of the notch and home indicator,
   // and the voice HUD moves from over the composer to just below the header.
   // A phone by its screen, which the keyboard and rotation do not change, so
@@ -193,8 +351,19 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
 
   // The slot stays in the index layout so expanding its child never changes
   // the page's scroll range. The editor and its chat stay mounted in place.
+  // A message deep link gets its own persist key so an old scroll position on
+  // the regular index chat cannot override scrolling to `homeMessage`.
+  const panelKey = props.homeMessage ? `index:message:${props.homeMessage}` : 'index'
   return <div ref={slot} className={`index-top-chat${maximized ? ' index-chat-maximized' : ''}${phone ? ' index-chat-phone' : ''}`}>
-    <StandaloneChatPanel {...props} panelKey="index" links={indexChatLinks} maximize={{ maximized, toggle: () => setMaximized(value => !value) }} />
+    <StandaloneChatPanel
+      filter={props.filter}
+      trafficMode={props.trafficMode}
+      onFilterCommit={props.onFilterCommit}
+      homeMessage={props.homeMessage}
+      panelKey={panelKey}
+      links={indexChatLinks}
+      maximize={{ maximized, toggle: () => setMaximized(value => !value) }}
+    />
     {/* Inside the slot: a maximized chat hides everything on the index beside it. */}
     <IndexPreviewWindow />
   </div>
@@ -206,6 +375,7 @@ export function StandaloneChatPanel({
   onFilterCommit,
   className,
   panelKey = 'index',
+  homeMessage,
   maximize,
   senderDragCanvas,
   links,
@@ -219,7 +389,7 @@ export function StandaloneChatPanel({
   }, [onFilterCommit])
   // eslint-disable-next-line react-hooks/refs -- the editor callback reads the ref only on a later shape update
   const [editor] = useState(() => createIndexEditor(
-    [standaloneChatShape(panelShapeId(panelKey), filter, trafficMode)],
+    [standaloneChatShape(panelShapeId(panelKey), filter, trafficMode, homeMessage)],
     (_shape, update) => {
       if (!Object.prototype.hasOwnProperty.call(update.props ?? {}, 'filter')) return
       onFilterCommitRef.current?.(update.props?.filter as ChatFilter)
@@ -281,6 +451,12 @@ export function StandaloneChatPanel({
   useEffect(() => {
     editor.updateShape({ id: shapeId, props: { trafficMode } })
   }, [editor, shapeId, trafficMode])
+
+  useEffect(() => {
+    const current = (editor.getShape(shapeId) as { meta?: Record<string, unknown> } | undefined)?.meta
+    if (String(current?.homeMessage || '') === String(homeMessage || '')) return
+    editor.updateShape({ id: shapeId, meta: { ...current, homeMessage: homeMessage || undefined } })
+  }, [editor, shapeId, homeMessage])
 
   // Identity arrives after login and ownership checks in the chat read it off
   // the shape, so it is written when it lands rather than guessed at mount.

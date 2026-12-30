@@ -155,6 +155,9 @@ function TexOutlineView({ initial, ref, onClose }: {
   const [submitted, setSubmitted] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [pendingDiscard, setPendingDiscard] = useState<(() => void) | null>(null)
+  const [canJump, setCanJump] = useState(false)
+  const [activeSourceLine, setActiveSourceLine] = useState<number | null>(null)
+  const jumpModuleRef = useRef<typeof import('./shapes/FleetSourceEditorShape') | null>(null)
   useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }) }, [])
   useLayoutEffect(() => {
     const abort = new AbortController()
@@ -188,11 +191,87 @@ function TexOutlineView({ initial, ref, onClose }: {
   const reading = readOnly || !editing
   const dirty = Boolean(snapshot && !readOnly && editing && !submitted && draft !== snapshot.body)
   const project = snapshot?.meta.project || projectFromOutlineEndpoint(endpoint)
+  const path = snapshot?.meta.file ?? file
   const projectMacros = useProjectPreambleMacros(project)
   const macros = useMemo<KatexMacroMap>(
     () => ({ ...FALLBACK_TIP_MACROS, ...getActiveMacros(), ...projectMacros }),
     [projectMacros],
   )
+  useEffect(() => {
+    const mainEditor = (typeof window !== 'undefined'
+      ? (window as Window & { __tldraw_editor__?: any }).__tldraw_editor__
+      : undefined)
+    if (!mainEditor || !path) {
+      setCanJump(false)
+      setActiveSourceLine(null)
+      return
+    }
+    let cancelled = false
+    let disposeStore: (() => void) | undefined
+    let timer: number | undefined
+    let lastCameraKey = ''
+    void (jumpModuleRef.current ? Promise.resolve(jumpModuleRef.current) : import('./shapes/FleetSourceEditorShape'))
+      .then(async mod => {
+        if (cancelled) return
+        jumpModuleRef.current = mod
+        const mapped = await mod.canJumpCanvasToSourceLine(mainEditor, project, path)
+        if (cancelled) return
+        setCanJump(mapped)
+        if (!mapped) {
+          setActiveSourceLine(null)
+          return
+        }
+        const readActive = async () => {
+          const line = await mod.activeSourceLineForCanvas(mainEditor, project, path)
+          if (!cancelled) setActiveSourceLine(line)
+        }
+        void readActive()
+        const cameraOf = () => {
+          const cam = mainEditor.getCamera?.()
+          return cam ? `${Math.round(cam.x)},${Math.round(cam.y)},${Math.round(cam.z * 1000)}` : ''
+        }
+        lastCameraKey = cameraOf()
+        if (mainEditor.store?.listen) {
+          disposeStore = mainEditor.store.listen(() => {
+            const nextKey = cameraOf()
+            if (nextKey === lastCameraKey) return
+            lastCameraKey = nextKey
+            if (timer !== undefined) window.clearTimeout(timer)
+            timer = window.setTimeout(() => { void readActive() }, 180)
+          })
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCanJump(false)
+          setActiveSourceLine(null)
+        }
+      })
+    return () => {
+      cancelled = true
+      disposeStore?.()
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [project, path])
+
+  const jumpToCanvasLine = useMemo(() => {
+    if (!canJump) return undefined
+    return (sourceLine: number) => {
+      const mainEditor = (typeof window !== 'undefined'
+        ? (window as Window & { __tldraw_editor__?: any }).__tldraw_editor__
+        : undefined)
+      if (!mainEditor) return
+      const modPromise = jumpModuleRef.current ? Promise.resolve(jumpModuleRef.current) : import('./shapes/FleetSourceEditorShape')
+      void modPromise.then(async mod => {
+        jumpModuleRef.current = mod
+        const hit = await mod.jumpCanvasToSourceLine(mainEditor, project, path, sourceLine, {
+          recordDeparture: true,
+          flash: true,
+        })
+        if (hit) setActiveSourceLine(hit.line)
+      })
+    }
+  }, [canJump, project, path])
   useEffect(() => {
     if (!dirty && pendingDiscard) setPendingDiscard(null)
   }, [dirty, pendingDiscard])
@@ -240,7 +319,6 @@ function TexOutlineView({ initial, ref, onClose }: {
     finally { setBusy('') }
   }
 
-  const path = snapshot?.meta.file ?? file
   const showScope = Boolean(scope || (snapshot && snapshot.sections.length > 0))
   const showFooter = Boolean(loadError || pendingDiscard || (canEdit && editing))
 
@@ -302,7 +380,7 @@ function TexOutlineView({ initial, ref, onClose }: {
       )}
       <button type="button" aria-label="Close outline" onClick={close} disabled={!!busy}>×</button>
     </header>
-    {snapshot ? <TexOutlineEdit snapshot={snapshot} draft={draft} onChange={setDraft} onClose={close} reading={reading} macros={macros} readOnly={reading || busy === 'commit' || submitted} />
+    {snapshot ? <TexOutlineEdit snapshot={snapshot} draft={draft} onChange={setDraft} onClose={close} reading={reading} macros={macros} canJump={canJump} activeSourceLine={activeSourceLine} onJumpLine={jumpToCanvasLine} readOnly={reading || busy === 'commit' || submitted} />
       : <p role="status">{loadError || 'Loading outline…'}</p>}
     {snapshot && loadError && <p role="alert">{loadError}</p>}
     {report && snapshot && <Changes report={report} snapshot={snapshot} />}

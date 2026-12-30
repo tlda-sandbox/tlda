@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
-import { EditorState } from '@codemirror/state'
+import { EditorState, Text } from '@codemirror/state'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import {
@@ -294,4 +294,85 @@ test('TexOutlineView opens .tex read-first with preamble macros, guards Edit->Re
     panel.querySelector<HTMLButtonElement>('button[aria-label="Close outline"]')!.click()
   })
   assert.equal(dom.window.document.querySelector('.tex-outline-panel'), null)
+})
+
+test('outlineRowSourceLine, outlineRowLineForSourceLine, and jump/active decorations map accurately', async () => {
+  const {
+    buildOutlineDecorations,
+    outlineRowLineForSourceLine,
+    outlineRowSourceLine,
+  } = await import('../src/TexOutlineEdit.tsx')
+  const source = [
+    '\\section{Intro}',
+    'First sentence.',
+    'Second sentence.',
+    '\\section{Proof}',
+    'Detail.',
+  ].join('\n')
+  const body = [
+    '# Intro {#s1}',
+    '- First sentence. {#p1 .lead}',
+    '  | continued quote',
+    '- Second sentence. {#p2}',
+    '- Unmapped row',
+    '# Proof {#s2}',
+  ].join('\n')
+  const snapshot = {
+    body,
+    source,
+    spans: {
+      s1: [0, source.indexOf('\\section{Proof}')] as [number, number],
+      p1: [source.indexOf('First'), source.indexOf('Second')] as [number, number],
+      p2: [source.indexOf('Second'), source.indexOf('\\section{Proof}')] as [number, number],
+      s2: [source.indexOf('\\section{Proof}'), source.length] as [number, number],
+    },
+    sections: [],
+    meta: { project: 'demo', file: 'paper.tex', expectedRevision: null, section: null, depth: 3, lock: 'none' as const },
+    readOnly: false,
+  }
+  const doc = Text.of(body.split('\n'))
+
+  assert.equal(outlineRowSourceLine(snapshot, doc, 1), 1)
+  assert.equal(outlineRowSourceLine(snapshot, doc, 2), 2)
+  assert.equal(outlineRowSourceLine(snapshot, doc, 3), 2, 'continuation line maps to parent row')
+  assert.equal(outlineRowSourceLine(snapshot, doc, 4), 3)
+  assert.equal(outlineRowSourceLine(snapshot, doc, 5), null, 'row without id/span does not jump')
+  assert.equal(outlineRowSourceLine(snapshot, doc, 6), 4)
+
+  // Deepest/narrowest row wins when section and sentence spans overlap.
+  assert.equal(outlineRowLineForSourceLine(snapshot, doc, 2), 2)
+  assert.equal(outlineRowLineForSourceLine(snapshot, doc, 3), 4)
+  assert.equal(outlineRowLineForSourceLine(snapshot, doc, 4), 6)
+  assert.equal(outlineRowLineForSourceLine(snapshot, doc, 99), null)
+
+  const readJumpDecos = buildOutlineDecorations(doc, {
+    reading: true,
+    markdownInline: false,
+    jumpableIds: new Set(['s1', 'p1', 'p2', 's2']),
+    activeRowLineNumber: 2,
+  })
+  const linesWithClass = (decos: typeof readJumpDecos, cls: string) => {
+    const hits: number[] = []
+    decos.between(0, doc.length, (from, _to, deco) => {
+      const lineClass = deco.spec.class
+      if (typeof lineClass === 'string' && lineClass.split(' ').includes(cls)) hits.push(doc.lineAt(from).number)
+    })
+    return hits
+  }
+  assert.deepEqual(linesWithClass(readJumpDecos, 'tex-outline-jumpable'), [1, 2, 3, 4, 6])
+  assert.deepEqual(linesWithClass(readJumpDecos, 'tex-outline-active'), [2, 3])
+
+  const editDecos = buildOutlineDecorations(doc, {
+    reading: false,
+    markdownInline: false,
+    jumpableIds: new Set(['s1', 'p1', 'p2', 's2']),
+    activeRowLineNumber: 2,
+  })
+  assert.deepEqual(linesWithClass(editDecos, 'tex-outline-jumpable'), [], 'edit mode does not mark rows as click-to-jump')
+
+  const unmappedDecos = buildOutlineDecorations(doc, {
+    reading: true,
+    markdownInline: false,
+  })
+  assert.deepEqual(linesWithClass(unmappedDecos, 'tex-outline-jumpable'), [], 'unmapped files show no jumpable cursor')
 })

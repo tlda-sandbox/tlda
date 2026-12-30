@@ -283,6 +283,7 @@ import {
   SYNCTEX_MAX_Y,
   SYNCTEX_VIEWBOX_OFFSET,
   isUsableLookupEntry,
+  lookupSourceLine,
   parseLookupLineKey,
   sourceLineToEditorCanvas,
 } from '../synctexAnchor'
@@ -293,6 +294,8 @@ import { reviewPosition, reviewTarget, reviewing, sourceReview, stepReview, trac
   checkEditorProse, reviewFeedback, reviewMarks, dismissProse, proseResults, prosePaperRows, paperSuggestions } from './source-editor-review'
 import { deckFragmentsKey, hideSlide, hideSlideUnlessIntoViewer, showAnySlidePreview, showSlide, slideForSourceLine } from '../sourceSlideHover'
 import { cameraIsAppMade, cameraKeyOf } from '../appCameraMoves'
+import { beginJump } from '../canvasJump'
+import { recordPlaceDeparture } from '../placeStack'
 import { clearVoiceAccumulator, notifyAccumulatorCursorMoved, setVoiceAccumulator } from '../voice.mjs'
 import { getHudEditor, getMainEditor } from '../wm/editor-host-bridge'
 import { FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
@@ -847,18 +850,30 @@ function readerPositionKey(mainEditor: any): string {
   ])
 }
 
-function centerDocumentOnSourceLine(mainEditor: any, lookup: LookupData | null, file: string, line: number) {
+function centerDocumentOnSourceLine(
+  mainEditor: any,
+  lookup: LookupData | null,
+  file: string,
+  line: number,
+  recordDeparture = false,
+) {
   if (mainEditor?.getCameraOptions?.().isLocked) return null
   const entry = sourceLineToEditorCanvas(mainEditor, lookup, file, line)
   if (!mainEditor || !entry) return null
   const camera = mainEditor.getCamera?.() || { x: 0, y: 0, z: 1 }
   const viewport = mainEditor.getViewportScreenBounds?.()
   const viewportH = Number(viewport?.h ?? viewport?.height ?? window.innerHeight)
-  mainEditor.setCamera?.({
+  const nextCamera = {
     x: camera.x,
     y: -entry.canvasY + viewportH / (2 * camera.z),
     z: camera.z,
-  }, { animation: { duration: 0 } })
+  }
+  if (recordDeparture) {
+    recordPlaceDeparture(mainEditor)
+    beginJump(mainEditor).setCamera(nextCamera, { animation: { duration: 0 } })
+  } else {
+    mainEditor.setCamera?.(nextCamera, { animation: { duration: 0 } })
+  }
   return entry
 }
 
@@ -883,7 +898,15 @@ type HtmlCenteringEditor = {
 // to the nearest marked line.
 const HTML_LINE_SEARCH = 60
 
-function centerDocumentOnHtmlSourceLine(mainEditor: HtmlCenteringEditor | null | undefined, file: string, line: number, direction = 1, preferredShapeId?: string, followedSlide?: { current: string | null }) {
+function centerDocumentOnHtmlSourceLine(
+  mainEditor: HtmlCenteringEditor | null | undefined,
+  file: string,
+  line: number,
+  direction = 1,
+  preferredShapeId?: string,
+  followedSlide?: { current: string | null },
+  recordDeparture = false,
+) {
   if (!mainEditor || mainEditor.getCameraOptions?.().isLocked) return null
   const shapes = [...(mainEditor.getCurrentPageShapes?.() || [])]
   if (preferredShapeId) shapes.sort((a, b) => Number(b.id === preferredShapeId) - Number(a.id === preferredShapeId))
@@ -924,14 +947,258 @@ function centerDocumentOnHtmlSourceLine(mainEditor: HtmlCenteringEditor | null |
     if (followedSlide) followedSlide.current = key
     target?.postMessage({ type: 'tlda-slide-goto', indexh, indexv }, '*')
   }
-  mainEditor.setCamera?.({
+  const nextCamera = {
     x: horizontalDeck ? -positioned.canvasX + viewportW / (2 * camera.z) : camera.x,
     y: deck && positioned.slide
       ? -positioned.slide.canvasTop + 40 / camera.z
       : -positioned.canvasY + viewportH / (2 * camera.z),
     z: camera.z,
-  }, { animation: { duration: 0 } })
+  }
+  if (recordDeparture) {
+    recordPlaceDeparture(mainEditor as any)
+    beginJump(mainEditor as any).setCamera(nextCamera, { animation: { duration: 0 } })
+  } else {
+    mainEditor.setCamera?.(nextCamera, { animation: { duration: 0 } })
+  }
   return positioned
+}
+
+const outlineFlashSessions = new WeakMap<object, string>()
+
+function pdfSpansToCanvasMarkForEditor(
+  mainEditor: SourceCursorEditor | null | undefined,
+  spans: SourceCursorPdfSpan[],
+  sourceLine: number,
+): SourceCursorLaserMark | null {
+  if (!mainEditor) return null
+  const strokes: SourceCursorLaserMark['strokes'] = []
+  const pageShapes = (mainEditor.getCurrentPageShapes?.() || [])
+    .filter((s) => s?.type === 'svg-page' && typeof s?.props?.pageIndex === 'number')
+  for (const span of spans) {
+    const pageShape = pageShapes.find((s) => Number(s.props?.pageIndex) + 1 === span.page)
+    if (!pageShape) continue
+    const bounds = mainEditor.getShapePageBounds?.(pageShape.id)
+    const pageX = boundsValue(bounds, 'x')
+    const pageY = boundsValue(bounds, 'y')
+    const pageW = boundsValue(bounds, 'w')
+    const pageH = boundsValue(bounds, 'h')
+    if (!pageW || !pageH) continue
+    const scaleX = pageW / PDF_WIDTH
+    const scaleY = pageH / PDF_HEIGHT
+    const x1 = pageX + (span.xStart + SYNCTEX_VIEWBOX_OFFSET) * scaleX
+    const x2Raw = pageX + (span.xEnd + SYNCTEX_VIEWBOX_OFFSET) * scaleX
+    const minW = 8 * scaleX
+    const x2 = Math.abs(x2Raw - x1) < minW ? x1 + minW : x2Raw
+    const y = pageY + (span.y + SYNCTEX_VIEWBOX_OFFSET) * scaleY + 4 * scaleY
+    strokes.push({ x1, x2, y1: y, y2: y })
+  }
+  return strokes.length === 0 ? null : { strokes, line: sourceLine }
+}
+
+function htmlElementsToCanvasMarkForFile(sourceFile: string, sourceLine: number): SourceCursorLaserMark | null {
+  const strokes: SourceCursorLaserMark['strokes'] = []
+  for (const { shape } of htmlPagesShowingFile(sourceFile)) {
+    const box = htmlRenderedElementForSourceLine(shape, sourceFile, sourceLine)
+    if (!box) continue
+    const pad = 3
+    const x1 = box.x - pad, y1 = box.y - pad, x2 = box.x + box.w + pad, y2 = box.y + box.h + pad
+    strokes.push({ x1, y1, x2, y2: y1, start: true }, { x1: x2, y1, x2, y2 }, { x1: x2, y1: y2, x2: x1, y2 }, { x1, y1: y2, x2: x1, y2: y1 })
+  }
+  return strokes.length ? { strokes, line: sourceLine } : null
+}
+
+async function fetchPdfCursorSpans(
+  projectName: string,
+  sourceFile: string,
+  sourceLine: number,
+  sourceColumn = 0,
+): Promise<SourceCursorPdfSpan[] | null> {
+  const res = await fetch(projectApiPath(projectName, '/source-cursor'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ file: sourceFile, line: sourceLine, column: sourceColumn }),
+  })
+  if (!res.ok) return null
+  const payload = await res.json()
+  return Array.isArray(payload?.pdfSpans) ? payload.pdfSpans : null
+}
+
+function flashOutlineCursorMark(mainEditor: SourceCursorEditor | null | undefined, mark: SourceCursorLaserMark | null) {
+  if (!mainEditor?.scribbles) return
+  const prev = outlineFlashSessions.get(mainEditor as object)
+  if (prev) {
+    outlineFlashSessions.delete(mainEditor as object)
+    try {
+      mainEditor.scribbles.clearSession?.(prev)
+      mainEditor.scribbles.tick?.(16)
+    } catch { /* ignore stale session */ }
+  }
+  if (!mark) return
+  const alpha = Math.min(readLaserAlpha() || 0.45, 0.55)
+  try {
+    const sessionId = mainEditor.scribbles.startSession({
+      selfConsume: true,
+      idleTimeoutMs: 1200,
+      fadeMode: 'grouped',
+      fadeEasing: 'ease-in',
+      fadeDurationMs: 900,
+    })
+    for (const points of cursorLaserPoints(mark.strokes)) {
+      const scribble = mainEditor.scribbles.addScribbleToSession(sessionId, {
+        color: 'laser', opacity: alpha, size: 6, taper: false, points,
+      })
+      mainEditor.scribbles.complete?.(scribble.id)
+    }
+    mainEditor.scribbles.tick?.(16)
+    mainEditor.scribbles.extendSession?.(sessionId)
+    outlineFlashSessions.set(mainEditor as object, sessionId)
+  } catch {
+    outlineFlashSessions.delete(mainEditor as object)
+  }
+}
+
+export type CanvasSourceJumpResult = {
+  kind: 'html' | 'synctex'
+  file: string
+  line: number
+  canvasX?: number
+  canvasY?: number
+  shapeId?: string
+}
+
+export function jumpCanvasToSourceLineWithLookup(
+  mainEditor: HtmlCenteringEditor | null | undefined,
+  file: string,
+  line: number,
+  options: {
+    lookup?: LookupData | null
+    preferredShapeId?: string
+    direction?: number
+    followedSlide?: { current: string | null }
+    recordDeparture?: boolean
+  } = {},
+): CanvasSourceJumpResult | null {
+  if (!mainEditor || !file || !Number.isFinite(line) || line < 1) return null
+  const htmlHit = centerDocumentOnHtmlSourceLine(
+    mainEditor,
+    file,
+    line,
+    options.direction ?? 1,
+    options.preferredShapeId,
+    options.followedSlide,
+    options.recordDeparture ?? false,
+  )
+  if (htmlHit && htmlHit.anchored) {
+    return {
+      kind: 'html',
+      file: htmlHit.file,
+      line: htmlHit.line,
+      canvasX: htmlHit.canvasX,
+      canvasY: htmlHit.canvasY,
+      shapeId: htmlHit.shapeId,
+    }
+  }
+  const pdfHit = centerDocumentOnSourceLine(
+    mainEditor,
+    options.lookup ?? null,
+    file,
+    line,
+    options.recordDeparture ?? false,
+  )
+  if (pdfHit) {
+    return {
+      kind: 'synctex',
+      file: pdfHit.file,
+      line: pdfHit.line,
+      canvasX: pdfHit.canvasX,
+      canvasY: pdfHit.canvasY,
+    }
+  }
+  return null
+}
+
+export async function canJumpCanvasToSourceLine(
+  mainEditor: HtmlCenteringEditor | null | undefined,
+  projectName: string | null | undefined,
+  file: string,
+): Promise<boolean> {
+  if (!mainEditor || !file) return false
+  const shapes = mainEditor.getCurrentPageShapes?.() || []
+  if (htmlShapeForSourceFile(shapes, file) || htmlPagesShowingFile(file).length > 0) return true
+  if (!projectName || !shapes.some(shape => shape?.type === 'svg-page')) return false
+  const lookup = await loadLookup(projectName)
+  return lookupSourceLine(lookup, file, 1) !== null
+}
+
+export async function jumpCanvasToSourceLine(
+  mainEditor: (HtmlCenteringEditor & SourceCursorEditor) | null | undefined,
+  projectName: string | null | undefined,
+  file: string,
+  line: number,
+  options: {
+    lookup?: LookupData | null
+    preferredShapeId?: string
+    direction?: number
+    followedSlide?: { current: string | null }
+    recordDeparture?: boolean
+    flash?: boolean
+  } = {},
+): Promise<CanvasSourceJumpResult | null> {
+  if (!mainEditor || !file || !Number.isFinite(line) || line < 1) return null
+  const preferredShapeId = options.preferredShapeId ?? htmlSourceAnchorForViewport(mainEditor)?.shapeId
+  let hit = jumpCanvasToSourceLineWithLookup(mainEditor, file, line, {
+    lookup: options.lookup ?? null,
+    preferredShapeId,
+    direction: options.direction,
+    followedSlide: options.followedSlide,
+    recordDeparture: options.recordDeparture,
+  })
+  if (!hit && options.lookup === undefined && projectName) {
+    const shapes = mainEditor.getCurrentPageShapes?.() || []
+    if (shapes.some(shape => shape?.type === 'svg-page')) {
+      const lookup = await loadLookup(projectName)
+      if (lookup) {
+        hit = jumpCanvasToSourceLineWithLookup(mainEditor, file, line, {
+          lookup,
+          preferredShapeId,
+          direction: options.direction,
+          followedSlide: options.followedSlide,
+          recordDeparture: options.recordDeparture,
+        })
+      }
+    }
+  }
+  if (hit && options.flash) {
+    if (hit.kind === 'html') {
+      flashOutlineCursorMark(mainEditor, htmlElementsToCanvasMarkForFile(file, hit.line))
+    } else if (projectName) {
+      void fetchPdfCursorSpans(projectName, file, hit.line, 0)
+        .then(spans => {
+          if (spans) flashOutlineCursorMark(mainEditor, pdfSpansToCanvasMarkForEditor(mainEditor, spans, hit.line))
+        })
+        .catch(() => {})
+    }
+  }
+  return hit
+}
+
+export async function activeSourceLineForCanvas(
+  mainEditor: HtmlCenteringEditor | null | undefined,
+  projectName: string | null | undefined,
+  file: string,
+): Promise<number | null> {
+  if (!mainEditor || !file) return null
+  const wanted = normalizeFile(file)
+  const htmlAnchor = htmlSourceAnchorForViewport(mainEditor)
+  if (htmlAnchor?.anchored && htmlAnchor.line != null && normalizeFile(htmlAnchor.file) === wanted) {
+    return htmlAnchor.line
+  }
+  const shapes = mainEditor.getCurrentPageShapes?.() || []
+  if (!projectName || !shapes.some(shape => shape?.type === 'svg-page')) return null
+  const lookup = await loadLookup(projectName)
+  const texAnchor = sourceAnchorForViewport(mainEditor, lookup)
+  if (texAnchor?.anchored && normalizeFile(texAnchor.file) === wanted) return texAnchor.line
+  return null
 }
 
 type SourceCursorLaserMark = {
@@ -1294,63 +1561,18 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     return () => { cancelled = true }
   }, [doc?.projectName])
 
-  const pdfSpansToCanvasMark = (spans: SourceCursorPdfSpan[], sourceLine: number): SourceCursorLaserMark | null => {
-    const mainEditor = sourceCursorEditor(editor)
-    const strokes: SourceCursorLaserMark['strokes'] = []
-    const pageShapes = (mainEditor?.getCurrentPageShapes?.() || [])
-      .filter((s) => s?.type === 'svg-page' && typeof s?.props?.pageIndex === 'number')
-    for (const span of spans) {
-      const pageShape = pageShapes.find((s) => Number(s.props?.pageIndex) + 1 === span.page)
-      if (!pageShape) continue
-      const bounds = mainEditor.getShapePageBounds?.(pageShape.id)
-      const pageX = boundsValue(bounds, 'x')
-      const pageY = boundsValue(bounds, 'y')
-      const pageW = boundsValue(bounds, 'w')
-      const pageH = boundsValue(bounds, 'h')
-      if (!pageW || !pageH) continue
-      const scaleX = pageW / PDF_WIDTH
-      const scaleY = pageH / PDF_HEIGHT
-      const x1 = pageX + (span.xStart + SYNCTEX_VIEWBOX_OFFSET) * scaleX
-      const x2Raw = pageX + (span.xEnd + SYNCTEX_VIEWBOX_OFFSET) * scaleX
-      const minW = 8 * scaleX
-      const x2 = Math.abs(x2Raw - x1) < minW ? x1 + minW : x2Raw
-      const y = pageY + (span.y + SYNCTEX_VIEWBOX_OFFSET) * scaleY + 4 * scaleY
-      strokes.push({
-        x1,
-        x2,
-        y1: y,
-        y2: y,
-      })
-    }
-    if (strokes.length === 0) return null
-    return { strokes, line: sourceLine }
-  }
+  const pdfSpansToCanvasMark = (spans: SourceCursorPdfSpan[], sourceLine: number): SourceCursorLaserMark | null =>
+    pdfSpansToCanvasMarkForEditor(sourceCursorEditor(editor), spans, sourceLine)
 
   // An outline around the rendered element each page shows for the line.
-  const htmlElementsToCanvasMark = (sourceFile: string, sourceLine: number): SourceCursorLaserMark | null => {
-    const strokes: SourceCursorLaserMark['strokes'] = []
-    for (const { shape } of htmlPagesShowingFile(sourceFile)) {
-      const box = htmlRenderedElementForSourceLine(shape, sourceFile, sourceLine)
-      if (!box) continue
-      const pad = 3
-      const x1 = box.x - pad, y1 = box.y - pad, x2 = box.x + box.w + pad, y2 = box.y + box.h + pad
-      strokes.push({ x1, y1, x2, y2: y1, start: true }, { x1: x2, y1, x2, y2 }, { x1: x2, y1: y2, x2: x1, y2 }, { x1, y1: y2, x2: x1, y2: y1 })
-    }
-    return strokes.length ? { strokes, line: sourceLine } : null
-  }
+  const htmlElementsToCanvasMark = (sourceFile: string, sourceLine: number): SourceCursorLaserMark | null =>
+    htmlElementsToCanvasMarkForFile(sourceFile, sourceLine)
 
   const computeCursorLaserMark = async (sourceFile: string, sourceLine: number, sourceColumn: number, seq: number) => {
     if (!doc?.projectName) return null
-    const res = await fetch(projectApiPath(doc.projectName, '/source-cursor'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ file: sourceFile, line: sourceLine, column: sourceColumn }),
-    })
-    if (seq !== cursorLaserSeqRef.current) return null
-    if (!res.ok) return null
-    const payload = await res.json()
-    if (!Array.isArray(payload?.pdfSpans)) return null
-    return pdfSpansToCanvasMark(payload.pdfSpans, sourceLine)
+    const spans = await fetchPdfCursorSpans(doc.projectName, sourceFile, sourceLine, sourceColumn)
+    if (seq !== cursorLaserSeqRef.current || !spans) return null
+    return pdfSpansToCanvasMark(spans, sourceLine)
   }
 
   const clearCursorLaser = () => {
@@ -2909,9 +3131,11 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       : (window as Window & { __tldraw_editor__?: HtmlCenteringEditor }).__tldraw_editor__
     if (!mainEditor) return
     const originatingShapeId = htmlSourceAnchorForViewport(mainEditor)?.shapeId || trackedAnchorRef.current.shapeId
-    if (!centerDocumentOnHtmlSourceLine(mainEditor, file, lineNumber, 1, originatingShapeId, { current: null })) {
-      centerDocumentOnSourceLine(mainEditor, lookupRef.current, file, lineNumber)
-    }
+    jumpCanvasToSourceLineWithLookup(mainEditor, file, lineNumber, {
+      lookup: lookupRef.current,
+      preferredShapeId: originatingShapeId,
+      followedSlide: { current: null },
+    })
   }, [file])
 
   useEffect(() => {

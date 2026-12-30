@@ -110,3 +110,62 @@ test('the index settings menu is the workspace settings panel, at full strength'
   assert.equal(await drawer.locator('.prefs-tab').evaluate(el => getComputedStyle(el).opacity), '1', 'the settings are not ghosted')
   assert.equal(await drawer.locator('.search-input').count(), 1, 'the workspace panel\'s own search box')
 })
+
+test('same-tab return to / restores expandedBooks and expandedParts while fresh tabs start folded', async t => {
+  const partBook = {
+    owner: 'course-book', manifestRev: 'a'.repeat(40), title: 'Course Book', primary: true,
+    members: [
+      { item: 'index.qmd', name: 'course-book', title: 'Index', level: 'chapter', state: 'linked' },
+      { item: 'part-one.qmd', name: 'part-one', title: 'Part One', level: 'part', state: 'linked' },
+      { item: 'chapters/one.qmd', name: 'chapter-one', title: 'Chapter One', level: 'chapter', state: 'linked' },
+      { item: 'chapters/two.qmd', name: 'chapter-two', title: 'Chapter Two', level: 'chapter', state: 'linked' },
+    ],
+  }
+  const partDocs = Object.fromEntries(['course-book', 'part-one', 'chapter-one', 'chapter-two'].map(name => [name, doc(name)]))
+  const partProjects = Object.keys(partDocs).map(name => ({ name }))
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const openWithPartBook = async () => {
+    const context = await browser.newContext({ viewport: { width: 1180, height: 820 } })
+    t.after(() => context.close())
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    const endpoint = { http: site, ws: 'ws://index.test' }
+    const cfg = { name: 'index-control', store: endpoint, database: endpoint, licenseKey: '', pages: 'store', basePath: '/' }
+    const html = (await readFile(join(dist, 'index.html'), 'utf8')).replace(/window\.__TLDA_CONFIG__=\{[^\n]*?<\/script>/,
+      'window.__TLDA_CONFIG__=' + JSON.stringify(cfg) + '</script>')
+    await page.routeWebSocket('**/*', ws => ws.close())
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url())
+      if (url.origin !== site) return route.abort()
+      const path = url.pathname
+      if (path === '/') return route.fulfill({ contentType: 'text/html', body: html })
+      if (path === '/docs/manifest.json') return route.fulfill({ json: { documents: partDocs } })
+      if (path === '/api/projects/book-collections') return route.fulfill({ json: { collections: [partBook], errors: [] } })
+      if (path === '/api/projects') return route.fulfill({ json: { projects: partProjects } })
+      if (path === '/api/projects/archived') return route.fulfill({ json: { projects: [] } })
+      const asset = resolve(dist, '.' + path)
+      if (asset.startsWith(dist + sep) && (path.startsWith('/assets/') || path === '/tlda-mark.svg')) return route.fulfill({ path: asset })
+      return route.fulfill({ json: {} })
+    })
+    await page.goto(site + '/')
+    await page.locator('.book-container-row').first().waitFor()
+    return page
+  }
+
+  const page = await openWithPartBook()
+  assert.equal(await chapters(page), 0, 'fresh tab starts with book folded')
+  await page.getByRole('button', { name: 'Unfold chapters' }).click()
+  assert.equal(await chapters(page), 2, 'intro + folded part header visible')
+  await page.getByRole('button', { name: 'Unfold Part One' }).click()
+  assert.equal(await chapters(page), 4, 'part children visible after unfolding')
+
+  // Simulate returning to `/` in the same tab.
+  await page.goto(site + '/')
+  await page.locator('.book-container-row').first().waitFor()
+  assert.equal(await chapters(page), 4, 'same-tab return restores both book and part fold state')
+
+  // A fresh tab has empty sessionStorage and still starts folded.
+  const fresh = await openWithPartBook()
+  assert.equal(await chapters(fresh), 0, 'fresh tab still opens folded')
+})

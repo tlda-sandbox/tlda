@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
-import { Compartment, EditorState, StateField, type Range, type Text } from '@codemirror/state'
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import { Compartment, EditorState, Prec, StateField, type Range, type Text } from '@codemirror/state'
 import { foldGutter, foldKeymap, foldService } from '@codemirror/language'
 import { markdownLanguage } from '@codemirror/lang-markdown'
 import { Decoration, EditorView, hoverTooltip, keymap, WidgetType, type DecorationSet } from '@codemirror/view'
@@ -93,6 +93,58 @@ function insideAnySpan(from: number, to: number, spans: readonly OutlineMathSpan
   return spans.some(span => from >= span.from && to <= span.to)
 }
 
+function outlineRowId(doc: Text, lineNumber: number): string | null {
+  let line = doc.line(Math.max(1, Math.min(lineNumber, doc.lines)))
+  while (line.number > 1 && /^ +\| /.test(line.text)) line = doc.line(line.number - 1)
+  return token.exec(line.text)?.[1] ?? null
+}
+
+function sourceLineFromOffset(source: string, offset: number): number {
+  const limit = Math.max(0, Math.min(offset, source.length))
+  let line = 1
+  for (let i = 0; i < limit; i++) {
+    if (source.charCodeAt(i) === 10) line++
+  }
+  return line
+}
+
+function sourceLineBounds(source: string, span: [number, number]): [number, number] {
+  const startLine = sourceLineFromOffset(source, span[0])
+  const endOffset = Math.max(span[0], span[1] > span[0] ? span[1] - 1 : span[0])
+  const endLine = sourceLineFromOffset(source, endOffset)
+  return [startLine, endLine]
+}
+
+export function outlineRowSourceLine(snapshot: TexOutlineSnapshot, doc: Text, lineNumber: number): number | null {
+  const id = outlineRowId(doc, lineNumber)
+  if (!id || !Object.hasOwn(snapshot.spans, id)) return null
+  const span = snapshot.spans[id]
+  if (!span || !Number.isFinite(span[0]) || span[0] < 0) return null
+  return sourceLineFromOffset(snapshot.source, span[0])
+}
+
+export function outlineRowLineForSourceLine(
+  snapshot: TexOutlineSnapshot,
+  doc: Text,
+  sourceLine: number | null | undefined,
+): number | null {
+  if (sourceLine == null || !Number.isFinite(sourceLine) || sourceLine < 1) return null
+  let best: { lineNumber: number; spanSize: number } | null = null
+  for (let i = 1; i <= doc.lines; i++) {
+    const line = doc.line(i)
+    if (!line.text.trim() || /^ +\| /.test(line.text)) continue
+    const id = token.exec(line.text)?.[1]
+    if (!id || !Object.hasOwn(snapshot.spans, id)) continue
+    const span = snapshot.spans[id]
+    if (!span || !Number.isFinite(span[0]) || !Number.isFinite(span[1])) continue
+    const [startLine, endLine] = sourceLineBounds(snapshot.source, span)
+    if (sourceLine < startLine || sourceLine > endLine) continue
+    const spanSize = Math.max(0, span[1] - span[0])
+    if (!best || spanSize < best.spanSize) best = { lineNumber: i, spanSize }
+  }
+  return best?.lineNumber ?? null
+}
+
 /**
  * Build all outline visual decorations (row classes, hanging indents, hidden
  * heading markers & `{#...}` anchors, KaTeX math widgets, and Markdown inline
@@ -105,9 +157,11 @@ export function buildOutlineDecorations(
     reading: boolean
     markdownInline: boolean
     macros?: KatexMacroMap
+    jumpableIds?: ReadonlySet<string>
+    activeRowLineNumber?: number | null
   },
 ): DecorationSet {
-  const { reading, markdownInline, macros = {} } = options
+  const { reading, markdownInline, macros = {}, jumpableIds, activeRowLineNumber = null } = options
   const decos: Range<Decoration>[] = []
   const body = doc.toString()
 
@@ -140,24 +194,49 @@ export function buildOutlineDecorations(
     }
   }
 
+  let prevRowJumpable = false
+  let prevRowActive = false
   for (let i = 1; i <= doc.lines; i++) {
     const line = doc.line(i)
     const { text } = line
-    if (!text.trim()) continue
-    if (/^ +\| /.test(text)) {
-      decos.push(Decoration.line({ attributes: hang(text.indexOf('|') + 2) }).range(line.from))
+    if (!text.trim()) {
+      prevRowJumpable = false
+      prevRowActive = false
       continue
     }
-    if (/^<!-- end #\w+ -->$/.test(text)) continue
+    if (/^ +\| /.test(text)) {
+      const contClasses = [
+        prevRowJumpable ? 'tex-outline-jumpable' : '',
+        prevRowActive ? 'tex-outline-active' : '',
+      ].filter(Boolean).join(' ')
+      decos.push(Decoration.line({
+        ...(contClasses ? { class: contClasses } : {}),
+        attributes: hang(text.indexOf('|') + 2),
+      }).range(line.from))
+      continue
+    }
+    if (/^<!-- end #\w+ -->$/.test(text)) {
+      prevRowJumpable = false
+      prevRowActive = false
+      continue
+    }
     const row = /^( *)(#{1,4}|-) /.exec(text)
-    if (!row) continue
+    if (!row) {
+      prevRowJumpable = false
+      prevRowActive = false
+      continue
+    }
     const heading = row[2] !== '-'
     const level = heading ? row[2].length : 5 + row[1].length / 2
     const id = token.exec(text)
     const lead = id?.[0].includes(' .lead')
     const cls = heading ? 'heading tex-outline-h' + level : level === 5 ? lead ? 'lead' : 'handle' : 'child'
+    const isJumpable = Boolean(reading && id && jumpableIds?.has(id[1]))
+    const isActive = activeRowLineNumber === i
+    prevRowJumpable = isJumpable
+    prevRowActive = isActive
     decos.push(Decoration.line({
-      class: 'tex-outline-' + cls,
+      class: 'tex-outline-' + cls + (isJumpable ? ' tex-outline-jumpable' : '') + (isActive ? ' tex-outline-active' : ''),
       attributes: hang(reading && heading ? 0 : row[0].length),
     }).range(line.from))
     if (reading && heading) {
@@ -177,10 +256,16 @@ export function buildOutlineDecorations(
   return Decoration.set(decos, true)
 }
 
-function makeVisualExtension(reading: boolean, markdownInline: boolean, macros: KatexMacroMap) {
+function makeVisualExtension(
+  reading: boolean,
+  markdownInline: boolean,
+  macros: KatexMacroMap,
+  jumpableIds?: ReadonlySet<string>,
+  activeRowLineNumber?: number | null,
+) {
   const visualField = StateField.define<DecorationSet>({
-    create: state => buildOutlineDecorations(state.doc, { reading, markdownInline, macros }),
-    update: (decos, tr) => (tr.docChanged ? buildOutlineDecorations(tr.newDoc, { reading, markdownInline, macros }) : decos),
+    create: state => buildOutlineDecorations(state.doc, { reading, markdownInline, macros, jumpableIds, activeRowLineNumber }),
+    update: (decos, tr) => (tr.docChanged ? buildOutlineDecorations(tr.newDoc, { reading, markdownInline, macros, jumpableIds, activeRowLineNumber }) : decos),
     provide: field => EditorView.decorations.from(field),
   })
   return [
@@ -209,6 +294,9 @@ export function TexOutlineEdit({
   readOnly,
   reading = !!snapshot.readOnly,
   macros,
+  canJump = false,
+  activeSourceLine = null,
+  onJumpLine,
   onClose,
 }: {
   snapshot: TexOutlineSnapshot
@@ -217,6 +305,9 @@ export function TexOutlineEdit({
   readOnly: boolean
   reading?: boolean
   macros?: KatexMacroMap
+  canJump?: boolean
+  activeSourceLine?: number | null
+  onJumpLine?: (sourceLine: number) => void
   onClose: () => void
 }) {
   const host = useRef<HTMLDivElement>(null)
@@ -225,8 +316,19 @@ export function TexOutlineEdit({
   const visuals = useRef(new Compartment())
   const body = useRef(draft)
   body.current = draft
+  const readingRef = useRef(reading)
+  readingRef.current = reading
+  const canJumpRef = useRef(canJump)
+  canJumpRef.current = canJump
+  const onJumpLineRef = useRef(onJumpLine)
+  onJumpLineRef.current = onJumpLine
+  const pointerDownRef = useRef<{ id: number; x: number; y: number } | null>(null)
   const useVim = useSyncExternalStore(subscribeVimMode, getVimMode)
   const markdownInline = /\.(q?md)$/i.test(snapshot.meta.file)
+  const jumpableIds = useMemo(
+    () => (canJump ? new Set(Object.keys(snapshot.spans)) : undefined),
+    [canJump, snapshot.spans],
+  )
 
   useLayoutEffect(() => {
     const foldIndex = StateField.define({
@@ -245,6 +347,47 @@ export function TexOutlineEdit({
         foldService.of((state, from) => state.field(foldIndex).get(from) ?? null),
         foldGutter({ openText: '▾', closedText: '▸' }),
         keymap.of(foldKeymap),
+        Prec.high(keymap.of([{
+          key: 'Enter',
+          run: v => {
+            if (!readingRef.current || !canJumpRef.current || !onJumpLineRef.current) return false
+            const lineNum = v.state.doc.lineAt(v.state.selection.main.head).number
+            const sourceLine = outlineRowSourceLine(snapshot, v.state.doc, lineNum)
+            if (sourceLine == null) return false
+            onJumpLineRef.current(sourceLine)
+            return true
+          },
+        }])),
+        EditorView.domEventHandlers({
+          pointerdown(e) {
+            const target = e.target as Element | null
+            if (!e.isPrimary || e.button !== 0 || target?.closest('.cm-foldGutter, .cm-foldPlaceholder')) {
+              pointerDownRef.current = null
+              return false
+            }
+            pointerDownRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
+            return false
+          },
+          pointerup(e, v) {
+            const down = pointerDownRef.current
+            pointerDownRef.current = null
+            if (!down || down.id !== e.pointerId) return false
+            if (!canJumpRef.current || !onJumpLineRef.current) return false
+            if (!readingRef.current && !(e.metaKey || e.ctrlKey)) return false
+            const target = e.target as Element | null
+            if (target?.closest('.cm-foldGutter, .cm-foldPlaceholder')) return false
+            if (!target?.closest('.cm-line')) return false
+            if (Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 6) return false
+            const domSel = v.root instanceof Document ? v.root.getSelection() : window.getSelection()
+            if ((domSel && !domSel.isCollapsed) || !v.state.selection.main.empty) return false
+            const pos = v.posAtCoords({ x: e.clientX, y: e.clientY })
+            if (pos == null) return false
+            const sourceLine = outlineRowSourceLine(snapshot, v.state.doc, v.state.doc.lineAt(pos).number)
+            if (sourceLine == null) return false
+            onJumpLineRef.current(sourceLine)
+            return false
+          },
+        }),
         hoverTooltip((v, pos) => {
           let line = v.state.doc.lineAt(pos)
           while (line.number > 1 && /^ +\| /.test(line.text)) line = v.state.doc.line(line.number - 1)
@@ -277,10 +420,13 @@ export function TexOutlineEdit({
   }, [readOnly, snapshot, useVim])
 
   useLayoutEffect(() => {
-    view.current?.dispatch({
-      effects: visuals.current.reconfigure(makeVisualExtension(reading, markdownInline, macros ?? {})),
+    const v = view.current
+    if (!v) return
+    const activeRowLineNumber = outlineRowLineForSourceLine(snapshot, v.state.doc, activeSourceLine)
+    v.dispatch({
+      effects: visuals.current.reconfigure(makeVisualExtension(reading, markdownInline, macros ?? {}, jumpableIds, activeRowLineNumber)),
     })
-  }, [reading, markdownInline, macros, snapshot, useVim])
+  }, [reading, markdownInline, macros, jumpableIds, activeSourceLine, snapshot, useVim])
 
   useLayoutEffect(() => {
     const v = view.current

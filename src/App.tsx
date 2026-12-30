@@ -27,7 +27,7 @@ import { useIndexTags } from './IndexTags'
 import type { IndexTags } from './paperIndexModel'
 import { subscribeChatArrivals } from './fleet/chat-subscription.mjs'
 import { convertChatEvent } from './fleet/convert-chat-event.mjs'
-import { sendViewingContext, subscribe as subscribeFleet } from './fleet/fleet-data.mjs'
+import { getHumanId, sendViewingContext, subscribe as subscribeFleet } from './fleet/fleet-data.mjs'
 import { inboxDmLabel } from './fleet/inbox-threads'
 import { openOutlineFromLocation } from './outlineLink'
 import { currentProjectName, urlWithRenamedProject } from './projectRename'
@@ -59,7 +59,12 @@ import {
 import { PrettyName } from './shapes/PrettyName'
 import { FleetAgentHoverHost, useFleetAgentHoverActions } from './shapes/FleetAgentHoverCard'
 // @ts-ignore — vanilla JS module
-import { IndexChatPanel } from './fleet/StandaloneChatPanel'
+import {
+  IndexChatPanel,
+  parseMessageLinkParam,
+  resolveMessageDeepLink,
+  type MessageDeepLinkState,
+} from './fleet/StandaloneChatPanel'
 import { PrefsTab } from './panels/PrefsTab'
 import { WorkspaceIdentitySettings } from './workspace/WorkspaceIdentitySettings'
 import { getPref, subscribePref } from './preferences'
@@ -181,6 +186,7 @@ type State =
     initialBookCollectionErrors?: BookCollectionError[]
     initialBookCollectionsError?: string | null
     initialArchivedKeys?: string[]
+    initialMessageLink?: MessageDeepLinkState | null
   }
   | { phase: 'svg'; document: SvgDoc; roomId: string }
   | { phase: 'book'; bookName: string; members: BookMember[]; collection?: DerivedCollectionMember[]; manifestRev?: string }
@@ -236,6 +242,70 @@ function parseInitialCamera(): { x: number; y: number; z: number; page?: string;
 function openInitialPaperItemWhenNamed(editor: Editor | null, projectName: string) {
   if (!editor || !new URLSearchParams(window.location.search).get('item')) return
   void import('./shapes/fleet-chat-markdown-open').then(({ openInitialPaperItem }) => openInitialPaperItem(editor, projectName))
+}
+
+let initialMessageHandled = ''
+function openInitialMessageWhenNamed(editor: Editor | null) {
+  if (!editor) return
+  const raw = new URLSearchParams(window.location.search).get('message')
+  if (!raw || initialMessageHandled === window.location.href) return
+  initialMessageHandled = window.location.href
+  const showError = (message: string) => {
+    log.error('message-link', message)
+    void import('./document-pages/navigateToast').then(({ showNavigateToast }) => showNavigateToast(editor, 'shape:none' as import('tldraw').TLShapeId, message))
+  }
+  if (!parseMessageLinkParam(raw)) {
+    showError(`Could not open message "${raw}": invalid message reference.`)
+    return
+  }
+  void resolveMessageDeepLink(raw, ASSET_BASE, getHeldFleetAgents(), getHumanId()).then(async result => {
+    if (editor.isDisposed) return
+    if (result.status === 'error') {
+      showError(`Could not open message ${result.ref}: ${result.error}`)
+      return
+    }
+    const screen = { x: Math.round(Math.max(16, window.innerWidth / 2 - 180)), y: Math.round(Math.max(48, window.innerHeight * 0.15)) }
+    const [{ getHudEditor }, { createHudPanel }, { panelPreview }, { FLEET_TOOL_DIMS }, { createMiniChat }, { clientPointToPage }] = await Promise.all([
+      import('./wm/editor-host-bridge'),
+      import('./shapes/fleet-utils'),
+      import('./shapes/fleet-placement'),
+      import('./shapes/fleet-panel-registry'),
+      import('./shapes/MiniChatShape'),
+      import('./wm/viewport-coordinates'),
+    ])
+    if (editor.isDisposed) return
+    if (getHudEditor() === editor) {
+      const rect = panelPreview(editor, screen, FLEET_TOOL_DIMS['fleet-chat'])
+      createHudPanel(editor, 'fleet-chat', rect, { filter: result.filter }, { homeMessage: result.homeMessage })
+    } else {
+      await createMiniChat(editor, clientPointToPage(editor, screen), result.filter, result.homeMessage, { composer: true })
+    }
+  }).catch(error => {
+    if (!editor.isDisposed) showError(`Could not open message ${raw}: ${error instanceof Error ? error.message : String(error)}`)
+  })
+}
+
+const INDEX_EXPANDED_BOOKS_KEY = 'tlda:index-expanded-books'
+const INDEX_EXPANDED_PARTS_KEY = 'tlda:index-expanded-parts'
+
+function readSessionStringSet(key: string): Set<string> {
+  try {
+    const raw = window.sessionStorage.getItem(key)
+    if (!raw) return new Set()
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? new Set(parsed.filter((item): item is string => typeof item === 'string')) : new Set()
+  } catch {
+    return new Set()
+  }
+}
+
+function writeSessionStringSet(key: string, values: ReadonlySet<string>) {
+  try {
+    if (values.size === 0) window.sessionStorage.removeItem(key)
+    else window.sessionStorage.setItem(key, JSON.stringify([...values]))
+  } catch {
+    // Private mode or storage quota failures are non-fatal.
+  }
 }
 
 function DocumentApp() {
@@ -437,7 +507,8 @@ function DocumentApp() {
             setState({ phase: 'loading', message: `Loading ${name}...`, roomId })
             loadDocument(name, roomId, undefined, true)
           } else {
-            const [collectionsResult, archivedKeys] = await Promise.all([
+            const rawMessage = entry.searchParams.get('message')
+            const [collectionsResult, archivedKeys, initialMessageLink] = await Promise.all([
               fetchBookCollections().then(
                 data => ({ collections: data.collections, errors: data.errors, error: null as string | null }),
                 e => ({ collections: [] as BookCollection[], errors: [] as BookCollectionError[], error: e instanceof Error ? e.message : String(e) }),
@@ -446,6 +517,9 @@ function DocumentApp() {
                 .then(r => r.ok ? r.json() : { projects: [] })
                 .then(data => (data.projects || []).map((p: ArchivedProject) => p.name))
                 .catch(() => [] as string[]),
+              rawMessage
+                ? resolveMessageDeepLink(rawMessage, ASSET_BASE, getHeldFleetAgents(), getHumanId())
+                : Promise.resolve(null),
             ])
             if (cancelled) return
             if (launcher) window.history.replaceState(window.history.state, '', entry)
@@ -459,6 +533,7 @@ function DocumentApp() {
               initialBookCollectionErrors: collectionsResult.errors,
               initialBookCollectionsError: collectionsResult.error,
               initialArchivedKeys: archivedKeys,
+              initialMessageLink,
             })
           }
           return
@@ -781,9 +856,11 @@ function DocumentApp() {
             initialBookCollectionErrors={state.initialBookCollectionErrors}
             initialBookCollectionsError={state.initialBookCollectionsError}
             initialArchivedKeys={state.initialArchivedKeys}
+            initialMessageLink={state.initialMessageLink}
             onSelect={(key, config) => {
             const newUrl = new URL(window.location.href)
             newUrl.searchParams.set('project', key)
+            newUrl.searchParams.delete('message')
             // replaceState, not pushState: the address bar keeps naming the
             // document you are in, so ?project= links, bookmarks and agent probes
             // keep working — but choosing a document does not put an entry on
@@ -868,7 +945,7 @@ function DocumentApp() {
           <DocumentRadio />
           <ErrorBoundary>
             <WorkshopEffectsContext.Provider value={!isClassroomSurface() || classroomRole === 'instructor'}>
-              <DocumentWithLayers document={state.document} roomId={state.roomId} initialCamera={initialCamera} onEditorMount={editor => { attachAppRecordingEditor(editor); openPendingRoutedDocument(editor); openInitialPaperItemWhenNamed(editor, state.document.name) }} />
+              <DocumentWithLayers document={state.document} roomId={state.roomId} initialCamera={initialCamera} onEditorMount={editor => { attachAppRecordingEditor(editor); openPendingRoutedDocument(editor); openInitialPaperItemWhenNamed(editor, state.document.name); openInitialMessageWhenNamed(editor) }} />
             </WorkshopEffectsContext.Provider>
           </ErrorBoundary>
         </div>
@@ -1064,6 +1141,7 @@ function DocumentPicker({
   initialBookCollectionErrors,
   initialBookCollectionsError,
   initialArchivedKeys,
+  initialMessageLink,
   onSelect,
   onOpenBook,
 }: {
@@ -1073,6 +1151,7 @@ function DocumentPicker({
   initialBookCollectionErrors?: BookCollectionError[]
   initialBookCollectionsError?: string | null
   initialArchivedKeys?: string[]
+  initialMessageLink?: MessageDeepLinkState | null
   onSelect: (key: string, config: DocConfig) => void
   onOpenBook: (collection: BookCollection) => void
 }) {
@@ -1141,12 +1220,12 @@ function DocumentPicker({
   const [bookCollectionErrors, setBookCollectionErrors] = useState<BookCollectionError[]>(() => initialBookCollectionErrors || [])
   const [bookCollectionsError, setBookCollectionsError] = useState<string | null>(() => initialBookCollectionsError ?? null)
   const [bookItemErrors, setBookItemErrors] = useState<Record<string, string>>({})
-  // Every book starts folded, the primary one too: the index opens on the
-  // book's row and the projects below it, and the reader unfolds the chapters.
-  const [expandedBooks, setExpandedBooks] = useState<Set<string>>(() => new Set())
+  // Every book starts folded on a fresh tab; same-tab returns from a chapter
+  // restore the fold state kept in sessionStorage.
+  const [expandedBooks, setExpandedBooks] = useState<Set<string>>(() => readSessionStringSet(INDEX_EXPANDED_BOOKS_KEY))
   // Named parts inside a multi-part book also start folded until toggled or
   // auto-expanded by an active search / tag filter.
-  const [expandedParts, setExpandedParts] = useState<Set<string>>(() => new Set())
+  const [expandedParts, setExpandedParts] = useState<Set<string>>(() => readSessionStringSet(INDEX_EXPANDED_PARTS_KEY))
   useEffect(() => {
     let active = true
     let pending = false
@@ -1527,15 +1606,17 @@ function DocumentPicker({
     agentName: string | null
     filter: FleetChatFilter
   } | null>(null)
-  // Resolved once, when identity lands. Until then the chat carries no filter,
-  // which is nothing to show rather than a stand-in for it.
+  const messageLinkActive = Boolean(initialMessageLink)
+  const messageLinkFilter = initialMessageLink?.status === 'ready' ? initialMessageLink.filter : ([] as FleetChatFilter)
+  // Resolved once, when identity lands. Suppressed when a `?message=` deep
+  // link is active so we never override it (or its error) with an arbitrary agent.
   const [initialChatAgentId, setInitialChatAgentId] = useState<string | null>(null)
   useEffect(() => {
-    if (!identity.id) return
+    if (!identity.id || messageLinkActive) return
     let live = true
     void resolveInitialChatAgent(identity.id).then(id => { if (live) setInitialChatAgentId(id) })
     return () => { live = false }
-  }, [identity.id])
+  }, [identity.id, messageLinkActive])
   // Two memos rather than one, because `agentRows` rebuilds on every roster
   // refresh: this one returns a string, so its value stops changing once the
   // roster knows the agent, and the filter below is keyed on that string instead
@@ -1561,7 +1642,7 @@ function DocumentPicker({
   const selectedAgentName = selectedAgent?.exactName ?? null
   const chromeChatFilter = chromeChatOverride?.agentName === selectedAgentName
     ? chromeChatOverride.filter
-    : selectedAgentFilter || initialChatFilter
+    : selectedAgentFilter || (messageLinkActive ? messageLinkFilter : initialChatFilter)
   useEffect(() => {
     const controller = new AbortController()
     const requested = requestedHistoriesRef.current
@@ -1807,11 +1888,16 @@ function DocumentPicker({
       const next = new Set(prev)
       if (next.has(owner)) next.delete(owner)
       else next.add(owner)
+      writeSessionStringSet(INDEX_EXPANDED_BOOKS_KEY, next)
       return next
     })
   }
   const togglePart = (partKey: string) => {
-    setExpandedParts(prev => toggleBookPart(prev, partKey))
+    setExpandedParts(prev => {
+      const next = toggleBookPart(prev, partKey)
+      writeSessionStringSet(INDEX_EXPANDED_PARTS_KEY, next)
+      return next
+    })
   }
 
   const duplicateTitles = duplicateProjectTitles([
@@ -2130,9 +2216,15 @@ function DocumentPicker({
       {/* The real chat, in an index editor. It brings its own header, filter
           pane, composer and voice control — the hand-rolled versions that used
           to be here are gone with it. See src/fleet/StandaloneChatPanel.tsx. */}
+      {initialMessageLink?.status === 'error' && (
+        <div className="project-index-books-error" role="alert">
+          <span className="picker-error-hint">Could not open message {initialMessageLink.ref}: {initialMessageLink.error}</span>
+        </div>
+      )}
       <IndexChatPanel
         filter={chromeChatFilter}
-        trafficMode={defaultIndexTrafficMode}
+        trafficMode={messageLinkActive && !selectedAgentFilter ? 'normal' : defaultIndexTrafficMode}
+        homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}
         // A filter the panel hands back that is the one we just handed IT is our
         // own write coming home, not something the user edited — the panel writes
         // `filter` into its shape on every change, and the shape's update calls

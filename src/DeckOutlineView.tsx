@@ -702,6 +702,8 @@ export function DeckOutlineView({
     }
   }, [depth, editSession, sessionPristine, newSession])
   const draftEdited = Boolean(editSession) && !sessionPristine
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false)
+  const showDiscardConfirm = confirmingDiscard && draftEdited
   const changeDepth = useCallback((next: OutlineDepth) => {
     if (mode === 'edit' && editSession && !sessionPristine && next !== editSession.depth) {
       setNotice(`This draft is at depth ${editSession.depth}. Commit it or start over before changing depth.`)
@@ -748,8 +750,12 @@ export function DeckOutlineView({
         event.preventDefault()
         event.stopPropagation()
         dismissOutlineHover()
+        if (confirmingDiscard) {
+          setConfirmingDiscard(false)
+          return
+        }
         if (draftEdited) {
-          setNotice('The outline draft has edits. Commit it, or press Start over, before closing the outline.')
+          setConfirmingDiscard(true)
           return
         }
         onClose()
@@ -765,7 +771,7 @@ export function DeckOutlineView({
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [onClose, changeDepth, dismissOutlineHover, draftEdited])
+  }, [onClose, changeDepth, dismissOutlineHover, draftEdited, confirmingDiscard])
 
   // Ensure any live slide hover preview closes on unmount
   useEffect(
@@ -1581,7 +1587,10 @@ export function DeckOutlineView({
             aria-label="Return to slides"
             onClick={() => {
               dismissOutlineHover()
-              if (draftEdited && !window.confirm('Discard the edited outline draft and return to the slides?')) return
+              if (draftEdited) {
+                setConfirmingDiscard(true)
+                return
+              }
               onClose()
             }}
           >
@@ -1589,6 +1598,28 @@ export function DeckOutlineView({
           </button>
         </div>
       </header>
+
+      {showDiscardConfirm && (
+        <div className="deck-outline-notice" role="alert">
+          <span>Discard unsaved outline edits and return to the slides?</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="deck-outline-pill-btn"
+              style={{ color: 'var(--red, #d94343)' }}
+              onClick={() => {
+                setConfirmingDiscard(false)
+                onClose()
+              }}
+            >Discard</button>
+            <button
+              type="button"
+              className="deck-outline-pill-btn"
+              onClick={() => setConfirmingDiscard(false)}
+            >Keep</button>
+          </span>
+        </div>
+      )}
 
       {notice && (
         <div className="deck-outline-notice" role="status">
