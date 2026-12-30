@@ -199,8 +199,11 @@ export function renderOutlineRichHtml(
   let safe = formatEscapedInline(escapeHtml(work))
   safe = highlightEscapedPlainText(safe, highlightQuery)
 
-  // 6. Restore stashed HTML
-  return safe.replace(/@@TLDAOUTLINETOK(\d+)@@/g, (_m, idx: string) => tokens[Number(idx)] ?? '')
+  // 6. Restore stashed HTML (loop so code/math tokens nested inside links expand too).
+  for (let pass = 0; pass < 4 && safe.includes('@@TLDAOUTLINETOK'); pass++) {
+    safe = safe.replace(/@@TLDAOUTLINETOK(\d+)@@/g, (_m, idx: string) => tokens[Number(idx)] ?? '')
+  }
+  return safe
 }
 
 /**
