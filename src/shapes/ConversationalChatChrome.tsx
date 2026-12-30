@@ -25,14 +25,13 @@ export interface ConversationalDetailItem {
 
 /**
  * Minimal top overlay controls matching familiar TLDA single-chat positions:
- * - Top-left: soft circular TLDA chat-bubble thread-picker trigger, with at most
- *   ONE small static dot when unread messages for the user exist in OTHER threads
- *   (never counts, routine agent activity, names, labels, or motion).
+ * - Top-left: soft circular open-stroke TLDA speech-bubble thread-picker
+ *   trigger, with at most ONE small static dot when unread messages for the
+ *   user exist in OTHER threads (never counts, routine activity, or motion).
  *   `New Chat` lives inside this picker.
  * - Top-right (index surface): owned exclusively by TLDA's existing Settings
  *   button (`.index-settings-btn`), with Working/Conversational toggle inside.
- * - Top-right (canvas surface only, where index Settings does not exist):
- *   matching unobtrusive circular options button.
+ * - Top-right (canvas surface only): matching unobtrusive circular options button.
  */
 export function ConversationalHeader({
   surface,
@@ -42,12 +41,9 @@ export function ConversationalHeader({
   presentation,
   isCreatingChat,
   newChatError,
-  canMoveProject,
-  hostedReason,
   onSelectAgent,
   onNewChat,
   onSwitchPresentation,
-  onOpenMoveSheet,
 }: {
   surface: ChatSurface
   agentId: string | null
@@ -56,12 +52,9 @@ export function ConversationalHeader({
   presentation: ChatPresentation
   isCreatingChat: boolean
   newChatError: string | null
-  canMoveProject: boolean
-  hostedReason: string | null
   onSelectAgent: (agent: ConversationalAgentChoice) => void
   onNewChat: () => Promise<boolean> | void
   onSwitchPresentation: (next: ChatPresentation) => void
-  onOpenMoveSheet: () => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -110,9 +103,8 @@ export function ConversationalHeader({
           title="Conversations"
           onClick={() => { setPickerOpen(v => !v); setMenuOpen(false) }}
         >
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M4 2.5h8.5A1.5 1.5 0 0 1 14 4v5.5A1.5 1.5 0 0 1 12.5 11H6.2L2.5 13.6V4A1.5 1.5 0 0 1 4 2.5Z" />
-            <path d="M5.5 5.6h5.5M5.5 8H9" />
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M5 4h10a2 2 0 0 1 2 2v6.2a2 2 0 0 1-2 2H8.2L4 17V6a2 2 0 0 1 2-2Z" />
           </svg>
           {hasOtherUnread && (
             <span className="conv-unread-dot" data-conv-unread-dot="1" aria-hidden="true" />
@@ -134,7 +126,7 @@ export function ConversationalHeader({
               <span className="conv-popover-item-title">
                 {isCreatingChat ? 'Starting…' : 'New Chat'}
               </span>
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
                 <path d="M8 3v10M3 8h10" />
               </svg>
             </button>
@@ -180,22 +172,14 @@ export function ConversationalHeader({
               onClick={() => { setMenuOpen(v => !v); setPickerOpen(false) }}
             >
               <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <circle cx="3.5" cy="8" r="1.25" />
-                <circle cx="8" cy="8" r="1.25" />
-                <circle cx="12.5" cy="8" r="1.25" />
+                <circle cx="3.5" cy="8" r="1.15" />
+                <circle cx="8" cy="8" r="1.15" />
+                <circle cx="12.5" cy="8" r="1.15" />
               </svg>
             </button>
             {menuOpen && (
               <div className="conv-popover conv-options-popover" role="menu" aria-label="Conversation options">
                 <div className="conv-segmented" role="group" aria-label="Chat view">
-                  <button
-                    type="button"
-                    className={presentation === 'conversational' ? 'is-active' : ''}
-                    aria-pressed={presentation === 'conversational'}
-                    onClick={() => { onSwitchPresentation('conversational'); setMenuOpen(false) }}
-                  >
-                    Conversational
-                  </button>
                   <button
                     type="button"
                     className={presentation === 'working' ? 'is-active' : ''}
@@ -204,24 +188,15 @@ export function ConversationalHeader({
                   >
                     Working
                   </button>
+                  <button
+                    type="button"
+                    className={presentation === 'conversational' ? 'is-active' : ''}
+                    aria-pressed={presentation === 'conversational'}
+                    onClick={() => { onSwitchPresentation('conversational'); setMenuOpen(false) }}
+                  >
+                    Conversational
+                  </button>
                 </div>
-                <div className="conv-popover-divider" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="conv-popover-item"
-                  disabled={!canMoveProject}
-                  title={hostedReason || 'Move this agent into a project'}
-                  onClick={() => {
-                    setMenuOpen(false)
-                    onOpenMoveSheet()
-                  }}
-                >
-                  <span className="conv-popover-item-title">Move to project…</span>
-                </button>
-                {hostedReason && (
-                  <div className="conv-popover-hint">{hostedReason}</div>
-                )}
               </div>
             )}
           </div>
@@ -232,115 +207,226 @@ export function ConversationalHeader({
 }
 
 /**
- * Understated inline disclosure for expandable activity details (#12623980):
- * plain text label + small understated inline chevron + comfortable invisible
- * tap area. Zero banner boxes, zero counts, zero animated pulse dots, zero
- * self-advertising copy about quietness.
+ * Quiet per-turn fold-out disclosure rendered inside the chat history directly
+ * beneath the turn its tool/activity details belong to — never bolted onto the
+ * top of the composer as a footer row.
  */
-export function ConversationalActivityBar({
-  statusLabel,
-  isBusy,
+export function ConversationalTurnDetails({
   details,
-  detailsOpen,
-  onToggleDetails,
-  onStop,
 }: {
-  statusLabel: string | null
-  isBusy: boolean
   details: readonly ConversationalDetailItem[]
-  detailsOpen: boolean
-  onToggleDetails: () => void
-  onStop: () => void
 }) {
-  if (!isBusy && details.length === 0) return null
+  const [open, setOpen] = useState(false)
+  if (details.length === 0) return null
 
   return (
-    <div className="conv-activity-wrap">
-      {detailsOpen && details.length > 0 && (
-        <div className="conv-details-drawer" role="region" aria-label="Activity details">
+    <div className="conv-turn-details">
+      <button
+        type="button"
+        className={`conv-details-disclosure${open ? ' is-open' : ''}`}
+        aria-expanded={open}
+        onClick={() => setOpen(v => !v)}
+      >
+        <span>Details</span>
+        <svg
+          className="conv-details-chevron"
+          width="12"
+          height="12"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M6 3.5L10.5 8L6 12.5" />
+        </svg>
+      </button>
+      {open && (
+        <div className="conv-details-drawer" role="region" aria-label="Turn details">
           <div className="conv-details-list">
-            {details.slice(-25).map(item => (
+            {details.slice(-20).map(item => (
               <div key={item.key} className="conv-detail-row">
                 <span className="conv-detail-label">{item.label}</span>
                 <span className="conv-detail-text">{item.text}</span>
-                {item.time && <span className="conv-detail-time">{item.time}</span>}
               </div>
             ))}
           </div>
         </div>
       )}
-
-      <div className="conv-activity-inline" role="status" aria-live="polite">
-        <div className="conv-activity-left">
-          {details.length > 0 && (
-            <button
-              type="button"
-              className={`conv-details-disclosure${detailsOpen ? ' is-open' : ''}`}
-              aria-expanded={detailsOpen}
-              onClick={onToggleDetails}
-            >
-              <span>Details</span>
-              <svg
-                className="conv-details-chevron"
-                width="12"
-                height="12"
-                viewBox="0 0 12 12"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M4.25 2.5L7.75 6L4.25 9.5" />
-              </svg>
-            </button>
-          )}
-          {isBusy && (
-            <span className="conv-activity-label">{statusLabel || 'Thinking…'}</span>
-          )}
-        </div>
-        {isBusy && (
-          <button
-            type="button"
-            className="conv-stop-link"
-            onClick={onStop}
-            aria-label="Stop response"
-          >
-            Stop
-          </button>
-        )}
-      </div>
     </div>
   )
 }
 
+export interface ConversationalTargetNotice {
+  message: string
+  actionLabel?: string
+  actionDisabled?: boolean
+  onAction?: () => void
+  statusText?: string | null
+}
+
 /**
- * In-capsule recording state matching familiar composer slots (#12623598):
- * - Left slot (same position as ＋): × cancels dictation and restores prior draft.
- * - Center: restrained live audio-level waveform + subtle timer (no live partial words).
- * - Right slot (distinct from ×): solid Stop/Finish commits into an editable draft.
+ * Quiet fixed-height trailing transcript status row inside `<MessageList />`.
+ * Reserves constant vertical breathing room so starting/stopping "Thinking"
+ * never shifts or resizes the reading stream. Stop lives in the composer's
+ * Send slot (never a bouncing footer bar). Also renders a single plain muted
+ * line if the active agent is offline or hit a usage limit.
+ */
+export function ConversationalTurnStatus({
+  statusLabel,
+  isBusy,
+  trailingDetails,
+  targetNotice,
+}: {
+  statusLabel: string | null
+  isBusy: boolean
+  trailingDetails: readonly ConversationalDetailItem[]
+  targetNotice?: ConversationalTargetNotice | null
+}) {
+  const [open, setOpen] = useState(false)
+  const hasTrailing = trailingDetails.length > 0
+
+  return (
+    <div
+      className={`conv-turn-status${isBusy ? ' is-busy' : ''}`}
+      role={isBusy || targetNotice ? 'status' : undefined}
+      aria-live={isBusy || targetNotice ? 'polite' : undefined}
+    >
+      <div className="conv-turn-status-row">
+        {isBusy && (
+          <span className="conv-activity-label">{statusLabel || 'Thinking'}</span>
+        )}
+        {!isBusy && targetNotice && (
+          <span className="conv-target-notice">
+            <span>{targetNotice.message}</span>
+            {targetNotice.actionLabel && targetNotice.onAction && (
+              <button
+                type="button"
+                className="conv-target-notice-action"
+                disabled={targetNotice.actionDisabled}
+                onClick={targetNotice.onAction}
+              >
+                {targetNotice.actionLabel}
+              </button>
+            )}
+            {targetNotice.statusText && (
+              <span className="conv-target-notice-detail">({targetNotice.statusText})</span>
+            )}
+          </span>
+        )}
+        {hasTrailing && (
+          <button
+            type="button"
+            className={`conv-details-disclosure${open ? ' is-open' : ''}`}
+            aria-expanded={open}
+            onClick={() => setOpen(v => !v)}
+          >
+            <span>Details</span>
+            <svg
+              className="conv-details-chevron"
+              width="12"
+              height="12"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M6 3.5L10.5 8L6 12.5" />
+            </svg>
+          </button>
+        )}
+      </div>
+      {open && hasTrailing && (
+        <div className="conv-details-drawer" role="region" aria-label="Activity details">
+          <div className="conv-details-list">
+            {trailingDetails.slice(-20).map(item => (
+              <div key={item.key} className="conv-detail-row">
+                <span className="conv-detail-label">{item.label}</span>
+                <span className="conv-detail-text">{item.text}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+const TRACE_BAR_WEIGHTS = [0.28, 0.42, 0.58, 0.76, 0.92, 1.0, 0.92, 0.76, 0.58, 0.42, 0.28]
+const REST_BAR_SCALE = 0.16
+
+/**
+ * Calm, stationary, zero-jitter, zero-countdown in-capsule voice dictation state:
+ * - Left slot (same position as `+`): `×` cancels dictation and restores prior draft.
+ * - Center: 11 stationary center-weighted bars driven via direct DOM refs + heavy
+ *   EMA damping (zero sideways scroll, zero React re-renders, zero ticking timer,
+ *   zero partial words, completely still low baseline when silent or starting).
+ *   Genuine failures replace the center bars in place without resizing the capsule.
+ * - Right slot (same position as Send): `✓` finishes into an editable draft.
  */
 export function ConversationalDictationBar({
-  levels,
-  elapsedSec,
+  subscribeLevel,
   statusKind,
   statusMessage,
   onStop,
   onCancel,
   onRetry,
 }: {
-  levels: readonly number[]
-  elapsedSec: number
-  statusKind: 'listening' | 'silence' | 'reconnecting' | 'error'
+  subscribeLevel: (cb: (level: number) => void) => () => void
+  statusKind: 'starting' | 'listening' | 'reconnecting' | 'error'
   statusMessage: string
   onStop: () => void
   onCancel: () => void
   onRetry: () => void
 }) {
-  const mins = Math.floor(elapsedSec / 60)
-  const secs = String(elapsedSec % 60).padStart(2, '0')
-  const showIssue = statusKind === 'silence' || statusKind === 'error' || statusKind === 'reconnecting'
+  const barRefs = useRef<(HTMLSpanElement | null)[]>([])
+  const targetLevelRef = useRef(0)
+
+  const showIssue = statusKind === 'error' || statusKind === 'reconnecting'
+
+  useEffect(() => {
+    if (showIssue) return
+    targetLevelRef.current = 0
+    const unsub = subscribeLevel((raw: number) => {
+      const clamped = Math.max(0, Math.min(1, Number.isFinite(raw) ? raw : 0))
+      targetLevelRef.current = clamped < 0.03 ? 0 : Math.sqrt(clamped)
+    })
+
+    let rafId = 0
+    let ema = 0
+    let lastPaint = 0
+    const tick = (now: number) => {
+      rafId = window.requestAnimationFrame(tick)
+      // Heavily damped ~180ms smoothing so voice levels breathe gently in place
+      // without jittering or shifting sideways.
+      ema = ema * 0.88 + targetLevelRef.current * 0.12
+      if (ema < 0.004 && targetLevelRef.current === 0) ema = 0
+      if (now - lastPaint < 50) return
+      lastPaint = now
+
+      for (let i = 0; i < TRACE_BAR_WEIGHTS.length; i++) {
+        const el = barRefs.current[i]
+        if (!el) continue
+        const w = TRACE_BAR_WEIGHTS[i]
+        const wave = ema > 0.01
+          ? 0.88 + 0.12 * Math.sin(now * 0.0045 + i * 0.65)
+          : 1
+        const scale = Math.max(REST_BAR_SCALE, Math.min(0.92, REST_BAR_SCALE + ema * w * wave * 0.76))
+        el.style.transform = `scaleY(${scale.toFixed(3)})`
+        el.style.opacity = ema > 0.03 ? (0.34 + 0.34 * w).toFixed(2) : '0.24'
+      }
+    }
+    rafId = window.requestAnimationFrame(tick)
+    return () => {
+      unsub()
+      window.cancelAnimationFrame(rafId)
+    }
+  }, [subscribeLevel, showIssue])
 
   return (
     <div
@@ -349,15 +435,6 @@ export function ConversationalDictationBar({
       aria-label="Voice dictation in progress"
       data-conv-dictation={statusKind}
     >
-      {showIssue && (
-        <div className="conv-dictation-issue" role="status" aria-live="polite">
-          <span>{statusMessage}</span>
-          <button type="button" className="conv-dict-retry-link" onClick={onRetry}>
-            Retry
-          </button>
-        </div>
-      )}
-
       <div className="conv-dictation-row">
         <button
           type="button"
@@ -366,26 +443,29 @@ export function ConversationalDictationBar({
           aria-label="Cancel dictation"
           title="Cancel and restore draft"
         >
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
-            <path d="M4 4l8 8M12 4l-8 8" />
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+            <path d="M5.5 5.5l9 9M14.5 5.5l-9 9" />
           </svg>
         </button>
 
-        <div className="conv-level-trace" aria-hidden="true">
-          {levels.map((v, idx) => {
-            const pct = Math.max(12, Math.min(100, Math.round(v * 100)))
-            const active = v > 0.08
-            return (
+        {showIssue ? (
+          <div className="conv-dictation-issue-inline" role="status" aria-live="polite">
+            <span className="conv-dictation-issue-text">{statusMessage}</span>
+            <button type="button" className="conv-dict-retry-link" onClick={onRetry}>
+              Retry
+            </button>
+          </div>
+        ) : (
+          <div className="conv-level-trace" aria-hidden="true">
+            {TRACE_BAR_WEIGHTS.map((_, idx) => (
               <span
                 key={idx}
-                className={`conv-level-bar${active ? ' is-active' : ''}`}
-                style={{ height: `${pct}%` }}
+                ref={el => { barRefs.current[idx] = el }}
+                className="conv-level-bar"
               />
-            )
-          })}
-        </div>
-
-        <span className="conv-dictation-timer">{mins}:{secs}</span>
+            ))}
+          </div>
+        )}
 
         <button
           type="button"
@@ -394,8 +474,8 @@ export function ConversationalDictationBar({
           aria-label="Finish dictation"
           title="Finish into editable draft"
         >
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M3.5 8.5L6.5 11.5L12.5 5" />
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4.5 10.5L8.25 14.25L15.5 6.25" />
           </svg>
         </button>
       </div>
@@ -424,7 +504,7 @@ export function ConversationalDirectMoveCard({
       <div className="conv-direct-move-desc">
         {hostedReason
           ? hostedReason
-          : 'Keeps the same agent identity, transcript, unsent draft, and view. Restarts to bind workspace and re-clamp permissions. Simulated in this preview.'}
+          : 'Keeps the same agent identity, transcript, unsent draft, and view. Restarts to bind workspace and re-clamp permissions.'}
       </div>
       <div className="conv-direct-move-actions">
         <button type="button" className="conv-btn-secondary" onClick={onDismiss}>
@@ -483,7 +563,6 @@ export function ConversationalMoveSheet({
       <div className="conv-move-sheet-head">
         <div>
           <div className="conv-move-sheet-title">Move {agentName || 'agent'} to a project</div>
-          <div className="conv-move-sheet-sub">Simulated · no live project moves</div>
         </div>
         {lifecycle.status !== 'running' && (
           <button type="button" className="conv-text-btn" onClick={onClose} aria-label="Close move dialog">
@@ -563,7 +642,7 @@ export function ConversationalMoveSheet({
       ) : (
         <div className="conv-move-result is-done" role="status">
           <div className="conv-move-result-title">
-            {lifecycle.agentName} is ready in {lifecycle.targetTitle} (simulated)
+            {lifecycle.agentName} is ready in {lifecycle.targetTitle}
           </div>
           <div className="conv-move-note">
             Same identity ({lifecycle.agentId}), transcript{lifecycle.draftSnapshot ? ', unsent draft' : ''}, and {lifecycle.presentation} view preserved.

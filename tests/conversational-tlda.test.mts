@@ -15,8 +15,11 @@ import {
   isHostedNonDaemonSeat,
   mergeDictationIntoDraft,
   partitionConversationalEvents,
+  partitionConversationalTurns,
   recordSimulatedAgentMove,
   resolveChatPresentation,
+  resolveConversationalPlainReferences,
+  resolveConversationalSurfaceBg,
   resolveDefaultIndexLayout,
   setChatPresentationOverride,
   shouldSuppressTransientMintImpossibleFilter,
@@ -75,7 +78,7 @@ test('resolveChatPresentation defaults index=conversational, canvas=working in t
   assert.equal(buildMovedProjectUrl('phase-paper', 'fleet:a3', 'conversational'), '/?project=phase-paper&conversational=1&chatAgent=fleet%3Aa3&chatPresentation=conversational')
 })
 
-test('classifyConversationalEvent hides incidental progress, tool calls, and unrelated fleet traffic while surfacing failures and requests for input', () => {
+test('classifyConversationalEvent keeps only human<->agent conversation plus input requests and blocking failures, hiding ambient peer chatter, lifecycle/build cards, and routine tool errors', () => {
   const active = new Set(['fleet:agent1'])
   const events = [
     { id: 1, type: 'chat', from: 'fleet:human', to: 'fleet:agent1', text: 'Half a thought...' },
@@ -83,14 +86,57 @@ test('classifyConversationalEvent hides incidental progress, tool calls, and unr
     { id: 3, type: 'timer', from: 'fleet:agent1', text: 'Timer 30s' },
     { id: 4, type: 'chat', from: 'fleet:other-busy-agent', to: 'fleet:human', text: 'Busy fleet update' },
     { id: 5, type: 'plan_approval', from: 'fleet:agent1', to: 'fleet:human', text: 'Approve plan?' },
-    { id: 6, type: 'activity', from: 'fleet:agent1', metadata: { status: 'error', result: { error: 'Build failed' } } },
+    { id: 6, type: 'activity', from: 'fleet:agent1', metadata: { status: 'error', result: { error: 'rg not found' } } },
     { id: 7, type: 'chat', from: 'fleet:agent1', to: 'fleet:human', text: 'Considered math reply' },
+    { id: 8, type: 'chat', from: 'fleet:agent1', to: 'fleet:peer2', text: 'Ambient peer chatter must stay out' },
+    { id: 9, type: 'chat', from: 'fleet:peer2', to: 'fleet:agent1', text: 'Peer reply to agent1 must stay out' },
+    { id: 10, type: 'delegate', from: 'fleet:agent1', to: 'fleet:peer2', text: 'Delegate card' },
+    { id: 11, type: 'report', from: 'fleet:agent1', to: 'fleet:human', text: 'Done.' },
+    { id: 12, type: 'chat', from: 'fleet:tlda', metadata: { type: 'build_result', name: 'overlap-notes' }, text: 'Built' },
+    { id: 13, type: 'chat', from: 'fleet:human', to: 'fleet:agent1', _failed: true, text: 'Failed send stays visible' },
+    { id: 14, type: 'kill-session', from: 'fleet:agent1', recipients: ['fleet:agent1'] },
+    { id: 15, type: 'report', from: 'fleet:agent1', to: 'fleet:human', text: 'Completed the variance proof: the dual objective stays bounded under the quadratic penalty.' },
+    { id: 16, type: 'report', from: 'fleet:agent1', to: 'fleet:peer2', text: 'Handing off the updated table rows to peer2 for formatting.' },
   ]
   const { primary, details, unrelatedCount } = partitionConversationalEvents(events, active, 'fleet:human')
-  assert.deepEqual(primary.map(e => e.id), [1, 5, 6, 7])
-  assert.deepEqual(details.map(e => e.id), [2, 3])
-  assert.equal(unrelatedCount, 1)
+  assert.deepEqual(primary.map(e => e.id), [1, 5, 7, 13, 14, 15])
+  assert.deepEqual(details.map(e => e.id), [2, 3, 6, 10, 11])
+  assert.equal(unrelatedCount, 5) // 4 (other agent), 8 & 9 (ambient peer chatter), 12 (build_result not targeting active agent), 16 (peer-addressed report)
   assert.equal(classifyConversationalEvent({ type: 'terminal_attention', from: 'fleet:agent1' }, active, 'fleet:human'), 'primary')
+  assert.equal(resolveConversationalSurfaceBg(null, false), '#ffffff')
+  assert.equal(resolveConversationalSurfaceBg('warm', false), '#faf7f2')
+  assert.equal(resolveConversationalSurfaceBg('fog', false), '#f3f7f8')
+  assert.equal(resolveConversationalSurfaceBg(null, true), '#17181c')
+  assert.equal(resolveConversationalSurfaceBg('warm', true), '#1b191c')
+})
+
+test('partitionConversationalTurns attaches folded details to their owning turn and keeps clean turns free of Details', () => {
+  const active = new Set(['fleet:agent1'])
+  const u1 = { id: 1, type: 'chat', from: 'fleet:human', to: 'fleet:agent1', text: 'Check the weights' }
+  const tool1 = { id: 2, type: 'activity', from: 'fleet:agent1', text: 'python3 check.py' }
+  const toolErr = { id: 3, type: 'activity', from: 'fleet:agent1', metadata: { status: 'error', result: { error: 'rg not found' } } }
+  const a1 = { id: 4, type: 'chat', from: 'fleet:agent1', to: 'fleet:human', text: 'Max weight drops to 2.14.' }
+  const u2 = { id: 5, type: 'chat', from: 'fleet:human', to: 'fleet:agent1', text: 'What about cubic basis?' }
+  const a2 = { id: 6, type: 'chat', from: 'fleet:agent1', to: 'fleet:human', text: 'Stays strictly convex.' }
+  const wip = { id: 7, type: 'activity', from: 'fleet:agent1', text: 'running follow-up' }
+
+  const res = partitionConversationalTurns([u1, tool1, toolErr, a1, u2, a2, wip], active, 'fleet:human')
+  assert.deepEqual(res.primary.map(e => e.id), [1, 4, 5, 6])
+  assert.deepEqual(res.detailsByTurn.get(a1)?.map(e => e.id), [2, 3])
+  assert.equal(res.detailsByTurn.get(a2), undefined)
+  assert.deepEqual(res.trailingDetails.map(e => e.id), [7])
+})
+
+test('resolveConversationalPlainReferences turns raw fleet IDs into plain text without color or chip markup', () => {
+  const agents = [
+    { id: 'fleet:5ad7fe4b', friendly_name: 'labs-periph-neon' },
+    { id: 'fleet:3290de09', friendly_name: 'app-chief-iv' },
+  ]
+  const html = '<p>Coordinate with fleet:5ad7fe4b and <code>fleet:3290de09</code>, keep <pre><code>fleet:5ad7fe4b</code></pre> raw.</p>'
+  const out = resolveConversationalPlainReferences(html, agents)
+  assert.equal(out, '<p>Coordinate with labs-periph-neon and app-chief-iv, keep <pre><code>fleet:5ad7fe4b</code></pre> raw.</p>')
+  assert.equal(out.includes('ref-chip'), false)
+  assert.equal(out.includes('agent-nick'), false)
 })
 
 test('detectDirectMoveRequest, isHostedNonDaemonSeat, buildNewChatAgentName, and move lifecycle steps', () => {

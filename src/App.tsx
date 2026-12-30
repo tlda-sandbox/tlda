@@ -49,7 +49,7 @@ import { groupBookIndexMembers, toggleBookPart, visibleBookMembers } from './boo
 import { BookPartFoldButton } from './BookPartFoldButton'
 import { logAgeDateTicks, SpaceTimeDots, type ChangelogCommit } from './overlays/SpaceTimeDots'
 import { matchesProjectSearchText, parseProjectSearchQuery, type CommitCountFilter, type CreatedAgeFilter, type ProjectSearchQuery } from './projectSearch'
-import { useFleetTheme } from './hooks/useFleetTheme'
+import { getStoredFamily, subscribeFleetTheme, useFleetTheme } from './hooks/useFleetTheme'
 import { presentationLocationMatchesPage, presentationRoute } from './presentationRoute'
 // @ts-ignore — vanilla JS module
 // @ts-ignore — vanilla JS module
@@ -74,6 +74,7 @@ import {
   applyConversationalModeSetting,
   isConversationalTrialEnabled,
   resolveChatPresentation,
+  resolveConversationalSurfaceBg,
   setChatPresentationOverride,
   subscribeChatPresentation,
   subscribeConversationalTrial,
@@ -2327,6 +2328,49 @@ function DocumentPicker({
     }),
   )
   const conversationalActive = conversationalTrial && currentConvPresentation === 'conversational'
+  const [themeFamily, setThemeFamily] = useState(() => getStoredFamily())
+  useEffect(() => subscribeFleetTheme(() => setThemeFamily(getStoredFamily())), [])
+  // Keep html, body, and iOS <meta name="theme-color"> matched edge-to-edge with
+  // the active Conversational surface color (regardless of device OS scheme) so
+  // status bars and safe areas never show a mismatched band. Restores cleanly on
+  // unmount or when switching back to Working.
+  useEffect(() => {
+    if (!conversationalActive) return
+    const bg = resolveConversationalSurfaceBg(themeFamily, isDark)
+    const htmlEl = document.documentElement
+    const bodyEl = document.body
+    const prevHtmlBg = htmlEl.style.background
+    const prevBodyBg = bodyEl.style.background
+    htmlEl.classList.add('tlda-conv-index')
+    bodyEl.classList.add('tlda-conv-index')
+    htmlEl.style.background = bg
+    bodyEl.style.background = bg
+    const metas = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'))
+    const prevMetas = metas.map(m => ({ el: m, content: m.getAttribute('content'), media: m.getAttribute('media') }))
+    for (const m of metas) {
+      m.setAttribute('content', bg)
+      if (m.hasAttribute('media')) m.removeAttribute('media')
+    }
+    let injectedMeta: HTMLMetaElement | null = null
+    if (metas.length === 0) {
+      injectedMeta = document.createElement('meta')
+      injectedMeta.setAttribute('name', 'theme-color')
+      injectedMeta.setAttribute('content', bg)
+      document.head.appendChild(injectedMeta)
+    }
+    return () => {
+      htmlEl.classList.remove('tlda-conv-index')
+      bodyEl.classList.remove('tlda-conv-index')
+      htmlEl.style.background = prevHtmlBg
+      bodyEl.style.background = prevBodyBg
+      for (const { el, content, media } of prevMetas) {
+        if (content !== null) el.setAttribute('content', content)
+        else el.removeAttribute('content')
+        if (media !== null) el.setAttribute('media', media)
+      }
+      injectedMeta?.remove()
+    }
+  }, [conversationalActive, isDark, themeFamily])
   const switchIndexChatPresentation = (next: ChatPresentation) => {
     applyConversationalModeSetting(next === 'conversational', {
       agentId: activeConvAgentId,
@@ -2462,12 +2506,20 @@ function DocumentPicker({
         title="Settings"
         onClick={() => setSettingsOpen(open => !open)}
       >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" aria-hidden="true">
-          <path d="M2.5 4.25H13.5M2.5 8H13.5M2.5 11.75H13.5" />
-          <circle cx="5.5" cy="4.25" r="1.4" fill="currentColor" stroke="none" />
-          <circle cx="10.5" cy="8" r="1.4" fill="currentColor" stroke="none" />
-          <circle cx="6.5" cy="11.75" r="1.4" fill="currentColor" stroke="none" />
-        </svg>
+        {conversationalActive ? (
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 7h6.3M14.7 7H16M4 13h1.3M9.7 13H16" />
+            <circle cx="12.5" cy="7" r="2.1" />
+            <circle cx="7.5" cy="13" r="2.1" />
+          </svg>
+        ) : (
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" aria-hidden="true">
+            <path d="M2.5 4.25H13.5M2.5 8H13.5M2.5 11.75H13.5" />
+            <circle cx="5.5" cy="4.25" r="1.4" fill="currentColor" stroke="none" />
+            <circle cx="10.5" cy="8" r="1.4" fill="currentColor" stroke="none" />
+            <circle cx="6.5" cy="11.75" r="1.4" fill="currentColor" stroke="none" />
+          </svg>
+        )}
       </button>
       {settingsOpen && (
         // The workspace's own settings panel, open: its surface, type and
@@ -2496,20 +2548,6 @@ function DocumentPicker({
                 </button>
               </div>
             </div>
-            {conversationalActive && (
-              <div className="conv-settings-chat-actions">
-                <button
-                  type="button"
-                  className="conv-settings-action-btn"
-                  onClick={() => {
-                    setSettingsOpen(false)
-                    window.dispatchEvent(new CustomEvent('tlda:conv-open-move'))
-                  }}
-                >
-                  Move to project…
-                </button>
-              </div>
-            )}
           </div>
           <div className="search-input-wrap">
             <input
@@ -2524,6 +2562,7 @@ function DocumentPicker({
             query={settingsQuery}
             identityContent={() => <WorkspaceIdentitySettings />}
             showEmergencyDump={false}
+            startCollapsed
           />
         </aside>
       )}
