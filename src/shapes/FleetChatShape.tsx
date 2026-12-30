@@ -9187,8 +9187,6 @@ function FleetChatInner({
                 ))}
               </div>
             )}
-            {/* Highlight underlay — mirrors textarea text, highlights <<ref>> tokens */}
-            <InputHighlightUnderlay inputRef={inputRef} />
             {/* One row over the field: the rail, bare field to press, the send target. */}
             <div className="fleet-composer-overlay">
             <SendHint
@@ -9370,42 +9368,46 @@ function FleetChatInner({
             )}
             </PersistentCornerButtonSlider>
             </div>
-            <ChatComposer
-              sendTargets={sendTargets}
-              agentNames={agentNames}
-              onSend={composerSend}
-              onCommand={composerCommand}
-              onKeyActivity={composerKeyActivity}
-              onDrop={composerDrop}
-              onDragOver={composerDragOver}
-              onPaste={composerPaste}
-              inputRef={inputRef}
-              isTouchDevice={_isTouchDevice}
-              draftKey={composerDraftKey}
-              voiceTargetSnapshotRef={composerVoiceTargetSnapshotRef}
-              claimVoiceOnMount={claimVoiceOnMount}
-              style={{
-                width: '100%',
-                backgroundColor: 'transparent',
-                border: '1px solid rgba(128, 128, 128, 0.15)',
-                borderRadius: 4,
-                // No right gutter reserved for the send hint. The controls on
-                // the right take no space, like the ones on the left. The hint
-                // overlays at background level instead of pushing the text in.
-                padding: '4px 8px',
-                fontSize: composerFontSize(_isPhone),
-                color: 'inherit',
-                outline: 'none',
-                resize: 'none',
-                lineHeight: 1.4,
-                fontFamily: 'inherit',
-                position: 'relative',
-                zIndex: 1,
-                fieldSizing: 'content',
-                minHeight: 'calc(1.4em + 10px)',
-                maxHeight: 200,
-              } as any}
-            />
+            <ComposerScaleBox scaleKey={String((fleetStyleVars as Record<string, string>)['--fleet-composer-scale'] || '1')}>
+              {/* Highlight underlay — mirrors textarea text, highlights <<ref>> tokens */}
+              <InputHighlightUnderlay inputRef={inputRef} />
+              <ChatComposer
+                sendTargets={sendTargets}
+                agentNames={agentNames}
+                onSend={composerSend}
+                onCommand={composerCommand}
+                onKeyActivity={composerKeyActivity}
+                onDrop={composerDrop}
+                onDragOver={composerDragOver}
+                onPaste={composerPaste}
+                inputRef={inputRef}
+                isTouchDevice={_isTouchDevice}
+                draftKey={composerDraftKey}
+                voiceTargetSnapshotRef={composerVoiceTargetSnapshotRef}
+                claimVoiceOnMount={claimVoiceOnMount}
+                style={{
+                  width: '100%',
+                  backgroundColor: 'transparent',
+                  border: '1px solid rgba(128, 128, 128, 0.15)',
+                  borderRadius: 4,
+                  // No right gutter reserved for the send hint. The controls on
+                  // the right take no space, like the ones on the left. The hint
+                  // overlays at background level instead of pushing the text in.
+                  padding: '4px 8px',
+                  fontSize: composerFontSize(_isPhone),
+                  color: 'inherit',
+                  outline: 'none',
+                  resize: 'none',
+                  lineHeight: 1.4,
+                  fontFamily: 'inherit',
+                  position: 'relative',
+                  zIndex: 1,
+                  fieldSizing: 'content',
+                  minHeight: 'calc(1.4em + 10px)',
+                  maxHeight: 200,
+                } as any}
+              />
+            </ComposerScaleBox>
           </div>
           )}
           {composerUploads.map(upload => (
@@ -10871,6 +10873,49 @@ export function FleetChatFilterMode({
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+/**
+ * Scales the Working-mode composer field and its highlight underlay together via
+ * CSS `transform: scale()` when the phone/coarse-pointer 16px Safari focus floor
+ * is larger than the reader's chosen chat text size (#11870822, #12653816), and
+ * syncs the outer host height to the visual scaled height so no dead gap opens.
+ */
+function ComposerScaleBox({ scaleKey, children }: { scaleKey: string; children: React.ReactNode }) {
+  const hostRef = useRef<HTMLDivElement>(null)
+  const innerRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const host = hostRef.current
+    const inner = innerRef.current
+    if (!host || !inner) return
+    const sync = () => {
+      const raw = getComputedStyle(inner).getPropertyValue('--composer-field-scale').trim()
+      const scale = raw ? Number.parseFloat(raw) : 1
+      if (Number.isFinite(scale) && scale > 0 && scale < 0.999) {
+        const h = inner.offsetHeight
+        host.style.height = h > 0 ? `${Math.ceil(h * scale)}px` : ''
+      } else {
+        host.style.height = ''
+      }
+    }
+    sync()
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sync) : null
+    ro?.observe(inner)
+    window.addEventListener('resize', sync)
+    return () => {
+      ro?.disconnect()
+      window.removeEventListener('resize', sync)
+    }
+  }, [scaleKey])
+
+  return (
+    <div ref={hostRef} className="fleet-composer-scale-host">
+      <div ref={innerRef} className="fleet-composer-scale-inner">
+        {children}
+      </div>
     </div>
   )
 }
