@@ -67,11 +67,20 @@ export function cloudMintOutcome(result: any, expected: CloudLaunch | { account:
   return { status: 'unconfirmed', errorMessage: result?.error || 'AGY Cloud launch not confirmed.' }
 }
 
+// A dropped status read leaves the original mailbox usable. Only the read
+// can be repeated. A server refusal or an unmatched reply ends polling.
+export function cloudMailboxReadError(error: any): MintOutcome {
+  const reason = error?.message || String(error)
+  return error?.fleetServerRejected
+    ? { status: 'unconfirmed', errorMessage: `AGY Cloud launch not confirmed. ${reason}` }
+    : { status: 'spawning', errorMessage: `Awaiting AGY Cloud confirmation. ${reason}` }
+}
+
 // Cloud agents have no local project. A filtered-out agent can't serve as
 // the person's confirmation, and a visible shell can't confirm a launch.
 export function cloudReceipt(row: MintOutcome & { cloud?: CloudLaunch }, humanId: string | null, visibleAgents: any[]) {
   if (!row.cloud || row.cloud.humanId !== humanId || confirmedMintAgent(row, visibleAgents)) return null
-  const status = row.status === 'completed' ? 'Launched' : row.status === 'spawning' ? 'Minting'
-    : row.errorMessage || 'Launch not confirmed'
+  const status = row.status === 'completed' ? 'Launched'
+    : row.errorMessage || (row.status === 'spawning' ? 'Minting' : 'Launch not confirmed')
   return `${row.cloud.request.name} · ${status}`
 }
