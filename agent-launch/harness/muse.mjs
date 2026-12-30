@@ -5,7 +5,7 @@ import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { activeEnvName, repoRoot } from '../identity.mjs'
-import { playwrightMcpAllowedForGrant, playwrightMcpBrowserArgs } from '../playwright-mcp-browser.mjs'
+import { playwrightMcpBrowserArgs } from '../playwright-mcp-browser.mjs'
 import { exactTmuxWindowTarget } from '../../shared/tmux-target.mjs'
 import { SYSTEM_MARKER } from '../../shared/terminal-system-markers.mjs'
 import { museSessionIdFromPath, museTranscriptPathForSession, resolveTranscript } from '../../agent-runtime/resolve-transcript.mjs'
@@ -209,7 +209,9 @@ export function prepareFleetConfig({ fleetId, localAgentId, tmuxSession, name, m
       env: mcpEnv,
       framing: 'line_delimited_json',
     },
-    ...(settings.mcpServers?.playwright || !playwrightMcpAllowedForGrant(permissionGrant) ? {} : {
+    // Math starts with Fleet's isolated profile even when the base configuration
+    // points Playwright at a user's existing browser.
+    ...(settings.mcpServers?.playwright && permissionGrant !== 'math' ? {} : {
       // Absolute repo-local server file, never npx: spawning `npx -y`
       // @playwright/mcp pays registry resolution plus a fresh install
       // check (measured 38s warm), which exceeds the harness MCP startup
@@ -227,9 +229,6 @@ export function prepareFleetConfig({ fleetId, localAgentId, tmuxSession, name, m
       },
     }),
   }
-  // A denied grant (math) withholds the browser outright: strip an inherited
-  // playwright entry too, so the server neither spawns nor is advertised.
-  if (!playwrightMcpAllowedForGrant(permissionGrant)) delete settings.mcpServers.playwright
 
   const agentConfigDir = sourceEnv.TLDA_AGENT_CONFIG_DIR || null
   const lane = resolveLaneArtifacts(agentConfigDir)

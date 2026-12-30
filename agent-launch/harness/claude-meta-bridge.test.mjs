@@ -42,7 +42,7 @@ test('fleet launches carry the Playwright MCP server alongside tlda', () => {
   assert.ok(!cmd.includes('npx'))
 })
 
-test('a math-grant launch carries tlda but no Playwright MCP server', () => {
+test('a math-grant launch carries tlda and an isolated Playwright MCP server', () => {
   const cmd = buildCmd({
     ...base,
     fleetId: 'fleet:example',
@@ -51,8 +51,10 @@ test('a math-grant launch carries tlda but no Playwright MCP server', () => {
   })
   assert.ok(cmd.includes('--mcp-config'))
   assert.ok(cmd.includes('mcp-server'))
-  assert.ok(!cmd.includes('playwright'))
-  assert.ok(!cmd.includes('node_modules/@playwright/mcp/cli.js'))
+  assert.ok(cmd.includes('playwright'))
+  assert.ok(cmd.includes('--isolated'))
+  assert.ok(!cmd.includes('--user-data-dir'))
+  assert.ok(cmd.includes('node_modules/@playwright/mcp/cli.js'))
 })
 
 test('an app-dev-grant launch keeps the Playwright MCP server', () => {

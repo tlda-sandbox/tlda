@@ -145,27 +145,3 @@ export function playwrightMcpBrowserArgs(deps = {}) {
     '--idle-timeout', String(MCP_BROWSER_IDLE_TIMEOUT_MS),
   ]
 }
-
-/**
- * Permission profiles whose agents launch with no Playwright MCP server at
- * all — no server process and, more importantly, no browser tool in the
- * agent's tool list. A browser tool's output is enormously token-heavy, and
- * for writing work the tool is pure waste.
- *
- * This is a deny list on the resolved grant's profile name, not a
- * lane/cwd/model proxy: each of those is wrong in a different case. Both
- * harnesses that attach a browser (claude, muse) consult the predicate
- * below when they build the launch-time MCP config. Adding a profile here
- * withholds from fresh launches; already-running agents keep their browser
- * until they relaunch.
- */
-export const PLAYWRIGHT_MCP_DENY_PROFILES = ['math']
-
-export function playwrightMcpAllowedForGrant(permissionGrant) {
-  // Fail open: only an exact named-profile match withholds. Intersections,
-  // missing grants, and anything unrecognised keep today's behavior — a
-  // change that silently took the browser from everyone would look identical
-  // to success, so the predicate must never do that by default.
-  if (typeof permissionGrant !== 'string') return true
-  return !PLAYWRIGHT_MCP_DENY_PROFILES.includes(permissionGrant)
-}

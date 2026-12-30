@@ -135,20 +135,22 @@ test('fleet MCP configuration isolates identity and references native auth witho
   }
 })
 
-test('fleet MCP configuration withholds the browser from a math grant', t => {
+test('fleet MCP configuration isolates the browser for a math grant', t => {
   const dir = mkdtempSync(path.join(tmpdir(), 'muse-fleet-math-test-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const source = path.join(dir, 'source', 'muse')
   mkdirSync(source, { recursive: true })
   writeFileSync(path.join(source, 'auth.json'), '{"test":"not-a-real-credential"}')
+  writeFileSync(path.join(source, 'settings.json'), JSON.stringify({ mcpServers: { playwright: { args: ['--user-data-dir', '/example/profile'] } } }))
   const env = { XDG_CONFIG_HOME: path.dirname(source), TMPDIR: dir, TLDA_ENV: 'testing' }
   const prepared = prepareFleetConfig({ localAgentId: 'local:math', name: 'math', tmuxSession: 'math', permissionGrant: 'math', env })
   const settings = JSON.parse(readFileSync(path.join(prepared.XDG_CONFIG_HOME, 'muse', 'settings.json'), 'utf8'))
   assert.ok(settings.mcpServers.tlda)
-  assert.equal(settings.mcpServers.playwright, undefined)
+  assert.ok(settings.mcpServers.playwright.args.includes('--isolated'))
+  assert.ok(!settings.mcpServers.playwright.args.includes('--user-data-dir'))
   const kept = prepareFleetConfig({ localAgentId: 'local:app', name: 'app', tmuxSession: 'app', permissionGrant: 'app-dev', env })
   const keptSettings = JSON.parse(readFileSync(path.join(kept.XDG_CONFIG_HOME, 'muse', 'settings.json'), 'utf8'))
-  assert.ok(keptSettings.mcpServers.playwright)
+  assert.deepEqual(keptSettings.mcpServers.playwright.args, ['--user-data-dir', '/example/profile'])
 })
 
 test('fleet MCP configuration without an installed browser keeps the channel and omits the executable', t => {
