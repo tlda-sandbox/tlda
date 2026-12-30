@@ -11,7 +11,7 @@ import { voiceRouteReachesBridge } from './voice-route-probe.mjs'
 import { requireTeachingOperation } from '../../shared/teaching-guard.mjs'
 import { agyAccountProblem } from '../../shared/cloud-session-identity.mjs'
 import { validateServerConfigTopLevel } from '../../shared/daemon-config-schema.mjs'
-import { PAPER_ASSISTANT_TOKEN } from '../../shared/hosted-events-config.mjs'
+import { CHAT_LOGIN_TOKEN, DEDICATED_HOSTED_TOKENS, PAPER_ASSISTANT_TOKEN } from '../../shared/hosted-events-config.mjs'
 import { cliEnvironment } from '../../server/lib/claude-cloud-executors.mjs'
 import { assertPublicationCourseDeclarationsUnchanged, publicationCourseDeclaration } from '../../server/lib/classroom-publication-course.mjs'
 
@@ -248,6 +248,7 @@ export function validateMacRoleConfigChange(before, after) {
   // A dedicated credential is installed or revoked with exactly one binding.
   for (const [field, token, kind] of [
     ['paperAssistant', PAPER_ASSISTANT_TOKEN, 'paper assistant'],
+    ['chatLogin', CHAT_LOGIN_TOKEN, 'chat login'],
   ]) {
     const prior = before.hostedEvents?.bindings?.filter(row => row[field]) || []
     const next = bindings.filter(row => row[field])
@@ -256,11 +257,19 @@ export function validateMacRoleConfigChange(before, after) {
     validateServerConfigTopLevel(after)
     const expected = structuredClone(next.length ? after : before)
     expected.hostedEvents.bindings = expected.hostedEvents.bindings.filter(row => !row[field])
+    // A chat login's scopes or cap may be edited in place, keeping its credential.
+    if (field === 'chatLogin' && prior.length === 1 && next.length === 1) {
+      if (next[0].tokenEnv !== token || ['recipientId', 'hostedThreadId', 'tokenEnv'].some(key => prior[0][key] !== next[0][key]) ||
+          !isDeepStrictEqual(expected, { ...before, hostedEvents: { ...before.hostedEvents, bindings: before.hostedEvents.bindings.filter(row => !row[field]) } })) {
+        throw new Error('Role apply can change only the scopes and limit of the existing chat login and must preserve all other settings')
+      }
+      return { added: [], chatLoginChanged: true }
+    }
     if (prior.length + next.length !== 1 || (next[0] || prior[0]).tokenEnv !== token ||
         !isDeepStrictEqual(expected, next.length ? before : after)) {
       throw new Error(`Role apply can only add or remove one ${kind} using ${token} and must preserve all other settings`)
     }
-    return { added: next, removed: prior, paperAssistantChanged: true }
+    return { added: next, removed: prior, hostedToken: token }
   }
   for (const [i, binding] of bindings.entries()) {
     const previous = before.hostedEvents?.bindings?.[i]
@@ -517,7 +526,7 @@ export function installRoleBoot(plan, { exec = runText, scratch, interactive = !
 // server alone (not imac.env, which every role process inherits, the build
 // executor among them). Values are never printed; errors name the variable.
 const LAUNCH_TOKEN_NAME = /^TLDA_LAUNCH_TOKEN(?:_[A-Z0-9]+)*$/
-const isDedicatedHostedToken = name => name === PAPER_ASSISTANT_TOKEN
+const isDedicatedHostedToken = name => DEDICATED_HOSTED_TOKENS.includes(name)
 export function checkLaunchToken(name, value) {
   if (typeof name !== 'string' || !LAUNCH_TOKEN_NAME.test(name)) throw new Error(`${name} is not a launch token variable (TLDA_LAUNCH_TOKEN or TLDA_LAUNCH_TOKEN_<NAME>)`)
   if (typeof value !== 'string' || !/^sk-ant-oat01-[A-Za-z0-9_-]{20,}$/.test(value)) throw new Error(`${name} in this apply's environment is not a routine fire token (sk-ant-oat01-…)`)
@@ -707,7 +716,7 @@ export async function transitionMacRoleConfig({ install, stop, start, verify, re
 // nothing else in the role may inherit it from here.
 export function runScript(role, name, environment = process.env, args = []) {
   const env = Object.fromEntries(Object.entries(environment).filter(([key]) =>
-    key !== PAPER_ASSISTANT_TOKEN && !key.startsWith('TLDA_LAUNCH_TOKEN')))
+    !isDedicatedHostedToken(key) && !key.startsWith('TLDA_LAUNCH_TOKEN')))
   return new Promise((accept, reject) => {
     const child = spawn('/bin/sh', [join(role, 'bin', name), ...args], { stdio: 'inherit', env })
     child.once('error', reject)
@@ -863,9 +872,9 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   const { source, installed } = target
   const before = readFileSync(source, 'utf8'), after = file ? readFileSync(file, 'utf8') : before
   const oldConfig = YAML.parse(before), newConfig = YAML.parse(after)
-  const { added, removed = [], addedMachines = [], launchChanged = [], paperAssistantChanged, leanBinding, diskHealthChanged = false, attendedBuildExecutorChanged = false, ownerLabelEnrollmentChanged = false, brokerChanged = false, bootChanged = false, voiceDirectCleared = false, voiceDirectSet = false, serverEntryChanged = false, publicationManifestChanged = false } = validateMacRoleConfigChange(oldConfig, newConfig)
-  const hostedToken = paperAssistantChanged ? PAPER_ASSISTANT_TOKEN : null
+  const { added, removed = [], addedMachines = [], launchChanged = [], hostedToken = null, chatLoginChanged = false, leanBinding, diskHealthChanged = false, attendedBuildExecutorChanged = false, ownerLabelEnrollmentChanged = false, brokerChanged = false, bootChanged = false, voiceDirectCleared = false, voiceDirectSet = false, serverEntryChanged = false, publicationManifestChanged = false } = validateMacRoleConfigChange(oldConfig, newConfig)
   if (hostedToken && target.name !== 'testing') throw new Error(`${hostedToken} is limited to the testing role`)
+  if (chatLoginChanged && target.name !== 'testing') throw new Error('Chat login is limited to the testing role')
   if (leanBinding && target.name !== 'testing') throw new Error('Lean project grants are limited to the testing role')
   if (attendedBuildExecutorChanged && target.name !== 'testing') throw new Error('Attended executor apply is limited to the testing role')
   if (serverEntryChanged && target.name !== 'preview') throw new Error('Server entry apply is limited to the existing preview role; testing keeps its unified entry')
@@ -995,8 +1004,13 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
       ? `  Add cloud machine ${name} (provider: ${provider})`
       : `  Add cloud machine ${name} for its isolated Claude account`)
   }
-  for (const binding of removed) console.log(binding.paperAssistant
-    ? `  Remove paper assistant ${binding.recipientId} and its dedicated credential`
+  for (const binding of newConfig.hostedEvents?.bindings || []) {
+    if (!binding.chatLogin || !(chatLoginChanged || added.includes(binding))) continue
+    const chatScope = !binding.fleetChat ? 'nobody' : binding.fleetChat.mode === 'local' ? 'anyone in the fleet' : `agents matching ${binding.fleetChat.to}`
+    console.log(`  Whoever holds this credential can log in up to ${binding.chatLogin.maxAgents ?? 50} chats as agents. Each can read ${[binding.documentRead && 'documents', binding.fleetRead && 'fleet messages'].filter(Boolean).join(' and ') || 'only its own inbox'} and message ${chatScope}.`)
+  }
+  for (const binding of removed) console.log(binding.paperAssistant || binding.chatLogin
+    ? `  Remove ${binding.chatLogin ? 'chat login' : 'paper assistant'} ${binding.recipientId} and its dedicated credential`
     : `  Remove hosted binding ${binding.recipientId} / ${binding.hostedThreadId}; its native cloud join must already be verified`)
   console.log(describeRoleBootPlan(bootPlan))
   if (bootChanged) console.log(`  Change the boot daemon declaration only (bootAtStartup ${newConfig.bootAtStartup ?? 'absent'}); the server does not read it, so no role loop restarts.`)

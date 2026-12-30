@@ -116,7 +116,7 @@ connector, can have each chat log in as its own fleet agent:
 ```yaml
 recipientId: fleet:claude-ai-connector
 hostedThreadId: claude-ai
-tokenEnv: CLAUDE_AI_CONNECTOR_TOKEN
+tokenEnv: TLDA_CHAT_LOGIN_TOKEN
 initializeClient: true
 fleetRead: true
 fleetChat:
@@ -125,10 +125,11 @@ chatLogin:
   maxAgents: 50
 ```
 
-`recipientId` is an existing agent that stands for the connector. Chats never
-read its inbox. `maxAgents` counts living chat agents, defaults to 50 and accepts
-1 through 1000. `chatLogin` cannot be combined with `claudeCloud`, `openaiCloud`,
-`paperAssistant` or `leanBuildProjects`.
+`recipientId` identifies the connector in this file only. No agent needs to exist
+for it, and none is created. Keep it stable: chats belong to it. `maxAgents`
+counts living chat agents, defaults to 50 and accepts 1 through 1000. `chatLogin`
+cannot be combined with `claudeCloud`, `openaiCloud`, `paperAssistant` or
+`leanBuildProjects`.
 
 - Connecting and listing tools creates nothing. `login({name?})` creates one
   `fleet:claude-ai-<24 hex>` agent and returns its `session_key`.
@@ -136,18 +137,33 @@ read its inbox. `maxAgents` counts living chat agents, defaults to 50 and accept
   inbox, its receipts and its name as sender. A missing or unknown key gets a
   tool error saying what to do, and no inbox is read.
 - `login({session_key})` resumes the same agent, including after a restart.
-  Only the key's SHA-256 is stored. A lost key cannot be recovered: the chat
-  logs in again as a new agent.
-- Each chat inherits the binding's document, fleet and chat scopes. Changing
-  those scopes, `recipientId`, `hostedThreadId` or `tokenEnv` ends every existing
-  chat's access at the next restart; its agent stays until retired. Changing
-  `maxAgents` or `initializeClient` does not.
+  Only the key's SHA-256 is stored.
+- `reattach({agent})` moves a living chat agent, named by name or fleet ID, to
+  the calling chat when its key is lost. It keeps its mail. The old key stops
+  working. The tool is annotated destructive, so a client can ask first.
+- Chats use the binding's document, fleet and chat permissions as configured now.
+  Changing them applies to existing chats at the next restart.
 - Marking an agent dead ends its key permanently and frees its place.
 
+A chat has no event subscription, so a message cannot start a turn in it. Every
+tool result other than `inbox` says when the chat has unread mail.
+
 The key appears in the chat's transcript. It keeps chats apart; it is not a
-security boundary, because anyone holding the bearer token can log in. Chat
-agents have no event subscription, so a message waits in the inbox until the chat
-calls `inbox`.
+security boundary, because anyone holding the bearer token can log in or
+reattach any of this connector's chats. Give each person their own binding and
+token.
+
+On a Mac role, `tlda config apply --only imac-role` adds this binding alone,
+installs `TLDA_CHAT_LOGIN_TOKEN` (64 lowercase hex digits, from the apply's
+environment) for the testing server only, edits the binding's permissions and
+limit in place, and removes the binding and token together.
+
+claude.ai connects from Anthropic's servers over the public internet on port 443,
+so it cannot use a tailnet address. Publish a separate hostname whose proxy
+forwards only `POST /mcp/hosted`, that exact path, and refuses everything else.
+Do not run `tailscale funnel` on the port that already serves tlda, even with
+`--set-path`: Tailscale makes the whole port public, and tlda's other routes
+include terminal and agent-control surfaces (see [Hosting](hosting.md)).
 
 The platform supplies its callback URL and signing secret in `events/subscribe`,
 after authenticated `server/discover` and `events/list`. An empty allowlist lets

@@ -25,10 +25,10 @@
 // process that dies on the guard, which is one of the cases worth seeing.
 markStartupPhase('server-body', 'mark')
 
-// Keep the paper reader credential out of child processes.
+// Keep the dedicated hosted credentials out of child processes.
 // Other hosted credentials still follow the live environment as before.
 const hostedEnvironment = Object.create(process.env)
-for (const name of Object.keys(process.env).filter(key => key === PAPER_ASSISTANT_TOKEN)) {
+for (const name of Object.keys(process.env).filter(key => DEDICATED_HOSTED_TOKENS.includes(key))) {
   hostedEnvironment[name] = process.env[name]
   delete process.env[name]
 }
@@ -41,7 +41,7 @@ if (!process.argv.includes('--i-am-tlda-cli')) {
 // First import: takes the broker password out of process.env before any other
 // module runs or any worker or child is created. See broker-password.mjs.
 import { defaultTexTarget, firstDeclaredRoot } from '../shared/document-roots.mjs'
-import { PAPER_ASSISTANT_TOKEN } from '../shared/hosted-events-config.mjs'
+import { DEDICATED_HOSTED_TOKENS } from '../shared/hosted-events-config.mjs'
 import { brokerPasswordEnvironment } from './lib/broker-password-at-start.mjs'
 import { APP_LANE_ADDRESS, APP_LANE_LABEL, buildCardRecipients, createUnattributedNotice, fallsBackToProjectAgents, workingAgentLookup, reportWorkingAgentLookup, tellAppLaneSafely } from './lib/build-card-recipients.mjs'
 import { buildCardMetadata } from './lib/build-timings.mjs'

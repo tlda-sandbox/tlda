@@ -24,16 +24,10 @@ test('chats log in, message each other and resume on the real server', { timeout
   const port = probe.address().port; await new Promise(done => probe.close(done))
   const base = `http://127.0.0.1:${port}`, token = randomBytes(32).toString('hex'), connector = 'fleet:claude-ai-connector'
   const env = Object.fromEntries(['PATH', 'HOME', 'LANG'].filter(key => process.env[key]).map(key => [key, process.env[key]]))
-  Object.assign(env, { NODE_ENV: 'test', HOST: '127.0.0.1', PORT: String(port), TLDA_CONFIG_DIR: configDir, TLDA_ENV: 'chat-login-test', PROJECTS_DIR: join(state, 'projects'), TLDA_FLEET_DB: join(state, 'fleet.db'), TLDA_CLASSROOM_DB: join(state, 'classroom.db'), TLDA_TOKEN_RW: randomBytes(32).toString('hex'), TLDA_DEV_SERVER: '1', TLDA_TASK_DOC_STARTUP_FLUSH_DELAY_MS: '-1', TLDA_TLS_CERT: join(state, 'no-tls', 'cert.pem'), TLDA_TLS_KEY: join(state, 'no-tls', 'key.pem'), CHAT_LOGIN_TOKEN: token })
+  Object.assign(env, { NODE_ENV: 'test', HOST: '127.0.0.1', PORT: String(port), TLDA_CONFIG_DIR: configDir, TLDA_ENV: 'chat-login-test', PROJECTS_DIR: join(state, 'projects'), TLDA_FLEET_DB: join(state, 'fleet.db'), TLDA_CLASSROOM_DB: join(state, 'classroom.db'), TLDA_TOKEN_RW: randomBytes(32).toString('hex'), TLDA_DEV_SERVER: '1', TLDA_TASK_DOC_STARTUP_FLUSH_DELAY_MS: '-1', TLDA_TLS_CERT: join(state, 'no-tls', 'cert.pem'), TLDA_TLS_KEY: join(state, 'no-tls', 'key.pem'), TLDA_CHAT_LOGIN_TOKEN: token })
   writeFileSync(join(configDir, 'server.yaml'), JSON.stringify({ tokenGating: true, tokensFromEnvironmentOnly: true, uploadDir: join(state, 'uploads'), hostedEvents: { namespace: 'chat-login-test', callbackOrigins: [],
-    bindings: [{ recipientId: connector, hostedThreadId: 'claude-ai', tokenEnv: 'CHAT_LOGIN_TOKEN', initializeClient: true, chatLogin: {}, fleetRead: true, fleetChat: { mode: 'local' } }] } }))
+    bindings: [{ recipientId: connector, hostedThreadId: 'claude-ai', tokenEnv: 'TLDA_CHAT_LOGIN_TOKEN', initializeClient: true, chatLogin: {}, fleetRead: true, fleetChat: { mode: 'local' } }] } }))
   writeFileSync(join(configDir, 'daemon.yaml'), `environments:\n  default: chat-login-test\n  values:\n    chat-login-test:\n      database: ${base}\n      store: ${base}\n      licenseKey: ""\n      runtimeRoot: ${JSON.stringify(resolve(repo))}\nterminalInputAllowed: false\n`)
-  const priorConfig = process.env.TLDA_CONFIG_DIR; process.env.TLDA_CONFIG_DIR = configDir
-  const { FleetStore } = await import('./fleet-store.mjs')
-  const store = new FleetStore(env.TLDA_FLEET_DB, { taskDoc: false })
-  await store.upsertAgent({ id: connector, friendly_name: 'claude-ai-connector', human: false, dead: false })
-  store.close()
-  if (priorConfig === undefined) delete process.env.TLDA_CONFIG_DIR; else process.env.TLDA_CONFIG_DIR = priorConfig
 
   const logPath = join(state, 'server.log')
   let running = null
@@ -68,7 +62,7 @@ test('chats log in, message each other and resume on the real server', { timeout
     assert.deepEqual(await texts(a), [])
     await stop()
     call = await start()
-    assert.deepEqual(await call('login', { session_key: b.session_key }), { ...b, resumed: true })
+    assert.deepEqual(await call('login', { session_key: b.session_key }), { ...b, resumed: true, unread_count: 1 })
     assert.deepEqual(await texts(b), [[a.recipient_id, 'hello from a']])
     const log = readFileSync(logPath, 'utf8')
     for (const secret of [token, a.session_key, b.session_key]) assert.equal(log.includes(secret), false, 'no credential or key in the server log')

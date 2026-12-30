@@ -3695,6 +3695,19 @@ export class FleetStore {
     }).immediate();
   }
 
+  // Give one living chat agent of this connector a new key digest, replacing the
+  // old. Names are matched only among this connector's own chats.
+  reattachHostedChat({ namespace, owner, agent, selectorHash }) {
+    return this.db.transaction(() => {
+      const chats = this.db.prepare(`SELECT a.id, a.friendly_name FROM hosted_owner_labels l JOIN agents a ON a.id = l.recipient_id
+        WHERE l.namespace = ? AND l.owner = ? AND l.revoked_at IS NULL AND a.dead = 0 ORDER BY a.last_seen DESC`).all(namespace, owner);
+      const found = chats.find(chat => chat.id === agent || chat.friendly_name === agent);
+      if (!found) return { recipientId: null, names: chats.map(chat => chat.friendly_name || chat.id) };
+      this.db.prepare('UPDATE hosted_owner_labels SET selector_hash = ? WHERE recipient_id = ?').run(selectorHash, found.id);
+      return { recipientId: found.id };
+    }).immediate();
+  }
+
   hostedOwnerLabelActive(recipientId) {
     const row = this.db.prepare('SELECT revoked_at FROM hosted_owner_labels WHERE recipient_id = ?').get(recipientId);
     return !!row && !row.revoked_at;
