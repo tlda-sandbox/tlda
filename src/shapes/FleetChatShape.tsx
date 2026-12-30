@@ -7356,8 +7356,8 @@ function FleetChatInner({
     onSelectConversationalAgent?.({ id: agentChoice.id, name: agentChoice.name })
   }, [editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type])
 
-  const handleConversationalNewChat = useCallback(async () => {
-    if (convCreatingChat) return
+  const handleConversationalNewChat = useCallback(async (): Promise<boolean> => {
+    if (convCreatingChat) return false
     setConvCreatingChat(true)
     setConvNewChatError(null)
     try {
@@ -7376,8 +7376,10 @@ function FleetChatInner({
         },
       })
       onSelectConversationalAgent?.({ id: result.id, name: result.name })
+      return true
     } catch (error) {
       setConvNewChatError(error instanceof Error ? error.message : 'Could not start New Chat')
+      return false
     } finally {
       setConvCreatingChat(false)
     }
@@ -8696,7 +8698,7 @@ function FleetChatInner({
             canMoveProject={!hostedSeatReason && availableMoveProjects.length > 0}
             hostedReason={hostedSeatReason}
             onSelectAgent={selectConversationalAgent}
-            onNewChat={() => void handleConversationalNewChat()}
+            onNewChat={() => handleConversationalNewChat()}
             onSwitchPresentation={switchConversationalPresentation}
             onOpenMoveSheet={() => { setConvMoveState({ status: 'idle' }); setConvMoveOpen(true) }}
           />

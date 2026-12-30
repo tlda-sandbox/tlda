@@ -59,7 +59,7 @@ export function ConversationalHeader({
   canMoveProject: boolean
   hostedReason: string | null
   onSelectAgent: (agent: ConversationalAgentChoice) => void
-  onNewChat: () => void
+  onNewChat: () => Promise<boolean> | void
   onSwitchPresentation: (next: ChatPresentation) => void
   onOpenMoveSheet: () => void
 }) {
@@ -126,7 +126,9 @@ export function ConversationalHeader({
               className="conv-popover-item conv-popover-new-chat"
               disabled={isCreatingChat}
               onClick={() => {
-                onNewChat()
+                void Promise.resolve(onNewChat()).then(ok => {
+                  if (ok) setPickerOpen(false)
+                })
               }}
             >
               <span className="conv-popover-item-title">
