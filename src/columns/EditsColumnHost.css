@@ -243,6 +243,9 @@
   color: inherit;
   min-width: 0;
 }
+.edits-col__summary * {
+  pointer-events: none;
+}
 .edits-col__snippet {
   flex: 1 1 auto;
   min-width: 0;

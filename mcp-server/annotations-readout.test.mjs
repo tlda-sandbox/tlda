@@ -82,5 +82,7 @@ test('formatDrawnAnnotation preserves gesture, rendered, transcription, arrow en
   assert.ok(getTextBBox({ x: 0, y: 0, props: { w: 120, size: 'm', richText: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'hi' }] }] } } }).maxY > 0)
   assert.equal(isHiddenSystemShape({ id: 'shape:wm-project-layer-model', type: 'geo', meta: {} }), true)
   assert.equal(isHiddenSystemShape({ id: 'shape:other', type: 'geo', meta: { wmLayerModel: { version: 1 } } }), true)
+  assert.equal(isHiddenSystemShape({ id: 'shape:fleet-hud-anchor', type: 'geo', meta: {} }), true)
+  assert.equal(isHiddenSystemShape({ id: 'shape:fleet-hud-anchor--skip--dev1', type: 'geo', meta: {} }), true)
   assert.equal(isHiddenSystemShape({ id: 'shape:user1', type: 'geo', meta: {} }), false)
 })

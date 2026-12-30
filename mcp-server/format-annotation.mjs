@@ -21,7 +21,11 @@ import { displayZoneOptions } from '../shared/display-time.mjs'
  */
 export function isHiddenSystemShape(record) {
   if (!record || typeof record !== 'object') return false
-  return record.id === 'shape:wm-project-layer-model' || record.meta?.wmLayerModel != null
+  const id = typeof record.id === 'string' ? record.id : ''
+  return id === 'shape:wm-project-layer-model'
+    || id === 'shape:fleet-hud-anchor'
+    || id.startsWith('shape:fleet-hud-anchor--')
+    || record.meta?.wmLayerModel != null
 }
 
 export function extractRichTextPlain(doc) {

@@ -12,6 +12,7 @@
 // notification to be lost in two places instead of one.
 function terminalWakeError(error) {
   return error?.permanent || error?.code === 'cap-refused'
+    || error?.code === 'memory-pressure-held'
     || error?.code === 'launch-runtime-unobserved' || error?.code === 'launch-runtime-exited'
 }
 
