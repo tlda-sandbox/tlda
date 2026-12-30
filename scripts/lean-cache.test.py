@@ -769,7 +769,7 @@ class LeanCacheTest(unittest.TestCase):
         waits for LOCK_SH, cleanup unlinks the directory, and the builder then
         recreates and stamps it under its still-valid external lock."""
         import fcntl
-        import time
+        import select
 
         with tempfile.TemporaryDirectory() as directory:
             location = Path(directory).resolve() / 'tlda-lean'
@@ -782,26 +782,43 @@ class LeanCacheTest(unittest.TestCase):
             # Cleanup takes exclusive lock on the stable external lock file first.
             cleanup_fd = os.open(ext_lock, os.O_CREAT | os.O_RDWR, 0o600)
             fcntl.flock(cleanup_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            builder = None
             try:
                 launcher = str(Path(__file__).with_name('lean-cache.py').resolve())
                 builder_script = (
-                    'import pathlib, runpy, sys\n'
+                    'import fcntl, pathlib, runpy, sys\n'
                     'cache_mod = runpy.run_path(sys.argv[1])\n'
                     'target = pathlib.Path(sys.argv[2])\n'
-                    'sys.stdout.write("waiting\\n"); sys.stdout.flush()\n'
+                    # Probe the actual builder descriptor before the blocking call.
+                    'flock = fcntl.flock\n'
+                    'def observe(fd, operation):\n'
+                    '    assert operation == fcntl.LOCK_SH\n'
+                    '    try:\n'
+                    '        flock(fd, operation | fcntl.LOCK_NB)\n'
+                    '    except BlockingIOError:\n'
+                    '        print("contended", flush=True)\n'
+                    '    else:\n'
+                    '        raise AssertionError("builder bypassed the cleanup lock")\n'
+                    '    flock(fd, operation)\n'
+                    'fcntl.flock = observe\n'
                     'with cache_mod["active_cache_lock"](target):\n'
-                    '    sys.stdout.write("acquired\\n"); sys.stdout.flush()\n'
+                    '    print("acquired", flush=True)\n'
                     '    sys.stdin.readline()\n'
                 )
-                builder = subprocess.Popen(
+                builder = self.enterContext(subprocess.Popen(
                     [sys.executable, '-c', builder_script, launcher, str(entry)],
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                )
-                self.assertEqual(builder.stdout.readline().strip(), 'waiting')
-                # Give the child time to block in flock(LOCK_SH) before unlinking.
-                time.sleep(0.15)
-                self.assertIsNone(builder.poll())
+                ))
+                self.addCleanup(builder.kill)
+
+                def expect_builder(state):
+                    ready, _, _ = select.select([builder.stdout], [], [], 30)
+                    self.assertTrue(ready, f'timed out waiting for builder to report {state}')
+                    line = builder.stdout.readline()
+                    if not line:
+                        self.fail(f'builder exited before {state}: {builder.stderr.read()}')
+                    self.assertEqual(line.strip(), state)
+
+                expect_builder('contended')
 
                 # Cleanup removes the directory while holding LOCK_EX on the
                 # external lock file (never unlinking the external lock itself).
@@ -814,9 +831,7 @@ class LeanCacheTest(unittest.TestCase):
             try:
                 # Builder must wake up with a valid LOCK_SH on the live external
                 # lock inode, recreate `entry`, and write `.last-used` cleanly.
-                acquired = builder.stdout.readline().strip()
-                if acquired != 'acquired':
-                    self.fail(f'expected acquired, got {acquired!r}; stderr: {builder.stderr.read()}')
+                expect_builder('acquired')
                 self.assertTrue(entry.is_dir())
                 self.assertTrue((entry / '.last-used').is_file())
 
@@ -834,9 +849,7 @@ class LeanCacheTest(unittest.TestCase):
                 self.assertEqual(second_prune['skipped_locked'], [key])
                 self.assertTrue(entry.is_dir())
             finally:
-                builder.stdin.write('release\n')
-                builder.stdin.flush()
-                _out, err = builder.communicate(timeout=5)
+                _out, err = builder.communicate(input='release\n', timeout=5)
                 self.assertEqual(builder.returncode, 0, err)
 
     def test_prune_rollout_defaults_off_and_protects_unlocked_recent_writes(self):
