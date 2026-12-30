@@ -469,11 +469,13 @@ test('flattenTex introduces zero spurious blank/paragraph-break lines across tra
     '\\medskip',
     '\\noindent\\textbf{Keywords:} synthetic control.',
     '\\end{abstract}',
-    '\\input{algo-no-nl} %\\newpage',
+    '\\input{algo-no-nl}',
+    '%\\newpage',
     '\\section{Next}',
     '\\begin{table}[ht]',
     '\\input{tbl-inner}',
     '\\end{table}',
+    '\\bibliography{unexpanded-refs}',
     '\\end{document}',
     '',
   ].join('\n');
@@ -488,10 +490,10 @@ test('flattenTex introduces zero spurious blank/paragraph-break lines across tra
   if (latexpandBin) {
     const plain = spawnSync(latexpandBin, ['--keep-comments', 'main.tex'], { cwd: dir, encoding: 'utf8' });
     assert.equal(plain.status, 0, plain.stderr);
-    assert.deepEqual(
-      lines.map(l => l.replace(/[ \t]+$/, '')),
-      plain.stdout.split(/\r?\n/).map(l => l.replace(/[ \t]+$/, '')),
-      'stripped flattened.tex matches plain latexpand line-for-line with zero spurious blank lines',
+    assert.equal(
+      res.flattenedTex,
+      plain.stdout,
+      'stripped flattened.tex matches plain latexpand byte-for-byte with zero spurious blank lines',
     );
   }
 
@@ -511,11 +513,18 @@ test('flattenTex introduces zero spurious blank/paragraph-break lines across tra
   assert.equal(lines[abstractIdx + 1].trim(), '\\medskip');
   assert.deepEqual(lookupSourceLine(res.sourceMap, abstractIdx + 1), { file: 'no-nl.tex', line: 1 });
 
-  // 5. Trailing comment on `\input{algo-no-nl} %\newpage` stays on `\end{algorithm}` line with provenance algo-no-nl.tex:3
+  // 5. Next-line parent comment (`%\newpage` after `\input{algo-no-nl}`) merges onto `\end{algorithm}` line
+  //    and first-hit provenance reports the active child code (`algo-no-nl.tex:3`), not the parent comment!
   const endAlgoIdx = lines.findIndex(l => l.includes('\\end{algorithm}'));
   assert.ok(endAlgoIdx >= 0);
   assert.match(lines[endAlgoIdx], /\\end\{algorithm\}\s+%\\newpage/);
   assert.deepEqual(lookupSourceLine(res.sourceMap, endAlgoIdx + 1), { file: 'algo-no-nl.tex', line: 3 });
+
+  // 6. Unexpanded \bibliography{...} (when no .bbl exists) maps to its exact line in main.tex (line 18, not 17)
+  const bibIdx = lines.findIndex(l => l.includes('\\bibliography{unexpanded-refs}'));
+  assert.ok(bibIdx >= 0);
+  const expectedBibLine = mainTex.split('\n').findIndex(l => l.includes('\\bibliography{unexpanded-refs}')) + 1;
+  assert.deepEqual(lookupSourceLine(res.sourceMap, bibIdx + 1), { file: 'main.tex', line: expectedBibLine });
 
   // 6. No blank line inserted between tbl-inner.tex's \end{tabular} and parent's \end{table} (and in JS fallback too)
   const endTabIdx = lines.findIndex(l => l.includes('\\end{tabular}'));
