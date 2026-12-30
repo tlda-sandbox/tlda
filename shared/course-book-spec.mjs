@@ -4,6 +4,7 @@ import { execFile, execFileSync } from 'node:child_process'
 import { basename, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { parseDocument } from 'yaml'
+import { courseRoot } from './course-root.mjs'
 
 // The engine that used to hold these is deleted. Both questions survive it: the
 // declared book roots are read by the surviving config reader, and the declared
@@ -294,9 +295,6 @@ export function applyCourseBookRenderSelection(renderSourceDir, membership) {
   }
   return membership
 }
-
-const courseRoot = dir => existsSync(join(dir, '_quarto.yml'))
-  && (existsSync(join(dir, 'bin', 'schedule.json')) || existsSync(join(dir, '_projects')))
 
 // The course whose `_projects/` holds `dir`, read from the path and not from
 // Git: a repository started inside `_projects/` is its own repository, so

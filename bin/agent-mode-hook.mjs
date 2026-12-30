@@ -136,13 +136,13 @@ async function main() {
   if (!slides.allow) return deny(slides.reason)
 
   // The course lock rides the same local-file gate (shared/course-lock.mjs):
-  // a course agent writes `.qmd` only inside the course checkout.
+  // keep other live courses protected even in a multi-file patch.
   let lock
   try {
     lock = decideCourseLock({
       state: readCourseLockForEnv(),
       toolName,
-      toolInput,
+      toolInput: slideInput,
       cwd: input.cwd || (Array.isArray(input.workspacePaths) ? input.workspacePaths[0] : null) || process.cwd(),
     })
   } catch (e) {
@@ -163,7 +163,7 @@ async function main() {
     process.stderr.write(`Temp guard: the check threw while deciding about ${toolName} (${e.message}); the call was allowed.\n`)
     temp = { allow: true }
   }
-  return allow(temp.warning)
+  return allow([lock.warning, temp.warning].filter(Boolean).join('\n'))
 }
 
 main().catch((e) => {

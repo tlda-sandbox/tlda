@@ -1,30 +1,16 @@
 /**
- * The course lock: an agent that belongs to the course writes `.qmd` only
- * inside the course checkout.
- *
- * Course agents are kept inside the course, instead of listing exceptions
- * elsewhere. An agent whose project is the configured primary book or one of
- * its items (the Agents filter's book hierarchy) may not Edit or Write a `.qmd`
- * file outside the course root, which holds the course's own `_projects/<item>`
- * worktrees. Agents outside the course are unaffected.
- *
- * The server decides membership; the daemon mirrors one file per local agent
- * identity (agent-launch/course-lock-file.mjs); the interaction-mode hook reads
- * it on every tool call (bin/agent-mode-hook.mjs). Pure and synchronous: no
- * network, nothing that boots a server.
- *
- * Shell writes are not covered: what a shell string writes is not decidable
- * from the string.
- *
- * A missing or unreadable mirror denies `.qmd` writes only, naming the fault
- * and the repair, so a dead daemon cannot open the lock and cannot wedge an
- * agent's other work either.
+ * A known course agent gets advice outside its checkout. Refuse a .qmd
+ * write only when it would edit another live course. Membership comes
+ * from the daemon mirror and checkout locations from local bindings.
+ * Shell commands and agents without a positive mirror entry are unaffected.
  */
 
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { modeIdentityCandidates } from './agent-mode.mjs'
+import { isWithinPath, readLocalBindingFiles } from './checkout-dependency-check.mjs'
+import { courseRoot } from './course-root.mjs'
 
 export function courseLockDir(env = process.env) {
   return path.join(env.HOME || os.homedir(), '.config', 'tlda', 'course-lock')
@@ -122,41 +108,37 @@ function realLocation(target) {
   }
 }
 
-function inside(root, target) {
-  const child = path.relative(root, target)
-  return child === '' || (!path.isAbsolute(child) && child !== '..' && !child.startsWith(`..${path.sep}`))
-}
-
 const CREATE = 'tlda classroom new <deck|chapter|homework> <name>'
 
-/**
- * The verdict for one tool call: `{ allow: true }` or `{ allow: false, reason }`.
- * `state` is readCourseLockForEnv's result.
- */
-export function decideCourseLock({ state, toolName, toolInput = {}, cwd = process.cwd() }) {
-  const qmd = fileWriteTargets(toolName, toolInput).filter(target => /\.qmd$/i.test(target))
-  if (!qmd.length) return { allow: true }
-  // Only an agent the daemon has positively recorded as a course agent is
-  // refused. A missing or unreadable record (an agent minted before the first
-  // sync, a seat with no daemon, a rollout in progress) allows the write: a
-  // lock that fails closed on its own bookkeeping incapacitates every agent,
-  // the way the interaction-mode gate did on 2026-11-15.
-  if (state?.fault) return { allow: true }
-  if (!state?.course) return { allow: true }
+export function decideCourseLock({ state, toolName, toolInput = {}, cwd = process.cwd(), env = process.env }) {
+  if (!state?.course || state.fault) return { allow: true }
+  const targets = fileWriteTargets(toolName, toolInput).filter(target => /\.qmd$/i.test(target))
+  if (!targets.length) return { allow: true }
+  const root = state.courseRoot && realLocation(state.courseRoot)
+  const outside = targets.map(target => realLocation(path.resolve(cwd || '/', target)))
+    .filter(target => !root || !isWithinPath(root, target))
+  if (!outside.length) return { allow: true }
+
   const course = state.courseProject || 'the course'
-  if (!state.courseRoot) {
-    return {
-      allow: false,
-      reason: `Course lock: you belong to ${course}, and ${course} is not checked out on this machine, so no \`.qmd\` path here is inside the course. Refused: ${qmd.join(', ')}. `
-        + `Work on course material in the course checkout; a new course item starts with: ${CREATE}.`,
+  const { bindings, errors } = readLocalBindingFiles({
+    configDir: env.TLDA_CONFIG_DIR || path.join(env.HOME || os.homedir(), '.config', 'tlda'),
+    envs: env.TLDA_ENV ? [env.TLDA_ENV] : null,
+  })
+  for (const { sourceDir, project } of bindings) {
+    if (project === state.courseProject) continue
+    const other = realLocation(sourceDir)
+    const target = outside.find(file => isWithinPath(other, file))
+    if (target && courseRoot(other)) {
+      return {
+        allow: false,
+        reason: `Course lock: you belong to ${course}. ${target} is in another live course (${project} at ${other}). A new course item starts with: ${CREATE}.`,
+      }
     }
   }
-  const root = realLocation(state.courseRoot)
-  const outside = qmd.filter(target => !inside(root, realLocation(path.resolve(cwd || '/', target))))
-  if (!outside.length) return { allow: true }
+  const where = root ? `outside ${course} at ${root}` : `on a machine where ${course} is not checked out`
   return {
-    allow: false,
-    reason: `Course lock: you belong to ${course}, and course \`.qmd\` files are written only inside the course checkout at ${state.courseRoot} (its items live in ${path.join(state.courseRoot, '_projects')}/<item>). `
-      + `Refused, outside it: ${outside.join(', ')}. A new course item starts with: ${CREATE}.`,
+    allow: true,
+    warning: `Course lock: writing ${outside.join(', ')} ${where}. Keep course material in its course checkout.`
+      + errors.map(error => ` ${error.detail}`).join(''),
   }
 }

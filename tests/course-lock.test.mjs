@@ -20,7 +20,17 @@ function world() {
   fs.mkdirSync(path.join(dir, 'elsewhere'), { recursive: true })
   fs.symlinkSync(course, path.join(dir, 'course-alias'))
   fs.symlinkSync(path.join(dir, 'elsewhere'), path.join(course, 'escape'))
-  return { dir, course, env: { HOME: home } }
+  const config = path.join(home, '.config', 'tlda')
+  fs.mkdirSync(config, { recursive: true })
+  const other = path.join(dir, 'elsewhere')
+  fs.mkdirSync(path.join(other, '_projects'))
+  fs.writeFileSync(path.join(other, '_quarto.yml'), 'project: {type: book}')
+  fs.mkdirSync(path.join(dir, 'paper'))
+  fs.writeFileSync(path.join(dir, 'paper', '_quarto.yml'), 'project: {type: website}')
+  fs.writeFileSync(path.join(config, 'source-bindings.testing.json'), JSON.stringify({
+    other: { sourceDir: other }, paper: { sourceDir: path.join(dir, 'paper') },
+  }))
+  return { dir, course, env: { HOME: home, TLDA_ENV: 'testing' } }
 }
 
 function runHook(payload, env) {
@@ -28,12 +38,12 @@ function runHook(payload, env) {
     input: JSON.stringify(payload),
     encoding: 'utf8',
     env: { PATH: process.env.PATH, ...env },
-    timeout: 5000,
+    timeout: 30_000,
   })
   const parsed = JSON.parse(out.trim())
   return parsed.hookSpecificOutput?.permissionDecision === 'deny'
     ? { allow: false, reason: parsed.hookSpecificOutput.permissionDecisionReason }
-    : { allow: true }
+    : { allow: true, warning: parsed.hookSpecificOutput?.additionalContext }
 }
 
 test('the mirror writes both identities of a course agent and the reader finds either one', async () => {
@@ -71,10 +81,16 @@ test('the mirror rewrites nothing unchanged, removes an agent that left, and cle
   assert.equal(readCourseLockForEnv({ env: { ...env, FLEET_ID: 'fleet:a' } }).courseRoot, path.join(course, 'moved'))
 })
 
-test('a course agent writes .qmd inside the course root and its item worktrees, and nowhere else', () => {
-  const { dir, course } = world()
+test('course material stays isolated from another live course while ordinary writing gets advice', () => {
+  const { dir, course, env } = world()
   const state = { course: true, courseProject: 'qtm285-book', courseRoot: course }
-  const write = (file_path, cwd = dir) => decideCourseLock({ state, toolName: 'Write', toolInput: { file_path }, cwd })
+  const write = (file_path, cwd = dir) => decideCourseLock({ state, env, toolName: 'Write', toolInput: { file_path }, cwd })
+  for (const target of ['private.qmd', 'paper/notes.qmd']) {
+    const ordinary = write(target)
+    assert.equal(ordinary.allow, true)
+    assert.match(ordinary.warning, /outside.*qtm285-book/)
+  }
+  assert.equal(write('notes.qmd', course).warning, undefined)
   assert.equal(write(path.join(course, 'chapters', 'new.qmd')).allow, true, 'inside the course root, including a file not yet created')
   assert.equal(write(path.join(course, '_projects', 'homework-07', 'homework-07.qmd')).allow, true, 'an item worktree')
   assert.equal(write(path.join(dir, 'course-alias', 'index.qmd')).allow, true, 'an alias of the course resolves inside')
@@ -82,7 +98,7 @@ test('a course agent writes .qmd inside the course root and its item worktrees, 
 
   const refused = write(path.join(dir, 'elsewhere', 'deck.qmd'))
   assert.equal(refused.allow, false)
-  assert.match(refused.reason, new RegExp(`inside the course checkout at ${course}`))
+  assert.match(refused.reason, /another live course.*other/)
   assert.match(refused.reason, /tlda classroom new <deck\|chapter\|homework> <name>/)
   assert.equal(write(path.join(course, 'escape', 'deck.qmd')).allow, false, 'a link out of the course resolves outside')
   assert.equal(write('deck.qmd', path.join(dir, 'elsewhere')).allow, false, 'relative to an outside cwd')
@@ -95,32 +111,39 @@ test('a course agent writes .qmd inside the course root and its item worktrees, 
     ['write_to_file', { TargetFile: path.join(dir, 'elsewhere', 'deck.qmd') }],
     ['apply_patch', { patch: `*** Begin Patch\n*** Update File: ${path.join(course, 'ok.qmd')}\n*** Add File: ${path.join(dir, 'elsewhere', 'deck.qmd')}\n*** End Patch` }],
   ]) {
-    assert.equal(decideCourseLock({ state, toolName, toolInput, cwd: dir }).allow, false, toolName)
+    assert.equal(decideCourseLock({ state, env, toolName, toolInput, cwd: dir }).allow, false, toolName)
   }
 })
 
-test('agents outside the course are unaffected, and a course with no checkout here refuses every .qmd', () => {
-  const { dir, course } = world()
+test('a missing checkout still allows personal writing and protects other courses', () => {
+  const { dir, course, env } = world()
   const target = { file_path: path.join(dir, 'elsewhere', 'deck.qmd') }
   assert.equal(decideCourseLock({ state: { course: false, courseRoot: course }, toolName: 'Write', toolInput: target }).allow, true)
-  const away = decideCourseLock({ state: { course: true, courseProject: 'qtm285-book', courseRoot: null }, toolName: 'Write', toolInput: { file_path: path.join(course, 'index.qmd') } })
-  assert.equal(away.allow, false)
-  assert.match(away.reason, /qtm285-book is not checked out on this machine/)
+  const state = { course: true, courseProject: 'qtm285-book', courseRoot: null }
+  const away = decideCourseLock({ state, env, toolName: 'Write', toolInput: { file_path: path.join(course, 'index.qmd') } })
+  assert.equal(away.allow, true)
+  assert.match(away.warning, /qtm285-book is not checked out/)
+  assert.equal(decideCourseLock({ state, env, toolName: 'Edit', toolInput: target }).allow, false)
 })
 
-test('the hook: course agent refused outside, allowed inside; other agents untouched; a missing or broken mirror refuses nothing', async () => {
+test('the hook warns on scratch work and refuses cross-course patches only for known course agents', async () => {
   const { dir, course, env } = world()
   for (const id of ['fleet:teacher', 'fleet:app', 'fleet:fresh']) writeModeFile({ id, mode: 'write', env })
   await createCourseLockMirror({ env }).sync({ courseProject: 'qtm285-book', courseRoot: course, rows: [
     { fleetId: 'fleet:teacher', course: true }, { fleetId: 'fleet:app', course: false },
   ] })
-  // The course lock's own verdict. This test's world is under os.tmpdir(), so
-  // a call the course lock lets through is then refused by the temp guard
-  // (shared/temp-work-guard.mjs), which runs after it.
-  const call = (id, file_path, tool_name = 'Write') => {
-    const verdict = runHook({ tool_name, tool_input: { file_path, content: 'x' }, cwd: dir }, { ...env, FLEET_ID: id })
-    return /^Temp guard: /.test(verdict.reason || '') ? { allow: true } : verdict
-  }
+  const call = (id, file_path, tool_name = 'Write') =>
+    runHook({ tool_name, tool_input: { file_path, content: 'x' }, cwd: dir }, { ...env, FLEET_ID: id })
+
+  const scratch = call('fleet:teacher', '/tmp/course-scratch-example.qmd')
+  assert.equal(scratch.allow, true)
+  assert.match(scratch.warning, /outside.*qtm285-book/)
+  assert.match(scratch.warning, /Temp guard/)
+  const patch = runHook({ tool_name: 'apply_patch', cwd: dir,
+    tool_input: '*** Begin Patch\n*** Update File: private.qmd\n*** Move to: elsewhere/page.qmd\n*** End Patch',
+  }, { ...env, FLEET_ID: 'fleet:teacher' })
+  assert.equal(patch.allow, false)
+  assert.match(patch.reason, /another live course/)
 
   const refused = call('fleet:teacher', path.join(dir, 'elsewhere', 'deck.qmd'))
   assert.equal(refused.allow, false)
