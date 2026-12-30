@@ -134,6 +134,13 @@ test('partitionConversationalTurns attaches folded details to their owning turn 
   assert.deepEqual(postReply.detailsByTurn.get(a2)?.map(e => e.id), [7])
   assert.deepEqual(postReply.trailingDetails, [])
 
+  // While a live follow-up tool is still running (or agent is busy), hold newly
+  // arrived steps out of a2 so nothing already on screen jumps while reading (#12653717).
+  const livePostTool = { id: 70, type: 'activity', from: 'fleet:agent1', _toolStatus: 'started', text: 'running live check' }
+  const whileBusy = partitionConversationalTurns([u1, tool1, toolErr, a1, u2, a2, livePostTool], active, 'fleet:human')
+  assert.equal(whileBusy.detailsByTurn.get(a2), undefined)
+  assert.deepEqual(whileBusy.trailingDetails.map(e => e.id), [70])
+
   // Work in progress after a user message stays in trailingDetails until the reply lands.
   const midTurn = partitionConversationalTurns([u1, tool1, toolErr, a1, u2, a2, u3, activeWip], active, 'fleet:human')
   assert.equal(midTurn.detailsByTurn.get(a2), undefined)

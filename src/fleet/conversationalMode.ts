@@ -505,6 +505,7 @@ export function partitionConversationalTurns<T>(
   events: readonly T[],
   activeParticipantIds: ReadonlySet<string> | null,
   humanId?: string | null,
+  options?: { isAgentBusy?: boolean },
 ): {
   primary: T[]
   detailsByTurn: Map<T, T[]>
@@ -549,11 +550,19 @@ export function partitionConversationalTurns<T>(
     lastPrimaryIsFromHuman = isFromHuman
   }
 
-  // If follow-up tool steps arrive after the last assistant reply (before the
-  // human speaks again), attach them directly to that reply now so Details
-  // sits at the exact same distance on every turn and never snaps when the
-  // human sends their next message (#12652674).
-  if (pendingDetails.length > 0 && lastPrimaryEvent && !lastPrimaryIsFromHuman) {
+  // While the agent is actively working (thinking/compacting or running a live
+  // tool), hold newly arriving trailing steps out of the previous assistant
+  // reply so nothing already on screen jumps while the user is reading
+  // (#12653717). Once idle, attach any completed follow-up steps cleanly to
+  // the last assistant reply so Details keeps uniform turn spacing and never
+  // snaps on a later send (#12652674).
+  const hasRunningTrailingTool = pendingDetails.some(ev => {
+    const rec = ev && typeof ev === 'object' ? (ev as { type?: unknown; _toolStatus?: unknown; metadata?: { status?: unknown } }) : null
+    if (rec?.type !== 'activity') return false
+    const st = String(rec._toolStatus || rec.metadata?.status || '').toLowerCase()
+    return st === 'started'
+  })
+  if (pendingDetails.length > 0 && lastPrimaryEvent && !lastPrimaryIsFromHuman && !options?.isAgentBusy && !hasRunningTrailingTool) {
     const existing = detailsByTurn.get(lastPrimaryEvent)
     detailsByTurn.set(lastPrimaryEvent, existing ? [...existing, ...pendingDetails] : pendingDetails)
     pendingDetails = []
