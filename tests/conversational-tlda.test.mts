@@ -18,6 +18,7 @@ import {
   partitionConversationalTurns,
   recordSimulatedAgentMove,
   resolveChatPresentation,
+  resolveConversationalDictationStatus,
   resolveConversationalPlainReferences,
   resolveConversationalSurfaceBg,
   resolveDefaultIndexLayout,
@@ -309,4 +310,70 @@ test('applyConversationalModeSetting cleanly switches Working -> Conversational 
   assert.equal(existingPref, true)
   assert.equal(isConversationalTrialEnabled({ search: new URL(existingUrl).search, session: existingSession, prefEnabled: existingPref }), true)
   assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: true, agentId: 'fleet:gardener', panelKey: 'shape:standalone-chat:index', storage: existingStorage }), 'conversational')
+})
+
+test('resolveConversationalDictationStatus grants fresh reopen grace on mid-recording mic restart and formats 375px-safe errors', () => {
+  const baseSnap = {
+    backend: 'deepgram',
+    statusWord: 'mic dead',
+    reason: 'mic not open',
+    hardFailure: null,
+    micOpen: false,
+    micWarning: null,
+    paused: false,
+  }
+  const state = { startedAt: 1000, hasOpened: false, micDeadSince: null as number | null }
+
+  // Initial startup grace stays quiet
+  assert.deepEqual(
+    resolveConversationalDictationStatus(baseSnap, state, 2500),
+    { kind: 'starting', message: '', canRetry: false },
+  )
+
+  // Mic opens cleanly
+  assert.deepEqual(
+    resolveConversationalDictationStatus({ ...baseSnap, statusWord: 'speaking', reason: null, micOpen: true }, state, 3000),
+    { kind: 'listening', message: '', canRetry: false },
+  )
+  assert.equal(state.hasOpened, true)
+  assert.equal(state.micDeadSince, null)
+
+  // Mid-recording iOS mic track drop (e.g. restarting ~500ms later): fresh 4s grace, zero red warning!
+  assert.deepEqual(
+    resolveConversationalDictationStatus(baseSnap, state, 10000),
+    { kind: 'listening', message: '', canRetry: false },
+  )
+  assert.deepEqual(
+    resolveConversationalDictationStatus(baseSnap, state, 12500),
+    { kind: 'listening', message: '', canRetry: false },
+  )
+
+  // Reopens inside grace -> resets micDeadSince
+  assert.deepEqual(
+    resolveConversationalDictationStatus({ ...baseSnap, statusWord: 'mic live', reason: null, micOpen: true }, state, 12800),
+    { kind: 'listening', message: '', canRetry: false },
+  )
+  assert.equal(state.micDeadSince, null)
+
+  // Drops again and stays dead >= 4000ms -> "Microphone stopped" with Retry (never "mic not open")
+  assert.deepEqual(
+    resolveConversationalDictationStatus(baseSnap, state, 20000),
+    { kind: 'listening', message: '', canRetry: false },
+  )
+  assert.deepEqual(
+    resolveConversationalDictationStatus(baseSnap, state, 24000),
+    { kind: 'error', message: 'Microphone stopped', canRetry: true },
+  )
+
+  // Permission denied -> short copy that fits 375px, NO Retry button
+  assert.deepEqual(
+    resolveConversationalDictationStatus({ ...baseSnap, hardFailure: 'Microphone permission denied' }, state, 25000),
+    { kind: 'error', message: 'Microphone is off in Settings', canRetry: false },
+  )
+
+  // Paused -> "Paused. Tap to continue"
+  assert.deepEqual(
+    resolveConversationalDictationStatus({ ...baseSnap, paused: true, statusWord: 'paused' }, state, 26000),
+    { kind: 'paused', message: 'Paused. Tap to continue', canRetry: false },
+  )
 })

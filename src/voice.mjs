@@ -6634,6 +6634,15 @@ export const __test = {
   setRecognizerStatus(status) { _deepgramRecognizerStatus = status },
   setHealthLabel(label) { _voiceHealthLabel = label },
   setHardFailure(label) { _deepgramHardFailure = label || null },
+  setMicLiveForTest(live) {
+    if (live) {
+      const track = { readyState: 'live', enabled: true, muted: false, label: 'test-mic', stop() { this.readyState = 'ended' } }
+      _deepgramStream = { getAudioTracks: () => [track], getTracks: () => [track] }
+      _lastMicFrameTime = Date.now()
+    } else {
+      _deepgramStream = null
+    }
+  },
   simulateRelayClosed() { _deepgramWs = null; _deepgramRelayConnected = false; _deepgramRecognizerStatus = null },
   hasRelaySocket() { return Boolean(_deepgramWs) },
   statusSnapshot() { return getVoiceStatusSnapshot() },

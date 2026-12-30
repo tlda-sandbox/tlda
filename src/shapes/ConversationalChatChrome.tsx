@@ -378,6 +378,7 @@ export function ConversationalDictationBar({
   subscribeLevel,
   statusKind,
   statusMessage,
+  canRetry = true,
   onStop,
   onCancel,
   onRetry,
@@ -386,6 +387,7 @@ export function ConversationalDictationBar({
   subscribeLevel: (cb: (level: number) => void) => () => void
   statusKind: 'starting' | 'listening' | 'paused' | 'reconnecting' | 'error'
   statusMessage: string
+  canRetry?: boolean
   onStop: () => void
   onCancel: () => void
   onRetry: () => void
@@ -467,9 +469,14 @@ export function ConversationalDictationBar({
         ) : showIssue ? (
           <div className="conv-dictation-issue-inline" role="status" aria-live="polite">
             <span className="conv-dictation-issue-text">{statusMessage}</span>
-            <button type="button" className="conv-dict-retry-link" onClick={onRetry}>
-              Retry
-            </button>
+            {canRetry && (
+              <>
+                <span className="conv-dictation-issue-sep" aria-hidden="true">·</span>
+                <button type="button" className="conv-dict-retry-link" onClick={onRetry}>
+                  Retry
+                </button>
+              </>
+            )}
           </div>
         ) : (
           <div className="conv-level-trace" aria-hidden="true">

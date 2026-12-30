@@ -827,3 +827,139 @@ export async function mintConversationalChatAgent(existingNames: Iterable<string
     return { ok: false, error: err instanceof Error ? err.message : 'Could not reach server to start a new chat.' }
   }
 }
+
+export interface ConversationalDictationStatus {
+  kind: 'starting' | 'listening' | 'paused' | 'reconnecting' | 'error'
+  message: string
+  canRetry: boolean
+}
+
+export interface ConversationalDictationPollState {
+  startedAt: number
+  hasOpened: boolean
+  micDeadSince: number | null
+}
+
+export const DICTATION_REOPEN_GRACE_MS = 4000
+
+const MIC_PERMISSION_FAILURE_RE = /\b(permission|denied|not\s*allowed|notallowed|refused|blocked|off\s+in\s+settings)\b/i
+
+export function isMicPermissionFailure(message: string | null | undefined): boolean {
+  return Boolean(message && MIC_PERMISSION_FAILURE_RE.test(message))
+}
+
+/**
+ * Map a voice status snapshot into the calm inline Conversational dictation
+ * state. Grants a fresh reopen grace window every time the microphone drops
+ * (e.g., iOS ending a track while `voice.mjs` restarts it ~500ms later), keeps
+ * error copy short enough to fit cleanly at 375px, and omits Retry when
+ * microphone permission is denied in system Settings.
+ */
+export function resolveConversationalDictationStatus(
+  snap: {
+    backend: string
+    statusWord: string | null
+    reason: string | null
+    hardFailure: string | null
+    micOpen: boolean
+    micWarning: { detail?: string | null } | null
+    paused: boolean
+  },
+  state: ConversationalDictationPollState,
+  now: number,
+): ConversationalDictationStatus {
+  if (snap.micOpen) {
+    state.hasOpened = true
+    state.micDeadSince = null
+  }
+
+  // Background/lock pause on iOS: capture is stopped until the user taps.
+  if (snap.paused || snap.statusWord === 'paused') {
+    state.micDeadSince = null
+    return {
+      kind: 'paused',
+      message: 'Paused. Tap to continue',
+      canRetry: false,
+    }
+  }
+
+  // Genuine immediate hard failures (e.g., permission denied, no backend).
+  if (snap.hardFailure || snap.backend === 'none') {
+    state.micDeadSince = null
+    if (isMicPermissionFailure(snap.hardFailure)) {
+      return {
+        kind: 'error',
+        message: 'Microphone is off in Settings',
+        canRetry: false,
+      }
+    }
+    return {
+      kind: 'error',
+      message: 'Microphone stopped',
+      canRetry: true,
+    }
+  }
+
+  // Startup OR mid-recording mic restart (e.g. iOS ending the track and
+  // voice.mjs reopening ~500ms later): stay completely quiet during the grace
+  // window instead of flashing a red warning mid-sentence.
+  if (snap.statusWord === 'mic dead') {
+    if (state.micDeadSince === null) state.micDeadSince = now
+    if (now - state.micDeadSince < DICTATION_REOPEN_GRACE_MS) {
+      return {
+        kind: state.hasOpened ? 'listening' : 'starting',
+        message: '',
+        canRetry: false,
+      }
+    }
+    if (isMicPermissionFailure(snap.reason)) {
+      return {
+        kind: 'error',
+        message: 'Microphone is off in Settings',
+        canRetry: false,
+      }
+    }
+    return {
+      kind: 'error',
+      message: 'Microphone stopped',
+      canRetry: true,
+    }
+  }
+
+  state.micDeadSince = null
+
+  if (snap.statusWord === 'buffered' && !snap.reason) {
+    return {
+      kind: state.hasOpened ? 'listening' : 'starting',
+      message: '',
+      canRetry: false,
+    }
+  }
+
+  if (snap.statusWord === 'reconnecting' || (snap.statusWord === 'buffered' && snap.reason)) {
+    if (now - state.startedAt < DICTATION_REOPEN_GRACE_MS) {
+      return { kind: 'starting', message: '', canRetry: false }
+    }
+    return {
+      kind: 'reconnecting',
+      message: 'Reconnecting…',
+      canRetry: true,
+    }
+  }
+
+  // Never nag the speaker for pausing to think when the mic is open.
+  // Only surface an explicit hardware/external silent-mic fault.
+  if (snap.micWarning) {
+    return {
+      kind: 'error',
+      message: 'Microphone stopped',
+      canRetry: true,
+    }
+  }
+
+  return {
+    kind: state.hasOpened ? 'listening' : 'starting',
+    message: '',
+    canRetry: false,
+  }
+}

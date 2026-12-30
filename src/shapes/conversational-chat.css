@@ -370,9 +370,23 @@ body.power-dark-mode .tl-theme__dark .fleet-chat-shape.fleet-chat-shape--convers
 
 .PickerScreen--conversational .doc-panel.index-settings-drawer {
   top: calc(var(--conv-safe-top) + 56px);
+  bottom: auto;
+  height: auto;
+  max-height: calc(var(--conv-vv-height, 100dvh) - var(--conv-safe-top) - var(--conv-safe-bottom) - 72px);
   background: var(--conv-surface) !important;
   border: 1px solid var(--conv-border);
   border-radius: 16px;
+}
+
+.PickerScreen--conversational .index-settings-drawer .conv-settings-chat-section,
+.PickerScreen--conversational .index-settings-drawer .search-input-wrap {
+  flex-shrink: 0;
+}
+
+.PickerScreen--conversational .index-settings-drawer .prefs-tab {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .conv-settings-chat-section {
@@ -999,8 +1013,8 @@ body.conv-chat-active #voice-hud {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 0 4px;
+  gap: 5px;
+  padding: 0 2px;
   font-size: 13px;
   color: var(--conv-text-muted);
 }
@@ -1015,6 +1029,11 @@ body.conv-chat-active #voice-hud {
   white-space: nowrap;
 }
 
+.conv-dictation-issue-sep {
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
 .conv-dict-retry-link {
   border: 0;
   background: transparent;
@@ -1023,7 +1042,7 @@ body.conv-chat-active #voice-hud {
   font-weight: 500;
   text-decoration: underline;
   cursor: pointer;
-  padding: 2px 4px;
+  padding: 2px 2px;
   flex-shrink: 0;
 }
 

@@ -64,6 +64,7 @@ import {
   mintConversationalChatAgent,
   partitionConversationalTurns,
   resolveChatPresentation,
+  resolveConversationalDictationStatus,
   resolveConversationalPlainReferences,
   setChatPresentationOverride,
   shouldSuppressTransientMintImpossibleFilter,
@@ -71,6 +72,8 @@ import {
   subscribeConversationalTrial,
   type ChatPresentation,
   type ChatSurface,
+  type ConversationalDictationPollState,
+  type ConversationalDictationStatus,
   type PendingFreshMint,
   type ProjectMoveChoice,
 } from '../fleet/conversationalMode'
@@ -7173,15 +7176,19 @@ function FleetChatInner({
 
   // --- Conversational deferred dictation (same audio stream & recognizer, hidden partial words) ---
   const [convDictating, setConvDictating] = useState(false)
-  const [convDictStatus, setConvDictStatus] = useState<{ kind: 'starting' | 'listening' | 'paused' | 'reconnecting' | 'error'; message: string }>({
+  const [convDictStatus, setConvDictStatus] = useState<ConversationalDictationStatus>({
     kind: 'starting',
     message: '',
+    canRetry: false,
   })
   const convDictatingRef = useRef(false)
   const convPreDictDraftRef = useRef('')
   const convDictBufferRef = useRef('')
-  const convDictStartedAtRef = useRef(0)
-  const convDictHasOpenedRef = useRef(false)
+  const convDictPollRef = useRef<ConversationalDictationPollState>({
+    startedAt: 0,
+    hasOpened: false,
+    micDeadSince: null,
+  })
   const convDictApplyRef = useRef<((from: number, to: number, insert: string) => void) | null>(null)
 
   const finishConversationalDictation = useCallback((mode: 'commit' | 'cancel') => {
@@ -7214,15 +7221,11 @@ function FleetChatInner({
     const ta = inputRef.current as HTMLTextAreaElement | null
     convPreDictDraftRef.current = ta?.value ?? ''
     convDictBufferRef.current = ''
-    convDictStartedAtRef.current = Date.now()
-    convDictHasOpenedRef.current = false
-    setConvDictStatus({ kind: 'starting', message: '' })
+    convDictPollRef.current = { startedAt: Date.now(), hasOpened: false, micDeadSince: null }
+    setConvDictStatus({ kind: 'starting', message: '', canRetry: false })
 
     const applyEdit = (from: number, to: number, insert: string) => {
       convDictBufferRef.current = applyDeferredDictationEdit(convDictBufferRef.current, from, to, insert)
-      if (String(insert || '').trim()) {
-        convDictHasOpenedRef.current = true
-      }
     }
     convDictApplyRef.current = applyEdit
     setVoiceAccumulator({
@@ -7237,95 +7240,36 @@ function FleetChatInner({
   }, [])
 
   const retryConversationalDictation = useCallback(() => {
-    convDictStartedAtRef.current = Date.now()
-    convDictHasOpenedRef.current = false
-    setConvDictStatus({ kind: 'starting', message: '' })
+    convDictPollRef.current = { startedAt: Date.now(), hasOpened: false, micDeadSince: null }
+    setConvDictStatus({ kind: 'starting', message: '', canRetry: false })
     retryVoiceCapture()
   }, [])
 
   const resumeConversationalDictation = useCallback(() => {
-    convDictStartedAtRef.current = Date.now()
-    setConvDictStatus({ kind: 'starting', message: '' })
+    convDictPollRef.current = {
+      startedAt: Date.now(),
+      hasOpened: convDictPollRef.current.hasOpened,
+      micDeadSince: null,
+    }
+    setConvDictStatus({ kind: 'starting', message: '', canRetry: false })
     toggleRecording()
   }, [])
 
   useEffect(() => {
     if (!convDictating) return
-    const unsubLevel = onMicLevelChange((level: number) => {
-      if (level >= 0.02) convDictHasOpenedRef.current = true
-    })
-    const STARTUP_GRACE_MS = 4000
     const interval = window.setInterval(() => {
-      const now = Date.now()
-      const elapsed = now - convDictStartedAtRef.current
-      const snap = getVoiceStatusSnapshot()
-      if (snap.micOpen || snap.audible || snap.level >= 0.02) {
-        convDictHasOpenedRef.current = true
-      }
-      // Background/lock pause on iOS: capture is stopped until the user taps.
-      if (snap.paused || snap.statusWord === 'paused') {
-        setConvDictStatus({
-          kind: 'paused',
-          message: 'Paused. Tap to continue',
-        })
-        return
-      }
-      // Genuine immediate hard failures (e.g., permission denied, no backend).
-      if (snap.hardFailure || snap.backend === 'none') {
-        setConvDictStatus({
-          kind: 'error',
-          message: snap.hardFailure || 'Microphone unavailable',
-        })
-        return
-      }
-      // Normal startup: mic stream opening and brief recognizer handoff
-      // ('buffered' with no explicit reason) both look identical to calm listening.
-      if (snap.statusWord === 'mic dead') {
-        if (!convDictHasOpenedRef.current && elapsed < STARTUP_GRACE_MS) {
-          setConvDictStatus({ kind: 'starting', message: '' })
-          return
-        }
-        setConvDictStatus({
-          kind: 'error',
-          message: convDictHasOpenedRef.current
-            ? (snap.reason || 'Microphone stopped')
-            : 'Microphone did not start',
-        })
-        return
-      }
-      if (snap.statusWord === 'buffered' && !snap.reason) {
-        setConvDictStatus({ kind: convDictHasOpenedRef.current ? 'listening' : 'starting', message: '' })
-        return
-      }
-      if (snap.statusWord === 'reconnecting' || (snap.statusWord === 'buffered' && snap.reason)) {
-        if (elapsed < STARTUP_GRACE_MS) {
-          setConvDictStatus({ kind: 'starting', message: '' })
-          return
-        }
-        setConvDictStatus({
-          kind: 'reconnecting',
-          message: snap.reason || 'Reconnecting…',
-        })
-        return
-      }
-      // Never nag the speaker for pausing to think when the mic is open.
-      // Only surface an explicit hardware/external silent-mic fault.
-      if (snap.micWarning) {
-        setConvDictStatus({
-          kind: 'error',
-          message: snap.micWarning.detail
-            ? `No audio (${snap.micWarning.detail})`
-            : 'No audio from microphone',
-        })
-        return
-      }
-      setConvDictStatus({
-        kind: convDictHasOpenedRef.current ? 'listening' : 'starting',
-        message: '',
-      })
+      const next = resolveConversationalDictationStatus(
+        getVoiceStatusSnapshot(),
+        convDictPollRef.current,
+        Date.now(),
+      )
+      setConvDictStatus(prev => (
+        prev.kind === next.kind && prev.message === next.message && prev.canRetry === next.canRetry
+          ? prev
+          : next
+      ))
     }, 500)
     return () => {
-      unsubLevel()
       window.clearInterval(interval)
     }
   }, [convDictating])
@@ -9003,6 +8947,7 @@ function FleetChatInner({
                   subscribeLevel={onMicLevelChange}
                   statusKind={convDictStatus.kind}
                   statusMessage={convDictStatus.message}
+                  canRetry={convDictStatus.canRetry}
                   onStop={() => finishConversationalDictation('commit')}
                   onCancel={() => finishConversationalDictation('cancel')}
                   onRetry={retryConversationalDictation}
