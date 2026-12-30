@@ -135,6 +135,97 @@ export function setChatPresentationOverride(options: {
   for (const listener of presentationListeners) listener()
 }
 
+export function clearIndexWorkingOverrides(options?: {
+  agentId?: string | null
+  panelKey?: string | null
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null
+}): void {
+  const storage = options?.storage !== undefined ? options.storage : safeLocalStorage()
+  const map = readPresentationMap(storage)
+  let changed = false
+  const agentKey = String(options?.agentId || '').trim()
+  const panelKey = String(options?.panelKey || '').trim()
+  if (panelKey && map.byPanel[panelKey] === 'working') {
+    delete map.byPanel[panelKey]
+    changed = true
+  }
+  for (const key of Object.keys(map.byPanel)) {
+    if (key.startsWith('shape:standalone-chat:index') && map.byPanel[key] === 'working') {
+      delete map.byPanel[key]
+      changed = true
+    }
+  }
+  if (agentKey) {
+    if (map.byAgent[agentKey] === 'working') {
+      delete map.byAgent[agentKey]
+      changed = true
+    }
+  } else {
+    // When toggled from global Preferences (Chat & Activity) without an active
+    // agent id, drop stale 'working' overrides so index chats immediately enter
+    // Conversational mode.
+    for (const key of Object.keys(map.byAgent)) {
+      if (map.byAgent[key] === 'working') {
+        delete map.byAgent[key]
+        changed = true
+      }
+    }
+  }
+  if (changed) {
+    writePresentationMap(map, storage)
+    for (const listener of presentationListeners) listener()
+  }
+}
+
+/**
+ * Bidirectional Settings toggle for Conversational index chat (`Working` ↔
+ * `Conversational`). Keeps URL query overrides, per-tab session state, durable
+ * preference storage, and stale per-agent/panel `'working'` overrides in sync
+ * so enabling and disabling both work cleanly from either mode on clean and
+ * existing sessions.
+ */
+export function applyConversationalModeSetting(
+  enabled: boolean,
+  options?: {
+    agentId?: string | null
+    panelKey?: string | null
+    writePref?: (enabled: boolean) => void
+    locationHref?: string
+    replaceUrl?: (nextUrl: string) => void
+    session?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null
+    storage?: Pick<Storage, 'getItem' | 'setItem'> | null
+  },
+): void {
+  const href = options?.locationHref ?? (typeof window !== 'undefined' ? window.location.href : '')
+  if (href) {
+    try {
+      const nextUrl = new URL(href)
+      if (nextUrl.searchParams.has('conversational')) {
+        nextUrl.searchParams.delete('conversational')
+        if (options?.replaceUrl) {
+          options.replaceUrl(nextUrl.toString())
+        } else if (typeof window !== 'undefined') {
+          window.history.replaceState(window.history.state, '', nextUrl.toString())
+        }
+      }
+    } catch { /* non-URL test context */ }
+  }
+  const session = options?.session !== undefined ? options.session : safeSessionStorage()
+  try {
+    if (enabled) session?.setItem(SESSION_TRIAL_KEY, '1')
+    else session?.removeItem(SESSION_TRIAL_KEY)
+  } catch { /* ignore unavailable session storage */ }
+  options?.writePref?.(enabled)
+  if (enabled) {
+    clearIndexWorkingOverrides({
+      agentId: options?.agentId,
+      panelKey: options?.panelKey,
+      storage: options?.storage,
+    })
+  }
+  for (const listener of trialListeners) listener()
+}
+
 export function subscribeChatPresentation(listener: () => void): () => void {
   presentationListeners.add(listener)
   return () => { presentationListeners.delete(listener) }

@@ -25,8 +25,8 @@ export interface ConversationalDetailItem {
 
 /**
  * Minimal top overlay controls matching familiar TLDA single-chat positions:
- * - Top-left: soft circular two-line thread-picker trigger, with at most ONE
- *   small static dot when unread messages for the user exist in OTHER threads
+ * - Top-left: soft circular TLDA chat-bubble thread-picker trigger, with at most
+ *   ONE small static dot when unread messages for the user exist in OTHER threads
  *   (never counts, routine agent activity, names, labels, or motion).
  *   `New Chat` lives inside this picker.
  * - Top-right (index surface): owned exclusively by TLDA's existing Settings
@@ -110,9 +110,9 @@ export function ConversationalHeader({
           title="Conversations"
           onClick={() => { setPickerOpen(v => !v); setMenuOpen(false) }}
         >
-          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
-            <line x1="3.5" y1="6.8" x2="14.5" y2="6.8" />
-            <line x1="3.5" y1="11.2" x2="10.2" y2="11.2" />
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 2.5h8.5A1.5 1.5 0 0 1 14 4v5.5A1.5 1.5 0 0 1 12.5 11H6.2L2.5 13.6V4A1.5 1.5 0 0 1 4 2.5Z" />
+            <path d="M5.5 5.6h5.5M5.5 8H9" />
           </svg>
           {hasOtherUnread && (
             <span className="conv-unread-dot" data-conv-unread-dot="1" aria-hidden="true" />

@@ -221,7 +221,7 @@ import { CHAT_DOC_LINK_SELECTOR, chatPlaceLink, chatRecordReference, followLink,
 import { openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchChatDocument, forgetPrefetchedChatDocument, noteSharedChatMessages, preopenSharedChatDocuments, openChatMarkdownColumn, openMarkdownChipFromTarget as openMarkdownChipFromTargetElement, openProjectPageLink, openVersionReference, paperItemViewerContent, openSourceLineChip, openSourcePlaceChip } from './fleet-chat-markdown-open'
 import { MINI_CHAT_TYPE, miniChatClassName } from './miniChatType'
 import { consumeBulletContexts, subscribeBulletContext, getBulletContexts } from '../stores/bulletContextStore'
-import { clearComposerDraft, peekClearedComposerDraft, stashClearedComposerDraft, takeClearedComposerDraft, dropClearedComposerDraft } from '../stores/composerDraftStore'
+import { clearComposerDraft, getComposerDraft, peekClearedComposerDraft, stashClearedComposerDraft, takeClearedComposerDraft, dropClearedComposerDraft } from '../stores/composerDraftStore'
 import { getPref, subscribePref } from '../preferences'
 import { beginUiIntent, hashUiIntentState } from '../uiIntentTelemetry'
 import { DATABASE_HTTP } from '../activeConfig'
@@ -7091,7 +7091,7 @@ function FleetChatInner({
   }, [termHoverPinned, termHoverAgentId])
 
   void composerDraftVersion
-  const composerHasText = !!((inputRef.current as HTMLTextAreaElement | null)?.value)
+  const composerHasText = !!((inputRef.current as HTMLTextAreaElement | null)?.value ?? getComposerDraft(composerDraftKey))
   const canUnclearComposer = !composerHasText && !!peekClearedComposerDraft(composerDraftKey)
 
   const expireClearedComposerDraft = () => {
@@ -9060,7 +9060,7 @@ function FleetChatInner({
                     title="Add"
                     onClick={() => setConvAddMenuOpen(v => !v)}
                   >
-                    <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
                       <path d="M8 3v10M3 8h10" />
                     </svg>
                   </button>
@@ -9142,11 +9142,7 @@ function FleetChatInner({
                     aria-label="Record"
                     title="Record"
                   >
-                    <svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <rect x="6.5" y="2.2" width="5" height="8.2" rx="2.5" />
-                      <path d="M3.75 8.5a5.25 5.25 0 0 0 10.5 0" />
-                      <line x1="9" y1="13.8" x2="9" y2="16" />
-                    </svg>
+                    <VoiceMicGlyph glyph={null} slashed={false} size={17} />
                   </button>
                   <button
                     type="button"
@@ -9159,8 +9155,8 @@ function FleetChatInner({
                       target?.submitCurrent()
                     }}
                   >
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M8 12.5V3.5M4 7.5L8 3.5L12 7.5" />
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M3.75 8h8.5M8.5 4.25L12.25 8L8.5 11.75" />
                     </svg>
                   </button>
                 </div>
@@ -9709,7 +9705,7 @@ function useVoiceComposerIndicator(inputRef: React.RefObject<HTMLTextAreaElement
 }
 
 // The button is always present. Only the active voice target shows live status.
-function VoiceMicGlyph({ glyph, slashed }: { glyph: VoiceComposerGlyph | null; slashed: boolean }) {
+function VoiceMicGlyph({ glyph, slashed, size = 11 }: { glyph: VoiceComposerGlyph | null; slashed: boolean; size?: number }) {
   const maskId = useId()
   const amber = glyph === 'paused' || glyph === 'alert'
   return (
@@ -9719,7 +9715,7 @@ function VoiceMicGlyph({ glyph, slashed }: { glyph: VoiceComposerGlyph | null; s
       aria-hidden="true"
       style={amber ? { color: '#c8956a' } : undefined}
     >
-      <svg width="11" height="11" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <svg width={size} height={size} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         {slashed && <mask id={maskId}>
           <rect x="0" y="0" width="18" height="18" fill="white" />
           <line x1="3.2" y1="15.4" x2="15.4" y2="3.2" stroke="black" strokeWidth="3.2" strokeLinecap="round" />

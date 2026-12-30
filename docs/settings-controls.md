@@ -242,3 +242,22 @@ with live switching through the existing `subscribePref` handler in
 `initVoice`. Coverage keeps the control live: unit tests drive both modes
 (`tests/voice-composer-indicator.test.mjs`), and the browser suite asserts the
 HUD hides in composer mode while composer chrome never renders in hud mode.
+
+## Conversational index chat
+
+`conversational-tlda-trial` (`false` default in `DEFAULTS` in
+`src/preferences.ts`) switches the index chat between the standard **Working**
+view and the quiet **Conversational** view. Production defaults remain Working
+on a clean session unless explicitly enabled via Settings or `?conversational=1`.
+
+Both modes expose the same top-of-drawer **Index chat** segmented switch
+(`Working` | `Conversational`) inside the index Settings drawer (`src/App.tsx`),
+backed by `applyConversationalModeSetting` (`src/fleet/conversationalMode.ts`)
+and kept in live sync with **Chat & Activity → Conversational index chat** in
+`src/panels/PrefsTab.tsx` (searchable via `"conversational"`, `"quiet"`, or
+`"working"`). Switching in either direction clears any conflicting
+`?conversational=` URL parameter, updates per-tab session state and the durable
+`conversational-tlda-trial` preference, clears stale index `'working'`
+presentation overrides on re-enable, and preserves the active thread and unsent
+composer draft (`composerDraftStore`). Live readers: `src/App.tsx`,
+`src/shapes/FleetChatShape.tsx`, and `src/panels/PrefsTab.tsx`.

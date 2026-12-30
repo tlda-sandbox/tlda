@@ -13,7 +13,7 @@ export interface BrowseProjectHit {
 }
 
 /**
- * Quiet ChatGPT-iPad-style Browse sidebar (`#12620165`).
+ * Quiet tablet/desktop Browse sidebar (`#12620165`).
  *
  * - Default open on ~11-inch iPad (`>= 768px` window width) and larger; collapses
  *   automatically in narrow Split View / phone (`< 768px`) or on manual toggle.

@@ -1,11 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  applyConversationalModeSetting,
   applyDeferredDictationEdit,
   BROWSE_SIDEBAR_MIN_WIDTH,
   buildMovedProjectUrl,
   buildNewChatAgentName,
   classifyConversationalEvent,
+  clearIndexWorkingOverrides,
   detectDirectMoveRequest,
   formatReadableAgentTitle,
   getSimulatedAgentMove,
@@ -160,4 +162,85 @@ test('shouldSuppressTransientMintImpossibleFilter hides only transient fresh-min
     knownAgents: [],
     now: 20_000,
   }), false)
+})
+
+test('applyConversationalModeSetting cleanly switches Working -> Conversational -> Working on clean and existing sessions', () => {
+  // 1. Clean session: starts off (Working), enables Conversational, disables back to Working, re-enables Conversational.
+  const cleanSession = memoryStorage()
+  const cleanStorage = memoryStorage()
+  let cleanPref = false
+  let currentUrl = 'https://example.test/'
+  assert.equal(isConversationalTrialEnabled({ search: '', session: cleanSession, prefEnabled: cleanPref }), false)
+
+  applyConversationalModeSetting(true, {
+    agentId: 'fleet:gardener',
+    panelKey: 'shape:standalone-chat:index',
+    writePref: v => { cleanPref = v },
+    locationHref: currentUrl,
+    replaceUrl: next => { currentUrl = next },
+    session: cleanSession,
+    storage: cleanStorage,
+  })
+  assert.equal(cleanPref, true)
+  assert.equal(isConversationalTrialEnabled({ search: new URL(currentUrl).search, session: cleanSession, prefEnabled: cleanPref }), true)
+  assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: true, agentId: 'fleet:gardener', panelKey: 'shape:standalone-chat:index', storage: cleanStorage }), 'conversational')
+
+  applyConversationalModeSetting(false, {
+    agentId: 'fleet:gardener',
+    panelKey: 'shape:standalone-chat:index',
+    writePref: v => { cleanPref = v },
+    locationHref: currentUrl,
+    replaceUrl: next => { currentUrl = next },
+    session: cleanSession,
+    storage: cleanStorage,
+  })
+  assert.equal(cleanPref, false)
+  assert.equal(isConversationalTrialEnabled({ search: new URL(currentUrl).search, session: cleanSession, prefEnabled: cleanPref }), false)
+
+  applyConversationalModeSetting(true, {
+    agentId: 'fleet:gardener',
+    panelKey: 'shape:standalone-chat:index',
+    writePref: v => { cleanPref = v },
+    locationHref: currentUrl,
+    replaceUrl: next => { currentUrl = next },
+    session: cleanSession,
+    storage: cleanStorage,
+  })
+  assert.equal(cleanPref, true)
+  assert.equal(isConversationalTrialEnabled({ search: new URL(currentUrl).search, session: cleanSession, prefEnabled: cleanPref }), true)
+
+  // 2. Existing session with ?conversational=1 AND stale localStorage 'working' override:
+  // disabling strips ?conversational=1; re-enabling clears stale 'working' override so index enters Conversational.
+  const existingSession = memoryStorage()
+  const existingStorage = memoryStorage()
+  let existingPref = true
+  let existingUrl = 'https://example.test/?conversational=1&foo=bar'
+  setChatPresentationOverride({ presentation: 'working', agentId: 'fleet:gardener', panelKey: 'shape:standalone-chat:index', storage: existingStorage })
+  assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: true, agentId: 'fleet:gardener', panelKey: 'shape:standalone-chat:index', storage: existingStorage }), 'working')
+
+  applyConversationalModeSetting(false, {
+    agentId: 'fleet:gardener',
+    panelKey: 'shape:standalone-chat:index',
+    writePref: v => { existingPref = v },
+    locationHref: existingUrl,
+    replaceUrl: next => { existingUrl = next },
+    session: existingSession,
+    storage: existingStorage,
+  })
+  assert.equal(existingPref, false)
+  assert.equal(existingUrl, 'https://example.test/?foo=bar')
+  assert.equal(isConversationalTrialEnabled({ search: new URL(existingUrl).search, session: existingSession, prefEnabled: existingPref }), false)
+
+  // Re-enabling from Preferences (no agentId) clears stale 'working' overrides cleanly
+  clearIndexWorkingOverrides({ storage: existingStorage })
+  applyConversationalModeSetting(true, {
+    writePref: v => { existingPref = v },
+    locationHref: existingUrl,
+    replaceUrl: next => { existingUrl = next },
+    session: existingSession,
+    storage: existingStorage,
+  })
+  assert.equal(existingPref, true)
+  assert.equal(isConversationalTrialEnabled({ search: new URL(existingUrl).search, session: existingSession, prefEnabled: existingPref }), true)
+  assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: true, agentId: 'fleet:gardener', panelKey: 'shape:standalone-chat:index', storage: existingStorage }), 'conversational')
 })
