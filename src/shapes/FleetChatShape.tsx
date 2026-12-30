@@ -37,6 +37,9 @@ import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
 // @ts-ignore — vanilla JS module
 import { chatMessageVersion, renderChatLine, reconcileTaskAndReportCards, resolveInlineAttachments, esc, chatLineAttachmentRenderSignature, agentNameTitle, agentLaunchWarningIcon } from '../fleet/chat-render.mjs'
 // @ts-ignore — vanilla JS module
+import { compareCardLiveStatusKey, latestCompareProjectInMessages } from '../fleet/compare-card.mjs'
+import { useEditsSummary } from '../columns/editsSummaryStore'
+// @ts-ignore — vanilla JS module
 import { sortChatMessagesChronologically } from '../fleet/chat-ordering.mjs'
 // @ts-ignore — vanilla JS module
 import { activityPreambleDoc } from '../fleet/activity-preamble.mjs'
@@ -3988,6 +3991,15 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
     () => Math.min(5_000, Math.max(250, Math.ceil(chatMessages.length / 4) + 250)),
     [chatMessages.length],
   )
+  // Live Edits summary for the open document (or the latest compare() card's
+  // project on the index/inbox) so compare() badges reflect Applied / Reverted /
+  // Superseded / Passage changed in place without invalidating non-compare lines.
+  const compareSummaryProject = useMemo<string | null>(
+    () => (doc?.projectName || latestCompareProjectInMessages(chatMessages) || null),
+    [doc?.projectName, chatMessages],
+  )
+  const editsSummary = useEditsSummary(compareSummaryProject)
+
   // Short hash of the version currently shown in the viewer (accounts for
   // scrubbing to a historical version). Build cards compare against this to
   // style themselves green (you're viewing this build) vs gray (stale).
@@ -3997,7 +4009,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
     // Extend ctx with thinking state so renderChatLine can apply queued styling
     // sendTargets goes in so a line can tell whether its recipients ARE this
     // panel's default target — the set whose printing is omitted.
-    const renderCtx = { ...ctx, thinkingAgents, sendTargets }
+    const renderCtx = { ...ctx, thinkingAgents, sendTargets, editsSummary }
     const thinkingKey = [...(thinkingAgents?.entries?.() ?? [])]
       .map(([id, since]: any[]) => `${id}:${since}`)
       .join('|')
@@ -4296,6 +4308,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
           previousChatLineTimestamp || '',
           JSON.stringify(renderM.metadata?.source || null),
           JSON.stringify(renderM.metadata?.compare || null),
+          compareCardLiveStatusKey(renderM, editsSummary),
           renderM.metadata?.via || '',
           // A mark made or changed on this message redraws it.
           JSON.stringify(renderM.metadata?.chat_marks || null),
@@ -4374,7 +4387,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
     }
     return items
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, activityAutoFoldSeconds])
+  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, activityAutoFoldSeconds, editsSummary])
 
   // Per-item post-processing: applies chip replacement, URL linkification, and
   // doc-link resolution to a single item's HTML. Called by ChatMessageRow only

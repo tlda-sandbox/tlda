@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseCompareBatch } from './compare-batch.mjs'
+import { compareBatchMessage, parseCompareBatch } from './compare-batch.mjs'
 
 const one = `## Shorten {#cut .edit}
 
@@ -70,4 +70,40 @@ test('structural errors name the selection or offending heading before any file 
   assert.throws(() => invalid('### Before', '### Other {.before}\nText\n### Before'), /Shorten.*exactly one/)
   assert.throws(() => invalid('.option', '.now'), /Shorten.*at least one/)
   assert.throws(() => invalid('Drop citation {.option why="Avoids repetition."}', 'Option 1 {.option}'), /Shorten.*why/)
+})
+
+test('compareBatchMessage carries option_id and option_ids on single and batch metadata', () => {
+  const names = { citations: new Map(), labels: new Map(), macros: {} }
+  const single = compareBatchMessage('demo', [{
+    title: 'Shorten', file: 'chapter.qmd', line: 5, before: 'Old text.', edited: false, apply: false,
+    slot_id: 'slot_1', option_ids: ['opt_1'],
+    place: { versions: [], now: 'Old text.', lead: '', tail: '' },
+    options: [{ title: 'Shorten', after: 'New text.', why: 'Clearer.' }],
+  }], names)
+  assert.equal(single.compare.slot_id, 'slot_1')
+  assert.equal(single.compare.option_id, 'opt_1')
+  assert.equal(single.compare.option_ids, undefined)
+
+  const batch = compareBatchMessage('demo', [
+    {
+      title: 'One', file: 'chapter.qmd', line: 5, before: 'Old one.', edited: false, apply: false,
+      slot_id: 'slot_1', option_ids: ['opt_1a', 'opt_1b'],
+      place: { versions: [], now: 'Old one.', lead: '', tail: '' },
+      options: [
+        { title: 'A', after: 'New one A.', why: 'Reason A.' },
+        { title: 'B', after: 'New one B.', why: 'Reason B.' },
+      ],
+    },
+    {
+      title: 'Two', file: 'chapter.qmd', line: 12, before: 'Old two.', edited: true, apply: true,
+      slot_id: 'slot_2', option_ids: ['opt_2'],
+      place: { versions: [], now: 'New two.', lead: '', tail: '' },
+      options: [{ title: 'Fix', after: 'New two.', why: 'Fixed typo.' }],
+    },
+  ], names)
+  assert.equal(batch.compare.entries.length, 2)
+  assert.equal(batch.compare.entries[0].option_id, 'opt_1a')
+  assert.deepEqual(batch.compare.entries[0].option_ids, ['opt_1a', 'opt_1b'])
+  assert.equal(batch.compare.entries[1].option_id, 'opt_2')
+  assert.equal(batch.compare.entries[1].option_ids, undefined)
 })

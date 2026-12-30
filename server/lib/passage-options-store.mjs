@@ -31,7 +31,7 @@ const overlaps = (a, b) => a.start < b.end && b.start < a.end
 // Work in the file *before* a splice. An applied compare arrives after the
 // edit, so reconstruct that span first to find slots anchored to the old words.
 export function registerOption(slots, text, revision, input, applying = false) {
-  const { file, before, after, edited, author, author_name, why = '', slot_id } = input
+  const { file, before, after, edited, author, author_name, why = '', slot_id, selected_kind = null } = input
   const alreadyEdited = edited && !applying
   let range = findPassage(text, alreadyEdited ? after : before, file)
   if (range.error) throw problem(409, file + ': ' + (alreadyEdited ? 'after' : 'before') + ' is ' + range.error + ' at ' + revision)
@@ -62,6 +62,9 @@ export function registerOption(slots, text, revision, input, applying = false) {
     for (const option of other.options) option.source = span.widen(found, option.source)
     if (other === slot) continue
     slot.options.push(...other.options)
+    if (Array.isArray(other.decided_option_ids) && other.decided_option_ids.length) {
+      slot.decided_option_ids = [...new Set([...(slot.decided_option_ids || []), ...other.decided_option_ids])]
+    }
     for (const vote of Object.values(other.rankings)) {
       const saved = slot.rankings[vote.voter_id]
       if (!saved || saved.updated_at < vote.updated_at) slot.rankings[vote.voter_id] = vote
@@ -91,6 +94,15 @@ export function registerOption(slots, text, revision, input, applying = false) {
   const source = edited ? slot.current_source : span.widen(range, after.trim())
   let option = applying && slot.options.find(o => !o.superseded_by && o.source === source)
   if (!option) option = append(edited ? 'applied' : 'proposal', source)
+  // Record which options existed at decision time so already-reviewed proposals
+  // stay settled after Use this / Revert without relying on timestamp resolution,
+  // while any later proposal immediately counts as pending again.
+  if (edited) {
+    const reverted = selected_kind === 'previous'
+    slot.last_action = reverted ? 'reverted' : 'applied'
+    slot.applied_option_id = reverted ? null : option.option_id
+    slot.decided_option_ids = [...new Set(slot.options.map(o => o.option_id))]
+  }
   // An explicit slot appends a competing option. A new proposal without a
   // slot still replaces this writer's earlier unranked drafts.
   if (!edited && !slot_id) {
@@ -139,6 +151,81 @@ export function aggregate(options, rankings) {
   return { options: ordered, ordered_option_ids, top_attribution }
 }
 
+function slotStatusFields(slot, { text, place, range, span, liveText, liveOptionIds }) {
+  const stale = !place
+  const decided = Array.isArray(slot.decided_option_ids) ? new Set(slot.decided_option_ids) : null
+  const activeOptionIds = []
+  const supersededOptionIds = []
+  let hasPrevious = false
+  let liveIsApplied = false
+  let latestPreviousAt = ''
+  for (const stored of slot.options) {
+    if (stored.kind === 'previous' && !stored.superseded_by) {
+      hasPrevious = true
+      if (stored.created_at && stored.created_at > latestPreviousAt) latestPreviousAt = stored.created_at
+    }
+    if (stored.superseded_by) {
+      supersededOptionIds.push(stored.option_id)
+      continue
+    }
+    const source = span && !stale ? span.widen(range, stored.source) : stored.source
+    const matchesLive = !stale && source === liveText
+    if (matchesLive) {
+      if (stored.kind === 'applied' || stored.kind === 'proposal') liveIsApplied = true
+    } else {
+      activeOptionIds.push(stored.option_id)
+    }
+  }
+  let pendingCount = 0
+  if (!stale) {
+    for (const stored of slot.options) {
+      if (stored.superseded_by || stored.kind !== 'proposal') continue
+      const source = span ? span.widen(range, stored.source) : stored.source
+      if (source === liveText) continue
+      if (decided && decided.has(stored.option_id)) continue
+      if (!decided && liveIsApplied && latestPreviousAt && stored.created_at <= latestPreviousAt) continue
+      pendingCount++
+    }
+  }
+  const lastAction = slot.last_action === 'applied' || slot.last_action === 'reverted'
+    ? slot.last_action
+    : (liveIsApplied && hasPrevious ? 'applied' : null)
+  return {
+    stale,
+    pending_count: pendingCount,
+    live_is_applied: liveIsApplied,
+    live_option_ids: liveOptionIds,
+    active_option_ids: activeOptionIds,
+    superseded_option_ids: supersededOptionIds,
+    has_previous: hasPrevious,
+    last_action: lastAction,
+  }
+}
+
+export function summarizeSlot(slot, { text }) {
+  const { file, slot_id, current_source } = slot
+  const range = findPassage(text || '', current_source, file)
+  const stale = !!range.error
+  const place = stale ? null : placeInVersions(text, range, [], file)
+  const span = place && passageSpan(text, place, file)
+  const liveText = place?.now ?? ''
+  const liveOptionIds = []
+  if (!stale) {
+    for (const stored of slot.options) {
+      if (stored.superseded_by) continue
+      const source = span ? span.widen(range, stored.source) : stored.source
+      if (source === liveText) liveOptionIds.push(stored.option_id)
+    }
+  }
+  const status = slotStatusFields(slot, { text, place, range, span, liveText, liveOptionIds })
+  return {
+    slot_id,
+    file,
+    line: span?.line ?? null,
+    ...status,
+  }
+}
+
 export function presentSlot(slot, { text, revision, versions = [], names, includeSuperseded = false }) {
   const { file, slot_id, current_source } = slot
   const range = findPassage(text || '', current_source, file)
@@ -160,9 +247,11 @@ export function presentSlot(slot, { text, revision, versions = [], names, includ
     }
   }
   const aliases = new Map()
+  const liveOptionIds = []
   for (const stored of slot.options) {
-    if (!includeSuperseded && stored.superseded_by) continue
     const source = span ? span.widen(range, stored.source) : stored.source
+    if (!stored.superseded_by && place && source === place.now) liveOptionIds.push(stored.option_id)
+    if (!includeSuperseded && stored.superseded_by) continue
     // A version or displaced passage can also be a writer's proposal.
     // Keep the permanent record for undo, showing the identical text once.
     const same = !stored.superseded_by && options.find(o => o.source === source && !o.superseded_by
@@ -184,10 +273,18 @@ export function presentSlot(slot, { text, revision, versions = [], names, includ
       return rank ? [{ voter_id, voter_name, rank, note }] : []
     })
   }
+  const status = slotStatusFields(slot, { text, place, range, span, liveText: place?.now ?? '', liveOptionIds })
   return {
     slot_id, file, line: span?.line ?? null, start_word: place?.start ?? null, end_word: place?.end ?? null,
     anchor_source: place?.now ?? current_source, context_before: before, context_after: after,
     context_before_readable: read(before), context_after_readable: read(after), readable: read(place?.now ?? current_source), stale, rankings,
+    pending_count: status.pending_count,
+    live_is_applied: status.live_is_applied,
+    live_option_ids: status.live_option_ids,
+    active_option_ids: status.active_option_ids,
+    superseded_option_ids: status.superseded_option_ids,
+    has_previous: status.has_previous,
+    last_action: status.last_action,
     ...aggregate(options, rankings),
   }
 }

@@ -1,5 +1,5 @@
 import { leanSourceLocation, missingLiteralLeanReference, sourceLineLocation } from '../../shared/lean-line-reference.mjs'
-import { parseCompareMessage, renderCompareCard } from './compare-card.mjs'
+import { parseCompareMessage, renderCompareCard, resolveCompareCardStatus } from './compare-card.mjs'
 import { renderReviewedAction } from './reviewed-action-card.mjs'
 // chat-render.mjs — Standalone chat line renderer.
 //
@@ -846,10 +846,11 @@ export function renderChatLine(m, ctx) {
   const processedText = resolveMarkdownImages(rawText, m._inlineAttachments)
   const renderSegment = (segment) => linkifyCodeUrls(chipifyMarkdownApiFileLinks(renderMarkdown(esc(segment))))
   const parsedCompare = !m._raw ? parseCompareMessage(processedText, m.metadata?.compare || null) : null
+  const compareLiveStatus = parsedCompare ? resolveCompareCardStatus(parsedCompare, ctx?.editsSummary || null) : null
   let text = m._raw
     ? esc(processedText)
     : parsedCompare
-      ? renderCompareCard(parsedCompare, { esc, renderSegment })
+      ? renderCompareCard(parsedCompare, { esc, renderSegment, liveStatus: compareLiveStatus })
       : renderSegment(processedText)
   // Replace «bullet:ID» tokens with card HTML using metadata
   if (m._bullets?.length) {

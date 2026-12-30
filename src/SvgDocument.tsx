@@ -156,6 +156,7 @@ import { useWholeDocumentDiff } from './hooks/useWholeDocumentDiff'
 import { ShadowHistoryOverlay } from './overlays/ShadowHistoryOverlay'
 import { EditsColumnHost } from './columns/EditsColumnHost'
 import { ColumnLaneHeader } from './columns/ColumnLaneHeader'
+import { useEditsSummary } from './columns/editsSummaryStore'
 import type { EditsNavigationHandle } from './columns/types'
 import { PlaybackPill } from './pills/PlaybackPill'
 import { SlidesNavigator } from './SlidesNavigator'
@@ -1171,6 +1172,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   }), [])
 
   const [editsNav, setEditsNav] = useState<EditsNavigationHandle | null>(null)
+  const canShowEdits = document.format !== 'pdf' && document.format !== 'png' && !isDeckDocument(document.pages)
+  const editsSummary = useEditsSummary(canShowEdits ? projectName : null)
 
   // The navigator element rendered by SlideNavSlot in chrome. Memoized on
   // its true inputs so ambient parent renders do not even reconcile the
@@ -1380,9 +1383,10 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
       <ReaderPills
         projectName={document.name}
         columns={{
-          canShowEdits: document.format !== 'pdf' && document.format !== 'png' && !isDeckDocument(document.pages),
+          canShowEdits,
           editsActive,
           editsOpen,
+          editsPendingCount: editsSummary?.pending_slots ?? 0,
           onToggleEdits: toggleEdits,
           canShowHistory: Boolean(shadowTimeBounds || versionColumns.length > 0),
           historyActive: shadowVisible,

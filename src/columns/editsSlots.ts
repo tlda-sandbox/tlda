@@ -1,5 +1,5 @@
 /** What the Edits column decides from a slot's data alone: which options show, how a place reads closed, where rows go. */
-import type { PassageOption, PassageSlot } from './types'
+import type { PassageOption, PassageOptionsSummaryResponse, PassageSlot, PassageSlotSummary } from './types'
 
 /** The live option, the active others in their ranked order, and any superseded drafts whose text isn't already active. */
 export function splitOptions(slot: PassageSlot) {
@@ -14,6 +14,78 @@ export function splitOptions(slot: PassageSlot) {
 export function isSimple(slot: PassageSlot) {
   const { others, superseded } = splitOptions(slot)
   return others.length === 1 && others[0].kind !== 'proposal' && superseded.length === 0
+}
+
+/** True when this slot has at least one undecided writer proposal waiting on the reader. */
+export function isPendingSlot(slot: PassageSlot): boolean {
+  if (slot.stale) return false
+  if (typeof slot.pending_count === 'number') return slot.pending_count > 0
+  return splitOptions(slot).others.some(option => option.kind === 'proposal')
+}
+
+/** True when this slot has a settled applied edit in the paper and no newer pending proposals. */
+export function isAppliedSlot(slot: PassageSlot): boolean {
+  if (slot.stale || isPendingSlot(slot)) return false
+  if (typeof slot.live_is_applied === 'boolean') return slot.live_is_applied
+  const { others } = splitOptions(slot)
+  return others.some(option => option.kind === 'previous') && others.every(option => option.kind !== 'proposal')
+}
+
+/**
+ * Pick the subset of ordered slots that `‹ 1/N ›` steps through: undecided
+ * proposals first when any exist, falling back to all slots once every proposal
+ * has been decided (so Revert / historical diffs stay one click away).
+ */
+export function selectEditsNavSlots<T extends { slot: PassageSlot }>(rows: readonly T[]): {
+  navRows: T[]
+  pendingCount: number
+  totalCount: number
+} {
+  const pendingRows = rows.filter(row => isPendingSlot(row.slot))
+  return {
+    navRows: pendingRows.length > 0 ? pendingRows : [...rows],
+    pendingCount: pendingRows.length,
+    totalCount: rows.length,
+  }
+}
+
+/** Derive a lightweight summary directly from full slots fetched by `EditsColumnHost`. */
+export function buildSummaryFromSlots(
+  project: string,
+  revision: string | null,
+  slots: readonly PassageSlot[],
+): PassageOptionsSummaryResponse {
+  const summarized: PassageSlotSummary[] = slots.map(slot => {
+    const { others } = splitOptions(slot)
+    const fallbackPending = slot.stale ? 0 : others.filter(o => o.kind === 'proposal').length
+    const pending_count = typeof slot.pending_count === 'number' ? slot.pending_count : fallbackPending
+    const has_previous = typeof slot.has_previous === 'boolean'
+      ? slot.has_previous
+      : others.some(o => o.kind === 'previous')
+    const live_is_applied = typeof slot.live_is_applied === 'boolean'
+      ? slot.live_is_applied
+      : (!slot.stale && has_previous && pending_count === 0)
+    return {
+      slot_id: slot.slot_id,
+      file: slot.file,
+      line: slot.line ?? null,
+      stale: slot.stale,
+      pending_count,
+      live_is_applied,
+      live_option_ids: Array.isArray(slot.live_option_ids) ? slot.live_option_ids : [],
+      active_option_ids: Array.isArray(slot.active_option_ids)
+        ? slot.active_option_ids
+        : others.map(o => o.option_id),
+      superseded_option_ids: Array.isArray(slot.superseded_option_ids)
+        ? slot.superseded_option_ids
+        : slot.options.filter(o => Boolean(o.superseded_by)).map(o => o.option_id),
+      has_previous,
+      last_action: slot.last_action ?? (live_is_applied ? 'applied' : null),
+    }
+  })
+  const pending_slots = summarized.filter(s => !s.stale && s.pending_count > 0).length
+  const pending_options = summarized.reduce((acc, s) => acc + (s.stale ? 0 : s.pending_count), 0)
+  return { project, revision, pending_slots, pending_options, slots: summarized }
 }
 
 /** `#1 by ada, ben · #2 by cal`, read off the votes recorded; empty when there are none. */
