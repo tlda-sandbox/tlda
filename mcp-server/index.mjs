@@ -3335,6 +3335,10 @@ const handleToolWithOutput = withToolOutput(async (request) => {
     return { content: [{ type: 'text', text: `Preamble set to document "${doc}"${vnote} — ${count} macro(s) available. Your chat math and source-edit activity now render with ${doc}'s preamble; outgoing chat math is also linted with it. Physics-package commands are always available too.` }] };
   }
 
+  if (name === 'view' && args?.path !== undefined) {
+    return documentReader.runLocalPreview(args);
+  }
+
   if (name === 'view' && args?.outline === true) {
     return documentReader.runDeckOutline(args);
   }

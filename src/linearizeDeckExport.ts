@@ -39,7 +39,7 @@
  * ran, and reuse refuses a manifest whose version differs. Review discipline,
  * enforced by reading the diff — there is no automated staleness check.
  */
-export const WALK_VERSION = 25
+export const WALK_VERSION = 26
 
 /** State read synchronously with the PNG's DOM/geometry snapshot. */
 export interface CopiedSlideState {
@@ -116,6 +116,8 @@ export interface LinearFigure {
   width: number
   height: number
   note: string | null
+  caption?: string | null
+  afterBlockIndex?: number
 }
 
 export interface LinearFrame {
@@ -207,6 +209,7 @@ export interface LinearizeCaptureFrame {
     blocks: LinearBlock[]
     warnings: string[]
     figureCount: number
+    figures?: LinearFigure[]
     pictures: LinearPicture[]
     visibleTextFragments: LinearTextFragment[]
     figureFragmentText: LinearFigureFragmentText[]
@@ -494,7 +497,7 @@ function postClone(driver: CloneDriver, message: Record<string, unknown>): void 
 async function collectFigures(driver: CloneDriver): Promise<LinearFigure[]> {
   const requestId = `linearize-fig-${++driver.requestId}`
   const answer = driver.nextMessage<{ requestId?: string | null; figures?: LinearFigure[] }>(
-    'tlda-figures', 30_000,
+    'tlda-figures', 30_000, data => data.requestId === requestId,
   )
   driver.window.postMessage({ type: 'tlda-serialize-figures', requestId }, '*')
   const data = await answer
@@ -515,11 +518,11 @@ async function collectFigures(driver: CloneDriver): Promise<LinearFigure[]> {
  * deck rasterizer uses the deck's authored `--r-background-color` (or white).
  */
 export function viewerGround(): string | undefined {
-  if (document.documentElement.dataset.theme === 'dark' || document.querySelector('.tl-theme__dark')) {
+  if (document.documentElement?.dataset?.theme === 'dark' || document.querySelector?.('.tl-theme__dark')) {
     return undefined
   }
   for (const selector of ['.tl-background', '.tl-container']) {
-    const el = document.querySelector(selector)
+    const el = document.querySelector?.(selector)
     if (!el) continue
     const color = getComputedStyle(el).backgroundColor
     if (!color || color === 'transparent') continue
@@ -768,7 +771,9 @@ export async function collectDeckLinear(
           // need full evidence, both before and after their native screenshot.
           const measured = await stage('measure', () => measureFrame(driver, hold || opts.includeDiagnostics !== false))
           if (!title && measured.blocks.length > 0) title = measured.blocks[0].text
-          const figures = captureMode ? [] : await stage('figures', () => collectFigures(driver))
+          const collectPreHoldFigures = !captureMode
+            || (!hold && opts.includeDiagnostics !== false && measured.pictures.length > 0)
+          const figures = collectPreHoldFigures ? await stage('figures', () => collectFigures(driver)) : []
           // Only Pictures omits semantic evidence. Restoring fragments after
           // measurement on other exports would mismatch their text and PNG.
           const pictureState = !hold && finalFrameOnly && opts.includeDiagnostics === false
@@ -824,9 +829,13 @@ export async function collectDeckLinear(
             // landing between the pre-hold measure and the screenshot otherwise
             // ships stale text with fresh pixels, one state behind.
             const remeasured = await stage('capture-remeasure', () => measureFrame(driver))
+            const settledFigures = remeasured.pictures.length > 0
+              ? await stage('capture-figures', () => collectFigures(driver))
+              : figures
             Object.assign(frames[frames.length - 1], {
               blocks: remeasured.blocks,
               warnings: remeasured.warnings,
+              figures: settledFigures,
               pictures: remeasured.pictures,
               visibleTextFragments: remeasured.visibleTextFragments,
               figureFragmentText: remeasured.figureFragmentText,
@@ -838,7 +847,8 @@ export async function collectDeckLinear(
             entry.sample = {
               blocks: remeasured.blocks,
               warnings: remeasured.warnings,
-              figureCount: Math.max(figures.length, remeasured.pictures.length),
+              figureCount: Math.max(settledFigures.length, remeasured.pictures.length),
+              figures: settledFigures,
               pictures: remeasured.pictures,
               visibleTextFragments: remeasured.visibleTextFragments,
               figureFragmentText: remeasured.figureFragmentText,
@@ -1155,6 +1165,7 @@ export async function runViewerDeckCaptureRequest(req: ViewerDeckCaptureRequest)
         blocks: f.blocks,
         warnings: f.warnings,
         figureCount: Math.max(f.figures.length, f.pictures.length),
+        figures: f.figures,
         pictures: f.pictures,
         visibleTextFragments: f.visibleTextFragments,
         figureFragmentText: f.figureFragmentText,

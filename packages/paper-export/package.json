@@ -1,0 +1,29 @@
+{
+  "name": "paper-export",
+  "version": "0.1.0",
+  "description": "Standalone TeX, PDF, and SVG export into flattened TeX and portable Markdown + PNG asset bundles for AI agents.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "paper-export": "./bin/paper-export.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./tex-flatten": "./src/tex-flatten.mjs",
+    "./tex-bundle": "./src/tex-bundle.mjs",
+    "./rasterize": "./src/rasterize.mjs",
+    "./zip": "./src/zip.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/paper-export.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {}
+}

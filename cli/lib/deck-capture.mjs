@@ -249,7 +249,17 @@ async function main() {
   // A reader started before the pin was deployed still spawns this runner
   // from the deployed release and passes no --deck-html; for it, fetch the
   // served deck and fail on drift, as that reader expects.
-  const { sha256Hex, artifactIdFor, deckDocPath, deckDocUrl, pickOpaqueGround, renderedFrameText, readRunnerSha } = await import(join(PROJECT_ROOT, 'mcp-server', 'lib', 'deck-capture.mjs'))
+  const {
+    sha256Hex,
+    artifactIdFor,
+    deckDocPath,
+    deckDocUrl,
+    formatDeckBundleMarkdown,
+    materializeRawFigures,
+    pickOpaqueGround,
+    renderedFrameText,
+    readRunnerSha,
+  } = await import(join(PROJECT_ROOT, 'mcp-server', 'lib', 'deck-capture.mjs'))
   let deckHtml
   if (deckHtmlPath) {
     try {
@@ -435,6 +445,7 @@ async function main() {
         // immediately, so a later stalled slide does not erase measured text.
         const captured = states.find(state => state.key === entry.key)
         if (captured && entry.sample) {
+          captured.blocks = entry.sample.blocks
           captured.text = renderedFrameText(entry.sample.blocks)
           captured.blockCount = entry.sample.blocks.length
           captured.figureCount = Math.max(
@@ -592,9 +603,24 @@ async function main() {
           const f = textByKey.get(`${st.slideIndex}:${st.frame}:${st.tabPane || ''}`)
           if (!f) throw new Error(`captured slide ${st.slideIndex} frame ${st.frame} has no settled rendered text`)
           st.walkVersion = walkVersion
+          st.blocks = f.blocks
           st.text = renderedFrameText(f.blocks)
           st.blockCount = f.blocks.length
+          const materializedFigures = materializeRawFigures(f.figures, {
+            slideIndex: st.slideIndex,
+            frame: st.frame,
+            tabPane: st.tabPane || null,
+            writePng: (relPath, buf) => {
+              const absOut = join(outDir, relPath)
+              mkdirSync(dirname(absOut), { recursive: true })
+              writeFileSync(absOut, buf)
+            },
+          })
+          if (materializedFigures.length > 0) {
+            st.figures = materializedFigures
+          }
           st.figureCount = Math.max(
+            materializedFigures.length,
             Array.isArray(f.figures) ? f.figures.length : 0,
             Array.isArray(f.pictures) ? f.pictures.length : 0,
           )
@@ -664,13 +690,24 @@ async function main() {
       states,
     }
     result.artifactId = artifactIdFor(result.identity)
+    writeFileSync(
+      join(outDir, 'export.md'),
+      formatDeckBundleMarkdown({
+        states,
+        manifest: {
+          artifactId: result.artifactId,
+          capturedAt: walkSummary.finishedAt,
+          identity: result.identity,
+        },
+      }),
+    )
     writeFileSync(join(outDir, 'result.json'), JSON.stringify(result, null, 2))
     await release(0)
   } catch (e) {
-    // Never partial: delete any PNGs so a failed run cannot be served.
-    for (const f of ['result.json']) {
+    // Never partial: delete any PNGs or bundle files so a failed run cannot be served.
+    for (const f of ['result.json', 'export.md', 'assets']) {
       try {
-        rmSync(join(outDir, f), { force: true })
+        rmSync(join(outDir, f), { recursive: true, force: true })
       } catch {
         // Cleanup best-effort: the failure result below is what matters.
       }

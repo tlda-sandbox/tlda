@@ -615,7 +615,7 @@ const RENDERED_LINE_MEASUREMENT_BRIDGE = `
       }
       return true;
     }
-    function visibleDomText(element, fragmentBoundary) {
+    function visibleDomText(element, fragmentBoundary, listItemScope) {
       var values = [];
       var mathWithVisibleText = new Set();
       var walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -625,6 +625,11 @@ const RENDERED_LINE_MEASUREMENT_BRIDGE = `
         var value = String(node.textContent || '').replace(/\\s+/g, ' ').trim();
         if (!value || !owner || isIntrinsicGraphicText(owner) || !isVisibleLayoutElement(owner)) continue;
         if (fragmentBoundary && owner.closest && owner.closest('.fragment.visible') !== fragmentBoundary) continue;
+        if (listItemScope) {
+          var ownerLi = owner.closest ? owner.closest('li') : null;
+          if (ownerLi && ownerLi !== listItemScope.li) continue;
+          if (listItemScope.skipParagraphs && owner.closest && owner.closest('p')) continue;
+        }
         var range = document.createRange();
         range.selectNodeContents(node);
         if (!Array.from(range.getClientRects()).some(function(rect) { return rect.width > 1 && rect.height > 1; })) continue;
@@ -640,6 +645,11 @@ const RENDERED_LINE_MEASUREMENT_BRIDGE = `
         var math = mathNodes[mathIndex];
         if (!isVisibleLayoutElement(math) || mathWithVisibleText.has(math)) continue;
         if (fragmentBoundary && math.closest && math.closest('.fragment.visible') !== fragmentBoundary) continue;
+        if (listItemScope) {
+          var mathLi = math.closest ? math.closest('li') : null;
+          if (mathLi && mathLi !== listItemScope.li) continue;
+          if (listItemScope.skipParagraphs && math.closest && math.closest('p')) continue;
+        }
         var outerMath = math.parentElement && math.parentElement.closest ? math.parentElement.closest(renderedMathSelector) : null;
         if (outerMath) continue;
         var outerGraphic = math.parentElement && math.parentElement.closest ? math.parentElement.closest(intrinsicGraphicText) : null;
@@ -973,8 +983,11 @@ const RENDERED_LINE_MEASUREMENT_BRIDGE = `
         // keys, so deck measurement output is byte-identical field for
         // field, not merely compatible.
         var viewRequest = typeof candidatesSelector === 'string' && candidatesSelector !== '';
+        var listItemScope = pictureLayoutRequest && block.tagName === 'LI'
+          ? { li: block, skipParagraphs: listItemHasOwnParagraph }
+          : null;
         var blockText = (pictureLayoutRequest
-          ? visibleDomText(block)
+          ? visibleDomText(block, null, listItemScope)
           : (viewRequest ? tldaReadableBlockText(block) : (block.textContent || ''))).replace(/\\s+/g, ' ').trim();
         if (viewRequest && block.tagName === 'TABLE' && typeof block.querySelectorAll === 'function') {
           var rows = [];
@@ -1202,6 +1215,8 @@ const RENDERED_LINE_MEASUREMENT_BRIDGE = `
             canvas.height = height;
             var ctx = canvas.getContext('2d');
             if (!ctx) { URL.revokeObjectURL(url); reject(new Error('no 2d context')); return; }
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, width, height);
             ctx.drawImage(image, 0, 0, width, height);
             var png = canvas.toDataURL('image/png');
             URL.revokeObjectURL(url);
@@ -1241,6 +1256,37 @@ const RENDERED_LINE_MEASUREMENT_BRIDGE = `
       return true;
     }
     var found = slide ? slide.querySelectorAll('img, svg, canvas') : [];
+    var blockCandidates = slide
+      ? Array.prototype.slice.call(slide.querySelectorAll('h1, h2, h3, h4, li, p')).filter(function(b) {
+          if (b.closest && b.closest('svg')) return false;
+          if (b.querySelector && b.querySelector('svg')) return false;
+          return isVisibleFigureElement(b);
+        })
+      : [];
+    function figureReadingMeta(node) {
+      var afterBlockIndex = 0;
+      for (var bi = 0; bi < blockCandidates.length; bi++) {
+        var blk = blockCandidates[bi];
+        if (blk.contains && blk.contains(node)) continue;
+        if (typeof blk.compareDocumentPosition === 'function' && (blk.compareDocumentPosition(node) & 4) !== 0) {
+          afterBlockIndex = bi + 1;
+        }
+      }
+      var caption = null;
+      if ((node.tagName || '').toLowerCase() === 'img' && node.getAttribute) {
+        var alt = (node.getAttribute('alt') || '').trim();
+        if (alt) caption = alt;
+      }
+      if (!caption && node.closest) {
+        var box = node.closest('figure, .quarto-figure, .cell-output-display');
+        var capEl = box && box.querySelector ? box.querySelector('figcaption, .caption') : null;
+        if (capEl && capEl.textContent) {
+          var capText = String(capEl.textContent).replace(/\\s+/g, ' ').trim();
+          if (capText) caption = capText;
+        }
+      }
+      return { afterBlockIndex: afterBlockIndex, caption: caption };
+    }
     var nodes = Array.prototype.slice.call(found);
     var figures = [];
     var chain = Promise.resolve();
@@ -1248,6 +1294,7 @@ const RENDERED_LINE_MEASUREMENT_BRIDGE = `
       chain = chain.then(function() {
         if (!isVisibleFigureElement(node)) return null;
         var tag = (node.tagName || '').toLowerCase();
+        var meta = figureReadingMeta(node);
         if (tag === 'svg') {
           if (node.parentElement && node.parentElement.closest && node.parentElement.closest('svg')) return null;
           if (node.closest && node.closest(renderedMathSelector)) return null;
@@ -1256,10 +1303,10 @@ const RENDERED_LINE_MEASUREMENT_BRIDGE = `
           var height = Math.max(1, Math.round(rect.height));
           if (rect.width < 2 || rect.height < 2) return null;
           return tldaRasterSvg(node, width, height).then(function(png) {
-            figures.push({ kind: 'svg', png: png, width: width, height: height, note: null });
+            figures.push({ kind: 'svg', png: png, width: width, height: height, note: null, caption: meta.caption, afterBlockIndex: meta.afterBlockIndex });
           }, function(e) {
             figures.push({ kind: 'svg', png: null, width: width, height: height,
-              note: 'SVG did not raster: ' + (e && e.message ? e.message : String(e)) });
+              note: 'SVG did not raster: ' + (e && e.message ? e.message : String(e)), caption: meta.caption, afterBlockIndex: meta.afterBlockIndex });
           });
         }
         if (tag === 'img') {
@@ -1273,12 +1320,14 @@ const RENDERED_LINE_MEASUREMENT_BRIDGE = `
             imgCanvas.height = imgH;
             var imgCtx = imgCanvas.getContext('2d');
             if (!imgCtx) throw new Error('no 2d context');
+            imgCtx.fillStyle = '#ffffff';
+            imgCtx.fillRect(0, 0, imgW, imgH);
             imgCtx.drawImage(node, 0, 0, imgW, imgH);
-            figures.push({ kind: 'img', png: imgCanvas.toDataURL('image/png'), width: imgW, height: imgH, note: null });
+            figures.push({ kind: 'img', png: imgCanvas.toDataURL('image/png'), width: imgW, height: imgH, note: null, caption: meta.caption, afterBlockIndex: meta.afterBlockIndex });
           } catch (e) {
             var imgSrc = node.currentSrc || (node.getAttribute && (node.getAttribute('src') || node.getAttribute('data-src'))) || null;
             figures.push({ kind: 'img', png: imgSrc, width: imgW, height: imgH,
-              note: imgSrc ? null : 'image unreadable: ' + (e && e.message ? e.message : String(e)) });
+              note: imgSrc ? null : 'image unreadable: ' + (e && e.message ? e.message : String(e)), caption: meta.caption, afterBlockIndex: meta.afterBlockIndex });
           }
           return null;
         }
@@ -1286,10 +1335,10 @@ const RENDERED_LINE_MEASUREMENT_BRIDGE = `
           if (node.width < 2 || node.height < 2) return null;
           try {
             figures.push({ kind: 'canvas', png: node.toDataURL('image/png'),
-              width: node.width, height: node.height, note: null });
+              width: node.width, height: node.height, note: null, caption: meta.caption, afterBlockIndex: meta.afterBlockIndex });
           } catch (e) {
             figures.push({ kind: 'canvas', png: null, width: node.width, height: node.height,
-              note: 'canvas unreadable (tainted or empty): ' + (e && e.message ? e.message : String(e)) });
+              note: 'canvas unreadable (tainted or empty): ' + (e && e.message ? e.message : String(e)), caption: meta.caption, afterBlockIndex: meta.afterBlockIndex });
           }
           return null;
         }
