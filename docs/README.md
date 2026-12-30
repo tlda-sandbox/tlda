@@ -97,6 +97,9 @@ contributor architecture notes (see `.github/workflows/release.yml`).
   proposal for reusing identical bundles while preserving build provenance
 - [Where a book item's book-level files come from](book-item-config-source.md) —
   why book items render a stale `_quarto.yml`, and the proposed change
+- [Completed book item auto-follow-`main` design](book-completed-item-sync-design.md) —
+  proposed architecture for keeping completed book items synchronized with
+  course `main` without recreating worktrees
 
 The schemas exposed by the running CLI and MCP server remain authoritative for
 exact command/tool arguments.

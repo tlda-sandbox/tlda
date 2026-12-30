@@ -3022,11 +3022,14 @@ machineRpc.register({
   'project-course-location': ({ project, courseProject }) => courseSourceLocation(
     sourceSync.getSourceDir(project), sourceSync.getSourceDir(courseProject)),
   'project-book-completion': ({ project, book, acceptedRevision, mergeIntoMain = true, preflightClose }) =>
-    inspectCompletedBookItem({ project, book, acceptedRevision, sourceSync, mergeIntoMain, preflightClose }),
+    sourceSync.runInteractive(mergeIntoMain ? [project, book] : [project], () =>
+      inspectCompletedBookItem({ project, book, acceptedRevision, sourceSync, mergeIntoMain, preflightClose })),
   'project-book-completion-close': ({ project, completedBook }) =>
-    closeCompletedBookItem({ project, completedBook, sourceSync, unlinkSource: rpcUnlinkProjectSource }),
+    sourceSync.runInteractive([project], () =>
+      closeCompletedBookItem({ project, completedBook, sourceSync, unlinkSource: rpcUnlinkProjectSource })),
   'project-book-edit': ({ itemProject, completedBook, projectMetadata }) =>
-    editCompletedBookItem({ project: itemProject, completedBook, projectMetadata, sourceSync, linkSource: rpcLinkProjectSource }),
+    sourceSync.runInteractive([itemProject], () =>
+      editCompletedBookItem({ project: itemProject, completedBook, projectMetadata, sourceSync, linkSource: rpcLinkProjectSource })),
   'project-source-rename-directory': ({ outer: _, ...params }) => rpcRenameProjectDirectory(params),
   // Its own operation, so that a daemon without it cannot rename the checkout
   // itself instead of the directory it sits in.
@@ -3066,8 +3069,12 @@ function startLocalLifecycleRpc() {
           wake: params => rpcWake(params, { cause: 'local lifecycle socket (tlda agent wake on this machine)' }),
           restart: rpcRestart,
           spawn: agentLauncher.handlers.spawn,
-          'project-source-link': rpcLinkProjectSource,
-          'project-source-unlink': rpcUnlinkProjectSource,
+          'project-source-link': params => params?.project && !params?.preflightOnly
+            ? sourceSync.runInteractive([params.project], () => rpcLinkProjectSource(params))
+            : rpcLinkProjectSource(params),
+          'project-source-unlink': params => params?.project
+            ? sourceSync.runInteractive([params.project], () => rpcUnlinkProjectSource(params))
+            : rpcUnlinkProjectSource(params),
           'project-source-status': () => sourceSync.watchedProjects(),
           'project-rebuild': rpcRebuildProject,
           'project-publish-revision': rpcPublishProjectRevision,

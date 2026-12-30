@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
 import { bookRenderMetadata, readLinkedBookRenderMetadata, withBookRenderMetadata } from './book-render-metadata.mjs'
+import { createDispatcherWithOptions } from './build-dispatch.mjs'
+import { BuildQueueStore } from './build-queue-store.mjs'
 import { closeProjectStore, createProject, initProjectStore, readQuartoConfigAtRevision, sourceLifecycleStore, outputDir, updateProject } from './project-store.mjs'
 import { buildTreeMessageBody } from '../../shared/build-tree-trailers.mjs'
 import { bookRootsFrom } from '../../shared/quarto-project-config.mjs'
@@ -314,4 +316,164 @@ test('the immutable source resolver requires manifest membership, absence, exact
   await assert.rejects(readAs('secondary', secondaryCarrier), /no readable, root-matching.*no-project/)
   rmSync(join(out, 'member.html'))
   await assert.rejects(read(['chapters/member.qmd']), /no readable, root-matching.*no-project/, 'cached membership cannot invent a removed retained page')
+})
+
+test('unlisted document inside a Quarto book repo refuses clearly naming _quarto.yml and the unlisted path, while primary owner and listed members pass', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'book-unlisted-refusal-'))
+  const bindingPath = join(dir, 'bindings.json')
+  const previousBinding = process.env.TLDA_SOURCE_BINDING_REGISTRY_PATH
+  process.env.TLDA_SOURCE_BINDING_REGISTRY_PATH = bindingPath
+  await initProjectStore(dir)
+  t.after(async () => {
+    await closeProjectStore()
+    if (previousBinding === undefined) delete process.env.TLDA_SOURCE_BINDING_REGISTRY_PATH
+    else process.env.TLDA_SOURCE_BINDING_REGISTRY_PATH = previousBinding
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const configText = 'project:\n  type: book\nbook:\n  title: Example Course\n  chapters:\n    - index.qmd\n    - chapters/completed-ch.qmd\n    - chapters/listed-ch.qmd\n'
+  const branchOnlyConfigText = `${configText}    - homework/branch-only-hw.qmd\n`
+
+  createProject({ name: 'index', documentRoots: [{ path: 'index.qmd', format: 'qmd' }] })
+  createProject({ name: 'completed-ch', documentRoots: [{ path: 'chapters/completed-ch.qmd', format: 'qmd' }] })
+  createProject({ name: 'listed-ch', documentRoots: [{ path: 'chapters/listed-ch.qmd', format: 'qmd' }] })
+  createProject({ name: 'unlisted-hw', documentRoots: [{ path: 'homework/unlisted-hw.qmd', format: 'qmd' }] })
+  createProject({ name: 'symlinked-unlisted-hw', documentRoots: [{ path: 'homework/symlinked-unlisted-hw.qmd', format: 'qmd' }] })
+  createProject({ name: 'branch-only-hw', documentRoots: [{ path: 'homework/branch-only-hw.qmd', format: 'qmd' }] })
+
+  writeFileSync(bindingPath, JSON.stringify({
+    bindings: Object.fromEntries(
+      ['index', 'listed-ch', 'unlisted-hw', 'symlinked-unlisted-hw', 'branch-only-hw'].map(name => [name, { project: name }]),
+    ),
+  }))
+
+  const seedCarrier = async (name, files) => {
+    const store = await sourceLifecycleStore(name)
+    const git = await store.gitRepository()
+    const tree = await git.acceptRevision({ project: name, files, message: `${name} build tree` })
+    const rev = await git.acceptRevision({ project: name, parent: tree, files, message: buildTreeMessageBody(tree) })
+    store.recordRevisionAdmission(name, rev, 1)
+    return rev
+  }
+
+  const indexRev = await seedCarrier('index', [
+    { path: '_quarto.yml', content: configText },
+    { path: 'index.qmd', content: '# Course Index\n' },
+  ])
+
+  const completedStore = await sourceLifecycleStore('completed-ch')
+  const completedGit = await completedStore.gitRepository()
+  const completedRev = await completedGit.acceptRevision({
+    project: 'completed-ch',
+    files: [{ path: 'chapters/completed-ch.qmd', content: '---\ntitle: Completed Chapter\nready: true\n---\n# Completed Chapter\n' }],
+    message: 'completed chapter',
+  })
+  completedStore.recordRevisionAdmission('completed-ch', completedRev, 1)
+  const completedOut = outputDir('completed-ch')
+  mkdirSync(join(completedOut, 'chapters'), { recursive: true })
+  writeFileSync(join(completedOut, 'chapters', 'completed-ch.html'), '<h1>Completed Chapter</h1>')
+  writeDocumentManifest(completedOut, createDocumentManifest(
+    { format: 'qmd', mainFile: 'chapters/completed-ch.qmd' },
+    [{ file: 'chapters/completed-ch.html', width: 1041, height: 1000, source: { file: 'chapters/completed-ch.qmd' } }],
+    { view: { kind: 'html-pages', capabilities: { presentation: true, sourceMapping: true, searchableText: true } } },
+  ))
+  await updateProject('completed-ch', { archived: true, completedBook: { book: 'index' } })
+
+  const listedRev = await seedCarrier('listed-ch', [
+    { path: '_quarto.yml', content: configText },
+    { path: 'chapters/listed-ch.qmd', content: '---\ntitle: Listed Chapter\n---\n# Listed Chapter\n' },
+  ])
+  const unlistedRev = await seedCarrier('unlisted-hw', [
+    { path: '_quarto.yml', content: configText },
+    { path: 'homework/unlisted-hw.qmd', content: '---\ntitle: Unlisted Homework\n---\n# Unlisted Homework\n' },
+  ])
+  const symlinkedUnlistedRev = await seedCarrier('symlinked-unlisted-hw', [
+    { path: '_quarto_book.yml', content: configText },
+    { path: 'homework/symlinked-unlisted-hw.qmd', content: '---\ntitle: Symlinked Unlisted Homework\n---\n' },
+  ])
+  const branchOnlyRev = await seedCarrier('branch-only-hw', [
+    { path: '_quarto.yml', content: branchOnlyConfigText },
+    { path: 'homework/branch-only-hw.qmd', content: '---\ntitle: Branch-Only Homework\n---\n' },
+  ])
+
+  // 1. Primary book owner passes.
+  const [ownerResult] = await readLinkedBookRenderMetadata('index', indexRev, ['chapters/completed-ch.qmd'], { primary: 'index' })
+  assert.equal(ownerResult.project, 'completed-ch')
+  assert.equal(ownerResult.metadata.title, 'Completed Chapter')
+
+  // 2. Listed book member passes (including reading completed primary-book siblings).
+  const [memberResult] = await readLinkedBookRenderMetadata('listed-ch', listedRev, ['chapters/completed-ch.qmd'], { primary: 'index' })
+  assert.equal(memberResult.project, 'completed-ch')
+  assert.equal(memberResult.metadata.title, 'Completed Chapter')
+
+  // 3. Unlisted document inside a book repo refuses clearly naming _quarto.yml
+  //    and the unlisted source path — NOT blaming the unrelated completed member.
+  await assert.rejects(
+    readLinkedBookRenderMetadata('unlisted-hw', unlistedRev, ['chapters/completed-ch.qmd'], { primary: 'index' }),
+    error => {
+      assert.match(error.message, /homework\/unlisted-hw\.qmd/)
+      assert.match(error.message, /_quarto\.yml/)
+      assert.match(error.message, /book\.chapters/)
+      assert.doesNotMatch(error.message, /completed-ch\.qmd has no readable/)
+      return true
+    },
+  )
+
+  // 4. Symlinked `_quarto_book.yml` book config names both `_quarto_book.yml` and `_quarto.yml`.
+  await assert.rejects(
+    readLinkedBookRenderMetadata('symlinked-unlisted-hw', symlinkedUnlistedRev, ['chapters/completed-ch.qmd'], { primary: 'index' }),
+    error => {
+      assert.match(error.message, /homework\/symlinked-unlisted-hw\.qmd/)
+      assert.match(error.message, /_quarto_book\.yml \(_quarto\.yml\)/)
+      return true
+    },
+  )
+
+  // 5. Document listed only in its own branch's `_quarto.yml`, absent from the
+  //    primary book's `_quarto.yml`, refuses clearly naming primary `_quarto.yml`
+  //    and the unlisted path when hitting a completed primary-book member.
+  await assert.rejects(
+    readLinkedBookRenderMetadata('branch-only-hw', branchOnlyRev, ['chapters/completed-ch.qmd'], { primary: 'index' }),
+    error => {
+      assert.match(error.message, /homework\/branch-only-hw\.qmd/)
+      assert.match(error.message, /primary book index's _quarto\.yml/)
+      assert.match(error.message, /book\.chapters/)
+      return true
+    },
+  )
+
+  // 6. End-to-end through build-dispatch's RPC relay (`readLinkedBookRenderMetadata`).
+  let settleReply
+  let settleExit
+  const rpcAnswered = new Promise(resolve => { settleReply = resolve })
+  const exitSettled = new Promise(resolve => { settleExit = resolve })
+  const transport = {
+    start(_job, { onMessage, onExit }) {
+      setImmediate(() => {
+        onMessage({
+          t: 'rpc',
+          id: 1,
+          m: 'readLinkedBookRenderMetadata',
+          a: ['unlisted-hw', unlistedRev, ['chapters/completed-ch.qmd'], { primary: 'index' }],
+        }, {
+          send(reply) {
+            settleReply(reply)
+            setImmediate(() => {
+              onMessage({ t: 'done', ok: reply.ok })
+              setImmediate(() => { void Promise.resolve(onExit(reply.ok ? 0 : 1)).finally(settleExit) })
+            })
+          },
+        })
+      })
+      return { cancel() {} }
+    },
+  }
+  const dispatcher = createDispatcherWithOptions(transport, { store: new BuildQueueStore(':memory:') })
+  await dispatcher.admitBuild('unlisted-hw', { revision: unlistedRev, daemonId: 'd1', branch: 'main' })
+  const reply = await rpcAnswered
+  await exitSettled
+  assert.equal(reply.ok, false)
+  assert.match(reply.error, /homework\/unlisted-hw\.qmd/)
+  assert.match(reply.error, /_quarto\.yml/)
+  assert.match(reply.error, /book\.chapters/)
 })
