@@ -494,7 +494,7 @@ export function ConversationalMoveSheet({
       ) : lifecycle.status === 'idle' ? (
         <>
           <div className="conv-move-note">
-            Keeps {agentId || agentName}, transcript, {hasDraft ? 'unsent draft, ' : ''}and view. Restarts to rebind workspace and permissions.
+            Keeps {agentId || agentName}, transcript, {hasDraft ? 'unsent draft, ' : ''}and {presentation} view. Restarts to rebind workspace and permissions.
           </div>
           <input
             type="search"

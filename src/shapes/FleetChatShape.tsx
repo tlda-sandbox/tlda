@@ -3418,10 +3418,6 @@ function FleetChatInner({
   senderDragCanvas,
   links,
   projects: providedProjects,
-  browseSidebarOpen = false,
-  onToggleBrowseSidebar,
-  onJumpToProjects,
-  onExitTrial,
   onSelectConversationalAgent,
   showUnreadRail,
 }: FleetChatMountedProps & { showUnreadRail: boolean }) {
