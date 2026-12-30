@@ -4,7 +4,7 @@ Standalone interactive Quarto notebook extension (`format: tlda-notebook-html`) 
 
 - read the rendered Quarto page with **zero** runtime/WASM/worker boots on load,
 - edit prose, edit existing `{r}` cells, and insert & run new `{r}` cells in-browser via lazy-loaded WebR,
-- save plots/tables to the browser library and export an edited `.qmd` or portable `.zip` preserving original filenames and relative data assets,
+- save plots/tables to the browser library and export an edited `.qmd` or a portable source-and-assets `.zip` (edited `.qmd`, `photos/`, and relative data assets — drop into a forked repo alongside `_quarto.yml` and `_extensions/tlda-notebook/` to rebuild with `quarto render`),
 - restore saved outputs and saved data for unsupported browser engines (`{julia}`, `{python}`, etc.) via **"Restore saved output"** with visible stale provenance when code changes — without overwriting edited source or booting any engine.
 
 No TLDA server, daemon, or repository checkout is required.

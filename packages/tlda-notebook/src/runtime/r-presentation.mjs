@@ -54,8 +54,8 @@ export function classroomRAnnotationMarkdown(source, parser) {
   return lines.join('\n')
 }
 
-export function classroomRPreview(token, escape) {
-  const label = /^\s*#\|\s*label:\s*([A-Za-z0-9_-]+)\s*$/m.exec(token.content)?.[1]
+export function classroomRPreview(token, escape, fallbackLabel = null) {
+  const label = /^\s*#\|\s*label:\s*([A-Za-z0-9_-]+)\s*$/m.exec(token.content)?.[1] || fallbackLabel
   const source = token.content.replace(/^(?:\s*#\|[^\n]*\n)+/, '').replace(/^\n|\n$/g, '')
   const ranges = []
   highlightTree(language.parser.parse(source), classHighlighter, (from, to, classes) => {

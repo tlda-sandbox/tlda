@@ -5,10 +5,12 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { unzipSync, strFromU8 } from 'fflate'
 import {
+  computeNotebookUpstreamHashes,
   editNotebookDocumentChunk,
   fingerprintChunkSource,
   insertNotebookDocumentContent,
   notebookDocumentChunkRanges,
+  notebookSetupChunkRanges,
   parseChunkEngine,
   parseChunkSavedOptions,
   readNotebookDocumentBody,
@@ -262,6 +264,42 @@ test('evaluateSavedOutputProvenance distinguishes fresh, self-edited stale, and 
   })
   assert.equal(editedUpstream.stale, true)
   assert.equal(editedUpstream.upstreamChanged, true)
+})
+
+test('computeNotebookUpstreamHashes includes setup chunks consistently and notebookSetupChunkRanges locates them', () => {
+  const qmd = [
+    '---',
+    'title: "Phase"',
+    '---',
+    '',
+    '```{r}',
+    '#| label: device-adapter',
+    '#| setup: true',
+    '#| include: false',
+    'source("figures/device-native.R")',
+    '```',
+    '',
+    '```{.julia #julia-draw59-ordinary saved-data="results/one-draw-ordinary.csv"}',
+    'x = 1',
+    '```',
+    '',
+  ].join('\n')
+
+  const body = readNotebookDocumentBody(qmd)
+  const fromFull = computeNotebookUpstreamHashes(qmd)
+  const fromBody = computeNotebookUpstreamHashes(body)
+  assert.equal(fromBody.get('julia-draw59-ordinary'), fromFull.get('julia-draw59-ordinary'))
+
+  const editedSetup = qmd.replace('device-native.R', 'device-alt.R')
+  assert.notEqual(
+    computeNotebookUpstreamHashes(readNotebookDocumentBody(editedSetup)).get('julia-draw59-ordinary'),
+    fromFull.get('julia-draw59-ordinary'),
+  )
+
+  const setups = notebookSetupChunkRanges(body)
+  assert.equal(setups.length, 1)
+  assert.equal(setups[0].label, 'device-adapter')
+  assert.equal(setups[0].includeFalse, true)
 })
 
 test('localStandaloneAdapter isolates sibling forks in storage and preserves source basename on export', async () => {

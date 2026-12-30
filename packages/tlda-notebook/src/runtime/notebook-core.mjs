@@ -221,11 +221,11 @@ function ensureNotebookStyles(targetDoc = document) {
   const style = targetDoc.createElement('style')
   style.textContent = `
     [data-classroom-nb-question][hidden] { display: none !important; }
-    .classroom-nb-draft { position: relative; padding-block: .65rem 1rem; display: grid; gap: .65rem; }
-    .classroom-nb-answer-editor { border: 1px solid var(--bs-border-color, #999); border-radius: .35rem; }
+    .classroom-nb-draft { position: relative; padding-block: .65rem 1rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; min-inline-size: 0; max-inline-size: 100%; }
+    .classroom-nb-answer-editor { border: 1px solid var(--bs-border-color, #999); border-radius: .35rem; min-inline-size: 0; max-inline-size: 100%; overflow: hidden; }
     .classroom-nb-answer-editor:focus-within { border-color: var(--bs-primary, #355b86); }
     .classroom-nb-answer-preview { border: 1px solid var(--bs-border-color, #999); border-radius: .35rem;
-      min-block-size: 9rem; padding: .65rem; overflow-wrap: anywhere; }
+      min-block-size: 9rem; padding: .65rem; overflow-wrap: anywhere; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; }
     .classroom-nb-answer-preview .katex-display { overflow: auto hidden; }
     .callout-header:has(> .classroom-nb-answer-buttons) { align-items: center; }
     .classroom-nb-answer-buttons { display: flex; flex: none; align-items: center; gap: .35rem; margin-inline-start: auto; }
@@ -291,12 +291,16 @@ function ensureNotebookStyles(targetDoc = document) {
     .classroom-nb-toolbar-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-inline-start: auto; }
     .classroom-nb-worker-status { font-size: .82rem; color: var(--bs-secondary-color, #58636c); }
     .classroom-nb-worker-status[hidden] { display: none; }
-    .classroom-nb-inline-r-chunk { display: grid; gap: .15rem; margin-block: .65rem; }
+    .classroom-nb-inline-r-chunk { display: grid; grid-template-columns: minmax(0, 1fr); min-inline-size: 0; max-inline-size: 100%; gap: .15rem; margin-block: .65rem; }
+    .tlda-nb-setup-fold { margin-block: .35rem; padding: .3rem .55rem; border: 1px dashed var(--bs-border-color, #ced4da); border-radius: .3rem; background: var(--bs-tertiary-bg, #f8f9fa); font-size: .82rem; color: var(--bs-secondary-color, #58636c); }
+    .tlda-nb-setup-fold > summary { cursor: pointer; user-select: none; }
+    .tlda-nb-setup-fold > pre { margin: .4rem 0 0; padding: .4rem .5rem; overflow-x: auto; background: var(--bs-body-bg, #fff); border-radius: .25rem; font-size: .78rem; color: var(--bs-body-color, #212529); }
     .classroom-nb-inline-r-content { min-inline-size: 0; border-block: 1px solid var(--bs-border-color, #dfe2e6); padding-block: .3rem; }
     .classroom-nb-inline-r-actions { display: flex; align-items: center; justify-content: flex-end; gap: .25rem; flex-wrap: wrap; }
     .classroom-nb-inline-r-actions > button { border-color: transparent; padding-block: .1rem; }
     .classroom-nb-inline-r-actions > button[hidden] { display: none !important; }
     .classroom-nb-inline-r-actions > button[aria-busy="true"] { opacity: .45; }
+    .classroom-nb-run-above-btn { font-size: .78rem; color: var(--bs-secondary-color, #526578); }
     .classroom-nb-inline-r-actions > button:hover, .classroom-nb-inline-r-actions > button:focus-visible {
       border-color: var(--bs-border-color, #aaa); background: var(--bs-tertiary-bg, #f5f6f7); color: var(--bs-body-color, #18253d); }
     .classroom-nb-unsupported-actions .classroom-nb-restore-saved-btn { border-color: var(--bs-border-color, #adb5bd); }
@@ -315,9 +319,15 @@ function ensureNotebookStyles(targetDoc = document) {
     .tlda-nb-saved-data-list { margin-top: .25rem; font-size: .78rem; opacity: .9; }
     .tlda-nb-saved-cleared { font-size: .82rem; color: var(--bs-secondary-color, #58636c); font-style: italic; padding: .35rem .5rem; }
     .tlda-nb-reading-cell-bar { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; margin-block: .25rem; font-size: .82rem; }
-    .classroom-nb-inline-r-chunk .cm-editor { background: transparent; color: inherit; }
-    .classroom-nb-inline-r-chunk .cm-gutters { background: transparent; color: var(--bs-secondary-color, #526578); border-right: 0; }
-    .classroom-nb-r-output { max-block-size: min(24rem, 50vh); overflow: auto; }
+    .classroom-nb-inline-r-chunk .cm-editor { background: transparent; color: inherit; min-inline-size: 0; max-inline-size: 100%; }
+    .classroom-nb-inline-r-chunk .cm-gutters { background: var(--bs-body-bg, #ffffff); color: var(--bs-secondary-color, #526578); border-right: 1px solid var(--bs-border-color, #eef1f4); padding-inline-end: .35rem; z-index: 2; }
+    .classroom-nb-inline-r-chunk .cm-content { padding-inline-start: .4rem; }
+    .classroom-nb-r-output { max-block-size: min(24rem, 50vh); overflow: auto; padding: .15rem .35rem .55rem; }
+    .tlda-nb-preview-callout { margin-block: .75rem; padding: .55rem .8rem; border: 1px solid var(--bs-border-color, #dee2e6);
+      border-inline-start: 4px solid var(--bs-primary, #355b86); border-radius: .35rem; background: var(--bs-tertiary-bg, #f8f9fa); }
+    .tlda-nb-preview-callout > summary { cursor: pointer; font-weight: 600; list-style: disclosure-closed inside; }
+    .tlda-nb-preview-callout[open] > summary { list-style: disclosure-open inside; margin-block-end: .45rem; }
+    .tlda-nb-preview-callout-title { font-weight: 600; margin-block-end: .35rem; }
     .classroom-nb-r-output-panel:has(.classroom-nb-r-output-content:empty), .classroom-nb-r-more-output[hidden] { display: none; }
     .classroom-nb-r-more-output { display: flex; align-items: center; gap: .35rem; margin: .25rem auto 0;
       color: var(--bs-secondary-color, #526578); border-color: transparent; }
@@ -368,7 +378,7 @@ function ensureNotebookStyles(targetDoc = document) {
     .classroom-nb-r-source .classroom-nb-r-call, .classroom-nb-r-preview .classroom-nb-r-call { color: #174ca1; }
     .classroom-nb-r-source .classroom-nb-r-note-comment { float: inline-end; margin-inline-start: 1em;
       background: var(--bs-warning-bg-subtle, #fef3cc); font-style: normal; }
-    .classroom-nb-r-preview { border-block: 1px solid var(--bs-border-color, #dfe2e6); margin-block: .8rem; }
+    .classroom-nb-r-preview { min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; border-block: 1px solid var(--bs-border-color, #dfe2e6); margin-block: .8rem; }
     .classroom-nb-r-preview pre { margin: 0; padding: .45rem 0; overflow-x: auto; }
     .classroom-nb-r-preview-output { border-block-start: 1px solid var(--bs-border-color, #dfe2e6); padding: .4rem .65rem; }
     .classroom-nb-r-preview-line { display: flex; min-inline-size: max-content; padding-inline-end: .8rem; }
@@ -636,10 +646,24 @@ export function mountNotebook({
   markdownPreview.renderer.rules.fence = (tokens, index, options, env, renderer) => {
     const token = tokens[index]
     const trimmed = token.info.trim()
-    if (/^\{?(?:r|webr)(?:[\s,}]|$)/.test(trimmed)) return classroomRPreview(token, markdownPreview.utils.escapeHtml)
-    if (/^\{\.?[A-Za-z][A-Za-z0-9_-]*(?:[\s,}].*)?\}$/.test(trimmed)) {
+    const isR = /^\{?(?:r|webr)(?:[\s,}]|$)/.test(trimmed)
+    const isOtherExec = !isR && /^\{\.?[A-Za-z][A-Za-z0-9_-]*(?:[\s,}].*)?\}$/.test(trimmed)
+    let fallbackLabel = null
+    if (isR || isOtherExec) {
+      const nextIdx = env.__tldaExecChunkIdx || 0
+      env.__tldaExecChunkIdx = nextIdx + 1
+      fallbackLabel = `chunk-${nextIdx}`
+    }
+    if (/^\s*#\|\s*include:\s*false\b/im.test(token.content)) return ''
+    if (/^\s*#\|\s*echo:\s*false\b/im.test(token.content)) {
+      const label = /^\s*#\|\s*label:\s*([A-Za-z0-9_-]+)\s*$/m.exec(token.content)?.[1] || fallbackLabel
+      return label ? `<div data-chunk-output="${markdownPreview.utils.escapeHtml(label)}"></div>\n` : ''
+    }
+    if (isR) return classroomRPreview(token, markdownPreview.utils.escapeHtml, fallbackLabel)
+    if (isOtherExec) {
       const label = /^\s*#\|\s*label:\s*([A-Za-z0-9_-]+)\s*$/m.exec(token.content)?.[1]
         || /(?:^|[\s{])#(?:cell-)?([A-Za-z0-9_-]+)(?=[\s.}])/.exec(trimmed)?.[1]
+        || fallbackLabel
       const body = token.content.replace(/^(?:\s*#\|[^\n]*\n)+/, '').replace(/^\n|\n$/g, '')
       const escaped = markdownPreview.utils.escapeHtml(body)
       return `<div class="classroom-nb-r-preview"${label ? ` data-chunk-output="${label}"` : ''}><pre><code>${escaped}</code></pre></div>\n`
@@ -851,6 +875,7 @@ export function mountNotebook({
   }
 
   let inlineRunning = false
+  let inlineBatchCancelled = false
   const toolbar = element('section', '', {
     className: isDocumentScope ? 'classroom-nb-toolbar tlda-nb-doc-toolbar' : 'classroom-nb-toolbar',
   })
@@ -876,9 +901,16 @@ export function mountNotebook({
     downloadButtons.push(dlQmd)
   }
   if (typeof adapter.downloadZip === 'function') {
-    const dlZip = element('button', 'Download .zip', { type: 'button', className: 'btn btn-sm btn-outline-secondary' })
+    const dlZip = element('button', 'Download .zip', {
+      type: 'button',
+      className: 'btn btn-sm btn-outline-secondary',
+      title: 'Download edited .qmd and any photos/results — drop into a repo with _extensions/tlda-notebook/ (or run quarto render --to html)',
+    })
     dlZip.addEventListener('click', () => {
-      void inlineDraft.then(draft => adapter.downloadZip(draft.document)).catch(error => {
+      void inlineDraft.then(async draft => {
+        await adapter.downloadZip(draft.document)
+        status.value = 'Downloaded .zip (edited .qmd and assets — drop into a repo with _extensions/tlda-notebook/ or run quarto render --to html).'
+      }).catch(error => {
         status.value = `Download failed. ${error.message}`
       })
     })
@@ -988,10 +1020,14 @@ export function mountNotebook({
     }
   }
 
-  async function runInline({ question, id, source, output, button, stop, split, remove, merges, refreshPreview, templateBody, expectsAudio }) {
-    if (inlineRunning) return
-    inlineRunning = true
-    button.disabled = true
+  async function executeSingleInlineChunk({ question, id, source, output, button, runAbove, stop, split, remove, merges, markRan, templateBody, expectsAudio }) {
+    markRan?.()
+    if (button) {
+      button.disabled = true
+      button.setAttribute('aria-busy', 'true')
+      button.setAttribute('aria-label', 'Running')
+    }
+    if (runAbove) runAbove.disabled = true
     if (stop && engine.canInterrupt()) {
       stop.hidden = false
       stop.disabled = false
@@ -999,16 +1035,16 @@ export function mountNotebook({
     if (split) split.disabled = true
     if (remove) remove.disabled = true
     for (const merge of merges || []) merge.disabled = true
-    button.setAttribute('aria-busy', 'true')
-    button.setAttribute('aria-label', 'Running')
     output.replaceChildren()
     let results
+    let threw = false
     const audioHandler = expectsAudio || /\bplayback\b/.test(source)
       ? (sampleRate, samples) => playQuestionAudio(question, templateBody, sampleRate, samples)
       : null
     try {
       results = await engine.run(question, source, audioHandler)
     } catch (error) {
+      threw = true
       results = [{ text: error.message }]
     }
     try {
@@ -1017,9 +1053,12 @@ export function mountNotebook({
     } catch (error) {
       itemLibraries.get(question)?.error(`This browser could not save the R output for reload: ${error.message}`)
     } finally {
-      button.removeAttribute('aria-busy')
-      button.setAttribute('aria-label', 'Run')
-      button.disabled = false
+      if (button) {
+        button.removeAttribute('aria-busy')
+        button.setAttribute('aria-label', 'Run')
+        button.disabled = false
+      }
+      if (runAbove) runAbove.disabled = false
       if (stop) {
         stop.hidden = true
         stop.disabled = false
@@ -1027,15 +1066,107 @@ export function mountNotebook({
       if (split) split.disabled = false
       if (remove) remove.disabled = false
       for (const merge of merges || []) merge.disabled = false
+    }
+    const hasFatalError = threw || results.some(item => item.name === 'stderr' && /^Error(?:\s+in\b|:)/m.test(item.text || ''))
+    return !hasFatalError
+  }
+
+  async function runInline({ question, id, source, output, button, runAbove, stop, split, remove, merges, refreshPreview, templateBody, expectsAudio }) {
+    if (inlineRunning) return
+    inlineRunning = true
+    inlineBatchCancelled = false
+    try {
+      await executeSingleInlineChunk({ question, id, source, output, button, runAbove, stop, split, remove, merges, templateBody, expectsAudio })
+    } finally {
       inlineRunning = false
       refreshPreview()
     }
   }
 
+  async function runInlineSequence({ question, chunks, triggerButton = null, refreshPreview, templateBody, expectsAudio }) {
+    if (inlineRunning || !chunks?.length) return
+    inlineRunning = true
+    inlineBatchCancelled = false
+    if (triggerButton) {
+      triggerButton.disabled = true
+      triggerButton.setAttribute('aria-busy', 'true')
+    }
+    try {
+      for (const item of chunks) {
+        if (inlineBatchCancelled) break
+        const ok = await executeSingleInlineChunk({
+          question,
+          ...item,
+          templateBody,
+          expectsAudio,
+        })
+        if (!ok || inlineBatchCancelled) break
+      }
+    } finally {
+      if (triggerButton) {
+        triggerButton.removeAttribute('aria-busy')
+        triggerButton.disabled = false
+      }
+      inlineRunning = false
+      refreshPreview()
+    }
+  }
+
+  function preprocessQuartoPreviewDivs(text, calloutTokens) {
+    const lines = String(text || '').split(/\r?\n/)
+    const out = []
+    let inFence = false
+    let fenceMarker = ''
+    const stack = []
+    for (const line of lines) {
+      const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line)
+      if (fenceMatch) {
+        if (!inFence) {
+          inFence = true
+          fenceMarker = fenceMatch[1][0]
+        } else if (fenceMatch[1][0] === fenceMarker && /^\s*(`{3,}|~{3,})\s*$/.test(line)) {
+          inFence = false
+          fenceMarker = ''
+        }
+        out.push(line)
+        continue
+      }
+      if (inFence) {
+        out.push(line)
+        continue
+      }
+      const openCallout = /^\s*:{3,}\s*\{([^}]*\.callout-[a-z-]+[^}]*)\}\s*$/i.exec(line)
+      if (openCallout) {
+        const attrs = openCallout[1]
+        const title = /\btitle\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs)
+        const collapse = /\bcollapse\s*=\s*(?:"true"|'true'|true)\b/i.test(attrs)
+        const kind = /\.callout-([a-z-]+)/i.exec(attrs)?.[1] || 'note'
+        const idx = calloutTokens.length
+        const openToken = `TLDA_CALLOUT_OPEN_${idx}_END`
+        const closeToken = `TLDA_CALLOUT_CLOSE_${idx}_END`
+        calloutTokens.push({ openToken, closeToken, title: title?.[1] ?? title?.[2] ?? kind, collapse, kind })
+        stack.push(closeToken)
+        out.push('', openToken, '')
+        continue
+      }
+      if (stack.length > 0 && /^\s*:{3,}\s*$/.test(line)) {
+        const closeToken = stack.pop()
+        out.push('', closeToken, '')
+        continue
+      }
+      // Strip Quarto heading attribute blocks like `## Heading {#one-visit .unnumbered}` in Preview only.
+      const headingCleaned = line.replace(/^(\s*#{1,6}\s+.+?)\s+\{(?:#[A-Za-z0-9_:-]+|\.[A-Za-z0-9_-]+)[^}]*\}\s*$/, '$1')
+      out.push(headingCleaned)
+    }
+    return out.join('\n')
+  }
+
   function renderPreviewWithPdfs(source, photos) {
     const pdfMap = new Map(photos.filter(item => item.kind === 'pdf' && !item.removed).map(item => [item.path, item]))
     const tokens = []
-    const scrubbed = source.replace(
+    const calloutTokens = []
+    const withCallouts = preprocessQuartoPreviewDivs(source, calloutTokens)
+    const scrubbed = withCallouts.replace(
       /<embed\b[^>]*?\bsrc\s*=\s*(["'])(photos\/[A-Za-z0-9_-]+\.pdf)\1[^>]*>/gi,
       (match, _quote, path) => {
         const pdf = pdfMap.get(path)
@@ -1048,10 +1179,21 @@ export function mountNotebook({
     const renderer = {
       render: text => markdownPreview.render(classroomRAnnotationMarkdown(text, markdownPreview), {
         photos: new Map(photos.filter(photo => photo.kind !== 'pdf').map(photo => [photo.path, photo.url])),
+        __tldaExecChunkIdx: 0,
       }),
     }
     const activeMacros = typeof katexMacros === 'function' ? katexMacros() : katexMacros
     let html = renderMarkdownMathWith(scrubbed, true, renderer, { macros: activeMacros })
+    for (const c of calloutTokens) {
+      const safeTitle = markdownPreview.utils.escapeHtml(c.title)
+      const safeKind = markdownPreview.utils.escapeHtml(c.kind)
+      const openHtml = c.collapse
+        ? `<details class="tlda-nb-preview-callout tlda-nb-preview-callout-${safeKind}"><summary>${safeTitle}</summary>`
+        : `<div class="tlda-nb-preview-callout tlda-nb-preview-callout-${safeKind}"><div class="tlda-nb-preview-callout-title">${safeTitle}</div>`
+      const closeHtml = c.collapse ? '</details>' : '</div>'
+      html = html.replace(new RegExp(`<p>${c.openToken}</p>|${c.openToken}`, 'g'), openHtml)
+      html = html.replace(new RegExp(`<p>${c.closeToken}</p>|${c.closeToken}`, 'g'), closeHtml)
+    }
     for (const { token, pdf } of tokens) {
       const safeName = markdownPreview.utils.escapeHtml(pdf.name)
       const safeUrl = markdownPreview.utils.escapeHtml(pdf.url)
@@ -1506,7 +1648,11 @@ export function mountNotebook({
           makeR: (p, src, onChg, onRun) => makeCodeEditor(p, src, onChg, onRun, { engine: 'r' }),
           makeCode: makeCodeEditor,
           runR: options => runInline({ ...options, refreshPreview: updatePreview, templateBody, expectsAudio }),
-          stopR: () => engine.interrupt(),
+          runAboveR: options => runInlineSequence({ ...options, refreshPreview: updatePreview, templateBody, expectsAudio }),
+          stopR: () => {
+            inlineBatchCancelled = true
+            engine.interrupt()
+          },
           async restoreR({ question: q, id, source, output, isCurrent }) {
             const [saved] = await Promise.all([inlineRuns(q, id), initialLibrary])
             if (saved?.source === source && isCurrent()) {
@@ -1544,6 +1690,13 @@ export function mountNotebook({
         className: 'btn btn-sm btn-outline-secondary',
       })
       addRBtn.dataset.tldaNbAction = 'add-r-cell'
+      const runAllBtn = element('button', 'Run all', {
+        type: 'button',
+        className: 'btn btn-sm btn-outline-secondary',
+        title: 'Run all R cells from top to bottom',
+        hidden: true,
+      })
+      runAllBtn.dataset.tldaNbAction = 'run-all-r'
       resetDraftBtn = element('button', 'Reset draft', {
         type: 'button',
         className: 'btn btn-sm btn-outline-secondary',
@@ -1553,11 +1706,12 @@ export function mountNotebook({
       switchMode.hidden = true
 
       let editing = false
-      const enterEditMode = async ({ showPreview = false } = {}) => {
+      const enterEditMode = async ({ showPreview = false, focusEditor = true } = {}) => {
         editing = true
         publishedWrapper.hidden = true
         templateBody.hidden = false
         switchMode.hidden = false
+        runAllBtn.hidden = false
         editToggleBtn.textContent = 'Reading view'
         editToggleBtn.className = 'btn btn-sm btn-outline-secondary'
         const mountedEd = await ensureInlineEditorMounted()
@@ -1565,7 +1719,7 @@ export function mountNotebook({
         answer.hidden = showPreview
         switchMode.textContent = showPreview ? 'Edit' : 'Preview'
         if (showPreview) updatePreview()
-        else mountedEd?.view?.focus()
+        else if (focusEditor) mountedEd?.view?.focus()
         return mountedEd
       }
       const enterReadingMode = () => {
@@ -1573,6 +1727,7 @@ export function mountNotebook({
         templateBody.hidden = true
         publishedWrapper.hidden = false
         switchMode.hidden = true
+        runAllBtn.hidden = true
         editToggleBtn.textContent = 'Edit notebook'
         editToggleBtn.className = 'btn btn-sm btn-primary'
       }
@@ -1595,8 +1750,13 @@ export function mountNotebook({
         }
       })
       addRBtn.addEventListener('click', () => {
-        void enterEditMode({ showPreview: false }).then(mountedEd => {
+        void enterEditMode({ showPreview: false, focusEditor: false }).then(mountedEd => {
           mountedEd?.insertR()
+        })
+      })
+      runAllBtn.addEventListener('click', () => {
+        void enterEditMode({ showPreview: false, focusEditor: false }).then(mountedEd => {
+          void mountedEd?.runAllR(runAllBtn)
         })
       })
       resetDraftBtn.addEventListener('click', () => {
@@ -1609,7 +1769,7 @@ export function mountNotebook({
         })
       })
 
-      toolbarActions.prepend(editToggleBtn, addRBtn, switchMode, vimButton(), resetDraftBtn)
+      toolbarActions.prepend(editToggleBtn, addRBtn, runAllBtn, switchMode, vimButton(), resetDraftBtn)
 
       // Enhance published unsupported-engine cells (e.g. `{julia}`) in Reading view
       // with "Restore saved output" / "Clear output" controls (zero engine boot).

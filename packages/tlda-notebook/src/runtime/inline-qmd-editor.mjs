@@ -4,12 +4,14 @@ import { Decoration, EditorView, WidgetType } from '@codemirror/view'
 import rLogo from './assets/r-logo.svg'
 import {
   classroomAnswerChunkRanges,
+  computeNotebookUpstreamHashes,
   editClassroomQmdChunk,
   editNotebookDocumentChunk,
   fingerprintChunkSource,
   insertClassroomQmdContent,
   insertNotebookDocumentContent,
   notebookDocumentChunkRanges,
+  notebookSetupChunkRanges,
   readClassroomQmdAnswer,
   readNotebookDocumentBody,
   replaceClassroomQmdAnswer,
@@ -80,6 +82,7 @@ export function mountClassroomInlineQmdEditor({
   makeR,
   makeCode = null,
   runR,
+  runAboveR = null,
   stopR = null,
   restoreR,
   savedOutputs = null,
@@ -92,7 +95,9 @@ export function mountClassroomInlineQmdEditor({
   const mounted = new WeakMap()
   const outputs = new Map()
   const outputObservers = new WeakMap()
+  const chunkControls = new Map()
   const previewObservers = []
+  let lastFocusedChunkId = null
 
   const readText = doc => (isDocumentScope ? readNotebookDocumentBody(doc) : readClassroomQmdAnswer(doc, question))
   const replaceText = (doc, next) => (isDocumentScope ? replaceNotebookDocumentBody(doc, next) : replaceClassroomQmdAnswer(doc, question, next))
@@ -131,27 +136,81 @@ export function mountClassroomInlineQmdEditor({
   }
 
   function focusChunk(id) {
+    let attempts = 0
     const focusNow = () => {
       const block = parent.querySelector(`[data-chunk="${id}"]`)
-      if (!block) return false
-      mounted.get(block)?.focus()
+      const ed = block ? mounted.get(block) : null
+      if (!block || !ed) {
+        if (attempts++ < 8) requestAnimationFrame(focusNow)
+        return false
+      }
+      if (typeof block.scrollIntoView === 'function') {
+        block.scrollIntoView({ block: 'center', behavior: 'instant' })
+      }
+      ed.focus()
       return true
     }
-    if (!focusNow()) requestAnimationFrame(focusNow)
+    if (!focusNow()) {
+      requestAnimationFrame(focusNow)
+    } else {
+      requestAnimationFrame(() => {
+        const block = parent.querySelector(`[data-chunk="${id}"]`)
+        if (block && !block.contains(document.activeElement)) {
+          if (typeof block.scrollIntoView === 'function') {
+            block.scrollIntoView({ block: 'center', behavior: 'instant' })
+          }
+          mounted.get(block)?.focus()
+        }
+      })
+    }
+  }
+
+  function collectRunnableChunks(upToId = null) {
+    const all = scanRanges(view.state.doc.toString()).filter(chunk => chunk.runnableInBrowser !== false)
+    const selected = upToId
+      ? (() => {
+        const idx = all.findIndex(chunk => chunk.id === upToId)
+        return idx >= 0 ? all.slice(0, idx + 1) : []
+      })()
+      : all
+    return selected.map(chunk => {
+      let output = outputs.get(chunk.id)
+      if (!output) {
+        output = document.createElement('div')
+        output.className = 'classroom-nb-r-output-content'
+        outputs.set(chunk.id, output)
+      }
+      const controls = chunkControls.get(chunk.id) || null
+      const source = controls?.block ? (mounted.get(controls.block)?.source() ?? chunk.source) : chunk.source
+      return {
+        id: chunk.id,
+        source,
+        output,
+        button: controls?.run || null,
+        runAbove: controls?.runAbove || null,
+        stop: controls?.stop || null,
+        split: controls?.split || null,
+        remove: controls?.remove || null,
+        merges: controls?.merges || [],
+        markRan: controls?.markRan || null,
+      }
+    })
   }
 
   class RChunk extends WidgetType {
-    constructor({ id, source, mergeAbove, mergeBelow }) {
+    constructor({ id, source, mergeAbove, mergeBelow, hasRunAbove = false }) {
       super()
       this.id = id
       this.source = source
       this.mergeAbove = mergeAbove
       this.mergeBelow = mergeBelow
+      this.hasRunAbove = hasRunAbove
     }
 
     eq(other) {
       return other instanceof RChunk && this.id === other.id && this.source === other.source &&
-        this.mergeAbove === other.mergeAbove && this.mergeBelow === other.mergeBelow
+        this.mergeAbove === other.mergeAbove && this.mergeBelow === other.mergeBelow &&
+        this.hasRunAbove === other.hasRunAbove
     }
 
     toDOM() {
@@ -165,6 +224,16 @@ export function mountClassroomInlineQmdEditor({
       run.setAttribute('aria-label', 'Run')
       run.title = 'Run'
       run.innerHTML = '<span class="bi bi-play-fill" aria-hidden="true"></span>'
+      const runAbove = runAboveR ? document.createElement('button') : null
+      if (runAbove) {
+        runAbove.type = 'button'
+        runAbove.className = 'btn btn-sm btn-outline-secondary classroom-nb-run-above-btn'
+        runAbove.dataset.action = 'run-above'
+        runAbove.textContent = 'Run above'
+        runAbove.title = 'Run all earlier R cells and this cell'
+        runAbove.setAttribute('aria-label', 'Run above and this cell')
+        runAbove.hidden = !this.hasRunAbove
+      }
       const split = document.createElement('button')
       split.type = 'button'
       split.className = run.className
@@ -218,7 +287,7 @@ export function mountClassroomInlineQmdEditor({
       stopIcon.setAttribute('aria-hidden', 'true')
       stop.append(stopIcon)
       stop.addEventListener('click', () => stopR?.())
-      actions.append(run, stop, split, ...merges, remove)
+      actions.append(run, ...(runAbove ? [runAbove] : []), stop, split, ...merges, remove)
       const editor = document.createElement('div')
       const existing = outputs.get(this.id)
       const output = existing || document.createElement('div')
@@ -230,11 +299,17 @@ export function mountClassroomInlineQmdEditor({
       outputObservers.set(block, mountROutput(output, content))
       block.append(actions, content)
       let ran = false
+      const markRan = () => { ran = true }
       const execute = () => {
         ran = true
-        return runR({ question, id: this.id, source: mounted.get(block).source(), output, button: run, stop, split, remove, merges })
+        return runR({ question, id: this.id, source: mounted.get(block).source(), output, button: run, runAbove, stop, split, remove, merges })
       }
       run.addEventListener('click', execute)
+      if (runAbove) {
+        runAbove.addEventListener('click', () => {
+          void runAboveR({ question, chunks: collectRunnableChunks(this.id), triggerButton: runAbove })
+        })
+      }
       split.addEventListener('click', () => {
         try {
           const id = `cell-${crypto.randomUUID()}`
@@ -247,6 +322,7 @@ export function mountClassroomInlineQmdEditor({
         catch (error) { showError(error.message) }
       }, execute)
       mounted.set(block, mountedEditor)
+      chunkControls.set(this.id, { block, run, runAbove, stop, split, remove, merges, markRan })
       if (!existing) void restoreR({
         question, id: this.id, source: this.source, output,
         isCurrent: () => !ran && mounted.get(block)?.source() === this.source,
@@ -259,10 +335,13 @@ export function mountClassroomInlineQmdEditor({
       mounted.get(block).replace(this.source)
       block.querySelector('[data-merge-direction="-1"]').hidden = !this.mergeAbove
       block.querySelector('[data-merge-direction="1"]').hidden = !this.mergeBelow
+      const runAboveBtn = block.querySelector('[data-action="run-above"]')
+      if (runAboveBtn) runAboveBtn.hidden = !this.hasRunAbove
       return true
     }
 
     destroy(block) {
+      if (chunkControls.get(this.id)?.block === block) chunkControls.delete(this.id)
       outputObservers.get(block)?.()
       mounted.get(block)?.destroy()
       mounted.delete(block)
@@ -411,22 +490,72 @@ export function mountClassroomInlineQmdEditor({
     }
   }
 
+  class SetupChunkFold extends WidgetType {
+    constructor({ id, label, source, includeFalse }) {
+      super()
+      this.id = id
+      this.label = label
+      this.source = source
+      this.includeFalse = includeFalse
+    }
+    eq(other) {
+      return other instanceof SetupChunkFold
+        && this.id === other.id
+        && this.label === other.label
+        && this.source === other.source
+        && this.includeFalse === other.includeFalse
+    }
+    toDOM() {
+      const details = document.createElement('details')
+      details.className = 'tlda-nb-setup-fold'
+      details.dataset.setupChunk = this.id
+      const summary = document.createElement('summary')
+      summary.textContent = this.includeFalse
+        ? `Setup chunk: ${this.label} (hidden in published view)`
+        : `Setup chunk: ${this.label}`
+      const pre = document.createElement('pre')
+      const code = document.createElement('code')
+      code.textContent = this.source
+      pre.append(code)
+      details.append(summary, pre)
+      return details
+    }
+    ignoreEvent() { return true }
+  }
+
   function decorations(state) {
+    const bodyText = state.doc.toString()
     let ranges
-    try { ranges = scanRanges(state.doc.toString()) }
+    try { ranges = scanRanges(bodyText) }
     catch { return Decoration.none }
-    const upstreamHashes = computeUpstreamHashes(ranges)
-    return Decoration.set(ranges.map(chunk => {
-      const widget = chunk.runnableInBrowser !== false
-        ? new RChunk(chunk)
+    const upstreamHashes = isDocumentScope
+      ? computeNotebookUpstreamHashes(bodyText)
+      : computeUpstreamHashes(ranges)
+    let seenRunnableR = false
+    const items = ranges.map(chunk => {
+      const isRunnable = chunk.runnableInBrowser !== false
+      const widget = isRunnable
+        ? new RChunk({ ...chunk, hasRunAbove: seenRunnableR })
         : new UnsupportedChunk({
           id: chunk.id,
           engine: chunk.engine,
           source: chunk.source,
           upstreamHash: upstreamHashes.get(chunk.id) || '',
         })
+      if (isRunnable) seenRunnableR = true
       return Decoration.replace({ widget, block: true }).range(chunk.from, chunk.to)
-    }), true)
+    })
+    if (isDocumentScope) {
+      try {
+        for (const setup of notebookSetupChunkRanges(bodyText)) {
+          items.push(Decoration.replace({ widget: new SetupChunkFold(setup), block: true }).range(setup.from, setup.to))
+        }
+      } catch {
+        /* ignore malformed setup chunk while user edits */
+      }
+    }
+    items.sort((a, b) => a.from - b.from || a.to - b.to)
+    return Decoration.set(items, true)
   }
 
   const chunks = StateField.define({
@@ -482,10 +611,26 @@ export function mountClassroomInlineQmdEditor({
     },
     insertR(initialSource = '') {
       const id = `cell-${crypto.randomUUID()}`
-      edit({ type: 'add', caret: view.state.selection.main.head, newId: id, source: initialSource })
+      const currentRanges = scanRanges(view.state.doc.toString())
+      const focusedRange = lastFocusedChunkId
+        ? currentRanges.find(chunk => chunk.id === lastFocusedChunkId)
+        : null
+      const caret = focusedRange ? focusedRange.to : view.state.selection.main.head
+      edit({ type: 'add', caret, newId: id, source: initialSource })
       insertPanel?.menu.close()
+      const inserted = scanRanges(view.state.doc.toString()).find(chunk => chunk.id === id)
+      if (inserted) {
+        view.dispatch({
+          effects: EditorView.scrollIntoView(inserted.from, { y: 'center' }),
+          annotations: [fromDraft.of(true), Transaction.addToHistory.of(false)],
+        })
+      }
       focusChunk(id)
       return id
+    },
+    runAllR(triggerButton = null) {
+      if (!runAboveR) return Promise.resolve()
+      return runAboveR({ question, chunks: collectRunnableChunks(null), triggerButton })
     },
     insertMarkdown(markdown, block = false) {
       const result = insertContent(read(), { markdown, block, caret: view.state.selection.main.head })
@@ -495,6 +640,15 @@ export function mountClassroomInlineQmdEditor({
       view.focus()
     },
   }
+
+  parent.addEventListener('focusin', event => {
+    const chunkEl = event.target instanceof Element ? event.target.closest('[data-chunk]') : null
+    if (chunkEl && parent.contains(chunkEl)) {
+      lastFocusedChunkId = chunkEl.dataset.chunk || null
+    } else if (view.contentDOM.contains(event.target)) {
+      lastFocusedChunkId = null
+    }
+  })
 
   const activate = insertPanel?.menu.register(insertPanel, () => {
     try { editor.insertR() }

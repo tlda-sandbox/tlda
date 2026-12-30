@@ -284,6 +284,45 @@ export function readNotebookDocumentChunks(source) {
     .map(chunk => ({ ...chunk, id: chunk.virtualId }))
 }
 
+/**
+ * Compute per-chunk upstream source hashes over ALL executable chunks (including
+ * `#| setup: true` chunks) so published seeding (`seedFromPublished`) and live
+ * editor decorations compute identical hashes on an untouched document.
+ */
+export function computeNotebookUpstreamHashes(sourceOrBody) {
+  const chunks = readNotebookDocumentChunks(sourceOrBody)
+  const map = new Map()
+  let acc = ''
+  for (const chunk of chunks) {
+    map.set(chunk.id, fingerprintChunkSource(acc))
+    acc += `\n[${chunk.id}:${chunk.engine || 'r'}]\n${chunk.source || ''}`
+  }
+  return map
+}
+
+/**
+ * Locate `#| setup: true` chunks in a document body so the inline editor can
+ * fold hidden setup blocks cleanly instead of exposing raw fenced markdown.
+ */
+export function notebookSetupChunkRanges(bodyText) {
+  const normalized = String(bodyText || '').replaceAll('\r\n', '\n')
+  const lines = normalized.split('\n')
+  const offsets = [0]
+  for (const line of lines) offsets.push(offsets.at(-1) + line.length + 1)
+  const scanned = scan(normalized, { includeUnsupported: true })
+  return scanned.chunks
+    .filter(chunk => chunk.executable && chunk.setup)
+    .map(chunk => ({
+      id: chunk.virtualId,
+      label: chunk.label || chunk.virtualId,
+      engine: chunk.engine || 'r',
+      includeFalse: chunk.options.some(option => /^\s*#\|\s*include:\s*false\b/i.test(option)),
+      source: chunk.source,
+      from: offsets[chunk.start],
+      to: Math.max(offsets[chunk.start], offsets[chunk.end] - 1),
+    }))
+}
+
 /** Read the editable body of an ordinary `.qmd` document (everything after YAML frontmatter). */
 export function readNotebookDocumentBody(document) {
   return splitQmdFrontmatter(document).body.replaceAll('\r\n', '\n')
