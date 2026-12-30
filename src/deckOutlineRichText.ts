@@ -114,9 +114,23 @@ function highlightEscapedPlainText(safeHtml: string, rawQuery?: string): string 
     .join('')
 }
 
+function sanitizeRichLinkHref(rawHref: string): string | null {
+  const href = String(rawHref || '').trim()
+  if (!href) return null
+  if (/^(?:\/|\.{1,2}\/|#|https?:\/\/|mailto:)/i.test(href)) return href
+  return null
+}
+
+function formatEscapedInline(escaped: string): string {
+  return escaped
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>')
+}
+
 /**
  * Render inline/display LaTeX math (`$...$` / `$$...$$`), inline code,
- * lightweight bold/italic emphasis, and optional search-query `<mark>` highlights.
+ * safe Markdown links, lightweight bold/italic emphasis, and optional
+ * search-query `<mark>` highlights.
  */
 export function renderOutlineRichHtml(
   text: string,
@@ -171,13 +185,21 @@ export function renderOutlineRichHtml(
     }
   })
 
-  // 4. Escape remaining plain text and apply lightweight **bold** / *italic* + optional search highlight
-  let safe = escapeHtml(work)
-  safe = safe.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-  safe = safe.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>')
+  // 4. Inline Markdown links [label](href) (safe schemes only; label may hold stashed math/code tokens)
+  work = work.replace(/(?<!!)\[([^\[\]\n]+)\]\(([^)\s]+)\)/g, (_m, label: string, rawHref: string) => {
+    const href = sanitizeRichLinkHref(rawHref)
+    if (!href) return label
+    const external = /^https?:\/\//i.test(href)
+    const attrs = external ? ' target="_blank" rel="noopener noreferrer"' : ''
+    const labelHtml = highlightEscapedPlainText(formatEscapedInline(escapeHtml(label)), highlightQuery)
+    return stash(`<a class="fleet-deck-library-link" href="${escapeHtml(href)}"${attrs}>${labelHtml}</a>`)
+  })
+
+  // 5. Escape remaining plain text and apply lightweight **bold** / *italic* + optional search highlight
+  let safe = formatEscapedInline(escapeHtml(work))
   safe = highlightEscapedPlainText(safe, highlightQuery)
 
-  // 5. Restore stashed HTML
+  // 6. Restore stashed HTML
   return safe.replace(/@@TLDAOUTLINETOK(\d+)@@/g, (_m, idx: string) => tokens[Number(idx)] ?? '')
 }
 

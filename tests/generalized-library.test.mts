@@ -151,7 +151,7 @@ test('renderLibraryItemBodyHtml renders math, relative/uploaded images, sanitize
     '```',
     '',
     '::: {.alternative version="v2"}',
-    'Try the direct coupling bound.',
+    'Try the direct coupling bound from [Lemma 2](/?project=paper&item=lem:comp) or [bad](javascript:alert(1)).',
     ':::',
     '',
     '| A | B |',
@@ -172,6 +172,8 @@ test('renderLibraryItemBodyHtml renders math, relative/uploaded images, sanitize
   assert.match(html, /class="fleet-deck-library-code is-output"/)
   assert.match(html, /<mark class="deck-library-mark">coupling<\/mark>/)
   assert.match(html, /class="fleet-deck-library-table"/)
+  assert.match(html, /<a class="fleet-deck-library-link" href="\/\?project=paper&amp;item=lem:comp">Lemma 2<\/a>/)
+  assert.doesNotMatch(html, /javascript:alert/i)
 
   assert.equal(sanitizeSvgMarkup('<svg><foreignObject>bad</foreignObject><path d="M0 0"/></svg>'), '<svg><path d="M0 0"/></svg>')
   assert.equal(resolveLibraryAssetUrl('../../etc/passwd', { project: 'paper', file: 'scratch/lib.md' }), null)

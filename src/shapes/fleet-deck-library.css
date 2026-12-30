@@ -798,3 +798,14 @@
   flex-direction: column;
   gap: 6px;
 }
+
+.fleet-deck-library-link {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fleet-deck-library-link:hover {
+    text-decoration: underline;
+  }
+}

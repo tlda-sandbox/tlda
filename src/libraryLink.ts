@@ -73,6 +73,50 @@ function revealIfOffscreen(ed: Editor, id: string | null) {
   window.setTimeout(check, 250)
 }
 
+function ensureLibraryPanelOnScreen(ed: Editor, id: string | null) {
+  if (!id || typeof document === 'undefined') return
+  let userMoved = false
+  const adjust = (strict: boolean) => {
+    if (ed.isDisposed || userMoved) return
+    const shape = ed.getShape(id as TLShapeId)
+    if (!shape) return
+    const el = document.querySelector<HTMLElement>('.fleet-deck-library:not(.fleet-hud-chrome-context)')
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    if (rect.width < 40 || rect.height < 40) return
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const minLeft = strict ? 64 : 16
+    const maxRight = vw - 16
+    const minTop = strict ? 48 : 16
+    const maxBottom = vh - 16
+    const visible =
+      rect.left >= minLeft && rect.right <= maxRight &&
+      rect.top >= minTop && rect.bottom <= maxBottom
+    if (visible) return
+    const targetLeft = Math.max(64, Math.min(vw - rect.width - 16, (vw - rect.width) / 2))
+    const targetTop = Math.max(48, Math.min(vh - rect.height - 16, (vh - rect.height) / 2))
+    const props = shape.props as { w?: number; h?: number }
+    const scaleX = props.w ? rect.width / props.w : 1
+    const scaleY = props.h ? rect.height / props.h : 1
+    const dx = (targetLeft - rect.left) / (scaleX || 1)
+    const dy = (targetTop - rect.top) / (scaleY || 1)
+    if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return
+    ed.updateShape({
+      id: shape.id,
+      type: shape.type,
+      x: shape.x + dx,
+      y: shape.y + dy,
+    } as Parameters<typeof ed.updateShape>[0])
+  }
+  const onPointerDown = () => { userMoved = true }
+  window.addEventListener('pointerdown', onPointerDown, { once: true, capture: true })
+  window.setTimeout(() => window.removeEventListener('pointerdown', onPointerDown, { capture: true }), 1000)
+  window.requestAnimationFrame(() => window.requestAnimationFrame(() => adjust(true)))
+  window.setTimeout(() => adjust(true), 350)
+  window.setTimeout(() => adjust(false), 850)
+}
+
 export function openLibrary(target: LibraryLinkTarget): boolean {
   const hostProject = currentProjectFromPage()
   const sourceProject = hostProject && target.project === hostProject ? '' : target.project
@@ -97,9 +141,10 @@ export function openLibrary(target: LibraryLinkTarget): boolean {
       } as Parameters<typeof ed.updateShape>[0])
       if (mainEditor) sendCanvasPageShapesToBack(mainEditor)
       ed.bringToFront([existing.id])
-      // Only pan the camera when the Library lives on the plain main canvas;
-      // calling centerOnPoint on the locked HUD overlay shifts it offscreen.
-      if (!hudEditor && !(mainEditor && hudOrigins(mainEditor))) {
+      // Shift the panel itself into view rather than panning the locked HUD overlay camera.
+      if (hudEditor || (mainEditor && hudOrigins(mainEditor))) {
+        ensureLibraryPanelOnScreen(ed, existing.id)
+      } else {
         revealIfOffscreen(ed, existing.id)
       }
       void selectFleetShapeForLayout(ed, existing)
@@ -120,6 +165,7 @@ export function openLibrary(target: LibraryLinkTarget): boolean {
     // createHudPanel and panelPreview must receive mainEditor so FleetHUD's
     // placeFirstPanel/HUD_FIRST_PANEL_EVENT listener matches (editor === mainEditor).
     void createHudPanel(mainEditor, 'fleet-deck-library', panelPreview(mainEditor, center, dims), nextProps)
+      .then(id => ensureLibraryPanelOnScreen(mainEditor, id))
   } else if (mainEditor) {
     if (isFleetHudHidden()) dispatchFleetHudToggle({ expanded: true })
     const vp = mainEditor.getViewportPageBounds?.()
@@ -160,7 +206,7 @@ export async function openLibraryFromLocation() {
       openLibrary(target)
       return
     }
-    if (main && (cameraRestored || Date.now() - started > 2_000) && !hud) {
+    if (main && !hud && Date.now() - mainReadyAt > 4_000) {
       openLibrary(target)
       return
     }
