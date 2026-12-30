@@ -171,7 +171,8 @@ export function getTextBBox(shape) {
 }
 
 export function getLineBBox(shape) {
-  const handles = shape.props?.handles
+  // tldraw 5.x stores line vertices under props.points; older records used props.handles.
+  const handles = shape.props?.points || shape.props?.handles
   if (!handles) return null
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   for (const h of Object.values(handles)) {

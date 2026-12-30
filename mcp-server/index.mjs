@@ -772,6 +772,21 @@ async function collectDrawnShapes(projectName) {
       continue;
     }
 
+    if (shapeType === 'frame') {
+      const w = record.props?.w;
+      const h = record.props?.h;
+      if (w == null || h == null) continue;
+      const bbox = { minX: record.x, minY: record.y, maxX: record.x + w, maxY: record.y + h };
+      const nearbyLines = findNearbyLines(projectName, bbox);
+      const pos = describePagePosition(projectName, bbox);
+      const label = typeof record.props?.name === 'string' ? record.props.name : '';
+      const rendered = getRenderedText(projectName, bbox);
+      const sourceLine = record.meta?.sourceAnchor?.anchored !== false ? (record.meta?.sourceAnchor?.line || null) : null;
+      pushShape({ id, shapeType: 'frame', color: record.props?.color || color, label, page: pos.page, position: pos.description,
+        bbox, lines: nearbyLines, rendered, createdAt, sourceLine });
+      continue;
+    }
+
     if (shapeType === 'text') {
       const bbox = getTextBBox(record);
       const text = shapePlainText(record.props);
