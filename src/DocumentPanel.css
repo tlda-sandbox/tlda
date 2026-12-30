@@ -792,19 +792,29 @@ body.phone-mode .prefs-inline-btn { min-height: 32px; padding: 4px 10px; }
 
 /* iOS Safari page-zooms when focusing text controls below 16px, and the zoom
    stays after blur; it can push fixed recovery controls offscreen. The floor
-   holds on every page with a coarse pointer, including the index page, which
-   has no document panel to set phone-mode; phone-mode keeps it as well. A
-   desktop pointer keeps its inputs' own sizes. */
+   holds unzoomed (`zoom: 1`) on every page with a coarse pointer, including
+   the index page, which has no document panel to set phone-mode; phone-mode
+   keeps it as well. Pinch-zoom remains enabled via viewport meta. */
 body.phone-mode input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
 body.phone-mode textarea,
 body.phone-mode select {
   font-size: 16px !important;
+  zoom: 1 !important;
+}
+body.phone-mode .cm-editor .cm-content {
+  font-size: max(16px, 1em) !important;
+  zoom: 1 !important;
 }
 @media (pointer: coarse) {
   body input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
   body textarea,
   body select {
     font-size: 16px !important;
+    zoom: 1 !important;
+  }
+  body .cm-editor .cm-content {
+    font-size: max(16px, 1em) !important;
+    zoom: 1 !important;
   }
 }
 

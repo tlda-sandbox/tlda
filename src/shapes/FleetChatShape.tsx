@@ -3970,10 +3970,21 @@ function FleetChatInner({
       }
     }
     const humanId = getHumanId()
+    const relevantIds = activeConversationalParticipantIds.size > 0 ? activeConversationalParticipantIds : null
+    let agentBusy = false
+    for (const [id] of thinkingAgents) {
+      if (!relevantIds || relevantIds.has(id)) { agentBusy = true; break }
+    }
+    if (!agentBusy) {
+      for (const [id] of compactingAgents) {
+        if (!relevantIds || relevantIds.has(id)) { agentBusy = true; break }
+      }
+    }
     const { primary, detailsByTurn, trailingDetails } = partitionConversationalTurns(
       reconciled,
-      activeConversationalParticipantIds.size > 0 ? activeConversationalParticipantIds : null,
+      relevantIds,
       humanId,
+      { isAgentBusy: agentBusy },
     )
     let hasRunningTool = false
     const mapDetails = (list: readonly any[]): ConversationalDetailItem[] => list.map((ev: any, idx: number) => {
@@ -4019,7 +4030,7 @@ function FleetChatInner({
       conversationalTrailingDetails: mappedTrailing,
       convHasRunningTool: hasRunningTool,
     }
-  }, [events, quietDmTraffic, chatOnlyDmTraffic, viewerIsHuman, ctxTasks, ctxAgents, isConversational, activeConversationalParticipantIds])
+  }, [events, quietDmTraffic, chatOnlyDmTraffic, viewerIsHuman, ctxTasks, ctxAgents, isConversational, activeConversationalParticipantIds, thinkingAgents, compactingAgents])
   const chatMessagesRef = useRef(chatMessages)
   chatMessagesRef.current = chatMessages
 

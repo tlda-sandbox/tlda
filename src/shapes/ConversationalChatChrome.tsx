@@ -286,7 +286,10 @@ export function ConversationalTurnStatus({
   targetNotice?: ConversationalTargetNotice | null
 }) {
   const [open, setOpen] = useState(false)
-  const hasTrailing = trailingDetails.length > 0
+  // Hold trailing Details back while the agent is actively working so the first
+  // tool step arriving mid-turn never inserts a new row or shifts text already
+  // on screen (#12653717). They appear cleanly once the turn settles/replies.
+  const hasTrailing = !isBusy && trailingDetails.length > 0
 
   return (
     <div
