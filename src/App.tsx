@@ -2306,8 +2306,8 @@ function DocumentPicker({
   }
 
   const handleSelectConversationalAgent = (agent: { id: string; name: string }) => {
-    const id = agent.id || agent.name
-    setSelectedAgentId(id)
+    const key = agent.name || agent.id
+    setSelectedAgentId(key)
     setChromeChatOverride(null)
   }
 
