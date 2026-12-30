@@ -12,7 +12,7 @@ import { rejectMatchingWsRequests } from '../../shared/fleet-transport.mjs'
 import { agyCloudAvailability, agyProcessStart, createAgyCloudLaunch } from './agy-cloud.mjs'
 import { createCloudJoin } from './cloud-join.mjs'
 import { createCloudLaunch } from './cloud-launch.mjs'
-import { createCloudMachineWake } from './cloud-machine-wake.mjs'
+import { createCloudMachineWake, dispatchOffBrokerWakes } from './cloud-machine-wake.mjs'
 import { buildSpawnMailboxStatus } from './spawn-mailbox-status.mjs'
 import { createDaemonRpcSender } from './spawn-launch-rpc.mjs'
 
@@ -442,6 +442,61 @@ test('mail committed after the login inbox check and a repeated wake share a sin
   assert.throws(() => store.claimHostedDispatch({ recipientId: id, eventId: second, agyLaunch: route.launch,
     routeKey: 'test', mode: 'cli' }), /route changed/)
   assert.equal(calls.length, 2)
+})
+
+test('a slow AGY resume does not hold a group message for another workspace on the same launcher', async t => {
+  const slow = Promise.withResolvers()
+  const { launch, login, mail, wake, store, calls } = setup(t, (n, daemon, method, params) => {
+    if (!params.conversationId) return { ...started, conversationId: randomUUID() }
+    if (n === 3) return slow.promise
+    return { ...started, conversationId: params.conversationId }
+  })
+  const ids = []
+  for (const name of ['first', 'second']) {
+    const { agent_id: id } = await launch({ ...args, name, operationId: randomUUID() })
+    login(id)
+    ids.push(id)
+  }
+  await tick()
+  const eventId = await mail(ids)
+  const requests = await Promise.all(ids.map(async to => ({
+    to, agyWorkspace: (await wake.route(to)).launch.workspaceId, source: { sourceEventId: eventId },
+  })))
+  const dispatch = () => dispatchOffBrokerWakes(requests, (id, text, asker, traceId, source) => wake.notify(id, source))
+  const pending = dispatch()
+  await tick()
+  const receipts = () => store.getEventById(eventId).metadata.hosted_dispatch
+  const before = receipts()
+  slow.resolve({ state: 'unknown', reason: 'provider-turn-unconfirmed' })
+  const failures = await pending
+  assert.equal(before[ids[0]].state, 'dispatching')
+  assert.equal(before[ids[1]]?.state, 'started', 'second workspace waited for the first')
+  assert.deepEqual([...failures.keys()], [ids[0]])
+  assert.match(failures.get(ids[0]).reason, /provider-turn-unconfirmed/)
+  assert.equal(receipts()[ids[0]].state, 'unknown')
+  await dispatch()
+  assert.equal(calls.length, 4, 'two launches, two resumes, no replay')
+  assert.ok(ids.every(id => store.isUnreadPending(eventId, id)))
+})
+
+test('same-workspace attempts and other hosted transports retain their own order', async () => {
+  const gate = Promise.withResolvers()
+  const starts = []
+  const pending = dispatchOffBrokerWakes([
+    { to: 'a', agyWorkspace: 'same' }, { to: 'b', agyWorkspace: 'same' },
+    { to: 'c' }, { to: 'd' },
+  ], async to => {
+    starts.push(to)
+    if (to === 'a' || to === 'c') await gate.promise
+    return { ok: true }
+  })
+  await tick()
+  const before = [...starts]
+  gate.resolve()
+  await pending
+  assert.deepEqual(before, ['a', 'c'])
+  assert.ok(starts.indexOf('b') > starts.indexOf('a'))
+  assert.ok(starts.indexOf('d') > starts.indexOf('c'))
 })
 
 test('only a pre-send failure or explicit refusal frees the name. A disconnect after send holds it', async t => {
