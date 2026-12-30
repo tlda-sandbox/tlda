@@ -1,0 +1,346 @@
+{
+  "schema": "tlda-documentary/v1",
+  "id": "synthetic-ridge-vignette",
+  "title": "Synthetic Vignette: Replacing a Loose Tail Bound with a Martingale Step",
+  "subtitle": "Strictly synthetic test fixture exercising render lag, omission, side path, pause gate, and explicit unknowns",
+  "author": "Synthetic Author",
+  "dateLabel": "Synthetic Test Session · UTC",
+  "visibility": "synthetic-test-fixture",
+  "disclaimer": "Strictly synthetic mathematical vignette for automated verification and clean-browser tests.",
+  "audio": null,
+  "timeline": {
+    "durationSec": 120,
+    "segments": [
+      {
+        "id": "seg-naive",
+        "kind": "scene",
+        "label": "Initial union bound",
+        "curatedStartSec": 0,
+        "curatedEndSec": 36,
+        "historicalStartIso": "2026-01-10T10:00:00Z",
+        "historicalEndIso": "2026-01-10T10:06:00Z",
+        "historicalLabel": "10:00–10:06 UTC",
+        "speedLabel": "Curated · 10×"
+      },
+      {
+        "id": "gap-coffee",
+        "kind": "omission",
+        "label": "Omitted interval (42 min)",
+        "curatedStartSec": 36,
+        "curatedEndSec": 44,
+        "historicalStartIso": "2026-01-10T10:06:00Z",
+        "historicalEndIso": "2026-01-10T10:48:00Z",
+        "historicalLabel": "10:06–10:48 UTC",
+        "omittedDurationLabel": "42 min omitted",
+        "reason": "Routine algebraic checks skipped from the guided spine."
+      },
+      {
+        "id": "seg-martingale",
+        "kind": "scene",
+        "label": "Martingale replacement & build lag",
+        "curatedStartSec": 44,
+        "curatedEndSec": 96,
+        "historicalStartIso": "2026-01-10T10:48:00Z",
+        "historicalEndIso": "2026-01-10T10:55:00Z",
+        "historicalLabel": "10:48–10:55 UTC",
+        "speedLabel": "Curated · 8×"
+      },
+      {
+        "id": "seg-archive-gap",
+        "kind": "scene",
+        "label": "Later revision with unrecorded viewer",
+        "curatedStartSec": 96,
+        "curatedEndSec": 120,
+        "historicalStartIso": "2026-01-10T11:30:00Z",
+        "historicalEndIso": "2026-01-10T11:32:00Z",
+        "historicalLabel": "11:30–11:32 UTC",
+        "speedLabel": "Still frame"
+      }
+    ]
+  },
+  "cues": [
+    {
+      "id": "union-bound",
+      "tSec": 0,
+      "endSec": 36,
+      "title": "Why the union bound loses a log factor",
+      "historicalIso": "2026-01-10T10:00:00Z",
+      "historicalLabel": "10:00:00 UTC",
+      "speaker": "Narrator",
+      "text": "Revision v1 bounds $\\max_{j \\le p} |S_j|$ by a direct union bound, paying an extra $\\sqrt{\\log p}$ factor that fails when $p$ grows exponentially.",
+      "focusPane": "split",
+      "pauseBefore": false,
+      "pauseLabel": null,
+      "sidePathIds": ["detour-counterexample"]
+    },
+    {
+      "id": "pause-before-martingale",
+      "tSec": 44,
+      "endSec": 68,
+      "title": "Martingale proof saved while viewer still shows v1",
+      "historicalIso": "2026-01-10T10:48:00Z",
+      "historicalLabel": "10:48:00 UTC",
+      "speaker": "Narrator",
+      "text": "At 0:50 the new Azuma-type telescoping proof is saved in source (v2), but LaTeX compilation takes time — until 1:12 the viewer still shows rendered build v1.",
+      "focusPane": "split",
+      "pauseBefore": true,
+      "pauseLabel": "How can we remove the union-bound log factor without independence?",
+      "sidePathIds": ["detour-martingale-step"]
+    },
+    {
+      "id": "render-catches-up",
+      "tSec": 72,
+      "endSec": 96,
+      "title": "Rendered build v2 arrives on screen",
+      "historicalIso": "2026-01-10T10:52:00Z",
+      "historicalLabel": "10:52:00 UTC",
+      "speaker": "Narrator",
+      "text": "Once the build finishes at 1:12, the visible page catches up to v2 and shows the tightened variance constant $\\sigma^2 / n$.",
+      "focusPane": "paper",
+      "pauseBefore": false,
+      "pauseLabel": null,
+      "sidePathIds": ["detour-martingale-step"]
+    },
+    {
+      "id": "unrecorded-viewer",
+      "tSec": 96,
+      "endSec": 120,
+      "title": "Archival moment with unknown viewer state",
+      "historicalIso": "2026-01-10T11:30:00Z",
+      "historicalLabel": "11:30:00 UTC",
+      "speaker": "Narrator",
+      "text": "The later note confirms the constant in chat, but no rendered page snapshot or camera coordinates were archived at this timestamp.",
+      "focusPane": "split",
+      "pauseBefore": false,
+      "pauseLabel": null,
+      "sidePathIds": []
+    }
+  ],
+  "conversation": [
+    {
+      "id": "syn-m1",
+      "tSec": 0,
+      "historicalIso": "2026-01-10T10:00:15Z",
+      "historicalLabel": "10:00:15 UTC",
+      "speaker": "Author",
+      "speakerRole": "human",
+      "to": "helper-a",
+      "kind": "paraphrase",
+      "claimStatus": "open",
+      "text": "The union bound in Lemma 1 gives $\\sqrt{\\log p / n}$. Can we avoid paying $\\log p$?",
+      "formulas": [],
+      "isPivot": false
+    },
+    {
+      "id": "syn-m2",
+      "tSec": 18,
+      "historicalIso": "2026-01-10T10:03:00Z",
+      "historicalLabel": "10:03:00 UTC",
+      "speaker": "helper-a",
+      "speakerRole": "agent",
+      "to": "Author",
+      "kind": "paraphrase",
+      "claimStatus": "proposed",
+      "text": "If we group correlated coordinates into a martingale difference sequence, the variance proxy drops to $\\sigma^2 / n$.",
+      "formulas": ["\\Pr(|M_n| \\ge u) \\le 2\\exp\\!\\left(-\\frac{u^2}{2\\sigma^2}\\right)."],
+      "isPivot": false
+    },
+    {
+      "id": "syn-m3",
+      "tSec": 44,
+      "historicalIso": "2026-01-10T10:48:00Z",
+      "historicalLabel": "10:48:00 UTC",
+      "speaker": "helper-a",
+      "speakerRole": "agent",
+      "to": "Author",
+      "kind": "proposal",
+      "claimStatus": "proposed",
+      "text": "Saving the telescoping martingale replacement into `lemma1.tex` now (revision v2).",
+      "formulas": ["M_n = \\sum_{k=1}^n D_k, \\qquad \\mathbb{E}[D_k \\mid \\mathcal{F}_{k-1}] = 0."],
+      "isPivot": true
+    },
+    {
+      "id": "syn-m4",
+      "tSec": 74,
+      "historicalIso": "2026-01-10T10:52:10Z",
+      "historicalLabel": "10:52:10 UTC",
+      "speaker": "Author",
+      "speakerRole": "human",
+      "to": "helper-a",
+      "kind": "paraphrase",
+      "claimStatus": "verified",
+      "text": "The rebuilt page shows v2 now and the constant checks out.",
+      "formulas": [],
+      "isPivot": false
+    },
+    {
+      "id": "syn-m5",
+      "tSec": 98,
+      "historicalIso": "2026-01-10T11:30:10Z",
+      "historicalLabel": "11:30:10 UTC",
+      "speaker": "Author",
+      "speakerRole": "human",
+      "to": "helper-a",
+      "kind": "retrospective",
+      "claimStatus": "retrospective",
+      "text": "Recording final remark after closing the viewer; no page screenshot exists for this step.",
+      "formulas": [],
+      "isPivot": false
+    }
+  ],
+  "sourceRevisions": [
+    {
+      "id": "rev-v1",
+      "savedAtSec": 0,
+      "savedHistoricalIso": "2026-01-10T09:58:00Z",
+      "manuscript": "synthetic-note",
+      "revisionLabel": "synthetic-note · v1",
+      "file": "lemma1.tex",
+      "lineRange": "12–24",
+      "title": "Lemma 1 (Union-bound draft v1)",
+      "status": "saved",
+      "summary": "Initial draft bounding each coordinate separately with a union bound.",
+      "latexExcerpt": "\\begin{lemma}[v1 Union Bound]\nFor all $u > 0$, $\\Pr(\\max_{j\\le p}|S_j| \\ge u) \\le 2p\\exp(-n u^2 / (2\\sigma^2))$.\n\\end{lemma}",
+      "diffLines": [],
+      "unknownReason": null
+    },
+    {
+      "id": "rev-v2",
+      "savedAtSec": 50,
+      "savedHistoricalIso": "2026-01-10T10:49:10Z",
+      "manuscript": "synthetic-note",
+      "revisionLabel": "synthetic-note · v2",
+      "file": "lemma1.tex",
+      "lineRange": "12–28",
+      "title": "Lemma 1 (Martingale proof saved v2)",
+      "status": "saved",
+      "summary": "Saved in source at 0:50; LaTeX build finishes and renders at 1:12 (deliberate 22 s build lag).",
+      "latexExcerpt": "\\begin{lemma}[v2 Martingale Bound]\nFor $M_n = \\sum_{k=1}^n D_k$ with $|D_k| \\le c_k$, $\\Pr(|M_n| \\ge u) \\le 2\\exp(-u^2 / (2\\sum c_k^2))$.\n\\end{lemma}",
+      "diffLines": [
+        { "kind": "ctx", "text": "\\begin{lemma}" },
+        { "kind": "del", "text": "Pr(max_j |S_j| >= u) <= 2p exp(-n u^2 / (2 sigma^2))." },
+        { "kind": "add", "text": "Pr(|M_n| >= u) <= 2 exp(-u^2 / (2 sum c_k^2))." },
+        { "kind": "ctx", "text": "\\end{lemma}" }
+      ],
+      "unknownReason": null
+    }
+  ],
+  "builds": [
+    {
+      "id": "build-v1",
+      "visibleAtSec": 0,
+      "visibleHistoricalIso": "2026-01-10T09:59:00Z",
+      "sourceRevisionId": "rev-v1",
+      "manuscript": "synthetic-note",
+      "revisionLabel": "Rendered build v1",
+      "pageLabel": "Page 1",
+      "status": "rendered",
+      "unknownReason": null,
+      "title": "Visible Page: Union-Bound Version (v1)",
+      "bodyMarkdown": "The viewer displays **Build v1** with the loose union-bound factor $2p\\exp(-n u^2/(2\\sigma^2))$.",
+      "formulas": ["\\Pr\\!\\left(\\max_{j \\le p} |S_j| \\ge u\\right) \\le 2p\\exp\\!\\left(-\\frac{nu^2}{2\\sigma^2}\\right)"],
+      "assetSrc": "assets/step-diagram-v1.svg",
+      "caption": "Synthetic diagram v1 — loose union bound envelope.",
+      "annotations": [
+        {
+          "kind": "highlight",
+          "label": "Page 1 margin highlight",
+          "excerpt": "$2p\\exp(-nu^2/(2\\sigma^2))$",
+          "comment": "Extra factor $p$ spoils the high-dimensional rate."
+        }
+      ]
+    },
+    {
+      "id": "build-v2",
+      "visibleAtSec": 72,
+      "visibleHistoricalIso": "2026-01-10T10:52:00Z",
+      "sourceRevisionId": "rev-v2",
+      "manuscript": "synthetic-note",
+      "revisionLabel": "Rendered build v2",
+      "pageLabel": "Page 1",
+      "status": "rendered",
+      "unknownReason": null,
+      "title": "Visible Page: Tightened Martingale Version (v2)",
+      "bodyMarkdown": "Build v2 finished compiling at **1:12** and replaced v1 on screen with the dimension-free martingale tail.",
+      "formulas": ["\\Pr(|M_n| \\ge u) \\le 2\\exp\\!\\left(-\\frac{u^2}{2\\sum_{k=1}^n c_k^2}\\right)"],
+      "assetSrc": "assets/step-diagram-v2.svg",
+      "caption": "Synthetic diagram v2 — tightened martingale envelope.",
+      "annotations": []
+    },
+    {
+      "id": "build-unknown",
+      "visibleAtSec": 96,
+      "visibleHistoricalIso": "2026-01-10T11:30:00Z",
+      "sourceRevisionId": "rev-v2",
+      "manuscript": "synthetic-note",
+      "revisionLabel": "Viewer state unknown",
+      "pageLabel": "Page unknown",
+      "status": "unknown",
+      "unknownReason": "No rendered page snapshot was archived for this later exchange.",
+      "title": "Unrecorded viewer state",
+      "bodyMarkdown": "Only the curated retrospective chat note survives at 11:30 UTC.",
+      "formulas": [],
+      "assetSrc": null,
+      "caption": null,
+      "annotations": []
+    }
+  ],
+  "cameras": [
+    {
+      "id": "cam-v1",
+      "tSec": 0,
+      "status": "recorded",
+      "unknownReason": null,
+      "focusPane": "split",
+      "regionLabel": "Page 1 · Lemma 1 box"
+    },
+    {
+      "id": "cam-lag",
+      "tSec": 50,
+      "status": "curated",
+      "unknownReason": null,
+      "focusPane": "split",
+      "regionLabel": "Comparing saved v2 source against visible v1 build"
+    },
+    {
+      "id": "cam-unknown",
+      "tSec": 96,
+      "status": "unknown",
+      "unknownReason": "Viewport coordinates were not recorded after the viewer tab closed.",
+      "focusPane": "split",
+      "regionLabel": null
+    }
+  ],
+  "sidePaths": [
+    {
+      "id": "detour-counterexample",
+      "title": "Why the union bound fails when p = exp(n)",
+      "teaser": "Quick 2-line synthetic check showing the extra log p penalty.",
+      "kind": "artifact",
+      "anchorCueId": "union-bound",
+      "historicalLabel": "Synthetic side check",
+      "claimStatus": "verified",
+      "bodyMarkdown": "Setting $p = e^{n/2}$ forces $\\sqrt{\\log p / n} = 1/\\sqrt{2}$, which never vanishes as $n \\to \\infty$.",
+      "formulas": ["\\sqrt{\\frac{\\log p}{n}} = \\frac{1}{\\sqrt{2}} \\not\\to 0."],
+      "messages": [],
+      "sourceRevisionId": "rev-v1",
+      "buildId": null,
+      "externalLink": null
+    },
+    {
+      "id": "detour-martingale-step",
+      "title": "Inspect the telescoping difference check",
+      "teaser": "Verify the bounded-difference condition off the guided track.",
+      "kind": "derivation",
+      "anchorCueId": "pause-before-martingale",
+      "historicalLabel": "10:49 UTC · Side derivation",
+      "claimStatus": "proposed",
+      "bodyMarkdown": "Define $D_k = \\mathbb{E}[\\hat\\theta \\mid \\mathcal{F}_k] - \\mathbb{E}[\\hat\\theta \\mid \\mathcal{F}_{k-1}]$ so the sum telescopes cleanly to $\\hat\\theta - \\mathbb{E}\\hat\\theta$.",
+      "formulas": ["\\sum_{k=1}^n D_k = \\hat\\theta - \\mathbb{E}\\hat\\theta."],
+      "messages": [],
+      "sourceRevisionId": "rev-v2",
+      "buildId": "build-v2",
+      "externalLink": null
+    }
+  ]
+}

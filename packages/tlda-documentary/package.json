@@ -1,0 +1,15 @@
+{
+  "name": "@tlda/documentary",
+  "version": "0.1.0",
+  "description": "Explorable TLDA Documentary — allowlist static compiler and quiet subpath-safe browser player unifying curated conversation, saved source, visible build, and presentation timelines.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "tlda-documentary": "./bin/tlda-documentary.mjs"
+  },
+  "exports": {
+    "./schema": "./src/schema.mjs",
+    "./timeline": "./src/timeline.mjs",
+    "./compiler": "./src/compiler.mjs"
+  }
+}

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" width="360" height="120" role="img" aria-label="Synthetic Union Bound v1">
+  <rect x="8" y="8" width="344" height="104" rx="8" fill="none" stroke="#8a5a14" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <path d="M 32 94 Q 180 18 328 94" fill="none" stroke="#9f332c" stroke-width="2.5"/>
+  <text x="180" y="34" text-anchor="middle" font-family="Georgia, serif" font-size="13" fill="#9f332c">Build v1 · Loose union bound (factor 2p)</text>
+  <text x="180" y="102" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#5d626b">Synthetic diagram v1</text>
+</svg>
