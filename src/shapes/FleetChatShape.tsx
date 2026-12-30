@@ -3522,7 +3522,7 @@ function FleetChatInner({
   void convStoreTick
   const trialEnabled = isConversationalTrialEnabled({ prefEnabled: prefTrialEnabled })
   const primaryAgentId = sendTargets[0] || null
-  const primaryAgent = primaryAgentId ? (agentById.get(primaryAgentId) as any) : null
+  const primaryAgent = primaryAgentId ? (agentById.get(primaryAgentId) ?? null) : null
   const presentation: ChatPresentation = resolveChatPresentation({
     surface,
     trialEnabled,
@@ -7214,7 +7214,7 @@ function FleetChatInner({
 
   const conversationalAgentOptions = useMemo<ConversationalAgentChoice[]>(() => {
     const out: ConversationalAgentChoice[] = []
-    for (const a of agents as any[]) {
+    for (const a of agents) {
       if (!a?.id || a.human || a.dead) continue
       const labels: string[] = Array.isArray(a.labels) ? a.labels : []
       const projLabel = labels.find(l => typeof l === 'string' && l.startsWith('project:'))
@@ -7258,7 +7258,7 @@ function FleetChatInner({
     setConvCreatingChat(true)
     setConvNewChatError(null)
     const desiredName = buildNewChatAgentName(
-      (agents as any[]).map(a => String(a?.friendly_name || a?.name || '')),
+      agents.map(a => String(a?.friendly_name || a?.name || '')),
     )
     try {
       const res = await fetch('/api/agents/mint', {
@@ -8912,10 +8912,9 @@ function FleetChatInner({
                     resize: 'none',
                     lineHeight: 1.5,
                     fontFamily: 'inherit',
-                    fieldSizing: 'content',
                     minHeight: '44px',
                     maxHeight: 220,
-                  } as any}
+                  }}
                 />
                 <div className="conv-composer-actions">
                   <div className="conv-composer-actions-left">
@@ -8936,7 +8935,7 @@ function FleetChatInner({
                       <button
                         type="button"
                         className="conv-text-btn"
-                        onClick={() => anchoredListRef.current?.scrollToBottom()}
+                        onClick={() => anchoredListRef.current?.scrollToTail()}
                       >
                         Latest ↓
                       </button>
