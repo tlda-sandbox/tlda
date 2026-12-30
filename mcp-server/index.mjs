@@ -741,10 +741,40 @@ function getGeoBBox(shape) {
   };
 }
 
+function extractRichTextPlain(doc) {
+  if (!doc || typeof doc !== 'object') return ''
+  const parts = []
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return
+    if (node.type === 'hardBreak') {
+      parts.push('\n')
+      return
+    }
+    if (typeof node.text === 'string') {
+      parts.push(node.text)
+    }
+    if (Array.isArray(node.content)) {
+      node.content.forEach((child, idx) => {
+        if (idx > 0 && child?.type === 'paragraph' && parts.length > 0 && parts[parts.length - 1] !== '\n') {
+          parts.push('\n')
+        }
+        walk(child)
+      })
+    }
+  }
+  walk(doc)
+  return parts.join('')
+}
+
+function shapePlainText(props) {
+  if (typeof props?.text === 'string' && props.text.length > 0) return props.text
+  return extractRichTextPlain(props?.richText)
+}
+
 function getTextBBox(shape) {
   const w = shape.props?.w || 200;
   // Rough height estimate from text content
-  const text = shape.props?.text || '';
+  const text = shapePlainText(shape.props);
   const lineCount = Math.max(1, text.split('\n').length);
   const fontSize = shape.props?.size === 's' ? 16 : shape.props?.size === 'l' ? 28 : 22;
   const h = lineCount * fontSize * 1.4;
@@ -782,12 +812,12 @@ async function collectDrawnShapes(projectName) {
     // that document: it carries which copy, file and line (src/anchorCluster.ts
     // stamps it). This document's lines say nothing about it.
     const embedded = record.meta?.onEmbedded;
-    if (embedded && ['draw', 'highlight', 'arrow', 'geo', 'text', 'line'].includes(shapeType)) {
+    if (embedded && ['draw', 'highlight', 'arrow', 'geo', 'text', 'line', 'frame'].includes(shapeType)) {
       shapes.push({
         id, shapeType: shapeType === 'highlight' ? 'highlighter' : shapeType === 'draw' ? 'pen' : shapeType,
         color, createdAt, embedded,
         highlightText: record.meta?.highlightedText || record.meta?.highlightText || null,
-        text: record.props?.text || null,
+        text: shapePlainText(record.props) || record.props?.name || null,
         addressed: record.meta?.addressed === true,
       });
       continue;
@@ -833,7 +863,7 @@ async function collectDrawnShapes(projectName) {
       const pdfEnd = canvasToDoc(projectName, ep.end.x, ep.end.y);
       const startLines = findNearbyLines(projectName, { minX: ep.start.x - 10, minY: ep.start.y - 10, maxX: ep.start.x + 10, maxY: ep.start.y + 10 });
       const endLines = findNearbyLines(projectName, { minX: ep.end.x - 10, minY: ep.end.y - 10, maxX: ep.end.x + 10, maxY: ep.end.y + 10 });
-      const label = record.props?.text || '';
+      const label = shapePlainText(record.props);
       const startBound = record.props?.start?.boundShapeId || null;
       const endBound = record.props?.end?.boundShapeId || null;
       const rendered = getRenderedText(projectName, bbox);
@@ -853,7 +883,7 @@ async function collectDrawnShapes(projectName) {
       const geo = record.props?.geo || 'rectangle';
       const nearbyLines = findNearbyLines(projectName, bbox);
       const pos = describePagePosition(projectName, bbox);
-      const label = record.props?.text || '';
+      const label = shapePlainText(record.props);
       const rendered = getRenderedText(projectName, bbox);
       const sourceLine = record.meta?.sourceAnchor?.anchored !== false ? (record.meta?.sourceAnchor?.line || null) : null;
       pushShape({ id, shapeType: 'geo', geo, color, label, page: pos.page, position: pos.description,
@@ -861,9 +891,24 @@ async function collectDrawnShapes(projectName) {
       continue;
     }
 
+    if (shapeType === 'frame') {
+      const w = record.props?.w;
+      const h = record.props?.h;
+      if (w == null || h == null) continue;
+      const bbox = { minX: record.x, minY: record.y, maxX: record.x + w, maxY: record.y + h };
+      const nearbyLines = findNearbyLines(projectName, bbox);
+      const pos = describePagePosition(projectName, bbox);
+      const label = typeof record.props?.name === 'string' ? record.props.name : '';
+      const rendered = getRenderedText(projectName, bbox);
+      const sourceLine = record.meta?.sourceAnchor?.anchored !== false ? (record.meta?.sourceAnchor?.line || null) : null;
+      pushShape({ id, shapeType: 'frame', color: record.props?.color || color, label, page: pos.page, position: pos.description,
+        bbox, lines: nearbyLines, rendered, createdAt, sourceLine });
+      continue;
+    }
+
     if (shapeType === 'text') {
       const bbox = getTextBBox(record);
-      const text = record.props?.text || '';
+      const text = shapePlainText(record.props);
       if (!text.trim()) continue;
       const pos = describePagePosition(projectName, bbox);
       const nearbyLines = findNearbyLines(projectName, bbox);
@@ -875,12 +920,13 @@ async function collectDrawnShapes(projectName) {
     }
 
     if (shapeType === 'line') {
-      const handles = record.props?.handles;
-      if (!handles) continue;
+      // tldraw 5.x stores line vertices under props.points; older records used props.handles.
+      const vertices = record.props?.points || record.props?.handles;
+      if (!vertices) continue;
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const h of Object.values(handles)) {
-        const ax = record.x + (h.x || 0);
-        const ay = record.y + (h.y || 0);
+      for (const h of Object.values(vertices)) {
+        const ax = record.x + (h?.x || 0);
+        const ay = record.y + (h?.y || 0);
         if (ax < minX) minX = ax;
         if (ay < minY) minY = ay;
         if (ax > maxX) maxX = ax;
@@ -1117,6 +1163,13 @@ function formatShapeDetail(s) {
     if (s.lines?.length > 0) {
       out += `  near line ${s.lines[0].line}: "${s.lines[0].content}"\n`;
     }
+    if (s.rendered) out += `  rendered: "${s.rendered}"\n`;
+  }
+
+  else if (s.shapeType === 'frame') {
+    out += `  frame`;
+    if (s.label) out += `: "${s.label}"`;
+    out += `\n  ${s.position}\n`;
     if (s.rendered) out += `  rendered: "${s.rendered}"\n`;
   }
 
@@ -2034,7 +2087,7 @@ const listTools = () => ({
           project: { type: 'string', description: 'Project name (e.g. "bregman")' },
           type: {
             type: 'array',
-            items: { type: 'string', enum: ['note', 'highlight', 'draw', 'arrow', 'geo', 'text', 'line'] },
+            items: { type: 'string', enum: ['note', 'highlight', 'draw', 'arrow', 'geo', 'text', 'line', 'frame'] },
             description: 'Filter by annotation type(s). Omit to list all types.',
           },
           sort: { type: 'string', enum: ['document', 'time'], description: 'Sort order: "document" (by page/line, default) or "time" (newest first)' },
@@ -2794,8 +2847,8 @@ const handleToolWithOutput = withToolOutput(async (request) => {
         }
       }
 
-      // Drawn shapes (highlights, pen strokes, arrows, geo, text, lines)
-      const drawTypes = ['highlight', 'draw', 'arrow', 'geo', 'text', 'line'];
+      // Drawn shapes (highlights, pen strokes, arrows, geo, text, lines, frames)
+      const drawTypes = ['highlight', 'draw', 'arrow', 'geo', 'text', 'line', 'frame'];
       if (!typeFilter || typeFilter.some(t => drawTypes.includes(t))) {
         const drawnShapes = await collectDrawnShapes(doc);
         // Merged highlights share one spoken card; name each one's partners.
@@ -2828,6 +2881,7 @@ const handleToolWithOutput = withToolOutput(async (request) => {
             sourceFile: s.sourceFile || null,
             highlightText: s.highlightText || null,
             highlightedText: s.highlightedText || s.highlightText || null,
+            label: s.label || null,
             text: s.text || null,
             addressed: s.addressed === true,
             sourceDetached: s.sourceDetached === true,
@@ -2871,9 +2925,11 @@ const handleToolWithOutput = withToolOutput(async (request) => {
         } else if (a.annotationType === 'arrow') {
           const lineRef = annotationWhere(a);
           out += `[arrow] ${a.color} ${lineRef}\n  id: ${a.id}\n`;
+          if (a.label) out += `  label: "${a.label}"\n`;
         } else {
           const lineRef = annotationWhere(a);
           out += `[${a.annotationType}] ${a.color} ${lineRef}\n  id: ${a.id}\n`;
+          if (a.label) out += `  label: "${a.label}"\n`;
           if (a.text) out += `  "${a.text}"\n`;
         }
         out += '\n';

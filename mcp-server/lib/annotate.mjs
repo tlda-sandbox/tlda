@@ -168,7 +168,15 @@ export async function stageNote(doc, line, text, {
       // The anchor names the file the line resolved in: the requested input
       // file when one matched, else the resolving root's main file. Anchoring
       // every note to the root dropped appendix lines onto the wrong file.
-      sourceAnchor: { file: `./${linePos.matchedFile || linePos.texFile || doc + '.tex'}`, line, column: -1, content: linePos.content },
+      sourceAnchor: {
+        file: (() => {
+          const f = linePos.matchedFile || linePos.texFile || file || markdownSelectorSource?.file || `${doc}.tex`
+          return f.startsWith('./') ? f : `./${f}`
+        })(),
+        line: line ?? null,
+        column: -1,
+        content: linePos.content,
+      },
       ...(fleetId ? { fleet_id: fleetId } : {}),
       ...(fleetName ? { friendly_name: fleetName } : {}),
       ...(markdownSelectorSource ? { markdownSelectorSource } : {}),
@@ -336,7 +344,15 @@ export async function stageCard(doc, line, {
         sourceAnchor: { anchored: true, file: htmlTarget.file, line, page: 0, shapeId: htmlTarget.shape.id },
         placeOnAnchor: true,
       } : {
-        sourceAnchor: { file: `./${linePos.matchedFile || linePos.texFile || doc + '.tex'}`, line, column: -1, content: linePos.content },
+        sourceAnchor: {
+          file: (() => {
+            const f = linePos.matchedFile || linePos.texFile || file || `${doc}.tex`
+            return f.startsWith('./') ? f : `./${f}`
+          })(),
+          line: line ?? null,
+          column: -1,
+          content: linePos.content,
+        },
       }),
     },
     parentId: htmlTarget?.shape?.parentId || 'page:page',
