@@ -10,6 +10,12 @@ export const ownerLabelDigest = (namespace, owner, selector) =>
   createHash('sha256').update(JSON.stringify([namespace, owner, selector])).digest('hex')
 export const ownerLabelRecipientId = (namespace, owner, selector) => `fleet:chatgpt-${ownerLabelDigest(namespace, owner, selector).slice(0, 24)}`
 
+// A chat that logged in with a session key (docs/hosted-events.md, "One agent
+// per chat"). Its rows share the owner-label table; no OpenAI owner can contain
+// the colon, so the two never meet.
+export const chatLoginOwner = binding => `chat:${binding.recipientId}`
+export const chatRecipientId = (namespace, owner, selector) => `fleet:claude-ai-${ownerLabelDigest(namespace, owner, selector).slice(0, 24)}`
+
 export const hostedBindingOwner = binding => binding.claudeCloud ? `claude:${binding.claudeCloud.accountContext}`
   : binding.openaiCloud ? `openai:${binding.openaiCloud.owner}` : `binding:${binding.recipientId}`
 
@@ -34,7 +40,7 @@ export function validateHostedEventsConfig(config) {
   if (!Array.isArray(config.bindings) || !config.bindings.length) throw new Error('hostedEvents.bindings must contain at least one explicit route')
   const recipients = new Set(), tokens = new Map(), threads = new Set(), conversations = new Set()
   for (const binding of config.bindings) {
-    exact(binding, ['recipientId', 'hostedThreadId', 'tokenEnv', 'documentRead', 'leanBuildProjects', 'fleetRead', 'fleetChat', 'claudeCloud', 'openaiCloud', 'paperAssistant', 'initializeClient'], 'binding')
+    exact(binding, ['recipientId', 'hostedThreadId', 'tokenEnv', 'documentRead', 'leanBuildProjects', 'fleetRead', 'fleetChat', 'claudeCloud', 'openaiCloud', 'paperAssistant', 'initializeClient', 'chatLogin'], 'binding')
     if ((binding.tokenEnv === PAPER_ASSISTANT_TOKEN) !== (binding.paperAssistant !== undefined)) {
       throw new Error(`hostedEvents paperAssistant and its dedicated ${PAPER_ASSISTANT_TOKEN} tokenEnv must be configured together`)
     }
@@ -62,6 +68,12 @@ export function validateHostedEventsConfig(config) {
     if (binding.initializeClient !== undefined) {
       if (typeof binding.initializeClient !== 'boolean') throw new Error('hostedEvents binding initializeClient must be a boolean')
       if (binding.initializeClient && (binding.claudeCloud !== undefined || binding.openaiCloud !== undefined)) throw new Error('hostedEvents initializeClient requires a plain binding, without claudeCloud or openaiCloud')
+    }
+    if (binding.chatLogin !== undefined) {
+      exact(binding.chatLogin, ['maxAgents'], 'chatLogin policy')
+      const { maxAgents } = binding.chatLogin
+      if (maxAgents !== undefined && (!Number.isInteger(maxAgents) || maxAgents < 1 || maxAgents > 1000)) throw new Error('hostedEvents chatLogin.maxAgents must be 1..1000 (default 50)')
+      if (['claudeCloud', 'openaiCloud', 'paperAssistant', 'leanBuildProjects'].some(key => binding[key] !== undefined)) throw new Error('hostedEvents chatLogin requires a plain binding, without claudeCloud, openaiCloud, paperAssistant or leanBuildProjects')
     }
     if (binding.openaiCloud !== undefined) {
       exact(binding.openaiCloud, ['owner', 'sessionHash'], 'openaiCloud route')
@@ -93,6 +105,7 @@ export function validateHostedEventsConfig(config) {
     if (binding.fleetRead !== undefined && typeof binding.fleetRead !== 'boolean') throw new Error('hostedEvents binding fleetRead must be a boolean')
     if (typeof binding.recipientId !== 'string' || !/^fleet:[\w-]+$/.test(binding.recipientId)) throw new Error('hostedEvents binding requires a canonical fleet recipientId')
     if (/^fleet:chatgpt-[a-f0-9]{24}$/.test(binding.recipientId)) throw new Error('hostedEvents explicit bindings cannot use reserved owner-label recipient IDs')
+    if (/^fleet:claude-ai-[a-f0-9]{24}$/.test(binding.recipientId)) throw new Error('hostedEvents explicit bindings cannot use reserved chat-login recipient IDs')
     if (typeof binding.hostedThreadId !== 'string' || !binding.hostedThreadId.trim() || binding.hostedThreadId.length > 200) throw new Error('hostedEvents binding requires the actual hostedThreadId')
     if (typeof binding.tokenEnv !== 'string' || !/^[A-Z][A-Z0-9_]*$/.test(binding.tokenEnv)) throw new Error('hostedEvents binding requires a tokenEnv name, never a token value')
     // Sharing grants the credential authority over every configured owner member.

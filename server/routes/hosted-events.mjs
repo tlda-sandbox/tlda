@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import express from 'express'
-import { HOSTED_EVENT_NAME, HOSTED_NOTIFICATION_INSTRUCTIONS, HostedRpcError, MCP_VERSION, rpcError } from '../lib/hosted-events.mjs'
+import { CHAT_LOGIN_INSTRUCTIONS, HOSTED_EVENT_NAME, HOSTED_NOTIFICATION_INSTRUCTIONS, HostedRpcError, MCP_VERSION, rpcError } from '../lib/hosted-events.mjs'
 
 const META = 'io.modelcontextprotocol/'
 const object = value => value && typeof value === 'object' && !Array.isArray(value)
@@ -143,20 +143,21 @@ export function createHostedEventsRouter(service, { observe, ready = null, appSu
         message: "This ChatGPT session didn't tell tlda which ChatGPT account it belongs to, so tlda can't tell which of your agents it is, and it won't make a new one. To keep working, use a conversation that is already linked to tlda, or start a new one in the ChatGPT app where the tlda connector is turned on.",
         data: { rejection: 'missing-account' } } })
       if (!selected) return res.status(403).json({ error: 'Forbidden hosted recipient' })
-      const { binding, discoveryBindings, fingerprint } = selected
-      if (observe && binding) {
+      const { binding, discoveryBindings, fingerprint, chatRefused } = selected
+      const instructions = binding.chatLogin ? CHAT_LOGIN_INSTRUCTIONS : INSTRUCTIONS
+      if (observe && binding && !chatRefused) {
         try { observe(requestMetaObservation(binding, body.method, params.name, meta)) } catch { /* observation never fails a request */ }
       }
       if (legacy && body.method === 'initialize') return res.json({ jsonrpc: '2.0', id, result: {
         protocolVersion: INITIALIZE_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : INITIALIZE_VERSIONS[0],
-        capabilities: { tools: {} }, serverInfo: { name: 'tlda-hosted', version: '1.0.0' }, instructions: INSTRUCTIONS } })
+        capabilities: { tools: {} }, serverInfo: { name: 'tlda-hosted', version: '1.0.0' }, instructions } })
       if (legacy && body.method === 'ping') return res.json({ jsonrpc: '2.0', id, result: {} })
       let result
       switch (body.method) {
-        case 'server/discover': result = { supportedVersions: [MCP_VERSION], capabilities: { tools: {}, events: {} }, _meta: { [META + 'serverInfo']: { name: 'tlda-hosted', version: '1.0.0' } }, instructions: INSTRUCTIONS }; break
+        case 'server/discover': result = { supportedVersions: [MCP_VERSION], capabilities: { tools: {}, events: {} }, _meta: { [META + 'serverInfo']: { name: 'tlda-hosted', version: '1.0.0' } }, instructions }; break
         case 'events/list':
           if (params.cursor != null) throw rpcError(-32602, 'Invalid cursor')
-          if (binding.paperAssistant) { result = { events: [] }; break }
+          if (binding.paperAssistant || binding.chatLogin) { result = { events: [] }; break }
           result = { events: [{ name: HOSTED_EVENT_NAME, description: `A TLDA direct notification selected by the recipient’s existing policy. Contains canonical event and configured thread identifiers. ${HOSTED_NOTIFICATION_INSTRUCTIONS}`, delivery: ['webhook'], inputSchema: { type: 'object', properties: { recipient_id: { type: 'string', enum: discoveryBindings.map(value => value.recipientId) } }, required: ['recipient_id'], additionalProperties: false }, payloadSchema: { type: 'object', properties: { recipient_id: { type: 'string' }, hosted_thread_id: { type: 'string' }, event_id: { type: 'integer' } }, required: ['recipient_id', 'hosted_thread_id', 'event_id'], additionalProperties: false } }] }; break
         case 'events/subscribe': result = await service.subscribe(binding, params); break
         case 'events/unsubscribe': result = await service.unsubscribe(binding, params); break
@@ -164,7 +165,7 @@ export function createHostedEventsRouter(service, { observe, ready = null, appSu
           if (params.cursor != null) throw rpcError(-32602, 'Invalid cursor')
           result = { tools: [...new Map(discoveryBindings.flatMap(value => service.tools(value)).map(tool => [tool.name, tool])).values()] }; break
         case 'tools/call': {
-          result = await service.toolResult(binding, params.name, params.arguments, { fingerprint }); break
+          result = await service.toolResult(binding, params.name, params.arguments, { fingerprint, chatRefused }); break
         }
         default: throw rpcError(-32601, 'Method not found; supported protocol is 2026-07-28', undefined, 404)
       }

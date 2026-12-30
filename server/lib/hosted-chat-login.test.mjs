@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+import express from 'express'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { createHostedEvents, MCP_VERSION } from './hosted-events.mjs'
+import { createHostedEventsRouter } from '../routes/hosted-events.mjs'
+import { validateHostedEventsConfig } from '../../shared/hosted-events-config.mjs'
+
+const root = mkdtempSync(join(tmpdir(), 'tlda-hosted-chat-login-test-'))
+process.env.TLDA_CONFIG_DIR = root
+writeFileSync(join(root, 'server.yaml'), '{}\n')
+const { FleetStoreClient } = await import('./fleet-store-client.mjs')
+after(() => rmSync(root, { recursive: true, force: true }))
+const connector = 'fleet:claude-ai-connector', token = randomBytes(32).toString('hex')
+const binding = { recipientId: connector, hostedThreadId: 'claude-ai', tokenEnv: 'TEST_HOSTED_TOKEN', initializeClient: true, chatLogin: {}, fleetRead: true, fleetChat: { mode: 'local' } }
+const config = extra => ({ namespace: 'local-test', callbackOrigins: ['https://callback.example'], bindings: [{ ...binding, ...extra }] })
+
+// The real worker-backed store, router and MCP client. `restart` is a second
+// service over the same database, as a restarted server is.
+async function setup(t, extra) {
+  const dbPath = join(root, randomBytes(5).toString('hex') + '.db')
+  const store = new FleetStoreClient(dbPath, { taskDoc: false })
+  t.after(() => store.close())
+  for (const id of [connector, 'fleet:peer']) await store.upsertAgent({ id, friendly_name: id.slice(6), dead: false, human: false })
+  const observed = [], sends = []
+  async function start(extra) {
+    const service = createHostedEvents(config(extra), { fleetStore: store, environment: { TEST_HOSTED_TOKEN: token },
+      sendChat: async payload => { sends.push(payload); return { ok: true } } })
+    const app = express(); app.use(createHostedEventsRouter(service, { ready: service.rehydrate(), observe: value => observed.push(value) }))
+    const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve)); t.after(() => server.close())
+    const url = `http://127.0.0.1:${server.address().port}/mcp/hosted`
+    const client = new Client({ name: 'claude-ai', version: '1' })
+    await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: 'Bearer ' + token } } }))
+    t.after(() => client.close())
+    const call = (name, args = {}) => client.callTool({ name, arguments: args })
+    const login = async args => (await call('login', args)).structuredContent
+    return { service, client, call, login, url }
+  }
+  const mail = (to, text) => store.insertEventRecord({ type: 'chat', from: 'fleet:peer', to, text, timestamp: new Date().toISOString(), unread: true }, { notify: false })
+  return { store, start, mail, observed, sends, dbPath, ...await start(extra) }
+}
+const refused = (result, pattern) => { assert.equal(result.isError, true); assert.match(result.content[0].text, pattern) }
+
+test('connecting and listing tools makes no agent; every tool but login needs the key', async t => {
+  const f = await setup(t)
+  assert.match(f.client.getInstructions(), /Call login once/)
+  const { tools } = await f.client.listTools()
+  assert.ok(!tools.find(tool => tool.name === 'login').inputSchema.required)
+  for (const name of ['hosted_binding', 'inbox', 'ack_inbox', 'chat', 'roster', 'thread']) assert.ok(tools.find(tool => tool.name === name).inputSchema.required.includes('session_key'), name)
+  assert.equal((await f.store.getAliveAgents()).length, 2)
+  assert.deepEqual(await f.store.listHostedOwnerLabels('local-test'), [])
+})
+
+test('two chats are two agents with separate inboxes, receipts and senders', async t => {
+  const f = await setup(t)
+  const a = await f.login({ name: 'chat-a' }), b = await f.login()
+  assert.equal(a.name, 'chat-a')
+  assert.match(b.name, /^claude-ai-[a-f0-9]{8}$/)
+  assert.notEqual(a.recipient_id, b.recipient_id)
+  assert.equal((await f.call('hosted_binding', { session_key: a.session_key })).structuredContent.recipient_id, a.recipient_id)
+  const row = await f.mail(a.recipient_id, 'only for a')
+  const inboxA = (await f.call('inbox', { session_key: a.session_key })).structuredContent
+  assert.deepEqual(inboxA.messages.map(message => message.text), ['only for a'])
+  assert.deepEqual((await f.call('inbox', { session_key: b.session_key })).structuredContent.messages, [])
+  const ack = { fetched_receipt: inboxA.fetched_receipt, event_ids: [Number(row.id)] }
+  await assert.rejects(f.call('ack_inbox', { ...ack, session_key: b.session_key }), /Acknowledgment must name only items/)
+  assert.equal(await f.store.isUnreadPending(Number(row.id), a.recipient_id), true)
+  await f.call('ack_inbox', { ...ack, session_key: a.session_key })
+  assert.equal(await f.store.isUnreadPending(Number(row.id), a.recipient_id), false)
+  await f.call('chat', { session_key: b.session_key, to: 'peer', message: 'from b' })
+  assert.equal(f.sends[0].from, b.recipient_id)
+  assert.ok(!JSON.stringify(f.sends).includes(b.session_key))
+  const deliveries = await f.store.resolveSubscriptionDeliveries('fleet:peer', a.recipient_id, 'chat')
+  assert.ok(deliveries.some(delivery => delivery.recipient === a.recipient_id && delivery.direct))
+})
+
+test('a missing or unknown key is refused and never reaches the connector inbox', async t => {
+  const f = await setup(t)
+  const row = await f.mail(connector, 'connector mail')
+  refused(await f.call('inbox'), /no session_key/)
+  refused(await f.call('inbox', { session_key: 'chat_' + 'x'.repeat(43) }), /no active agent/)
+  refused(await f.call('inbox', { session_key: connector }), /no active agent/)
+  refused(await f.call('login', { session_key: 'chat_' + 'x'.repeat(43) }), /no active agent/)
+  assert.equal(await f.store.isUnreadPending(Number(row.id), connector), true)
+  assert.equal((await f.store.getAliveAgents()).length, 2)
+})
+
+test('a key resumes its agent, including after a restart, and is stored only as a digest', async t => {
+  const f = await setup(t)
+  const a = await f.login({ name: 'returning' })
+  assert.deepEqual(await f.login({ session_key: a.session_key }), { ...a, resumed: true })
+  const restarted = await f.start({ chatLogin: { maxAgents: 7 }, initializeClient: true })
+  assert.ok(restarted.service.configured(a.recipient_id))
+  assert.equal((await restarted.login({ session_key: a.session_key })).recipient_id, a.recipient_id)
+  for (const suffix of ['', '-wal']) for (const secret of [a.session_key.slice(5), token]) assert.ok(!readFileSync(f.dbPath + suffix).includes(secret))
+  assert.ok(!JSON.stringify(f.observed).includes(a.session_key.slice(5)))
+  assert.ok(f.observed.every(value => !value.tool || value.tool === 'login' || value.recipient === a.recipient_id))
+  // Changed scope: the older chat is refused rather than given the new scope.
+  const changed = await f.start({ fleetRead: false })
+  refused(await changed.call('inbox', { session_key: a.session_key }), /access changed/)
+})
+
+test('retiring an agent ends its key for good and makes room under the cap', async t => {
+  const f = await setup(t, { chatLogin: { maxAgents: 2 } })
+  const logins = await Promise.all([1, 2, 3, 4].map(() => f.call('login')))
+  assert.equal(logins.filter(result => !result.isError).length, 2)
+  refused(logins.find(result => result.isError), /2 chats are logged in and this connector allows 2/)
+  const a = logins.find(result => !result.isError).structuredContent
+  await f.store.markDead(a.recipient_id)
+  refused(await f.call('inbox', { session_key: a.session_key }), /retired/)
+  await f.store.upsertAgent({ id: a.recipient_id, dead: false, human: false })
+  refused(await f.call('login', { session_key: a.session_key }), /retired/)
+  await f.store.markDead(a.recipient_id)
+  assert.equal((await f.call('login')).isError, false)
+})
+
+test('names in use, reserved or unaddressable make no agent', async t => {
+  const f = await setup(t)
+  refused(await f.call('login', { name: 'peer' }), /living agent/)
+  refused(await f.call('login', { name: 'two words' }), /whitespace/)
+  refused(await f.call('login', { name: 'me' }), /reserved/)
+  refused(await f.call('login', { name: 'x', session_key: 'y' }), /not both/)
+  assert.equal((await f.store.getAliveAgents()).length, 2)
+})
+
+test('the 2026-07-28 path works too, and an operator readback names the configured thread', async t => {
+  const f = await setup(t)
+  const strict = async (method, params, headers = {}) => (await fetch(f.url, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json',
+    'mcp-protocol-version': MCP_VERSION, 'mcp-method': method, ...(params.name ? { 'mcp-name': params.name } : {}), ...headers },
+  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_VERSION,
+    'io.modelcontextprotocol/clientInfo': { name: 'strict', version: '1' }, 'io.modelcontextprotocol/clientCapabilities': {} } } }) })).json()
+  assert.match((await strict('server/discover', {})).result.instructions, /Call login once/)
+  assert.deepEqual((await strict('events/list', {})).result.events, [])
+  const a = (await strict('tools/call', { name: 'login', arguments: {} })).result.structuredContent
+  assert.equal((await strict('tools/call', { name: 'hosted_binding', arguments: { session_key: a.session_key } })).result.structuredContent.recipient_id, a.recipient_id)
+  // cli/lib/config-apply-mac-role.mjs verifies every binding this way.
+  const readback = (await strict('tools/call', { name: 'hosted_binding', arguments: {} }, { 'x-tlda-hosted-thread': 'claude-ai' })).result.structuredContent
+  assert.deepEqual([readback.recipient_id, readback.hosted_thread_id], [connector, 'claude-ai'])
+  assert.equal((await strict('tools/call', { name: 'inbox', arguments: {} }, { 'x-tlda-hosted-thread': 'claude-ai' })).result.isError, true)
+})
+
+test('chatLogin is validated and its recipient ids are reserved', () => {
+  const check = extra => validateHostedEventsConfig(config(extra))
+  assert.doesNotThrow(() => check({ chatLogin: { maxAgents: 1 } }))
+  for (const chatLogin of [true, { maxAgents: 0 }, { other: 1 }]) assert.throws(() => check({ chatLogin }))
+  assert.throws(() => check({ openaiCloud: { owner: 'o', sessionHash: 'a'.repeat(64) }, initializeClient: undefined }), /plain binding/)
+  assert.throws(() => check({ documentRead: true, leanBuildProjects: ['p'] }), /plain binding/)
+  assert.throws(() => check({ recipientId: 'fleet:claude-ai-' + 'a'.repeat(24) }), /reserved chat-login/)
+})
