@@ -283,6 +283,8 @@
 }
 .fleet-composer-scale-inner {
   position: relative;
+  display: flex;
+  flex-direction: column;
   width: 100%;
 }
 body.phone-mode .fleet-composer-line {

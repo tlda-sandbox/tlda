@@ -10908,11 +10908,22 @@ function ComposerScaleBox({ scaleKey, children }: { scaleKey: string; children: 
       })
     }
     sync()
+    // Sync synchronously on input and textarea style.height changes (typing /
+    // clearing on send) so host height updates in the same frame as the
+    // textarea with zero 1-frame reversal; defer ResizeObserver via rAF so
+    // passive viewport/width changes never trigger ResizeObserver loop errors.
+    inner.addEventListener('input', sync)
+    const mo = typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(sync)
+      : null
+    mo?.observe(inner, { subtree: true, attributes: true, attributeFilter: ['style'] })
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleSync) : null
     ro?.observe(inner)
     window.addEventListener('resize', scheduleSync)
     return () => {
       if (rafId) cancelAnimationFrame(rafId)
+      inner.removeEventListener('input', sync)
+      mo?.disconnect()
       ro?.disconnect()
       window.removeEventListener('resize', scheduleSync)
     }
