@@ -10891,23 +10891,30 @@ function ComposerScaleBox({ scaleKey, children }: { scaleKey: string; children: 
     const host = hostRef.current
     const inner = innerRef.current
     if (!host || !inner) return
+    let rafId = 0
     const sync = () => {
       const raw = getComputedStyle(inner).getPropertyValue('--composer-field-scale').trim()
       const scale = raw ? Number.parseFloat(raw) : 1
-      if (Number.isFinite(scale) && scale > 0 && scale < 0.999) {
-        const h = inner.offsetHeight
-        host.style.height = h > 0 ? `${Math.ceil(h * scale)}px` : ''
-      } else {
-        host.style.height = ''
-      }
+      const nextHeight = Number.isFinite(scale) && scale > 0 && scale < 0.999 && inner.offsetHeight > 0
+        ? `${Math.ceil(inner.offsetHeight * scale)}px`
+        : ''
+      if (host.style.height !== nextHeight) host.style.height = nextHeight
+    }
+    const scheduleSync = () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        sync()
+      })
     }
     sync()
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sync) : null
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleSync) : null
     ro?.observe(inner)
-    window.addEventListener('resize', sync)
+    window.addEventListener('resize', scheduleSync)
     return () => {
+      if (rafId) cancelAnimationFrame(rafId)
       ro?.disconnect()
-      window.removeEventListener('resize', sync)
+      window.removeEventListener('resize', scheduleSync)
     }
   }, [scaleKey])
 

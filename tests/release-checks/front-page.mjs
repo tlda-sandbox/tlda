@@ -90,12 +90,18 @@ async function textFieldsKeepUnzoomedFloorOnIphone({ browser, browserOrigin: ori
 
     // Check Working mode + Settings drawer open + Working composer transform visual scaling alignment
     await inspectFields('working')
+    // Type a «ref» token so InputHighlightUnderlay mounts, then verify host, textarea, and underlay stay aligned
+    const workingComposer = page.locator('.fleet-composer-scale-inner textarea.tlda-composer-field').first()
+    await workingComposer.fill('Check «ref» alignment')
+    await sleep(150)
     const scaleCheck = await page.evaluate(() => {
       const host = document.querySelector('.fleet-composer-scale-host')
       const inner = document.querySelector('.fleet-composer-scale-inner')
       const ta = document.querySelector('.fleet-composer-scale-inner textarea.tlda-composer-field')
       const underlay = document.querySelector('.fleet-composer-scale-inner .fleet-chat-input-underlay')
-      if (!host || !inner || !ta || !underlay) return { present: false }
+      if (!host || !inner || !ta || !underlay) {
+        return { present: false, hasHost: !!host, hasInner: !!inner, hasTa: !!ta, hasUnderlay: !!underlay }
+      }
       const hr = host.getBoundingClientRect()
       const tr = ta.getBoundingClientRect()
       const ur = underlay.getBoundingClientRect()
@@ -111,8 +117,9 @@ async function textFieldsKeepUnzoomedFloorOnIphone({ browser, browserOrigin: ori
         taZoom: Number.parseFloat(getComputedStyle(ta).zoom || '1'),
       }
     })
+    await workingComposer.fill('')
     if (!scaleCheck.present) {
-      problems.push('Working composer scale wrapper missing')
+      problems.push(`Working composer scale wrapper missing: ${JSON.stringify(scaleCheck)}`)
     } else {
       if (Math.abs(scaleCheck.taW - scaleCheck.hostW) > 3) problems.push(`Working composer scaled width drifted: ta=${scaleCheck.taW} vs host=${scaleCheck.hostW}`)
       if (Math.abs(scaleCheck.taW - scaleCheck.underlayW) > 1 || Math.abs(scaleCheck.taH - scaleCheck.underlayH) > 1) {
