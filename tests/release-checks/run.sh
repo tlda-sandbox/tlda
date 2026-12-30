@@ -12,6 +12,10 @@ exec 9> "$ROOT/building.lock"
 flock 9
 bash "$HERE/setup.sh" "$ROOT"
 
+if [ -z "${R_LIBS_USER:-}" ] && [ -d "${HOME:-}/R" ]; then
+  _rlib="$(find "$HOME/R" -maxdepth 2 -mindepth 2 -type d 2>/dev/null | head -n 1 || true)"
+  if [ -n "$_rlib" ]; then export R_LIBS_USER="$_rlib"; fi
+fi
 export HOME="$ROOT/home" TMPDIR="$ROOT/tmp" PATH="$ROOT/tools/node/bin:$ROOT/tools/bin:$PATH"
 export TEXMFHOME="$ROOT/tools/paper/usr/share/texmf"
 export PLAYWRIGHT_BROWSERS_PATH="$ROOT/tools/browsers" PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1

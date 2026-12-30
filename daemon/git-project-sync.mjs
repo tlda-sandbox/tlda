@@ -722,9 +722,22 @@ export function createGitProjectSync({
         const considerExtensionPath = (consider, rawPath) => {
           consider(rawPath)
           if (rawPath && rawPath.startsWith('_extensions/')) {
-            const tail = rawPath.slice('_extensions/'.length)
+            const tail = rawPath.slice('_extensions/'.length).replace(/^(?:\*\/)+/, '')
+            if (!tail) return
+            const shortName = tail.includes('/') ? tail.slice(tail.lastIndexOf('/') + 1) : tail
+            const baseTrimmed = shortName.replace(/-(?:revealjs|dashboard|html|pdf|docx|pptx|ipynb|gfm|commonmark|markdown|epub|odt|rtf|tex|typst)$/i, '')
             for (const key of treeEntries.keys()) {
-              if (key.startsWith('_extensions/') && (key === rawPath || key.endsWith(`/${tail}`))) consider(key)
+              if (!/(?:^|\/)_extensions\//.test(key)) continue
+              if (
+                key === rawPath
+                || key === `_extensions/${tail}`
+                || key.endsWith(`/${tail}`)
+                || key === `_extensions/${shortName}`
+                || key.endsWith(`/${shortName}`)
+                || (baseTrimmed !== shortName && (key === `_extensions/${baseTrimmed}` || key.endsWith(`/${baseTrimmed}`)))
+              ) {
+                consider(key)
+              }
             }
           }
         }
@@ -1166,9 +1179,20 @@ export function createGitProjectSync({
         const considerExtensionPath = (consider, rawPath) => {
           consider(rawPath)
           if (rawPath && rawPath.startsWith('_extensions/')) {
-            const tail = rawPath.slice('_extensions/'.length)
+            const tail = rawPath.slice('_extensions/'.length).replace(/^(?:\*\/)+/, '')
+            if (!tail) return
+            const shortName = tail.includes('/') ? tail.slice(tail.lastIndexOf('/') + 1) : tail
+            const baseTrimmed = shortName.replace(/-(?:revealjs|dashboard|html|pdf|docx|pptx|ipynb|gfm|commonmark|markdown|epub|odt|rtf|tex|typst)$/i, '')
             for (const key of treeEntries.keys()) {
-              if (key.startsWith('_extensions/') && (key === rawPath || key.endsWith(`/${tail}`))) {
+              if (!/(?:^|\/)_extensions\//.test(key)) continue
+              if (
+                key === rawPath
+                || key === `_extensions/${tail}`
+                || key.endsWith(`/${tail}`)
+                || key === `_extensions/${shortName}`
+                || key.endsWith(`/${shortName}`)
+                || (baseTrimmed !== shortName && (key === `_extensions/${baseTrimmed}` || key.endsWith(`/${baseTrimmed}`)))
+              ) {
                 consider(key)
               }
             }

@@ -206,10 +206,14 @@ export async function compileQuartoRoot({
       )
     } else if (!invocation.isDeck && !findQuartoProjectConfigSync(projectDir, { eligible: isAnyProjectConfig, fallback: true })) {
       // Standalone .qmd with no project _quarto.yml: provide the baseline
-      // HTML styling config (callout-appearance: simple, haddock, katex, svg).
-      // Document YAML frontmatter still overrides any project-level default.
+      // HTML styling config (callout-appearance: simple, haddock, katex, svg)
+      // unless the document explicitly selects a custom format extension (e.g.
+      // `format: tlda-notebook-html`), which supplies its own defaults and must
+      // not collide with a merged `format: html:` project entry.
+      const explicitFormats = readDeckHeader(projectDir, root).explicitFormats
+      const hasCustomFormat = explicitFormats.some(fmt => fmt.toLowerCase() !== 'html')
       const candidate = join(projectDir, '_quarto.yml')
-      if (!existsSync(candidate)) {
+      if (!hasCustomFormat && !existsSync(candidate)) {
         ephemeralBaselineConfigPath = candidate
         writeFileSync(ephemeralBaselineConfigPath, BASELINE_STANDALONE_QUARTO_YML)
       }

@@ -169,3 +169,29 @@ test('compileQuartoRoot preserves existing _quarto.yml without overwriting or de
     await rm(dir, { recursive: true })
   }
 })
+
+test('compileQuartoRoot skips baseline _quarto.yml when a standalone .qmd declares a custom format extension', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'standalone-qmd-custom-format-'))
+  try {
+    await writeFile(join(dir, 'analysis.qmd'), '---\ntitle: "Notebook"\nformat: tlda-notebook-html\n---\n\nHello.\n')
+
+    let hadQuartoYml = false
+    const result = await compileQuartoRoot({
+      projectDir: dir,
+      root: 'analysis.qmd',
+      log: () => {},
+      execQuarto: async (_bin, _args, { cwd }) => {
+        try {
+          await access(join(cwd, '_quarto.yml'))
+          hadQuartoYml = true
+        } catch { /* expected absent when custom format extension owns defaults */ }
+        await writeFile(join(cwd, 'analysis.html'), '<!doctype html><html><body>Hello</body></html>')
+        return { stdout: '', stderr: 'Output created: analysis.html\n' }
+      },
+    })
+    assert.equal(result.outputPath, join(dir, 'analysis.html'))
+    assert.equal(hadQuartoYml, false)
+  } finally {
+    await rm(dir, { recursive: true })
+  }
+})

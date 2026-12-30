@@ -67,7 +67,7 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server', withD
   const temporary = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'c-'))
   // Built from nothing, so no setting or credential of the caller reaches it.
   const env = {
-    PATH: process.env.PATH, ...(process.env.TEXMFHOME ? { TEXMFHOME: process.env.TEXMFHOME } : {}), LANG: 'C.UTF-8', HOME: join(dir, 'home'), TMPDIR: temporary,
+    PATH: process.env.PATH, ...(process.env.TEXMFHOME ? { TEXMFHOME: process.env.TEXMFHOME } : {}), ...(process.env.R_LIBS_USER ? { R_LIBS_USER: process.env.R_LIBS_USER } : {}), LANG: 'C.UTF-8', HOME: join(dir, 'home'), TMPDIR: temporary,
     TLDA_CONFIG_DIR: configDir, TLDA_FLEET_DB: join(configDir, 'fleet.db'),
     PROJECTS_DIR: join(dir, 'projects'), TLDA_UPLOAD_DIR: join(dir, 'uploads'),
     HOST: '127.0.0.1', PORT: String(port),
