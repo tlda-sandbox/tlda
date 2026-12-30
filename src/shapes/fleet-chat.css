@@ -271,23 +271,44 @@
 /* --- Send hint (target + enter indicator) --- */
 .fleet-composer-line {
   --composer-rest: calc(var(--ui-tone-dormant) * var(--fleet-chrome-alpha, 1));
-  /* The text always renders at the chosen size. Safari's focus floor
-     scales the field's padding and borders along with the text. */
+  /* The text always renders at the chosen size. Safari's 16px focus floor is
+     preserved by keeping the textarea at 16px (`zoom: 1`) and scaling the field
+     and highlight underlay together via `transform: scale()` instead of CSS
+     `zoom`, which shrunk Safari's computed font size below 16px (#12653816). */
   --composer-line-height: calc(var(--fleet-font-body) * 1.4 + 10px * var(--composer-field-scale, 1));
+}
+.fleet-composer-scale-host {
+  position: relative;
+  width: 100%;
+}
+.fleet-composer-scale-inner {
+  position: relative;
+  width: 100%;
 }
 body.phone-mode .fleet-composer-line {
   --composer-field-scale: var(--fleet-composer-scale, 1);
 }
-/* Match the coarse-pointer focus rule in DocumentPanel.css on tablets
-   where phone mode is off. Keep 16px as a floor, including for the mirror. */
+body.phone-mode .fleet-composer-line .fleet-composer-scale-inner {
+  width: calc(100% / var(--composer-field-scale, 1));
+  transform: scale(var(--composer-field-scale, 1));
+  transform-origin: top left;
+}
+/* Match the coarse-pointer focus rule in DocumentPanel.css on tablets and
+   phones where phone mode is off. Keep 16px unzoomed on both field and mirror,
+   then visually scale the wrapper to match the reader's chosen chat text size. */
 @media (pointer: coarse) {
   .fleet-composer-line {
     --composer-field-scale: var(--fleet-composer-scale, 1);
   }
+  .fleet-composer-line .fleet-composer-scale-inner {
+    width: calc(100% / var(--composer-field-scale, 1));
+    transform: scale(var(--composer-field-scale, 1));
+    transform-origin: top left;
+  }
   .fleet-composer-line textarea.tlda-composer-field,
   .fleet-composer-line .fleet-chat-input-underlay {
     font-size: max(16px, var(--fleet-font-body)) !important;
-    zoom: var(--composer-field-scale);
+    zoom: 1 !important;
   }
 }
 .fleet-composer-line .fleet-composer-gutter svg,
@@ -4873,12 +4894,13 @@ a[data-doc-url][data-link-state="unavailable"],
   font-size: var(--fleet-font-body);
 }
 
-/* Keep Safari's 16px focus floor on the control, then scale the field and
-   reference highlights together to the reader's chosen text size. */
+/* Keep Safari's 16px focus floor unzoomed on the control; Working-mode visual
+   sizing uses transform: scale() on .fleet-composer-scale-inner instead of CSS
+   `zoom` so Safari evaluates the real >=16px font size (#12653816). */
 body.phone-mode .fleet-shape textarea.tlda-composer-field,
 body.phone-mode .fleet-chat-shape .fleet-chat-input-underlay {
   font-size: max(16px, var(--fleet-font-body)) !important;
-  zoom: var(--fleet-composer-scale, 1);
+  zoom: 1 !important;
 }
 
 .fleet-chat-shape .ref-chip-underlay {
