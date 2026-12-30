@@ -236,6 +236,26 @@ export function loadSettings(settingsFile) {
   return settings
 }
 
+// A background tmux server can pass down macOS's no-download policy. Even
+// with the file allowed by Seatbelt, open(2) then returns EDEADLK for a
+// File Provider placeholder. Set the process policy inside the sandbox and
+// exec the command in place so the harness and its tools inherit it.
+const MATERIALIZE_ON_OPEN = `
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+# <sys/resource.h>: VFS_MATERIALIZE_DATALESS_FILES, SCOPE_PROCESS, ON
+if libc.setiopolicy_np(3, 0, 2) != 0:
+    err = ctypes.get_errno()
+    print(f"Cannot enable download on open: {os.strerror(err)} (errno {err})", file=sys.stderr)
+os.execvp(sys.argv[1], sys.argv[1:])
+`
+
+export function fileProviderCommand(command, writeRoots, cloudRoot = path.join(os.homedir(), 'Library', 'CloudStorage')) {
+  if (!hasBroadWriteRoot(writeRoots) && !writeRoots.some(root => root === cloudRoot || root.startsWith(cloudRoot + '/'))) return command
+  if (!fs.existsSync(cloudRoot)) return command
+  return ['/usr/bin/python3', '-I', '-S', '-c', MATERIALIZE_ON_OPEN, ...command]
+}
+
 function execSandbox(profile, command) {
   const sandboxExec = '/usr/bin/sandbox-exec'
   const argv = [sandboxExec, '-p', profile, '--', ...command]
@@ -246,7 +266,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2))
   const settings = loadSettings(args.settings)
   const profile = buildSeatbeltProfile(settings)
-  execSandbox(profile, args.command)
+  execSandbox(profile, fileProviderCommand(args.command, settings.filesystem.allowWrite || []))
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
