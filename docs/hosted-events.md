@@ -96,6 +96,18 @@ The server rejects values shorter than 32 characters, unauthorized sharing, and 
 or agent token. Authentication is enforced even when general TLDA token gating
 is disabled. Tool execution uses only the selected binding's capabilities.
 
+### Optional `initialize` client
+
+The endpoint serves MCP 2026-07-28, which has no `initialize` handshake. Set
+`initializeClient: true` on a plain binding (no `claudeCloud`, `openaiCloud` or
+`paperAssistant`) to also answer an earlier-revision Streamable HTTP client,
+such as a connector that still opens with `initialize`. It serves `initialize`,
+`ping`, `tools/list` and `tools/call` under the same bearer, scopes and browser
+origin refusal. It adds no event subscription, so it does not wake the client.
+Every conversation using that credential is the same fleet recipient with one
+inbox. Requests naming 2026-07-28 keep the strict path. Omitted or false leaves
+the endpoint's behavior unchanged.
+
 The platform supplies its callback URL and signing secret in `events/subscribe`,
 after authenticated `server/discover` and `events/list`. An empty allowlist lets
 discovery, catalog reads and the bound worker's existing tools work, but disables
