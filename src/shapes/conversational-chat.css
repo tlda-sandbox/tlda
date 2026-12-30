@@ -153,14 +153,20 @@
 
 .conv-top-overlay {
   position: absolute;
-  top: 12px;
-  left: 16px;
-  right: 16px;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 12px 16px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   pointer-events: none;
+  background: linear-gradient(to bottom, var(--conv-bg) 38%, rgba(255, 255, 255, 0) 100%);
   z-index: 30;
+}
+
+.tl-theme__dark .conv-top-overlay {
+  background: linear-gradient(to bottom, var(--conv-bg) 38%, rgba(23, 24, 28, 0) 100%);
 }
 
 .conv-top-left,
@@ -459,6 +465,12 @@
 
 .fleet-chat-shape--conversational .chat-line .message-body > p:last-child {
   margin-bottom: 0;
+}
+
+.fleet-chat-shape--conversational .chat-line strong,
+.fleet-chat-shape--conversational .chat-line b {
+  font-weight: 600;
+  color: var(--conv-text);
 }
 
 .fleet-chat-shape--conversational .chat-line .katex-display {
