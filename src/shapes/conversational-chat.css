@@ -2,8 +2,8 @@
    Scoped strictly under `.PickerScreen--conversational` and
    `.fleet-chat-shape--conversational` so production defaults stay untouched. */
 
-.PickerScreen--conversational {
-  padding: 0;
+.PickerScreen.PickerScreen--conversational {
+  padding: 0 !important;
   scroll-behavior: smooth;
   --conv-bg: #fafaf9;
   --conv-surface: #ffffff;
@@ -523,7 +523,8 @@
 }
 
 /* Hide dense working-mode chrome buttons inside conversational mode (replaced by calm header) */
-.fleet-chat-shape--conversational .fleet-panel-btns {
+.PickerScreen--conversational .fleet-chat-shape--conversational .fleet-btn-group,
+.fleet-chat-shape--conversational .fleet-btn-group .fleet-filter-btn {
   display: none !important;
 }
 
