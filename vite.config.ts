@@ -185,6 +185,29 @@ function createClassroomNotebookBundle(): Plugin {
           sourcemap: true,
           assetsInlineLimit: 100_000,
           lib: {
+            entry: resolve(__dirname, 'packages/tlda-notebook/src/runtime/tlda-notebook-standalone.mjs'),
+            name: 'TldaNotebook',
+            formats: ['iife'],
+            fileName: () => 'tlda-notebook.js',
+          },
+          rollupOptions: {
+            output: {
+              inlineDynamicImports: true,
+            },
+          },
+        },
+      })
+      await viteBuild({
+        configFile: false,
+        publicDir: false,
+        logLevel: 'warn',
+        define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+        build: {
+          emptyOutDir: false,
+          outDir,
+          sourcemap: true,
+          assetsInlineLimit: 100_000,
+          lib: {
             entry: resolve(__dirname, 'src/classroom/notebook/classroom-notebook-client.js'),
             name: 'TldaClassroomNotebook',
             formats: ['iife'],

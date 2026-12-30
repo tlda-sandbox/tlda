@@ -317,7 +317,7 @@ export async function serveReceivedClassroomSubmission(req, res, next) {
     // A received handout can still carry its standalone notebook loader.
     // Running it replaces the submitted answers with the viewer's local draft.
     const received = bytes.toString('utf8').replace(
-      /<script\b[^>]*\ssrc\s*=\s*["'](?:[^"']*\/)?classroom-notebook\.js(?:[?#][^"']*)?["'][^>]*>\s*<\/script>/gi, '')
+      /<script\b[^>]*\ssrc\s*=\s*["'](?:[^"']*\/)?(?:classroom|tlda)-notebook(?:\.min)?\.js(?:[?#][^"']*)?["'][^>]*>\s*<\/script>/gi, '')
     const html = classroomTokenCarrier(req) === 'query'
       ? carryClassroomTokenOnRelativeLinks(received, String(req.query.classroomToken))
       : received
