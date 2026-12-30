@@ -22,31 +22,37 @@ SHA="${4:-}"
 [ -n "$REPO_ROOT" ] && [ -n "$STATUS" ] && [ -n "$LOG" ] && [ -n "$SHA" ] || exit 0
 cd "$REPO_ROOT" || exit 0
 
-# One check at a time. Every landing on main starts this script, and on
-# 2026-11-11 several landings minutes apart each ran their own `tsc -b` on the
-# shared box at once, which pushed its load past 20. A landing that arrives
-# while a check runs only asks for one more pass; the running check then
-# compiles whatever main is by then, so a burst of landings costs two passes.
-LOCK="$STATUS.lock"
+# Every landing requests a pass. At most one helper waits for the running
+# worker, so a request between its last flag check and exit is not lost.
+# Both locks are released by the kernel even if their owner dies. Keep the
+# lock files in place: unlinking them would let a new caller lock a new inode.
 RERUN="$STATUS.rerun"
-if ! mkdir "$LOCK" 2>/dev/null; then
-  holder=$(cat "$LOCK/pid" 2>/dev/null)
-  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
-    : >"$RERUN"
-    exit 0
-  fi
-  # The holder died without releasing the lock; take it over.
-  rm -rf "$LOCK"
-  mkdir "$LOCK" 2>/dev/null || exit 0
+if [ "${5:-}" != --locked ]; then
+  : >"$RERUN" || exit 1
+  exec python3 -c '
+import fcntl, os, sys
+status = sys.argv[3]
+with open(status + ".wait", "a") as waiter:
+    try:
+        fcntl.flock(waiter, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(0)
+    worker = os.open(status + ".flock", os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(worker, fcntl.LOCK_EX)
+if not os.path.exists(status + ".rerun"):
+    sys.exit(0)
+os.set_inheritable(worker, True)
+os.execv("/bin/sh", ["sh", *sys.argv[1:], "--locked"])
+' "$0" "$@"
 fi
-echo $$ >"$LOCK/pid"
-trap 'rm -rf "$LOCK"' EXIT
 
 LOG_DIR=$(dirname "$LOG")
 FAILED=0
 
 while :; do
-  rm -f "$RERUN"
+  rm -f "$RERUN" || exit 1
+  SHA=$(git rev-parse --short HEAD) || exit 1
+  LOG="$LOG_DIR/tlda-main-tsc-$SHA.log"
   STARTED=$(date +%s)
 
   # `tsc -b`, not `npm ci && vite build`. npm ci measured THIRTEEN MINUTES on a
@@ -76,8 +82,6 @@ while :; do
   fi
 
   [ -e "$RERUN" ] || break
-  SHA=$(git rev-parse --short HEAD 2>/dev/null) || break
-  LOG="$LOG_DIR/tlda-main-tsc-$SHA.log"
 done
 
 exit "$FAILED"

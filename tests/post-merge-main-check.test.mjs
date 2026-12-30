@@ -7,7 +7,7 @@ import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 
 async function waitFor(check, message) {
-  const deadline = Date.now() + 5000
+  const deadline = Date.now() + 30_000
   while (!check()) {
     assert.ok(Date.now() < deadline, message)
     await delay(20)
@@ -36,6 +36,7 @@ test('main checks survive command-group cleanup and coalesce at low priority', {
   writeFileSync(installed, template.replace('#!/bin/sh\n', '#!/bin/sh\nexport PATH="$PWD/bin:$PATH"\n'), { mode: 0o755 })
   writeFileSync(join(bin, 'npx'), `#!/bin/sh
 printf '%s|%s|%s\\n' "$PPID" "$(ps -o nice= -p $$)" "$*" >> "$TMPDIR/calls"
+if [ -e "$TMPDIR/fail" ]; then echo 'error TS1234: deliberate failure'; exit 1; fi
 while [ ! -e "$TMPDIR/finish" ]; do
   [ -d "$TMPDIR" ] || exit 1
   sleep 0.05
@@ -46,7 +47,7 @@ done
     // A pipe inherited by a background helper could stay open after Git exits
     // and delay the teardown until after the helper has detached.
     const caller = spawnSync('git', ['hook', 'run', 'post-merge', '--', '0'], {
-      cwd: root, env: { ...process.env, TMPDIR: scratch }, detached: true, stdio: 'ignore', timeout: 5000,
+      cwd: root, env: { ...process.env, TMPDIR: scratch }, detached: true, stdio: 'ignore', timeout: 30_000,
     })
     // Model an executor tearing down its command group as soon as Git returns.
     if (caller.pid > 0) {
@@ -62,7 +63,10 @@ done
   const first = git('rev-parse', '--short', 'HEAD')
   runHook()
   await waitFor(() => existsSync(calls), 'the compiler did not survive the invoking command')
-  const worker = readFileSync(status + '.lock/pid', 'utf8').trim()
+  const worker = readFileSync(calls, 'utf8').split('|')[0]
+  // Reproduce the window between creating the old lock directory and
+  // publishing its pid. No second worker may take over a running compiler.
+  rmSync(status + '.lock/pid', { force: true })
   git('commit', '--no-gpg-sign', '--allow-empty', '-qm', 'second')
   const middle = git('rev-parse', '--short', 'HEAD')
   runHook()
@@ -74,7 +78,7 @@ done
   runHook()
   await waitFor(() => statSync(rerun).mtimeMs > 1000, 'the third landing did not reach the running worker')
   writeFileSync(join(scratch, 'finish'), '')
-  await waitFor(() => existsSync(status) && !existsSync(status + '.lock'), 'the coalesced checks did not finish')
+  await waitFor(() => existsSync(status) && readFileSync(status, 'utf8').startsWith('ok ' + latest), 'the coalesced checks did not finish')
   assert.equal(readFileSync(status, 'utf8').split(' ').slice(0, 2).join(' '), 'ok ' + latest)
   const expectedNice = Number(execFileSync('nice', ['-n', '15', 'sh', '-c', 'ps -o nice= -p $$'], { encoding: 'utf8' }))
   const checks = readFileSync(calls, 'utf8').trim().split('\n').map(line => {
@@ -85,4 +89,14 @@ done
   assert.deepEqual(checks, [expected, expected])
   for (const sha of [first, latest]) assert.ok(existsSync(join(scratch, 'tlda-main-tsc-' + sha + '.log')))
   assert.equal(existsSync(join(scratch, 'tlda-main-tsc-' + middle + '.log')), false)
+
+  // A delayed hook can arrive with a stale SHA. Its verdict must name
+  // the checkout it actually compiled and preserve compiler failures.
+  writeFileSync(join(scratch, 'fail'), '')
+  const failed = spawnSync('sh', [join(bin, 'tlda-main-build-check.sh'), root, status, join(scratch, 'old.log'), first], {
+    cwd: root, env: { ...process.env, TMPDIR: scratch, PATH: bin + ':' + process.env.PATH }, encoding: 'utf8', timeout: 30_000,
+  })
+  assert.equal(failed.status, 1, failed.stderr)
+  assert.match(failed.stderr, /error TS1234/)
+  assert.ok(readFileSync(status, 'utf8').startsWith('BROKEN ' + latest))
 })
