@@ -536,6 +536,13 @@
   display: none !important;
 }
 
+/* Conversational dictation bar owns its own status and audio-level trace;
+   suppress the legacy floating #voice-hud toast so it never covers Cancel/Retry/Stop. */
+body:has(.conv-dictation-bar) #voice-hud,
+body:has(.fleet-chat-shape--conversational) #voice-hud {
+  display: none !important;
+}
+
 /* Tiny reversible opt-in switch shown in Working mode when trial is active */
 .conv-working-switch-btn {
   border: 0;
