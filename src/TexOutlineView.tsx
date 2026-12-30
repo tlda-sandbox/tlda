@@ -155,6 +155,12 @@ function TexOutlineView({ initial, ref, onClose }: {
   const [submitted, setSubmitted] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [pendingDiscard, setPendingDiscard] = useState<(() => void) | null>(null)
+  const [canJump, setCanJump] = useState(false)
+  const [activeSourceLine, setActiveSourceLine] = useState<number | null>(null)
+  const jumpModuleRef = useRef<typeof import('./shapes/FleetSourceEditorShape') | null>(null)
+  const suppressActiveUntilRef = useRef(0)
+  const syncCameraRef = useRef<(() => void) | null>(null)
+  const clearActiveTimerRef = useRef<(() => void) | null>(null)
   useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }) }, [])
   useLayoutEffect(() => {
     const abort = new AbortController()
@@ -188,11 +194,152 @@ function TexOutlineView({ initial, ref, onClose }: {
   const reading = readOnly || !editing
   const dirty = Boolean(snapshot && !readOnly && editing && !submitted && draft !== snapshot.body)
   const project = snapshot?.meta.project || projectFromOutlineEndpoint(endpoint)
+  const path = snapshot?.meta.file ?? file
   const projectMacros = useProjectPreambleMacros(project)
   const macros = useMemo<KatexMacroMap>(
     () => ({ ...FALLBACK_TIP_MACROS, ...getActiveMacros(), ...projectMacros }),
     [projectMacros],
   )
+  useEffect(() => {
+    if (!path) {
+      setCanJump(false)
+      setActiveSourceLine(null)
+      return
+    }
+    let cancelled = false
+    let disposeStore: (() => void) | undefined
+    let activeTimer: number | undefined
+    let waitTimer: number | undefined
+    const startedAt = Date.now()
+    let lastCameraKey = ''
+    let attached = false
+
+    type OutlineCanvasEditor = {
+      getCurrentPageShapes?: () => Array<{ id: string; type?: string; props?: { source?: string; url?: string } }>
+      getCamera?: () => { x: number; y: number; z: number }
+      store?: { listen?: (cb: () => void) => () => void }
+    }
+    const pageShapeCountOf = (ed: OutlineCanvasEditor) =>
+      (ed.getCurrentPageShapes?.() || []).filter(s => s?.type === 'svg-page' || s?.type === 'html-page').length
+
+    const attach = (mainEditor: OutlineCanvasEditor) => {
+      attached = true
+      void (jumpModuleRef.current ? Promise.resolve(jumpModuleRef.current) : import('./shapes/FleetSourceEditorShape'))
+        .then(async mod => {
+          if (cancelled) return
+          jumpModuleRef.current = mod
+          let mapped = false
+          const checkMapped = async () => {
+            if (cancelled) return false
+            const nextMapped = await mod.canJumpCanvasToSourceLine(mainEditor, project, path)
+            if (cancelled) return false
+            if (nextMapped !== mapped) {
+              mapped = nextMapped
+              setCanJump(nextMapped)
+              if (!nextMapped) setActiveSourceLine(null)
+            }
+            return nextMapped
+          }
+          await checkMapped()
+          const readActive = async () => {
+            if (cancelled || !mapped) return
+            const line = await mod.activeSourceLineForCanvas(mainEditor, project, path)
+            if (!cancelled) setActiveSourceLine(line)
+          }
+          if (mapped) void readActive()
+          const cameraOf = () => {
+            const cam = mainEditor.getCamera?.()
+            return cam ? `${Math.round(cam.x)},${Math.round(cam.y)},${Math.round(cam.z * 1000)}` : ''
+          }
+          let lastPageShapeCount = pageShapeCountOf(mainEditor)
+          lastCameraKey = cameraOf()
+          syncCameraRef.current = () => { lastCameraKey = cameraOf() }
+          clearActiveTimerRef.current = () => {
+            if (activeTimer !== undefined) {
+              window.clearTimeout(activeTimer)
+              activeTimer = undefined
+            }
+          }
+          if (mainEditor.store?.listen) {
+            disposeStore = mainEditor.store.listen(() => {
+              const nextShapeCount = pageShapeCountOf(mainEditor)
+              if (!mapped && nextShapeCount !== lastPageShapeCount) {
+                lastPageShapeCount = nextShapeCount
+                void checkMapped().then(nowMapped => { if (nowMapped) void readActive() })
+                return
+              }
+              lastPageShapeCount = nextShapeCount
+              if (!mapped) return
+              const nextKey = cameraOf()
+              if (nextKey === lastCameraKey) return
+              lastCameraKey = nextKey
+              // Ignore the camera move caused by our own outline click so a
+              // neighboring file on the same page cannot wipe the active row.
+              if (Date.now() < suppressActiveUntilRef.current) return
+              if (activeTimer !== undefined) window.clearTimeout(activeTimer)
+              activeTimer = window.setTimeout(() => { void readActive() }, 180)
+            })
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setCanJump(false)
+            setActiveSourceLine(null)
+          }
+        })
+    }
+
+    // `openOutlineFromLocation()` can mount before `SvgDocument` sets
+    // `window.__tldraw_editor__`, so poll briefly until the canvas editor arrives.
+    const probeEditor = () => {
+      if (cancelled || attached) return
+      const mainEditor = typeof window !== 'undefined'
+        ? (window as Window & { __tldraw_editor__?: OutlineCanvasEditor }).__tldraw_editor__
+        : undefined
+      if (mainEditor) {
+        attach(mainEditor)
+        return
+      }
+      if (Date.now() - startedAt < 20_000) {
+        waitTimer = window.setTimeout(probeEditor, 200)
+      }
+    }
+    setCanJump(false)
+    setActiveSourceLine(null)
+    probeEditor()
+
+    return () => {
+      cancelled = true
+      disposeStore?.()
+      syncCameraRef.current = null
+      clearActiveTimerRef.current = null
+      if (activeTimer !== undefined) window.clearTimeout(activeTimer)
+      if (waitTimer !== undefined) window.clearTimeout(waitTimer)
+    }
+  }, [project, path])
+
+  const jumpToCanvasLine = useMemo(() => {
+    if (!canJump) return undefined
+    return (sourceLine: number) => {
+      const mainEditor = (typeof window !== 'undefined'
+        ? (window as Window & { __tldraw_editor__?: any }).__tldraw_editor__
+        : undefined)
+      if (!mainEditor) return
+      const modPromise = jumpModuleRef.current ? Promise.resolve(jumpModuleRef.current) : import('./shapes/FleetSourceEditorShape')
+      suppressActiveUntilRef.current = Date.now() + 600
+      clearActiveTimerRef.current?.()
+      void modPromise.then(async mod => {
+        jumpModuleRef.current = mod
+        const hit = await mod.jumpCanvasToSourceLine(mainEditor, project, path, sourceLine, {
+          recordDeparture: true,
+          flash: true,
+        })
+        syncCameraRef.current?.()
+        if (hit) setActiveSourceLine(hit.line)
+        else suppressActiveUntilRef.current = 0
+      })
+    }
+  }, [canJump, project, path])
   useEffect(() => {
     if (!dirty && pendingDiscard) setPendingDiscard(null)
   }, [dirty, pendingDiscard])
@@ -240,7 +387,6 @@ function TexOutlineView({ initial, ref, onClose }: {
     finally { setBusy('') }
   }
 
-  const path = snapshot?.meta.file ?? file
   const showScope = Boolean(scope || (snapshot && snapshot.sections.length > 0))
   const showFooter = Boolean(loadError || pendingDiscard || (canEdit && editing))
 
@@ -302,7 +448,7 @@ function TexOutlineView({ initial, ref, onClose }: {
       )}
       <button type="button" aria-label="Close outline" onClick={close} disabled={!!busy}>×</button>
     </header>
-    {snapshot ? <TexOutlineEdit snapshot={snapshot} draft={draft} onChange={setDraft} onClose={close} reading={reading} macros={macros} readOnly={reading || busy === 'commit' || submitted} />
+    {snapshot ? <TexOutlineEdit snapshot={snapshot} draft={draft} onChange={setDraft} onClose={close} reading={reading} macros={macros} canJump={canJump} activeSourceLine={activeSourceLine} onJumpLine={jumpToCanvasLine} readOnly={reading || busy === 'commit' || submitted} />
       : <p role="status">{loadError || 'Loading outline…'}</p>}
     {snapshot && loadError && <p role="alert">{loadError}</p>}
     {report && snapshot && <Changes report={report} snapshot={snapshot} />}

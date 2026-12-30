@@ -121,6 +121,8 @@
 }
 .tex-outline-editor .cm-content { caret-color: var(--text-bright); padding-right: 12px; }
 .tex-outline-editor .cm-line { padding-block: 2px; }
+.tex-outline-editor .tex-outline-jumpable { cursor: pointer; }
+.tex-outline-editor .tex-outline-active { box-shadow: inset 2px 0 0 var(--accent); }
 .tex-outline-editor .cm-outline-id { font: 11px ui-monospace, monospace; opacity: .42; }
 .tex-outline-editor .tex-outline-heading { color: var(--text-bright); font-weight: 600; padding-top: 7px; }
 .tex-outline-editor .tex-outline-h1 { font-size: 1.2em; font-weight: 700; }
