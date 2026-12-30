@@ -66,7 +66,11 @@ export async function readLinkedBookRenderMetadata(name, sourceRevision, paths, 
   const project = await readProject(name)
   const row = lifecycle.listRevisionLifecycles(name).find(row => row.sourceRevision === sourceRevision)
   const declared = row?.liveRoots ?? (project.documentRoots || [])
-  const roots = new Set(declared.map(entry => typeof entry === 'string' ? entry : entry?.path))
+  const normalizeRoot = entry => String(typeof entry === 'string' ? entry : entry?.path || '').replace(/\\/g, '/').replace(/^\.?\/+/, '')
+  const normalizedRoots = [...new Set(declared.map(normalizeRoot).filter(Boolean))]
+  const roots = new Set(normalizedRoots)
+  const qmdRoots = normalizedRoots.filter(root => /\.qmd$/i.test(root))
+  const bookCandidateRoots = qmdRoots.length ? qmdRoots : normalizedRoots
   const meta = await (await lifecycle.gitRepository()).readCommitMeta(sourceRevision)
   const buildTree = parseBuildTreeTrailer(meta?.message)
   const revision = buildTree && await lifecycle.readRevision(buildTree)
@@ -78,16 +82,39 @@ export async function readLinkedBookRenderMetadata(name, sourceRevision, paths, 
       throw new Error(`[quarto] ${name} at ${sourceRevision}: ${path} is not an absent, independently linked book member`)
     }
   }
+  let primary = null
+  const resolvePrimary = async () => {
+    primary ??= (await deriveBookCollections({ primary: primaryOverride })).collections.find(collection => collection.primary) || { members: [] }
+    return primary
+  }
+  // An unlisted Quarto document inside a book repo (e.g. a homework absent from
+  // `_quarto.yml`'s `book.chapters`) would otherwise fall through into the
+  // non-member path below, behave like a competing book owner, and fail with a
+  // confusing error about an unrelated completed book member. Refuse explicitly
+  // while leaving the primary book owner and listed book members unaffected.
+  const unlistedInConfig = members.size > 0 ? bookCandidateRoots.filter(root => !members.has(root)) : []
+  if (unlistedInConfig.length) {
+    const book = await resolvePrimary()
+    if (name !== book.owner) {
+      const configName = config?.rel || '_quarto.yml'
+      const configLabel = configName === '_quarto.yml' ? '_quarto.yml' : `${configName} (_quarto.yml)`
+      const pathsText = unlistedInConfig.join(', ')
+      const verb = unlistedInConfig.length === 1 ? 'is' : 'are'
+      const countLabel = `${members.size} ${members.size === 1 ? 'entry' : 'entries'}`
+      throw new Error(
+        `[quarto] ${name} at ${sourceRevision}: ${pathsText} ${verb} not listed in ${configLabel} `
+        + `(book.chapters has ${countLabel} at ${config?.configRevision || sourceRevision}), `
+        + `so ${name} cannot render as a member of this Quarto book. `
+        + `Add ${pathsText} to book.chapters in ${configLabel}, or configure it outside the book `
+        + '(for example as a RevealJS deck or in _quarto-supplemental.yml).',
+      )
+    }
+  }
   const records = new Map((await listProjects()).map(record => [record.name, record]))
   const boundProjects = boundProjectSet()
-  let primary = null
   const result = []
   for (const path of new Set(paths)) {
     let member = resolveBookMember(path, { records, boundProjects })
-    const resolvePrimary = async () => {
-      primary ??= (await deriveBookCollections({ primary: primaryOverride })).collections.find(collection => collection.primary) || { members: [] }
-      return primary
-    }
     // The book itself, or a project in it such as its index.
     const inPrimaryBook = async () => {
       const book = await resolvePrimary()
@@ -133,6 +160,26 @@ export async function readLinkedBookRenderMetadata(name, sourceRevision, paths, 
             })
             continue
           }
+        }
+      }
+      // If the project added its root only in its own branch's `_quarto.yml`
+      // without being listed in the primary book's `_quarto.yml`, name the
+      // missing primary-book listing rather than blaming an unrelated completed
+      // or archived book member. Competing book carriers (whose root IS in the
+      // primary book's chapters, such as `index.qmd`) keep the existing refusal.
+      const book = await resolvePrimary()
+      if (book.owner && book.owner !== name && bookCandidateRoots.length) {
+        const primaryItems = new Set((book.members || []).map(entry => entry.item))
+        const unlistedInPrimary = bookCandidateRoots.filter(root => !primaryItems.has(root))
+        if (unlistedInPrimary.length && primaryItems.has(path)) {
+          const pathsText = unlistedInPrimary.join(', ')
+          const verb = unlistedInPrimary.length === 1 ? 'is' : 'are'
+          throw new Error(
+            `[quarto] ${name} at ${sourceRevision}: ${pathsText} ${verb} not listed in primary book ${book.owner}'s _quarto.yml `
+            + `(book.chapters at ${book.manifestConfigRevision || book.manifestRev}), `
+            + `so ${name} cannot resolve primary-book member metadata for ${path} (member state: ${member.state}). `
+            + `Add ${pathsText} to book.chapters in ${book.owner}'s _quarto.yml (or merge ${name} into main) and rebuild.`,
+          )
         }
       }
       throw new Error(`[quarto] ${name}: ${path} has no readable, root-matching linked project (${member.state})`)

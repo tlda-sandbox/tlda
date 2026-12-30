@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFile as execFileCb } from 'node:child_process'
@@ -197,6 +198,79 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       else projectOperations.delete(project)
     }
   }
+  // Interactive RPCs (book edit/complete/merge-main, project link/reline/rebuild/
+  // submit) preempt background startup sweeps across unrelated projects while
+  // serializing safely on the same project. Re-entrancy via AsyncLocalStorage
+  // allows compound RPCs (e.g. book edit -> link -> standOnWorkBranch -> submit)
+  // to hold the project lock without self-deadlock, while background sweeps
+  // explicitly reset to BACKGROUND_CONTEXT so fire-and-forget sync() calls never
+  // inherit interactive priority or caller locks.
+  const BACKGROUND_CONTEXT = Object.freeze({ interactive: false, heldProjects: new Set() })
+  const operationContext = new AsyncLocalStorage()
+  const projectLocks = new Map()
+  let activeInteractive = 0
+  const backgroundWaiters = []
+  function isInteractiveContext() {
+    return Boolean(operationContext.getStore()?.interactive)
+  }
+  async function yieldToInteractive() {
+    while (activeInteractive > 0 && !closed) {
+      await new Promise(resolve => backgroundWaiters.push(resolve))
+    }
+  }
+  function resumeBackgroundWaiters() {
+    if (activeInteractive > 0 && !closed) return
+    const pending = backgroundWaiters.splice(0)
+    for (const wake of pending) wake()
+    startupLimiter.drain()
+    gitSlotLimiter.drain()
+  }
+  async function withProjectLock(projects, operation, { interactive = false } = {}) {
+    const current = operationContext.getStore()
+    const held = current?.heldProjects || new Set()
+    const toAcquire = [...new Set((Array.isArray(projects) ? projects : [projects]).filter(Boolean))]
+      .filter(name => !held.has(name))
+      .sort()
+    const enteringInteractive = interactive && !current?.interactive
+    if (enteringInteractive) activeInteractive++
+    const nextHeld = new Set(held)
+    for (const name of toAcquire) nextHeld.add(name)
+    const nextContext = {
+      interactive: Boolean(current?.interactive || interactive),
+      heldProjects: nextHeld,
+    }
+    const releases = []
+    try {
+      for (const name of toAcquire) {
+        let release
+        const mine = new Promise(resolve => { release = resolve })
+        const previous = projectLocks.get(name) || Promise.resolve()
+        const tail = previous.then(() => mine)
+        projectLocks.set(name, tail)
+        releases.push(() => {
+          release()
+          if (projectLocks.get(name) === tail) projectLocks.delete(name)
+        })
+        await previous
+      }
+      return await operationContext.run(nextContext, operation)
+    } finally {
+      for (let i = releases.length - 1; i >= 0; i--) releases[i]()
+      if (enteringInteractive) {
+        activeInteractive--
+        resumeBackgroundWaiters()
+      }
+    }
+  }
+  function runInteractive(projects, operation) {
+    const names = [...new Set((Array.isArray(projects) ? projects : [projects]).filter(Boolean))]
+    return withProjectLock(names, () => {
+      const wrap = index => index === names.length
+        ? operation()
+        : withProjectOperation(names[index], () => wrap(index + 1))
+      return wrap(0)
+    }, { interactive: true })
+  }
   const starts = new Map()
   // Each running `sync`: it opens every checkout, then checks each one.
   const activeSyncs = new Set()
@@ -230,36 +304,93 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   function gitLimiter() {
     const waiters = []
     let active = 0
-    return async run => {
-      if (active >= GIT_CONCURRENCY) await new Promise(resolve => waiters.push(resolve))
-      else active++
-      try { return await run() } finally {
+    const drain = () => {
+      while (active < GIT_CONCURRENCY && (activeInteractive === 0 || closed)) {
         const next = waiters.shift()
-        if (next) next()
-        else active--
+        if (!next) break
+        active++
+        next.wake(true)
       }
+    }
+    return {
+      async run(fn, { priority = 'background', onWaiter = null } = {}) {
+        // Interactive RPCs bypass the background sweep concurrency cap so two
+        // stalled startup recoveries on unrelated projects cannot block them.
+        if (priority === 'interactive') return fn()
+        let counted = false
+        if (active >= GIT_CONCURRENCY || (activeInteractive > 0 && !closed)) {
+          counted = await new Promise(resolve => {
+            const entry = {
+              settled: false,
+              wake(asCounted) {
+                if (entry.settled) return
+                entry.settled = true
+                resolve(asCounted)
+              },
+            }
+            waiters.push(entry)
+            onWaiter?.(() => {
+              const index = waiters.indexOf(entry)
+              if (index !== -1) waiters.splice(index, 1)
+              entry.wake(false)
+            })
+          })
+        } else {
+          active++
+          counted = true
+        }
+        try { return await fn() } finally {
+          if (counted) {
+            active--
+            drain()
+          }
+        }
+      },
+      drain,
     }
   }
   // Local preparation cannot borrow a slot held by network recovery. A later
   // welcome can add bindings while every recovery operation is waiting.
-  const withStartupSlot = gitLimiter()
+  const startupLimiter = gitLimiter()
+  const withStartupSlot = (run, options) => startupLimiter.run(run, options)
   // Startup recovery and head changes share the other.
-  const withGitSlot = gitLimiter()
+  const gitSlotLimiter = gitLimiter()
+  const withGitSlot = (run, options) => gitSlotLimiter.run(run, options)
   // Object identity is the runtime generation: rebinding the same project
   // cannot make work captured from its removed runtime current again.
   const runtimeIsActive = runtime => runtimes.get(runtime.item.project) === runtime
 
-  async function serializeRepository(pending, repository, run, withSlot) {
-    const previous = pending.get(repository) || Promise.resolve()
-    const starting = previous.catch(() => {}).then(() => withSlot(run))
-    pending.set(repository, starting)
+  async function serializeRepository(pending, repository, run, withSlot, { onWaiter = null, bypass = false } = {}) {
+    if (bypass) return withSlot(run)
+    const previous = pending.get(repository)
+    const entry = {
+      promoters: new Set(),
+      promote() {
+        previous?.promote?.()
+        for (const fn of entry.promoters) fn()
+        entry.promoters.clear()
+      },
+    }
+    onWaiter?.(() => entry.promote())
+    const starting = (previous?.promise || Promise.resolve())
+      .catch(() => {})
+      .then(() => withSlot(run, { onWaiter: promote => entry.promoters.add(promote) }))
+    entry.promise = starting
+    pending.set(repository, entry)
     try { return await starting } finally {
-      if (pending.get(repository) === starting) pending.delete(repository)
+      if (pending.get(repository) === entry) pending.delete(repository)
     }
   }
 
   async function initializeRepository(item, reservation) {
-    const repository = await withStartupSlot(async () => {
+    const runStartup = (fn, options = {}) => withStartupSlot(fn, {
+      priority: reservation.interactive ? 'interactive' : 'background',
+      onWaiter: promote => {
+        reservation.registerPromoter(promote)
+        options.onWaiter?.(promote)
+      },
+    })
+    const repository = await runStartup(async () => {
       assertCurrentStart(item, reservation)
       const courseItem = itemRepository(item.project, item.sourceDir)
       if (courseItem) return courseItem.common
@@ -286,7 +417,10 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       const runtime = await initialize(item, reservation)
       runtime.repository = repository
       return runtime
-    }, withStartupSlot)
+    }, runStartup, {
+      bypass: reservation.interactive,
+      onWaiter: promote => reservation.registerPromoter(promote),
+    })
   }
 
   function finishStartup(runtime) {
@@ -411,7 +545,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   // what to look at when the daemon stalls (2026-11-30: 177 s on the Mini).
   const SLOW_SYNC_READ_MS = 2000
   async function recoverySweep() {
-    if (recoverySweepInFlight || !fetchViewing) return
+    if (recoverySweepInFlight || !fetchViewing || activeInteractive > 0) return
     recoverySweepInFlight = true
     const sweepStarted = Date.now()
     let swept = 0
@@ -419,6 +553,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       const viewed = liveViewedDocs(await fetchViewing())
       const now = Date.now()
       for (const project of viewed) {
+        if (activeInteractive > 0) break
         const runtime = runtimes.get(project)
         if (!runtime || runtime.item.remote || runtime.settleInFlight) continue
         const failure = recoveryProbeFailures.get(project)
@@ -1054,31 +1189,34 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       let errorText = null
       try {
         recordSourceTiming('source-startup-recovery', { phase: 'start', project: item.project, bindingId: item.bindingId, revision, startedAt })
-        if (!runtimeIsActive(runtime)) return runtime
-        startRemotePolling()
-        // A refused re-send must not stop the settle below: that settle is what
-        // carries an edit made around the restart, and it was skipped whenever
-        // recover() threw, which it did on every restart for a proposal the
-        // server will never take. The refusal is still raised after it.
-        let recoverError = null
-        try {
-          const recovered = await sync.recover({ explicitOperation: recoveryOperation })
-          revision = recovered?.revision || null
-        } catch (error) {
-          recoverError = error
-        }
-        if (!runtimeIsActive(runtime)) return runtime
-        await refreshWatchedMembers()
-        if (!runtimeIsActive(runtime)) return runtime
-        // Re-derive edits made while the daemon was down: they emitted no event
-        // to this watcher and were never captured at localRef for recover(). The
-        // ordinary settle compares trees and captures any outstanding edit. A
-        // checkout unchanged since its last proposal has none: settling it
-        // anyway cost every project a full settle on every daemon start.
-        if (await sync.settledAtLastProposal?.()) log.info?.(`${item.project}: unchanged since its last proposal; no startup settle`)
-        else await settleEditCluster({ trigger: 'startup' })
-        if (recoverError) throw recoverError
-        if (!runtimeIsActive(runtime)) return runtime
+        let cancelled = false
+        await withProjectLock([item.project], async () => {
+          if (!runtimeIsActive(runtime)) { cancelled = true; return }
+          startRemotePolling()
+          // A refused re-send must not stop the settle below: that settle is what
+          // carries an edit made around the restart, and it was skipped whenever
+          // recover() threw, which it did on every restart for a proposal the
+          // server will never take. The refusal is still raised after it.
+          let recoverError = null
+          try {
+            const recovered = await sync.recover({ explicitOperation: recoveryOperation })
+            revision = recovered?.revision || null
+          } catch (error) {
+            recoverError = error
+          }
+          if (!runtimeIsActive(runtime)) { cancelled = true; return }
+          await refreshWatchedMembers()
+          if (!runtimeIsActive(runtime)) { cancelled = true; return }
+          // Re-derive edits made while the daemon was down: they emitted no event
+          // to this watcher and were never captured at localRef for recover(). The
+          // ordinary settle compares trees and captures any outstanding edit. A
+          // checkout unchanged since its last proposal has none: settling it
+          // anyway cost every project a full settle on every daemon start.
+          if (await sync.settledAtLastProposal?.()) log.info?.(`${item.project}: unchanged since its last proposal; no startup settle`)
+          else await settleEditCluster({ trigger: 'startup' })
+          if (recoverError) throw recoverError
+        })
+        if (cancelled || !runtimeIsActive(runtime)) return runtime
         if (remoteBridge) await withProjectOperation(item.project, () => remoteBridge.poll())
         outcome = 'returned'
         return runtime
@@ -1093,7 +1231,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     return runtime
   }
 
-  function start(item, { prepareOnly = false, deferRemotePoll = false } = {}) {
+  function start(item, { prepareOnly = false, deferRemotePoll = false, interactive = isInteractiveContext() } = {}) {
     if (movingProjects.has(item.project)) return Promise.reject(new Error(`${item.project}: its checkout directory is being renamed`))
     if (closed || !bindingIsCurrent(item)) return Promise.reject(cancelledStart(item.project))
     if (item.sourceOwner) {
@@ -1107,12 +1245,27 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     }
     let reservation = starts.get(item.project)
     if (!reservation) {
-      reservation = {}
+      const promoters = new Set()
+      reservation = {
+        interactive: Boolean(interactive),
+        registerPromoter(fn) {
+          if (reservation.interactive) fn()
+          else promoters.add(fn)
+        },
+        promote() {
+          if (reservation.interactive) return
+          reservation.interactive = true
+          for (const fn of promoters) fn()
+          promoters.clear()
+        },
+      }
       starts.set(item.project, reservation)
       reservation.promise = Promise.resolve().then(() => initializeRepository(item, reservation))
       // An old completion must not remove a replacement project's reservation.
       const clear = () => { if (starts.get(item.project) === reservation) starts.delete(item.project) }
       reservation.promise.then(clear, clear)
+    } else if (interactive) {
+      reservation.promote()
     }
     return reservation.promise.then(async runtime => {
       if (!runtimeIsActive(runtime)) throw cancelledStart(item.project)
@@ -1507,9 +1660,11 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   }
 
   async function sync(projects = [], options = {}) {
-    const progress = { opened: 0, checked: 0, total: 0 }
-    activeSyncs.add(progress)
-    try { return await syncBindings(projects, options, progress) } finally { activeSyncs.delete(progress); syncedOnce = true }
+    return operationContext.run(BACKGROUND_CONTEXT, async () => {
+      const progress = { opened: 0, checked: 0, total: 0 }
+      activeSyncs.add(progress)
+      try { return await syncBindings(projects, options, progress) } finally { activeSyncs.delete(progress); syncedOnce = true }
+    })
   }
 
   async function syncBindings(projects, { prepareOnly = false }, progress) {
@@ -1531,6 +1686,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     // unwatched behind it, or launch one Git recovery per binding at once.
     async function startNext() {
       while (next < items.length) {
+        await yieldToInteractive()
+        if (closed || next >= items.length) break
         const item = items[next++]
         const project = byName.get(item.project)
         // The burst path (headChanged) already starts from the bindings file with
@@ -1554,7 +1711,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
             bindSource(item.project, item.sourceDir, { documentRoots: project.documentRoots })
             current = { ...item, documentRoots: project.documentRoots }
           }
-          prepared.push(await start(current, { prepareOnly: true, deferRemotePoll: !prepareOnly }))
+          prepared.push(await start(current, { prepareOnly: true, deferRemotePoll: !prepareOnly, interactive: false }))
         } catch (error) {
           if (error.code === 'ERR_SOURCE_START_CANCELLED') continue
           // Nobody is losing a save, so it is the log's to say.
@@ -1573,6 +1730,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       let recoveryNext = 0
       async function recoverNext() {
         while (recoveryNext < prepared.length) {
+          await yieldToInteractive()
+          if (closed || recoveryNext >= prepared.length) break
           const runtime = prepared[recoveryNext++]
           try { await finishStartup(runtime) } catch (error) {
             await reportSourceStartupWarning(runtime.item, `startup recovery failed: ${error.message}`)
@@ -1591,47 +1750,49 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   }
 
   async function headChanged(project, revision = null) {
-    const item = record(project)
-    if (!item) return { skipped: true, reason: 'not-bound' }
-    if (item.sourceOwner) return { skipped: true, reason: 'projection-owned', sourceOwner: item.sourceOwner }
-    // A cold source room must observe this head before publishing its retained
-    // checkout. The room owner reconciles text after this mirror operation.
-    let runtime
-    try { runtime = await start(item, { prepareOnly: preserveAcceptedBuildTree }) } catch (error) {
-      // The server announces heads to every binding in turn; one whose folder
-      // is missing has nothing to bring up to date.
-      if (error.code !== 'ERR_SOURCE_DIR_MISSING') throw error
-      log.warn(error.message)
-      return { skipped: true, reason: 'source-dir-missing', sourceDir: item.sourceDir }
-    }
-    if (!automaticEdits) {
-      // Persisted room text includes genuine held drafts. Neither the open
-      // cluster nor post-mirror dirt is permission to publish those bytes.
-      const result = await withGitSlot(() => runtime.sync.headChanged(revision))
+    return operationContext.run(BACKGROUND_CONTEXT, async () => {
+      const item = record(project)
+      if (!item) return { skipped: true, reason: 'not-bound' }
+      if (item.sourceOwner) return { skipped: true, reason: 'projection-owned', sourceOwner: item.sourceOwner }
+      // A cold source room must observe this head before publishing its retained
+      // checkout. The room owner reconciles text after this mirror operation.
+      let runtime
+      try { runtime = await start(item, { prepareOnly: preserveAcceptedBuildTree, interactive: false }) } catch (error) {
+        // The server announces heads to every binding in turn; one whose folder
+        // is missing has nothing to bring up to date.
+        if (error.code !== 'ERR_SOURCE_DIR_MISSING') throw error
+        log.warn(error.message)
+        return { skipped: true, reason: 'source-dir-missing', sourceDir: item.sourceDir }
+      }
+      if (!automaticEdits) {
+        // Persisted room text includes genuine held drafts. Neither the open
+        // cluster nor post-mirror dirt is permission to publish those bytes.
+        const result = await withGitSlot(() => runtime.sync.headChanged(revision))
+        await runtime.refreshWatchedMembers()
+        await reportHeadConflict(runtime, project, result)
+        return result
+      }
+      const result = await withGitSlot(() => runtime.cluster.serializeMirror(
+        () => runtime.sync.headChanged(revision),
+        // Ordinary settles capture tracked edits, including staged additions.
+        // Keep missed-watch recovery without arming a settle solely for
+        // untracked files that its git add -u will leave out.
+        async () => Boolean((await execFile('git', ['status', '--porcelain', '-z', '--untracked-files=no'], { cwd: item.sourceDir, encoding: 'utf8' })).stdout),
+      ))
       await runtime.refreshWatchedMembers()
       await reportHeadConflict(runtime, project, result)
+      // The accepted head was merged into a checkout holding its own unaccepted
+      // commit: that edit lost the race to another participant's and is now a
+      // clean rebase of it. Propose it at once, through the one settle path, as
+      // the in-app editor re-submits after a head change and as a WrongHead
+      // push already does -- not on the person's next edit, which left it
+      // unpublished and unannounced (docs/what-sync-owes.md B1, B3).
+      // The first declared root: a project has no main file.
+      const member = rootPaths(item.documentRoots)[0]
+      if (result?.ok && result.status === 'merged' && member) runtime.cluster.note(path.join(item.sourceDir, member), 'head-merged')
+      if (result?.ok && runtime.remoteBridge && revision) await runtime.remoteBridge.publish(revision)
       return result
-    }
-    const result = await withGitSlot(() => runtime.cluster.serializeMirror(
-      () => runtime.sync.headChanged(revision),
-      // Ordinary settles capture tracked edits, including staged additions.
-      // Keep missed-watch recovery without arming a settle solely for
-      // untracked files that its git add -u will leave out.
-      async () => Boolean((await execFile('git', ['status', '--porcelain', '-z', '--untracked-files=no'], { cwd: item.sourceDir, encoding: 'utf8' })).stdout),
-    ))
-    await runtime.refreshWatchedMembers()
-    await reportHeadConflict(runtime, project, result)
-    // The accepted head was merged into a checkout holding its own unaccepted
-    // commit: that edit lost the race to another participant's and is now a
-    // clean rebase of it. Propose it at once, through the one settle path, as
-    // the in-app editor re-submits after a head change and as a WrongHead
-    // push already does -- not on the person's next edit, which left it
-    // unpublished and unannounced (docs/what-sync-owes.md B1, B3).
-    // The first declared root: a project has no main file.
-    const member = rootPaths(item.documentRoots)[0]
-    if (result?.ok && result.status === 'merged' && member) runtime.cluster.note(path.join(item.sourceDir, member), 'head-merged')
-    if (result?.ok && runtime.remoteBridge && revision) await runtime.remoteBridge.publish(revision)
-    return result
+    })
   }
 
   /**
@@ -1669,8 +1830,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     const item = record(project)
     if (!item) throw new Error(`project ${project} is not bound on this daemon`)
     if (item.sourceOwner) return { ok: false, status: 'projection-owned', sourceOwner: item.sourceOwner, reason: `${project} is a projection of ${item.sourceOwner}; reline ${item.sourceOwner}` }
-    const runtime = await start(item)
-    const result = await withGitSlot(() => runtime.sync.reline(options))
+    const runtime = await start(item, { prepareOnly: true, deferRemotePoll: true, interactive: true })
+    const result = await withGitSlot(() => runtime.sync.reline(options), { priority: 'interactive' })
     if (result?.status === 'relined') await runtime.refreshWatchedMembers()
     return result
   }
@@ -1679,7 +1840,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     const item = record(project)
     if (!item) return { skipped: true, reason: 'not-bound' }
     if (item.sourceOwner) return { skipped: true, reason: 'projection-owned', sourceOwner: item.sourceOwner }
-    const runtime = await start(item)
+    const runtime = await start(item, { prepareOnly: true, deferRemotePoll: true, interactive: true })
     return runtime.remoteBridge ? runtime.remoteBridge.poll() : { skipped: true, reason: 'not-remote-backed' }
   }
 
@@ -1688,7 +1849,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     const item = record(project)
     if (!item) throw new Error(`project ${project} is not bound on this daemon`)
     if (item.sourceOwner) throw new Error(`projection ${project} has no work branch; source owner ${item.sourceOwner} owns the checkout`)
-    const runtime = await start(item)
+    const runtime = await start(item, { prepareOnly: true, deferRemotePoll: true, interactive: true })
     return runtime.sync.standOnWorkBranch(options)
   }
 
@@ -1698,7 +1859,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     if (item.sourceOwner) {
       const owner = record(item.sourceOwner)
       if (!owner) throw new Error(`source owner ${item.sourceOwner} is not bound on this daemon`)
-      const ownerRuntime = await start(owner)
+      const ownerRuntime = await start(owner, { prepareOnly: true, deferRemotePoll: true, interactive: true })
       const { serverOverride = null, tokenOverride = undefined, ...submitOptions } = options || {}
       const settled = await ownerRuntime.sync.submitCurrent(submitOptions)
       if (!settled?.ok || !settled.revision) return settled
@@ -1707,7 +1868,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       })
       return results[project]
     }
-    const runtime = await start(item)
+    const runtime = await start(item, { prepareOnly: true, deferRemotePoll: true, interactive: true })
     // A per-call server/token override is one-shot: the proposal push carries
     // it as a URL argument, never as a stored remote. The boundary is that
     // `initialize` fixes the sync's remote from the daemon's values, so a
@@ -1741,7 +1902,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     if (!item) throw new Error(`project ${project} is not bound on this daemon`)
     if (item.sourceOwner) throw new Error(`projection ${project} has no room files; source owner ${item.sourceOwner} owns the checkout`)
     const startedAt = Date.now()
-    const runtime = await start(item)
+    const runtime = await start(item, { prepareOnly: true, deferRemotePoll: true, interactive: true })
     const startedMs = Date.now() - startedAt
     const result = await runtime.sync.submitRoomFiles(options)
     const submittedAt = Date.now()
@@ -1794,7 +1955,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   async function settleSourceOwner(project, options = {}) {
     const item = record(project)
     if (!item || item.sourceOwner) throw new Error(`${project} is not a source-owner binding`)
-    const runtime = await start(item)
+    const runtime = await start(item, { prepareOnly: true, deferRemotePoll: true, interactive: true })
     return runtime.sync.submitCurrent(options)
   }
 
@@ -1818,7 +1979,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     const item = record(project)
     if (!item) throw new Error(`project ${project} is not bound on this daemon`)
     if (item.sourceOwner) throw new Error(`projection ${project} only publishes revisions settled by source owner ${item.sourceOwner}`)
-    const runtime = await start(item)
+    const runtime = await start(item, { prepareOnly: true, deferRemotePoll: true, interactive: true })
     // Fail on a revision this repository does not hold, rather than pushing a
     // ref that resolves to something else. `^{commit}` is the load-bearing
     // part: without it a tag or a tree of the same name would satisfy the
@@ -2094,6 +2255,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
 
   async function closeAll() {
     closed = true
+    resumeBackgroundWaiters()
     starts.clear()
     bindingGenerations.clear()
     if (recoveryTimer) clearInterval(recoveryTimer)
@@ -2119,18 +2281,22 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     unbindSource,
     renameDirectory,
     renameProjectName,
+    runInteractive,
     sync,
     headChanged: (project, ...args) => withProjectOperation(project, () => headChanged(project, ...args)),
     pollRemote: (project, ...args) => withProjectOperation(project, () => pollRemote(project, ...args)),
-    reline: (project, ...args) => withProjectOperation(project, () => reline(project, ...args)),
-    standOnWorkBranch: (project, ...args) => withProjectOperation(project, () => standOnWorkBranch(project, ...args)),
+    reline: (project, ...args) => runInteractive([project], () => reline(project, ...args)),
+    standOnWorkBranch: (project, ...args) => runInteractive([project], () => standOnWorkBranch(project, ...args)),
     remoteOperation: (project, ...args) => withProjectOperation(project, () => remoteOperation(project, ...args)),
-    pushOverleaf: (project, ...args) => withProjectOperation(project, () => pushOverleaf(project, ...args)),
+    pushOverleaf: (project, ...args) => runInteractive([project], () => pushOverleaf(project, ...args)),
     syncStates: () => coalesceInflight(syncStatesInflight, 'all', readSyncStates),
-    submit: (project, ...args) => withProjectOperation(project, () => submit(project, ...args)),
-    submitRoomFiles: (project, ...args) => withProjectOperation(project, () => submitRoomFiles(project, ...args)),
-    publishRevision: (project, ...args) => withProjectOperation(project, () => publishRevision(project, ...args)),
-    settleSourceOwner: (project, ...args) => withProjectOperation(project, () => settleSourceOwner(project, ...args)),
+    submit: (project, ...args) => {
+      const owner = record(project)?.sourceOwner
+      return runInteractive(owner ? [project, owner] : [project], () => submit(project, ...args))
+    },
+    submitRoomFiles: (project, ...args) => runInteractive([project], () => submitRoomFiles(project, ...args)),
+    publishRevision: (project, ...args) => runInteractive([project], () => publishRevision(project, ...args)),
+    settleSourceOwner: (project, ...args) => runInteractive([project], () => settleSourceOwner(project, ...args)),
     pushHistorySeed: (project, ...args) => withProjectOperation(project, () => pushHistorySeed(project, ...args)),
     queuePaths,
     sourceFileForAbsolutePath,
