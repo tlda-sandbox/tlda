@@ -65,11 +65,11 @@ editing or terminal access.
 
 ## Direct shared Lake cache
 
-Use `scripts/lean-cache.py` as the `lake` executable on the workspace’s
-PATH ahead of elan. The launcher needs Python 3.11 or later and boto3 with
-botocore. It delegates to the absolute `TLDA_REAL_LAKE` executable when set,
-or to the next real `lake` on PATH. Run `lake build` from the Lean package
-directory with its pinned `lake-manifest.json` present.
+Put the installed managed `lake` wrapper on the workspace’s PATH ahead of
+elan. It runs `scripts/lean-cache.py`, which needs Python 3.11 or later and
+boto3 with botocore. It delegates to the absolute `TLDA_REAL_LAKE` executable
+when set, or to the next real `lake` on PATH. Run `lake build` from the Lean
+package directory with its pinned `lake-manifest.json` present.
 
 Enable sharing by setting `TLDA_LEAN_CACHE_BUCKET` and the HTTPS R2 S3 endpoint
 in `AWS_ENDPOINT_URL_S3`. Supply `R2_LEAN_KEY_ID` and `R2_LEAN_ACCESS_KEY` through the
@@ -124,6 +124,38 @@ R2 mappings still restore. Forks, local dependencies and the root package
 continue to publish their own outputs.
 
 Submitting an accepted Lean check to Tilda is a separate operation.
+
+### First import in an authorized workspace
+
+On AGY, the operator installs the
+[Fleet Environment setup](cloud-fleet-workers.md#antigravity-fleet-launch)
+in the approved project for the collaborator’s own account. On QTM, use the
+existing Slurm route with the managed wrapper and private cache configuration
+for the authorized Unix account. In either environment, the operator sets the
+bucket and endpoint and supplies the R2 credentials through the workspace’s
+secret environment. Grant access only to cache content the account may use.
+Publishing also requires write access. Fleet enrollment and permission to
+read a paper’s source are separate grants.
+
+Start from the exact package revision, pinned toolchain and manifest, and
+matching local path dependencies. For an accepted paper, use the preparation
+command below. From the package directory, confirm that `command -v lake`
+selects the managed wrapper. Restore the module you plan to import, then
+run the file that imports it.
+
+```sh
+lake build --no-build +MyPackage.MyModule:olean && lake env lean MyFile.lean
+```
+
+The restore step supplies compiled modules. In a warm workspace with the
+same inputs and compiled files in place, run `lake env lean MyFile.lean`
+directly. Repeat the restore in a fresh workspace or after the target or its
+inputs change. If the wrapper reports missing configuration, denied access,
+or a missing source pack, the operator needs to resolve it. If Lake exits
+with code 3, use the reported target to distinguish a genuine output miss
+from an upstream Mathlib prerequisite. An authorized ordinary `lake build`
+handles the upstream Mathlib cache, builds remaining misses, and publishes
+eligible outputs.
 
 ## Prepare a paper’s Lake package in AGY
 

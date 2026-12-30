@@ -122,6 +122,9 @@ To enable this on testing, install the
 in the remote project. Set `TLDA_FLEET_SERVER` to the private HTTPS origin,
 `TLDA_CLOUD_MACHINE` to the server machine name, and `TLDA_TAILSCALE_TAG`
 to the approved device tag. Supply `TS_AUTHKEY` through project secrets.
+For Lean jobs, set up the collaborator’s
+[managed Lake cache access](lean-builds.md#first-import-in-an-authorized-workspace)
+in that same project.
 On the launcher, put the lowercase project UUID on one line in
 `secrets/TLDA_AGY_CLOUD_PROJECT_ID_TESTING` under the daemon configuration
 directory. The daemon user owns the directory (mode 700) and file (mode
