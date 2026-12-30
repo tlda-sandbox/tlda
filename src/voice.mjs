@@ -5588,11 +5588,6 @@ async function startDeepgramMic() {
     if (micAttempt !== _deepgramMicAttempt) return
     micStartPhase('audio-context-resumed', { state: _deepgramContext.state })
   }
-  micStartPhase('media-stream-source-create')
-  const source = _deepgramContext.createMediaStreamSource(_deepgramStream)
-  _deepgramSource = source
-  micStartPhase('media-stream-source-created')
-
   // Capture on the audio thread via an AudioWorklet. Unlike ScriptProcessor it
   // does NOT need to be connected to the destination to run, so there's no
   // silent-gain hack and nothing can leak recycled garbage to the iPad speaker.
@@ -5653,6 +5648,14 @@ async function startDeepgramMic() {
     const taken = sendDeepgramAudioChunk(pcm, capturedAt)
     if (taken && level >= UNANSWERED_SPEECH_LEVEL) _soundMsSinceFinal += pcm.byteLength / 32 // 16 kHz, 16-bit
   }
+  // Create the MediaStreamAudioSourceNode only after addModule resolves and the
+  // worklet node is ready: creating it before awaiting addModule lets WebKit
+  // (and Chromium, to a lesser degree) buffer silence during the module load,
+  // baking that load time into the session's capture latency.
+  micStartPhase('media-stream-source-create')
+  const source = _deepgramContext.createMediaStreamSource(_deepgramStream)
+  _deepgramSource = source
+  micStartPhase('media-stream-source-created')
   micStartPhase('audio-worklet-source-connect')
   source.connect(_deepgramWorklet)
   micStartPhase('audio-worklet-source-connected')

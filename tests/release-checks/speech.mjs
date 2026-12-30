@@ -35,7 +35,21 @@ export async function addMicrophone(context) {
         tone.frequency.setValueAtTime(hertz, at); level.gain.setValueAtTime(0.4, at)
         level.gain.setValueAtTime(0, at + wordMs / 1000); at += (wordMs + gapMs) / 1000
       }
-      await new Promise(done => setTimeout(done, (at - audio.currentTime) * 1000))
+      let lastTime = audio.currentTime
+      let lastProgressAt = performance.now()
+      const maxStallMs = 3000
+      while (audio.currentTime < at) {
+        const remainingMs = (at - audio.currentTime) * 1000
+        await new Promise(done => setTimeout(done, Math.min(50, Math.max(10, remainingMs))))
+        const now = audio.currentTime
+        if (now >= at) break
+        if (now > lastTime) {
+          lastTime = now
+          lastProgressAt = performance.now()
+        } else if (performance.now() - lastProgressAt >= maxStallMs) {
+          throw new Error(`microphone audio clock stalled at ${now.toFixed(3)}s before ${at.toFixed(3)}s (state=${audio.state}, stalledMs=${Math.round(performance.now() - lastProgressAt)})`)
+        }
+      }
     }
     const devices = {
       getUserMedia: open, addEventListener() {}, removeEventListener() {}, getSupportedConstraints: () => ({}),
