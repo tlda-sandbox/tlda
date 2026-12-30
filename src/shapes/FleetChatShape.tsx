@@ -3992,7 +3992,16 @@ function FleetChatInner({
       const status = String(ev?._toolStatus || meta?.status || '').toLowerCase()
       if (ev?.type === 'activity' && status === 'started') hasRunningTool = true
       const label = String(ev?._toolName || ev?._tool || meta?.tool || (ev?._isText ? 'note' : ev?.type) || 'step')
-      const rawText = String(ev?._text || ev?.text || ev?._toolArg || meta?.arg || meta?.summary || label).replace(/\s+/g, ' ').trim()
+      const rawText = String(
+        ev?._text
+        || ev?._toolArg
+        || ev?._toolInput?.command
+        || ev?._toolInput?.file_path
+        || meta?.arg
+        || meta?.summary
+        || ev?.text
+        || label,
+      ).replace(/\s+/g, ' ').trim()
       const ts = ev?.timestamp ? new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
       return {
         key: String(ev?._dbId || ev?._tempId || `${ev?.timestamp || idx}:${idx}`),
