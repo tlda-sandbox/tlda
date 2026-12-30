@@ -3981,9 +3981,14 @@ function FleetChatInner({
       const status = String(ev?._toolStatus || meta?.status || '').toLowerCase()
       if (ev?.type === 'activity' && status === 'started') hasRunningTool = true
       const rawLabel = String(ev?._toolName || ev?._tool || meta?.tool || (ev?._isText ? 'note' : ev?.type) || 'step')
-      const label = rawLabel === '_reasoning' ? 'thinking'
-        : rawLabel === '_text' ? 'note'
-        : rawLabel === 'delegate' ? 'task'
+      const lowerLabel = rawLabel.toLowerCase()
+      const label = lowerLabel === '_reasoning' ? 'thinking'
+        : lowerLabel === '_text' ? 'note'
+        : lowerLabel === 'delegate' ? 'task'
+        : (lowerLabel === 'bash' || lowerLabel === 'shell' || lowerLabel === 'run_command') ? 'command'
+        : (lowerLabel === 'read' || lowerLabel === 'read_file') ? 'read'
+        : (lowerLabel === 'edit' || lowerLabel === 'edit_file' || lowerLabel === 'write' || lowerLabel === 'write_file') ? 'edit'
+        : (lowerLabel === 'grep' || lowerLabel === 'glob' || lowerLabel === 'search') ? 'search'
         : rawLabel
       const rawText = String(
         ev?._text

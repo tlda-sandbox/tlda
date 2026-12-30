@@ -316,7 +316,9 @@ export function ConversationalTurnStatus({
             )}
           </span>
         )}
-        {hasTrailing && (
+      </div>
+      {hasTrailing && (
+        <div className="conv-turn-trailing-details">
           <button
             type="button"
             className={`conv-details-disclosure${open ? ' is-open' : ''}`}
@@ -339,18 +341,18 @@ export function ConversationalTurnStatus({
               <path d="M6 3.5L10.5 8L6 12.5" />
             </svg>
           </button>
-        )}
-      </div>
-      {open && hasTrailing && (
-        <div className="conv-details-drawer" role="region" aria-label="Activity details">
-          <div className="conv-details-list">
-            {trailingDetails.slice(-20).map(item => (
-              <div key={item.key} className="conv-detail-row">
-                <span className="conv-detail-label">{item.label}</span>
-                <span className="conv-detail-text">{item.text}</span>
+          {open && (
+            <div className="conv-details-drawer" role="region" aria-label="Activity details">
+              <div className="conv-details-list">
+                {trailingDetails.slice(-20).map(item => (
+                  <div key={item.key} className="conv-detail-row">
+                    <span className="conv-detail-label">{item.label}</span>
+                    <span className="conv-detail-text">{item.text}</span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            </div>
+          )}
         </div>
       )}
     </div>

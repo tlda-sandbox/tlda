@@ -702,7 +702,7 @@ body.conv-chat-active #voice-hud {
 
 .conv-turn-status {
   width: min(680px, calc(100% - 36px));
-  margin: -14px auto 8px;
+  margin: -8px auto 8px;
   min-height: 36px;
   padding: 0;
   box-sizing: border-box;
@@ -711,8 +711,11 @@ body.conv-chat-active #voice-hud {
 .conv-turn-status-row {
   display: flex;
   align-items: center;
-  gap: 12px;
   min-height: 36px;
+}
+
+.conv-turn-trailing-details {
+  margin-top: -6px;
 }
 
 .conv-details-disclosure {
@@ -940,6 +943,19 @@ body.conv-chat-active #voice-hud {
   color: var(--conv-text-faint);
   opacity: 0.72;
   cursor: default;
+}
+
+/* Calm pale Stop button while reading — uses the quiet surface circle rather
+   than a heavy dark blotch (#12652674). */
+.conv-slot-btn.conv-stop-btn {
+  background: var(--conv-surface-2);
+  color: var(--conv-text);
+}
+
+.conv-slot-btn.conv-stop-btn:hover {
+  background: var(--conv-border);
+  color: var(--conv-text);
+  opacity: 1;
 }
 
 /* Calm, stationary, zero-jitter, zero-countdown recording state inside the same capsule */
