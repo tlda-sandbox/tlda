@@ -1,9 +1,9 @@
 /**
- * Work never lives in a temp directory: no worktree, and no work file.
+ * Warn when a tool puts durable work in a temporary directory.
  *
  * A temp directory is reclaimed by the system on its own schedule, so work
  * written there is lost without anyone deciding to lose it. A temporary
- * worktree belongs in ~/work/.worktrees/<name>, and a paper's verification
+ * worktree belongs in ~/worktrees/<name>, and a paper's verification
  * work in the repository's own verification/ directory.
  *
  * The rules, which bin/agent-mode-hook.mjs applies to every tool call:
@@ -11,7 +11,7 @@
  * Temp is any path under /tmp, /private/tmp, /var/folders/<a>/<b>/T, or the
  * process's $TMPDIR. A command's `$(mktemp …)` is temp too.
  *
- * Refused:
+ * Warn on these operations:
  * 1. `git worktree add <path>` with the path in temp, in a shell command.
  * 2. A work file in temp, written by a file-writing tool, by a shell
  *    redirection (`>`, `>>`), by `tee`, or as the destination of `cp`, `mv`,
@@ -34,12 +34,12 @@
  * on macOS) is where Claude Code tells agents to put throwaway drafts when
  * they should not add files to the repo, so scratch draft files (including
  * .tex/.qmd/.lean snippets) are allowed there while git worktrees and clones
- * remain refused.
+ * still produce a warning.
  */
 import path from 'node:path'
 import { fileWriteTargets } from './course-lock.mjs'
 
-export const TEMP_GUARD_ROUTE = 'Put a temporary worktree in ~/work/.worktrees/<name>, and verification work in the repository\'s verification/ directory.'
+export const TEMP_GUARD_ROUTE = 'Put a temporary worktree in ~/worktrees/<name>, and verification work in the repository\'s verification/ directory.'
 
 const RUNTIME_PATHS = [/^\/(?:private\/)?tmp\/cc-socks(?:\/|$)/, /^\/(?:private\/)?tmp\/tlda-fence-env(?:\/|$)/, /^\/(?:private\/)?tmp\/tlda-pw-[^/]*(?:\/|$)/]
 const CLAUDE_SCRATCHPAD = /^\/(?:private\/)?tmp\/claude-\d+\/[^/]+\/[^/]+\/scratchpad(?:\/|$)/
@@ -211,13 +211,13 @@ function shellWrites(argv, cwd) {
 
 // ---- The decision ---------------------------------------------------------
 
-function refusal(what, file, root) {
-  return `Temp guard: work is never written in a temp directory, where the system deletes it on its own schedule. `
-    + `Refused: ${what} at ${file}, which is under ${root}. ${TEMP_GUARD_ROUTE}`
+function warning(what, file, root) {
+  return `Temp guard: the system can delete temporary files at any time. `
+    + `This action puts ${what} at ${file}, which is under ${root}. ${TEMP_GUARD_ROUTE}`
 }
 
 /**
- * The verdict for one tool call: `{ allow: true }` or `{ allow: false, reason }`.
+ * The verdict for one tool call: `{ allow: true }` with an optional warning.
  * `shellTools` names the harnesses' shell tools; `repoRootOf(path)` names the
  * git working tree holding a path, or null.
  */
@@ -227,16 +227,16 @@ export function decideTempWork({ toolName, toolInput = {}, cwd = process.cwd(), 
     const root = tempRootOf(file, { tmpdir })
     if (!root || isRuntimePath(file)) return null
     const own = workFileKind(file, { repoRootOf })
-    if (own) return refusal(own, file, root)
+    if (own) return warning(own, file, root)
     for (const source of sources) {
       const kind = workFileKind(source, { repoRootOf })
-      if (kind) return refusal(`${kind.replace(/ in the git working tree .*$/, '')} copied from ${source}`, file, root)
+      if (kind) return warning(`${kind.replace(/ in the git working tree .*$/, '')} copied from ${source}`, file, root)
     }
     return null
   }
   for (const target of fileWriteTargets(toolName, toolInput)) {
     const reason = checkFile(path.resolve(cwd || '/', target))
-    if (reason) return { allow: false, reason }
+    if (reason) return { allow: true, warning: reason }
   }
   if (shellTools.includes(toolName)) {
     const raw = toolInput?.command ?? toolInput?.CommandLine ?? toolInput?.cmd ?? ''
@@ -249,13 +249,13 @@ export function decideTempWork({ toolName, toolInput = {}, cwd = process.cwd(), 
       }
       const worktree = worktreeAddPath(argv, dir)
       const wtRoot = worktree && tempRootOf(worktree, { tmpdir })
-      if (wtRoot) return { allow: false, reason: refusal('a git worktree', worktree, wtRoot) }
+      if (wtRoot) return { allow: true, warning: warning('a git worktree', worktree, wtRoot) }
       const cloned = cloneDestPath(argv, dir)
       const cloneRoot = cloned && tempRootOf(cloned, { tmpdir })
-      if (cloneRoot) return { allow: false, reason: refusal('a git clone', cloned, cloneRoot) }
+      if (cloneRoot) return { allow: true, warning: warning('a git clone', cloned, cloneRoot) }
       for (const write of shellWrites(argv, dir)) {
         const reason = checkFile(write.file, write.sources)
-        if (reason) return { allow: false, reason }
+        if (reason) return { allow: true, warning: reason }
       }
     }
   }

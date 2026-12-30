@@ -46,14 +46,15 @@ function emit(payload) {
   process.exit(0)
 }
 
-function allow() {
+function allow(warning) {
   clearTimeout(watchdog)
   // Pass-through allow per harness wire contract:
   // - Agy requires `{ decision: "allow" }`.
   // - Claude, Codex, and Muse accept `{}` (Codex rejects `suppressOutput` on
   //   PreToolUse; Muse rejects bare `permissionDecision: "allow"` without
   //   `updatedInput`; `{}` lets subsequent PreToolUse gates run).
-  if (usesAgyHookProtocol()) return emit({ decision: 'allow' })
+  if (usesAgyHookProtocol()) return emit({ decision: 'allow', ...(warning ? { additionalContext: warning } : {}) })
+  if (warning) return emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: warning } })
   emit({})
 }
 
@@ -153,7 +154,7 @@ async function main() {
   }
   if (!lock.allow) return deny(lock.reason)
 
-  // Work never lives in temp (shared/temp-work-guard.mjs). A fault in the
+  // Temporary work gets a warning (shared/temp-work-guard.mjs). A fault in the
   // check itself is reported and allows, like the course lock above.
   let temp
   try {
@@ -162,8 +163,7 @@ async function main() {
     process.stderr.write(`Temp guard: the check threw while deciding about ${toolName} (${e.message}); the call was allowed.\n`)
     temp = { allow: true }
   }
-  if (!temp.allow) return deny(temp.reason)
-  return allow()
+  return allow(temp.warning)
 }
 
 main().catch((e) => {

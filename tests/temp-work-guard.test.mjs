@@ -24,12 +24,12 @@ test('temp is /tmp, /private/tmp, /var/folders/*/*/T and $TMPDIR; nothing else',
   for (const file of ['/home/someone/work/.worktrees/p', '/tmpfoo/x', '/var/folders/ab/cd/X/y', '/var/tmp/x']) assert.equal(tempRootOf(file), null, file)
 })
 
-test('rule 1: git worktree add into temp is refused, with the way out', () => {
-  const refused = shell('git worktree add /tmp/paper-check main')
-  assert.equal(refused.allow, false)
-  assert.match(refused.reason, /Temp guard: .*a git worktree at \/tmp\/paper-check, which is under \/tmp/)
-  assert.match(refused.reason, /~\/work\/\.worktrees\/<name>/)
-  assert.match(refused.reason, /verification\/ directory/)
+test('rule 1: git worktree add into temp gets a warning, with the way out', () => {
+  const warned = shell('git worktree add /tmp/paper-check main')
+  assert.equal(warned.allow, true)
+  assert.match(warned.warning, /Temp guard: .*a git worktree at \/tmp\/paper-check, which is under \/tmp/)
+  assert.match(warned.warning, /~\/worktrees\/<name>/)
+  assert.match(warned.warning, /verification\/ directory/)
   for (const command of [
     'git -C /home/someone/work/paper worktree add -b fix /private/tmp/fix',
     'git worktree add --detach "$TMPDIR/x" HEAD',
@@ -38,63 +38,63 @@ test('rule 1: git worktree add into temp is refused, with the way out', () => {
     'P=/tmp/scratch; git worktree add -q $P/w origin/main',
     'cd /home/someone/work/paper && git worktree add -- /var/folders/ab/cd1234/T/w',
     'export W=/tmp/w\ngit worktree add $W',
-  ]) assert.equal(shell(command).allow, false, command)
+  ]) assert.ok(shell(command).warning, command)
 })
 
 test('rule 1 leaves worktrees outside temp alone', () => {
   for (const command of [
-    'git worktree add ~/work/.worktrees/paper-check main',
+    'git worktree add ~/worktrees/paper-check main',
     'git worktree add ../paper-check',
     'git worktree list',
     'git worktree remove /tmp/old',
     'echo git worktree add /tmp/x',
-  ]) assert.equal(shell(command).allow, true, command)
+  ]) assert.equal(shell(command).warning, undefined, command)
 })
 
-test('rule 1: git clone into temp is refused across Claude, Codex, and Agy shell tools', () => {
-  const refused = shell('git clone /srv/work/tlda /tmp/tlda-clone')
-  assert.equal(refused.allow, false)
-  assert.match(refused.reason, /Temp guard: .*a git clone at \/tmp\/tlda-clone, which is under \/tmp/)
+test('rule 1: git clone into temp gets a warning across Claude, Codex, and Agy shell tools', () => {
+  const warned = shell('git clone /srv/work/tlda /tmp/tlda-clone')
+  assert.equal(warned.allow, true)
+  assert.match(warned.warning, /Temp guard: .*a git clone at \/tmp\/tlda-clone, which is under \/tmp/)
   for (const command of [
     'git clone https://github.com/example/repo.git /private/tmp/repo',
     'git clone --depth 1 /srv/work/paper "$TMPDIR/paper-copy"',
     'git clone /srv/work/paper "$(mktemp -d)/paper"',
     'cd /tmp && git clone https://github.com/example/paper.git',
     'git -C /var/folders/ab/cd1234/T clone /srv/work/paper',
-  ]) assert.equal(shell(command).allow, false, command)
+  ]) assert.ok(shell(command).warning, command)
 
   // Codex exec_command and Agy run_command payloads
-  assert.equal(decide('exec_command', { cmd: 'git clone /srv/work/paper /tmp/c' }).allow, false)
-  assert.equal(decide('run_command', { CommandLine: 'git clone /srv/work/paper /tmp/c' }).allow, false)
+  assert.ok(decide('exec_command', { cmd: 'git clone /srv/work/paper /tmp/c' }).warning)
+  assert.ok(decide('run_command', { CommandLine: 'git clone /srv/work/paper /tmp/c' }).warning)
 
   // Negative control: git clone outside temp is allowed by the temp guard
   assert.equal(shell('git clone https://github.com/example/tool.git /srv/scratch/tool').allow, true)
 })
 
-test('rule 2: .lean, .tex and .qmd files in temp are refused, from every file tool', () => {
+test('rule 2: .lean, .tex and .qmd files in temp get a warning, from every file tool', () => {
   for (const file of ['/tmp/a/Main.lean', '/private/tmp/b/paper.tex', '/var/folders/ab/cd1234/T/deck.qmd']) {
-    const refused = write(file)
-    assert.equal(refused.allow, false, file)
-    assert.match(refused.reason, new RegExp(`a \\.${file.split('.').pop()} file at ${file.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}`))
+    const warned = write(file)
+    assert.equal(warned.allow, true, file)
+    assert.match(warned.warning, new RegExp(`a \\.${file.split('.').pop()} file at ${file.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}`))
   }
-  assert.equal(decide('Edit', { file_path: '/tmp/a/Main.lean', old_string: 'a', new_string: 'b' }).allow, false)
-  assert.equal(decide('apply_patch', '*** Begin Patch\n*** Add File: /tmp/x/proof.lean\n+theorem t : True := trivial\n*** End Patch').allow, false)
-  assert.equal(decide('write_to_file', { TargetFile: '/tmp/x/notes.qmd' }).allow, false)
-  assert.equal(decide('Write', { file_path: 'Main.lean' }, { cwd: '/tmp/session' }).allow, false, 'a relative path resolves against cwd')
+  assert.ok(decide('Edit', { file_path: '/tmp/a/Main.lean', old_string: 'a', new_string: 'b' }).warning)
+  assert.ok(decide('apply_patch', '*** Begin Patch\n*** Add File: /tmp/x/proof.lean\n+theorem t : True := trivial\n*** End Patch').warning)
+  assert.ok(decide('write_to_file', { TargetFile: '/tmp/x/notes.qmd' }).warning)
+  assert.ok(decide('Write', { file_path: 'Main.lean' }, { cwd: '/tmp/session' }).warning, 'a relative path resolves against cwd')
 })
 
-test('rule 2: a .md in a git working tree in temp is refused; a loose .md note there is allowed', () => {
-  assert.equal(write(`${repo}/README.md`).allow, false)
-  assert.match(write(`${repo}/docs/plan.md`).reason, /\.md file in the git working tree \/tmp\/clone/)
+test('rule 2: a .md in a git working tree in temp gets a warning; a loose .md note there is allowed', () => {
+  assert.ok(write(`${repo}/README.md`).warning)
+  assert.match(write(`${repo}/docs/plan.md`).warning, /\.md file in the git working tree \/tmp\/clone/)
   assert.equal(write('/tmp/notes/plan.md').allow, true)
 })
 
-test('rule 2: a work receipt in temp is refused', () => {
-  assert.equal(write('/tmp/run/receipt.json').allow, false)
-  assert.match(write('/tmp/run/build-Receipt.txt').reason, /a work receipt/)
+test('rule 2: a work receipt in temp gets a warning', () => {
+  assert.ok(write('/tmp/run/receipt.json').warning)
+  assert.match(write('/tmp/run/build-Receipt.txt').warning, /a work receipt/)
 })
 
-test('rule 2: shell writes of work files into temp are refused', () => {
+test('rule 2: shell writes of work files into temp get a warning', () => {
   for (const command of [
     'cat > /tmp/x/Main.lean <<EOF\ntheorem t : True := trivial\nEOF',
     'echo hi >> /tmp/a.tex',
@@ -105,7 +105,7 @@ test('rule 2: shell writes of work files into temp are refused', () => {
     'mv notes.qmd "$TMPDIR"',
     'rsync -a proof.lean /private/tmp/mirror/',
     'D=$(mktemp -d); cp Main.lean $D',
-  ]) assert.equal(shell(command).allow, false, command)
+  ]) assert.ok(shell(command).warning, command)
 })
 
 test('exemptions: runtime paths, ordinary temp output, and programs that use temp on their own', () => {
@@ -123,12 +123,12 @@ test('exemptions: runtime paths, ordinary temp output, and programs that use tem
     'echo x > /tmp/tlda-pw-123/receipt.json',
     'cp a.qmd /tmp/tlda-fence-env/',
     'echo hi > /tmp/cc-socks/receipt',
-  ]) assert.equal(shell(command).allow, true, command)
+  ]) assert.equal(shell(command).warning, undefined, command)
   for (const file of ['/tmp/run.log', '/tmp/x/out.json', '/tmp/tlda-pw-abc/page.qmd', '/home/someone/work/paper/verification/Main.lean', '/home/someone/work/.worktrees/p/paper.tex'])
-    assert.equal(write(file).allow, true, file)
+    assert.equal(write(file).warning, undefined, file)
 })
 
-test("Claude's session scratchpad allows draft files while still refusing git worktrees and clones", () => {
+test("Claude's session scratchpad allows draft files while still warning on git worktrees and clones", () => {
   const scratch = '/private/tmp/claude-501/-Users-someone-work-paper/0f1e/scratchpad'
   assert.equal(write(`${scratch}/notes.md`).allow, true)
   assert.equal(write(`${scratch}/run.log`).allow, true)
@@ -136,10 +136,10 @@ test("Claude's session scratchpad allows draft files while still refusing git wo
   assert.equal(write(`${scratch}/Main.lean`).allow, true)
   assert.equal(shell(`cat > ${scratch}/mine.tex <<EOF\nhi\nEOF`).allow, true)
   assert.equal(shell(`echo done > ${scratch}/status.txt`).allow, true)
-  assert.equal(shell(`git worktree add ${scratch}/wt main`).allow, false)
-  assert.equal(shell(`git clone /srv/work/paper ${scratch}/repo`).allow, false)
-  // Outside the session scratchpad directory, work files under /tmp are still refused.
-  assert.equal(write('/private/tmp/claude-501/loose.tex').allow, false)
+  assert.ok(shell(`git worktree add ${scratch}/wt main`).warning)
+  assert.ok(shell(`git clone /srv/work/paper ${scratch}/repo`).warning)
+  // Outside the session scratchpad directory, work files under /tmp are still warned.
+  assert.ok(write('/private/tmp/claude-501/loose.tex').warning)
 })
 
 test('reads and other tools are untouched', () => {
@@ -147,19 +147,23 @@ test('reads and other tools are untouched', () => {
   assert.equal(decide('Grep', { pattern: 'x', path: '/tmp' }).allow, true)
 })
 
-test('the hook refuses through the harness protocols and allows the rest', () => {
+test('the hook warns through the harness protocols and allows the rest', () => {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tlda-temp-guard-')))
   writeModeFile({ id: 'fleet:worker', mode: 'write', env: { HOME: home } })
   const run = payload => JSON.parse(execFileSync(process.execPath, [HOOK], {
-    input: JSON.stringify(payload), encoding: 'utf8', timeout: 5000,
+    input: JSON.stringify(payload), encoding: 'utf8', timeout: 30_000,
     env: { PATH: process.env.PATH, HOME: home, FLEET_ID: 'fleet:worker' },
   }).trim())
-  const refused = run({ tool_name: 'Bash', tool_input: { command: 'git worktree add /tmp/paper-check main' }, cwd: '/' })
-  assert.equal(refused.hookSpecificOutput?.permissionDecision, 'deny')
-  assert.match(refused.hookSpecificOutput.permissionDecisionReason, /Temp guard/)
+  const warned = run({ tool_name: 'Bash', tool_input: { command: 'git worktree add /tmp/paper-check main' }, cwd: '/' })
+  assert.equal(warned.hookSpecificOutput?.permissionDecision, undefined)
+  assert.match(warned.hookSpecificOutput.additionalContext, /Temp guard/)
   const agy = run({ toolCall: { name: 'write_to_file', args: { TargetFile: '/tmp/x/paper.tex' } } })
-  assert.equal(agy.decision, 'deny')
+  assert.equal(agy.decision, 'allow')
+  assert.match(agy.additionalContext, /Temp guard/)
   assert.deepEqual(run({ tool_name: 'Write', tool_input: { file_path: '/tmp/run.log', content: 'x' }, cwd: '/' }), {})
   assert.deepEqual(run({ tool_name: 'Bash', tool_input: { command: 'node --test tests/x.test.mjs' }, cwd: '/' }), {})
+  writeModeFile({ id: 'fleet:worker', mode: 'look', env: { HOME: home } })
+  const blocked = run({ tool_name: 'Write', tool_input: { file_path: '/tmp/x/paper.tex', content: 'x' }, cwd: '/' })
+  assert.equal(blocked.hookSpecificOutput.permissionDecision, 'deny')
   fs.rmSync(home, { recursive: true, force: true })
 })
