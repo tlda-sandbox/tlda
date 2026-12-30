@@ -668,6 +668,13 @@ export function createSourceRoomDaemon({
       // that continued while it built. Another write can restore the same
       // bytes, including a whole-file request carried by this same daemon.
       const published = room.publishedSubmissions.find(item => item.revision === revision)
+      if (published) published.accepted = true
+      if (revision && typeof repository.isAncestor === 'function') {
+        for (const item of room.publishedSubmissions) {
+          if (item.accepted === true || !item.revision) continue
+          if (await repository.isAncestor(item.revision, revision)) item.accepted = true
+        }
+      }
       const authored = Boolean(published)
       const unprovenFingerprint = isSourceFingerprint(room.workingRevision)
       const base = authored || unprovenFingerprint ? incoming : await workingRevisionValue(room, room.workingRevision)
@@ -960,6 +967,11 @@ export function createSourceRoomDaemon({
       // the new head through `reconcileRoomToRevision`, which is the path the
       // editor's conflict controls already exist for.
       const held = roomValue(room)
+      if (acceptedRevision !== undefined && sameValue(held, current)) {
+        for (const item of room.publishedSubmissions) {
+          if (item.revision === acceptedRevision) item.accepted = true
+        }
+      }
       // THE PERSON'S OWN CHOICE OF THE ACCEPTED VERSION is the one requested
       // write that replaces held text: the editor's "take the accepted version"
       // says so with `resolveHeld: 'accepted'`, and the bytes are the accepted
@@ -1087,7 +1099,7 @@ export function createSourceRoomDaemon({
   function rememberPublishedSubmission(room, revision, hash, editsAfterCapture) {
     if (!revision || !hash) throw new Error('a published room submission needs its revision and content hash')
     if (room.publishedSubmissions.some(item => item.revision === revision)) return
-    room.publishedSubmissions = [...room.publishedSubmissions, { revision, contentHash: hash, editsAfterCapture }].slice(-PUBLISHED_REVISION_MEMORY)
+    room.publishedSubmissions = [...room.publishedSubmissions, { revision, contentHash: hash, editsAfterCapture, accepted: false }].slice(-PUBLISHED_REVISION_MEMORY)
   }
 
   /**
@@ -1107,11 +1119,15 @@ export function createSourceRoomDaemon({
     return value.present && room.baseHash === contentHash(value.text)
   }
 
-  /** Whether the held bytes were submitted; this does not identify an incoming revision. */
+  /**
+   * Whether the held bytes are already in accepted history. Queued or
+   * build-failed submissions are NOT accepted and must stay protected as
+   * unsaved live text so an unrelated write never silently overwrites them.
+   */
   function roomPublished(room, value) {
     if (!value.present) return false
     const hash = contentHash(value.text)
-    return room.publishedSubmissions.some(item => item.contentHash === hash)
+    return room.publishedSubmissions.some(item => item.accepted === true && item.contentHash === hash)
   }
 
   function newSubmission(room) {

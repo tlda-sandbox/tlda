@@ -137,6 +137,10 @@
   cursor: pointer;
   text-align: left;
 }
+.edits-col__use {
+  flex: none;
+  white-space: nowrap;
+}
 .edits-col__use:disabled { color: var(--text-dim); cursor: default; }
 .edits-col__use--revert { color: var(--text-dim); }
 .edits-col__use--revert:hover:not(:disabled) { color: var(--text-bright); }
@@ -183,6 +187,12 @@
 
 .edits-col__note { color: var(--text-dim); }
 .edits-col__error { color: var(--red); }
+.edits-col__action-error {
+  display: block;
+  margin: 2px 0 4px;
+  font-size: 11.8px;
+  line-height: 1.35;
+}
 .edits-col__error-banner {
   display: flex;
   align-items: baseline;
