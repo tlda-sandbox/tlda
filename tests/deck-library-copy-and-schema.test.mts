@@ -54,6 +54,7 @@ const {
   formatProvenanceAttr,
   stampCopiedDeckMaterial,
 } = await import('../src/deckLibraryCopy')
+const { insertLibraryReferenceIntoChat } = await import('../src/libraryCaptureClient')
 const { FleetDeckLibraryShapeUtil } = await import('../src/shapes/FleetDeckLibraryShapeUtil')
 const { FleetSourceEditorShapeUtil } = await import('../src/shapes/FleetSourceEditorShapeUtil')
 const { FLEET_SHAPE_TYPES } = await import('../src/shapes/fleet-panel-registry')
@@ -169,7 +170,7 @@ test('copyToClipboardAndVimRegister writes to BOTH system clipboard and CodeMirr
 
   try {
     const payload = '## Copied Slide {#s-copy from=deck@1234567}\n\n- Point one\n'
-    await copyToClipboardAndVimRegister(payload)
+    assert.equal(await copyToClipboardAndVimRegister(payload), true)
     assert.equal(clipboardText, payload)
 
     const unnamed = Vim.getRegisterController().getRegister('')
@@ -179,6 +180,46 @@ test('copyToClipboardAndVimRegister writes to BOTH system clipboard and CodeMirr
       configurable: true,
       value: origNavigator,
     })
+  }
+})
+
+test('Library inserts into the composer while copying is pending', async () => {
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  const originalEvent = globalThis.Event
+  globalThis.Event = dom.window.Event as unknown as typeof Event
+  const clipboard = Promise.withResolvers<void>()
+  let copiedText = ''
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: (text: string) => {
+        copiedText = text
+        return clipboard.promise
+      },
+    },
+  })
+  const chat = document.createElement('div')
+  chat.className = 'fleet-chat-shape'
+  const composer = document.createElement('textarea')
+  composer.value = 'Earlier text'
+  composer.setSelectionRange(composer.value.length, composer.value.length)
+  chat.append(composer)
+  document.body.append(chat)
+
+  try {
+    const reference = '[Canvas diagram](/?project=paper&item=canvas-diagram)'
+    const inserted = insertLibraryReferenceIntoChat(reference)
+    assert.equal(composer.value, `Earlier text\n${reference}`)
+    assert.equal(await inserted, 'inserted')
+    assert.equal(copiedText, reference)
+    clipboard.reject(new Error('Clipboard permission denied'))
+    assert.equal(await copyToClipboardAndVimRegister(reference), false)
+  } finally {
+    clipboard.resolve()
+    chat.remove()
+    globalThis.Event = originalEvent
+    if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard)
+    else Reflect.deleteProperty(navigator, 'clipboard')
   }
 })
 
