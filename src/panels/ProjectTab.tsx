@@ -256,7 +256,7 @@ export function ProjectTab({ query = '' }: { query?: string }) {
           {document.title}
         </button>
       ))}
-      {project?.projectName && <LibraryCapturesSection projectName={project.projectName} query={normalizedQuery} onClosePanel={() => panel?.close?.()} />}
+      {project?.projectName && <LibraryCapturesSection projectName={project.projectName} query={normalizedQuery} />}
     </div>
   )
 }
@@ -264,11 +264,9 @@ export function ProjectTab({ query = '' }: { query?: string }) {
 function LibraryCapturesSection({
   projectName,
   query,
-  onClosePanel,
 }: {
   projectName: string
   query: string
-  onClosePanel: () => void
 }) {
   const [items, setItems] = useState<LibraryCaptureItem[]>([])
   const [feedbackId, setFeedbackId] = useState<string | null>(null)
@@ -304,7 +302,6 @@ function LibraryCapturesSection({
         type="button"
         className="project-document-row"
         onClick={() => {
-          onClosePanel()
           window.dispatchEvent(new CustomEvent('tlda-library-capture-region'))
         }}
         title="Drag a clipped region (document/PDF + ink) and save to Library (Alt+Shift+L)"
@@ -349,7 +346,6 @@ function LibraryCapturesSection({
               className="project-transcript-action"
               title="Reopen editable native drawing on canvas (edits save as next version)"
               onClick={() => {
-                onClosePanel()
                 window.dispatchEvent(new CustomEvent('tlda-library-capture-reopen', {
                   detail: { project: projectName, itemId: item.itemId, libraryFile: item.libraryFile },
                 }))

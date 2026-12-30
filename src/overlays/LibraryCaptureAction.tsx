@@ -67,6 +67,8 @@ export function LibraryCaptureAction() {
   const selectionState = useValue(
     'library-capture-selection',
     () => {
+      // UI stillness: hide floating selection pill during active drag/resize/brush.
+      if (!editor.isIn('select.idle')) return null
       const shapes = getCapturableSelectedShapes(editor)
       if (!shapes.length) return null
       const bounds = editor.getSelectionRotatedPageBounds()
@@ -251,7 +253,7 @@ export function LibraryCaptureAction() {
       : 'Save to Library & Copy'
 
   const pillLeft = selectionState
-    ? Math.max(108, Math.min((typeof window !== 'undefined' ? window.innerWidth : 1200) - 108, selectionState.x))
+    ? Math.max(140, Math.min((typeof window !== 'undefined' ? window.innerWidth : 1200) - 140, selectionState.x))
     : 0
   const pillTop = selectionState
     ? Math.max(16, Math.min((typeof window !== 'undefined' ? window.innerHeight : 800) - 48, selectionState.y + (selectionState.hasRecognize ? 44 : 10)))
