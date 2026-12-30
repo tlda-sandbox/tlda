@@ -155,6 +155,9 @@ const DEFAULTS = {
   // Default Traffic mode when opening or seeding a new chat panel.
   // 'dm' shows DM messages + tools/terminal prose without cross-agent chatter.
   'fleet-chat-default-mode': 'dm' as 'dm-chat' | 'dm-quiet' | 'dm' | 'agent',
+  // Reversible opt-in Product design trial for Conversational TLDA (#12616411).
+  // Strictly false by default so production behavior stays completely untouched.
+  'conversational-tlda-trial': false as boolean,
   // Top-left unread-sender rail visibility in chat panels: 'single' shows only on
   // single-chat / phone layouts; 'all' shows on every owned chat with cross-panel
   // deduplicated unread senders; 'off' disables the rail and skips its server subscription.

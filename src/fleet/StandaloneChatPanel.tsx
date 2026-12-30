@@ -20,6 +20,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EditorContext, TldrawUiToastsProvider, useValue } from 'tldraw'
 import { FleetChatMounted, type FleetChatDragCanvas } from '../shapes/FleetChatShape'
+import type { ProjectMoveChoice } from './conversationalMode'
 import { IndexPreviewWindow } from '../overlays/IndexPreviewWindow'
 import type { PanelMaximizeControl } from '../shapes/FleetPanelChrome'
 import { asEditorContextValue, createIndexEditor, type IndexEditor, type IndexEditorShape } from './index-editor'
@@ -221,6 +222,11 @@ type StandaloneChatProps = {
   senderDragCanvas?: FleetChatDragCanvas
   /** What this page does differently with a link in the chat. */
   links?: (editor: IndexEditor, chatId: string) => Partial<ChatLinkActions>
+  /** Optional index project list & callbacks for Conversational TLDA opt-in trial. */
+  projects?: readonly ProjectMoveChoice[]
+  onJumpToProjects?: () => void
+  onExitTrial?: () => void
+  onSelectConversationalAgent?: (agent: { id: string; name: string }) => void
 }
 
 // Where the visual viewport and the maximized panel were, read-only, at each
@@ -259,7 +265,7 @@ function describeTarget(target: EventTarget | null): string | undefined {
   return (label || `${target.tagName.toLowerCase()}${typeof target.className === 'string' && target.className ? '.' + target.className.trim().split(/\s+/)[0] : ''}`).slice(0, 60)
 }
 
-export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized'>) {
+export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized' | 'projects' | 'onJumpToProjects' | 'onExitTrial' | 'onSelectConversationalAgent'>) {
   const initialMaximize = Boolean(props.initialMaximized ?? (props.homeMessage && isPhoneScreen()))
   const [maximized, setMaximized] = useState(initialMaximize)
   const autoMaximizedForRef = useRef<string | undefined>(initialMaximize ? props.homeMessage : undefined)
@@ -363,6 +369,10 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
       panelKey={panelKey}
       links={indexChatLinks}
       maximize={{ maximized, toggle: () => setMaximized(value => !value) }}
+      projects={props.projects}
+      onJumpToProjects={props.onJumpToProjects}
+      onExitTrial={props.onExitTrial}
+      onSelectConversationalAgent={props.onSelectConversationalAgent}
     />
     {/* Inside the slot: a maximized chat hides everything on the index beside it. */}
     <IndexPreviewWindow />
@@ -379,6 +389,10 @@ export function StandaloneChatPanel({
   maximize,
   senderDragCanvas,
   links,
+  projects,
+  onJumpToProjects,
+  onExitTrial,
+  onSelectConversationalAgent,
 }: StandaloneChatProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const identity = useFleetIdentity()
@@ -477,7 +491,17 @@ export function StandaloneChatPanel({
       {shape && (
         <EditorContext.Provider value={contextValue}>
           <TldrawUiToastsProvider>
-            <FleetChatMounted shape={shape} maximize={maximize} senderDragCanvas={senderDragCanvas} links={linkActions} />
+            <FleetChatMounted
+              shape={shape}
+              surface="index"
+              maximize={maximize}
+              senderDragCanvas={senderDragCanvas}
+              links={linkActions}
+              projects={projects}
+              onJumpToProjects={onJumpToProjects}
+              onExitTrial={onExitTrial}
+              onSelectConversationalAgent={onSelectConversationalAgent}
+            />
           </TldrawUiToastsProvider>
         </EditorContext.Provider>
       )}

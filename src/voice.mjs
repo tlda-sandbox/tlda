@@ -546,6 +546,9 @@ export function onVoiceTargetChange(cb) { _targetListeners.add(cb); return () =>
 const _voiceIndicatorListeners = new Set()
 function emitVoiceIndicatorChange(snapshot) { for (const cb of _voiceIndicatorListeners) { try { cb(snapshot) } catch { /* one bad subscriber must not break the rest */ } } }
 export function onVoiceIndicatorChange(cb) { _voiceIndicatorListeners.add(cb); return () => { _voiceIndicatorListeners.delete(cb) } }
+const _micLevelListeners = new Set()
+function emitMicLevelChange(level) { for (const cb of _micLevelListeners) { try { cb(level) } catch { /* isolate audio meter subscribers from voice capture */ } } }
+export function onMicLevelChange(cb) { _micLevelListeners.add(cb); return () => { _micLevelListeners.delete(cb) } }
 export function isVoiceDumping() { return _voiceDumping }
 
 // Voice tap dispatcher — the single source of truth for the voice tap gesture,
@@ -1213,6 +1216,7 @@ function setMicInputLevel(level) {
     _micLevel = Math.max(_micLevelPending, _micLevel * 0.72)
     paintMicLevel()
     paintComposerMeter()
+    emitMicLevelChange(_micLevel)
     const audible = _recording && (_micAudible ? _micLevel >= 0.02 : _micLevel >= 0.035)
     if (audible !== _micAudible) {
       _micAudible = audible
@@ -2324,6 +2328,21 @@ export function getVoiceIndicatorState() {
   return { ..._lastVoiceIndicatorSnapshot }
 }
 
+export function getVoiceStatusSnapshot() {
+  const micWarning = voiceMicWarningState()
+  const reason = voiceReasonShort()
+  return {
+    recording: _recording,
+    backend: _backend,
+    statusWord: voiceStatusLabel(),
+    reason: reason || null,
+    micWarning: micWarning ? { ...micWarning } : null,
+    level: _micLevel,
+    audible: _micAudible,
+    paused: _micPausedForBackground,
+  }
+}
+
 // Re-resolve the surface, repaint the meter, and notify React subscribers —
 // but only when something they render actually changed, so result chatter
 // and 1 Hz watchdog passes never re-render the composer.
@@ -2849,6 +2868,7 @@ export function setVoiceAccumulator(sink) {
     onStop: sink.onStop || null,
     label: label || 'note',
     highlight: sink.highlight,
+    disableMagicCommands: Boolean(sink.disableMagicCommands),
   }
   if (keepRecording) {
     _lastUserEditAt = 0
@@ -3442,7 +3462,7 @@ function _setupRecognition() {
       }
       return
     }
-    if (lastFinal && !_accumulator?.highlight) {
+    if (lastFinal && !_accumulator?.highlight && !_accumulator?.disableMagicCommands) {
       const leftTrimmed = _left.trim()
 
       // Voice-switch: "left chat"/"right chat" at end of text
@@ -3708,7 +3728,7 @@ function onWhisperMessage(event) {
 
     const leftTrimmed = _left.trim()
 
-    if (_accumulator?.highlight) return fillTextarea(_left + _interim + _right)
+    if (_accumulator?.highlight || _accumulator?.disableMagicCommands) return fillTextarea(_left + _interim + _right)
     // Voice-switch: "left chat"/"right chat"
     const switchMatch = leftTrimmed.match(/(right|write|great|left|next|other)\s+chat\s*[.!,]?\s*$/i)
     if (switchMatch) {
@@ -4252,6 +4272,7 @@ function submitTextareaViaMagicWord(cleanText, submittedText) {
 }
 
 function handleSendMagicWord(leftTrimmed) {
+  if (_accumulator?.disableMagicCommands) return false
   const closeText = splitSendAndCloseMagicWord(leftTrimmed)
   if (closeText !== null && _activeTextarea && _activeTargetHandle?.submitAlternate) {
     const composed = withTextRightOfVoice(closeText)
@@ -5036,7 +5057,7 @@ function deliverDeepgramTranscript(msg) {
 
     if (_documentRecording) return
 
-    if (_accumulator?.highlight) {
+    if (_accumulator?.highlight || _accumulator?.disableMagicCommands) {
       fillTextarea(_left + deepgramInterimSeparator(_left, _interim) + _interim)
       if (msg.is_final) finalForPendingVoiceSend(msg)
       return
@@ -6498,6 +6519,12 @@ export async function initVoice() {
 
   const backend = _backend === 'deepgram' ? 'deepgram-sdk' : _backend === 'whisper-stream' ? 'whisper' : 'Web Speech API'
   console.log(`voice: initialized v8 — ${backend} — BroadcastChannel: ${!!_micChannel}`)
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('pw') === '1' || params.get('conversational') === '1') {
+      window.__tldaVoiceTest = __test
+    }
+  }
   if (!_recording && !_callState) showHud('off', '#9370db')
   if (shouldAutoStartOnInit(_isTouchDevice, _backend)) startRecording()
   return _backend !== 'none'
