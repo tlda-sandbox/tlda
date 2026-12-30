@@ -133,6 +133,8 @@ cannot be combined with `claudeCloud`, `openaiCloud`, `paperAssistant` or
 
 - Connecting and listing tools creates nothing. `login({name?})` creates one
   `fleet:claude-ai-<24 hex>` agent and returns its `session_key`.
+  A chosen name is stored as `chat-<name>`, so a chat cannot take a name that
+  other mail or tasks are addressed to.
 - Every other tool requires that `session_key`, which selects the agent, its
   inbox, its receipts and its name as sender. A missing or unknown key gets a
   tool error saying what to do, and no inbox is read.

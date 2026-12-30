@@ -30,7 +30,7 @@ function headerValue(value) {
 export function requestMetaObservation(binding, method, name, meta) {
   const session = meta['openai/session'], requestId = meta['openai/request_id']
   return {
-    recipient: binding.recipientId, method, ...(method === 'tools/call' ? { tool: name } : {}),
+    recipient: binding.recipientId, method, ...(method === 'tools/call' ? { tool: String(name).slice(0, 100) } : {}),
     meta_keys: Object.keys(meta).slice(0, 32).map(key => key.slice(0, 100)).sort(),
     session: typeof session === 'string' && session ? createHash('sha256').update(binding.key + '\0' + session).digest('hex').slice(0, 16) : null,
     ...(typeof requestId === 'string' && /^[\x21-\x7e]{1,200}$/.test(requestId) ? { request_id: requestId } : {}),
@@ -92,7 +92,7 @@ export function createHostedEventsRouter(service, { observe, ready = null, appSu
     // Server-to-server endpoint. No browser origins are authorized here.
     if (req.headers.origin) return res.status(403).json({ error: 'Browser origins are not authorized' })
     if (req.method !== 'POST') return res.status(405).set('Allow', 'POST').end()
-    let id = null
+    let id = null, toolFailure = null
     try {
       await ready
       const owner = service ? await service.authenticateOwner(req.headers.authorization) : null
@@ -144,6 +144,9 @@ export function createHostedEventsRouter(service, { observe, ready = null, appSu
         data: { rejection: 'missing-account' } } })
       if (!selected) return res.status(403).json({ error: 'Forbidden hosted recipient' })
       const { binding, discoveryBindings, fingerprint, chatRefused } = selected
+      // These callers' MCP clients take a non-200 answer as a broken connection, so
+      // a failed call is answered as a tool result the chat can read.
+      if (body.method === 'tools/call' && (legacy || binding.chatLogin || binding.chatSession)) toolFailure = legacy ? {} : { resultType: 'complete' }
       const instructions = binding.chatLogin ? CHAT_LOGIN_INSTRUCTIONS : INSTRUCTIONS
       if (observe && binding && !chatRefused) {
         try { observe(requestMetaObservation(binding, body.method, params.name, meta)) } catch { /* observation never fails a request */ }
@@ -178,6 +181,7 @@ export function createHostedEventsRouter(service, { observe, ready = null, appSu
       // Only the origin is safe to log: it is what the operator must approve.
       // The callback path, query, and signing secret never enter diagnostics.
       else if (typeof error.data?.callback_origin === 'string') console.error(`[hosted-events] callback origin not authorized: ${error.data.callback_origin}`)
+      if (toolFailure) return res.json({ jsonrpc: '2.0', id, result: { ...toolFailure, content: [{ type: 'text', text: known ? error.message : 'TLDA failed while doing this. The server log has the error.' }], isError: true } })
       return res.status(known ? error.status : 500).json({ jsonrpc: '2.0', id, error: { code: known ? error.code : -32603, message: known ? error.message : 'Hosted event request failed', ...(known && error.data ? { data: error.data } : {}) } })
     }
   })

@@ -9,6 +9,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { createHostedEvents, MCP_VERSION } from './hosted-events.mjs'
 import { createHostedEventsRouter } from '../routes/hosted-events.mjs'
+import { parseFilter } from '../../shared/fleet-labels.mjs'
 import { validateHostedEventsConfig } from '../../shared/hosted-events-config.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'tlda-hosted-chat-login-test-'))
@@ -68,7 +69,7 @@ test('two chats are two agents with separate inboxes, receipts and senders', asy
   assert.deepEqual(inboxA.messages.map(message => message.text), ['only for a'])
   assert.deepEqual((await f.call('inbox', { session_key: b.session_key })).structuredContent.messages, [])
   const ack = { fetched_receipt: inboxA.fetched_receipt, event_ids: [Number(row.id)] }
-  await assert.rejects(f.call('ack_inbox', { ...ack, session_key: b.session_key }), /Acknowledgment must name only items/)
+  refused(await f.call('ack_inbox', { ...ack, session_key: b.session_key }), /Acknowledgment must name only items/)
   assert.equal(await f.store.isUnreadPending(Number(row.id), a.recipient_id), true)
   await f.call('ack_inbox', { ...ack, session_key: a.session_key })
   assert.equal(await f.store.isUnreadPending(Number(row.id), a.recipient_id), false)
@@ -103,7 +104,7 @@ test('a key resumes its agent, including after a restart, and is stored only as 
   assert.equal((await restarted.call('thread', thread)).isError, false)
   const narrowed = await f.start({ fleetRead: false })
   assert.deepEqual((await narrowed.call('inbox', { session_key: a.session_key })).structuredContent.messages, [])
-  await assert.rejects(narrowed.call('thread', thread))
+  refused(await narrowed.call('thread', thread), /not configured/)
 })
 
 test('retiring an agent ends its key for good and makes room under the cap', async t => {
@@ -122,9 +123,10 @@ test('retiring an agent ends its key for good and makes room under the cap', asy
 
 test('names in use, reserved or unaddressable make no agent', async t => {
   const f = await setup(t)
-  refused(await f.call('login', { name: 'peer' }), /living agent/)
-  refused(await f.call('login', { name: 'two words' }), /whitespace/)
-  refused(await f.call('login', { name: 'me' }), /reserved/)
+  await f.store.upsertAgent({ id: 'fleet:other', friendly_name: 'chat-taken', dead: false, human: false })
+  refused(await f.call('login', { name: 'taken' }), /living agent/)
+  await f.store.markDead('fleet:other')
+  for (const name of ['two words', '*', 'fleet:peer', '\x1b[31mred', 'a\u202Eb', '-x', 'x'.repeat(59)]) refused(await f.call('login', { name }), /one word/)
   refused(await f.call('login', { name: 'x', session_key: 'y' }), /not both/)
   assert.equal((await f.store.getAliveAgents()).length, 1)
 })
@@ -181,4 +183,25 @@ test('any call tells a chat about its own waiting mail', async t => {
   const inbox = (await f.call('inbox', { session_key: a.session_key })).structuredContent
   await f.call('ack_inbox', { session_key: a.session_key, fetched_receipt: inbox.fetched_receipt, event_ids: [Number(row.id)] })
   assert.deepEqual(await notice(a), [])
+})
+
+test('a chat cannot take a name that other mail or tasks are addressed to', async t => {
+  const f = await setup(t)
+  for (const name of ['on-call', 'human', 'peer']) assert.equal((await f.login({ name })).name, `chat-${name}`)
+  const holders = name => f.store.resolveChatRecipients(parseFilter(name), { filter: name })
+  assert.deepEqual(await holders('on-call'), [])
+  assert.equal((await holders('chat-on-call')).length, 1)
+  assert.equal((await f.login({ name: 'chat-plain' })).name, 'chat-plain')
+})
+
+test('a failed call is a tool error the chat can read, not a broken connection', async t => {
+  const f = await setup(t)
+  const a = await f.login()
+  const call = (name, args) => f.call(name, { session_key: a.session_key, ...args })
+  refused(await call('chat', { to: 'nosuch', message: 'x' }), /No recipients matched/)
+  refused(await call('roster', { filter: '(((' }), /Invalid roster filter/)
+  refused(await call('inbox', { limit: 1000 }), /limit must be/)
+  refused(await call('no_such_tool'), /Unknown tool/)
+  await f.call('x'.repeat(5000), { session_key: a.session_key })
+  assert.ok(f.observed.every(value => (value.tool || '').length <= 100))
 })

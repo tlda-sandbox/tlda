@@ -498,9 +498,13 @@ DOOR_STATE=""
 if owns_listener testing && [ -n "${IMAC_FRONT_DOOR_PORT:-}" ]; then
   DOOR_TOKEN="$ROLE/config/secrets/TLDA_CHAT_LOGIN_TOKEN"
   case "$IMAC_FRONT_DOOR_PORT" in
-    *[!0-9]*) DOOR_STATE="front door off (IMAC_FRONT_DOOR_PORT is not a port number)" ;;
-    *) if [ ! -f "$DOOR_TOKEN" ] || [ -L "$DOOR_TOKEN" ]; then
+    *[!0-9]*|??????*|0*) DOOR_STATE="front door off (IMAC_FRONT_DOOR_PORT is not a port number)" ;;
+    *) if [ "$IMAC_FRONT_DOOR_PORT" -gt 65535 ]; then
+        DOOR_STATE="front door off (IMAC_FRONT_DOOR_PORT is not a port number)"
+      elif [ ! -f "$DOOR_TOKEN" ] || [ -L "$DOOR_TOKEN" ]; then
         DOOR_STATE="front door off (no $DOOR_TOKEN)"
+      elif ! LC_ALL=C grep -Eqx '[a-f0-9]{64}' "$DOOR_TOKEN"; then
+        DOOR_STATE="front door off ($DOOR_TOKEN is not 64 lowercase hex digits)"
       else
         launch front-door "hosted-front-door.mjs" "exec env -i PATH=\"\$PATH\" FRONT_DOOR_PORT='$IMAC_FRONT_DOOR_PORT' FRONT_DOOR_TOKEN_FILE='$DOOR_TOKEN' FRONT_DOOR_UPSTREAM=http://127.0.0.1:5176 node '$CHECKOUT/scripts/hosted-front-door.mjs'" "$IMAC_FRONT_DOOR_PORT"
         DOOR_STATE="front door running on 127.0.0.1:$IMAC_FRONT_DOOR_PORT"
