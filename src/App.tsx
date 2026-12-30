@@ -1263,20 +1263,26 @@ function DocumentPicker({
     },
     () => isConversationalTrialEnabled({ prefEnabled: getPref('conversational-tlda-trial') }),
   )
-  const [convViewportHeight, setConvViewportHeight] = useState<number | null>(null)
+  const [convViewport, setConvViewport] = useState<{ height: number; below: number } | null>(null)
   useEffect(() => {
-    if (!conversationalTrial) { setConvViewportHeight(null); return }
+    if (!conversationalTrial) { setConvViewport(null); return }
     const vv = window.visualViewport
     const update = () => {
       const h = Math.round(vv?.height || window.innerHeight)
-      if (h > 200) setConvViewportHeight(h)
+      // Below the visual viewport sits the keyboard when it is open, which
+      // already covers the home indicator's safe-area inset (mirrors
+      // StandaloneChatPanel's --index-chat-below).
+      const below = vv ? Math.max(0, Math.round(window.innerHeight - vv.offsetTop - vv.height)) : 0
+      if (h > 200) setConvViewport({ height: h, below })
     }
     update()
     window.addEventListener('resize', update)
     vv?.addEventListener('resize', update)
+    vv?.addEventListener('scroll', update)
     return () => {
       window.removeEventListener('resize', update)
       vv?.removeEventListener('resize', update)
+      vv?.removeEventListener('scroll', update)
     }
   }, [conversationalTrial])
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -2379,8 +2385,12 @@ function DocumentPicker({
     })
   }
 
-  const pickerStyle: CSSProperties = conversationalActive && convViewportHeight
-    ? { fontSize, ['--conv-vv-height' as string]: `${convViewportHeight}px` }
+  const pickerStyle: CSSProperties = conversationalActive && convViewport
+    ? {
+        fontSize,
+        ['--conv-vv-height' as string]: `${convViewport.height}px`,
+        ['--conv-vv-below' as string]: `${convViewport.below}px`,
+      }
     : { fontSize }
 
   const indexProjectsContent = (

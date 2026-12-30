@@ -372,7 +372,7 @@ body.power-dark-mode .tl-theme__dark .fleet-chat-shape.fleet-chat-shape--convers
   top: calc(var(--conv-safe-top) + 56px);
   bottom: auto;
   height: auto;
-  max-height: calc(var(--conv-vv-height, 100dvh) - var(--conv-safe-top) - var(--conv-safe-bottom) - 72px);
+  max-height: calc(var(--conv-vv-height, 100dvh) - var(--conv-safe-top) - max(0px, var(--conv-safe-bottom) - var(--conv-vv-below, 0px)) - 72px);
   background: var(--conv-surface) !important;
   border: 1px solid var(--conv-border);
   border-radius: 16px;
@@ -835,7 +835,7 @@ body.conv-chat-active #voice-hud {
 .fleet-chat-shape--conversational .fleet-chat-input-area {
   width: 100%;
   margin: 0;
-  padding: 6px max(16px, var(--conv-safe-right)) calc(var(--conv-safe-bottom) + 12px) max(16px, var(--conv-safe-left)) !important;
+  padding: 6px max(16px, var(--conv-safe-right)) calc(max(0px, var(--conv-safe-bottom) - var(--conv-vv-below, 0px)) + 12px) max(16px, var(--conv-safe-left)) !important;
   box-sizing: border-box;
   border-top: 0 !important;
   background: var(--conv-bg);
