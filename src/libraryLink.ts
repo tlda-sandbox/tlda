@@ -1,5 +1,6 @@
 import { libraryLinkTarget, type LibraryLinkTarget } from '../shared/library-link.mjs'
 import { FLEET_TOOL_DIMS } from './shapes/fleet-panel-registry'
+import { sendCanvasPageShapesToBack } from './shapes/document-pages'
 import { createHudPanel, createFleetShape, isMyFleetShape, selectFleetShapeForLayout } from './shapes/fleet-utils'
 import { panelPreview } from './shapes/fleet-placement'
 import { getHudEditor, getMainEditor, dispatchFleetHudToggle } from './wm/editor-host-bridge'
@@ -71,6 +72,8 @@ export function openLibrary(target: LibraryLinkTarget): boolean {
         type: 'fleet-deck-library',
         props: { ...(existing.props as Record<string, unknown>), sourceProject, sourceFile, sourceRevision: '' },
       } as Parameters<typeof ed.updateShape>[0])
+      if (mainEditor) sendCanvasPageShapesToBack(mainEditor)
+      ed.bringToFront([existing.id])
       void selectFleetShapeForLayout(ed, existing)
       if (target.itemId) {
         window.dispatchEvent(new CustomEvent('tlda-library-focus', { detail: { project: target.project, file: sourceFile, itemId: target.itemId } }))
