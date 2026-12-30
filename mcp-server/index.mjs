@@ -39,7 +39,25 @@ import { findRenderedText } from './svg-text.mjs';
 import { initDataSource, readJsonSync, readManifestSync, readManifest, localProjectDir, isRemote, readSourceMapsSync } from './data-source.mjs';
 import { resolveToken } from './resolve-token.mjs';
 import { tagSearchNote } from './tag-search-note.mjs';
-import { annotationWhere, formatHighlight, formatNote, resolveHighlightMeta } from './format-annotation.mjs';
+import {
+  annotationWhere,
+  classifyGesture,
+  decodeB64Path,
+  float16,
+  formatCropBounds,
+  formatDrawnAnnotation,
+  formatHighlight,
+  formatNote,
+  getArrowBBox,
+  getArrowEndpoints,
+  getDrawShapeBBox,
+  getFrameBBox,
+  getGeoBBox,
+  getLineBBox,
+  getTextBBox,
+  resolveHighlightMeta,
+  shapePlainText,
+} from './format-annotation.mjs';
 import { formatDisplayTimestamp } from '../shared/display-time.mjs';
 import { stageNote, stageHighlight, stageCard, lookupLine, lookupLineAsync, resolveProjectLineSync, resolveProjectLine, lookupMissError, scanNearbyLines } from './lib/annotate.mjs';
 import { resolveLineAcrossRoots, resolveLabelAcrossRoots, describeLookups, projectTargets, pageOffsetFor } from '../shared/root-lookup.mjs';
@@ -631,130 +649,7 @@ function describePagePosition(projectName, canvasBBox) {
   return { page: doc.page, position, description: `page ${doc.page}, ${position}` };
 }
 
-function classifyGesture(bbox) {
-  const w = bbox.maxX - bbox.minX;
-  const h = bbox.maxY - bbox.minY;
-  const ratio = w / Math.max(h, 1);
-
-  if (w < 20 && h < 20) return 'dot';
-  if (ratio > 4) return 'strikethrough';
-  if (ratio > 2) return 'underline';
-  if (ratio < 0.3) return 'vertical-line';
-  if (ratio < 0.5) return 'bracket';
-  return 'circle';
-}
-
-// Decode TLDraw v4 delta-encoded base64 path into points.
-// Format: first point = 3 Float32 LE (12 bytes), deltas = 3 Float16 LE (6 bytes each).
-function decodeB64Path(b64) {
-  if (!b64 || b64.length === 0) return [];
-  const buf = Buffer.from(b64, 'base64');
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  if (buf.length < 12) return [];
-
-  const points = [];
-  // First point: Float32 LE
-  let x = dv.getFloat32(0, true);
-  let y = dv.getFloat32(4, true);
-  let z = dv.getFloat32(8, true);
-  points.push({ x, y, z });
-
-  // Subsequent points: Float16 LE deltas
-  for (let off = 12; off + 5 < buf.length; off += 6) {
-    x += float16(dv.getUint16(off, true));
-    y += float16(dv.getUint16(off + 2, true));
-    z += float16(dv.getUint16(off + 4, true));
-    points.push({ x, y, z });
-  }
-  return points;
-}
-
-// Decode a 16-bit float (IEEE 754 half-precision)
-function float16(bits) {
-  const sign = bits >> 15;
-  const exp = (bits >> 10) & 0x1f;
-  const frac = bits & 0x3ff;
-  if (exp === 0) {
-    const val = frac * (Math.pow(2, -14) / 1024);
-    return sign ? -val : val;
-  }
-  if (exp === 31) return frac ? NaN : (sign ? -Infinity : Infinity);
-  const val = Math.pow(2, exp - 15) * (1 + frac / 1024);
-  return sign ? -val : val;
-}
-
-function getDrawShapeBBox(shape) {
-  const segments = shape.props?.segments;
-  if (!segments || segments.length === 0) return null;
-
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const seg of segments) {
-    // TLDraw v4: segments have .path (base64 string), not .points
-    const points = seg.path ? decodeB64Path(seg.path) : (seg.points || []);
-    for (const pt of points) {
-      const absX = shape.x + pt.x;
-      const absY = shape.y + pt.y;
-      if (absX < minX) minX = absX;
-      if (absY < minY) minY = absY;
-      if (absX > maxX) maxX = absX;
-      if (absY > maxY) maxY = absY;
-    }
-  }
-  if (!isFinite(minX)) return null;
-  return { minX, minY, maxX, maxY };
-}
-
-// ---- Arrow shape helpers ----
-
-function getArrowEndpoints(shape) {
-  const start = shape.props?.start;
-  const end = shape.props?.end;
-  if (!start || !end) return null;
-  return {
-    start: { x: shape.x + start.x, y: shape.y + start.y },
-    end: { x: shape.x + end.x, y: shape.y + end.y },
-  };
-}
-
-function getArrowBBox(shape) {
-  const ep = getArrowEndpoints(shape);
-  if (!ep) return null;
-  return {
-    minX: Math.min(ep.start.x, ep.end.x),
-    minY: Math.min(ep.start.y, ep.end.y),
-    maxX: Math.max(ep.start.x, ep.end.x),
-    maxY: Math.max(ep.start.y, ep.end.y),
-  };
-}
-
-// ---- Geo / text / line shape helpers ----
-
-function getGeoBBox(shape) {
-  const w = shape.props?.w;
-  const h = shape.props?.h;
-  if (w == null || h == null) return null;
-  return {
-    minX: shape.x,
-    minY: shape.y,
-    maxX: shape.x + w,
-    maxY: shape.y + h,
-  };
-}
-
-function getTextBBox(shape) {
-  const w = shape.props?.w || 200;
-  // Rough height estimate from text content
-  const text = shape.props?.text || '';
-  const lineCount = Math.max(1, text.split('\n').length);
-  const fontSize = shape.props?.size === 's' ? 16 : shape.props?.size === 'l' ? 28 : 22;
-  const h = lineCount * fontSize * 1.4;
-  return {
-    minX: shape.x,
-    minY: shape.y,
-    maxX: shape.x + w,
-    maxY: shape.y + h,
-  };
-}
+// Gesture, path decoding, and shape bbox helpers live in ./format-annotation.mjs.
 
 // ---- Collect & describe all drawn shapes ----
 
@@ -782,12 +677,12 @@ async function collectDrawnShapes(projectName) {
     // that document: it carries which copy, file and line (src/anchorCluster.ts
     // stamps it). This document's lines say nothing about it.
     const embedded = record.meta?.onEmbedded;
-    if (embedded && ['draw', 'highlight', 'arrow', 'geo', 'text', 'line'].includes(shapeType)) {
+    if (embedded && ['draw', 'highlight', 'arrow', 'geo', 'text', 'line', 'frame'].includes(shapeType)) {
       shapes.push({
         id, shapeType: shapeType === 'highlight' ? 'highlighter' : shapeType === 'draw' ? 'pen' : shapeType,
         color, createdAt, embedded,
         highlightText: record.meta?.highlightedText || record.meta?.highlightText || null,
-        text: record.props?.text || null,
+        text: shapePlainText(record.props) || record.props?.name || null,
         addressed: record.meta?.addressed === true,
       });
       continue;
@@ -817,7 +712,7 @@ async function collectDrawnShapes(projectName) {
       const transcription = record.meta?.transcription || null;
       const transcriptionVerified = record.meta?.transcriptionVerified || false;
       pushShape({ id, shapeType: tool, color, gesture, page: pos.page, position: pos.description,
-        bbox, lines: nearbyLines, rendered, createdAt, highlightText, highlightedText, highlightLines,
+        bbox, crop: formatCropBounds(bbox), lines: nearbyLines, rendered, createdAt, highlightText, highlightedText, highlightLines,
         sourceLine, sourceFile, addressed, sourceDetached,
         voiceComments: record.meta?.voiceComments,
         highlightGroup: typeof record.meta?.highlightGroup === 'string' ? record.meta.highlightGroup : null,
@@ -833,7 +728,7 @@ async function collectDrawnShapes(projectName) {
       const pdfEnd = canvasToDoc(projectName, ep.end.x, ep.end.y);
       const startLines = findNearbyLines(projectName, { minX: ep.start.x - 10, minY: ep.start.y - 10, maxX: ep.start.x + 10, maxY: ep.start.y + 10 });
       const endLines = findNearbyLines(projectName, { minX: ep.end.x - 10, minY: ep.end.y - 10, maxX: ep.end.x + 10, maxY: ep.end.y + 10 });
-      const label = record.props?.text || '';
+      const label = shapePlainText(record.props);
       const startBound = record.props?.start?.boundShapeId || null;
       const endBound = record.props?.end?.boundShapeId || null;
       const rendered = getRenderedText(projectName, bbox);
@@ -841,6 +736,7 @@ async function collectDrawnShapes(projectName) {
       const sourceLine = record.meta?.sourceAnchor?.anchored !== false ? (record.meta?.sourceAnchor?.line || null) : null;
       pushShape({
         id, shapeType: 'arrow', color, label, page: pos.page, position: pos.description, bbox,
+        crop: formatCropBounds(bbox), endpoints: ep,
         startPage: pdfStart.page, endPage: pdfEnd.page,
         startLines, endLines, startBound, endBound, rendered, createdAt, sourceLine,
       });
@@ -853,47 +749,49 @@ async function collectDrawnShapes(projectName) {
       const geo = record.props?.geo || 'rectangle';
       const nearbyLines = findNearbyLines(projectName, bbox);
       const pos = describePagePosition(projectName, bbox);
-      const label = record.props?.text || '';
+      const label = shapePlainText(record.props);
       const rendered = getRenderedText(projectName, bbox);
       const sourceLine = record.meta?.sourceAnchor?.anchored !== false ? (record.meta?.sourceAnchor?.line || null) : null;
       pushShape({ id, shapeType: 'geo', geo, color, label, page: pos.page, position: pos.description,
-        bbox, lines: nearbyLines, rendered, createdAt, sourceLine });
+        bbox, crop: formatCropBounds(bbox), lines: nearbyLines, rendered, createdAt, sourceLine });
+      continue;
+    }
+
+    if (shapeType === 'frame') {
+      const bbox = getFrameBBox(record);
+      if (!bbox) continue;
+      const nearbyLines = findNearbyLines(projectName, bbox);
+      const pos = describePagePosition(projectName, bbox);
+      const label = typeof record.props?.name === 'string' ? record.props.name : '';
+      const rendered = getRenderedText(projectName, bbox);
+      const sourceLine = record.meta?.sourceAnchor?.anchored !== false ? (record.meta?.sourceAnchor?.line || null) : null;
+      pushShape({ id, shapeType: 'frame', color: record.props?.color || color, label, page: pos.page, position: pos.description,
+        bbox, crop: formatCropBounds(bbox), lines: nearbyLines, rendered, createdAt, sourceLine });
       continue;
     }
 
     if (shapeType === 'text') {
       const bbox = getTextBBox(record);
-      const text = record.props?.text || '';
+      const text = shapePlainText(record.props);
       if (!text.trim()) continue;
       const pos = describePagePosition(projectName, bbox);
       const nearbyLines = findNearbyLines(projectName, bbox);
       const rendered = getRenderedText(projectName, bbox);
       const sourceLine = record.meta?.sourceAnchor?.anchored !== false ? (record.meta?.sourceAnchor?.line || null) : null;
       pushShape({ id, shapeType: 'text', color, text, page: pos.page, position: pos.description,
-        bbox, lines: nearbyLines, rendered, createdAt, sourceLine });
+        bbox, crop: formatCropBounds(bbox), lines: nearbyLines, rendered, createdAt, sourceLine });
       continue;
     }
 
     if (shapeType === 'line') {
-      const handles = record.props?.handles;
-      if (!handles) continue;
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const h of Object.values(handles)) {
-        const ax = record.x + (h.x || 0);
-        const ay = record.y + (h.y || 0);
-        if (ax < minX) minX = ax;
-        if (ay < minY) minY = ay;
-        if (ax > maxX) maxX = ax;
-        if (ay > maxY) maxY = ay;
-      }
-      if (!isFinite(minX)) continue;
-      const bbox = { minX, minY, maxX, maxY };
+      const bbox = getLineBBox(record);
+      if (!bbox) continue;
       const nearbyLines = findNearbyLines(projectName, bbox);
       const pos = describePagePosition(projectName, bbox);
       const rendered = getRenderedText(projectName, bbox);
       const sourceLine = record.meta?.sourceAnchor?.anchored !== false ? (record.meta?.sourceAnchor?.line || null) : null;
       pushShape({ id, shapeType: 'line', color, page: pos.page, position: pos.description,
-        bbox, lines: nearbyLines, rendered, createdAt, sourceLine });
+        bbox, crop: formatCropBounds(bbox), lines: nearbyLines, rendered, createdAt, sourceLine });
       continue;
     }
 
@@ -1117,6 +1015,13 @@ function formatShapeDetail(s) {
     if (s.lines?.length > 0) {
       out += `  near line ${s.lines[0].line}: "${s.lines[0].content}"\n`;
     }
+    if (s.rendered) out += `  rendered: "${s.rendered}"\n`;
+  }
+
+  else if (s.shapeType === 'frame') {
+    out += `  frame`;
+    if (s.label) out += `: "${s.label}"`;
+    out += `\n  ${s.position}\n`;
     if (s.rendered) out += `  rendered: "${s.rendered}"\n`;
   }
 
@@ -2034,7 +1939,7 @@ const listTools = () => ({
           project: { type: 'string', description: 'Project name (e.g. "bregman")' },
           type: {
             type: 'array',
-            items: { type: 'string', enum: ['note', 'highlight', 'draw', 'arrow', 'geo', 'text', 'line'] },
+            items: { type: 'string', enum: ['note', 'highlight', 'draw', 'arrow', 'geo', 'text', 'line', 'frame'] },
             description: 'Filter by annotation type(s). Omit to list all types.',
           },
           sort: { type: 'string', enum: ['document', 'time'], description: 'Sort order: "document" (by page/line, default) or "time" (newest first)' },
@@ -2794,8 +2699,8 @@ const handleToolWithOutput = withToolOutput(async (request) => {
         }
       }
 
-      // Drawn shapes (highlights, pen strokes, arrows, geo, text, lines)
-      const drawTypes = ['highlight', 'draw', 'arrow', 'geo', 'text', 'line'];
+      // Drawn shapes (highlights, pen strokes, arrows, geo, text, lines, frames)
+      const drawTypes = ['highlight', 'draw', 'arrow', 'geo', 'text', 'line', 'frame'];
       if (!typeFilter || typeFilter.some(t => drawTypes.includes(t))) {
         const drawnShapes = await collectDrawnShapes(doc);
         // Merged highlights share one spoken card; name each one's partners.
@@ -2823,12 +2728,28 @@ const handleToolWithOutput = withToolOutput(async (request) => {
             annotationType: aType,
             color: s.color,
             page: s.page,
+            position: s.position || null,
             deckSlide: s.deckSlide || null,
             lines: s.lines,
             sourceFile: s.sourceFile || null,
             highlightText: s.highlightText || null,
             highlightedText: s.highlightedText || s.highlightText || null,
+            label: s.label || null,
             text: s.text || null,
+            geo: s.geo || null,
+            gesture: s.gesture || null,
+            rendered: s.rendered || null,
+            transcription: s.transcription || null,
+            transcriptionVerified: s.transcriptionVerified === true,
+            startPage: s.startPage || null,
+            endPage: s.endPage || null,
+            startLines: s.startLines || null,
+            endLines: s.endLines || null,
+            startBound: s.startBound || null,
+            endBound: s.endBound || null,
+            endpoints: s.endpoints || null,
+            bbox: s.bbox || null,
+            crop: s.crop || formatCropBounds(s.bbox),
             addressed: s.addressed === true,
             sourceDetached: s.sourceDetached === true,
             voiceComments: s.voiceComments,
@@ -2864,17 +2785,8 @@ const handleToolWithOutput = withToolOutput(async (request) => {
           out += formatHighlight(a) + `\n  id: ${a.id}\n`;
         } else if (a.annotationType === 'note') {
           out += formatNote(a) + `\n  id: ${a.id}\n`;
-        } else if (a.annotationType === 'draw' || a.annotationType === 'pen') {
-          const lineRef = annotationWhere(a);
-          out += `[pen] ${a.color} ${lineRef}\n  id: ${a.id}\n`;
-          if (a.lines?.length > 0) out += `  near: "${a.lines[0].content?.substring(0, 60)}"\n`;
-        } else if (a.annotationType === 'arrow') {
-          const lineRef = annotationWhere(a);
-          out += `[arrow] ${a.color} ${lineRef}\n  id: ${a.id}\n`;
         } else {
-          const lineRef = annotationWhere(a);
-          out += `[${a.annotationType}] ${a.color} ${lineRef}\n  id: ${a.id}\n`;
-          if (a.text) out += `  "${a.text}"\n`;
+          out += formatDrawnAnnotation(a) + `\n  id: ${a.id}\n`;
         }
         out += '\n';
       }

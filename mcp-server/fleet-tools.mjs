@@ -3751,7 +3751,7 @@ async function comparisonWithOpenVersions(args) {
     files.set(file, snapshot);
   }
 
-  const viewing = await (await read(`${TLDA_FLEET_SERVER}/api/fleet/viewing?user=${encodeURIComponent(to)}`, `what ${to} has open could not be read`)).json();
+  const viewing = await (await read(`${TLDA_FLEET_SERVER}/api/fleet/viewing?user=${encodeURIComponent(to)}&project=${encodeURIComponent(project)}`, `what ${to} has open could not be read`)).json();
   const refs = Array.isArray(viewing.compareRefs) && viewing.compareRefs.length ? viewing.compareRefs : [viewing.compareRef];
   const openVersions = viewing.doc === project ? [...new Set(refs.filter(Boolean))] : [];
   if (openVersions.length) {

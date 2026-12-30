@@ -19,6 +19,225 @@ import { displayZoneOptions } from '../shared/display-time.mjs'
  * Where an annotation is, for agents: its slide on a deck (stamped when the
  * mark was drawn), else its source line, else its page.
  */
+export function extractRichTextPlain(doc) {
+  if (!doc || typeof doc !== 'object') return ''
+  const parts = []
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return
+    if (node.type === 'hardBreak') {
+      parts.push('\n')
+      return
+    }
+    if (typeof node.text === 'string') {
+      parts.push(node.text)
+    }
+    if (Array.isArray(node.content)) {
+      node.content.forEach((child, idx) => {
+        if (idx > 0 && child?.type === 'paragraph' && parts.length > 0 && parts[parts.length - 1] !== '\n') {
+          parts.push('\n')
+        }
+        walk(child)
+      })
+    }
+  }
+  walk(doc)
+  return parts.join('')
+}
+
+export function shapePlainText(props) {
+  if (typeof props?.text === 'string' && props.text.length > 0) return props.text
+  return extractRichTextPlain(props?.richText)
+}
+
+export function classifyGesture(bbox) {
+  const w = bbox.maxX - bbox.minX
+  const h = bbox.maxY - bbox.minY
+  const ratio = w / Math.max(h, 1)
+  if (w < 20 && h < 20) return 'dot'
+  if (ratio > 4) return 'strikethrough'
+  if (ratio > 2) return 'underline'
+  if (ratio < 0.3) return 'vertical-line'
+  if (ratio < 0.5) return 'bracket'
+  return 'circle'
+}
+
+// Decode a 16-bit float (IEEE 754 half-precision)
+export function float16(bits) {
+  const sign = bits >> 15
+  const exp = (bits >> 10) & 0x1f
+  const frac = bits & 0x3ff
+  if (exp === 0) {
+    const val = frac * (Math.pow(2, -14) / 1024)
+    return sign ? -val : val
+  }
+  if (exp === 31) return frac ? NaN : (sign ? -Infinity : Infinity)
+  const val = Math.pow(2, exp - 15) * (1 + frac / 1024)
+  return sign ? -val : val
+}
+
+// Decode TLDraw v4/v5 delta-encoded base64 path into points.
+export function decodeB64Path(b64) {
+  if (!b64 || b64.length === 0) return []
+  const buf = Buffer.from(b64, 'base64')
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+  if (buf.length < 12) return []
+  const points = []
+  let x = dv.getFloat32(0, true)
+  let y = dv.getFloat32(4, true)
+  let z = dv.getFloat32(8, true)
+  points.push({ x, y, z })
+  for (let off = 12; off + 5 < buf.length; off += 6) {
+    x += float16(dv.getUint16(off, true))
+    y += float16(dv.getUint16(off + 2, true))
+    z += float16(dv.getUint16(off + 4, true))
+    points.push({ x, y, z })
+  }
+  return points
+}
+
+export function getDrawShapeBBox(shape) {
+  const segments = shape.props?.segments
+  if (!segments || segments.length === 0) return null
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const seg of segments) {
+    const points = seg.path ? decodeB64Path(seg.path) : (seg.points || [])
+    for (const pt of points) {
+      const absX = (shape.x || 0) + pt.x
+      const absY = (shape.y || 0) + pt.y
+      if (absX < minX) minX = absX
+      if (absY < minY) minY = absY
+      if (absX > maxX) maxX = absX
+      if (absY > maxY) maxY = absY
+    }
+  }
+  return isFinite(minX) ? { minX, minY, maxX, maxY } : null
+}
+
+export function getArrowEndpoints(shape) {
+  const start = shape.props?.start
+  const end = shape.props?.end
+  if (!start || !end) return null
+  if (!Number.isFinite(start.x) || !Number.isFinite(start.y) || !Number.isFinite(end.x) || !Number.isFinite(end.y)) return null
+  const sx = shape.x || 0
+  const sy = shape.y || 0
+  return {
+    start: { x: sx + start.x, y: sy + start.y },
+    end: { x: sx + end.x, y: sy + end.y },
+  }
+}
+
+export function getArrowBBox(shape) {
+  const ep = getArrowEndpoints(shape)
+  if (!ep) return null
+  return {
+    minX: Math.min(ep.start.x, ep.end.x),
+    minY: Math.min(ep.start.y, ep.end.y),
+    maxX: Math.max(ep.start.x, ep.end.x),
+    maxY: Math.max(ep.start.y, ep.end.y),
+  }
+}
+
+export function getGeoBBox(shape) {
+  const w = shape.props?.w
+  const h = shape.props?.h
+  if (w == null || h == null) return null
+  const x = shape.x || 0
+  const y = shape.y || 0
+  return { minX: x, minY: y, maxX: x + w, maxY: y + h }
+}
+
+export function getFrameBBox(shape) {
+  return getGeoBBox(shape)
+}
+
+export function getTextBBox(shape) {
+  const w = shape.props?.w || 200
+  const text = shapePlainText(shape.props)
+  const lineCount = Math.max(1, text.split('\n').length)
+  const fontSize = shape.props?.size === 's' ? 16 : shape.props?.size === 'l' ? 28 : 22
+  const h = lineCount * fontSize * 1.4
+  const x = shape.x || 0
+  const y = shape.y || 0
+  return { minX: x, minY: y, maxX: x + w, maxY: y + h }
+}
+
+export function getLineBBox(shape) {
+  const handles = shape.props?.handles
+  if (!handles) return null
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const h of Object.values(handles)) {
+    const ax = (shape.x || 0) + (h?.x || 0)
+    const ay = (shape.y || 0) + (h?.y || 0)
+    if (ax < minX) minX = ax
+    if (ay < minY) minY = ay
+    if (ax > maxX) maxX = ax
+    if (ay > maxY) maxY = ay
+  }
+  return isFinite(minX) ? { minX, minY, maxX, maxY } : null
+}
+
+export function formatCropBounds(bbox) {
+  if (!bbox || !isFinite(bbox.minX) || !isFinite(bbox.minY) || !isFinite(bbox.maxX) || !isFinite(bbox.maxY)) return null
+  const x = Math.round(bbox.minX)
+  const y = Math.round(bbox.minY)
+  const w = Math.max(0, Math.round(bbox.maxX - bbox.minX))
+  const h = Math.max(0, Math.round(bbox.maxY - bbox.minY))
+  return { x, y, w, h }
+}
+
+function formatEndpoint(page, lines, bound, point) {
+  if (lines?.length > 0) {
+    const pagePart = page ? `page ${page}, ` : ''
+    const content = typeof lines[0].content === 'string' && lines[0].content ? ` "${lines[0].content}"` : ''
+    return `${pagePart}L${lines[0].line}${content}`
+  }
+  if (bound) return bound
+  if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) {
+    const pagePart = page ? `page ${page}, ` : ''
+    return `${pagePart}(${Math.round(point.x)}, ${Math.round(point.y)})`
+  }
+  return page ? `page ${page} (no matching line)` : null
+}
+
+/**
+ * Shared plain-text readout for non-highlight, non-note drawn shapes
+ * (pen/draw, arrow, geo, text, line, frame). Used by both annotations() pull
+ * and tlda-feedback push so the two surfaces carry the same geometry/labels.
+ */
+export function formatDrawnAnnotation(a) {
+  const kind = a.annotationType || a.shapeType || 'draw'
+  const lineRef = annotationWhere(a)
+  const crop = a.crop || formatCropBounds(a.bbox)
+  const cropLine = crop ? `\n  crop: (${crop.x}, ${crop.y}, ${crop.w}, ${crop.h})` : ''
+  const fileRef = a.sourceFile ? ` ${a.sourceFile}` : (a.file ? ` ${a.file}` : '')
+  if (kind === 'draw' || kind === 'pen') {
+    const gestureTag = a.gesture ? ` ${a.gesture}` : ''
+    let out = `[pen] ${a.color || 'black'}${gestureTag}${lineRef ? ' ' + lineRef : ''}${fileRef}`
+    if (a.transcription) out += `\n  transcription: "${a.transcription}"`
+    if (a.rendered) out += `\n  rendered: "${a.rendered}"`
+    if (a.lines?.length > 0) out += `\n  near: "${a.lines[0].content?.substring(0, 60)}"`
+    if (cropLine) out += cropLine
+    return out
+  }
+  if (kind === 'arrow') {
+    let out = `[arrow] ${a.color || 'black'}${lineRef ? ' ' + lineRef : ''}${fileRef}`
+    if (a.label) out += `\n  label: "${a.label}"`
+    const from = formatEndpoint(a.startPage, a.startLines, a.startBound, a.endpoints?.start)
+    const to = formatEndpoint(a.endPage, a.endLines, a.endBound, a.endpoints?.end)
+    if (from) out += `\n  from: ${from}`
+    if (to) out += `\n  to: ${to}`
+    if (a.rendered) out += `\n  rendered: "${a.rendered}"`
+    if (cropLine) out += cropLine
+    return out
+  }
+  let out = `[${kind}] ${a.color || 'black'}${lineRef ? ' ' + lineRef : ''}${fileRef}`
+  if (a.label) out += `\n  label: "${a.label}"`
+  if (a.text) out += `\n  "${a.text}"`
+  if (a.rendered) out += `\n  rendered: "${a.rendered}"`
+  if (cropLine) out += cropLine
+  return out
+}
+
 export function annotationWhere(annotation) {
   const slide = annotation.deckSlide
   if (slide?.n) return `${slide.near ? 'near slide' : 'slide'} ${slide.n}${slide.title ? ' ' + JSON.stringify(slide.title) : ''}`
@@ -106,8 +325,8 @@ export function formatHighlight(annotation) {
  */
 export function formatNote(annotation) {
   const lineRef = annotation.sortLine ? `L${annotation.sortLine}` : (annotation.page ? `p${annotation.page}` : '')
-  const fileRef = annotation.file ? ` ${annotation.file}` : ''
-  let out = `[note] ${annotation.color || 'yellow'} ${lineRef}${fileRef}`
+  const fileRef = annotation.sourceFile ? ` ${annotation.sourceFile}` : (annotation.file ? ` ${annotation.file}` : '')
+  let out = `[note] ${annotation.color || 'yellow'} ${lineRef}${fileRef}`.trimEnd()
   const noteText = annotation.text || ''
   if (noteText) out += `\n  "${noteText}"`
   const choices = Array.isArray(annotation.choices) ? annotation.choices : null

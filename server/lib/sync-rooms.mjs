@@ -633,6 +633,9 @@ export async function getOrCreateRoom(docName) {
       console.log(`[sync] Room created: ${docName} (loaded snapshot)`)
     } else {
       room = new TLSocketRoom(opts)
+      // Baseline brand-new rooms so the very first shape added emits `create`
+      // instead of being absorbed into prevSnapshots.
+      setChangelogBaseline(docName, room.getCurrentSnapshot())
       console.log(`[sync] Room created: ${docName}`)
     }
 
