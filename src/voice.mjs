@@ -624,6 +624,9 @@ let _carriedSpeechEpoch = null
 // Words already shown before an edit. Even if the user removed them, a
 // continuation of this utterance must not insert them again.
 let _editShownInterim = ''
+// Committed segment prefix active before an edit; a cumulative Finalize reply
+// stamped with the edit epoch still begins with it and must not revive deleted words.
+let _editCommittedPrefix = ''
 // A tap or keystroke in the composer, or an interim arriving while he edits.
 // These are normal user actions, not message boundaries.
 function isEditBoundary(reason) {
@@ -642,11 +645,15 @@ function advanceSpeechEpoch(reason) {
   if (!keep) {
     _carriedSpeechEpoch = null
     _editShownInterim = ''
+    _editCommittedPrefix = ''
     _nativeComposition = null
     clearDeferredTyping()
     _soundMsSinceFinal = 0
   } else {
     _carriedSpeechEpoch = _speechEpoch
+    // Preserve the committed segment prefix before resetDeepgramTextState clears
+    // _dgFinalEchoPrefixNorm so a cumulative Finalize reply cannot revive it.
+    if (_dgFinalEchoPrefixNorm) _editCommittedPrefix = _dgFinalEchoPrefixNorm
     // After a second edit the visible interim is only the continuation.
     // The recognizer still sends the whole utterance, including deleted words.
     if (_interim) _editShownInterim = [_editShownInterim, _interim].filter(Boolean).join(' ')
@@ -4116,6 +4123,7 @@ function voiceConnectionLost(reason) {
 function keepWordsWithNoFinalComing(reason) {
   // Only that recognizer could have sent these again.
   _editShownInterim = ''
+  _editCommittedPrefix = ''
   const composing = _nativeComposition?.results
   if (composing?.length) composing.push({ ...composing.pop(), is_final: true })
   if (_backend !== 'deepgram' || _state !== 'speech') return
@@ -4700,6 +4708,32 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
 
 function deliverDeepgramTranscript(msg) {
   try {
+    if (_editCommittedPrefix && msg.epoch === _carriedSpeechEpoch) {
+      const stripped = stripCommittedEchoPrefix(msg.text, _editCommittedPrefix)
+      if (msg.is_final) _editCommittedPrefix = ''
+      if (stripped === null) {
+        vlog('DROPPED transcript (committed prefix already in composer before edit)', {
+          final: !!msg.is_final,
+          text: msg.text.slice(0, 60),
+        })
+        if (_state === 'speech' && _interim) {
+          resetDeepgramTextState({ preserveSubmittedCarry: true })
+          _interim = ''
+          fillTextarea(_left + _right)
+        }
+        if (msg.is_final) finalForPendingVoiceSend(msg)
+        return
+      }
+      if (stripped.dropped) {
+        vlog('trimmed committed prefix before edit from carried transcript', {
+          final: !!msg.is_final,
+          droppedWords: stripped.dropped,
+          original: msg.text.slice(0, 60),
+          trimmed: stripped.text.slice(0, 60),
+        })
+        msg.text = stripped.text
+      }
+    }
     if (_editShownInterim && msg.epoch === _carriedSpeechEpoch) {
       const trimmed = trimShownInterimFromDeepgramText(msg.text, _editShownInterim)
       // A segment final can close only part of what was edited. Retain
@@ -6614,6 +6648,7 @@ export const __test = {
     _lastUserEditAt = 0
     _carriedSpeechEpoch = null
     _editShownInterim = ''
+    _editCommittedPrefix = ''
     _nativeComposition = null
     clearDeferredTyping()
     _asmPrevLeft = ''

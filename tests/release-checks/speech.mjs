@@ -63,22 +63,21 @@ function wordIn(frame) {
 
 /** Stands in for the speech service on one page. */
 export async function addSpeechService(page, { delayMs = 120 } = {}) {
-  let socket = null, down = false, epoch = 0, carriedEpoch = null, asleep = false
+  // Each non-edit speech_epoch replaces the box so pre-send results stay frozen
+  // on the old epoch and new-epoch audio can never inherit it; edit advances
+  // update liveEpoch.value in place, matching deepgram-sdk-bridge.mjs.
+  let socket = null, down = false, liveEpoch = { value: 0 }, asleep = false
   let left = new Int16Array(0), run = { word: -1, frames: 0 }, words = [], quiet = 0
   const later = message => {
     const to = socket
     const build = typeof message === 'function' ? message : () => message
     setTimeout(() => { try { if (to === socket) to?.send(JSON.stringify(build())) } catch { /* closed meanwhile */ } }, delayMs)
   }
-  const result = (stamp, final, asked = false) => {
+  const result = (epochBox, final, asked = false) => {
     const text = words.join(' ')
-    later(() => {
-      const msgEpoch = stamp === null ? (carriedEpoch ?? epoch) : stamp
-      if (final && stamp !== null && stamp === carriedEpoch) carriedEpoch = null
-      return { type: 'transcript', text, is_final: final, speech_final: final && !asked, from_finalize: asked, start: 0, duration: 1, timestamp: Date.now(), epoch: msgEpoch, words: [] }
-    })
+    later(() => ({ type: 'transcript', text, is_final: final, speech_final: final && !asked, from_finalize: asked, start: 0, duration: 1, timestamp: Date.now(), epoch: epochBox.value, words: [] }))
   }
-  const finish = (asked, stamp = null) => { if (run.word >= 0 && run.frames >= 3) words.push(VOCABULARY[run.word]); run = { word: -1, frames: 0 }; if (words.length) result(stamp, true, asked); words = [] }
+  const finish = (asked, epochBox = liveEpoch) => { if (run.word >= 0 && run.frames >= 3) words.push(VOCABULARY[run.word]); run = { word: -1, frames: 0 }; if (words.length) result(epochBox, true, asked); words = [] }
   const hear = samples => {
     const all = new Int16Array(left.length + samples.length); all.set(left); all.set(samples, left.length)
     let at = 0
@@ -90,36 +89,36 @@ export async function addSpeechService(page, { delayMs = 120 } = {}) {
       // A silent one does: that is sound gone missing.
       else if (word >= 0 && run.word >= 0 && run.odd === undefined) run.odd = word
       else {
-        if (run.word >= 0 && run.frames >= 3) { words.push(VOCABULARY[run.word]); result(null, false) }
+        if (run.word >= 0 && run.frames >= 3) { words.push(VOCABULARY[run.word]); result(liveEpoch, false) }
         run = { word, frames: word === run.odd ? 2 : 1 }
       }
       quiet = word < 0 ? quiet + 20 : 0
-      if (quiet === 400 && words.length) { finish(false, null); later(() => ({ type: 'utterance_end', timestamp: Date.now(), epoch: carriedEpoch ?? epoch })) }
+      if (quiet === 400 && words.length) { const box = liveEpoch; finish(false, box); later(() => ({ type: 'utterance_end', timestamp: Date.now(), epoch: box.value })) }
     }
     left = all.slice(at)
   }
-  const ready = () => { const stamp = epoch; later({ type: 'epoch_ready', epoch: stamp }); later({ type: 'status', status: 'connected', implementation: 'sdk', epoch: stamp, recordingTranscript: 1, participantTranscripts: 1 }) }
+  const ready = () => { const stamp = liveEpoch.value; later({ type: 'epoch_ready', epoch: stamp }); later({ type: 'status', status: 'connected', implementation: 'sdk', epoch: stamp, recordingTranscript: 1, participantTranscripts: 1 }) }
   await page.route('**/api/voice/deepgram-sdk/start', route => route.fulfill({ json: { ok: true, started: false, remote: '', directUrl: '' } }))
   await page.routeWebSocket(/\/voice\/deepgram-sdk/, ws => {
     if (down) { ws.close({ code: 1011 }); return }
-    socket = ws; carriedEpoch = null; left = new Int16Array(0); run = { word: -1, frames: 0 }; words = []
+    socket = ws; liveEpoch = { value: 0 }; left = new Int16Array(0); run = { word: -1, frames: 0 }; words = []
     ws.send(JSON.stringify({ type: 'hello', implementation: 'sdk', instance: 'checks', participantTranscripts: 1 }))
     ws.onMessage(message => {
       if (typeof message !== 'string') { if (!asleep) hear(new Int16Array(new Uint8Array(message).buffer)); return }
       const asked = JSON.parse(message)
       if (asked.type === 'speech_epoch') {
         if (asked.edit) {
-          epoch = asked.epoch
-          finish(true, null)
+          liveEpoch.value = asked.epoch
+          finish(true, liveEpoch)
         } else {
-          if (words.length || run.word >= 0) carriedEpoch = carriedEpoch ?? epoch
-          finish(true, carriedEpoch ?? epoch)
-          epoch = asked.epoch
+          const prev = liveEpoch
+          finish(true, prev)
+          liveEpoch = { value: asked.epoch }
         }
         ready()
-      } // matches deepgram-sdk-bridge: edit keeps speech on the new epoch, send carries it on the old one
+      }
       else if (asked.type === 'start') setTimeout(() => { asleep = false; ready() }, asleep ? 1200 : 0)
-      else if (asked.type === 'finalize') finish(true, null)
+      else if (asked.type === 'finalize') finish(true, liveEpoch)
     })
   })
   return {
@@ -127,7 +126,7 @@ export async function addSpeechService(page, { delayMs = 120 } = {}) {
     cut: () => { down = true; const was = socket; socket = null; was?.close({ code: 1011 }) },
     restore: () => { down = false },
     /** The recognizer behind the bridge goes away, with whatever it was still working out. */
-    restart: () => { asleep = true; left = new Int16Array(0); run = { word: -1, frames: 0 }; words = []; quiet = 0; later({ type: 'epoch_loss', epoch }) },
+    restart: () => { asleep = true; left = new Int16Array(0); run = { word: -1, frames: 0 }; words = []; quiet = 0; later({ type: 'epoch_loss', epoch: liveEpoch.value }) },
     connected: () => !!socket,
   }
 }
