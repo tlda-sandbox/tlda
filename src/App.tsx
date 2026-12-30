@@ -2364,8 +2364,8 @@ function DocumentPicker({
     setPref('conversational-tlda-trial', false)
   }
 
-  const handleSelectConversationalAgent = (agentId: string) => {
-    setSelectedAgentId(agentId)
+  const handleSelectConversationalAgent = (agent: { id: string; name: string }) => {
+    setSelectedAgentId(agent.id || agent.name)
     setChromeChatOverride(null)
   }
 
