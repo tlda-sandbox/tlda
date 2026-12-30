@@ -1252,7 +1252,7 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
                     renderRichBody={renderRichBody}
                   />
 
-                  {showNotes && (
+                  {showNotes && (isDeckSource || notesToDisplay.length > 0) && (
                     <div className="fleet-deck-library-tile-notes">
                       {notesToDisplay.length === 0 ? (
                         <span className="fleet-deck-library-tile-notes-empty">No speaker notes</span>
@@ -1375,7 +1375,7 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
                     </div>
                     <div className="fleet-deck-library-stream-notes">
                       {displayNotes.length === 0 ? (
-                        <span className="fleet-deck-library-tile-notes-empty">No speaker notes</span>
+                        isDeckSource ? <span className="fleet-deck-library-tile-notes-empty">No speaker notes</span> : null
                       ) : (
                         displayNotes.map(note => (
                           <div
