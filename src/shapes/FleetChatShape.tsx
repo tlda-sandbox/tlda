@@ -60,6 +60,7 @@ import {
   buildMovedProjectUrl,
   detectDirectMoveRequest,
   formatReadableAgentTitle,
+  FRESH_MINT_GRACE_MS,
   getSimulatedAgentMove,
   isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
@@ -69,12 +70,14 @@ import {
   recordSimulatedAgentMove,
   resolveChatPresentation,
   setChatPresentationOverride,
+  shouldSuppressTransientMintImpossibleFilter,
   SIMULATED_MOVE_STEPS,
   subscribeChatPresentation,
   subscribeConversationalTrial,
   type ChatPresentation,
   type ChatSurface,
   type MoveLifecycleState,
+  type PendingFreshMint,
   type ProjectMoveChoice,
   type SimulatedMovedAgentRecord,
 } from '../fleet/conversationalMode'
@@ -3569,6 +3572,8 @@ function FleetChatInner({
   const [convDetailsOpen, setConvDetailsOpen] = useState(false)
   const [convCreatingChat, setConvCreatingChat] = useState(false)
   const [convNewChatError, setConvNewChatError] = useState<string | null>(null)
+  const [convPendingMint, setConvPendingMint] = useState<PendingFreshMint | null>(null)
+  const [convComposerMultiline, setConvComposerMultiline] = useState(false)
   const [convMoveOpen, setConvMoveOpen] = useState(false)
   const [convMoveSimFailure, setConvMoveSimFailure] = useState(false)
   const [convMoveState, setConvMoveState] = useState<MoveLifecycleState>({ status: 'idle' })
@@ -7339,8 +7344,55 @@ function FleetChatInner({
     })
   }, [primaryAgentId, shape.id])
 
+  useEffect(() => {
+    if (!isConversational || convDictating) {
+      setConvComposerMultiline(false)
+      return
+    }
+    const ta = inputRef.current
+    if (!ta) return
+    const syncMultiline = () => {
+      const val = ta.value || ''
+      if (!val.trim()) {
+        setConvComposerMultiline(false)
+        return
+      }
+      setConvComposerMultiline(prev => {
+        if (val.includes('\n')) return true
+        if (ta.scrollHeight > 44) return true
+        if (prev && val.length > 24) return true
+        return false
+      })
+    }
+    syncMultiline()
+    ta.addEventListener('input', syncMultiline)
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncMultiline) : null
+    ro?.observe(ta)
+    return () => {
+      ta.removeEventListener('input', syncMultiline)
+      ro?.disconnect()
+    }
+  }, [isConversational, convDictating, composerHasText, primaryAgentId])
+
+  useEffect(() => {
+    if (!convPendingMint) return
+    const alreadyKnown = agents.some(a =>
+      a?.id === convPendingMint.id
+      || a?.friendly_name === convPendingMint.name
+      || a?.name === convPendingMint.name,
+    )
+    if (alreadyKnown) {
+      setConvPendingMint(null)
+      return
+    }
+    const remaining = Math.max(0, FRESH_MINT_GRACE_MS - (Date.now() - convPendingMint.mintedAt))
+    const timer = window.setTimeout(() => setConvPendingMint(null), remaining)
+    return () => window.clearTimeout(timer)
+  }, [convPendingMint, agents])
+
   const selectConversationalAgent = useCallback((agentChoice: ConversationalAgentChoice) => {
     setConvNewChatError(null)
+    setConvPendingMint(null)
     setConvPendingDirectMove(null)
     setConvMoveState({ status: 'idle' })
     setConvMoveOpen(false)
@@ -7365,6 +7417,7 @@ function FleetChatInner({
         agents.map(a => String(a?.friendly_name || a?.name || '')),
       )
       if (!result.ok) throw new Error(result.error)
+      setConvPendingMint({ id: result.id, name: result.name, mintedAt: Date.now() })
       setChatPresentationOverride({ presentation: 'conversational', agentId: result.id, panelKey: String(shape.id) })
       pendingFilterVoiceClaimRef.current = true
       editor.updateShape({
@@ -7614,9 +7667,16 @@ function FleetChatInner({
 
   // (Terminal auto-pin on permission prompts removed — chat cards handle this now)
 
-  // Detect impossible filter: filter is set but no AND group can match any known agent
+  // Detect impossible filter: filter is set but no AND group can match any known agent.
+  // Suppress ONLY during the brief startup grace window for a freshly minted New Chat agent
+  // so genuine broken/nonexistent filters always surface their real warning.
   const filterHasMatchingAgent = useFleetFilterHasMatchingAgent(dnfFilter, frameId)
-  const isImpossibleFilter = filter.length > 0 && !filterHasMatchingAgent
+  const suppressTransientMintWarning = shouldSuppressTransientMintImpossibleFilter({
+    pendingMint: convPendingMint,
+    activeTargetTokens: [primaryTargetRaw, ...sendTargets].filter(Boolean),
+    knownAgents: agents,
+  })
+  const isImpossibleFilter = filter.length > 0 && !filterHasMatchingAgent && !suppressTransientMintWarning
   const emptyChatOnly = chatOnlyDmTraffic && !rawItems.length && !isImpossibleFilter
   const emptyState = emptyChatOnly && chatEventBufferKey ? emptyChatOnlyState(chatEventBufferKey, historyBoundary) : null
   const emptyAfterFailedRead = !rawItems.length && !!chatEventBufferKey && filter.length > 0
@@ -8990,7 +9050,7 @@ function FleetChatInner({
                   onRetry={retryConversationalDictation}
                 />
               )}
-              <div className="conv-composer-row">
+              <div className={`conv-composer-row${convComposerMultiline ? ' is-multiline' : ''}`}>
                 <div ref={convAddMenuRef} className="conv-composer-left-slot">
                   <button
                     type="button"

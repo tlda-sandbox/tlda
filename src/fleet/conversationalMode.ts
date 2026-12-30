@@ -468,6 +468,44 @@ export function formatReadableAgentTitle(name: string | null | undefined, id?: s
   return fallback || 'Conversation'
 }
 
+export const FRESH_MINT_GRACE_MS = 15_000
+
+export interface PendingFreshMint {
+  id: string
+  name: string
+  mintedAt: number
+}
+
+/**
+ * Suppress the transient false "Filter matches no known agents" warning while
+ * a freshly minted `New Chat` agent is still completing its initial daemon
+ * login, while preserving genuine broken/nonexistent filter warnings and
+ * letting the warning surface if startup genuinely stalls past `graceMs`.
+ */
+export function shouldSuppressTransientMintImpossibleFilter(options: {
+  pendingMint: PendingFreshMint | null
+  activeTargetTokens: readonly string[]
+  knownAgents: ReadonlyArray<{ id?: string; name?: string; friendly_name?: string }>
+  now?: number
+  graceMs?: number
+}): boolean {
+  const { pendingMint, activeTargetTokens, knownAgents } = options
+  if (!pendingMint) return false
+  const now = options.now ?? Date.now()
+  const graceMs = options.graceMs ?? FRESH_MINT_GRACE_MS
+  if (now - pendingMint.mintedAt > graceMs) return false
+  const matchesTarget = activeTargetTokens.some(token =>
+    token === pendingMint.name || token === pendingMint.id,
+  )
+  if (!matchesTarget) return false
+  const alreadyKnown = knownAgents.some(a =>
+    a?.id === pendingMint.id
+    || a?.friendly_name === pendingMint.name
+    || a?.name === pendingMint.name,
+  )
+  return !alreadyKnown
+}
+
 export async function mintConversationalChatAgent(existingNames: Iterable<string>): Promise<
   | { ok: true; id: string; name: string }
   | { ok: false; error: string }

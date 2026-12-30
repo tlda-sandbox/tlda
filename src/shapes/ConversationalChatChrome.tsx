@@ -373,11 +373,12 @@ export function ConversationalDictationBar({
 
         <div className="conv-level-trace" aria-hidden="true">
           {levels.map((v, idx) => {
-            const pct = Math.max(10, Math.min(100, Math.round(v * 100)))
+            const pct = Math.max(12, Math.min(100, Math.round(v * 100)))
+            const active = v > 0.08
             return (
               <span
                 key={idx}
-                className="conv-level-bar"
+                className={`conv-level-bar${active ? ' is-active' : ''}`}
                 style={{ height: `${pct}%` }}
               />
             )

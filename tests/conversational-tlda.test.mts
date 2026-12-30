@@ -17,6 +17,7 @@ import {
   resolveChatPresentation,
   resolveDefaultIndexLayout,
   setChatPresentationOverride,
+  shouldSuppressTransientMintImpossibleFilter,
   SIMULATED_MOVE_STEPS,
 } from '../src/fleet/conversationalMode.ts'
 
@@ -131,4 +132,32 @@ test('resolveDefaultIndexLayout defaults phone/narrow split to Single and 11-inc
 
   assert.equal(formatReadableAgentTitle('gardener', 'fleet:0c4ec4e1'), 'gardener')
   assert.equal(formatReadableAgentTitle('', 'fleet:0c4ec4e1'), '0c4ec4e1')
+})
+
+test('shouldSuppressTransientMintImpossibleFilter hides only transient fresh-mint lag while preserving real errors', () => {
+  const pendingMint = { id: 'fleet:new12345', name: 'chat-1', mintedAt: 1000 }
+  assert.equal(shouldSuppressTransientMintImpossibleFilter({
+    pendingMint,
+    activeTargetTokens: ['chat-1'],
+    knownAgents: [{ id: 'fleet:0c4ec4e1', friendly_name: 'gardener' }],
+    now: 3000,
+  }), true)
+  assert.equal(shouldSuppressTransientMintImpossibleFilter({
+    pendingMint,
+    activeTargetTokens: ['nonexistent-agent'],
+    knownAgents: [{ id: 'fleet:0c4ec4e1', friendly_name: 'gardener' }],
+    now: 3000,
+  }), false)
+  assert.equal(shouldSuppressTransientMintImpossibleFilter({
+    pendingMint,
+    activeTargetTokens: ['chat-1'],
+    knownAgents: [{ id: 'fleet:new12345', friendly_name: 'chat-1' }],
+    now: 3000,
+  }), false)
+  assert.equal(shouldSuppressTransientMintImpossibleFilter({
+    pendingMint,
+    activeTargetTokens: ['chat-1'],
+    knownAgents: [],
+    now: 20_000,
+  }), false)
 })
