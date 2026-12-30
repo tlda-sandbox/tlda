@@ -7316,7 +7316,7 @@ function FleetChatInner({
   const conversationalAgentOptions = useMemo<ConversationalAgentChoice[]>(() => {
     const out: ConversationalAgentChoice[] = []
     for (const a of agents) {
-      if (!a?.id || a.human || a.dead) continue
+      if (!a?.id || a.human || a.dead || a.id === 'fleet:tlda') continue
       const labels: string[] = Array.isArray(a.labels) ? a.labels : []
       const projLabel = labels.find(l => typeof l === 'string' && l.startsWith('project:'))
       const id = String(a.id)

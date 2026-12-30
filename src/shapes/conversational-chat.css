@@ -324,8 +324,14 @@
 }
 
 /* Quiet Settings integration for switching THIS chat to Working and back */
+.PickerScreen--conversational .doc-panel.index-settings-drawer {
+  background: var(--conv-surface) !important;
+  border: 1px solid var(--conv-border);
+  border-radius: 16px;
+}
+
 .conv-settings-chat-section {
-  padding: 10px 12px 10px;
+  padding: 12px 12px 10px;
   border-bottom: 1px solid var(--conv-border);
   display: flex;
   flex-direction: column;
@@ -343,6 +349,8 @@
   font-size: 12.5px;
   font-weight: 600;
   color: var(--conv-text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .conv-settings-chat-actions {
