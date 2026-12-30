@@ -1,3 +1,4 @@
+import type { Editor, TLShapeId } from 'tldraw'
 import { libraryLinkTarget, type LibraryLinkTarget } from '../shared/library-link.mjs'
 import { FLEET_TOOL_DIMS } from './shapes/fleet-panel-registry'
 import { sendCanvasPageShapesToBack } from './shapes/document-pages'
@@ -50,6 +51,17 @@ function currentProjectFromPage(): string {
   }
 }
 
+function revealIfOffscreen(ed: Editor, id: string | null) {
+  if (!id) return
+  const b = ed.getShapePageBounds(id as TLShapeId)
+  const vp = ed.getViewportPageBounds?.()
+  if (!b || !vp) return
+  const overlaps = b.maxX > vp.minX && b.minX < vp.maxX && b.maxY > vp.minY && b.minY < vp.maxY
+  if (!overlaps) {
+    ed.centerOnPoint?.({ x: b.midX, y: b.midY }, { animation: { duration: 150 } })
+  }
+}
+
 export function openLibrary(target: LibraryLinkTarget): boolean {
   const hostProject = currentProjectFromPage()
   const sourceProject = hostProject && target.project === hostProject ? '' : target.project
@@ -74,6 +86,7 @@ export function openLibrary(target: LibraryLinkTarget): boolean {
       } as Parameters<typeof ed.updateShape>[0])
       if (mainEditor) sendCanvasPageShapesToBack(mainEditor)
       ed.bringToFront([existing.id])
+      revealIfOffscreen(ed, existing.id)
       void selectFleetShapeForLayout(ed, existing)
       if (target.itemId) {
         window.dispatchEvent(new CustomEvent('tlda-library-focus', { detail: { project: target.project, file: sourceFile, itemId: target.itemId } }))
@@ -86,12 +99,12 @@ export function openLibrary(target: LibraryLinkTarget): boolean {
   if (hudEditor) {
     if (isFleetHudHidden()) dispatchFleetHudToggle({ expanded: true })
     const center = { x: Math.max(dims.w / 2 + 24, window.innerWidth / 2), y: Math.max(dims.h / 2 + 48, window.innerHeight / 2) }
-    void createHudPanel(hudEditor, 'fleet-deck-library', panelPreview(hudEditor, center, dims), nextProps)
+    void createHudPanel(hudEditor, 'fleet-deck-library', panelPreview(hudEditor, center, dims), nextProps).then(id => revealIfOffscreen(hudEditor, id))
   } else if (mainEditor) {
     const vp = mainEditor.getViewportPageBounds?.()
     const x = vp ? vp.x + 24 : 24
     const y = vp ? vp.y + 48 : 48
-    void createFleetShape(mainEditor, 'fleet-deck-library', x, y, { w: dims.w, h: dims.h, ...nextProps })
+    void createFleetShape(mainEditor, 'fleet-deck-library', x, y, { w: dims.w, h: dims.h, ...nextProps }).then(id => revealIfOffscreen(mainEditor, id))
   } else {
     return false
   }

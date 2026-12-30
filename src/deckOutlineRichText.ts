@@ -346,7 +346,7 @@ export function renderLibraryItemBodyHtml(
       const resolved = resolveAssetUrl ? resolveAssetUrl(rawSrc) : rawSrc
       if (resolved) {
         const cap = alt ? `<figcaption>${inline(alt)}</figcaption>` : ''
-        out.push(`<figure class="fleet-deck-library-figure"><img src="${escapeHtml(resolved)}" alt="${escapeHtml(alt)}" loading="lazy" />${cap}</figure>`)
+        out.push(`<figure class="fleet-deck-library-figure"><img src="${escapeHtml(resolved)}" alt="${escapeHtml(alt)}" />${cap}</figure>`)
       } else {
         out.push(`<p class="fleet-deck-library-img-missing">[image: ${escapeHtml(alt || rawSrc)}]</p>`)
       }
