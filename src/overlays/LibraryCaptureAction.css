@@ -2,10 +2,14 @@
  * Preserves quiet tlda chrome, supports .tl-theme__dark, gates :hover under
  * (hover: hover) and (pointer: fine) so WebKit iPad never swallows first taps. */
 
+.tlda-lib-cap-portal {
+  display: contents;
+}
+
 .tlda-lib-cap-pill {
   position: fixed;
   transform: translateX(-50%);
-  z-index: 998;
+  z-index: var(--tlda-z-top-control, 11000);
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -80,7 +84,7 @@
 .tlda-lib-cap-region-scrim {
   position: fixed;
   inset: 0;
-  z-index: 1200;
+  z-index: var(--tlda-z-modal, 2000);
   cursor: crosshair;
   touch-action: none;
   background: rgba(15, 23, 42, 0.04);
@@ -124,7 +128,7 @@
   top: 14px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 1005;
+  z-index: var(--tlda-z-top-control-popover, 1100);
   display: inline-flex;
   align-items: center;
   gap: 6px;

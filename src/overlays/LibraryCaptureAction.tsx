@@ -14,6 +14,7 @@
  */
 
 import { useCallback, useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { stopEventPropagation, useEditor, useValue } from 'tldraw'
 import type { LibraryCaptureBounds, LibraryCaptureItem } from '../../shared/library-capture.mjs'
 import { ProjectContext } from '../PanelContext'
@@ -63,6 +64,8 @@ export function LibraryCaptureAction() {
   useEffect(() => () => {
     if (dismissTimerRef.current !== null) window.clearTimeout(dismissTimerRef.current)
   }, [])
+
+  const isDarkMode = useValue('library-capture-dark-mode', () => editor.user.getIsDarkMode(), [editor])
 
   const selectionState = useValue(
     'library-capture-selection',
@@ -244,7 +247,7 @@ export function LibraryCaptureAction() {
     }
   }, [editor, projectName, savedNotice, scheduleDismiss])
 
-  if (!projectName) return null
+  if (!projectName || typeof document === 'undefined') return null
 
   const saveLabel = busy
     ? 'Saving…'
@@ -259,8 +262,10 @@ export function LibraryCaptureAction() {
     ? Math.max(16, Math.min((typeof window !== 'undefined' ? window.innerHeight : 800) - 48, selectionState.y + (selectionState.hasRecognize ? 44 : 10)))
     : 0
 
-  return (
-    <>
+  if (!selectionState && !regionMode && !savedNotice && !errorMsg) return null
+
+  return createPortal(
+    <div className={isDarkMode ? 'tlda-lib-cap-portal tl-theme__dark' : 'tlda-lib-cap-portal'}>
       {selectionState && !regionMode && (
         <div
           className="tlda-lib-cap-pill"
@@ -272,8 +277,6 @@ export function LibraryCaptureAction() {
           }}
           onPointerDown={stopEventPropagation}
           onPointerUp={stopEventPropagation}
-          onTouchStart={stopEventPropagation}
-          onTouchEnd={stopEventPropagation}
         >
           <button
             type="button"
@@ -341,8 +344,6 @@ export function LibraryCaptureAction() {
           aria-live="polite"
           onPointerDown={stopEventPropagation}
           onPointerUp={stopEventPropagation}
-          onTouchStart={stopEventPropagation}
-          onTouchEnd={stopEventPropagation}
         >
           <span className="tlda-lib-cap-toast-text">
             {errorMsg || savedNotice?.status}
@@ -387,6 +388,7 @@ export function LibraryCaptureAction() {
           </button>
         </div>
       )}
-    </>
+    </div>,
+    document.body,
   )
 }
