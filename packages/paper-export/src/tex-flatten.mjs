@@ -110,7 +110,7 @@ function copyTexTreeToScratch(rootDir, scratchDir) {
   return sourceFiles;
 }
 
-function tagScratchFilesForProvenance(scratchDir) {
+function tagScratchFilesForProvenance(scratchDir, { expandBbl = false } = {}) {
   const fileTable = [];
   function walk(dir) {
     const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
@@ -128,17 +128,20 @@ function tagScratchFilesForProvenance(scratchDir) {
       const endsWithNewline = /\r?\n$/.test(raw);
       const lines = raw.split(/\r?\n/);
       let inVerbatim = false;
-      const standaloneDirectiveRe = /^(?:\\(?:input|include|bibliography)\s*\{[^{}]+\}|\\(?:sub)?import\s*\{[^{}]+\}\s*\{[^{}]+\})$/;
+      const standaloneInputRe = /^(?:\\(?:input|include)\s*\{[^{}]+\}|\\(?:sub)?import\s*\{[^{}]+\}\s*\{[^{}]+\})$/;
+      const standaloneBibRe = /^\\bibliography\s*\{[^{}]+\}$/;
       const tagged = lines.map((line, idx) => {
         if (/\\begin\{(?:verbatim|lstlisting|minted|comment)\*?\}/.test(line)) inVerbatim = true;
         let out = line;
         if (!inVerbatim) {
           const codeTrimmed = stripTexComment(line).trim();
+          const isExpandedDirective = standaloneInputRe.test(codeTrimmed) || (expandBbl && standaloneBibRe.test(codeTrimmed));
           const isUnterminatedFinalLine = !endsWithNewline && idx === lines.length - 1;
           const hasUnescapedComment = stripTexComment(line).length < line.length;
-          if (!/\S/.test(line) || standaloneDirectiveRe.test(codeTrimmed)) {
-            // Leave blank/whitespace-only lines and standalone \input/\include
-            // directives untagged so latexpand preserves exact boundary newlines.
+          if (!/\S/.test(line) || isExpandedDirective) {
+            // Leave blank/whitespace-only lines and expanded standalone directives
+            // untagged so latexpand preserves exact boundary newlines, while still
+            // tagging unexpanded \bibliography{...} commands when no .bbl is present.
             out = line;
           } else if (isUnterminatedFinalLine && !hasUnescapedComment) {
             // An included file without a trailing newline and without a trailing
@@ -624,10 +627,9 @@ export function flattenTex(entryTexPath, {
 
   try {
     const sourceFiles = copyTexTreeToScratch(paperRoot, scratchDir);
-    const fileTable = tagScratchFilesForProvenance(scratchDir);
-    // Ensure entry file is represented even if ordering placed it later
     const bblRel = entryRel.replace(/\.tex$/i, '.bbl');
     const hasBbl = fs.existsSync(path.join(scratchDir, bblRel));
+    const fileTable = tagScratchFilesForProvenance(scratchDir, { expandBbl: hasBbl });
 
     let taggedFlattened = null;
     let flattenerUsed = 'js-fallback';
@@ -654,7 +656,13 @@ export function flattenTex(entryTexPath, {
     }
     taggedFlattened = taggedFlattened.replace(
       /@@__PE_UNTERM_SRC:(\d+):(\d+)__@@([^\r\n]*)/g,
-      '$3%__PE_SRC:$1:$2__',
+      (_m, fIdx, lineNo, tail) => {
+        const existingTagIdx = tail.search(/%__PE_SRC:\d+:\d+__/);
+        const tag = `%__PE_SRC:${fIdx}:${lineNo}__`;
+        return existingTagIdx >= 0
+          ? `${tail.slice(0, existingTagIdx)}${tag}${tail.slice(existingTagIdx)}`
+          : `${tail}${tag}`;
+      },
     );
 
     const preMacro = stripProvenanceTags(taggedFlattened, fileTable);
