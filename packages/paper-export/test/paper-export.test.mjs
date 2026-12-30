@@ -436,3 +436,94 @@ test('PDF export rasterizes selected page ranges, extracts bounded pdftotext, an
   assert.equal(parsed.assets.length, 2);
   assert.equal(exportArtifact(pdfPath, { pages: '1', dpi: 72 }).assets.length, 1);
 });
+
+test('flattenTex introduces zero spurious blank/paragraph-break lines across trailing-newline, standalone-input, and no-trailing-newline input boundaries', t => {
+  const dir = makeTempDir('pe-test-bounds-');
+  const outDir = makeTempDir('pe-test-bounds-out-');
+  t.after(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(outDir, { recursive: true, force: true });
+  });
+
+  // Case A: included file WITH trailing newline immediately before next command (no blank line between them in parent)
+  fs.writeFileSync(path.join(dir, 'with-nl.tex'), '\\newcommand{\\Alpha}{A}\n\n\\newcommand{\\Beta}{B}\n', 'utf8');
+  // Case B: included file WITHOUT trailing newline followed by blank line + \medskip (exact idiosyncratic-randomization pattern)
+  fs.writeFileSync(
+    path.join(dir, 'no-nl.tex'),
+    'We study synthetic control intervals that remain accurate while event-study intervals fail.',
+    'utf8',
+  );
+  // Case C: included file WITHOUT trailing newline invoked on a directive line with trailing comment (`\input{algo} %\newpage`)
+  fs.writeFileSync(path.join(dir, 'algo-no-nl.tex'), '\\begin{algorithm}\nStep 1\n\\end{algorithm}', 'utf8');
+  // Case D: table body included inside table environment with trailing newline right before \end{table}
+  fs.writeFileSync(path.join(dir, 'tbl-inner.tex'), '\\begin{tabular}{c}\n1\\\\\n\\end{tabular}\n', 'utf8');
+
+  const mainTex = [
+    '\\documentclass{article}',
+    '\\input{with-nl}',
+    '\\newcommand{\\GammaSym}{G}',
+    '\\begin{document}',
+    '\\begin{abstract}',
+    '\t\\input{no-nl}',
+    '',
+    '\\medskip',
+    '\\noindent\\textbf{Keywords:} synthetic control.',
+    '\\end{abstract}',
+    '\\input{algo-no-nl} %\\newpage',
+    '\\section{Next}',
+    '\\begin{table}[ht]',
+    '\\input{tbl-inner}',
+    '\\end{table}',
+    '\\end{document}',
+    '',
+  ].join('\n');
+  const mainPath = path.join(dir, 'main.tex');
+  fs.writeFileSync(mainPath, mainTex, 'utf8');
+
+  const res = flattenTex(mainPath, { outDir: path.join(outDir, 'sys'), expandMacros: false });
+  const lines = res.flattenedTex.split('\n');
+
+  // 1. Exact parity against plain `latexpand --keep-comments` when latexpand is installed
+  const latexpandBin = resolveSystemBinary('latexpand');
+  if (latexpandBin) {
+    const plain = spawnSync(latexpandBin, ['--keep-comments', 'main.tex'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.deepEqual(
+      lines.map(l => l.replace(/[ \t]+$/, '')),
+      plain.stdout.split(/\r?\n/).map(l => l.replace(/[ \t]+$/, '')),
+      'stripped flattened.tex matches plain latexpand line-for-line with zero spurious blank lines',
+    );
+  }
+
+  // 2. No blank line inserted between with-nl.tex's last line and \newcommand{\GammaSym}{G}
+  const betaIdx = lines.findIndex(l => l.includes('\\newcommand{\\Beta}{B}'));
+  assert.ok(betaIdx >= 0, 'found Beta');
+  assert.equal(lines[betaIdx + 1].trim(), '\\newcommand{\\GammaSym}{G}');
+
+  // 3. Internal intentional blank line inside with-nl.tex IS preserved
+  const alphaIdx = lines.findIndex(l => l.includes('\\newcommand{\\Alpha}{A}'));
+  assert.equal(lines[alphaIdx + 1].trim(), '');
+  assert.equal(betaIdx, alphaIdx + 2);
+
+  // 4. No synthetic `' '` blank line between no-nl.tex and \medskip, and provenance maps to no-nl.tex:1
+  const abstractIdx = lines.findIndex(l => l.includes('event-study intervals fail.'));
+  assert.ok(abstractIdx >= 0, 'found no-nl content');
+  assert.equal(lines[abstractIdx + 1].trim(), '\\medskip');
+  assert.deepEqual(lookupSourceLine(res.sourceMap, abstractIdx + 1), { file: 'no-nl.tex', line: 1 });
+
+  // 5. Trailing comment on `\input{algo-no-nl} %\newpage` stays on `\end{algorithm}` line with provenance algo-no-nl.tex:3
+  const endAlgoIdx = lines.findIndex(l => l.includes('\\end{algorithm}'));
+  assert.ok(endAlgoIdx >= 0);
+  assert.match(lines[endAlgoIdx], /\\end\{algorithm\}\s+%\\newpage/);
+  assert.deepEqual(lookupSourceLine(res.sourceMap, endAlgoIdx + 1), { file: 'algo-no-nl.tex', line: 3 });
+
+  // 6. No blank line inserted between tbl-inner.tex's \end{tabular} and parent's \end{table} (and in JS fallback too)
+  const endTabIdx = lines.findIndex(l => l.includes('\\end{tabular}'));
+  assert.ok(endTabIdx >= 0);
+  assert.equal(lines[endTabIdx + 1].trim(), '\\end{table}');
+
+  const jsRes = flattenTex(mainPath, { outDir: path.join(outDir, 'js'), expandMacros: false, preferJsFallback: true });
+  const jsLines = jsRes.flattenedTex.split('\n');
+  const jsEndTabIdx = jsLines.findIndex(l => l.includes('\\end{tabular}'));
+  assert.equal(jsLines[jsEndTabIdx + 1].trim(), '\\end{table}', 'JS fallback also avoids trailing-newline blank line');
+});

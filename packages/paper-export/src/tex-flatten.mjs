@@ -125,11 +125,31 @@ function tagScratchFilesForProvenance(scratchDir) {
       const fileIdx = fileTable.length;
       fileTable.push(rel);
       const raw = fs.readFileSync(full, 'utf8');
+      const endsWithNewline = /\r?\n$/.test(raw);
       const lines = raw.split(/\r?\n/);
       let inVerbatim = false;
+      const standaloneDirectiveRe = /^(?:\\(?:input|include|bibliography)\s*\{[^{}]+\}|\\(?:sub)?import\s*\{[^{}]+\}\s*\{[^{}]+\})$/;
       const tagged = lines.map((line, idx) => {
         if (/\\begin\{(?:verbatim|lstlisting|minted|comment)\*?\}/.test(line)) inVerbatim = true;
-        const out = inVerbatim ? line : `${line}%__PE_SRC:${fileIdx}:${idx + 1}__`;
+        let out = line;
+        if (!inVerbatim) {
+          const codeTrimmed = stripTexComment(line).trim();
+          const isUnterminatedFinalLine = !endsWithNewline && idx === lines.length - 1;
+          const hasUnescapedComment = stripTexComment(line).length < line.length;
+          if (!/\S/.test(line) || standaloneDirectiveRe.test(codeTrimmed)) {
+            // Leave blank/whitespace-only lines and standalone \input/\include
+            // directives untagged so latexpand preserves exact boundary newlines.
+            out = line;
+          } else if (isUnterminatedFinalLine && !hasUnescapedComment) {
+            // An included file without a trailing newline and without a trailing
+            // comment has $in_comment == 0 in latexpand; keep zero `%` characters
+            // during latexpand splicing, then normalize to EOL %__PE_SRC:...__
+            // immediately after latexpand finishes.
+            out = `${line}@@__PE_UNTERM_SRC:${fileIdx}:${idx + 1}__@@`;
+          } else {
+            out = `${line}%__PE_SRC:${fileIdx}:${idx + 1}__`;
+          }
+        }
         if (/\\end\{(?:verbatim|lstlisting|minted|comment)\*?\}/.test(line)) inVerbatim = false;
         return out;
       });
@@ -154,6 +174,8 @@ function stripProvenanceTags(taggedTex, fileTable) {
       if (fIdx >= 0 && fIdx < fileTable.length && lineNo >= 1) {
         lastKnown = [fIdx, lineNo];
       }
+    } else if (!/\S/.test(rawLine)) {
+      lastKnown = [lastKnown[0], lastKnown[1] + 1];
     }
     lineMap.push([lastKnown[0], lastKnown[1]]);
     lines.push(rawLine.replace(/%__PE_SRC:\d+:\d+__/g, ''));
@@ -202,7 +224,7 @@ function fallbackJsExpandInputs(scratchDir, entryRel, bblRel, stack = new Set())
       const bm = line.match(bibRe);
       if (bm && fs.existsSync(path.join(scratchDir, bblRel))) {
         if (bm[1].trim()) out.push(bm[1]);
-        out.push(fs.readFileSync(path.join(scratchDir, bblRel), 'utf8'));
+        out.push(fs.readFileSync(path.join(scratchDir, bblRel), 'utf8').replace(/\r?\n$/, ''));
         if (bm[2].trim() && !bm[2].trim().startsWith('%__PE_SRC:')) out.push(bm[2]);
         continue;
       }
@@ -227,7 +249,7 @@ function fallbackJsExpandInputs(scratchDir, entryRel, bblRel, stack = new Set())
     const childRel = path.relative(scratchDir, resolvedFull).replace(/\\/g, '/');
     if (before.trim()) out.push(before);
     if (kind === 'include') out.push('\\clearpage{}');
-    out.push(fallbackJsExpandInputs(scratchDir, childRel, null, nextStack));
+    out.push(fallbackJsExpandInputs(scratchDir, childRel, null, nextStack).replace(/\r?\n$/, ''));
     if (kind === 'include') out.push('\\clearpage{}');
     const cleanAfter = after.replace(/%__PE_SRC:\d+:\d+__/g, '').trim();
     if (cleanAfter && !cleanAfter.startsWith('%')) out.push(after);
@@ -585,6 +607,7 @@ export function flattenTex(entryTexPath, {
   rootDir = null,
   expandMacros = true,
   preferDeMacro = true,
+  preferJsFallback = false,
 } = {}) {
   const absEntry = path.resolve(entryTexPath);
   if (!fs.existsSync(absEntry) || !fs.statSync(absEntry).isFile()) {
@@ -608,7 +631,7 @@ export function flattenTex(entryTexPath, {
 
     let taggedFlattened = null;
     let flattenerUsed = 'js-fallback';
-    const latexpandBin = resolveSystemBinary('latexpand');
+    const latexpandBin = preferJsFallback ? null : resolveSystemBinary('latexpand');
     if (latexpandBin) {
       const lxArgs = ['--keep-comments'];
       if (hasBbl) lxArgs.push('--expand-bbl', bblRel);
@@ -629,6 +652,10 @@ export function flattenTex(entryTexPath, {
     if (taggedFlattened === null) {
       taggedFlattened = fallbackJsExpandInputs(scratchDir, entryRel, hasBbl ? bblRel : null);
     }
+    taggedFlattened = taggedFlattened.replace(
+      /@@__PE_UNTERM_SRC:(\d+):(\d+)__@@([^\r\n]*)/g,
+      '$3%__PE_SRC:$1:$2__',
+    );
 
     const preMacro = stripProvenanceTags(taggedFlattened, fileTable);
     const macroInfo = extractAuthorMacros(preMacro.cleanTex, preMacro.sourceMap);
