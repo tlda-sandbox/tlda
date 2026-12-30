@@ -3966,8 +3966,8 @@ function FleetChatInner({
     const visible = visibleChatEvents(events, viewerIsHuman)
       .filter((m: any) => {
         const t = m.type
-        if (quietDmTraffic && quietTrafficHidesEvent(m)) return false
-        if (chatOnlyDmTraffic && chatOnlyTrafficHidesEvent(m)) return false
+        if (!isConversational && quietDmTraffic && quietTrafficHidesEvent(m)) return false
+        if (!isConversational && chatOnlyDmTraffic && chatOnlyTrafficHidesEvent(m)) return false
         return t === 'chat' || t === 'delegate' || t === 'task_done' || t === 'report' || t === 'activity' || t === 'kill-session' || t === 'interrupt' || t === 'terminal_attention' || t === 'terminal_card' || t === 'plan_approval' || t === 'timer'
       })
       .filter((m: any) => !m._timer) // skip legacy timer-expired messages (fired→_timerFired and cancelled→_timerCancelled still render)
@@ -7349,8 +7349,8 @@ function FleetChatInner({
       id: shape.id,
       type: shape.type,
       props: {
-        filter: filterForFleetComposerTrafficMode('dm-chat', humanFilterLabel, agentChoice.name),
-        trafficMode: 'chat',
+        filter: filterForFleetComposerTrafficMode('dm', humanFilterLabel, agentChoice.name),
+        trafficMode: 'normal',
       },
     })
     onSelectConversationalAgent?.({ id: agentChoice.id, name: agentChoice.name })
@@ -7371,8 +7371,8 @@ function FleetChatInner({
         id: shape.id,
         type: shape.type,
         props: {
-          filter: filterForFleetComposerTrafficMode('dm-chat', humanFilterLabel, result.name),
-          trafficMode: 'chat',
+          filter: filterForFleetComposerTrafficMode('dm', humanFilterLabel, result.name),
+          trafficMode: 'normal',
         },
       })
       onSelectConversationalAgent?.({ id: result.id, name: result.name })

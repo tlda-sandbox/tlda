@@ -2549,7 +2549,7 @@ function DocumentPicker({
             <div className="conv-index-chat-slot">
               <IndexChatPanel
                 filter={chromeChatFilter}
-                trafficMode={messageLinkActive && !selectedAgentFilter ? 'normal' : defaultIndexTrafficMode}
+                trafficMode={currentConvPresentation === 'conversational' || (messageLinkActive && !selectedAgentFilter) ? 'normal' : defaultIndexTrafficMode}
                 homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}
                 projects={moveProjectChoices}
                 onExitTrial={exitConversationalTrial}
