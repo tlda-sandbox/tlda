@@ -178,7 +178,7 @@ test('a detached task reminder waits through wake, an unpainted paste and Waitin
   const resuming = ['  Resuming session…', rule, '› ' + kickoff.replace(' Then, before', '\n  Then, before'), rule].join('\n')
   const waiting = resuming + '\n  Waiting for startup  · esc cancel'
   const offer = {}
-  const notify = () => deliverChannelNotice(reminder, { event_type: 'task' }, offer)
+  const notify = () => deliverChannelNotice(reminder, { event_type: 'task', priority: 'urgent' }, offer)
   let screen = resuming
   const typed = []
   t.mock.method(childProcess, 'execFile', (bin, args, options, callback) => {
@@ -192,18 +192,21 @@ test('a detached task reminder waits through wake, an unpainted paste and Waitin
     typed.push(args.at(-1))
     if (args.at(-1) === 'Enter') screen = pane('')
     else if (screen.startsWith('  Resuming session…')) {
-      // tmux appends to the existing last line without a separating newline.
-      screen = screen.replace(kickoff.slice(-40), kickoff.slice(-40) + args.at(-1))
+      // Codex 0.177.4 cancels a pending startup submission on edit. The
+      // receipt disappears, but the draft and the appended input remain.
+      screen = resuming.replace(kickoff.slice(-40), kickoff.slice(-40) + args.at(-1))
     } else screen = pane(args.at(-1))
   })
   syncBuiltinESMExports()
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
   await withEnv(session, async () => {
-    for (const frame of [resuming, resuming + '\n' + IDLE_FOOTER, waiting, '› \n────']) {
+    for (const frame of [waiting, resuming, resuming + '\n' + IDLE_FOOTER, '› \n────']) {
       screen = frame
-      const result = await notify()
-      assert.equal(screen, frame)
-      assert.equal(result, 'hold')
+      try {
+        assert.equal(await notify(), 'hold')
+      } finally {
+        assert.equal(screen, frame, 'a notice must not edit the kickoff or cancel its pending Enter')
+      }
       assert.deepEqual(typed, [])
     }
     screen = [rule, '› ', rule, IDLE_FOOTER].join('\n')
@@ -226,6 +229,12 @@ test('a detached task reminder waits through wake, an unpainted paste and Waitin
     assert.equal(delivered, true)
     assert.equal(concurrent, 'hold')
     assert.deepEqual(keys, ['C-u', kickoff, 'Enter'])
+    assert.equal(await notify(), 'hold')
+    assert.deepEqual(typed, [])
+    // A reminder can also arrive well after launch returned, with the model
+    // footer and warning badge visible and the kickoff still in the box.
+    screen = ['  Worked for 4m', rule, '› ' + kickoff, rule, IDLE_FOOTER, '  ⚠ 3 warnings · f2 to view'].join('\n')
+    assert.equal(codexComposerText(screen), kickoff)
     assert.equal(await notify(), 'hold')
     assert.deepEqual(typed, [])
     screen = pane('')

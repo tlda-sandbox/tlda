@@ -114,6 +114,7 @@ import { classifyLaunder } from '../agent-runtime/launder-classifier.mjs';
 import { applyNonClaudeRolePack } from '../shared/task-role-routing.mjs';
 import { PSEUDO_LABELS, parseFilter, evalExpr } from '../shared/fleet-labels.mjs';
 import { runtimeStatusName } from '../shared/fleet-runtime-status.mjs';
+import { SYSTEM_MARKER } from '../shared/terminal-system-markers.mjs';
 import { normalizeRefNumber as _normalizeRefNumber, refTypeForName as _refTypeForName, buildTheoremRefRegex as _buildTheoremRefRegex } from '../shared/doc-refs.mjs';
 import { harnessFromEnv, harnessHydratesMcpImages, harnessKindFromEnv } from './lib/harness-adapters.mjs';
 import { acquirePaneInputLock, readParkedWake, writeParkedWake, clearParkedWake } from '../shared/pane-input-lock.mjs';
@@ -8498,7 +8499,9 @@ async function deliverTerminalNotice(harness, content, hold, meta = {}) {
         } catch {
           held = null;
         }
-        if (harness === 'codex' && held === null) return 'hold';
+        // A kickoff can still be waiting for Codex to start after the launcher
+        // releases the lock. Keep the offer until that input has left.
+        if (harness === 'codex' && (held === null || held.trimStart().startsWith(SYSTEM_MARKER))) return 'hold';
         if (held && held.trim()) {
           const tail = held.trim().slice(-300);
           logEvent({ type: 'notice-not-submitted', harness, tmuxSession: session, reason: 'composer-holds-text', composerTail: tail, eventIds: meta.eventIds ?? null, brokerSeq: hold.seq ?? null, text: line });

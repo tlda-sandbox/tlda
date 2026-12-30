@@ -1393,9 +1393,10 @@ async function injectCodexPromptInPane(session, prompt, {
       // the wait that ran out of budget -- and it ran out holding a full
       // composer that nothing ever submitted. Gating the paste on the same
       // signal costs the same wait and cannot produce that state.
-      const startup = codexComposerStartup(stdout)
-      if (startup) {
-        saw(startup === 'held' ? 'waiting-for-startup' : 'resuming-session', stdout)
+      // Codex accepts input under "Resuming session…". Only the startup
+      // receipt below the prompt means Codex already owns this input.
+      if (codexComposerStartup(stdout) === 'held') {
+        saw('harness-busy', stdout)
       } else if (!(promptReady && !busy && !mcpStarting && !modelLoading(stdout))) {
         saw(!promptReady ? 'no-composer' : busy ? 'harness-busy' : mcpStarting ? 'mcp-starting' : 'model-loading', stdout)
       } else {
@@ -1422,10 +1423,10 @@ async function injectCodexPromptInPane(session, prompt, {
             submitted = await tmuxExec(tmuxSocket, 'capture-pane', '-t', target, '-p')
             if (await paneExited(submitted.stdout)) return false
             const state = composerState(submitted.stdout)
-            // A redraw can briefly erase the marker without taking the input.
-            // Waiting for startup after Enter, however, is a positive receipt.
-            if (state.promptIndex < 0 || codexComposerStartup(submitted.stdout) === 'resuming') {
-              saw('submission-unverified', submitted.stdout)
+            // A redraw may hide the marker. If it remains visible during
+            // resume, Enter can still be lost and needs the usual retry.
+            if (state.promptIndex < 0 || (!state.containsMarker && codexComposerStartup(submitted.stdout) === 'resuming')) {
+              saw(state.promptIndex < 0 ? 'no-composer' : 'not-submitted', submitted.stdout)
               continue
             }
             if (state.busyAfter || !state.containsMarker) {

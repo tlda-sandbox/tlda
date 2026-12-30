@@ -59,14 +59,16 @@ test('a confirmed exit ends kickoff polling before paste, after paste or after E
   }
 })
 
-test('a pinned Codex receipt requires live pane metadata even with an empty composer', async () => {
+test('a pinned Codex receipt requires live pane metadata even with an empty composer', async t => {
+  // Advance the deadline with the mocked polls, even on a heavily loaded host.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const prompt = 'Call login() and check your inbox.'
   for (const [metadata, delivered] of [['1 9 \n', false], ['', false], ['0  \n', true]]) {
     let captures = 0
     let enters = 0
     const report = {}
     const result = await injectCodexPrompt('fleet-resume', prompt, {
-      paneId: '%21', timeoutMs: 40, report, sleep: async () => {},
+      paneId: '%21', timeoutMs: 2000, report, sleep: async ms => t.mock.timers.tick(ms),
       tmuxExec: async (_socket, command, ...args) => {
         assert.equal(args[args.indexOf('-t') + 1], '%21')
         if (command === 'capture-pane') return { stdout: ++captures === 2 ? `› ${prompt}` : '› Ask Codex' }
@@ -476,27 +478,29 @@ test('Codex prompt injection accepts a kickoff Codex holds for startup and never
   assert.deepEqual(sent.slice(pastedAt + 1), ['Enter'], 'one Enter, and no C-u over the held prompt')
 })
 
-test('wake waits for the live Resuming session banner, even with a model footer', async () => {
+test('a persistent resume banner allows kickoff and a lost Enter retry without any notice', async () => {
   const prompt = 'Call login() with the tlda MCP server. Then call inbox().'
   const rule = '─'.repeat(40)
-  const footer = '  GPT-6.2-Sol high · ~/work'
-  const starting = ['  Resuming session…', rule, '› ', rule].join('\n')
-  const ready = ['  Resuming session…', '• Previous answer', rule, '› ', rule, footer].join('\n')
-  const frames = [starting, starting + '\n' + footer, ready]
-  const sent = []
-  let body = ''
-  const delivered = await injectCodexPrompt('fleet-agent', prompt, {
-    timeoutMs: 1000, sleep: async () => {},
-    tmuxExec: async (_socket, command, ...args) => {
-      if (command === 'capture-pane') return { stdout: (frames.shift() ?? ready).replace('› ', '› ' + body) }
-      sent.push([frames.length, args.at(-1)])
-      if (args.includes('-l')) body = args.at(-1)
-      if (args.at(-1) === 'Enter') body = ''
-      return { stdout: '' }
-    },
-  })
-  assert.equal(delivered, true)
-  assert.deepEqual(sent, [[0, 'C-u'], [0, prompt], [0, 'Enter']])
+  for (const footer of ['', '  GPT-6.2-Sol high · ~/work']) {
+    const sent = []
+    let body = ''
+    let enters = 0
+    const delivered = await injectCodexPrompt('fleet-agent', prompt, {
+      timeoutMs: 250, sleep: async () => {},
+      tmuxExec: async (_socket, command, ...args) => {
+        if (command === 'capture-pane') {
+          const receipt = enters >= 2 ? '  Waiting for startup  · esc cancel' : ''
+          return { stdout: ['  Resuming session…', rule, '› ' + body, rule, footer, receipt].join('\n') }
+        }
+        sent.push(args.at(-1))
+        if (args.includes('-l')) body = args.at(-1)
+        if (args.at(-1) === 'Enter') enters++
+        return { stdout: '' }
+      },
+    })
+    assert.equal(delivered, true)
+    assert.deepEqual(sent, ['C-u', prompt, 'Enter', 'Enter'])
+  }
 })
 
 test('a startup redraw after a lost Enter is neither a receipt nor a retry target', async () => {
