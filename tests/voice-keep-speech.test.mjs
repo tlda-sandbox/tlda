@@ -232,6 +232,31 @@ test('typing across a carried transcript keeps both intact without interleaving'
   __test.resetForVoiceTest()
 })
 
+test('deleting committed plus interim speech does not resurrect it 450ms later on cumulative Finalize', async () => {
+  for (const inputType of ['deleteContentForward', 'deleteContentBackward']) {
+    recordingWithRelay()
+    const ta = __test.state().activeTextarea
+    const e0 = __test.state().speechEpoch
+    __test.deepgramMessage({ type: 'transcript', epoch: e0, text: 'tulips', is_final: true, speech_final: false })
+    __test.deepgramMessage({ type: 'transcript', epoch: e0, text: 'tulips urns violets willows yarrows', is_final: false, speech_final: false })
+    // Wait for trickle to finish showing the full interim on screen before clearing.
+    for (let i = 0; i < 60 && ta.value !== 'tulips urns violets willows yarrows'; i++) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(ta.value, 'tulips urns violets willows yarrows')
+    ta.value = ''
+    ta.selectionStart = ta.selectionEnd = 0
+    __test.enterEdit({ type: 'input', isTrusted: true, inputType })
+    const e1 = __test.state().speechEpoch
+    __test.deepgramMessage({ type: 'transcript', epoch: e1, text: 'tulips urns violets willows yarrows', is_final: true, speech_final: false, from_finalize: true })
+    await waitPastTypingPause()
+    assert.equal(ta.value, '', `${inputType} must not resurrect deleted speech`)
+    __test.deepgramMessage({ type: 'transcript', epoch: e1, text: 'apples baskets', is_final: true, speech_final: true })
+    assert.equal(ta.value, 'apples baskets', 'subsequent fresh speech still arrives')
+    __test.resetForVoiceTest()
+  }
+})
+
 test('a growing browser composition can overlap both the last committed word and the live word', () => {
   recordingWithRelay()
   const ta = __test.state().activeTextarea
