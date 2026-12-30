@@ -870,13 +870,22 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
     (slide: DeckOutlineSlideNode) => {
       if (!mainEditor) return
       const pt = paperCardPoint(mainEditor)
+      const ensureVisible = (cardId: ReturnType<typeof createDocCard>) => {
+        const b = mainEditor.getShapePageBounds?.(cardId)
+        const vp = mainEditor.getViewportPageBounds?.()
+        if (!b || !vp) return
+        const overlaps = b.maxX > vp.minX && b.minX < vp.maxX && b.maxY > vp.minY && b.minY < vp.maxY
+        if (!overlaps) {
+          mainEditor.centerOnPoint?.({ x: b.midX, y: b.midY }, { animation: { duration: 180 } })
+        }
+      }
       if (deckHtmlPath) {
-        createDocCard(mainEditor, pt, {
+        ensureVisible(createDocCard(mainEditor, pt, {
           url: `${deckHtmlPath}#${encodeURIComponent(slide.id)}`,
           title: slide.title,
           line: slide.sourceLine,
           file: sourceSnapshot.file,
-        })
+        }))
         return
       }
       const libraryCard: LibraryCardMeta = {
@@ -889,11 +898,11 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
         anchor: slide.anchor || null,
         lifecycle: slide.staged ? 'staged' : slide.library ? 'library' : null,
       }
-      createDocCard(mainEditor, pt, {
+      ensureVisible(createDocCard(mainEditor, pt, {
         url: itemHrefFor(slide),
         title: slide.title,
         libraryCard,
-      })
+      }))
     },
     [mainEditor, deckHtmlPath, effectiveProject, sourceSnapshot.file, sourceSnapshot.revision, selectedRevision, itemHrefFor],
   )

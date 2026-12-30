@@ -697,7 +697,9 @@
 
 @media (any-pointer: coarse) {
   .fleet-deck-library-slide-copy,
-  .fleet-deck-library-stream-actions {
+  .fleet-deck-library-slide-copy > .fleet-deck-copy-btn,
+  .fleet-deck-library-stream-actions,
+  .fleet-deck-library-stream-actions > .fleet-deck-copy-btn {
     opacity: 1;
   }
 }
