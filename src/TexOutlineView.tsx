@@ -158,6 +158,9 @@ function TexOutlineView({ initial, ref, onClose }: {
   const [canJump, setCanJump] = useState(false)
   const [activeSourceLine, setActiveSourceLine] = useState<number | null>(null)
   const jumpModuleRef = useRef<typeof import('./shapes/FleetSourceEditorShape') | null>(null)
+  const suppressActiveUntilRef = useRef(0)
+  const syncCameraRef = useRef<(() => void) | null>(null)
+  const clearActiveTimerRef = useRef<(() => void) | null>(null)
   useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }) }, [])
   useLayoutEffect(() => {
     const abort = new AbortController()
@@ -250,6 +253,13 @@ function TexOutlineView({ initial, ref, onClose }: {
           }
           let lastPageShapeCount = pageShapeCountOf(mainEditor)
           lastCameraKey = cameraOf()
+          syncCameraRef.current = () => { lastCameraKey = cameraOf() }
+          clearActiveTimerRef.current = () => {
+            if (activeTimer !== undefined) {
+              window.clearTimeout(activeTimer)
+              activeTimer = undefined
+            }
+          }
           if (mainEditor.store?.listen) {
             disposeStore = mainEditor.store.listen(() => {
               const nextShapeCount = pageShapeCountOf(mainEditor)
@@ -263,6 +273,9 @@ function TexOutlineView({ initial, ref, onClose }: {
               const nextKey = cameraOf()
               if (nextKey === lastCameraKey) return
               lastCameraKey = nextKey
+              // Ignore the camera move caused by our own outline click so a
+              // neighboring file on the same page cannot wipe the active row.
+              if (Date.now() < suppressActiveUntilRef.current) return
               if (activeTimer !== undefined) window.clearTimeout(activeTimer)
               activeTimer = window.setTimeout(() => { void readActive() }, 180)
             })
@@ -298,6 +311,8 @@ function TexOutlineView({ initial, ref, onClose }: {
     return () => {
       cancelled = true
       disposeStore?.()
+      syncCameraRef.current = null
+      clearActiveTimerRef.current = null
       if (activeTimer !== undefined) window.clearTimeout(activeTimer)
       if (waitTimer !== undefined) window.clearTimeout(waitTimer)
     }
@@ -311,13 +326,17 @@ function TexOutlineView({ initial, ref, onClose }: {
         : undefined)
       if (!mainEditor) return
       const modPromise = jumpModuleRef.current ? Promise.resolve(jumpModuleRef.current) : import('./shapes/FleetSourceEditorShape')
+      suppressActiveUntilRef.current = Date.now() + 600
+      clearActiveTimerRef.current?.()
       void modPromise.then(async mod => {
         jumpModuleRef.current = mod
         const hit = await mod.jumpCanvasToSourceLine(mainEditor, project, path, sourceLine, {
           recordDeparture: true,
           flash: true,
         })
+        syncCameraRef.current?.()
         if (hit) setActiveSourceLine(hit.line)
+        else suppressActiveUntilRef.current = 0
       })
     }
   }, [canJump, project, path])
