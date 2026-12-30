@@ -186,7 +186,7 @@ import { createFleetBroker, proxyBrokerUpgrade } from './lib/fleet-broker.mjs'
 import { createHeldNotifications, heldNotificationTerms, HELD_NOTIFICATION_RETRY_MS } from './lib/held-notifications.mjs'
 import { brokerHealthState, startDaemonBrokerLink } from './lib/daemon-broker-link.mjs'
 import { createCliQueue, createRoutineFire } from './lib/claude-cloud-executors.mjs'
-import { createCloudMachineWake } from './lib/cloud-machine-wake.mjs'
+import { createCloudMachineWake, dispatchOffBrokerWakes } from './lib/cloud-machine-wake.mjs'
 import { cloudLoginRouteForAgent } from './lib/cloud-login-route.mjs'
 import { createCloudJoin } from './lib/cloud-join.mjs'
 import { createCloudSessionReader, createCloudSessionStateReader } from './lib/claude-cloud-session-access.mjs'
@@ -11511,7 +11511,8 @@ async function dispatchFleetWsMessage(ws, msg) {
       // unpublished broker statuses, and the off-broker one would not have
       // seen it at all (pic-route-reviewer, 9992019). The reason it returns is
       // carried by the off-broker failure recorder below.
-      const cloudRouted = !!(await cloudMachineWake?.route(to))
+      const cloudRoute = await cloudMachineWake?.route(to)
+      const cloudRouted = !!cloudRoute
       const localAttachmentCopy = needsLocalAttachmentCopy({ completionOwner, recipientId: to, hostedConfigured, daemonRoute })
       const deliveryBlockReason = (() => {
         if (!recipientAgent || recipientAgent.human || to === SERVER_OWNER_ID) return null
@@ -11611,6 +11612,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         nativeParentId,
         hostedConfigured,
         cloudRouted,
+        agyWorkspace: hostedConfigured ? undefined : cloudRoute?.launch?.workspaceId,
         localAttachmentCopy,
         subscriptionDeliveries,
         // The delivery facts that used to be scalar metadata keys describing
@@ -11754,13 +11756,13 @@ async function dispatchFleetWsMessage(ws, msg) {
         // paths claim the same occurrence before touching the launcher.
         const route = await cloudMachineWake?.route(r.to)
         if (route?.launch && !route.problem) {
-          wakeRequests.push({ to: r.to, addressed: true, offBroker: true, asker: from, traceId, source: { sourceEventId: eventId, priority: basePriority } })
+          wakeRequests.push({ to: r.to, addressed: true, offBroker: true, agyWorkspace: route.launch.workspaceId, asker: from, traceId, source: { sourceEventId: eventId, priority: basePriority } })
         }
       }
       if (!r.deliveryDecision) continue
       if (r.deliveryDecision.delivery === 'notified') {
         if (!r.nativeNeedsParent) {
-          wakeRequests.push({ to: r.to, addressed: true, offBroker: r.hostedConfigured || r.cloudRouted, text: await chatWakeText(text, r.to, from), asker: from, traceId, source: { sourceEventId: eventId, priority: basePriority } })
+          wakeRequests.push({ to: r.to, addressed: true, offBroker: r.hostedConfigured || r.cloudRouted, agyWorkspace: r.agyWorkspace, text: await chatWakeText(text, r.to, from), asker: from, traceId, source: { sourceEventId: eventId, priority: basePriority } })
         }
       } else if (r.deliveryDecision.delivery === 'batched' && !r.nativeNeedsParent) {
         queueDirectSubscriptionBatchWake({
@@ -11787,8 +11789,9 @@ async function dispatchFleetWsMessage(ws, msg) {
       if (!observer || observer.dead || observer.human) continue
       observersNotified.add(observed.recipient)
       if (observed.delivery === 'notified') {
-        const offBroker = !!hostedEvents?.configured(observed.recipient) || !!(await cloudMachineWake?.route(observed.recipient))
-        wakeRequests.push({ to: observed.recipient, addressed: false, offBroker, text: await observerChatWakeText(text, from, recipients, eventId), asker: from, traceId, source: { sourceEventId: eventId, priority: basePriority } })
+        const hosted = hostedEvents?.configured(observed.recipient)
+        const route = hosted ? null : await cloudMachineWake?.route(observed.recipient)
+        wakeRequests.push({ to: observed.recipient, addressed: false, offBroker: !!(hosted || route), agyWorkspace: route?.launch?.workspaceId, text: await observerChatWakeText(text, from, recipients, eventId), asker: from, traceId, source: { sourceEventId: eventId, priority: basePriority } })
       } else {
         queueDirectSubscriptionBatchWake({ delivery: reserveSubscriptionBatch(observed, { addressed: false }), eventId, text, from, recipients, addressed: false, traceId, priority: basePriority, unreadCheck: false })
       }
@@ -11868,25 +11871,8 @@ async function dispatchFleetWsMessage(ws, msg) {
       const recipient = await fleetStore.getAgent?.(to)
       if (recipient && !recipient.human) spawnLibrarian.observeDelivery(to, deliveredAt)
     }
-    // Awaited in sequence, which is exactly what the synchronous version did:
-    // each wake ran to completion before the next began.
-    //
-    // Its result is read, which it was not. A hosted or cloud recipient's
-    // notice can fail for reasons the server already holds -- no active
-    // callback, a session the row never joined, a dispatcher that refused --
-    // and discarding that left the sender a receipt saying `queued` and the
-    // reason in a trace nobody looks at. These calls run after `reply`, so the
-    // receipt in hand cannot change; the durable record can, and is what the
-    // sender reads afterwards.
-    const offBrokerFailures = new Map()
-    for (const wake of wakeRequests.filter(w => w.offBroker)) {
-      const result = await requestWake(wake.to, wake.text, wake.asker, wake.traceId, wake.source)
-      if (!result || result.ok === true || result.skipped) continue
-      offBrokerFailures.set(wake.to, {
-        delivery: 'accepted',
-        reason: `notification not delivered: ${result.reason || result.status || 'the hosted route refused it'}`,
-      })
-    }
+    // The sender already has a receipt. Keep any later refusal on the event.
+    const offBrokerFailures = await dispatchOffBrokerWakes(wakeRequests.filter(w => w.offBroker), requestWake)
     if (offBrokerFailures.size) {
       // Through the store writer, which re-reads and replaces inside one
       // transaction. These outcomes land after the delivery attempts, which is
