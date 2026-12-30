@@ -85,7 +85,7 @@ export interface DeckOutlineSlideNode {
   explicitId: string | null
   title: string
   rawTitle: string
-  anchor: string | null
+  anchor?: string | null
   sectionTitle: string | null
   sectionId: string | null
   sourceLine: number
@@ -96,8 +96,8 @@ export interface DeckOutlineSlideNode {
   frames: number
   locked: boolean
   library: boolean
-  staged: boolean
-  offstage: boolean
+  staged?: boolean
+  offstage?: boolean
   unplaced: boolean
   empty: boolean
   items: DeckOutlineItem[]
@@ -111,15 +111,15 @@ export interface DeckOutlineSectionNode {
   explicitId: string | null
   title: string
   rawTitle: string
-  anchor: string | null
+  anchor?: string | null
   sourceLine: number
   endLine: number
   slideIndex: number | null
   slideNumber: number | null
   locked: boolean
   library: boolean
-  staged: boolean
-  offstage: boolean
+  staged?: boolean
+  offstage?: boolean
   unplaced: boolean
   epigraphItems: DeckOutlineItem[]
   notes: DeckOutlineNote[]
