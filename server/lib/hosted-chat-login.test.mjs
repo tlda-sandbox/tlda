@@ -26,7 +26,7 @@ async function setup(t, extra) {
   const dbPath = join(root, randomBytes(5).toString('hex') + '.db')
   const store = new FleetStoreClient(dbPath, { taskDoc: false })
   t.after(() => store.close())
-  for (const id of [connector, 'fleet:peer']) await store.upsertAgent({ id, friendly_name: id.slice(6), dead: false, human: false })
+  for (const id of ['fleet:peer']) await store.upsertAgent({ id, friendly_name: id.slice(6), dead: false, human: false })
   const observed = [], sends = []
   async function start(extra) {
     const service = createHostedEvents(config(extra), { fleetStore: store, environment: { TEST_HOSTED_TOKEN: token },
@@ -52,7 +52,7 @@ test('connecting and listing tools makes no agent; every tool but login needs th
   const { tools } = await f.client.listTools()
   assert.ok(!tools.find(tool => tool.name === 'login').inputSchema.required)
   for (const name of ['hosted_binding', 'inbox', 'ack_inbox', 'chat', 'roster', 'thread']) assert.ok(tools.find(tool => tool.name === name).inputSchema.required.includes('session_key'), name)
-  assert.equal((await f.store.getAliveAgents()).length, 2)
+  assert.equal((await f.store.getAliveAgents()).length, 1)
   assert.deepEqual(await f.store.listHostedOwnerLabels('local-test'), [])
 })
 
@@ -79,15 +79,13 @@ test('two chats are two agents with separate inboxes, receipts and senders', asy
   assert.ok(deliveries.some(delivery => delivery.recipient === a.recipient_id && delivery.direct))
 })
 
-test('a missing or unknown key is refused and never reaches the connector inbox', async t => {
+test('a missing or unknown key is refused', async t => {
   const f = await setup(t)
-  const row = await f.mail(connector, 'connector mail')
   refused(await f.call('inbox'), /no session_key/)
   refused(await f.call('inbox', { session_key: 'chat_' + 'x'.repeat(43) }), /no active agent/)
   refused(await f.call('inbox', { session_key: connector }), /no active agent/)
   refused(await f.call('login', { session_key: 'chat_' + 'x'.repeat(43) }), /no active agent/)
-  assert.equal(await f.store.isUnreadPending(Number(row.id), connector), true)
-  assert.equal((await f.store.getAliveAgents()).length, 2)
+  assert.equal((await f.store.getAliveAgents()).length, 1)
 })
 
 test('a key resumes its agent, including after a restart, and is stored only as a digest', async t => {
@@ -100,9 +98,12 @@ test('a key resumes its agent, including after a restart, and is stored only as 
   for (const suffix of ['', '-wal']) for (const secret of [a.session_key.slice(5), token]) assert.ok(!readFileSync(f.dbPath + suffix).includes(secret))
   assert.ok(!JSON.stringify(f.observed).includes(a.session_key.slice(5)))
   assert.ok(f.observed.every(value => !value.tool || value.tool === 'login' || value.recipient === a.recipient_id))
-  // Changed scope: the older chat is refused rather than given the new scope.
-  const changed = await f.start({ fleetRead: false })
-  refused(await changed.call('inbox', { session_key: a.session_key }), /access changed/)
+  // Permissions are the connector's as configured now, for older chats too.
+  const thread = { session_key: a.session_key, message_id: Number((await f.mail('fleet:peer', 'not for this chat')).id) }
+  assert.equal((await restarted.call('thread', thread)).isError, false)
+  const narrowed = await f.start({ fleetRead: false })
+  assert.deepEqual((await narrowed.call('inbox', { session_key: a.session_key })).structuredContent.messages, [])
+  await assert.rejects(narrowed.call('thread', thread))
 })
 
 test('retiring an agent ends its key for good and makes room under the cap', async t => {
@@ -125,7 +126,7 @@ test('names in use, reserved or unaddressable make no agent', async t => {
   refused(await f.call('login', { name: 'two words' }), /whitespace/)
   refused(await f.call('login', { name: 'me' }), /reserved/)
   refused(await f.call('login', { name: 'x', session_key: 'y' }), /not both/)
-  assert.equal((await f.store.getAliveAgents()).length, 2)
+  assert.equal((await f.store.getAliveAgents()).length, 1)
 })
 
 test('the 2026-07-28 path works too, and an operator readback names the configured thread', async t => {
@@ -151,4 +152,33 @@ test('chatLogin is validated and its recipient ids are reserved', () => {
   assert.throws(() => check({ openaiCloud: { owner: 'o', sessionHash: 'a'.repeat(64) }, initializeClient: undefined }), /plain binding/)
   assert.throws(() => check({ documentRead: true, leanBuildProjects: ['p'] }), /plain binding/)
   assert.throws(() => check({ recipientId: 'fleet:claude-ai-' + 'a'.repeat(24) }), /reserved chat-login/)
+})
+
+test('reattach moves one agent and its mail to a new key and ends the old one', async t => {
+  const f = await setup(t)
+  const a = await f.login({ name: 'lost' }), b = await f.login({ name: 'bystander' })
+  await f.mail(a.recipient_id, 'waiting')
+  refused(await f.call('reattach', { agent: 'peer' }), /no living chat agent "peer".*lost/)
+  const moved = (await f.call('reattach', { agent: 'lost' })).structuredContent
+  assert.deepEqual({ ...moved, session_key: null }, { ...a, session_key: null, resumed: true, unread_count: 1 })
+  assert.notEqual(moved.session_key, a.session_key)
+  refused(await f.call('inbox', { session_key: a.session_key }), /moved to another chat/)
+  assert.equal((await f.call('inbox', { session_key: b.session_key })).isError, false)
+  const restarted = await f.start()
+  refused(await restarted.call('inbox', { session_key: a.session_key }), /no active agent/)
+  assert.deepEqual((await restarted.call('inbox', { session_key: moved.session_key })).structuredContent.messages.map(message => message.text), ['waiting'])
+  await f.store.markDead(a.recipient_id)
+  refused(await restarted.call('reattach', { agent: a.recipient_id }), /no living chat agent/)
+})
+
+test('any call tells a chat about its own waiting mail', async t => {
+  const f = await setup(t)
+  const a = await f.login(), b = await f.login()
+  const row = await f.mail(a.recipient_id, 'news')
+  const notice = async chat => (await f.call('hosted_binding', { session_key: chat.session_key })).content.map(block => block.text).filter(text => /TLDA notice/.test(text))
+  assert.deepEqual(await notice(a), ['TLDA notice: this chat has 1 unread message. Call inbox to read it.'])
+  assert.deepEqual(await notice(b), [])
+  const inbox = (await f.call('inbox', { session_key: a.session_key })).structuredContent
+  await f.call('ack_inbox', { session_key: a.session_key, fetched_receipt: inbox.fetched_receipt, event_ids: [Number(row.id)] })
+  assert.deepEqual(await notice(a), [])
 })

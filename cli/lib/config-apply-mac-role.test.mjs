@@ -1429,6 +1429,39 @@ test('paper assistant apply isolates the credential and verifies the exact manus
   for (const { output } of [dry, installed, removed]) assert.ok(!output.includes(token))
 })
 
+test('chat login apply installs its own credential, edits scopes in place and removes both together', async t => {
+  const { role, apply, target } = bootRole(t, { config: before, listeners: 'testing' })
+  const tokenEnv = 'TLDA_CHAT_LOGIN_TOKEN', token = '5'.repeat(64), other = { OWNER_TOKEN: '2'.repeat(64) }
+  const secret = join(role, 'config/secrets', tokenEnv)
+  const config = structuredClone(before)
+  config.hostedEvents.bindings.push({ recipientId: 'fleet:claude-ai-connector', hostedThreadId: 'claude-ai', tokenEnv,
+    initializeClient: true, chatLogin: {}, fleetRead: true, fleetChat: { mode: 'local' } })
+  const shared = await apply(config, { environment: { OWNER_TOKEN: token, [tokenEnv]: token } })
+  assert.match(shared.error.message, /dedicated credential/)
+  const installed = await apply(config, { environment: { ...other, [tokenEnv]: token } })
+  assert.ifError(installed.error)
+  assert.equal(mode(secret), 0o600)
+  assert.equal(readFileSync(secret, 'utf8'), token)
+  assert.match(installed.output, /log in up to 50 chats as agents\. Each can read fleet messages and message anyone in the fleet/)
+  const edited = structuredClone(config)
+  Object.assign(edited.hostedEvents.bindings.at(-1), { chatLogin: { maxAgents: 5 }, documentRead: true })
+  const mixed = structuredClone(edited)
+  mixed.hostedEvents.bindings[0].fleetRead = false
+  assert.throws(() => validateMacRoleConfigChange(config, mixed), /preserve all other settings/)
+  const moved = structuredClone(config)
+  moved.hostedEvents.bindings.at(-1).recipientId = 'fleet:other-connector'
+  assert.throws(() => validateMacRoleConfigChange(config, moved), /preserve all other settings/)
+  const changed = await apply(edited, { environment: other })
+  assert.ifError(changed.error)
+  assert.equal(readFileSync(secret, 'utf8'), token)
+  assert.deepEqual(YAML.parse(readFileSync(target.installed, 'utf8')), edited)
+  assert.match(changed.output, /up to 5 chats as agents\. Each can read documents and fleet messages/)
+  const removed = await apply(before, { environment: other })
+  assert.ifError(removed.error)
+  assert.equal(existsSync(secret), false)
+  for (const { output } of [installed, changed, removed]) assert.ok(!output.includes(token))
+})
+
 test('a boot dry run from a non-interactive shell renders the plist into the apply log and changes nothing', async t => {
   const { home, role, target, config, daemons, plist, directory, mac, calls, apply } = bootRole(t)
   const prior = [target.source, target.installed].map(path => readFileSync(path, 'utf8'))

@@ -20,6 +20,10 @@ export const hostedBindingOwner = binding => binding.claudeCloud ? `claude:${bin
   : binding.openaiCloud ? `openai:${binding.openaiCloud.owner}` : `binding:${binding.recipientId}`
 
 export const PAPER_ASSISTANT_TOKEN = 'TLDA_PAPER_ASSISTANT_TOKEN'
+export const CHAT_LOGIN_TOKEN = 'TLDA_CHAT_LOGIN_TOKEN'
+// Installed by the role apply as their own secret files, for the testing server
+// alone, and kept out of the processes it spawns.
+export const DEDICATED_HOSTED_TOKENS = [PAPER_ASSISTANT_TOKEN, CHAT_LOGIN_TOKEN]
 
 // Deployment-owned routes. Event content can never choose a hosted thread.
 export function validateHostedEventsConfig(config) {

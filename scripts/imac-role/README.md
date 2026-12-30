@@ -77,6 +77,14 @@ then checks the recipient, thread, paper map and chat scope returned by
 credential. An unsuccessful transition restores the prior configuration
 and credential together.
 
+### Chat login
+
+Add one `chatLogin` binding ([Hosted events](../../docs/hosted-events.md), "One
+agent per chat") to the testing configuration in isolation, with
+`tokenEnv: TLDA_CHAT_LOGIN_TOKEN` and that variable's value supplied the same way
+and in the same format. A later apply may change only its permissions and
+`maxAgents`, without the credential. Removing the binding removes the credential.
+
 Notification acknowledgment uses `broker.ackWait`. The retired `notifications`
 section is no longer accepted by the server configuration schema.
 
