@@ -197,13 +197,13 @@
    in OTHER threads — never counts, routine activity, names, or motion. */
 .conv-unread-dot {
   position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 7px;
-  height: 7px;
+  top: 1px;
+  right: 1px;
+  width: 8px;
+  height: 8px;
   border-radius: 999px;
   background: var(--conv-accent);
-  box-shadow: 0 0 0 1.5px var(--conv-surface);
+  box-shadow: 0 0 0 2px var(--conv-bg);
 }
 
 .conv-menu-wrap {
@@ -690,9 +690,9 @@ body.conv-chat-active #voice-hud {
 
 .fleet-chat-shape--conversational .conv-composer-capsule textarea {
   border: 0 !important;
-  padding: 6px 2px !important;
+  padding: 7px 2px 5px !important;
   font-size: 16px !important;
-  line-height: 1.45 !important;
+  line-height: 1.4 !important;
   min-height: 36px !important;
   max-height: 168px !important;
   field-sizing: content;

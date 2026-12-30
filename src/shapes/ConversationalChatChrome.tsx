@@ -111,8 +111,8 @@ export function ConversationalHeader({
           onClick={() => { setPickerOpen(v => !v); setMenuOpen(false) }}
         >
           <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
-            <line x1="3.5" y1="6.5" x2="14.5" y2="6.5" />
-            <line x1="3.5" y1="11.5" x2="10.5" y2="11.5" />
+            <line x1="3.5" y1="6.8" x2="14.5" y2="6.8" />
+            <line x1="3.5" y1="11.2" x2="10.2" y2="11.2" />
           </svg>
           {hasOtherUnread && (
             <span className="conv-unread-dot" data-conv-unread-dot="1" aria-hidden="true" />

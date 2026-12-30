@@ -8762,6 +8762,7 @@ function FleetChatInner({
                   })
                 }}
                 renderItem={(item) => item?._empty ? (
+                  (isConversational && !isImpossibleFilter && !emptyAfterFailedRead && emptyState?.status !== 'loading' && emptyState?.status !== 'limit') ? null : (
                   <div
                     style={{
                       padding: '20px 8px',
@@ -8779,6 +8780,7 @@ function FleetChatInner({
                       : emptyAfterFailedRead ? 'Could not load messages'
                       : filter.length > 0 ? 'No messages' : 'No filter set'}
                   </div>
+                  )
                 ) : item?._status ? (
                   isConversational ? null : (
                   <ThinkingStatus
