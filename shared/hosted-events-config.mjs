@@ -34,7 +34,7 @@ export function validateHostedEventsConfig(config) {
   if (!Array.isArray(config.bindings) || !config.bindings.length) throw new Error('hostedEvents.bindings must contain at least one explicit route')
   const recipients = new Set(), tokens = new Map(), threads = new Set(), conversations = new Set()
   for (const binding of config.bindings) {
-    exact(binding, ['recipientId', 'hostedThreadId', 'tokenEnv', 'documentRead', 'leanBuildProjects', 'fleetRead', 'fleetChat', 'claudeCloud', 'openaiCloud', 'paperAssistant'], 'binding')
+    exact(binding, ['recipientId', 'hostedThreadId', 'tokenEnv', 'documentRead', 'leanBuildProjects', 'fleetRead', 'fleetChat', 'claudeCloud', 'openaiCloud', 'paperAssistant', 'initializeClient'], 'binding')
     if ((binding.tokenEnv === PAPER_ASSISTANT_TOKEN) !== (binding.paperAssistant !== undefined)) {
       throw new Error(`hostedEvents paperAssistant and its dedicated ${PAPER_ASSISTANT_TOKEN} tokenEnv must be configured together`)
     }
@@ -55,6 +55,13 @@ export function validateHostedEventsConfig(config) {
     if (binding.leanBuildProjects !== undefined && (binding.documentRead !== true ||
         !Array.isArray(binding.leanBuildProjects) || !binding.leanBuildProjects.every(leanProjectName))) {
       throw new Error('hostedEvents leanBuildProjects requires documentRead and a list of exact project names')
+    }
+    // Opt-in for one client that still opens with `initialize` (claude.ai
+    // connectors). It carries no per-conversation selector, so it cannot be
+    // combined with a route that needs one.
+    if (binding.initializeClient !== undefined) {
+      if (typeof binding.initializeClient !== 'boolean') throw new Error('hostedEvents binding initializeClient must be a boolean')
+      if (binding.initializeClient && (binding.claudeCloud !== undefined || binding.openaiCloud !== undefined)) throw new Error('hostedEvents initializeClient requires a plain binding, without claudeCloud or openaiCloud')
     }
     if (binding.openaiCloud !== undefined) {
       exact(binding.openaiCloud, ['owner', 'sessionHash'], 'openaiCloud route')
