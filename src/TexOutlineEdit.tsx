@@ -330,6 +330,7 @@ export function TexOutlineEdit({
   reading = !!snapshot.readOnly,
   macros,
   canJump = false,
+  canExplicitJump,
   activeSourceLine = null,
   onJumpLine,
   onClose,
@@ -341,8 +342,9 @@ export function TexOutlineEdit({
   reading?: boolean
   macros?: KatexMacroMap
   canJump?: boolean
+  canExplicitJump?: boolean
   activeSourceLine?: number | null
-  onJumpLine?: (sourceLine: number) => void
+  onJumpLine?: (sourceLine: number, options?: { explicit?: boolean; alternate?: boolean }) => void
   onClose: () => void
 }) {
   const host = useRef<HTMLDivElement>(null)
@@ -355,14 +357,17 @@ export function TexOutlineEdit({
   readingRef.current = reading
   const canJumpRef = useRef(canJump)
   canJumpRef.current = canJump
+  const resolvedExplicitJump = canExplicitJump ?? Object.keys(snapshot.spans).length > 0
+  const canExplicitJumpRef = useRef(resolvedExplicitJump)
+  canExplicitJumpRef.current = resolvedExplicitJump
   const onJumpLineRef = useRef(onJumpLine)
   onJumpLineRef.current = onJumpLine
   const pointerDownRef = useRef<{ id: number; x: number; y: number } | null>(null)
   const useVim = useSyncExternalStore(subscribeVimMode, getVimMode)
   const markdownInline = /\.(q?md)$/i.test(snapshot.meta.file)
   const jumpableIds = useMemo(
-    () => (canJump ? new Set(Object.keys(snapshot.spans)) : undefined),
-    [canJump, snapshot.spans],
+    () => (canJump || resolvedExplicitJump ? new Set(Object.keys(snapshot.spans)) : undefined),
+    [canJump, resolvedExplicitJump, snapshot.spans],
   )
 
   useLayoutEffect(() => {
@@ -383,45 +388,69 @@ export function TexOutlineEdit({
         foldService.of((state, from) => state.field(foldIndex).get(from) ?? null),
         foldGutter({ openText: '▾', closedText: '▸' }),
         keymap.of(foldKeymap),
-        Prec.high(keymap.of([{
-          key: 'Enter',
-          run: v => {
-            if (!readingRef.current || !canJumpRef.current || !onJumpLineRef.current) return false
-            const lineNum = v.state.doc.lineAt(v.state.selection.main.head).number
-            const sourceLine = outlineRowSourceLine(snapshot, v.state.doc, lineNum)
-            if (sourceLine == null) return false
-            onJumpLineRef.current(sourceLine)
-            return true
+        Prec.high(keymap.of([
+          {
+            key: 'Mod-Enter',
+            run: v => {
+              if ((!canJumpRef.current && !canExplicitJumpRef.current) || !onJumpLineRef.current) return false
+              const lineNum = v.state.doc.lineAt(v.state.selection.main.head).number
+              const sourceLine = outlineRowSourceLine(snapshot, v.state.doc, lineNum)
+              if (sourceLine == null) return false
+              onJumpLineRef.current(sourceLine, { explicit: true })
+              return true
+            },
           },
-        }])),
+          {
+            key: 'Enter',
+            run: v => {
+              if (!readingRef.current || (!canJumpRef.current && !canExplicitJumpRef.current) || !onJumpLineRef.current) return false
+              const lineNum = v.state.doc.lineAt(v.state.selection.main.head).number
+              const sourceLine = outlineRowSourceLine(snapshot, v.state.doc, lineNum)
+              if (sourceLine == null) return false
+              onJumpLineRef.current(sourceLine, { explicit: false })
+              return true
+            },
+          },
+        ])),
         EditorView.domEventHandlers({
-          pointerdown(e) {
+          pointerdown(e, v) {
             const target = e.target as Element | null
             if (!e.isPrimary || e.button !== 0 || target?.closest('.cm-foldGutter, .cm-foldPlaceholder')) {
               pointerDownRef.current = null
               return false
             }
             pointerDownRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
+            if ((e.metaKey || e.ctrlKey) && target?.closest('.cm-line')) {
+              const pos = v.posAtCoords({ x: e.clientX, y: e.clientY })
+              if (pos != null && outlineRowSourceLine(snapshot, v.state.doc, v.state.doc.lineAt(pos).number) != null) {
+                e.preventDefault()
+                return true
+              }
+            }
             return false
           },
           pointerup(e, v) {
             const down = pointerDownRef.current
             pointerDownRef.current = null
             if (!down || down.id !== e.pointerId) return false
-            if (!canJumpRef.current || !onJumpLineRef.current) return false
-            if (!readingRef.current && !(e.metaKey || e.ctrlKey)) return false
+            const explicit = Boolean(e.metaKey || e.ctrlKey)
+            if (!onJumpLineRef.current) return false
+            if (explicit ? (!canJumpRef.current && !canExplicitJumpRef.current) : (!canJumpRef.current && !canExplicitJumpRef.current)) return false
+            if (!readingRef.current && !explicit) return false
             const target = e.target as Element | null
             if (target?.closest('.cm-foldGutter, .cm-foldPlaceholder')) return false
             if (!target?.closest('.cm-line')) return false
             if (Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 6) return false
-            const domSel = v.root instanceof Document ? v.root.getSelection() : window.getSelection()
-            if ((domSel && !domSel.isCollapsed) || !v.state.selection.main.empty) return false
+            if (!explicit) {
+              const domSel = v.root instanceof Document ? v.root.getSelection() : window.getSelection()
+              if ((domSel && !domSel.isCollapsed) || !v.state.selection.main.empty) return false
+            }
             const pos = v.posAtCoords({ x: e.clientX, y: e.clientY })
             if (pos == null) return false
             const sourceLine = outlineRowSourceLine(snapshot, v.state.doc, v.state.doc.lineAt(pos).number)
             if (sourceLine == null) return false
-            onJumpLineRef.current(sourceLine)
-            return false
+            onJumpLineRef.current(sourceLine, { explicit, alternate: Boolean(e.shiftKey) })
+            return explicit
           },
         }),
         hoverTooltip((v, pos) => {

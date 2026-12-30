@@ -83,10 +83,14 @@ function placeCursor(view: EditorView, target: SourceJump) {
   const column = target.column && target.column > 0 ? Math.min(target.column - 1, line.length) : 0
   const mark = target.highlightId ? reviewPosition(view.state, target.highlightId) : undefined
   const anchor = mark ?? (line.from + (target.highlightId ? 0 : column))
-  // Linked review scrolls without taking focus or moving the insertion point.
+  // Linked review / column follow scrolls without taking focus or moving the insertion point.
   view.dispatch({
     ...(target.linked ? {} : { selection: { anchor } }),
-    effects: [reviewTarget.of(target.highlightId), EditorView.scrollIntoView(anchor, { y: 'center' })],
+    effects: [
+      reviewTarget.of(target.highlightId),
+      ...(target.linked ? [setPointedBlock.of({ from: line.number, to: line.number })] : []),
+      EditorView.scrollIntoView(anchor, { y: 'center' }),
+    ],
   })
   if (!target.linked) view.focus()
 }
@@ -304,6 +308,12 @@ import { frameFromHudPresence } from '../wm/fleet-interaction-frame'
 import { FleetPanelButtonGroup } from './FleetPanelChrome'
 import { isTwoMarginLayoutShape } from './fleet-layout-plan'
 import { createFleetShape, FLEET_TOOL_DIMS, isMyFleetShape, placeFleetShapeAtScreenPoint, selectFleetShapeForLayout } from './fleet-utils'
+import {
+  clearSettledEditorCursor,
+  notifyColumnSyncEditorStateChanged,
+  publishSettledEditorCursor,
+  registerColumnSyncEditor,
+} from '../columns/columnEditorSync'
 import './fleet-chat.css'
 
 export type QmdEditorFace = 'raw' | 'outline' | 'preview'
@@ -1773,6 +1783,39 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     }
   }, [])
 
+  const isCurrentBufferDirtyOrBusy = useCallback(() => {
+    const curFile = normalizeFile(fileRef.current)
+    const curStatus = statusRef.current
+    const conflicted = conflictFilesRef.current.includes(curFile)
+      || Boolean(heldConflictFile && normalizeFile(heldConflictFile) === curFile)
+    const pendingBuild = statusTextRef.current === 'Synced; build queued'
+    const dirty = curStatus === 'dirty' || curStatus === 'syncing' || curStatus === 'error'
+      || Boolean(sourceConnectionNotice)
+      || Boolean(writeTimerRef.current)
+    return { dirty, status: curStatus, conflicted, pendingBuild }
+  }, [heldConflictFile, sourceConnectionNotice])
+
+  const publishCursorToColumnSync = useCallback((view: EditorView | null, bumpTimestamp = true) => {
+    const projectName = doc?.projectName
+    const curFile = normalizeFile(fileRef.current)
+    if (!view || !projectName || !curFile) return
+    const head = view.state.selection.main.head
+    const docLine = view.state.doc.lineAt(Math.max(0, Math.min(head, view.state.doc.length)))
+    const guard = isCurrentBufferDirtyOrBusy()
+    publishSettledEditorCursor({
+      editorId: shape.id,
+      projectName,
+      file: curFile,
+      line: docLine.number,
+      lineText: docLine.text,
+      revision: loadedSourceRevisionRef.current,
+      historical: Boolean(activeDocumentVersion && !activeDocumentVersion.writable),
+      dirty: Boolean(guard.dirty || guard.conflicted || guard.pendingBuild),
+      hasFocus: Boolean(view.hasFocus),
+      bumpTimestamp,
+    })
+  }, [doc?.projectName, shape.id, activeDocumentVersion, isCurrentBufferDirtyOrBusy])
+
   const jumpToSource = useCallback((target: SourceJump) => {
     const targetFile = normalizeFile(target.file)
     const view = cmViewRef.current
@@ -1780,11 +1823,22 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     if (view && targetFile === normalizeFile(file)) {
       pendingJumpRef.current = null
       placeCursor(view, target)
+      if (!target.linked) publishCursorToColumnSync(view)
+      return
+    }
+    const guard = isCurrentBufferDirtyOrBusy()
+    if (
+      target.linked
+      || guard.dirty
+      || guard.conflicted
+      || guard.pendingBuild
+      || (activeDocumentVersion && !activeDocumentVersion.writable)
+    ) {
       return
     }
     pendingJumpRef.current = { ...target, file: targetFile }
     setFile(targetFile)
-  }, [file, activeDocumentVersion])
+  }, [file, activeDocumentVersion, isCurrentBufferDirtyOrBusy, publishCursorToColumnSync])
 
   const followMarks = review && (!activeDocumentVersion || activeDocumentVersion.writable) && !settingsOpen
   useEffect(() => registerBrowserSourceEditor({
@@ -1824,6 +1878,34 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     if (status === 'synced') linkedReview.current?.retry()
     if (status === 'error') linkedReview.current?.cancel()
   }, [status])
+
+  useEffect(() => {
+    const unregister = registerColumnSyncEditor({
+      editorId: shape.id,
+      projectName: () => doc?.projectName || null,
+      currentFile: () => normalizeFile(fileRef.current) || null,
+      onScreen: () => {
+        const el = containerRef.current
+        if (!el || !el.getClientRects().length) return false
+        const rect = el.getBoundingClientRect()
+        return rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight
+          && getComputedStyle(el).visibility !== 'hidden'
+      },
+      hasFocus: () => Boolean(cmViewRef.current?.hasFocus || secondaryCmViewRef.current?.hasFocus),
+      isHistorical: () => Boolean(activeDocumentVersion && !activeDocumentVersion.writable),
+      draftGuard: () => isCurrentBufferDirtyOrBusy(),
+      jump: jumpToSource,
+    })
+    return () => {
+      clearSettledEditorCursor(shape.id)
+      unregister()
+    }
+  }, [shape.id, doc?.projectName, activeDocumentVersion, isCurrentBufferDirtyOrBusy, jumpToSource])
+
+  useEffect(() => {
+    notifyColumnSyncEditorStateChanged()
+    if (cmViewRef.current) publishCursorToColumnSync(cmViewRef.current, false)
+  }, [status, statusText, file, conflictFiles, heldConflictFile, sourceConnectionNotice, activeDocumentVersion, publishCursorToColumnSync])
 
   useEffect(() => {
     const measure = () => {
@@ -2759,6 +2841,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 	                    if (outline) {
 	                      setOutlineSelection(selectionOutlineSpan(view.state, fileRef.current))
 	                      setOutlineExtractError('')
+	                      publishCursorToColumnSync(view)
 	                    }
 	                  }
 	                  if (typeof requestIdleCallback === 'function') requestIdleCallback(read, { timeout: AFTER_INPUT_IDLE_TIMEOUT_MS })
@@ -2837,7 +2920,10 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           runEditorUndoRedo(view, key === 'y' || event.shiftKey)
         }
         view.dom.addEventListener('keydown', handleNativeKeydown, { capture: true })
-        const handleVoiceFocus = () => activateVoiceEditor(view)
+        const handleVoiceFocus = () => {
+          activateVoiceEditor(view)
+          publishCursorToColumnSync(view, false)
+        }
         view.dom.addEventListener('focusin', handleVoiceFocus)
         // Write boundary: clicking out commits. `focusout` fires for moves
         // within the editor too, so only commit once focus has actually left.
@@ -2845,6 +2931,9 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           const next = event.relatedTarget as Node | null
           if (next && view.dom.contains(next)) return
           if (saveTriggerRef.current !== 'manual') flushWriteRef.current?.()
+          requestAnimationFrame(() => {
+            if (cmViewRef.current === view) publishCursorToColumnSync(view, false)
+          })
         }
         view.dom.addEventListener('focusout', handleWriteOnBlur)
 	        cmKeydownCleanupRef.current = () => {
@@ -2886,6 +2975,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 	        if (pendingJump && normalizeFile(pendingJump.file) === normalizeFile(file)) {
 	          pendingJumpRef.current = null
 	          placeCursor(view, pendingJump)
+	          if (!pendingJump.linked) publishCursorToColumnSync(view)
 	          return
 	        }
 	        // Same gate as the follow effect: a Quarto (html-page) anchor scrolls
@@ -2894,6 +2984,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 	        // place.
 	        if (!shouldScrollEditorForAnchor(trackedAnchor)) {
 	          clearCursorLaser()
+	          publishCursorToColumnSync(view)
 	          return
 	        }
 	        try {
@@ -2904,6 +2995,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 	            effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
 	          })
 	          updateCursorLaserFromView(view)
+	          publishCursorToColumnSync(view)
 	        } catch {
 	          clearCursorLaser()
 	        }
