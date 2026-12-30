@@ -1106,6 +1106,116 @@ export function renderChatLine(m, ctx) {
   return line
 }
 
+/**
+ * Dedicated clean HTML renderer for Conversational mode.
+ * Renders only calm conversation prose, user prompt bubbles, inline media, and
+ * explicit human-input / blocking-failure notices — never Working-mode chrome
+ * (timestamps, sender/recipient arrows, receipts, terminal marks, source chips,
+ * amend steppers, lifecycle boxes, build cards, gap dividers, or age fading).
+ */
+export function renderConversationalChatLine(m, ctx) {
+  if (!isChatEventVisible(m, ctx.viewerIsHuman)) return ''
+  const { agentLabel, isHumanId, renderMarkdown } = ctx
+  if (m._timerTaskId || m._chatBreak || m._retracted) return ''
+
+  const recipients = recipientIds(m)
+
+  // Explicit request for human approval on a plan
+  if (m._evType === 'plan_approval' || m.type === 'plan_approval') {
+    const agentId = esc(m._agentId || m.from || '')
+    const planText = (m._planText || m.text || '').trim()
+    const bodyHtml = planText ? renderMarkdown(esc(planText.slice(-1200))) : ''
+    const resp = m._planResponse || ''
+    const actionsHtml = resp
+      ? `<div class="conv-notice-status">${esc(resp)}</div>`
+      : `<div class="conv-notice-actions"><button type="button" class="plan-approve-btn conv-notice-btn" data-agent-id="${agentId}">Approve</button><button type="button" class="plan-reject-btn conv-notice-btn is-subtle" data-agent-id="${agentId}">Decline</button></div>`
+    return `<div class="conv-msg conv-notice" data-agent-id="${agentId}" data-msg-id="${esc(String(m._dbId || ''))}"><div class="conv-notice-title">Ready to proceed</div>${bodyHtml ? `<div class="conv-msg-body message-body">${bodyHtml}</div>` : ''}${actionsHtml}</div>`
+  }
+
+  // Explicit permission / terminal attention request
+  if (m._evType === 'terminal_attention') {
+    if (m._reviewedAction) return renderReviewedAction(m, esc, '', ctx.viewerIsHuman)
+    const reason = esc(m._reason || 'Needs input')
+    const isPermission = (m._reason || '').includes('permission')
+    const promptResponse = m._promptResponse || ''
+    const evId = esc(String(m._dbId || ''))
+    const snippet = m._snippet ? `<pre class="conv-notice-code">${esc(m._snippet)}</pre>` : ''
+    const actionsHtml = isPermission
+      ? promptResponse === 'approved'
+        ? `<div class="conv-notice-status">Approved</div>`
+        : promptResponse === 'rejected'
+          ? `<div class="conv-notice-status">Denied</div>`
+          : `<div class="conv-notice-actions"><button type="button" class="lc-approve-btn conv-notice-btn" data-agent-id="${esc(m.from)}" data-event-id="${evId}">Allow</button><button type="button" class="lc-deny-btn conv-notice-btn is-subtle" data-agent-id="${esc(m.from)}" data-event-id="${evId}">Deny</button></div>`
+      : ''
+    return `<div class="conv-msg conv-notice" data-msg-id="${evId}"><div class="conv-notice-title">${reason}</div>${snippet}${actionsHtml}</div>`
+  }
+
+  // Blocking session termination notice
+  if (m.type === 'kill-session') {
+    const targetId = recipients[0] || m.from || ''
+    const targetName = targetId ? agentLabel(targetId) : ''
+    const label = targetName ? `Session stopped (${targetName})` : 'Session stopped'
+    return `<div class="conv-msg conv-notice" data-msg-id="${esc(String(m._dbId || ''))}"><div class="conv-notice-title">${esc(label)}</div></div>`
+  }
+
+  // Blocking system notice (failures only reach here via classifyConversationalEvent)
+  if (m._evType === 'system_notice') {
+    const text = String(m.text || '').trim()
+    if (!text) return ''
+    return `<div class="conv-msg conv-notice" data-msg-id="${esc(String(m._dbId || ''))}"><div class="conv-notice-title">${esc(text)}</div></div>`
+  }
+
+  // Skip terminal injection noise
+  const terminalRow = m._evType === 'terminal_user' || m._evType === 'terminal_assistant'
+  if (terminalRow && isFullyMarked(m.text || '')) return ''
+  if (terminalRow && /^(You were away as [^\n]*\n+)?📬/.test(m.text || '')) return ''
+  if ((m.text || '').startsWith('<channel')) return ''
+  if ((m.text || '').includes('[Request interrupted by user')) return ''
+
+  let rawText = String(m.text || m._summary || m._description || '')
+  rawText = rawText.replace(/<task-notification[^>]*>[\s\S]*?<\/task-notification>/g, '').trim()
+  rawText = rawText.replace(/\n?\n?\[[\w-]+\] [\s\S]+?\(from .+?\)/g, '').trim()
+  if (!rawText && !(m._inlineAttachments && m._inlineAttachments.length)) return ''
+
+  const processedText = resolveMarkdownImages(rawText, m._inlineAttachments)
+  const renderSegment = (segment) => linkifyCodeUrls(renderMarkdown(esc(segment)))
+  const parsedCompare = !m._raw ? parseCompareMessage(processedText, m.metadata?.compare || null) : null
+  const compareLiveStatus = parsedCompare ? resolveCompareCardStatus(parsedCompare, ctx?.editsSummary || null) : null
+  let displayText = m._raw
+    ? esc(processedText)
+    : parsedCompare
+      ? renderCompareCard(parsedCompare, { esc, renderSegment, liveStatus: compareLiveStatus })
+      : renderSegment(processedText)
+
+  let renderedPendingPlaceholder = false
+  displayText = displayText.replace(/\{\{att:(\d+)\}\}/g, (_, idx) => {
+    const rendered = attachmentTokenHtml(m, m._inlineAttachments, idx)
+    renderedPendingPlaceholder ||= rendered.pending
+    return rendered.html
+  })
+  displayText += pendingAttachmentFootnoteHtml(renderedPendingPlaceholder)
+  displayText = bindLeanLineReferences(displayText, m._dbId)
+
+  const isFromUser = isHumanId(m.from)
+  const marksAttr = Array.isArray(m.metadata?.chat_marks) && m.metadata.chat_marks.length > 0
+    ? ` data-chat-marks="${esc(JSON.stringify(m.metadata.chat_marks))}"`
+    : ''
+  const sourceTemplate = m.text ? `<template class="message-md-source">${esc(m.text)}</template>` : ''
+  const bodyHtml = `<div class="conv-msg-body message-body"${marksAttr}>${sourceTemplate}${displayText}</div>`
+
+  if (m._failed) {
+    const tempId = esc(m._tempId || '')
+    return `<div class="conv-msg conv-msg--user from-user is-failed" data-sender-human="true" data-msg-from="${esc(m.from || '')}" data-msg-id="${esc(String(m._dbId || ''))}" data-failed-tempid="${tempId}">${bodyHtml}<div class="conv-msg-failed"><span>Not sent</span><button type="button" class="chat-resend-btn conv-inline-retry" data-resend-to="${esc(recipients.join('|'))}" data-resend-text="${esc(m.text || '')}" data-resend-tempid="${tempId}">Retry</button><button type="button" class="chat-dismiss-failed-btn conv-inline-dismiss" data-dismiss-tempid="${tempId}" aria-label="Dismiss">&times;</button></div></div>`
+  }
+
+  if (isFromUser) {
+    const pendingCls = (m._queued || m._voicemail) ? ' is-pending' : ''
+    return `<div class="conv-msg conv-msg--user from-user${pendingCls}" data-sender-human="true" data-msg-from="${esc(m.from || '')}" data-msg-id="${esc(String(m._dbId || ''))}">${bodyHtml}</div>`
+  }
+
+  return `<div class="conv-msg conv-msg--assistant" data-msg-from="${esc(m.from || '')}" data-msg-id="${esc(String(m._dbId || ''))}">${bodyHtml}</div>`
+}
+
 function normalizeTaskToolCall(toolName, rawInput) {
   let raw = String(toolName || '')
   let input = rawInput

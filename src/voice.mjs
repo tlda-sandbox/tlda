@@ -2331,11 +2331,17 @@ export function getVoiceIndicatorState() {
 export function getVoiceStatusSnapshot() {
   const micWarning = voiceMicWarningState()
   const reason = voiceReasonShort()
+  const track = deepgramMicTrack(_deepgramStream)
+  const micOpen = _backend !== 'deepgram'
+    ? Boolean(_recording)
+    : Boolean(_deepgramStream && track && track.readyState === 'live')
   return {
     recording: _recording,
     backend: _backend,
     statusWord: voiceStatusLabel(),
     reason: reason || null,
+    hardFailure: _deepgramHardFailure || null,
+    micOpen,
     micWarning: micWarning ? { ...micWarning } : null,
     level: _micLevel,
     audible: _micAudible,
@@ -5514,6 +5520,7 @@ async function replaceDeepgramMicStream({ suppressPlayback = preferredSuppressPl
 async function startDeepgramMic() {
   if (_deepgramStream || !_recording || _micPausedForBackground) return
 
+  _deepgramHardFailure = null
   const requestedInput = _sessionVoiceInput
   const requestedSuppress = preferredSuppressPlayback()
   const micAttempt = ++_deepgramMicAttempt
@@ -6600,6 +6607,8 @@ export const __test = {
   setLastMicFrameTime(ts) { _lastMicFrameTime = ts },
   setRecognizerStatus(status) { _deepgramRecognizerStatus = status },
   setHealthLabel(label) { _voiceHealthLabel = label },
+  setHardFailure(label) { _deepgramHardFailure = label || null },
+  statusSnapshot() { return getVoiceStatusSnapshot() },
   runLivenessWatchdog() { runVoiceLivenessWatchdog() },
   workletMessage(data) { _deepgramWorklet?.port?.onmessage?.({ data }) },
   healthLabel(now) { return deepgramHealthLabel(now) },

@@ -288,15 +288,17 @@ function parseEventMeta(event: any): Record<string, any> | null {
   return null
 }
 
-function eventIsFailure(event: any, meta: Record<string, any> | null): boolean {
+function eventIsBlockingFailure(event: any, meta: Record<string, any> | null): boolean {
   if (!event) return false
+  const type = String(event?.type || event?.event_type || '')
+  // Routine failed tool calls (e.g. grep exit 1 or missing CLI) belong in Details,
+  // not dumped as Working-mode terminal boxes into the main conversation stream.
+  if (type === 'activity' || event._activity) return false
   if (event._failed || event._error || event.error) return true
-  const status = String(meta?.status || event._toolStatus || '').toLowerCase()
-  if (status === 'error' || status === 'failed') return true
-  if (meta?.result?.error || event._toolResult?.error || meta?.buildFailed) return true
+  if (type === 'kill-session') return true
   const text = String(event.text || event.message || '').toLowerCase()
-  if (event.type === 'kill-session') return true
   if (event._evType === 'system_notice' && /(failed|error|unreachable|crashed|dead|refused)/i.test(text)) return true
+  if (meta?.fatal || meta?.blocked) return true
   return false
 }
 
@@ -309,13 +311,15 @@ function eventIsInputRequest(event: any, meta: Record<string, any> | null): bool
 
 /**
  * Partition events in Conversational presentation:
- * - `'primary'`: human/agent chat turns, report/task_done completions, failures,
- *   and requests for user input — strictly belonging to the active conversation.
- * - `'detail'`: incidental progress, tool calls (`activity`), timers, interrupts,
- *   and terminal cards for this agent — hidden from the main transcript by default
- *   and inspectable on demand via the quiet `Details` disclosure.
- * - `'unrelated'`: traffic from other agents in a busy fleet not participating in
- *   this conversation.
+ * - `'primary'`: direct human ↔ active-agent chat turns, explicit requests for
+ *   human input (`plan_approval`, `terminal_attention`), and real blocking
+ *   failures (`_failed` send, `kill-session`).
+ * - `'detail'`: incidental progress, tool calls (`activity`, including routine
+ *   tool errors), delegations, reports/task_done cards, build notices, timers,
+ *   interrupts, and terminal cards for this agent — hidden from the main stream
+ *   by default and inspectable on demand via the quiet inline `Details` toggle.
+ * - `'unrelated'`: ambient agent-to-agent chatter not involving the human, and
+ *   traffic from other agents in a busy fleet not participating in this thread.
  */
 export function classifyConversationalEvent(
   event: any,
@@ -324,35 +328,163 @@ export function classifyConversationalEvent(
 ): ConversationalEventBucket {
   if (!event) return 'detail'
   const type = String(event.type || event.event_type || '')
+  const evType = String(event._evType || '')
   const meta = parseEventMeta(event)
   const from = String(event.from || event.from_id || '')
   const to = String(event.to || event.to_id || '')
+  const addressed: string[] = Array.isArray(event.addressed_to)
+    ? event.addressed_to.map(String)
+    : Array.isArray(meta?.addressed_to)
+      ? meta.addressed_to.map(String)
+      : []
   const recipients: string[] = Array.isArray(event.recipients) ? event.recipients.map(String) : []
-  const owner = String(event.agent || event.agent_id || '')
+  const targets = addressed.length > 0 ? addressed : [...recipients, ...(to ? [to] : [])]
+  const owner = String(event.agent || event.agent_id || event._agent || event._agentId || '')
 
+  const isBuildCard = meta?.type === 'build_result' || from === 'fleet:tlda'
   const isSystem = !from || from === 'system' || from === 'fleet:tlda'
+
+  const participants = [from, owner, ...targets].filter(Boolean)
+  const touchesActiveAgent = !activeParticipantIds || activeParticipantIds.size === 0
+    ? true
+    : participants.some(id => activeParticipantIds.has(id))
+  const touchesHumanOnly = Boolean(humanId && participants.length > 0 && participants.every(id => id === humanId))
+
+  if (isBuildCard) {
+    return touchesActiveAgent ? 'detail' : 'unrelated'
+  }
+
   if (activeParticipantIds && activeParticipantIds.size > 0 && !isSystem) {
-    const participants = [from, to, owner, ...recipients].filter(Boolean)
-    const touchesActiveAgent = participants.some(id => activeParticipantIds.has(id))
-    const touchesHumanOnly = humanId && participants.length > 0 && participants.every(id => id === humanId)
     if (!touchesActiveAgent && !touchesHumanOnly) {
       return 'unrelated'
     }
   }
 
   if (eventIsInputRequest(event, meta)) return 'primary'
-  if (eventIsFailure(event, meta)) return 'primary'
+  if (eventIsBlockingFailure(event, meta)) return 'primary'
 
-  if (type === 'chat' || type === 'report' || type === 'task_done' || type === 'delegate') {
-    if (event._evType === 'system_notice' && !eventIsFailure(event, meta)) return 'detail'
-    return 'primary'
-  }
-
-  if (type === 'activity' || type === 'timer' || type === 'interrupt' || type === 'terminal_card') {
+  // Task delegation is bookkeeping; keep it under Details.
+  if (type === 'delegate' || evType === 'delegate') {
     return 'detail'
   }
 
+  // Reports and task completions: when an agent's actual answer to the human
+  // arrives as a report/task_done with substantive prose, keep it in the main
+  // conversation as plain prose. Fold bookkeeping receipts or peer-addressed
+  // reports into Details (or unrelated when between other agents).
+  if (
+    type === 'report' || evType === 'report'
+    || type === 'task_done' || evType === 'task_done'
+  ) {
+    const hasExplicitTargets = targets.length > 0
+    const addressedToHuman = !humanId
+      ? true
+      : (targets.includes(humanId) || recipients.includes(humanId) || to === humanId || !hasExplicitTargets)
+    const body = String(event.text || event._summary || '').trim()
+    const substantiveProse = body.length >= 24 && !/^(done|completed|finished|ok|acknowledged|received|queued)\.?$/i.test(body)
+    if (addressedToHuman && substantiveProse) {
+      return 'primary'
+    }
+    return addressedToHuman ? 'detail' : 'unrelated'
+  }
+
+  if (type === 'activity' || event._activity || type === 'timer' || type === 'interrupt' || type === 'terminal_card') {
+    return 'detail'
+  }
+
+  if (type === 'chat') {
+    if (evType === 'system_notice') return 'detail'
+    // In a real busy fleet, an agent (e.g. a lead/coordinator) chats constantly
+    // with peer agents. Only turns involving the human belong in the human's
+    // conversational stream; peer-to-peer ambient chatter stays out.
+    if (humanId) {
+      const fromHuman = from === humanId
+      const toHuman = targets.includes(humanId) || recipients.includes(humanId) || to === humanId
+      if (!fromHuman && !toHuman) {
+        return 'unrelated'
+      }
+    }
+    return 'primary'
+  }
+
   return 'detail'
+}
+
+/**
+ * Resolve the single continuous edge-to-edge background color for Conversational
+ * mode so `html`, `body`, `<meta name="theme-color">`, the conversation surface,
+ * and the below-the-fold scroll area stay seamless with zero color seams.
+ */
+export function resolveConversationalSurfaceBg(
+  family: string | null | undefined,
+  isDark: boolean,
+): string {
+  const f = String(family || '').trim().toLowerCase()
+  if (isDark) {
+    if (f === 'warm') return '#1b191c'
+    if (f === 'fog') return '#192024'
+    if (f === 'power') return '#0a0a0c'
+    return '#17181c'
+  }
+  if (f === 'warm') return '#faf7f2'
+  if (f === 'fog') return '#f3f7f8'
+  return '#ffffff'
+}
+
+/**
+ * Resolve raw `fleet:<id>` agent IDs in conversational HTML to plain readable
+ * agent names without adding Working-mode rainbow colors or `.ref-chip` boxes.
+ */
+export function resolveConversationalPlainReferences(
+  html: string,
+  agents: ReadonlyArray<{ id?: string | null; friendly_name?: string | null; name?: string | null }>,
+): string {
+  if (!html || !html.includes('fleet:')) return html
+  const byId = new Map<string, string>()
+  for (const agent of agents || []) {
+    const id = String(agent?.id || '').trim()
+    const label = String(agent?.friendly_name || agent?.name || '').trim()
+    if (id && label) byId.set(id, label)
+  }
+  if (byId.size === 0) return html
+  const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const replaceIds = (text: string) => text.replace(/\bfleet:[a-z0-9][a-z0-9_-]*/gi, (match) => {
+    const found = byId.get(match)
+    return found ? escapeHtml(found) : match
+  })
+  const parts = String(html).match(/<[^>]*>|[^<]+/g) || []
+  const out: string[] = []
+  let pre = 0
+  let skip = 0
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]
+    if (part.startsWith('<')) {
+      if (/^<pre\b/i.test(part)) pre++
+      else if (/^<\/pre>/i.test(part)) pre = Math.max(0, pre - 1)
+      if (skip > 0) {
+        if (/^<(a|template|span)\b/i.test(part)) skip++
+        else if (/^<\/(a|template|span)>/i.test(part)) skip--
+      } else if (/^<(a|template)\b/i.test(part) || /^<span\b[^>]*class="[^"]*\bkatex\b/i.test(part)) {
+        skip = 1
+      } else if (pre === 0 && /^<code>$/i.test(part) && parts[i + 2] && /^<\/code>$/i.test(parts[i + 2]) && !parts[i + 1].startsWith('<')) {
+        const inner = parts[i + 1].trim()
+        const resolved = byId.get(inner)
+        if (resolved) {
+          out.push(escapeHtml(resolved))
+          i += 2
+          continue
+        }
+      }
+      out.push(part)
+      continue
+    }
+    out.push(pre === 0 && skip === 0 ? replaceIds(part) : part)
+  }
+  return out.join('')
+}
+
+export function conversationalEventKey(event: any, fallbackIndex = 0): string {
+  return String(event?._dbId || event?._tempId || `${event?.timestamp || fallbackIndex}:${event?.from || ''}:${fallbackIndex}`)
 }
 
 export function partitionConversationalEvents<T>(
@@ -360,16 +492,67 @@ export function partitionConversationalEvents<T>(
   activeParticipantIds: ReadonlySet<string> | null,
   humanId?: string | null,
 ): { primary: T[]; details: T[]; unrelatedCount: number } {
+  const { primary, details, unrelatedCount } = partitionConversationalTurns(events, activeParticipantIds, humanId)
+  return { primary, details, unrelatedCount }
+}
+
+/**
+ * Partition conversational events and attach each run of folded detail steps
+ * directly to the turn they belong to in the chat history (keyed by primary
+ * event object identity, never bolted onto the top of the composer as a footer).
+ */
+export function partitionConversationalTurns<T>(
+  events: readonly T[],
+  activeParticipantIds: ReadonlySet<string> | null,
+  humanId?: string | null,
+): {
+  primary: T[]
+  detailsByTurn: Map<T, T[]>
+  trailingDetails: T[]
+  details: T[]
+  unrelatedCount: number
+} {
   const primary: T[] = []
   const details: T[] = []
+  const detailsByTurn = new Map<T, T[]>()
+  let pendingDetails: T[] = []
+  let lastPrimaryEvent: T | null = null
   let unrelatedCount = 0
-  for (const event of events) {
+
+  for (let i = 0; i < events.length; i++) {
+    const event = events[i]
     const bucket = classifyConversationalEvent(event, activeParticipantIds, humanId)
-    if (bucket === 'primary') primary.push(event)
-    else if (bucket === 'detail') details.push(event)
-    else unrelatedCount += 1
+    if (bucket === 'unrelated') {
+      unrelatedCount += 1
+      continue
+    }
+    if (bucket === 'detail') {
+      details.push(event)
+      pendingDetails.push(event)
+      continue
+    }
+    primary.push(event)
+    const from = String((event as any)?.from || (event as any)?.from_id || '')
+    const isFromHuman = Boolean(humanId && from === humanId)
+    if (pendingDetails.length > 0) {
+      if (!isFromHuman) {
+        detailsByTurn.set(event, pendingDetails)
+      } else if (lastPrimaryEvent) {
+        const existing = detailsByTurn.get(lastPrimaryEvent)
+        detailsByTurn.set(lastPrimaryEvent, existing ? [...existing, ...pendingDetails] : pendingDetails)
+      }
+      pendingDetails = []
+    }
+    lastPrimaryEvent = event
   }
-  return { primary, details, unrelatedCount }
+
+  return {
+    primary,
+    detailsByTurn,
+    trailingDetails: pendingDetails,
+    details,
+    unrelatedCount,
+  }
 }
 
 /**

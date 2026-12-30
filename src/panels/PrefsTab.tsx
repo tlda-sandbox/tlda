@@ -416,16 +416,20 @@ export function PrefsTab({
   identityContent,
   accountAdditions,
   showEmergencyDump = true,
+  startCollapsed = false,
 }: {
   query?: string
   identityContent: () => ReactNode
   accountAdditions?: ReactNode
   showEmergencyDump?: boolean
+  startCollapsed?: boolean
 }) {
   const editor = useContext(EditorContext)
   const identity = useFleetIdentity()
   const scrollRef = useRef<HTMLDivElement>(null)
   const [prefs, setPrefs] = useState(readAll)
+  const [localOpenSections, setLocalOpenSections] = useState<string[]>([])
+  const activeOpenSections = startCollapsed ? localOpenSections : prefs.openSections
   const [scheme, setSchemeState] = useState<ColorScheme>(getStoredScheme)
   const [family, setFamilyState] = useState<ThemeFamily>(getStoredFamily)
   const [advancedScope, setAdvancedScope] = useState<string>(GLOBAL_READABILITY_PROFILE_KEY)
@@ -434,7 +438,7 @@ export function PrefsTab({
   // Labels are told apart against every name; this updates when a name does.
   const agents = useFleetChatAgents()
   const { backends: voiceBackends, status: voiceBackendsStatus } = useVoiceBackends(
-    prefs.openSections.includes('voice') || Boolean(query.trim()),
+    activeOpenSections.includes('voice') || Boolean(query.trim()),
   )
 
   useEffect(() => {
@@ -500,12 +504,16 @@ export function PrefsTab({
   }, [])
 
   const toggleSection = useCallback((id: PrefsSectionId) => {
+    if (startCollapsed) {
+      setLocalOpenSections(prev => prev.includes(id) ? prev.filter(s => s !== id) : [...prev, id])
+      return
+    }
     const isOpen = prefs.openSections.includes(id)
     const next = isOpen
       ? prefs.openSections.filter(sectionId => sectionId !== id)
       : [...prefs.openSections, id]
     setPref('prefs-open-sections', next)
-  }, [prefs.openSections])
+  }, [prefs.openSections, startCollapsed])
 
   const selectedVoiceBackend = voiceBackendsStatus !== 'ready' || voiceBackends.some(b => b.value === prefs.voiceBackend)
     ? prefs.voiceBackend
@@ -562,7 +570,7 @@ export function PrefsTab({
   const sectionVisible = (id: PrefsSectionId) =>
     searchTerms.every(term => `${PREFS_SEARCH_TEXT[id]} ${ADVANCED_SEARCH_TEXT[id as PrefsAdvancedId] || ''}`.includes(term))
   const sectionOpen = (id: PrefsSectionId) =>
-    Boolean(normalizedQuery) || prefs.openSections.includes(id)
+    Boolean(normalizedQuery) || activeOpenSections.includes(id)
   const advancedOpen = (id: PrefsAdvancedId) =>
     searchTerms.some(term => ADVANCED_SEARCH_TEXT[id].includes(term))
 
