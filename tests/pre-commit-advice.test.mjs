@@ -43,3 +43,11 @@ test('a guidance edit warns and commits on a branch while direct commits to main
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /direct commit to main is blocked/)
 })
+
+test('a new swallowed exception gets a visible warning without stopping a branch commit', t => {
+  const { run, stage } = checkout(t)
+  stage('sample.mjs', ['try { risky() } catch {', '}', ''].join('\n'))
+  const result = run('commit', '-m', 'example')
+  assert.match(result.stderr, /catch/i)
+  assert.match(run('show', 'HEAD:sample.mjs').stdout, /risky/)
+})

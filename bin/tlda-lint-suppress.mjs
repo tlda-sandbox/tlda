@@ -8,7 +8,7 @@
 //   tlda-lint-suppress --diff -     # lint diff piped on stdin
 //
 // Without --block: advisory — findings print to stderr, exit 0. With --block
-// (the pre-commit gate): still prints everything, but exits 1 when the diff adds
+// explicitly requested, still prints everything, but exits 1 when the diff adds
 // a BLOCKING_PATTERNS hit (error-swallowing catch / bare except: pass). Net-new
 // only — the lint is diff-scoped, so legacy hits stay advisory and a reason
 // comment exempts a deliberate swallow.
