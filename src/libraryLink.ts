@@ -109,14 +109,19 @@ export function openLibraryLink(href: string): boolean {
 }
 
 let openedLibraryFromLocation = false
-/** On initial `/?project=...&library=...[#id]` load, wait briefly for editor mount and open Library. */
+/** On initial `/?project=...&library=...[#id]` load, wait briefly for HUD/camera mount and open Library. */
 export async function openLibraryFromLocation() {
   const target = libraryLinkTarget(window.location.href, window.location.href)
   if (!target || openedLibraryFromLocation) return
   openedLibraryFromLocation = true
   const started = Date.now()
   while (Date.now() - started < 10_000) {
-    if (getHudEditor() || getMainEditor()) {
+    if (getHudEditor()) {
+      openLibrary(target)
+      return
+    }
+    const cameraRestored = Boolean((window as Window & { __tldaCameraRestoredAt?: number }).__tldaCameraRestoredAt)
+    if (getMainEditor() && (cameraRestored || Date.now() - started > 2_000)) {
       openLibrary(target)
       return
     }
