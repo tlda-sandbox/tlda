@@ -75,6 +75,7 @@ import {
   isConversationalTrialEnabled,
   resolveChatPresentation,
   resolveConversationalSurfaceBg,
+  resolveConversationalViewportMetrics,
   setChatPresentationOverride,
   subscribeChatPresentation,
   subscribeConversationalTrial,
@@ -1268,21 +1269,18 @@ function DocumentPicker({
     if (!conversationalTrial) { setConvViewport(null); return }
     const vv = window.visualViewport
     const update = () => {
-      const h = Math.round(vv?.height || window.innerHeight)
-      // Below the visual viewport sits the keyboard when it is open, which
-      // already covers the home indicator's safe-area inset (mirrors
-      // StandaloneChatPanel's --index-chat-below).
-      const below = vv ? Math.max(0, Math.round(window.innerHeight - vv.offsetTop - vv.height)) : 0
-      if (h > 200) setConvViewport({ height: h, below })
+      const next = resolveConversationalViewportMetrics(window.innerHeight, vv?.height)
+      if (!next) return
+      setConvViewport(prev => (
+        prev && prev.height === next.height && prev.below === next.below ? prev : next
+      ))
     }
     update()
     window.addEventListener('resize', update)
     vv?.addEventListener('resize', update)
-    vv?.addEventListener('scroll', update)
     return () => {
       window.removeEventListener('resize', update)
       vv?.removeEventListener('resize', update)
-      vv?.removeEventListener('scroll', update)
     }
   }, [conversationalTrial])
   const [settingsOpen, setSettingsOpen] = useState(false)

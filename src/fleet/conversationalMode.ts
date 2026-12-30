@@ -979,3 +979,23 @@ export function resolveConversationalDictationStatus(
     canRetry: false,
   }
 }
+
+export interface ConversationalViewportMetrics {
+  height: number
+  below: number
+}
+
+/**
+ * Compute Conversational stage height and keyboard-overlap inset from the
+ * visual viewport without depending on `visualViewport.offsetTop` (so scrolling
+ * with the keyboard open on iOS never redraws the index or shifts bottom space).
+ */
+export function resolveConversationalViewportMetrics(
+  innerHeight: number,
+  vvHeight: number | null | undefined,
+): ConversationalViewportMetrics | null {
+  const h = Math.round(vvHeight || innerHeight)
+  if (!(h > 200)) return null
+  const below = vvHeight ? Math.max(0, Math.round(innerHeight - vvHeight)) : 0
+  return { height: h, below }
+}

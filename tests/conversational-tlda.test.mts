@@ -21,6 +21,7 @@ import {
   resolveConversationalDictationStatus,
   resolveConversationalPlainReferences,
   resolveConversationalSurfaceBg,
+  resolveConversationalViewportMetrics,
   resolveDefaultIndexLayout,
   setChatPresentationOverride,
   shouldSuppressTransientMintImpossibleFilter,
@@ -403,4 +404,11 @@ test('resolveConversationalDictationStatus grants fresh reopen grace on mid-reco
     resolveConversationalDictationStatus({ ...baseSnap, paused: true, statusWord: 'paused' }, state, 46000),
     { kind: 'paused', message: 'Paused. Tap to continue', canRetry: false },
   )
+})
+
+test('resolveConversationalViewportMetrics computes keyboard overlap from height only and ignores tiny/empty heights', () => {
+  assert.deepEqual(resolveConversationalViewportMetrics(812, 812), { height: 812, below: 0 })
+  assert.deepEqual(resolveConversationalViewportMetrics(812, 510), { height: 510, below: 302 })
+  assert.deepEqual(resolveConversationalViewportMetrics(812, null), { height: 812, below: 0 })
+  assert.equal(resolveConversationalViewportMetrics(812, 180), null)
 })
