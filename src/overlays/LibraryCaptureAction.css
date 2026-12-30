@@ -9,6 +9,7 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  max-width: calc(100vw - 16px);
   padding: 2px 3px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.92);
@@ -113,9 +114,14 @@
   pointer-events: none;
 }
 
+.tl-theme__dark .tlda-lib-cap-region-box {
+  border-color: #58a6ff;
+  background: rgba(88, 166, 255, 0.12);
+}
+
 .tlda-lib-cap-toast {
   position: fixed;
-  bottom: 16px;
+  top: 14px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 1005;
