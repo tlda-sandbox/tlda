@@ -56,3 +56,11 @@ if nc -z -G 3 127.0.0.1 8180 2>/dev/null; then
 else
   echo "voice : DOWN (nothing listening on 127.0.0.1:8180)"
 fi
+FRONT_DOOR_PORT=$(sed -n 's/^[[:space:]]*\(export[[:space:]]*\)*IMAC_FRONT_DOOR_PORT=//p' "$ROLE/config/imac.env" 2>/dev/null | tail -n 1 | tr -d "\"'")
+if [ -n "$FRONT_DOOR_PORT" ]; then
+  if nc -z -G 3 127.0.0.1 "$FRONT_DOOR_PORT" 2>/dev/null; then
+    echo "front-door : listening on 127.0.0.1:$FRONT_DOOR_PORT"
+  else
+    echo "front-door : DOWN (nothing listening on 127.0.0.1:$FRONT_DOOR_PORT)"
+  fi
+fi

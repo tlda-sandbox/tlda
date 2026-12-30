@@ -67,6 +67,17 @@ for stop_port in $ROLE_APP_PORTS; do
   ROLE_PORTS="$ROLE_PORTS $stop_port"
 done
 [ -n "$KEEP_BROKER" ] || ROLE_PORTS="$ROLE_PORTS $ROLE_BROKER_PORTS"
+# The claude.ai front door runs beside testing on a port only imac.env names
+# (role-start.sh). Read like the listener subset above; an unusable value is one
+# role-start never launched on.
+case " ${ROLE_LISTENERS:-testing} " in
+  *" testing "*)
+    FRONT_DOOR_PORT=$(sed -n 's/^[[:space:]]*\(export[[:space:]]*\)*IMAC_FRONT_DOOR_PORT=//p' "$ROLE/config/imac.env" 2>/dev/null | tail -n 1 | tr -d "\"'")
+    case "$FRONT_DOOR_PORT" in
+      ''|*[!0-9]*|??????*|0*) ;;
+      *) [ "$FRONT_DOOR_PORT" -gt 65535 ] || ROLE_PORTS="$ROLE_PORTS $FRONT_DOOR_PORT" ;;
+    esac ;;
+esac
 ROLE_PORTS=${ROLE_PORTS# }
 CHECKOUT_REAL=$(cd "$ROLE/checkout" 2>/dev/null && pwd -P || echo "$ROLE/checkout")
 REFUSED=""
