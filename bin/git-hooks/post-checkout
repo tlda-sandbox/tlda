@@ -1,10 +1,6 @@
 #!/bin/sh
-# Fail loudly when a worktree is created outside ~/worktrees.
-#
-# `git worktree add` runs post-checkout in the new worktree with a null previous
-# HEAD. A post hook cannot veto — the directory already exists by the time we run
-# — so this reports and hands over the exact move command rather than pretending
-# to block. That is the honest limit of the mechanism.
+# Git has already created the directory. Report its location without making
+# a successful checkout look like a failure.
 #
 # Why it exists: /private/tmp is cleared by macOS and took an agent's uncommitted
 # work on 2026-08-01, and the owner's own project directories are no place for
@@ -60,7 +56,7 @@ dest="$want/$(basename "$here")"
 
 cat >&2 <<EOF
 
-  ✗ worktree created outside ~/worktrees
+  Warning: worktree created outside ~/worktrees
 
     at:     $here
     branch: $branch
@@ -69,7 +65,7 @@ cat >&2 <<EOF
     survives. /private/tmp is cleared by macOS; ~/work is Skip's own
     project directories.
 
-    Move it now, before you write anything:
+    Suggested move:
 
         git worktree move "$here" "$dest"
 
@@ -77,4 +73,4 @@ cat >&2 <<EOF
 
 EOF
 
-exit 1
+exit 0
