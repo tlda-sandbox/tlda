@@ -283,7 +283,14 @@ function openInitialMessageWhenNamed(editor: Editor | null) {
     if (editor.isDisposed) return
     const hud = getHudEditor()
     if (hud && !hud.isDisposed) {
-      const rect = panelPreview(hud, screen, FLEET_TOOL_DIMS['fleet-chat'])
+      const dims = FLEET_TOOL_DIMS['fleet-chat']
+      // `panelPreview` centers the panel on the supplied point, unlike
+      // `createMiniChat` (which takes a top-left point).
+      const hudCenter = {
+        x: Math.round(window.innerWidth / 2),
+        y: Math.round(Math.max(dims.h / 2 + 48, window.innerHeight / 2)),
+      }
+      const rect = panelPreview(hud, hudCenter, dims)
       createHudPanel(hud, 'fleet-chat', rect, { filter: result.filter }, { homeMessage: result.homeMessage })
     } else {
       await createMiniChat(editor, clientPointToPage(editor, screen), result.filter, result.homeMessage, { composer: true })
