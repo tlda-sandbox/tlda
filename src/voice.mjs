@@ -2858,6 +2858,7 @@ export function setVoiceAccumulator(sink) {
   _activeTargetTargetsKey = ''
   _activeTargetHasTargetsKey = false
   _state = 'edit'
+  _lastUserEditAt = 0
   advanceSpeechEpoch('accumulator')
   _left = _interim = _right = ''
   _span = null

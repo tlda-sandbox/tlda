@@ -58,12 +58,12 @@ import './conversational-chat.css'
 import {
   applyDeferredDictationEdit,
   buildMovedProjectUrl,
-  buildNewChatAgentName,
   detectDirectMoveRequest,
   getSimulatedAgentMove,
   isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
   mergeDictationIntoDraft,
+  mintConversationalChatAgent,
   partitionConversationalEvents,
   recordSimulatedAgentMove,
   resolveChatPresentation,
@@ -3401,10 +3401,14 @@ type FleetChatMountedProps = {
   senderDragCanvas?: FleetChatDragCanvas
   links?: Partial<ChatLinkActions>
   projects?: readonly ProjectMoveChoice[]
+  browseSidebarOpen?: boolean
+  onToggleBrowseSidebar?: () => void
   onJumpToProjects?: () => void
   onExitTrial?: () => void
   onSelectConversationalAgent?: (agent: { id: string; name: string }) => void
 }
+
+let activeConversationalChatCount = 0
 
 function FleetChatInner({
   shape,
@@ -3413,6 +3417,8 @@ function FleetChatInner({
   senderDragCanvas,
   links,
   projects: providedProjects,
+  browseSidebarOpen = false,
+  onToggleBrowseSidebar,
   onJumpToProjects,
   onExitTrial,
   onSelectConversationalAgent,
@@ -3552,6 +3558,17 @@ function FleetChatInner({
     panelKey: String(shape.id),
   })
   const isConversational = trialEnabled && presentation === 'conversational'
+  useEffect(() => {
+    if (!isConversational) return
+    activeConversationalChatCount += 1
+    document.body.classList.add('conv-chat-active')
+    return () => {
+      activeConversationalChatCount = Math.max(0, activeConversationalChatCount - 1)
+      if (activeConversationalChatCount === 0) {
+        document.body.classList.remove('conv-chat-active')
+      }
+    }
+  }, [isConversational])
   const [convDetailsOpen, setConvDetailsOpen] = useState(false)
   const [convCreatingChat, setConvCreatingChat] = useState(false)
   const [convNewChatError, setConvNewChatError] = useState<string | null>(null)
@@ -7294,34 +7311,22 @@ function FleetChatInner({
     if (convCreatingChat) return
     setConvCreatingChat(true)
     setConvNewChatError(null)
-    const desiredName = buildNewChatAgentName(
-      agents.map(a => String(a?.friendly_name || a?.name || '')),
-    )
     try {
-      const res = await fetch('/api/agents/mint', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: desiredName }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok || data?.ok === false) {
-        throw new Error(data?.error || `Could not start New Chat (HTTP ${res.status})`)
-      }
-      const mintedId = String(data?.agent_id || data?.fleet_id || '')
-      const mintedName = String(data?.friendly_name || data?.name || desiredName)
-      if (mintedId) {
-        setChatPresentationOverride({ presentation: 'conversational', agentId: mintedId, panelKey: String(shape.id) })
-      }
+      const result = await mintConversationalChatAgent(
+        agents.map(a => String(a?.friendly_name || a?.name || '')),
+      )
+      if (!result.ok) throw new Error(result.error)
+      setChatPresentationOverride({ presentation: 'conversational', agentId: result.id, panelKey: String(shape.id) })
       pendingFilterVoiceClaimRef.current = true
       editor.updateShape({
         id: shape.id,
         type: shape.type,
         props: {
-          filter: filterForFleetComposerTrafficMode('dm-chat', humanFilterLabel, mintedName),
+          filter: filterForFleetComposerTrafficMode('dm-chat', humanFilterLabel, result.name),
           trafficMode: 'chat',
         },
       })
-      onSelectConversationalAgent?.({ id: mintedId || mintedName, name: mintedName })
+      onSelectConversationalAgent?.({ id: result.id, name: result.name })
     } catch (error) {
       setConvNewChatError(error instanceof Error ? error.message : 'Could not start New Chat')
     } finally {
@@ -8588,23 +8593,23 @@ function FleetChatInner({
             (people kept triggering it by accident); the composer's terminal
             button is the only way to open the pane. */}
         {maximize?.maximized && <div ref={terminalTopRef} className="index-chat-top-edge" />}
+        {trialEnabled && !isConversational && (
+          <button
+            type="button"
+            className="conv-working-switch-btn"
+            onPointerUp={(e) => {
+              stopEventPropagation(e)
+              switchConversationalPresentation('conversational')
+            }}
+            onClick={(e) => {
+              if (e.detail === 0) switchConversationalPresentation('conversational')
+            }}
+            title="Switch to Conversational presentation (keeps agent & transcript)"
+          >
+            Conversational
+          </button>
+        )}
         <FleetPanelButtonGroup editor={editor} shape={shape} maximize={maximize}>
-          {trialEnabled && !isConversational && (
-            <button
-              type="button"
-              className="conv-working-switch-btn"
-              onPointerUp={(e) => {
-                stopEventPropagation(e)
-                switchConversationalPresentation('conversational')
-              }}
-              onClick={(e) => {
-                if (e.detail === 0) switchConversationalPresentation('conversational')
-              }}
-              title="Switch to Conversational presentation (keeps agent & transcript)"
-            >
-              Conversational
-            </button>
-          )}
           {homeMessage && (
             <button
               className="fleet-home-btn"
@@ -8642,6 +8647,8 @@ function FleetChatInner({
             newChatError={convNewChatError}
             canMoveProject={!hostedSeatReason && availableMoveProjects.length > 0}
             hostedReason={hostedSeatReason}
+            browseSidebarOpen={browseSidebarOpen}
+            onToggleBrowseSidebar={onToggleBrowseSidebar}
             onSelectAgent={selectConversationalAgent}
             onNewChat={() => void handleConversationalNewChat()}
             onSwitchPresentation={switchConversationalPresentation}
@@ -9417,6 +9424,8 @@ export function FleetChatMounted({
   senderDragCanvas,
   links,
   projects,
+  browseSidebarOpen,
+  onToggleBrowseSidebar,
   onJumpToProjects,
   onExitTrial,
   onSelectConversationalAgent,
@@ -9451,6 +9460,8 @@ export function FleetChatMounted({
       senderDragCanvas={senderDragCanvas}
       links={links}
       projects={projects}
+      browseSidebarOpen={browseSidebarOpen}
+      onToggleBrowseSidebar={onToggleBrowseSidebar}
       onJumpToProjects={onJumpToProjects}
       onExitTrial={onExitTrial}
       onSelectConversationalAgent={onSelectConversationalAgent}

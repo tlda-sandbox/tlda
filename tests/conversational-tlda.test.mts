@@ -2,10 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   applyDeferredDictationEdit,
+  BROWSE_SIDEBAR_MIN_WIDTH,
   buildMovedProjectUrl,
   buildNewChatAgentName,
   classifyConversationalEvent,
   detectDirectMoveRequest,
+  formatReadableAgentTitle,
   getSimulatedAgentMove,
   isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
@@ -13,6 +15,7 @@ import {
   partitionConversationalEvents,
   recordSimulatedAgentMove,
   resolveChatPresentation,
+  resolveDefaultIndexLayout,
   setChatPresentationOverride,
   SIMULATED_MOVE_STEPS,
 } from '../src/fleet/conversationalMode.ts'
@@ -112,4 +115,20 @@ test('deferred dictation hides partial words in memory and merges cleanly into e
   assert.equal(mergeDictationIntoDraft('Note:', buf), 'Note: We should check the overlap bound when $h$ shrinks.')
   assert.equal(mergeDictationIntoDraft('', buf), 'We should check the overlap bound when $h$ shrinks.')
   assert.equal(mergeDictationIntoDraft('Existing draft', ''), 'Existing draft')
+})
+
+test('resolveDefaultIndexLayout defaults phone/narrow split to Single and 11-inch iPad+ to Browse (#12620165)', () => {
+  assert.equal(BROWSE_SIDEBAR_MIN_WIDTH, 768)
+  // iPhone & narrow iPad Split View collapse to Single
+  assert.equal(resolveDefaultIndexLayout(390), 'single')
+  assert.equal(resolveDefaultIndexLayout(460), 'single')
+  assert.equal(resolveDefaultIndexLayout(767), 'single')
+  // 11-inch iPad portrait (834px), landscape (1194px), and desktop default to Browse
+  assert.equal(resolveDefaultIndexLayout(768), 'browse')
+  assert.equal(resolveDefaultIndexLayout(834), 'browse')
+  assert.equal(resolveDefaultIndexLayout(1194), 'browse')
+  assert.equal(resolveDefaultIndexLayout(1440), 'browse')
+
+  assert.equal(formatReadableAgentTitle('gardener', 'fleet:0c4ec4e1'), 'gardener')
+  assert.equal(formatReadableAgentTitle('', 'fleet:0c4ec4e1'), '0c4ec4e1')
 })

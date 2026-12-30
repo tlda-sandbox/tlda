@@ -54,3 +54,70 @@ export async function resolveInitialChatAgent(me: string, { search, describe }: 
   const agents = new Map(ids.length ? (await describe(ids)).map(agent => [agent.id, agent]) : [])
   return ids.find(id => agents.has(id) && !isPersistentBotAgent(agents.get(id)) && !isHumanPrincipalAgent(agents.get(id))) || me
 }
+
+export interface RecentConversationAgent {
+  id: string
+  name: string
+}
+
+/**
+ * Existing agents this person has talked to, ordered by their most recent
+ * conversations. Called once per Browse session so the sidebar stays stable
+ * while browsing and never jumps under live background fleet traffic.
+ */
+export async function resolveRecentConversationAgents(
+  me: string,
+  limit = 40,
+  { search, describe }: Sources = {
+    search: searchFleet,
+    describe: ids => fleetEphemeral('store-agents-by-ids', { ids }),
+  },
+): Promise<RecentConversationAgent[]> {
+  if (!me) return []
+  const mine: ChatRow[] = await search('', Math.max(limit * 3, 60), {
+    ...INITIAL_CHAT_QUERY,
+    me,
+    agent: me,
+    filterExpression: NOT_A_NOTICE,
+  })
+  const orderedIds: string[] = []
+  const seen = new Set<string>()
+  for (const row of mine) {
+    for (const id of others(row, me)) {
+      if (!seen.has(id)) {
+        seen.add(id)
+        orderedIds.push(id)
+      }
+      if (orderedIds.length >= limit) break
+    }
+    if (orderedIds.length >= limit) break
+  }
+  if (orderedIds.length === 0) {
+    const recent: ChatRow[] = await search('', RECENT, {
+      ...INITIAL_CHAT_QUERY,
+      me,
+      filterExpression: `${NOT_A_NOTICE} & !bot`,
+    })
+    for (const row of recent) {
+      for (const id of others(row, me)) {
+        if (!seen.has(id)) {
+          seen.add(id)
+          orderedIds.push(id)
+        }
+        if (orderedIds.length >= limit) break
+      }
+      if (orderedIds.length >= limit) break
+    }
+  }
+  if (orderedIds.length === 0) return []
+  const described = await describe(orderedIds)
+  const byId = new Map<string, any>(described.map((agent: any) => [agent.id, agent]))
+  const result: RecentConversationAgent[] = []
+  for (const id of orderedIds) {
+    const agent = byId.get(id)
+    if (agent && (isPersistentBotAgent(agent) || isHumanPrincipalAgent(agent))) continue
+    const name = String(agent?.friendly_name || agent?.name || id).trim() || id
+    result.push({ id, name })
+  }
+  return result
+}

@@ -224,6 +224,8 @@ type StandaloneChatProps = {
   links?: (editor: IndexEditor, chatId: string) => Partial<ChatLinkActions>
   /** Optional index project list & callbacks for Conversational TLDA opt-in trial. */
   projects?: readonly ProjectMoveChoice[]
+  browseSidebarOpen?: boolean
+  onToggleBrowseSidebar?: () => void
   onJumpToProjects?: () => void
   onExitTrial?: () => void
   onSelectConversationalAgent?: (agent: { id: string; name: string }) => void
@@ -265,7 +267,7 @@ function describeTarget(target: EventTarget | null): string | undefined {
   return (label || `${target.tagName.toLowerCase()}${typeof target.className === 'string' && target.className ? '.' + target.className.trim().split(/\s+/)[0] : ''}`).slice(0, 60)
 }
 
-export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized' | 'projects' | 'onJumpToProjects' | 'onExitTrial' | 'onSelectConversationalAgent'>) {
+export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized' | 'projects' | 'browseSidebarOpen' | 'onToggleBrowseSidebar' | 'onJumpToProjects' | 'onExitTrial' | 'onSelectConversationalAgent'>) {
   const initialMaximize = Boolean(props.initialMaximized ?? (props.homeMessage && isPhoneScreen()))
   const [maximized, setMaximized] = useState(initialMaximize)
   const autoMaximizedForRef = useRef<string | undefined>(initialMaximize ? props.homeMessage : undefined)
@@ -370,6 +372,8 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
       links={indexChatLinks}
       maximize={{ maximized, toggle: () => setMaximized(value => !value) }}
       projects={props.projects}
+      browseSidebarOpen={props.browseSidebarOpen}
+      onToggleBrowseSidebar={props.onToggleBrowseSidebar}
       onJumpToProjects={props.onJumpToProjects}
       onExitTrial={props.onExitTrial}
       onSelectConversationalAgent={props.onSelectConversationalAgent}
@@ -390,6 +394,8 @@ export function StandaloneChatPanel({
   senderDragCanvas,
   links,
   projects,
+  browseSidebarOpen,
+  onToggleBrowseSidebar,
   onJumpToProjects,
   onExitTrial,
   onSelectConversationalAgent,
@@ -498,6 +504,8 @@ export function StandaloneChatPanel({
               senderDragCanvas={senderDragCanvas}
               links={linkActions}
               projects={projects}
+              browseSidebarOpen={browseSidebarOpen}
+              onToggleBrowseSidebar={onToggleBrowseSidebar}
               onJumpToProjects={onJumpToProjects}
               onExitTrial={onExitTrial}
               onSelectConversationalAgent={onSelectConversationalAgent}

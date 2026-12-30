@@ -34,6 +34,8 @@ export function ConversationalHeader({
   newChatError,
   canMoveProject,
   hostedReason,
+  browseSidebarOpen = false,
+  onToggleBrowseSidebar,
   onSelectAgent,
   onNewChat,
   onSwitchPresentation,
@@ -51,6 +53,8 @@ export function ConversationalHeader({
   newChatError: string | null
   canMoveProject: boolean
   hostedReason: string | null
+  browseSidebarOpen?: boolean
+  onToggleBrowseSidebar?: () => void
   onSelectAgent: (agent: ConversationalAgentChoice) => void
   onNewChat: () => void
   onSwitchPresentation: (next: ChatPresentation) => void
@@ -86,6 +90,24 @@ export function ConversationalHeader({
   return (
     <div ref={headerRef} className="conv-header" data-conv-surface={surface}>
       <div className="conv-header-left">
+        {surface === 'index' && onToggleBrowseSidebar && !browseSidebarOpen && (
+          <button
+            type="button"
+            className="conv-icon-btn conv-sidebar-open-btn"
+            aria-label="Show sidebar"
+            title="Show sidebar"
+            onClick={() => {
+              setMenuOpen(false)
+              setPickerOpen(false)
+              onToggleBrowseSidebar()
+            }}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="2" y="2.5" width="12" height="11" rx="2" />
+              <line x1="6" y1="2.5" x2="6" y2="13.5" />
+            </svg>
+          </button>
+        )}
         <button
           type="button"
           className="conv-agent-btn"
@@ -130,23 +152,25 @@ export function ConversationalHeader({
       </div>
 
       <div className="conv-header-right">
-        <button
-          type="button"
-          className="conv-new-chat-btn"
-          disabled={isCreatingChat}
-          onClick={() => {
-            setMenuOpen(false)
-            setPickerOpen(false)
-            onNewChat()
-          }}
-        >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
-            <path d="M8 3v10M3 8h10" />
-          </svg>
-          <span>{isCreatingChat ? 'Starting…' : 'New Chat'}</span>
-        </button>
+        {!browseSidebarOpen && (
+          <button
+            type="button"
+            className="conv-new-chat-btn"
+            disabled={isCreatingChat}
+            onClick={() => {
+              setMenuOpen(false)
+              setPickerOpen(false)
+              onNewChat()
+            }}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+              <path d="M8 3v10M3 8h10" />
+            </svg>
+            <span>{isCreatingChat ? 'Starting…' : 'New Chat'}</span>
+          </button>
+        )}
 
-        {surface === 'index' && onJumpToProjects && (
+        {surface === 'index' && onJumpToProjects && !browseSidebarOpen && (
           <button
             type="button"
             className="conv-jump-projects-btn"
