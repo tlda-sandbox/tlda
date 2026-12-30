@@ -660,21 +660,27 @@ class LeanCacheTest(unittest.TestCase):
             location.mkdir(parents=True)
             now = 1_800_000_000.0
 
+            def set_tree_mtime(root_dir, mtime):
+                for dirpath, _dirnames, filenames in os.walk(root_dir, topdown=False, followlinks=False):
+                    for filename in filenames:
+                        os.utime(os.path.join(dirpath, filename), (mtime, mtime))
+                    os.utime(dirpath, (mtime, mtime))
+
             def make_hash_cache(char, payload, age_days, *, readonly=False):
                 name = char * 64
                 entry = location / name
                 artifact, _mapping = make_output(entry, '0123456789abcdef', payload)
-                if readonly:
-                    artifact.chmod(0o400)
                 stamp = entry / '.last-used'
                 stamp.write_bytes(b'')
                 mtime = now - age_days * 86400.0
-                os.utime(stamp, (mtime, mtime))
-                os.utime(entry, (mtime, mtime))
+                set_tree_mtime(entry, mtime)
+                if readonly:
+                    artifact.chmod(0o400)
                 return entry
 
             active = make_hash_cache('a', b'A' * 2048, age_days=30, readonly=True)
             locked = make_hash_cache('b', b'B' * 2048, age_days=25, readonly=True)
+            lake_locked = make_hash_cache('0', b'L' * 2048, age_days=25, readonly=True)
             expired = make_hash_cache('c', b'C' * 2048, age_days=10, readonly=True)
             lru_oldest = make_hash_cache('d', b'D' * 4096, age_days=3, readonly=True)
             lru_recent = make_hash_cache('e', b'E' * 1024, age_days=1, readonly=True)
@@ -694,53 +700,62 @@ class LeanCacheTest(unittest.TestCase):
             symlink_hex = location / ('f' * 64)
             symlink_hex.symlink_to(outside)
 
+            ext_lock = CACHE['external_lock_path'](location, locked.name, create_dir=True)
+            inner_lake_lock = lake_locked / 'lake.lock'
+            inner_lake_lock.write_bytes(b'')
+            os.utime(inner_lake_lock, (now - 25 * 86400.0, now - 25 * 86400.0))
+            os.utime(lake_locked, (now - 25 * 86400.0, now - 25 * 86400.0))
+
             import io
             log = io.StringIO()
-            # Hold a real cross-process shared lock in a child Python process so
-            # fcntl.flock contention is exercised genuinely across OS file tables.
-            holder = subprocess.Popen(
-                [
-                    sys.executable,
-                    '-c',
-                    (
-                        'import fcntl, sys\n'
-                        'f = open(sys.argv[1], "a+b")\n'
-                        'fcntl.flock(f.fileno(), fcntl.LOCK_SH)\n'
-                        'sys.stdout.write("locked\\n")\n'
-                        'sys.stdout.flush()\n'
-                        'sys.stdin.readline()\n'
-                    ),
-                    str(locked / '.lock'),
-                ],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                text=True,
+            # Hold real cross-process shared locks (both external per-key lock and
+            # an inner Lake *.lock file) in child Python processes so fcntl.flock
+            # contention is exercised genuinely across OS file tables.
+            lock_script = (
+                'import fcntl, sys\n'
+                'f = open(sys.argv[1], "a+b")\n'
+                'fcntl.flock(f.fileno(), fcntl.LOCK_SH)\n'
+                'sys.stdout.write("locked\\n")\n'
+                'sys.stdout.flush()\n'
+                'sys.stdin.readline()\n'
+            )
+            ext_holder = subprocess.Popen(
+                [sys.executable, '-c', lock_script, str(ext_lock)],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            )
+            inner_holder = subprocess.Popen(
+                [sys.executable, '-c', lock_script, str(inner_lake_lock)],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
             )
             try:
-                self.assertEqual(holder.stdout.readline().strip(), 'locked')
+                self.assertEqual(ext_holder.stdout.readline().strip(), 'locked')
+                self.assertEqual(inner_holder.stdout.readline().strip(), 'locked')
                 result = CACHE['prune_cache_directories'](
                     location,
                     active_cache=active,
                     max_age_days=7.0,
-                    max_dirs=3,
+                    max_dirs=4,
                     max_bytes=10 * 1024 * 1024,
+                    min_age_seconds=3600.0,
                     now=now,
                     stream=log,
                 )
             finally:
-                holder.stdin.write('release\n')
-                holder.stdin.flush()
-                holder.communicate(timeout=5)
+                for holder in (ext_holder, inner_holder):
+                    holder.stdin.write('release\n')
+                    holder.stdin.flush()
+                    holder.communicate(timeout=5)
 
-            # Active + locked = 2 pinned dirs; max_dirs=3 leaves room for 1 kept
+            # Active + 2 locked = 3 pinned dirs; max_dirs=4 leaves room for 1 kept
             # candidate (lru_recent). Both `expired` (TTL) and `lru_oldest` (max_dirs)
             # are evicted, including their 0o400 read-only artifact files.
             self.assertEqual(set(result['evicted']), {expired.name, lru_oldest.name})
-            self.assertEqual(result['skipped_locked'], [locked.name])
+            self.assertEqual(set(result['skipped_locked']), {locked.name, lake_locked.name})
             self.assertGreater(result['reclaimed_bytes'], 6000)
             self.assertIn('pruned 2 stale cache directories', log.getvalue())
             self.assertTrue(active.is_dir())
             self.assertTrue(locked.is_dir())
+            self.assertTrue(lake_locked.is_dir())
             self.assertTrue(lru_recent.is_dir())
             self.assertFalse(expired.exists())
             self.assertFalse(lru_oldest.exists())
@@ -748,6 +763,149 @@ class LeanCacheTest(unittest.TestCase):
             self.assertTrue((non_hex / 'keep.txt').is_file())
             self.assertTrue(symlink_hex.is_symlink())
             self.assertTrue(outside.is_dir())
+
+    def test_prune_lock_then_builder_startup_race_uses_external_lock(self):
+        """Opposite-order cross-process race: cleanup holds LOCK_EX while a builder
+        waits for LOCK_SH, cleanup unlinks the directory, and the builder then
+        recreates and stamps it under its still-valid external lock."""
+        import fcntl
+        import time
+
+        with tempfile.TemporaryDirectory() as directory:
+            location = Path(directory).resolve() / 'tlda-lean'
+            location.mkdir(parents=True)
+            key = 'a' * 64
+            entry = location / key
+            make_output(entry, '0123456789abcdef', b'stale payload')
+            ext_lock = CACHE['external_lock_path'](location, key, create_dir=True)
+
+            # Cleanup takes exclusive lock on the stable external lock file first.
+            cleanup_fd = os.open(ext_lock, os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(cleanup_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            builder = None
+            try:
+                launcher = str(Path(__file__).with_name('lean-cache.py').resolve())
+                builder_script = (
+                    'import pathlib, runpy, sys\n'
+                    'cache_mod = runpy.run_path(sys.argv[1])\n'
+                    'target = pathlib.Path(sys.argv[2])\n'
+                    'sys.stdout.write("waiting\\n"); sys.stdout.flush()\n'
+                    'with cache_mod["active_cache_lock"](target):\n'
+                    '    sys.stdout.write("acquired\\n"); sys.stdout.flush()\n'
+                    '    sys.stdin.readline()\n'
+                )
+                builder = subprocess.Popen(
+                    [sys.executable, '-c', builder_script, launcher, str(entry)],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                )
+                self.assertEqual(builder.stdout.readline().strip(), 'waiting')
+                # Give the child time to block in flock(LOCK_SH) before unlinking.
+                time.sleep(0.15)
+                self.assertIsNone(builder.poll())
+
+                # Cleanup removes the directory while holding LOCK_EX on the
+                # external lock file (never unlinking the external lock itself).
+                CACHE['rmtree_readonly'](entry)
+                self.assertFalse(entry.exists())
+                self.assertTrue(ext_lock.is_file())
+            finally:
+                os.close(cleanup_fd)
+
+            try:
+                # Builder must wake up with a valid LOCK_SH on the live external
+                # lock inode, recreate `entry`, and write `.last-used` cleanly.
+                acquired = builder.stdout.readline().strip()
+                if acquired != 'acquired':
+                    self.fail(f'expected acquired, got {acquired!r}; stderr: {builder.stderr.read()}')
+                self.assertTrue(entry.is_dir())
+                self.assertTrue((entry / '.last-used').is_file())
+
+                # A second cleanup while the builder holds LOCK_SH must see the
+                # lock and spare the recreated directory even under zero limits.
+                second_prune = CACHE['prune_cache_directories'](
+                    location,
+                    max_age_days=0.0,
+                    max_dirs=0,
+                    max_bytes=0,
+                    min_age_seconds=0.0,
+                    stream=None,
+                )
+                self.assertEqual(second_prune['evicted'], [])
+                self.assertEqual(second_prune['skipped_locked'], [key])
+                self.assertTrue(entry.is_dir())
+            finally:
+                builder.stdin.write('release\n')
+                builder.stdin.flush()
+                _out, err = builder.communicate(timeout=5)
+                self.assertEqual(builder.returncode, 0, err)
+
+    def test_prune_rollout_defaults_off_and_protects_unlocked_recent_writes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            location = Path(directory).resolve() / 'tlda-lean'
+            location.mkdir(parents=True)
+            now = 1_800_000_000.0
+
+            def set_tree_mtime(root_dir, mtime):
+                for dirpath, _dirnames, filenames in os.walk(root_dir, topdown=False, followlinks=False):
+                    for filename in filenames:
+                        os.utime(os.path.join(dirpath, filename), (mtime, mtime))
+                    os.utime(dirpath, (mtime, mtime))
+
+            # Pruning defaults off during rollout so lock-taking wrappers can deploy
+            # ahead of enabling eviction on shared machines.
+            self.assertIsNone(CACHE['prune_settings_from_env']({}))
+            self.assertIsNone(CACHE['prune_settings_from_env']({'TLDA_LEAN_CACHE_PRUNE': '0'}))
+
+            # Legacy unlocked cache dir with old top-level & .last-used timestamps,
+            # but a nested file modified 10 minutes ago by an old lockless job.
+            legacy_active = location / ('1' * 64)
+            _art, nested_mapping = make_output(legacy_active, '0123456789abcdef', b'X' * 4000)
+            (legacy_active / '.last-used').write_bytes(b'')
+            old_ts = now - 10 * 86400.0
+            set_tree_mtime(legacy_active, old_ts)
+            recent_ts = now - 600.0
+            os.utime(nested_mapping, (recent_ts, recent_ts))
+
+            # Genuinely stale unlocked cache dir (10 days old everywhere).
+            stale = location / ('2' * 64)
+            make_output(stale, '0123456789abcdef', b'Y' * 4000)
+            set_tree_mtime(stale, old_ts)
+
+            settings = CACHE['prune_settings_from_env']({
+                'TLDA_LEAN_CACHE_PRUNE': '1',
+                'TLDA_LEAN_CACHE_MAX_AGE_DAYS': '7',
+                'TLDA_LEAN_CACHE_MAX_DIRS': '0',
+                'TLDA_LEAN_CACHE_MAX_BYTES': '0',
+            })
+            self.assertIsNotNone(settings)
+            self.assertEqual(settings['min_age_seconds'], CACHE['DEFAULT_CACHE_MIN_AGE_SECONDS'])
+            result = CACHE['prune_cache_directories'](location, now=now, stream=None, **settings)
+            self.assertEqual(result['evicted'], [stale.name])
+            self.assertEqual(result['skipped_recent'], [legacy_active.name])
+            self.assertTrue(legacy_active.is_dir())
+            self.assertFalse(stale.exists())
+
+            # Under-lock TOCTOU guard: an unlocked legacy write happening between
+            # scan and exclusive lock acquisition spares the directory.
+            raced = location / ('3' * 64)
+            _raced_art, raced_map = make_output(raced, '0123456789abcdef', b'Z' * 4000)
+            set_tree_mtime(raced, old_ts)
+            original_acquire = CACHE['try_acquire_prune_locks']
+
+            def touch_during_eviction(target_entry, *, create_external_lock):
+                if create_external_lock and target_entry == raced:
+                    os.utime(raced_map, (now - 10.0, now - 10.0))
+                return original_acquire(target_entry, create_external_lock=create_external_lock)
+
+            with patch.dict(CACHE['prune_cache_directories'].__globals__,
+                            {'try_acquire_prune_locks': touch_during_eviction}):
+                raced_result = CACHE['prune_cache_directories'](
+                    location, active_cache=legacy_active, max_age_days=7.0, max_dirs=0, max_bytes=0,
+                    min_age_seconds=0.0, now=now, stream=None,
+                )
+            self.assertEqual(raced_result['evicted'], [])
+            self.assertEqual(raced_result['skipped_recent'], [raced.name])
+            self.assertTrue(raced.is_dir())
 
     def test_prune_enforces_max_bytes_and_env_disable(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -759,16 +917,19 @@ class LeanCacheTest(unittest.TestCase):
                 make_output(entry, '0123456789abcdef', b'X' * 4000)
                 stamp = entry / '.last-used'
                 stamp.write_bytes(b'')
-                ts = now - (3 - idx) * 3600.0
-                os.utime(stamp, (ts, ts))
+                ts = now - (3 - idx) * 86400.0
+                for dirpath, _dirnames, filenames in os.walk(entry, topdown=False, followlinks=False):
+                    for filename in filenames:
+                        os.utime(os.path.join(dirpath, filename), (ts, ts))
+                    os.utime(dirpath, (ts, ts))
 
             self.assertIsNone(CACHE['prune_settings_from_env']({'TLDA_LEAN_CACHE_PRUNE': '0'}))
             settings = CACHE['prune_settings_from_env']({
+                'TLDA_LEAN_CACHE_PRUNE': '1',
                 'TLDA_LEAN_CACHE_MAX_AGE_DAYS': '14',
                 'TLDA_LEAN_CACHE_MAX_DIRS': '10',
                 'TLDA_LEAN_CACHE_MAX_BYTES': '5000',
             })
-            self.assertEqual(settings, {'max_age_days': 14.0, 'max_dirs': 10, 'max_bytes': 5000})
             import io
             log = io.StringIO()
             result = CACHE['prune_cache_directories'](location, now=now, stream=log, **settings)

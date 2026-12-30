@@ -106,6 +106,15 @@ independent files in the project's Lake cache. Allow space for one extra
 copy of each shared object per dependency scope in `.r2-dependency-objects`
 alongside the project caches. Restore staging is released before Lake starts.
 
+Each managed build holds a shared `flock` on a stable per-key lock file under
+`.locks/<key>.lock` outside the per-key cache directory before creating or
+stamping that directory. Stale per-key cache pruning is opt-in
+(`TLDA_LEAN_CACHE_PRUNE=1`, tuned by `TLDA_LEAN_CACHE_MAX_AGE_DAYS`,
+`TLDA_LEAN_CACHE_MAX_DIRS`, `TLDA_LEAN_CACHE_MAX_BYTES`, and
+`TLDA_LEAN_CACHE_MIN_AGE_SECONDS`). On a shared build machine, deploy this
+lock-taking `scripts/lean-cache.py` first and enable `TLDA_LEAN_CACHE_PRUNE=1`
+only after older lockless wrapper jobs have finished.
+
 A managed workspace, where `TLDA_LEAN_CACHE_REQUIRED=1`, never fetches package
 sources from GitHub. Before Lake starts, the launcher places each missing Git
 dependency at its pinned commit from `lake-sources-v1/` in the same bucket. Git

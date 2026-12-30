@@ -20,11 +20,13 @@ import time
 SCOPE = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
 HASH = r'[0-9a-f]{16}'
 CACHE_DIR_NAME = re.compile(r'[0-9a-f]{64}')
+CACHE_LOCKS_DIR = '.locks'
 CACHE_LOCK_NAME = '.lock'
 CACHE_STAMP_NAME = '.last-used'
 DEFAULT_CACHE_MAX_AGE_DAYS = 7.0
 DEFAULT_CACHE_MAX_DIRS = 12
 DEFAULT_CACHE_MAX_BYTES = 24 * 1024 ** 3
+DEFAULT_CACHE_MIN_AGE_SECONDS = 6 * 3600.0
 ARTIFACT = rf'artifacts/{HASH}(?:\.[A-Za-z0-9_.+-]+)?'
 MAPPING = rf'outputs/({SCOPE})/{HASH}\.json'
 DOWNLOADS = 24
@@ -670,6 +672,22 @@ def format_bytes(count):
     return f'{count} B'
 
 
+def external_lock_path(location, cache_name, *, create_dir=True):
+    location = Path(location)
+    require(CACHE_DIR_NAME.fullmatch(cache_name), f'Unsafe Lean cache key {cache_name}')
+    locks_dir = location / CACHE_LOCKS_DIR
+    require(not locks_dir.is_symlink(), f'Unsafe Lean cache lock directory {locks_dir}')
+    if create_dir:
+        location.mkdir(parents=True, mode=0o700, exist_ok=True)
+        locks_dir.mkdir(mode=0o700, exist_ok=True)
+        require(not locks_dir.is_symlink() and locks_dir.is_dir(), f'Unsafe Lean cache lock directory {locks_dir}')
+    elif locks_dir.exists():
+        require(locks_dir.is_dir(), f'Unsafe Lean cache lock directory {locks_dir}')
+    lock_path = locks_dir / f'{cache_name}.lock'
+    require(not lock_path.is_symlink(), f'Unsafe Lean cache lock {lock_path}')
+    return lock_path
+
+
 def touch_cache_stamp(cache):
     stamp = cache / CACHE_STAMP_NAME
     require(not stamp.is_symlink(), f'Unsafe Lean cache stamp {stamp}')
@@ -682,11 +700,15 @@ def touch_cache_stamp(cache):
 
 @contextmanager
 def active_cache_lock(cache):
-    lock_path = cache / CACHE_LOCK_NAME
-    require(not lock_path.is_symlink(), f'Unsafe Lean cache lock {lock_path}')
+    cache = Path(cache)
+    # Lock a stable per-key file outside the removable directory before mkdir
+    # so pruning cannot unlink the locked inode out from under a starting build.
+    lock_path = external_lock_path(cache.parent, cache.name, create_dir=True)
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_SH)
+        require(not cache.is_symlink(), f'Unsafe Lean cache directory {cache}')
+        cache.mkdir(parents=True, mode=0o700, exist_ok=True)
         touch_cache_stamp(cache)
         yield
         if cache.is_dir() and not cache.is_symlink():
@@ -695,24 +717,43 @@ def active_cache_lock(cache):
         os.close(fd)
 
 
-def cache_last_used(entry):
-    stamp = entry / CACHE_STAMP_NAME
-    if not stamp.is_symlink() and stamp.is_file():
-        return stamp.lstat().st_mtime
-    return entry.lstat().st_mtime
-
-
-def directory_bytes(entry):
+def inspect_cache_entry(entry):
     total = 0
-    for dirpath, _dirnames, filenames in os.walk(entry, followlinks=False):
+    newest = entry.lstat().st_mtime
+    for dirpath, dirnames, filenames in os.walk(entry, followlinks=False):
+        try:
+            dir_st = os.lstat(dirpath)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISLNK(dir_st.st_mode) and dir_st.st_mtime > newest:
+            newest = dir_st.st_mtime
+        for dirname in dirnames:
+            try:
+                st = os.lstat(os.path.join(dirpath, dirname))
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISLNK(st.st_mode) and st.st_mtime > newest:
+                newest = st.st_mtime
         for filename in filenames:
             try:
                 st = os.lstat(os.path.join(dirpath, filename))
             except FileNotFoundError:
                 continue
+            if stat.S_ISLNK(st.st_mode):
+                continue
+            if st.st_mtime > newest:
+                newest = st.st_mtime
             if stat.S_ISREG(st.st_mode):
                 total += st.st_size
-    return total
+    return {'bytes': total, 'last_used': newest}
+
+
+def cache_last_used(entry):
+    return inspect_cache_entry(entry)['last_used']
+
+
+def directory_bytes(entry):
+    return inspect_cache_entry(entry)['bytes']
 
 
 def rmtree_readonly(path):
@@ -727,10 +768,32 @@ def rmtree_readonly(path):
         shutil.rmtree(path, onerror=lambda func, p, _exc: make_writable_and_retry(func, p))
 
 
-def try_acquire_prune_locks(entry, *, create_main_lock):
+def try_acquire_prune_locks(entry, *, create_external_lock):
     fds = []
     flags_nofollow = getattr(os, 'O_NOFOLLOW', 0)
     try:
+        ext_lock = external_lock_path(entry.parent, entry.name, create_dir=create_external_lock)
+        if create_external_lock or ext_lock.exists():
+            if ext_lock.is_symlink() or ext_lock.is_dir():
+                return None
+            open_flags = (
+                os.O_CREAT | os.O_RDWR | flags_nofollow
+                if create_external_lock
+                else os.O_RDWR | flags_nofollow
+            )
+            fd = os.open(ext_lock, open_flags, 0o600)
+            fds.append(fd)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not os.path.samestat(os.fstat(fd), ext_lock.lstat()):
+                for opened in fds:
+                    os.close(opened)
+                return None
+        if not entry.exists() or entry.is_symlink() or not entry.is_dir():
+            for opened in fds:
+                os.close(opened)
+            return None
+        # Also respect any existing inner Lake or legacy *.lock files without
+        # creating locks inside the removable directory.
         for child in entry.iterdir():
             if child.name != CACHE_LOCK_NAME and not child.name.endswith('.lock'):
                 continue
@@ -747,24 +810,8 @@ def try_acquire_prune_locks(entry, *, create_main_lock):
                 for opened in fds:
                     os.close(opened)
                 return None
-        if create_main_lock and not any(
-            os.path.samestat(os.fstat(fd), (entry / CACHE_LOCK_NAME).lstat())
-            for fd in fds if (entry / CACHE_LOCK_NAME).exists()
-        ):
-            lock_path = entry / CACHE_LOCK_NAME
-            if lock_path.is_symlink():
-                for opened in fds:
-                    os.close(opened)
-                return None
-            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | flags_nofollow, 0o600)
-            fds.append(fd)
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if not os.path.samestat(os.fstat(fd), lock_path.lstat()):
-                for opened in fds:
-                    os.close(opened)
-                return None
         return fds
-    except FileNotFoundError:
+    except (FileNotFoundError, ValueError):
         for opened in fds:
             os.close(opened)
         return None
@@ -778,8 +825,11 @@ def try_acquire_prune_locks(entry, *, create_main_lock):
 
 def prune_settings_from_env(environ=None):
     env = os.environ if environ is None else environ
-    enabled = (env.get('TLDA_LEAN_CACHE_PRUNE') or '1').strip().lower()
-    if enabled in {'0', 'false', 'no', 'off'}:
+    # Opt-in by default so rolling out lock-taking wrappers cannot evict caches
+    # under in-flight older lockless jobs; enable with TLDA_LEAN_CACHE_PRUNE=1
+    # once running jobs on the machine hold external cache locks.
+    enabled = (env.get('TLDA_LEAN_CACHE_PRUNE') or '0').strip().lower()
+    if enabled not in {'1', 'true', 'yes', 'on'}:
         return None
 
     def parse_limit(name, default, parser):
@@ -797,6 +847,7 @@ def prune_settings_from_env(environ=None):
         'max_age_days': parse_limit('TLDA_LEAN_CACHE_MAX_AGE_DAYS', DEFAULT_CACHE_MAX_AGE_DAYS, float),
         'max_dirs': parse_limit('TLDA_LEAN_CACHE_MAX_DIRS', DEFAULT_CACHE_MAX_DIRS, int),
         'max_bytes': parse_limit('TLDA_LEAN_CACHE_MAX_BYTES', DEFAULT_CACHE_MAX_BYTES, int),
+        'min_age_seconds': parse_limit('TLDA_LEAN_CACHE_MIN_AGE_SECONDS', DEFAULT_CACHE_MIN_AGE_SECONDS, float),
     }
 
 
@@ -807,22 +858,24 @@ def prune_cache_directories(
     max_age_days=DEFAULT_CACHE_MAX_AGE_DAYS,
     max_dirs=DEFAULT_CACHE_MAX_DIRS,
     max_bytes=DEFAULT_CACHE_MAX_BYTES,
+    min_age_seconds=DEFAULT_CACHE_MIN_AGE_SECONDS,
     now=None,
     stream=sys.stderr,
 ):
     location = Path(location)
     if not location.exists() or location.is_symlink() or not location.is_dir():
-        return {'evicted': [], 'reclaimed_bytes': 0, 'skipped_locked': []}
+        return {'evicted': [], 'reclaimed_bytes': 0, 'skipped_locked': [], 'skipped_recent': []}
     current_time = time.time() if now is None else float(now)
     active_resolved = active_cache.resolve() if active_cache is not None and active_cache.exists() else None
     active_name = active_cache.name if active_cache is not None else None
     pinned_count = 0
     pinned_bytes = 0
     skipped_locked = []
+    skipped_recent = []
     candidates = []
 
     for entry in sorted(location.iterdir(), key=lambda p: p.name):
-        if entry.name == '.r2-dependency-objects' or not CACHE_DIR_NAME.fullmatch(entry.name):
+        if entry.name in {'.r2-dependency-objects', CACHE_LOCKS_DIR} or not CACHE_DIR_NAME.fullmatch(entry.name):
             continue
         if entry.is_symlink() or not entry.is_dir():
             continue
@@ -831,23 +884,29 @@ def prune_cache_directories(
                 (active_name is not None and entry.name == active_name)
                 or (active_resolved is not None and entry.resolve() == active_resolved)
             )
+            info = inspect_cache_entry(entry)
             if is_active:
                 pinned_count += 1
-                pinned_bytes += directory_bytes(entry)
+                pinned_bytes += info['bytes']
                 continue
-            probe_fds = try_acquire_prune_locks(entry, create_main_lock=False)
+            probe_fds = try_acquire_prune_locks(entry, create_external_lock=False)
             if probe_fds is None:
                 skipped_locked.append(entry.name)
                 pinned_count += 1
-                pinned_bytes += directory_bytes(entry)
+                pinned_bytes += info['bytes']
                 continue
             for opened in probe_fds:
                 os.close(opened)
+            if min_age_seconds is not None and (current_time - info['last_used']) < min_age_seconds:
+                skipped_recent.append(entry.name)
+                pinned_count += 1
+                pinned_bytes += info['bytes']
+                continue
             candidates.append({
                 'path': entry,
                 'name': entry.name,
-                'last_used': cache_last_used(entry),
-                'bytes': directory_bytes(entry),
+                'last_used': info['last_used'],
+                'bytes': info['bytes'],
             })
         except FileNotFoundError:
             continue
@@ -875,16 +934,25 @@ def prune_cache_directories(
     reclaimed_bytes = 0
     for item in to_evict:
         entry = item['path']
-        fds = try_acquire_prune_locks(entry, create_main_lock=True)
+        fds = try_acquire_prune_locks(entry, create_external_lock=True)
         if fds is None:
             if entry.exists():
                 skipped_locked.append(item['name'])
             continue
         try:
-            if entry.exists() and not entry.is_symlink():
-                rmtree_readonly(entry)
-                evicted.append(item['name'])
-                reclaimed_bytes += item['bytes']
+            if not entry.exists() or entry.is_symlink() or not entry.is_dir():
+                continue
+            # Re-verify mtime under the exclusive external lock so an unlocked
+            # legacy job that wrote inside the directory after scanning is spared.
+            rechecked = inspect_cache_entry(entry)
+            if rechecked['last_used'] > item['last_used'] or (
+                min_age_seconds is not None and (current_time - rechecked['last_used']) < min_age_seconds
+            ):
+                skipped_recent.append(item['name'])
+                continue
+            rmtree_readonly(entry)
+            evicted.append(item['name'])
+            reclaimed_bytes += rechecked['bytes']
         except FileNotFoundError:
             continue
         finally:
@@ -898,7 +966,12 @@ def prune_cache_directories(
             f'reclaiming {format_bytes(reclaimed_bytes)} ({reclaimed_bytes} bytes)',
             file=stream,
         )
-    return {'evicted': evicted, 'reclaimed_bytes': reclaimed_bytes, 'skipped_locked': skipped_locked}
+    return {
+        'evicted': evicted,
+        'reclaimed_bytes': reclaimed_bytes,
+        'skipped_locked': skipped_locked,
+        'skipped_recent': skipped_recent,
+    }
 
 
 def build(lake, args):
@@ -927,7 +1000,6 @@ def build(lake, args):
         name: key_hash([endpoint, bucket, prefix.strip('/'), dependency_prefix, path_inputs_before.get(name)])
         for name, dependency_prefix in prefixes.items() if name != root_name
     }
-    cache.mkdir(parents=True, mode=0o700, exist_ok=True)
     env.update(LAKE_CACHE_DIR=str(cache), LAKE_ARTIFACT_CACHE='true', LAKE_RESTORE_ARTIFACTS='true')
     with active_cache_lock(cache), storage_errors():
         prune_config = prune_settings_from_env()
