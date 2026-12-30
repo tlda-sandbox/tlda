@@ -53,13 +53,24 @@ function currentProjectFromPage(): string {
 
 function revealIfOffscreen(ed: Editor, id: string | null) {
   if (!id) return
-  const b = ed.getShapePageBounds(id as TLShapeId)
-  const vp = ed.getViewportPageBounds?.()
-  if (!b || !vp) return
-  const overlaps = b.maxX > vp.minX && b.minX < vp.maxX && b.maxY > vp.minY && b.minY < vp.maxY
-  if (!overlaps) {
-    ed.centerOnPoint?.({ x: b.midX, y: b.midY }, { animation: { duration: 150 } })
+  const check = () => {
+    if (ed.isDisposed) return
+    const b = ed.getShapePageBounds(id as TLShapeId)
+    const vp = ed.getViewportPageBounds?.()
+    if (!b || !vp) return
+    // Reveal whenever the panel's center is outside the visible margin, not only
+    // when zero pixels overlap (a peeking edge still hides its controls).
+    const padX = Math.min(120, vp.width * 0.2)
+    const padY = Math.min(120, vp.height * 0.2)
+    const centeredEnough =
+      b.midX >= vp.minX + padX && b.midX <= vp.maxX - padX &&
+      b.midY >= vp.minY + padY && b.midY <= vp.maxY - padY
+    if (!centeredEnough) {
+      ed.centerOnPoint?.({ x: b.midX, y: b.midY }, { animation: { duration: 150 } })
+    }
   }
+  check()
+  window.setTimeout(check, 250)
 }
 
 export function openLibrary(target: LibraryLinkTarget): boolean {
@@ -101,6 +112,7 @@ export function openLibrary(target: LibraryLinkTarget): boolean {
     const center = { x: Math.max(dims.w / 2 + 24, window.innerWidth / 2), y: Math.max(dims.h / 2 + 48, window.innerHeight / 2) }
     void createHudPanel(hudEditor, 'fleet-deck-library', panelPreview(hudEditor, center, dims), nextProps).then(id => revealIfOffscreen(hudEditor, id))
   } else if (mainEditor) {
+    if (isFleetHudHidden()) dispatchFleetHudToggle({ expanded: true })
     const vp = mainEditor.getViewportPageBounds?.()
     const x = vp ? vp.x + 24 : 24
     const y = vp ? vp.y + 48 : 48
