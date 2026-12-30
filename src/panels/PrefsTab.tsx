@@ -355,6 +355,7 @@ function readAll() {
     readabilityProfiles: getReadabilityProfiles(),
     agentsDefaultScope: getPref('fleet-agents-default-scope'),
     chatDefaultMode: getPref('fleet-chat-default-mode'),
+    conversationalTrial: Boolean(getPref('conversational-tlda-trial')),
     unreadRailMode: normalizeUnreadRailVisibilityMode(getPref('fleet-unread-rail-mode')),
     foldBash: getPref('fold-bash-lines'),
     foldWrite: getPref('fold-write-lines'),
@@ -738,6 +739,15 @@ export function PrefsTab({
             ))}
           </select>
         </div>
+
+        <label className="prefs-toggle-row">
+          <input
+            type="checkbox"
+            checked={prefs.conversationalTrial}
+            onChange={e => setPref('conversational-tlda-trial', e.target.checked)}
+          />
+          <span>Conversational TLDA (opt-in trial)</span>
+        </label>
 
         <div className="prefs-choice-row">
           <span>Unread sender rail</span>

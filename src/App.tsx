@@ -1,7 +1,7 @@
 import type { Editor } from 'tldraw'
 import { ReaderLoadingScreen } from './ReaderLoadingScreen'
 import { isReaderLaunch, lastReaderProject, rememberReaderProject } from './readerLaunch'
-import { useState, useEffect, useMemo, useRef, useSyncExternalStore, Component, type ReactNode } from 'react'
+import { useState, useEffect, useMemo, useRef, useSyncExternalStore, Component, type CSSProperties, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import type { SvgDocument } from './loaders/types'
 import { fetchDocumentManifest, loadDocumentByFormat } from './loaders/documentFormatLoader'
@@ -67,7 +67,15 @@ import {
 } from './fleet/StandaloneChatPanel'
 import { PrefsTab } from './panels/PrefsTab'
 import { WorkspaceIdentitySettings } from './workspace/WorkspaceIdentitySettings'
-import { getPref, subscribePref } from './preferences'
+import { getPref, setPref, subscribePref } from './preferences'
+import {
+  isConversationalTrialEnabled,
+  setChatPresentationOverride,
+  setConversationalTrialSession,
+  subscribeConversationalTrial,
+  type ChatPresentation,
+  type ProjectMoveChoice,
+} from './fleet/conversationalMode'
 import { getReadabilityProfile } from './readabilityProfile'
 import { fleetChatTargetForMode, type FleetChatDefaultMode } from './shapes/fleet-agent-filter-choices'
 import { resolveInitialChatAgent } from './initialChatAgent'
@@ -82,6 +90,7 @@ import { recoverySnapshotStore } from './tailscale/sessionSnapshot'
 import { TailscaleStartupRecoveryPanel } from './tailscale/TailscaleRecoveryUI'
 import './App.css'
 import './shapes/fleet-chat.css'
+import './shapes/conversational-chat.css'
 
 // Initialize auth token from URL query param — patches fetch() to inject Authorization header
 initToken()
@@ -297,6 +306,52 @@ function openInitialMessageWhenNamed(editor: Editor | null) {
     }
   }).catch(error => {
     if (!editor.isDisposed) showError(`Could not open message ${raw}: ${error instanceof Error ? error.message : String(error)}`)
+  })
+}
+
+let initialConvAgentHandled = ''
+function openInitialConversationalAgentWhenNamed(editor: Editor | null) {
+  if (!editor) return
+  const params = new URLSearchParams(window.location.search)
+  const chatAgent = (params.get('chatAgent') || '').trim()
+  if (!chatAgent || initialConvAgentHandled === window.location.href) return
+  initialConvAgentHandled = window.location.href
+  const rawPres = params.get('chatPresentation')
+  if (rawPres === 'conversational' || rawPres === 'working') {
+    setChatPresentationOverride({ agentId: chatAgent, presentation: rawPres as ChatPresentation })
+  }
+  void (async () => {
+    const [{ getHudEditor }, { createHudPanel }, { panelPreview }, { FLEET_TOOL_DIMS }, { createMiniChat }, { clientPointToPage }, { fleetFilterForPillDrop }] = await Promise.all([
+      import('./wm/editor-host-bridge'),
+      import('./shapes/fleet-utils'),
+      import('./shapes/fleet-placement'),
+      import('./shapes/fleet-panel-registry'),
+      import('./shapes/MiniChatShape'),
+      import('./wm/viewport-coordinates'),
+      import('./shapes/fleet-pill-drop-filter'),
+    ])
+    if (editor.isDisposed) return
+    const filter = fleetFilterForPillDrop('agent', chatAgent)
+    const started = Date.now()
+    while (!editor.isDisposed && !getHudEditor() && !(window as Window & { __tldaCameraRestoredAt?: number }).__tldaCameraRestoredAt && Date.now() - started < 1500) {
+      await new Promise(resolve => window.setTimeout(resolve, 100))
+    }
+    if (editor.isDisposed) return
+    const hud = getHudEditor()
+    if (hud && !hud.isDisposed) {
+      const dims = FLEET_TOOL_DIMS['fleet-chat']
+      const hudCenter = {
+        x: Math.round(window.innerWidth / 2),
+        y: Math.round(Math.max(dims.h / 2 + 48, window.innerHeight / 2)),
+      }
+      const rect = panelPreview(hud, hudCenter, dims)
+      createHudPanel(hud, 'fleet-chat', rect, { filter })
+    } else {
+      const screen = { x: Math.round(Math.max(16, window.innerWidth / 2 - 180)), y: Math.round(Math.max(48, window.innerHeight * 0.15)) }
+      await createMiniChat(editor, clientPointToPage(editor, screen), filter, undefined, { composer: true })
+    }
+  })().catch(error => {
+    console.warn('[app] could not open initial conversational agent chat:', error instanceof Error ? error.message : String(error))
   })
 }
 
@@ -960,7 +1015,7 @@ function DocumentApp() {
           <DocumentRadio />
           <ErrorBoundary>
             <WorkshopEffectsContext.Provider value={!isClassroomSurface() || classroomRole === 'instructor'}>
-              <DocumentWithLayers document={state.document} roomId={state.roomId} initialCamera={initialCamera} onEditorMount={editor => { attachAppRecordingEditor(editor); openPendingRoutedDocument(editor); openInitialPaperItemWhenNamed(editor, state.document.name); openInitialMessageWhenNamed(editor) }} />
+              <DocumentWithLayers document={state.document} roomId={state.roomId} initialCamera={initialCamera} onEditorMount={editor => { attachAppRecordingEditor(editor); openPendingRoutedDocument(editor); openInitialPaperItemWhenNamed(editor, state.document.name); openInitialMessageWhenNamed(editor); openInitialConversationalAgentWhenNamed(editor) }} />
             </WorkshopEffectsContext.Provider>
           </ErrorBoundary>
         </div>
@@ -1187,6 +1242,43 @@ function DocumentPicker({
     Object.entries(manifest).filter(([, config]) => config.starred).map(([key]) => key)
   ))
   const [search, setSearch] = useState('')
+  const [convSearch, setConvSearch] = useState('')
+  const [convSearchOpen, setConvSearchOpen] = useState(false)
+  const convSearchWrapRef = useRef<HTMLDivElement>(null)
+  const pickerRootRef = useRef<HTMLDivElement>(null)
+  const belowFoldRef = useRef<HTMLElement>(null)
+  const conversationalTrial = useSyncExternalStore(
+    listener => {
+      const unsubPref = subscribePref(listener)
+      const unsubTrial = subscribeConversationalTrial(listener)
+      return () => { unsubPref(); unsubTrial() }
+    },
+    () => isConversationalTrialEnabled({ prefEnabled: getPref('conversational-tlda-trial') }),
+  )
+  const [convViewportHeight, setConvViewportHeight] = useState<number | null>(null)
+  useEffect(() => {
+    if (!conversationalTrial) { setConvViewportHeight(null); return }
+    const vv = window.visualViewport
+    const update = () => {
+      const h = Math.round(vv?.height || window.innerHeight)
+      if (h > 200) setConvViewportHeight(h)
+    }
+    update()
+    window.addEventListener('resize', update)
+    vv?.addEventListener('resize', update)
+    return () => {
+      window.removeEventListener('resize', update)
+      vv?.removeEventListener('resize', update)
+    }
+  }, [conversationalTrial])
+  useEffect(() => {
+    if (!convSearchOpen) return
+    const onPointerDown = (e: PointerEvent) => {
+      if (!convSearchWrapRef.current?.contains(e.target as Node | null)) setConvSearchOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [convSearchOpen])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsQuery, setSettingsQuery] = useState('')
   const settingsDrawerRef = useRef<HTMLDivElement>(null)
@@ -1614,8 +1706,9 @@ function DocumentPicker({
   const chatDefaultMode = useSyncExternalStore(subscribePref, () => getPref('fleet-chat-default-mode'))
   const humanChatLabel = identity.name || identity.id || ''
   const selectedAgentFilter = useMemo(
-    () => fleetChatFilterForAgent(selectedAgent, humanChatLabel, chatDefaultMode),
-    [selectedAgent?.exactName, humanChatLabel, chatDefaultMode],
+    () => fleetChatFilterForAgent(selectedAgent, humanChatLabel, chatDefaultMode)
+      || (selectedAgentId ? fleetChatTargetForMode(humanChatLabel, selectedAgentId, chatDefaultMode).filter : null),
+    [selectedAgent?.exactName, selectedAgentId, humanChatLabel, chatDefaultMode],
   )
   const [chromeChatOverride, setChromeChatOverride] = useState<{
     agentName: string | null
@@ -2007,7 +2100,11 @@ function DocumentPicker({
         <ProjectAgentCell
           rows={projectAgents[key] || []}
           selectedAgentId={selectedAgentId}
-          onSelectAgent={(row) => setSelectedAgentId(row.id || row.exactName)}
+          onSelectAgent={(row) => {
+            setSelectedAgentId(row.id || row.exactName)
+            setChromeChatOverride(null)
+            if (conversationalTrial) scrollBackToChat()
+          }}
         />
         <div className="project-index-history">
           {!changelog && !historyError && (
@@ -2067,7 +2164,11 @@ function DocumentPicker({
           <span className="picker-date">{count} projects</span>
         </div>
         <ProjectAgentCell rows={projectAgents[key] || []} selectedAgentId={selectedAgentId}
-          onSelectAgent={row => setSelectedAgentId(row.id || row.exactName)} />
+          onSelectAgent={row => {
+            setSelectedAgentId(row.id || row.exactName)
+            setChromeChatOverride(null)
+            if (conversationalTrial) scrollBackToChat()
+          }} />
       </div>
     )
   }
@@ -2189,72 +2290,91 @@ function DocumentPicker({
     )
   }
 
-  return (
-    <div className={`PickerScreen${isDark ? ' tl-theme__dark' : ''}`} style={{ fontSize }}>
-      <button
-        ref={settingsButtonRef}
-        type="button"
-        className={`index-settings-btn${settingsOpen ? ' is-open' : ''}`}
-        aria-label="Settings"
-        aria-expanded={settingsOpen}
-        title="Settings"
-        onClick={() => setSettingsOpen(open => !open)}
-      >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" aria-hidden="true">
-          <path d="M2.5 4.25H13.5M2.5 8H13.5M2.5 11.75H13.5" />
-          <circle cx="5.5" cy="4.25" r="1.4" fill="currentColor" stroke="none" />
-          <circle cx="10.5" cy="8" r="1.4" fill="currentColor" stroke="none" />
-          <circle cx="6.5" cy="11.75" r="1.4" fill="currentColor" stroke="none" />
-        </svg>
-      </button>
-      {settingsOpen && (
-        // The workspace's own settings panel, open: its surface, type and
-        // contrast come from the same `.doc-panel-open` rules, and PrefsTab's
-        // content (a `.doc-panel-content`) is at full strength only inside it.
-        <aside ref={settingsDrawerRef} className="doc-panel doc-panel-open index-settings-drawer" aria-label="Settings">
-          <div className="search-input-wrap">
-            <input
-              type="search"
-              className="search-input"
-              placeholder="Search settings..."
-              value={settingsQuery}
-              onChange={e => setSettingsQuery(e.target.value)}
-            />
-          </div>
-          <PrefsTab
-            query={settingsQuery}
-            identityContent={() => <WorkspaceIdentitySettings />}
-            showEmergencyDump={false}
-          />
-        </aside>
-      )}
-      {/* The real chat, in an index editor. It brings its own header, filter
-          pane, composer and voice control — the hand-rolled versions that used
-          to be here are gone with it. See src/fleet/StandaloneChatPanel.tsx. */}
-      {initialMessageLink?.status === 'error' && (
-        <div className="project-index-books-error" role="alert">
-          <span className="picker-error-hint">Could not open message {initialMessageLink.ref}: {initialMessageLink.error}</span>
-        </div>
-      )}
-      <IndexChatPanel
-        filter={chromeChatFilter}
-        trafficMode={messageLinkActive && !selectedAgentFilter ? 'normal' : defaultIndexTrafficMode}
-        homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}
-        // A filter the panel hands back that is the one we just handed IT is our
-        // own write coming home, not something the user edited — the panel writes
-        // `filter` into its shape on every change, and the shape's update calls
-        // this. Recording it as an override is how the initial filter got
-        // shadowed: at mount the filter is [] because the agent has not resolved
-        // yet, the echo recorded an override of [], and `agentName` matched, so
-        // the override branch won from then on and the resolved filter was never
-        // read. Measured on the deployed index: "No filter set", forever.
-        onFilterCommit={filter => setChromeChatOverride(current => (
-          JSON.stringify(filter) === JSON.stringify(chromeChatFilter)
-            ? current
-            : { agentName: selectedAgentName, filter }
-        ))}
-      />
+  const moveProjectChoices: ProjectMoveChoice[] = documentEntries
+    .filter(([key]) => !associationOnlyKeys.has(key))
+    .map(([key, config]) => ({ key, title: pickerTitle(key, config.name || key) }))
+    .sort((a, b) => a.title.localeCompare(b.title))
 
+  const convSearchResults = (() => {
+    const q = convSearch.trim().toLowerCase()
+    if (!q) return [] as Array<
+      | { kind: 'project'; key: string; title: string; config: DocConfig }
+      | { kind: 'book'; key: string; title: string; collection: BookCollection }
+    >
+    const items: Array<
+      | { kind: 'project'; key: string; title: string; config: DocConfig; score: number }
+      | { kind: 'book'; key: string; title: string; collection: BookCollection; score: number }
+    > = []
+    for (const collection of effectiveCollections) {
+      if (!anchoredByOwner[collection.owner]) continue
+      const title = pickerTitle(collection.owner, collection.title || collection.owner)
+      const haystack = `${collection.owner} ${title}`.toLowerCase()
+      if (haystack.includes(q)) {
+        items.push({
+          kind: 'book',
+          key: collection.owner,
+          title,
+          collection,
+          score: title.toLowerCase().startsWith(q) || collection.owner.toLowerCase().startsWith(q) ? 0 : 1,
+        })
+      }
+    }
+    for (const [key, config] of documentEntries) {
+      if (associationOnlyKeys.has(key) || anchoredByOwner[key]) continue
+      const title = pickerTitle(key, config.name || key)
+      const memberTitle = memberTitles.get(key) || ''
+      const haystack = `${key} ${title} ${memberTitle}`.toLowerCase()
+      if (haystack.includes(q)) {
+        items.push({
+          kind: 'project',
+          key,
+          title,
+          config,
+          score: key.toLowerCase() === q || title.toLowerCase() === q ? -1
+            : (title.toLowerCase().startsWith(q) || key.toLowerCase().startsWith(q) ? 0 : 1),
+        })
+      }
+    }
+    items.sort((a, b) => a.score - b.score || a.title.localeCompare(b.title))
+    return items.slice(0, 8)
+  })()
+
+  const openConvSearchItem = (item: (typeof convSearchResults)[number]) => {
+    setConvSearchOpen(false)
+    setConvSearch('')
+    if (item.kind === 'book') onOpenBook(item.collection)
+    else onSelect(item.key, item.config)
+  }
+
+  const jumpToProjects = () => {
+    belowFoldRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  const scrollBackToChat = () => {
+    pickerRootRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const exitConversationalTrial = () => {
+    const nextUrl = new URL(window.location.href)
+    if (nextUrl.searchParams.has('conversational')) {
+      nextUrl.searchParams.delete('conversational')
+      window.history.replaceState(window.history.state, '', nextUrl.toString())
+    }
+    setConversationalTrialSession(false)
+    setPref('conversational-tlda-trial', false)
+  }
+
+  const handleSelectConversationalAgent = (agentId: string) => {
+    setSelectedAgentId(agentId)
+    setChromeChatOverride(null)
+  }
+
+  const pickerStyle: CSSProperties = conversationalTrial && convViewportHeight
+    ? { fontSize, ['--conv-vv-height' as string]: `${convViewportHeight}px` }
+    : { fontSize }
+
+  const indexProjectsContent = (
+    <>
       <div className="project-index-search-row">
         {/* No autoFocus. Focus follows a deliberate action everywhere else in
             the app — the search shape focuses on applying an
@@ -2356,6 +2476,189 @@ function DocumentPicker({
               })}
             </div>
           </div>
+        </>
+      )}
+    </>
+  )
+
+  return (
+    <div
+      ref={pickerRootRef}
+      className={`PickerScreen${isDark ? ' tl-theme__dark' : ''}${conversationalTrial ? ' PickerScreen--conversational' : ''}`}
+      style={pickerStyle}
+    >
+      <button
+        ref={settingsButtonRef}
+        type="button"
+        className={`index-settings-btn${settingsOpen ? ' is-open' : ''}`}
+        aria-label="Settings"
+        aria-expanded={settingsOpen}
+        title="Settings"
+        onClick={() => setSettingsOpen(open => !open)}
+      >
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" aria-hidden="true">
+          <path d="M2.5 4.25H13.5M2.5 8H13.5M2.5 11.75H13.5" />
+          <circle cx="5.5" cy="4.25" r="1.4" fill="currentColor" stroke="none" />
+          <circle cx="10.5" cy="8" r="1.4" fill="currentColor" stroke="none" />
+          <circle cx="6.5" cy="11.75" r="1.4" fill="currentColor" stroke="none" />
+        </svg>
+      </button>
+      {settingsOpen && (
+        // The workspace's own settings panel, open: its surface, type and
+        // contrast come from the same `.doc-panel-open` rules, and PrefsTab's
+        // content (a `.doc-panel-content`) is at full strength only inside it.
+        <aside ref={settingsDrawerRef} className="doc-panel doc-panel-open index-settings-drawer" aria-label="Settings">
+          <div className="search-input-wrap">
+            <input
+              type="search"
+              className="search-input"
+              placeholder="Search settings..."
+              value={settingsQuery}
+              onChange={e => setSettingsQuery(e.target.value)}
+            />
+          </div>
+          <PrefsTab
+            query={settingsQuery}
+            identityContent={() => <WorkspaceIdentitySettings />}
+            showEmergencyDump={false}
+          />
+        </aside>
+      )}
+      {conversationalTrial ? (
+        <>
+          <section className="conv-index-stage" aria-label="Index conversation">
+            <div ref={convSearchWrapRef} className="conv-index-search-shell">
+              <div className="conv-index-search-bar">
+                <svg className="conv-index-search-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                  <circle cx="7" cy="7" r="4.5" />
+                  <path d="M10.5 10.5L14 14" />
+                </svg>
+                <input
+                  type="search"
+                  className="conv-index-search-input"
+                  placeholder="Jump to a project…"
+                  aria-label="Jump to a project"
+                  value={convSearch}
+                  onFocus={() => setConvSearchOpen(true)}
+                  onChange={e => { setConvSearch(e.target.value); setConvSearchOpen(true) }}
+                  onKeyDown={e => {
+                    if (e.key === 'Escape') {
+                      setConvSearchOpen(false)
+                      ;(e.currentTarget as HTMLInputElement).blur()
+                    } else if (e.key === 'Enter' && convSearchResults.length > 0) {
+                      e.preventDefault()
+                      openConvSearchItem(convSearchResults[0])
+                    }
+                  }}
+                />
+                {convSearch && (
+                  <button
+                    type="button"
+                    className="conv-index-search-clear"
+                    aria-label="Clear search"
+                    onClick={() => { setConvSearch(''); setConvSearchOpen(false) }}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+              {convSearchOpen && convSearch.trim() && (
+                <div className="conv-index-search-dropdown" role="listbox" aria-label="Matching projects">
+                  {convSearchResults.length > 0 ? convSearchResults.map(item => (
+                    <button
+                      key={`${item.kind}:${item.key}`}
+                      type="button"
+                      role="option"
+                      className="conv-index-search-result"
+                      onClick={() => openConvSearchItem(item)}
+                    >
+                      <span>{item.title}</span>
+                      <span className="conv-index-search-result-slug">
+                        {item.kind === 'book' ? 'Book' : item.key}
+                      </span>
+                    </button>
+                  )) : (
+                    <div className="conv-index-search-empty">
+                      <span>No open project matches “{convSearch.trim()}”</span>
+                      <button
+                        type="button"
+                        className="conv-text-btn"
+                        onClick={() => {
+                          setSearch(convSearch.trim())
+                          setConvSearchOpen(false)
+                          jumpToProjects()
+                        }}
+                      >
+                        Search all ↓
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            {initialMessageLink?.status === 'error' && (
+              <div className="project-index-books-error" role="alert">
+                <span className="picker-error-hint">Could not open message {initialMessageLink.ref}: {initialMessageLink.error}</span>
+              </div>
+            )}
+            <div className="conv-index-chat-slot">
+              <IndexChatPanel
+                filter={chromeChatFilter}
+                trafficMode={messageLinkActive && !selectedAgentFilter ? 'normal' : defaultIndexTrafficMode}
+                homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}
+                projects={moveProjectChoices}
+                onJumpToProjects={jumpToProjects}
+                onExitTrial={exitConversationalTrial}
+                onSelectConversationalAgent={handleSelectConversationalAgent}
+                onFilterCommit={filter => setChromeChatOverride(current => (
+                  JSON.stringify(filter) === JSON.stringify(chromeChatFilter)
+                    ? current
+                    : { agentName: selectedAgentName, filter }
+                ))}
+              />
+            </div>
+          </section>
+          <section id="index-projects-below" ref={belowFoldRef} className="conv-index-below-fold" aria-label="Projects and fleet">
+            <div className="conv-below-fold-header">
+              <span className="conv-below-fold-title">Projects &amp; Fleet</span>
+              <button type="button" className="conv-back-up-btn" onClick={scrollBackToChat}>
+                ↑ Back to chat
+              </button>
+            </div>
+            {indexProjectsContent}
+          </section>
+        </>
+      ) : (
+        <>
+          {/* The real chat, in an index editor. It brings its own header, filter
+              pane, composer and voice control — the hand-rolled versions that used
+              to be here are gone with it. See src/fleet/StandaloneChatPanel.tsx. */}
+          {initialMessageLink?.status === 'error' && (
+            <div className="project-index-books-error" role="alert">
+              <span className="picker-error-hint">Could not open message {initialMessageLink.ref}: {initialMessageLink.error}</span>
+            </div>
+          )}
+          <IndexChatPanel
+            filter={chromeChatFilter}
+            trafficMode={messageLinkActive && !selectedAgentFilter ? 'normal' : defaultIndexTrafficMode}
+            homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}
+            projects={moveProjectChoices}
+            onSelectConversationalAgent={handleSelectConversationalAgent}
+            // A filter the panel hands back that is the one we just handed IT is our
+            // own write coming home, not something the user edited — the panel writes
+            // `filter` into its shape on every change, and the shape's update calls
+            // this. Recording it as an override is how the initial filter got
+            // shadowed: at mount the filter is [] because the agent has not resolved
+            // yet, the echo recorded an override of [], and `agentName` matched, so
+            // the override branch won from then on and the resolved filter was never
+            // read. Measured on the deployed index: "No filter set", forever.
+            onFilterCommit={filter => setChromeChatOverride(current => (
+              JSON.stringify(filter) === JSON.stringify(chromeChatFilter)
+                ? current
+                : { agentName: selectedAgentName, filter }
+            ))}
+          />
+          {indexProjectsContent}
         </>
       )}
       <FleetAgentHoverHost />
