@@ -55,6 +55,7 @@ import {
   getGeoBBox,
   getLineBBox,
   getTextBBox,
+  isHiddenSystemShape,
   resolveHighlightMeta,
   shapePlainText,
 } from './format-annotation.mjs';
@@ -664,6 +665,7 @@ async function collectDrawnShapes(projectName) {
 
   for (const record of allRecords) {
     if (!record || record.typeName !== 'shape') continue;
+    if (isHiddenSystemShape(record)) continue;
     const id = record.id;
     const shapeType = record.type;
     const color = record.props?.color || 'black';

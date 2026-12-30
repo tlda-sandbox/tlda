@@ -19,6 +19,11 @@ import { displayZoneOptions } from '../shared/display-time.mjs'
  * Where an annotation is, for agents: its slide on a deck (stamped when the
  * mark was drawn), else its source line, else its page.
  */
+export function isHiddenSystemShape(record) {
+  if (!record || typeof record !== 'object') return false
+  return record.id === 'shape:wm-project-layer-model' || record.meta?.wmLayerModel != null
+}
+
 export function extractRichTextPlain(doc) {
   if (!doc || typeof doc !== 'object') return ''
   const parts = []

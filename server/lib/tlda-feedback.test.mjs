@@ -230,8 +230,28 @@ test('cold-room first shape is emitted instead of absorbed into baseline, and ar
       settleMs: 30,
     })
     feedback.arm('cold-paper')
-    // Brand-new room with no snapshot on disk: very first shape must emit create.
+    // Brand-new room with no snapshot on disk: very first shape must emit create,
+    // while hidden internal wm-project-layer-model records must stay quiet.
     await getOrCreateRoom('doc-cold-paper')
+    const layerModel = {
+      id: 'shape:wm-project-layer-model',
+      typeName: 'shape',
+      type: 'geo',
+      x: 0,
+      y: 0,
+      rotation: 0,
+      index: 'a0',
+      parentId: 'page:page',
+      isLocked: true,
+      opacity: 0,
+      props: { w: 1, h: 1, geo: 'rectangle', color: 'black' },
+      meta: { wmLayerModel: { version: 1, rootLayerId: 'layer:root', revision: 0, layers: [] } },
+    }
+    records.set(layerModel.id, layerModel)
+    await putShape('doc-cold-paper', layerModel)
+    await wait(100)
+    assert.equal(messages.length, 0, 'hidden wm-project-layer-model shape must not emit feedback notice')
+
     const arrow = {
       id: 'shape:arrow1',
       typeName: 'shape',

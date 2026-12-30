@@ -29,6 +29,7 @@ import {
   getGeoBBox,
   getLineBBox,
   getTextBBox,
+  isHiddenSystemShape,
   resolveHighlightMeta,
   shapePlainText,
 } from '../../mcp-server/format-annotation.mjs'
@@ -133,6 +134,7 @@ function clearDocState(docName) {
 }
 
 function completionDelay(shape) {
+  if (isHiddenSystemShape(shape)) return null
   const sType = shape.type
   if (sType === 'math-note') {
     const noteText = shapePlainText(shape.props).trim()
