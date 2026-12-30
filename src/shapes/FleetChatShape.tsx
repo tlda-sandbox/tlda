@@ -53,7 +53,7 @@ import { bindChatProposal, highlightSyntax, langFromFilePath, renderMarkdown as 
 import { ANCHORED_SENSOR_MID, MessageList, type MessageListHandle, type MessageListPaint } from '../MessageList'
 import { fitKatexDisplayEquations } from '../../shared/katex-shrink-to-fit.mjs'
 // @ts-ignore — vanilla JS module
-import { initVoice, setVoiceTarget, resetTranscript, restartRecording, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, onMicLevelChange, getVoiceStatusSnapshot } from '../voice.mjs'
+import { initVoice, setVoiceTarget, resetTranscript, retryVoiceCapture, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, onMicLevelChange, getVoiceStatusSnapshot } from '../voice.mjs'
 import {
   applyDeferredDictationEdit,
   formatReadableAgentTitle,
@@ -3565,6 +3565,12 @@ function FleetChatInner({
   const [convNewChatError, setConvNewChatError] = useState<string | null>(null)
   const [convPendingMint, setConvPendingMint] = useState<PendingFreshMint | null>(null)
   const [convComposerMultiline, setConvComposerMultiline] = useState(false)
+  const [convStopHeldAfterSend, setConvStopHeldAfterSend] = useState(false)
+  const convLastSendAtRef = useRef(0)
+  const convStopHoldTimerRef = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (convStopHoldTimerRef.current) window.clearTimeout(convStopHoldTimerRef.current)
+  }, [])
   const { statusTargetIds, hibernatingAgents } = useFleetStatusTargets(dnfFilter, frameId)
   // The chat owns its subscription-fed event buffer.
   const chatEventBufferKey = dnfFilter ? `chat:${shape.id}` : null
@@ -6746,6 +6752,15 @@ function FleetChatInner({
   // handler) so there's no memoization-induced staleness. Every submit trigger
   // uses this one path.
   const composerSend = (text: string, targets: string[]) => {
+    if (isConversational) {
+      convLastSendAtRef.current = Date.now()
+      setConvStopHeldAfterSend(true)
+      if (convStopHoldTimerRef.current) window.clearTimeout(convStopHoldTimerRef.current)
+      convStopHoldTimerRef.current = window.setTimeout(() => {
+        convStopHoldTimerRef.current = null
+        setConvStopHeldAfterSend(false)
+      }, 550)
+    }
     // The send gate lives below, after dispatch: the live path stays exactly as
     // it was, and only labels with no live match take the async branch.
     const dispatch = () => {
@@ -7103,7 +7118,7 @@ function FleetChatInner({
 
   // --- Conversational deferred dictation (same audio stream & recognizer, hidden partial words) ---
   const [convDictating, setConvDictating] = useState(false)
-  const [convDictStatus, setConvDictStatus] = useState<{ kind: 'starting' | 'listening' | 'reconnecting' | 'error'; message: string }>({
+  const [convDictStatus, setConvDictStatus] = useState<{ kind: 'starting' | 'listening' | 'paused' | 'reconnecting' | 'error'; message: string }>({
     kind: 'starting',
     message: '',
   })
@@ -7170,8 +7185,13 @@ function FleetChatInner({
     convDictStartedAtRef.current = Date.now()
     convDictHasOpenedRef.current = false
     setConvDictStatus({ kind: 'starting', message: '' })
-    if (isRecording()) restartRecording()
-    else toggleRecording()
+    retryVoiceCapture()
+  }, [])
+
+  const resumeConversationalDictation = useCallback(() => {
+    convDictStartedAtRef.current = Date.now()
+    setConvDictStatus({ kind: 'starting', message: '' })
+    toggleRecording()
   }, [])
 
   useEffect(() => {
@@ -7186,6 +7206,14 @@ function FleetChatInner({
       const snap = getVoiceStatusSnapshot()
       if (snap.micOpen || snap.audible || snap.level >= 0.02) {
         convDictHasOpenedRef.current = true
+      }
+      // Background/lock pause on iOS: capture is stopped until the user taps.
+      if (snap.paused || snap.statusWord === 'paused') {
+        setConvDictStatus({
+          kind: 'paused',
+          message: 'Paused. Tap to continue',
+        })
+        return
       }
       // Genuine immediate hard failures (e.g., permission denied, no backend).
       if (snap.hardFailure || snap.backend === 'none') {
@@ -7378,7 +7406,6 @@ function FleetChatInner({
   const selectConversationalAgent = useCallback((agentChoice: ConversationalAgentChoice) => {
     setConvNewChatError(null)
     setConvPendingMint(null)
-    setConvDetailsOpen(false)
     pendingFilterVoiceClaimRef.current = true
     editor.updateShape({
       id: shape.id,
@@ -8759,8 +8786,8 @@ function FleetChatInner({
                     isBusy={convBusyStatus.isBusy}
                     trailingDetails={conversationalTrailingDetails}
                     targetNotice={deadTargetAgent ? {
-                      message: `${deadTargetAgent.name} is offline`,
-                      actionLabel: reanimateStatus?.state === 'pending' ? 'Waking…' : 'Wake',
+                      message: `${deadTargetAgent.name} has been retired`,
+                      actionLabel: reanimateStatus?.state === 'pending' ? 'Bringing back…' : 'Bring back',
                       actionDisabled: reanimateStatus?.state === 'pending',
                       onAction: () => triggerReanimate(deadTargetAgent),
                       statusText: reanimateStatus?.message || null,
@@ -8924,6 +8951,7 @@ function FleetChatInner({
                   onStop={() => finishConversationalDictation('commit')}
                   onCancel={() => finishConversationalDictation('cancel')}
                   onRetry={retryConversationalDictation}
+                  onResume={resumeConversationalDictation}
                 />
               )}
               <div className={`conv-composer-row${convComposerMultiline ? ' is-multiline' : ''}`}>
@@ -9007,13 +9035,16 @@ function FleetChatInner({
                       <line x1="10" y1="15.25" x2="10" y2="17.5" />
                     </svg>
                   </button>
-                  {convBusyStatus.isBusy && !composerHasText ? (
+                  {convBusyStatus.isBusy && !composerHasText && !convStopHeldAfterSend ? (
                     <button
                       type="button"
                       className="conv-slot-btn conv-send-btn conv-stop-btn"
                       aria-label="Stop response"
                       title="Stop"
-                      onClick={() => runInterruptTierRef.current(2, 'rail')}
+                      onClick={() => {
+                        if (Date.now() - convLastSendAtRef.current < 550) return
+                        runInterruptTierRef.current(2, 'rail')
+                      }}
                     >
                       <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                         <rect x="6.5" y="6.5" width="7" height="7" rx="1.5" />

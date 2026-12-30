@@ -955,6 +955,27 @@ body.conv-chat-active #voice-hud {
   height: 38px;
 }
 
+.conv-dictation-resume-btn {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--conv-text-muted);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: center;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conv-dictation-resume-btn:hover {
+  color: var(--conv-text);
+}
+
 .conv-dictation-issue-inline {
   flex: 1;
   min-width: 0;
