@@ -72,6 +72,7 @@ import {
   applyConversationalModeSetting,
   isConversationalTrialEnabled,
   resolveChatPresentation,
+  setChatPresentationOverride,
   subscribeChatPresentation,
   subscribeConversationalTrial,
   type ChatPresentation,
