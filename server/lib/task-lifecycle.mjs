@@ -140,17 +140,7 @@ function ownerPendingForAppend(ownerRow) {
   return shell === true || shell === 1
 }
 
-export async function appendTaskLifecycle({
-  fleetStore,
-  task,
-  caller,
-  message,
-  appendedAt = new Date().toISOString(),
-  ownerRow = null,
-  onNudge = null,
-  operationId = null,
-}) {
-  if (!fleetStore) throw new Error('missing fleetStore')
+export function taskWithAppend(task, { caller, message, appendedAt, operationId }) {
   if (!task?.id) throw new Error('missing task')
   if (!message) throw new Error('missing message')
   if (task.status === 'done' || task.status === 'retracted') throw new Error('cannot append to a closed task')
@@ -162,13 +152,42 @@ export async function appendTaskLifecycle({
   // after the reply: a restart between the two (during a deploy) once
   // appended one follow-up twice.
   if (operationId && String(task.message || task.description || '').includes(appendOperationMarker(operationId))) {
-    return { task, nudged: false, nudgeSkipped: 'already-appended', duplicate: true }
+    return null
   }
-  const appendedTask = {
+  return {
     ...task,
     message: appendTaskMessage(task, { fromAgentId: caller.id, message, appendedAt, operationId }),
   }
-  await fleetStore.upsertTask(appendedTask)
+}
+
+export async function appendTaskLifecycle({
+  fleetStore,
+  task,
+  caller,
+  message,
+  appendedAt = new Date().toISOString(),
+  ownerRow = null,
+  onNudge = null,
+  operationId = null,
+  agyOwner = false,
+}) {
+  if (!fleetStore) throw new Error('missing fleetStore')
+  if (!task?.id) throw new Error('missing task')
+  const safeTaskId = String(task.id).replace(/\s+/g, ' ').trim()
+  const safeCallerId = String(caller?.id).replace(/\s+/g, ' ').trim()
+  const nudgeText = `${NOTIFICATION_MARKER} Task [${safeTaskId}] has a follow-up from ${safeCallerId} — re-read the task.`
+  const append = { caller, message, appendedAt, operationId }
+  const source = { from: 'fleet:tlda', taskId: task.id }
+  let appendedTask
+  if (agyOwner && ownerRow?.metadata?.agy_launch && !ownerRow.dead && !ownerRow.human && !ownerPendingForAppend(ownerRow)) {
+    const result = await fleetStore.appendTaskWithNotice(task.id, task.agent, append, nudgeText)
+    appendedTask = result?.task
+    if (result) source.sourceEventId = result.eventId
+  } else {
+    appendedTask = taskWithAppend(task, append)
+    if (appendedTask) await fleetStore.upsertTask(appendedTask)
+  }
+  if (!appendedTask) return { task, nudged: false, nudgeSkipped: 'already-appended', duplicate: true }
   // Nudge on append-after-arrival only: a pending owner reads the follow-up at
   // pickup, and there is no session to wake before then. The nudge outcome is
   // reported, not assumed — a wake path that declines (human owner, dead
@@ -177,10 +196,7 @@ export async function appendTaskLifecycle({
   if (ownerRow.dead) return { task: appendedTask, nudged: false, nudgeSkipped: 'dead-owner' }
   if (ownerPendingForAppend(ownerRow)) return { task: appendedTask, nudged: false, nudgeSkipped: 'pending' }
   if (!onNudge) return { task: appendedTask, nudged: false, nudgeSkipped: 'nudge-unavailable' }
-  const safeTaskId = String(task.id).replace(/\s+/g, ' ').trim()
-  const safeCallerId = String(caller.id).replace(/\s+/g, ' ').trim()
-  const nudgeText = `${NOTIFICATION_MARKER} Task [${safeTaskId}] has a follow-up from ${safeCallerId} — re-read the task.`
-  const nudgeResult = await onNudge(task.agent, nudgeText, { from: 'fleet:tlda', taskId: task.id })
+  const nudgeResult = await onNudge(task.agent, nudgeText, source)
   if (nudgeResult && nudgeResult.nudged === false) {
     return { task: appendedTask, nudged: false, nudgeSkipped: nudgeResult.reason || 'nudge-failed' }
   }

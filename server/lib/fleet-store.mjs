@@ -54,6 +54,7 @@ import {
 } from '../../shared/fleet-runtime-status.mjs';
 import { agentSpanPredicate, conjunctiveSenderSpans, conjunctiveTimeWindow, filterExcludesSessions, hasConjunctiveId, messageFilterSqlCompiler } from './message-filter-sql.mjs';
 import { createTaskDocMaterializer } from './task-doc-materializer.mjs';
+import { taskWithAppend } from './task-lifecycle.mjs';
 import { CHAT_HISTORY_EVENT_TYPES, agentSpansCover, earlierBound, laterBound, resolveNameAt } from './fleet-history.mjs';
 import { appendSlowQueryLine } from './slowquery-log.mjs';
 
@@ -2371,7 +2372,8 @@ export class FleetStore {
     // that amend for a reason other than a new body — attachment
     // materialization, which re-emits the same text — pass `unread: false` and
     // stay silent.
-    const startsUnread = event.unread !== false && (event.type === 'chat' || event.type === 'delegate' || event.type === 'amend');
+    const startsUnread = event.unread !== false && (event.type === 'chat' || event.type === 'delegate' || event.type === 'amend' ||
+      (event.type === 'task_update' && metadata?.task_append === true));
     const recipientRows = new Map();
     for (const id of addressed) recipientRows.set(id, startsUnread ? 0 : 1);
     // Written before returning so callers that immediately retract can operate
@@ -6204,6 +6206,28 @@ export class FleetStore {
     if (resolved?.id) return resolved.id;
     console.warn(`[tasks] unresolvable agent key kept verbatim: ${String(agentKey).slice(0, 80)}`);
     return agentKey;
+  }
+
+  // An AGY nudge needs its own unread occurrence. Commit it with the brief
+  // and check the operation marker against the current row, even on a replay.
+  appendTaskWithNotice(taskId, owner, append, text) {
+    const saved = this.db.transaction(() => {
+      const current = this.getTask(taskId);
+      if (current?.agent !== owner) throw new Error(`Task [${taskId}] owner changed from ${owner} to ${current?.agent ?? 'none'}`);
+      const task = taskWithAppend(current, append);
+      if (!task) return null;
+      this._writeTask(task);
+      const event = this._writeEventRecord({
+        type: 'task_update', from: 'fleet:tlda', to: owner, taskId, text, timestamp: append.appendedAt,
+        metadata: { task_append: true, client_operation_id: append.operationId },
+      });
+      return { task, event };
+    })();
+    if (!saved) return null;
+    this._queueTaskDocChange({ type: 'update', task: saved.task, actor: owner });
+    this._queueTaskDelta({ type: 'upsert', task: this.getTask(taskId) });
+    this._notifyEvent(saved.event);
+    return { task: saved.task, eventId: saved.event.id };
   }
 
   upsertTask(task) {
