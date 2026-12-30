@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { AGY_CLOUD_MODELS, DEFAULT_AGY_CLOUD_MODEL } from '../shared/agy-cloud-model.mjs'
 import { createFleetOperationTransport } from '../shared/fleet-operation-transport.mjs'
-import { AGY_CLOUD_CHOICE, AGY_CLOUD_TOKEN, cloudMint, cloudMintOutcome, cloudOffer, cloudReceipt } from '../src/fleet/agy-cloud-mint.ts'
+import { AGY_CLOUD_CHOICE, AGY_CLOUD_TOKEN, cloudMailboxReadError, cloudMint, cloudMintOutcome, cloudOffer, cloudReceipt } from '../src/fleet/agy-cloud-mint.ts'
 import { confirmedMintAgent } from '../src/fleet/mint-outcome.ts'
 
 const humanId = 'fleet:reader'
@@ -106,6 +106,19 @@ test('only the exact AGY mailbox can confirm a named launch', () => {
   assert.equal(refused.errorMessage, 'account-mismatch')
 })
 
+test('the original mailbox survives a transport loss but a rejected or unknown read ends polling', () => {
+  const row = { cloud: launch, ...cloudMintOutcome(pending, launch) }
+  const lost = { ...row, ...cloudMailboxReadError(new Error('socket lost')) }
+  assert.equal(lost.status, 'spawning')
+  assert.equal(lost.mailboxId, ids.mailbox_id)
+  assert.equal(lost.agentId, ids.agent_id)
+  assert.match(cloudReceipt(lost, humanId, [])!, /socket lost/)
+  assert.equal(cloudReceipt(lost, 'fleet:another', []), null)
+  assert.equal(cloudMintOutcome(completed, expected).status, 'completed')
+  assert.equal(cloudMintOutcome({ ok: true, status: 'unknown' }, expected).status, 'unconfirmed')
+  assert.equal(cloudMailboxReadError({ fleetServerRejected: true, message: 'denied' }).status, 'unconfirmed')
+})
+
 test('the browser sends cloud once on the current human socket, with a deadline and no outbox', async () => {
   // Run the browser's write functions with the real transport and recording
   // adapters. This source check opens no browser, network connection or session.
@@ -136,8 +149,15 @@ test('the browser sends cloud once on the current human socket, with a deadline 
   assert.equal(options.mode, 'ephemeral')
   assert.ok(options.operationId)
   assert.equal(options.deadlineMs, 45000)
-  await assert.rejects(data.getSpawnMailbox(ids.mailbox_id, true))
+  socket.readyState = 3
+  await assert.rejects(data.getSpawnMailbox(ids.mailbox_id, humanId))
+  socket.readyState = 1
+  await assert.rejects(bind(transport, humanId, null, socket, 45000).getSpawnMailbox(ids.mailbox_id, humanId))
+  await assert.rejects(data.getSpawnMailbox(ids.mailbox_id, 'fleet:another'))
+  assert.equal(calls.length, 1)
+  await assert.rejects(data.getSpawnMailbox(ids.mailbox_id, humanId), /lost reply/)
   assert.equal(calls[1][0], 'spawn-mailbox')
+  assert.deepEqual(calls[1][1], { mailbox_id: ids.mailbox_id })
   assert.equal(calls[1][2].deadlineMs, 45000)
   data.spawnAgent('local-model', 'agy-cloud', 'cat', { effort: 'high' }, { machine: 'desk:test', claudeCenter: 'team', force: true })
   assert.equal(calls[2][0], 'spawn')
