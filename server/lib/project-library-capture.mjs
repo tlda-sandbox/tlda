@@ -371,6 +371,27 @@ export async function saveProjectLibraryCapture({
         )
       } else {
         committedRevision = submitted?.body?.revision || committedRevision
+        // `sourceRoomDaemon.submitFiles` returns 202 once the proposal is admitted;
+        // verify the committed asset is actually readable from accepted source
+        // before replying 201 so immediate image loads, list reads, and Reopen
+        // never observe a transient 404 or stale library list.
+        if (readAcceptedFile && submitted?.body?.status !== 'unchanged') {
+          const deadline = Date.now() + 12_000
+          while (Date.now() < deadline) {
+            let visible = null
+            try {
+              visible = await readAcceptedFile(project, assetPath)
+            } catch {
+              // Accepted head may still be advancing while the proposal settles.
+              visible = null
+            }
+            if (visible?.content != null) {
+              committedRevision = visible.sourceRevision || committedRevision
+              break
+            }
+            await new Promise(resolve => setTimeout(resolve, 60))
+          }
+        }
       }
     } else if (!projectRecord.sourceOwner && getSourceDir) {
       await writeFilesToLocalSourceDir(getSourceDir(project), files)
