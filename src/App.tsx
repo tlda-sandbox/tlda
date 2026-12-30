@@ -342,13 +342,18 @@ function openInitialConversationalAgentWhenNamed(editor: Editor | null) {
     if (editor.isDisposed) return
     const hud = getHudEditor()
     if (hud && !hud.isDisposed) {
-      const dims = FLEET_TOOL_DIMS['fleet-chat']
-      const hudCenter = {
-        x: Math.round(window.innerWidth / 2),
-        y: Math.round(Math.max(dims.h / 2 + 48, window.innerHeight / 2)),
+      const existingChat = hud.getCurrentPageShapes().find(shape => shape.type === 'fleet-chat')
+      if (existingChat) {
+        hud.updateShape({ id: existingChat.id, type: existingChat.type, props: { filter } })
+      } else {
+        const dims = FLEET_TOOL_DIMS['fleet-chat']
+        const hudCenter = {
+          x: Math.round(window.innerWidth / 2),
+          y: Math.round(Math.max(dims.h / 2 + 48, window.innerHeight / 2)),
+        }
+        const rect = panelPreview(hud, hudCenter, dims)
+        createHudPanel(hud, 'fleet-chat', rect, { filter })
       }
-      const rect = panelPreview(hud, hudCenter, dims)
-      createHudPanel(hud, 'fleet-chat', rect, { filter })
     } else {
       const screen = { x: Math.round(Math.max(16, window.innerWidth / 2 - 180)), y: Math.round(Math.max(48, window.innerHeight * 0.15)) }
       await createMiniChat(editor, clientPointToPage(editor, screen), filter, undefined, { composer: true })

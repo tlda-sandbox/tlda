@@ -59,6 +59,7 @@ import {
   applyDeferredDictationEdit,
   buildMovedProjectUrl,
   detectDirectMoveRequest,
+  formatReadableAgentTitle,
   getSimulatedAgentMove,
   isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
@@ -7259,7 +7260,13 @@ function FleetChatInner({
   }, [])
 
   // --- Conversational actions: New Chat, Switch Presentation, Unified Move ---
-  const primaryAgentLabel = (primaryAgent?.friendly_name || primaryAgent?.name || composerAgentLabel || '').trim()
+  const primaryAgentLabel = (
+    primaryAgent?.friendly_name
+    || primaryAgent?.name
+    || composerAgentLabel
+    || convMovedRecord?.agentName
+    || (primaryTargetRaw ? formatReadableAgentTitle(primaryTargetRaw, primaryAgentId) : '')
+  ).trim()
   const hostedSeatReason = useMemo(() => {
     if (!primaryAgent) return null
     if (!isHostedNonDaemonSeat(primaryAgent)) return null
