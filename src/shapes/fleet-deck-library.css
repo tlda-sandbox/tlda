@@ -154,6 +154,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  touch-action: manipulation;
   opacity: 0;
   transition: opacity 110ms ease, background 110ms ease, border-color 110ms ease;
   z-index: 8;
@@ -195,10 +196,6 @@
 .fleet-deck-library-block-zone { pointer-events: auto; }
 .fleet-deck-library-open { background: var(--surface); }
 
-.fleet-deck-library-preview-box:hover > .fleet-deck-library-slide-copy > .fleet-deck-copy-btn {
-  opacity: 0.92;
-}
-
 .fleet-deck-library-slide-copy {
   position: absolute;
   top: 4px;
@@ -210,7 +207,14 @@
   opacity: 0;
   transition: opacity 90ms ease;
 }
-.fleet-deck-library-preview-box:hover > .fleet-deck-library-slide-copy,
+@media (hover: hover) and (pointer: fine) {
+  .fleet-deck-library-preview-box:hover > .fleet-deck-library-slide-copy > .fleet-deck-copy-btn {
+    opacity: 0.92;
+  }
+  .fleet-deck-library-preview-box:hover > .fleet-deck-library-slide-copy {
+    opacity: 1;
+  }
+}
 .fleet-deck-library-preview-box:focus-within > .fleet-deck-library-slide-copy {
   opacity: 1;
 }
@@ -656,13 +660,16 @@
   font: inherit;
   font-size: 0.84em;
   cursor: pointer;
+  touch-action: manipulation;
   opacity: 0.92;
   transition: opacity 110ms ease, border-color 110ms ease, color 110ms ease;
 }
 
-.fleet-deck-library-action-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .fleet-deck-library-action-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
 }
 
 .fleet-deck-library-action-btn.is-done {
@@ -681,7 +688,11 @@
   transition: opacity 90ms ease;
 }
 
-.fleet-deck-library-stream-slidebar:hover > .fleet-deck-library-stream-actions,
+@media (hover: hover) and (pointer: fine) {
+  .fleet-deck-library-stream-slidebar:hover > .fleet-deck-library-stream-actions {
+    opacity: 1;
+  }
+}
 .fleet-deck-library-stream-slidebar:focus-within > .fleet-deck-library-stream-actions {
   opacity: 1;
 }
