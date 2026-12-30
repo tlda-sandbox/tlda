@@ -702,8 +702,8 @@ body.conv-chat-active #voice-hud {
 
 .conv-turn-status {
   width: min(680px, calc(100% - 36px));
-  margin: 0 auto 8px;
-  min-height: 28px;
+  margin: -14px auto 8px;
+  min-height: 36px;
   padding: 0;
   box-sizing: border-box;
 }
@@ -712,7 +712,7 @@ body.conv-chat-active #voice-hud {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 28px;
+  min-height: 36px;
 }
 
 .conv-details-disclosure {

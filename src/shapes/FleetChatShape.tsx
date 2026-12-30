@@ -3980,7 +3980,11 @@ function FleetChatInner({
       const meta = typeof ev?.metadata === 'string' ? (() => { try { return JSON.parse(ev.metadata) } catch { /* ignore malformed metadata */ return null } })() : ev?.metadata
       const status = String(ev?._toolStatus || meta?.status || '').toLowerCase()
       if (ev?.type === 'activity' && status === 'started') hasRunningTool = true
-      const label = String(ev?._toolName || ev?._tool || meta?.tool || (ev?._isText ? 'note' : ev?.type) || 'step')
+      const rawLabel = String(ev?._toolName || ev?._tool || meta?.tool || (ev?._isText ? 'note' : ev?.type) || 'step')
+      const label = rawLabel === '_reasoning' ? 'thinking'
+        : rawLabel === '_text' ? 'note'
+        : rawLabel === 'delegate' ? 'task'
+        : rawLabel
       const rawText = String(
         ev?._text
         || ev?._toolArg

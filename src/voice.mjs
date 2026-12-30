@@ -6565,7 +6565,7 @@ export function retryVoiceCapture() {
       stopDeepgramMic()
       _deepgramHardFailure = null
       _voiceHealthLabel = 'starting voice'
-      if (!_deepgramRelayConnected) connectDeepgramBridge()
+      if (!_deepgramRelayConnected) connectDeepgramBridge(_deepgramRelayGeneration)
       void startDeepgramMic()
       showRecordingHud()
       return
@@ -6634,6 +6634,8 @@ export const __test = {
   setRecognizerStatus(status) { _deepgramRecognizerStatus = status },
   setHealthLabel(label) { _voiceHealthLabel = label },
   setHardFailure(label) { _deepgramHardFailure = label || null },
+  simulateRelayClosed() { _deepgramWs = null; _deepgramRelayConnected = false; _deepgramRecognizerStatus = null },
+  hasRelaySocket() { return Boolean(_deepgramWs) },
   statusSnapshot() { return getVoiceStatusSnapshot() },
   runLivenessWatchdog() { runVoiceLivenessWatchdog() },
   workletMessage(data) { _deepgramWorklet?.port?.onmessage?.({ data }) },
