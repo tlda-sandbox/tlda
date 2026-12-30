@@ -1,5 +1,6 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { stripOffstageMarkdown } from '../../shared/deck-outline.mjs'
 
 const MAX_VFS_FILE_BYTES = 8 * 1024 * 1024
 const STAGEABLE_DIR_EXT = /\.(?:[Rr]|csv|tsv|txt|rds|rda|RData)$/
@@ -165,7 +166,7 @@ export async function extractDeckRContext({ sourceRoot, projectDir = '', docFile
     return { chunks: [], files: [], sharedImage }
   }
 
-  const expanded = await expandQuartoIncludes(qmdPath, realRoot)
+  const expanded = stripOffstageMarkdown(await expandQuartoIncludes(qmdPath, realRoot))
   const chunkRegex = /```\{(r|webr)[^}]*\}\r?\n([\s\S]*?)```/g
   const chunks = []
   const referencedPaths = new Set()

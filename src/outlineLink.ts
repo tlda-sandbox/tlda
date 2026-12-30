@@ -2,6 +2,7 @@ import { STORE_HTTP } from './activeConfig'
 import { resolveBrowserEditorActor } from '../shared/browser-editor-actor.mjs'
 import { outlineLinkTarget } from '../shared/outline-link.mjs'
 import { openTexOutline } from './TexOutlineView'
+import { openLibraryLink } from './libraryLink'
 import { getDeviceId, getHumanId, whenDeviceReady } from './fleet/fleet-data.mjs'
 
 export type OutlineLinkTarget = NonNullable<ReturnType<typeof outlineLinkTarget>>
@@ -14,8 +15,9 @@ export function openOutline(target: OutlineLinkTarget) {
   })
 }
 
-/** Open the outline an in-app link names, here, without leaving the page. */
+/** Open the outline or Library link an in-app link names, here, without leaving the page. */
 export function openOutlineLink(href: string): boolean {
+  if (openLibraryLink(href)) return true
   const target = outlineLinkTarget(href, window.location.href)
   if (target) openOutline(target)
   return !!target

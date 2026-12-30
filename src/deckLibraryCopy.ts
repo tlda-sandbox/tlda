@@ -97,9 +97,11 @@ function updateAttrTokens(
     if (opts.stripLibrary) {
       if (
         tok === '.library' ||
+        tok === '.staged' ||
         tok === '.unplaced' ||
         /^visibility=(?:"hidden"|'hidden'|hidden)$/i.test(tok) ||
-        /^data-visibility=(?:"hidden"|'hidden'|hidden)$/i.test(tok)
+        /^data-visibility=(?:"hidden"|'hidden'|hidden)$/i.test(tok) ||
+        /^for=/.test(tok)
       ) {
         continue
       }
@@ -175,8 +177,8 @@ export function stampCopiedDeckMaterial(
   // 2. Quarto fenced div: ::: {.foo} or ::: notes
   const divBraceMatch = lines[0].match(/^(:{3,})[ \t]*\{([^{}]*)\}[ \t]*$/)
   if (divBraceMatch && lines.length >= 2 && /^:{3,}[ \t]*$/.test(lines[lines.length - 1])) {
-    const tokens = updateAttrTokens(divBraceMatch[2], { provAttr })
-    lines[0] = `${divBraceMatch[1]} {${tokens.join(' ')}}`
+    const tokens = updateAttrTokens(divBraceMatch[2], { stripLibrary: true, provAttr })
+    lines[0] = tokens.length > 0 ? `${divBraceMatch[1]} {${tokens.join(' ')}}` : divBraceMatch[1]
     return `${lines.join('\n')}\n`
   }
   const divBareMatch = lines[0].match(/^(:{3,})[ \t]+([A-Za-z0-9_-]+)[ \t]*$/)

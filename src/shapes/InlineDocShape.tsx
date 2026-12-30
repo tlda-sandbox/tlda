@@ -35,7 +35,22 @@ import { besideOpenCards, cardId } from '../classroom/paperLeanCard'
 import { LEAN_WIDTH } from '../classroom/paperLeanSource'
 import { SharedFileBody } from './SharedFileBody'
 import { documentSourceFile } from './document-download.mjs'
+import { extractQmdMacros, renderLibraryItemBodyHtml, renderOutlineRichHtml } from '../deckOutlineRichText'
+import { resolveLibraryAssetUrl } from '../deckOutlineSources'
+import { useProjectPreambleMacros } from '../fleet/useProjectPreambleMacros'
+import { getActiveMacros } from '../katexMacros'
 import type { AnnotationViewerSlideFrame } from '../wm/annotation-viewer-surface'
+
+export interface LibraryCardMeta {
+  project: string
+  file: string
+  revision?: string
+  itemId: string
+  title: string
+  rawBody: string
+  anchor?: string | null
+  lifecycle?: 'library' | 'staged' | null
+}
 
 export class InlineDocShapeUtil extends BaseBoxShapeUtil<any> {
   static override type = 'inline-doc' as const
@@ -161,7 +176,7 @@ export function paperCardPoint(editor: Editor) {
 export function createDocCard(
   editor: Editor,
   pagePoint: { x: number; y: number },
-  card: { url: string; title: string; line?: number; file?: string; reading?: PaperLink; paperOffset?: number },
+  card: { url: string; title: string; line?: number; file?: string; reading?: PaperLink; paperOffset?: number; libraryCard?: LibraryCardMeta },
   shape: { id?: TLShapeId; w?: number } = {},
 ) {
   const id = shape.id ?? createShapeId()
@@ -183,6 +198,7 @@ export function createDocCard(
       createdAt: Date.now(),
       ...(card.reading && { leanReading: card.reading }),
       ...(card.paperOffset != null && { paperOffset: card.paperOffset }),
+      ...(card.libraryCard && { libraryCard: card.libraryCard }),
     },
   } as unknown as Parameters<Editor['createShape']>[0])
   return id
@@ -259,6 +275,7 @@ function InlineDocComponent({ shape }: { shape: any }) {
   }, [route, shape.props.url])
   if (shape.props.collapsed) return <CardDot shape={shape} />
   if (typeof shape.meta?.paperOffset === 'number') return <PaperCard shape={shape} />
+  if (shape.meta?.libraryCard) return <LibraryCard shape={shape} />
   if (route === 'deck') return <InlineDocFrame shape={shape} deck />
   if (route === 'page') return <DocCard shape={shape} />
   if (route === 'resolve') return <InlineDocFrame shape={shape} resolving />
@@ -339,6 +356,87 @@ function PaperCard({ shape }: { shape: any }) {
         <CloseDocCard shapeId={shape.id} />
         <PaperItemFrame key={url} href={url} width={Math.max(1, w - 2 * RIM)} height={Math.max(1, h - 2 * RIM)}
           initialOffset={shape.meta.paperOffset} drawing={drawing} />
+      </div>
+    </HTMLContainer>
+  )
+}
+
+/**
+ * A pinned Library item card (unbuilt `.md`/`.qmd` example, `.svg` plot,
+ * code + captured result, proof alternative, or hand-drawn SVG figure).
+ * Renders without needing a built HTML page or TeX lookup, and yields pointer
+ * events to tldraw while drawing tools are active so pen marks land on top.
+ */
+function LibraryCard({ shape }: { shape: any }) {
+  const editor = useEditor()
+  const card = shape.meta.libraryCard as LibraryCardMeta
+  const { w, h } = shape.props
+  const locked = Boolean(shape.props.locked)
+  const drawing = useValue('library-card-drawing', () => {
+    const tool = editor.getCurrentToolId()
+    return tool === 'draw' || tool === 'highlight' || tool === 'eraser'
+  }, [editor])
+  const projectMacros = useProjectPreambleMacros(card.project || '')
+  const macros = useMemo(() => ({
+    ...((getActiveMacros?.() || {}) as Record<string, string>),
+    ...projectMacros,
+    ...extractQmdMacros(card.rawBody || ''),
+  }), [projectMacros, card.rawBody])
+  const titleHtml = useMemo(
+    () => ({ __html: renderOutlineRichHtml(card.title || card.itemId || '', macros) }),
+    [card.title, card.itemId, macros],
+  )
+  const bodyHtml = useMemo(
+    () => ({
+      __html: renderLibraryItemBodyHtml(card.rawBody || '', {
+        macros,
+        resolveAssetUrl: src => resolveLibraryAssetUrl(src, {
+          project: card.project,
+          file: card.file,
+          revision: card.revision || null,
+        }),
+      }),
+    }),
+    [card.rawBody, card.project, card.file, card.revision, macros],
+  )
+  return (
+    <HTMLContainer style={{ pointerEvents: drawing ? 'none' : 'all' }}>
+      <div
+        className="doc-card fleet-deck-library-pinned-card"
+        title={`${card.title}${card.file ? ` · ${card.file}` : ''}`}
+        style={{ width: w, height: h, padding: RIM, boxSizing: 'border-box', position: 'relative' }}
+      >
+        <div
+          className="doc-card-ctl doc-card-fold"
+          title="Fold to a dot"
+          onPointerDown={(e) => { stopEventPropagation(e); setCollapsed(editor, shape, true) }}
+        />
+        <div
+          className={`doc-card-ctl doc-card-lock${locked ? ' doc-card-lock--locked' : ''}`}
+          title={locked ? 'Unlock source edge' : 'Lock source edge'}
+          onPointerDown={(e) => { stopEventPropagation(e); setLocked(editor, shape, !locked) }}
+        >
+          {locked ? '🔒' : '🔓'}
+        </div>
+        {!locked && <CloseDocCard shapeId={shape.id} />}
+        <div
+          className="fleet-deck-library-pinned-inner"
+          style={{
+            width: Math.max(1, w - 2 * RIM),
+            height: Math.max(1, h - 2 * RIM),
+            overflowY: drawing ? 'hidden' : 'auto',
+            pointerEvents: drawing ? 'none' : 'all',
+          }}
+          onPointerDown={drawing ? undefined : stopEventPropagation}
+          onWheel={drawing ? undefined : stopEventPropagation}
+        >
+          <div className="fleet-deck-library-pinned-head">
+            <span className="fleet-deck-library-pinned-title" dangerouslySetInnerHTML={titleHtml} />
+            {card.lifecycle && <span className={`fleet-deck-library-badge${card.lifecycle === 'staged' ? ' is-staged' : ''}`}>.{card.lifecycle}</span>}
+            {card.anchor && <span className="fleet-deck-library-version-tag">for={card.anchor}</span>}
+          </div>
+          <div className="fleet-deck-library-pinned-body" dangerouslySetInnerHTML={bodyHtml} />
+        </div>
       </div>
     </HTMLContainer>
   )

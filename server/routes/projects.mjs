@@ -42,6 +42,7 @@ import {
   projectPartsRoot, readProjectPartsManifest, writeProjectPartsManifest, referencedSourcePaths,
   projectDocumentRoots,
   listDocumentAssociations,
+  searchProjectContent,
   isClientOwnedSourcePath, readClientSourceManifest, validateSourceFilePath,
   beginProjectSourceTransaction,
   updateClientSourceManifest,
@@ -2168,6 +2169,65 @@ router.get('/:name/source-files', requireRead, async (req, res) => {
   res.json({ sourceRevision: revision ? head : null, files: revision ? revision.manifest : null })
 })
 
+// Cross-file document search for the Library panel, backed directly by the
+// existing doc-history.db index via searchProjectContent (zero parallel store).
+router.get('/:name/library-search', requireRead, async (req, res) => {
+  const project = await readRequestProject(req, req.params.name)
+  if (!project) return res.status(404).json({ error: 'Project not found' })
+  const q = String(req.query.q || '').trim()
+  if (q.length < 2) return res.json({ results: [] })
+  const searchStore = req.app?.locals?.fleetSearchStore
+  if (!searchStore) return res.status(503).json({ error: 'Document search index is unavailable' })
+  if (!searchStore.docHistoryPath) await searchStore.ready()
+  const scope = req.query.scope === 'all' ? 'all' : 'project'
+  const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20))
+  try {
+    const rows = await searchProjectContent(q, {
+      docHistoryPath: searchStore.docHistoryPath,
+      limit,
+      currentProject: req.params.name,
+      ...(scope === 'project' ? { project: req.params.name } : {}),
+    })
+    const mapped = (Array.isArray(rows) ? rows : []).map(row => ({
+      project: String(row.project || ''),
+      file: String(row.file || row.label || ''),
+      line: Number(row.line || row.startLine || 1) || 1,
+      title: String(row.title || row.project || ''),
+      snippet: String(row.text || row.snippet || '').slice(0, 260),
+      score: Number(row.score || 0),
+    }))
+    // Include uncommitted scratch/*.md/.qmd library files on this project if not yet indexed.
+    const seen = new Set(mapped.map(r => `${r.project}:${r.file}:${r.line}`))
+    const needle = q.toLowerCase()
+    const files = await listSourceFiles(req.params.name).catch(() => [])
+    for (const file of files) {
+      if (!/^scratch\/.*\.(?:md|markdown|qmd)$/i.test(file)) continue
+      if (mapped.length >= limit) break
+      const text = await readSourceFileAsync(req.params.name, file).catch(() => null)
+      if (!text) continue
+      const lines = text.split(/\r?\n/)
+      for (let i = 0; i < lines.length && mapped.length < limit; i++) {
+        if (!lines[i].toLowerCase().includes(needle)) continue
+        const key = `${req.params.name}:${file}:${i + 1}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        mapped.push({
+          project: req.params.name,
+          file,
+          line: i + 1,
+          title: String(project.title || req.params.name),
+          snippet: lines[i].trim().slice(0, 260),
+          score: 0.5,
+        })
+        break
+      }
+    }
+    res.json({ results: mapped.slice(0, limit) })
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : String(error) })
+  }
+})
+
 // List source files
 router.get('/:name/files', requireRead, async (req, res) => {
   const project = await readRequestProject(req, req.params.name)
@@ -2523,6 +2583,7 @@ router.get('/:name/markdown-preview', requireRead, async (req, res) => {
 // extension this does not know stays on the text path it has always used.
 const SOURCE_BINARY_TYPES = Object.freeze({
   '.pdf': 'application/pdf',
+  '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -2575,6 +2636,9 @@ router.get('/:name/source/:file', requireRead, async (req, res) => {
       if (current) res.set('X-TLDA-Source-Revision', current.sourceRevision)
       res.set('Content-Type', binaryType)
       res.set('Content-Length', String(bytes.length))
+      if (binaryType === 'image/svg+xml') {
+        res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'")
+      }
       // RFC 5987 only: a bare `filename=` carries the name in the header's own
       // Latin-1 character set, so a Greek or Cyrillic basename is either
       // mangled or rejected outright. The encoded form is understood by every

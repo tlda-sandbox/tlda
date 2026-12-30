@@ -244,6 +244,95 @@ function isLibraryAttrs(classes, attrs) {
   )
 }
 
+export function isStagedAttrs(classes) {
+  return classes.has('staged')
+}
+
+export function isOffstageAttrs(classes, attrs) {
+  return isLibraryAttrs(classes, attrs) || isStagedAttrs(classes)
+}
+
+function headingAnchorAttr(attrs) {
+  const raw = attrs?.for
+  if (raw === undefined || raw === null) return null
+  const trimmed = String(raw).trim()
+  return trimmed || null
+}
+
+/**
+ * Replace lines belonging to offstage sections, slides, or fenced divs
+ * (`.library`, `.staged`, `.unplaced`, `visibility="hidden"`,
+ * `data-visibility="hidden"`) with empty lines, preserving 1-based line
+ * numbers and ignoring headings/divs inside code fences or HTML comments.
+ */
+export function stripOffstageMarkdown(rawSource) {
+  const normalized = String(rawSource || '').replace(/^\uFEFF/, '')
+  const { fmEndLine } = extractFrontmatter(normalized)
+  const commentClean = stripHtmlCommentsPreservingLines(normalized)
+  const lines = commentClean.split('\n')
+  const origLines = normalized.split(/\r?\n/)
+  const out = origLines.slice()
+
+  let activeFence = null
+  let divStack = [] // boolean[] indicating whether each open fenced div is offstage
+  let sectionOffstage = false
+  let slideOffstage = false
+
+  for (let i = fmEndLine; i < lines.length; i++) {
+    const line = lines[i]
+    if (activeFence) {
+      if (sectionOffstage || slideOffstage || divStack.some(Boolean)) out[i] = ''
+      const closeRe = new RegExp(`^[ \\t]*${activeFence.char}{${activeFence.len},}[ \\t]*$`)
+      if (closeRe.test(line)) activeFence = null
+      continue
+    }
+
+    const fenceOpen = line.match(/^[ \t]*(`{3,}|~{3,})/)
+    if (fenceOpen) {
+      activeFence = { char: fenceOpen[1][0], len: fenceOpen[1].length }
+      if (sectionOffstage || slideOffstage || divStack.some(Boolean)) out[i] = ''
+      continue
+    }
+
+    const divOpen = line.match(/^[ \t]*(:{3,})[ \t]*(?:\{([^}]*)\}|([A-Za-z][A-Za-z0-9_-]*))[ \t]*$/)
+    if (divOpen) {
+      const attrStr = divOpen[2] !== undefined ? divOpen[2] : `.${divOpen[3]}`
+      const parsed = parsePandocAttrs(attrStr)
+      divStack.push(isOffstageAttrs(parsed.classes, parsed.attrs))
+      if (sectionOffstage || slideOffstage || divStack.some(Boolean)) out[i] = ''
+      continue
+    }
+
+    if (divStack.length > 0 && /^[ \t]*:{3,}[ \t]*$/.test(line)) {
+      const wasOffstage = sectionOffstage || slideOffstage || divStack.some(Boolean)
+      divStack.pop()
+      if (wasOffstage) out[i] = ''
+      continue
+    }
+
+    if (divStack.length === 0) {
+      const hm = line.match(/^(#{1,2})[ \t]+(.+?)[ \t]*$/)
+      if (hm) {
+        const level = hm[1].length
+        const parsed = parseHeadingLine(hm[2])
+        const offstage = isOffstageAttrs(parsed.classes, parsed.attrs)
+        if (level === 1) {
+          sectionOffstage = offstage
+          slideOffstage = false
+        } else {
+          slideOffstage = offstage
+        }
+      }
+    }
+
+    if (sectionOffstage || slideOffstage || divStack.some(Boolean)) {
+      out[i] = ''
+    }
+  }
+
+  return out.join('\n')
+}
+
 function isLockedAttrs(classes, attrs) {
   return classes.has('locked') || attrs.locked === 'true' || attrs['data-locked'] === 'true'
 }
@@ -1379,6 +1468,7 @@ export function parseDeckOutline(input = {}, extraOpts = {}) {
   const orphanSlides = []
   const library = []
   const librarySlides = []
+  const stagedSlides = []
 
   let currentSection = null
   const usedGeneratedIds = new Set()
@@ -1402,8 +1492,10 @@ export function parseDeckOutline(input = {}, extraOpts = {}) {
 
     if (h.level === 1) {
       const secLibrary = isLibraryAttrs(h.classes, h.attrs)
+      const secStaged = isStagedAttrs(h.classes)
+      const secOffstage = secLibrary || secStaged
       const secLocked = isLockedAttrs(h.classes, h.attrs)
-      const matched = matchRenderedSlide(h, secLibrary)
+      const matched = matchRenderedSlide(h, secOffstage)
       const secId = uniqueId(h.explicitId || matched?.id || slugifyHeading(h.rawTitle))
       const bodyNodes = parseBlockTree(cleanLines, h.lineIdx + 1, nextLineIdx)
       const secStruct = extractSlideStructure(bodyNodes, rawLines)
@@ -1414,19 +1506,22 @@ export function parseDeckOutline(input = {}, extraOpts = {}) {
         explicitId: h.explicitId || null,
         title: h.title,
         rawTitle: h.rawTitle,
+        anchor: headingAnchorAttr(h.attrs),
         sourceLine: h.sourceLine,
         endLine,
         slideIndex: matched ? matched.index : null,
         slideNumber: matched ? matched.index + 1 : null,
         locked: Boolean(secLocked || matched?.locked),
         library: secLibrary,
-        unplaced: h.classes.has('unplaced') || secLibrary,
+        staged: secStaged,
+        offstage: secOffstage,
+        unplaced: h.classes.has('unplaced') || secOffstage,
         epigraphItems: secStruct.items,
         notes: secStruct.notes,
         slides: [],
       }
 
-      if (secLibrary) {
+      if (secOffstage) {
         library.push(currentSection)
       } else {
         sections.push(currentSection)
@@ -1436,14 +1531,18 @@ export function parseDeckOutline(input = {}, extraOpts = {}) {
 
     // Level 2 (`## Slide`)
     const ownLibrary = isLibraryAttrs(h.classes, h.attrs)
+    const ownStaged = isStagedAttrs(h.classes)
     const ownLocked = isLockedAttrs(h.classes, h.attrs)
     const inheritedLibrary = Boolean(currentSection?.library)
+    const inheritedStaged = Boolean(currentSection?.staged)
     const inheritedLocked = Boolean(currentSection?.locked)
-    const isLibrary = ownLibrary || inheritedLibrary
+    const isStaged = ownStaged || (!ownLibrary && inheritedStaged)
+    const isLibrary = ownLibrary || (inheritedLibrary && !ownStaged)
+    const isOffstage = isLibrary || isStaged
     const isLocked = ownLocked || inheritedLocked
-    const isUnplaced = h.classes.has('unplaced') || isLibrary
+    const isUnplaced = h.classes.has('unplaced') || isOffstage
 
-    const matched = matchRenderedSlide(h, isLibrary)
+    const matched = matchRenderedSlide(h, isOffstage)
     const slideId = uniqueId(h.explicitId || matched?.id || slugifyHeading(h.rawTitle))
     const bodyNodes = parseBlockTree(cleanLines, h.lineIdx + 1, nextLineIdx)
     const struct = extractSlideStructure(bodyNodes, rawLines)
@@ -1467,6 +1566,7 @@ export function parseDeckOutline(input = {}, extraOpts = {}) {
       explicitId: h.explicitId || null,
       title: h.title,
       rawTitle: h.rawTitle,
+      anchor: headingAnchorAttr(h.attrs) || currentSection?.anchor || null,
       sectionTitle: currentSection?.title || null,
       sectionId: currentSection?.id || null,
       sourceLine: h.sourceLine,
@@ -1477,6 +1577,8 @@ export function parseDeckOutline(input = {}, extraOpts = {}) {
       frames: computedFrames,
       locked: Boolean(isLocked || matched?.locked),
       library: isLibrary,
+      staged: isStaged,
+      offstage: isOffstage,
       unplaced: isUnplaced,
       empty: isEmpty,
       items: struct.items,
@@ -1484,9 +1586,10 @@ export function parseDeckOutline(input = {}, extraOpts = {}) {
       backing: struct.backing,
     }
 
-    if (isLibrary) {
-      librarySlides.push(slideNode)
-      if (currentSection?.library) {
+    if (isOffstage) {
+      if (isStaged) stagedSlides.push(slideNode)
+      else librarySlides.push(slideNode)
+      if (currentSection?.offstage) {
         currentSection.slides.push(slideNode)
       } else {
         library.push(slideNode)
@@ -1520,10 +1623,12 @@ export function parseDeckOutline(input = {}, extraOpts = {}) {
     orphanSlides,
     library,
     librarySlides,
+    stagedSlides,
     stats: {
       sectionCount: sections.length,
       slideCount: activeSlides.length,
       librarySlideCount: librarySlides.length,
+      stagedSlideCount: stagedSlides.length,
       lockedSlideCount: activeSlides.filter(s => s.locked).length,
       emptySlideCount: activeSlides.filter(s => s.empty).length,
     },
@@ -1580,6 +1685,8 @@ function formatSlideHeading(slide, { showIds = false } = {}) {
   if (showIds && slide.id) badges.push(`#${slide.id}`)
   if (slide.locked) badges.push('.locked')
   if (slide.library) badges.push('.library')
+  if (slide.staged) badges.push('.staged')
+  if (slide.anchor) badges.push(`for=${slide.anchor}`)
   const attrSuffix = badges.length ? ` {${badges.join(' ')}}` : ''
   const emptySuffix = slide.empty ? ' [empty]' : ''
   const slideRef = slide.slideNumber != null ? ` (Slide ${slide.slideNumber}, L${slide.sourceLine})` : ` (L${slide.sourceLine})`
@@ -1646,10 +1753,14 @@ export function formatDeckOutlineMarkdown(
   }
 
   if (outline.library?.length) {
-    const libLines = [`---`, `Library / Unplaced (${outline.librarySlides?.length || 0} slides):`]
+    const totalOffstage = (outline.librarySlides?.length || 0) + (outline.stagedSlides?.length || 0)
+    const stagedSuffix = outline.stagedSlides?.length ? `, ${outline.stagedSlides.length} staged` : ''
+    const libLines = [`---`, `Library / Unplaced (${totalOffstage} slides${stagedSuffix}):`]
     for (const entry of outline.library) {
       if (entry.kind === 'section') {
-        const attrSuffix = showIds && entry.id ? ` {#${entry.id} .library}` : ' {.library}'
+        const cls = entry.staged && !entry.library ? '.staged' : '.library'
+        const extra = [showIds && entry.id ? `#${entry.id}` : null, cls, entry.anchor ? `for=${entry.anchor}` : null].filter(Boolean).join(' ')
+        const attrSuffix = ` {${extra}}`
         libLines.push(`# ${entry.title}${attrSuffix} (L${entry.sourceLine}) — ${entry.slides.length} slide${entry.slides.length === 1 ? '' : 's'}`)
         if (d >= 2) {
           for (const slide of entry.slides) {
@@ -1660,7 +1771,9 @@ export function formatDeckOutlineMarkdown(
         if (d >= 2) {
           libLines.push(...formatSlideMarkdown(entry, d, { showIds, showNotes }))
         } else {
-          libLines.push(`## ${entry.title} {.library} (L${entry.sourceLine})`)
+          const cls = entry.staged && !entry.library ? '.staged' : '.library'
+          const anchor = entry.anchor ? ` for=${entry.anchor}` : ''
+          libLines.push(`## ${entry.title} {${cls}${anchor}} (L${entry.sourceLine})`)
         }
       }
     }
@@ -1735,7 +1848,9 @@ function headingOwn(line) {
     attrInner: split.attrInner,
     explicitId: parsed.id,
     library: isLibraryAttrs(parsed.classes, parsed.attrs),
+    staged: isStagedAttrs(parsed.classes),
     locked: isLockedAttrs(parsed.classes, parsed.attrs),
+    anchor: headingAnchorAttr(parsed.attrs),
   }
 }
 
@@ -1769,6 +1884,7 @@ export function buildDeckEditIndex(source) {
     ...outline.orphanSlides,
     ...outline.sections.flatMap(sec => sec.slides),
     ...outline.librarySlides,
+    ...(outline.stagedSlides || []),
   ]
     .filter(slide => !seenSlideLines.has(slide.sourceLine) && seenSlideLines.add(slide.sourceLine))
     .sort(bySourceLine)
@@ -1871,7 +1987,9 @@ function shownChildren(node, depth) {
 function headingAttrToken(node, extra = '') {
   const parts = [`#${node.id}`]
   if (node.own?.library) parts.push('.library')
+  if (node.own?.staged) parts.push('.staged')
   if (node.own?.locked) parts.push('.locked')
+  if (node.own?.anchor) parts.push(`for=${node.own.anchor}`)
   if (extra) parts.push(extra)
   return ` {${parts.join(' ')}}`
 }
@@ -1930,7 +2048,7 @@ export function formatEditableDeckOutlineEntry(source, id, { depth = 3, from = n
 function splitOutlineToken(rest) {
   const trimmed = String(rest || '').trim()
   const m = trimmed.match(/^(.*?)\s*\{([^{}]*)\}\s*$/)
-  if (m && /^\s*#|(?:^|\s)(?:from|rev)=|(?:^|\s)\.(?:library|locked)(?:\s|$)/.test(m[2])) {
+  if (m && /^\s*#|(?:^|\s)(?:from|rev|for)=|(?:^|\s)\.(?:library|staged|locked)(?:\s|$)/.test(m[2])) {
     return { text: m[1].trim(), attrInner: m[2].trim() }
   }
   return { text: trimmed, attrInner: null }
@@ -1983,7 +2101,9 @@ function parseEditedDeckOutline(markdown) {
         title: split.text.replace(/\s*\[empty\]\s*$/, '').trim(),
         id: attrs.id,
         library: isLibraryAttrs(attrs.classes, attrs.attrs),
+        staged: isStagedAttrs(attrs.classes),
         locked: isLockedAttrs(attrs.classes, attrs.attrs),
+        anchor: headingAnchorAttr(attrs.attrs),
         from: provenanceKey(attrs.attrs),
         lineNo,
         children: [],
@@ -2048,10 +2168,12 @@ function setAttrClass(inner, cls, on) {
 function rewriteHeadingLine(line, own, edited, nodeId) {
   const titleChanged = edited.title !== own.title
   const libraryChanged = edited.library !== own.library
+  const stagedChanged = Boolean(edited.staged) !== Boolean(own.staged)
   const lockChanged = edited.locked !== own.locked
-  if (!titleChanged && !libraryChanged && !lockChanged) return line
+  if (!titleChanged && !libraryChanged && !stagedChanged && !lockChanged) return line
   let inner = own.attrInner ?? ''
   if (libraryChanged) inner = setAttrClass(inner, 'library', edited.library)
+  if (stagedChanged) inner = setAttrClass(inner, 'staged', Boolean(edited.staged))
   if (lockChanged) inner = setAttrClass(inner, 'locked', edited.locked)
   // A retitled heading keeps the id it had, so links, hovers and pins to it hold.
   if (titleChanged && !own.explicitId && nodeId) inner = `#${nodeId} ${inner}`.trim()
@@ -2492,7 +2614,7 @@ export function previewDeckOutlineEdits({
     nextSource = base.bom + docLines.join(base.eol)
     summary.unchanged = nextSource === String(baseSource || '')
     const after = buildDeckEditIndex(nextSource)
-    const allSlides = [...after.outline.orphanSlides, ...after.outline.sections.flatMap(sec => sec.slides), ...after.outline.librarySlides]
+    const allSlides = [...after.outline.orphanSlides, ...after.outline.sections.flatMap(sec => sec.slides), ...after.outline.librarySlides, ...(after.outline.stagedSlides || [])]
     for (const slide of allSlides) {
       if (slide.empty) summary.empty.push({ id: slide.id, title: slide.title, library: slide.library })
     }

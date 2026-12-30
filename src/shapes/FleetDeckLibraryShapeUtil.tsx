@@ -61,6 +61,7 @@ export class FleetDeckLibraryShapeUtil extends BaseBoxShapeUtil<any> {
       userId: '',
       deviceId: '',
       sourceProject: '',
+      sourceFile: '',
       sourceRevision: '',
       layout: 'tiles',
       showNotes: true,
