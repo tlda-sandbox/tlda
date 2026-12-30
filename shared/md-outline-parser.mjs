@@ -113,7 +113,13 @@ export function parseMarkdownOutline(source, { section = null } = {}) {
   const root = { kind: 'root', id: 'root', start: 0, end: source.length, children: [] }
   const stack = [root]
   const counts = { h: 0, p: 0, s: 0 }
-  const id = prefix => prefix + ++counts[prefix]
+  const usedIds = new Set(['root'])
+  const id = prefix => {
+    let next
+    do { next = prefix + ++counts[prefix] } while (usedIds.has(next))
+    usedIds.add(next)
+    return next
+  }
   let paragraph = null
   let run = null
   let previous = null
@@ -230,10 +236,17 @@ export function parseMarkdownOutline(source, { section = null } = {}) {
       const attributes = /[ \t]*\{([^{}]*)\}$/.exec(head[2])
       const title = (attributes ? head[2].slice(0, attributes.index) : head[2]).replace(/[ \t]+#+$/, '')
       const titleStart = start + text.indexOf(head[2])
+      const explicitLabel = /(?:^|\s)#([\w:.-]+)/.exec(attributes?.[1] ?? '')?.[1]
+      const fallbackId = 'h' + ++counts.h
+      let headingId = explicitLabel && !usedIds.has(explicitLabel) && !/^[psf]\d+$/.test(explicitLabel)
+        ? explicitLabel
+        : fallbackId
+      while (usedIds.has(headingId)) headingId = 'h' + ++counts.h
+      usedIds.add(headingId)
       const node = {
-        kind: 'heading', id: id('h'), rank: Math.min(level, 4), level, start, end, openEnd: end, children: [],
+        kind: 'heading', id: headingId, fallbackId, rank: Math.min(level, 4), level, start, end, openEnd: end, children: [],
         title: { start: titleStart, end: titleStart + title.length, text: title },
-        label: /(?:^|\s)#([\w:.-]+)/.exec(attributes?.[1] ?? '')?.[1],
+        label: explicitLabel,
       }
       stack.at(-1).children.push(node)
       stack.push(node)

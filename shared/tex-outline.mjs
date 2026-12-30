@@ -105,7 +105,7 @@ function readRows(markdown) {
     if (more && prev && more[1].length === prev.indent + 2) { prev.text += '\n' + more[2]; continue }
     const m = /^( *)(#{1,4}|-) (.*)$/.exec(line)
     if (!m || (m[2] !== '-' && m[1]) || ![0, 2, 4].includes(m[1].length)) throw new Error('Invalid outline structure on line ' + (i + 1))
-    const token = / \{(?:#([\w:-]+)((?: \.(?:lead|locked))*)|(\.lead))\}$/.exec(m[3])
+    const token = / \{(?:#([\w:.-]+)((?: \.(?:lead|locked))*)|(\.lead))\}$/.exec(m[3])
     const text = token ? m[3].slice(0, token.index) : m[3]
     if (!token && / \{#/.test(text)) throw new Error('Malformed outline id on line ' + (i + 1))
     const rank = m[2] === '-' ? 0 : m[2].length

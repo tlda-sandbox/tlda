@@ -538,17 +538,18 @@ function viewUploadCache(recordPath, artifactId) {
         return { isError: true, content: [{ type: 'text', text: 'ref: source file is not recorded in the selected target.' }] };
       }
       const match = resolveLabelAcrossRoots(selectedMaps, q);
-      if (!match && !pinned && args.include !== 'location') {
+      let resolvedMatch = match;
+      if (!resolvedMatch && !pinned && args.include !== 'location') {
         const suffix = bases.length > 1 ? `'s source maps (checked ${bases.join(', ')})` : `'s source map`;
         return { content: [{ type: 'text', text: `read_project: ref "${q}" not found in ${doc}${suffix}.` }], isError: true };
       }
-      const e = match?.entry ?? { label: q };
-      const targetMap = sourceMaps.find(item => item.texBase === match?.texBase)?.map;
-      const publication = targetMap?.publication;
+      let e = resolvedMatch?.entry ?? { label: q };
+      const targetMap = sourceMaps.find(item => item.texBase === resolvedMatch?.texBase)?.map;
+      let publication = targetMap?.publication;
       stampedMap = Boolean(publication);
       const exact = entry => entry.label === q || entry.number === q;
-      const predicate = match && exact(e) ? exact : entry => entry.label?.includes(q) || entry.number?.includes(q);
-      const matches = selectedMaps.flatMap(item => (item.map.labels || []).filter(predicate).map(entry => ({ ...item, entry })));
+      const predicate = resolvedMatch && exact(e) ? exact : entry => entry.label?.includes(q) || entry.number?.includes(q);
+      let matches = selectedMaps.flatMap(item => (item.map.labels || []).filter(predicate).map(entry => ({ ...item, entry })));
       const strict = scoped || matches.length > 1 || pinned || args.include === 'location' || Boolean(publication);
       if (matches.length > 1) stampedMap = true;
       const verifies = (item, hit) => {
@@ -613,8 +614,32 @@ function viewUploadCache(recordPath, artifactId) {
               candidates.push(choice);
             }
           }
-          return { isError: true, content: [{ type: 'text', text: `ref: ambiguous compiled label "${q}". Source choices: ${JSON.stringify(candidates)}` }],
-            structuredContent: { candidates } };
+          const matchedLabels = [...new Set(matches.map(item => item.entry.label))];
+          const uniqueSourceHits = [
+            ...new Map(
+              matchedLabels
+                .flatMap(label => hits.get(label) || [])
+                .map(hit => [`${hit.file}:${hit.line}`, hit]),
+            ).values(),
+          ];
+          const uniqueCandidateLocations = new Set(candidates.map(choice => `${choice.file}:${choice.line}`));
+          const canDedupSourceRead = !provenance && args.include !== 'location'
+            && uniqueSourceHits.length === 1
+            && uniqueCandidateLocations.size <= 1
+            && (uniqueCandidateLocations.size === 0 || uniqueCandidateLocations.has(`${uniqueSourceHits[0].file}:${uniqueSourceHits[0].line}`));
+          if (!canDedupSourceRead) {
+            return { isError: true, content: [{ type: 'text', text: `ref: ambiguous compiled label "${q}". Source choices: ${JSON.stringify(candidates)}` }],
+              structuredContent: { candidates } };
+          }
+          const singleHit = uniqueSourceHits[0];
+          const preferred = matches.find(item => item.entry.label === singleHit.label && verifies(item, singleHit))
+            ?? matches.find(item => item.entry.label === singleHit.label && filesOf(item).includes(singleHit.file))
+            ?? matches.find(item => item.entry.label === singleHit.label)
+            ?? matches[0];
+          resolvedMatch = { texBase: preferred.texBase, entry: preferred.entry };
+          e = preferred.entry;
+          publication = preferred.map?.publication;
+          matches = [preferred];
         }
         const declarations = labels.map(label => hits.get(label)).find(Boolean) || [];
         if (declarations.length > 1) throw new Error(`ambiguous source declaration for ${q}`);
@@ -623,12 +648,12 @@ function viewUploadCache(recordPath, artifactId) {
       } catch (e) {
         return { content: [{ type: 'text', text: `read_project: failed to resolve ref "${q}" in ${doc}: ${e.message}` }], isError: true };
       }
-      if (!found && (!match || pinned)) return { isError: true, content: [{ type: 'text', text: `ref: no source declaration found for "${q}" in the selected source.` }] };
+      if (!found && (!resolvedMatch || pinned)) return { isError: true, content: [{ type: 'text', text: `ref: no source declaration found for "${q}" in the selected source.` }] };
       if (!found) return { content: [{ type: 'text', text: `read_project: ref "${q}" matched label ${e.label} (p.${e.page}) but its \\label{} line wasn't found in the source files — the project may need a rebuild.` }], isError: true };
       anchorLine = found.line;
       relFile = found.file;   // read the file the label actually lives in
       sourceRevision = found.sourceRevision;
-      const root = rootOf(match?.texBase);
+      const root = rootOf(resolvedMatch?.texBase);
       const verified = matches.length === 1 && verifies(matches[0], found);
       const compiled = found.label === e.label && (!strict || matches.length === 1) && (verified || (!publication && !pinned));
       if (!compiled && found.label !== q) {
@@ -639,7 +664,7 @@ function viewUploadCache(recordPath, artifactId) {
       resolvedRef = { query: q, label: found.label, number: compiled ? e.number || null : null, page: localPage,
         localPage, viewerPage, pageConvention: localPage === null ? null : 'target-local',
         compiledPageStatus: localPage === null ? 'unavailable' : verified ? 'verified' : 'legacy-unverified',
-        target: compiled ? match.texBase : null, root: compiled ? root : null,
+        target: compiled ? resolvedMatch.texBase : null, root: compiled ? root : null,
         ...(verified && compiled && { producer: { sourceRevision, input: publication.input, acceptSeq: publication.acceptSeq } }),
         file: found.file, line: found.line };
       refNote = ` (ref "${q}" → ${resolvedRef.number || found.label} @ ${found.file}:${found.line})`;
@@ -648,7 +673,7 @@ function viewUploadCache(recordPath, artifactId) {
       // target's label names its target.
       if (compiled) {
         resolvedRef.link = paperItemMarkdownLink({ project: doc, label: found.label, type: e.type, number: resolvedRef.number, history: historyLink,
-          target: bases.length > 1 && match.texBase !== bases[0] ? match.texBase : null });
+          target: bases.length > 1 && resolvedMatch.texBase !== bases[0] ? resolvedMatch.texBase : null });
         linkNote = `\nLink it in chat: ${resolvedRef.link}`;
       }
     }
@@ -698,11 +723,25 @@ function viewUploadCache(recordPath, artifactId) {
       end = off + selected.length;
       body = selected.join('\n');
     } else if (body.length > MAX) { body = body.slice(0, MAX); capNote = `\n→ output capped at ${MAX} chars — narrow the range with endLine.`; }
+    let displayBody = body;
+    if (!transcript) {
+      const lineWidth = String(Math.max(end, 1)).length;
+      const numbered = [];
+      for (let index = off; index < end; index++) {
+        const lineText = allLines[index];
+        numbered.push(`${String(index + 1).padStart(lineWidth, ' ')}:${lineText ? ` ${lineText}` : ''}`);
+      }
+      displayBody = numbered.join('\n');
+      if (!withIdentity && displayBody.length > MAX) {
+        displayBody = displayBody.slice(0, MAX);
+        capNote = `\n→ output capped at ${MAX} chars — narrow the range with endLine.`;
+      }
+    }
     const pageNote = end < total ? `\n→ ${total - end} more lines — call again with startLine=${end + 1}.` : '';
     // Opens this version beside the paper as it is now.
     if (historyLink && !resolvedRef?.link) linkNote = `\nLink this version in chat: ${projectVersionMarkdownLink({ project: doc, history: historyLink })}`;
     const header = `${doc}/${relFile}${versionNote}${refNote} — lines ${off + 1}–${end} of ${total}:`;
-    return { content: [{ type: 'text', text: `${header}${sourceRevision ? ` revision ${sourceRevision}` : ''}${linkNote}\n${body}${capNote}${pageNote}` }],
+    return { content: [{ type: 'text', text: `${header}${sourceRevision ? ` revision ${sourceRevision}` : ''}${linkNote}\n${displayBody}${capNote}${pageNote}` }],
       ...(withIdentity && { structuredContent: { project: doc, file: relFile, ...(args.version ? { version: historyVersion } : { sourceRevision }), startLine: off + 1, endLine: end, totalLines: total, hasMore: end < total || Boolean(capNote), content: body } }) };
   }
 

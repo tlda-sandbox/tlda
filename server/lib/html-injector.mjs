@@ -2814,9 +2814,123 @@ ${PREVIEW_EYE_BRIDGE}
     }
   }
 
+  var standaloneMermaidCallbacks = null;
+  var standaloneMermaidInitialized = false;
+
+  function applyStandaloneMermaidFallback(el, source) {
+    el.style.minHeight = '';
+    el.removeAttribute('data-tlda-mermaid-rendering');
+    if (!el.querySelector('svg, pre.tlda-mermaid-fallback') && source && source.trim()) {
+      var pre = document.createElement('pre');
+      pre.className = 'tlda-mermaid-fallback';
+      pre.style.cssText = 'margin:0;padding:12px 14px;border:1px solid rgba(127,127,127,0.28);border-radius:6px;background:rgba(127,127,127,0.06);overflow-x:auto;font-size:0.85em;line-height:1.45;';
+      var code = document.createElement('code');
+      code.textContent = source.trim();
+      pre.appendChild(code);
+      el.appendChild(pre);
+    }
+    el.setAttribute('data-tlda-mermaid-rendered', 'fallback');
+  }
+
+  function loadStandaloneMermaid(done) {
+    if (window.mermaid && typeof window.mermaid.render === 'function') {
+      done(window.mermaid);
+      return;
+    }
+    if (standaloneMermaidCallbacks) {
+      standaloneMermaidCallbacks.push(done);
+      return;
+    }
+    standaloneMermaidCallbacks = [done];
+    var finish = function(api) {
+      var queue = standaloneMermaidCallbacks || [];
+      standaloneMermaidCallbacks = null;
+      for (var i = 0; i < queue.length; i++) queue[i](api);
+    };
+    var script = document.createElement('script');
+    script.setAttribute('data-tlda-transient', 'true');
+    script.src = '/mermaid/mermaid.min.js';
+    script.onload = function() {
+      finish(window.mermaid && typeof window.mermaid.render === 'function' ? window.mermaid : null);
+    };
+    script.onerror = function() {
+      finish(null);
+    };
+    (document.head || document.documentElement).appendChild(script);
+  }
+
+  function renderStandaloneMermaidDiagrams(placeholders) {
+    var pending = [];
+    placeholders.forEach(function(el) {
+      if (el.getAttribute('data-tlda-mermaid-rendered') || el.getAttribute('data-tlda-mermaid-rendering')) return;
+      if (el.querySelector('svg')) {
+        el.style.minHeight = '';
+        el.setAttribute('data-tlda-mermaid-rendered', 'svg');
+        return;
+      }
+      var sourceEl = el.querySelector('template[data-tlda-mermaid-source]');
+      var source = sourceEl ? ((sourceEl.content && sourceEl.content.textContent) || sourceEl.textContent || '') : '';
+      if (!source.trim()) {
+        el.style.minHeight = '';
+        el.setAttribute('data-tlda-mermaid-rendered', 'empty');
+        return;
+      }
+      el.setAttribute('data-tlda-mermaid-rendering', '1');
+      pending.push({ el: el, source: source });
+    });
+    if (pending.length === 0) return;
+
+    loadStandaloneMermaid(function(mermaidApi) {
+      if (!mermaidApi) {
+        pending.forEach(function(item) { applyStandaloneMermaidFallback(item.el, item.source); });
+        return;
+      }
+      if (!standaloneMermaidInitialized && typeof mermaidApi.initialize === 'function') {
+        standaloneMermaidInitialized = true;
+        var root = document.documentElement;
+        var isDark = root.classList.contains('dark') || root.classList.contains('tlda-dark') || root.getAttribute('data-theme') === 'dark';
+        mermaidApi.initialize({ startOnLoad: false, securityLevel: 'strict', theme: isDark ? 'dark' : 'default' });
+      }
+      pending.forEach(function(item, idx) {
+        var baseId = item.el.getAttribute('data-tlda-mermaid-id') || ('mermaid-' + idx);
+        var renderId = baseId.replace(/[^A-Za-z0-9_-]/g, '-') + '-svg';
+        Promise.resolve()
+          .then(function() { return mermaidApi.render(renderId, item.source); })
+          .then(function(result) {
+            if (!result || typeof result.svg !== 'string' || !result.svg.trim()) {
+              applyStandaloneMermaidFallback(item.el, item.source);
+              return;
+            }
+            var holder = document.createElement('div');
+            holder.innerHTML = result.svg;
+            var svg = holder.querySelector('svg');
+            if (!svg) {
+              applyStandaloneMermaidFallback(item.el, item.source);
+              return;
+            }
+            svg.style.maxWidth = '100%';
+            svg.style.height = 'auto';
+            svg.style.display = 'block';
+            svg.style.margin = '0 auto';
+            item.el.appendChild(svg);
+            item.el.style.minHeight = '';
+            item.el.removeAttribute('data-tlda-mermaid-rendering');
+            item.el.setAttribute('data-tlda-mermaid-rendered', 'svg');
+          })
+          .catch(function() {
+            applyStandaloneMermaidFallback(item.el, item.source);
+          });
+      });
+    });
+  }
+
   function reportMermaidDiagrams() {
     var placeholders = document.querySelectorAll('.tlda-mermaid-placeholder[data-tlda-mermaid-id]');
-    if (placeholders.length === 0 || window.parent === window) return;
+    if (placeholders.length === 0) return;
+    if (window.parent === window) {
+      renderStandaloneMermaidDiagrams(placeholders);
+      return;
+    }
     var diagrams = [];
     placeholders.forEach(function(el) {
       var rect = el.getBoundingClientRect();
@@ -3004,6 +3118,7 @@ ${PREVIEW_EYE_BRIDGE}
       setTimeout(reportFigures, 500);
       setTimeout(reportFigures, 2000);
       setTimeout(reportFigures, 5000);
+      if (window.parent === window) reportMermaidDiagrams();
       setTimeout(reportMermaidDiagrams, 500);
       setTimeout(reportMermaidDiagrams, 2000);
       setTimeout(reportMermaidDiagrams, 5000);
@@ -3013,6 +3128,7 @@ ${PREVIEW_EYE_BRIDGE}
     hideEmbeddedTocs();
     letCanvasShowThrough();
     // processWebRCells(); // Disabled — live-html includes WebR runtime
+    if (window.parent === window) reportMermaidDiagrams();
     setTimeout(reportHeight, 100);
     setTimeout(reportHeight, 2000);
     setTimeout(reportHeadings, 500);

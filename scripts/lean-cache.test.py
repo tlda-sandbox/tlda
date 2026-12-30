@@ -654,6 +654,128 @@ class LeanCacheTest(unittest.TestCase):
                 self.assertEqual({key for key in storage.writes if key.startswith('outputs/')},
                                  {prefixes[package] + 'fedcba9876543210.json' for package in expected})
 
+    def test_prune_evicts_stale_readonly_caches_while_preserving_active_locked_and_shared_pool(self):
+        with tempfile.TemporaryDirectory() as directory:
+            location = Path(directory).resolve() / 'tlda-lean'
+            location.mkdir(parents=True)
+            now = 1_800_000_000.0
+
+            def make_hash_cache(char, payload, age_days, *, readonly=False):
+                name = char * 64
+                entry = location / name
+                artifact, _mapping = make_output(entry, '0123456789abcdef', payload)
+                if readonly:
+                    artifact.chmod(0o400)
+                stamp = entry / '.last-used'
+                stamp.write_bytes(b'')
+                mtime = now - age_days * 86400.0
+                os.utime(stamp, (mtime, mtime))
+                os.utime(entry, (mtime, mtime))
+                return entry
+
+            active = make_hash_cache('a', b'A' * 2048, age_days=30, readonly=True)
+            locked = make_hash_cache('b', b'B' * 2048, age_days=25, readonly=True)
+            expired = make_hash_cache('c', b'C' * 2048, age_days=10, readonly=True)
+            lru_oldest = make_hash_cache('d', b'D' * 4096, age_days=3, readonly=True)
+            lru_recent = make_hash_cache('e', b'E' * 1024, age_days=1, readonly=True)
+
+            pool = location / '.r2-dependency-objects'
+            pool.mkdir()
+            pool_object = pool / ('1' * 64 + '-' + '2' * 64)
+            pool_object.write_bytes(b'shared mathlib olean')
+            pool_object.chmod(0o400)
+
+            non_hex = location / 'custom-scratch-dir'
+            non_hex.mkdir()
+            (non_hex / 'keep.txt').write_text('keep\n')
+
+            outside = Path(directory).resolve() / 'outside-target'
+            outside.mkdir()
+            symlink_hex = location / ('f' * 64)
+            symlink_hex.symlink_to(outside)
+
+            import io
+            log = io.StringIO()
+            # Hold a real cross-process shared lock in a child Python process so
+            # fcntl.flock contention is exercised genuinely across OS file tables.
+            holder = subprocess.Popen(
+                [
+                    sys.executable,
+                    '-c',
+                    (
+                        'import fcntl, sys\n'
+                        'f = open(sys.argv[1], "a+b")\n'
+                        'fcntl.flock(f.fileno(), fcntl.LOCK_SH)\n'
+                        'sys.stdout.write("locked\\n")\n'
+                        'sys.stdout.flush()\n'
+                        'sys.stdin.readline()\n'
+                    ),
+                    str(locked / '.lock'),
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), 'locked')
+                result = CACHE['prune_cache_directories'](
+                    location,
+                    active_cache=active,
+                    max_age_days=7.0,
+                    max_dirs=3,
+                    max_bytes=10 * 1024 * 1024,
+                    now=now,
+                    stream=log,
+                )
+            finally:
+                holder.stdin.write('release\n')
+                holder.stdin.flush()
+                holder.communicate(timeout=5)
+
+            # Active + locked = 2 pinned dirs; max_dirs=3 leaves room for 1 kept
+            # candidate (lru_recent). Both `expired` (TTL) and `lru_oldest` (max_dirs)
+            # are evicted, including their 0o400 read-only artifact files.
+            self.assertEqual(set(result['evicted']), {expired.name, lru_oldest.name})
+            self.assertEqual(result['skipped_locked'], [locked.name])
+            self.assertGreater(result['reclaimed_bytes'], 6000)
+            self.assertIn('pruned 2 stale cache directories', log.getvalue())
+            self.assertTrue(active.is_dir())
+            self.assertTrue(locked.is_dir())
+            self.assertTrue(lru_recent.is_dir())
+            self.assertFalse(expired.exists())
+            self.assertFalse(lru_oldest.exists())
+            self.assertTrue(pool_object.is_file())
+            self.assertTrue((non_hex / 'keep.txt').is_file())
+            self.assertTrue(symlink_hex.is_symlink())
+            self.assertTrue(outside.is_dir())
+
+    def test_prune_enforces_max_bytes_and_env_disable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            location = Path(directory).resolve() / 'tlda-lean'
+            location.mkdir(parents=True)
+            now = 1_800_000_000.0
+            for idx, char in enumerate(('1', '2', '3')):
+                entry = location / (char * 64)
+                make_output(entry, '0123456789abcdef', b'X' * 4000)
+                stamp = entry / '.last-used'
+                stamp.write_bytes(b'')
+                ts = now - (3 - idx) * 3600.0
+                os.utime(stamp, (ts, ts))
+
+            self.assertIsNone(CACHE['prune_settings_from_env']({'TLDA_LEAN_CACHE_PRUNE': '0'}))
+            settings = CACHE['prune_settings_from_env']({
+                'TLDA_LEAN_CACHE_MAX_AGE_DAYS': '14',
+                'TLDA_LEAN_CACHE_MAX_DIRS': '10',
+                'TLDA_LEAN_CACHE_MAX_BYTES': '5000',
+            })
+            self.assertEqual(settings, {'max_age_days': 14.0, 'max_dirs': 10, 'max_bytes': 5000})
+            import io
+            log = io.StringIO()
+            result = CACHE['prune_cache_directories'](location, now=now, stream=log, **settings)
+            self.assertEqual(result['evicted'], ['1' * 64, '2' * 64])
+            self.assertTrue((location / ('3' * 64)).is_dir())
+            self.assertIn('reclaiming', log.getvalue())
+
 
 if __name__ == '__main__':
     unittest.main()

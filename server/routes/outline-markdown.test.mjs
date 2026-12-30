@@ -57,6 +57,26 @@ test('a Markdown file opens as a read-only outline; a misplaced path names where
   assert.equal(tex.readOnly, false)
   assert.equal(tex.meta.lock, 'moves')
 
+  // Explicit Markdown {#custom-id} slugs survive intact in body, sections, and ?section=@custom-id.
+  const taggedMd = '# Overview {#sec-overview}\n\nFirst claim. Supporting fact.\n\n## Plain Details\n\nSecond claim.\n'
+  const second = await (await post(api + '/source-room/files', {
+    files: [{ path: 'tagged.md', content: taggedMd }],
+    expectedRevision: first.revision,
+  })).json()
+  assert.ok(second.revision, JSON.stringify(second))
+  while ((head = (await (await fetch(api + '/source-head')).json()).revision) !== second.revision && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  const taggedEditor = await (await fetch(api + '/tex-outline?editor=1&file=tagged.md')).json()
+  assert.equal(taggedEditor.body.split('\n')[0], '# Overview {#sec-overview}')
+  assert.ok(taggedEditor.body.includes('## Plain Details {#h2}'), taggedEditor.body)
+  assert.deepEqual(taggedEditor.sections, [
+    { value: '@sec-overview', title: 'Overview', rank: 1 },
+    { value: '@h2', title: 'Plain Details', rank: 2 },
+  ])
+  const selectedTagged = await (await fetch(api + '/tex-outline?editor=1&file=tagged.md&section=%40sec-overview')).json()
+  assert.equal(selectedTagged.body.split('\n')[0], '# Overview {#sec-overview}')
+
   // Default depth without ?depth=: .md opens at full outline depth (4), while whole .qmd/.tex stay at 3.
   const defaultMd = await (await fetch(api + '/tex-outline?editor=1&file=note.md')).json()
   assert.equal(defaultMd.meta.depth, 4)

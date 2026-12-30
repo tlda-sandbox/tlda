@@ -49,7 +49,7 @@ x <- 1. # not a sentence. Really.
 
 test('prose paragraphs become a lead sentence with the rest indented under it', () => {
   assert.deepEqual(outline(note).slice(0, 8), [
-    '# What is estimated {#h1}',
+    '# What is estimated {#sec-what}',
     '- The geometric mean of the ratios. {#p1 .lead}',
     '  - It weights sites, e.g. by area, not MPAs. {#s1}',
     '  - A wrapped line continues the sentence across the break. {#s2}',
@@ -124,7 +124,7 @@ test('defaultOutlineDepth opens .md outlines at depth 4 and whole .tex/.qmd pros
 })
 
 test('depth folds to headings, then paragraph leads', () => {
-  assert.deepEqual(outline(note, 1), ['# What is estimated {#h1}', '## Details {#h2}'])
+  assert.deepEqual(outline(note, 1), ['# What is estimated {#sec-what}', '## Details {#h2}'])
   assert.deepEqual(outline(note, 3).filter(row => row.startsWith('- ')).map(row => row.replace(/ \{#.*$/, '')), [
     '- The geometric mean of the ratios.', '- **1. Why it matters.**', '- First point.', '- Second point',
     '- 1. Numbered.', '- Inside a div.', '- ```r', '- | a | b |',
@@ -133,9 +133,27 @@ test('depth folds to headings, then paragraph leads', () => {
 
 test('a section is selected by its title, its {#id} or its position', () => {
   for (const section of ['Details', '@h2']) assert.equal(outline(note, 4, section)[0], '## Details {#h2}')
-  assert.equal(outline(note, 4, 'sec-what')[0], '# What is estimated {#h1}')
+  for (const section of ['sec-what', '#sec-what', '@sec-what', '@h1']) {
+    assert.equal(outline(note, 4, section)[0], '# What is estimated {#sec-what}')
+  }
   assert.ok(!outline(note, 4, 'Details').some(row => row.includes('geometric')))
   assert.throws(() => outline(note, 4, 'Missing'), /matched 0 headings/)
+})
+
+test('explicit Markdown {#id} slugs are preserved while unlabelled or colliding headings fall back to {#hN}', () => {
+  const mixed = [
+    '# First {#sec-intro}',
+    'Lead one.',
+    '## Plain subsection',
+    'Lead two.',
+    '## Duplicate {#sec-intro}',
+    'Lead three.',
+  ].join('\n\n') + '\n'
+  assert.deepEqual(outline(mixed, 1), [
+    '# First {#sec-intro}',
+    '## Plain subsection {#h2}',
+    '## Duplicate {#h3}',
+  ])
 })
 
 test('every row is a span of the file: nothing is paraphrased', () => {
@@ -143,7 +161,7 @@ test('every row is a span of the file: nothing is paraphrased', () => {
   const { spans, source, body } = texOutlineEditorData(note, { depth: 4, lock: 'none', softBreaks: true }, root)
   const flat = text => text.replace(/\s+/g, ' ')
   for (const row of body.trimEnd().split('\n')) {
-    const m = /^ *(?:#+|-) (.*) \{#([\w:-]+)(?: \.lead)?\}$/.exec(row)
+    const m = /^ *(?:#+|-) (.*) \{#([\w:.-]+)(?: \.lead)?\}$/.exec(row)
     if (!m) continue
     const [from, to] = spans[m[2]]
     assert.ok(flat(source.slice(from, to)).includes(flat(m[1])), row)

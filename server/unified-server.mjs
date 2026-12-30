@@ -79,6 +79,7 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks'
 import path from 'path'
 const { basename, dirname, join, resolve, relative, sep } = path
 import { fileURLToPath } from 'url'
+import { createRequire } from 'node:module'
 import fs from 'fs'
 const { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, openSync, statSync } = fs
 import os from 'os'
@@ -8137,6 +8138,28 @@ startPreviewCopyReceiver(previewCopyReceiverConfig()).catch(error => {
 const katexDir = join(__dirname, '..', 'node_modules', 'katex', 'dist')
 if (existsSync(katexDir)) {
   app.use('/katex', express.static(katexDir))
+}
+
+// ---------- Mermaid static assets ----------
+// Served at /mermaid/ so standalone HTML pages and top-level view() captures
+// render .tlda-mermaid-placeholder diagrams in-place instead of leaving an
+// empty 360px canvas-overlay reservation.
+const mermaidDir = (() => {
+  const direct = join(__dirname, '..', 'node_modules', 'mermaid', 'dist')
+  if (existsSync(join(direct, 'mermaid.min.js'))) return direct
+  try {
+    const rootReq = createRequire(join(__dirname, '..', 'package.json'))
+    const tldrawMermaidEntry = rootReq.resolve('@tldraw/mermaid')
+    const mermaidEntry = createRequire(tldrawMermaidEntry).resolve('mermaid')
+    const resolvedDir = dirname(mermaidEntry)
+    if (existsSync(join(resolvedDir, 'mermaid.min.js'))) return resolvedDir
+  } catch (err) {
+    if (err?.code !== 'MODULE_NOT_FOUND' && err?.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') throw err
+  }
+  return null
+})()
+if (mermaidDir) {
+  app.use('/mermaid', express.static(mermaidDir))
 }
 
 // ---------- Viewer SPA ----------
