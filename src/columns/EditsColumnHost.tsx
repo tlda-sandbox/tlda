@@ -24,7 +24,7 @@
 import MarkdownIt from 'markdown-it'
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { createShapeId, useValue, type Editor } from 'tldraw'
+import { createShapeId, useValue, type Editor, type TLShapeId } from 'tldraw'
 import { inlineDiff, markNew } from '../../shared/compare-text.mjs'
 import { STORE_HTTP } from '../activeConfig'
 import { beginJump } from '../canvasJump'
@@ -38,11 +38,12 @@ import { recordPlaceDeparture } from '../placeStack'
 import { printedTargets } from '../printedDiff'
 import { listenToProjectEvents } from '../projectEvents'
 import { renderMarkdownMathWith } from '../renderMarkdownMath'
+import { openEditorDraftForFile } from '../sourceEditorJump'
 import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from '../wm/page-column-surface'
 import { requestManagedSurface } from '../wm/managed-surfaces'
 import { boxesOnCanvas, SlotHighlight, type CanvasRect, type CanvasTarget } from './editsHighlight'
 import { htmlPageLayoutSignature, isHtmlEditsDocument, locateHtmlSlotsOnCanvas, primaryHtmlPageShapes } from './editsHtmlPlacement'
-import { isAppliedSlot, isPendingSlot, isSimple, nextEditsSlotIndex, rankedBy, rankNotes, selectEditsNavSlots, splitOptions, stackRows, updatesBetween } from './editsSlots'
+import { draftGuardMessage, evaluateAppliedRenderReceipt, isAppliedSlot, isPendingSlot, isSimple, nextEditsSlotIndex, rankedBy, rankNotes, selectEditsNavSlots, splitOptions, stackRows, updatesBetween } from './editsSlots'
 import { publishEditsSummaryFromSlots, refreshEditsSummary } from './editsSummaryStore'
 import { clearPendingEditsSlot, OPEN_EDITS_SLOT_EVENT, peekPendingEditsSlot, requestOpenEditsSlot } from './openEditsSlot'
 import type { EditsColumnHostProps, PassageOption, PassageOptionsResponse, PassageSlot, SlotPlacement } from './types'
@@ -132,21 +133,29 @@ function Splice({ slot, option, live }: { slot: PassageSlot; option: PassageOpti
   )
 }
 
-type UseState = { busy?: boolean; error?: string | null; done?: boolean }
+type UseState = { busy?: boolean; building?: boolean; error?: string | null; done?: boolean }
 
 interface AppliedConfirmation {
   optionId: string
   source: string
-  previousLiveSource: string
-  slotAtApply: PassageSlot
+  submittedRevision: string | null
+  renderedRevisionAtApply: string | null
   reverted: boolean
   settled: boolean
 }
 
-function useUseThis(projectName: string, slot: PassageSlot, onApplied: () => void) {
+function useUseThis(
+  projectName: string,
+  slot: PassageSlot,
+  renderedRevision: string | null,
+  optionsRevision: string | null,
+  onApplied: () => void,
+) {
   const [states, setStates] = useState<Record<string, UseState>>({})
   // Keep confirmation attached to the newly live option after `refetch()` flips
-  // `is_live` (when the server promotes the applied text to `option_id: 'live'`).
+  // `is_live` (when the server promotes the applied text to `option_id: 'live'`),
+  // settling ONLY once the accepted revision (or a successor containing the text)
+  // is actually rendered on the paper.
   const [applied, setApplied] = useState<AppliedConfirmation | null>(null)
   const appliedRef = useRef(applied)
   appliedRef.current = applied
@@ -156,9 +165,16 @@ function useUseThis(projectName: string, slot: PassageSlot, onApplied: () => voi
     const cur = appliedRef.current
     if (!cur) return
     if (!cur.settled) {
-      const matchedAppliedText = Boolean(liveSource) && liveSource === cur.source.trim()
-      const liveSwitched = !slot.stale && slot !== cur.slotAtApply && liveSource !== cur.previousLiveSource
-      if (matchedAppliedText || liveSwitched) {
+      const verdict = evaluateAppliedRenderReceipt({
+        submittedRevision: cur.submittedRevision,
+        renderedRevision,
+        renderedRevisionAtApply: cur.renderedRevisionAtApply,
+        optionsRevision,
+        appliedSource: cur.source,
+        liveSource,
+        slotStale: Boolean(slot.stale),
+      })
+      if (verdict === 'rendered') {
         setApplied({ ...cur, settled: true })
         setStates(now => {
           if (!now[cur.optionId]) return now
@@ -166,6 +182,12 @@ function useUseThis(projectName: string, slot: PassageSlot, onApplied: () => voi
           delete next[cur.optionId]
           return next
         })
+      } else if (verdict === 'superseded') {
+        setApplied(null)
+        setStates(now => ({
+          ...now,
+          [cur.optionId]: { error: 'Not applied — the paper changed before this edit finished building.' },
+        }))
       }
       return
     }
@@ -173,10 +195,15 @@ function useUseThis(projectName: string, slot: PassageSlot, onApplied: () => voi
     if (liveSource && liveSource !== cur.source.trim()) {
       setApplied(null)
     }
-  }, [liveSource, slot])
+  }, [liveSource, slot, renderedRevision, optionsRevision])
 
   const apply = useCallback(async (option: PassageOption) => {
-    const previousLiveSource = slot.options.find(o => o.is_live)?.source?.trim() ?? ''
+    const openDraft = openEditorDraftForFile(projectName, slot.file)
+    if (openDraft) {
+      setApplied(null)
+      setStates(now => ({ ...now, [option.option_id]: { error: draftGuardMessage(slot.file, openDraft) } }))
+      return
+    }
     setApplied(null)
     setStates(now => ({ ...now, [option.option_id]: { busy: true } }))
     try {
@@ -184,17 +211,18 @@ function useUseThis(projectName: string, slot: PassageSlot, onApplied: () => voi
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ file: slot.file, passage: slot.anchor_source, next: option.source, slot_id: slot.slot_id, option_id: option.option_id }),
       })
-      const body = await readJson<{ written?: boolean; error?: string }>(response, 'Putting this version in the paper')
+      const body = await readJson<{ written?: boolean; revision?: string | null; status?: string; error?: string }>(response, 'Putting this version in the paper')
       if (body.written === false) throw new Error(body.error || 'Nothing was written.')
+      const submittedRevision = typeof body.revision === 'string' && body.revision.trim() ? body.revision.trim() : null
       setApplied({
         optionId: option.option_id,
         source: option.source,
-        previousLiveSource,
-        slotAtApply: slot,
+        submittedRevision,
+        renderedRevisionAtApply: renderedRevision,
         reverted: option.kind === 'previous',
         settled: false,
       })
-      setStates(now => ({ ...now, [option.option_id]: { done: true } }))
+      setStates(now => ({ ...now, [option.option_id]: { building: true } }))
       refreshEditsSummary(projectName)
       onApplied()
     } catch (error) {
@@ -209,7 +237,7 @@ function useUseThis(projectName: string, slot: PassageSlot, onApplied: () => voi
       })
       setStates(now => ({ ...now, [option.option_id]: { error: message } }))
     }
-  }, [projectName, slot, onApplied])
+  }, [projectName, slot, renderedRevision, onApplied])
   return { states, applied, apply }
 }
 
@@ -230,18 +258,22 @@ function UseButton({
 }) {
   const isRevert = option.kind === 'previous'
   const restingLabel = label ?? (isRevert ? 'Revert' : 'Use this')
+  const isPending = Boolean(state?.busy || state?.building)
   const buttonText = state?.busy
     ? (isRevert ? 'Reverting…' : 'Applying…')
-    : state?.done
-      ? (isRevert ? 'Reverted ✓' : 'Applied ✓')
-      : restingLabel
+    : state?.building
+      ? 'Saved, building…'
+      : state?.done
+        ? (isRevert ? 'Reverted ✓' : 'Applied ✓')
+        : restingLabel
   return (
     <span className="edits-col__act">
       <button
         type="button"
-        className={`edits-col__use${isRevert ? ' edits-col__use--revert' : ''}${state?.busy ? ' edits-col__use--busy' : ''}${state?.done ? ' edits-col__use--done' : ''}`}
-        disabled={Boolean(state?.busy || state?.done)}
-        aria-busy={state?.busy ? true : undefined}
+        className={`edits-col__use${isRevert ? ' edits-col__use--revert' : ''}${isPending ? ' edits-col__use--busy' : ''}${state?.done ? ' edits-col__use--done' : ''}`}
+        disabled={Boolean(isPending || state?.done)}
+        aria-busy={isPending ? true : undefined}
+        data-building={state?.building ? 'true' : undefined}
         onClick={() => onUse(option)}
       >{buttonText}</button>
       {settledConfirmation && (
@@ -343,6 +375,8 @@ function Critique({ projectName, slot }: { projectName: string; slot: PassageSlo
 interface SlotViewProps {
   projectName: string
   slot: PassageSlot
+  renderedRevision: string | null
+  optionsRevision: string | null
   open: boolean
   navFocused: boolean
   updates: number
@@ -352,9 +386,9 @@ interface SlotViewProps {
   onFocus: (focused: boolean) => void
 }
 
-function SlotView({ projectName, slot, open, navFocused, updates, onToggle, onShowUpdates, onApplied, onFocus }: SlotViewProps) {
+function SlotView({ projectName, slot, renderedRevision, optionsRevision, open, navFocused, updates, onToggle, onShowUpdates, onApplied, onFocus }: SlotViewProps) {
   const { live, others, superseded } = splitOptions(slot)
-  const { states, applied, apply } = useUseThis(projectName, slot, onApplied)
+  const { states, applied, apply } = useUseThis(projectName, slot, renderedRevision, optionsRevision, onApplied)
   const [showEarlier, setShowEarlier] = useState(false)
   useEffect(() => {
     if (!open) setShowEarlier(false)
@@ -519,9 +553,23 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   )
   const extent = useMemo(() => paperExtent(editor, pages), [editor, pages, htmlLayoutSig])
 
+  // Live rendered paper revision from `shape:doc-version--sentinel`, used so
+  // `✓ Applied · in paper now` settles only once the accepted revision renders.
+  const renderedRevision = useValue(
+    'edits-rendered-revision',
+    () => {
+      const record = editor.store.get('shape:doc-version--sentinel' as TLShapeId) as { props?: { sourceRevision?: unknown } } | undefined
+      return typeof record?.props?.sourceRevision === 'string' && record.props.sourceRevision.trim()
+        ? record.props.sourceRevision.trim()
+        : null
+    },
+    [editor],
+  )
+
   // What the server holds for this paper.
   const versions = openVersionRefs.join(',')
   const [slots, setSlots] = useState<PassageSlot[] | null>(null)
+  const [optionsRevision, setOptionsRevision] = useState<string | null>(null)
   const [placements, setPlacements] = useState<Record<string, SlotPlacement>>({})
   const [loadError, setLoadError] = useState<string | null>(null)
   const [htmlLocateTick, setHtmlLocateTick] = useState(0)
@@ -535,6 +583,7 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
       if (mine !== generation.current) return
       const found = Array.isArray(options?.slots) ? options.slots : []
       setSlots(found)
+      setOptionsRevision(typeof options?.revision === 'string' && options.revision.trim() ? options.revision.trim() : null)
       publishEditsSummaryFromSlots(projectName, options?.revision ?? null, found)
       setLoadError(null)
       if (!found.length) { setPlacements({}); return }
@@ -596,6 +645,18 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     })
     return () => { clearTimeout(timer); stop() }
   }, [projectName, refetch])
+
+  // Refetch when the rendered document's sentinel revision advances so pending
+  // `"Saved, building…"` receipts settle promptly once the build renders.
+  const lastRenderedRef = useRef<string | null>(renderedRevision)
+  useEffect(() => {
+    if (renderedRevision && renderedRevision !== lastRenderedRef.current) {
+      lastRenderedRef.current = renderedRevision
+      void refetch()
+    } else {
+      lastRenderedRef.current = renderedRevision
+    }
+  }, [renderedRevision, refetch])
 
   // An open place holds what it showed when opened until the reader asks for more.
   const [openId, setOpenId] = useState<string | null>(null)
@@ -856,7 +917,8 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
         className="edits-col__place" style={{ top }} {...own}
       >
         <SlotView
-          projectName={projectName} slot={shown} open={open} navFocused={navFocusId === slot.slot_id} updates={open ? updates : 0}
+          projectName={projectName} slot={shown} renderedRevision={renderedRevision} optionsRevision={optionsRevision}
+          open={open} navFocused={navFocusId === slot.slot_id} updates={open ? updates : 0}
           onToggle={() => toggle(slot)} onShowUpdates={showUpdates} onApplied={() => applied(slot.slot_id)}
           onFocus={focused => setHoverId(now => focused ? slot.slot_id : now === slot.slot_id ? null : now)}
         />

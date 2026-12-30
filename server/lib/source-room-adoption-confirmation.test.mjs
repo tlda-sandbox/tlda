@@ -129,11 +129,14 @@ async function connectedRoom(t, publishHeld, options = {}) {
   return { daemon, room, working, git, pin, warnings, frames, advance }
 }
 
-test('a connected published draft adopts accepted text and follows the next accepted save without a false hold', async t => {
+test('a connected unaccepted queued draft requires explicit resolveHeld before adopting accepted text, then follows the next accepted save without a false hold', async t => {
   const { daemon, room, working, git, pin, frames, advance } = await connectedRoom(t, true)
   const beforeIndex = await git('ls-files', '--stage', '--', 'notes.md')
   const beforeStatus = await git('status', '--porcelain=v1', '--', 'notes.md')
-  const result = await daemon.submitFiles('paper', { expectedRevision: pin, files: [{ path: 'doc.qmd', content: '# Accepted document\n' }] })
+  const ordinary = await daemon.submitFiles('paper', { expectedRevision: pin, files: [{ path: 'doc.qmd', content: '# Accepted document\n' }] })
+  assert.equal(ordinary.status, 409, 'an ordinary write must not silently drop a queued-but-unaccepted draft')
+  assert.equal(room.ytext.toString(), '# Held document\n')
+  const result = await daemon.submitFiles('paper', { expectedRevision: pin, files: [{ path: 'doc.qmd', content: '# Accepted document\n' }], resolveHeld: 'accepted' })
   assert.equal(result.status, 202)
   assert.equal(result.body.status, 'unchanged')
   assert.equal(room.ytext.toString(), '# Accepted document\n')
@@ -178,6 +181,91 @@ test('a connected unpublished draft is retained after a refused adoption moves t
   assert.equal(readFileSync(join(working, 'notes.md'), 'utf8'), 'unrelated local notes\n')
 })
 
+test('a queued but unaccepted (build-failed) draft is retained across a concurrent passage write without silent overwrite', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'tlda-unaccepted-draft-'))
+  const working = join(root, 'paper', '.source-room', 'working')
+  const remote = join(root, 'server.git')
+  await execFile('git', ['init', '--bare', remote])
+  await execFile('git', ['init', '-b', 'tlda/paper', working])
+  const git = async (...args) => (await execFile('git', args, { cwd: working, encoding: 'utf8' })).stdout.trimEnd()
+  await git('config', 'user.name', 'Unaccepted draft test')
+  await git('config', 'user.email', 'unaccepted@example.test')
+  const baseText = [
+    '\\section{Intro}',
+    'Paragraph one original sentence.',
+    '',
+    'Paragraph two clean target sentence.',
+    '',
+  ].join('\n')
+  writeFileSync(join(working, 'main.tex'), baseText)
+  await git('add', '.')
+  await git('commit', '-qm', 'Base paper')
+  const base = await git('rev-parse', 'HEAD')
+  await git('push', remote, `${base}:refs/tlda/source/paper`)
+  let accepted = base
+  const sync = createGitProjectSync({ sourceDir: working, project: 'paper', daemonId: 'unaccepted-draft', bindingId: 'paper', remote, documentRoots: ['main.tex'], preserveAcceptedBuildTree: true })
+  const manager = {
+    bindSource() {}, sync: async () => {}, queuePaths() {},
+    standOnWorkBranch: () => sync.standOnWorkBranch(),
+    headChanged: (_project, revision) => sync.headChanged(revision),
+    submitRoomFiles: (_project, operation) => sync.submitRoomFiles(operation),
+  }
+  const repository = {
+    head: async () => accepted,
+    isAncestor: async (ancestor, descendant) => {
+      try { await git('merge-base', '--is-ancestor', ancestor, descendant); return true } catch { return false }
+    },
+    readManifest: async revision => (await git('ls-tree', '-r', '-z', revision)).split('\0').filter(Boolean).map(row => {
+      const [entry, path] = row.split('\t'), [mode, , sha256] = entry.split(' ')
+      return { path, mode, sha256 }
+    }),
+    readBlobBytes: async blob => (await execFile('git', ['cat-file', 'blob', blob], { cwd: working, encoding: 'buffer' })).stdout,
+  }
+  const frames = []
+  const daemon = createSourceRoomDaemon({
+    projectDir: name => join(root, name), readProject: async name => ({ name, mainFile: 'main.tex' }),
+    sourceLifecycleStore: async () => ({ gitRepository: async () => repository }),
+    readClientSourceManifest: async () => ['main.tex'], gitSyncManagerForProject: () => manager,
+    serializedPublication: async (_project, operation) => operation(), pushDelayMs: 60_000,
+    log: { info() {}, warn() {}, error() {} },
+  })
+  t.after(() => { daemon.closeAll(); rmSync(root, { recursive: true, force: true }) })
+  const room = await daemon.getRoom('paper', 'main.tex')
+  const socket = Object.assign(new EventEmitter(), { readyState: 1, send: value => frames.push(JSON.parse(value)), close() { this.emit('close') } })
+  await daemon.handleSocket('paper', 'main.tex', socket)
+
+  // Author types a half-finished LaTeX draft on paragraph 2 and blur-save queues it,
+  // but pdflatex fails so it NEVER enters accepted refs/tlda/source/paper.
+  const draftText = baseText.replace('Paragraph two clean target sentence.', 'Paragraph two clean target sentence. MIDEDIT_DRAFT_77')
+  room.ydoc.transact(() => { room.ytext.delete(0, room.ytext.length); room.ytext.insert(0, draftText) })
+  await daemon.flushRoom(room)
+  assert.equal(room.publishedSubmissions.length, 1)
+  assert.ok(!room.publishedSubmissions[0].accepted, 'a queued save is not yet accepted into history')
+
+  // Concurrent Edits Use this (POST /:name/passage) splices paragraph 1 against the old accepted base head.
+  const passageText = baseText.replace('Paragraph one original sentence.', 'Paragraph one tightened sentence.')
+  const result = await daemon.submitFiles('paper', {
+    expectedRevision: base,
+    files: [{ path: 'main.tex', content: passageText }],
+  })
+  assert.equal(result.status, 202)
+  assert.equal(room.ytext.toString(), draftText, 'unaccepted draft must NEVER be silently wiped by adoptMaterialized')
+  assert.equal(readFileSync(join(working, 'main.tex'), 'utf8'), draftText, 'working file retains the live draft')
+  assert.ok(room.awaitedRevision, 'room records awaitedRevision while holding its unaccepted draft')
+
+  // Once the passage write is accepted into refs/tlda/source/paper and headChanged runs,
+  // three-way reconciliation cleanly merges paragraph 1 + paragraph 2 without losing the draft.
+  const passageRev = result.body.revision
+  assert.ok(passageRev)
+  await git('push', remote, `${passageRev}:refs/tlda/source/paper`)
+  accepted = passageRev
+  await daemon.headChanged('paper', passageRev)
+  const merged = room.ytext.toString()
+  assert.match(merged, /Paragraph one tightened sentence\./, 'accepted passage edit arrives cleanly')
+  assert.match(merged, /MIDEDIT_DRAFT_77/, 'unaccepted mid-edit draft survives three-way reconciliation intact')
+  assert.equal(room.blocked, false, 'non-overlapping edits merge without false conflict')
+})
+
 test('typing while an accepted-source diff runs survives reconciliation', async t => {
   let armed = false
   let signalEntered, release
@@ -192,7 +280,7 @@ test('typing while an accepted-source diff runs survives reconciliation', async 
     return sourceTextDiff(before, after)
   }
   const { daemon, room, working, pin, advance } = await connectedRoom(t, true, { textDiff })
-  await daemon.submitFiles('paper', { expectedRevision: pin, files: [{ path: 'doc.qmd', content: '# Accepted document\n' }] })
+  await daemon.submitFiles('paper', { expectedRevision: pin, files: [{ path: 'doc.qmd', content: '# Accepted document\n' }], resolveHeld: 'accepted' })
   await advance('# Accepted document\n\nUnchanged middle.\n\nUnchanged tail.\n')
   const offline = new Y.Doc()
   t.after(() => offline.destroy())
@@ -220,7 +308,7 @@ test('an exhausted diff budget retains the room and reports an error without a p
   const textDiff = (before, after) => sourceTextDiff(before, after, { timeoutMs: exhaustBudget ? 1 : 30_000 })
   const { daemon, room, working, pin, frames, advance } = await connectedRoom(t, true, { textDiff })
   const original = '# Accepted document\n'
-  await daemon.submitFiles('paper', { expectedRevision: pin, files: [{ path: 'doc.qmd', content: original }] })
+  await daemon.submitFiles('paper', { expectedRevision: pin, files: [{ path: 'doc.qmd', content: original }], resolveHeld: 'accepted' })
   const updates = frames.filter(frame => frame.type === 'update').length
   exhaustBudget = true
   await assert.rejects(advance('# New accepted document\n'), /Source text diff exceeded 1 ms/)

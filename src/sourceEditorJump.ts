@@ -14,11 +14,20 @@ export type PendingPaperReview = {
   place: (filename: string, sha256: string) => Promise<void>
 }
 
+export type OpenEditorDraftGuard = {
+  file: string
+  status: string
+  conflicted: boolean
+  dirty: boolean
+  pendingBuild: boolean
+}
+
 type BrowserEditor = {
   shapeId?: string
   projectName: () => string | null
   onScreen: () => boolean
   jump: (target: SourceJump) => void
+  draftState?: () => OpenEditorDraftGuard | null
   follow?: (id: string, location: string) => void
   paper?: () => PaperSuggestion[]
   pendingPaper?: () => PendingPaperReview | null
@@ -85,6 +94,28 @@ export function visibleSourceEditor(projectName: string) {
 // A stroke is not a command to open an editor or turn on Review.
 export function visibleReviewEditor(projectName: string) {
   return editors.get().find(e => e.follow && e.projectName() === projectName && e.onScreen())
+}
+
+function normalizeSourcePath(file: string) {
+  return file.replace(/^\.\//, '').replace(/\\/g, '/').trim()
+}
+
+/**
+ * Inspect whether any mounted browser source editor for `(projectName, file)`
+ * currently holds an unsaved, syncing, build-queued, errored, or conflicted
+ * draft so external passage writes (`Edits`) never race or silently discard it.
+ */
+export function openEditorDraftForFile(projectName: string, file: string): OpenEditorDraftGuard | null {
+  const target = normalizeSourcePath(file)
+  if (!projectName || !target) return null
+  for (const entry of editors.get()) {
+    if (entry.projectName() !== projectName || !entry.draftState) continue
+    const state = entry.draftState()
+    if (!state) continue
+    if (normalizeSourcePath(state.file) !== target) continue
+    if (state.conflicted || state.dirty || state.pendingBuild) return state
+  }
+  return null
 }
 
 export async function openSource(projectName: string, file: string, line: number, column?: number, alternate = false) {

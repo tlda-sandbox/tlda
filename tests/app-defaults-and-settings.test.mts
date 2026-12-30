@@ -42,7 +42,7 @@ const {
 const { defaultAgentPanelFilter, isProjectOnlyFilter } = await import('../src/shapes/agent-panel-filter.ts')
 const { fleetChatTargetForMode } = await import('../src/shapes/fleet-agent-filter-choices.ts')
 const { defaultFleetLayoutChatFilters } = await import('../src/shapes/fleet-layout-seeding.ts')
-const { openSource, registerBrowserSourceEditor, registerSourceEditorLauncher, visibleSourceEditor } = await import('../src/sourceEditorJump.ts')
+const { openEditorDraftForFile, openSource, registerBrowserSourceEditor, registerSourceEditorLauncher, visibleSourceEditor } = await import('../src/sourceEditorJump.ts')
 
 test('dead and inert pref keys are removed and collaborator defaults are set', () => {
   for (const deadKey of [
@@ -278,4 +278,31 @@ test('Cmd-click with source-click-target browser launches HUD source editor plac
     unregisterLauncher()
   }
   assert.equal(getPref('source-click-target'), 'browser')
+})
+
+test('openEditorDraftForFile detects dirty, syncing, build-queued, errored, or conflicted open editors on the target file only', () => {
+  let state = { file: './main.tex', status: 'synced', conflicted: false, dirty: false, pendingBuild: false }
+  const unregister = registerBrowserSourceEditor({
+    shapeId: 'shape:ed-guard-test',
+    projectName: () => 'paper',
+    onScreen: () => true,
+    jump: () => {},
+    draftState: () => state,
+  })
+  try {
+    assert.equal(openEditorDraftForFile('paper', 'main.tex'), null, 'clean synced editor allows Edits apply')
+    assert.equal(openEditorDraftForFile('other-paper', 'main.tex'), null, 'different project is unaffected')
+    state = { file: './main.tex', status: 'dirty', conflicted: false, dirty: true, pendingBuild: false }
+    assert.equal(openEditorDraftForFile('paper', 'section2.tex'), null, 'different file in same project is unaffected')
+    assert.equal(openEditorDraftForFile('paper', 'main.tex')?.dirty, true, 'dirty open editor on same file blocks Edits apply')
+
+    state = { file: 'main.tex', status: 'synced', conflicted: false, dirty: false, pendingBuild: true }
+    assert.equal(openEditorDraftForFile('paper', 'main.tex')?.pendingBuild, true, 'build-queued open editor blocks racing Edits apply')
+
+    state = { file: 'main.tex', status: 'dirty', conflicted: true, dirty: true, pendingBuild: false }
+    assert.equal(openEditorDraftForFile('paper', 'main.tex')?.conflicted, true)
+  } finally {
+    unregister()
+  }
+  assert.equal(openEditorDraftForFile('paper', 'main.tex'), null, 'standalone Edits review (no open editor) passes unblocked')
 })

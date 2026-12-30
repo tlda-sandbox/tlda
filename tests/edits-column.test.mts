@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { boxesOnCanvas, SHOW_DIFF_DIMMED, SlotHighlight } from '../src/columns/editsHighlight'
 import { isHtmlEditsDocument } from '../src/columns/editsHtmlPlacement'
-import { isAppliedSlot, isPendingSlot, isSimple, nextEditsSlotIndex, rankedBy, selectEditsNavSlots, splitOptions, stackRows, updatesBetween, buildSummaryFromSlots } from '../src/columns/editsSlots'
+import { draftGuardMessage, evaluateAppliedRenderReceipt, isAppliedSlot, isPendingSlot, isSimple, nextEditsSlotIndex, rankedBy, selectEditsNavSlots, splitOptions, stackRows, updatesBetween, buildSummaryFromSlots } from '../src/columns/editsSlots'
 import type { PassageOption, PassageOptionsSummaryResponse, PassageSlot } from '../src/columns/types'
 import { renderChatLine } from '../src/fleet/chat-render.mjs'
 import { compareCardLiveStatusKey, latestCompareProjectInMessages, parseCompareMessage, resolveCompareCardStatus } from '../src/fleet/compare-card.mjs'
@@ -414,4 +414,49 @@ test('reportUiError captures structured diagnostics, deduplicates bursts, and ne
     setUiErrorSinkForTests(null)
     resetUiErrorReportingForTests()
   }
+})
+
+test('draftGuardMessage produces clear actionable messages for every unsafe open-editor state', () => {
+  assert.match(draftGuardMessage('main.tex', { status: 'dirty', conflicted: false, dirty: true, pendingBuild: false }), /unsaved draft.*Nothing was overwritten/i)
+  assert.match(draftGuardMessage('main.tex', { status: 'syncing', conflicted: false, dirty: true, pendingBuild: false }), /still saving.*Nothing was overwritten/i)
+  assert.match(draftGuardMessage('main.tex', { status: 'synced', conflicted: false, dirty: false, pendingBuild: true }), /still building.*Nothing was overwritten/i)
+  assert.match(draftGuardMessage('main.tex', { status: 'dirty', conflicted: true, dirty: true, pendingBuild: false }), /Resolve the conflict.*Nothing was overwritten/i)
+})
+
+test('evaluateAppliedRenderReceipt keeps Saved, building distinct from Applied in paper now and catches superseded writes', () => {
+  const base = {
+    submittedRevision: 'rev_applied',
+    renderedRevision: 'rev_old',
+    renderedRevisionAtApply: 'rev_old',
+    optionsRevision: 'rev_old',
+    appliedSource: 'Tightened sentence.',
+    liveSource: 'Original sentence.',
+    slotStale: false,
+  }
+  assert.equal(evaluateAppliedRenderReceipt(base), 'building', 'stays building while rendered sentinel is still at rev_old')
+  assert.equal(
+    evaluateAppliedRenderReceipt({ ...base, optionsRevision: 'rev_applied', liveSource: 'Tightened sentence.' }),
+    'building',
+    'does not claim in paper now before rendered sentinel advances from rev_old',
+  )
+  assert.equal(
+    evaluateAppliedRenderReceipt({ ...base, renderedRevision: 'rev_applied', optionsRevision: 'rev_applied', liveSource: 'Tightened sentence.' }),
+    'rendered',
+    'settles as rendered once sentinel reaches rev_applied and live text matches',
+  )
+  assert.equal(
+    evaluateAppliedRenderReceipt({ ...base, renderedRevision: 'rev_successor', optionsRevision: 'rev_successor', liveSource: 'Tightened sentence.' }),
+    'rendered',
+    'settles as rendered when a successor build rendered and still contains the applied text',
+  )
+  assert.equal(
+    evaluateAppliedRenderReceipt({ ...base, renderedRevision: 'rev_competing', optionsRevision: 'rev_competing', liveSource: 'Original sentence.', slotStale: true }),
+    'superseded',
+    'detects superseded/refused write instead of lying Applied',
+  )
+  assert.equal(
+    evaluateAppliedRenderReceipt({ ...base, submittedRevision: null, liveSource: 'Tightened sentence.' }),
+    'rendered',
+    'unchanged status settles cleanly when live text already matches',
+  )
 })

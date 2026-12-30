@@ -170,3 +170,74 @@ export function nextEditsSlotIndex(
   }
   return best
 }
+
+export type AppliedRenderState = 'building' | 'rendered' | 'superseded'
+
+/**
+ * Decide whether a `POST /passage` write is still building, durably rendered
+ * in the paper, or was superseded by another revision before landing.
+ *
+ * Keeps `"Saved, building…"` strictly distinct from `"✓ Applied · in paper now"`:
+ * a write settles as rendered only when the rendered document revision matches
+ * the submitted revision (or a later revision that still carries the applied
+ * text) and `/passage-options` confirms the text is live.
+ */
+export function evaluateAppliedRenderReceipt(params: {
+  submittedRevision: string | null
+  renderedRevision: string | null
+  renderedRevisionAtApply: string | null
+  optionsRevision: string | null
+  appliedSource: string
+  liveSource: string
+  slotStale: boolean
+}): AppliedRenderState {
+  const target = params.appliedSource.trim()
+  const live = params.liveSource.trim()
+  const textMatches = Boolean(target) && live === target
+
+  // `status: 'unchanged'` (server returned no new revision): settle once live text matches.
+  if (!params.submittedRevision) {
+    return !params.slotStale && textMatches ? 'rendered' : 'building'
+  }
+
+  // Exact submitted revision is now stamped on the rendered document sentinel.
+  if (params.renderedRevision === params.submittedRevision) {
+    if (!params.slotStale && textMatches) return 'rendered'
+    if (params.optionsRevision === params.renderedRevision && Boolean(live) && !textMatches) return 'superseded'
+    return 'building'
+  }
+
+  // Fallback when a document surface carries no sentinel revision yet: settle
+  // only once `/passage-options` itself reports the exact submitted revision.
+  if (!params.renderedRevision && !params.renderedRevisionAtApply) {
+    if (params.optionsRevision === params.submittedRevision && !params.slotStale && textMatches) return 'rendered'
+    return 'building'
+  }
+
+  // A different revision rendered after we applied (either a successor build
+  // that includes our edit, or a competing edit that superseded ours).
+  if (params.renderedRevision && params.renderedRevision !== params.renderedRevisionAtApply) {
+    if (params.optionsRevision !== params.renderedRevision) return 'building'
+    if (!params.slotStale && textMatches) return 'rendered'
+    return 'superseded'
+  }
+
+  return 'building'
+}
+
+export function draftGuardMessage(
+  file: string,
+  guard: { status: string; conflicted: boolean; dirty: boolean; pendingBuild: boolean },
+): string {
+  const name = file || 'this file'
+  if (guard.conflicted) {
+    return `Resolve the conflict in your open ${name} editor first — nothing was overwritten.`
+  }
+  if (guard.status === 'syncing') {
+    return `Your open ${name} editor is still saving — wait for it to finish, then click again. Nothing was overwritten.`
+  }
+  if (guard.pendingBuild) {
+    return `Your latest edit in ${name} is still building — wait for the build to finish, then click again. Nothing was overwritten.`
+  }
+  return `Save or resolve your unsaved draft in ${name} first — nothing was overwritten.`
+}
