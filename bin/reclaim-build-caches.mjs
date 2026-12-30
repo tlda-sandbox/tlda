@@ -246,7 +246,7 @@ for (const projectDir of STAGING ? [] : projectDirs) {
 // referenced by a live process, keeping active + recent rollback releases).
 let releasePlan = null
 if (RELEASES_DIR && !STAGING) {
-  releasePlan = planReleaseExpiry({
+  releasePlan = await planReleaseExpiry({
     releasesDir: RELEASES_DIR,
     currentLink: CURRENT_LINK,
     keepRollback: KEEP_RELEASES,
@@ -438,7 +438,7 @@ if (APPLY) {
     }
   }
   if (RELEASES_DIR && !STAGING) {
-    const releaseOutcome = expireReleases({
+    const releaseOutcome = await expireReleases({
       releasesDir: RELEASES_DIR,
       currentLink: CURRENT_LINK,
       keepRollback: KEEP_RELEASES,

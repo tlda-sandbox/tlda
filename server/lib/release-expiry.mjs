@@ -8,7 +8,8 @@
 // - Remove older unreferenced releases safely (contained inside `releasesDir`,
 //   using `git worktree remove --force` when backed by a deploy git dir).
 
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import {
   existsSync,
   lstatSync,
@@ -19,6 +20,8 @@ import {
   statSync,
 } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+
+const execFileAsync = promisify(execFile)
 
 export const DEFAULT_KEEP_ROLLBACK_RELEASES = 2
 
@@ -53,12 +56,13 @@ function sizeOfDir(dir) {
   return total
 }
 
-function readLiveProcessTable() {
-  return execFileSync('ps', ['-Ao', 'pid,command'], {
+async function readLiveProcessTable() {
+  const { stdout } = await execFileAsync('ps', ['-Ao', 'pid,command'], {
     encoding: 'utf8',
     timeout: 5000,
     maxBuffer: 16 * 1024 * 1024,
   })
+  return stdout
 }
 
 function parseProcessRows(psText) {
@@ -101,7 +105,7 @@ function findProcessHolders(rows, candidatePrefixes) {
  * Compute which release directories under `releasesDir` should be kept and
  * which may be expired. Does not mutate disk.
  */
-export function planReleaseExpiry({
+export async function planReleaseExpiry({
   releasesDir,
   currentLink = null,
   keepRollback = DEFAULT_KEEP_ROLLBACK_RELEASES,
@@ -128,7 +132,7 @@ export function planReleaseExpiry({
   const liveRelease = currentLink ? resolveLiveReleaseName(currentLink, releasesDir) : null
   const realReleases = realpathSync(releasesDir)
 
-  const psText = psSnapshot !== null && psSnapshot !== undefined ? String(psSnapshot) : readLiveProcessTable()
+  const psText = psSnapshot !== null && psSnapshot !== undefined ? String(psSnapshot) : await readLiveProcessTable()
   const processRows = parseProcessRows(psText)
 
   const dirs = readdirSync(releasesDir, { withFileTypes: true })
@@ -173,7 +177,7 @@ export function planReleaseExpiry({
   return { kept, removable, liveRelease }
 }
 
-function defaultRemoveWorktree(deployGitDir, releasePath) {
+async function defaultRemoveWorktree(deployGitDir, releasePath) {
   const env = { ...process.env }
   for (const key of [
     'GIT_DIR',
@@ -185,9 +189,8 @@ function defaultRemoveWorktree(deployGitDir, releasePath) {
   ]) {
     delete env[key]
   }
-  execFileSync('git', ['--git-dir', deployGitDir, 'worktree', 'remove', '--force', releasePath], {
+  await execFileAsync('git', ['--git-dir', deployGitDir, 'worktree', 'remove', '--force', releasePath], {
     env,
-    stdio: 'pipe',
     timeout: 30_000,
   })
 }
@@ -195,7 +198,7 @@ function defaultRemoveWorktree(deployGitDir, releasePath) {
 /**
  * Plan and optionally apply release expiry.
  */
-export function expireReleases({
+export async function expireReleases({
   releasesDir,
   currentLink = null,
   keepRollback = DEFAULT_KEEP_ROLLBACK_RELEASES,
@@ -204,7 +207,7 @@ export function expireReleases({
   deployGitDir = null,
   removeWorktree = defaultRemoveWorktree,
 } = {}) {
-  const plan = planReleaseExpiry({ releasesDir, currentLink, keepRollback, psSnapshot })
+  const plan = await planReleaseExpiry({ releasesDir, currentLink, keepRollback, psSnapshot })
   if (!apply) {
     return { ...plan, removed: [], failed: [] }
   }
@@ -226,7 +229,7 @@ export function expireReleases({
         if (nowLive === entry.name) continue
       }
       if (deployGitDir && existsSync(join(entry.path, '.git'))) {
-        removeWorktree(deployGitDir, entry.path)
+        await removeWorktree(deployGitDir, entry.path)
       } else {
         rmSync(entry.path, { recursive: true, force: true })
       }

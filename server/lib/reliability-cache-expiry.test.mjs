@@ -283,7 +283,7 @@ test('expired unreferenced shadow render rebuilds cleanly on demand while record
   assert.ok(rebuiltSvg.includes('<svg'), 'rebuilt render produces a valid SVG page')
 })
 
-test('release expiry keeps active current, live-process-referenced releases, and bounded rollback releases', t => {
+test('release expiry keeps active current, live-process-referenced releases, and bounded rollback releases', async t => {
   const root = mkdtempSync(join(tmpdir(), 'tlda-row3-releases-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const releasesDir = join(root, 'testing-releases')
@@ -306,12 +306,12 @@ test('release expiry keeps active current, live-process-referenced releases, and
     `  102 /opt/homebrew/bin/node ${join(releasesDir, 'rel-current')}/bin/fleet-daemon.mjs`,
   ].join('\n')
 
-  const dryPlan = planReleaseExpiry({ releasesDir, currentLink, keepRollback: 2, psSnapshot })
+  const dryPlan = await planReleaseExpiry({ releasesDir, currentLink, keepRollback: 2, psSnapshot })
   assert.deepEqual(dryPlan.removable.map(r => r.name).sort(), ['rel-old-2', 'rel-oldest'])
   assert.equal(dryPlan.kept.some(r => r.name === 'rel-current' && r.why.includes('active')), true)
   assert.equal(dryPlan.kept.some(r => r.name === 'rel-in-use' && r.why.includes('101')), true)
 
-  const applied = expireReleases({ releasesDir, currentLink, keepRollback: 2, psSnapshot, apply: true })
+  const applied = await expireReleases({ releasesDir, currentLink, keepRollback: 2, psSnapshot, apply: true })
   assert.deepEqual(applied.removed.map(r => r.name).sort(), ['rel-old-2', 'rel-oldest'])
   assert.deepEqual(applied.failed, [])
   for (const survivor of ['rel-current', 'rel-rollback-1', 'rel-rollback-2', 'rel-in-use']) {
@@ -322,5 +322,5 @@ test('release expiry keeps active current, live-process-referenced releases, and
   }
 
   // Missing currentLink fails closed instead of pruning blindly.
-  assert.throws(() => planReleaseExpiry({ releasesDir, currentLink: join(root, 'missing-link'), psSnapshot }), /refusing release expiry/)
+  await assert.rejects(() => planReleaseExpiry({ releasesDir, currentLink: join(root, 'missing-link'), psSnapshot }), /refusing release expiry/)
 })
