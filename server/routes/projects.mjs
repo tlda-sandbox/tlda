@@ -2654,6 +2654,13 @@ router.get('/:name/source/:file', requireRead, async (req, res) => {
       if (accepted !== null && accepted !== undefined) {
         res.set('X-TLDA-Source-Revision', revision)
         if (req.query.download === '1') res.attachment(basename(req.params.file))
+        if (binaryType) {
+          res.set('Content-Type', binaryType)
+          if (binaryType === 'image/svg+xml') {
+            res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'")
+          }
+          return res.send(accepted)
+        }
         return res.set('Content-Type', 'text/plain; charset=utf-8').send(accepted)
       }
       const send = req.app?.locals?.sendProjectSourceDaemon

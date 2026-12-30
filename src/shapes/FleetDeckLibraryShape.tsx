@@ -891,7 +891,7 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
       const libraryCard: LibraryCardMeta = {
         project: effectiveProject,
         file: sourceSnapshot.file,
-        revision: selectedRevision || sourceSnapshot.revision || undefined,
+        revision: selectedRevision || undefined,
         itemId: slide.id,
         title: slide.title,
         rawBody: stripHeadingLine(slide.rawSource),
