@@ -131,6 +131,20 @@ test('highlight create -> snap -> voiceComments delivers one settled notice with
     await wait(160)
     assert.equal(messages.length, 1, 'duplicate update must not re-emit')
 
+    // A 1-leading-space highlightRemap shift must not re-emit either.
+    const remapped = {
+      ...voiced,
+      meta: {
+        ...voiced.meta,
+        highlightText: ' the dual formulation separates cleanly',
+        highlightedText: ' We see that ⟦the dual formulation separates cleanly⟧ across regimes.',
+      },
+    }
+    records.set(hlId, remapped)
+    await putShape('doc-hl-paper', remapped)
+    await wait(160)
+    assert.equal(messages.length, 1, 'leading-space highlightRemap shift must not re-emit')
+
     void room
   } finally {
     await withRoomDisposed('doc-hl-paper', () => {}).catch(() => {})

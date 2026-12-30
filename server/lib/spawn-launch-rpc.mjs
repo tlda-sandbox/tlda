@@ -187,12 +187,21 @@ export function createDaemonRpcSender({
       if (!dws || dws.readyState !== 1) {
         try { await waitForDaemonReady(key, remaining) } catch (e) { lastErr = e; break }
       }
+      const afterWait = Number.isFinite(totalDeadlineMs) ? totalDeadlineMs - (now() - start) : null
+      if (afterWait !== null && afterWait <= 0) break
+      const nextTimeoutMs = Number.isFinite(attemptTimeoutMs)
+        ? (afterWait === null ? attemptTimeoutMs : Math.min(attemptTimeoutMs, afterWait))
+        : null
+      // Never spend a tiny timer-jitter sliver after a prior attempt already failed
+      // (e.g. 3 x 60s = 179,999ms leaving 1ms out of a 180s budget): a 1ms retry
+      // cannot finish and would overwrite the real attempt timeout error.
+      if (lastErr && Number.isFinite(nextTimeoutMs) && nextTimeoutMs < Math.min(1000, Math.floor(attemptTimeoutMs / 4))) {
+        break
+      }
       try {
         return await attempt(machineId, op, params, {
           requestId: stableRequestId,
-          timeoutMs: Number.isFinite(attemptTimeoutMs)
-            ? (remaining === null ? attemptTimeoutMs : Math.min(attemptTimeoutMs, Math.max(1, remaining)))
-            : null,
+          timeoutMs: nextTimeoutMs,
         })
       } catch (e) {
         lastErr = e

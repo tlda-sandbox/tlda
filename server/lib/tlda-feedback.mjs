@@ -239,8 +239,8 @@ function buildAnnotation(shape, described = null) {
       type: 'highlight',
       sortLine: ann.sortLine,
       sourceFile: ann.sourceFile,
-      highlightText: ann.highlightText,
-      highlightedText: ann.highlightedText,
+      highlightText: typeof ann.highlightText === 'string' ? ann.highlightText.trim() : ann.highlightText,
+      highlightedText: typeof ann.highlightedText === 'string' ? ann.highlightedText.trim() : ann.highlightedText,
       sourceDetached: ann.sourceDetached,
       voiceComments,
     })

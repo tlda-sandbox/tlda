@@ -63,6 +63,32 @@ test('a cap refusal attempts once and reports what it said', async () => {
   assert.match(error.message, /cap is 31/)
 })
 
+test('a memory-pressure hold attempts once and preserves its error code for deferred wake queueing', async () => {
+  let attempts = 0
+  const wake = createDaemonWakeCore({
+    store: {
+      resolve: () => facts,
+      updateProcessState: (mintId, state) => ({ ...facts, processState: state }),
+    },
+    processAlive: async () => false,
+    retryPolicy: () => ({ attempts: 6, delayMs: 0 }),
+    resumeSession: async () => {
+      attempts += 1
+      const error = new Error('launch deferred: vm_pressure_level=2 (warn)')
+      error.code = 'memory-pressure-held'
+      error.reason = 'vm_pressure_level=2 (warn)'
+      throw error
+    },
+  })
+  const error = await wake({ fleet_id: 'fleet:abc' }).then(
+    () => { throw new Error('wake should have thrown') },
+    e => e,
+  )
+  assert.equal(attempts, 1)
+  assert.equal(error.code, 'memory-pressure-held')
+  assert.match(error.message, /vm_pressure_level=2/)
+})
+
 test('a transient resume error keeps retrying', async () => {
   let attempts = 0
   const wake = createDaemonWakeCore({
