@@ -6555,6 +6555,32 @@ export function restartRecording() {
   startRecording()
 }
 
+export function retryVoiceCapture() {
+  if (_backend === 'deepgram') {
+    if (_recording && _micPausedForBackground) {
+      resumeMicFromTap()
+      return
+    }
+    if (_recording) {
+      stopDeepgramMic()
+      _deepgramHardFailure = null
+      _voiceHealthLabel = 'starting voice'
+      if (!_deepgramRelayConnected) connectDeepgramBridge()
+      void startDeepgramMic()
+      showRecordingHud()
+      return
+    }
+    startRecording()
+    return
+  }
+  if (_recording) {
+    stopRecording()
+    startRecording()
+  } else {
+    startRecording()
+  }
+}
+
 export { sendCurrentText, stopRecording }
 
 // --- State queries ---

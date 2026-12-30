@@ -532,7 +532,8 @@ export function partitionConversationalTurns<T>(
       continue
     }
     primary.push(event)
-    const from = String((event as any)?.from || (event as any)?.from_id || '')
+    const senderRecord = event && typeof event === 'object' ? (event as { from?: unknown; from_id?: unknown }) : null
+    const from = String(senderRecord?.from || senderRecord?.from_id || '')
     const isFromHuman = Boolean(humanId && from === humanId)
     if (pendingDetails.length > 0) {
       if (!isFromHuman) {

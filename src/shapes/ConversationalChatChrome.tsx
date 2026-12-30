@@ -376,21 +376,24 @@ export function ConversationalDictationBar({
   onStop,
   onCancel,
   onRetry,
+  onResume,
 }: {
   subscribeLevel: (cb: (level: number) => void) => () => void
-  statusKind: 'starting' | 'listening' | 'reconnecting' | 'error'
+  statusKind: 'starting' | 'listening' | 'paused' | 'reconnecting' | 'error'
   statusMessage: string
   onStop: () => void
   onCancel: () => void
   onRetry: () => void
+  onResume: () => void
 }) {
   const barRefs = useRef<(HTMLSpanElement | null)[]>([])
   const targetLevelRef = useRef(0)
 
+  const showPaused = statusKind === 'paused'
   const showIssue = statusKind === 'error' || statusKind === 'reconnecting'
 
   useEffect(() => {
-    if (showIssue) return
+    if (showPaused || showIssue) return
     targetLevelRef.current = 0
     const unsub = subscribeLevel((raw: number) => {
       const clamped = Math.max(0, Math.min(1, Number.isFinite(raw) ? raw : 0))
@@ -426,7 +429,7 @@ export function ConversationalDictationBar({
       unsub()
       window.cancelAnimationFrame(rafId)
     }
-  }, [subscribeLevel, showIssue])
+  }, [subscribeLevel, showPaused, showIssue])
 
   return (
     <div
@@ -448,7 +451,15 @@ export function ConversationalDictationBar({
           </svg>
         </button>
 
-        {showIssue ? (
+        {showPaused ? (
+          <button
+            type="button"
+            className="conv-dictation-resume-btn"
+            onClick={onResume}
+          >
+            {statusMessage || 'Paused. Tap to continue'}
+          </button>
+        ) : showIssue ? (
           <div className="conv-dictation-issue-inline" role="status" aria-live="polite">
             <span className="conv-dictation-issue-text">{statusMessage}</span>
             <button type="button" className="conv-dict-retry-link" onClick={onRetry}>
