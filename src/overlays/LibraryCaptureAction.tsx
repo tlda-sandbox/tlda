@@ -105,14 +105,15 @@ export function LibraryCaptureAction() {
           project: projectName,
           region: opts.region || null,
         })
-        const copied = await copyLibraryReference(saved.chatReference)
-        setSavedNotice({
-          item: saved,
-          status: copied
-            ? `Saved “${saved.title}” v${saved.version} · Reference copied`
-            : `Saved “${saved.title}” v${saved.version}`,
-        })
+        const status = `Saved “${saved.title}” v${saved.version}`
+        setSavedNotice({ item: saved, status })
         scheduleDismiss(12000)
+        void copyLibraryReference(saved.chatReference).then(copied => {
+          if (!copied) return
+          setSavedNotice(current => current?.item === saved && current.status === status
+            ? { item: saved, status: `${status} · Reference copied` }
+            : current)
+        })
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err))
         scheduleDismiss(6000)
@@ -223,12 +224,15 @@ export function LibraryCaptureAction() {
   const handlePullChat = useCallback(async () => {
     if (!savedNotice) return
     const { item } = savedNotice
-    const inserted = await insertLibraryReferenceIntoChat(item.chatReference)
+    const result = await insertLibraryReferenceIntoChat(item.chatReference)
+    const status = result === 'inserted'
+      ? `Placed “${item.title}” v${item.version} in chat composer`
+      : result === 'copied'
+        ? `Copied chat reference for “${item.title}”`
+        : `Could not copy chat reference for “${item.title}”`
     setSavedNotice({
       item,
-      status: inserted
-        ? `Placed “${item.title}” v${item.version} in chat composer`
-        : `Copied chat reference for “${item.title}”`,
+      status,
     })
     scheduleDismiss(6000)
   }, [savedNotice, scheduleDismiss])

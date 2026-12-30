@@ -204,8 +204,8 @@ export function stampCopiedDeckMaterial(
  * Write copied material to BOTH the system Clipboard and CodeMirror's Vim
  * unnamed yank register (`""`) so `Cmd-V` AND Vim `p` / `P` both paste it immediately.
  */
-export async function copyToClipboardAndVimRegister(text: string): Promise<void> {
-  if (!text) return
+export async function copyToClipboardAndVimRegister(text: string): Promise<boolean> {
+  if (!text) return false
   const linewise = text.includes('\n')
   const normalized = linewise && !text.endsWith('\n') ? `${text}\n` : text
 
@@ -219,10 +219,12 @@ export async function copyToClipboardAndVimRegister(text: string): Promise<void>
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(normalized)
+      return true
     }
   } catch {
     // Clipboard write may fail in unfocused/headless contexts; Vim register is still populated.
   }
+  return false
 }
 
 function labelForKind(kind: CopyableDeckKind, tag?: string): string {

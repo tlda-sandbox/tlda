@@ -269,7 +269,7 @@ function LibraryCapturesSection({
   query: string
 }) {
   const [items, setItems] = useState<LibraryCaptureItem[]>([])
-  const [feedbackId, setFeedbackId] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<{ itemId: string; label: string } | null>(null)
 
   const refresh = useCallback(() => {
     void listCanvasLibraryCaptures(projectName)
@@ -291,9 +291,10 @@ function LibraryCapturesSection({
     ? items.filter(item => item.title.toLowerCase().includes(query) || item.itemId.toLowerCase().includes(query))
     : items
 
-  const flash = (id: string) => {
-    setFeedbackId(id)
-    window.setTimeout(() => setFeedbackId(cur => (cur === id ? null : cur)), 1400)
+  const flash = (itemId: string, label = 'Copied!') => {
+    const notice = { itemId, label }
+    setFeedback(notice)
+    window.setTimeout(() => setFeedback(current => current === notice ? null : current), 1400)
   }
 
   return (
@@ -315,10 +316,12 @@ function LibraryCapturesSection({
             className="project-document-row"
             title={`${item.title} · v${item.version}${item.editable ? ' (editable native)' : ' (clipped backdrop)'}`}
             onClick={() => {
-              void copyLibraryReference(item.chatReference).then(() => flash(item.itemId))
+              void copyLibraryReference(item.chatReference).then(copied => {
+                flash(item.itemId, copied ? 'Copied!' : 'Copy unavailable')
+              })
             }}
           >
-            {feedbackId === item.itemId ? 'Copied!' : `${item.title} (v${item.version})`}
+            {feedback?.itemId === item.itemId ? feedback.label : `${item.title} (v${item.version})`}
           </button>
           <button
             type="button"
@@ -335,7 +338,9 @@ function LibraryCapturesSection({
             className="project-transcript-action"
             title="Place reference into open chat composer"
             onClick={() => {
-              void insertLibraryReferenceIntoChat(item.chatReference).then(() => flash(item.itemId))
+              void insertLibraryReferenceIntoChat(item.chatReference).then(result => {
+                flash(item.itemId, result === 'inserted' ? 'Inserted!' : result === 'copied' ? 'Copied!' : 'Copy unavailable')
+              })
             }}
           >
             Chat
