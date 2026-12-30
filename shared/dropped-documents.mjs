@@ -9,6 +9,27 @@
 
 export const BOOK_OWNED_PATHS = '`_quarto.yml`, `bin/`, `shared/`, `_extensions/`'
 
+// Local agent/editor guidance files that live alongside a project checkout and
+// are deliberately outside its rendered document graph.
+const LOCAL_GUIDANCE_FILE_RE = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)(?:\.local)?\.md$/
+const LOCAL_GUIDANCE_DIR_RE = /(?:^|\/)\.(?:agents|claude|codex|cursor|gemini)\//
+
+export function isLocalGuidancePath(file) {
+  const normalized = String(file || '').replace(/\\/g, '/').replace(/^\.\//, '')
+  if (!normalized) return false
+  return LOCAL_GUIDANCE_FILE_RE.test(normalized) || LOCAL_GUIDANCE_DIR_RE.test(normalized)
+}
+
+export function filterNoticeableDropped(dropped) {
+  const seen = new Set()
+  for (const raw of dropped || []) {
+    const file = String(raw || '').replace(/\\/g, '/').replace(/^\.\//, '')
+    if (!file || isLocalGuidancePath(file)) continue
+    seen.add(file)
+  }
+  return [...seen].sort()
+}
+
 export function isBookOwnedPath(file) {
   return file === '_quarto.yml' || file.startsWith('bin/') || file.startsWith('shared/') || file.startsWith('_extensions/')
 }
@@ -16,7 +37,9 @@ export function isBookOwnedPath(file) {
 export function partitionDropped(dropped) {
   const bookOwned = []
   const unreached = []
-  for (const file of dropped || []) (isBookOwnedPath(file) ? bookOwned : unreached).push(file)
+  for (const file of filterNoticeableDropped(dropped)) {
+    (isBookOwnedPath(file) ? bookOwned : unreached).push(file)
+  }
   return { bookOwned, unreached }
 }
 

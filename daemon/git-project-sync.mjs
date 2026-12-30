@@ -27,6 +27,7 @@ import { BOOK_NAMES, QUARTO_NAMES, bookRootsFrom, findQuartoProjectConfigSync, i
 import { parseGitPointerFile } from '../shared/checkout-dependency-check.mjs'
 import { readClosureConfig } from '../shared/closure-config.mjs'
 import { DOCUMENT_FILE, isBookLevelPath, settledTreeWalks, walkDiskSourceMembers, walkMarkdownDependencyClosure } from './disk-source-members.mjs'
+import { isLocalGuidancePath } from '../shared/dropped-documents.mjs'
 import { renamedToIn } from '../shared/project-renamed.mjs'
 
 import { formatActorTrailers, parseActorTrailers } from '../shared/revision-actor-trailers.mjs'
@@ -1493,7 +1494,7 @@ export function createGitProjectSync({
           const kept = revisionEntries.get(file)
           return !kept || kept.sha !== treeEntries.get(file).sha
         }
-        return DOCUMENT_FILE.test(file) && !revisionEntries.has(file)
+        return DOCUMENT_FILE.test(file) && !isLocalGuidancePath(file) && !revisionEntries.has(file)
       })
       const index = path.join(archiveDir, 'index')
       const env = { ...process.env, GIT_INDEX_FILE: index }

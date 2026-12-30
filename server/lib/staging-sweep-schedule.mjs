@@ -30,7 +30,7 @@ export function createStagingSweep({
   // project is gone or archived, or idle for `idleDays`. Unset, it does not
   // run: without the server's records every workspace would look live.
   projectsDir = null,
-  idleDays = 7,
+  idleDays = 1,
   spawnProcess = spawn,
   log = console.error,
   setTimer = setTimeout,

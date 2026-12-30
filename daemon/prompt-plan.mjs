@@ -2,6 +2,7 @@ import { execFile } from 'child_process'
 import fs from 'fs'
 import { promisify } from 'util'
 import { shouldPromptSweepAgent } from '../agent-runtime/status-classifier.mjs'
+import { classifyPaneBlockReason } from '../shared/silent-agent-diagnosis.mjs'
 import { exactTmuxWindowTarget } from '../shared/tmux-target.mjs'
 import { captureTmuxPanes } from './tmux-pane-batch.mjs'
 
@@ -81,6 +82,12 @@ export function detectPrompt(paneText) {
     const reason = context ? `permission prompt: ${context}` : 'permission prompt (y/n)'
     const snippet = extractPromptBody(stripped)
     return { type: 'surface', reason, snippet }
+  }
+
+  const block = classifyPaneBlockReason(stripped)
+  if (block && (block.cause === 'out of credits' || block.subcause === 'not signed in')) {
+    const label = block.cause === 'out of credits' ? 'out of credits' : 'waiting at a prompt (not signed in)'
+    return { type: 'surface', reason: block.detail ? `${label}: ${block.detail}` : label, snippet: block.detail || null }
   }
 
   return { type: 'none' }

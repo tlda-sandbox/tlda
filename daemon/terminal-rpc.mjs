@@ -679,6 +679,17 @@ export function createTerminalRpc({
     }
   }
 
+  function notifySessionInventoryChanged(reason) {
+    try {
+      const result = onSessionInventoryChanged(reason)
+      if (result && typeof result.then === 'function') {
+        result.catch(error => log?.warn?.(`onSessionInventoryChanged(${reason}) failed: ${error?.message || error}`))
+      }
+    } catch (error) {
+      log?.warn?.(`onSessionInventoryChanged(${reason}) failed: ${error?.message || error}`)
+    }
+  }
+
   async function rpcKillSession(args = {}) {
     const endpoint = resolveTerminalEndpoint(args, { allowUnavailable: true })
     const { unavailable, reason, agentId } = endpoint
@@ -709,13 +720,13 @@ export function createTerminalRpc({
           hint: args.tmux_session || args.tmuxSession || null,
         })
         if (!observed.length) {
-          await onSessionInventoryChanged('kill-session-unavailable')
+          notifySessionInventoryChanged('kill-session-unavailable')
           return { ok: true, already_unavailable: true, terminal_unresolved: true, reason }
         }
         mint = { tmuxSession: observed[0], daemonKey }
       }
       if (!daemonKey || mint?.daemonKey !== daemonKey) {
-        await onSessionInventoryChanged('kill-session-unavailable')
+        notifySessionInventoryChanged('kill-session-unavailable')
         return { ok: true, already_unavailable: true, terminal_unresolved: true, reason: 'mint row belongs to another daemon' }
       }
       tmuxSession = mint.tmuxSession
@@ -738,7 +749,13 @@ export function createTerminalRpc({
     // briefly for the killed process to leave the process table first.
     async function checkProcessExit() {
       if (typeof probeLiveProcess !== 'function' || !(targetSessionId || targetMintId || killedAgentId)) return null
-      const deadline = Date.now() + Math.max(0, Number(killExitTimeoutMs) || 0)
+      const baseTimeoutMs = Math.max(0, Number(killExitTimeoutMs) || 0)
+      const requestedAtMs = automatic ? args.automatic_hibernation?.requested_at_ms : null
+      const remainingBudgetMs = Number.isSafeInteger(requestedAtMs)
+        ? Math.max(0, requestedAtMs + AUTOMATIC_HIBERNATION_DEADLINE_MS - Date.now())
+        : baseTimeoutMs
+      const effectiveTimeoutMs = automatic ? Math.min(baseTimeoutMs, Math.max(250, remainingBudgetMs)) : baseTimeoutMs
+      const deadline = Date.now() + effectiveTimeoutMs
       const pollMs = Math.max(5, Number(killExitPollMs) || 50)
       while (automatic || Date.now() < deadline) {
         let live
@@ -883,7 +900,7 @@ export function createTerminalRpc({
         if (!tmuxSessionAlreadyGone(e)) throw e
         alivenessCache.set(tmuxSession, false)
         if (killedAgentId) onSessionKilled?.(killedAgentId)
-        await onSessionInventoryChanged('kill-session-already-absent')
+        notifySessionInventoryChanged('kill-session-already-absent')
         const survivors = await survivingSessions(extraSessions)
         if (survivors.length) return stillRunning(survivors)
         if (extraSessions.length) return { ok: true, killed_sessions: extraSessions, reason: `recorded session ${tmuxSession} was already absent` }
@@ -893,7 +910,7 @@ export function createTerminalRpc({
     }
     alivenessCache.set(tmuxSession, false)
     if (killedAgentId) onSessionKilled?.(killedAgentId)
-    await onSessionInventoryChanged('kill-session')
+    notifySessionInventoryChanged('kill-session')
     if (extraSessions.length) {
       const survivors = await survivingSessions([tmuxSession, ...extraSessions])
       if (survivors.length) return stillRunning(survivors)

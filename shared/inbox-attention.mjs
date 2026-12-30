@@ -144,8 +144,11 @@ export function pendingWakeTerms(wakeRequest) {
 // not have bound yet (the consumer is created just before the first
 // notification, and a Claude MCP starts its reader after its tools are listed)
 // or it may have closed. So the text states only what was observed.
-export function channelSymptomTerms({ symptom, observedAt, mcpConnected, heldFor }) {
+export function channelSymptomTerms({ symptom, observedAt, mcpConnected, heldFor, isBot = false }) {
   const observed = `broker observed ${symptom} at ${observedAt}`
+  if (isBot && symptom === 'no-channel') {
+    return `recipient bot is not connected to /ws/fleet; the message remains in its inbox until it reconnects (observed ${symptom} at ${observedAt})`
+  }
   if (symptom !== 'no-channel') return `recipient's channel is not acknowledging notifications (${observed})`
   const held = `the notification is held on the broker${heldFor ? ` for up to ${heldFor}` : ''}`
   return mcpConnected

@@ -59,7 +59,7 @@ import { agentAccountChoices, mintForPerson, recordWakeClaudeCenter, resolveWake
 import { createRestart } from '../daemon/restart-core.mjs'
 import { readAppSurface } from '../daemon/app-surface.mjs'
 import { WebSocket } from 'ws'
-import { describeDropped } from '../shared/dropped-documents.mjs'
+import { createDroppedDocumentsNoticeGate } from '../daemon/dropped-documents-notice.mjs'
 import { courseItemLinkRefusal } from '../shared/course-book-spec.mjs'
 import { createDaemonBrokerTransport } from '../daemon/broker-transport.mjs'
 import { createTransportProgress } from '../daemon/transport-progress.mjs'
@@ -192,6 +192,7 @@ import {
   readProjectWorlds as readProjectSourceEnvironmentOwners,
 } from '../shared/project-worlds.mjs'
 import { agentCapFromConfig, createAgentCapGate } from '../daemon/agent-cap.mjs'
+import { createLaunchPressureThrottle } from '../daemon/launch-pressure-throttle.mjs'
 import { loadLocallyBoundProjects as loadBoundProjectMetadata } from '../daemon/locally-bound-projects.mjs'
 import { recipeForWake } from '../shared/bot-declaration.mjs'
 import { cachedSeatUsage, observeClaudeUsage } from '../agent-launch/availability.mjs'
@@ -448,12 +449,16 @@ if (!daemonLock.ok) {
 const TOKEN = getRwToken()
 const daemonApi = createDaemonApi({ server: SERVER, token: TOKEN })
 const TMUX_SOCKET = config.tmuxSocket || null
+const launchThrottle = createLaunchPressureThrottle({
+  log: message => log.warn(`[launch-throttle] ${message}`),
+})
 // Reserve where a new process is needed, after existing-runtime recovery.
 // A wake for a still-running process must not be refused at the RPC door.
 const launchCap = createAgentCapGate({
   readCap: () => agentCapFromConfig(readDaemonConfig(DAEMON_CONFIG_FILE)),
   probe: () => listRuntimeSessionNames({ tmuxSocket: TMUX_SOCKET }),
   daemonKey: `${MACHINE_ID}:${ACTIVE_ENV}`,
+  launchThrottle,
   runtimeTimeoutMs: () => getMintRegistrationDeadlineMs(),
   terminate: ownership => terminateOwnedTmuxPane(ownership, { tmuxSocket: TMUX_SOCKET }),
 })
@@ -722,6 +727,11 @@ const museServeIngest = createMuseServeIngest({
 
 // ---------- source watching ----------
 const daemonGitExecutor = createDaemonGitExecutor()
+const droppedDocumentsNotice = createDroppedDocumentsNoticeGate({
+  statePath: path.join(CONFIG_DIR, `dropped-documents-notified.${ACTIVE_ENV}.json`),
+  log: message => log.warn(message),
+})
+
 const sourceSync = createGitSyncManager({
   bindingsFile: SOURCE_BINDINGS_FILE,
   daemonId: `${MACHINE_ID}:${ACTIVE_ENV}`,
@@ -783,9 +793,10 @@ const sourceSync = createGitSyncManager({
   // not raise the per-document sync-error sentinel — nothing is broken, a file
   // is simply not in the project.
   onDocumentsDropped: ({ project, dropped }) => {
-    const message = describeDropped(dropped)
-    log.warn(`${project}: ${message}`)
-    sendMsg({ type: 'daemon-warning', project, warning: 'document-not-in-revision', message, dropped })
+    const decision = droppedDocumentsNotice.evaluate(project, dropped)
+    if (!decision.emit) return
+    log.warn(`${project}: ${decision.message}`)
+    sendMsg({ type: 'daemon-warning', project, warning: 'document-not-in-revision', message: decision.message, dropped: decision.files })
   },
   // A REFUSED settle, said where a person is. Same path and the same reasoning
   // as the callback above: the watcher has no command output to report into,
@@ -1370,7 +1381,8 @@ const channelGapByAgent = new Map()
 // (daemon/deferred-notification-wakes.mjs). In memory, like the maps above.
 const deferredWakes = createDeferredNotificationWakes({
   census: () => launchCap.census(),
-  wake: agentId => rpcWake({ fleet_id: agentId, agent_id: agentId }, { cause: DEFERRED_WAKE_CAUSE }),
+  checkPressure: () => launchThrottle.inspectPressure(),
+  wake: agentId => rpcWake({ fleet_id: agentId, agent_id: agentId, pressureMaxWaitMs: 0 }, { cause: DEFERRED_WAKE_CAUSE }),
   sessionOf: agentId => mintStore.resolve(agentId)?.processState?.tmux_session || null,
   maxAgeMs: () => getNotificationWakeMaxAgeMs(),
   log: message => log.warn(`[notification-symptom] ${message}`),
@@ -1446,7 +1458,7 @@ async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, 
     let wakeResult = null
     const performed = await performNotificationSymptomAction({
       symptom,
-      ensureProcess: async () => { wakeResult = await rpcWake({ fleet_id: agent_id, agent_id }, { cause: `notification with no reader (${symptom})` }); return wakeResult },
+      ensureProcess: async () => { wakeResult = await rpcWake({ fleet_id: agent_id, agent_id, pressureMaxWaitMs: 0 }, { cause: `notification with no reader (${symptom})` }); return wakeResult },
       suggestRestart: () => terminalRpc.notifyConnectionDisconnected({ agent_id }),
     })
     if (performed) {
@@ -1481,9 +1493,9 @@ async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, 
     }
     return { ok: true, agent_id, symptom, recorded: true, acted: true, action: performed, already_alive: wakeResult?.alreadyAlive ?? null }
   } catch (e) {
-    if (e?.code === 'cap-refused' && actionForSymptom(symptom) === 'ensure-process') {
-      deferredWakes.defer(agent_id, { observedAt: observed_at || null, census: e.census })
-      return { ok: true, agent_id, symptom, recorded: true, acted: false, action: null, deferred: true }
+    if ((e?.code === 'cap-refused' || e?.code === 'memory-pressure-held') && actionForSymptom(symptom) === 'ensure-process') {
+      deferredWakes.defer(agent_id, { observedAt: observed_at || null, census: e.census, reason: e.reason || e.message })
+      return { ok: true, agent_id, symptom, recorded: true, acted: false, action: null, deferred: true, ...(e.code === 'memory-pressure-held' ? { reason: e.reason || e.message } : {}) }
     }
     // Reported, not thrown, and NOT death. The server is not waiting on this and
     // decides nothing from it; a remedy that failed is this machine's problem to
@@ -2328,6 +2340,7 @@ const wakeMint = createDaemonWakeCore({
     name: facts.friendlyName,
     kind: facts.launchRecipe?.kind,
     harness: facts.launchRecipe?.modelSpec?.harness,
+    ...(wakeParams.pressureMaxWaitMs !== undefined ? { pressureMaxWaitMs: wakeParams.pressureMaxWaitMs } : {}),
   }, async slot => {
     const ledgerGrant = facts.fleetId ? (permissionLedger.get(facts.fleetId)?.permissionGrant || null) : null
     const wakePermission = compileWakePermissionProfile({
@@ -2884,19 +2897,37 @@ function rpcSyncAgentInteractionModes({ rows }) {
 // daemon's agents belong to the course; the course root is this machine's own
 // checkout of the course project, null when it is not linked here.
 const courseLockMirror = createCourseLockMirror()
+let lastCourseLockSyncSignature = null
 
 async function rpcSyncCourseLock({ courseProject = null, rows = [] } = {}) {
   const courseRoot = courseProject ? sourceSync.getSourceDir(courseProject) || null : null
-  // Local ids are resolved now, for course agents only, while the ledger is
-  // open; the mirror's file work runs after it closes.
-  const courseRows = withLocalAgentIdResolver(resolveLocalAgentId =>
-    (Array.isArray(rows) ? rows : []).filter(row => row?.course === true && row.fleetId).map(row => {
-      let localAgentId = null
-      try { localAgentId = resolveLocalAgentId(row.fleetId) } catch { localAgentId = null }
-      return { ...row, localAgentId }
-    }))
+  const courseOnly = (Array.isArray(rows) ? rows : []).filter(row => row?.course === true && row.fleetId)
+  // Reuse the already-open permissionLedger + mintStore rather than opening a
+  // fresh SQLite handle and issuing hundreds of synchronous queries on every
+  // roster broadcast, and skip unchanged payloads so bursty syncs do not block
+  // the daemon event loop behind idle hibernate RPCs.
+  const courseRows = courseOnly.map(row => {
+    let localAgentId = null
+    try {
+      localAgentId = mintStore.getMintIdByFleetId(row.fleetId)
+        || permissionLedger.get(row.fleetId)?.localAgentId
+        || null
+    } catch {
+      localAgentId = null
+    }
+    return { ...row, localAgentId }
+  })
+  const signature = JSON.stringify([
+    courseProject,
+    courseRoot,
+    courseRows.map(row => `${row.fleetId}:${row.localAgentId || ''}`).sort(),
+  ])
+  if (signature === lastCourseLockSyncSignature) {
+    return { ok: true, courseProject, courseRoot, written: 0, removed: 0, failed: [], unchanged: true }
+  }
   const outcome = await courseLockMirror.sync({ courseProject, courseRoot, rows: courseRows })
   const { failed } = outcome
+  if (failed.length === 0) lastCourseLockSyncSignature = signature
   log.info(`course lock synced from server: ${courseProject || 'no course'} at ${courseRoot || 'no checkout here'}; ${outcome.course} course file(s) for ${Array.isArray(rows) ? rows.length : 0} agent(s); ${outcome.written} written, ${outcome.removed} removed${failed.length ? `, ${failed.length} failed: ${failed.map(row => `${row.id}: ${row.error}`).join('; ')}` : ''}`)
   return { ok: failed.length === 0, courseProject, courseRoot, written: outcome.written, removed: outcome.removed, failed }
 }

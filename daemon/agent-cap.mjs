@@ -111,6 +111,7 @@ export function agentCapRefusal(operation, census = {}) {
 export function createAgentCapGate({
   readCap, probe, daemonKey,
   terminate = null,
+  launchThrottle = null,
   runtimeTimeoutMs = 5 * 60_000,
   runtimePollMs = 500,
   now = Date.now,
@@ -266,10 +267,13 @@ export function createAgentCapGate({
       },
     }
   }
-  function reserve(operation, launch = {}) {
+  async function reserve(operation, launch = {}) {
+    if (launchThrottle) {
+      await launchThrottle.admit(operation, launch)
+    }
     // No cap means no reservation, observation wait, or launch cleanup added
     // by this gate. Preserve the uncapped path, including its errors.
-    if (readCap() === NO_CAP) return Promise.resolve(null)
+    if (readCap() === NO_CAP) return null
     return underAdmissionLock(async () => {
       const cap = readCap()
       if (cap === NO_CAP) return null

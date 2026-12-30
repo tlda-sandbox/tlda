@@ -572,17 +572,25 @@ export function createAgentStatus({
       invalidateIdle(agentId)
       return hold(proof?.reason || 'transcript-evidence-unavailable')
     }
-    const revision = facts.revision
-    await scanAgent(agent)
-    if (factsFor(agentId) !== facts) return hold('activity-binding-changed')
-    if (facts.revision > revision + 1) return hold('activity-changed-during-probe')
-    const beforeFinalProofRevision = facts.revision
-    const latestProof = await getTranscriptEvidence?.(agentId)
-    if (factsFor(agentId) !== facts) return hold('activity-binding-changed')
-    if (facts.revision !== beforeFinalProofRevision) return hold('activity-changed-during-probe')
-    if (getTranscriptEvidence && (!latestProof || latestProof.held !== false || latestProof.binding !== proof.binding)) {
-      invalidateIdle(agentId)
-      return hold(latestProof?.reason || 'transcript-binding-changed')
+    const alreadyConfirmedIdle = !openTurn.has(agentId)
+      && facts.activity === STATUS.IDLE
+      && facts.confirmedIdle === true
+      && facts.idleSince != null
+      && (!presentTenseReady.has(agentId) || proof?.completedTurnNow === true)
+    let latestProof = proof
+    if (!alreadyConfirmedIdle) {
+      const revision = facts.revision
+      await scanAgent(agent)
+      if (factsFor(agentId) !== facts) return hold('activity-binding-changed')
+      if (facts.revision > revision + 1) return hold('activity-changed-during-probe')
+      const beforeFinalProofRevision = facts.revision
+      latestProof = await getTranscriptEvidence?.(agentId)
+      if (factsFor(agentId) !== facts) return hold('activity-binding-changed')
+      if (facts.revision !== beforeFinalProofRevision) return hold('activity-changed-during-probe')
+      if (getTranscriptEvidence && (!latestProof || latestProof.held !== false || latestProof.binding !== proof.binding)) {
+        invalidateIdle(agentId)
+        return hold(latestProof?.reason || 'transcript-binding-changed')
+      }
     }
     if (openTurn.has(agentId)) return hold('harness-turn-open')
     if (facts.activity !== STATUS.IDLE || !facts.confirmedIdle || facts.idleSince == null) return hold('local-idle-unconfirmed')
@@ -608,7 +616,7 @@ export function createAgentStatus({
         : (await capturePanes([agent.tmux_session])).get(agent.tmux_session)
     } catch {
       invalidateIdle(agentId)
-      return hold('pane-unavailable')
+      return hold(alreadyConfirmedIdle ? 'local-idle-unconfirmed' : 'pane-unavailable')
     }
     if (factsFor(agentId) !== facts) return hold('activity-binding-changed')
     if (facts.revision !== beforePaneRevision) return hold('activity-changed-during-probe')

@@ -70,7 +70,7 @@ test('with the server\'s projects directory, the workspace rule runs after the s
   spawned[0].child.emit('exit', 1, null)
   assert.equal(spawned.length, 2, 'the workspace rule follows whatever the staging sweep\'s outcome')
   assert.deepEqual(spawned[1].args, ['/app/bin/reclaim-build-caches.mjs',
-    '--executor-cache', '/data/executor-cache', '--projects', '/data/projects', '--idle-days', '7', '--apply'])
+    '--executor-cache', '/data/executor-cache', '--projects', '/data/projects', '--idle-days', '1', '--apply'])
   assert.equal(sweep.sweep(), null, 'no new sweep while the workspace rule runs')
   spawned[1].child.emit('exit', 0, null)
   sweep.sweep()

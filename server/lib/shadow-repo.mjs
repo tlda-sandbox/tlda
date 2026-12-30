@@ -50,6 +50,7 @@ import { markdownVersionTriggerProjection } from '../../shared/markdown-volatile
 import { parseBuildTreeTrailer } from '../../shared/build-tree-trailers.mjs'
 import { isOsMetadataPath } from '../../shared/source-manifest.mjs'
 import { PRETEX, sizeTexFigures } from './tex-figures.mjs'
+import { DEFAULT_SHADOW_CACHE_MAX_BYTES, pruneProjectShadowCache } from './recording-protected-renders.mjs'
 
 const GITIGNORE_CONTENT = `# Build artifacts
 *.aux
@@ -1200,7 +1201,7 @@ async function extractHistoricalTree(name, repoDir, ref) {
   return tmpDir
 }
 
-const MAX_CACHE_BYTES = 100 * 1024 * 1024  // ~100 MB
+const MAX_CACHE_BYTES = DEFAULT_SHADOW_CACHE_MAX_BYTES  // ~100 MB
 
 function historyDir(name) {
   return join(projectDir(name), 'history')
@@ -1296,37 +1297,25 @@ function shadowCacheSize(name) {
 }
 
 /**
- * Prune oldest shadow cache dirs until under MAX_CACHE_BYTES.
- * Evicting old dirs is safe because symlinks point forward (old → new).
+ * Prune oldest unreferenced shadow cache dirs until under MAX_CACHE_BYTES.
+ * Evicting old dirs is safe because symlinks point forward (old → new), AND
+ * any shadow dir referenced by a lecture recording (directly or via a forward
+ * symlink) is unconditionally preserved.
  */
-function pruneShadowCache(name) {
-  const histDir = historyDir(name)
-  if (!existsSync(histDir)) return
-
-  // Exempt the actively-compared version from pruning.
-  // The compare ref is set by setCompareRef() (called from the MCP tool handler).
+export function pruneShadowCache(name, options = {}) {
   const protectedHash = _compareRefs.get(name) || null
-
-  let dirs = readdirSync(histDir)
-    .filter(d => d.startsWith('shadow-'))
-
-  // Use directory mtime for ordering instead of hash prefix
-  dirs = dirs.map(d => ({
-    name: d,
-    path: join(histDir, d),
-    mtime: lstatSync(join(histDir, d)).mtimeMs,
-  })).sort((a, b) => a.mtime - b.mtime)
-
-  while (shadowCacheSize(name) > MAX_CACHE_BYTES && dirs.length > 1) {
-    const oldest = dirs[0]
-    // Don't prune the actively-compared version
-    if (protectedHash && oldest.name === `shadow-${protectedHash}`) {
-      dirs.shift()
-      continue
-    }
-    dirs.shift()
-    rmSync(oldest.path, { recursive: true, force: true })
-  }
+  const protectedHashes = [
+    ...(protectedHash ? [protectedHash] : []),
+    ...(Array.isArray(options.protectedHashes) ? options.protectedHashes : []),
+  ]
+  return pruneProjectShadowCache(projectDir(name), {
+    maxBytes: options.maxBytes ?? MAX_CACHE_BYTES,
+    maxAgeMs: options.maxAgeMs ?? null,
+    protectedHashes,
+    keepNewest: options.keepNewest ?? true,
+    now: options.now ?? Date.now(),
+    apply: options.apply ?? true,
+  })
 }
 
 /**

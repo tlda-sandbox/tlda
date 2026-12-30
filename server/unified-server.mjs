@@ -48,6 +48,8 @@ import { buildCardMetadata } from './lib/build-timings.mjs'
 import { publishBuildCompletion } from './lib/build-completion.mjs'
 import { launchMetadataDiffPatch, preserveRecordedLaunchMetadata } from './lib/agent-launch-metadata.mjs'
 import { createSyncWarningNotices, daemonWarningDetails } from './lib/sync-warning-notices.mjs'
+import { botDirectSocketChannelHealth, isManagedBotAgent } from './lib/bot-delivery-channel.mjs'
+import { diagnoseSilentAgent } from '../shared/silent-agent-diagnosis.mjs'
 import { createFigureProseMemory, figureProseChangesInShadow } from './lib/figure-prose-lint.mjs'
 import { normalizeTaskThreadCursor } from '../shared/task-thread-page.mjs'
 import { inboxTaskBriefs } from '../shared/task-brief.mjs'
@@ -1905,6 +1907,13 @@ const wakeRpcOptions = () => ({
   attemptTimeoutMs: WAKE_ATTEMPT_TIMEOUT_MS,
   totalDeadlineMs: WAKE_TOTAL_DEADLINE_MS,
 })
+const HIBERNATE_ATTEMPT_TIMEOUT_MS = Number(process.env.TLDA_HIBERNATE_ATTEMPT_TIMEOUT_MS) || 15000
+const HIBERNATE_TOTAL_DEADLINE_MS = Number(process.env.TLDA_HIBERNATE_TOTAL_DEADLINE_MS) || 30000
+const AUTO_HIBERNATE_ATTEMPT_TIMEOUT_MS = Number(process.env.TLDA_AUTO_HIBERNATE_ATTEMPT_TIMEOUT_MS) || 12000
+const AUTO_HIBERNATE_TOTAL_DEADLINE_MS = Number(process.env.TLDA_AUTO_HIBERNATE_TOTAL_DEADLINE_MS) || 15000
+const hibernateRpcOptions = automatic => automatic
+  ? { attemptTimeoutMs: AUTO_HIBERNATE_ATTEMPT_TIMEOUT_MS, totalDeadlineMs: AUTO_HIBERNATE_TOTAL_DEADLINE_MS }
+  : { attemptTimeoutMs: HIBERNATE_ATTEMPT_TIMEOUT_MS, totalDeadlineMs: HIBERNATE_TOTAL_DEADLINE_MS }
 
 const mirrorShadowViaDaemon = createShadowMirrorRpcHandler({
   readProject,
@@ -8082,6 +8091,9 @@ const fleetRouter = createFleetRouter({
   channelHealth: async agent => {
     if (!fleetBroker || agent.human || agent.status === 'dead'
       || hostedEvents?.configured(agent.id) || await cloudMachineWake?.route(agent.id)) return null
+    if (isManagedBotAgent(agent)) {
+      return botDirectSocketChannelHealth({ agent, hasOpenSocket: hasOpenFleetSocketForAgent(agent.id) })
+    }
     try { return await fleetBroker.rosterReaderHealth(agent.id) }
     catch (error) {
       return { symptom: 'unknown', observed_at: new Date().toISOString(), reason: error?.message || String(error) }
@@ -9192,6 +9204,28 @@ async function requestWake(agentId, nudgeText = null, asker = null, traceId = nu
     }
   }
   if (!nudgeText) return { ok: false, delivered: false, skipped: true, reason: 'no-notification-text' }
+  // Managed bots (dev, todd, teacher, grammar, lint, disposition) connect
+  // directly over `/ws/fleet` and receive `fleet-event` / `filter-event` frames
+  // on that socket — they never bind a broker MCP notification consumer.
+  if (isManagedBotAgent(agent)) {
+    const connected = hasOpenFleetSocketForAgent(agentId)
+    const channelHealth = botDirectSocketChannelHealth({ agent, hasOpenSocket: connected })
+    if (connected) {
+      if (traceId) controlPlaneTraces.append({
+        trace_id: traceId, component: 'server', operation: 'wake.request', status: 'bot-socket-connected',
+        detail: { agent: agentId, transport: 'fleet-ws' },
+      })
+      return { ok: true, delivered: true, status: 'bot-socket-connected', channel_health: channelHealth }
+    }
+    const recipientRuntime = runtimeStatusStore.project(agent)
+    const report = await reportNotificationSymptom(agent, 'no-channel', traceId, channelHealth.observed_at)
+    const wakeRequest = recipientRuntime.status === 'hibernating' && report ? report : null
+    if (traceId) controlPlaneTraces.append({
+      trace_id: traceId, component: 'server', operation: 'wake.request', status: 'symptom-reported',
+      detail: { agent: agentId, symptom: 'no-channel', transport: 'fleet-ws' },
+    })
+    return { ok: true, delivered: false, status: 'symptom-reported', symptom: 'no-channel', channel_health: channelHealth, is_bot: true, ...(wakeRequest ? { wake_request: wakeRequest } : {}) }
+  }
   const notification = await publishAgentNotification(agent, nudgeText, traceId, source)
   if (!notification.ok) {
     const held = serverRuntimeConfig.broker ? heldNotifications.hold({ agentId, text: nudgeText, asker, traceId, source, reason: notification.error || notification.reason, heldSince }) : null
@@ -11762,13 +11796,20 @@ async function dispatchFleetWsMessage(ws, msg) {
     const notificationOutcomes = new Map()
     for (const wake of wakeRequests.filter(w => !w.offBroker)) {
       const result = await requestWake(wake.to, wake.text, wake.asker, wake.traceId, wake.source)
+      if (result?.status === 'bot-socket-connected') {
+        notificationOutcomes.set(wake.to, {
+          delivery: 'notified',
+          channel_health: result.channel_health,
+        })
+        continue
+      }
       if (result?.status === 'symptom-reported') {
         notificationOutcomes.set(wake.to, {
           delivery: 'accepted',
           channel_health: result.channel_health,
           ...(result.wake_request ? { wake_request: result.wake_request } : {}),
           reason: result.wake_request ? pendingWakeTerms(result.wake_request)
-            : channelSymptomTerms({ symptom: result.symptom, observedAt: result.channel_health.observed_at, mcpConnected: hasOpenFleetSocketForAgent(wake.to), heldFor: serverRuntimeConfig.broker?.maxAge }),
+            : channelSymptomTerms({ symptom: result.symptom, observedAt: result.channel_health.observed_at, mcpConnected: hasOpenFleetSocketForAgent(wake.to), heldFor: serverRuntimeConfig.broker?.maxAge, isBot: result.is_bot === true }),
         })
         continue
       }
@@ -11785,7 +11826,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       for (const observed of subscriptionDeliveriesAll) if (notificationOutcomes.has(observed.recipient)) Object.assign(observed, notificationOutcomes.get(observed.recipient))
       for (const receipt of receipts) {
         const change = notificationOutcomes.get(receipt.recipient)
-        if (change) Object.assign(receipt, { ...change, wokeRecipient: 'no' })
+        if (change) Object.assign(receipt, change.delivery === 'notified' ? change : { ...change, wokeRecipient: 'no' })
       }
       // A release may already have recorded `notified` for an entry; keep it.
       const apply = entries => Array.isArray(entries)
@@ -12450,7 +12491,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       const result = await sendDaemonDurable(seat.daemon_key, 'kill-session', {
         ...terminalRpcPayload(agent, seat),
         ...(condition !== undefined ? { automatic_hibernation: { idle_seconds: condition.idle_seconds, requested_at_ms: Date.now() } } : {}),
-      })
+      }, hibernateRpcOptions(condition !== undefined))
       if (result?.held || result?.unknown) {
         reply({ agent: agent.friendly_name || agent.id, ...result })
         return
@@ -12670,6 +12711,60 @@ async function dispatchFleetWsMessage(ws, msg) {
       const result = await sendDaemonDurable(route.machine_id, 'send-text', { agent_id: agent.id, text, enter: enter !== false })
       reply(result)
     } catch (e) { error(e.message) }
+    return
+  }
+
+  // ---- diagnose-agent ----
+  // Read-only cause diagnosis for a silent agent across any routed machine:
+  // checks daemon reachability, live process/pane state, recorded usage limit,
+  // and pane credit/login/permission prompts.
+  if (type === 'diagnose-agent') {
+    const { agent: agentQuery, lines } = msg
+    const agent = await fleetStore.findAgent(agentQuery)
+    if (!agent) { error('agent not found'); return }
+    const projected = agentWithDaemonCapabilities(agent)
+    const cloudSeat = !!(hostedEvents?.configured(agent.id) || await cloudMachineWake?.route(agent.id))
+    const { seat } = await agentRouteOrError(agent)
+    const daemonKey = seat?.daemon_key || projected?.daemon_key || projected?.metadata?.daemon_key || null
+    const daemonConnected = daemonKey ? daemonConnections.get(daemonKey)?.readyState === 1 : null
+    let paneText = null
+    let paneError = null
+    let processAlive = null
+    if (!cloudSeat && daemonKey && daemonConnected) {
+      try {
+        const aliveRes = await sendDaemonEphemeral(daemonKey, 'check-alive', { agent_id: agent.id }, { timeoutMs: CAPTURE_PANE_RPC_TIMEOUT_MS })
+        if (typeof aliveRes?.alive === 'boolean') processAlive = aliveRes.alive
+      } catch (e) {
+        paneError = e?.message || String(e)
+      }
+      if (processAlive !== false) {
+        try {
+          const cap = await sendDaemonEphemeral(daemonKey, 'capture-pane', { agent_id: agent.id, lines: lines || 60 }, { timeoutMs: CAPTURE_PANE_RPC_TIMEOUT_MS })
+          paneText = cap?.pane || cap?.content || cap?.output || null
+        } catch (e) {
+          paneError = e?.message || String(e)
+        }
+      }
+    }
+    const diagnosis = diagnoseSilentAgent({
+      agent: projected,
+      daemonKey,
+      daemonConnected,
+      processAlive,
+      paneText,
+      paneError,
+      usageLimit: agent.usage_limit || null,
+      cloudSeat,
+    })
+    reply({
+      ok: true,
+      agent_id: agent.id,
+      daemon_key: daemonKey,
+      daemon_connected: daemonConnected,
+      process_alive: processAlive,
+      usage_limit: agent.usage_limit || null,
+      diagnosis,
+    })
     return
   }
 

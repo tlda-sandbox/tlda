@@ -26,6 +26,7 @@ export const DEFERRED_WAKE_CAUSE = 'deferred notification wake'
 export function createDeferredNotificationWakes({
   census,
   wake,
+  checkPressure = null,
   sessionOf = () => null,
   maxAgeMs = () => null,
   now = Date.now,
@@ -66,11 +67,15 @@ export function createDeferredNotificationWakes({
     size: () => pending.size,
     entries: () => [...pending.entries()].map(([agentId, entry]) => ({ agentId, ...entry })),
 
-    defer(agentId, { observedAt = null, census } = {}) {
+    defer(agentId, { observedAt = null, census, reason = null } = {}) {
       if (!agentId || refreshIfPending(agentId, observedAt)) return false
-      pending.set(agentId, { deferredAt: now(), observedAt })
-      log(`deferred notification wake created: agent=${agentId} awake=${census?.awake ?? '?'} cap=${census?.cap ?? '?'} queued=${pending.size}`
-        + (census ? agentCapEvidence(census) : ''))
+      pending.set(agentId, { deferredAt: now(), observedAt, ...(reason ? { reason } : {}) })
+      if (reason) {
+        log(`deferred notification wake created: agent=${agentId} queued=${pending.size} reason=${reason}`)
+      } else {
+        log(`deferred notification wake created: agent=${agentId} awake=${census?.awake ?? '?'} cap=${census?.cap ?? '?'} queued=${pending.size}`
+          + (census ? agentCapEvidence(census) : ''))
+      }
       return true
     },
 
@@ -87,6 +92,14 @@ export function createDeferredNotificationWakes({
       if (!pending.size || serving) return { served: 0 }
       serving = true
       try {
+        if (checkPressure) {
+          const pressure = await checkPressure()
+          if (pressure?.probed && pressure.raised) {
+            log(`deferred notification wakes held (${pending.size} queued): host memory pressure is raised `
+              + `(kern.memorystatus_vm_pressure_level=${pressure.level} [${pressure.label || 'raised'}], observed at ${pressure.observedAt})`)
+            return { served: 0, heldByPressure: true, pressure }
+          }
+        }
         const state = await census()
         if (!state?.probed) return { served: 0 }
         const alive = new Set(state.names || [])
@@ -118,11 +131,15 @@ export function createDeferredNotificationWakes({
               + (result?.alreadyAlive ? ' (already running)' : ''))
           } catch (error) {
             const full = error?.code === 'cap-refused'
+            const pressured = error?.code === 'memory-pressure-held'
             if (full) free = 0
             if (pending.get(agentId) !== entry) continue
             if (full) {
               log(`deferred notification wake kept: agent=${agentId} reason=cap-refused`
                 + (error.census ? agentCapEvidence(error.census) : ''))
+            } else if (pressured) {
+              log(`deferred notification wake kept: agent=${agentId} reason=memory-pressure-held (${error.reason || error.message})`)
+              break
             } else if (noticeTime(entry) > attemptedAt) {
               log(`deferred notification wake kept: agent=${agentId} reason=newer notice during failed wake: ${error?.message || error}`)
             } else {
