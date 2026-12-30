@@ -60,17 +60,18 @@ export function openLibrary(target: LibraryLinkTarget): boolean {
   const hudEditor = getHudEditor()
   const searchEditors = [hudEditor, mainEditor].filter(Boolean)
   for (const ed of searchEditors) {
-    const existing = ed!.getCurrentPageShapes().find(
+    if (!ed) continue
+    const existing = ed.getCurrentPageShapes().find(
       s => String(s.type) === 'fleet-deck-library' && isMyFleetShape(s),
     )
     if (existing) {
       if (isFleetHudHidden() && ed === hudEditor) dispatchFleetHudToggle({ expanded: true })
-      ed!.updateShape({
+      ed.updateShape({
         id: existing.id,
         type: 'fleet-deck-library',
         props: { ...(existing.props as Record<string, unknown>), sourceProject, sourceFile, sourceRevision: '' },
       } as Parameters<typeof ed.updateShape>[0])
-      void selectFleetShapeForLayout(ed!, existing)
+      void selectFleetShapeForLayout(ed, existing)
       if (target.itemId) {
         window.dispatchEvent(new CustomEvent('tlda-library-focus', { detail: { project: target.project, file: sourceFile, itemId: target.itemId } }))
       }
