@@ -27,12 +27,18 @@
  */
 
 import { execFile } from 'child_process'
-import { promisify } from 'util'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { isMissingCommandError, missingToolchainError } from '../../shared/toolchain-errors.mjs'
-const _execFile = promisify(execFile)
-// A TeX run can print more than the megabyte allowed by default.
-const execFileAsync = (program, args, opts = {}) => _execFile(program, args, { maxBuffer: 50 * 1024 * 1024, ...opts })
+// A TeX run can print more than the megabyte allowed by default, and closing
+// stdin immediately prevents nonstopmode TeX without \end{document} from
+// waiting at the interactive `*` prompt until the 180s timeout expires.
+const execFileAsync = (program, args, opts = {}) => new Promise((resolvePromise, rejectPromise) => {
+  const child = execFile(program, args, { maxBuffer: 50 * 1024 * 1024, ...opts }, (err, stdout, stderr) => {
+    if (err) rejectPromise(err)
+    else resolvePromise({ stdout, stderr })
+  })
+  child.stdin?.end()
+})
 
 import {
   existsSync, statSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync,
@@ -48,10 +54,11 @@ import { projectDir, outputDir, sourceDir, readProject } from './project-store.m
 import { svgFigures } from './svg-figures.mjs'
 import { keepPlacedFigures } from './tex-figures.mjs'
 import { HISTORICAL_TEX_RECIPE } from '../../shared/historical-tex.mjs'
+import { extractActiveXrAuxSpecsFromLog, resolveCompanionTargetForAuxSpec } from './tex-xr-deps.mjs'
 
 const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../scripts')
 const COLD_SVG_RENDER_LIMIT = Math.max(1, availableParallelism() - 1)
-export const PDF_EXPORT_RECIPE_VERSION = 5
+export const PDF_EXPORT_RECIPE_VERSION = 6
 
 // pdfTeX writes the absolute path of every included PDF into the output
 // (PTEX.FileName), which names the server's account and data directory in a
@@ -962,6 +969,161 @@ async function printSvgFigures(srcDir, figureDir) {
   }
 }
 
+function collectAuxFilesRecursive(rootDir, currentDir = rootDir, out = []) {
+  for (const entry of readdirSync(currentDir, { withFileTypes: true })) {
+    if (entry.name.startsWith('_xr_')) continue
+    const full = join(currentDir, entry.name)
+    if (entry.isDirectory()) collectAuxFilesRecursive(rootDir, full, out)
+    else if (entry.isFile() && entry.name.endsWith('.aux')) out.push(full)
+  }
+  return out
+}
+
+function hasNonEmptyFile(filePath) {
+  try {
+    return statSync(filePath).size > 0
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Demand-driven `xr` / `xr-hyper` / `zref-xr` companion `.aux` generation.
+ *
+ * Called only when a real TeX compile's `.log` reports active missing external
+ * `.aux` imports (`No file <X>.aux / LABELS NOT IMPORTED.`), so inactive
+ * conditional branches (such as `arxiv-combined.tex` with `\arxivtrue` skipping
+ * `\ifarxiv\else\externaldocument{supplement}\fi`) pay zero companion compiles
+ * on a cold `build-cache/`, while active cross-document targets (`arXiv_v2.tex`)
+ * automatically compile missing companions in isolated scratch subdirs under
+ * `buildDir` without ever mutating `ctx.srcDir`.
+ */
+async function supplyMissingCompanionXrAuxFiles({
+  ctx,
+  rootTexBase,
+  rootMainFile,
+  buildDir,
+  figureDir,
+  preseededAuxFiles,
+  initialMissingSpecs,
+}) {
+  if (!initialMissingSpecs.length) return false
+  const project = await readProject(ctx.name)
+  const projectTargets = [
+    ...(Array.isArray(project?.targets) ? project.targets : []),
+    ...(Array.isArray(project?.otherTexTargets) ? project.otherTexTargets : []),
+  ]
+
+  const readyAuxFiles = new Set(preseededAuxFiles)
+  const attemptedMains = new Set([rootMainFile])
+  let seq = 0
+  let suppliedAny = false
+
+  const buildCompanionForSpec = async (auxSpec, requesterMainFile) => {
+    const companion = resolveCompanionTargetForAuxSpec({
+      srcDir: ctx.srcDir,
+      rootTexBase,
+      rootMainFile,
+      requesterMainFile,
+      auxSpec,
+      projectTargets,
+    })
+    if (!companion) return false
+    if (companion.auxRelPaths.every(rel => readyAuxFiles.has(rel) && hasNonEmptyFile(join(buildDir, rel)))) {
+      return false
+    }
+    if (attemptedMains.has(companion.mainFile)) return false
+    attemptedMains.add(companion.mainFile)
+
+    const companionScratchDir = join(buildDir, `_xr_${seq++}_${companion.texBase}`)
+    mkdirSync(companionScratchDir, { recursive: true })
+    try {
+      const companionTexDir = join(ctx.srcDir, dirname(companion.mainFile))
+      const companionFigureTexDir = join(figureDir, dirname(companion.mainFile))
+      const companionJobBase = basename(companion.mainFile, '.tex')
+      const companionCommands = pdfExportCommands(companionJobBase, companionScratchDir)
+      const companionOpts = {
+        cwd: companionTexDir,
+        timeout: 180000,
+        env: {
+          ...process.env,
+          FLEET_ID: '',
+          TEXINPUTS: `${companionScratchDir}:${buildDir}:${companionFigureTexDir}:${figureDir}:${companionTexDir}:${ctx.srcDir}:`,
+          BIBINPUTS: `${companionTexDir}:${ctx.srcDir}:`,
+          PAR_GLOBAL_TEMP: companionScratchDir,
+        },
+      }
+
+      let companionErr = null
+      let companionStdout = ''
+      try {
+        const res = await execFileAsync('latexmk', companionCommands.latexmk, companionOpts)
+        companionStdout = `${res?.stdout || ''}\n${res?.stderr || ''}`
+      } catch (err) {
+        companionErr = err
+        companionStdout = `${err?.stdout || ''}\n${err?.stderr || ''}`
+      }
+
+      const companionLogPath = join(companionScratchDir, `${companionJobBase}.log`)
+      const companionCombinedLog = `${companionStdout}\n${existsSync(companionLogPath) ? readFileSync(companionLogPath, 'utf8') : ''}`
+      const nestedSpecs = extractActiveXrAuxSpecsFromLog(companionCombinedLog, readyAuxFiles)
+      let nestedSupplied = false
+      for (const nestedSpec of nestedSpecs) {
+        if (await buildCompanionForSpec(nestedSpec, companion.mainFile)) {
+          nestedSupplied = true
+        }
+      }
+      if (nestedSupplied) {
+        try {
+          await execFileAsync('pdflatex', companionCommands.pdflatex, companionOpts)
+        } catch (err) {
+          companionErr = err
+        }
+      }
+
+      const primaryAux = join(companionScratchDir, `${companionJobBase}.aux`)
+      const primaryPdf = join(companionScratchDir, `${companionJobBase}.pdf`)
+      if (!hasNonEmptyFile(primaryAux) || !existsSync(primaryPdf)) {
+        if (isMissingCommandError(companionErr, 'latexmk')) {
+          throw missingToolchainError('latex', 'latexmk', companionErr)
+        }
+        const detail = existsSync(companionLogPath)
+          ? readFileSync(companionLogPath, 'utf8').split('\n').slice(-25).join('\n')
+          : (companionErr?.message || 'latexmk produced no companion .aux')
+        throw new Error(
+          `Incomplete cross-document references for ${ctx.name}/${rootTexBase}.pdf (missing ${auxSpec}):\n${detail}`,
+        )
+      }
+
+      for (const rel of companion.auxRelPaths) {
+        const destAux = join(buildDir, rel)
+        mkdirSync(dirname(destAux), { recursive: true })
+        copyFileSync(primaryAux, destAux)
+        readyAuxFiles.add(rel)
+      }
+      for (const auxPath of collectAuxFilesRecursive(companionScratchDir)) {
+        if (auxPath === primaryAux) continue
+        const relAux = relative(companionScratchDir, auxPath).split('\\').join('/')
+        const destChild = join(buildDir, relAux)
+        if (!readyAuxFiles.has(relAux)) {
+          mkdirSync(dirname(destChild), { recursive: true })
+          copyFileSync(auxPath, destChild)
+          readyAuxFiles.add(relAux)
+        }
+      }
+      suppliedAny = true
+      return true
+    } finally {
+      try { rmSync(companionScratchDir, { recursive: true, force: true }) } catch { /* cleaned with buildDir */ }
+    }
+  }
+
+  for (const auxSpec of initialMissingSpecs) {
+    await buildCompanionForSpec(auxSpec, rootMainFile)
+  }
+  return suppliedAny
+}
+
 export async function buildPdfExport(ctx, target) {
   const { texBase } = decodeTarget(target)
 
@@ -980,11 +1142,16 @@ export async function buildPdfExport(ctx, target) {
   mkdirSync(ctx.outDir, { recursive: true })
 
   try {
+    const preseededAuxFiles = new Set()
     const cacheDir = join(projectDir(ctx.name), 'build-cache')
     if (existsSync(cacheDir)) {
       for (const file of readdirSync(cacheDir)) {
         if (file.endsWith('.bbl') || file.endsWith('.aux')) {
-          copyFileSync(join(cacheDir, file), join(buildDir, file))
+          const srcCacheFile = join(cacheDir, file)
+          copyFileSync(srcCacheFile, join(buildDir, file))
+          if (file.endsWith('.aux') && hasNonEmptyFile(srcCacheFile)) {
+            preseededAuxFiles.add(file)
+          }
         }
       }
     }
@@ -1007,9 +1174,28 @@ export async function buildPdfExport(ctx, target) {
     const commands = pdfExportCommands(texBase, buildDir)
     let execErr = null
     let execTool = 'latexmk'
+    let latexmkOutput = ''
     try {
-      await execFileAsync('latexmk', commands.latexmk, compileOpts)
-    } catch (e) { execErr = e; execTool = 'latexmk' }
+      const res = await execFileAsync('latexmk', commands.latexmk, compileOpts)
+      latexmkOutput = `${res?.stdout || ''}\n${res?.stderr || ''}`
+    } catch (e) {
+      execErr = e
+      execTool = 'latexmk'
+      latexmkOutput = `${e?.stdout || ''}\n${e?.stderr || ''}`
+    }
+
+    const logPath = join(buildDir, `${texBase}.log`)
+    const combinedInitialLog = `${latexmkOutput}\n${existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''}`
+    const initialMissingSpecs = extractActiveXrAuxSpecsFromLog(combinedInitialLog, preseededAuxFiles)
+    const suppliedCompanionAux = await supplyMissingCompanionXrAuxFiles({
+      ctx,
+      rootTexBase: texBase,
+      rootMainFile: mainFile,
+      buildDir,
+      figureDir,
+      preseededAuxFiles,
+      initialMissingSpecs,
+    })
 
     // If the compiled target did not load hyperref (its regenerated .aux lacks
     // \hyper@newdestlabel), strip 5-tuple PRETEX hyperref \newlabel entries in
@@ -1020,11 +1206,9 @@ export async function buildPdfExport(ctx, target) {
     const mainAuxPath = join(buildDir, `${texBase}.aux`)
     const mainAuxLatin1 = existsSync(mainAuxPath) ? readFileSync(mainAuxPath, 'latin1') : ''
     const targetLoadsHyperref = mainAuxLatin1.includes('\\hyper@newdestlabel')
+    let strippedAny = false
     if (!targetLoadsHyperref) {
-      let strippedAny = false
-      for (const file of readdirSync(buildDir)) {
-        if (!file.endsWith('.aux')) continue
-        const auxPath = join(buildDir, file)
+      for (const auxPath of collectAuxFilesRecursive(buildDir)) {
         const rawLatin1 = readFileSync(auxPath, 'latin1')
         const strippedLatin1 = stripHyperrefNewlabels(rawLatin1)
         if (strippedLatin1 !== rawLatin1) {
@@ -1032,24 +1216,23 @@ export async function buildPdfExport(ctx, target) {
           strippedAny = true
         }
       }
-      if (strippedAny) {
-        const beforePassMainAux = existsSync(mainAuxPath) ? readFileSync(mainAuxPath, 'latin1') : ''
+    }
+    if (suppliedCompanionAux || strippedAny) {
+      const beforePassMainAux = existsSync(mainAuxPath) ? readFileSync(mainAuxPath, 'latin1') : ''
+      try {
+        await execFileAsync('pdflatex', commands.pdflatex, compileOpts)
+      } catch (e) { execErr = e; execTool = 'pdflatex' }
+      const afterPassMainAux = existsSync(mainAuxPath) ? readFileSync(mainAuxPath, 'latin1') : ''
+      if (afterPassMainAux !== beforePassMainAux) {
         try {
           await execFileAsync('pdflatex', commands.pdflatex, compileOpts)
         } catch (e) { execErr = e; execTool = 'pdflatex' }
-        const afterPassMainAux = existsSync(mainAuxPath) ? readFileSync(mainAuxPath, 'latin1') : ''
-        if (afterPassMainAux !== beforePassMainAux) {
-          try {
-            await execFileAsync('pdflatex', commands.pdflatex, compileOpts)
-          } catch (e) { execErr = e; execTool = 'pdflatex' }
-        }
       }
     }
 
     // With -f latexmk can leave a PDF even when Biber failed. Only the
     // final pass matters, since the first pass normally asks for Biber.
     const pdfPath = join(buildDir, `${texBase}.pdf`)
-    const logPath = join(buildDir, `${texBase}.log`)
     if (!existsSync(pdfPath)) {
       if (isMissingCommandError(execErr, execTool)) throw missingToolchainError('latex', execTool, execErr)
       const detail = existsSync(logPath)
