@@ -5597,13 +5597,15 @@ app.get('/api/playback/stream', requireRead, async (req, res) => {
 
 app.get('/api/fleet/viewing', requireRead, async (req, res) => {
   const userId = req.query.user
+  const project = typeof req.query.project === 'string' && req.query.project.trim() ? req.query.project.trim() : null
   if (userId) {
-    let ctx = viewingPresence.latestFor(userId)
+    const readFor = id => project ? viewingPresence.latestForProject(id, project) : viewingPresence.latestFor(id)
+    let ctx = readFor(userId)
     if (!ctx && fleetStore) {
       const agent = await fleetStore.findAgent(userId)
-      if (agent) ctx = viewingPresence.latestFor(agent.id)
+      if (agent) ctx = readFor(agent.id)
     }
-    return res.json(ctx || { error: 'no viewing context' })
+    return res.json(ctx || (project ? { error: 'no viewing context', project } : { error: 'no viewing context' }))
   }
   const result = {}
   for (const [id, ctx] of viewingPresence.latestByAgent()) result[id] = ctx

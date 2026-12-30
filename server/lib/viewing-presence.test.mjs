@@ -94,3 +94,24 @@ test('tabs that report no input fall back to the newest report, and carry no las
   assert.equal(presence.latestFor(SKIP).doc, 'with-input')
   assert.equal(presence.latestFor(SKIP).lastInputAtAny, 5)
 })
+
+test('project-matched lookup returns open paper tab despite chat-tab input and returns null when closed', () => {
+  let clock = 1_000
+  const presence = createViewingPresence({ now: () => clock })
+  const paperTab = {}
+  const chatTab = {}
+  presence.report(paperTab, SKIP, { doc: 'bregman-duality', page: 2, version: 'abc1234', lastInputAt: 100 })
+  clock += 10
+  presence.report(chatTab, SKIP, { doc: 'dot-claude', page: 1, version: 'def5678', lastInputAt: 900 })
+  // Global badge still prefers the chat tab with newest input.
+  assert.equal(presence.latestFor(SKIP).doc, 'dot-claude')
+  // Project-matched lookup still resolves the open paper tab.
+  const paper = presence.latestForProject(SKIP, 'bregman-duality')
+  assert.equal(paper.doc, 'bregman-duality')
+  assert.equal(paper.page, 2)
+  assert.equal(paper.version, 'abc1234')
+  // Closing the paper tab yields explicit null — never falls back to chat tab.
+  presence.drop(paperTab)
+  assert.equal(presence.latestForProject(SKIP, 'bregman-duality'), null)
+  assert.equal(presence.latestFor(SKIP).doc, 'dot-claude')
+})

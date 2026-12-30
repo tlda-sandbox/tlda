@@ -24,14 +24,18 @@ export function createViewingPresence({ now = Date.now } = {}) {
 
   const inputAt = context => (Number.isFinite(context.lastInputAt) ? context.lastInputAt : -Infinity)
 
+  function pickPreferred(prior, context) {
+    const at = inputAt(context)
+    return !prior || at > inputAt(prior) || (at === inputAt(prior) && context.updatedAt >= prior.updatedAt)
+  }
+
   function latestByAgent() {
     const latest = new Map()
     const newestInput = new Map()
     for (const { agent, context } of byConnection.values()) {
       const at = inputAt(context)
       if (at > (newestInput.get(agent) ?? -Infinity)) newestInput.set(agent, at)
-      const prior = latest.get(agent)
-      if (!prior || at > inputAt(prior) || (at === inputAt(prior) && context.updatedAt >= prior.updatedAt)) latest.set(agent, context)
+      if (pickPreferred(latest.get(agent), context)) latest.set(agent, context)
     }
     for (const [agent, context] of latest) {
       const any = newestInput.get(agent)
@@ -40,10 +44,21 @@ export function createViewingPresence({ now = Date.now } = {}) {
     return latest
   }
 
+  function latestForProject(agent, project) {
+    if (!agent || !project) return null
+    let best = null
+    for (const entry of byConnection.values()) {
+      if (entry.agent !== agent || entry.context?.doc !== project) continue
+      if (pickPreferred(best, entry.context)) best = entry.context
+    }
+    return best
+  }
+
   return {
     report,
     drop,
     latestFor: agent => latestByAgent().get(agent) || null,
+    latestForProject,
     latestByAgent,
     // Every open connection's context, in the [key, context] shape
     // isViewedFromViewing reads.
