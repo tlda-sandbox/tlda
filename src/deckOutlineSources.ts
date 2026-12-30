@@ -2,7 +2,8 @@
 // versions, or another deck, as the outline's `from=` / `rev=` lines name them.
 import { STORE_HTTP } from './activeConfig'
 import { appendToken } from './authToken'
-import { firstDeclaredRootPath } from './projectRoots'
+import { declaredRootPaths, firstDeclaredRootPath } from './projectRoots'
+import { isLibraryCandidateFile } from '../shared/library-link.mjs'
 
 const apiPath = (project: string, path: string) =>
   `${STORE_HTTP.replace(/\/$/, '')}/api/projects/${encodeURIComponent(project)}${path}`
@@ -64,6 +65,121 @@ export async function listDeckProjects(signal?: AbortSignal): Promise<DeckProjec
     })
     .map(({ p, deck }) => ({ name: String(p.name), title: String(p.title || p.name), deckFile: deck as string }))
     .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+export interface LibraryProjectSummary {
+  name: string
+  title: string
+  kind: 'slides' | 'doc'
+  /** First declared `.qmd` deck root for slide decks, or first declared root for docs. */
+  deckFile: string
+}
+
+/** Non-archived projects whose declared roots include `.qmd`, `.tex`, `.md`, or `.markdown`. */
+export async function listLibraryProjects(signal?: AbortSignal): Promise<LibraryProjectSummary[]> {
+  const res = await fetch(appendToken(`${STORE_HTTP.replace(/\/$/, '')}/api/projects?include=documents`), { signal })
+  if (!res.ok) throw new Error(`Projects: HTTP ${res.status}`)
+  const data = await res.json()
+  const projects: Array<Record<string, unknown>> = Array.isArray(data?.projects) ? data.projects : []
+  return projects
+    .filter(p => p.archived !== true)
+    .map(p => {
+      const roots = declaredRootPaths(p)
+      const qmd = firstDeclaredRootPath(p, path => /\.qmd$/i.test(path))
+      const documents = Array.isArray(p.documents) ? p.documents as Array<{ root?: unknown, document?: unknown }> : []
+      const isDeck = Boolean(qmd && (documents.some(d => d.root === qmd && d.document === 'slides') || /(^|\/)decks\//.test(qmd)))
+      const preferred = (isDeck ? qmd : null) || roots.find(path => /\.(?:tex|qmd|md|markdown)$/i.test(path)) || ''
+      if (!preferred) return null
+      return {
+        name: String(p.name),
+        title: String(p.title || p.name),
+        kind: isDeck ? 'slides' as const : 'doc' as const,
+        deckFile: preferred,
+      }
+    })
+    .filter((entry): entry is LibraryProjectSummary => entry !== null)
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** List `.md`, `.markdown`, and `.qmd` files in a project (union of accepted revision + checkout, including `scratch/`). */
+export async function listProjectLibraryFiles(project: string, signal?: AbortSignal): Promise<string[]> {
+  const names = new Set<string>()
+  const addList = (list: unknown) => {
+    if (!Array.isArray(list)) return
+    for (const item of list) {
+      const raw = typeof item === 'string' ? item : (item as { path?: unknown } | null)?.path
+      const clean = String(raw || '').replace(/^\.\//, '')
+      if (isLibraryCandidateFile(clean)) names.add(clean)
+    }
+  }
+  const [acceptedRes, diskRes] = await Promise.allSettled([
+    fetch(appendToken(apiPath(project, '/source-files')), { signal }),
+    fetch(appendToken(apiPath(project, '/files')), { signal }),
+  ])
+  if (acceptedRes.status === 'fulfilled' && acceptedRes.value.ok) {
+    const data = await acceptedRes.value.json().catch(() => null)
+    addList(data?.files)
+  }
+  if (diskRes.status === 'fulfilled' && diskRes.value.ok) {
+    const data = await diskRes.value.json().catch(() => null)
+    addList(data?.files)
+  }
+  return [...names].sort((a, b) => a.localeCompare(b))
+}
+
+/** Resolve a relative image/SVG path inside a library Markdown/Quarto file to a token-bearing URL. */
+export function resolveLibraryAssetUrl(
+  rawSrc: string,
+  ctx: { project?: string; file?: string; revision?: string | null },
+): string | null {
+  const src = String(rawSrc || '').trim()
+  if (!src) return null
+  if (/^(?:javascript|vbscript|data\s*:\s*text\/html):/i.test(src)) return null
+  if (/^data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);/i.test(src)) return src
+  if (/^https?:\/\//i.test(src)) return src
+  if (src.startsWith('/api/') || src.startsWith('/docs/')) return appendToken(src)
+  if (!ctx.project) return null
+  const baseParts = String(ctx.file || '').replace(/^\.\//, '').split('/').slice(0, -1)
+  const relParts = src.split(/[?#]/)[0].replace(/^\.\//, '').split('/')
+  const combined = src.startsWith('/') ? [] : [...baseParts]
+  for (const part of relParts) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (!combined.length) return null
+      combined.pop()
+    } else {
+      combined.push(part)
+    }
+  }
+  if (!combined.length) return null
+  const resolved = combined.join('/')
+  const rev = ctx.revision && !ctx.revision.startsWith('build-') ? `?revision=${encodeURIComponent(ctx.revision)}` : ''
+  return appendToken(apiPath(ctx.project, `/source/${encodeURIComponent(resolved)}${rev}`))
+}
+
+export interface LibrarySearchHit {
+  project: string
+  file: string
+  line: number
+  title: string
+  snippet: string
+  score: number
+}
+
+/** Query the server's existing doc-history.db index for cross-file/cross-project Library matches. */
+export async function searchLibraryIndex(
+  project: string,
+  query: string,
+  scope: 'project' | 'all' = 'all',
+  signal?: AbortSignal,
+): Promise<LibrarySearchHit[]> {
+  const q = query.trim()
+  if (!project || q.length < 2) return []
+  const params = new URLSearchParams({ q, scope, limit: '16' })
+  const res = await fetch(appendToken(apiPath(project, `/library-search?${params.toString()}`)), { signal })
+  if (!res.ok) return []
+  const data = await res.json().catch(() => null)
+  return Array.isArray(data?.results) ? data.results : []
 }
 
 async function fetchProjectDeckFile(project: string, signal?: AbortSignal): Promise<string> {

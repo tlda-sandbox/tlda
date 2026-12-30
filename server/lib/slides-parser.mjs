@@ -380,7 +380,7 @@ export function parseRevealSlides(html) {
 
     if (isSlideSectionAttrs(attrs)) {
       if (hasVisibilityHidden(attrs)) continue
-      if (hasClassToken(attrs, 'library')) continue
+      if (hasClassToken(attrs, 'library') || hasClassToken(attrs, 'staged')) continue
       const inner = innerOf(top)
       if (isHiddenOnlySlide(inner)) continue
       const isLocked = hasClassToken(attrs, 'locked') || /\bdata-locked\s*=\s*["']true["']/i.test(attrs)
@@ -389,7 +389,7 @@ export function parseRevealSlides(html) {
     } else {
       if (hasVisibilityHidden(attrs)) continue
       const level1 = top.children.find(c => isSlideSectionAttrs(c.attrs) && hasClassToken(c.attrs, 'level1'))
-      if (level1 && hasClassToken(level1.attrs, 'library')) continue
+      if (level1 && (hasClassToken(level1.attrs, 'library') || hasClassToken(level1.attrs, 'staged'))) continue
       const wrapperLocked = Boolean(
         level1 && (hasClassToken(level1.attrs, 'locked') || /\bdata-locked\s*=\s*["']true["']/i.test(level1.attrs)),
       )
@@ -398,7 +398,7 @@ export function parseRevealSlides(html) {
         const cAttrs = child.attrs || ''
         if (!isSlideSectionAttrs(cAttrs)) continue
         if (hasVisibilityHidden(cAttrs)) continue
-        if (hasClassToken(cAttrs, 'library')) continue
+        if (hasClassToken(cAttrs, 'library') || hasClassToken(cAttrs, 'staged')) continue
         const inner = innerOf(child)
         if (isHiddenOnlySlide(inner)) continue
         const cClassMatch = cAttrs.match(/\bclass\s*=\s*["']([^"']*)["']/i)

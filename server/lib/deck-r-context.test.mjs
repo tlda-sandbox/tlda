@@ -118,3 +118,139 @@ test('extractDeckRContext expands root-relative includes, stages CSV/source/list
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('extractDeckRContext excludes {r} and {webr} chunks inside .library, .staged, .unplaced, and hidden sections while preserving live chunks', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tlda-deck-r-parked-'))
+  try {
+    fs.mkdirSync(path.join(root, 'decks', 'data'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'decks', 'data', 'live.csv'), 'x\n1\n')
+    fs.writeFileSync(path.join(root, 'decks', 'data', 'parked.csv'), 'x\n999\n')
+
+    fs.writeFileSync(
+      path.join(root, 'decks', 'lecture.qmd'),
+      [
+        '# Live Section',
+        '',
+        '## Live Setup',
+        '```{r}',
+        '#| label: live-setup',
+        'live_df = read.csv("data/live.csv")',
+        'live_val = 42',
+        '```',
+        '',
+        '## Parked Single Slide {.library}',
+        '```{r}',
+        '#| label: parked-slide-r',
+        'parked_slide_val = 999',
+        'parked_df = read.csv("data/parked.csv")',
+        '```',
+        '```{webr}',
+        '#| include: false',
+        'parked_slide_webr = 998',
+        '```',
+        '',
+        '## Staged Single Slide {.staged}',
+        '```{r}',
+        '#| label: staged-slide-r',
+        'staged_slide_val = 777',
+        '```',
+        '',
+        '## Live Again After Parked Slide',
+        '```{r}',
+        '#| label: live-after-parked-slide',
+        'live_after_slide = 43',
+        '```',
+        '',
+        '## Unplaced Slide {.unplaced}',
+        '```{r}',
+        '#| label: unplaced-slide-r',
+        'unplaced_val = 666',
+        '```',
+        '',
+        '## Hidden Slide {visibility="hidden"}',
+        '```{r}',
+        '#| label: hidden-slide-r',
+        'hidden_val = 555',
+        '```',
+        '',
+        '## Live With Parked Div',
+        '```{r}',
+        '#| label: live-before-div',
+        'live_before_div = 44',
+        '```',
+        '::: {.library}',
+        '```{r}',
+        '#| label: parked-div-r',
+        'parked_div_val = 444',
+        '```',
+        ':::',
+        '::: {.staged}',
+        '```{r}',
+        '#| label: staged-div-r',
+        'staged_div_val = 333',
+        '```',
+        ':::',
+        '',
+        '# Parked Shelf {.library}',
+        '',
+        '## Inherited Parked Child',
+        '```{r}',
+        '#| label: inherited-parked-r',
+        'inherited_parked_val = 222',
+        '```',
+        '```{webr}',
+        '#| context: setup',
+        'inherited_parked_webr = 221',
+        '```',
+        '',
+        '# Staged Shelf {.staged}',
+        '',
+        '## Inherited Staged Child',
+        '```{r}',
+        '#| label: inherited-staged-r',
+        'inherited_staged_val = 111',
+        '```',
+        '',
+        '# Final Live Section',
+        '```{r}',
+        '#| label: live-final',
+        'live_final = 45',
+        '```',
+      ].join('\n'),
+    )
+
+    const ctx = await extractDeckRContext({
+      sourceRoot: root,
+      docFile: 'decks/lecture.html',
+    })
+    const combined = ctx.chunks.join('\n---\n')
+
+    assert.equal(ctx.chunks.length, 4, `expected only 4 live chunks, got ${ctx.chunks.length}:\n${combined}`)
+    assert.match(combined, /live_val = 42/)
+    assert.match(combined, /live_after_slide = 43/)
+    assert.match(combined, /live_before_div = 44/)
+    assert.match(combined, /live_final = 45/)
+
+    for (const leaked of [
+      'parked_slide_val',
+      'parked_slide_webr',
+      'staged_slide_val',
+      'unplaced_val',
+      'hidden_val',
+      'parked_div_val',
+      'staged_div_val',
+      'inherited_parked_val',
+      'inherited_parked_webr',
+      'inherited_staged_val',
+    ]) {
+      assert.equal(combined.includes(leaked), false, `parked chunk leaked into live R context: ${leaked}`)
+    }
+    assert.deepEqual(
+      ctx.files.map(f => f.path),
+      ['data/live.csv'],
+      'data files referenced only by parked/staged chunks must not be staged',
+    )
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})

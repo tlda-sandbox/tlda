@@ -85,6 +85,7 @@ export interface DeckOutlineSlideNode {
   explicitId: string | null
   title: string
   rawTitle: string
+  anchor: string | null
   sectionTitle: string | null
   sectionId: string | null
   sourceLine: number
@@ -95,6 +96,8 @@ export interface DeckOutlineSlideNode {
   frames: number
   locked: boolean
   library: boolean
+  staged: boolean
+  offstage: boolean
   unplaced: boolean
   empty: boolean
   items: DeckOutlineItem[]
@@ -108,12 +111,15 @@ export interface DeckOutlineSectionNode {
   explicitId: string | null
   title: string
   rawTitle: string
+  anchor: string | null
   sourceLine: number
   endLine: number
   slideIndex: number | null
   slideNumber: number | null
   locked: boolean
   library: boolean
+  staged: boolean
+  offstage: boolean
   unplaced: boolean
   epigraphItems: DeckOutlineItem[]
   notes: DeckOutlineNote[]
@@ -137,10 +143,12 @@ export interface ParsedDeckOutline {
   orphanSlides: DeckOutlineSlideNode[]
   library: DeckOutlineLibraryEntry[]
   librarySlides: DeckOutlineSlideNode[]
+  stagedSlides: DeckOutlineSlideNode[]
   stats: {
     sectionCount: number
     slideCount: number
     librarySlideCount: number
+    stagedSlideCount: number
     lockedSlideCount: number
     emptySlideCount: number
   }
@@ -151,6 +159,10 @@ export function parsePandocAttrs(attrInner: string): {
   classes: Set<string>
   attrs: Record<string, string>
 }
+
+export function isStagedAttrs(classes: Set<string>): boolean
+export function isOffstageAttrs(classes: Set<string>, attrs: Record<string, string>): boolean
+export function stripOffstageMarkdown(rawSource: string): string
 
 export function slugifyHeading(raw: string): string
 
@@ -270,7 +282,9 @@ export interface DeckEditIndexNode {
     title: string
     explicitId: string | null
     library: boolean
+    staged: boolean
     locked: boolean
+    anchor: string | null
   } | null
   beatsFixed?: boolean
   inFixed?: boolean

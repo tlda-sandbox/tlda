@@ -1,7 +1,6 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { createShapeId, TldrawUiButton, useEditor, useValue } from 'tldraw'
-import { ProjectContext } from '../PanelContext'
 import { CLUSTER_SIZE } from '../shapes/ClusterShape'
 import { readabilityStyleVars } from '../readabilityProfile'
 import { createHudPanel } from '../shapes/fleet-utils'
@@ -21,7 +20,6 @@ const choices: [ShapeChoice, string][] = [
 
 export function FleetShapesPicker() {
   const editor = useEditor()
-  const slides = useContext(ProjectContext)?.format === 'slides'
   const readonly = useValue('read-only toolbar', () => editor.getIsReadonly(), [editor])
   const [toolbar, setToolbar] = useState<HTMLElement | null>(null)
   const button = useRef<HTMLButtonElement>(null)
@@ -140,7 +138,7 @@ export function FleetShapesPicker() {
         style={{ ...readabilityStyleVars(), visibility: ghost ? 'hidden' : undefined }}
         onPointerDown={e => e.stopPropagation()}>
         <strong>Drag a shape into place</strong>
-        {choices.map(([type, label]) => type === 'fleet-deck-library' && !slides ? null :
+        {choices.map(([type, label]) =>
           <button key={type} onPointerDown={e => drag(e, type)}>{label}</button>)}
       </div>
       {ghost && <div className="fleet-tool-ghost"

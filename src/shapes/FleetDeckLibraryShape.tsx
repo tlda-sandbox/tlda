@@ -27,14 +27,33 @@ import {
   type SlideCopyableBlock,
   type SlideCopyableNote,
 } from '../deckLibraryCopy'
-import { createOutlineRichHtmlRenderer, extractQmdMacros, type KatexMacroMap, type OutlineRichHtml } from '../deckOutlineRichText'
+import {
+  createOutlineRichHtmlRenderer,
+  extractQmdMacros,
+  renderLibraryItemBodyHtml,
+  type KatexMacroMap,
+  type OutlineRichHtml,
+} from '../deckOutlineRichText'
 import {
   deckPagePath,
   deckSlideHref,
   fetchDeckSource,
-  listDeckProjects,
-  type DeckProjectSummary,
+  listLibraryProjects,
+  listProjectLibraryFiles,
+  resolveLibraryAssetUrl,
+  searchLibraryIndex,
+  type LibraryProjectSummary,
+  type LibrarySearchHit,
 } from '../deckOutlineSources'
+import { buildLibraryLinkHref, pickDefaultLibraryFile } from '../../shared/library-link.mjs'
+import { consumePendingLibraryFocus, insertTextIntoOpenChatComposer } from '../libraryLink'
+import { openSourceAt } from '../sourceEditorJump'
+import { fetchProofInfo } from '../docInfoCache'
+import { getSourceAnchorStatic } from '../synctexLookup'
+import { PDF_HEIGHT, PDF_WIDTH } from '../layoutConstants'
+import { SYNCTEX_VIEWBOX_OFFSET } from '../synctexAnchor'
+import type { LabelRegionInfo } from '../docLinks'
+import { createDocCard, paperCardPoint, type LibraryCardMeta } from './InlineDocShape'
 import { useProjectPreambleMacros } from '../fleet/useProjectPreambleMacros'
 import { fetchShadowVersions, fetchSourceRevisions, type ShadowVersion } from '../historyStore'
 import { htmlSourceLineAnchorAtCanvasPoint } from '../htmlSourceAnchors'
@@ -58,7 +77,7 @@ import './fleet-chat.css'
 import './fleet-deck-library.css'
 
 export type DeckLibraryLayout = 'tiles' | 'stream'
-type SlideScopeFilter = 'library' | 'all'
+type SlideScopeFilter = 'library' | 'staged' | 'all'
 
 export interface FleetDeckLibraryShapeProps {
   w: number
@@ -66,6 +85,7 @@ export interface FleetDeckLibraryShapeProps {
   userId: string
   deviceId: string
   sourceProject?: string
+  sourceFile?: string
   sourceRevision?: string
   layout?: string
   showNotes?: boolean
@@ -152,8 +172,54 @@ function UniversalCopyButton({
   )
 }
 
+function stripHeadingLine(rawSource: string): string {
+  const lines = String(rawSource || '').replace(/\r\n?/g, '\n').split('\n')
+  if (lines.length && /^#{1,2}[ \t]+\S/.test(lines[0])) {
+    return lines.slice(1).join('\n').trim()
+  }
+  return lines.join('\n').trim()
+}
+
+function TransientActionButton({
+  label,
+  title,
+  onAction,
+}: {
+  label: string
+  title: string
+  onAction: () => void | Promise<void>
+}) {
+  const [done, setDone] = useState(false)
+  const timerRef = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+  }, [])
+  return (
+    <button
+      type="button"
+      className={`fleet-deck-library-action-btn${done ? ' is-done' : ''}`}
+      title={done ? `${label} done` : title}
+      aria-label={done ? `${label} done` : title}
+      onPointerDown={stopEventPropagation}
+      onClick={e => {
+        e.stopPropagation()
+        e.preventDefault()
+        void onAction()
+        setDone(true)
+        if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null
+          setDone(false)
+        }, 1200)
+      }}
+    >
+      {done ? '✓' : label}
+    </button>
+  )
+}
+
 function DeckLibrarySlidePreviewBox({
-  slide, deckHtmlPath, pictureDeck, project, file, sourceRevision, wholeSlideRaw, blocks, onCopyMaterial, renderRich,
+  slide, deckHtmlPath, pictureDeck, project, file, sourceRevision, wholeSlideRaw, blocks, onCopyMaterial, onPullToChat, onPinCard, renderRich, renderRichBody,
 }: {
   slide: DeckOutlineSlideNode
   deckHtmlPath: string
@@ -164,7 +230,10 @@ function DeckLibrarySlidePreviewBox({
   wholeSlideRaw: string
   blocks: SlideCopyableBlock[]
   onCopyMaterial: (rawText: string, kind: CopyableDeckKind, slideIdHint?: string) => void
+  onPullToChat: (slide: DeckOutlineSlideNode) => void | Promise<void>
+  onPinCard: (slide: DeckOutlineSlideNode) => void
   renderRich: (text: string) => OutlineRichHtml
+  renderRichBody: (rawSource: string) => OutlineRichHtml
 }) {
   return <div className="fleet-deck-library-preview-box">
     {deckHtmlPath ? <SlidePicture project={project} file={file} slideId={slide.id} title={slide.title} documentPath={deckHtmlPath} deck={pictureDeck}>
@@ -180,24 +249,39 @@ function DeckLibrarySlidePreviewBox({
         </div> : null}
     </SlidePicture> : <div className="fleet-deck-library-fallback-card">
       <div className="fleet-deck-library-fallback-title" dangerouslySetInnerHTML={renderRich(slide.title)} />
-      {blocks.map(block => <div key={block.id} className="fleet-deck-library-fallback-item">
-        {block.kind === 'bullet' ? <span className="fleet-deck-library-fallback-bullet"
-          title="Click bullet marker to copy bullet" onClick={event => {
-            event.stopPropagation()
-            onCopyMaterial(block.rawText, 'bullet')
-          }}>•</span> : <span className="fleet-outline-preview-tag">{block.tag} </span>}
-        <span dangerouslySetInnerHTML={renderRich(block.text)} />
-        <UniversalCopyButton title={block.label} onCopy={() => onCopyMaterial(block.rawText, block.kind)} />
-      </div>)}
+      {slide.rawSource
+        ? <div className="fleet-deck-library-rich-body" dangerouslySetInnerHTML={renderRichBody(slide.rawSource)} />
+        : blocks.map(block => <div key={block.id} className="fleet-deck-library-fallback-item">
+          {block.kind === 'bullet' ? <span className="fleet-deck-library-fallback-bullet"
+            title="Click bullet marker to copy bullet" onClick={event => {
+              event.stopPropagation()
+              onCopyMaterial(block.rawText, 'bullet')
+            }}>•</span> : <span className="fleet-outline-preview-tag">{block.tag} </span>}
+          <span dangerouslySetInnerHTML={renderRich(block.text)} />
+          <UniversalCopyButton title={block.label} onCopy={() => onCopyMaterial(block.rawText, block.kind)} />
+        </div>)}
     </div>}
     <div className="fleet-deck-library-slide-copy">
+      <TransientActionButton
+        label="Chat"
+        title="Pull link to chat composer (also copies link; never auto-sends)"
+        onAction={() => onPullToChat(slide)}
+      />
+      <TransientActionButton
+        label="Pin"
+        title="Pin as drawable card beside page (0 manuscript edits)"
+        onAction={() => onPinCard(slide)}
+      />
       {deckHtmlPath && <button type="button" className="fleet-source-editor-face-btn fleet-deck-library-open" onClick={event => {
         event.stopPropagation()
         const near = event.currentTarget.getBoundingClientRect()
         if (event.currentTarget.closest('.fleet-maximized-panel')) restoreFleetPanel()
         void showAnySlidePreview(`${deckHtmlPath}#${encodeURIComponent(slide.id)}`, near, 'library-open')
       }}>Open</button>}
-      {wholeSlideRaw && <UniversalCopyButton title="Copy slide" onCopy={() => onCopyMaterial(wholeSlideRaw, 'slide', slide.id)} />}
+      {wholeSlideRaw && <UniversalCopyButton
+        title="Promote copy to source (strips .library/.staged/for= and stamps provenance)"
+        onCopy={() => onCopyMaterial(wholeSlideRaw, 'slide', slide.id)}
+      />}
     </div>
   </div>
 }
@@ -239,6 +323,79 @@ function currentDeckSourceLineInViewport(mainEditor: any): number | null {
   return null
 }
 
+function currentPaperViewportPlace(
+  mainEditor: any,
+  projectName: string,
+  labelRegions: Record<string, LabelRegionInfo> | null,
+): Promise<{ line: number | null; file: string | null; labels: string[] }> {
+  if (!mainEditor) return Promise.resolve({ line: null, file: null, labels: [] })
+  const vp = mainEditor.getViewportPageBounds?.()
+  if (!vp) return Promise.resolve({ line: null, file: null, labels: [] })
+  const cx = Number(vp.minX ?? vp.x ?? 0) + Number(vp.width ?? vp.w ?? 0) / 2
+  const cy = Number(vp.minY ?? vp.y ?? 0) + Number(vp.height ?? vp.h ?? 0) / 2
+  const svgPages = (mainEditor.getCurrentPageShapes?.() || []).filter((s: any) => s?.type === 'svg-page')
+  let bestPage: { shape: any; bounds: any; dist: number } | null = null
+  for (const s of svgPages) {
+    const b = mainEditor.getShapePageBounds?.(s.id)
+    if (!b) continue
+    const minY = Number(b.minY ?? b.y ?? 0)
+    const maxY = minY + Number(b.height ?? b.h ?? 0)
+    const dist = cy < minY ? minY - cy : cy > maxY ? cy - maxY : 0
+    if (!bestPage || dist < bestPage.dist) bestPage = { shape: s, bounds: b, dist }
+  }
+  if (!bestPage) return Promise.resolve({ line: null, file: null, labels: [] })
+  const page = Number(bestPage.shape.props?.pageIndex ?? 0) + 1
+  const bx = Number(bestPage.bounds.minX ?? bestPage.bounds.x ?? 0)
+  const by = Number(bestPage.bounds.minY ?? bestPage.bounds.y ?? 0)
+  const bw = Number(bestPage.bounds.width ?? bestPage.bounds.w ?? PDF_WIDTH) || PDF_WIDTH
+  const bh = Number(bestPage.bounds.height ?? bestPage.bounds.h ?? PDF_HEIGHT) || PDF_HEIGHT
+  const pdfX = ((cx - bx) / bw) * PDF_WIDTH - SYNCTEX_VIEWBOX_OFFSET
+  const pdfY = ((cy - by) / bh) * PDF_HEIGHT - SYNCTEX_VIEWBOX_OFFSET
+  const labels: string[] = []
+  if (labelRegions) {
+    const ranked: Array<{ label: string; dist: number }> = []
+    for (const [label, info] of Object.entries(labelRegions)) {
+      if (!info || info.page !== page) continue
+      const top = Number(info.yTop ?? 0)
+      const bottom = Number(info.yBottom ?? top)
+      const dist = pdfY < top ? top - pdfY : pdfY > bottom ? pdfY - bottom : 0
+      ranked.push({ label, dist })
+    }
+    ranked.sort((a, b) => a.dist - b.dist)
+    for (const item of ranked.slice(0, 6)) labels.push(item.label)
+  }
+  return getSourceAnchorStatic(projectName, page, Math.max(0, pdfX), Math.max(0, pdfY))
+    .then(anchor => ({
+      line: anchor?.line ?? null,
+      file: anchor?.file ?? null,
+      labels,
+    }))
+    .catch(() => ({ line: null, file: null, labels }))
+}
+
+function anchorMatchesTarget(
+  anchor: string | null | undefined,
+  target: { line: number | null; file: string | null; labels: string[]; slideId?: string | null },
+): boolean {
+  if (!anchor) return false
+  const clean = anchor.trim()
+  if (!clean) return false
+  if (target.slideId && clean === target.slideId) return true
+  if (target.labels.includes(clean)) return true
+  const fileLine = clean.match(/^(.+):(\d+)$/)
+  if (fileLine && target.line != null) {
+    const wantedFile = fileLine[1].replace(/^\.\//, '')
+    const wantedLine = Number(fileLine[2])
+    if (Math.abs(wantedLine - target.line) <= 25 && (!target.file || target.file.replace(/^\.\//, '') === wantedFile)) {
+      return true
+    }
+  }
+  if (/^\d+$/.test(clean) && target.line != null) {
+    return Math.abs(Number(clean) - target.line) <= 25
+  }
+  return false
+}
+
 export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibraryShape }) {
   const editor = useEditor()
   const mainEditor = getMainEditor(editor) || editor
@@ -247,6 +404,7 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
 
   const hostProject = doc?.projectName || ''
   const selectedProject: string = typeof shape.props.sourceProject === 'string' ? shape.props.sourceProject : ''
+  const selectedFile: string = typeof shape.props.sourceFile === 'string' ? shape.props.sourceFile : ''
   const selectedRevision: string = typeof shape.props.sourceRevision === 'string' ? shape.props.sourceRevision : ''
   const layout: DeckLibraryLayout = shape.props.layout === 'stream' ? 'stream' : 'tiles'
   const showNotes: boolean = shape.props.showNotes !== false
@@ -270,14 +428,15 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
 
   const effectiveProject = selectedProject || hostProject
   const isExternalOrHistorical = Boolean(selectedProject && selectedProject !== hostProject) || Boolean(selectedRevision)
+  const [libraryProjects, setLibraryProjects] = useState<LibraryProjectSummary[]>([])
+  const [projectFiles, setProjectFiles] = useState<string[]>([])
+  const [projectFilesReadyFor, setProjectFilesReadyFor] = useState('')
+  const [focusedItemId, setFocusedItemId] = useState<string | null>(null)
+  const [labelRegions, setLabelRegions] = useState<Record<string, LabelRegionInfo> | null>(null)
+  const [crossSearchHits, setCrossSearchHits] = useState<LibrarySearchHit[]>([])
   const [scopeFilter, setScopeFilter] = useState<SlideScopeFilter>(() =>
     isExternalOrHistorical ? 'all' : 'library',
   )
-  useEffect(() => {
-    setScopeFilter(isExternalOrHistorical ? 'all' : 'library')
-  }, [isExternalOrHistorical])
-
-  const [deckProjects, setDeckProjects] = useState<DeckProjectSummary[]>([])
   const [shadowBuilds, setShadowBuilds] = useState<ShadowVersion[]>([])
   const [sourceRevs, setSourceRevs] = useState<ShadowVersion[]>([])
   const [sourceSnapshot, setSourceSnapshot] = useState<{
@@ -295,11 +454,46 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
 
   useEffect(() => {
     const ctrl = new AbortController()
-    void listDeckProjects(ctrl.signal)
-      .then(list => setDeckProjects(list))
-      .catch(() => setDeckProjects([]))
+    void listLibraryProjects(ctrl.signal)
+      .then(list => setLibraryProjects(list))
+      .catch(() => setLibraryProjects([]))
     return () => ctrl.abort()
   }, [])
+
+  useEffect(() => {
+    if (!effectiveProject) {
+      setProjectFiles([])
+      setProjectFilesReadyFor('')
+      return
+    }
+    const ctrl = new AbortController()
+    void listProjectLibraryFiles(effectiveProject, ctrl.signal)
+      .then(list => {
+        if (!ctrl.signal.aborted) {
+          setProjectFiles(list)
+          setProjectFilesReadyFor(effectiveProject)
+        }
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) {
+          setProjectFiles([])
+          setProjectFilesReadyFor(effectiveProject)
+        }
+      })
+    return () => ctrl.abort()
+  }, [effectiveProject, buildEpoch])
+
+  useEffect(() => {
+    if (!hostProject || doc?.format === 'slides') {
+      setLabelRegions(null)
+      return
+    }
+    let live = true
+    void fetchProofInfo(hostProject)
+      .then((data: any) => { if (live) setLabelRegions(data?.labelRegions || null) })
+      .catch(() => { if (live) setLabelRegions(null) })
+    return () => { live = false }
+  }, [hostProject, doc?.format, buildEpoch])
 
   useEffect(() => {
     if (!effectiveProject) return
@@ -319,7 +513,7 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
     }
   }, [effectiveProject, buildEpoch])
 
-  // Refresh live deck source and clear cached HTML addresses whenever a build completes.
+  // Refresh live source and clear cached HTML addresses whenever a build completes.
   useEffect(() => {
     return onBuildProgressSignal(signal => {
       if (signal.phase === 'done' || signal.phase === 'hot') {
@@ -333,6 +527,15 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
     [mainEditor, hostProject, buildEpoch],
   )
 
+  const effectiveProjectSummary = useMemo(
+    () => libraryProjects.find(p => p.name === effectiveProject) || null,
+    [libraryProjects, effectiveProject],
+  )
+  const isHostDeck = effectiveProject === hostProject && Boolean(hostDeckFile)
+  const isEffectiveDeckProject = effectiveProjectSummary
+    ? effectiveProjectSummary.kind === 'slides'
+    : isHostDeck
+
   useEffect(() => {
     if (!effectiveProject) {
       setSourceSnapshot({ source: '', revision: '', file: '', loading: false, error: 'No open project' })
@@ -344,15 +547,17 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
     const load = async () => {
       if (ctrl.signal.aborted) return
       try {
-        let targetFile = ''
-        if (effectiveProject === hostProject && hostDeckFile) {
-          targetFile = hostDeckFile
-        } else {
-          const summary = deckProjects.find(p => p.name === effectiveProject)
-          if (summary?.deckFile) {
-            targetFile = summary.deckFile
-          } else if (hostDeckFile) {
+        let targetFile = selectedFile.replace(/^\.\//, '')
+        if (!targetFile) {
+          if (isHostDeck && hostDeckFile) {
             targetFile = hostDeckFile
+          } else if (effectiveProjectSummary?.kind === 'slides' && effectiveProjectSummary.deckFile) {
+            targetFile = effectiveProjectSummary.deckFile
+          } else if (projectFilesReadyFor === effectiveProject) {
+            targetFile = pickDefaultLibraryFile(projectFiles, hostDeckFile, isEffectiveDeckProject)
+          } else {
+            // Wait briefly for project file list on non-deck projects before showing empty state.
+            return
           }
         }
         if (!targetFile) {
@@ -361,7 +566,9 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
             revision: '',
             file: '',
             loading: false,
-            error: 'Open a .qmd slide deck or choose a deck above.',
+            error: projectFiles.length > 0
+              ? 'Choose a Markdown or Quarto library file above.'
+              : 'No .md or .qmd library file found in this project yet.',
           })
           return
         }
@@ -408,7 +615,31 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
       ctrl.abort()
       if (retry !== undefined) window.clearTimeout(retry)
     }
-  }, [effectiveProject, hostProject, hostDeckFile, deckProjects, selectedRevision, buildEpoch])
+  }, [
+    effectiveProject,
+    hostProject,
+    hostDeckFile,
+    selectedFile,
+    effectiveProjectSummary,
+    isHostDeck,
+    isEffectiveDeckProject,
+    projectFiles,
+    projectFilesReadyFor,
+    selectedRevision,
+    buildEpoch,
+  ])
+
+  const isDeckSource = useMemo(() => {
+    const file = sourceSnapshot.file || selectedFile
+    if (!file || !/\.qmd$/i.test(file)) return false
+    if (effectiveProjectSummary?.kind === 'slides' && file === effectiveProjectSummary.deckFile) return true
+    if (effectiveProject === hostProject && file === hostDeckFile) return true
+    return /(^|\/)decks\//.test(file)
+  }, [sourceSnapshot.file, selectedFile, effectiveProjectSummary, effectiveProject, hostProject, hostDeckFile])
+
+  useEffect(() => {
+    setScopeFilter(isExternalOrHistorical || (sourceSnapshot.file && !isDeckSource) ? 'all' : 'library')
+  }, [isExternalOrHistorical, sourceSnapshot.file, isDeckSource])
 
   const projectMacros = useProjectPreambleMacros(effectiveProject)
   const macros = useMemo<KatexMacroMap>(() => {
@@ -425,10 +656,56 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
     () => createOutlineRichHtmlRenderer(macros, trimmedQuery),
     [macros, trimmedQuery],
   )
+  const renderRichBody = useMemo(() => {
+    const cache = new Map<string, OutlineRichHtml>()
+    return (rawSource: string): OutlineRichHtml => {
+      let html = cache.get(rawSource)
+      if (!html) {
+        html = {
+          __html: renderLibraryItemBodyHtml(stripHeadingLine(rawSource), {
+            macros,
+            highlightQuery: trimmedQuery,
+            resolveAssetUrl: src => resolveLibraryAssetUrl(src, {
+              project: effectiveProject,
+              file: sourceSnapshot.file,
+              revision: selectedRevision || null,
+            }),
+          }),
+        }
+        cache.set(rawSource, html)
+      }
+      return html
+    }
+  }, [macros, trimmedQuery, effectiveProject, sourceSnapshot.file, selectedRevision])
+
+  useEffect(() => {
+    if (!effectiveProject || trimmedQuery.length < 2) {
+      setCrossSearchHits([])
+      return
+    }
+    const ctrl = new AbortController()
+    const timer = window.setTimeout(() => {
+      void searchLibraryIndex(effectiveProject, trimmedQuery, 'all', ctrl.signal)
+        .then(hits => {
+          if (ctrl.signal.aborted) return
+          const openFile = sourceSnapshot.file.replace(/^\.\//, '')
+          setCrossSearchHits(
+            hits.filter(hit => !(hit.project === effectiveProject && hit.file.replace(/^\.\//, '') === openFile)),
+          )
+        })
+        .catch(() => {
+          if (!ctrl.signal.aborted) setCrossSearchHits([])
+        })
+    }, 250)
+    return () => {
+      ctrl.abort()
+      window.clearTimeout(timer)
+    }
+  }, [effectiveProject, trimmedQuery, sourceSnapshot.file])
 
   const outline = useMemo(
-    () => parseDeckOutline({ source: sourceSnapshot.source, sourceFile: sourceSnapshot.file, slides: pictureDeck?.slides }),
-    [sourceSnapshot.source, sourceSnapshot.file, pictureDeck],
+    () => parseDeckOutline({ source: sourceSnapshot.source, sourceFile: sourceSnapshot.file, slides: isDeckSource ? pictureDeck?.slides : undefined }),
+    [sourceSnapshot.source, sourceSnapshot.file, isDeckSource, pictureDeck],
   )
 
   const orderedEntries = useMemo(() => {
@@ -467,15 +744,16 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
 
   const effectiveScope: SlideScopeFilter =
     layout === 'stream' ? 'all' : scopeFilter
-  // The `.library` marker is worth its space only where placed and parked
-  // slides mix; in the `.library` view every slide is one.
-  const showsLibraryMarker = (slide: DeckOutlineSlideNode) => slide.library && effectiveScope !== 'library'
+  // The `.library` / `.staged` marker is worth its space only where items mix.
+  const showsLibraryMarker = (slide: DeckOutlineSlideNode) =>
+    (slide.library && effectiveScope !== 'library') || (slide.staged && effectiveScope !== 'staged')
 
   const matchesQuery = useCallback(
     (slide: DeckOutlineSlideNode, notes: SlideCopyableNote[]) => {
       if (!trimmedQuery) return true
       const needle = trimmedQuery.toLowerCase()
       if (slide.title.toLowerCase().includes(needle)) return true
+      if (slide.anchor?.toLowerCase().includes(needle)) return true
       if (slide.rawSource?.toLowerCase().includes(needle)) return true
       for (const n of notes) {
         if (n.text.toLowerCase().includes(needle)) return true
@@ -492,6 +770,7 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
     for (const item of orderedEntries) {
       if (item.type !== 'slide') continue
       if (effectiveScope === 'library' && !item.slide.library) continue
+      if (effectiveScope === 'staged' && !item.slide.staged) continue
       if (!matchesQuery(item.slide, item.copyData.notes)) continue
       filteredSlides.add(`${item.slide.id}:${item.slide.sourceLine}`)
     }
@@ -499,7 +778,8 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
       if (item.type === 'slide') {
         return filteredSlides.has(`${item.slide.id}:${item.slide.sourceLine}`)
       }
-      if (effectiveScope === 'library' && !item.library) return false
+      if (effectiveScope === 'library' && !item.section.library) return false
+      if (effectiveScope === 'staged' && !item.section.staged) return false
       return item.section.slides.some(s => filteredSlides.has(`${s.id}:${s.sourceLine}`))
     })
   }, [orderedEntries, effectiveScope, matchesQuery])
@@ -513,7 +793,7 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
   )
 
   const deckHtmlPath = useMemo(() => {
-    if (!effectiveProject || !sourceSnapshot.file) return ''
+    if (!effectiveProject || !sourceSnapshot.file || !isDeckSource) return ''
     if (selectedRevision && !selectedRevision.startsWith('build-')) {
       // Raw git revision without a recorded shadow build uses the rich-text fallback card,
       // unless a shadow build matches the same 7-char prefix.
@@ -531,13 +811,18 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
     }
     const href = deckSlideHref(effectiveProject, sourceSnapshot.file, 'top', selectedRevision || null)
     return href.split('#')[0]
-  }, [effectiveProject, sourceSnapshot.file, selectedRevision, shadowBuilds])
+  }, [effectiveProject, sourceSnapshot.file, isDeckSource, selectedRevision, shadowBuilds])
 
   const pictureScope = JSON.stringify([deckHtmlPath, buildEpoch])
-  const pictureLoading = pictureReadyKey !== pictureScope
+  const pictureLoading = Boolean(deckHtmlPath) && pictureReadyKey !== pictureScope
   useEffect(() => {
     let cancelled = false
-    if (deckHtmlPath) void loadPictureDeck(deckHtmlPath, buildEpoch)
+    if (!deckHtmlPath) {
+      setPictureDeck(null)
+      setPictureError(null)
+      return
+    }
+    void loadPictureDeck(deckHtmlPath, buildEpoch)
       .then(deck => { if (!cancelled) { setPictureDeck(deck); setPictureReadyKey(pictureScope); setPictureError(null) } })
       .catch(error => { if (!cancelled) setPictureError(String(error.message || error)) })
     return () => { cancelled = true }
@@ -560,6 +845,87 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
     },
     [provAttr],
   )
+
+  const itemHrefFor = useCallback(
+    (slide: DeckOutlineSlideNode) => {
+      if (deckHtmlPath) return `${deckHtmlPath}#${encodeURIComponent(slide.id)}`
+      return buildLibraryLinkHref({
+        project: effectiveProject,
+        file: sourceSnapshot.file,
+        itemId: slide.id,
+      })
+    },
+    [deckHtmlPath, effectiveProject, sourceSnapshot.file],
+  )
+
+  const handlePullToChat = useCallback(
+    async (slide: DeckOutlineSlideNode) => {
+      const href = itemHrefFor(slide)
+      await insertTextIntoOpenChatComposer(`[${slide.title}](${href})`)
+    },
+    [itemHrefFor],
+  )
+
+  const handlePinCard = useCallback(
+    (slide: DeckOutlineSlideNode) => {
+      if (!mainEditor) return
+      const pt = paperCardPoint(mainEditor)
+      if (deckHtmlPath) {
+        createDocCard(mainEditor, pt, {
+          url: `${deckHtmlPath}#${encodeURIComponent(slide.id)}`,
+          title: slide.title,
+          line: slide.sourceLine,
+          file: sourceSnapshot.file,
+        })
+        return
+      }
+      const libraryCard: LibraryCardMeta = {
+        project: effectiveProject,
+        file: sourceSnapshot.file,
+        revision: selectedRevision || sourceSnapshot.revision || undefined,
+        itemId: slide.id,
+        title: slide.title,
+        rawBody: stripHeadingLine(slide.rawSource),
+        anchor: slide.anchor || null,
+        lifecycle: slide.staged ? 'staged' : slide.library ? 'library' : null,
+      }
+      createDocCard(mainEditor, pt, {
+        url: itemHrefFor(slide),
+        title: slide.title,
+        libraryCard,
+      })
+    },
+    [mainEditor, deckHtmlPath, effectiveProject, sourceSnapshot.file, sourceSnapshot.revision, selectedRevision, itemHrefFor],
+  )
+
+  // Focus and scroll to a specific item requested by a `/?project=...&library=...#<id>` link.
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const focusItemInView = useCallback((itemId: string) => {
+    setScopeFilter('all')
+    setFocusedItemId(itemId)
+    window.setTimeout(() => {
+      const el = bodyRef.current?.querySelector<HTMLElement>(`[data-library-item-id="${CSS.escape(itemId)}"]`)
+      el?.scrollIntoView({ block: 'center' })
+    }, 60)
+  }, [])
+
+  useEffect(() => {
+    if (!sourceSnapshot.file || !effectiveProject || sourceSnapshot.loading) return
+    const pending = consumePendingLibraryFocus(effectiveProject, sourceSnapshot.file)
+    if (pending) focusItemInView(pending.itemId)
+  }, [effectiveProject, sourceSnapshot.file, sourceSnapshot.loading, focusItemInView])
+
+  useEffect(() => {
+    const onFocus = (event: Event) => {
+      const detail = (event as CustomEvent<{ project?: string; file?: string; itemId?: string }>).detail
+      if (!detail?.itemId) return
+      if (detail.project === effectiveProject && (!detail.file || detail.file.replace(/^\.\//, '') === sourceSnapshot.file.replace(/^\.\//, ''))) {
+        focusItemInView(detail.itemId)
+      }
+    }
+    window.addEventListener('tlda-library-focus', onFocus)
+    return () => window.removeEventListener('tlda-library-focus', onFocus)
+  }, [effectiveProject, sourceSnapshot.file, focusItemInView])
 
   // Stream layout state: topmost visible slide in left notes stream drives the single pinned right preview.
   const streamLeftRef = useRef<HTMLDivElement>(null)
@@ -638,24 +1004,47 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
     if (key && key !== activeStreamKey) setActiveStreamKey(key)
   }
 
-  const syncStreamToCurrentDeckSlide = () => {
-    const line = currentDeckSourceLineInViewport(mainEditor)
-    if (!line || !visibleSlides.length) return
-    const target =
-      visibleSlides.find(s => line >= s.slide.sourceLine && line <= s.slide.endLine) ||
-      visibleSlides.reduce((best, cur) =>
-        Math.abs(cur.slide.sourceLine - line) < Math.abs(best.slide.sourceLine - line) ? cur : best,
-      )
+  const syncStreamToCurrentDeckSlide = async () => {
+    if (!visibleSlides.length) return
+    let targetPlace: { line: number | null; file: string | null; labels: string[]; slideId?: string | null }
+    if (isDeckSource) {
+      const line = currentDeckSourceLineInViewport(mainEditor)
+      const frame = noteShapeId ? slideIframe(noteShapeId) : null
+      const win = frame?.contentDocument?.defaultView as (Window & {
+        Reveal?: { getCurrentSlide(): Element | null }
+      }) | null
+      const slideId = win?.Reveal?.getCurrentSlide()?.id || null
+      targetPlace = { line, file: sourceSnapshot.file, labels: [], slideId }
+    } else {
+      targetPlace = await currentPaperViewportPlace(mainEditor, hostProject, labelRegions)
+    }
+    const anchored = visibleSlides.find(s => anchorMatchesTarget(s.slide.anchor, targetPlace))
+    const byLine = !anchored && targetPlace.line != null
+      ? (visibleSlides.find(s => targetPlace.line! >= s.slide.sourceLine && targetPlace.line! <= s.slide.endLine)
+        || visibleSlides.reduce((best, cur) =>
+          Math.abs(cur.slide.sourceLine - targetPlace.line!) < Math.abs(best.slide.sourceLine - targetPlace.line!) ? cur : best,
+        ))
+      : null
+    const target = anchored || byLine
+    if (!target) return
     const key = `${target.slide.id}:${target.slide.sourceLine}`
     setActiveStreamKey(key)
-    const bar = streamLeftRef.current?.querySelector<HTMLElement>(
-      `[data-stream-slide-key="${CSS.escape(key)}"]`,
-    )
-    const noteId = readCurrentNote()
-    setCurrentNote(noteId)
-    const card = noteId && bar?.parentElement?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(noteId)}"]`)
-    bar?.scrollIntoView({ block: 'start' })
-    if (card) card.scrollIntoView({ block: 'nearest' })
+    setFocusedItemId(target.slide.id)
+    if (layout === 'stream') {
+      const bar = streamLeftRef.current?.querySelector<HTMLElement>(
+        `[data-stream-slide-key="${CSS.escape(key)}"]`,
+      )
+      const noteId = readCurrentNote()
+      setCurrentNote(noteId)
+      const card = noteId && bar?.parentElement?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(noteId)}"]`)
+      bar?.scrollIntoView({ block: 'start' })
+      if (card) card.scrollIntoView({ block: 'nearest' })
+    } else {
+      const tile = bodyRef.current?.querySelector<HTMLElement>(
+        `[data-library-item-id="${CSS.escape(target.slide.id)}"]`,
+      )
+      tile?.scrollIntoView({ block: 'center' })
+    }
   }
 
   const activeStreamSlideEntry = useMemo(
@@ -680,20 +1069,31 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
 
       <div className="fleet-source-editor-facebar fleet-deck-library-toolbar">
         <DeckLibraryPicker
-          label="Library deck source"
+          label="Library project source"
           value={selectedProject}
           onChange={value =>
             updateLibraryProps({
               sourceProject: value,
+              sourceFile: '',
               sourceRevision: '',
             })
           }
-          title="Choose current deck or another deck project"
+          title="Choose current project or another project"
           choices={[
-            { value: '', label: `Current deck${hostDeckFile ? ` (${deckPagePath(hostDeckFile).replace(/\.html$/i, '')})` : ''}` },
-            ...deckProjects.filter(p => p.name !== hostProject).map(p => ({ value: p.name, label: p.name })),
+            { value: '', label: `Current project${hostDeckFile ? ` (${deckPagePath(hostDeckFile).replace(/\.html$/i, '')})` : ''}` },
+            ...libraryProjects.filter(p => p.name !== hostProject).map(p => ({ value: p.name, label: p.name })),
           ]}
         />
+
+        {(projectFiles.length > 1 || (projectFiles.length > 0 && !isEffectiveDeckProject)) && (
+          <DeckLibraryPicker
+            label="Library file"
+            value={selectedFile || sourceSnapshot.file}
+            onChange={value => updateLibraryProps({ sourceFile: value, sourceRevision: '' })}
+            title="Choose a Markdown or Quarto library file in this project"
+            choices={projectFiles.map(file => ({ value: file, label: file }))}
+          />
+        )}
 
         {(shadowBuilds.length > 0 || sourceRevs.length > 0) && (
           <DeckLibraryPicker
@@ -710,8 +1110,12 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
         )}
 
         {layout === 'tiles' && (
-          <div className="fleet-source-editor-depths" role="group" aria-label="Slide scope">
-            {(['library', 'all'] as const).map(sc => (
+          <div className="fleet-source-editor-depths" role="group" aria-label="Library scope">
+            {([
+              'library',
+              ...(outline.stagedSlides.length > 0 || scopeFilter === 'staged' ? ['staged'] : []),
+              'all',
+            ] as SlideScopeFilter[]).map(sc => (
               <button
                 key={sc}
                 type="button"
@@ -719,7 +1123,11 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
                 aria-pressed={scopeFilter === sc}
                 onClick={() => setScopeFilter(sc)}
               >
-                {sc === 'library' ? `.library (${outline.librarySlides.length})` : 'All'}
+                {sc === 'library'
+                  ? `.library (${outline.librarySlides.length})`
+                  : sc === 'staged'
+                    ? `.staged (${outline.stagedSlides.length})`
+                    : 'All'}
               </button>
             ))}
           </div>
@@ -739,12 +1147,12 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
           ))}
         </div>
 
-        {layout === 'stream' && effectiveProject === hostProject && !selectedRevision && (
+        {effectiveProject === hostProject && !selectedRevision && (
           <button
             type="button"
             className="fleet-source-editor-notes-btn"
-            title="Scroll notes stream to the deck's current slide"
-            onClick={syncStreamToCurrentDeckSlide}
+            title="Scroll Library to the item matching the current page, label, or slide"
+            onClick={() => { void syncStreamToCurrentDeckSlide() }}
           >
             ↳ Sync
           </button>
@@ -760,8 +1168,8 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
           <input
             type="search"
             className="tlda-composer-field fleet-deck-library-search"
-            aria-label="Search notes and slides"
-            placeholder="Search notes & slides…"
+            aria-label="Search library"
+            placeholder="Search library…"
             value={searchInput}
             onChange={e => {
               const val = e.currentTarget.value
@@ -785,7 +1193,7 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
         </div>
       </div>
 
-      <div className="fleet-deck-library-body">
+      <div ref={bodyRef} className="fleet-deck-library-body">
         {pictureError && <div role="status" className="fleet-deck-library-empty">{pictureError}</div>}
         {sourceSnapshot.loading ? (
           <div className="fleet-deck-library-empty">Loading library…</div>
@@ -794,10 +1202,12 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
         ) : visibleSlides.length === 0 ? (
           <div className="fleet-deck-library-empty">
             {trimmedQuery
-              ? `No slides or speaker notes match “${trimmedQuery}”.`
+              ? `No items match “${trimmedQuery}”.`
               : effectiveScope === 'library'
-                ? 'No parked slides in this library yet.'
-                : 'No slides in this view yet.'}
+                ? 'No parked .library items yet.'
+                : effectiveScope === 'staged'
+                  ? 'No .staged items yet.'
+                  : 'No items in this view yet.'}
           </div>
         ) : layout === 'tiles' ? (
           <div className="fleet-deck-library-tiles">
@@ -811,17 +1221,19 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
                   )
                 : copyData.notes
               const notesToDisplay = shownNotes.length > 0 ? shownNotes : copyData.notes
+              const isFocused = focusedItemId === slide.id
               return (
                 <article
                   key={`${slide.id}:${slide.sourceLine}`}
-                  className="fleet-deck-library-tile"
+                  data-library-item-id={slide.id}
+                  aria-current={isFocused ? 'true' : undefined}
+                  className={`fleet-deck-library-tile${isFocused ? ' is-focused' : ''}`}
                 >
-                  {/* One title per tile: the slide's own, in its picture (or the
-                      fallback card). Clicking the picture goes to the slide, and
-                      Open and Copy show on hover. The marker says only what the
-                      view does not: a parked slide among placed ones. */}
-                  {showsLibraryMarker(slide) && <header className="fleet-deck-library-tile-head">
-                    <span className="fleet-deck-library-badge">.library</span>
+                  {(showsLibraryMarker(slide) || slide.anchor) && <header className="fleet-deck-library-tile-head">
+                    {showsLibraryMarker(slide) && <span className={`fleet-deck-library-badge${slide.staged && !slide.library ? ' is-staged' : ''}`}>
+                      {slide.staged && !slide.library ? '.staged' : '.library'}
+                    </span>}
+                    {slide.anchor && <span className="fleet-deck-library-version-tag">for={slide.anchor}</span>}
                   </header>}
 
                   <DeckLibrarySlidePreviewBox
@@ -834,7 +1246,10 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
                     wholeSlideRaw={copyData.wholeSlideRaw}
                     blocks={copyData.blocks}
                     onCopyMaterial={handleCopyMaterial}
+                    onPullToChat={handlePullToChat}
+                    onPinCard={handlePinCard}
                     renderRich={renderRich}
+                    renderRichBody={renderRichBody}
                   />
 
                   {showNotes && (
@@ -919,11 +1334,17 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
                   <div key={key} className="fleet-deck-library-stream-slide-group">
                     <div
                       data-stream-slide-key={key}
-                      className={`fleet-deck-library-stream-slidebar${isActive ? ' is-active' : ''}`}
+                      data-library-item-id={slide.id}
+                      aria-current={focusedItemId === slide.id ? 'true' : undefined}
+                      className={`fleet-deck-library-stream-slidebar${isActive ? ' is-active' : ''}${focusedItemId === slide.id ? ' is-focused' : ''}`}
                       onClick={() => {
                         setActiveStreamKey(key)
-                        if (!slide.library && effectiveProject === hostProject && !selectedRevision) {
+                        setFocusedItemId(slide.id)
+                        if (effectiveProject !== hostProject || selectedRevision) return
+                        if (!slide.offstage && isDeckSource) {
                           window.postMessage({ type: 'tlda-slide-activate', projectName: effectiveProject, slideId: slide.id }, window.location.origin)
+                        } else if (sourceSnapshot.file && slide.sourceLine) {
+                          void openSourceAt(effectiveProject, { file: sourceSnapshot.file, line: slide.sourceLine })
                         }
                       }}
                     >
@@ -931,11 +1352,26 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
                         className="fleet-deck-library-stream-slidetitle"
                         dangerouslySetInnerHTML={renderRich(slide.title)}
                       />
-                      {showsLibraryMarker(slide) && <span className="fleet-deck-library-badge">.library</span>}
-                      {copyData.wholeSlideRaw && <UniversalCopyButton
-                        title="Copy slide"
-                        onCopy={() => handleCopyMaterial(copyData.wholeSlideRaw, 'slide', slide.id)}
-                      />}
+                      {showsLibraryMarker(slide) && <span className={`fleet-deck-library-badge${slide.staged && !slide.library ? ' is-staged' : ''}`}>
+                        {slide.staged && !slide.library ? '.staged' : '.library'}
+                      </span>}
+                      {slide.anchor && <span className="fleet-deck-library-version-tag">for={slide.anchor}</span>}
+                      <span className="fleet-deck-library-stream-actions">
+                        <TransientActionButton
+                          label="Chat"
+                          title="Pull link to chat composer (also copies link; never auto-sends)"
+                          onAction={() => handlePullToChat(slide)}
+                        />
+                        <TransientActionButton
+                          label="Pin"
+                          title="Pin as drawable card beside page (0 manuscript edits)"
+                          onAction={() => handlePinCard(slide)}
+                        />
+                        {copyData.wholeSlideRaw && <UniversalCopyButton
+                          title="Promote copy to source (strips .library/.staged/for= and stamps provenance)"
+                          onCopy={() => handleCopyMaterial(copyData.wholeSlideRaw, 'slide', slide.id)}
+                        />}
+                      </span>
                     </div>
                     <div className="fleet-deck-library-stream-notes">
                       {displayNotes.length === 0 ? (
@@ -987,8 +1423,11 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
             <div className="fleet-deck-library-stream-right">
               {activeStreamSlideEntry && (
                 <>
-                  {showsLibraryMarker(activeStreamSlideEntry.slide) && <div className="fleet-deck-library-stream-pinned-caption">
-                    <span className="fleet-deck-library-badge">.library</span>
+                  {(showsLibraryMarker(activeStreamSlideEntry.slide) || activeStreamSlideEntry.slide.anchor) && <div className="fleet-deck-library-stream-pinned-caption">
+                    {showsLibraryMarker(activeStreamSlideEntry.slide) && <span className={`fleet-deck-library-badge${activeStreamSlideEntry.slide.staged && !activeStreamSlideEntry.slide.library ? ' is-staged' : ''}`}>
+                      {activeStreamSlideEntry.slide.staged && !activeStreamSlideEntry.slide.library ? '.staged' : '.library'}
+                    </span>}
+                    {activeStreamSlideEntry.slide.anchor && <span className="fleet-deck-library-version-tag">for={activeStreamSlideEntry.slide.anchor}</span>}
                   </div>}
                   <DeckLibrarySlidePreviewBox
                     slide={activeStreamSlideEntry.slide}
@@ -1000,11 +1439,42 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
                     wholeSlideRaw={activeStreamSlideEntry.copyData.wholeSlideRaw}
                     blocks={activeStreamSlideEntry.copyData.blocks}
                     onCopyMaterial={handleCopyMaterial}
+                    onPullToChat={handlePullToChat}
+                    onPinCard={handlePinCard}
                     renderRich={renderRich}
+                    renderRichBody={renderRichBody}
                   />
                 </>
               )}
             </div>
+          </div>
+        )}
+        {trimmedQuery.length >= 2 && crossSearchHits.length > 0 && (
+          <div className="fleet-deck-library-search-hits" role="region" aria-label="Matches in other files">
+            <div className="fleet-deck-library-search-hits-head">Other files (doc history)</div>
+            {crossSearchHits.map((hit, idx) => (
+              <button
+                key={`${hit.project}:${hit.file}:${hit.line}:${idx}`}
+                type="button"
+                className="fleet-deck-library-search-hit"
+                onClick={() => {
+                  if (/\.(?:md|markdown|qmd)$/i.test(hit.file)) {
+                    updateLibraryProps({
+                      sourceProject: hit.project === hostProject ? '' : hit.project,
+                      sourceFile: hit.file,
+                      sourceRevision: '',
+                    })
+                  } else if (hit.project === hostProject) {
+                    void openSourceAt(hit.project, { file: hit.file, line: hit.line })
+                  }
+                }}
+              >
+                <span className="fleet-deck-library-search-hit-meta">
+                  {hit.project !== effectiveProject ? `${hit.project}:` : ''}{hit.file}:{hit.line}
+                </span>
+                <span className="fleet-deck-library-search-hit-snippet">{hit.snippet}</span>
+              </button>
+            ))}
           </div>
         )}
       </div>

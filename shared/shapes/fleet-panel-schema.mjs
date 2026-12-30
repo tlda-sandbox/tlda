@@ -56,6 +56,7 @@ export const fleetSourceEditorProps = {
 export const fleetDeckLibraryProps = {
   ...ownedPanelProps,
   sourceProject: T.optional(T.string),
+  sourceFile: T.optional(T.string),
   sourceRevision: T.optional(T.string),
   layout: T.optional(T.string),
   showNotes: T.optional(T.boolean),

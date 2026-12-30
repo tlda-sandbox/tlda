@@ -520,3 +520,268 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.fleet-deck-library-badge.is-staged {
+  color: var(--blue);
+}
+
+.fleet-deck-library-tile.is-focused,
+.fleet-deck-library-stream-slidebar.is-focused {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.fleet-deck-library-rich-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fleet-deck-library-fallback-subhead {
+  font-weight: 600;
+  font-size: 0.96em;
+  color: var(--text-bright);
+  margin-top: 2px;
+}
+
+.fleet-deck-library-para {
+  margin: 0;
+}
+
+.fleet-deck-library-list {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.fleet-deck-library-display-math {
+  overflow-x: auto;
+  padding: 2px 0;
+}
+
+.fleet-deck-library-figure {
+  margin: 2px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.fleet-deck-library-figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 3px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.fleet-deck-library-figure figcaption {
+  font-size: 0.86em;
+  color: var(--text-dim);
+}
+
+.fleet-deck-library-inline-svg svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.fleet-deck-library-code {
+  position: relative;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 3px;
+  background: var(--glass-3);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+  font-family: "SF Mono", Menlo, Monaco, monospace;
+  font-size: 0.88em;
+  line-height: 1.38;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.fleet-deck-library-code.is-output {
+  background: var(--glass-2);
+  border-left: 2px solid var(--green);
+}
+
+.fleet-deck-library-code-lang {
+  display: inline-block;
+  margin-right: 6px;
+  font-size: 0.8em;
+  color: var(--text-dim);
+  text-transform: lowercase;
+}
+
+.fleet-deck-library-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+
+.fleet-deck-library-table th,
+.fleet-deck-library-table td {
+  border: 1px solid var(--border);
+  padding: 3px 5px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.fleet-deck-library-table th {
+  background: var(--glass-3);
+  font-weight: 600;
+}
+
+.fleet-deck-library-img-missing {
+  margin: 0;
+  color: var(--text-dim);
+  font-style: italic;
+}
+
+.fleet-deck-library-action-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-bright);
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-size: 0.84em;
+  cursor: pointer;
+  opacity: 0.92;
+  transition: opacity 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.fleet-deck-library-action-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.fleet-deck-library-action-btn.is-done {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.fleet-deck-library-stream-actions {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 90ms ease;
+}
+
+.fleet-deck-library-stream-slidebar:hover > .fleet-deck-library-stream-actions,
+.fleet-deck-library-stream-slidebar:focus-within > .fleet-deck-library-stream-actions {
+  opacity: 1;
+}
+
+.fleet-deck-library-stream-actions > .fleet-deck-copy-btn {
+  position: static;
+  opacity: 0.95;
+}
+
+.fleet-deck-library-stream-slidebar {
+  padding-right: 112px;
+}
+
+@media (any-pointer: coarse) {
+  .fleet-deck-library-slide-copy,
+  .fleet-deck-library-stream-actions {
+    opacity: 1;
+  }
+}
+
+.fleet-deck-library-search-hits {
+  padding: 6px 8px 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 0 auto;
+  max-height: 180px;
+  overflow-y: auto;
+  background: var(--glass-1);
+}
+
+.fleet-deck-library-search-hits-head {
+  font-size: 0.84em;
+  color: var(--text-dim);
+  padding: 0 2px;
+}
+
+.fleet-deck-library-search-hit {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--glass-2);
+  color: var(--text);
+  border-radius: 3px;
+  padding: 4px 6px;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fleet-deck-library-search-hit:hover {
+  border-color: var(--accent);
+}
+
+.fleet-deck-library-search-hit-meta {
+  font-family: "SF Mono", Menlo, Monaco, monospace;
+  font-size: 0.84em;
+  color: var(--purple);
+}
+
+.fleet-deck-library-search-hit-snippet {
+  font-size: 0.88em;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Drawable pinned Library card (inline-doc with meta.libraryCard) */
+.fleet-deck-library-pinned-card {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 2px 10px var(--shadow-md, rgba(0, 0, 0, 0.14));
+  font: var(--fleet-base-font, 12px)/1.4 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.fleet-deck-library-pinned-inner {
+  padding: 8px 10px;
+  box-sizing: border-box;
+  background: var(--bg);
+  border-radius: 3px;
+}
+
+.fleet-deck-library-pinned-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+  padding-right: 36px;
+}
+
+.fleet-deck-library-pinned-title {
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.fleet-deck-library-pinned-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

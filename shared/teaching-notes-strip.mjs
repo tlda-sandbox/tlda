@@ -110,13 +110,14 @@ export function assertNoTeachingNotes(html, label = 'Published page') {
       if (node.tagName === 'section') {
         const selfHidden = hiddenSectionAncestor || isHiddenSection(node)
         nextHidden = selfHidden
-        const isLibrary = names.has('library') || (libraryStackAncestor && names.has('slide'))
+        const isLibrary = names.has('library') || names.has('staged') || (libraryStackAncestor && names.has('slide'))
         if (isLibrary && !selfHidden) {
           const id = node.attrs?.find(attr => attr.name === 'id')?.value
-          throw new Error(`${label}: the student page carries an unhidden .library slide section${id ? ` (#${id})` : ''}; refusing publication`)
+          const cls = names.has('staged') && !names.has('library') ? '.staged' : '.library'
+          throw new Error(`${label}: the student page carries an unhidden ${cls} slide section${id ? ` (#${id})` : ''}; refusing publication`)
         }
         const hasLibraryLevel1Child = (node.childNodes || []).some(child =>
-          child.tagName === 'section' && classes(child).has('level1') && classes(child).has('library'))
+          child.tagName === 'section' && classes(child).has('level1') && (classes(child).has('library') || classes(child).has('staged')))
         if (hasLibraryLevel1Child) nextLibraryStack = true
       }
     }

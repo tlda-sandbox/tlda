@@ -30,6 +30,7 @@ import { convertChatEvent } from './fleet/convert-chat-event.mjs'
 import { getHumanId, sendViewingContext, subscribe as subscribeFleet } from './fleet/fleet-data.mjs'
 import { inboxDmLabel } from './fleet/inbox-threads'
 import { openOutlineFromLocation } from './outlineLink'
+import { openLibraryFromLocation } from './libraryLink'
 import { currentProjectName, urlWithRenamedProject } from './projectRename'
 import { GradebookWorkspace } from './classroom/GradebookWorkspace'
 import { ClassroomRegistration } from './classroom/ClassroomRegistration'
@@ -535,6 +536,7 @@ function DocumentApp() {
           setState({ phase: 'loading', message: 'Loading document...', roomId })
           loadDocument(current, roomId, undefined, true)
           void openOutlineFromLocation()
+          void openLibraryFromLocation()
         })
       }
       startupLoaderRef.current = startProject
