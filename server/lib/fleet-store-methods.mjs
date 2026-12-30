@@ -23,6 +23,7 @@ export const FLEET_STORE_METHODS = Object.freeze([
   'getLatestContactsTo',
   'resolveHostedOwnerLabel',
   'hostedOwnerLabelActive',
+  'enrollHostedChat',
   'listHostedOwnerLabels',
   'listAllHostedEventSubscriptions',
   'recordUndeliveredRecipients',

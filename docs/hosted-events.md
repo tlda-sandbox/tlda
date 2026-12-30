@@ -105,8 +105,49 @@ such as a connector that still opens with `initialize`. It serves `initialize`,
 `ping`, `tools/list` and `tools/call` under the same bearer, scopes and browser
 origin refusal. It adds no event subscription, so it does not wake the client.
 Every conversation using that credential is the same fleet recipient with one
-inbox. Requests naming 2026-07-28 keep the strict path. Omitted or false leaves
+inbox, unless the binding also sets `chatLogin`. Requests naming 2026-07-28 keep the strict path. Omitted or false leaves
 the endpoint's behavior unchanged.
+
+### One agent per chat
+
+A client that sends no conversation identifier, such as a claude.ai custom
+connector, can have each chat log in as its own fleet agent:
+
+```yaml
+recipientId: fleet:claude-ai-connector
+hostedThreadId: claude-ai
+tokenEnv: CLAUDE_AI_CONNECTOR_TOKEN
+initializeClient: true
+fleetRead: true
+fleetChat:
+  mode: local
+chatLogin:
+  maxAgents: 50
+```
+
+`recipientId` is an existing agent that stands for the connector. Chats never
+read its inbox. `maxAgents` counts living chat agents, defaults to 50 and accepts
+1 through 1000. `chatLogin` cannot be combined with `claudeCloud`, `openaiCloud`,
+`paperAssistant` or `leanBuildProjects`.
+
+- Connecting and listing tools creates nothing. `login({name?})` creates one
+  `fleet:claude-ai-<24 hex>` agent and returns its `session_key`.
+- Every other tool requires that `session_key`, which selects the agent, its
+  inbox, its receipts and its name as sender. A missing or unknown key gets a
+  tool error saying what to do, and no inbox is read.
+- `login({session_key})` resumes the same agent, including after a restart.
+  Only the key's SHA-256 is stored. A lost key cannot be recovered: the chat
+  logs in again as a new agent.
+- Each chat inherits the binding's document, fleet and chat scopes. Changing
+  those scopes, `recipientId`, `hostedThreadId` or `tokenEnv` ends every existing
+  chat's access at the next restart; its agent stays until retired. Changing
+  `maxAgents` or `initializeClient` does not.
+- Marking an agent dead ends its key permanently and frees its place.
+
+The key appears in the chat's transcript. It keeps chats apart; it is not a
+security boundary, because anyone holding the bearer token can log in. Chat
+agents have no event subscription, so a message waits in the inbox until the chat
+calls `inbox`.
 
 The platform supplies its callback URL and signing secret in `events/subscribe`,
 after authenticated `server/discover` and `events/list`. An empty allowlist lets

@@ -3674,6 +3674,27 @@ export class FleetStore {
     }).immediate();
   }
 
+  // One agent for one chat that called `login`. The caller made the session key
+  // and sends only its digest. Refusals are returned, not thrown: the store runs
+  // in a worker, and each one is something the chat can be told. The cap counts
+  // living agents, so retiring one makes room; its row stays, revoked.
+  enrollHostedChat({ namespace, owner, selectorHash, recipientId, name, template, maxAgents }) {
+    return this.db.transaction(() => {
+      const live = this.db.prepare(`SELECT count(*) AS n FROM hosted_owner_labels l JOIN agents a ON a.id = l.recipient_id
+        WHERE l.namespace = ? AND l.owner = ? AND l.revoked_at IS NULL AND a.dead = 0`).get(namespace, owner).n;
+      if (live >= maxAgents) return { refused: 'capacity', live };
+      const collisions = this.checkNameAvailable([name], { asFriendlyName: true });
+      if (collisions.length) return { refused: 'name', message: this.labelCollisionMessage(collisions) };
+      if (this.getAgent(recipientId)) throw new Error(`Chat agent ${recipientId} already exists`);
+      const createdAt = new Date().toISOString();
+      this.db.prepare('INSERT INTO hosted_owner_labels (namespace, owner, selector_hash, recipient_id, template_json, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(namespace, owner, selectorHash, recipientId, JSON.stringify(template), createdAt);
+      this.upsertAgent({ id: recipientId, friendly_name: name, human: false, dead: false, registered_at: createdAt,
+        metadata: { hosted_chat: { namespace, owner } } });
+      this._reseedMandatoryDeliverySlots(recipientId);
+      return { recipientId };
+    }).immediate();
+  }
+
   hostedOwnerLabelActive(recipientId) {
     const row = this.db.prepare('SELECT revoked_at FROM hosted_owner_labels WHERE recipient_id = ?').get(recipientId);
     return !!row && !row.revoked_at;
