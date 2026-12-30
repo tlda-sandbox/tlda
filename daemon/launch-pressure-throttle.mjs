@@ -10,8 +10,7 @@
 //     reading). Resume once pressure returns below the threshold, or fail with
 //     `code: 'memory-pressure-held'` if `maxWaitMs` elapses (so deferred wakes
 //     can re-queue without hanging).
-//  2. Space out consecutive non-bot launches by `staggerIntervalMs` so
-//     simultaneous multi-agent wakes cannot trigger a launch storm.
+//  2. Keep conservative spacing only when the pressure probe is unavailable.
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -183,8 +182,8 @@ export function createLaunchPressureThrottle({
       // 1. Hold while memory pressure is raised.
       await waitWhilePressureRaised()
 
-      // 2. Space out consecutive launches so simultaneous wakes do not storm.
-      if (lastLaunchAtMs !== null && staggerIntervalMs > 0) {
+      // A normal reading admits immediately, including after a pressure hold.
+      if (!lastReading.probed && lastLaunchAtMs !== null && staggerIntervalMs > 0) {
         const remainingStagger = (lastLaunchAtMs + staggerIntervalMs) - now()
         if (remainingStagger > 0) {
           staggerWaitMs = remainingStagger

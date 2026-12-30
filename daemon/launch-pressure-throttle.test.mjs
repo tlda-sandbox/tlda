@@ -107,7 +107,7 @@ test('a launch held past maxWaitMs throws memory-pressure-held naming the pressu
   )
 })
 
-test('simultaneous batch launches are spaced out by staggerIntervalMs, while bots bypass throttling', async () => {
+test('normal pressure admits consecutive launches immediately and bots bypass pressure holds', async () => {
   let clock = Date.parse('2026-12-28T05:20:00.000Z')
   const throttle = createLaunchPressureThrottle({
     probePressure: async () => parseHostMemoryPressure('1', { observedAt: new Date(clock).toISOString() }),
@@ -131,8 +131,15 @@ test('simultaneous batch launches are spaced out by staggerIntervalMs, while bot
   ])
 
   assert.equal(startedAt.length, 3)
-  assert.equal(startedAt[1].at - startedAt[0].at, 5_000, 'second launch waits full stagger interval')
-  assert.equal(startedAt[2].at - startedAt[1].at, 5_000, 'third launch waits full stagger interval')
+  assert.equal(startedAt[1].at, startedAt[0].at)
+  assert.equal(startedAt[2].at, startedAt[0].at)
+
+  const unknown = createLaunchPressureThrottle({
+    probePressure: async () => ({ probed: false }),
+    now: () => clock, sleep: async ms => { clock += ms },
+  })
+  await unknown.admit('mint')
+  assert.equal((await unknown.admit('mint')).staggerWaitMs, 5_000)
 
   // Bots bypass pressure hold and stagger even under critical pressure.
   const botThrottle = createLaunchPressureThrottle({
@@ -145,7 +152,7 @@ test('simultaneous batch launches are spaced out by staggerIntervalMs, while bot
   assert.equal(botReceipt.bypassed, 'bot')
 })
 
-test('deferred notification wakes hold under raised pressure with reason and drain staggered once clear', async () => {
+test('deferred notification wakes hold under raised pressure and drain immediately once clear', async () => {
   let clock = Date.parse('2026-12-28T05:11:00.000Z')
   let level = 2
   const logs = []
@@ -199,11 +206,11 @@ test('deferred notification wakes hold under raised pressure with reason and dra
   assert.equal(held.heldByPressure, true)
   assert.equal(deferred.size(), 2)
 
-  // Pressure returns to normal: serve drains both, staggered by 5_000ms.
+  // Both wakes see normal pressure.
   level = 1
   clock += 10_000
   const drained = await deferred.serve()
   assert.equal(drained.served, 2)
   assert.equal(deferred.size(), 0)
-  assert.equal(wokenAt[1].at - wokenAt[0].at, 5_000)
+  assert.equal(wokenAt[1].at, wokenAt[0].at)
 })
