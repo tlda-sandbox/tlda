@@ -508,6 +508,7 @@
 }
 
 .fleet-chat-shape--conversational .chat-line .katex-display {
+  max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
   padding: 6px 0;
@@ -522,8 +523,8 @@
 }
 
 /* Hide dense working-mode chrome buttons inside conversational mode (replaced by calm header) */
-.fleet-chat-shape--conversational > .fleet-panel-btns {
-  display: none;
+.fleet-chat-shape--conversational .fleet-panel-btns {
+  display: none !important;
 }
 
 /* Tiny reversible opt-in switch shown in Working mode when trial is active */
@@ -1019,7 +1020,7 @@
   }
 
   .conv-index-search-shell {
-    padding: 8px 10px 4px;
+    padding: 10px 56px 4px 10px;
   }
 
   .fleet-chat-shape--conversational .fleet-chat-input-area {

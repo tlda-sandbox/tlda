@@ -3521,8 +3521,30 @@ function FleetChatInner({
   }, [])
   void convStoreTick
   const trialEnabled = isConversationalTrialEnabled({ prefEnabled: prefTrialEnabled })
-  const primaryAgentId = sendTargets[0] || null
-  const primaryAgent = primaryAgentId ? (agentById.get(primaryAgentId) ?? null) : null
+  const primaryTargetRaw = sendTargets[0] || null
+  const primaryAgent = useMemo(() => {
+    if (!primaryTargetRaw) return null
+    return agentById.get(primaryTargetRaw)
+      ?? agents.find((a: any) => a?.id === primaryTargetRaw || a?.friendly_name === primaryTargetRaw || a?.name === primaryTargetRaw)
+      ?? null
+  }, [agentById, agents, primaryTargetRaw])
+  const primaryAgentId = primaryAgent?.id ? String(primaryAgent.id) : primaryTargetRaw
+  const activeConversationalParticipantIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const target of sendTargets) {
+      if (!target) continue
+      ids.add(target)
+      const resolved = agentById.get(target)
+        ?? agents.find((a: any) => a?.id === target || a?.friendly_name === target || a?.name === target)
+      if (resolved) {
+        if (resolved.id) ids.add(String(resolved.id))
+        if (resolved.friendly_name) ids.add(String(resolved.friendly_name))
+        if (resolved.name) ids.add(String(resolved.name))
+      }
+    }
+    if (primaryAgentId) ids.add(primaryAgentId)
+    return ids
+  }, [agentById, agents, primaryAgentId, sendTargets])
   const presentation: ChatPresentation = resolveChatPresentation({
     surface,
     trialEnabled,
@@ -3925,7 +3947,7 @@ function FleetChatInner({
     activityGroupCache.current.clear()
   }
 
-  const { chatMessages, conversationalDetails } = useMemo(() => {
+  const { chatMessages, conversationalDetails, convHasRunningTool } = useMemo(() => {
     const chatSortTimer = probe.start('chat', 'chat-sort')
     const visible = visibleChatEvents(events, viewerIsHuman)
       .filter((m: any) => {
@@ -3956,15 +3978,21 @@ function FleetChatInner({
       agents: ctxAgents,
     })
     if (!isConversational) {
-      return { chatMessages: reconciled, conversationalDetails: [] as ConversationalDetailItem[] }
+      return { chatMessages: reconciled, conversationalDetails: [] as ConversationalDetailItem[], convHasRunningTool: false }
     }
-    const activeIds = new Set<string>(sendTargets)
     const humanId = getHumanId()
-    const { primary, details } = partitionConversationalEvents(reconciled, activeIds.size > 0 ? activeIds : null, humanId)
+    const { primary, details } = partitionConversationalEvents(
+      reconciled,
+      activeConversationalParticipantIds.size > 0 ? activeConversationalParticipantIds : null,
+      humanId,
+    )
+    let hasRunningTool = false
     const mappedDetails: ConversationalDetailItem[] = details.map((ev: any, idx: number) => {
       const meta = typeof ev?.metadata === 'string' ? (() => { try { return JSON.parse(ev.metadata) } catch { /* ignore malformed metadata */ return null } })() : ev?.metadata
-      const label = String(ev?._tool || meta?.tool || ev?.type || 'step')
-      const rawText = String(ev?.text || ev?._toolArg || meta?.arg || meta?.summary || label).replace(/\s+/g, ' ').trim()
+      const status = String(ev?._toolStatus || meta?.status || '').toLowerCase()
+      if (ev?.type === 'activity' && status === 'started') hasRunningTool = true
+      const label = String(ev?._toolName || ev?._tool || meta?.tool || (ev?._isText ? 'note' : ev?.type) || 'step')
+      const rawText = String(ev?._text || ev?.text || ev?._toolArg || meta?.arg || meta?.summary || label).replace(/\s+/g, ' ').trim()
       const ts = ev?.timestamp ? new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
       return {
         key: String(ev?._dbId || ev?._tempId || `${ev?.timestamp || idx}:${idx}`),
@@ -3973,8 +4001,8 @@ function FleetChatInner({
         time: ts,
       }
     })
-    return { chatMessages: primary, conversationalDetails: mappedDetails }
-  }, [events, quietDmTraffic, chatOnlyDmTraffic, viewerIsHuman, ctxTasks, ctxAgents, isConversational, sendTargetsKey])
+    return { chatMessages: primary, conversationalDetails: mappedDetails, convHasRunningTool: hasRunningTool }
+  }, [events, quietDmTraffic, chatOnlyDmTraffic, viewerIsHuman, ctxTasks, ctxAgents, isConversational, activeConversationalParticipantIds])
   const chatMessagesRef = useRef(chatMessages)
   chatMessagesRef.current = chatMessages
 
@@ -7364,15 +7392,16 @@ function FleetChatInner({
   }, [presentation, primaryAgentId, primaryAgentLabel])
 
   const convBusyStatus = useMemo<{ isBusy: boolean; label: string | null }>(() => {
-    const relevantIds = sendTargets.length > 0 ? new Set(sendTargets) : null
+    const relevantIds = activeConversationalParticipantIds.size > 0 ? activeConversationalParticipantIds : null
     for (const [id] of thinkingAgents) {
       if (!relevantIds || relevantIds.has(id)) return { isBusy: true, label: 'Thinking…' }
     }
     for (const [id] of compactingAgents) {
       if (!relevantIds || relevantIds.has(id)) return { isBusy: true, label: 'Compacting context…' }
     }
+    if (convHasRunningTool) return { isBusy: true, label: 'Working…' }
     return { isBusy: false, label: null }
-  }, [thinkingAgents, compactingAgents, sendTargets])
+  }, [thinkingAgents, compactingAgents, activeConversationalParticipantIds, convHasRunningTool])
 
   const toggleComposerClear = () => {
     const ta = inputRef.current as HTMLTextAreaElement | null
