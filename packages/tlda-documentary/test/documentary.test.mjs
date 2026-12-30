@@ -46,7 +46,7 @@ test('schema rejects forbidden raw logs, private paths, tailnet hosts, and missi
     raw => { raw.conversation[0].text = 'Check https://tlda.example.ts.net/?project=secret' },
     raw => { raw.builds[0].assetSrc = '../outside.svg' },
     raw => { raw.builds[2].unknownReason = null },
-    raw => { raw.cameras[2].unknownReason = '' },
+    raw => { raw.cameras.find(c => c.status === 'unknown').unknownReason = '' },
     raw => { raw.sidePaths[0].externalLink = 'http://localhost:5176/secret' },
   ]
   for (const mutate of cases) {
@@ -84,11 +84,13 @@ test('timeline resolves deliberate build/render lag, omitted interval, pauseBefo
   assert.equal(sLag.buildLag?.active, true)
   assert.equal(sLag.buildLag?.rendersAtSec, 72)
 
-  // At t=72: render completes -> v2 visible, lag clears
+  // At t=72: render completes -> v2 visible, lag clears, camera reflects v2
   const sRendered = resolveStateAt(manifest, 72)
   assert.equal(sRendered.savedSource.id, 'rev-v2')
   assert.equal(sRendered.visibleBuild.id, 'build-v2')
   assert.equal(sRendered.buildLag, null)
+  assert.equal(sRendered.camera.id, 'cam-v2')
+  assert.doesNotMatch(sRendered.camera.regionLabel, /v1/i)
 
   // At t=100: explicit archival unknowns preserved honestly
   const sUnknown = resolveStateAt(manifest, 100)

@@ -303,6 +303,14 @@
       "regionLabel": "Comparing saved v2 source against visible v1 build"
     },
     {
+      "id": "cam-v2",
+      "tSec": 72,
+      "status": "recorded",
+      "unknownReason": null,
+      "focusPane": "split",
+      "regionLabel": "Page 1 · Tightened Martingale Version (v2)"
+    },
+    {
       "id": "cam-unknown",
       "tSec": 96,
       "status": "unknown",

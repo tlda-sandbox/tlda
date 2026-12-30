@@ -94,6 +94,17 @@ async function boot() {
   }
 
   // Initial URL deep link state
+  function anchorFromDecoded(decoded) {
+    const cue = decoded.cueId
+      ? manifest.cues.find(c => c.id === decoded.cueId)
+      : resolveStateAt(manifest, decoded.tSec).cue
+    return {
+      tSec: decoded.sidePathId ? (cue?.tSec ?? decoded.tSec) : decoded.tSec,
+      cueId: cue?.id || decoded.cueId || manifest.cues[0]?.id || null,
+      focusPane: decoded.focusPane || cue?.focusPane || 'split',
+    }
+  }
+
   const initialLoc = decodeMomentLocation(manifest, {
     hash: window.location.hash,
     search: window.location.search,
@@ -109,11 +120,7 @@ async function boot() {
     pendingPauseCueId: null,
     clearedPauseCues: new Set(),
     // Guided anchor captures exact guided moment/view before any scrub, transcript jump, or side path
-    guidedAnchor: {
-      tSec: initialLoc.sidePathId ? (manifest.cues.find(c => c.id === initialLoc.cueId)?.tSec ?? initialLoc.tSec) : initialLoc.tSec,
-      cueId: initialLoc.cueId || manifest.cues[0]?.id || null,
-      focusPane: initialLoc.focusPane || 'split',
-    },
+    guidedAnchor: anchorFromDecoded(initialLoc),
     offGuidedTrack: Boolean(initialLoc.sidePathId),
     userScrolledConversation: false,
     lastRenderedMsgCount: -1,
@@ -156,7 +163,7 @@ async function boot() {
       </div>
     </section>
 
-    <div class="doc-workspace-wrap">
+    <div class="doc-workspace-wrap" id="doc-workspace-wrap" data-sidepath-open="false">
       <div class="doc-workspace" id="doc-workspace" data-focus-pane="split">
         <section class="doc-pane doc-pane--conversation" id="pane-conversation" aria-label="Contemporaneous conversation">
           <header class="doc-pane-header">
@@ -252,6 +259,7 @@ async function boot() {
     pauseGatePrompt: document.getElementById('pause-gate-prompt'),
     pauseContinueBtn: document.getElementById('btn-pause-continue'),
     sidepathBar: document.getElementById('sidepath-bar'),
+    workspaceWrap: document.getElementById('doc-workspace-wrap'),
     workspace: document.getElementById('doc-workspace'),
     convSub: document.getElementById('conv-sub'),
     convList: document.getElementById('conv-list'),
@@ -421,9 +429,11 @@ async function boot() {
     const sp = appState.activeSidePathId ? sidePathMap.get(appState.activeSidePathId) : null
     if (!sp) {
       els.spDrawer.hidden = true
+      if (els.workspaceWrap) els.workspaceWrap.dataset.sidepathOpen = 'false'
       return
     }
     els.spDrawer.hidden = false
+    if (els.workspaceWrap) els.workspaceWrap.dataset.sidepathOpen = 'true'
     els.spKicker.textContent = `${sideKindLabel(sp.kind)}${sp.historicalLabel ? ` · ${sp.historicalLabel}` : ''}`
     els.spTitle.textContent = sp.title
 
@@ -984,6 +994,10 @@ async function boot() {
     appState.focusPane = decoded.focusPane || 'split'
     appState.activeSidePathId = decoded.sidePathId || null
     appState.pendingPauseCueId = null
+    appState.guidedAnchor = anchorFromDecoded(decoded)
+    appState.offGuidedTrack = Boolean(decoded.sidePathId)
+    appState.userScrolledConversation = false
+    if (audioEl) audioEl.currentTime = appState.tSec
     render()
   })
 
