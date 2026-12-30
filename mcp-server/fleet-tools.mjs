@@ -2163,7 +2163,11 @@ async function capturePaneText(agent, lines = 200, { timeoutMs = null } = {}) {
 // ---- Server reference (set by initFleet) ----
 let server = null;
 
-export const TLDA_INSTRUCTIONS = 'Fleet messages arrive as <channel source="tlda"> tags. When you see one, call inbox() to get full context and respond via chat().';
+// The AGY cloud CLI closes its MCP connection after each command.
+const agyCloudCli = process.env.FLEET_HARNESS === 'agy' && !!process.env.TLDA_CLOUD_MACHINE;
+const agyInboxGuidance = 'During a work turn, run `tlda-fleet call inbox` at the start, between steps and before finishing. Read updated task briefs. This command exits after each reply, so it cannot display later notifications.';
+export const TLDA_INSTRUCTIONS = agyCloudCli ? agyInboxGuidance
+  : 'Fleet messages arrive as <channel source="tlda"> tags. When you see one, call inbox() to get full context and respond via chat().';
 
 const ENV_SCHEMA = {
   type: 'string',
@@ -2611,7 +2615,8 @@ export function getFleetTools() {
     {
       name: 'timer',
       mutates: 'yes',
-      description: 'Set a non-blocking timer. Returns immediately — you get a 📬 notification when it fires. Use instead of `sleep X && ...` in bash.',
+      description: agyCloudCli ? 'Set a non-blocking timer. Its message appears in the recipient’s inbox when it fires.'
+        : 'Set a non-blocking timer. Returns immediately — you get a 📬 notification when it fires. Use instead of `sleep X && ...` in bash.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -4078,8 +4083,10 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       `Your name: "${friendly}" — other agents and the user know you by this name.`,
       ...(returnNotice ? ['', returnNotice] : []),
       '',
-      'After login: call inbox() to check for a task. If nothing, just keep working — you\'ll see 📬 when a task or message arrives.',
-      'When you see 📬 as input, call inbox() — it means you have a new task or message.',
+      ...(agyCloudCli ? [agyInboxGuidance] : [
+        'After login: call inbox() to check for a task. If nothing, just keep working — you\'ll see 📬 when a task or message arrives.',
+        'When you see 📬 as input, call inbox() — it means you have a new task or message.',
+      ]),
       'Chat formatting: dashboard renders markdown (**bold**, `code`, lists, headers) and LaTeX ($inline$, $$display$$). Use them in chat() messages.',
     ].join('\n');
     return { content: [{ type: 'text', text: msg }] };
@@ -5209,7 +5216,8 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
             ? `Report accepted; task remains open: the close request was not accepted.`
           : `Report accepted for task: ${taskDescription}.`;
       msg += lintAdvisory;
-      if (closeCompleted) msg += '\n\nKeep working or use timer() — you\'ll see 📬 when the next task arrives.';
+      if (closeCompleted) msg += agyCloudCli ? '\n\nRun `tlda-fleet call inbox` to check for other work.'
+        : '\n\nKeep working or use timer() — you\'ll see 📬 when the next task arrives.';
       return { content: [{ type: 'text', text: msg }] };
   }
 
