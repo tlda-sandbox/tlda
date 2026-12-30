@@ -211,14 +211,15 @@ function TexOutlineView({ initial, ref, onClose }: {
     let lastCameraKey = ''
     let attached = false
 
-    const pageShapeCountOf = (ed: { getCurrentPageShapes?: () => Array<{ type?: string }> }) =>
-      (ed.getCurrentPageShapes?.() || []).filter(s => s?.type === 'svg-page' || s?.type === 'html-page').length
-
-    const attach = (mainEditor: {
-      getCurrentPageShapes?: () => Array<{ type?: string }>
+    type OutlineCanvasEditor = {
+      getCurrentPageShapes?: () => Array<{ id: string; type?: string; props?: { source?: string; url?: string } }>
       getCamera?: () => { x: number; y: number; z: number }
       store?: { listen?: (cb: () => void) => () => void }
-    }) => {
+    }
+    const pageShapeCountOf = (ed: OutlineCanvasEditor) =>
+      (ed.getCurrentPageShapes?.() || []).filter(s => s?.type === 'svg-page' || s?.type === 'html-page').length
+
+    const attach = (mainEditor: OutlineCanvasEditor) => {
       attached = true
       void (jumpModuleRef.current ? Promise.resolve(jumpModuleRef.current) : import('./shapes/FleetSourceEditorShape'))
         .then(async mod => {
@@ -280,13 +281,7 @@ function TexOutlineView({ initial, ref, onClose }: {
     const probeEditor = () => {
       if (cancelled || attached) return
       const mainEditor = typeof window !== 'undefined'
-        ? (window as Window & {
-          __tldraw_editor__?: {
-            getCurrentPageShapes?: () => Array<{ type?: string }>
-            getCamera?: () => { x: number; y: number; z: number }
-            store?: { listen?: (cb: () => void) => () => void }
-          }
-        }).__tldraw_editor__
+        ? (window as Window & { __tldraw_editor__?: OutlineCanvasEditor }).__tldraw_editor__
         : undefined
       if (mainEditor) {
         attach(mainEditor)
