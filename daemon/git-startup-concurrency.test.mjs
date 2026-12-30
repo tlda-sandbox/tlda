@@ -82,6 +82,90 @@ test('startup settles a checkout that changed since its last proposal, and skips
   assert.deepEqual(settled, ['dirty'])
 })
 
+test('a checkout save settles during an unrelated interactive operation at startup', async t => {
+  const held = Promise.withResolvers()
+  const registered = Promise.withResolvers()
+  const settled = Promise.withResolvers()
+  const recoveries = []
+  const { root, manager } = await startupScenario(t, {
+    watch: (_dir, callback) => {
+      registered.resolve(callback)
+      return Object.assign(new EventEmitter(), { close() {} })
+    },
+    createProjectSync: ({ project }) => ({
+      ...projectSync(async () => recoveries.push(project)),
+      settledAtLastProposal: async () => true,
+      editClusterSettled: async () => {
+        settled.resolve(project)
+        return { ok: true, status: 'SubmittedToBuildQueue' }
+      },
+    }),
+  })
+  manager.bindSource('paper', path.join(root, 'paper'))
+  const interactive = manager.runInteractive(['other'], () => held.promise)
+  const syncing = manager.sync()
+  try {
+    const watch = await Promise.race([registered.promise, delay(1500, null)])
+    assert.ok(watch, 'an unrelated interactive operation must not delay the paper watcher')
+    const savedAt = performance.now()
+    watch('change', 'main.md')
+    assert.equal(await Promise.race([settled.promise, delay(1500, null)]), 'paper')
+    t.diagnostic(`Watch event to settle with interactive operation held: ${Math.round(performance.now() - savedAt)}ms`)
+    assert.deepEqual(recoveries, [], 'network recovery still yields to the interactive operation')
+  } finally {
+    held.resolve()
+    await Promise.all([syncing, interactive])
+  }
+})
+
+test('a viewed checkout settles an edit ahead of the startup registration backlog', async t => {
+  const held = Promise.withResolvers()
+  const settled = Promise.withResolvers()
+  const preparing = []
+  const recoveries = []
+  const warnings = []
+  let viewed = false
+  let edited = false
+  const { root, manager } = await startupScenario(t, {
+    recoverySweepMs: 250,
+    fetchViewing: async () => viewed ? { browser: { doc: 'paper', updatedAt: Date.now() } } : {},
+    log: { info() {}, warn(message) { warnings.push(message) }, error(message) { warnings.push(message) } },
+    createProjectSync: ({ project }) => ({
+      ...projectSync(async () => recoveries.push(project)),
+      watchedMembers: async () => {
+        preparing.push(project)
+        if (project !== 'paper') await held.promise
+        return ['main.md']
+      },
+      settledAtLastProposal: async () => true,
+      dirtyTrackedMembers: async () => project === 'paper' && edited ? ['main.md'] : [],
+      editClusterSettled: async () => {
+        assert.equal(project, 'paper')
+        edited = false
+        settled.resolve(project)
+        return { ok: true, status: 'SubmittedToBuildQueue' }
+      },
+    }),
+  })
+  for (const project of ['first', 'second', 'paper']) manager.bindSource(project, path.join(root, project))
+  const syncing = manager.sync()
+  try {
+    const deadline = Date.now() + 1500
+    while (preparing.length < 2 && Date.now() < deadline) await delay(10)
+    assert.equal(preparing.length, 2, 'both cold preparation slots are occupied')
+    viewed = true
+    const savedAt = performance.now()
+    edited = true
+    assert.equal(await Promise.race([settled.promise, delay(4000, null)]), 'paper',
+      `Preparations: ${preparing.join(', ')}. Recovery warnings: ${warnings.join('; ')}`)
+    t.diagnostic(`Viewed edit to settle with both cold slots held: ${Math.round(performance.now() - savedAt)}ms`)
+    assert.deepEqual(recoveries, [], 'the saved edit overtakes the network recovery phase')
+  } finally {
+    held.resolve()
+    await syncing
+  }
+})
+
 test('every local watcher and its member filter are ready before both recovery slots stall', async t => {
   let release
   const stalled = new Promise(resolve => { release = resolve })

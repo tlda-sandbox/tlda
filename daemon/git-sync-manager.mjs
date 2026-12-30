@@ -301,11 +301,12 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   function assertCurrentStart(item, reservation) {
     if (closed || starts.get(item.project) !== reservation || !bindingIsCurrent(item)) throw cancelledStart(item.project)
   }
-  function gitLimiter() {
+  function gitLimiter({ pauseForInteractive = true } = {}) {
     const waiters = []
     let active = 0
+    const paused = () => pauseForInteractive && activeInteractive > 0 && !closed
     const drain = () => {
-      while (active < GIT_CONCURRENCY && (activeInteractive === 0 || closed)) {
+      while (active < GIT_CONCURRENCY && !paused()) {
         const next = waiters.shift()
         if (!next) break
         active++
@@ -318,7 +319,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
         // stalled startup recoveries on unrelated projects cannot block them.
         if (priority === 'interactive') return fn()
         let counted = false
-        if (active >= GIT_CONCURRENCY || (activeInteractive > 0 && !closed)) {
+        if (active >= GIT_CONCURRENCY || paused()) {
           counted = await new Promise(resolve => {
             const entry = {
               settled: false,
@@ -351,7 +352,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   }
   // Local preparation cannot borrow a slot held by network recovery. A later
   // welcome can add bindings while every recovery operation is waiting.
-  const startupLimiter = gitLimiter()
+  // A network-bound RPC must not keep unrelated checkouts unwatched.
+  const startupLimiter = gitLimiter({ pauseForInteractive: false })
   const withStartupSlot = (run, options) => startupLimiter.run(run, options)
   // Startup recovery and head changes share the other.
   const gitSlotLimiter = gitLimiter()
@@ -489,8 +491,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   // information — the failure is already on record and the backoff below is
   // already suppressing the retry — so logging it again is how one broken
   // binding produced thousands of identical sweep lines.
-  async function noteRecoveryProbeFailure(runtime, error) {
-    const { project, sourceDir } = runtime.item
+  async function noteRecoveryProbeFailure({ project, sourceDir }, error, reportSyncRefusal) {
     const observedAt = new Date().toISOString()
     const message = error?.message || String(error)
     const signature = `broken-binding\n${sourceDir}\n${message}`
@@ -515,7 +516,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       // makes, so the failure is said where a person is instead of only in
       // this log. The reason is unique per observation (it carries the time),
       // so this never dedups against an earlier report.
-      await runtime.reportSyncRefusal({
+      await reportSyncRefusal({
         status: 'broken-binding',
         reason: describeRecoveryProbeFailure({ project, sourceDir, error, observedAt }),
       })
@@ -554,27 +555,37 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       const now = Date.now()
       for (const project of viewed) {
         if (activeInteractive > 0) break
-        const runtime = runtimes.get(project)
-        if (!runtime || runtime.item.remote || runtime.settleInFlight) continue
+        let runtime = runtimes.get(project)
+        const item = runtime?.item || record(project)
+        if (!item || item.sourceOwner || item.remote || runtime?.settleInFlight || runtime?.cluster.state().open) continue
+        if (!runtime && typeof ownsSourceDir === 'function' && !ownsSourceDir(item.sourceDir)) continue
         const failure = recoveryProbeFailures.get(project)
         if (failure && now < failure.nextProbeAt) continue
         let dirty
         try {
+          if (!runtime) {
+            // Reuse interactive preparation for a viewed checkout whose watcher is still queued.
+            const metadata = [...activeSyncs].findLast(sync => sync.projects.has(project))?.projects.get(project)
+            runtime = await prepareBinding(item, metadata, { deferRemotePoll: true, interactive: true })
+          }
+          if (!runtimeIsActive(runtime) || closed || runtime.settleInFlight || runtime.cluster.state().open) continue
           swept += 1
           dirty = await runtime.sync.dirtyTrackedMembers()
         } catch (error) {
           // The executor closes before the manager during daemon shutdown.
           // Its rejected read says nothing about the checkout's health.
-          if (!runtimeIsActive(runtime) || closed
+          if (closed || (runtime && !runtimeIsActive(runtime)) || error?.code === 'ERR_SOURCE_START_CANCELLED'
             || (error?.code === 'ERR_DAEMON_GIT_EXECUTOR_UNAVAILABLE' && error.reason === 'closed')) continue
-          await noteRecoveryProbeFailure(runtime, error)
+          const report = runtime?.reportSyncRefusal
+            || (result => onSyncRefused({ project, sourceDir: item.sourceDir, ...result }))
+          await noteRecoveryProbeFailure(runtime?.item || item, error, report)
           continue
         }
         if (!runtimeIsActive(runtime) || closed) continue
         await clearRecoveryProbeFailure(runtime)
         // Recheck after the git-status await: a watch settle may have started
         // while it was in flight, and noting now would duplicate its submit.
-        if (runtime.settleInFlight) continue
+        if (runtime.settleInFlight || runtime.cluster.state().open) continue
         if (dirty.length) runtime.cluster.note(path.join(runtime.item.sourceDir, dirty[0]), 'recovery')
       }
     } catch (error) {
@@ -1659,17 +1670,34 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     }
   }
 
+  function prepareBinding(item, project, options) {
+    if (closed || !bindingIsCurrent(item)) throw cancelledStart(item.project)
+    // Native room trees contain accepted source plus browser additions;
+    // discover their documents from that tree. Restoring the server's old
+    // root list here filters a newly created document out of its own save.
+    // The server's record of a machine checkout's documents is the authority. A
+    // binding whose roots differ (written by an older `project add`, or by
+    // hand) takes the server's list, so the daemon cannot keep syncing a
+    // document the server no longer has or miss one it does.
+    const serverRoots = rootPaths(project?.documentRoots)
+    if (!preserveAcceptedBuildTree && serverRoots.length && !samePaths(serverRoots, rootPaths(item.documentRoots))) {
+      log.info?.(`${item.project}: document roots follow the server's record: ${serverRoots.join(', ')} (the binding had ${rootPaths(item.documentRoots).join(', ') || 'none'})`)
+      bindSource(item.project, item.sourceDir, { documentRoots: project.documentRoots })
+      item = record(item.project)
+    }
+    return start(item, { prepareOnly: true, ...options })
+  }
+
   async function sync(projects = [], options = {}) {
     return operationContext.run(BACKGROUND_CONTEXT, async () => {
-      const progress = { opened: 0, checked: 0, total: 0 }
+      const progress = { opened: 0, checked: 0, total: 0, projects: new Map(projects.map(project => [project.name, project])) }
       activeSyncs.add(progress)
-      try { return await syncBindings(projects, options, progress) } finally { activeSyncs.delete(progress); syncedOnce = true }
+      try { return await syncBindings(options, progress) } finally { activeSyncs.delete(progress); syncedOnce = true }
     })
   }
 
-  async function syncBindings(projects, { prepareOnly = false }, progress) {
+  async function syncBindings({ prepareOnly = false }, progress) {
     const startedAt = Date.now()
-    const byName = new Map(projects.map(project => [project.name, project]))
     const failures = []
     // Worlds ownership still gates: a checkout mapped to another environment
     // is that daemon's, not ours. What no longer gates is presence in the
@@ -1685,33 +1713,17 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     // Recovery may wait on a remote push. Do not leave every later binding
     // unwatched behind it, or launch one Git recovery per binding at once.
     async function startNext() {
-      while (next < items.length) {
-        await yieldToInteractive()
-        if (closed || next >= items.length) break
+      while (!closed && next < items.length) {
         const item = items[next++]
-        const project = byName.get(item.project)
+        const project = progress.projects.get(item.project)
         // The burst path (headChanged) already starts from the bindings file with
         // no server-membership check; sync() does the same now. Server metadata
         // only enriches: a binding without it starts from its local record.
         if (!project) {
           log.warn(`${item.project}: no server metadata in the project list — starting from the local binding`)
         }
-        // Native room trees contain accepted source plus browser additions;
-        // discover their documents from that tree. Restoring the server's old
-        // root list here filters a newly created document out of its own save.
-        // The server's record of a machine checkout's documents is the authority. A
-        // binding whose roots differ (written by an older `project add`, or by
-        // hand) takes the server's list, so the daemon cannot keep syncing a
-        // document the server no longer has or miss one it does.
-        let current = item
-        const serverRoots = rootPaths(project?.documentRoots)
         try {
-          if (!preserveAcceptedBuildTree && serverRoots.length && !samePaths(serverRoots, rootPaths(item.documentRoots))) {
-            log.info?.(`${item.project}: document roots follow the server's record: ${serverRoots.join(', ')} (the binding had ${rootPaths(item.documentRoots).join(', ') || 'none'})`)
-            bindSource(item.project, item.sourceDir, { documentRoots: project.documentRoots })
-            current = { ...item, documentRoots: project.documentRoots }
-          }
-          prepared.push(await start(current, { prepareOnly: true, deferRemotePoll: !prepareOnly, interactive: false }))
+          prepared.push(await prepareBinding(item, project, { deferRemotePoll: !prepareOnly, interactive: false }))
         } catch (error) {
           if (error.code === 'ERR_SOURCE_START_CANCELLED') continue
           // Nobody is losing a save, so it is the log's to say.
