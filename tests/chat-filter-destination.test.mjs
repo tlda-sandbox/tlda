@@ -59,7 +59,7 @@ test('standalone chips follow the command target while replies and task choices 
     }
     runInNewContext(code, scope)
     const { suggestionsPending, ctxRelevantAgentIds } = scope.exports
-    scope.ThinkingStatus({ ...status, suggestions: suggestionsPending, ctx: { agentLabel: id => id, agentPrettyName: id => id } })
+    scope.ThinkingStatus({ ...status, suggestions: suggestionsPending, ctx: { getAgents: () => agents, agentLabel: id => id, agentPrettyName: id => id } })
     return { ids: Array.from(suggestionsPending, s => s.id), rows, targets, picks, ctxRelevantAgentIds }
   }
   const dm = id => chat(buildFleetDmFilter('reader', id))
@@ -81,6 +81,47 @@ test('standalone chips follow the command target while replies and task choices 
   assert.deepEqual(sent, [['beta', 'handoff'], ['author', 'handoff']])
   assert.deepEqual(cleared, [['todd', '::actions'], ['author', '::actions']])
   assert.deepEqual(answered, [['task', 0]])
+})
+
+test('a named suggestion and live status share one agent row, while distinct IDs stay separate', () => {
+  const code = extract('../src/shapes/FleetChatShape.tsx',
+    'suggestionOwnerId', 'suggestionTargetId', 'groupKeyOf', 'suggestionDisplayGroup', 'groupChips',
+    'suggestionsPending', 'ThinkingStatus')
+  const alpha = { id: 'fleet:a', friendly_name: 'alpha' }
+  const beta = { id: 'fleet:b', friendly_name: 'beta', parent_agent_id: alpha.id }
+  const retired = { id: 'fleet:old', friendly_name: 'alpha', dead: true }
+  const agents = [retired, alpha, beta]
+  const action = { id: 'offer', from: 'alpha', label: 'continue', command: 'go' }
+  function render(dnfFilter, ids, suggestionsAll) {
+    const names = [], chips = []
+    const scope = {
+      exports: {}, dnfFilter, agents, suggestionsAll, matchesFleetFilter,
+      EMPTY_SUGGESTIONS: [], getHumanId: () => 'reader', getHumanName: () => 'reader',
+      useMemo: fn => fn(), useEffect() {}, PrettyName: 'name', ContextBadge: 'badge',
+      ElapsedTime: 'elapsed', SuggestionGroup: 'group',
+      React: { createElement(type, props) {
+        if (type === 'name') names.push(props.prettyName)
+        if (type === 'group') chips.push(Array.from(props.chips))
+      } },
+    }
+    runInNewContext(code, scope)
+    scope.ThinkingStatus({
+      thinkingAgents: new Map(agents.map(a => [a.id, 123])),
+      compactingAgents: new Map([[alpha.id, 124]]), hibernatingAgents: new Set([alpha.id]),
+      statusTargetIds: new Set(ids), contextPercent: new Map(), suggestions: scope.exports.suggestionsPending,
+      ctx: { getAgents: () => agents, agentPrettyName: () => null, agentLabel: id => id,
+        agentFullName: id => agents.find(a => a.id === id)?.friendly_name ?? id },
+    })
+    return { names, chips }
+  }
+  const dm = buildFleetDmFilter('reader', 'alpha')
+  assert.deepEqual(render(dm, [alpha.id], []), { names: ['alpha'], chips: [] })
+  assert.deepEqual(render(dm, [alpha.id], [action]), { names: ['alpha'], chips: [[action]] })
+  const named = { ...action, targetId: alpha.id, group: 'actions' }
+  const byId = { ...named, id: 'another', from: alpha.id }
+  assert.deepEqual(render(dm, [alpha.id], [named, byId]), { names: ['alpha'], chips: [[named], [byId]] })
+  const both = [...dm, ...buildFleetDmFilter('reader', 'beta')]
+  assert.deepEqual(render(both, [alpha.id, beta.id], [action]), { names: ['alpha', 'beta'], chips: [[action]] })
 })
 
 // Five zones tile the x500 y600 w300 h400 frame (same frame as

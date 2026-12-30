@@ -1712,13 +1712,17 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
   const suggestionsByAgent = useMemo(() => {
     const m = new Map<string, Suggestion[]>()
     for (const s of suggestions) {
-      const key = suggestionOwnerId(s)
-      if (!key) continue
+      const owner = suggestionOwnerId(s)
+      if (!owner) continue
+      // Standalone suggestions can be posted under a friendly name. Join
+      // that name to its live holder's status without rewriting the action.
+      const key = owner.startsWith('fleet:') ? owner
+        : ctx.getAgents().find((a: any) => !a.dead && a.friendly_name === owner)?.id ?? owner
       if (!m.has(key)) m.set(key, [])
       m.get(key)!.push(s)
     }
     return m
-  }, [suggestions])
+  }, [suggestions, ctx])
   const rowAgentIds = useMemo(() => {
     const ids = new Set<string>(statusAgents.keys())
     for (const k of suggestionsByAgent.keys()) ids.add(k)
@@ -1860,8 +1864,9 @@ function suggestionTargetId(s: Suggestion): string {
   return s.targetId || suggestionOwnerId(s)
 }
 function suggestionDisplayGroup(s: Suggestion): string {
-  // Each tooltip names one destination. Clearing still uses the author's original group.
-  return `${groupKeyOf(s)}::${suggestionTargetId(s)}`
+  // A row can contain actions posted under both a name and an ID. Each
+  // tooltip has one destination and each dismissal clears one original owner.
+  return `${groupKeyOf(s)}::${suggestionTargetId(s)}::${suggestionOwnerId(s)}`
 }
 function groupChips(chips: Suggestion[]): Map<string, Suggestion[]> {
   const m = new Map<string, Suggestion[]>()
@@ -2061,6 +2066,7 @@ function agentRenderSignature(agent: any) {
   return [
     agent.id,
     agent.friendly_name,
+    !!agent.dead,
     agent.name,
     !!agent.human,
     agent.metadata?.inPlanMode,
@@ -3790,7 +3796,7 @@ function FleetChatInner({
     const deduped = filtered.filter(n => {
       // Key on target too: the same label (e.g. "hand off") can be pending for
       // multiple agents at once, and each must stay clickable against its own target.
-      const key = n.taskId ? n.id : `${suggestionDisplayGroup(n)}::${suggestionOwnerId(n)}::${n.label}`
+      const key = n.taskId ? n.id : `${suggestionDisplayGroup(n)}::${n.label}`
       if (seen.has(key)) return false
       seen.add(key)
       return true
