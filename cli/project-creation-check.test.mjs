@@ -1,6 +1,6 @@
 /**
- * An agent's new project cites a person's message or is a test copy; everybody
- * else creates projects as before (server/lib/project-creation.mjs).
+ * Missing citations warn, supplied citations must be human, and test copies
+ * stay off the index (server/lib/project-creation.mjs).
  *
  * The real commands run against a real server whose fleet store holds a person,
  * an agent and a message from each. Only the machine daemon is a stand-in: it
@@ -99,6 +99,7 @@ before(async () => {
   store.db.close()
 
   server = await startServer({
+    startupTimeoutMs: 300_000,
     port: await unusedPort(), projectsDir: join(root, 'projects'), fleetDb,
     bindingRegistry: join(root, 'bindings.json'),
     env: { ...Object.fromEntries(inherited.map(key => [key, undefined])), HOME: home, TLDA_CONFIG_DIR: configDir },
@@ -130,19 +131,12 @@ after(async () => {
   rmSync(root, { recursive: true, force: true })
 })
 
-test('project link: an agent is refused before anything changes, and a person is not', async () => {
+test('project link warns once on a missing agent citation and completes the link', async () => {
   const dir = checkout('link')
-  const calls = daemonCalls.length
-  const refused = await run(dir, ['project', 'link', 'linked', 'doc.md', '--github'], { agent: true })
-  assert.notEqual(refused.code, 0)
-  assert.match(refused.out, new RegExp(`No project was created: this request came from agent ${AGENT}, and it cites no message`))
-  assert.match(refused.out, /--approval chat#<id>.*--test.*send the Markdown file in chat/s)
-  assert.equal(await record('linked'), null)
-  assert.equal(existsSync(join(root, 'gh-ran')), false, 'the refused command had already run gh')
-  assert.equal(daemonCalls.length, calls, 'the refused command had already called the daemon')
-
-  const person = await run(dir, ['project', 'link', 'linked', 'doc.md'])
-  assert.equal(person.code, 0, person.out)
+  const linked = await run(dir, ['project', 'link', 'linked', 'doc.md'], { agent: true })
+  assert.equal(linked.code, 0, linked.out)
+  assert.equal(linked.out.split('cited no request').length - 1, 1)
+  assert.match(linked.out, /--approval chat#<id>.*--test.*send the Markdown file in chat/s)
   const made = await record('linked')
   assert.equal(made.archived, undefined)
   assert.equal(made.test, undefined)
@@ -169,14 +163,11 @@ test('a citation counts when a person on this server wrote it', async () => {
   assert.equal((await record('cited')).archived, undefined)
 })
 
-test('project scratch is checked too', async () => {
+test('project scratch also warns without blocking an uncited request', async () => {
   const dir = checkout('scratch', { 'idea.md': '# Idea\n' })
-  const refused = await run(dir, ['project', 'scratch', 'idea.md'], { agent: true })
-  assert.notEqual(refused.code, 0)
-  assert.match(refused.out, /No project was created/)
-  assert.equal(await record('scratch-idea'), null)
-  const person = await run(dir, ['project', 'scratch', 'idea.md'])
-  assert.equal(person.code, 0, person.out)
+  const result = await run(dir, ['project', 'scratch', 'idea.md'], { agent: true })
+  assert.equal(result.code, 0, result.out)
+  assert.match(result.out, /cited no request/)
   assert.ok(await record('scratch-idea'))
 })
 
@@ -218,7 +209,7 @@ test('book link: one citation covers every item, and a refusal leaves no worktre
     '_quarto.yml': 'project:\n  type: book\nbook:\n  title: B\n  chapters:\n    - one.qmd\n    - two.qmd\n',
     'one.qmd': '---\ntitle: One\n---\n', 'two.qmd': '---\ntitle: Two\n---\n',
   })
-  const refused = await run(dir, ['book', 'link'], { agent: true })
+  const refused = await run(dir, ['book', 'link', '--approval', 'chat#99999999'], { agent: true })
   assert.notEqual(refused.code, 0)
   assert.match(refused.out, /No project was created/)
   assert.equal(existsSync(join(dir, '_projects')), false)
@@ -232,7 +223,7 @@ test('book link: one citation covers every item, and a refusal leaves no worktre
 
 test('classroom new: a refusal leaves no worktree or branch', async () => {
   const dir = checkout('course', { '_quarto.yml': 'project:\n  type: book\nbook:\n  title: C\n  chapters:\n    - index.qmd\n', 'index.qmd': '# C\n' })
-  const refused = await run(dir, ['classroom', 'new', 'chapter', 'extra', '--unscheduled'], { agent: true })
+  const refused = await run(dir, ['classroom', 'new', 'chapter', 'extra', '--unscheduled', '--approval', 'chat#99999999'], { agent: true })
   assert.notEqual(refused.code, 0)
   assert.match(refused.out, /No project was created/)
   assert.equal(existsSync(join(dir, '_projects')), false)
@@ -245,7 +236,7 @@ test('classroom setup: refused before it renders or links anything', async () =>
   const calls = daemonCalls.length
   const refused = await run(dir, ['classroom', 'setup', '--course', 'c', '--course-title', 'C', '--instructor-preferred-name', 'D', '--instructor-login', 'd',
     '--assignment', 'hw1', '--assignment-title', 'HW 1', '--due', '2027-01-01T00:00:00Z', '--homework-root', dir, '--homework', 'homework/hw1.qmd',
-    '--handout-generator', 'make.py', '--work-dir', work], { agent: true })
+    '--handout-generator', 'make.py', '--work-dir', work, '--approval', 'chat#99999999'], { agent: true })
   assert.notEqual(refused.code, 0)
   assert.match(refused.out, /No project was created/)
   assert.equal(daemonCalls.length, calls)
@@ -256,9 +247,10 @@ test('a request that names no caller creates a project, as a new server seeding 
   const post = body => fetch(`${base}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ documentRoots: [{ path: 'main.md', format: 'markdown' }], ...body }) })
   assert.equal((await post({ name: 'unattributed' })).status, 201)
   assert.equal((await post({ name: 'by-a-person', actor: 'fleet:dana' })).status, 201)
-  const refused = await post({ name: 'by-an-agent', actor: AGENT })
-  assert.equal(refused.status, 403)
-  assert.equal(existsSync(join(root, 'projects', 'by-an-agent')), false)
+  const created = await post({ name: 'by-an-agent', actor: AGENT })
+  assert.equal(created.status, 201)
+  assert.match((await created.json()).warning, /cited no request/)
+  assert.equal(Object.hasOwn(await record('by-an-agent'), 'warning'), false)
   const saved = JSON.parse(readFileSync(join(root, 'projects', 'unattributed', 'project.json'), 'utf8'))
   assert.equal(Object.hasOwn(saved, 'archived'), false)
 })

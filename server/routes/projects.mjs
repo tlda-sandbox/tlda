@@ -111,7 +111,7 @@ import { createProjectPartRecord, isSourcePart } from '../../shared/project-part
 import { sourcePartOutputFile, sourcePartsIndex } from '../lib/source-parts-index.mjs'
 import { CopyLiveRoomError, copyLiveRoomSnapshot } from '../lib/copy-live-room.mjs'
 import { CopySubmissionTreeError, copySubmissionTree } from '../lib/copy-submission-tree.mjs'
-import { projectCreationRefusal } from '../lib/project-creation.mjs'
+import { projectCreationCheck } from '../lib/project-creation.mjs'
 import { readDocumentSummaries, readOriginManifestFrom } from '../lib/root-manifests.mjs'
 
 const router = Router()
@@ -598,9 +598,9 @@ function isDevbotHealthProbe(body) {
 // command that changes other things first (a worktree, a GitHub repository).
 router.get('/creation-check', requireRead, async (req, res) => {
   try {
-    const refusal = await projectCreationRefusal(req.app.locals.fleetStore, { ...req.query, test: req.query.test === 'true' })
-    if (refusal) return res.status(403).json({ error: refusal })
-    res.json({ ok: true })
+    const check = await projectCreationCheck(req.app.locals.fleetStore, { ...req.query, test: req.query.test === 'true' })
+    if (check.error) return res.status(403).json(check)
+    res.json({ ok: true, ...check })
   } catch (error) {
     res.status(500).json({ error: error.message })
   }
@@ -666,12 +666,12 @@ router.post('/', requireOperatorWrite, async (req, res) => {
     }
     const devbotProbe = isDevbotHealthProbe(req.body)
     const test = req.body.test === true
-    const refusal = devbotProbe ? null : await projectCreationRefusal(req.app.locals.fleetStore, req.body)
-    if (refusal) return res.status(403).json({ error: refusal })
+    const check = devbotProbe ? {} : await projectCreationCheck(req.app.locals.fleetStore, req.body)
+    if (check.error) return res.status(403).json(check)
     const project = createProject({ name, title, documentRoots, archived: devbotProbe || test, test })
     await (await sourceLifecycleStore(project.name)).gitRepository()
     emitGlobalEvent('project-changed', { name: project.name })
-    res.status(201).json(project)
+    res.status(201).json({ ...project, ...check })
   } catch (e) {
     res.status(409).json({ error: e.message })
   }

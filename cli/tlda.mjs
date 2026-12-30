@@ -321,7 +321,7 @@ COMMAND_HELP.config += '\n\n  --only fly-readers --from <deployment-owned server
 COMMAND_HELP.config += '\n  --authorize-cloud-account <new-machine> explicitly authorizes a new Claude\n  account directory through the provider browser login before role changes.\n  Existing native logins are reused; prior credentials or account profiles are not replaced.'
 
 // The commands that create projects, and what an agent running one must add.
-const AGENT_CREATION_HELP = '\n\n  An agent creating a project adds one of:\n    --approval chat#<id>  the message in which a person asked for it; one message\n                          covers every project the command creates\n    --test                a test copy: it opens from its link and stays off the index\n  Nothing changes for a person, or for a project that already exists.'
+const AGENT_CREATION_HELP = '\n\n  Agents should obtain approval first. An omitted citation produces a warning.\n    --approval chat#<id>  the message in which a person asked for it; one message\n                          covers every project the command creates\n    --test                a test copy: it opens from its link and stays off the index\n  Nothing changes for a person, or for a project that already exists.'
 for (const command of ['link', 'scratch', 'book', 'classroom']) COMMAND_HELP[command] += AGENT_CREATION_HELP
 
 // Flags that take a value (--flag value). All others are boolean.
@@ -595,8 +595,17 @@ function projectCreationFields() {
   }
 }
 
+let creationWarningShown = false
+function showCreationWarning(result) {
+  if (!result?.warning || creationWarningShown) return
+  console.warn(`Warning: ${result.warning}`)
+  creationWarningShown = true
+}
+
 async function createProjectApi(body) {
-  return api('POST', '/api/projects', { ...body, ...projectCreationFields() })
+  const project = await api('POST', '/api/projects', { ...body, ...projectCreationFields() })
+  showCreationWarning(project)
+  return project
 }
 
 // The same decision, before a command changes anything else on its way to
@@ -606,7 +615,7 @@ async function requireProjectCreationAllowed() {
   const fields = projectCreationFields()
   if (!fields.actor) return
   try {
-    await api('GET', `/api/projects/creation-check?${new URLSearchParams(fields)}`)
+    showCreationWarning(await api('GET', `/api/projects/creation-check?${new URLSearchParams(fields)}`))
   } catch (error) {
     if (error?.status !== 404) throw error
   }

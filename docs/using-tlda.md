@@ -105,9 +105,9 @@ is carried instead.
 
 #### When an agent creates a project
 
-An agent that creates a project says why, by adding one of these to
+Agents should get approval before creating a project. The commands
 `tlda project link`, `tlda project scratch`, `tlda book link`,
-`tlda classroom new` or `tlda classroom setup`:
+`tlda classroom new` and `tlda classroom setup` accept two options.
 
 - `--approval chat#<id>` cites the chat message in which a person on this server
   asked for the project. One message covers every project the command creates.
@@ -116,13 +116,14 @@ An agent that creates a project says why, by adding one of these to
   nothing removes it later. Restoring or starring it on the index makes it an
   ordinary project.
 
-Without either, the server refuses and the command changes nothing. To share a
-draft or a report, an agent sends the Markdown file in chat.
+If the agent omits both options, the command warns and continues. If the agent
+supplies a citation, it must identify a message from a person on this server.
+To share a draft or a report, an agent sends the Markdown file in chat.
 
 Nothing changes for a person, or for an agent working on a project that already
 exists. Everything created through `tlda-dev` is a test copy.
 
-This catches mistakes; it is not access control. The server believes the agent
+The warning helps catch mistakes. The server believes the agent
 identity a command sends (`FLEET_ID`), and treats a request that sends none as a
 person's.
 

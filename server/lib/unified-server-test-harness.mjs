@@ -18,7 +18,7 @@ export async function unusedPort() {
   return port
 }
 
-export async function startServer({ port, projectsDir, fleetDb, crashBoundary = null, bindingRegistry = null, helloDelayMs = null, env = {} }) {
+export async function startServer({ port, projectsDir, fleetDb, crashBoundary = null, bindingRegistry = null, helloDelayMs = null, env = {}, startupTimeoutMs = 90_000 }) {
   const child = spawn(process.execPath, ['server/unified-server.mjs', '--i-am-tlda-cli'], {
     cwd: join(import.meta.dirname, '..', '..'),
     env: {
@@ -39,10 +39,13 @@ export async function startServer({ port, projectsDir, fleetDb, crashBoundary = 
   let output = ''
   child.stdout.on('data', chunk => { output += chunk })
   child.stderr.on('data', chunk => { output += chunk })
-  const deadline = Date.now() + 90_000
+  const deadline = Date.now() + startupTimeoutMs
   while (!output.includes('Unified server running')) {
     if (child.exitCode != null) throw new Error(`server exited ${child.exitCode}: ${output}`)
-    if (Date.now() >= deadline) throw new Error(`server did not start: ${output}`)
+    if (Date.now() >= deadline) {
+      child.kill('SIGTERM')
+      throw new Error(`server did not start in ${startupTimeoutMs}ms: ${output}`)
+    }
     await new Promise(resolve => setTimeout(resolve, 25))
   }
   // The server serves HTTPS only where it can read its mkcert pair, and falls
