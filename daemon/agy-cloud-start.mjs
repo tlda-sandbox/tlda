@@ -52,13 +52,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   recordStatus(process.argv[2], input)
 }
 
-async function conversationReadyForRelease(file, resuming, offset) {
-  let contents
-  try { contents = await readFile(file, 'utf8') } catch (error) {
-    if (error.code === 'ENOENT') return null
+async function readProviderStatus(file) {
+  try { return await readFile(file, 'utf8') } catch (error) {
+    if (error.code === 'ENOENT') return ''
     throw error
   }
-  const observations = contents.slice(offset).split('\n').slice(0, -1).map(line => JSON.parse(line))
+}
+
+const statusObservations = contents => contents.split('\n').slice(0, -1).map(line => JSON.parse(line))
+
+async function conversationReadyForRelease(file, resuming, offset) {
+  const observations = statusObservations((await readProviderStatus(file)).slice(offset))
   const last = observations.at(-1)
   if (!last?.id) return null
   if (resuming && activeStates.has(last.state)) return last.id
@@ -241,6 +245,13 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient }) {
 
       const deadline = Date.now() + (conversationId ? RESUME_LIMIT_MS : LAUNCH_LIMIT_MS)
       while (stage !== 'submitted' && !exit && Date.now() < deadline) {
+        // The prior launch RPC can have released its PTY while this remote turn is still running.
+        const resumeStatus = conversationId ? await readProviderStatus(statusFile) : ''
+        if (exit) break
+        const lastStatus = statusObservations(resumeStatus).at(-1)
+        const state = lastStatus?.id === conversationId ? lastStatus?.state : undefined
+        if (state && state !== 'idle') return refused('workspace-start-in-progress')
+        const safeToCompose = !conversationId || (state === 'idle' && resumeStatus.endsWith('\n'))
         if (output.length > 2_000_000) return unknown('provider-project-unverified')
         const screen = stripVTControlCharacters(output)
         const lines = screen.split(/\r?\n/).map(line => line.trim())
@@ -257,15 +268,18 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient }) {
           const identity = helpIdentity(lines.slice(helpIndex + 1), projectId, conversationId)
           if (identity.reason) return unknown(identity.reason)
           observedProject = identity.projectId
-          write('composer', '\x1b')
-        } else if (stage === 'composer' && emptyComposer && quiet) {
+          if (safeToCompose) write('composer', '\x1b')
+        } else if (stage === 'composer' && emptyComposer && quiet && safeToCompose) {
           // Clear the verified empty composer redraw before capturing the paste echo.
           write('prompt', `\x1b[200~${prompt}\x1b[201~`)
-        } else if (stage === 'prompt' && quiet &&
+        } else if (stage === 'prompt' && quiet && safeToCompose &&
             (composer ? composer.slice(1).trimStart() === prompt : pastedLineMatches(output, prompt))) {
-          // The status hook can report activity while a resumed conversation loads.
-          statusOffset = lstatSync(statusFile, { throwIfNoEntry: false })?.size ?? 0
-          write('submitted', '\r')
+          // A newer status may have arrived after the idle sample was read.
+          const offset = lstatSync(statusFile, { throwIfNoEntry: false })?.size ?? 0
+          if (!conversationId || offset === Buffer.byteLength(resumeStatus)) {
+            statusOffset = offset
+            write('submitted', '\r')
+          }
         }
         if (stage !== 'submitted' && !exit) await delay(100)
       }
