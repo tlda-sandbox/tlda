@@ -158,7 +158,7 @@ export function createLaunchPressureThrottle({
             reading,
             raisedLevel,
           })
-          if (lastReportedLevel !== reading.level) {
+          if (lastReportedLevel !== reading.level && options.reportHold !== false) {
             lastReportedLevel = reading.level
             log(holdReason)
             onHold?.({ operation, name: launch?.name || null, reading, reason: holdReason })

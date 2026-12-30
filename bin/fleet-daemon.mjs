@@ -459,6 +459,7 @@ const launchCap = createAgentCapGate({
   probe: () => listRuntimeSessionNames({ tmuxSocket: TMUX_SOCKET }),
   daemonKey: `${MACHINE_ID}:${ACTIVE_ENV}`,
   launchThrottle,
+  log: message => log.info(`[launch-cap] ${message}`),
   runtimeTimeoutMs: () => getMintRegistrationDeadlineMs(),
   terminate: ownership => terminateOwnedTmuxPane(ownership, { tmuxSocket: TMUX_SOCKET }),
 })
@@ -1749,7 +1750,7 @@ agySupervisor = createAgySupervisor({
 })
 
 const agentLauncher = createAgentLauncher({
-  onBeforeLaunch: launch => launchCap.reserve('spawn', launch),
+  onBeforeLaunch: launch => launchCap.waitForSlot('spawn', launch),
   activeEnvName: ACTIVE_ENV,
   configDir: CONFIG_DIR,
   loadDaemonLaunchConfig,
@@ -2203,7 +2204,7 @@ const sendStartupProblem = (agentId, problem) => sendMsg({ type: 'agent-startup-
 
 daemonMintCore = createDaemonMintCore({
   store: mintStore,
-  onBeforeLaunch: launch => launchCap.reserve('mint', launch),
+  onBeforeLaunch: launch => launchCap.waitForSlot('mint', launch),
   onStartupProblem: sendStartupProblem,
   envName: ACTIVE_ENV,
   recoverExistingRuntime: recoverPartialMintRuntime,
@@ -2340,6 +2341,11 @@ const wakeMint = createDaemonWakeCore({
     name: facts.friendlyName,
     kind: facts.launchRecipe?.kind,
     harness: facts.launchRecipe?.modelSpec?.harness,
+    onLifecycleEvent: wakeParams.onLifecycleEvent,
+    checkWaiting: () => {
+      const retired = retiredRefusal(mintStore.get(facts.mintId), facts.mintId)
+      if (retired) throw Object.assign(retired, { permanent: true })
+    },
     ...(wakeParams.pressureMaxWaitMs !== undefined ? { pressureMaxWaitMs: wakeParams.pressureMaxWaitMs } : {}),
   }, async slot => {
     const ledgerGrant = facts.fleetId ? (permissionLedger.get(facts.fleetId)?.permissionGrant || null) : null

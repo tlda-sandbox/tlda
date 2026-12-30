@@ -328,7 +328,12 @@ export function createDaemonMintCore({
     const reuseExistingProcess = !!existing?.processState && (!processAlive || await processAlive(existing))
     // Admit before starting either parallel action: a cap refusal must not
     // launch a process or send a seat request that continues after refusal.
-    const slot = reuseExistingProcess ? null : await acquireSlot({ ...launch, name })
+    const slot = reuseExistingProcess ? null : await acquireSlot({
+      ...launch, name, onLifecycleEvent: lifecycle,
+      checkWaiting: () => {
+        if (store.get(id)?.processState?.retired) throw new Error(`mint ${id} retired before spawn`)
+      },
+    })
     const processPromise = reuseExistingProcess
       ? Promise.resolve(existing)
       : Promise.resolve().then(() => launchProcess({

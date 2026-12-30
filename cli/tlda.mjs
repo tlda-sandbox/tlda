@@ -6222,6 +6222,10 @@ async function cliQuietWindowPrecheck(operation, command) {
 }
 
 function printMintLifecycleEvent(event, data = {}) {
+  if (event === 'launch-waiting' || event === 'launch-resumed') {
+    console.log(data.reason)
+    return
+  }
   const fleetId = data.fleet_id || data.fleetId || null
   const localId = data.local_agent_id || data.localAgentId || null
   const tmuxSession = data.tmux_session || data.tmuxSession || null

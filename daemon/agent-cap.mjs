@@ -112,6 +112,7 @@ export function createAgentCapGate({
   readCap, probe, daemonKey,
   terminate = null,
   launchThrottle = null,
+  log = () => {},
   runtimeTimeoutMs = 5 * 60_000,
   runtimePollMs = 500,
   now = Date.now,
@@ -267,9 +268,9 @@ export function createAgentCapGate({
       },
     }
   }
-  async function reserve(operation, launch = {}) {
+  async function reserve(operation, launch = {}, pressureOptions) {
     if (launchThrottle) {
-      await launchThrottle.admit(operation, launch)
+      await launchThrottle.admit(operation, launch, pressureOptions)
     }
     // No cap means no reservation, observation wait, or launch cleanup added
     // by this gate. Preserve the uncapped path, including its errors.
@@ -293,7 +294,12 @@ export function createAgentCapGate({
       }
       // Bots share the mutex but bypass refusal; they remain exempt at a full cap.
       if (!isBotLaunch(launch)) {
-        const state = await observeRuntimesLocked()
+        let state
+        try {
+          state = await observeRuntimesLocked()
+        } catch (error) {
+          state = { probed: false, uncertain: [error.message], observedAt: new Date(now()).toISOString() }
+        }
         const runtimes = new Set(state.names || [])
         const pending = [...inFlight].filter(slot => !hasLaunchedRuntime(state, slot))
         const census = {
@@ -311,8 +317,70 @@ export function createAgentCapGate({
       return takeSlot(operation, launch)
     })
   }
+  // Only admission waits in line. The census mutex must remain available to
+  // release slots, recover runtimes and let continuity bots start.
+  let tail = null
+  const waiting = new Set()
+  async function waitForSlot(operation, launch = {}) {
+    // Notification remedies have their own deferred queue and must return
+    // their first hold to it immediately.
+    if (isBotLaunch(launch) || launch.pressureMaxWaitMs === 0) return reserve(operation, launch)
+    const name = launch.name
+    const who = [operation, name].filter(Boolean).join(' ')
+    if (name && waiting.has(name)) {
+      throw Object.assign(new Error(`${who} already has a launch waiting for capacity`), { code: 'launch-agent-in-flight' })
+    }
+    const previous = tail
+    let next
+    const turn = tail = new Promise(resolve => { next = resolve })
+    if (name) waiting.add(name)
+    let lastHold
+    function status(event, reason) {
+      log(reason)
+      try {
+        launch.onLifecycleEvent?.(event, { operation, name, reason })
+      } catch (error) {
+        log(`${who} failed to report ${event}: ${error.message}`)
+      }
+    }
+    function hold(key, reason) {
+      if (lastHold !== key) status('launch-waiting', reason)
+      lastHold = key
+    }
+    try {
+      if (previous) {
+        hold('queued', `${who} waiting for an earlier launch on ${daemonKey}`)
+        await previous
+      }
+      for (;;) {
+        launch.checkWaiting?.()
+        try {
+          const slot = await reserve(operation, launch, { maxWaitMs: 0, reportHold: false })
+          if (lastHold) status('launch-resumed', `${who} admitted on ${daemonKey} after waiting for capacity`)
+          return slot
+        } catch (error) {
+          if (error.code === 'memory-pressure-held') {
+            hold('pressure-' + error.reading.level, error.reason)
+          } else if (error.code === 'cap-refused') {
+            const { awake, cap, uncertain, observedAt } = error.census
+            const detail = awake == null
+              ? `awake count unavailable (${uncertain.join(', ') || 'runtime probe failed'})`
+              : `${awake} slots occupied, cap ${cap}`
+            hold(detail, `${who} waiting on ${daemonKey}: ${detail} at ${observedAt || new Date(now()).toISOString()}`)
+          } else {
+            throw error
+          }
+        }
+        await sleep(2_000)
+      }
+    } finally {
+      if (name) waiting.delete(name)
+      if (tail === turn) tail = null
+      next()
+    }
+  }
   async function run(operation, launch, execute) {
-    const slot = await reserve(operation, launch)
+    const slot = await waitForSlot(operation, launch)
     if (!slot) return execute(null)
     try {
       const result = await execute(slot)
@@ -332,5 +400,5 @@ export function createAgentCapGate({
       return { probed: !!state.probed, names: [...names], awake: names.size + pending.length, cap: readCap() }
     })
   }
-  return { reserve, run, census }
+  return { reserve, waitForSlot, run, census }
 }

@@ -152,6 +152,83 @@ test('normal pressure admits consecutive launches immediately and bots bypass pr
   assert.equal(botReceipt.bypassed, 'bot')
 })
 
+test('explicit launches wait in order outside the cap mutex and report a full or unknown count', async () => {
+  const states = [
+    { probed: true, names: Array.from({ length: 32 }, (_, i) => 'session-' + i) },
+    { probed: false, names: [], uncertain: ['tmux unavailable'] },
+    new Error('census offline'),
+  ]
+  const notices = []
+  const onLifecycleEvent = (event, data) => notices.push([event, data.reason])
+  let polls = 0
+  const gate = createAgentCapGate({
+    readCap: () => 32,
+    probe: async () => {
+      const state = states.shift()
+      if (state instanceof Error) throw state
+      return state || { probed: true, names: [] }
+    },
+    sleep: async () => {
+      polls++
+      const bot = await gate.reserve('wake', { name: 'continuity', kind: 'bot' })
+      await bot.release()
+    },
+  })
+  const order = []
+  const wait = async (operation, name) => {
+    const slot = await gate.waitForSlot(operation, { name, onLifecycleEvent })
+    order.push(name)
+    await slot.release()
+  }
+  await Promise.all([wait('mint', 'first'), wait('spawn', 'second')])
+  assert.deepEqual(order, ['first', 'second'])
+  assert.equal(polls, 3)
+  assert.match(JSON.stringify(notices), /32.*occupied/)
+  assert.match(JSON.stringify(notices), /tmux unavailable/)
+  assert.match(JSON.stringify(notices), /census offline/)
+  assert.match(JSON.stringify(notices), /second.*waiting/)
+  assert.equal(notices.filter(([event]) => event === 'launch-resumed').length, 2)
+  assert.equal((await gate.census()).awake, 0)
+})
+
+test('an explicit wake outlasts the pressure deadline, while notification remediation still defers', async () => {
+  let clock = 0
+  const notices = []
+  const throttle = createLaunchPressureThrottle({
+    now: () => clock,
+    sleep: async ms => { clock += ms },
+    probePressure: async () => parseHostMemoryPressure(clock < 66_000 ? '4' : '1'),
+  })
+  const gate = createAgentCapGate({
+    readCap: () => 32, probe: async () => ({ probed: true, names: [] }), launchThrottle: throttle,
+    now: () => clock, sleep: async ms => { clock += ms },
+  })
+  await assert.rejects(gate.run('wake', { name: 'mail', pressureMaxWaitMs: 0 }, assert.fail),
+    error => error.code === 'memory-pressure-held')
+  const result = await gate.run('wake', {
+    name: 'agent', onLifecycleEvent: (event, data) => notices.push([event, data.reason]),
+  }, () => clock)
+  assert.ok(result >= 66_000)
+  assert.deepEqual(notices.map(n => n[0]), ['launch-waiting', 'launch-resumed'])
+  assert.match(notices[0][1], /memory pressure.*4/)
+})
+
+test('an agent retired during a wait never starts and does not strand the next launch', async () => {
+  let retired = false
+  const gate = createAgentCapGate({
+    readCap: () => 1,
+    probe: async () => ({ probed: true, names: retired ? [] : ['occupied'] }),
+    sleep: async () => { retired = true },
+  })
+  const first = gate.run('wake', {
+    name: 'retired', checkWaiting: () => { if (retired) throw new Error('retired during wait') },
+  }, assert.fail)
+  const second = gate.run('wake', { name: 'second' }, () => 'started')
+  await assert.rejects(first, /retired during wait/)
+  assert.equal(await second, 'started')
+  assert.equal((await gate.census()).awake, 0)
+})
+
 test('deferred notification wakes hold under raised pressure and drain immediately once clear', async () => {
   let clock = Date.parse('2026-12-28T05:11:00.000Z')
   let level = 2
