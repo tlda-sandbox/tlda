@@ -65,6 +65,39 @@ export const READING_CAPTURE_TOOL = {
     target: { type: 'string', description: 'TeX target (texBase), when the paper has more than one; the first by default.' },
   } },
 }
+export const LIBRARY_CAPTURE_TOOL = {
+  name: 'library_capture',
+  mutates: 'yes',
+  description: 'Save selected canvas shapes, a frame, or a clipped document/PDF+ink region to the project Library as an immutable versioned SVG snapshot (with a native editable envelope when native tldraw objects exist), or list/read saved captures. Returns copyable Markdown and chat references (`libraryLink`, `markdownReference`, `chatReference`), asset path, editability, and versioned provenance. Re-saving from a reopened or parent itemId creates v<N+1> without altering any earlier saved version or pasted reference.',
+  inputSchema: {
+    type: 'object',
+    required: ['project'],
+    properties: {
+      project: { type: 'string', description: 'Project name.' },
+      action: { type: 'string', enum: ['capture', 'list', 'read'], description: 'capture (default): save a new immutable versioned capture; list: list saved captures; read: fetch one capture and its native editable envelope.' },
+      title: { type: 'string', description: 'Human-readable title for the Library entry.' },
+      shapeIds: { type: 'array', items: { type: 'string' }, description: 'Canvas shape IDs to capture (frames/groups include descendants).' },
+      frameId: { type: 'string', description: 'Canvas frame ID to capture (strictly clipped to frame bounds).' },
+      region: {
+        type: 'object',
+        description: 'Explicit canvas region { x, y, w, h } to capture (strictly clipped; composites any overlapping svg-page document backdrop + overlaid ink).',
+        properties: {
+          x: { type: 'number' },
+          y: { type: 'number' },
+          w: { type: 'number' },
+          h: { type: 'number' },
+        },
+        required: ['x', 'y', 'w', 'h'],
+      },
+      page: { type: 'integer', minimum: 1, description: 'Optional 1-based document page number to resolve an svg-page backdrop for region capture.' },
+      libraryFile: { type: 'string', description: 'Optional project-relative Library Markdown file (defaults to existing library.md / *.library.md or creates library.md).' },
+      parentId: { type: 'string', description: 'Optional earlier capture itemId to version from (creates v<N+1> leaving parent untouched).' },
+      itemId: { type: 'string', description: 'Capture itemId to inspect (required when action is "read").' },
+      targetFile: { type: 'string', description: 'Optional document path to compute a relative Markdown image reference for.' },
+      background: { type: 'string', description: 'Optional SVG background color (default "transparent").' },
+    },
+  },
+}
 export const VIEW_TOOL = {
       name: 'view',
       mutates: 'conditional',

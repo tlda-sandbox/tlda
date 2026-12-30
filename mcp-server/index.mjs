@@ -73,7 +73,7 @@ import { uploadBufferToServer, uploadFileToServer } from '../shared/chat-file-pr
 import { sha256Buffer } from '../shared/inbox-reference-materialization.mjs'
 import { pendingViewsFor, startViewPreparation } from './lib/view-result.mjs'
 import { createDocumentReader } from './lib/document-reader.mjs'
-import { ATTEND_TOOL, READING_CAPTURE_TOOL, REHEARSE_TOOL, SOURCE_TOOL, TEX_OUTLINE_TOOL, VIEW_TOOL } from './lib/document-tools.mjs'
+import { ATTEND_TOOL, LIBRARY_CAPTURE_TOOL, READING_CAPTURE_TOOL, REHEARSE_TOOL, SOURCE_TOOL, TEX_OUTLINE_TOOL, VIEW_TOOL } from './lib/document-tools.mjs'
 import { requestTexOutline } from '../cli/lib/tex-outline.mjs'
 import { createDeckRehearsal } from './lib/deck-rehearsal.mjs'
 import { withOutputOption, withToolOutput } from './lib/tool-output.mjs'
@@ -2024,6 +2024,7 @@ const listTools = () => ({
     leanBuildTool,
     TEX_OUTLINE_TOOL,
     READING_CAPTURE_TOOL,
+    LIBRARY_CAPTURE_TOOL,
     {
       name: 'annotations',
       mutates: 'no',
@@ -2545,6 +2546,43 @@ const handleToolWithOutput = withToolOutput(async (request) => {
       return { content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result, null, 2) }] }
     } catch (error) {
       return { content: [{ type: 'text', text: `reading_capture ${args?.project} p. ${args?.page}: ${error.message}` }], isError: true }
+    }
+  }
+
+  if (name === 'library_capture') {
+    const project = String(args?.project || '').trim()
+    if (!project) return { content: [{ type: 'text', text: 'library_capture requires project' }], isError: true }
+    const action = args?.action || 'capture'
+    const base = `/api/projects/${encodeURIComponent(project)}/library`
+    try {
+      if (action === 'list') {
+        const q = args?.libraryFile ? `?libraryFile=${encodeURIComponent(String(args.libraryFile))}` : ''
+        const result = await _tldaFetch(`${base}/captures${q}`, { server: TLDA_SERVER, token: TLDA_TOKEN })
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] }
+      }
+      if (action === 'read') {
+        const itemId = String(args?.itemId || '').trim()
+        if (!itemId) return { content: [{ type: 'text', text: 'library_capture action="read" requires itemId' }], isError: true }
+        const q = args?.libraryFile ? `?libraryFile=${encodeURIComponent(String(args.libraryFile))}` : ''
+        const result = await _tldaFetch(`${base}/captures/${encodeURIComponent(itemId)}${q}`, { server: TLDA_SERVER, token: TLDA_TOKEN })
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] }
+      }
+      const body = {
+        title: args?.title,
+        shapeIds: args?.shapeIds,
+        frameId: args?.frameId,
+        region: args?.region,
+        page: args?.page,
+        libraryFile: args?.libraryFile,
+        parentId: args?.parentId,
+        targetFile: args?.targetFile,
+        background: args?.background,
+        editedBy: activeAgentId() || process.env.FLEET_ID || undefined,
+      }
+      const result = await _tldaFetch(`${base}/capture`, { method: 'POST', body, server: TLDA_SERVER, token: TLDA_TOKEN })
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: result?.ok === false }
+    } catch (error) {
+      return { content: [{ type: 'text', text: `library_capture ${project}: ${error.message}` }], isError: true }
     }
   }
 

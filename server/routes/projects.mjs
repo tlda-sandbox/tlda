@@ -93,6 +93,7 @@ import { materializeRecordingAudioClip } from '../lib/recording-audio-clip.mjs'
 import { isManagedSourcePath, normalizeSourceManifest, referencedRootsFromPaths, sourceManifestContext } from '../../shared/source-manifest.mjs'
 import historyRoutes, { proseOriginReader } from './history.mjs'
 import { verifyRestoredProse } from '../lib/prose-review.mjs'
+import { listProjectLibraryCaptures, readProjectLibraryCapture, saveProjectLibraryCapture } from '../lib/project-library-capture.mjs'
 import { getRoomRecords, getRecord, putShape, updateShape, deleteShape, onShapeChange, getOrCreateRoom, broadcastSignal, getLastSignal, onSignal, replaceRoomSnapshot, getShapesAt, emitGlobalEvent, onGlobalEvent, UntypedRoomRecordError, LockedSourceCardError } from '../lib/sync-rooms.mjs'
 import { getActiveEnvName, getFleetServerUrl, getServerUrl } from '../../shared/config.mjs'
 import { FORMATS_WITH_OWN_PAGE_INFO, owningFormat } from '../../shared/document-formats.mjs'
@@ -1437,6 +1438,92 @@ router.get('/:name/reading-capture', requireRead, async (req, res) => {
   }
 })
 
+// Reverse Library capture: save selected shapes, a frame, or a clipped
+// document/PDF+ink region as an immutable versioned Library entry.
+function projectLibraryCaptureDeps(req) {
+  const daemon = req.app?.locals?.sourceRoomDaemon
+  return {
+    readProject,
+    listSourceFiles,
+    getHeadRevision: async (projectName) => {
+      try {
+        const git = await (await sourceLifecycleStore(projectName)).gitRepository()
+        return await git.head(projectName)
+      } catch {
+        return null
+      }
+    },
+    readAcceptedFile: async (projectName, relPath) => {
+      try {
+        return await (await sourceLifecycleStore(projectName)).readCurrentFile(relPath)
+      } catch {
+        return null
+      }
+    },
+    readDiskFile: async (projectName, relPath) => readSourceFileAsync(projectName, relPath),
+    readRoomRecords: async (projectName) => getRoomRecords(syncRoomName(projectName), null),
+    getOutputDir,
+    getSourceDir,
+    submitFiles: daemon?.submitFiles
+      ? (projectName, payload) => daemon.submitFiles(projectName, payload)
+      : null,
+  }
+}
+
+router.post('/:name/library/capture', requireOperatorWrite, async (req, res) => {
+  try {
+    const body = req.body || {}
+    const result = await saveProjectLibraryCapture({
+      project: req.params.name,
+      title: body.title,
+      libraryFile: body.libraryFile,
+      shapeIds: body.shapeIds,
+      frameId: body.frameId,
+      region: body.region,
+      page: body.page,
+      backdrop: body.backdrop,
+      parentId: body.parentId,
+      detachParent: Boolean(body.detachParent),
+      targetFile: body.targetFile,
+      background: body.background,
+      padding: body.padding,
+      records: body.records,
+      editedBy: body.editedBy,
+      ...projectLibraryCaptureDeps(req),
+    })
+    res.set('Cache-Control', 'no-store').status(201).json(result)
+  } catch (error) {
+    res.status(error.status || 500).json({ ok: false, error: error?.message || String(error) })
+  }
+})
+
+router.get('/:name/library/captures', requireRead, async (req, res) => {
+  try {
+    const result = await listProjectLibraryCaptures({
+      project: req.params.name,
+      libraryFile: typeof req.query.libraryFile === 'string' ? req.query.libraryFile : '',
+      ...projectLibraryCaptureDeps(req),
+    })
+    res.set('Cache-Control', 'no-store').json(result)
+  } catch (error) {
+    res.status(error.status || 500).json({ ok: false, error: error?.message || String(error) })
+  }
+})
+
+router.get('/:name/library/captures/:itemId', requireRead, async (req, res) => {
+  try {
+    const result = await readProjectLibraryCapture({
+      project: req.params.name,
+      itemId: req.params.itemId,
+      libraryFile: typeof req.query.libraryFile === 'string' ? req.query.libraryFile : '',
+      ...projectLibraryCaptureDeps(req),
+    })
+    res.set('Cache-Control', 'no-store').json(result)
+  } catch (error) {
+    res.status(error.status || 500).json({ ok: false, error: error?.message || String(error) })
+  }
+})
+
 // The transient part of a shared document. Revived from the July project-parts
 // path (65abe76e6, 5376f7e6e; its byte-writing half was removed in 6e81ddf31):
 // `parts/<id>.md` and its parts-manifest row under the project directory,
@@ -2523,6 +2610,7 @@ router.get('/:name/markdown-preview', requireRead, async (req, res) => {
 // extension this does not know stays on the text path it has always used.
 const SOURCE_BINARY_TYPES = Object.freeze({
   '.pdf': 'application/pdf',
+  '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -2575,6 +2663,10 @@ router.get('/:name/source/:file', requireRead, async (req, res) => {
       if (current) res.set('X-TLDA-Source-Revision', current.sourceRevision)
       res.set('Content-Type', binaryType)
       res.set('Content-Length', String(bytes.length))
+      res.set('X-Content-Type-Options', 'nosniff')
+      if (binaryType === 'image/svg+xml') {
+        res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+      }
       // RFC 5987 only: a bare `filename=` carries the name in the header's own
       // Latin-1 character set, so a Greek or Cyrillic basename is either
       // mangled or rejected outright. The encoded form is understood by every

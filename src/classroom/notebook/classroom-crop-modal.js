@@ -349,8 +349,15 @@ export function openClassroomCropModal({
   const actions = make('div', '', { className: 'classroom-nb-crop-actions' })
   const cancelBtn = make('button', 'Cancel', { type: 'button' })
   const saveBtn = make('button', 'Save crop', { type: 'button', disabled: true })
+  const saveCopyBtn = make('button', 'Save & Copy Ref', {
+    type: 'button',
+    title: 'Save to Library & Copy Reference',
+    disabled: true,
+  })
+  saveCopyBtn.dataset.action = 'save-copy-ref'
+  saveCopyBtn.setAttribute('aria-label', 'Save to Library & Copy Reference')
   const saveInsertBtn = make('button', 'Save & insert', { type: 'button', className: 'classroom-nb-crop-primary', disabled: true })
-  actions.append(cancelBtn, saveBtn, saveInsertBtn)
+  actions.append(cancelBtn, saveBtn, saveCopyBtn, saveInsertBtn)
   footer.append(tools, status, actions)
 
   backdrop.append(header, stage, footer)
@@ -369,6 +376,7 @@ export function openClassroomCropModal({
     rotateBtn.disabled = disabled
     resetBtn.disabled = disabled
     saveBtn.disabled = disabled
+    saveCopyBtn.disabled = disabled
     saveInsertBtn.disabled = disabled
     prevPageBtn.disabled = busy || !isPdf || page <= 1
     nextPageBtn.disabled = busy || !isPdf || page >= totalPages
@@ -550,6 +558,9 @@ export function openClassroomCropModal({
       ...(isPdf ? { page } : {}),
       rect: cleanRect,
       ...(rotate ? { rotate } : {}),
+      captureKind: isPdf ? 'pdf-region' : (isSvg ? 'plot' : 'photo-region'),
+      editable: false,
+      ...(item.name ? { sourceLabel: String(item.name).slice(0, 160) } : {}),
     }
 
     if (isSvg && originalSvgText) {
@@ -606,13 +617,13 @@ export function openClassroomCropModal({
     }
   }
 
-  async function commitSave(insert) {
+  async function commitSave({ insert = false, copyReference = false } = {}) {
     if (busy || !sourceDrawable) return
     setBusy(true)
-    setStatus(insert ? 'Saving & inserting crop…' : 'Saving crop…')
+    setStatus(insert ? 'Saving & inserting crop…' : copyReference ? 'Saving & copying reference…' : 'Saving crop…')
     try {
       const payload = await produceCropPayload()
-      await onSave(payload, { insert })
+      await onSave(payload, { insert, copyReference })
       close()
     } catch (error) {
       if (!closed) {
@@ -622,8 +633,9 @@ export function openClassroomCropModal({
     }
   }
 
-  saveBtn.addEventListener('click', () => void commitSave(false))
-  saveInsertBtn.addEventListener('click', () => void commitSave(true))
+  saveBtn.addEventListener('click', () => void commitSave({ insert: false, copyReference: false }))
+  saveCopyBtn.addEventListener('click', () => void commitSave({ insert: false, copyReference: true }))
+  saveInsertBtn.addEventListener('click', () => void commitSave({ insert: true, copyReference: false }))
 
   const resizeObserver = typeof ResizeObserver === 'function'
     ? new ResizeObserver(() => { if (!closed && sourceDrawable) renderStage() })

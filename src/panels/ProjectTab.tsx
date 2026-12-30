@@ -26,6 +26,13 @@ import { placeProjectDocument, placedProjectPaths, unplacedProjectDocuments, typ
 import { VOICE_TITLE, VOICE_TRANSCRIPT } from '../../shared/voice-transcript.mjs'
 import { setCameraForApp } from '../appCameraMoves'
 import { isFollowingVoiceTranscript, navigateVoiceTranscript, stopVoiceTranscriptFollow } from '../shapes/voiceTranscriptPage'
+import {
+  copyLibraryReference,
+  insertLibraryReferenceIntoChat,
+  insertLibraryReferenceIntoDocument,
+  listCanvasLibraryCaptures,
+} from '../libraryCaptureClient'
+import type { LibraryCaptureItem } from '../../shared/library-capture.mjs'
 
 const transcript = { title: VOICE_TITLE, format: 'markdown', sourceFile: VOICE_TRANSCRIPT, outputFile: VOICE_TRANSCRIPT }
 
@@ -248,6 +255,110 @@ export function ProjectTab({ query = '' }: { query?: string }) {
         >
           {document.title}
         </button>
+      ))}
+      {project?.projectName && <LibraryCapturesSection projectName={project.projectName} query={normalizedQuery} onClosePanel={() => panel?.close?.()} />}
+    </div>
+  )
+}
+
+function LibraryCapturesSection({
+  projectName,
+  query,
+  onClosePanel,
+}: {
+  projectName: string
+  query: string
+  onClosePanel: () => void
+}) {
+  const [items, setItems] = useState<LibraryCaptureItem[]>([])
+  const [feedbackId, setFeedbackId] = useState<string | null>(null)
+
+  const refresh = useCallback(() => {
+    void listCanvasLibraryCaptures(projectName)
+      .then(list => setItems(list))
+      .catch(() => {})
+  }, [projectName])
+
+  useEffect(() => {
+    refresh()
+    const onSaved = (event: Event) => {
+      const detail = (event as CustomEvent<{ project?: string }>).detail
+      if (!detail?.project || detail.project === projectName) refresh()
+    }
+    window.addEventListener('tlda-library-capture-saved', onSaved)
+    return () => window.removeEventListener('tlda-library-capture-saved', onSaved)
+  }, [projectName, refresh])
+
+  const filtered = query
+    ? items.filter(item => item.title.toLowerCase().includes(query) || item.itemId.toLowerCase().includes(query))
+    : items
+
+  const flash = (id: string) => {
+    setFeedbackId(id)
+    window.setTimeout(() => setFeedbackId(cur => (cur === id ? null : cur)), 1400)
+  }
+
+  return (
+    <div className="project-library-captures">
+      <button
+        type="button"
+        className="project-document-row"
+        onClick={() => {
+          onClosePanel()
+          window.dispatchEvent(new CustomEvent('tlda-library-capture-region'))
+        }}
+        title="Drag a clipped region (document/PDF + ink) and save to Library (Alt+Shift+L)"
+      >
+        Capture region to Library
+      </button>
+      {filtered.map(item => (
+        <div key={item.itemId} className="project-transcript-row" data-library-capture-row={item.itemId}>
+          <button
+            type="button"
+            className="project-document-row"
+            title={`${item.title} · v${item.version}${item.editable ? ' (editable native)' : ' (clipped backdrop)'}`}
+            onClick={() => {
+              void copyLibraryReference(item.chatReference).then(() => flash(item.itemId))
+            }}
+          >
+            {feedbackId === item.itemId ? 'Copied!' : `${item.title} (v${item.version})`}
+          </button>
+          <button
+            type="button"
+            className="project-transcript-action"
+            title="Insert Markdown image reference at source editor cursor"
+            onClick={() => {
+              void insertLibraryReferenceIntoDocument(projectName, item.assetPath, item.title).then(() => flash(item.itemId))
+            }}
+          >
+            Insert
+          </button>
+          <button
+            type="button"
+            className="project-transcript-action"
+            title="Place reference into open chat composer"
+            onClick={() => {
+              void insertLibraryReferenceIntoChat(item.chatReference).then(() => flash(item.itemId))
+            }}
+          >
+            Chat
+          </button>
+          {item.editable && (
+            <button
+              type="button"
+              className="project-transcript-action"
+              title="Reopen editable native drawing on canvas (edits save as next version)"
+              onClick={() => {
+                onClosePanel()
+                window.dispatchEvent(new CustomEvent('tlda-library-capture-reopen', {
+                  detail: { project: projectName, itemId: item.itemId, libraryFile: item.libraryFile },
+                }))
+              }}
+            >
+              Reopen
+            </button>
+          )}
+        </div>
       ))}
     </div>
   )

@@ -5,7 +5,7 @@ import path from 'node:path'
 import vm from 'node:vm'
 import test, { after } from 'node:test'
 import { withOutputOption, withToolOutput } from './lib/tool-output.mjs'
-import { ATTEND_TOOL, READING_CAPTURE_TOOL, REHEARSE_TOOL, SOURCE_TOOL, TEX_OUTLINE_TOOL, VIEW_TOOL } from './lib/document-tools.mjs'
+import { ATTEND_TOOL, LIBRARY_CAPTURE_TOOL, READING_CAPTURE_TOOL, REHEARSE_TOOL, SOURCE_TOOL, TEX_OUTLINE_TOOL, VIEW_TOOL } from './lib/document-tools.mjs'
 import { requestTexOutline } from '../cli/lib/tex-outline.mjs'
 import { createDocumentReader } from './lib/document-reader.mjs'
 import { pendingViewsFor } from './lib/view-result.mjs'
@@ -84,7 +84,7 @@ const reader = createDocumentReader({ serverFetch: async url => url.includes('/s
 const states = [1, 2].map(frame => ({ slideIndex: 1, frame, totalFrames: 2, title: 'Accepted text', slideId: 'accepted', text: event.text }))
 const context = vm.createContext({
   leanBuildTool, validateLeanBuild,
-  withOutputOption, withToolOutput, SOURCE_TOOL, TEX_OUTLINE_TOOL, READING_CAPTURE_TOOL, VIEW_TOOL, REHEARSE_TOOL, ATTEND_TOOL, getFleetTools,
+  withOutputOption, withToolOutput, SOURCE_TOOL, TEX_OUTLINE_TOOL, READING_CAPTURE_TOOL, LIBRARY_CAPTURE_TOOL, VIEW_TOOL, REHEARSE_TOOL, ATTEND_TOOL, getFleetTools,
   requestTexOutline, _tldaFetch: async () => ({ markdown: '# Example {#h1 .locked}\n' }), TLDA_SERVER: 'http://example.test', TLDA_TOKEN: null,
   CallToolRequestSchema: {}, server: { setRequestHandler: (_, handler) => { dispatch = handler } },
   noteClientRequest() {}, educationGate: async () => null, TOOLS_NEEDING_BUILD: new Set(),
@@ -132,6 +132,7 @@ const toolCases = [
   ['tasks', {}], ['ref', { project: 'paper' }], ['annotations', { project: 'paper' }],
   ['tex_outline', { action: 'open', project: 'paper', file: 'main.tex' }],
   ['reading_capture', { project: 'paper', page: 1 }],
+  ['library_capture', { project: 'paper', shapeIds: ['shape:1'], title: 'Diagram' }],
   ['roster', {}], ['viewer', {}], ['terminal', { agent: 'fleet:reader' }], ['subscription', {}],
   ['chat_plan', { deck: 'deck' }], ['mint-mailbox', { mailbox_id: 'mailbox:ready' }],
   ['screenshot', { project: 'paper' }], ['note', { project: 'paper', line: 1, text: 'Accepted' }],

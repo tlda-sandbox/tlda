@@ -28,6 +28,7 @@ export const TOOL_MUTATION_CLASS = Object.freeze({
   ref: 'no',                  // explicitly read-only, project- and version-aware
   tex_outline: 'conditional',
   reading_capture: 'no',       // reads one build's artifacts and the canvas's column version
+  library_capture: 'yes',      // saves an immutable versioned SVG/envelope capture into the project Library
   annotations: 'no',
   reply_note: 'yes',
   delete: 'yes',

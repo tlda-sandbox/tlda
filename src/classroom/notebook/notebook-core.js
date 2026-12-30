@@ -401,12 +401,26 @@ export function mountHomeworkNotebook({
     tile.append(actions)
   }
 
-  function addSaveToLibrary(tile, save) {
+  function addSaveToLibrary(tile, save, saveAndCopy = null) {
     const button = mediaAction('Save to library', 'Save to library', 'bookmark-plus', async () => {
       button.disabled = true
       try { await save() }
       finally { button.disabled = false }
     })
+    if (typeof saveAndCopy === 'function') {
+      const copyBtn = mediaAction(
+        'Save to Library & Copy Reference',
+        'Save to Library & Copy Reference',
+        'clipboard-plus',
+        async () => {
+          copyBtn.disabled = true
+          try { await saveAndCopy() }
+          finally { copyBtn.disabled = false }
+        },
+      )
+      setMediaActions(tile, button, copyBtn)
+      return
+    }
     setMediaActions(tile, button)
   }
 
@@ -506,6 +520,18 @@ export function mountHomeworkNotebook({
       answerFeedback.remove()
     }
     window.addEventListener('pagehide', cleanupOverlay, { once: true })
+  }
+
+  async function copyReferenceToClipboard(markdownText, confirmation) {
+    libraryStatus.textContent = ''
+    try {
+      await navigator.clipboard.writeText(markdownText)
+      libraryStatus.textContent = confirmation
+      return true
+    } catch {
+      libraryStatus.textContent = 'Saved to the library, but the browser could not copy the reference.'
+      return false
+    }
   }
 
   function copyMediaAction(title, label, markdownText, confirmation) {
@@ -632,7 +658,16 @@ export function mountHomeworkNotebook({
       if (table) {
         const display = element('div', '', { className: 'classroom-nb-result-table' })
         display.innerHTML = markdownPreview.render(table)
-        if (tableLibraryAvailable) addSaveToLibrary(display, () => itemLibraries.get(questionId).addTable(table))
+        if (tableLibraryAvailable) {
+          addSaveToLibrary(
+            display,
+            () => itemLibraries.get(questionId).addTable(table),
+            async () => {
+              const saved = await itemLibraries.get(questionId).addTable(table)
+              if (saved?.markdown) await copyReferenceToClipboard(saved.markdown, `${saved.name} saved to the library — Markdown copied.`)
+            },
+          )
+        }
         output.append(display)
         continue
       }
@@ -641,11 +676,21 @@ export function mountHomeworkNotebook({
         const src = `data:image/svg+xml;base64,${utf8ToBase64(svg)}`
         const display = element('div', '', { className: 'classroom-nb-plot-output' })
         display.append(element('img', '', { src, alt: 'R plot', className: 'img-fluid' }))
-        addSaveToLibrary(display, async () => {
-          const library = itemLibraries.get(questionId)
-          try { await library.addDataUrl(src, 'plot') }
-          catch (error) { library.error(error.message) }
-        })
+        addSaveToLibrary(
+          display,
+          async () => {
+            const library = itemLibraries.get(questionId)
+            try { await library.addDataUrl(src, 'plot') }
+            catch (error) { library.error(error.message) }
+          },
+          async () => {
+            const library = itemLibraries.get(questionId)
+            try {
+              const saved = await library.addDataUrl(src, 'plot')
+              if (saved) await copyReferenceToClipboard(classroomImageMarkdown(saved), `${saved.name} saved to the library — reference copied.`)
+            } catch (error) { library.error(error.message) }
+          },
+        )
         output.append(display)
         continue
       }
@@ -657,11 +702,21 @@ export function mountHomeworkNotebook({
       const src = `data:image/png;base64,${png}`
       const display = element('div', '', { className: 'classroom-nb-plot-output' })
       display.append(element('img', '', { src, alt: 'R plot', className: 'img-fluid' }))
-      addSaveToLibrary(display, async () => {
-        const library = itemLibraries.get(questionId)
-        try { await library.addDataUrl(src, 'plot') }
-        catch (error) { library.error(error.message) }
-      })
+      addSaveToLibrary(
+        display,
+        async () => {
+          const library = itemLibraries.get(questionId)
+          try { await library.addDataUrl(src, 'plot') }
+          catch (error) { library.error(error.message) }
+        },
+        async () => {
+          const library = itemLibraries.get(questionId)
+          try {
+            const saved = await library.addDataUrl(src, 'plot')
+            if (saved) await copyReferenceToClipboard(classroomImageMarkdown(saved), `${saved.name} saved to the library — reference copied.`)
+          } catch (error) { library.error(error.message) }
+        },
+      )
       output.append(display)
     }
   }
@@ -961,17 +1016,34 @@ export function mountHomeworkNotebook({
       return [button]
     }
 
-    async function saveCropPayload(payload, { insert = false } = {}) {
+    async function saveCropPayload(payload, { insert = false, copyReference = false } = {}) {
       const id = crypto.randomUUID()
+      const parentId = payload.meta?.parentId || null
+      const priorVersions = parentId
+        ? photos
+          .filter(candidate => candidate.meta?.parentId === parentId)
+          .map(candidate => Number(candidate.meta?.version) || 1)
+        : []
+      const nextVersion = priorVersions.length ? Math.max(...priorVersions) + 1 : 1
+      const meta = payload.meta
+        ? { ...payload.meta, version: nextVersion }
+        : null
       const updated = await adapter.addMedia(questionId, {
         id,
         kind: payload.kind,
         data: payload.data,
-        meta: payload.meta,
+        meta,
       })
       renderLibrary(updated)
       const saved = updated.photos?.find(candidate => candidate.id === id)
-      libraryStatus.textContent = saved ? `${saved.name} saved to the library.` : 'Crop saved to the library.'
+      if (copyReference && saved) {
+        await copyReferenceToClipboard(
+          classroomImageMarkdown(saved),
+          `${saved.name} saved to the library — reference copied.`,
+        )
+      } else {
+        libraryStatus.textContent = saved ? `${saved.name} saved to the library.` : 'Crop saved to the library.'
+      }
       if (insert && saved) {
         insertMarkdown(classroomImageMarkdown(saved), false)
       }
@@ -1236,18 +1308,22 @@ export function mountHomeworkNotebook({
     templateBody.append(form)
     answerControls.set(questionId, renderLibrary)
 
-    function addTable(markdownText) {
+    async function addTable(markdownText) {
       if (markdownText.length > CLASSROOM_TABLE_LIMIT) {
         showItemError('This table is too large to save. Try a smaller slice.')
-        return
+        return null
       }
-      queuedAttachments.push({ id: crypto.randomUUID(), data: markdownText, kind: 'table' })
-      return flushLibraryQueue()
+      const id = crypto.randomUUID()
+      queuedAttachments.push({ id, data: markdownText, kind: 'table' })
+      await flushLibraryQueue()
+      return tables.find(item => item.id === id) || null
     }
 
     async function addDataUrl(dataUrl, kind, meta = null) {
-      queuedAttachments.push({ id: crypto.randomUUID(), data: dataUrl, kind, ...(meta ? { meta } : {}) })
+      const id = crypto.randomUUID()
+      queuedAttachments.push({ id, data: dataUrl, kind, ...(meta ? { meta } : {}) })
       await flushLibraryQueue()
+      return photos.find(item => item.id === id) || null
     }
 
     itemLibraries.set(questionId, { addFile, addDataUrl, addTable, error: showItemError })
