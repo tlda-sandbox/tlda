@@ -198,59 +198,113 @@ function TexOutlineView({ initial, ref, onClose }: {
     [projectMacros],
   )
   useEffect(() => {
-    const mainEditor = (typeof window !== 'undefined'
-      ? (window as Window & { __tldraw_editor__?: any }).__tldraw_editor__
-      : undefined)
-    if (!mainEditor || !path) {
+    if (!path) {
       setCanJump(false)
       setActiveSourceLine(null)
       return
     }
     let cancelled = false
     let disposeStore: (() => void) | undefined
-    let timer: number | undefined
+    let activeTimer: number | undefined
+    let waitTimer: number | undefined
+    const startedAt = Date.now()
     let lastCameraKey = ''
-    void (jumpModuleRef.current ? Promise.resolve(jumpModuleRef.current) : import('./shapes/FleetSourceEditorShape'))
-      .then(async mod => {
-        if (cancelled) return
-        jumpModuleRef.current = mod
-        const mapped = await mod.canJumpCanvasToSourceLine(mainEditor, project, path)
-        if (cancelled) return
-        setCanJump(mapped)
-        if (!mapped) {
-          setActiveSourceLine(null)
-          return
-        }
-        const readActive = async () => {
-          const line = await mod.activeSourceLineForCanvas(mainEditor, project, path)
-          if (!cancelled) setActiveSourceLine(line)
-        }
-        void readActive()
-        const cameraOf = () => {
-          const cam = mainEditor.getCamera?.()
-          return cam ? `${Math.round(cam.x)},${Math.round(cam.y)},${Math.round(cam.z * 1000)}` : ''
-        }
-        lastCameraKey = cameraOf()
-        if (mainEditor.store?.listen) {
-          disposeStore = mainEditor.store.listen(() => {
-            const nextKey = cameraOf()
-            if (nextKey === lastCameraKey) return
-            lastCameraKey = nextKey
-            if (timer !== undefined) window.clearTimeout(timer)
-            timer = window.setTimeout(() => { void readActive() }, 180)
-          })
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setCanJump(false)
-          setActiveSourceLine(null)
-        }
-      })
+    let attached = false
+
+    const pageShapeCountOf = (ed: { getCurrentPageShapes?: () => Array<{ type?: string }> }) =>
+      (ed.getCurrentPageShapes?.() || []).filter(s => s?.type === 'svg-page' || s?.type === 'html-page').length
+
+    const attach = (mainEditor: {
+      getCurrentPageShapes?: () => Array<{ type?: string }>
+      getCamera?: () => { x: number; y: number; z: number }
+      store?: { listen?: (cb: () => void) => () => void }
+    }) => {
+      attached = true
+      void (jumpModuleRef.current ? Promise.resolve(jumpModuleRef.current) : import('./shapes/FleetSourceEditorShape'))
+        .then(async mod => {
+          if (cancelled) return
+          jumpModuleRef.current = mod
+          let mapped = false
+          const checkMapped = async () => {
+            if (cancelled) return false
+            const nextMapped = await mod.canJumpCanvasToSourceLine(mainEditor, project, path)
+            if (cancelled) return false
+            if (nextMapped !== mapped) {
+              mapped = nextMapped
+              setCanJump(nextMapped)
+              if (!nextMapped) setActiveSourceLine(null)
+            }
+            return nextMapped
+          }
+          await checkMapped()
+          const readActive = async () => {
+            if (cancelled || !mapped) return
+            const line = await mod.activeSourceLineForCanvas(mainEditor, project, path)
+            if (!cancelled) setActiveSourceLine(line)
+          }
+          if (mapped) void readActive()
+          const cameraOf = () => {
+            const cam = mainEditor.getCamera?.()
+            return cam ? `${Math.round(cam.x)},${Math.round(cam.y)},${Math.round(cam.z * 1000)}` : ''
+          }
+          let lastPageShapeCount = pageShapeCountOf(mainEditor)
+          lastCameraKey = cameraOf()
+          if (mainEditor.store?.listen) {
+            disposeStore = mainEditor.store.listen(() => {
+              const nextShapeCount = pageShapeCountOf(mainEditor)
+              if (!mapped && nextShapeCount !== lastPageShapeCount) {
+                lastPageShapeCount = nextShapeCount
+                void checkMapped().then(nowMapped => { if (nowMapped) void readActive() })
+                return
+              }
+              lastPageShapeCount = nextShapeCount
+              if (!mapped) return
+              const nextKey = cameraOf()
+              if (nextKey === lastCameraKey) return
+              lastCameraKey = nextKey
+              if (activeTimer !== undefined) window.clearTimeout(activeTimer)
+              activeTimer = window.setTimeout(() => { void readActive() }, 180)
+            })
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setCanJump(false)
+            setActiveSourceLine(null)
+          }
+        })
+    }
+
+    // `openOutlineFromLocation()` can mount before `SvgDocument` sets
+    // `window.__tldraw_editor__`, so poll briefly until the canvas editor arrives.
+    const probeEditor = () => {
+      if (cancelled || attached) return
+      const mainEditor = typeof window !== 'undefined'
+        ? (window as Window & {
+          __tldraw_editor__?: {
+            getCurrentPageShapes?: () => Array<{ type?: string }>
+            getCamera?: () => { x: number; y: number; z: number }
+            store?: { listen?: (cb: () => void) => () => void }
+          }
+        }).__tldraw_editor__
+        : undefined
+      if (mainEditor) {
+        attach(mainEditor)
+        return
+      }
+      if (Date.now() - startedAt < 20_000) {
+        waitTimer = window.setTimeout(probeEditor, 200)
+      }
+    }
+    setCanJump(false)
+    setActiveSourceLine(null)
+    probeEditor()
+
     return () => {
       cancelled = true
       disposeStore?.()
-      if (timer !== undefined) window.clearTimeout(timer)
+      if (activeTimer !== undefined) window.clearTimeout(activeTimer)
+      if (waitTimer !== undefined) window.clearTimeout(waitTimer)
     }
   }, [project, path])
 
