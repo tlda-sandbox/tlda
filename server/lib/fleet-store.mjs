@@ -3700,7 +3700,7 @@ export class FleetStore {
   reattachHostedChat({ namespace, owner, agent, selectorHash }) {
     return this.db.transaction(() => {
       const chats = this.db.prepare(`SELECT a.id, a.friendly_name FROM hosted_owner_labels l JOIN agents a ON a.id = l.recipient_id
-        WHERE l.namespace = ? AND l.owner = ? AND l.revoked_at IS NULL AND a.dead = 0 ORDER BY a.last_seen DESC`).all(namespace, owner);
+        WHERE l.namespace = ? AND l.owner = ? AND l.revoked_at IS NULL AND a.dead = 0 ORDER BY COALESCE(a.last_seen, l.created_at) DESC, a.id`).all(namespace, owner);
       const found = chats.find(chat => chat.id === agent || chat.friendly_name === agent)
         || chats.find(chat => chat.friendly_name === `chat-${agent}`);
       if (!found) return { recipientId: null, names: chats.map(chat => chat.friendly_name || chat.id) };

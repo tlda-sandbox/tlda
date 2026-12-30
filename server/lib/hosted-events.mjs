@@ -708,7 +708,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     // The generated name is the id's own suffix, as for a ChatGPT label.
     const enrolled = await fleetStore.enrollHostedChat({ namespace: config.namespace, owner, selectorHash: chat.chatSession,
       recipientId: chat.recipientId, name: plain !== undefined ? `chat-${plain}` : chat.recipientId.slice(6, 24), template: chatScope(entry), maxAgents })
-    if (enrolled.refused === 'capacity') return refusal(`No agent was made: ${enrolled.live} chats are logged in and this connector allows ${maxAgents}. Ask the user whether to reattach an existing agent, or to retire one in TLDA to make room.`)
+    if (enrolled.refused === 'capacity') return refusal(`No agent was made: ${enrolled.live} chats are logged in and this connector allows ${maxAgents}. Ask the user whether to reattach an existing agent, to retire one in TLDA, or to raise the connector's maxAgents.`)
     if (enrolled.refused === 'name') return refusal(`No agent was made. ${enrolled.message}`)
     bindings.set(chat.recipientId, chat)
     return loggedIn(chat, sessionKey, false)

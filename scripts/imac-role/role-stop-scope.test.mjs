@@ -254,6 +254,29 @@ test('role-stop waits on and clears only its declared listener subset', NEED_LSO
   assert.equal(alive(otherRoots), true, 'a listener outside the declared subset is neither waited on nor killed, even from the same checkout')
 })
 
+test('the front door port is waited on and cleared only by the root that owns testing', NEED_LSOF, async t => {
+  const [app, broker, door] = [await freePort(), await freePort(), await freePort()]
+  for (const [listeners, stopped] of [['', true], ['IMAC_ROLE_LISTENERS=preview\n', false], ['IMAC_ROLE_LISTENERS="testing voice"\n', true]]) {
+    const r = role(t, { appPorts: [app], brokerPorts: [broker] })
+    fs.mkdirSync(join(r.root, 'config'), { recursive: true })
+    fs.writeFileSync(join(r.root, 'config/imac.env'), `${listeners}IMAC_FRONT_DOOR_PORT=${door}\n`)
+    fs.appendFileSync(join(r.root, 'bin/role-ports.sh'), `\nports_for_listeners() { echo ${app}; }\nbroker_ports_for_listeners() { echo; }\n`)
+    const pid = listener(t, { cwd: r.checkout, port: door, label: 'hosted-front-door.mjs' })
+    await bound(door)
+    const result = stop(r)
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    for (const deadline = Date.now() + 3_000; stopped && alive(pid) && Date.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 50))
+    assert.equal(alive(pid), !stopped, listeners)
+    if (!stopped) { process.kill(pid, 'SIGKILL'); await new Promise(resolve => setTimeout(resolve, 200)) }
+  }
+  const bad = role(t, { appPorts: [app], brokerPorts: [broker] })
+  fs.mkdirSync(join(bad.root, 'config'), { recursive: true })
+  fs.writeFileSync(join(bad.root, 'config/imac.env'), 'IMAC_FRONT_DOOR_PORT=99999\n')
+  const result = stop(bad)
+  assert.equal(result.status, 0, result.stderr)
+  assert.doesNotMatch(result.stdout, /99999/)
+})
+
 test('role-stop refuses an unknown listener in the declaration', NEED_LSOF, async t => {
   const r = role(t, { appPorts: [await freePort()], brokerPorts: [await freePort()] })
   fs.mkdirSync(join(r.root, 'config'), { recursive: true })
