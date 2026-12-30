@@ -1458,6 +1458,9 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   const [choosingIncoming, setChoosingIncoming] = useState(false)
   const statusRef = useRef(status)
   const statusTextRef = useRef(statusText)
+  const buildQueuedRef = useRef(false)
+  const heldConflictFileRef = useRef<string | null>(heldConflictFile)
+  const sourceConnectionNoticeRef = useRef(sourceConnectionNotice)
   const lookupRef = useRef<LookupData | null>(null)
   const conflictFilesRef = useRef<string[]>([])
   const conflictRawTextRef = useRef('')
@@ -1548,6 +1551,9 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 
   useEffect(() => { statusRef.current = status }, [status])
   useEffect(() => { statusTextRef.current = statusText }, [statusText])
+  useEffect(() => { heldConflictFileRef.current = heldConflictFile }, [heldConflictFile])
+  useEffect(() => { sourceConnectionNoticeRef.current = sourceConnectionNotice }, [sourceConnectionNotice])
+  useEffect(() => { buildQueuedRef.current = false }, [doc?.projectName, file])
   useEffect(() => { trackedAnchorRef.current = trackedAnchor }, [trackedAnchor])
   useEffect(() => { vimModeRef.current = vimMode }, [vimMode])
   useEffect(() => {
@@ -1798,6 +1804,22 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         && getComputedStyle(el).visibility !== 'hidden'
     },
     jump: jumpToSource,
+    draftState: () => {
+      const curFile = normalizeFile(file)
+      const curStatus = statusRef.current
+      const conflicted = conflictFilesRef.current.includes(curFile)
+        || Boolean(heldConflictFileRef.current && normalizeFile(heldConflictFileRef.current) === curFile)
+      const dirty = curStatus === 'dirty' || curStatus === 'syncing' || curStatus === 'error'
+        || Boolean(sourceConnectionNoticeRef.current)
+        || Boolean(writeTimerRef.current)
+      return {
+        file: curFile,
+        status: curStatus,
+        conflicted,
+        dirty,
+        pendingBuild: buildQueuedRef.current,
+      }
+    },
     follow: followMarks ? (id, location) => linkedReview.current?.local(id, location) : undefined,
     paper: followMarks ? () => paper.get() : undefined,
     pendingPaper: followMarks && prose ? () => pendingPaper.get() : undefined,
@@ -2451,14 +2473,17 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
               // An armed write is text the room has not been sent; the room
               // announcing what it holds does not acknowledge it.
               if (writeTimerRef.current) {
+                buildQueuedRef.current = Boolean(message.building || message.status === 'queued')
                 setStatus('dirty')
                 setStatusText(saveTriggerRef.current === 'pause' ? 'Sync pending...' : 'Not sent for a build yet')
               } else {
+                buildQueuedRef.current = Boolean(message.building || message.status === 'queued')
                 setStatus('synced')
                 setStatusText(message.building || message.status === 'queued' ? 'Synced; build queued' : 'Synced')
                 if (doc?.projectName) recoverySnapshotStore.clearSourceEditorDraft(doc.projectName, file)
               }
             } else if (message.status === 'conflict') {
+              buildQueuedRef.current = false
               // MARK THE FILE. The room is holding this edit because the
               // accepted source changed the same lines, and the document
               // deliberately does NOT carry conflict markers any more -- so the
@@ -2475,6 +2500,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
               setStatus('dirty')
               setStatusText(`Not published yet — ${typeof message.error === 'string' ? message.error : 'waiting for another write to this file'}`)
             } else if (message.status === 'error') {
+              buildQueuedRef.current = false
               const reason = typeof message.error === 'string' && message.error.trim() ? ` ${message.error.trim()}` : ''
               setStatus('error')
               setStatusText(`Not published — your text is saved here.${reason}`)
