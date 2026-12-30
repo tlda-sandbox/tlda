@@ -62,6 +62,8 @@ function recordLaunch(t, {
   pasteRedraw = prompt => [`> ${prompt}\r\n`],
   exitAfterRedraw,
   beforePrompt,
+  resumeStatus = 'idle',
+  afterPasteStatus,
   statusDelay = 0,
 } = {}) {
   const observed = { args: [], writes: [], signal: undefined }
@@ -81,6 +83,7 @@ function recordLaunch(t, {
       })
     }
     if (beforePrompt) recordStatus(beforePrompt.id, beforePrompt.state)
+    if (thread && resumeStatus) recordStatus(thread, resumeStatus)
     let data, exit, statusTimer, redrawTimer
     const redraw = (stage, chunks) => {
       for (const chunk of chunks) data(chunk)
@@ -106,6 +109,7 @@ function recordLaunch(t, {
           assert.match(input, /^\x1b\[200~[^\r\n]+\x1b\[201~$/)
           observed.prompt = input.slice(6, -6)
           redraw('paste', pasteRedraw(observed.prompt))
+          if (afterPasteStatus) recordStatus(thread, afterPasteStatus)
         }
       },
       kill(signal) {
@@ -483,6 +487,48 @@ test('a resume checks the same inbox and rejects an inconsistent provider footer
     { state: 'unknown', reason: 'provider-release-unverified' })
   assert.equal(observed.args.includes(`--conversation=${conversationId}`), true)
   assert.ok(observed.prompt.includes(`TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login`))
+})
+
+test('same-workspace overlap refuses a second turn during and after the first resume RPC', async t => {
+  const first = recordLaunch(t, { states: ['working'] })
+  const stillWorking = recordLaunch(t, { resumeStatus: 'working' })
+  const nowIdle = recordLaunch(t, { states: ['working'] })
+  const attachments = [first, stillWorking, nowIdle]
+  const start = agyCloudStartHandlers({ ...first.options,
+    spawnClient: (...args) => attachments.shift().options.spawnClient(...args),
+  })['agy-cloud-start']
+  const request = { projectId, workspaceId, conversationId }
+  const pending = start(request)
+  const busy = { state: 'refused', reason: 'workspace-start-in-progress' }
+  assert.deepEqual(await start(request), busy)
+  assert.deepEqual(await pending, { state: 'started', projectId, conversationId, verified: true })
+  assert.equal(first.observed.signal, 'SIGHUP')
+  assert.equal(first.observed.writes.filter(input => input === '\r').length, 1)
+  assert.equal(attachments.length, 2)
+
+  assert.deepEqual(await start(request), busy)
+  assert.equal(attachments.length, 1)
+  assert.deepEqual(stillWorking.observed.writes, [])
+
+  assert.deepEqual(await start(request), { state: 'started', projectId, conversationId, verified: true })
+  assert.equal(nowIdle.observed.writes.filter(input => input === '\r').length, 1)
+  assert.equal(attachments.length, 0)
+})
+
+test('a resume cannot send without a matching idle status or after a newer blocked status', async t => {
+  for (const beforePrompt of [undefined, { id: otherId, state: 'idle' }]) {
+    const { options, observed } = recordLaunch(t, { beforePrompt, resumeStatus: null, exitAfterRedraw: 'help' })
+    const start = agyCloudStartHandlers(options)['agy-cloud-start']
+    assert.deepEqual(await start({ projectId, workspaceId, conversationId }),
+      { state: 'unknown', reason: 'provider-turn-unconfirmed' })
+    assert.deepEqual(observed.writes, ['/help\r'])
+  }
+
+  const { options, observed } = recordLaunch(t, { afterPasteStatus: 'waiting' })
+  const start = agyCloudStartHandlers(options)['agy-cloud-start']
+  assert.deepEqual(await start({ projectId, workspaceId, conversationId }),
+    { state: 'refused', reason: 'workspace-start-in-progress' })
+  assert.deepEqual(observed.writes, ['/help\r', '\x1b', `\x1b[200~${observed.prompt}\x1b[201~`])
 })
 
 test('a resume refuses to verify a different status ID even when the footer would match', async t => {
