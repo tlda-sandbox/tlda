@@ -1071,6 +1071,8 @@ export function FleetDeckLibraryComponent({ shape }: { shape: FleetDeckLibrarySh
       style={{ width: shape.props.w, height: shape.props.h, ...styleVars }}
       onPointerDown={stopEventPropagation}
       onPointerMove={stopEventPropagation}
+      onTouchStart={stopEventPropagation}
+      onTouchEnd={stopEventPropagation}
       onWheel={stopEventPropagation}
       onKeyDown={e => stopEventPropagation(e)}
     >
