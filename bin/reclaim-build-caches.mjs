@@ -53,6 +53,15 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { artifactStoreDir, slug, withArtifactSelectionLock } from '../server/lib/build-artifacts.mjs'
+import {
+  DEFAULT_SHADOW_CACHE_MAX_AGE_DAYS,
+  pruneProjectShadowCache,
+} from '../server/lib/recording-protected-renders.mjs'
+import {
+  DEFAULT_KEEP_ROLLBACK_RELEASES,
+  expireReleases,
+  planReleaseExpiry,
+} from '../server/lib/release-expiry.mjs'
 import { inspectStagingTree, observeStagingOwners, stagingHoldReason } from '../server/lib/reclaim-staging.mjs'
 
 const arg = (name, fallback = null) => {
@@ -63,16 +72,21 @@ const APPLY = process.argv.includes('--apply')
 const EXECUTOR = arg('executor-cache')
 const PROJECTS = arg('projects')
 const PROJECT = arg('project')
-const IDLE_DAYS = Number(arg('idle-days', 7))
+const IDLE_DAYS = Number(arg('idle-days', 1))
+const RENDER_MAX_AGE_DAYS = Number(arg('render-max-age-days', DEFAULT_SHADOW_CACHE_MAX_AGE_DAYS))
 const STAGING = process.argv.includes('--staging')
 const EXECUTOR_URL = arg('executor-url')
 const SERVER_URL = arg('server-url')
-if (!EXECUTOR || (PROJECTS && PROJECT) || (STAGING && (PROJECTS || PROJECT || !EXECUTOR_URL || !SERVER_URL))) {
-  console.error('usage: reclaim-build-caches.mjs --executor-cache <dir> [--projects <dir> [--idle-days 7] | --project <name>] [--apply]')
+const RELEASES_DIR = arg('releases-dir')
+const CURRENT_LINK = arg('current-link')
+const KEEP_RELEASES = Number(arg('keep-releases', DEFAULT_KEEP_ROLLBACK_RELEASES))
+const DEPLOY_GIT_DIR = arg('deploy-git-dir')
+if ((!EXECUTOR && !RELEASES_DIR) || (PROJECTS && PROJECT) || (STAGING && (!EXECUTOR || PROJECTS || PROJECT || !EXECUTOR_URL || !SERVER_URL))) {
+  console.error('usage: reclaim-build-caches.mjs --executor-cache <dir> [--projects <dir> [--idle-days 1] [--render-max-age-days 7] | --project <name>] [--releases-dir <dir> --current-link <link> [--keep-releases 2]] [--apply]')
   console.error('staging only: --executor-cache <dir> --staging --executor-url <local URL> --server-url <server URL> [--apply] [--list]')
   process.exit(2)
 }
-if (PROJECTS && existsSync(EXECUTOR) && existsSync(PROJECTS)) {
+if (PROJECTS && EXECUTOR && existsSync(EXECUTOR) && existsSync(PROJECTS)) {
   const realExec = realpathSync(EXECUTOR)
   const realProj = realpathSync(PROJECTS)
   if (realExec === realProj || realExec.startsWith(realProj + sep) || realProj.startsWith(realExec + sep)) {
@@ -147,7 +161,7 @@ const isWorkspaceCache = dir =>
   || existsSync(join(dir, '.executor-seed.json'))
   || existsSync(join(dir, 'project.json'))
   || existsSync(join(dir, '.source-lifecycle'))
-for (const name of PROJECTS && !STAGING ? readdirSync(EXECUTOR) : []) {
+for (const name of EXECUTOR && PROJECTS && !STAGING ? readdirSync(EXECUTOR) : []) {
   if (name.startsWith('.') || name === 'rsync-instances') continue
   const dir = join(EXECUTOR, name)
   let st
@@ -159,6 +173,49 @@ for (const name of PROJECTS && !STAGING ? readdirSync(EXECUTOR) : []) {
   if (touched < idleCutoff) plan('workspace', dir, sizeOf(dir), `idle ${Math.floor((now - touched) / 86400000)} days`)
 }
 
+// Rule 1b & 1c: per-project build caches (`build-cache`, `.biber-par-cache`)
+// idle beyond IDLE_DAYS (default 1 day), and unreferenced old historical
+// renders (`history/shadow-*`) beyond RENDER_MAX_AGE_DAYS — strictly
+// preserving every page image referenced by lecture recordings (and any
+// forward symlink target a recording depends on).
+const PROJECT_BUILD_CACHE_DIRS = ['build-cache', '.biber-par-cache']
+const renderMaxAgeMs = Number.isFinite(RENDER_MAX_AGE_DAYS) && RENDER_MAX_AGE_DAYS >= 0
+  ? RENDER_MAX_AGE_DAYS * 86400000
+  : DEFAULT_SHADOW_CACHE_MAX_AGE_DAYS * 86400000
+for (const name of PROJECTS && !STAGING && existsSync(PROJECTS) ? readdirSync(PROJECTS) : []) {
+  if (name.startsWith('.')) continue
+  const projectPath = join(PROJECTS, name)
+  let st
+  try { st = lstatSync(projectPath) } catch { continue }
+  if (!st.isDirectory() || st.isSymbolicLink() || !projectExists(name)) continue
+  const archived = projectArchived(name)
+  for (const cacheName of PROJECT_BUILD_CACHE_DIRS) {
+    const cacheDir = join(projectPath, cacheName)
+    let cacheSt
+    try { cacheSt = lstatSync(cacheDir) } catch { continue }
+    if (!cacheSt.isDirectory() || cacheSt.isSymbolicLink()) continue
+    if (archived) {
+      plan('project-cache', cacheDir, sizeOf(cacheDir), `${name}: project is archived`, name)
+      continue
+    }
+    const touched = newestMtime(cacheDir)
+    if (touched < idleCutoff) {
+      plan('project-cache', cacheDir, sizeOf(cacheDir), `${name}: ${cacheName} idle ${Math.floor((now - touched) / 86400000)} days`, name)
+    }
+  }
+  const shadowPlan = pruneProjectShadowCache(projectPath, {
+    maxAgeMs: renderMaxAgeMs,
+    now,
+    apply: false,
+  })
+  if (shadowPlan.protectAll) {
+    notes.push(`  keeping all renders of ${name}: unreadable recording metadata (${shadowPlan.unreadableFiles.join(', ')})`)
+  }
+  for (const item of shadowPlan.removed) {
+    plan('old-render', item.path, item.bytes, `${name}: ${item.name} (${item.why})`, name)
+  }
+}
+
 // Rule 2: retained artifacts that are neither selected, nor newest, nor recent.
 //
 // What reads a project's store: preview, the link phase and course publication
@@ -168,8 +225,8 @@ for (const name of PROJECTS && !STAGING ? readdirSync(EXECUTOR) : []) {
 // every selection on every branch of the project is read before anything on
 // any branch is judged. Selections never cross projects: a book links each
 // item from that item's own store.
-const artifacts = join(EXECUTOR, '.build-artifacts')
-const projectDirs = !existsSync(artifacts) ? []
+const artifacts = EXECUTOR ? join(EXECUTOR, '.build-artifacts') : null
+const projectDirs = !artifacts || !existsSync(artifacts) ? []
   : PROJECT ? [artifactStoreDir(PROJECT, EXECUTOR)].filter(dir => {
     // Followed only as a real directory: a symlink here would aim every
     // removal below at whatever it points to.
@@ -182,6 +239,23 @@ for (const projectDir of STAGING ? [] : projectDirs) {
   const project = projectDir.slice(artifacts.length + 1)
   for (const build of removableBuilds(projectDir, notes, judged)) {
     plan('artifact', build.dir, sizeOf(build.dir), build.why, project)
+  }
+}
+
+// Rule 3: bounded expiry of old deployed releases (never active current, never
+// referenced by a live process, keeping active + recent rollback releases).
+let releasePlan = null
+if (RELEASES_DIR && !STAGING) {
+  releasePlan = await planReleaseExpiry({
+    releasesDir: RELEASES_DIR,
+    currentLink: CURRENT_LINK,
+    keepRollback: KEEP_RELEASES,
+  })
+  for (const kept of releasePlan.kept) {
+    notes.push(`  keeping release ${kept.name}: ${kept.why}`)
+  }
+  for (const rel of releasePlan.removable) {
+    plan('release', rel.path, rel.bytes, rel.why)
   }
 }
 
@@ -305,19 +379,20 @@ for (const r of removals) {
   byRule[r.rule].count++
   byRule[r.rule].bytes += r.bytes
 }
-console.log(`${APPLY ? 'APPLY' : 'DRY RUN'}  executor-cache=${EXECUTOR}  ${STAGING ? 'orphan staging only' : PROJECTS ? `projects=${PROJECTS}  idle-days=${IDLE_DAYS}` : `artifacts of ${PROJECT ? `project=${PROJECT}` : 'every project'}`}`)
+console.log(`${APPLY ? 'APPLY' : 'DRY RUN'}${EXECUTOR ? `  executor-cache=${EXECUTOR}` : ''}${RELEASES_DIR ? `  releases-dir=${RELEASES_DIR}` : ''}  ${STAGING ? 'orphan staging only' : PROJECTS ? `projects=${PROJECTS}  idle-days=${IDLE_DAYS}  render-max-age-days=${RENDER_MAX_AGE_DAYS}` : EXECUTOR ? `artifacts of ${PROJECT ? `project=${PROJECT}` : 'every project'}` : `keep-releases=${KEEP_RELEASES}`}`)
 for (const note of notes) console.log(note)
 if (projectDirs.length && !STAGING) {
   judged.kept = judged.builds - removals.filter(r => r.rule === 'artifact').length
   console.log(`  artifacts  ${judged.builds} builds with a retention time in ${projectDirs.length} project(s); the rule keeps ${judged.kept} (selected, or newest with output)`)
 }
-for (const [rule, { count, bytes }] of Object.entries(byRule)) console.log(`  ${rule.padEnd(10)} ${String(count).padStart(5)} dirs  ${gb(bytes).padStart(7)} GB`)
-console.log(`  total      ${String(removals.length).padStart(5)} dirs  ${gb(removals.reduce((s, r) => s + r.bytes, 0)).padStart(7)} GB`)
+for (const [rule, { count, bytes }] of Object.entries(byRule)) console.log(`  ${rule.padEnd(14)} ${String(count).padStart(5)} dirs  ${gb(bytes).padStart(7)} GB`)
+console.log(`  ${'total'.padEnd(14)} ${String(removals.length).padStart(5)} dirs  ${gb(removals.reduce((s, r) => s + r.bytes, 0)).padStart(7)} GB`)
 if (process.argv.includes('--list')) for (const r of removals) console.log(`  - [${r.rule}] ${r.path}  ${gb(r.bytes)} GB  (${r.why})`)
 if (APPLY) {
   let freed = 0
   let removed = 0
   for (const r of removals) {
+    if (r.rule === 'release') continue
     try {
       if (r.rule === 'staging') {
         const observed = await observeStagingOwners(ownershipOptions)
@@ -328,8 +403,9 @@ if (APPLY) {
           continue
         }
       }
-      const went = r.rule === 'artifact'
-        ? await withArtifactSelectionLock(r.project, EXECUTOR, () => {
+      let went = false
+      if (r.rule === 'artifact') {
+        went = await withArtifactSelectionLock(r.project, EXECUTOR, () => {
           // Under the lock every selector takes: still removable by the rule
           // as it reads now, or left alone.
           if (!removableBuilds(join(artifacts, r.project)).some(build => build.dir === r.path)) {
@@ -338,12 +414,43 @@ if (APPLY) {
           }
           return removeContained(artifacts, r.path)
         })
-        : removeContained(EXECUTOR, r.path)
+      } else if (r.rule === 'old-render') {
+        // Re-check recording protection immediately before removing so a
+        // recording saved since the scan is unconditionally honoured.
+        const projectPath = join(PROJECTS, r.project)
+        const recheck = pruneProjectShadowCache(projectPath, { maxAgeMs: renderMaxAgeMs, now: Date.now(), apply: false })
+        if (!recheck.removed.some(item => item.path === r.path)) {
+          console.log(`  kept ${r.path}: now protected by a lecture recording or retention rule`)
+          continue
+        }
+        went = removeContained(PROJECTS, r.path)
+      } else if (r.rule === 'project-cache') {
+        went = removeContained(PROJECTS, r.path)
+      } else {
+        went = removeContained(EXECUTOR, r.path)
+      }
       if (went) { freed += r.bytes; removed++ }
     } catch (error) {
       // One failed removal must not stop the rest; it is reported, the summary
       // counts only what went, and the run exits non-zero.
       console.error(`  FAILED ${r.path}: ${error.message}`)
+      process.exitCode = 1
+    }
+  }
+  if (RELEASES_DIR && !STAGING) {
+    const releaseOutcome = await expireReleases({
+      releasesDir: RELEASES_DIR,
+      currentLink: CURRENT_LINK,
+      keepRollback: KEEP_RELEASES,
+      deployGitDir: DEPLOY_GIT_DIR,
+      apply: true,
+    })
+    for (const item of releaseOutcome.removed) {
+      freed += item.bytes
+      removed++
+    }
+    for (const item of releaseOutcome.failed) {
+      console.error(`  FAILED ${item.path}: ${item.error}`)
       process.exitCode = 1
     }
   }

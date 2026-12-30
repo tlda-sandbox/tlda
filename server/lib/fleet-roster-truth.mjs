@@ -64,6 +64,8 @@ function rowForAgent(agent, now = Date.now()) {
     // daemon scan advances this timestamp only when its pane classification
     // changes, while liveness scans may continue to confirm the process exists.
     activity_at: runtime?.evidence?.activity_at || null,
+    usage_limit: agent.usage_limit || null,
+    ...(agent.daemon_key || agent.metadata?.daemon_key ? { daemon_key: agent.daemon_key || agent.metadata.daemon_key } : {}),
     runtime_status: runtime,
     activity_health: agent.human ? null : activityHealthForProjection(agent.metadata || {}),
   }
