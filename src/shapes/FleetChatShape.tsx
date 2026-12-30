@@ -134,7 +134,7 @@ import { chatTargetsInView } from '../fleet/chat-targets-in-view.mjs'
 import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
 import { ACTIVITY_DELIVERY_STAGES } from '../../shared/activity-delivery-counters.mjs'
 import { chatFilterAgentRows, fleetAgentExactName, fleetAgentListed, formatFleetAgentSpawnOptions, getFleetAgentNickColor } from './FleetAgentDirectoryModel'
-import { clickColumn, normalizeAgentsView } from './fleet-agent-panel-order'
+import { clickColumn, normalizeAgentsView, type AgentPanelView } from './fleet-agent-panel-order'
 import { choiceTaskChips } from './fleet-task-inbox.mjs'
 import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, findFleetAgents, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
 import { rankSearchResults } from '../fleet/search-query'
@@ -10196,9 +10196,6 @@ function FleetUnreadAgentRail({
   )
 }
 
-// How long the Filter tab goes on sorting its first load into place, from the
-// first name listed: on a slow page nothing arrives for longer than this.
-const FILTER_LIST_LOAD_MS = 5000
 // How long typing pauses before the Filter tab searches the server.
 const FILTER_SEARCH_PAUSE_MS = 250
 
@@ -10232,38 +10229,22 @@ export function FleetChatFilterMode({
   const choiceAgents = useFleetAgents()
   const [choiceQuery, setChoiceQuery] = useState('')
   const [choiceScope, setChoiceScope] = useState<'all' | 'awake'>('all')
-  // Open with the Agents order. A header click here belongs to this picker only.
-  const [view, setView] = useState(() => normalizeAgentsView(getPref('fleet-agents-view')))
+  // Names and the Agents sort can arrive independently, even after the awake
+  // lookup finishes. Follow both until the person starts choosing a row.
+  const savedView = useSyncExternalStore(subscribePref, () => getPref('fleet-agents-view'))
+  const [heldView, setHeldView] = useState<AgentPanelView | null>(null)
+  const view = useMemo(() => heldView ?? normalizeAgentsView(savedView), [heldView, savedView])
+  const holdOrder = () => setHeldView(view)
   // Use the panel's existing metadata without fetching projects or accounts on open.
   const { subscribe, getDirectoryMetadata } = useFleetAgentHoverActions()
   const { projects, spawnModels } = useSyncExternalStore(subscribe, getDirectoryMetadata, getDirectoryMetadata)
   const choices = useMemo(() => ({ agents: choiceAgents.filter(agent => fleetAgentListed(agent)) }), [choiceAgents])
-  // The first load arrives in pieces. Sort each one in until every awake agent
-  // is listed, the person touches or scrolls the list, or the wait runs out.
-  const [orderSettled, setOrderSettled] = useState(false)
-  const [awaitedAgents, setAwaitedAgents] = useState<readonly string[] | null>(null)
   useEffect(() => {
-    let open = true
-    // Rejects offline, or in a playback session without a live fleet server.
-    loadAwakeFleetAgents().then(ids => { if (open) setAwaitedAgents(ids) }, () => { if (open) setOrderSettled(true) })
-    return () => { open = false }
+    loadAwakeFleetAgents().catch((error: Error) => console.warn('[fleet] awake agents unavailable:', error.message))
   }, [])
-  const anyListed = choices.agents.length > 0
-  useEffect(() => {
-    if (!anyListed) return
-    const wait = window.setTimeout(() => setOrderSettled(true), FILTER_LIST_LOAD_MS)
-    return () => window.clearTimeout(wait)
-  }, [anyListed])
-  // In an effect, so the render that lists the last arrivals sorts them first.
-  useEffect(() => {
-    if (!awaitedAgents) return
-    const listed = new Set(choiceAgents.map(agent => agent.id))
-    if (awaitedAgents.every(id => listed.has(id))) setOrderSettled(true)
-  }, [awaitedAgents, choiceAgents])
-  // From then on hold the full roster, including on touch. Only a sort click
-  // resets positions. Append newcomers so the current targets stay still.
+  // Once held, only a local header click reorders the roster. New rows go last.
   const { shownAgents: heldAgents, getTasksForAgent } = useAgentDirectoryOrder(
-    choices, view, tasks, projects, spawnModels, orderSettled, 'append',
+    choices, view, tasks, projects, spawnModels, heldView !== null, 'append',
   )
   const filterRows = useMemo(() => getFleetAgentDirectoryRows(heldAgents, { spawnModels }), [heldAgents, spawnModels])
   const awakeChoiceCount = useMemo(() => filterRows.filter(row => !row.dimmed).length, [filterRows])
@@ -10837,12 +10818,14 @@ export function FleetChatFilterMode({
                 >all</button>
               </span>
             </div>
-            <FleetAgentDirectoryHeader compact view={view} sortBy={sort => setView(current => clickColumn(current, sort))} />
+            <FleetAgentDirectoryHeader compact view={view} sortBy={sort => setHeldView(clickColumn(view, sort))} />
             <div
               className="fleet-agents-body"
-              onPointerDownCapture={() => setOrderSettled(true)}
+              onPointerEnter={holdOrder}
+              onPointerDownCapture={holdOrder}
+              onFocusCapture={holdOrder}
               onScroll={(e) => {
-                setOrderSettled(true)
+                holdOrder()
                 const el = e.currentTarget
                 if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
                   if (findMoreRef.current) findMoreRef.current()
