@@ -19,15 +19,13 @@ import {
 import { copyToClipboardAndVimRegister } from './deckLibraryCopy'
 import { htmlIframeElements } from './htmlIframeRegistry'
 
-const NON_CAPTURABLE_TYPES = new Set([
-  'svg-page', 'html-page', 'doc-version', 'doc-clip', 'inline-doc',
+const CAPTURABLE_NATIVE_TYPES = new Set([
+  'draw', 'highlight', 'geo', 'line', 'arrow', 'text', 'note', 'math-note', 'frame', 'image',
 ])
 
 export function isCapturableNativeShape(shape: TLShape | null | undefined): boolean {
   if (!shape) return false
-  const t = String(shape.type || '')
-  if (!t || t.startsWith('fleet-') || NON_CAPTURABLE_TYPES.has(t)) return false
-  return true
+  return CAPTURABLE_NATIVE_TYPES.has(String(shape.type || ''))
 }
 
 export function getCapturableSelectedShapes(editor: Editor): TLShape[] {
