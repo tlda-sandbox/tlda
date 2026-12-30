@@ -7188,6 +7188,7 @@ function FleetChatInner({
     startedAt: 0,
     hasOpened: false,
     micDeadSince: null,
+    reconnectingSince: null,
   })
   const convDictApplyRef = useRef<((from: number, to: number, insert: string) => void) | null>(null)
 
@@ -7221,7 +7222,7 @@ function FleetChatInner({
     const ta = inputRef.current as HTMLTextAreaElement | null
     convPreDictDraftRef.current = ta?.value ?? ''
     convDictBufferRef.current = ''
-    convDictPollRef.current = { startedAt: Date.now(), hasOpened: false, micDeadSince: null }
+    convDictPollRef.current = { startedAt: Date.now(), hasOpened: false, micDeadSince: null, reconnectingSince: null }
     setConvDictStatus({ kind: 'starting', message: '', canRetry: false })
 
     const applyEdit = (from: number, to: number, insert: string) => {
@@ -7240,7 +7241,7 @@ function FleetChatInner({
   }, [])
 
   const retryConversationalDictation = useCallback(() => {
-    convDictPollRef.current = { startedAt: Date.now(), hasOpened: false, micDeadSince: null }
+    convDictPollRef.current = { startedAt: Date.now(), hasOpened: false, micDeadSince: null, reconnectingSince: null }
     setConvDictStatus({ kind: 'starting', message: '', canRetry: false })
     retryVoiceCapture()
   }, [])
@@ -7250,6 +7251,7 @@ function FleetChatInner({
       startedAt: Date.now(),
       hasOpened: convDictPollRef.current.hasOpened,
       micDeadSince: null,
+      reconnectingSince: null,
     }
     setConvDictStatus({ kind: 'starting', message: '', canRetry: false })
     toggleRecording()

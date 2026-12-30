@@ -322,7 +322,7 @@ test('resolveConversationalDictationStatus grants fresh reopen grace on mid-reco
     micWarning: null,
     paused: false,
   }
-  const state = { startedAt: 1000, hasOpened: false, micDeadSince: null as number | null }
+  const state = { startedAt: 1000, hasOpened: false, micDeadSince: null as number | null, reconnectingSince: null as number | null }
 
   // Initial startup grace stays quiet
   assert.deepEqual(
@@ -355,25 +355,52 @@ test('resolveConversationalDictationStatus grants fresh reopen grace on mid-reco
   )
   assert.equal(state.micDeadSince, null)
 
-  // Drops again and stays dead >= 4000ms -> "Microphone stopped" with Retry (never "mic not open")
+  // Brief mid-recording reconnect/buffered blip well past startup: fresh 4s grace from when it begins, resets when it clears!
+  const blipSnap = { ...baseSnap, statusWord: 'buffered', reason: 'queued', micOpen: true }
   assert.deepEqual(
-    resolveConversationalDictationStatus(baseSnap, state, 20000),
+    resolveConversationalDictationStatus(blipSnap, state, 15000),
     { kind: 'listening', message: '', canRetry: false },
   )
   assert.deepEqual(
-    resolveConversationalDictationStatus(baseSnap, state, 24000),
+    resolveConversationalDictationStatus(blipSnap, state, 18500),
+    { kind: 'listening', message: '', canRetry: false },
+  )
+  // Clears inside 4s -> resets reconnectingSince
+  assert.deepEqual(
+    resolveConversationalDictationStatus({ ...baseSnap, statusWord: 'speaking', reason: null, micOpen: true }, state, 18800),
+    { kind: 'listening', message: '', canRetry: false },
+  )
+  assert.equal(state.reconnectingSince, null)
+  // Lasts >= 4s -> muted kind: 'reconnecting' (not red error)
+  const reconnectSnap = { ...baseSnap, statusWord: 'reconnecting', reason: 'relay closed', micOpen: true }
+  assert.deepEqual(
+    resolveConversationalDictationStatus(reconnectSnap, state, 30000),
+    { kind: 'listening', message: '', canRetry: false },
+  )
+  assert.deepEqual(
+    resolveConversationalDictationStatus(reconnectSnap, state, 34000),
+    { kind: 'reconnecting', message: 'Reconnecting…', canRetry: true },
+  )
+
+  // Drops again and stays dead >= 4000ms -> "Microphone stopped" with Retry (never "mic not open")
+  assert.deepEqual(
+    resolveConversationalDictationStatus(baseSnap, state, 40000),
+    { kind: 'listening', message: '', canRetry: false },
+  )
+  assert.deepEqual(
+    resolveConversationalDictationStatus(baseSnap, state, 44000),
     { kind: 'error', message: 'Microphone stopped', canRetry: true },
   )
 
   // Permission denied -> short copy that fits 375px, NO Retry button
   assert.deepEqual(
-    resolveConversationalDictationStatus({ ...baseSnap, hardFailure: 'Microphone permission denied' }, state, 25000),
+    resolveConversationalDictationStatus({ ...baseSnap, hardFailure: 'Microphone permission denied' }, state, 45000),
     { kind: 'error', message: 'Microphone is off in Settings', canRetry: false },
   )
 
   // Paused -> "Paused. Tap to continue"
   assert.deepEqual(
-    resolveConversationalDictationStatus({ ...baseSnap, paused: true, statusWord: 'paused' }, state, 26000),
+    resolveConversationalDictationStatus({ ...baseSnap, paused: true, statusWord: 'paused' }, state, 46000),
     { kind: 'paused', message: 'Paused. Tap to continue', canRetry: false },
   )
 })

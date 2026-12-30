@@ -838,6 +838,7 @@ export interface ConversationalDictationPollState {
   startedAt: number
   hasOpened: boolean
   micDeadSince: number | null
+  reconnectingSince: number | null
 }
 
 export const DICTATION_REOPEN_GRACE_MS = 4000
@@ -851,9 +852,10 @@ export function isMicPermissionFailure(message: string | null | undefined): bool
 /**
  * Map a voice status snapshot into the calm inline Conversational dictation
  * state. Grants a fresh reopen grace window every time the microphone drops
- * (e.g., iOS ending a track while `voice.mjs` restarts it ~500ms later), keeps
- * error copy short enough to fit cleanly at 375px, and omits Retry when
- * microphone permission is denied in system Settings.
+ * (e.g., iOS ending a track while `voice.mjs` restarts it ~500ms later) or the
+ * connection briefly reconnects/buffers, keeps error copy short enough to fit
+ * cleanly at 375px, and omits Retry when microphone permission is denied in
+ * system Settings.
  */
 export function resolveConversationalDictationStatus(
   snap: {
@@ -876,6 +878,7 @@ export function resolveConversationalDictationStatus(
   // Background/lock pause on iOS: capture is stopped until the user taps.
   if (snap.paused || snap.statusWord === 'paused') {
     state.micDeadSince = null
+    state.reconnectingSince = null
     return {
       kind: 'paused',
       message: 'Paused. Tap to continue',
@@ -886,6 +889,7 @@ export function resolveConversationalDictationStatus(
   // Genuine immediate hard failures (e.g., permission denied, no backend).
   if (snap.hardFailure || snap.backend === 'none') {
     state.micDeadSince = null
+    state.reconnectingSince = null
     if (isMicPermissionFailure(snap.hardFailure)) {
       return {
         kind: 'error',
@@ -904,6 +908,7 @@ export function resolveConversationalDictationStatus(
   // voice.mjs reopening ~500ms later): stay completely quiet during the grace
   // window instead of flashing a red warning mid-sentence.
   if (snap.statusWord === 'mic dead') {
+    state.reconnectingSince = null
     if (state.micDeadSince === null) state.micDeadSince = now
     if (now - state.micDeadSince < DICTATION_REOPEN_GRACE_MS) {
       return {
@@ -929,6 +934,7 @@ export function resolveConversationalDictationStatus(
   state.micDeadSince = null
 
   if (snap.statusWord === 'buffered' && !snap.reason) {
+    state.reconnectingSince = null
     return {
       kind: state.hasOpened ? 'listening' : 'starting',
       message: '',
@@ -936,9 +942,17 @@ export function resolveConversationalDictationStatus(
     }
   }
 
+  // Brief connection blip or queued speech behind the recognizer: stay quiet
+  // for a fresh 4s window starting when the state begins; if it lasts, show
+  // muted "Reconnecting…" (never red).
   if (snap.statusWord === 'reconnecting' || (snap.statusWord === 'buffered' && snap.reason)) {
-    if (now - state.startedAt < DICTATION_REOPEN_GRACE_MS) {
-      return { kind: 'starting', message: '', canRetry: false }
+    if (state.reconnectingSince === null) state.reconnectingSince = now
+    if (now - state.reconnectingSince < DICTATION_REOPEN_GRACE_MS) {
+      return {
+        kind: state.hasOpened ? 'listening' : 'starting',
+        message: '',
+        canRetry: false,
+      }
     }
     return {
       kind: 'reconnecting',
@@ -946,6 +960,8 @@ export function resolveConversationalDictationStatus(
       canRetry: true,
     }
   }
+
+  state.reconnectingSince = null
 
   // Never nag the speaker for pausing to think when the mic is open.
   // Only surface an explicit hardware/external silent-mic fault.
