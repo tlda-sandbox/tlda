@@ -1,6 +1,24 @@
 import { createClaudeCloudDispatcher, newestUnreadEvent } from './claude-cloud-dispatch.mjs'
 import { agyAccountProblem, isAgyCloudSessionId, isCloudSessionId, matchesAgyLaunchRoute } from '../../shared/cloud-session-identity.mjs'
 
+export async function dispatchOffBrokerWakes(wakes, requestWake) {
+  const failures = new Map()
+  // An AGY resume can take minutes. Only attempts for the same workspace
+  // share that wait. All other transports retain their previous ordering.
+  const groups = Map.groupBy(wakes, wake => wake.agyWorkspace)
+  await Promise.all(Array.from(groups.values(), async group => {
+    for (const wake of group) {
+      const result = await requestWake(wake.to, wake.text, wake.asker, wake.traceId, wake.source)
+      if (!result || result.ok === true || result.skipped) continue
+      failures.set(wake.to, {
+        delivery: 'accepted',
+        reason: `notification not delivered: ${result.reason || result.status || 'the hosted route refused it'}`,
+      })
+    }
+  }))
+  return failures
+}
+
 // A pre-account launch can resume under a named configuration only by its
 // original daemon and project. The default applies exclusively to new starts.
 function agyResumeRoute(configured, launch) {
