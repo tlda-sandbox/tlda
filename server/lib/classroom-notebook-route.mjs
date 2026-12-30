@@ -107,7 +107,7 @@ function validateAttachment({ questionId, kind, data, name }) {
     }
     const svgMatch = /^data:image\/svg\+xml(?:;charset=[^;,]*)?;base64,([A-Za-z0-9+/=\s]+)$/i.exec(raw)
     if (svgMatch) {
-      if (kind !== 'plot') return { error: 'SVG uploads are supported only for R plots.' }
+      if (kind !== 'plot' && kind !== 'photo') return { error: 'SVG uploads are supported only for plots and cropped figures.' }
       const cleaned = svgMatch[1].replace(/\s+/g, '')
       if (cleaned.length > Math.ceil(MAX_SVG_BYTES * 4 / 3) + 64) {
         return { error: 'The rendered SVG plot exceeds 4 MB.' }
@@ -119,12 +119,13 @@ function validateAttachment({ questionId, kind, data, name }) {
       const checkedSvg = validateSafeSvgMarkup(bytes.toString('utf8'))
       if (!checkedSvg.ok) return { error: checkedSvg.error }
       const normalizedBase64 = Buffer.from(checkedSvg.value, 'utf8').toString('base64')
+      const tag = kind === 'plot' ? '-plot' : ''
       return {
-        kind: 'plot',
+        kind,
         mimeType: 'image/svg+xml',
         name: null,
         data: `data:image/svg+xml;base64,${normalizedBase64}`,
-        pathForSeq: seq => `photos/${slug}-plot-${String(seq).padStart(2, '0')}.svg`,
+        pathForSeq: seq => `photos/${slug}${tag}-${String(seq).padStart(2, '0')}.svg`,
       }
     }
     const match = /^data:image\/(jpeg|png|webp|heic|heif);base64,([A-Za-z0-9+/=]+)$/i.exec(raw)

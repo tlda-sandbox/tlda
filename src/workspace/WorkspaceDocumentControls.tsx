@@ -5,6 +5,7 @@ import type { SvgDocument } from '../svgDocumentLoader'
 import { DocumentCanvasControls } from '../DocumentCanvasControls'
 import { VersionWheel } from '../VersionWheel'
 import { DocumentEdgeButton } from '../overlays/DocumentEdgeButton'
+import { LibraryCaptureAction } from '../overlays/LibraryCaptureAction'
 import { AgentAttentionOverlay } from '../overlays/AgentAttentionOverlay'
 import { FleetToolGhost } from '../overlays/FleetToolGhost'
 import { FleetNudgeGuides } from '../overlays/FleetNudgeGuides'
@@ -205,6 +206,7 @@ export function WorkspaceDocumentControls({ document, panel }: { document: SvgDo
       fleetGuides={<><SourceEditorLauncher projectName={document.name} /><FleetToolGhost /><FleetNudgeGuides /></>}
     />
     <DocumentEdgeButton document={document} />
+    <LibraryCaptureAction />
   </>
 }
 

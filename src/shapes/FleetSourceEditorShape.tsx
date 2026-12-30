@@ -21,6 +21,7 @@ import {
 } from 'tldraw'
 import { normalizeSourceManifest, referencedRootsFromPaths } from '../../shared/source-manifest.mjs'
 import { resolveBrowserEditorActor } from '../../shared/browser-editor-actor.mjs'
+import { computeRelativeAssetPath } from '../../shared/library-capture.mjs'
 import { getHumanId } from '../fleet/fleet-data.mjs'
 import { selectionOutlineSpan, outlineSpanLines, type OutlineSelectionSpan } from './source-editor-extract-outline'
 import { extractToOutline } from '../highlighterSnap'
@@ -1548,6 +1549,39 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       if (onUpdate) clearVoiceAccumulator(onUpdate)
     }
   }, [])
+
+  useEffect(() => {
+    const onInsert = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        project?: string
+        assetPath?: string
+        title?: string
+        inserted?: boolean
+        markdown?: string
+      }>).detail
+      if (!detail || detail.inserted || !detail.assetPath) return
+      if (detail.project && doc?.projectName && detail.project !== doc.projectName) return
+      const view = cmViewRef.current
+      if (!view || view.state.readOnly) return
+      const relPath = computeRelativeAssetPath(fileRef.current || '', detail.assetPath)
+      const alt = String(detail.title || 'Capture').replace(/[\r\n\[\]]+/g, ' ').trim() || 'Capture'
+      const md = `![${alt}](${relPath})`
+      const sel = view.state.selection.main
+      const before = sel.from > 0 ? view.state.sliceDoc(sel.from - 1, sel.from) : ''
+      const after = sel.to < view.state.doc.length ? view.state.sliceDoc(sel.to, sel.to + 1) : ''
+      const insert = `${before && before !== '\n' ? '\n' : ''}${md}${after && after !== '\n' ? '\n' : ''}`
+      view.dispatch({
+        changes: { from: sel.from, to: sel.to, insert },
+        selection: { anchor: sel.from + insert.length },
+        userEvent: 'input.type',
+      })
+      view.focus()
+      detail.inserted = true
+      detail.markdown = md
+    }
+    window.addEventListener('tlda-source-editor-insert', onInsert)
+    return () => window.removeEventListener('tlda-source-editor-insert', onInsert)
+  }, [doc?.projectName])
 
   useEffect(() => { statusRef.current = status }, [status])
   useEffect(() => { statusTextRef.current = statusText }, [statusText])

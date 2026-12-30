@@ -69,6 +69,7 @@ import { pictureCopyBoxes, sectionPictureNode, titlePictureNode } from '../deckL
 import { showAnySlidePreview } from '../sourceSlideHover'
 import { onBuildProgressSignal } from '../useYjsSync'
 import { getMainEditor } from '../wm/editor-host-bridge'
+import { parseLibraryCaptureSections } from '../../shared/library-capture.mjs'
 import { FleetPanelButtonGroup } from './FleetPanelChrome'
 import { DeckLibraryPicker } from './DeckLibraryPicker'
 import { isTwoMarginLayoutShape } from './fleet-layout-plan'
@@ -235,6 +236,11 @@ function DeckLibrarySlidePreviewBox({
   renderRich: (text: string) => OutlineRichHtml
   renderRichBody: (rawSource: string) => OutlineRichHtml
 }) {
+  const captureMeta = useMemo(() => {
+    const found = parseLibraryCaptureSections(wholeSlideRaw || slide.rawSource || '')
+    return found[0] || null
+  }, [wholeSlideRaw, slide.rawSource])
+
   return <div className="fleet-deck-library-preview-box">
     {deckHtmlPath ? <SlidePicture project={project} file={file} slideId={slide.id} title={slide.title} documentPath={deckHtmlPath} deck={pictureDeck}>
       {(picture, current) => current && sourceRevision.startsWith(picture.sourceRevision) && picture.sourceRevision
@@ -272,6 +278,22 @@ function DeckLibrarySlidePreviewBox({
         title="Pin as drawable card beside page (0 manuscript edits)"
         onAction={() => onPinCard(slide)}
       />
+      {captureMeta?.editable === true && typeof captureMeta.itemId === 'string' && (
+        <button
+          type="button"
+          className="fleet-source-editor-face-btn fleet-deck-library-open"
+          title="Reopen editable native drawing on canvas (edits save as next version)"
+          onClick={event => {
+            event.stopPropagation()
+            if (event.currentTarget.closest('.fleet-maximized-panel')) restoreFleetPanel()
+            window.dispatchEvent(new CustomEvent('tlda-library-capture-reopen', {
+              detail: { project, itemId: captureMeta.itemId, libraryFile: file },
+            }))
+          }}
+        >
+          Reopen
+        </button>
+      )}
       {deckHtmlPath && <button type="button" className="fleet-source-editor-face-btn fleet-deck-library-open" onClick={event => {
         event.stopPropagation()
         const near = event.currentTarget.getBoundingClientRect()

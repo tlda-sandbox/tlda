@@ -1,8 +1,22 @@
 // Isomorphic crop geometry, provenance validation, and lossless SVG cropping
 // shared between the Classroom draft server routes and the browser crop modal.
+import {
+  clipSvgMarkup,
+  validateSafeSvgMarkup as validateSharedSafeSvgMarkup,
+} from '../../shared/library-capture.mjs'
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/
-const ALLOWED_META_KEYS = new Set(['parentId', 'page', 'rect', 'rotate'])
+const ALLOWED_META_KEYS = new Set([
+  'parentId',
+  'page',
+  'rect',
+  'rotate',
+  'version',
+  'captureKind',
+  'editable',
+  'sourceLabel',
+])
+const ALLOWED_CAPTURE_KINDS = new Set(['crop', 'region', 'plot', 'pdf-region', 'photo-region', 'native'])
 const ALLOWED_RECT_KEYS = new Set(['x', 'y', 'w', 'h'])
 const ALLOWED_ROTATIONS = new Set([0, 90, 180, 270])
 const EPSILON = 1e-4
@@ -138,6 +152,31 @@ export function validateCropMeta(meta) {
     rect: clampedRect,
     ...(rotate ? { rotate } : {}),
   }
+  if (meta.version !== undefined && meta.version !== null) {
+    if (typeof meta.version !== 'number' || !Number.isInteger(meta.version) || meta.version < 1 || meta.version > 9999) {
+      return { ok: false, error: 'Crop metadata version must be a positive integer.' }
+    }
+    normalized.version = meta.version
+  }
+  if (meta.captureKind !== undefined && meta.captureKind !== null) {
+    if (typeof meta.captureKind !== 'string' || !ALLOWED_CAPTURE_KINDS.has(meta.captureKind)) {
+      return { ok: false, error: 'Unsupported captureKind in library metadata.' }
+    }
+    normalized.captureKind = meta.captureKind
+  }
+  if (meta.editable !== undefined && meta.editable !== null) {
+    if (typeof meta.editable !== 'boolean') {
+      return { ok: false, error: 'Crop metadata editable flag must be a boolean.' }
+    }
+    normalized.editable = meta.editable
+  }
+  if (meta.sourceLabel !== undefined && meta.sourceLabel !== null) {
+    if (typeof meta.sourceLabel !== 'string' || meta.sourceLabel.trim().length > 160) {
+      return { ok: false, error: 'Crop metadata sourceLabel must be a short string.' }
+    }
+    const clean = meta.sourceLabel.trim()
+    if (clean) normalized.sourceLabel = clean
+  }
   return { ok: true, value: normalized }
 }
 
@@ -187,7 +226,8 @@ export function chooseCropOutputMime({ sourceKind, sourceMime }) {
 export function formatCropProvenance(meta, parentName) {
   if (!meta?.parentId) return ''
   const label = parentName || 'original'
-  return meta.page ? `Crop of ${label} p.${meta.page}` : `Crop of ${label}`
+  const base = meta.page ? `Crop of ${label} p.${meta.page}` : `Crop of ${label}`
+  return Number.isInteger(meta.version) && meta.version > 1 ? `${base} (v${meta.version})` : base
 }
 
 /**
@@ -195,106 +235,20 @@ export function formatCropProvenance(meta, parentName) {
  * document with no active script or event-handler markup.
  */
 export function validateSafeSvgMarkup(svgText) {
-  if (typeof svgText !== 'string' || !svgText.trim()) {
-    return { ok: false, error: 'Empty SVG payload.' }
-  }
-  const trimmed = svgText.trim()
-  if (!/^(?:<\?xml[\s\S]*?\?>\s*)?(?:<!DOCTYPE[\s\S]*?>\s*)?<svg\b/i.test(trimmed) || !/<\/svg>\s*$/i.test(trimmed)) {
-    return { ok: false, error: 'Expected a complete SVG document.' }
-  }
-  if (/<script\b/i.test(trimmed) || /<foreignObject\b/i.test(trimmed) || /\bon[a-z]+\s*=/i.test(trimmed) || /javascript\s*:/i.test(trimmed)) {
-    return { ok: false, error: 'SVG plots may not contain scripts or event handlers.' }
-  }
-  return { ok: true, value: trimmed }
-}
-
-function parseSvgLength(raw) {
-  if (!raw) return null
-  const match = String(raw).trim().match(/^([+-]?(?:\d+\.?\d*|\.\d+))/)
-  if (!match) return null
-  const value = Number(match[1])
-  return Number.isFinite(value) && value > 0 ? value : null
-}
-
-function parseSvgDimensions(openTag) {
-  const vbMatch = openTag.match(/\bviewBox\s*=\s*(["'])([^"']+)\1/i)
-  if (vbMatch) {
-    const parts = vbMatch[2].trim().split(/[\s,]+/).map(Number)
-    if (parts.length === 4 && parts.every(Number.isFinite) && parts[2] > 0 && parts[3] > 0) {
-      return { vx: parts[0], vy: parts[1], vw: parts[2], vh: parts[3] }
-    }
-  }
-  const wMatch = openTag.match(/\bwidth\s*=\s*(["'])([^"']+)\1/i)
-  const hMatch = openTag.match(/\bheight\s*=\s*(["'])([^"']+)\1/i)
-  const vw = parseSvgLength(wMatch?.[2])
-  const vh = parseSvgLength(hMatch?.[2])
-  if (vw && vh) return { vx: 0, vy: 0, vw, vh }
-  return null
-}
-
-function setSvgAttr(openTag, name, value) {
-  const re = new RegExp(`\\s${name}\\s*=\\s*(?:"[^"]*"|'[^']*')`, 'i')
-  if (re.test(openTag)) return openTag.replace(re, ` ${name}="${value}"`)
-  return openTag.replace(/>$/, ` ${name}="${value}">`)
-}
-
-function fmtSvgNum(value) {
-  return Number(value.toFixed(3)).toString()
+  return validateSharedSafeSvgMarkup(svgText)
 }
 
 /**
- * Lossless vector crop (and optional 90-degree rotation) of an SVG document
- * using `viewBox` coordinates.
+ * Strictly clipped lossless vector crop (and optional 90-degree rotation) of an
+ * SVG document. Delegates to `shared/library-capture.mjs` so off-selection and
+ * hidden elements are pruned and wrapped in a `<clipPath>` (zero leakage).
  */
 export function cropSvgMarkup(svgText, { rect, rotate = 0 }) {
   const checked = validateSafeSvgMarkup(svgText)
   if (!checked.ok) throw new Error(checked.error)
-  const text = checked.value
-  const openMatch = text.match(/<svg\b[^>]*>/i)
-  const closeIndex = text.lastIndexOf('</svg>')
-  if (!openMatch || closeIndex < 0) throw new Error('Expected a valid <svg> root element.')
-  const openTag = openMatch[0]
-  const openStart = openMatch.index
-  const openEnd = openStart + openTag.length
-  const dims = parseSvgDimensions(openTag)
-  if (!dims) throw new Error('SVG is missing viewBox or numeric width/height attributes.')
-
   const r = clampCropRect(rect, 0.001)
   const rot = normalizeRotation(rotate) ?? 0
-  const prefix = text.slice(0, openStart)
-  const inner = text.slice(openEnd, closeIndex)
-  const suffix = text.slice(closeIndex)
-
-  if (rot === 0) {
-    const newVx = dims.vx + r.x * dims.vw
-    const newVy = dims.vy + r.y * dims.vh
-    const newVw = r.w * dims.vw
-    const newVh = r.h * dims.vh
-    let nextOpen = setSvgAttr(openTag, 'viewBox', `${fmtSvgNum(newVx)} ${fmtSvgNum(newVy)} ${fmtSvgNum(newVw)} ${fmtSvgNum(newVh)}`)
-    nextOpen = setSvgAttr(nextOpen, 'width', `${fmtSvgNum(newVw)}pt`)
-    nextOpen = setSvgAttr(nextOpen, 'height', `${fmtSvgNum(newVh)}pt`)
-    return `${prefix}${nextOpen}${inner}${suffix}`
-  }
-
-  const swapped = rot === 90 || rot === 270
-  const rotW = swapped ? dims.vh : dims.vw
-  const rotH = swapped ? dims.vw : dims.vh
-  const newVx = r.x * rotW
-  const newVy = r.y * rotH
-  const newVw = r.w * rotW
-  const newVh = r.h * rotH
-
-  let transform
-  if (rot === 90) {
-    transform = `translate(${fmtSvgNum(dims.vh)} 0) rotate(90) translate(${fmtSvgNum(-dims.vx)} ${fmtSvgNum(-dims.vy)})`
-  } else if (rot === 180) {
-    transform = `translate(${fmtSvgNum(dims.vw)} ${fmtSvgNum(dims.vh)}) rotate(180) translate(${fmtSvgNum(-dims.vx)} ${fmtSvgNum(-dims.vy)})`
-  } else {
-    transform = `translate(0 ${fmtSvgNum(dims.vw)}) rotate(270) translate(${fmtSvgNum(-dims.vx)} ${fmtSvgNum(-dims.vy)})`
-  }
-
-  let nextOpen = setSvgAttr(openTag, 'viewBox', `${fmtSvgNum(newVx)} ${fmtSvgNum(newVy)} ${fmtSvgNum(newVw)} ${fmtSvgNum(newVh)}`)
-  nextOpen = setSvgAttr(nextOpen, 'width', `${fmtSvgNum(newVw)}pt`)
-  nextOpen = setSvgAttr(nextOpen, 'height', `${fmtSvgNum(newVh)}pt`)
-  return `${prefix}${nextOpen}<g transform="${transform}">${inner}</g>${suffix}`
+  const result = clipSvgMarkup(checked.value, { x: r.x, y: r.y, width: r.w, height: r.h }, rot, { preserveUnits: true })
+  if (!result.ok) throw new Error(result.error)
+  return result.svg
 }

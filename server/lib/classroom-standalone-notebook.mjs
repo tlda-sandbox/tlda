@@ -115,7 +115,7 @@ export function validateStandaloneMedia({ questionId, kind, data, name }) {
     }
     const svgMatch = /^data:image\/svg\+xml(?:;charset=[^;,]*)?;base64,([A-Za-z0-9+/=\s]+)$/i.exec(raw)
     if (svgMatch) {
-      if (kind !== 'plot') return { error: 'SVG uploads are supported only for R plots.' }
+      if (kind !== 'plot' && kind !== 'photo') return { error: 'SVG uploads are supported only for plots and cropped figures.' }
       const cleaned = svgMatch[1].replace(/\s+/g, '')
       const bytes = decodeDataUrlBytes(`data:image/svg+xml;base64,${cleaned}`)
       if (!bytes || bytes.length === 0 || bytes.length > MAX_SVG_BYTES) {
@@ -123,12 +123,13 @@ export function validateStandaloneMedia({ questionId, kind, data, name }) {
       }
       const checked = validateSafeSvgMarkup(utf8FromBytes(bytes))
       if (!checked.ok) return { error: checked.error }
+      const tag = kind === 'plot' ? '-plot' : ''
       return {
-        kind: 'plot',
+        kind,
         mimeType: 'image/svg+xml',
         name: null,
         data: `data:image/svg+xml;base64,${cleaned}`,
-        pathForSeq: seq => `photos/${slug}-plot-${String(seq).padStart(2, '0')}.svg`,
+        pathForSeq: seq => `photos/${slug}${tag}-${String(seq).padStart(2, '0')}.svg`,
       }
     }
     const match = /^data:image\/(jpeg|png|webp|heic|heif);base64,([A-Za-z0-9+/=\s]+)$/i.exec(raw)
