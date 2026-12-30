@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
-import { Compartment, EditorState, Prec, StateField, type Range, type Text } from '@codemirror/state'
+import { Compartment, EditorState, Prec, StateEffect, StateField, type Range, type Text } from '@codemirror/state'
 import { foldGutter, foldKeymap, foldService } from '@codemirror/language'
 import { markdownLanguage } from '@codemirror/lang-markdown'
 import { Decoration, EditorView, hoverTooltip, keymap, WidgetType, type DecorationSet } from '@codemirror/view'
@@ -256,16 +256,51 @@ export function buildOutlineDecorations(
   return Decoration.set(decos, true)
 }
 
+const setActiveOutlineRow = StateEffect.define<number | null>()
+const activeOutlineLineDeco = Decoration.line({ class: 'tex-outline-active' })
+
+function buildActiveOutlineDecorations(doc: Text, lineNumber: number | null): DecorationSet {
+  if (lineNumber == null || lineNumber < 1 || lineNumber > doc.lines) return Decoration.none
+  const decos: Range<Decoration>[] = []
+  decos.push(activeOutlineLineDeco.range(doc.line(lineNumber).from))
+  for (let i = lineNumber + 1; i <= doc.lines; i++) {
+    const next = doc.line(i)
+    if (!/^ +\| /.test(next.text)) break
+    decos.push(activeOutlineLineDeco.range(next.from))
+  }
+  return Decoration.set(decos, true)
+}
+
+// Track the passive active row in its own StateField so canvas scroll ticks
+// only toggle one line class without re-running KaTeX or Markdown decorations.
+const activeOutlineRowField = StateField.define<{ lineNumber: number | null; decos: DecorationSet }>({
+  create: () => ({ lineNumber: null, decos: Decoration.none }),
+  update(value, tr) {
+    let lineNumber = value.lineNumber
+    let changed = false
+    for (const effect of tr.effects) {
+      if (effect.is(setActiveOutlineRow) && effect.value !== lineNumber) {
+        lineNumber = effect.value
+        changed = true
+      }
+    }
+    if (changed || (tr.docChanged && lineNumber != null)) {
+      return { lineNumber, decos: buildActiveOutlineDecorations(tr.newDoc, lineNumber) }
+    }
+    return value
+  },
+  provide: field => EditorView.decorations.from(field, value => value.decos),
+})
+
 function makeVisualExtension(
   reading: boolean,
   markdownInline: boolean,
   macros: KatexMacroMap,
   jumpableIds?: ReadonlySet<string>,
-  activeRowLineNumber?: number | null,
 ) {
   const visualField = StateField.define<DecorationSet>({
-    create: state => buildOutlineDecorations(state.doc, { reading, markdownInline, macros, jumpableIds, activeRowLineNumber }),
-    update: (decos, tr) => (tr.docChanged ? buildOutlineDecorations(tr.newDoc, { reading, markdownInline, macros, jumpableIds, activeRowLineNumber }) : decos),
+    create: state => buildOutlineDecorations(state.doc, { reading, markdownInline, macros, jumpableIds }),
+    update: (decos, tr) => (tr.docChanged ? buildOutlineDecorations(tr.newDoc, { reading, markdownInline, macros, jumpableIds }) : decos),
     provide: field => EditorView.decorations.from(field),
   })
   return [
@@ -343,6 +378,7 @@ export function TexOutlineEdit({
       extensions: [
         editing.current.of([]),
         foldIndex,
+        activeOutlineRowField,
         visuals.current.of([]),
         foldService.of((state, from) => state.field(foldIndex).get(from) ?? null),
         foldGutter({ openText: '▾', closedText: '▸' }),
@@ -420,13 +456,17 @@ export function TexOutlineEdit({
   }, [readOnly, snapshot, useVim])
 
   useLayoutEffect(() => {
+    view.current?.dispatch({
+      effects: visuals.current.reconfigure(makeVisualExtension(reading, markdownInline, macros ?? {}, jumpableIds)),
+    })
+  }, [reading, markdownInline, macros, jumpableIds, snapshot, useVim])
+
+  useLayoutEffect(() => {
     const v = view.current
     if (!v) return
-    const activeRowLineNumber = outlineRowLineForSourceLine(snapshot, v.state.doc, activeSourceLine)
-    v.dispatch({
-      effects: visuals.current.reconfigure(makeVisualExtension(reading, markdownInline, macros ?? {}, jumpableIds, activeRowLineNumber)),
-    })
-  }, [reading, markdownInline, macros, jumpableIds, activeSourceLine, snapshot, useVim])
+    const lineNumber = outlineRowLineForSourceLine(snapshot, v.state.doc, activeSourceLine)
+    v.dispatch({ effects: setActiveOutlineRow.of(lineNumber) })
+  }, [activeSourceLine, snapshot, useVim])
 
   useLayoutEffect(() => {
     const v = view.current

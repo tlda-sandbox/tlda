@@ -15,6 +15,7 @@ import {
   getDisplayValues,
   stopEventPropagation,
   useEditor,
+  type Editor,
   type HighlightShapeUtil,
   type TLViewportId,
 } from 'tldraw'
@@ -955,8 +956,9 @@ function centerDocumentOnHtmlSourceLine(
     z: camera.z,
   }
   if (recordDeparture) {
-    recordPlaceDeparture(mainEditor as any)
-    beginJump(mainEditor as any).setCamera(nextCamera, { animation: { duration: 0 } })
+    const canvasEditor = mainEditor as unknown as Editor
+    recordPlaceDeparture(canvasEditor)
+    beginJump(canvasEditor).setCamera(nextCamera, { animation: { duration: 0 } })
   } else {
     mainEditor.setCamera?.(nextCamera, { animation: { duration: 0 } })
   }
@@ -1176,7 +1178,7 @@ export async function jumpCanvasToSourceLine(
         .then(spans => {
           if (spans) flashOutlineCursorMark(mainEditor, pdfSpansToCanvasMarkForEditor(mainEditor, spans, hit.line))
         })
-        .catch(() => {})
+        .catch(() => { /* ignore transient cursor span fetch */ })
     }
   }
   return hit

@@ -274,9 +274,17 @@ function openInitialMessageWhenNamed(editor: Editor | null) {
       import('./wm/viewport-coordinates'),
     ])
     if (editor.isDisposed) return
-    if (getHudEditor() === editor) {
-      const rect = panelPreview(editor, screen, FLEET_TOOL_DIMS['fleet-chat'])
-      createHudPanel(editor, 'fleet-chat', rect, { filter: result.filter }, { homeMessage: result.homeMessage })
+    // Wait briefly for either the viewport-anchored HUD editor or the canvas
+    // camera restore to settle so MiniChat never lands off-screen after restore.
+    const started = Date.now()
+    while (!editor.isDisposed && !getHudEditor() && !(window as Window & { __tldaCameraRestoredAt?: number }).__tldaCameraRestoredAt && Date.now() - started < 1500) {
+      await new Promise(resolve => window.setTimeout(resolve, 100))
+    }
+    if (editor.isDisposed) return
+    const hud = getHudEditor()
+    if (hud && !hud.isDisposed) {
+      const rect = panelPreview(hud, screen, FLEET_TOOL_DIMS['fleet-chat'])
+      createHudPanel(hud, 'fleet-chat', rect, { filter: result.filter }, { homeMessage: result.homeMessage })
     } else {
       await createMiniChat(editor, clientPointToPage(editor, screen), result.filter, result.homeMessage, { composer: true })
     }
