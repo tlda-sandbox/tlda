@@ -54,6 +54,7 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, now = Da
       if (typeof args.query !== 'string' || args.query.length < 2 || args.query.length > 500 || typeof args.agent_id !== 'string' || !/^fleet:[\w-]+$/.test(args.agent_id)) invalid('Search requires query and canonical agent_id')
       const rows = await historyWorker().searchAll(args.query, { agent: args.agent_id, eventOnly: true, limit,
         _requestContext: { source: 'hosted-fleet', tool: name, agent: args.agent_id, queryLength: args.query.length, limit } })
+        .catch(error => { if (/filter parse error|fts5/i.test(error?.message)) invalid('Search query could not be parsed; use plain words'); throw error })
       // Recheck the returned identity boundary before releasing snippets; no
       // local session corpus or search-derived reference can expand this scope.
       return { observed_at, results: rows.filter(row => row.source === 'fleet' && (row.from === args.agent_id || row.agentId === args.agent_id || row.recipients?.includes(args.agent_id)))

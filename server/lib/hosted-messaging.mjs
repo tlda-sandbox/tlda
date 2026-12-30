@@ -93,9 +93,11 @@ export function createHostedMessaging({ fleetStore, sendChat, active, projectAge
     if (binding.fleetRead !== true) invalid('Fleet read access is not configured for this binding')
     if (!binding.fleetChat) invalid('Discovery scope is not configured for this binding')
     if (args.filter !== undefined && (typeof args.filter !== 'string' || !args.filter.trim())) invalid('Invalid roster filter')
+    let filter
+    if (args.filter !== undefined) { try { filter = normalizeThreadFilterExpression(args.filter); parseFilter(filter) } catch { invalid('Invalid roster filter') } }
     if (args.limit !== undefined && (!Number.isSafeInteger(args.limit) || args.limit < 1 || args.limit > 500)) invalid('Roster limit must be between 1 and 500')
     const allowIds = binding.fleetChat ? await allowedIds(binding) : null
-    const { nextCursor, ...result } = await readFleetRoster(fleetStore, { ...args, ...(args.filter !== undefined ? { filter: normalizeThreadFilterExpression(args.filter) } : {}) }, { allowIds, projectAgent })
+    const { nextCursor, ...result } = await readFleetRoster(fleetStore, { ...args, ...(filter !== undefined ? { filter } : {}) }, { allowIds, projectAgent })
     const more = !!nextCursor || result.shown < result.matched
     const nextCall = (args.limit ?? 50) < 500
       ? `roster(${JSON.stringify({ ...args, limit: Math.min(result.matched, 500) })})`

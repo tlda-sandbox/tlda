@@ -56,6 +56,7 @@ export function createFrontDoor({ token, upstream, perMinute = 600, maxInFlight 
       })
       forward.on('timeout', () => forward.destroy(new Error('timed out')))
       forward.on('error', error => {
+        if (res.destroyed) return // the caller gave up
         log(`[front-door] tlda did not answer: ${error.code || error.message}`)
         if (res.headersSent) res.destroy()
         else res.writeHead(502, { 'cache-control': 'no-store' }).end()

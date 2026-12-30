@@ -65,6 +65,7 @@ test('chats log in, message each other and resume on the real server', { timeout
     const texts = async chat => (await call('inbox', { session_key: chat.session_key })).messages.map(message => [message.from, message.text])
     assert.deepEqual(await texts(b), [[a.recipient_id, 'hello from a']])
     assert.deepEqual(await texts(a), [])
+    await assert.rejects(call('search', { session_key: a.session_key, agent_id: a.recipient_id, query: 'NEAR(' }), /could not be parsed/)
     await stop()
     call = await start()
     assert.deepEqual(await call('login', { session_key: b.session_key }), { ...b, resumed: true, unread_count: 1 })

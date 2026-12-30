@@ -411,6 +411,15 @@ test('the front door loop starts only with its port and credential, and inherits
   const off = scratchRole(t, 'IMAC_QUARTO_R=$R\nIMAC_FRONT_DOOR_PORT=5199\n')
   assert.match(run(off).stderr, /front door off \(no .*TLDA_CHAT_LOGIN_TOKEN\)/)
   assert.equal(fs.existsSync(join(off.role, 'run/front-door.pid')), false)
+  for (const [port, secret, reason] of [['99999', 'e'.repeat(64), /not a port number/], ['5199', 'short', /not 64 lowercase hex/]]) {
+    const bad = scratchRole(t, `IMAC_QUARTO_R=$R\nIMAC_FRONT_DOOR_PORT=${port}\n`)
+    fs.mkdirSync(join(bad.role, 'config/secrets'), { recursive: true, mode: 0o700 })
+    fs.writeFileSync(join(bad.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), secret, { mode: 0o600 })
+    const refused = run(bad)
+    assert.equal(refused.status, 0, refused.stderr)
+    assert.match(refused.stderr, reason)
+    assert.equal(fs.existsSync(join(bad.role, 'run/front-door.pid')), false)
+  }
   const h = scratchRole(t, 'IMAC_QUARTO_R=$R\nIMAC_FRONT_DOOR_PORT=5199\nIMAC_SNEAK=1\n')
   const probe = join(h.home, 'door.log')
   const node = join(h.role, 'venv/bin/node')
