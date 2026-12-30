@@ -93,7 +93,8 @@ test('Deepgram user edit accepts current transcript as-is and delivers the inter
     // The rule of Nov 6 (an edit retires the interrupted utterance's trailing
     // speech) is replaced. Speech is never discarded because of a normal user
     // action. The bridge stamps the utterance it was finishing with the edit's
-    // epoch, and its words land at the cursor, even mid-typing.
+    // epoch; while typing is active, those words wait until the typing pause
+    // ends and then land at the cursor without splitting what was typed.
     __test.deepgramMessage({
       type: 'transcript',
       epoch: nextEpoch,
@@ -107,6 +108,8 @@ test('Deepgram user edit accepts current transcript as-is and delivers the inter
       is_final: true,
       speech_final: true,
     })
+    assert.equal(textarea.value, 'like Marina,yo')
+    await new Promise(resolve => setTimeout(resolve, 500))
     assert.match(textarea.value, /^like Marina,yo ?This is just, like, lovely weather\.$/)
     assert.equal(__test.state().speechEpoch, nextEpoch, 'no further epoch is retired')
   } finally {
