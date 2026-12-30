@@ -16,8 +16,10 @@ import {
   type LibraryCaptureItem,
   type LibraryCaptureOrigin,
 } from '../shared/library-capture.mjs'
-import { copyToClipboardAndVimRegister } from './deckLibraryCopy'
+import { copyToClipboardAndVimRegister as copyLibraryReference } from './deckLibraryCopy'
 import { htmlIframeElements } from './htmlIframeRegistry'
+
+export { copyLibraryReference }
 
 const CAPTURABLE_NATIVE_TYPES = new Set([
   'draw', 'highlight', 'geo', 'line', 'arrow', 'text', 'note', 'math-note', 'frame', 'image',
@@ -443,29 +445,15 @@ export async function reopenLibraryCaptureOnCanvas(
   return { item: loaded.item, shapeIds: ids }
 }
 
-export async function copyLibraryReference(text: string): Promise<boolean> {
-  try {
-    await copyToClipboardAndVimRegister(text)
-    return true
-  } catch {
-    try {
-      await navigator.clipboard.writeText(text)
-      return true
-    } catch {
-      return false
-    }
-  }
-}
-
 /**
  * Insert a Library reference into an open Fleet chat composer without
  * auto-sending (matching `feat/generalized-library` `insertTextIntoOpenChatComposer`).
  */
-export async function insertLibraryReferenceIntoChat(text: string): Promise<boolean> {
-  await copyLibraryReference(text)
+export async function insertLibraryReferenceIntoChat(text: string): Promise<'inserted' | 'copied' | 'unavailable'> {
   const textareas = Array.from(document.querySelectorAll<HTMLTextAreaElement>('.fleet-chat-shape textarea'))
   const target = textareas.find(el => !el.disabled && el.offsetParent !== null) || textareas[0] || null
-  if (!target) return false
+  if (!target) return await copyLibraryReference(text) ? 'copied' : 'unavailable'
+  void copyLibraryReference(text)
   const start = target.selectionStart ?? target.value.length
   const end = target.selectionEnd ?? target.value.length
   const before = target.value.slice(0, start)
@@ -481,7 +469,7 @@ export async function insertLibraryReferenceIntoChat(text: string): Promise<bool
   target.focus()
   const caret = before.length + insert.length
   target.setSelectionRange(caret, caret)
-  return true
+  return 'inserted'
 }
 
 /**
