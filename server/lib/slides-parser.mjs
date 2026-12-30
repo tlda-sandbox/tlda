@@ -244,18 +244,20 @@ export function foldHiddenOnlySlides(html, { includeLibrary = false } = {}) {
     if (isSlideSectionAttrs(top.attrs)) {
       const explicitHidden = hasVisibilityHidden(top.attrs)
       const isLib = hasClassToken(top.attrs, 'library')
-      const hideLib = isLib && !includeLibrary
+      const isStaged = hasClassToken(top.attrs, 'staged')
+      const hideLib = (isLib || isStaged) && !includeLibrary
       const isLocked = hasClassToken(top.attrs, 'locked') || /\bdata-locked\s*=\s*["']true["']/i.test(top.attrs)
       const inner = (!explicitHidden && !hideLib && /\bclass\s*=\s*["'][^"']*\bslide\b/i.test(top.attrs))
         ? innerOf(top)
         : null
       const hiddenOnly = inner !== null && isHiddenOnlySlide(inner)
-      top._slideMeta = { explicitHidden, isLib, hideLib, isLocked, hiddenOnly, inner, willHide: explicitHidden || hideLib || hiddenOnly }
+      top._slideMeta = { explicitHidden, isLib, isStaged, hideLib, isLocked, hiddenOnly, inner, willHide: explicitHidden || hideLib || hiddenOnly }
       slideNodes.push(top)
     } else {
       const wrapperExplicitHidden = hasVisibilityHidden(top.attrs)
       const level1 = top.children.find(c => isSlideSectionAttrs(c.attrs) && hasClassToken(c.attrs, 'level1'))
       const wrapperLib = Boolean(level1 && hasClassToken(level1.attrs, 'library'))
+      const wrapperStaged = Boolean(level1 && hasClassToken(level1.attrs, 'staged'))
       const wrapperLocked = Boolean(
         level1 && (hasClassToken(level1.attrs, 'locked') || /\bdata-locked\s*=\s*["']true["']/i.test(level1.attrs)),
       )
@@ -263,13 +265,14 @@ export function foldHiddenOnlySlides(html, { includeLibrary = false } = {}) {
         if (!isSlideSectionAttrs(child.attrs)) continue
         const explicitHidden = wrapperExplicitHidden || hasVisibilityHidden(child.attrs)
         const isLib = wrapperLib || hasClassToken(child.attrs, 'library')
-        const hideLib = isLib && !includeLibrary
+        const isStaged = wrapperStaged || hasClassToken(child.attrs, 'staged')
+        const hideLib = (isLib || isStaged) && !includeLibrary
         const isLocked = wrapperLocked || hasClassToken(child.attrs, 'locked') || /\bdata-locked\s*=\s*["']true["']/i.test(child.attrs)
         const inner = (!explicitHidden && !hideLib && /\bclass\s*=\s*["'][^"']*\bslide\b/i.test(child.attrs))
           ? innerOf(child)
           : null
         const hiddenOnly = inner !== null && isHiddenOnlySlide(inner)
-        child._slideMeta = { explicitHidden, isLib, hideLib, isLocked, hiddenOnly, inner, willHide: explicitHidden || hideLib || hiddenOnly }
+        child._slideMeta = { explicitHidden, isLib, isStaged, hideLib, isLocked, hiddenOnly, inner, willHide: explicitHidden || hideLib || hiddenOnly }
         slideNodes.push(child)
       }
     }
@@ -287,6 +290,9 @@ export function foldHiddenOnlySlides(html, { includeLibrary = false } = {}) {
     }
     if (meta.isLib && !hasClassToken(nextAttrs, 'library')) {
       nextAttrs = addClassTokenToAttrs(nextAttrs, 'library')
+    }
+    if (meta.isStaged && !hasClassToken(nextAttrs, 'staged')) {
+      nextAttrs = addClassTokenToAttrs(nextAttrs, 'staged')
     }
     if (meta.isLocked) {
       if (!hasClassToken(nextAttrs, 'locked')) {
