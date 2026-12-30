@@ -537,26 +537,39 @@
 }
 
 /* Conversational dictation bar owns its own status and audio-level trace;
-   suppress the legacy floating #voice-hud toast so it never covers Cancel/Retry/Stop. */
-body:has(.conv-dictation-bar) #voice-hud,
-body:has(.fleet-chat-shape--conversational) #voice-hud {
+   suppress the legacy floating #voice-hud toast via body class (never :has() on body). */
+body.conv-chat-active #voice-hud {
   display: none !important;
 }
 
-/* Tiny reversible opt-in switch shown in Working mode when trial is active */
+/* Clean, always-visible opt-in return pill in Working mode when trial is active */
 .conv-working-switch-btn {
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font-size: 10px;
-  padding: 0 5px;
+  position: absolute;
+  top: 8px;
+  right: 54px;
+  z-index: 22;
+  border: 1px solid rgba(128, 128, 128, 0.28);
+  background: rgba(255, 255, 255, 0.88);
+  color: #18181b;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 3px 10px;
+  border-radius: 999px;
   cursor: pointer;
-  opacity: 0.72;
   white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+
+.tl-theme__dark .conv-working-switch-btn {
+  background: rgba(29, 31, 36, 0.92);
+  color: #f1f2f4;
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .conv-working-switch-btn:hover {
   opacity: 1;
+  border-color: rgba(128, 128, 128, 0.55);
 }
 
 /* --- 4. WAIT & DETAILS BAR --- */
@@ -1047,4 +1060,239 @@ body:has(.fleet-chat-shape--conversational) #voice-hud {
     width: calc(100% - 16px);
     padding: 9px 12px !important;
   }
+}
+
+/* --- 6. BROWSE SIDEBAR (11-inch iPad portrait/landscape & desktop >= 768px) --- */
+
+.conv-index-stage--browse {
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.conv-browse-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.conv-index-stage--browse .conv-header {
+  width: 100%;
+  max-width: none;
+  padding: 10px 56px 10px 18px;
+}
+
+.conv-browse-sidebar {
+  width: 260px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--conv-surface);
+  border-right: 1px solid var(--conv-border);
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  z-index: 30;
+}
+
+@media (min-width: 1040px) {
+  .conv-browse-sidebar {
+    width: 276px;
+  }
+}
+
+.conv-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 8px 14px;
+  flex-shrink: 0;
+}
+
+.conv-sidebar-brand {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--conv-text-muted);
+}
+
+.conv-sidebar-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--conv-text-muted);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.conv-sidebar-collapse-btn:hover {
+  background: var(--conv-surface-2);
+  color: var(--conv-text);
+}
+
+.conv-sidebar-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 12px 10px;
+  flex-shrink: 0;
+}
+
+.conv-sidebar-new-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--conv-border);
+  background: var(--conv-surface-2);
+  color: var(--conv-text);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.conv-sidebar-new-btn:hover:not(:disabled) {
+  border-color: var(--conv-text-faint);
+}
+
+.conv-sidebar-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--conv-bg);
+  border: 1px solid var(--conv-border);
+  border-radius: 9px;
+  padding: 5px 9px;
+}
+
+.conv-sidebar-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--conv-text);
+  font-size: 13.5px;
+  line-height: 1.4;
+  outline: none;
+}
+
+.conv-sidebar-search-input::placeholder {
+  color: var(--conv-text-faint);
+}
+
+.conv-sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 8px 10px;
+}
+
+.conv-sidebar-section {
+  margin-bottom: 12px;
+}
+
+.conv-sidebar-section-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--conv-text-faint);
+  padding: 6px 8px 4px;
+}
+
+.conv-sidebar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.conv-sidebar-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--conv-text);
+  font-size: 14px;
+  line-height: 1.35;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.conv-sidebar-item:hover {
+  background: var(--conv-surface-2);
+}
+
+.conv-sidebar-item.is-active {
+  background: var(--conv-accent-soft);
+  color: var(--conv-text);
+  font-weight: 600;
+}
+
+.conv-sidebar-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conv-sidebar-empty {
+  padding: 10px 8px;
+  font-size: 13px;
+  color: var(--conv-text-faint);
+}
+
+.conv-sidebar-foot {
+  padding: 8px 12px 12px;
+  border-top: 1px solid var(--conv-border);
+  flex-shrink: 0;
+}
+
+.conv-sidebar-projects-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  border: 0;
+  background: transparent;
+  color: var(--conv-text-muted);
+  font-size: 13.5px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.conv-sidebar-projects-btn:hover {
+  background: var(--conv-surface-2);
+  color: var(--conv-text);
+}
+
+.conv-sidebar-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: rgba(0, 0, 0, 0.36);
+  display: flex;
+}
+
+.conv-sidebar-drawer-shell {
+  width: min(296px, 84vw);
+  height: 100%;
+}
+
+.conv-browse-sidebar.is-overlay {
+  width: 100%;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.24);
 }

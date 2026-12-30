@@ -437,3 +437,59 @@ export function buildMovedProjectUrl(targetProject: string, agentId: string, pre
   params.set('chatPresentation', presentation)
   return `/?${params.toString()}`
 }
+
+/**
+ * Responsive index layout defaults (`#12620165`):
+ * - Phone & narrow iPad Split View (`< 768px` window width): `single` (tucked-away picker/drawer).
+ * - Around 11-inch iPad portrait (`834px`) / landscape (`1194px`) and larger: `browse`
+ *   (collapsible quiet sidebar on left, ONE active chat on right).
+ */
+export const BROWSE_SIDEBAR_MIN_WIDTH = 768
+
+export type ConversationalIndexLayout = 'single' | 'browse'
+
+export function resolveDefaultIndexLayout(viewportWidth: number): ConversationalIndexLayout {
+  if (!Number.isFinite(viewportWidth) || viewportWidth < BROWSE_SIDEBAR_MIN_WIDTH) {
+    return 'single'
+  }
+  return 'browse'
+}
+
+/**
+ * Present an existing agent's title cleanly in the quiet Browse sidebar without
+ * introducing a new conversation object or exposing raw `fleet:` hash prefixes
+ * when a readable name exists.
+ */
+export function formatReadableAgentTitle(name: string | null | undefined, id?: string | null): string {
+  const raw = String(name || '').trim()
+  if (raw && !raw.startsWith('fleet:')) return raw
+  const fallback = String(id || raw || '').trim()
+  if (fallback.startsWith('fleet:')) return fallback.slice('fleet:'.length)
+  return fallback || 'Conversation'
+}
+
+export async function mintConversationalChatAgent(existingNames: Iterable<string>): Promise<
+  | { ok: true; id: string; name: string }
+  | { ok: false; error: string }
+> {
+  const desiredName = buildNewChatAgentName(existingNames)
+  try {
+    const res = await fetch('/api/agents/mint', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: desiredName }),
+    })
+    const data = await res.json().catch(() => ({ /* non-JSON mint error */ }))
+    if (!res.ok) {
+      return { ok: false, error: String(data?.error || `Could not start a new chat (HTTP ${res.status})`) }
+    }
+    const id = String(data?.agent_id || data?.agentId || data?.id || '')
+    const name = String(data?.name || data?.friendly_name || desiredName)
+    if (!id) {
+      return { ok: false, error: 'New chat request succeeded but returned no agent id.' }
+    }
+    return { ok: true, id, name }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Could not reach server to start a new chat.' }
+  }
+}
