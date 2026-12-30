@@ -91,7 +91,11 @@ export function texOutlineEditorData(source, settings, root) {
   const spans = Object.fromEntries(rows.filter(r => r.node).map(({ id, node, owner, type }) => [
     id, [node.start - root.start, (type === 'lead' ? owner.end : node.end) - root.start],
   ]))
-  return { body: formatRows(rows, opts), spans, source: source.slice(root.start, root.end) }
+  let sourceStartLine = 1
+  for (let i = 0; i < root.start && i < source.length; i++) {
+    if (source.charCodeAt(i) === 10) sourceStartLine++
+  }
+  return { body: formatRows(rows, opts), spans, source: source.slice(root.start, root.end), sourceStartLine }
 }
 
 function readRows(markdown) {

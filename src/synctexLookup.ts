@@ -6,7 +6,8 @@ import { editedPassage } from './editedPassage'
 import { onReloadSignal } from './useYjsSync'
 import { optionalJson } from './optionalJson'
 import { documentBase } from './pageSource'
-export { lookupLineEntry } from './lookupLine'
+import { collectTexLookupDocumentFiles, filesShareTexDocument, lookupLineEntry } from './lookupLine'
+export { collectTexLookupDocumentFiles, filesShareTexDocument, lookupLineEntry }
 
 export interface LookupEntry {
   page: number
@@ -21,6 +22,7 @@ export interface LookupData {
     generated: string
     totalLines: number
     inputFiles?: string[]
+    documentFileGroups?: string[][]
     appendixLine?: { line: number; file?: string }
   }
   lines: Record<string, LookupEntry>
@@ -61,9 +63,12 @@ export function mergeTexLookups(parts: Array<{ lookup: LookupData | null; pageOf
   if (!present.length) return null
   const lines: Record<string, LookupEntry> = {}
   const inputFiles = new Set<string>()
+  const documentFileGroups: string[][] = []
   let totalLines = 0
   for (const { lookup, pageOffset } of present) {
     const own = String(lookup!.meta?.texFile || '').replace(/^\.\//, '')
+    const docGroup = collectTexLookupDocumentFiles(lookup!)
+    if (docGroup.length) documentFileGroups.push(docGroup)
     if (own) inputFiles.add(own)
     for (const file of lookup!.meta?.inputFiles || []) inputFiles.add(String(file).replace(/^\.\//, ''))
     totalLines += Number(lookup!.meta?.totalLines) || 0
@@ -75,7 +80,7 @@ export function mergeTexLookups(parts: Array<{ lookup: LookupData | null; pageOf
   }
   const first = present[0].lookup!
   return {
-    meta: { ...first.meta, inputFiles: [...inputFiles], totalLines },
+    meta: { ...first.meta, inputFiles: [...inputFiles], documentFileGroups, totalLines },
     lines,
   }
 }

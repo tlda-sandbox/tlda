@@ -56,5 +56,5 @@ export function formatEditableTexOutline(source: string, options?: TexOutlineOpt
 export function previewTexOutlineEdits(options: TexOutlineEdit, preparedRoot?: TexOutlineRoot): TexOutlinePreview
 export function applyTexOutlineEdits(options: TexOutlineEdit, preparedRoot?: TexOutlineRoot): string
 export function texOutlineEditorData(source: string, options: TexOutlineOptions, root: TexOutlineRoot): {
-  source: string; spans: Record<string, [number, number]>; body: string
+  source: string; spans: Record<string, [number, number]>; body: string; sourceStartLine: number
 }
