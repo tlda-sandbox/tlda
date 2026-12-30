@@ -223,10 +223,18 @@
 .conv-below-fold-header {
   max-width: 860px;
   margin: 0 auto 14px;
+  padding-right: 46px;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+@media (min-width: 860px) {
+  .conv-below-fold-header {
+    padding-right: 0;
+  }
 }
 
 .conv-below-fold-title {
