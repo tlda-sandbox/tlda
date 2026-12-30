@@ -371,19 +371,151 @@ export const DECK_IMAGE_MAX_BYTES = 10 * 1024 * 1024
  * authored line breaks preserved as `\n`, and browser soft-wraps (`reflowLines`)
  * marked inline as ` [wrap]\n` so rendered wrapping is visible in the text flow.
  */
+export function renderSingleBlockText(block) {
+  if (!Array.isArray(block.lines) || !block.lines.length) return String(block.text || '')
+  const reflow = new Set(block.reflowLines || [])
+  const joined = block.lines.map((line, index) => index === 0 ? line : `${reflow.has(index) ? ' [wrap]\n' : '\n'}${line}`).join('')
+  const fullText = String(block.text || '').trim()
+  const normalizedJoined = joined.replace(/\s*\[wrap\]\s*/g, ' ').replace(/\s+/g, ' ').trim()
+  if (fullText && normalizedJoined !== fullText) {
+    const hasAuthoredBreak = block.lines.length > 1 && Array.isArray(block.reflowLines) && block.reflowLines.length < block.lines.length - 1
+    if (!hasAuthoredBreak && reflow.size === 0) return fullText
+  }
+  return joined
+}
+
+export function renderedBlockStrings(blocks) {
+  if (!Array.isArray(blocks)) return []
+  return blocks.map(renderSingleBlockText).filter(text => text.length > 0)
+}
+
 export function renderedFrameText(blocks) {
-  return blocks.map(block => {
-    if (!Array.isArray(block.lines) || !block.lines.length) return String(block.text || '')
-    const reflow = new Set(block.reflowLines || [])
-    const joined = block.lines.map((line, index) => index === 0 ? line : `${reflow.has(index) ? ' [wrap]\n' : '\n'}${line}`).join('')
-    const fullText = String(block.text || '').trim()
-    const normalizedJoined = joined.replace(/\s*\[wrap\]\s*/g, ' ').replace(/\s+/g, ' ').trim()
-    if (fullText && normalizedJoined !== fullText) {
-      const hasAuthoredBreak = block.lines.length > 1 && Array.isArray(block.reflowLines) && block.reflowLines.length < block.lines.length - 1
-      if (!hasAuthoredBreak && reflow.size === 0) return fullText
+  return renderedBlockStrings(blocks).join('\n\n')
+}
+
+const PNG_DATA_URL_PREFIX = 'data:image/png;base64,'
+
+export function decodeFigurePngDataUrl(pngDataUrl) {
+  if (typeof pngDataUrl !== 'string' || !pngDataUrl.startsWith(PNG_DATA_URL_PREFIX)) return null
+  const buf = Buffer.from(pngDataUrl.slice(PNG_DATA_URL_PREFIX.length), 'base64')
+  if (buf.length === 0 || buf.length > DECK_IMAGE_MAX_BYTES) return null
+  return buf
+}
+
+export function materializeRawFigures(rawFigures, { slideIndex, frame, tabPane = null, writePng }) {
+  if (!Array.isArray(rawFigures) || !rawFigures.length || typeof writePng !== 'function') return []
+  const tabPart = tabPane ? `-tab-${encodeURIComponent(tabPane)}` : ''
+  const out = []
+  for (let i = 0; i < rawFigures.length; i++) {
+    const raw = rawFigures[i]
+    const bytes = decodeFigurePngDataUrl(raw?.png)
+    if (!bytes) continue
+    const index = out.length + 1
+    const relPath = `assets/slide-${slideIndex}-frame-${frame}${tabPart}-fig-${index}.png`
+    writePng(relPath, bytes)
+    out.push({
+      index,
+      kind: raw.kind || 'figure',
+      width: Number(raw.width) || 0,
+      height: Number(raw.height) || 0,
+      caption: typeof raw.caption === 'string' && raw.caption.trim() ? raw.caption.trim() : null,
+      afterBlockIndex: Number.isInteger(raw.afterBlockIndex) && raw.afterBlockIndex >= 0 ? raw.afterBlockIndex : null,
+      relPath,
+      bytes: bytes.length,
+    })
+  }
+  return out
+}
+
+function interleaveStateSegments(st) {
+  const figs = Array.isArray(st.figures) ? st.figures : []
+  if (!figs.length) {
+    return [{ type: 'prose', text: st.text || '' }]
+  }
+  const rawBlocks = Array.isArray(st.blocks) ? st.blocks : null
+  if (!rawBlocks || !rawBlocks.length) {
+    const items = []
+    if (st.text) items.push({ type: 'prose', text: st.text })
+    for (const fig of figs) items.push({ type: 'figure', fig })
+    return items
+  }
+  const figsBySlot = new Map()
+  for (const fig of figs) {
+    const slot = fig.afterBlockIndex != null
+      ? Math.max(0, Math.min(rawBlocks.length, fig.afterBlockIndex))
+      : rawBlocks.length
+    if (!figsBySlot.has(slot)) figsBySlot.set(slot, [])
+    figsBySlot.get(slot).push(fig)
+  }
+  const segments = []
+  let proseAcc = []
+  const flushProse = () => {
+    if (proseAcc.length) {
+      segments.push({ type: 'prose', text: proseAcc.join('\n\n') })
+      proseAcc = []
     }
-    return joined
-  }).join('\n\n')
+  }
+  for (let slot = 0; slot <= rawBlocks.length; slot++) {
+    const slotFigs = figsBySlot.get(slot)
+    if (slotFigs && slotFigs.length) {
+      flushProse()
+      for (const fig of slotFigs) segments.push({ type: 'figure', fig })
+    }
+    if (slot < rawBlocks.length) {
+      const rendered = renderSingleBlockText(rawBlocks[slot])
+      if (rendered.length > 0) proseAcc.push(rendered)
+    }
+  }
+  flushProse()
+  return segments
+}
+
+function stateHeaderText(st, manifest, slidePngBytesLength, includeFirstFormatNote) {
+  const lineRef = st.sourceFile == null
+    ? '(raw html deck: no qmd source)'
+    : st.sourceLine == null
+      ? `${st.sourceFile} (line unstamped)`
+      : st.sourceLineIsHeading === true
+        ? `${st.sourceFile}:${st.sourceLine} (slide-level: rendered heading source association; exact line unverified)`
+        : `${st.sourceFile}:${st.sourceLine} (slide-level: first rendered block source association; exact line unverified)`
+  return [
+    `Slide ${st.slideIndex} · frame ${st.frame}/${st.totalFrames}${st.tabPane ? ` · tab ${st.tabLabel || st.tabPane} (${st.tabPane})` : ''} · ${st.title} · ref ${fragmentRef(st)}`,
+    `slide id ${st.slideId} (h${st.indexh}v${st.indexv}) · source ${lineRef}`,
+    `artifact ${manifest.artifactId.slice(0, 12)} · captured ${st.capturedAt || manifest.capturedAt} · ${slidePngBytesLength} bytes png`,
+    ...(Number.isFinite(st.fragmentResetElapsedMs) && st.fragmentResetElapsedMs >= 0
+      ? [`slide fragment reset: matching reply after ${st.fragmentResetElapsedMs} ms`]
+      : []),
+    ...(manifest.identity ? [`revision ${manifest.identity.sourceRevision} · build ${manifest.identity.buildId}${Number.isInteger(st.walkVersion ?? manifest.identity.walkVersion) ? ` · walk ${st.walkVersion ?? manifest.identity.walkVersion}` : ''} · figures served live, not pinned`] : []),
+    ...(includeFirstFormatNote ? ['Reveal slides have a 1000px base height and stretch downward as needed without vertical clipping.'] : []),
+  ].join('\n')
+}
+
+export function formatDeckBundleMarkdown({ states, manifest }) {
+  const ordered = [...states].sort((a, b) => a.slideIndex - b.slideIndex || a.frame - b.frame)
+  const sections = []
+  for (let idx = 0; idx < ordered.length; idx++) {
+    const st = ordered[idx]
+    const header = stateHeaderText(st, manifest, st.pngBytes || 0, idx === 0)
+    const parts = [`## Slide ${st.slideIndex} · frame ${st.frame}/${st.totalFrames}`, header]
+    const segments = interleaveStateSegments(st)
+    for (const seg of segments) {
+      if (seg.type === 'prose' && seg.text) {
+        parts.push(seg.text)
+      } else if (seg.type === 'figure') {
+        const fig = seg.fig
+        const label = fig.caption || `Slide ${st.slideIndex} figure ${fig.index} (${fig.kind}, ${fig.width}×${fig.height} px)`
+        parts.push(`![${label.replace(/[\[\]]/g, '')}](${fig.relPath || fig.pngFile})`)
+      }
+    }
+    const marks = marksText(st.marks).trim()
+    if (marks) parts.push(marks)
+    const slideRel = st.png || st.pngFile
+    if (slideRel) {
+      parts.push(`![Slide ${st.slideIndex} frame ${st.frame} full layout](${slideRel})`)
+    }
+    sections.push(parts.join('\n\n'))
+  }
+  return sections.join('\n\n---\n\n') + '\n'
 }
 
 /** The marks drawn over a captured state, one line each: what, where, on which words. */
@@ -404,10 +536,11 @@ export function marksText(marks) {
   return `\n\nMarks drawn on this slide (canvas annotations, in slide px):\n${lines.join('\n')}`
 }
 
-export function assembleDeckReadBlocks({ states, manifest, pngBytesFor }) {
+export function assembleDeckReadBlocks({ states, manifest, pngBytesFor, figureBytesFor = null }) {
   const content = []
   const ordered = [...states].sort((a, b) => a.slideIndex - b.slideIndex || a.frame - b.frame)
-  for (const st of ordered) {
+  for (let stateIdx = 0; stateIdx < ordered.length; stateIdx++) {
+    const st = ordered[stateIdx]
     const bytes = pngBytesFor(st)
     if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
       throw new Error(`slide ${st.slideIndex} frame ${st.frame}: captured PNG bytes missing; recapture rather than serving text-only`)
@@ -415,26 +548,52 @@ export function assembleDeckReadBlocks({ states, manifest, pngBytesFor }) {
     if (bytes.length > DECK_IMAGE_MAX_BYTES) {
       throw new Error(`slide ${st.slideIndex} frame ${st.frame}: captured PNG is ${bytes.length} bytes, over the ${DECK_IMAGE_MAX_BYTES} per-image ceiling; refusing a truncated read`)
     }
-    const lineRef = st.sourceFile == null
-      ? '(raw html deck: no qmd source)'
-      : st.sourceLine == null
-        ? `${st.sourceFile} (line unstamped)`
-        : st.sourceLineIsHeading === true
-          ? `${st.sourceFile}:${st.sourceLine} (slide-level: rendered heading source association; exact line unverified)`
-          : `${st.sourceFile}:${st.sourceLine} (slide-level: first rendered block source association; exact line unverified)`
-    const header = [
-      `Slide ${st.slideIndex} · frame ${st.frame}/${st.totalFrames}${st.tabPane ? ` · tab ${st.tabLabel || st.tabPane} (${st.tabPane})` : ''} · ${st.title} · ref ${fragmentRef(st)}`,
-      `slide id ${st.slideId} (h${st.indexh}v${st.indexv}) · source ${lineRef}`,
-      `artifact ${manifest.artifactId.slice(0, 12)} · captured ${st.capturedAt || manifest.capturedAt} · ${bytes.length} bytes png`,
-      ...(Number.isFinite(st.fragmentResetElapsedMs) && st.fragmentResetElapsedMs >= 0
-        ? [`slide fragment reset: matching reply after ${st.fragmentResetElapsedMs} ms`]
-        : []),
-      ...(manifest.identity ? [`revision ${manifest.identity.sourceRevision} · build ${manifest.identity.buildId}${Number.isInteger(st.walkVersion ?? manifest.identity.walkVersion) ? ` · walk ${st.walkVersion ?? manifest.identity.walkVersion}` : ''} · figures served live, not pinned`] : []),
-      ...(content.length === 0 ? ['Reveal slides have a 1000px base height and stretch downward as needed without vertical clipping.'] : []),
-    ].join('\n')
-    const body = st.text ? `\n\n${st.text}` : '\n\n(no measured text on this state)'
-    const figures = st.figureCount ? `\n\n(${st.figureCount} figure PNG(s) embedded in the linear export for this state)` : ''
-    content.push({ type: 'text', text: `${header}${body}${figures}${marksText(st.marks)}` })
+    const header = stateHeaderText(st, manifest, bytes.length, stateIdx === 0)
+    const hasMaterializedFigures = Array.isArray(st.figures) && st.figures.length > 0 && typeof figureBytesFor === 'function'
+
+    if (!hasMaterializedFigures) {
+      const body = st.text ? `\n\n${st.text}` : '\n\n(no measured text on this state)'
+      const figures = st.figureCount ? `\n\n(${st.figureCount} figure PNG(s) embedded in the linear export for this state)` : ''
+      content.push({ type: 'text', text: `${header}${body}${figures}${marksText(st.marks)}` })
+      content.push({ type: 'image', data: bytes.toString('base64'), mimeType: 'image/png' })
+      continue
+    }
+
+    // Materialized inline figure PNGs in reading order + whole-slide layout PNG
+    const segments = interleaveStateSegments(st)
+    const totalFigs = st.figures.length
+    let headerAttached = false
+    for (const seg of segments) {
+      if (seg.type === 'prose') {
+        const textBody = seg.text ? seg.text : (!headerAttached ? '(no measured text above figures)' : '')
+        if (!headerAttached) {
+          content.push({ type: 'text', text: textBody ? `${header}\n\n${textBody}` : header })
+          headerAttached = true
+        } else if (textBody) {
+          content.push({ type: 'text', text: textBody })
+        }
+      } else if (seg.type === 'figure') {
+        const fig = seg.fig
+        const figBytes = figureBytesFor(st, fig)
+        if (!Buffer.isBuffer(figBytes) || figBytes.length === 0) {
+          throw new Error(`slide ${st.slideIndex} frame ${st.frame} figure ${fig.index}: captured figure PNG bytes missing`)
+        }
+        if (figBytes.length > DECK_IMAGE_MAX_BYTES) {
+          throw new Error(`slide ${st.slideIndex} frame ${st.frame} figure ${fig.index}: figure PNG is ${figBytes.length} bytes, over ${DECK_IMAGE_MAX_BYTES}`)
+        }
+        const figTitle = `Slide ${st.slideIndex} · frame ${st.frame}/${st.totalFrames} · Figure ${fig.index}/${totalFigs}${fig.caption ? ` — ${fig.caption}` : ''} (${fig.kind}, ${fig.width}×${fig.height} px · ${fig.relPath || fig.pngFile})`
+        if (!headerAttached) {
+          content.push({ type: 'text', text: `${figTitle}\n\n${header}` })
+          headerAttached = true
+        } else {
+          content.push({ type: 'text', text: figTitle })
+        }
+        content.push({ type: 'image', data: figBytes.toString('base64'), mimeType: 'image/png' })
+      }
+    }
+
+    const layoutHeader = `Slide ${st.slideIndex} · frame ${st.frame}/${st.totalFrames} · Full slide layout${marksText(st.marks)}`
+    content.push({ type: 'text', text: headerAttached ? layoutHeader : `${header}\n\n${layoutHeader}` })
     content.push({ type: 'image', data: bytes.toString('base64'), mimeType: 'image/png' })
   }
   return { content }

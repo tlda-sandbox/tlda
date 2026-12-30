@@ -25,6 +25,7 @@ import {
   extractSlidesBridge,
   findReusableCapture,
   loadPointerRecord,
+  materializeRawFigures,
   mergeCaptureStates,
   pointerRecordPath,
   readRunnerSha,
@@ -37,6 +38,8 @@ import {
   sha256Hex,
   unsupportedIdentity,
 } from './deck-capture.mjs';
+import { harnessHydratesMcpImages } from './harness-adapters.mjs';
+import { previewLocalArtifact } from '../../shared/artifact-preview.mjs';
 import {
   CHAPTER_CANDIDATES,
   assembleChapterViewText,
@@ -385,6 +388,22 @@ function readDeckPngBytes(entry, state) {
   const buf = fs.readFileSync(file);
   if (!buf.length) throw new Error('captured PNG file is empty');
   return buf;
+}
+
+function readDeckFigurePngBytes(entry, fig) {
+  const file = entry?.pngDir && fig?.pngFile ? path.join(entry.pngDir, fig.pngFile) : null;
+  if (!file || !fs.existsSync(file)) throw new Error('captured figure PNG bytes missing from local store');
+  const buf = fs.readFileSync(file);
+  if (!buf.length) throw new Error('captured figure PNG file is empty');
+  return buf;
+}
+
+function stateStoredBytes(st) {
+  const base = st?.pngBytes || 0;
+  const figs = Array.isArray(st?.figures)
+    ? st.figures.reduce((sum, f) => sum + (f?.pngBytes || 0), 0)
+    : 0;
+  return base + figs;
 }
 
 function viewUploadCache(recordPath, artifactId) {
@@ -891,6 +910,7 @@ function viewUploadCache(recordPath, artifactId) {
           states,
           manifest: { artifactId: reusable.artifactId, capturedAt: reusable.capturedAt, identity: reusable.identity },
           pngBytesFor: (st) => bytesByKey.get(`${st.slideIndex}:${st.frame}:${st.tabPane || ''}`),
+          figureBytesFor: (_st, fig) => readDeckFigurePngBytes(reusable, fig),
         });
         process.stderr.write(`[mcp] view ready: ${project} slides ${wantedSlides.join(',')} (${states.length} states) in ${Date.now() - t0}ms\n`);
         return withAnnotationNote({ content, uploadCache: viewUploadCache(recordPath, reusable.artifactId),
@@ -944,6 +964,7 @@ function viewUploadCache(recordPath, artifactId) {
                       states: cachedStates,
                       manifest: { artifactId: lockedReusable.artifactId, capturedAt: lockedReusable.capturedAt, identity: lockedReusable.identity },
                       pngBytesFor: (st) => bytesByKey.get(`${st.slideIndex}:${st.frame}:${st.tabPane || ''}`),
+                      figureBytesFor: (_st, fig) => readDeckFigurePngBytes(lockedReusable, fig),
                     }),
                     uploadCache: viewUploadCache(recordPath, lockedReusable.artifactId),
                     provenance: { artifactId: lockedReusable.artifactId, identity: lockedReusable.identity, selection, capturedAt: lockedReusable.capturedAt },
@@ -1054,6 +1075,16 @@ function viewUploadCache(recordPath, artifactId) {
                 if (!meta) throw new Error(`walked slide ${st.slideIndex} is absent from served deck HTML`);
                 const blocks = Array.isArray(st.sample?.blocks) ? st.sample.blocks : [];
                 const text = renderedFrameText(blocks);
+                const materializedFigures = materializeRawFigures(st.sample?.figures, {
+                  slideIndex: st.slideIndex,
+                  frame: st.frame,
+                  tabPane: st.tabPane || null,
+                  writePng: (relPath, buf) => {
+                    const absOut = path.join(tmpDir, relPath);
+                    fs.mkdirSync(path.dirname(absOut), { recursive: true });
+                    fs.writeFileSync(absOut, buf);
+                  },
+                });
                 const stateWalkVersion = Number.isInteger(st.walkVersion) ? st.walkVersion : viewerWalkVersion;
                 renderedStates.push({
                   ...(stateWalkVersion != null ? { walkVersion: stateWalkVersion } : {}),
@@ -1073,9 +1104,12 @@ function viewUploadCache(recordPath, artifactId) {
                   box: st.slideBox,
                   clip: st.clip,
                   ground: st.ground || '#ffffff',
+                  blocks,
                   text,
                   blockCount: blocks.length,
+                  ...(materializedFigures.length > 0 ? { figures: materializedFigures } : {}),
                   figureCount: Math.max(
+                    materializedFigures.length,
                     st.sample?.figureCount || 0,
                     Array.isArray(st.sample?.pictures) ? st.sample.pictures.length : 0,
                   ),
@@ -1139,6 +1173,16 @@ function viewUploadCache(recordPath, artifactId) {
           fs.renameSync(path.join(tmpDir, st.png), path.join(pngDir, pngFile));
           st.pngFile = pngFile;
           st.pngBytes = fs.statSync(path.join(pngDir, pngFile)).size;
+          if (Array.isArray(st.figures) && st.figures.length > 0) {
+            for (const fig of st.figures) {
+              const srcFig = path.join(tmpDir, fig.relPath);
+              const figSha = sha256Hex(fs.readFileSync(srcFig));
+              const figFile = `${path.basename(fig.relPath, '.png')}-${figSha}.png`;
+              fs.renameSync(srcFig, path.join(pngDir, figFile));
+              fig.pngFile = figFile;
+              fig.pngBytes = fs.statSync(path.join(pngDir, figFile)).size;
+            }
+          }
           st.capturedAt = capturedAt;
           delete st.png;
         }
@@ -1151,13 +1195,12 @@ function viewUploadCache(recordPath, artifactId) {
         // filenames include their content hash, so an overlapping capture
         // cannot overwrite earlier pixels under the same filename.
         const prior = record.captures[artifactId];
-        const newBytes = result.states.reduce((n, st) => n + (st.pngBytes || 0), 0);
         let states = result.states;
         if (prior) {
           for (const st of prior.manifest?.states || []) st.capturedAt = st.capturedAt || prior.capturedAt;
           states = mergeCaptureStates(prior.manifest?.states, result.states);
         }
-        const totalBytes = states.reduce((n, st) => n + (st.pngBytes || 0), 0);
+        const totalBytes = states.reduce((n, st) => n + stateStoredBytes(st), 0);
         record.captures[artifactId] = {
           identity: result.identity,
           artifactId,
@@ -1171,11 +1214,11 @@ function viewUploadCache(recordPath, artifactId) {
         savePointerRecord(recordPath, record);
         return record;
         });
-        const newBytes = result.states.reduce((n, st) => n + (st.pngBytes || 0), 0);
         const entry = record.captures[artifactId];
         return withAnnotationNote({ ...assembleDeckReadBlocks({ states: result.states,
           manifest: { artifactId, capturedAt, identity: result.identity },
-          pngBytesFor: st => readDeckPngBytes(entry, st) }),
+          pngBytesFor: st => readDeckPngBytes(entry, st),
+          figureBytesFor: (_st, fig) => readDeckFigurePngBytes(entry, fig) }),
           uploadCache: viewUploadCache(recordPath, artifactId),
           provenance: { artifactId, identity: result.identity, selection, capturedAt } });
         }, { key: artifactIdFor(identity).slice(0, 16), owner: { agent: process.env.FLEET_ID || null, project, slides: selectionSpec } });
@@ -1501,5 +1544,39 @@ function viewUploadCache(recordPath, artifactId) {
     return { content: [{ type: 'text', text: `${header}\n\n${markdown}`.trimEnd() }] };
   }
 
-  return { readSource, resolveDeckForRead, runDeckOutline, runDeckRead, runView };
+  async function runLocalPreview(args) {
+    if (pinRenderedRevision) {
+      return {
+        content: [{ type: 'text', text: 'view: local file path preview is unavailable on hosted MCP; use the local MCP or `tlda preview`.' }],
+        isError: true,
+      };
+    }
+    try {
+      const hydrates = args?.hydratesMcpImages !== undefined
+        ? Boolean(args.hydratesMcpImages)
+        : harnessHydratesMcpImages();
+      const result = previewLocalArtifact(args?.path, {
+        cwd: args?.cwd || process.env.PWD || process.cwd(),
+        configDir: CONFIG_DIR,
+        envName: getActiveEnvName(),
+        hydratesMcpImages: hydrates,
+        pages: args?.pages,
+        dpi: args?.dpi,
+        scaleTo: args?.scaleTo,
+        background: args?.background,
+        stage1Only: args?.stage1Only === true,
+        includeSource: args?.includeSource === true,
+        archivePath: args?.archive || null,
+        outDir: args?.outDir || null,
+      });
+      return result.mcp;
+    } catch (e) {
+      return {
+        content: [{ type: 'text', text: `view: ${e.message || String(e)}` }],
+        isError: true,
+      };
+    }
+  }
+
+  return { readSource, resolveDeckForRead, runDeckOutline, runDeckRead, runLocalPreview, runView };
 }

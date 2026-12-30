@@ -27,7 +27,10 @@
 //     size?, sha256?, caption? }
 
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
+import { create as openFont } from 'fontkit'
+import { rasterizeSvgToPng } from '../packages/paper-export/src/rasterize.mjs'
 import {
   MATERIALIZATION_MAX_BYTES,
   materializeAttachmentBytes,
@@ -204,14 +207,49 @@ export async function materializeImageAttachment(att, {
   return { state: 'failed', reason: 'no local path or fetchable url' }
 }
 
+function svgAttachmentRasterCacheDir() {
+  const base = process.env.TLDA_CONFIG_DIR || path.join(os.homedir(), '.config', 'tlda')
+  return path.join(base, 'preview-cache', 'svg-attachments')
+}
+
+function isSvgMimeOrPath(mimeType, filePath) {
+  if (typeof mimeType === 'string' && mimeType.toLowerCase().split(';')[0].trim() === 'image/svg+xml') return true
+  return typeof filePath === 'string' && filePath.toLowerCase().endsWith('.svg')
+}
+
 // Local bytes -> the MCP content block the model sees. Returns
-// `{ block }` or `{ failure }`; the caller prints the failure as text next
-// to the describe line so a missing image is visible, never silent.
+// `{ block, rasterizedPath? }` or `{ failure }`; the caller prints the failure
+// as text next to the describe line so a missing image is visible, never silent.
+// SVG attachments are rasterized through the white-ground content-hash TTL cache
+// so model vision harnesses and AGY read_file receive renderable PNG pixels.
 export function imageContentBlock(absPath, mimeType = 'image/png', fsImpl = fs) {
   try {
     const stat = fsImpl.statSync(absPath)
     if (stat.size > IMAGE_DELIVERY_MAX_BYTES) {
       return { failure: `image too large for inline delivery (${formatBytes(stat.size)} > ${formatBytes(IMAGE_DELIVERY_MAX_BYTES)}) — open ${absPath}` }
+    }
+    if (isSvgMimeOrPath(mimeType, absPath)) {
+      const svgBytes = fsImpl.readFileSync(absPath)
+      let cacheDir = svgAttachmentRasterCacheDir()
+      try {
+        fs.mkdirSync(cacheDir, { recursive: true })
+      } catch {
+        cacheDir = path.join(os.tmpdir(), 'tlda-svg-attachment-cache')
+      }
+      const rendered = rasterizeSvgToPng(svgBytes, {
+        background: '#ffffff',
+        cacheDir,
+        maxImageBytes: IMAGE_DELIVERY_MAX_BYTES,
+        woff2FontOpener: openFont,
+      })
+      return {
+        block: {
+          type: 'image',
+          data: rendered.pngBuffer.toString('base64'),
+          mimeType: 'image/png',
+        },
+        rasterizedPath: rendered.pngPath,
+      }
     }
     return {
       block: {
@@ -301,11 +339,11 @@ export async function resolveEventImages(attachments, {
     const m = await materializeImageAttachment(att, { readerId, metadata, eventId, eventTimestamp, sourceAgent, fetcher, fsImpl, root })
     if (m.path) {
       if (att.url) materializedUrls.push(att.url)
-      const { block, failure } = imageContentBlock(m.path, att.mimeType, fsImpl)
+      const { block, failure, rasterizedPath } = imageContentBlock(m.path, att.mimeType, fsImpl)
       if (block) {
         describes.push(describe)
         blocks.push(block)
-        results.push({ att, describe, block, localPath: m.path })
+        results.push({ att, describe, block, localPath: rasterizedPath || m.path })
       } else {
         describes.push(describe)
         failures.push(failure)

@@ -101,11 +101,20 @@ export const LIBRARY_CAPTURE_TOOL = {
 export const VIEW_TOOL = {
       name: 'view',
       mutates: 'conditional',
-      description: 'Agent-focused view of one tlda document. Returns a preparation receipt promptly; the completion in chat carries the exact captured images, text, artifact identity and document revision/build. No repeat call is needed. Decks: select exactly one of range/title/slideId (or pass overview: true or outline: true for synchronous text without launching a browser); optional fragments, resolution, file, version (a recorded build), depth (1..5 with outline: true) and annotations (draw the canvas marks over the slides). Reveal slides have a 1000px base height and stretch downward as needed without vertical clipping. Chapters: select exactly one of lines or heading; optional file and state. Chapter state selects existing tab, figure button, callout or explanation-hover controls inside that section; available labels, callout ids, hover indexes and observed state accompany the completed view. Omit state for the initial view.',
+      description: 'Agent-focused view of one tlda document or local file artifact (.tex, .pdf, .svg, or raster image). For tlda projects, returns a preparation receipt promptly; the completion in chat carries the exact captured images, text, artifact identity and document revision/build. No repeat call is needed. Decks: select exactly one of range/title/slideId (or pass overview: true or outline: true for synchronous text without launching a browser); optional fragments, resolution, file, version (a recorded build), depth (1..5 with outline: true) and annotations (draw the canvas marks over the slides). Reveal slides have a 1000px base height and stretch downward as needed without vertical clipping. Chapters: select exactly one of lines or heading; optional file and state. Chapter state selects existing tab, figure button, callout or explanation-hover controls inside that section; available labels, callout ids, hover indexes and observed state accompany the completed view. Omit state for the initial view. Local files: pass `path` (and optional `pages`, `dpi`, `background`, `stage1Only`, `includeSource`, `archive`) to preview a `.tex`, `.pdf`, `.svg`, or raster file synchronously as Markdown + PNG assets.',
       inputSchema: {
         type: 'object',
         properties: {
-          project: { type: 'string', description: 'Document project name.' },
+          project: { type: 'string', description: 'Document project name (omit when previewing a local file via `path`).' },
+          // Local file artifact preview selectors (shares bundle format with `tlda preview` and `paper-export`)
+          path: { type: 'string', description: 'Local `.tex`, `.pdf`, `.svg`, or raster file path on the MCP machine to preview as Markdown + PNG assets.' },
+          pages: { type: 'string', description: 'Local PDF preview: 1-based page selection, e.g. "1-3,5".' },
+          dpi: { type: 'integer', minimum: 36, maximum: 600, description: 'Local file preview: rasterization DPI (default 150).' },
+          background: { type: 'string', description: 'Local SVG/image preview: background color or "transparent" (default "#ffffff").' },
+          stage1Only: { type: 'boolean', description: 'Local `.tex` preview: emit only Stage 1 flattened.tex + macros.tex + source-map.json.' },
+          includeSource: { type: 'boolean', description: 'Local file preview: copy untouched canonical sources under `source/`.' },
+          archive: { type: 'string', description: 'Local file preview: optional `.zip` output path packaging the export bundle.' },
+          outDir: { type: 'string', description: 'Local file preview: optional explicit bundle output directory.' },
           // Deck selectors
           range: { type: 'string', description: 'Decks: 1-based slide selection, e.g. "2-4" or "1-3,5".' },
           title: { type: 'string', description: 'Decks: exact slide title (must match uniquely).' },
@@ -142,7 +151,7 @@ export const VIEW_TOOL = {
           deckFile: { type: 'string', description: 'Decks: deck file, when the project holds more than one eligible deck.' },
           human: { type: 'string', description: 'Decks are captured in a small hidden frame in a person\'s open viewer. Name that person here (friendly name or fleet ID, e.g. "skip"); the capture then fails if they have no active browser connection. Omitted, the person this agent most recently spoke to is tried first, then any other person with the app open; only when no viewer can take the capture is it drawn by the headless capture instead, which the completion says.' },
         },
-        required: ['project'],
+        required: [],
       },
     };
 export const REHEARSE_TOOL = {

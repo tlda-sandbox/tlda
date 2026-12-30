@@ -127,6 +127,7 @@ const TOP_LEVEL_COMMANDS = [
   ['book', 'link a Quarto book or locate an item source directory'],
   ['deck-outline', 'check out, apply or move within a materialized deck outline'],
   ['outline', 'open, preview or commit a TeX outline file'],
+  ['preview', 'export or preview a .tex, .pdf, .svg, or image into Markdown + PNG assets'],
   ['classroom', 'set up classroom courses and assignments'],
   ['server', 'run/manage the tlda server'],
   ['daemon', 'fleet daemon (source watch + activity)'],
@@ -9538,6 +9539,12 @@ async function main() {
       case 'deck-outline': {
         const { runDeckOutlineCli } = await import('../bin/tlda-deck-outline.mjs')
         const code = await runDeckOutlineCli(args.slice(1))
+        if (code !== 0) process.exit(code)
+        break
+      }
+      case 'preview': {
+        const { runPreviewCli } = await import('./lib/preview-cli.mjs')
+        const code = runPreviewCli(args.slice(1))
         if (code !== 0) process.exit(code)
         break
       }
