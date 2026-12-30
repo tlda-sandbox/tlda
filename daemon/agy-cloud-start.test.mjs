@@ -188,6 +188,10 @@ test('named start and resume verify the same executable, cwd and environment jus
   await rpc.handleRpc({ ...request, id: 'resume', conversationId })
   assert.deepEqual(replies[2].result, success)
   assert.equal(observed.args.includes(`--conversation=${conversationId}`), true)
+  assert.ok(observed.prompt.startsWith(`Run \`TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login\`. If login fails, stop.`))
+  assert.match(observed.prompt, /tlda-fleet call inbox` once now, between steps and before ending/)
+  assert.match(observed.prompt, /Read updated task briefs/)
+  assert.match(observed.prompt, /Reply with the chat ID or task and append time, and what changed/)
   assert.deepEqual(cli.calls(), [probe, probe, probe])
 })
 
@@ -436,8 +440,7 @@ test('a resume checks the same inbox and rejects an inconsistent provider footer
   assert.deepEqual(await start({ projectId, workspaceId, conversationId }),
     { state: 'unknown', reason: 'provider-release-unverified' })
   assert.equal(observed.args.includes(`--conversation=${conversationId}`), true)
-  assert.equal(observed.prompt.includes('TLDA_AGY_WORKSPACE_ID'), false)
-  assert.match(observed.prompt, /tlda-fleet call login.*tlda-fleet call inbox/)
+  assert.ok(observed.prompt.includes(`TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login`))
 })
 
 test('a resume refuses to verify a different status ID even when the footer would match', async t => {

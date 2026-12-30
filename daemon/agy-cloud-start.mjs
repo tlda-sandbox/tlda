@@ -200,9 +200,10 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient }) {
       // The native conversation ID, which every later wake needs, is known only
       // once the first turn ends. So that turn only logs in. The server wakes
       // the worker for its first job as soon as the ID is saved.
+      const login = `TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login`
       const prompt = !conversationId
-        ? `Run \`TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login\`, then end your turn. Do nothing else in this turn, even if the login reply says to check your inbox. Fleet will start a new turn when there is work for you.`
-        : `Run \`tlda-fleet call login\`. If login succeeds, run \`tlda-fleet call inbox\` and handle assigned work there. To send a file, put a Markdown link to its absolute path outside backticks in the chat message and check the sent thread for the attachment.`
+        ? `Run \`${login}\`, then end your turn. Do nothing else in this turn, even if the login reply says to check your inbox. Fleet will start a new turn when there is work for you.`
+        : `Run \`${login}\`. If login fails, stop. Check \`tlda-fleet call inbox\` once now, between steps and before ending. Read updated task briefs. Reply with the chat ID or task and append time, and what changed. Attach files with Markdown links to absolute paths outside backticks and check the sent thread.`
       const clientEnv = { TERM: 'xterm-256color', PWD: cwd }
       for (const key of ['HOME', 'PATH', 'LANG', 'TMPDIR']) {
         if (env[key]) clientEnv[key] = env[key]
