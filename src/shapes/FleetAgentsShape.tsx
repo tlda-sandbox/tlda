@@ -66,7 +66,7 @@ import { type SpawnModelCatalogEntry, familyPlacementLeads, fleetAgentModelLabel
 import { FleetAgentHoverHost, useFleetAgentHoverActions } from './FleetAgentHoverCard'
 import { getFleetHttpBase, getSpawnMailbox, ensureFleetAgentsHeld, launchAgyCloud } from '../fleet/fleet-data.mjs'
 import {
-  AGY_CLOUD_CHOICE, AGY_CLOUD_TOKEN, DEFAULT_AGY_CLOUD_MODEL, cloudMint, cloudMintOutcome,
+  AGY_CLOUD_CHOICE, AGY_CLOUD_TOKEN, DEFAULT_AGY_CLOUD_MODEL, cloudMailboxReadError, cloudMint, cloudMintOutcome,
   cloudModels, cloudOffer, cloudReceipt, type CloudLaunch, type CloudOffer, type CloudSelection,
 } from '../fleet/agy-cloud-mint'
 import { confirmedMintAgent, mintOutcome, type MintOutcome } from '../fleet/mint-outcome'
@@ -846,10 +846,13 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   const [panelHovered, setPanelHovered] = useState(false)
 
   // Optimistic spawn cards — transient per-device state, not shared.
+  const { id: userId } = useFleetIdentity()
+  const connected = useFleetConnection()
   const [optimisticAgents, setOptimisticAgents] = useState<OptimisticAgent[]>([])
   const [spawnNotice, setSpawnNotice] = useState('')
   const pendingMints = JSON.stringify(optimisticAgents
-    .filter(opt => opt.status === 'spawning' && opt.mailboxId)
+    .filter(opt => opt.status === 'spawning' && opt.mailboxId &&
+      (!opt.cloud || (connected && opt.cloud.humanId === userId)))
     .map(opt => [opt.optimisticId, opt.mailboxId, opt.cloud?.request.machine.account, opt.agentId]))
   useEffect(() => {
     const pending: [string, string, string | null, string][] = JSON.parse(pendingMints)
@@ -859,15 +862,20 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     const poll = async () => {
       await Promise.all(pending.map(async ([optimisticId, mailboxId, account, agentId]) => {
         try {
-          const reply = await getSpawnMailbox(mailboxId, !!account)
+          const reply = await getSpawnMailbox(mailboxId, account ? userId : null)
           const result = account ? cloudMintOutcome(reply, { account, agentId, mailboxId }) : mintOutcome(reply)
-          if (cancelled || result.status === 'spawning') return
+          if (cancelled) return
+          if (result.status === 'spawning') {
+            if (account) setOptimisticAgents(rows => rows.some(row => row.optimisticId === optimisticId && row.errorMessage)
+              ? rows.map(row => row.optimisticId === optimisticId ? { ...row, errorMessage: undefined } : row) : rows)
+            return
+          }
           if (!account && result.status === 'error') setSpawnError(result.errorMessage || 'Mint failed before the agent joined.')
           setOptimisticAgents(rows => rows.map(row => row.optimisticId === optimisticId ? { ...row, ...result } : row))
         } catch (error: any) {
           if (cancelled) return
           const update = account
-            ? { status: 'unconfirmed' as const, errorMessage: `AGY Cloud launch not confirmed. ${error?.message || error}` }
+            ? cloudMailboxReadError(error)
             : { errorMessage: `Awaiting launch confirmation: ${error?.message || error}` }
           setOptimisticAgents(rows => rows.map(row => row.optimisticId === optimisticId ? { ...row, ...update } : row))
         }
@@ -876,7 +884,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     }
     void poll()
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [pendingMints])
+  }, [pendingMints, userId])
 
   const requestMint = useCallback((opt: OptimisticAgent) => {
     const launch = opt.cloud
@@ -911,7 +919,6 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     loadAwakeFleetAgents().catch((error: Error) => console.warn('[fleet] awake agents unavailable:', error.message))
   }, [frameId])
 
-  const { id: userId } = useFleetIdentity()
   // A filter the person set or cleared is stored and seeds every mount; until
   // they make one, the panel follows the default scope for the current doc.
   const seedPanelFilter = () => initialAgentPanelFilter(getPref('fleet-agents-filter'), currentDoc, getPref('fleet-agents-default-scope'))
@@ -980,7 +987,6 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   // endpoint disappears. Only picking a local project returns to local Mint.
   const [cloud, setCloud] = useState<CloudSelection | null>(null)
   const [offer, setOffer] = useState<CloudOffer | null>(null)
-  const connected = useFleetConnection()
   useEffect(() => {
     setOffer(null)
     if (!spawnFocused || !userId || !connected) return
