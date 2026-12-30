@@ -455,9 +455,10 @@
 .fleet-deck-library-stream-slidebar {
   position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 4px 26px 4px 7px;
+  gap: 3px 5px;
+  padding: 5px 7px;
   border-radius: 4px;
   background: var(--glass-4);
   border-left: 2px solid var(--border);
@@ -481,11 +482,12 @@
 }
 
 .fleet-deck-library-stream-slidetitle {
-  flex: 1 1 auto;
+  flex: 1 1 100%;
   min-width: 0;
   font-weight: 500;
   font-size: 1em;
   color: var(--text-bright);
+  overflow-wrap: anywhere;
 }
 
 .fleet-deck-library-stream-notes {
@@ -678,9 +680,7 @@
 }
 
 .fleet-deck-library-stream-actions {
-  position: absolute;
-  top: 2px;
-  right: 3px;
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -700,10 +700,6 @@
 .fleet-deck-library-stream-actions > .fleet-deck-copy-btn {
   position: static;
   opacity: 0.95;
-}
-
-.fleet-deck-library-stream-slidebar {
-  padding-right: 112px;
 }
 
 @media (any-pointer: coarse) {
