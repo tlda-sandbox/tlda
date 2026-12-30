@@ -158,12 +158,37 @@ installs `TLDA_CHAT_LOGIN_TOKEN` (64 lowercase hex digits, from the apply's
 environment) for the testing server only, edits the binding's permissions and
 limit in place, and removes the binding and token together.
 
+### Public front door
+
 claude.ai connects from Anthropic's servers over the public internet on port 443,
-so it cannot use a tailnet address. Publish a separate hostname whose proxy
-forwards only `POST /mcp/hosted`, that exact path, and refuses everything else.
-Do not run `tailscale funnel` on the port that already serves tlda, even with
-`--set-path`: Tailscale makes the whole port public, and tlda's other routes
-include terminal and agent-control surfaces (see [Hosting](hosting.md)).
+so it cannot use a tailnet address. `scripts/hosted-front-door.mjs` is a small
+loopback proxy to put behind a public hostname. It passes only `POST /mcp/hosted`,
+that exact path, from a caller holding the chat login token, and answers
+everything else itself without contacting tlda. It forwards a fixed list of
+headers, limits body size, request rate and concurrent requests, and logs neither
+the token nor request content. tlda checks the token again.
+
+On a Mac role, `role-start.sh` runs it as a supervised loop when `imac.env` sets
+`IMAC_FRONT_DOOR_PORT` and the chat login credential is installed. Starting it
+publishes nothing. To publish, give it its own tailnet node, with its own
+hostname, and run Funnel on that node only:
+
+```sh
+tailscale --socket=<front-door node's socket> funnel --bg --https=443 http://127.0.0.1:<IMAC_FRONT_DOOR_PORT>
+tailscale --socket=<front-door node's socket> funnel --https=443 off   # the off switch
+```
+
+Never run Funnel on the node that serves tlda, even with `--set-path`: Tailscale
+makes the whole port public, and tlda's other routes include terminal and
+agent-control surfaces (see [Hosting](hosting.md)). After publishing, check from
+outside the tailnet that `/`, `/api/health` and `/mcp/hosted/app-surface` answer
+404 and that `POST /mcp/hosted` without the token answers 401. This repository's
+tests do not cover Funnel itself.
+
+The front door does not limit what a token holder can do. A chat has the
+binding's permissions, and with `fleetChat` it can message agents that run
+commands. To replace a leaked token, turn Funnel off, then remove the binding and
+add it back with a new token; existing chats keep their agents and keys.
 
 The platform supplies its callback URL and signing secret in `events/subscribe`,
 after authenticated `server/discover` and `events/list`. An empty allowlist lets

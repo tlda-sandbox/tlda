@@ -407,6 +407,27 @@ test('the hosted MCP tunnel runs as a supervised loop with its pidfile and its k
   assert.ok(fs.existsSync(join(h.role, 'run/tunnel.pid')), 'the loop has a pidfile, so role-stop and role-status see it')
 })
 
+test('the front door loop starts only with its port and credential, and inherits nothing else', async t => {
+  const off = scratchRole(t, 'IMAC_QUARTO_R=$R\nIMAC_FRONT_DOOR_PORT=5199\n')
+  assert.match(run(off).stderr, /front door off \(no .*TLDA_CHAT_LOGIN_TOKEN\)/)
+  assert.equal(fs.existsSync(join(off.role, 'run/front-door.pid')), false)
+  const h = scratchRole(t, 'IMAC_QUARTO_R=$R\nIMAC_FRONT_DOOR_PORT=5199\nIMAC_SNEAK=1\n')
+  const probe = join(h.home, 'door.log')
+  const node = join(h.role, 'venv/bin/node')
+  fs.writeFileSync(node, fs.readFileSync(node, 'utf8').replace('\n', `\ncase "$*" in *hosted-front-door.mjs*) env >> '${probe}'; exec sleep 30 ;; esac\n`), { mode: 0o755 })
+  fs.mkdirSync(join(h.role, 'config/secrets'), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(join(h.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), 'e'.repeat(64), { mode: 0o600 })
+  const result = run(h)
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /front door running on 127\.0\.0\.1:5199/)
+  const deadline = Date.now() + 10000
+  while (!(fs.existsSync(probe) && fs.readFileSync(probe, 'utf8')) && Date.now() < deadline) await new Promise(done => setTimeout(done, 50))
+  // The stub's own shell adds PWD, SHLVL, _ and, on macOS, a text encoding.
+  const env = Object.fromEntries(fs.readFileSync(probe, 'utf8').trim().split('\n').map(line => line.split(/=(.*)/s).slice(0, 2)).filter(([key]) => !['PATH', 'PWD', 'OLDPWD', 'SHLVL', '_', '__CF_USER_TEXT_ENCODING'].includes(key)))
+  assert.deepEqual(env, { FRONT_DOOR_PORT: '5199', FRONT_DOOR_TOKEN_FILE: join(h.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), FRONT_DOOR_UPSTREAM: 'http://127.0.0.1:5176' })
+  assert.ok(fs.existsSync(join(h.role, 'run/front-door.pid')), 'role-stop sees it')
+})
+
 test('without its config the tunnel is reported off and the role still boots', async t => {
   const h = scratchRole(t, 'IMAC_QUARTO_R=$R\n')
   const probe = tunnelStub(h)
