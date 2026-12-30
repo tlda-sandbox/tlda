@@ -98,6 +98,7 @@ export function LibraryCaptureAction() {
       if (!projectName || busy) return
       setBusy(true)
       setErrorMsg(null)
+      setSavedNotice(null)
       try {
         const saved = await saveCanvasCaptureToLibrary(editor, {
           project: projectName,
