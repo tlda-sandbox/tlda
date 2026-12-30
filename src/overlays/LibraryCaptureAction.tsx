@@ -70,8 +70,9 @@ export function LibraryCaptureAction() {
   const selectionState = useValue(
     'library-capture-selection',
     () => {
-      // UI stillness: hide floating selection pill during active drag/resize/brush.
-      if (!editor.isIn('select.idle')) return null
+      // UI stillness: hide floating selection pill during active drag/resize/brush,
+      // while allowing both select.idle and browse.idle selections (desktop & iPad).
+      if (!editor.isIn('select.idle') && !editor.isIn('browse.idle')) return null
       const shapes = getCapturableSelectedShapes(editor)
       if (!shapes.length) return null
       const bounds = editor.getSelectionRotatedPageBounds()
