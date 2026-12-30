@@ -16,6 +16,7 @@ import { createCloudLaunch } from './cloud-launch.mjs'
 import { createCloudMachineWake, dispatchOffBrokerWakes } from './cloud-machine-wake.mjs'
 import { buildSpawnMailboxStatus } from './spawn-mailbox-status.mjs'
 import { createDaemonRpcSender } from './spawn-launch-rpc.mjs'
+import { appendTaskLifecycle } from './task-lifecycle.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'tlda-agy-cloud-'))
 process.env.TLDA_CONFIG_DIR = root
@@ -422,6 +423,81 @@ test('a wrong account confirmation on resume leaves mail unread and cannot trigg
   assert.equal(calls.length, 2)
   assert.equal(calls[1][2].account, account)
   assert.equal(store.isUnreadPending(event.sourceEventId, id), true)
+})
+
+test('an AGY task follow-up has one unread source after pickup, including through a lost reply', async t => {
+  const gate = Promise.withResolvers()
+  const { launch, login, store, calls, wake } = setup(t, n => n === 3 ? gate.promise : started)
+  const { agent_id: id } = await launch(args)
+  const task = { id: 'task:followup', agent: id, delegated_by: args.launchedBy, status: 'pending',
+    description: 'Read the brief', message: 'Original request', delegated_at: new Date().toISOString() }
+  store.upsertTask(task)
+  const original = await store.delegate(args.launchedBy, id, task.id, task.description)
+  const notices = []
+  const append = (operationId, message, current = store.getTask(task.id)) => appendTaskLifecycle({
+    fleetStore: store, task: current, ownerRow: store.getAgent(id), caller: { id: args.launchedBy },
+    operationId, message, agyOwner: true,
+    onNudge: async (to, text, source) => {
+      notices.push(source)
+      const result = await wake.notify(to, source)
+      return { nudged: result.ok, reason: result.reason }
+    },
+  })
+  assert.equal((await append('early', 'Before login')).nudgeSkipped, 'pending')
+  assert.deepEqual(store.getInboxDeliveriesLimited(id).map(e => e.id), [original.id])
+  assert.match(store.getTask(task.id).message, /Before login/)
+  login(id)
+  await tick()
+  assert.equal(calls.length, 2, 'the first turn and one pickup for the original assignment')
+  store.markRead(id)
+  const before = store.getTask(task.id)
+  const first = append('correction', 'Check the second case', before)
+  await tick()
+  const [event] = store.getInboxDeliveriesLimited(id)
+  assert.equal(event?.type, 'task_update')
+  assert.equal(event.task_id, task.id)
+  assert.equal(event.metadata.client_operation_id, 'correction')
+  assert.deepEqual(event.recipients, [id])
+  assert.equal(notices[0].sourceEventId, event.id)
+  assert.match(event.text, /task:followup/)
+  assert.doesNotMatch(event.text, /Check the second case/)
+  assert.equal(store.isUnreadPending(original.id, id), false)
+  assert.equal(calls.length, 3)
+  assert.equal(calls[2][2].conversationId, conversationId)
+  assert.equal((await append('correction', 'Check the second case', before)).duplicate, true)
+  assert.equal((await wake.notify(id, notices[0])).status, 'unknown')
+  gate.resolve({ state: 'unknown', reason: 'provider-turn-unconfirmed' })
+  assert.equal((await first).nudged, false)
+  assert.equal((await wake.notify(id, notices[0])).status, 'unknown')
+  assert.equal((await append('correction', 'Check the second case')).duplicate, true)
+  assert.equal(calls.length, 3)
+  assert.equal(notices.length, 1)
+  assert.equal(store.getInboxDeliveryCount(id), 1)
+  assert.equal(store.getTask(task.id).message.match(/Check the second case/g).length, 1)
+  store.markRead(id)
+  assert.equal((await wake.notify(id, notices[0])).reason, 'no-unread-event')
+  assert.equal((await append('new-operation', 'Continue to the third case')).nudged, true)
+  assert.equal(calls.length, 4)
+  assert.notEqual(notices[1].sourceEventId, event.id)
+  assert.equal(store.getInboxDeliveryCount(id), 1)
+})
+
+test('ordinary task owners keep their text nudge without a second inbox item', async t => {
+  const { store, calls } = setup(t)
+  const id = 'fleet:local'
+  store.upsertAgent({ id, friendly_name: 'local' })
+  const task = { id: 'task:local', agent: id, delegated_by: args.launchedBy, status: 'working',
+    description: 'Local task', message: 'Original', delegated_at: new Date().toISOString() }
+  store.upsertTask(task)
+  const nudges = []
+  const result = await appendTaskLifecycle({ fleetStore: store, task, caller: { id: args.launchedBy },
+    ownerRow: store.getAgent(id), message: 'Correction', operationId: 'local',
+    onNudge: (...args) => nudges.push(args) })
+  assert.equal(result.nudged, true)
+  assert.equal(nudges.length, 1)
+  assert.deepEqual(nudges[0][2], { from: 'fleet:tlda', taskId: task.id })
+  assert.equal(store.getInboxDeliveryCount(id), 0)
+  assert.equal(calls.length, 0)
 })
 
 test('mail committed after the login inbox check and a repeated wake share a single dispatch, even on a mismatch', async t => {

@@ -10416,9 +10416,11 @@ async function dispatchFleetWsMessage(ws, msg) {
         message,
         ownerRow,
         operationId: clientOperationId,
-        onNudge: async (agentId, text) => {
+        agyOwner: !!ownerRow?.metadata?.agy_launch && !hostedEvents?.configured(task.agent) &&
+          !!(await cloudMachineWake?.route(task.agent))?.launch,
+        onNudge: async (agentId, text, { sourceEventId }) => {
           try {
-            const wake = await requestWake(agentId, text, caller.id)
+            const wake = await requestWake(agentId, text, caller.id, null, sourceEventId ? { sourceEventId } : {})
             // Nudged = the notification was accepted by the broker; the MCP's
             // acknowledgement comes later and is not waited for.
             if (wake?.ok) return { nudged: true }

@@ -47,6 +47,7 @@ export const FLEET_STORE_METHODS = Object.freeze([
   'adoptIntoLineage',
   'allocateFreshFriendlyName',
   'amendEventText',
+  'appendTaskWithNotice',
   'backfillSessionEntries',
   'beginTransportOperation',
   'bindAgyConversation',
