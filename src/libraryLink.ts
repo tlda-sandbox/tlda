@@ -2,8 +2,8 @@ import type { Editor, TLShapeId } from 'tldraw'
 import { libraryLinkTarget, type LibraryLinkTarget } from '../shared/library-link.mjs'
 import { FLEET_TOOL_DIMS } from './shapes/fleet-panel-registry'
 import { sendCanvasPageShapesToBack } from './shapes/document-pages'
-import { createHudPanel, createFleetShape, isMyFleetShape, selectFleetShapeForLayout } from './shapes/fleet-utils'
-import { panelPreview } from './shapes/fleet-placement'
+import { createHudPanel, createFleetShape, getDocumentPageBounds, isMyFleetShape, selectFleetShapeForLayout } from './shapes/fleet-utils'
+import { hudOrigins, panelPreview } from './shapes/fleet-placement'
 import { getHudEditor, getMainEditor, dispatchFleetHudToggle } from './wm/editor-host-bridge'
 import { isFleetHudHidden } from './wm/fleet-hud-state'
 
@@ -82,14 +82,14 @@ export function openLibrary(target: LibraryLinkTarget): boolean {
   }
   const mainEditor = getMainEditor()
   const hudEditor = getHudEditor()
-  const searchEditors = [hudEditor, mainEditor].filter(Boolean)
+  const searchEditors = [mainEditor, hudEditor].filter(Boolean)
   for (const ed of searchEditors) {
     if (!ed) continue
     const existing = ed.getCurrentPageShapes().find(
       s => String(s.type) === 'fleet-deck-library' && isMyFleetShape(s),
     )
     if (existing) {
-      if (isFleetHudHidden() && ed === hudEditor) dispatchFleetHudToggle({ expanded: true })
+      if (isFleetHudHidden() && hudEditor) dispatchFleetHudToggle({ expanded: true })
       ed.updateShape({
         id: existing.id,
         type: 'fleet-deck-library',
@@ -97,7 +97,11 @@ export function openLibrary(target: LibraryLinkTarget): boolean {
       } as Parameters<typeof ed.updateShape>[0])
       if (mainEditor) sendCanvasPageShapesToBack(mainEditor)
       ed.bringToFront([existing.id])
-      revealIfOffscreen(ed, existing.id)
+      // Only pan the camera when the Library lives on the plain main canvas;
+      // calling centerOnPoint on the locked HUD overlay shifts it offscreen.
+      if (!hudEditor && !(mainEditor && hudOrigins(mainEditor))) {
+        revealIfOffscreen(ed, existing.id)
+      }
       void selectFleetShapeForLayout(ed, existing)
       if (target.itemId) {
         window.dispatchEvent(new CustomEvent('tlda-library-focus', { detail: { project: target.project, file: sourceFile, itemId: target.itemId } }))
@@ -107,10 +111,15 @@ export function openLibrary(target: LibraryLinkTarget): boolean {
   }
   const dims = FLEET_TOOL_DIMS['fleet-deck-library'] || { w: 480, h: 540 }
   const nextProps = { sourceProject, sourceFile, sourceRevision: '', layout: 'tiles', showNotes: true, query: '' }
-  if (hudEditor) {
+  if (mainEditor && hudEditor) {
     if (isFleetHudHidden()) dispatchFleetHudToggle({ expanded: true })
-    const center = { x: Math.max(dims.w / 2 + 24, window.innerWidth / 2), y: Math.max(dims.h / 2 + 48, window.innerHeight / 2) }
-    void createHudPanel(hudEditor, 'fleet-deck-library', panelPreview(hudEditor, center, dims), nextProps).then(id => revealIfOffscreen(hudEditor, id))
+    const center = {
+      x: Math.max(dims.w / 2 + 64, Math.min(window.innerWidth - dims.w / 2 - 24, window.innerWidth / 2)),
+      y: Math.max(dims.h / 2 + 48, Math.min(window.innerHeight - dims.h / 2 - 24, window.innerHeight / 2)),
+    }
+    // createHudPanel and panelPreview must receive mainEditor so FleetHUD's
+    // placeFirstPanel/HUD_FIRST_PANEL_EVENT listener matches (editor === mainEditor).
+    void createHudPanel(mainEditor, 'fleet-deck-library', panelPreview(mainEditor, center, dims), nextProps)
   } else if (mainEditor) {
     if (isFleetHudHidden()) dispatchFleetHudToggle({ expanded: true })
     const vp = mainEditor.getViewportPageBounds?.()
@@ -140,13 +149,18 @@ export async function openLibraryFromLocation() {
   if (!target || openedLibraryFromLocation) return
   openedLibraryFromLocation = true
   const started = Date.now()
+  let mainReadyAt = 0
   while (Date.now() - started < 10_000) {
-    if (getHudEditor()) {
+    const main = getMainEditor()
+    if (main && !mainReadyAt) mainReadyAt = Date.now()
+    const hud = getHudEditor()
+    const hasDoc = Boolean(main && getDocumentPageBounds(main))
+    const cameraRestored = Boolean((window as Window & { __tldaCameraRestoredAt?: number }).__tldaCameraRestoredAt)
+    if (main && hud && (hasDoc || cameraRestored || Date.now() - mainReadyAt > 3_000)) {
       openLibrary(target)
       return
     }
-    const cameraRestored = Boolean((window as Window & { __tldaCameraRestoredAt?: number }).__tldaCameraRestoredAt)
-    if (getMainEditor() && (cameraRestored || Date.now() - started > 2_000)) {
+    if (main && (cameraRestored || Date.now() - started > 2_000) && !hud) {
       openLibrary(target)
       return
     }
