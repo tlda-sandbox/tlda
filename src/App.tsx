@@ -69,10 +69,9 @@ import { PrefsTab } from './panels/PrefsTab'
 import { WorkspaceIdentitySettings } from './workspace/WorkspaceIdentitySettings'
 import { getPref, setPref, subscribePref } from './preferences'
 import {
+  applyConversationalModeSetting,
   isConversationalTrialEnabled,
   resolveChatPresentation,
-  setChatPresentationOverride,
-  setConversationalTrialSession,
   subscribeChatPresentation,
   subscribeConversationalTrial,
   type ChatPresentation,
@@ -2296,13 +2295,11 @@ function DocumentPicker({
   }
 
   const exitConversationalTrial = () => {
-    const nextUrl = new URL(window.location.href)
-    if (nextUrl.searchParams.has('conversational')) {
-      nextUrl.searchParams.delete('conversational')
-      window.history.replaceState(window.history.state, '', nextUrl.toString())
-    }
-    setConversationalTrialSession(false)
-    setPref('conversational-tlda-trial', false)
+    applyConversationalModeSetting(false, {
+      agentId: activeConvAgentId,
+      panelKey: indexChatPanelShapeId,
+      writePref: v => setPref('conversational-tlda-trial', v),
+    })
   }
 
   const handleSelectConversationalAgent = (agent: { id: string; name: string }) => {
@@ -2324,15 +2321,16 @@ function DocumentPicker({
       panelKey: indexChatPanelShapeId,
     }),
   )
+  const conversationalActive = conversationalTrial && currentConvPresentation === 'conversational'
   const switchIndexChatPresentation = (next: ChatPresentation) => {
-    setChatPresentationOverride({
-      presentation: next,
+    applyConversationalModeSetting(next === 'conversational', {
       agentId: activeConvAgentId,
       panelKey: indexChatPanelShapeId,
+      writePref: v => setPref('conversational-tlda-trial', v),
     })
   }
 
-  const pickerStyle: CSSProperties = conversationalTrial && convViewportHeight
+  const pickerStyle: CSSProperties = conversationalActive && convViewportHeight
     ? { fontSize, ['--conv-vv-height' as string]: `${convViewportHeight}px` }
     : { fontSize }
 
@@ -2447,7 +2445,7 @@ function DocumentPicker({
   return (
     <div
       ref={pickerRootRef}
-      className={`PickerScreen${isDark ? ' tl-theme__dark' : ''}${conversationalTrial ? ' PickerScreen--conversational' : ''}`}
+      className={`PickerScreen${isDark ? ' tl-theme__dark' : ''}${conversationalActive ? ' PickerScreen--conversational' : ''}`}
       style={pickerStyle}
     >
       <button
@@ -2471,29 +2469,29 @@ function DocumentPicker({
         // contrast come from the same `.doc-panel-open` rules, and PrefsTab's
         // content (a `.doc-panel-content`) is at full strength only inside it.
         <aside ref={settingsDrawerRef} className="doc-panel doc-panel-open index-settings-drawer" aria-label="Settings">
-          {conversationalTrial && (
-            <div className="conv-settings-chat-section" role="region" aria-label="This chat">
-              <div className="conv-settings-chat-row">
-                <span className="conv-settings-chat-label">This chat</span>
-                <div className="conv-segmented" role="group" aria-label="Chat view">
-                  <button
-                    type="button"
-                    className={currentConvPresentation === 'conversational' ? 'is-active' : ''}
-                    aria-pressed={currentConvPresentation === 'conversational'}
-                    onClick={() => switchIndexChatPresentation('conversational')}
-                  >
-                    Conversational
-                  </button>
-                  <button
-                    type="button"
-                    className={currentConvPresentation === 'working' ? 'is-active' : ''}
-                    aria-pressed={currentConvPresentation === 'working'}
-                    onClick={() => switchIndexChatPresentation('working')}
-                  >
-                    Working
-                  </button>
-                </div>
+          <div className="conv-settings-chat-section" role="region" aria-label="Index chat">
+            <div className="conv-settings-chat-row">
+              <span className="conv-settings-chat-label">Index chat</span>
+              <div className="conv-segmented" role="group" aria-label="Chat view">
+                <button
+                  type="button"
+                  className={!conversationalActive ? 'is-active' : ''}
+                  aria-pressed={!conversationalActive}
+                  onClick={() => switchIndexChatPresentation('working')}
+                >
+                  Working
+                </button>
+                <button
+                  type="button"
+                  className={conversationalActive ? 'is-active' : ''}
+                  aria-pressed={conversationalActive}
+                  onClick={() => switchIndexChatPresentation('conversational')}
+                >
+                  Conversational
+                </button>
               </div>
+            </div>
+            {conversationalActive && (
               <div className="conv-settings-chat-actions">
                 <button
                   type="button"
@@ -2505,19 +2503,9 @@ function DocumentPicker({
                 >
                   Move to project…
                 </button>
-                <button
-                  type="button"
-                  className="conv-settings-action-btn conv-settings-action-subtle"
-                  onClick={() => {
-                    setSettingsOpen(false)
-                    exitConversationalTrial()
-                  }}
-                >
-                  Standard index
-                </button>
               </div>
-            </div>
-          )}
+            )}
+          </div>
           <div className="search-input-wrap">
             <input
               type="search"
@@ -2534,7 +2522,7 @@ function DocumentPicker({
           />
         </aside>
       )}
-      {conversationalTrial ? (
+      {conversationalActive ? (
         <>
           <section
             className="conv-index-stage"
@@ -2549,7 +2537,7 @@ function DocumentPicker({
             <div className="conv-index-chat-slot">
               <IndexChatPanel
                 filter={chromeChatFilter}
-                trafficMode={currentConvPresentation === 'conversational' || (messageLinkActive && !selectedAgentFilter) ? 'normal' : defaultIndexTrafficMode}
+                trafficMode="normal"
                 homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}
                 projects={moveProjectChoices}
                 onExitTrial={exitConversationalTrial}

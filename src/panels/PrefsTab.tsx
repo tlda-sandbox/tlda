@@ -66,6 +66,11 @@ import {
 import { TailscaleSetupGuide } from '../tailscale/TailscaleSetupGuide'
 import { resolveTailnetBackend } from '../tailscale/platform'
 import { ACTIVE_CONFIG } from '../activeConfig'
+import {
+  applyConversationalModeSetting,
+  isConversationalTrialEnabled,
+  subscribeConversationalTrial,
+} from '../fleet/conversationalMode'
 import '../DocumentPanel.css'
 
 type DeviceRecord = { lastSeen: string }
@@ -88,7 +93,7 @@ type PrefsSectionId = 'account' | 'appearance' | 'chat-activity' | 'document-edi
 const PREFS_SEARCH_TEXT: Record<PrefsSectionId, string> = {
   account: 'account user identity switch classroom device transfer',
   appearance: 'appearance theme colour color scheme dark light system one fog warm power company text font size content foreground background opacity focus salience discussion thinking quiet',
-  'chat-activity': 'chat activity workspace agents project all default dm quiet tools only unread sender rail badge single chat off activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
+  'chat-activity': 'chat activity workspace agents project all default dm quiet tools only conversational working index unread sender rail badge single chat off activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
   'document-editor': 'document editor link previews eye hover click panel toc button table of contents compact vim follow build save cmd click local texsync',
   voice: 'voice microphone audio input system default bluetooth backend off browser deepgram suppress computer audio playback tv tts echo cancellation collaborators livekit recording toggle shortcut right shift f18 submit phrases dictation destination editor note color',
   'devices-system': 'devices system rename per device overrides global panel layout height rail column preferred minimum margin aspect snap strength nudge touch resize stickiness single axis elastic breakout relock re-lock edge zone response curve bots self check countdown tailscale vpn on demand magicdns automatic shortcut android ios iphone ipad macos server connection recovery',
@@ -355,7 +360,7 @@ function readAll() {
     readabilityProfiles: getReadabilityProfiles(),
     agentsDefaultScope: getPref('fleet-agents-default-scope'),
     chatDefaultMode: getPref('fleet-chat-default-mode'),
-    conversationalTrial: Boolean(getPref('conversational-tlda-trial')),
+    conversationalTrial: isConversationalTrialEnabled({ prefEnabled: Boolean(getPref('conversational-tlda-trial')) }),
     unreadRailMode: normalizeUnreadRailVisibilityMode(getPref('fleet-unread-rail-mode')),
     foldBash: getPref('fold-bash-lines'),
     foldWrite: getPref('fold-write-lines'),
@@ -432,7 +437,12 @@ export function PrefsTab({
     prefs.openSections.includes('voice') || Boolean(query.trim()),
   )
 
-  useEffect(() => subscribePref(() => setPrefs(readAll())), [])
+  useEffect(() => {
+    const refresh = () => setPrefs(readAll())
+    const unsubPref = subscribePref(refresh)
+    const unsubTrial = subscribeConversationalTrial(refresh)
+    return () => { unsubPref(); unsubTrial() }
+  }, [])
   useEffect(() => subscribeFleetTheme(() => {
     setSchemeState(getStoredScheme())
     setFamilyState(getStoredFamily())
@@ -744,9 +754,11 @@ export function PrefsTab({
           <input
             type="checkbox"
             checked={prefs.conversationalTrial}
-            onChange={e => setPref('conversational-tlda-trial', e.target.checked)}
+            onChange={e => applyConversationalModeSetting(e.target.checked, {
+              writePref: v => setPref('conversational-tlda-trial', v),
+            })}
           />
-          <span>Conversational TLDA (opt-in trial)</span>
+          <span>Conversational index chat</span>
         </label>
 
         <div className="prefs-choice-row">

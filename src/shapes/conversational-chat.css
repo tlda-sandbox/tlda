@@ -1,9 +1,8 @@
 /* Conversational TLDA v2 — opt-in, reversible phone-first presentation.
    Scoped strictly under `.PickerScreen--conversational` and
    `.fleet-chat-shape--conversational` so production defaults stay untouched.
-   Visual reference: official ChatGPT iPhone chat screen (Apple App Store v1.2026.342)
-   for sparse floating corner controls, generous breathing room, rounder forms,
-   and clean content-first message typography. */
+   Sparse floating corner controls, generous breathing room, soft rounded
+   controls, and content-first message typography inheriting TLDA's theme accent. */
 
 .PickerScreen.PickerScreen--conversational {
   padding: 0 !important;
@@ -19,13 +18,13 @@
   --conv-text: #111317;
   --conv-text-muted: #666c77;
   --conv-text-faint: #8c929d;
-  --conv-accent: #1d4ed8;
-  --conv-accent-soft: rgba(29, 78, 216, 0.09);
+  --conv-accent: var(--accent, #5b63e6);
+  --conv-accent-soft: color-mix(in srgb, var(--accent, #5b63e6) 11%, transparent);
   --conv-danger: #b91c1c;
   --conv-danger-soft: rgba(185, 28, 28, 0.09);
-  --conv-user-bubble: #e8f1fb;
+  --conv-user-bubble: color-mix(in srgb, var(--accent, #5b63e6) 10%, var(--conv-bg));
   --conv-user-text: #142238;
-  --conv-send-bg: #111317;
+  --conv-send-bg: #1c1d2e;
   --conv-send-fg: #ffffff;
   background: var(--conv-bg);
   color: var(--conv-text);
@@ -44,8 +43,8 @@
   --conv-text: #f2f3f6;
   --conv-text-muted: #9da4b0;
   --conv-text-faint: #777f8d;
-  --conv-accent: #7aa7ff;
-  --conv-accent-soft: rgba(122, 167, 255, 0.16);
+  --conv-accent: var(--accent, #9370db);
+  --conv-accent-soft: color-mix(in srgb, var(--accent, #9370db) 18%, transparent);
   --conv-danger: #f87171;
   --conv-danger-soft: rgba(248, 113, 113, 0.14);
   --conv-user-bubble: #2a2e38;
@@ -66,13 +65,13 @@
   --conv-text: #111317;
   --conv-text-muted: #666c77;
   --conv-text-faint: #8c929d;
-  --conv-accent: #1d4ed8;
-  --conv-accent-soft: rgba(29, 78, 216, 0.09);
+  --conv-accent: var(--accent, #5b63e6);
+  --conv-accent-soft: color-mix(in srgb, var(--accent, #5b63e6) 11%, transparent);
   --conv-danger: #b91c1c;
   --conv-danger-soft: rgba(185, 28, 28, 0.09);
-  --conv-user-bubble: #e8f1fb;
+  --conv-user-bubble: color-mix(in srgb, var(--accent, #5b63e6) 10%, var(--conv-bg));
   --conv-user-text: #142238;
-  --conv-send-bg: #111317;
+  --conv-send-bg: #1c1d2e;
   --conv-send-fg: #ffffff;
   background: var(--conv-bg) !important;
   color: var(--conv-text) !important;
@@ -333,7 +332,7 @@
 
 .conv-settings-chat-section {
   padding: 12px 12px 10px;
-  border-bottom: 1px solid var(--conv-border);
+  border-bottom: 1px solid var(--conv-border, var(--border, rgba(15, 23, 42, 0.12)));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -349,7 +348,7 @@
 .conv-settings-chat-label {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--conv-text-muted);
+  color: var(--conv-text-muted, var(--text-muted, #5c6078));
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -364,7 +363,7 @@
 .conv-settings-action-btn {
   border: 0;
   background: transparent;
-  color: var(--conv-text);
+  color: var(--conv-text, var(--text-bright, #1c1d2e));
   font-size: 12.5px;
   padding: 4px 2px;
   cursor: pointer;
@@ -376,14 +375,14 @@
 }
 
 .conv-settings-action-subtle {
-  color: var(--conv-text-muted);
+  color: var(--conv-text-muted, var(--text-muted, #5c6078));
 }
 
 .conv-segmented {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: auto auto;
   gap: 2px;
-  background: var(--conv-surface-2);
+  background: var(--conv-surface-2, var(--bg, #eef0f6));
   border-radius: 999px;
   padding: 2px;
 }
@@ -391,18 +390,19 @@
 .conv-segmented button {
   border: 0;
   background: transparent;
-  color: var(--conv-text-muted);
+  color: var(--conv-text-muted, var(--text-muted, #5c6078));
   font-size: 12px;
   font-weight: 500;
   padding: 5px 10px;
   border-radius: 999px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .conv-segmented button.is-active {
-  background: var(--conv-surface);
-  color: var(--conv-text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  background: var(--conv-surface, var(--surface, #ffffff));
+  color: var(--conv-text, var(--text-bright, #1c1d2e));
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
 }
 
 /* --- 3. READING SURFACE (content primary, generous whitespace) --- */
@@ -429,7 +429,7 @@
   color: var(--conv-text);
 }
 
-/* User message: soft, rounder, right-aligned bubble like ChatGPT iPhone */
+/* User message: soft, rounded, right-aligned bubble */
 .fleet-chat-shape--conversational .chat-line.from-user,
 .fleet-chat-shape--conversational .chat-line.from-human,
 .fleet-chat-shape--conversational .chat-line[data-sender-human="true"] {
@@ -660,7 +660,7 @@ body.conv-chat-active #voice-hud {
   cursor: pointer;
 }
 
-/* --- 5. BOTTOM COMPOSER CAPSULE (ChatGPT proportions + familiar TLDA slots) --- */
+/* --- 5. BOTTOM COMPOSER CAPSULE (generous rounded capsule + familiar TLDA slots) --- */
 
 .fleet-chat-shape--conversational .fleet-chat-input-area {
   width: 100%;
