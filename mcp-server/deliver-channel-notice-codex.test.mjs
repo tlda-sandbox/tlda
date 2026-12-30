@@ -4,7 +4,8 @@
 // later notice waited behind it as though it were a draft).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import childProcess, { execFileSync, spawn } from 'node:child_process'
+import { syncBuiltinESMExports } from 'node:module'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -26,6 +27,8 @@ writeFileSync(join(CONFIG_DIR_FIXTURE, 'daemon.yaml'), [
 ].join('\n'))
 
 const { deliverChannelNotice, codexComposerText, codexParkedNotice, submitCodexNotice } = await import('./fleet-tools.mjs')
+const { kickoffPrompt } = await import('../agent-launch/harness/codex.mjs')
+const { injectCodexPrompt } = await import('../agent-launch/tmux.mjs')
 
 const PANE_MARKER = 'CODEX-PANE-RECEIVED:'
 const NOTICE = '📬 Check your inbox(). You have a message from skip: codex channel notice (2 unread)'
@@ -164,6 +167,93 @@ for (const seen of [false, true]) test(`an unreadable composer retains a ${seen 
     sendEnter: () => { enters++; body = '' },
     pollMs: 1, stillMs: 1, typeTimeoutMs: 100, submitTimeoutMs: 100,
   }), true)
+  assert.equal(enters, 1)
+})
+
+test('a detached task reminder waits through wake, an unpainted paste and Waiting for startup', async t => {
+  const session = 'codex-wake-' + process.pid
+  const kickoff = kickoffPrompt('test-agent')
+  const reminder = '📬 Check your inbox(). Task reminder [fleet:test]. Read the current brief and continue if still assigned.'
+  const rule = '─'.repeat(40)
+  const resuming = ['  Resuming session…', rule, '› ' + kickoff.replace(' Then, before', '\n  Then, before'), rule].join('\n')
+  const waiting = resuming + '\n  Waiting for startup  · esc cancel'
+  const offer = {}
+  const notify = () => deliverChannelNotice(reminder, { event_type: 'task' }, offer)
+  let screen = resuming
+  const typed = []
+  t.mock.method(childProcess, 'execFile', (bin, args, options, callback) => {
+    assert.equal(bin, 'tmux')
+    assert.ok(['capture-pane', 'list-clients'].includes(args[0]))
+    callback(null, args[0] === 'capture-pane' ? screen : '')
+  })
+  t.mock.method(childProcess, 'execFileSync', (bin, args) => {
+    assert.equal(bin, 'tmux')
+    assert.equal(args[0], 'send-keys')
+    typed.push(args.at(-1))
+    if (args.at(-1) === 'Enter') screen = pane('')
+    else if (screen.startsWith('  Resuming session…')) {
+      // tmux appends to the existing last line without a separating newline.
+      screen = screen.replace(kickoff.slice(-40), kickoff.slice(-40) + args.at(-1))
+    } else screen = pane(args.at(-1))
+  })
+  syncBuiltinESMExports()
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  await withEnv(session, async () => {
+    for (const frame of [resuming, resuming + '\n' + IDLE_FOOTER, waiting, '› \n────']) {
+      screen = frame
+      const result = await notify()
+      assert.equal(screen, frame)
+      assert.equal(result, 'hold')
+      assert.deepEqual(typed, [])
+    }
+    screen = [rule, '› ', rule, IDLE_FOOTER].join('\n')
+    let concurrent
+    const keys = []
+    const delivered = await injectCodexPrompt(session, kickoff, {
+      timeoutMs: 2000, sleep: async () => {},
+      tmuxExec: async (_socket, command, ...args) => {
+        if (command === 'capture-pane') return { stdout: screen }
+        keys.push(args.at(-1))
+        if (args.includes('-l')) {
+          // tmux has accepted the literal but Codex still paints an empty prompt.
+          concurrent = await notify()
+          screen = [rule, '› ' + kickoff, rule, IDLE_FOOTER].join('\n')
+        }
+        if (args.at(-1) === 'Enter') screen = waiting
+        return { stdout: '' }
+      },
+    })
+    assert.equal(delivered, true)
+    assert.equal(concurrent, 'hold')
+    assert.deepEqual(keys, ['C-u', kickoff, 'Enter'])
+    assert.equal(await notify(), 'hold')
+    assert.deepEqual(typed, [])
+    screen = pane('')
+    assert.equal(await notify(), true)
+    assert.deepEqual(typed, [reminder, 'Enter'])
+  })
+})
+
+test('a detached notice never presses Enter on a mixed kickoff and notice', async () => {
+  const mixed = kickoffPrompt('test-agent') + NOTICE
+  let enters = 0
+  const outcome = await submitCodexNotice('probe', { text: NOTICE }, {
+    capture: async () => pane(enters ? '' : mixed),
+    sendEnter: () => enters++,
+    pollMs: 1, stillMs: 1, typeTimeoutMs: 20, submitTimeoutMs: 20,
+  })
+  assert.equal(enters, 0)
+  assert.equal(outcome, 'hold')
+})
+
+test('a detached notice stops retrying Enter while Codex shows an unreadable startup frame', async () => {
+  let enters = 0
+  const result = await submitCodexNotice('probe', { text: NOTICE }, {
+    capture: async () => enters ? '  Resuming session…\n────\n› ' + NOTICE + '\n────' : pane(NOTICE),
+    sendEnter: () => enters++,
+    pollMs: 1, stillMs: 1, typeTimeoutMs: 100, submitTimeoutMs: 10,
+  })
+  assert.equal(result, 'hold')
   assert.equal(enters, 1)
 })
 

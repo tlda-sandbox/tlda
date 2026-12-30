@@ -46,6 +46,25 @@ test('a parked kickoff is submitted and reported as recovered', async () => {
   assert.ok(result.observedAt, 'and when it read it')
 })
 
+test('a parked Codex kickoff is entered once, even when the startup receipt is dim', async () => {
+  const parked = '  Resuming session…\n────\n› ' + KICKOFF + '\n────'
+  const held = parked + '\n  \x1b[2mWaiting for startup  · esc cancel\x1b[0m'
+  const sent = []
+  const options = {
+    sleep: async () => {},
+    tmuxExec: async (_socket, command, ...args) => {
+      if (command === 'capture-pane') return { stdout: sent.length ? held : parked }
+      sent.push(args.at(-1))
+      return { stdout: '' }
+    },
+  }
+  const first = await submitParkedKickoff('fleet-agent', 'codex', KICKOFF, options)
+  assert.equal(first.submitted, true)
+  const second = await submitParkedKickoff('fleet-agent', 'codex', KICKOFF, options)
+  assert.equal(second.parked, false)
+  assert.deepEqual(sent, ['Enter'])
+})
+
 test('a kickoff that will not submit is reported unsubmitted and left in the composer', async () => {
   // Nothing else holds the kickoff text. Clearing it here would destroy the only
   // copy of what the agent was asked to do -- so this is the one path that must

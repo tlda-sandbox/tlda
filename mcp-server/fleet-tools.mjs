@@ -133,7 +133,7 @@ import {
 } from '../shared/fleet-transport.mjs';
 import { createFleetOperationTransport } from '../shared/fleet-operation-transport.mjs';
 import { formatLoginMarker } from '../agent-runtime/daemon-jsonl-hot-path.mjs';
-import { codexAwaitingInputAfterInterrupt, codexFooterContent, codexIdleFooter, dialogAwaitingKeypress, stripGhostSpans } from '../agent-runtime/status-classifier.mjs';
+import { codexAwaitingInputAfterInterrupt, codexComposerStartup, codexFooterContent, codexIdleFooter, dialogAwaitingKeypress, stripGhostSpans } from '../agent-runtime/status-classifier.mjs';
 import { resolveMintFacts } from '../daemon/mint-store.mjs';
 import { matchesLocalParentThread, parentTranscriptContainsToolUse, sessionMayHaveNativeChildren, subagentForToolUse } from './lib/native-parent-thread.mjs';
 import { normalizeThreadFilterExpression } from './lib/thread-filter-normalize.mjs';
@@ -8488,22 +8488,17 @@ async function deliverTerminalNotice(harness, content, hold, meta = {}) {
       if (await waitingForTypist(harness, composerEmpty, hold, {
         inspectDetached: ordinaryAgy, observeAttached: value => { attached = value; },
       })) return 'hold';
-      // Detached, a notice is delivered without waiting for the composer. It is
-      // never typed or submitted on top of text already there: Enter would send
-      // that text too, and it is not ours to send. The notice is reported
-      // undelivered, so the broker's bounded retry and the unread mail are what
-      // remain. Only text the reader actually sees counts; a composer it cannot
-      // read (a wrapped footer, a dialog) is delivered as before. Agy ordinary
-      // mail has its own path above.
+      // Detached Codex must also show an empty composer. During resume it can
+      // display the whole kickoff without the footer needed to read it.
       if (!attached && ((harness === 'agy' && !ordinaryAgy) || harness === 'codex')) {
         let held = null;
         try {
           const pane = await tmuxCapturePaneStyled(session);
           held = harness === 'codex' ? codexComposerText(pane) : agyComposerText(pane);
         } catch {
-          // Unread composer: no observed text to protect; delivery proceeds as before.
           held = null;
         }
+        if (harness === 'codex' && held === null) return 'hold';
         if (held && held.trim()) {
           const tail = held.trim().slice(-300);
           logEvent({ type: 'notice-not-submitted', harness, tmuxSession: session, reason: 'composer-holds-text', composerTail: tail, eventIds: meta.eventIds ?? null, brokerSeq: hold.seq ?? null, text: line });
@@ -8514,7 +8509,11 @@ async function deliverTerminalNotice(harness, content, hold, meta = {}) {
       // Count copies before the write so finishAttachedNotice can recognize
       // a notice the harness takes between reads.
       if (attached) {
-        try { write.copiesBefore = noticeCopies(await tmuxCapturePaneStyled(session), line); }
+        try {
+          const pane = await tmuxCapturePaneStyled(session);
+          if (harness === 'codex' && !codexComposerEmpty(pane)) return 'hold';
+          write.copiesBefore = noticeCopies(pane, line);
+        }
         catch { return 'hold'; }
       }
       // inbox() may have consumed this source during the async pane checks.
@@ -8725,7 +8724,7 @@ function tmuxClientCount(sessionName) {
 // it holds only its dim placeholder (agent-runtime/status-classifier.mjs). Null when no composer is
 // on the pane.
 export function codexComposerText(styledPane) {
-  if (dialogAwaitingKeypress(styledPane)) return null;
+  if (dialogAwaitingKeypress(styledPane) || codexComposerStartup(styledPane)) return null;
   const raw = String(styledPane || '').split('\n');
   const lines = raw.map(stripAnsi);
   // Wrapped/explicit continuation lines are indented; a typed continuation
@@ -8808,7 +8807,7 @@ export async function submitCodexNotice(session, state, {
 } = {}) {
   const probe = noticeText(state.text);
   const read = async () => codexComposerText(await capture(session));
-  const holds = text => text !== null && noticeText(text).includes(probe);
+  const holds = text => text !== null && noticeText(text) === probe;
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   let current = null;
   let still = false;
@@ -8823,7 +8822,8 @@ export async function submitCodexNotice(session, state, {
     } else if (current === '' && state.seen) {
       // It left the composer. Only our own earlier Enter makes that a delivery.
       return state.entered ? true : 'retry';
-    } else if (current && state.seen) return 'retry';
+    } else if (current && !probe.startsWith(noticeText(current))) return 'hold';
+    else if (current && state.seen) return 'retry';
     if (Date.now() >= deadline) break;
     await sleep(pollMs);
   }
@@ -8842,8 +8842,10 @@ export async function submitCodexNotice(session, state, {
     for (const deadline = Date.now() + submitTimeoutMs; Date.now() < deadline;) {
       await sleep(pollMs);
       current = await read();
-      if (current !== null && !holds(current)) return true;
+      if (current === '') return true;
+      if (current !== null && !holds(current)) return 'hold';
     }
+    if (!holds(current)) return 'hold';
   }
   throw new Error(`notification in ${session} not confirmed submitted after ${CODEX_NOTIFY_SUBMIT_ATTEMPTS} Enters; composer showed ${current === null ? 'no readable `›` composer' : JSON.stringify(current.slice(-300))}`);
 }

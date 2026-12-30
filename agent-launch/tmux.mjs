@@ -6,7 +6,7 @@ import { promisify } from 'util'
 import { randomUUID } from 'node:crypto'
 import { recordKickoffFailure } from './launch-result.mjs'
 import { exactTmuxTarget, exactTmuxTargets, exactTmuxWindowTarget } from '../shared/tmux-target.mjs'
-import { AGY_APPROVAL_RE, AGY_TRUST_DIALOG_RE, composerState as paneComposerState, dialogAwaitingKeypress, kickoffMarker } from '../agent-runtime/status-classifier.mjs'
+import { AGY_APPROVAL_RE, AGY_TRUST_DIALOG_RE, codexComposerStartup, composerState as paneComposerState, dialogAwaitingKeypress, kickoffMarker } from '../agent-runtime/status-classifier.mjs'
 import { AGY_STANDBY_MARKER, AGY_WAKE_LOGIN_TEXT } from './harness/agy.mjs'
 import { parseProcessTree, walkSubtree } from './process-tree.mjs'
 import { acquirePaneInputLock } from '../shared/pane-input-lock.mjs'
@@ -1178,7 +1178,16 @@ function composerTarget(harnessKind, session) {
 // sight and opaque as a description. And it is bounded to the marker we sent, so
 // it never submits a placeholder hint or something a person typed and has not
 // sent.
-export async function submitParkedKickoff(session, harnessKind, prompt, {
+export async function submitParkedKickoff(session, harnessKind, prompt, options = {}) {
+  const lock = harnessKind === 'codex' && await acquirePaneInputLock(session, { op: 'codex-parked-kickoff' })
+  try {
+    return await submitParkedKickoffInPane(session, harnessKind, prompt, options)
+  } finally {
+    if (lock) lock.release()
+  }
+}
+
+async function submitParkedKickoffInPane(session, harnessKind, prompt, {
   tmuxSocket = process.env.TMUX_SOCKET || null,
   tmuxExec = tmux,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -1236,6 +1245,7 @@ export async function submitParkedKickoff(session, harnessKind, prompt, {
       continue
     }
     const post = composer(after)
+    if (harnessKind === 'codex' && codexComposerStartup(after) === 'resuming') continue
     if (post.busyAfter || (post.promptIndex >= 0 && !post.containsMarker)) {
       return { observed: true, observedAt, pane, parked: true, submitted: true, paneAfter: after }
     }
@@ -1252,7 +1262,18 @@ export async function submitParkedKickoff(session, harnessKind, prompt, {
   return { observed: true, observedAt, pane, parked: true, submitted: false, paneAfter: await read().catch(() => null) }
 }
 
-export async function injectCodexPrompt(session, prompt, {
+// The MCP sidecar can offer a notice before the first paste is painted.
+// Serialize through the receipt (or withdrawal), keyed by session like the sidecar.
+export async function injectCodexPrompt(session, prompt, options = {}) {
+  const lock = await acquirePaneInputLock(session, { op: 'codex-kickoff' })
+  try {
+    return await injectCodexPromptInPane(session, prompt, options)
+  } finally {
+    lock.release()
+  }
+}
+
+async function injectCodexPromptInPane(session, prompt, {
   timeoutMs = 60_000,
   resumeId = null,
   paneId = null,
@@ -1302,8 +1323,7 @@ export async function injectCodexPrompt(session, prompt, {
   // live ready footer and a whole-pane test blocks forever on it.
   //
   // Asking whether the last status line says loading -- rather than whether it
-  // says ready -- is deliberate. `model: loading` is the only positive not-ready
-  // signal Codex emits; a loaded model's footer varies with effort and provider,
+  // says ready -- is deliberate. A loaded model's footer varies with effort and provider,
   // so treating an absent ` default ·` as not-ready hangs on every model that
   // never prints one.
   // Padding is part of this. Codex's STARTUP SPLASH aligns its fields --
@@ -1373,7 +1393,10 @@ export async function injectCodexPrompt(session, prompt, {
       // the wait that ran out of budget -- and it ran out holding a full
       // composer that nothing ever submitted. Gating the paste on the same
       // signal costs the same wait and cannot produce that state.
-      if (!(promptReady && !busy && !mcpStarting && !modelLoading(stdout))) {
+      const startup = codexComposerStartup(stdout)
+      if (startup) {
+        saw(startup === 'held' ? 'waiting-for-startup' : 'resuming-session', stdout)
+      } else if (!(promptReady && !busy && !mcpStarting && !modelLoading(stdout))) {
         saw(!promptReady ? 'no-composer' : busy ? 'harness-busy' : mcpStarting ? 'mcp-starting' : 'model-loading', stdout)
       } else {
         // Escape cancels Codex MCP startup even after the prompt first appears.
@@ -1399,7 +1422,13 @@ export async function injectCodexPrompt(session, prompt, {
             submitted = await tmuxExec(tmuxSocket, 'capture-pane', '-t', target, '-p')
             if (await paneExited(submitted.stdout)) return false
             const state = composerState(submitted.stdout)
-            if (state.busyAfter || (state.promptIndex >= 0 && !state.containsMarker)) {
+            // A redraw can briefly erase the marker without taking the input.
+            // Waiting for startup after Enter, however, is a positive receipt.
+            if (state.promptIndex < 0 || codexComposerStartup(submitted.stdout) === 'resuming') {
+              saw('submission-unverified', submitted.stdout)
+              continue
+            }
+            if (state.busyAfter || !state.containsMarker) {
               const status = paneId ? await paneState(submitted.stdout) : 'live'
               if (status === 'live') return true
               if (status === 'dead') return false
@@ -1410,9 +1439,8 @@ export async function injectCodexPrompt(session, prompt, {
             continue
           }
           saw('not-submitted', submitted.stdout)
-          // Still in the composer. Re-send Enter rather than waiting it out: a
-          // submitted prompt has already left the composer, so Enter on an empty
-          // one does nothing, which makes the retry safe to repeat.
+          // Only retry while our kickoff is still visible and has focus.
+          if (dialogAwaitingKeypress(submitted.stdout)) continue
           await tmuxExec(tmuxSocket, 'send-keys', '-t', target, 'Enter').catch(() => {})
         }
         return await abandonAfterPaste()

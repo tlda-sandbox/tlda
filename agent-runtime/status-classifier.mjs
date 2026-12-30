@@ -300,12 +300,12 @@ export function composerState(harnessKind, pane = '', marker = '', { escapes = f
     ? lines.findLastIndex((line) => line.trimStart().startsWith(prompt))
     : lines.findLastIndex((line) => line.includes(prompt))
   if (promptIndex < 0) return absent
-  const accepted = harnessKind === 'codex' ? [...BUSY_MARKERS, CODEX_HELD_FOR_STARTUP] : BUSY_MARKERS
   return {
     promptIndex,
     containsMarker: !!marker && lines[promptIndex].includes(marker),
-    busyAfter: lines.slice(promptIndex + 1).some((line) =>
-      accepted.some((busy) => line.includes(busy))),
+    // A dim startup footer is real status, even when stripping ghost drafts.
+    busyAfter: (harnessKind === 'codex' && codexComposerStartup(pane) === 'held')
+      || lines.slice(promptIndex + 1).some(line => BUSY_MARKERS.some(busy => line.includes(busy))),
   }
 }
 
@@ -316,7 +316,19 @@ export function composerState(harnessKind, pane = '', marker = '', { escapes = f
 // parked. Measured 2026-12-05 with a required MCP server that took 40s to
 // start: read as parked, the kickoff injector pressed Enter for its whole
 // budget and then cleared the held prompt with C-u (disk-triage, 02:02 UTC).
-const CODEX_HELD_FOR_STARTUP = 'Waiting for startup'
+const CODEX_HELD_FOR_STARTUP = /^Waiting for startup(?:\s+·\s+esc cancel)?$/
+
+// A live resume banner is the status immediately above the composer rule.
+// The same words in restored history say nothing about the current startup.
+// After Enter, the footer takes precedence: Codex now owns the queued input.
+export function codexComposerStartup(pane) {
+  const lines = String(pane).replace(ANSI_RE, '').split('\n')
+  const at = lines.findLastIndex(line => line.startsWith('›'))
+  if (at < 0) return null
+  if (lines.slice(at + 1).some(line => CODEX_HELD_FOR_STARTUP.test(line.trim()))) return 'held'
+  const status = lines.slice(0, at).findLast(line => line.trim() && !/^─+$/.test(line.trim()))
+  return /^Resuming session(?:…|\.\.\.)$/.test(status?.trim()) ? 'resuming' : null
+}
 
 // Positive idle evidence for a destructive automatic-hibernation decision.
 // Recognize the whole captured idle frame, not two substrings among unknown

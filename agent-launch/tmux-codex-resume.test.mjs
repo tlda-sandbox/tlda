@@ -475,3 +475,42 @@ test('Codex prompt injection accepts a kickoff Codex holds for startup and never
   assert.ok(pastedAt >= 0)
   assert.deepEqual(sent.slice(pastedAt + 1), ['Enter'], 'one Enter, and no C-u over the held prompt')
 })
+
+test('wake waits for the live Resuming session banner, even with a model footer', async () => {
+  const prompt = 'Call login() with the tlda MCP server. Then call inbox().'
+  const rule = '─'.repeat(40)
+  const footer = '  GPT-6.2-Sol high · ~/work'
+  const starting = ['  Resuming session…', rule, '› ', rule].join('\n')
+  const ready = ['  Resuming session…', '• Previous answer', rule, '› ', rule, footer].join('\n')
+  const frames = [starting, starting + '\n' + footer, ready]
+  const sent = []
+  let body = ''
+  const delivered = await injectCodexPrompt('fleet-agent', prompt, {
+    timeoutMs: 1000, sleep: async () => {},
+    tmuxExec: async (_socket, command, ...args) => {
+      if (command === 'capture-pane') return { stdout: (frames.shift() ?? ready).replace('› ', '› ' + body) }
+      sent.push([frames.length, args.at(-1)])
+      if (args.includes('-l')) body = args.at(-1)
+      if (args.at(-1) === 'Enter') body = ''
+      return { stdout: '' }
+    },
+  })
+  assert.equal(delivered, true)
+  assert.deepEqual(sent, [[0, 'C-u'], [0, prompt], [0, 'Enter']])
+})
+
+test('a startup redraw after a lost Enter is neither a receipt nor a retry target', async () => {
+  const prompt = 'Call login() with the tlda MCP server. Then call inbox().'
+  const frames = ['› ', '› ' + prompt, '  Resuming session…\n────\n› \n────', '', '› ' + prompt, '› ']
+  const enters = []
+  const delivered = await injectCodexPrompt('fleet-agent', prompt, {
+    timeoutMs: 1000, sleep: async () => {},
+    tmuxExec: async (_socket, command, ...args) => {
+      if (command === 'capture-pane') return { stdout: frames.shift() ?? '› ' }
+      if (args.at(-1) === 'Enter') enters.push(frames.length)
+      return { stdout: '' }
+    },
+  })
+  assert.equal(delivered, true)
+  assert.deepEqual(enters, [4, 1])
+})
