@@ -29,7 +29,7 @@ test('history version selects recorded snapshot bytes with or without structured
     const result = await f.reader.readSource({ project, version, startLine: 2, lines: 1 }, { withIdentity })
     assert.ok(!result.isError, JSON.stringify(result.content))
     assert.match(result.content[0].text, /@1040302.*lines 2–2 of 3/)
-    assert.match(result.content[0].text, /\nold second\n/)
+    assert.match(result.content[0].text, /\n2: old second\n/)
     assert.match(result.content[0].text, /Link this version in chat: \[source-contract at 1040302\]\(\/\?project=source-contract&history=1040302\)/)
     if (withIdentity) {
       assert.equal(result.structuredContent.version, version)

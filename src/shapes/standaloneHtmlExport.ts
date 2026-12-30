@@ -151,6 +151,25 @@ export async function buildStandaloneHtml(
   const baseUrl = options.baseUrl || doc.URL || (typeof window !== 'undefined' ? window.location.href : 'http://tlda.local/')
   const clone = doc.documentElement.cloneNode(true) as HTMLElement
 
+  // Ensure Mermaid placeholders never export as blank 360px canvas-reservation
+  // gaps when snapshotted from inside the live app iframe (where tldraw shapes
+  // paint on the parent canvas rather than inside the iframe DOM).
+  for (const placeholder of Array.from(clone.querySelectorAll('.tlda-mermaid-placeholder'))) {
+    const style = (placeholder as { style?: CSSStyleDeclaration }).style
+    if (style?.minHeight) style.minHeight = ''
+    if (placeholder.querySelector('svg')) continue
+    const tpl = placeholder.querySelector('template[data-tlda-mermaid-source]') as HTMLTemplateElement | null
+    const source = ((tpl?.content && tpl.content.textContent) || tpl?.textContent || '').trim()
+    if (!source) continue
+    const pre = doc.createElement('pre')
+    pre.className = 'tlda-mermaid-fallback'
+    pre.setAttribute('style', 'margin:0;padding:12px 14px;border:1px solid rgba(127,127,127,0.28);border-radius:6px;background:rgba(127,127,127,0.06);overflow-x:auto;font-size:0.85em;line-height:1.45;')
+    const code = doc.createElement('code')
+    code.textContent = source
+    pre.appendChild(code)
+    placeholder.appendChild(pre)
+  }
+
   // Strip internal tlda scripts, volatile overlays, and internal source fingerprints.
   for (const el of clone.querySelectorAll('script, noscript, meta[name="tlda-markdown-source"], template[data-tlda-mermaid-source], .task-doc-tools, .presentation-mode-switch, [data-tlda-transient]')) {
     el.remove()

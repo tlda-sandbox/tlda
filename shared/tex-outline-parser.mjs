@@ -202,10 +202,14 @@ export function selectTexOutline(root, section) {
   if (section == null || section === '') return root
   const headings = outlineHeadings(root)
   const selector = String(section)
+  const strippedHash = selector.startsWith('#') ? selector.slice(1) : null
   let matches = /^\d+$/.test(selector)
     ? headings.filter(n => n.rank === 1).slice(Number(selector) - 1, Number(selector))
-    : headings.filter(n => n.label === selector || n.title.text === selector)
-  if (!matches.length && /^@+h\d+$/.test(selector)) matches = headings.filter(n => n.id === selector.replace(/^@+/, ''))
+    : headings.filter(n => n.label === selector || n.title.text === selector || (strippedHash && (n.label === strippedHash || n.id === strippedHash)))
+  if (!matches.length && /^@+[\w:.-]+$/.test(selector)) {
+    const targetId = selector.replace(/^@+/, '')
+    matches = headings.filter(n => n.id === targetId || n.fallbackId === targetId)
+  }
   if (matches.length !== 1) throw new Error('Section ' + JSON.stringify(selector) + ' matched ' + matches.length + ' headings')
   const selected = matches[0]
   return { kind: 'root', id: 'root', start: selected.start, end: selected.end, children: [selected] }

@@ -268,6 +268,10 @@ async function main() {
     })
     const gotoUrl = token ? `${pageUrl}${pageUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}` : pageUrl
     await page.goto(gotoUrl, { waitUntil: 'load', timeout: Math.min(60000, timeoutMs) })
+    await page.waitForFunction(
+      () => document.querySelectorAll('.tlda-mermaid-placeholder[data-tlda-mermaid-id]:not([data-tlda-mermaid-rendered])').length === 0,
+      { timeout: Math.min(10000, timeoutMs) },
+    )
     // The bridge waits document.fonts.ready + two rAFs before answering; this
     // settle covers late layout (web fonts swapping, lazily sized images).
     await page.waitForTimeout(1200)

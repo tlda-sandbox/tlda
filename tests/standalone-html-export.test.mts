@@ -78,3 +78,27 @@ test('buildStandaloneHtml embeds KaTeX fonts, inlines local images, strips scrip
   assert.equal(standaloneFilename(['/api/file?path=%2Ftmp%2F123-handout.md'], 'pdf'), '123-handout.pdf')
   dom.window.close()
 })
+
+test('buildStandaloneHtml collapses blank 360px min-height on unrendered iframe Mermaid placeholders', async () => {
+  const dom = new JSDOM(`<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Mermaid Note</title></head>
+<body>
+  <div class="tlda-mermaid-placeholder" data-tlda-mermaid-id="mermaid-0" style="min-height:360px">
+    <template data-tlda-mermaid-source>flowchart LR\n  A --> B</template>
+  </div>
+</body>
+</html>`, { url: 'https://tlda.example.test/docs/notes/index.html' })
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    location: dom.window.location,
+  })
+  const { buildStandaloneHtml } = await import('../src/shapes/standaloneHtmlExport')
+  const html = await buildStandaloneHtml(dom.window.document, { katexCss: '' })
+  assert.doesNotMatch(html, /min-height:\s*360px/i, '360px blank reservation cleared')
+  assert.doesNotMatch(html, /data-tlda-mermaid-source/, 'mermaid template removed')
+  assert.match(html, /tlda-mermaid-fallback/, 'unrendered iframe placeholder carries readable fallback instead of blank void')
+  assert.match(html, /A --&gt; B/, 'mermaid source preserved in fallback block')
+  dom.window.close()
+})

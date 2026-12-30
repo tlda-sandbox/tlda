@@ -2,6 +2,8 @@
 """Run ordinary Lake builds with an optional private R2 artifact cache."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager, nullcontext
+import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -13,9 +15,16 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 SCOPE = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
 HASH = r'[0-9a-f]{16}'
+CACHE_DIR_NAME = re.compile(r'[0-9a-f]{64}')
+CACHE_LOCK_NAME = '.lock'
+CACHE_STAMP_NAME = '.last-used'
+DEFAULT_CACHE_MAX_AGE_DAYS = 7.0
+DEFAULT_CACHE_MAX_DIRS = 12
+DEFAULT_CACHE_MAX_BYTES = 24 * 1024 ** 3
 ARTIFACT = rf'artifacts/{HASH}(?:\.[A-Za-z0-9_.+-]+)?'
 MAPPING = rf'outputs/({SCOPE})/{HASH}\.json'
 DOWNLOADS = 24
@@ -654,6 +663,244 @@ def sources_from_cache():
     return managed() and os.environ.get('TLDA_LEAN_SOURCES') != 'github'
 
 
+def format_bytes(count):
+    for unit, scale in (('GiB', 1024 ** 3), ('MiB', 1024 ** 2), ('KiB', 1024)):
+        if count >= scale:
+            return f'{count / scale:.2f} {unit}'
+    return f'{count} B'
+
+
+def touch_cache_stamp(cache):
+    stamp = cache / CACHE_STAMP_NAME
+    require(not stamp.is_symlink(), f'Unsafe Lean cache stamp {stamp}')
+    fd = os.open(stamp, os.O_CREAT | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    try:
+        os.utime(fd, None)
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def active_cache_lock(cache):
+    lock_path = cache / CACHE_LOCK_NAME
+    require(not lock_path.is_symlink(), f'Unsafe Lean cache lock {lock_path}')
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        touch_cache_stamp(cache)
+        yield
+        if cache.is_dir() and not cache.is_symlink():
+            touch_cache_stamp(cache)
+    finally:
+        os.close(fd)
+
+
+def cache_last_used(entry):
+    stamp = entry / CACHE_STAMP_NAME
+    if not stamp.is_symlink() and stamp.is_file():
+        return stamp.lstat().st_mtime
+    return entry.lstat().st_mtime
+
+
+def directory_bytes(entry):
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(entry, followlinks=False):
+        for filename in filenames:
+            try:
+                st = os.lstat(os.path.join(dirpath, filename))
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                total += st.st_size
+    return total
+
+
+def rmtree_readonly(path):
+    def make_writable_and_retry(func, failed_path):
+        if not os.path.islink(failed_path):
+            os.chmod(failed_path, 0o700 if os.path.isdir(failed_path) else 0o600)
+        func(failed_path)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=lambda func, p, _exc: make_writable_and_retry(func, p))
+    else:
+        shutil.rmtree(path, onerror=lambda func, p, _exc: make_writable_and_retry(func, p))
+
+
+def try_acquire_prune_locks(entry, *, create_main_lock):
+    fds = []
+    flags_nofollow = getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        for child in entry.iterdir():
+            if child.name != CACHE_LOCK_NAME and not child.name.endswith('.lock'):
+                continue
+            if child.is_symlink() or child.is_dir():
+                for opened in fds:
+                    os.close(opened)
+                return None
+            if not child.is_file():
+                continue
+            fd = os.open(child, os.O_RDWR | flags_nofollow)
+            fds.append(fd)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not os.path.samestat(os.fstat(fd), child.lstat()):
+                for opened in fds:
+                    os.close(opened)
+                return None
+        if create_main_lock and not any(
+            os.path.samestat(os.fstat(fd), (entry / CACHE_LOCK_NAME).lstat())
+            for fd in fds if (entry / CACHE_LOCK_NAME).exists()
+        ):
+            lock_path = entry / CACHE_LOCK_NAME
+            if lock_path.is_symlink():
+                for opened in fds:
+                    os.close(opened)
+                return None
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | flags_nofollow, 0o600)
+            fds.append(fd)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not os.path.samestat(os.fstat(fd), lock_path.lstat()):
+                for opened in fds:
+                    os.close(opened)
+                return None
+        return fds
+    except FileNotFoundError:
+        for opened in fds:
+            os.close(opened)
+        return None
+    except OSError as error:
+        for opened in fds:
+            os.close(opened)
+        if error.errno in {errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES, errno.ELOOP}:
+            return None
+        raise
+
+
+def prune_settings_from_env(environ=None):
+    env = os.environ if environ is None else environ
+    enabled = (env.get('TLDA_LEAN_CACHE_PRUNE') or '1').strip().lower()
+    if enabled in {'0', 'false', 'no', 'off'}:
+        return None
+
+    def parse_limit(name, default, parser):
+        raw = env.get(name)
+        if raw is None or not raw.strip():
+            return default
+        token = raw.strip().lower()
+        if token == 'none':
+            return None
+        value = parser(token)
+        require(value >= 0, f'{name} must be non-negative')
+        return value
+
+    return {
+        'max_age_days': parse_limit('TLDA_LEAN_CACHE_MAX_AGE_DAYS', DEFAULT_CACHE_MAX_AGE_DAYS, float),
+        'max_dirs': parse_limit('TLDA_LEAN_CACHE_MAX_DIRS', DEFAULT_CACHE_MAX_DIRS, int),
+        'max_bytes': parse_limit('TLDA_LEAN_CACHE_MAX_BYTES', DEFAULT_CACHE_MAX_BYTES, int),
+    }
+
+
+def prune_cache_directories(
+    location,
+    *,
+    active_cache=None,
+    max_age_days=DEFAULT_CACHE_MAX_AGE_DAYS,
+    max_dirs=DEFAULT_CACHE_MAX_DIRS,
+    max_bytes=DEFAULT_CACHE_MAX_BYTES,
+    now=None,
+    stream=sys.stderr,
+):
+    location = Path(location)
+    if not location.exists() or location.is_symlink() or not location.is_dir():
+        return {'evicted': [], 'reclaimed_bytes': 0, 'skipped_locked': []}
+    current_time = time.time() if now is None else float(now)
+    active_resolved = active_cache.resolve() if active_cache is not None and active_cache.exists() else None
+    active_name = active_cache.name if active_cache is not None else None
+    pinned_count = 0
+    pinned_bytes = 0
+    skipped_locked = []
+    candidates = []
+
+    for entry in sorted(location.iterdir(), key=lambda p: p.name):
+        if entry.name == '.r2-dependency-objects' or not CACHE_DIR_NAME.fullmatch(entry.name):
+            continue
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        try:
+            is_active = (
+                (active_name is not None and entry.name == active_name)
+                or (active_resolved is not None and entry.resolve() == active_resolved)
+            )
+            if is_active:
+                pinned_count += 1
+                pinned_bytes += directory_bytes(entry)
+                continue
+            probe_fds = try_acquire_prune_locks(entry, create_main_lock=False)
+            if probe_fds is None:
+                skipped_locked.append(entry.name)
+                pinned_count += 1
+                pinned_bytes += directory_bytes(entry)
+                continue
+            for opened in probe_fds:
+                os.close(opened)
+            candidates.append({
+                'path': entry,
+                'name': entry.name,
+                'last_used': cache_last_used(entry),
+                'bytes': directory_bytes(entry),
+            })
+        except FileNotFoundError:
+            continue
+
+    candidates.sort(key=lambda item: (item['last_used'], item['name']))
+    to_evict = []
+    kept = []
+    ttl_seconds = None if max_age_days is None else max_age_days * 86400.0
+    for item in candidates:
+        if ttl_seconds is not None and (current_time - item['last_used']) > ttl_seconds:
+            to_evict.append(item)
+        else:
+            kept.append(item)
+
+    kept_bytes = sum(item['bytes'] for item in kept)
+    while kept and (
+        (max_dirs is not None and (pinned_count + len(kept)) > max_dirs)
+        or (max_bytes is not None and (pinned_bytes + kept_bytes) > max_bytes)
+    ):
+        oldest = kept.pop(0)
+        kept_bytes -= oldest['bytes']
+        to_evict.append(oldest)
+
+    evicted = []
+    reclaimed_bytes = 0
+    for item in to_evict:
+        entry = item['path']
+        fds = try_acquire_prune_locks(entry, create_main_lock=True)
+        if fds is None:
+            if entry.exists():
+                skipped_locked.append(item['name'])
+            continue
+        try:
+            if entry.exists() and not entry.is_symlink():
+                rmtree_readonly(entry)
+                evicted.append(item['name'])
+                reclaimed_bytes += item['bytes']
+        except FileNotFoundError:
+            continue
+        finally:
+            for opened in fds:
+                os.close(opened)
+
+    if evicted and stream is not None:
+        noun = 'directory' if len(evicted) == 1 else 'directories'
+        print(
+            f'Lake cache pruned {len(evicted)} stale cache {noun}, '
+            f'reclaiming {format_bytes(reclaimed_bytes)} ({reclaimed_bytes} bytes)',
+            file=stream,
+        )
+    return {'evicted': evicted, 'reclaimed_bytes': reclaimed_bytes, 'skipped_locked': skipped_locked}
+
+
 def build(lake, args):
     storage_at, endpoint, bucket = connect()
     root = Path.cwd()
@@ -682,7 +929,10 @@ def build(lake, args):
     }
     cache.mkdir(parents=True, mode=0o700, exist_ok=True)
     env.update(LAKE_CACHE_DIR=str(cache), LAKE_ARTIFACT_CACHE='true', LAKE_RESTORE_ARTIFACTS='true')
-    with storage_errors():
+    with active_cache_lock(cache), storage_errors():
+        prune_config = prune_settings_from_env()
+        if prune_config is not None:
+            prune_cache_directories(location, active_cache=cache, **prune_config)
         files = inventory(storage, prefixes, cache)
         with tempfile.TemporaryDirectory() as directory:
             restore(storage, cache, files, Path(directory).resolve(), dependency_scopes)

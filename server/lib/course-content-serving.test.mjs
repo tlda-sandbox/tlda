@@ -36,7 +36,7 @@ test('content setting changes only public serving registrations, leaving backend
   for (const route of ["'/docs/manifest.json'", "'/static/:project{/*sourcePath}'", "'/publication'"]) {
     assert.ok(routes.some(entry => entry.route === route && entry.conditional), route)
   }
-  for (const route of ["'/auth/login'", "'/api/auth/me'", "'/api/projects'", "'/api/classroom'", "'/api/local-image'", "'/api/livekit'", "'/api/playback/stream'", "'/health'", "'/katex'", "'/{*path}'"]) {
+  for (const route of ["'/auth/login'", "'/api/auth/me'", "'/api/projects'", "'/api/classroom'", "'/api/local-image'", "'/api/livekit'", "'/api/playback/stream'", "'/health'", "'/katex'", "'/mermaid'", "'/{*path}'"]) {
     assert.ok(routes.some(entry => entry.route === route && !entry.conditional), route)
   }
   assert.match(text, /app\.use\(fleetRouter\)/)
