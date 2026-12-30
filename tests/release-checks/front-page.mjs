@@ -31,6 +31,113 @@ const skip = ['pointing a chat at someone else', 'a name dropped on a chat', 'yo
 export async function run(options) {
   for (const check of [doesWhatYouAsk, staysAtTheEnd, holdsStill, dictation, settingsStayPut]) await check.run({ ...options, place: 'the front page', skip })
   if (options.screen === 'laptop') await scrolling(options)
+  if (options.screen === 'iphone') await textFieldsKeepUnzoomedFloorOnIphone(options)
+}
+
+async function textFieldsKeepUnzoomedFloorOnIphone({ browser, browserOrigin: origin, project, screen, report, only = '' }) {
+  const name = 'iPhone text fields keep an unzoomed 16px layout font size while matching chat size and preserving pinch-zoom'
+  if (!name.includes(only)) return
+  const reader = await Reader.open({ browser, origin, project, screen, seat: 'zoom-check', mode: 'normal', place: 'the front page' })
+  const { page } = reader, outcome = { name, places: [] }
+  try {
+    const problems = []
+    const viewportMeta = await page.evaluate(() => document.querySelector('meta[name="viewport"]')?.getAttribute('content') || '')
+    if (/maximum-scale\s*=\s*1(\.0+)?\b|user-scalable\s*=\s*(no|0)\b/i.test(viewportMeta)) {
+      problems.push(`viewport meta disables pinch-zoom: ${viewportMeta}`)
+    }
+
+    const inspectFields = async (modeLabel) => {
+      const readings = await page.evaluate(() => {
+        const cssZoomChain = (el) => {
+          let z = 1
+          for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+            const cz = Number.parseFloat(getComputedStyle(cur).zoom || '1')
+            if (Number.isFinite(cz) && cz > 0) z *= cz
+          }
+          return z
+        }
+        const results = []
+        const nodes = document.querySelectorAll('textarea, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), select')
+        for (const el of nodes) {
+          const st = getComputedStyle(el)
+          const r = el.getBoundingClientRect()
+          if (st.display === 'none' || st.visibility === 'hidden' || r.width === 0 || r.height === 0) continue
+          const fs = Number.parseFloat(st.fontSize || '0')
+          const z = cssZoomChain(el)
+          results.push({
+            tag: el.tagName.toLowerCase(),
+            cls: String(el.className || '').slice(0, 60),
+            fontSize: Math.round(fs * 100) / 100,
+            cssZoom: Math.round(z * 1000) / 1000,
+            zoomedLayoutFontSize: Math.round(fs * z * 100) / 100,
+          })
+        }
+        return results
+      })
+      for (const r of readings) {
+        if (r.zoomedLayoutFontSize < 15.9) {
+          problems.push(`${modeLabel} ${r.tag}.${r.cls} layout font*zoom=${r.zoomedLayoutFontSize}px (fontSize=${r.fontSize}px, cssZoom=${r.cssZoom}) < 16px`)
+        }
+      }
+      const composer = page.locator('textarea.tlda-composer-field').first()
+      if (await composer.count() > 0) {
+        await composer.click()
+        await sleep(200)
+        const vvScale = await page.evaluate(() => window.visualViewport?.scale ?? 1)
+        if (vvScale > 1.01) problems.push(`${modeLabel} composer focus zoomed visualViewport to scale=${vvScale}`)
+      }
+    }
+
+    // Check Working mode + Settings drawer open + Working composer transform visual scaling alignment
+    await inspectFields('working')
+    // Type a «ref» token so InputHighlightUnderlay mounts, then verify host, textarea, and underlay stay aligned
+    const workingComposer = page.locator('.fleet-composer-scale-inner textarea.tlda-composer-field').first()
+    await workingComposer.fill('Check «ref» alignment')
+    await sleep(150)
+    const scaleCheck = await page.evaluate(() => {
+      const host = document.querySelector('.fleet-composer-scale-host')
+      const inner = document.querySelector('.fleet-composer-scale-inner')
+      const ta = document.querySelector('.fleet-composer-scale-inner textarea.tlda-composer-field')
+      const underlay = document.querySelector('.fleet-composer-scale-inner .fleet-chat-input-underlay')
+      if (!host || !inner || !ta || !underlay) {
+        return { present: false, hasHost: !!host, hasInner: !!inner, hasTa: !!ta, hasUnderlay: !!underlay }
+      }
+      const hr = host.getBoundingClientRect()
+      const tr = ta.getBoundingClientRect()
+      const ur = underlay.getBoundingClientRect()
+      return {
+        present: true,
+        hostW: Math.round(hr.width),
+        taW: Math.round(tr.width),
+        underlayW: Math.round(ur.width),
+        hostH: Math.round(hr.height),
+        taH: Math.round(tr.height),
+        underlayH: Math.round(ur.height),
+        taFontSize: Number.parseFloat(getComputedStyle(ta).fontSize),
+        taZoom: Number.parseFloat(getComputedStyle(ta).zoom || '1'),
+      }
+    })
+    await workingComposer.fill('')
+    if (!scaleCheck.present) {
+      problems.push(`Working composer scale wrapper missing: ${JSON.stringify(scaleCheck)}`)
+    } else {
+      if (Math.abs(scaleCheck.taW - scaleCheck.hostW) > 3) problems.push(`Working composer scaled width drifted: ta=${scaleCheck.taW} vs host=${scaleCheck.hostW}`)
+      if (Math.abs(scaleCheck.taW - scaleCheck.underlayW) > 1 || Math.abs(scaleCheck.taH - scaleCheck.underlayH) > 1) {
+        problems.push(`Working composer highlight underlay misaligned: ta=${scaleCheck.taW}x${scaleCheck.taH} vs underlay=${scaleCheck.underlayW}x${scaleCheck.underlayH}`)
+      }
+      if (Math.abs(scaleCheck.taH - scaleCheck.hostH) > 3) problems.push(`Working composer host height gap: host=${scaleCheck.hostH} vs ta=${scaleCheck.taH}`)
+    }
+
+    await page.click('.index-settings-btn')
+    await sleep(300)
+    await inspectFields('working-settings')
+
+    outcome.places.push({ where: 'on iPhone', problems, ok: !problems.length })
+  } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
+  outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
+  if (!outcome.ok) await report.evidence(name, reader, null)
+  report.step(outcome)
+  await reader.close()
 }
 
 async function scrolling({ browser, browserOrigin: origin, project, screen, report, only = '' }) {

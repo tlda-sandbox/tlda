@@ -129,9 +129,15 @@ test('composer textarea inherits --fleet-base-font (not hardcoded 11px) and matc
       assert.equal(textareaDecls['font-size'], 'var(--fleet-font-body)')
       assert.equal(phoneUnderlayDecls['font-size'], 'max(16px, var(--fleet-font-body))')
       const phoneField = ruleDecls(fleetChatCss, 'body.phone-mode .fleet-shape textarea.tlda-composer-field')
+      const phoneInner = ruleDecls(fleetChatCss, 'body.phone-mode .fleet-composer-line .fleet-composer-scale-inner')
       assert.equal(phoneField['font-size'], phoneUnderlayDecls['font-size'])
-      assert.equal(phoneField.zoom, 'var(--fleet-composer-scale, 1)')
-      assert.equal(phoneUnderlayDecls.zoom, phoneField.zoom)
+      // Sub-1 CSS `zoom` shrinks Safari's effective font size below 16px and
+      // triggers iOS auto-zoom (#12653816). Keep the control at zoom: 1 and
+      // scale the field + underlay wrapper via transform: scale() instead.
+      assert.equal(phoneField.zoom, '1')
+      assert.equal(phoneUnderlayDecls.zoom, '1')
+      assert.equal(phoneInner.transform, 'scale(var(--composer-field-scale, 1))')
+      assert.equal(phoneInner.width, 'calc(100% / var(--composer-field-scale, 1))')
       for (const fontSize of [8, 12, 14, 16, 19, 24]) {
         setPref('readability-profiles', { default: { fontSize } })
         const scale = Number((readabilityStyleVars() as Record<string, string>)['--fleet-composer-scale'])
@@ -150,13 +156,16 @@ test('composer textarea inherits --fleet-base-font (not hardcoded 11px) and matc
   }
 })
 
-test('tablet composer uses the phone focus floor without fixing the text or icons at one size', () => {
+test('tablet composer uses an unzoomed 16px focus floor and transform-scales the field+mirror wrapper to match chat text (#12653816)', () => {
   const coarse = '(pointer: coarse)'
   const field = ruleDecls(fleetChatCss, '.fleet-composer-line textarea.tlda-composer-field', coarse)
   const mirror = ruleDecls(fleetChatCss, '.fleet-composer-line .fleet-chat-input-underlay', coarse)
+  const inner = ruleDecls(fleetChatCss, '.fleet-composer-line .fleet-composer-scale-inner', coarse)
   assert.equal(field['font-size'], 'max(16px, var(--fleet-font-body))')
-  assert.equal(field.zoom, 'var(--composer-field-scale)')
+  assert.equal(field.zoom, '1')
   assert.deepEqual(mirror, field)
+  assert.equal(inner.transform, 'scale(var(--composer-field-scale, 1))')
+  assert.equal(inner.width, 'calc(100% / var(--composer-field-scale, 1))')
   const line = ruleDecls(fleetChatCss, '.fleet-composer-line', coarse)
   assert.equal(line['--composer-field-scale'], 'var(--fleet-composer-scale, 1)')
   assert.match(ruleDecls(fleetChatCss, '.fleet-composer-line')['--composer-line-height'], /--composer-field-scale/)

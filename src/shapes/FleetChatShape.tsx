@@ -9193,8 +9193,6 @@ function FleetChatInner({
                 ))}
               </div>
             )}
-            {/* Highlight underlay — mirrors textarea text, highlights <<ref>> tokens */}
-            <InputHighlightUnderlay inputRef={inputRef} />
             {/* One row over the field: the rail, bare field to press, the send target. */}
             <div className="fleet-composer-overlay">
             <SendHint
@@ -9376,42 +9374,46 @@ function FleetChatInner({
             )}
             </PersistentCornerButtonSlider>
             </div>
-            <ChatComposer
-              sendTargets={sendTargets}
-              agentNames={agentNames}
-              onSend={composerSend}
-              onCommand={composerCommand}
-              onKeyActivity={composerKeyActivity}
-              onDrop={composerDrop}
-              onDragOver={composerDragOver}
-              onPaste={composerPaste}
-              inputRef={inputRef}
-              isTouchDevice={_isTouchDevice}
-              draftKey={composerDraftKey}
-              voiceTargetSnapshotRef={composerVoiceTargetSnapshotRef}
-              claimVoiceOnMount={claimVoiceOnMount}
-              style={{
-                width: '100%',
-                backgroundColor: 'transparent',
-                border: '1px solid rgba(128, 128, 128, 0.15)',
-                borderRadius: 4,
-                // No right gutter reserved for the send hint. The controls on
-                // the right take no space, like the ones on the left. The hint
-                // overlays at background level instead of pushing the text in.
-                padding: '4px 8px',
-                fontSize: composerFontSize(_isPhone),
-                color: 'inherit',
-                outline: 'none',
-                resize: 'none',
-                lineHeight: 1.4,
-                fontFamily: 'inherit',
-                position: 'relative',
-                zIndex: 1,
-                fieldSizing: 'content',
-                minHeight: 'calc(1.4em + 10px)',
-                maxHeight: 200,
-              } as any}
-            />
+            <ComposerScaleBox scaleKey={String((fleetStyleVars as Record<string, string>)['--fleet-composer-scale'] || '1')}>
+              {/* Highlight underlay — mirrors textarea text, highlights <<ref>> tokens */}
+              <InputHighlightUnderlay inputRef={inputRef} />
+              <ChatComposer
+                sendTargets={sendTargets}
+                agentNames={agentNames}
+                onSend={composerSend}
+                onCommand={composerCommand}
+                onKeyActivity={composerKeyActivity}
+                onDrop={composerDrop}
+                onDragOver={composerDragOver}
+                onPaste={composerPaste}
+                inputRef={inputRef}
+                isTouchDevice={_isTouchDevice}
+                draftKey={composerDraftKey}
+                voiceTargetSnapshotRef={composerVoiceTargetSnapshotRef}
+                claimVoiceOnMount={claimVoiceOnMount}
+                style={{
+                  width: '100%',
+                  backgroundColor: 'transparent',
+                  border: '1px solid rgba(128, 128, 128, 0.15)',
+                  borderRadius: 4,
+                  // No right gutter reserved for the send hint. The controls on
+                  // the right take no space, like the ones on the left. The hint
+                  // overlays at background level instead of pushing the text in.
+                  padding: '4px 8px',
+                  fontSize: composerFontSize(_isPhone),
+                  color: 'inherit',
+                  outline: 'none',
+                  resize: 'none',
+                  lineHeight: 1.4,
+                  fontFamily: 'inherit',
+                  position: 'relative',
+                  zIndex: 1,
+                  fieldSizing: 'content',
+                  minHeight: 'calc(1.4em + 10px)',
+                  maxHeight: 200,
+                } as any}
+              />
+            </ComposerScaleBox>
           </div>
           )}
           {composerUploads.map(upload => (
@@ -10860,6 +10862,67 @@ export function FleetChatFilterMode({
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+/**
+ * Scales the Working-mode composer field and its highlight underlay together via
+ * CSS `transform: scale()` when the phone/coarse-pointer 16px Safari focus floor
+ * is larger than the reader's chosen chat text size (#11870822, #12653816), and
+ * syncs the outer host height to the visual scaled height so no dead gap opens.
+ */
+function ComposerScaleBox({ scaleKey, children }: { scaleKey: string; children: React.ReactNode }) {
+  const hostRef = useRef<HTMLDivElement>(null)
+  const innerRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const host = hostRef.current
+    const inner = innerRef.current
+    if (!host || !inner) return
+    let rafId = 0
+    const sync = () => {
+      const raw = getComputedStyle(inner).getPropertyValue('--composer-field-scale').trim()
+      const scale = raw ? Number.parseFloat(raw) : 1
+      const nextHeight = Number.isFinite(scale) && scale > 0 && scale < 0.999 && inner.offsetHeight > 0
+        ? `${Math.ceil(inner.offsetHeight * scale)}px`
+        : ''
+      if (host.style.height !== nextHeight) host.style.height = nextHeight
+    }
+    const scheduleSync = () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        sync()
+      })
+    }
+    sync()
+    // Sync synchronously on input and textarea style.height changes (typing /
+    // clearing on send) so host height updates in the same frame as the
+    // textarea with zero 1-frame reversal; defer ResizeObserver via rAF so
+    // passive viewport/width changes never trigger ResizeObserver loop errors.
+    inner.addEventListener('input', sync)
+    const mo = typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(sync)
+      : null
+    mo?.observe(inner, { subtree: true, attributes: true, attributeFilter: ['style'] })
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleSync) : null
+    ro?.observe(inner)
+    window.addEventListener('resize', scheduleSync)
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      inner.removeEventListener('input', sync)
+      mo?.disconnect()
+      ro?.disconnect()
+      window.removeEventListener('resize', scheduleSync)
+    }
+  }, [scaleKey])
+
+  return (
+    <div ref={hostRef} className="fleet-composer-scale-host">
+      <div ref={innerRef} className="fleet-composer-scale-inner">
+        {children}
+      </div>
     </div>
   )
 }
