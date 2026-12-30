@@ -342,9 +342,9 @@ function openInitialConversationalAgentWhenNamed(editor: Editor | null) {
     if (editor.isDisposed) return
     const hud = getHudEditor()
     if (hud && !hud.isDisposed) {
-      const existingChat = hud.getCurrentPageShapes().find(shape => shape.type === 'fleet-chat')
+      const existingChat = hud.getCurrentPageShapes().find(shape => String(shape.type) === 'fleet-chat')
       if (existingChat) {
-        hud.updateShape({ id: existingChat.id, type: existingChat.type, props: { filter } })
+        hud.updateShape({ id: existingChat.id, type: existingChat.type, props: { filter } } as Parameters<typeof hud.updateShape>[0])
       } else {
         const dims = FLEET_TOOL_DIMS['fleet-chat']
         const hudCenter = {
