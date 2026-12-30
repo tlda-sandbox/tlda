@@ -5,7 +5,6 @@ import {
   type ChatSurface,
   type MoveLifecycleState,
   type ProjectMoveChoice,
-  type SimulatedMovedAgentRecord,
 } from '../fleet/conversationalMode'
 
 export interface ConversationalAgentChoice {
@@ -14,6 +13,7 @@ export interface ConversationalAgentChoice {
   project?: string | null
   status?: string
   hosted?: boolean
+  hasUnread?: boolean
 }
 
 export interface ConversationalDetailItem {
@@ -23,44 +23,45 @@ export interface ConversationalDetailItem {
   time: string
 }
 
+/**
+ * Minimal top overlay controls matching familiar TLDA single-chat positions:
+ * - Top-left: soft circular two-line thread-picker trigger, with at most ONE
+ *   small static dot when unread messages for the user exist in OTHER threads
+ *   (never counts, routine agent activity, names, labels, or motion).
+ *   `New Chat` lives inside this picker.
+ * - Top-right (index surface): owned exclusively by TLDA's existing Settings
+ *   button (`.index-settings-btn`), with Working/Conversational toggle inside.
+ * - Top-right (canvas surface only, where index Settings does not exist):
+ *   matching unobtrusive circular options button.
+ */
 export function ConversationalHeader({
   surface,
-  agentName,
   agentId,
   agentOptions,
-  movedRecord,
+  hasOtherUnread = false,
   presentation,
   isCreatingChat,
   newChatError,
   canMoveProject,
   hostedReason,
-  browseSidebarOpen = false,
-  onToggleBrowseSidebar,
   onSelectAgent,
   onNewChat,
   onSwitchPresentation,
   onOpenMoveSheet,
-  onJumpToProjects,
-  onExitTrial,
 }: {
   surface: ChatSurface
-  agentName: string
   agentId: string | null
   agentOptions: readonly ConversationalAgentChoice[]
-  movedRecord: SimulatedMovedAgentRecord | null
+  hasOtherUnread?: boolean
   presentation: ChatPresentation
   isCreatingChat: boolean
   newChatError: string | null
   canMoveProject: boolean
   hostedReason: string | null
-  browseSidebarOpen?: boolean
-  onToggleBrowseSidebar?: () => void
   onSelectAgent: (agent: ConversationalAgentChoice) => void
   onNewChat: () => void
   onSwitchPresentation: (next: ChatPresentation) => void
   onOpenMoveSheet: () => void
-  onJumpToProjects?: () => void
-  onExitTrial?: () => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -87,50 +88,63 @@ export function ConversationalHeader({
     }
   }, [menuOpen, pickerOpen])
 
+  const orderedOptions = useMemo(() => {
+    if (agentOptions.length <= 1) return agentOptions
+    const unread: ConversationalAgentChoice[] = []
+    const rest: ConversationalAgentChoice[] = []
+    for (const opt of agentOptions) {
+      if (opt.hasUnread && opt.id !== agentId) unread.push(opt)
+      else rest.push(opt)
+    }
+    return [...unread, ...rest]
+  }, [agentOptions, agentId])
+
   return (
-    <div ref={headerRef} className="conv-header" data-conv-surface={surface}>
-      <div className="conv-header-left">
-        {surface === 'index' && onToggleBrowseSidebar && !browseSidebarOpen && (
-          <button
-            type="button"
-            className="conv-icon-btn conv-sidebar-open-btn"
-            aria-label="Show sidebar"
-            title="Show sidebar"
-            onClick={() => {
-              setMenuOpen(false)
-              setPickerOpen(false)
-              onToggleBrowseSidebar()
-            }}
-          >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="2" y="2.5" width="12" height="11" rx="2" />
-              <line x1="6" y1="2.5" x2="6" y2="13.5" />
-            </svg>
-          </button>
-        )}
+    <div ref={headerRef} className="conv-top-overlay" data-conv-surface={surface}>
+      <div className="conv-top-left">
         <button
           type="button"
-          className="conv-agent-btn"
+          className={`conv-circle-btn conv-picker-trigger${pickerOpen ? ' is-open' : ''}`}
           aria-expanded={pickerOpen}
-          aria-label={`Current agent: ${agentName || 'Choose agent'}`}
+          aria-label="Conversations"
+          title="Conversations"
           onClick={() => { setPickerOpen(v => !v); setMenuOpen(false) }}
         >
-          <span className="conv-agent-name">{agentName || 'Select agent'}</span>
-          {movedRecord && (
-            <span className="conv-moved-pill" title={`Simulated move to ${movedRecord.targetTitle}`}>
-              {movedRecord.targetProject}
-            </span>
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
+            <line x1="3.5" y1="6.5" x2="14.5" y2="6.5" />
+            <line x1="3.5" y1="11.5" x2="10.5" y2="11.5" />
+          </svg>
+          {hasOtherUnread && (
+            <span className="conv-unread-dot" data-conv-unread-dot="1" aria-hidden="true" />
           )}
-          <span className="conv-caret" aria-hidden="true">▾</span>
         </button>
         {pickerOpen && (
-          <div className="conv-popover conv-agent-popover" role="menu" aria-label="Switch conversation">
-            <div className="conv-popover-label">Conversations</div>
+          <div className="conv-popover conv-agent-popover" role="menu" aria-label="Conversations">
+            <button
+              type="button"
+              role="menuitem"
+              className="conv-popover-item conv-popover-new-chat"
+              disabled={isCreatingChat}
+              onClick={() => {
+                onNewChat()
+              }}
+            >
+              <span className="conv-popover-item-title">
+                {isCreatingChat ? 'Starting…' : 'New Chat'}
+              </span>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+            </button>
+            {newChatError && (
+              <div className="conv-popover-error" role="alert">{newChatError}</div>
+            )}
+            <div className="conv-popover-divider" />
             <div className="conv-agent-list">
-              {agentOptions.length === 0 && (
-                <div className="conv-popover-empty">No agents loaded yet.</div>
+              {orderedOptions.length === 0 && (
+                <div className="conv-popover-empty">No conversations yet.</div>
               )}
-              {agentOptions.slice(0, 14).map(opt => (
+              {orderedOptions.slice(0, 20).map(opt => (
                 <button
                   key={opt.id}
                   type="button"
@@ -143,7 +157,9 @@ export function ConversationalHeader({
                   }}
                 >
                   <span className="conv-popover-item-title">{opt.name}</span>
-                  {opt.project && <span className="conv-popover-item-meta">{opt.project}</span>}
+                  {opt.hasUnread && opt.id !== agentId && (
+                    <span className="conv-popover-unread-dot" aria-hidden="true" />
+                  )}
                 </button>
               ))}
             </div>
@@ -151,117 +167,74 @@ export function ConversationalHeader({
         )}
       </div>
 
-      <div className="conv-header-right">
-        {!browseSidebarOpen && (
-          <button
-            type="button"
-            className="conv-new-chat-btn"
-            disabled={isCreatingChat}
-            onClick={() => {
-              setMenuOpen(false)
-              setPickerOpen(false)
-              onNewChat()
-            }}
-          >
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
-              <path d="M8 3v10M3 8h10" />
-            </svg>
-            <span>{isCreatingChat ? 'Starting…' : 'New Chat'}</span>
-          </button>
-        )}
-
-        {surface === 'index' && onJumpToProjects && !browseSidebarOpen && (
-          <button
-            type="button"
-            className="conv-jump-projects-btn"
-            onClick={onJumpToProjects}
-            title="Scroll down to existing project index"
-          >
-            <span>Projects</span>
-            <span aria-hidden="true">↓</span>
-          </button>
-        )}
-
-        <div className="conv-menu-wrap">
-          <button
-            type="button"
-            className={`conv-icon-btn${menuOpen ? ' is-open' : ''}`}
-            aria-label="Conversation options"
-            aria-expanded={menuOpen}
-            onClick={() => { setMenuOpen(v => !v); setPickerOpen(false) }}
-          >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-              <circle cx="3.5" cy="8" r="1.25" />
-              <circle cx="8" cy="8" r="1.25" />
-              <circle cx="12.5" cy="8" r="1.25" />
-            </svg>
-          </button>
-          {menuOpen && (
-            <div className="conv-popover conv-options-popover" role="menu" aria-label="Conversation options">
-              <div className="conv-popover-label">Presentation</div>
-              <div className="conv-segmented" role="group" aria-label="Chat presentation">
-                <button
-                  type="button"
-                  className={presentation === 'conversational' ? 'is-active' : ''}
-                  aria-pressed={presentation === 'conversational'}
-                  onClick={() => { onSwitchPresentation('conversational'); setMenuOpen(false) }}
-                >
-                  Conversational
-                </button>
-                <button
-                  type="button"
-                  className={presentation === 'working' ? 'is-active' : ''}
-                  aria-pressed={presentation === 'working'}
-                  onClick={() => { onSwitchPresentation('working'); setMenuOpen(false) }}
-                >
-                  Working
-                </button>
-              </div>
-              <div className="conv-popover-divider" />
-              <button
-                type="button"
-                role="menuitem"
-                className="conv-popover-item"
-                disabled={!canMoveProject}
-                title={hostedReason || 'Move this agent into a project'}
-                onClick={() => {
-                  setMenuOpen(false)
-                  onOpenMoveSheet()
-                }}
-              >
-                <span className="conv-popover-item-title">Move to project…</span>
-                {hostedReason && <span className="conv-popover-item-meta">Hosted</span>}
-              </button>
-              {hostedReason && (
-                <div className="conv-popover-hint">{hostedReason}</div>
-              )}
-              {surface === 'index' && onExitTrial && (
-                <>
-                  <div className="conv-popover-divider" />
+      {surface === 'canvas' && (
+        <div className="conv-top-right">
+          <div className="conv-menu-wrap">
+            <button
+              type="button"
+              className={`conv-circle-btn${menuOpen ? ' is-open' : ''}`}
+              aria-label="Conversation options"
+              aria-expanded={menuOpen}
+              onClick={() => { setMenuOpen(v => !v); setPickerOpen(false) }}
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <circle cx="3.5" cy="8" r="1.25" />
+                <circle cx="8" cy="8" r="1.25" />
+                <circle cx="12.5" cy="8" r="1.25" />
+              </svg>
+            </button>
+            {menuOpen && (
+              <div className="conv-popover conv-options-popover" role="menu" aria-label="Conversation options">
+                <div className="conv-segmented" role="group" aria-label="Chat view">
                   <button
                     type="button"
-                    role="menuitem"
-                    className="conv-popover-item conv-popover-subtle"
-                    onClick={() => { setMenuOpen(false); onExitTrial() }}
+                    className={presentation === 'conversational' ? 'is-active' : ''}
+                    aria-pressed={presentation === 'conversational'}
+                    onClick={() => { onSwitchPresentation('conversational'); setMenuOpen(false) }}
                   >
-                    <span className="conv-popover-item-title">Return to standard index</span>
+                    Conversational
                   </button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {newChatError && (
-        <div className="conv-inline-banner conv-inline-banner-error" role="alert">
-          {newChatError}
+                  <button
+                    type="button"
+                    className={presentation === 'working' ? 'is-active' : ''}
+                    aria-pressed={presentation === 'working'}
+                    onClick={() => { onSwitchPresentation('working'); setMenuOpen(false) }}
+                  >
+                    Working
+                  </button>
+                </div>
+                <div className="conv-popover-divider" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="conv-popover-item"
+                  disabled={!canMoveProject}
+                  title={hostedReason || 'Move this agent into a project'}
+                  onClick={() => {
+                    setMenuOpen(false)
+                    onOpenMoveSheet()
+                  }}
+                >
+                  <span className="conv-popover-item-title">Move to project…</span>
+                </button>
+                {hostedReason && (
+                  <div className="conv-popover-hint">{hostedReason}</div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
   )
 }
 
+/**
+ * Understated inline disclosure for expandable activity details (#12623980):
+ * plain text label + small understated inline chevron + comfortable invisible
+ * tap area. Zero banner boxes, zero counts, zero animated pulse dots, zero
+ * self-advertising copy about quietness.
+ */
 export function ConversationalActivityBar({
   statusLabel,
   isBusy,
@@ -283,10 +256,6 @@ export function ConversationalActivityBar({
     <div className="conv-activity-wrap">
       {detailsOpen && details.length > 0 && (
         <div className="conv-details-drawer" role="region" aria-label="Activity details">
-          <div className="conv-details-drawer-head">
-            <span>Background activity ({details.length})</span>
-            <button type="button" className="conv-text-btn" onClick={onToggleDetails}>Hide</button>
-          </div>
           <div className="conv-details-list">
             {details.slice(-25).map(item => (
               <div key={item.key} className="conv-detail-row">
@@ -299,47 +268,57 @@ export function ConversationalActivityBar({
         </div>
       )}
 
-      <div className="conv-activity-bar" role="status" aria-live="polite">
+      <div className="conv-activity-inline" role="status" aria-live="polite">
         <div className="conv-activity-left">
-          {isBusy ? (
-            <>
-              <span className="conv-pulse-dot" aria-hidden="true" />
-              <span className="conv-activity-label">{statusLabel || 'Thinking…'}</span>
-            </>
-          ) : (
-            <span className="conv-activity-label conv-activity-idle">
-              {details.length} {details.length === 1 ? 'background step' : 'background steps'} hidden
-            </span>
-          )}
-        </div>
-        <div className="conv-activity-actions">
           {details.length > 0 && (
             <button
               type="button"
-              className={`conv-details-btn${detailsOpen ? ' is-open' : ''}`}
+              className={`conv-details-disclosure${detailsOpen ? ' is-open' : ''}`}
               aria-expanded={detailsOpen}
               onClick={onToggleDetails}
             >
-              Details ({details.length})
+              <span>Details</span>
+              <svg
+                className="conv-details-chevron"
+                width="12"
+                height="12"
+                viewBox="0 0 12 12"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4.25 2.5L7.75 6L4.25 9.5" />
+              </svg>
             </button>
           )}
           {isBusy && (
-            <button
-              type="button"
-              className="conv-stop-btn"
-              onClick={onStop}
-              aria-label="Stop response"
-            >
-              <span className="conv-stop-square" aria-hidden="true" />
-              <span>Stop</span>
-            </button>
+            <span className="conv-activity-label">{statusLabel || 'Thinking…'}</span>
           )}
         </div>
+        {isBusy && (
+          <button
+            type="button"
+            className="conv-stop-link"
+            onClick={onStop}
+            aria-label="Stop response"
+          >
+            Stop
+          </button>
+        )}
       </div>
     </div>
   )
 }
 
+/**
+ * In-capsule recording state matching familiar composer slots (#12623598):
+ * - Left slot (same position as ＋): × cancels dictation and restores prior draft.
+ * - Center: restrained live audio-level waveform + subtle timer (no live partial words).
+ * - Right slot (distinct from ×): solid Stop/Finish commits into an editable draft.
+ */
 export function ConversationalDictationBar({
   levels,
   elapsedSec,
@@ -359,19 +338,40 @@ export function ConversationalDictationBar({
 }) {
   const mins = Math.floor(elapsedSec / 60)
   const secs = String(elapsedSec % 60).padStart(2, '0')
-  const showRetry = statusKind === 'silence' || statusKind === 'error' || statusKind === 'reconnecting'
+  const showIssue = statusKind === 'silence' || statusKind === 'error' || statusKind === 'reconnecting'
 
   return (
     <div
-      className={`conv-dictation-bar is-${statusKind}`}
+      className={`conv-dictation-capsule is-${statusKind}`}
       role="region"
       aria-label="Voice dictation in progress"
       data-conv-dictation={statusKind}
     >
-      <div className="conv-dictation-top">
+      {showIssue && (
+        <div className="conv-dictation-issue" role="status" aria-live="polite">
+          <span>{statusMessage}</span>
+          <button type="button" className="conv-dict-retry-link" onClick={onRetry}>
+            Retry
+          </button>
+        </div>
+      )}
+
+      <div className="conv-dictation-row">
+        <button
+          type="button"
+          className="conv-slot-btn conv-dict-cancel-btn"
+          onClick={onCancel}
+          aria-label="Cancel dictation"
+          title="Cancel and restore draft"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+
         <div className="conv-level-trace" aria-hidden="true">
           {levels.map((v, idx) => {
-            const pct = Math.max(8, Math.min(100, Math.round(v * 100)))
+            const pct = Math.max(10, Math.min(100, Math.round(v * 100)))
             return (
               <span
                 key={idx}
@@ -381,26 +381,20 @@ export function ConversationalDictationBar({
             )
           })}
         </div>
-        <span className="conv-dictation-timer">{mins}:{secs}</span>
-      </div>
 
-      <div className="conv-dictation-bottom">
-        <div className="conv-dictation-status" role="status" aria-live="polite">
-          {statusMessage}
-        </div>
-        <div className="conv-dictation-controls">
-          <button type="button" className="conv-dict-cancel-btn" onClick={onCancel}>
-            Cancel
-          </button>
-          {showRetry && (
-            <button type="button" className="conv-dict-retry-btn" onClick={onRetry}>
-              Retry
-            </button>
-          )}
-          <button type="button" className="conv-dict-stop-btn" onClick={onStop}>
-            Stop
-          </button>
-        </div>
+        <span className="conv-dictation-timer">{mins}:{secs}</span>
+
+        <button
+          type="button"
+          className="conv-slot-btn conv-dict-finish-btn"
+          onClick={onStop}
+          aria-label="Finish dictation"
+          title="Finish into editable draft"
+        >
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3.5 8.5L6.5 11.5L12.5 5" />
+          </svg>
+        </button>
       </div>
     </div>
   )
@@ -427,7 +421,7 @@ export function ConversationalDirectMoveCard({
       <div className="conv-direct-move-desc">
         {hostedReason
           ? hostedReason
-          : 'Keeps the same agent identity, transcript, unsent draft, and presentation. Restarts to bind workspace and re-clamp permissions to your authority. Simulated in this trial — no live moves.'}
+          : 'Keeps the same agent identity, transcript, unsent draft, and view. Restarts to bind workspace and re-clamp permissions. Simulated in this preview.'}
       </div>
       <div className="conv-direct-move-actions">
         <button type="button" className="conv-btn-secondary" onClick={onDismiss}>
@@ -486,7 +480,7 @@ export function ConversationalMoveSheet({
       <div className="conv-move-sheet-head">
         <div>
           <div className="conv-move-sheet-title">Move {agentName || 'agent'} to a project</div>
-          <div className="conv-move-sheet-badge">Simulated in trial · no live project moves</div>
+          <div className="conv-move-sheet-sub">Simulated · no live project moves</div>
         </div>
         {lifecycle.status !== 'running' && (
           <button type="button" className="conv-text-btn" onClick={onClose} aria-label="Close move dialog">
@@ -500,7 +494,7 @@ export function ConversationalMoveSheet({
       ) : lifecycle.status === 'idle' ? (
         <>
           <div className="conv-move-note">
-            Same agent ({agentId || agentName}) · preserves history, {hasDraft ? 'unsent draft, ' : ''}and <strong>{presentation}</strong> presentation. Restart is required so the daemon can rebind workspace directory and re-clamp permissions.
+            Keeps {agentId || agentName}, transcript, {hasDraft ? 'unsent draft, ' : ''}and view. Restarts to rebind workspace and permissions.
           </div>
           <input
             type="search"
@@ -530,7 +524,7 @@ export function ConversationalMoveSheet({
               checked={simulateFailure}
               onChange={e => onToggleSimulateFailure(e.target.checked)}
             />
-            <span>Simulate recoverable failure on next move (verify zero duplication + retry)</span>
+            <span>Simulate recoverable failure on next move</span>
           </label>
         </>
       ) : lifecycle.status === 'running' ? (
@@ -556,7 +550,7 @@ export function ConversationalMoveSheet({
             Move paused at: {SIMULATED_MOVE_STEPS[lifecycle.failedStepIndex]?.label}
           </div>
           <div className="conv-move-note">
-            {lifecycle.error} <strong>{lifecycle.agentName}</strong> stayed in place — zero duplicate agents, zero duplicate messages{lifecycle.draftSnapshot ? ', and your unsent draft is intact' : ''}.
+            {lifecycle.error} <strong>{lifecycle.agentName}</strong> stayed in place{lifecycle.draftSnapshot ? ' with your unsent draft intact' : ''}.
           </div>
           <div className="conv-direct-move-actions">
             <button type="button" className="conv-btn-secondary" onClick={onClose}>Cancel</button>
@@ -569,12 +563,12 @@ export function ConversationalMoveSheet({
             {lifecycle.agentName} is ready in {lifecycle.targetTitle} (simulated)
           </div>
           <div className="conv-move-note">
-            Verified destination · same identity ({lifecycle.agentId}), transcript{lifecycle.draftSnapshot ? ', unsent draft' : ''}, and <strong>{lifecycle.presentation}</strong> presentation preserved.
+            Same identity ({lifecycle.agentId}), transcript{lifecycle.draftSnapshot ? ', unsent draft' : ''}, and {lifecycle.presentation} view preserved.
           </div>
           <div className="conv-direct-move-actions">
             <button type="button" className="conv-btn-secondary" onClick={onClose}>Stay here</button>
             <a className="conv-btn-primary conv-link-btn" href={lifecycle.openUrl}>
-              Open in {lifecycle.targetTitle} →
+              Open in {lifecycle.targetTitle}
             </a>
           </div>
         </div>

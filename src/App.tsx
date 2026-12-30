@@ -70,18 +70,17 @@ import { WorkspaceIdentitySettings } from './workspace/WorkspaceIdentitySettings
 import { getPref, setPref, subscribePref } from './preferences'
 import {
   isConversationalTrialEnabled,
-  mintConversationalChatAgent,
-  resolveDefaultIndexLayout,
+  resolveChatPresentation,
   setChatPresentationOverride,
   setConversationalTrialSession,
+  subscribeChatPresentation,
   subscribeConversationalTrial,
   type ChatPresentation,
   type ProjectMoveChoice,
 } from './fleet/conversationalMode'
-import { ConversationalBrowseSidebar, type BrowseConversationRow } from './shapes/ConversationalBrowseSidebar'
 import { getReadabilityProfile } from './readabilityProfile'
 import { fleetChatTargetForMode, type FleetChatDefaultMode } from './shapes/fleet-agent-filter-choices'
-import { resolveInitialChatAgent, resolveRecentConversationAgents } from './initialChatAgent'
+import { resolveInitialChatAgent } from './initialChatAgent'
 // @ts-ignore — vanilla JS module
 // @ts-ignore — vanilla JS module
 // @ts-ignore — vanilla JS module
@@ -1250,9 +1249,6 @@ function DocumentPicker({
     Object.entries(manifest).filter(([, config]) => config.starred).map(([key]) => key)
   ))
   const [search, setSearch] = useState('')
-  const [convSearch, setConvSearch] = useState('')
-  const [convSearchOpen, setConvSearchOpen] = useState(false)
-  const convSearchWrapRef = useRef<HTMLDivElement>(null)
   const pickerRootRef = useRef<HTMLDivElement>(null)
   const belowFoldRef = useRef<HTMLElement>(null)
   const conversationalTrial = useSyncExternalStore(
@@ -1264,35 +1260,12 @@ function DocumentPicker({
     () => isConversationalTrialEnabled({ prefEnabled: getPref('conversational-tlda-trial') }),
   )
   const [convViewportHeight, setConvViewportHeight] = useState<number | null>(null)
-  const [convWindowWidth, setConvWindowWidth] = useState<number>(() => (typeof window !== 'undefined' ? window.innerWidth : 1024))
-  // 'auto' follows David's responsive default (#12620165): Browse on >= 768px (11-inch iPad
-  // portrait/landscape & desktop), Single on phone / narrow Split View (< 768px).
-  const [browseSidebarOverride, setBrowseSidebarOverride] = useState<'auto' | 'open' | 'closed'>('auto')
-  const [browseConversations, setBrowseConversations] = useState<BrowseConversationRow[]>([])
-  const browseLoadedForRef = useRef<string | null>(null)
-  const [browseCreatingChat, setBrowseCreatingChat] = useState(false)
-  const [browseNewChatError, setBrowseNewChatError] = useState<string | null>(null)
-  const isWideBrowseViewport = resolveDefaultIndexLayout(convWindowWidth) === 'browse'
-  const browseSidebarOpen = isWideBrowseViewport
-    ? browseSidebarOverride !== 'closed'
-    : browseSidebarOverride === 'open'
-  const dockedSidebarOpen = conversationalTrial && isWideBrowseViewport && browseSidebarOpen
   useEffect(() => {
     if (!conversationalTrial) { setConvViewportHeight(null); return }
     const vv = window.visualViewport
-    let prevWide = resolveDefaultIndexLayout(window.innerWidth) === 'browse'
     const update = () => {
       const h = Math.round(vv?.height || window.innerHeight)
       if (h > 200) setConvViewportHeight(h)
-      const w = Math.round(window.innerWidth)
-      setConvWindowWidth(w)
-      const nextWide = resolveDefaultIndexLayout(w) === 'browse'
-      // Crossing the narrow Split View / tablet boundary automatically collapses
-      // or restores the default layout so narrow Split View never traps the sidebar.
-      if (nextWide !== prevWide) {
-        prevWide = nextWide
-        setBrowseSidebarOverride('auto')
-      }
     }
     update()
     window.addEventListener('resize', update)
@@ -1302,30 +1275,6 @@ function DocumentPicker({
       vv?.removeEventListener('resize', update)
     }
   }, [conversationalTrial])
-  // Snapshot David's recent conversations once per identity so the Browse sidebar
-  // stays completely stable while browsing and never reorders under live fleet noise.
-  useEffect(() => {
-    if (!conversationalTrial || !identity.id) return
-    if (browseLoadedForRef.current === identity.id) return
-    browseLoadedForRef.current = identity.id
-    let live = true
-    void resolveRecentConversationAgents(identity.id, 40).then(rows => {
-      if (!live) return
-      setBrowseConversations(prev => {
-        if (prev.length > 0) return prev
-        return rows
-      })
-    }).catch(() => { /* keep quiet empty list if search unavailable */ })
-    return () => { live = false }
-  }, [conversationalTrial, identity.id])
-  useEffect(() => {
-    if (!convSearchOpen) return
-    const onPointerDown = (e: PointerEvent) => {
-      if (!convSearchWrapRef.current?.contains(e.target as Node | null)) setConvSearchOpen(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => document.removeEventListener('pointerdown', onPointerDown, true)
-  }, [convSearchOpen])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsQuery, setSettingsQuery] = useState('')
   const settingsDrawerRef = useRef<HTMLDivElement>(null)
@@ -2342,61 +2291,6 @@ function DocumentPicker({
     .map(([key, config]) => ({ key, title: pickerTitle(key, config.name || key) }))
     .sort((a, b) => a.title.localeCompare(b.title))
 
-  const convSearchResults = (() => {
-    const q = convSearch.trim().toLowerCase()
-    if (!q) return [] as Array<
-      | { kind: 'project'; key: string; title: string; config: DocConfig }
-      | { kind: 'book'; key: string; title: string; collection: BookCollection }
-    >
-    const items: Array<
-      | { kind: 'project'; key: string; title: string; config: DocConfig; score: number }
-      | { kind: 'book'; key: string; title: string; collection: BookCollection; score: number }
-    > = []
-    for (const collection of effectiveCollections) {
-      if (!anchoredByOwner[collection.owner]) continue
-      const title = pickerTitle(collection.owner, collection.title || collection.owner)
-      const haystack = `${collection.owner} ${title}`.toLowerCase()
-      if (haystack.includes(q)) {
-        items.push({
-          kind: 'book',
-          key: collection.owner,
-          title,
-          collection,
-          score: title.toLowerCase().startsWith(q) || collection.owner.toLowerCase().startsWith(q) ? 0 : 1,
-        })
-      }
-    }
-    for (const [key, config] of documentEntries) {
-      if (associationOnlyKeys.has(key) || anchoredByOwner[key]) continue
-      const title = pickerTitle(key, config.name || key)
-      const memberTitle = memberTitles.get(key) || ''
-      const haystack = `${key} ${title} ${memberTitle}`.toLowerCase()
-      if (haystack.includes(q)) {
-        items.push({
-          kind: 'project',
-          key,
-          title,
-          config,
-          score: key.toLowerCase() === q || title.toLowerCase() === q ? -1
-            : (title.toLowerCase().startsWith(q) || key.toLowerCase().startsWith(q) ? 0 : 1),
-        })
-      }
-    }
-    items.sort((a, b) => a.score - b.score || a.title.localeCompare(b.title))
-    return items.slice(0, 8)
-  })()
-
-  const openConvSearchItem = (item: (typeof convSearchResults)[number]) => {
-    setConvSearchOpen(false)
-    setConvSearch('')
-    if (item.kind === 'book') onOpenBook(item.collection)
-    else onSelect(item.key, item.config)
-  }
-
-  const jumpToProjects = () => {
-    belowFoldRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
-
   const scrollBackToChat = () => {
     pickerRootRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -2415,44 +2309,26 @@ function DocumentPicker({
     const id = agent.id || agent.name
     setSelectedAgentId(id)
     setChromeChatOverride(null)
-    if (id && agent.name) {
-      setBrowseConversations(prev => (
-        prev.some(row => row.id === id) ? prev : [{ id, name: agent.name }, ...prev]
-      ))
-    }
   }
 
-  const handleBrowseNewChat = async () => {
-    if (browseCreatingChat) return
-    setBrowseCreatingChat(true)
-    setBrowseNewChatError(null)
-    const names = [
-      ...agentRows.map(r => r.exactName || r.displayName || ''),
-      ...browseConversations.map(r => r.name),
-    ]
-    const result = await mintConversationalChatAgent(names)
-    setBrowseCreatingChat(false)
-    if (!result.ok) {
-      setBrowseNewChatError(result.error)
-      return
-    }
-    handleSelectConversationalAgent({ id: result.id, name: result.name })
-    if (!isWideBrowseViewport) setBrowseSidebarOverride('closed')
-  }
-
-  const browseDisplayConversations = useMemo<BrowseConversationRow[]>(() => {
-    const activeId = selectedAgent?.id || selectedAgentId || initialChatAgentId
-    const activeName = selectedAgent?.exactName || initialChatAgentName
-    if (!activeId || browseConversations.some(row => row.id === activeId || (activeName && row.name === activeName))) {
-      return browseConversations
-    }
-    return [{ id: activeId, name: activeName || activeId }, ...browseConversations]
-  }, [browseConversations, initialChatAgentId, initialChatAgentName, selectedAgent?.exactName, selectedAgent?.id, selectedAgentId])
-
-  const toggleBrowseSidebar = () => {
-    setBrowseSidebarOverride(curr => {
-      const openNow = isWideBrowseViewport ? curr !== 'closed' : curr === 'open'
-      return openNow ? 'closed' : 'open'
+  const indexChatPanelShapeId = initialMessageLink?.status === 'ready'
+    ? `shape:standalone-chat:index:message:${initialMessageLink.homeMessage}`
+    : 'shape:standalone-chat:index'
+  const activeConvAgentId = selectedAgent?.id || selectedAgentId || initialChatAgentId || null
+  const currentConvPresentation = useSyncExternalStore(
+    subscribeChatPresentation,
+    () => resolveChatPresentation({
+      surface: 'index',
+      trialEnabled: conversationalTrial,
+      agentId: activeConvAgentId,
+      panelKey: indexChatPanelShapeId,
+    }),
+  )
+  const switchIndexChatPresentation = (next: ChatPresentation) => {
+    setChatPresentationOverride({
+      presentation: next,
+      agentId: activeConvAgentId,
+      panelKey: indexChatPanelShapeId,
     })
   }
 
@@ -2595,6 +2471,53 @@ function DocumentPicker({
         // contrast come from the same `.doc-panel-open` rules, and PrefsTab's
         // content (a `.doc-panel-content`) is at full strength only inside it.
         <aside ref={settingsDrawerRef} className="doc-panel doc-panel-open index-settings-drawer" aria-label="Settings">
+          {conversationalTrial && (
+            <div className="conv-settings-chat-section" role="region" aria-label="This chat">
+              <div className="conv-settings-chat-row">
+                <span className="conv-settings-chat-label">This chat</span>
+                <div className="conv-segmented" role="group" aria-label="Chat view">
+                  <button
+                    type="button"
+                    className={currentConvPresentation === 'conversational' ? 'is-active' : ''}
+                    aria-pressed={currentConvPresentation === 'conversational'}
+                    onClick={() => switchIndexChatPresentation('conversational')}
+                  >
+                    Conversational
+                  </button>
+                  <button
+                    type="button"
+                    className={currentConvPresentation === 'working' ? 'is-active' : ''}
+                    aria-pressed={currentConvPresentation === 'working'}
+                    onClick={() => switchIndexChatPresentation('working')}
+                  >
+                    Working
+                  </button>
+                </div>
+              </div>
+              <div className="conv-settings-chat-actions">
+                <button
+                  type="button"
+                  className="conv-settings-action-btn"
+                  onClick={() => {
+                    setSettingsOpen(false)
+                    window.dispatchEvent(new CustomEvent('tlda:conv-open-move'))
+                  }}
+                >
+                  Move to project…
+                </button>
+                <button
+                  type="button"
+                  className="conv-settings-action-btn conv-settings-action-subtle"
+                  onClick={() => {
+                    setSettingsOpen(false)
+                    exitConversationalTrial()
+                  }}
+                >
+                  Standard index
+                </button>
+              </div>
+            </div>
+          )}
           <div className="search-input-wrap">
             <input
               type="search"
@@ -2614,134 +2537,32 @@ function DocumentPicker({
       {conversationalTrial ? (
         <>
           <section
-            className={`conv-index-stage${dockedSidebarOpen ? ' conv-index-stage--browse' : ''}`}
-            data-conv-layout={dockedSidebarOpen ? 'browse' : 'single'}
+            className="conv-index-stage"
+            data-conv-layout="single"
             aria-label="Index conversation"
           >
-            <ConversationalBrowseSidebar
-              open={browseSidebarOpen}
-              overlayMode={!isWideBrowseViewport}
-              conversations={browseDisplayConversations}
-              activeAgentId={selectedAgent?.id || selectedAgentId || initialChatAgentId}
-              activeAgentName={selectedAgent?.exactName || initialChatAgentName}
-              searchQuery={convSearch}
-              projectHits={convSearchResults.map(item => ({ kind: item.kind, key: item.key, title: item.title }))}
-              isCreatingChat={browseCreatingChat}
-              newChatError={browseNewChatError}
-              onSearchChange={setConvSearch}
-              onSelectAgent={row => handleSelectConversationalAgent(row)}
-              onOpenProjectHit={hit => {
-                const full = convSearchResults.find(item => item.kind === hit.kind && item.key === hit.key)
-                if (full) openConvSearchItem(full)
-              }}
-              onNewChat={() => void handleBrowseNewChat()}
-              onJumpToProjects={jumpToProjects}
-              onCollapse={() => setBrowseSidebarOverride('closed')}
-            />
-            <div className="conv-browse-main">
-              {!dockedSidebarOpen && (
-                <div ref={convSearchWrapRef} className="conv-index-search-shell">
-                  <div className="conv-index-search-bar">
-                    <svg className="conv-index-search-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-                      <circle cx="7" cy="7" r="4.5" />
-                      <path d="M10.5 10.5L14 14" />
-                    </svg>
-                    <input
-                      type="search"
-                      className="conv-index-search-input"
-                      placeholder="Jump to a project…"
-                      aria-label="Jump to a project"
-                      value={convSearch}
-                      onFocus={() => setConvSearchOpen(true)}
-                      onChange={e => { setConvSearch(e.target.value); setConvSearchOpen(true) }}
-                      onKeyDown={e => {
-                        if (e.key === 'Escape') {
-                          setConvSearchOpen(false)
-                          ;(e.currentTarget as HTMLInputElement).blur()
-                        } else if (e.key === 'Enter' && convSearchResults.length > 0) {
-                          e.preventDefault()
-                          openConvSearchItem(convSearchResults[0])
-                        }
-                      }}
-                    />
-                    {convSearch && (
-                      <button
-                        type="button"
-                        className="conv-index-search-clear"
-                        aria-label="Clear search"
-                        onClick={() => { setConvSearch(''); setConvSearchOpen(false) }}
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </div>
-                  {convSearchOpen && convSearch.trim() && (
-                    <div className="conv-index-search-dropdown" role="listbox" aria-label="Matching projects">
-                      {convSearchResults.length > 0 ? convSearchResults.map(item => (
-                        <button
-                          key={`${item.kind}:${item.key}`}
-                          type="button"
-                          role="option"
-                          className="conv-index-search-result"
-                          onClick={() => openConvSearchItem(item)}
-                        >
-                          <span>{item.title}</span>
-                          <span className="conv-index-search-result-slug">
-                            {item.kind === 'book' ? 'Book' : item.key}
-                          </span>
-                        </button>
-                      )) : (
-                        <div className="conv-index-search-empty">
-                          <span>No open project matches “{convSearch.trim()}”</span>
-                          <button
-                            type="button"
-                            className="conv-text-btn"
-                            onClick={() => {
-                              setSearch(convSearch.trim())
-                              setConvSearchOpen(false)
-                              jumpToProjects()
-                            }}
-                          >
-                            Search all ↓
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-              {initialMessageLink?.status === 'error' && (
-                <div className="project-index-books-error" role="alert">
-                  <span className="picker-error-hint">Could not open message {initialMessageLink.ref}: {initialMessageLink.error}</span>
-                </div>
-              )}
-              <div className="conv-index-chat-slot">
-                <IndexChatPanel
-                  filter={chromeChatFilter}
-                  trafficMode={messageLinkActive && !selectedAgentFilter ? 'normal' : defaultIndexTrafficMode}
-                  homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}
-                  projects={moveProjectChoices}
-                  browseSidebarOpen={dockedSidebarOpen}
-                  onToggleBrowseSidebar={toggleBrowseSidebar}
-                  onJumpToProjects={jumpToProjects}
-                  onExitTrial={exitConversationalTrial}
-                  onSelectConversationalAgent={handleSelectConversationalAgent}
-                  onFilterCommit={filter => setChromeChatOverride(current => (
-                    JSON.stringify(filter) === JSON.stringify(chromeChatFilter)
-                      ? current
-                      : { agentName: selectedAgentName, filter }
-                  ))}
-                />
+            {initialMessageLink?.status === 'error' && (
+              <div className="project-index-books-error" role="alert">
+                <span className="picker-error-hint">Could not open message {initialMessageLink.ref}: {initialMessageLink.error}</span>
               </div>
+            )}
+            <div className="conv-index-chat-slot">
+              <IndexChatPanel
+                filter={chromeChatFilter}
+                trafficMode={messageLinkActive && !selectedAgentFilter ? 'normal' : defaultIndexTrafficMode}
+                homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}
+                projects={moveProjectChoices}
+                onExitTrial={exitConversationalTrial}
+                onSelectConversationalAgent={handleSelectConversationalAgent}
+                onFilterCommit={filter => setChromeChatOverride(current => (
+                  JSON.stringify(filter) === JSON.stringify(chromeChatFilter)
+                    ? current
+                    : { agentName: selectedAgentName, filter }
+                ))}
+              />
             </div>
           </section>
-          <section id="index-projects-below" ref={belowFoldRef} className="conv-index-below-fold" aria-label="Projects and fleet">
-            <div className="conv-below-fold-header">
-              <span className="conv-below-fold-title">Projects &amp; Fleet</span>
-              <button type="button" className="conv-back-up-btn" onClick={scrollBackToChat}>
-                ↑ Back to chat
-              </button>
-            </div>
+          <section id="index-projects-below" ref={belowFoldRef} className="conv-index-below-fold" aria-label="Projects">
             {indexProjectsContent}
           </section>
         </>
