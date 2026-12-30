@@ -948,8 +948,17 @@ function centerDocumentOnHtmlSourceLine(
     if (followedSlide) followedSlide.current = key
     target?.postMessage({ type: 'tlda-slide-goto', indexh, indexv }, '*')
   }
+  const shapeX = boundsValue(bounds, 'x')
+  const shapeW = boundsValue(bounds, 'w')
+  const vpMinX = -camera.x
+  const vpMaxX = vpMinX + viewportW / (camera.z || 1)
+  const offscreenX = shapeW > 0 && (shapeX + shapeW <= vpMinX || shapeX >= vpMaxX)
   const nextCamera = {
-    x: horizontalDeck ? -positioned.canvasX + viewportW / (2 * camera.z) : camera.x,
+    x: horizontalDeck
+      ? -positioned.canvasX + viewportW / (2 * camera.z)
+      : offscreenX
+        ? -(shapeX + shapeW / 2) + viewportW / (2 * camera.z)
+        : camera.x,
     y: deck && positioned.slide
       ? -positioned.slide.canvasTop + 40 / camera.z
       : -positioned.canvasY + viewportH / (2 * camera.z),
@@ -1155,9 +1164,48 @@ export async function jumpCanvasToSourceLine(
     followedSlide: options.followedSlide,
     recordDeparture: options.recordDeparture,
   })
-  if (!hit && options.lookup === undefined && projectName) {
+  if (!hit && options.lookup === undefined) {
     const shapes = mainEditor.getCurrentPageShapes?.() || []
-    if (shapes.some(shape => shape?.type === 'svg-page')) {
+    const unmountedHtml = htmlShapeForSourceFile(shapes, file, preferredShapeId)
+    if (unmountedHtml && !htmlIframeElements.get(unmountedHtml.id)?.contentDocument && !mainEditor.getCameraOptions?.().isLocked) {
+      // Off-screen html-page columns have no mounted iframe until panned into
+      // view. Bring the column onscreen (recording Back once), wait briefly for
+      // its iframe to mount, then refine to the exact source line.
+      const bounds = mainEditor.getShapePageBounds?.(unmountedHtml.id)
+      const bx = boundsValue(bounds, 'x')
+      const by = boundsValue(bounds, 'y')
+      const bw = boundsValue(bounds, 'w')
+      if (bw > 0) {
+        const camera = mainEditor.getCamera?.() || { x: 0, y: 0, z: 1 }
+        const viewport = mainEditor.getViewportScreenBounds?.()
+        const viewportW = Number(viewport?.w ?? viewport?.width ?? window.innerWidth)
+        const targetCamera = {
+          x: -(bx + bw / 2) + viewportW / (2 * (camera.z || 1)),
+          y: -by + 40 / (camera.z || 1),
+          z: camera.z,
+        }
+        if (options.recordDeparture) {
+          const canvasEditor = mainEditor as unknown as Editor
+          recordPlaceDeparture(canvasEditor)
+          beginJump(canvasEditor).setCamera(targetCamera, { animation: { duration: 0 } })
+        } else {
+          mainEditor.setCamera?.(targetCamera, { animation: { duration: 0 } })
+        }
+        const deadline = Date.now() + 3000
+        while (Date.now() < deadline) {
+          const doc = htmlIframeElements.get(unmountedHtml.id)?.contentDocument
+          if (doc?.readyState === 'complete' && doc.body) break
+          await new Promise(resolve => window.setTimeout(resolve, 100))
+        }
+        hit = jumpCanvasToSourceLineWithLookup(mainEditor, file, line, {
+          lookup: null,
+          preferredShapeId: unmountedHtml.id,
+          direction: options.direction,
+          followedSlide: options.followedSlide,
+          recordDeparture: false,
+        })
+      }
+    } else if (projectName && shapes.some(shape => shape?.type === 'svg-page')) {
       const lookup = await loadLookup(projectName)
       if (lookup) {
         hit = jumpCanvasToSourceLineWithLookup(mainEditor, file, line, {
