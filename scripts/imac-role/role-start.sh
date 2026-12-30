@@ -490,4 +490,22 @@ if owns_listener testing; then
   fi
   case "$TUNNEL_STATE" in *off*) echo "role-start: ${TUNNEL_STATE}" >&2 ;; esac
 fi
-echo "role-start: this root's loops ($ROLE_LISTENERS) are running, $BROKER_STATE${VOICE_STATE:+, $VOICE_STATE}${TUNNEL_STATE:+, $TUNNEL_STATE}; publish with role-serve.sh, check with role-status.sh"
+# The public door for claude.ai chats (docs/hosted-events.md). Loopback only:
+# this publishes nothing. On only when imac.env sets IMAC_FRONT_DOOR_PORT and
+# the chat login credential is installed; the token is read from its file, so it
+# is on no command line and in no other process.
+DOOR_STATE=""
+if owns_listener testing && [ -n "${IMAC_FRONT_DOOR_PORT:-}" ]; then
+  DOOR_TOKEN="$ROLE/config/secrets/TLDA_CHAT_LOGIN_TOKEN"
+  case "$IMAC_FRONT_DOOR_PORT" in
+    *[!0-9]*) DOOR_STATE="front door off (IMAC_FRONT_DOOR_PORT is not a port number)" ;;
+    *) if [ ! -f "$DOOR_TOKEN" ] || [ -L "$DOOR_TOKEN" ]; then
+        DOOR_STATE="front door off (no $DOOR_TOKEN)"
+      else
+        launch front-door "hosted-front-door.mjs" "exec env -i PATH=\"\$PATH\" FRONT_DOOR_PORT='$IMAC_FRONT_DOOR_PORT' FRONT_DOOR_TOKEN_FILE='$DOOR_TOKEN' FRONT_DOOR_UPSTREAM=http://127.0.0.1:5176 node '$CHECKOUT/scripts/hosted-front-door.mjs'" "$IMAC_FRONT_DOOR_PORT"
+        DOOR_STATE="front door running on 127.0.0.1:$IMAC_FRONT_DOOR_PORT"
+      fi ;;
+  esac
+  case "$DOOR_STATE" in *off*) echo "role-start: ${DOOR_STATE}" >&2 ;; esac
+fi
+echo "role-start: this root's loops ($ROLE_LISTENERS) are running, $BROKER_STATE${VOICE_STATE:+, $VOICE_STATE}${TUNNEL_STATE:+, $TUNNEL_STATE}${DOOR_STATE:+, $DOOR_STATE}; publish with role-serve.sh, check with role-status.sh"

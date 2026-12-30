@@ -1,4 +1,4 @@
-// Two chats against the real unified server: each logs in as its own agent, one
+// Two chats through the public front door to the real unified server: each logs in as its own agent, one
 // messages the other through ordinary fleet chat, and both survive a restart.
 import './test-support/wire-env.mjs'
 import assert from 'node:assert/strict'
@@ -13,6 +13,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { waitForSandboxServer, watchSpawnedChild } from '../../cli/lib/dev-worktree.mjs'
 import { spawnDetachedServer } from '../../cli/lib/server-start.mjs'
+import { createFrontDoor } from '../../scripts/hosted-front-door.mjs'
 
 const sleep = ms => new Promise(done => setTimeout(done, ms))
 const repo = fileURLToPath(new URL('../..', import.meta.url))
@@ -29,6 +30,10 @@ test('chats log in, message each other and resume on the real server', { timeout
     bindings: [{ recipientId: connector, hostedThreadId: 'claude-ai', tokenEnv: 'TLDA_CHAT_LOGIN_TOKEN', initializeClient: true, chatLogin: {}, fleetRead: true, fleetChat: { mode: 'local' } }] } }))
   writeFileSync(join(configDir, 'daemon.yaml'), `environments:\n  default: chat-login-test\n  values:\n    chat-login-test:\n      database: ${base}\n      store: ${base}\n      licenseKey: ""\n      runtimeRoot: ${JSON.stringify(resolve(repo))}\nterminalInputAllowed: false\n`)
 
+  const door = createFrontDoor({ token, upstream: base, log: () => {} })
+  await new Promise(done => door.listen(0, '127.0.0.1', done))
+  t.after(() => { door.closeAllConnections(); door.close() })
+  const publicUrl = `http://127.0.0.1:${door.address().port}/mcp/hosted`
   const logPath = join(state, 'server.log')
   let running = null
   // The detached child is unref'd, so its exit event alone would not hold this
@@ -45,7 +50,7 @@ test('chats log in, message each other and resume on the real server', { timeout
       onSpawn: child => { running = child; startup = watchSpawnedChild(child) } })
     await waitForSandboxServer(startup, base, logPath, { timeoutMs: 30000 })
     const client = new Client({ name: 'claude-ai', version: '1' })
-    await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp/hosted'), { requestInit: { headers: { authorization: 'Bearer ' + token } } }))
+    await client.connect(new StreamableHTTPClientTransport(new URL(publicUrl), { requestInit: { headers: { authorization: 'Bearer ' + token } } }))
     return async (name, args) => {
       const result = await client.callTool({ name, arguments: args })
       assert.equal(result.isError, false, JSON.stringify(result.content))
