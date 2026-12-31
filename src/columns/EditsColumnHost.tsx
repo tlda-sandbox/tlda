@@ -971,8 +971,11 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   const [showStale, setShowStale] = useState(false)
   const fresh = useMemo(() => (slots ?? []).filter(slot => !slot.stale || slot.slot_id === openId), [slots, openId])
   const staleSlots = useMemo(() => (slots ?? []).filter(slot => slot.stale && slot.slot_id !== openId), [slots, openId])
-  const ordered = useMemo(() => stackRows((located ? fresh : []).map(slot => ({ id: slot.slot_id, slot, anchor: places.get(slot.slot_id)?.anchor })), heights, SLOT_GAP, slotStartTop),
-    [located, fresh, places, heights, slotStartTop])
+  // An edit that arrives while the column is open waits too, until its place is
+  // known. When the places can't be read, all of them are shown regardless.
+  const placed = useMemo(() => fresh.filter(slot => htmlDoc || loadError || slot.slot_id in placements), [fresh, htmlDoc, loadError, placements])
+  const ordered = useMemo(() => stackRows((located ? placed : []).map(slot => ({ id: slot.slot_id, slot, anchor: places.get(slot.slot_id)?.anchor })), heights, SLOT_GAP, slotStartTop),
+    [located, placed, places, heights, slotStartTop])
 
   // Clear stale navigation focus if its slot disappears after a rebuild/edit.
   useEffect(() => {
