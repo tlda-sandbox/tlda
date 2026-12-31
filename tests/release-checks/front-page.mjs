@@ -5,6 +5,7 @@ import * as doesWhatYouAsk from './chat-does-what-you-ask.mjs'
 import * as holdsStill from './chat-holds-still.mjs'
 import * as staysAtTheEnd from './chat-stays-at-the-end.mjs'
 import * as dictation from './dictation.mjs'
+import * as doubleTapZoom from './double-tap-zoom.mjs'
 import { Reader } from './reader.mjs'
 import * as settingsStayPut from './settings-stay-put.mjs'
 
@@ -29,6 +30,7 @@ export async function prepare(options) {
 const skip = ['pointing a chat at someone else', 'a name dropped on a chat', 'you switch to another chat', 'another device', 'new chats start']
 
 export async function run(options) {
+  await doubleTapZoom.run(options)
   for (const check of [doesWhatYouAsk, staysAtTheEnd, holdsStill, dictation, settingsStayPut]) await check.run({ ...options, place: 'the front page', skip })
   if (options.screen === 'laptop') await scrolling(options)
   if (options.screen === 'iphone') await textFieldsKeepUnzoomedFloorOnIphone(options)

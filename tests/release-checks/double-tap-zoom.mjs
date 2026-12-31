@@ -1,0 +1,51 @@
+// Two quick taps on the front page's controls must both work, and the second
+// must not reach iOS as a double tap, which zooms the page. The test browser
+// doesn't zoom, so this reads what stops the zoom: the second touchend canceled.
+import { Reader } from './reader.mjs'
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const name = 'two quick taps on a phone both work and cannot zoom the front page'
+
+export async function run({ browser, browserOrigin: origin, project, screen, report, only = '' }) {
+  if (screen !== 'iphone' || !name.includes(only)) return
+  const reader = await Reader.open({ browser, origin, project, screen, seat: 'double-tap', mode: 'normal', place: 'the front page' })
+  const { page } = reader, outcome = { name, places: [] }
+  try {
+    await page.waitForSelector('.index-settings-btn')
+    await page.evaluate(() => {
+      window.__taps = []; window.__clicks = 0
+      // Added after the page's own listener on this element, so it runs after it.
+      document.querySelector('.PickerScreen').addEventListener('touchend', event => window.__taps.push(event.defaultPrevented))
+      document.addEventListener('click', () => { window.__clicks++ }, true)
+    })
+    const tapTwice = async (selector, gap) => {
+      const box = await page.locator(selector).first().boundingBox()
+      const x = box.x + box.width / 2, y = box.y + box.height / 2
+      await page.evaluate(() => { window.__taps = []; window.__clicks = 0 })
+      await page.touchscreen.tap(x, y); await sleep(gap); await page.touchscreen.tap(x, y); await sleep(250)
+      return page.evaluate(() => ({ taps: window.__taps, clicks: window.__clicks }))
+    }
+    const expect = async (where, selector) => {
+      const problems = []
+      const quick = await tapTwice(selector, 150)
+      if (quick.taps.length !== 2 || quick.taps[0] || !quick.taps[1]) problems.push(`quick taps: canceled=${JSON.stringify(quick.taps)}, expected [false,true]`)
+      if (quick.clicks !== 2) problems.push(`quick taps: ${quick.clicks} clicks, expected 2`)
+      await sleep(900)
+      const slow = await tapTwice(selector, 1000)
+      if (slow.taps.length !== 2 || slow.taps.some(Boolean)) problems.push(`slow taps: canceled=${JSON.stringify(slow.taps)}, expected [false,false]`)
+      if (slow.clicks !== 2) problems.push(`slow taps: ${slow.clicks} clicks, expected 2`)
+      outcome.places.push({ where, problems, ok: !problems.length })
+      await sleep(900)
+    }
+    await expect('Settings, in Working', '.index-settings-btn')
+    await page.touchscreen.tap(...await page.locator('.index-settings-btn').boundingBox().then(b => [b.x + b.width / 2, b.y + b.height / 2]))
+    await page.locator('.conv-segmented button', { hasText: 'Conversational' }).click()
+    await page.waitForSelector('.conv-picker-trigger'); await page.click('.index-settings-btn'); await sleep(900)
+    await expect('the conversation list, in Conversational', '.conv-picker-trigger')
+    await expect('the add button beside the draft, in Conversational', '.conv-add-btn')
+  } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
+  outcome.ok = !outcome.error && outcome.places.length === 3 && outcome.places.every(place => place.ok)
+  if (!outcome.ok) await report.evidence(name, reader, null)
+  report.step(outcome)
+  await reader.close()
+}

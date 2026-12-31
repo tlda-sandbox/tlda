@@ -15,6 +15,7 @@ import { WorkshopEffectsContext } from './workshopEffects'
 import { buildFailureReason, emptyDocumentNotice } from './documentBuildNotice'
 import ClearCacheButton from './ClearCacheButton'
 import { log } from './logger'
+import { guardDoubleTapZoom } from './double-tap-zoom-guard'
 import { watchViewportScale } from './index-viewport-scale'
 import { SHAPE_RENDER_ERROR_EVENT, dispatchBuildFailureReport, errorFromShapeRenderEvent, isBuildFailureReport } from './shape-error-surface'
 import { BookViewer } from './BookViewer'
@@ -1283,6 +1284,7 @@ function DocumentPicker({
   const settingsButtonRef = useRef<HTMLButtonElement>(null)
   // Whether the page itself is zoomed: see src/index-viewport-scale.ts.
   useEffect(() => watchViewportScale(window.visualViewport, (msg, reading) => log.metric('index-viewport', msg, reading)), [])
+  useEffect(() => pickerRootRef.current ? guardDoubleTapZoom(pickerRootRef.current) : undefined, [])
   useEffect(() => {
     if (!settingsOpen) return
     const onPointerDown = (e: PointerEvent) => {
