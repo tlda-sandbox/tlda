@@ -12,22 +12,22 @@ import {
   classroomAttachmentLinked,
   classroomLinkedAttachmentMessage,
   classroomLinkedPaths,
-} from './classroom-library-links.mjs'
+} from '../../packages/tlda-notebook/src/core/library-links.mjs'
 import {
   defaultClassroomChunkInfo,
   extractClassroomPreambleSetup,
   prepareClassroomQmdDraft,
   readClassroomQmdAnswerIds,
   stripClassroomAnswerPlaceholders,
-} from './classroom-qmd-chunks.mjs'
+} from '../../packages/tlda-notebook/src/core/qmd-chunks.mjs'
 import {
   initClassroomDraftRepo,
   listClassroomDraftFiles,
   readClassroomDraftSource,
   saveClassroomDraftSource,
 } from './classroom-draft-source.mjs'
-import { CLASSROOM_TABLE_LIMIT } from './classroom-result-table.mjs'
-import { validateCropMeta, validateSafeSvgMarkup } from './classroom-crop.mjs'
+import { CLASSROOM_TABLE_LIMIT } from '../../packages/tlda-notebook/src/core/result-table.mjs'
+import { validateCropMeta, validateSafeSvgMarkup } from '../../packages/tlda-notebook/src/core/crop.mjs'
 import { FIRST_PARTY_CLASSROOM_COOKIE, setClassroomCookie } from './classroom-reader-session.mjs'
 
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024

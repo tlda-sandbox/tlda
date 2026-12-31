@@ -1,0 +1,5 @@
+project:
+  title: "Standalone TLDA Notebook Example"
+
+format:
+  tlda-notebook-html: default

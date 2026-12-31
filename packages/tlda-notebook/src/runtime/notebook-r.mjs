@@ -1,13 +1,14 @@
-import { imageBitmapToDataUrl, mountSharedPackageImage, WEBR_CDN_BASE_URL } from '../../deckRSession'
-import { classroomTableMarkdown } from '../../../server/lib/classroom-result-table.mjs'
+import { imageBitmapToDataUrl, mountSharedPackageImage, WEBR_CDN_BASE_URL } from './webr-helpers.mjs'
+import { classroomTableMarkdown } from '../core/result-table.mjs'
+import { isNotebookResource } from '../core/standalone-notebook.mjs'
 import {
   explicitParallelPlan,
   explicitSequentialPlan,
   needsFurrrPackage,
   needsFutureParallel,
   TLDA_WEBR_FUTURE_BACKEND_R,
-} from '../../../server/lib/classroom-webr-parallel.mjs'
-import { ClassroomWebRWorkerPool, mountResourcesInWebR } from './classroom-webr-workers'
+} from '../core/webr-parallel.mjs'
+import { NotebookWebRWorkerPool, mountResourcesInWebR } from './webr-workers.mjs'
 
 const captureTables = `local({
   tables <- list()
@@ -72,13 +73,37 @@ async function resultTable(table) {
   return classroomTableMarkdown({ headings, rows, numeric, dimensions })
 }
 
-export function classroomNotebookR(setupByQuestion, {
+function rQuote(value) {
+  return JSON.stringify(String(value ?? ''))
+}
+
+function buildSavedProvenanceR(provenanceMap) {
+  const entries = Object.entries(provenanceMap || {})
+  if (!entries.length) {
+    return 'options(tlda.saved_outputs = list())'
+  }
+  const items = entries.map(([id, info]) => {
+    const files = Array.isArray(info?.dataFiles) && info.dataFiles.length
+      ? `c(${info.dataFiles.map(rQuote).join(', ')})`
+      : 'character(0)'
+    const stale = info?.stale ? 'TRUE' : 'FALSE'
+    const restored = info?.restored ? 'TRUE' : 'FALSE'
+    const status = rQuote(info?.status || (info?.restored ? (info?.stale ? 'stale' : 'fresh') : 'cleared'))
+    const engine = rQuote(info?.engine || 'unknown')
+    const provenance = rQuote(info?.provenance || '')
+    return `${rQuote(id)} = list(id = ${rQuote(id)}, engine = ${engine}, status = ${status}, stale = ${stale}, restored = ${restored}, provenance = ${provenance}, data_files = ${files})`
+  })
+  return `options(tlda.saved_outputs = list(${items.join(', ')}))`
+}
+
+export function createNotebookR(setupByQuestion, {
   showTables = true,
   isPhone = false,
   getPreamble = () => [],
   getSharedImage = () => null,
   standalone = false,
   getResources = () => [],
+  getSavedDataState = () => ({ files: [], provenance: {} }),
   onWorkerChange = null,
 } = {}) {
   let session
@@ -87,10 +112,14 @@ export function classroomNotebookR(setupByQuestion, {
   let hasCairo = null
   let futureBackendRegistered = false
   let defaultParallelActivated = false
+  let sessionInitCount = 0
+  let runCount = 0
   const installedPackages = new Set()
   const initialized = new Set()
+  const mountedSavedFiles = new Set()
+  let lastProvenanceR = ''
 
-  const workerPool = new ClassroomWebRWorkerPool({
+  const workerPool = new NotebookWebRWorkerPool({
     baseUrl: WEBR_CDN_BASE_URL,
     isPhone,
     getResources,
@@ -138,6 +167,7 @@ export function classroomNotebookR(setupByQuestion, {
   }
 
   async function getSession() {
+    sessionInitCount += 1
     const hasWebRData = Boolean(document.querySelector('script[type="webr-data"]'))
     const hasLiveRuntime = Boolean(document.querySelector('script[src$="/live-runtime.js"]'))
     const module = window._ojs?.ojsConnector?.mainModule
@@ -146,9 +176,6 @@ export function classroomNotebookR(setupByQuestion, {
         const prelude = await module.value('webROjs')
         return prelude.ensureWebR()
       } catch (error) {
-        // A book built with the Quarto Live extension can ship `live-runtime.js`
-        // on `{r}`-only pages that have no `webr-data` block; only fall back to
-        // standalone WebR when `webROjs` is genuinely absent.
         if (error?.message !== 'webROjs is not defined' || hasWebRData) throw error
       }
     } else if (hasWebRData || (hasLiveRuntime && document.querySelector('script[type^="webr-"][type$="-contents"]'))) {
@@ -166,8 +193,47 @@ export function classroomNotebookR(setupByQuestion, {
     }
   }
 
+  function extractInlineDataRefs(source) {
+    const refs = []
+    const text = String(source || '')
+    for (const m of text.matchAll(/["']([^"'\r\n]+?\.(?:csv|tsv|json|rds|rdata|wav|txt))["']/gi)) {
+      const clean = m[1].replace(/^\.\//, '')
+      if (isNotebookResource(clean) && !mountedSavedFiles.has(clean)) refs.push(clean)
+    }
+    return refs
+  }
+
+  async function syncSavedOutputsToWebR(webR, extraSource = '') {
+    const savedState = (await getSavedDataState?.()) || { files: [], provenance: {} }
+    const savedFiles = Array.isArray(savedState.files) ? savedState.files : []
+    const inlineRefs = extractInlineDataRefs(extraSource)
+    const toMount = [...savedFiles, ...inlineRefs].filter(item => {
+      const key = typeof item === 'string' ? item : item?.path
+      return key && !mountedSavedFiles.has(key)
+    })
+    if (toMount.length) {
+      const fetched = await workerPool.fetchResources(toMount)
+      await mountResourcesInWebR(webR, fetched)
+      for (const [relPath] of fetched) mountedSavedFiles.add(relPath)
+    }
+    const provenanceR = buildSavedProvenanceR(savedState.provenance)
+    if (provenanceR !== lastProvenanceR) {
+      await webR.evalRVoid(provenanceR).catch(() => {})
+      lastProvenanceR = provenanceR
+    }
+  }
+
   return {
     workerPool,
+    stats() {
+      return {
+        initialized: Boolean(activeWebR),
+        sessionInitCount,
+        runCount,
+        workerStarts: workerPool.workerStarts,
+        activeWorkers: workerPool.workers.length,
+      }
+    },
     canInterrupt() {
       return Boolean(globalThis.crossOriginIsolated && typeof SharedArrayBuffer === 'function')
     },
@@ -179,6 +245,7 @@ export function classroomNotebookR(setupByQuestion, {
       workerPool.close()
     },
     async run(question, source, audio) {
+      runCount += 1
       session ??= getSession().catch(error => {
         session = undefined
         throw error
@@ -194,6 +261,7 @@ export function classroomNotebookR(setupByQuestion, {
           await mountSharedPackageImage(webR, runtime?.src, image, true)
         }
         await mountResourcesInWebR(webR, await workerPool.fetchResources())
+        await syncSavedOutputsToWebR(webR, source)
         for (const chunk of getPreamble()) {
           if (!chunk?.trim()) continue
           try {
@@ -204,6 +272,8 @@ export function classroomNotebookR(setupByQuestion, {
           }
         }
         preambleInitialized = true
+      } else {
+        await syncSavedOutputsToWebR(webR, source)
       }
 
       const setup = setupByQuestion.get(question)
@@ -280,3 +350,5 @@ export function classroomNotebookR(setupByQuestion, {
     },
   }
 }
+
+export const classroomNotebookR = createNotebookR

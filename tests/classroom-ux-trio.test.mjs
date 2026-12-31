@@ -80,7 +80,7 @@ test('Homework notebook keeps the bottom-right + insert panel and hosts it in Cl
   const core = readFileSync(new URL('../src/classroom/notebook/notebook-core.js', import.meta.url), 'utf8')
   const app = readFileSync(new URL('../src/classroom/ClassroomApp.tsx', import.meta.url), 'utf8')
   const css = readFileSync(new URL('../src/classroom/ClassroomApp.css', import.meta.url), 'utf8')
-  const crop = readFileSync(new URL('../src/classroom/notebook/classroom-crop-modal.js', import.meta.url), 'utf8')
+  const crop = readFileSync(new URL('../packages/tlda-notebook/src/runtime/crop-modal.mjs', import.meta.url), 'utf8')
   // ClassroomApp provides the fixed viewport host and clears it on page navigation
   assert.match(app, /id="classroom-notebook-overlay-host"/)
   assert.match(app, /notebookOverlayHostRef\.current\?\.replaceChildren\(\)/)

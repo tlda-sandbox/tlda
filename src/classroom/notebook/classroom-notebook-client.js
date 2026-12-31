@@ -1,6 +1,6 @@
 import { discoverHomeworkQuestions, mountHomeworkNotebook } from './notebook-core'
-import { createTldaClassroomAdapter } from './tlda-classroom-adapter'
-import { createLocalStandaloneAdapter } from './local-standalone-adapter'
+import { createTldaClassroomAdapter } from '../../../packages/tlda-notebook/src/runtime/tlda-classroom-adapter.mjs'
+import { createLocalStandaloneAdapter } from '../../../packages/tlda-notebook/src/runtime/local-standalone-adapter.mjs'
 
 export {
   discoverHomeworkQuestions,
@@ -52,6 +52,7 @@ function bootstrapNotebook() {
       notice.append(text)
       firstAnchor.before(notice)
       const adapter = createLocalStandaloneAdapter({
+    editableScope: 'answers-only',
         notebookId: `instructor-preview:${assignmentId || location.pathname}`,
         documentTitle: document.title || '',
         questions,
@@ -66,6 +67,7 @@ function bootstrapNotebook() {
 
   // Standalone plain Quarto / GitHub Pages mode: no backend required.
   const adapter = createLocalStandaloneAdapter({
+    editableScope: 'answers-only',
     notebookId: scriptEl?.getAttribute('data-notebook-id') || '',
     qmdUrl: scriptEl?.getAttribute('data-qmd-url') || '',
     handoutUrl: scriptEl?.getAttribute('data-handout-url') || '',

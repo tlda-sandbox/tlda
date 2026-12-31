@@ -1,11 +1,11 @@
-import { WEBR_CDN_BASE_URL } from '../../deckRSession'
+import { WEBR_CDN_BASE_URL } from './webr-helpers.mjs'
 import {
   bytesToHex,
   computeWorkerLimit,
   DEFAULT_MAX_WEBR_WORKERS,
   hexToBytes,
   TLDA_WEBR_WORKER_INIT_R,
-} from '../../../server/lib/classroom-webr-parallel.mjs'
+} from '../core/webr-parallel.mjs'
 
 let cachedWebRClass = null
 
@@ -40,11 +40,10 @@ async function loadWebRConstructor(baseUrl) {
  * Pool of background WebR instances (each running in its own browser Web Worker
  * with its own WebAssembly heap and virtual filesystem).
  *
- * Driven from the persistent main R session via `webr::eval_js(..., await = TRUE)`
- * on `globalThis.__tldaWebrPool` so `furrr::future_map_*()` runs genuinely in
- * parallel across CPU cores while keeping the page responsive.
+ * Strictly lazy: zero workers are spawned until `ensureStarted()` is invoked by
+ * an R chunk using `future`/`furrr`.
  */
-export class ClassroomWebRWorkerPool {
+export class NotebookWebRWorkerPool {
   constructor({
     baseUrl = WEBR_CDN_BASE_URL,
     isPhone = false,
@@ -65,6 +64,7 @@ export class ClassroomWebRWorkerPool {
     this.queue = []
     this.nextId = 1
     this.completed = 0
+    this.workerStarts = 0
     this.generation = 0
     this.startingPromise = null
     this.mountedResources = new Map()
@@ -138,15 +138,22 @@ export class ClassroomWebRWorkerPool {
     return startTask
   }
 
-  async fetchResources() {
-    const list = await this.getResources() || []
+  async fetchResources(extraPaths = []) {
+    const baseList = await this.getResources() || []
+    const list = [...baseList, ...(Array.isArray(extraPaths) ? extraPaths : [])]
+    const seen = new Set()
     const entries = []
     for (const resource of list) {
+      if (!resource) continue
       if (resource.bytes instanceof Uint8Array) {
+        if (seen.has(resource.path)) continue
+        seen.add(resource.path)
         entries.push([resource.path, resource.bytes])
         continue
       }
-      const relPath = resource
+      const relPath = String(resource)
+      if (!relPath || seen.has(relPath)) continue
+      seen.add(relPath)
       if (this.mountedResources.has(relPath)) {
         entries.push([relPath, this.mountedResources.get(relPath)])
         continue
@@ -165,6 +172,7 @@ export class ClassroomWebRWorkerPool {
   }
 
   async bootWorker(w, WebR, resources, packages) {
+    this.workerStarts += 1
     w.webR = new WebR({ baseUrl: this.baseUrl })
     await w.webR.init()
     await mountResourcesInWebR(w.webR, resources)
@@ -177,7 +185,6 @@ export class ClassroomWebRWorkerPool {
     `)
   }
 
-  /** Queue a serialized future task (hex string) and return its integer ID immediately. */
   submitHex(hex) {
     if (!this.workers.length) throw new Error('No WebR workers are running.')
     const id = this.nextId++
@@ -326,6 +333,7 @@ export class ClassroomWebRWorkerPool {
       busy,
       queued,
       completed: this.completed,
+      workerStarts: this.workerStarts,
       maxWorkers: this.maxWorkers(),
     }
   }
@@ -334,3 +342,5 @@ export class ClassroomWebRWorkerPool {
     this.onChange?.(this.info(phase))
   }
 }
+
+export const ClassroomWebRWorkerPool = NotebookWebRWorkerPool

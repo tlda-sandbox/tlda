@@ -8,7 +8,7 @@ import {
   insertClassroomQmdContent,
   readClassroomQmdAnswer,
   replaceClassroomQmdAnswer,
-} from '../../../server/lib/classroom-qmd-chunks.mjs'
+} from '../../../packages/tlda-notebook/src/core/qmd-chunks.mjs'
 
 const fromDraft = Annotation.define()
 

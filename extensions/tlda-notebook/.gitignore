@@ -1,0 +1,5 @@
+_output/
+_site/
+.quarto/
+*_files/
+*.html

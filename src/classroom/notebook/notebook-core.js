@@ -6,26 +6,26 @@ import { defaultHighlightStyle, ensureSyntaxTree, syntaxHighlighting, syntaxTree
 import { vim } from '@replit/codemirror-vim'
 import MarkdownIt from 'markdown-it'
 import { renderMarkdownMathWith } from '../../renderMarkdownMath'
-import vimLogo from './vim-logo.png'
+import vimLogo from '../../../packages/tlda-notebook/src/runtime/assets/vim-logo.png'
 import { mountClassroomInlineQmdEditor, mountClassroomInsertPanel } from './classroom-inline-qmd-editor'
-import { classroomImageAttributes, classroomImageCssWidth } from '../../../server/lib/classroom-image-width.mjs'
-import { classroomAttachmentLinked, classroomLinkedAttachmentMessage } from '../../../server/lib/classroom-library-links.mjs'
-import { openClassroomRunCache } from './classroom-notebook-save'
-import { classroomNotebookR } from './classroom-notebook-r'
-import { CLASSROOM_TABLE_LIMIT } from '../../../server/lib/classroom-result-table.mjs'
+import { classroomImageAttributes, classroomImageCssWidth } from '../../../packages/tlda-notebook/src/core/image-width.mjs'
+import { classroomAttachmentLinked, classroomLinkedAttachmentMessage } from '../../../packages/tlda-notebook/src/core/library-links.mjs'
+import { openClassroomRunCache } from '../../../packages/tlda-notebook/src/runtime/server-draft.mjs'
+import { classroomNotebookR } from '../../../packages/tlda-notebook/src/runtime/notebook-r.mjs'
+import { CLASSROOM_TABLE_LIMIT } from '../../../packages/tlda-notebook/src/core/result-table.mjs'
 import {
   classroomRAnnotationMarkdown,
   classroomRPresentation,
   classroomRPreview,
   connectClassroomRNotes,
-} from './classroom-r-presentation'
+} from '../../../packages/tlda-notebook/src/runtime/r-presentation.mjs'
 import {
   classroomImageMarkdown,
   classroomPdfMarkdown,
   stripClassroomAnswerPlaceholders,
-} from '../../../server/lib/classroom-qmd-chunks.mjs'
-import { formatCropProvenance } from '../../../server/lib/classroom-crop.mjs'
-import { CROP_MODAL_STYLES, openClassroomCropModal } from './classroom-crop-modal'
+} from '../../../packages/tlda-notebook/src/core/qmd-chunks.mjs'
+import { formatCropProvenance } from '../../../packages/tlda-notebook/src/core/crop.mjs'
+import { CROP_MODAL_STYLES, openClassroomCropModal } from '../../../packages/tlda-notebook/src/runtime/crop-modal.mjs'
 
 function findGoverningExercise(template, questionId, root = document) {
   const exact = root.getElementById ? root.getElementById(questionId) : root.querySelector(`#${CSS.escape(questionId)}`)

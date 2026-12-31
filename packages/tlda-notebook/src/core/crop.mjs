@@ -3,7 +3,7 @@
 import {
   clipSvgMarkup,
   validateSafeSvgMarkup as validateSharedSafeSvgMarkup,
-} from '../../shared/library-capture.mjs'
+} from '../../../../shared/library-capture.mjs'
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/
 const ALLOWED_META_KEYS = new Set([
@@ -93,7 +93,7 @@ export function rotateCropRectCCW(rect) {
 }
 
 /**
- * Validate and normalize `meta` stored in `classroom_draft_library.meta_json`.
+ * Validate and normalize `meta` stored for library crop provenance.
  * Returns `{ ok: true, value }` or `{ ok: false, error }`.
  */
 export function validateCropMeta(meta) {

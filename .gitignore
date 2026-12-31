@@ -78,7 +78,7 @@ __pycache__/
 !public/**/*.png
 !public/**/*.jpg
 !docs/images/*.png
-!src/classroom/notebook/vim-logo.png
+!packages/tlda-notebook/src/runtime/assets/vim-logo.png
 console-errors.txt
 TODO*.md
 .dev-url
