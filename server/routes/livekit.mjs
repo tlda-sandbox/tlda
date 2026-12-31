@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { AccessToken } from 'livekit-server-sdk'
 import { requireRead } from '../lib/auth.mjs'
-import { classroomPrincipal } from './classroom-api.mjs'
+import { refuseStudents } from './call.mjs'
 
 const router = Router()
 
@@ -19,15 +19,6 @@ function cleanPart(value, fallback) {
 
 // One call for the whole tlda: people meet in it from any project, or the index.
 const CALL_ROOM = 'tlda-call'
-
-// The call belongs to the people who work here. A classroom student can reach
-// the same server, and is told so whichever page they ask from.
-function refuseStudents(req, res, next) {
-  const store = req.app.locals.classroomStore
-  const principal = store ? (req.app.locals.resolveClassroomPrincipal || classroomPrincipal)(req, store) : null
-  if (principal?.role === 'student') return res.status(403).json({ error: 'Calls are not open to classroom students' })
-  next()
-}
 
 router.get('/config', requireRead, (req, res) => {
   const cfg = livekitConfig()

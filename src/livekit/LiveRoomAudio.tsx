@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DisconnectReason, LocalAudioTrack, Room, RoomEvent, Track, TrackEvent } from 'livekit-client'
 import { getLiveSession, subscribeLiveSession, setLiveRuntime, leaveLiveSession, mayRejoinCall, rememberCall } from './liveSession'
-import { setCallMicState, subscribeVoiceInput } from '../voice.mjs'
+import { subscribeVoiceInput } from '../voice.mjs'
 import type {
   AudioCaptureOptions,
   LocalTrackPublication,
@@ -14,8 +14,10 @@ import type {
   TrackPublication,
 } from 'livekit-client'
 import { log } from '../logger'
-import { getDeviceId, getHumanId, getHumanName } from '../fleet/fleet-data.mjs'
+import { callIdentity, callName } from './callIdentity'
 import { useFleetIdentity } from '../fleet-data-adapter'
+import { enterCall, exitCall } from './callConnection'
+import { captureForTranscript, stopTranscriptCapture } from './callCapture'
 import { getLiveVideoTiles, removeLiveVideoTile, setLiveVideoTile } from './liveVideoRegistry'
 import {
   acquireMicStreamWithPolicy,
@@ -47,20 +49,11 @@ import {
 import './LiveRoomAudio.css'
 
 type Status = 'idle' | 'connecting' | 'connected' | 'error'
-type SpatialStatus = 'off' | 'enabled' | 'unsupported' | 'error'
 
 interface TokenResponse {
   url: string
   room: string
   token: string
-}
-
-interface SpatialPosition {
-  x: number
-  y: number
-  z: number
-  pan: number
-  angle: number
 }
 
 interface RemoteAudioTrackInfo {
@@ -70,20 +63,8 @@ interface RemoteAudioTrackInfo {
   sid?: string
   source?: string
   subscribedAtMs: number
-  participantMetadata?: string
-  publicationMetadata?: string
   track: RemoteAudioTrack
   element: HTMLMediaElement
-}
-
-interface SpatialTrackState {
-  key: string
-  identity: string
-  sid?: string
-  source?: string
-  mode: 'panner' | 'stereo'
-  position: SpatialPosition
-  cleanup: () => void
 }
 
 interface LiveKitMediaStreamTrackHolder {
@@ -95,24 +76,13 @@ interface LiveKitMediaStreamTrackHolder {
 const REJOIN_EVERY_MS = 2000
 const REMEMBER_EVERY_MS = 5000
 
-function participantIdentity() {
-  return [getHumanId() || 'anon', getDeviceId() || 'device']
-    .join('--')
-    .replace(/[^a-zA-Z0-9_-]+/g, '-')
-    .slice(0, 120)
-}
-
-function participantName() {
-  return getHumanName() || getHumanId() || 'viewer'
-}
-
 async function requestToken(): Promise<TokenResponse> {
   const resp = await fetch('/api/livekit/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      identity: participantIdentity(),
-      name: participantName(),
+      identity: callIdentity(),
+      name: callName(),
     }),
   })
   const body = await resp.json().catch(() => ({}))
@@ -128,67 +98,6 @@ function isRemoteVideo(track: RemoteTrack): track is RemoteVideoTrack {
   return track.kind === Track.Kind.Video
 }
 
-function hashString(value: string) {
-  let hash = 2166136261
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i)
-    hash = Math.imul(hash, 16777619)
-  }
-  return hash >>> 0
-}
-
-function numericMetadata(value: string | undefined, keys: string[]): number | undefined {
-  if (!value) return undefined
-  try {
-    const parsed = JSON.parse(value) as Record<string, unknown>
-    for (const key of keys) {
-      const raw = parsed[key]
-      if (typeof raw === 'number' && Number.isFinite(raw)) return raw
-      if (typeof raw === 'string') {
-        const num = Number(raw)
-        if (Number.isFinite(num)) return num
-      }
-    }
-  } catch {
-    return undefined
-  }
-}
-
-function spatialPositionForTrack(info: RemoteAudioTrackInfo, slot: number): SpatialPosition {
-  const angleFromMetadata =
-    numericMetadata(info.publicationMetadata, ['angle', 'spatialAngle', 'direction']) ??
-    numericMetadata(info.participantMetadata, ['angle', 'spatialAngle', 'direction'])
-  const xFromMetadata =
-    numericMetadata(info.publicationMetadata, ['x', 'spatialX']) ??
-    numericMetadata(info.participantMetadata, ['x', 'spatialX'])
-  const zFromMetadata =
-    numericMetadata(info.publicationMetadata, ['z', 'spatialZ']) ??
-    numericMetadata(info.participantMetadata, ['z', 'spatialZ'])
-
-  if (xFromMetadata != null || zFromMetadata != null) {
-    const x = xFromMetadata ?? 0
-    const z = zFromMetadata ?? -1
-    const angle = Math.atan2(z, x)
-    return {
-      x,
-      y: 0,
-      z,
-      pan: Math.max(-1, Math.min(1, x / Math.max(1, Math.hypot(x, z)))),
-      angle,
-    }
-  }
-
-  const seed = `${info.identity}:${info.sid || info.source || info.key}`
-  const base = angleFromMetadata != null ? angleFromMetadata * Math.PI / 180 : ((hashString(seed) + slot * 7919) % 360) * Math.PI / 180
-  return {
-    x: Number(Math.cos(base).toFixed(3)),
-    y: 0,
-    z: Number(Math.sin(base).toFixed(3)),
-    pan: Number(Math.max(-1, Math.min(1, Math.cos(base))).toFixed(3)),
-    angle: Number(base.toFixed(3)),
-  }
-}
-
 export function LiveRoomAudio() {
   // A page that is rejoining starts out connecting, so the controls never say
   // the person has left.
@@ -196,16 +105,10 @@ export function LiveRoomAudio() {
   const { id: humanId } = useFleetIdentity()
   const [micOn, setMicOn] = useState(false)
   const [cameraOn, setCameraOn] = useState(false)
-  const [participantCount, setParticipantCount] = useState(0)
-  const [spatialEnabled, setSpatialEnabled] = useState(false)
-  const [spatialStatus, setSpatialStatus] = useState<SpatialStatus>('off')
   const [error, setError] = useState<string | null>(null)
   const roomRef = useRef<Room | null>(null)
   const audioElsRef = useRef(new Map<string, HTMLMediaElement>())
   const audioTracksRef = useRef(new Map<string, RemoteAudioTrackInfo>())
-  const spatialAudioContextRef = useRef<AudioContext | null>(null)
-  const applySpatialToAllTracksRef = useRef<() => Promise<boolean>>(async () => false)
-  const spatialNodesRef = useRef(new Map<string, SpatialTrackState>())
   const disconnectSeqRef = useRef(0)
   const micOpSeqRef = useRef(0)
   const localAudioTrackRef = useRef<LocalAudioTrack | null>(null)
@@ -218,132 +121,6 @@ export function LiveRoomAudio() {
   const localVideoKeyRef = useRef<string | null>(null)
 
   const session = useSyncExternalStore(subscribeLiveSession, getLiveSession)
-
-  const refreshParticipants = useCallback(() => {
-    const room = roomRef.current
-    setParticipantCount(room ? room.remoteParticipants.size + 1 : 0)
-  }, [])
-
-  const cleanupSpatialTrack = useCallback((key: string, restoreElement = true) => {
-    const spatial = spatialNodesRef.current.get(key)
-    if (spatial) {
-      spatial.cleanup()
-      spatialNodesRef.current.delete(key)
-    }
-    if (restoreElement) {
-      const info = audioTracksRef.current.get(key)
-      if (info) info.element.muted = false
-    }
-  }, [])
-
-  const cleanupAllSpatialTracks = useCallback((restoreElements = true) => {
-    for (const key of Array.from(spatialNodesRef.current.keys())) {
-      cleanupSpatialTrack(key, restoreElements)
-    }
-    if (restoreElements) {
-      for (const info of audioTracksRef.current.values()) info.element.muted = false
-    }
-  }, [cleanupSpatialTrack])
-
-  const applySpatialTrack = useCallback(async (info: RemoteAudioTrackInfo) => {
-    cleanupSpatialTrack(info.key, false)
-    info.element.muted = false
-
-    if (!spatialEnabled) return false
-
-    const AudioContextCtor = (window as any).AudioContext || (window as any).webkitAudioContext
-    const mediaStreamTrack = (info.track as any).mediaStreamTrack as MediaStreamTrack | undefined
-    if (!AudioContextCtor || !mediaStreamTrack) {
-      setSpatialStatus('unsupported')
-      return false
-    }
-
-    try {
-      let context = spatialAudioContextRef.current
-      if (!context) {
-        const created: AudioContext = new AudioContextCtor()
-        context = spatialAudioContextRef.current = created
-        // After a reload the browser may hold this back until the page is
-        // touched. Until it runs, the plain element carries the voice.
-        created.addEventListener('statechange', () => {
-          if (created.state === 'running' && spatialAudioContextRef.current === created) void applySpatialToAllTracksRef.current()
-        })
-      }
-      if (context.state !== 'running') {
-        void context.resume().catch(() => {})
-        return false
-      }
-
-      const slot = Array.from(audioTracksRef.current.keys()).indexOf(info.key)
-      const position = spatialPositionForTrack(info, Math.max(0, slot))
-      const stream = new MediaStream([mediaStreamTrack])
-      const source = context.createMediaStreamSource(stream)
-      let mode: SpatialTrackState['mode'] = 'stereo'
-      let cleanup: () => void
-
-      if (typeof context.createPanner === 'function') {
-        const panner = context.createPanner()
-        panner.panningModel = 'HRTF'
-        panner.distanceModel = 'inverse'
-        panner.refDistance = 1
-        panner.maxDistance = 10000
-        panner.rolloffFactor = 1
-        if ('positionX' in panner) {
-          panner.positionX.value = position.x
-          panner.positionY.value = position.y
-          panner.positionZ.value = position.z
-        } else {
-          ;(panner as unknown as PannerNode).setPosition(position.x, position.y, position.z)
-        }
-        source.connect(panner)
-        panner.connect(context.destination)
-        mode = 'panner'
-        cleanup = () => {
-          source.disconnect()
-          panner.disconnect()
-        }
-      } else if (typeof context.createStereoPanner === 'function') {
-        const panner = context.createStereoPanner()
-        panner.pan.value = position.pan
-        source.connect(panner)
-        panner.connect(context.destination)
-        cleanup = () => {
-          source.disconnect()
-          panner.disconnect()
-        }
-      } else {
-        setSpatialStatus('unsupported')
-        return false
-      }
-
-      info.element.muted = true
-      spatialNodesRef.current.set(info.key, {
-        key: info.key,
-        identity: info.identity,
-        sid: info.sid,
-        source: info.source,
-        mode,
-        position,
-        cleanup,
-      })
-      setSpatialStatus('enabled')
-      return true
-    } catch (e) {
-      info.element.muted = false
-      setSpatialStatus('error')
-      return false
-    }
-  }, [cleanupSpatialTrack, spatialEnabled])
-
-  const applySpatialToAllTracks = useCallback(async () => {
-    let applied = false
-    for (const info of audioTracksRef.current.values()) {
-      applied = await applySpatialTrack(info) || applied
-    }
-    if (spatialEnabled && audioTracksRef.current.size === 0) setSpatialStatus('enabled')
-    return applied
-  }, [applySpatialTrack, spatialEnabled])
-  useEffect(() => { applySpatialToAllTracksRef.current = applySpatialToAllTracks }, [applySpatialToAllTracks])
 
   const collaboratorTrackFromRemote = useCallback((
     key: string,
@@ -432,6 +209,7 @@ export function LiveRoomAudio() {
 
     if (!wantMic) {
       cleanupLocalMicWatchers()
+      stopTranscriptCapture()
       const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone)
       if (pub) {
         await room.localParticipant.setMicrophoneEnabled(false)
@@ -447,9 +225,11 @@ export function LiveRoomAudio() {
 
     const attachLocalTrackWatchers = (localTrack: LocalAudioTrack, appliedAll: boolean) => {
       cleanupLocalMicWatchers()
+      captureForTranscript(localTrack.mediaStreamTrack)
       const onRestarted = () => {
         if (roomRef.current !== room) return
         const currentTrack = localTrack.mediaStreamTrack
+        captureForTranscript(currentTrack)
         const inspection = inspectTrackEchoCancellation(currentTrack)
         const desiredSuppress = preferredSuppressPlayback()
         const blocked = getPlaybackSuppressionBlock()
@@ -589,13 +369,12 @@ export function LiveRoomAudio() {
       for (const el of els) el.remove()
     }
     if (key) {
-      cleanupSpatialTrack(key)
       removeLiveCollaboratorTrack(key)
       audioTracksRef.current.delete(key)
       audioElsRef.current.delete(key)
       removeLiveVideoTile(key)
     }
-  }, [cleanupSpatialTrack])
+  }, [])
 
   const videoKeyForPublication = useCallback((publication: TrackPublication, participant: Participant) => {
     return `${participant.identity}:${publication.trackSid || publication.track?.sid || publication.source || Track.Kind.Video}`
@@ -657,8 +436,6 @@ export function LiveRoomAudio() {
         sid: publication.trackSid || track.sid,
         source: String(publication.source || ''),
         subscribedAtMs: Date.now(),
-        participantMetadata: (participant as any).metadata,
-        publicationMetadata: (publication as any).metadata,
         track,
         element: el,
       }
@@ -667,7 +444,6 @@ export function LiveRoomAudio() {
       if (collaboratorTrack) {
         upsertLiveCollaboratorTrack(collaboratorTrack)
       }
-      void applySpatialTrack(trackInfo)
     } else if (isRemoteVideo(track)) {
       const mediaStreamTrack = (track as any).mediaStreamTrack as MediaStreamTrack | undefined
       if (!mediaStreamTrack) return
@@ -681,7 +457,7 @@ export function LiveRoomAudio() {
     } else {
       return
     }
-  }, [applySpatialTrack, collaboratorTrackFromRemote, detachTrack])
+  }, [collaboratorTrackFromRemote, detachTrack])
 
   const disconnect = useCallback(async (nextStatus: Status = 'idle', { stayInCall = false } = {}) => {
     const seq = ++disconnectSeqRef.current
@@ -694,27 +470,23 @@ export function LiveRoomAudio() {
     localAppliedDeviceIdRef.current = ''
     clearMicAudioConsumer('livekit')
     setLiveCollaboratorRoom(false, null)
-    cleanupAllSpatialTracks(false)
     audioTracksRef.current.clear()
     for (const el of audioElsRef.current.values()) el.remove()
     audioElsRef.current.clear()
-    void spatialAudioContextRef.current?.close().catch(() => {})
-    spatialAudioContextRef.current = null
     for (const tile of getLiveVideoTiles()) removeLiveVideoTile(tile.key)
     localVideoKeyRef.current = null
-    setSpatialEnabled(false)
-    setSpatialStatus('off')
     setMicOn(false)
     setCameraOn(false)
-    setParticipantCount(0)
+    stopTranscriptCapture()
     if (!stayInCall) {
+      exitCall()
       if (rejoinTimerRef.current) clearTimeout(rejoinTimerRef.current)
       rejoinTimerRef.current = null
       leaveLiveSession()
     }
     if (room) await room.disconnect()
     if (seq === disconnectSeqRef.current) setStatus(nextStatus)
-  }, [cleanupAllSpatialTracks, cleanupLocalMicWatchers])
+  }, [cleanupLocalMicWatchers])
 
   // The call ended without this person leaving it: the network went, or joining
   // again after a page load failed. Stay in it and try again shortly.
@@ -757,15 +529,14 @@ export function LiveRoomAudio() {
         .on(RoomEvent.Connected, () => {
           setStatus('connected')
           rememberCall()
+          enterCall(callIdentity(), callName())
           setLiveCollaboratorRoom(true, info.room)
           syncCollaboratorTracksFromRoom(room)
-          refreshParticipants()
           log.info('livekit', 'connected', { room: info.room })
         })
         .on(RoomEvent.Reconnected, () => {
           setLiveCollaboratorRoom(true, info.room)
           syncCollaboratorTracksFromRoom(room)
-          refreshParticipants()
           if (!getLiveSession().muteIntent) {
             void applyLocalMicPolicy(room, true, { forceReplace: false }).catch((e) => {
               log.warn('livekit', 'reapply mic policy after reconnect failed', { error: String(e) })
@@ -783,14 +554,10 @@ export function LiveRoomAudio() {
           if (ended) void disconnect()
           else void rejoinSoon('The call was dropped and could not be rejoined')
         })
-        .on(RoomEvent.ParticipantConnected, () => {
-          refreshParticipants()
-        })
         .on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
           removeLiveCollaboratorParticipant(participant.identity)
           for (const key of Array.from(audioTracksRef.current.keys())) {
             if (!key.startsWith(`${participant.identity}:`)) continue
-            cleanupSpatialTrack(key)
             audioTracksRef.current.delete(key)
             audioElsRef.current.get(key)?.remove()
             audioElsRef.current.delete(key)
@@ -798,7 +565,6 @@ export function LiveRoomAudio() {
           for (const tile of getLiveVideoTiles()) {
             if (tile.identity === participant.identity) removeLiveVideoTile(tile.key)
           }
-          refreshParticipants()
         })
         .on(RoomEvent.TrackSubscribed, (track: RemoteTrack, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
           attachTrack(track, publication, participant)
@@ -858,7 +624,6 @@ export function LiveRoomAudio() {
           setLiveCollaboratorActiveSpeakers(
             speakers.filter(speaker => speaker !== room.localParticipant).map(speaker => speaker.identity),
           )
-          refreshParticipants()
         })
 
       await room.connect(info.url, info.token, { autoSubscribe: true })
@@ -880,10 +645,8 @@ export function LiveRoomAudio() {
     applyLocalMicPolicy,
     attachTrack,
     cleanupLocalMicWatchers,
-    cleanupSpatialTrack,
     detachTrack,
     disconnect,
-    refreshParticipants,
     rejoinSoon,
     removeLocalVideoTile,
     removePublicationVideo,
@@ -920,8 +683,6 @@ export function LiveRoomAudio() {
     const start = () => {
       const room = roomRef.current
       if (room && !room.canPlaybackAudio) void room.startAudio().catch(e => log.debug('livekit', 'startAudio after a touch failed', { error: String(e) }))
-      const context = spatialAudioContextRef.current
-      if (context && context.state !== 'running') void context.resume().catch(() => {})
     }
     const touches = ['pointerup', 'touchend', 'keydown'] as const
     for (const type of touches) window.addEventListener(type, start, true)
@@ -1006,35 +767,14 @@ export function LiveRoomAudio() {
     return () => { cancelled = true }
   }, [session.cameraIntent, status, cameraOn, removeLocalVideoTile, setLocalVideoTile])
 
-  // Spatial audio intent → engaged state. The existing spatialEnabled effect
-  // (below) applies/cleans the per-track panner graph.
+  // Publish runtime back to the store, which drives the call button.
   useEffect(() => {
-    setSpatialEnabled(session.spatialIntent)
-    if (!session.spatialIntent) setSpatialStatus('off')
-  }, [session.spatialIntent])
-
-  // Publish runtime back to the store (drives the TOC label) and fold mic
-  // status into the dictation speech HUD — never a standalone floating chip.
-  useEffect(() => {
-    setLiveRuntime({ status, micOn, cameraOn, participantCount, spatialEnabled, error })
-    if (status === 'connected') {
-      setCallMicState({ inCall: true, micOn, participantCount })
-    } else {
-      setCallMicState(null)
-    }
-  }, [status, micOn, cameraOn, participantCount, spatialEnabled, error])
+    setLiveRuntime({ status, micOn, cameraOn, error })
+  }, [status, micOn, cameraOn, error])
 
   useEffect(() => {
     return () => { void disconnect() }
   }, [disconnect])
-
-  useEffect(() => {
-    if (spatialEnabled) {
-      void applySpatialToAllTracks()
-    } else {
-      cleanupAllSpatialTracks(true)
-    }
-  }, [applySpatialToAllTracks, cleanupAllSpatialTracks, spatialEnabled])
 
   useEffect(() => {
     ;(window as any).__tldaLiveSession = {
@@ -1044,28 +784,6 @@ export function LiveRoomAudio() {
         intent: session.cameraIntent,
         on: cameraOn,
         localKey: localVideoKeyRef.current,
-      }),
-      spatial: () => ({
-        enabled: spatialEnabled,
-        status: spatialStatus,
-        context: spatialAudioContextRef.current?.state ?? null,
-        trackCount: audioTracksRef.current.size,
-        appliedCount: spatialNodesRef.current.size,
-        tracks: Array.from(audioTracksRef.current.values()).map(info => ({
-          key: info.key,
-          identity: info.identity,
-          name: info.name,
-          sid: info.sid,
-          source: info.source,
-          muted: info.element.muted,
-          applied: spatialNodesRef.current.has(info.key),
-          spatial: spatialNodesRef.current.get(info.key)
-            ? {
-                mode: spatialNodesRef.current.get(info.key)?.mode,
-                position: spatialNodesRef.current.get(info.key)?.position,
-              }
-            : null,
-        })),
       }),
       multitrack: () => ({
         activeAudioCount: audioTracksRef.current.size,
@@ -1101,7 +819,7 @@ export function LiveRoomAudio() {
         }
       },
     }
-  }, [cameraOn, session.cameraIntent, spatialEnabled, spatialStatus])
+  }, [cameraOn, session.cameraIntent])
 
   // Headless: the controls set intents, mic status lives in the speech HUD, and
   // `LiveVideoPanel` draws the video tiles.

@@ -508,7 +508,16 @@ wss.on('connection', (browserWs) => {
         stream.idleTimer = null
         stream.dg = null
         stream.connecting = null
-        if (!stream.closed && !stream.idleClosed) stream.reconnectFailures++
+        if (!stream.closed && !stream.idleClosed) {
+          stream.reconnectFailures++
+          // Whoever sent the sound may still have it, and can send it again.
+          sendToBrowser(browserWs, {
+            type: 'participant_error',
+            participantId: stream.participantId,
+            participantName: stream.participantName,
+            error: 'the speech service hung up',
+          })
+        }
       })
 
       connection.on('error', (err) => {

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { lazyModule } from '../src/lazyModule'
 import { liveRoomLoadingRuntime } from '../src/livekit/liveSession'
-import { voiceControlStrings } from '../src/panels/tocVoiceState'
 
 // livekit-client and xterm load on first use. A failed download must stay
 // retryable — a cached rejection would leave a terminal or a voice room broken
@@ -57,12 +56,9 @@ test('a mounted component retries a failed load in place', async () => {
   await act(async () => { root.unmount() })
 })
 
-test('while the voice module downloads the session reads as connecting, and the label says so', () => {
+test('while the voice module downloads the session reads as connecting', () => {
   const loading = liveRoomLoadingRuntime({ intent: true, status: 'idle' }, null)
   assert.deepEqual(loading, { leave: false, runtime: { status: 'connecting', error: null } })
-  const label = voiceControlStrings({ intent: true, muteIntent: false, status: 'connecting', error: null })
-  assert.equal(label.label, 'Connecting…')
-  assert.equal(label.active, false)
 })
 
 test('a failed voice download clears the intent and shows the join failure', () => {
@@ -70,8 +66,6 @@ test('a failed voice download clears the intent and shows the join failure', () 
   assert.equal(failed.leave, true, 'the intent is cleared so joining again retries the download')
   assert.equal(failed.runtime?.status, 'error')
   assert.match(String(failed.runtime?.error), /voice module failed to load: chunk 404/)
-  const label = voiceControlStrings({ intent: false, muteIntent: false, status: 'error', error: String(failed.runtime?.error) })
-  assert.equal(label.failed, true)
 })
 
 test('joining again after a failure goes back to connecting', () => {

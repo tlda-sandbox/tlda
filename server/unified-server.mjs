@@ -8103,6 +8103,17 @@ app.use('/api/recognize', recognizeRoutes)
 import livekitRoutes from './routes/livekit.mjs'
 app.use('/api/livekit', livekitRoutes)
 
+// Who is in the call, and the transcripts, which belong to no project.
+import { createCall } from './lib/call.mjs'
+import { createCallRouter, isClassroomStudent } from './routes/call.mjs'
+const call = createCall({
+  dir: join(CONFIG_DIR, 'calls'),
+  bridgeUrl: DEEPGRAM_SDK_BRIDGE_URL,
+  titleOf: async name => (await readProject(name))?.title,
+})
+app.use('/api/calls', createCallRouter(call))
+const callWss = new WebSocketServer({ noServer: true })
+
 // ---------- Fleet API (embedded) ----------
 function clearEphemeralState(agentId) {
   _contextState.delete(agentId)
@@ -8975,6 +8986,16 @@ server.on('upgrade', async (req, socket, head) => {
         if (viewingPresence.drop(ws)) void notifyBuildViewingChanged().catch(() => {})
       })
     })
+    return
+  }
+
+  // /ws/call — who is in the call, and each person's own sound for the transcript.
+  if (url.pathname === '/ws/call') {
+    if (isClassroomStudent(req)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      return
+    }
+    callWss.handleUpgrade(req, socket, head, page => call.connect(page))
     return
   }
 

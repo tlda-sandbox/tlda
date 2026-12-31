@@ -16,6 +16,11 @@ before(async () => {
     instructorForToken: token => token === 'instructor' ? { id: 'course:wren', courseId: 'course' } : null,
   }
   app.use('/api/livekit', livekit)
+  const { createCallRouter } = await import('../server/routes/call.mjs')
+  app.use('/api/calls', createCallRouter({
+    list: async () => [{ id: 'one' }], state: () => ({ meeting: null }),
+    read: async id => id === 'one' ? '# Meeting, today\n\n**Robin** · the index · now\n\nhello\n' : null,
+  }))
   server = app.listen(0, '127.0.0.1')
   await new Promise(resolve => server.once('listening', resolve))
   origin = `http://127.0.0.1:${server.address().port}`
@@ -41,4 +46,14 @@ test('a classroom student is refused, and an instructor is not', async () => {
   assert.equal(student.status, 403)
   assert.equal((await student.json()).token, undefined)
   assert.equal((await join({ 'x-tlda-student-token': 'instructor' })).status, 200)
+})
+
+test('transcripts are read by those who can join, and not by a student', async () => {
+  const get = (path, headers = {}) => fetch(`${origin}/api/calls${path}`, { headers })
+  for (const path of ['', '/one/transcript.md', '/one/transcript.md?render=1']) {
+    assert.equal((await get(path, { 'x-tlda-student-token': 'student' })).status, 403, path)
+    assert.equal((await get(path)).status, 200, path)
+  }
+  assert.match(await (await get('/one/transcript.md?render=1')).text(), /<strong>Robin<\/strong>/)
+  assert.equal((await get('/two/transcript.md')).status, 404)
 })

@@ -7,7 +7,8 @@
  * `LiveRoomAudio` controller, mounted above every page, that owns the room.
  *
  * - The UI sets *intents* (join/leave, mute, camera).
- * - The controller publishes *runtime* (status, micOn, participant count).
+ * - The controller publishes *runtime* (status, micOn). Who is in the call comes
+ *   from the server, for pages in it and out of it alike (`callConnection.ts`).
  *
  * Some moves load a new page, and so does a reload. The call this tab is in is
  * kept in sessionStorage, and the next page rejoins it.
@@ -24,8 +25,6 @@ export interface LiveSessionState {
   intent: boolean
   /** User wants their mic muted. */
   muteIntent: boolean
-  /** User wants spatial audio. This is a preference, default-on, not chrome. */
-  spatialIntent: boolean
   /** User wants their camera enabled. */
   cameraIntent: boolean
   status: LiveStatus
@@ -33,9 +32,6 @@ export interface LiveSessionState {
   micOn: boolean
   /** Camera actually live in the room (controller-reported). */
   cameraOn: boolean
-  /** Spatial audio actually engaged (controller-reported). */
-  spatialEnabled: boolean
-  participantCount: number
   error: string | null
 }
 
@@ -83,13 +79,10 @@ let state: LiveSessionState = {
   configured: null,
   intent: !!rejoining,
   muteIntent: !!rejoining?.muted,
-  spatialIntent: true,
   cameraIntent: !!rejoining?.camera,
   status: rejoining ? 'connecting' : 'idle',
   micOn: false,
   cameraOn: false,
-  spatialEnabled: false,
-  participantCount: 0,
   error: null,
 }
 
@@ -126,11 +119,6 @@ export function leaveLiveSession() {
   set({ intent: false })
 }
 
-export function toggleLiveSession() {
-  if (state.intent) leaveLiveSession()
-  else joinLiveSession()
-}
-
 export function toggleMute() {
   set({ muteIntent: !state.muteIntent })
 }
@@ -142,7 +130,7 @@ export function toggleCamera() {
 // --- Runtime (controller → store) ---
 
 export function setLiveRuntime(
-  patch: Partial<Pick<LiveSessionState, 'status' | 'micOn' | 'cameraOn' | 'participantCount' | 'spatialEnabled' | 'error'>>,
+  patch: Partial<Pick<LiveSessionState, 'status' | 'micOn' | 'cameraOn' | 'error'>>,
 ) {
   set(patch)
 }

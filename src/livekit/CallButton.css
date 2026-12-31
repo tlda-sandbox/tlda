@@ -1,0 +1,113 @@
+/* Beside the corner button every page has: the menu in a project, Settings on
+   the index. Under the panel that button opens. */
+.call-button {
+  position: fixed;
+  top: calc(16px + env(safe-area-inset-top) + var(--tlda-vv-top, 0px));
+  right: calc(60px + env(safe-area-inset-right) + var(--tlda-vv-right, 0px));
+  z-index: calc(var(--tlda-z-managed-surface) - 1);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100vw - 76px);
+  height: 30px;
+  padding: 0 2px;
+  border-radius: 7px;
+  font: 12px/1.3 system-ui, sans-serif;
+  color: #222;
+  opacity: var(--ui-tone-rest);
+  transition: opacity 0.2s;
+  pointer-events: all;
+}
+html[data-theme="dark"] .call-button { color: #e6e6e6; }
+/* The index keeps its controls lower, and its settings open over this. */
+body:has(.PickerScreen) .call-button { z-index: 899; }
+.call-button--live,
+.call-button:hover,
+.call-button:focus-within { opacity: 1; }
+.call-button--live {
+  background: var(--tlda-canvas-background, #fff);
+  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
+}
+.call-button button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.call-button button:hover,
+.call-button button[aria-expanded="true"] { background: color-mix(in srgb, currentColor 9%, transparent); }
+.call-button .call-button-icon { width: 30px; padding: 0; }
+.call-button .call-button-icon.is-off { opacity: 0.55; }
+.call-button-who {
+  min-width: 0;
+  padding: 0 6px 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.call-button .call-button-transcript { flex: 0 1 auto; min-width: 26px; gap: 6px; justify-content: flex-start; white-space: nowrap; }
+.call-button-transcript span { overflow: hidden; text-overflow: ellipsis; }
+.call-button-transcript i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #4f9d80; }
+.call-button-transcript--paused i { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+.call-button-transcript--failing i { background: #c8743c; }
+.call-button-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(290px, calc(100vw - 76px));
+  max-height: min(420px, calc(100dvh - 80px));
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 7px;
+  background: var(--tlda-canvas-background, #fff);
+  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent), 0 4px 14px rgb(0 0 0 / 10%);
+}
+.call-button .call-button-menu > button,
+.call-button-menu > a {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  height: auto;
+  min-height: 28px;
+  box-sizing: border-box;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 5px;
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+.call-button-menu > a:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+.call-button-menu > a span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.7; }
+.call-button-menu h2 { margin: 8px 8px 2px; font: inherit; opacity: 0.6; }
+.call-button-menu p { margin: 6px 8px; opacity: 0.7; }
+
+/* Video on the index, which has no canvas to put it on. */
+.call-video {
+  position: fixed;
+  top: calc(56px + env(safe-area-inset-top));
+  right: calc(16px + env(safe-area-inset-right));
+  z-index: 898;
+  width: 260px;
+  height: 172px;
+}
+
+@media (pointer: coarse) {
+  .call-button { height: 40px; top: calc(12px + env(safe-area-inset-top) + var(--tlda-vv-top, 0px)); }
+  .call-button button { height: 36px; }
+  .call-button .call-button-icon { width: 36px; }
+  .call-button .call-button-menu > button,
+  .call-button-menu > a { min-height: 40px; }
+}
+@media (max-width: 520px) {
+  .call-button-transcript--on span { display: none; }
+}

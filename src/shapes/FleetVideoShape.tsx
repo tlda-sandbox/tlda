@@ -95,16 +95,22 @@ function FleetVideoComponent({ shape }: { shape: any }) {
       style={{ width: w, height: h }}
     >
       <FleetPanelButtonGroup editor={editor} shape={shape} />
-      <div className="fleet-video-shape__grid">
-        {tiles.length === 0 ? (
-          <div className="fleet-video-shape__empty">waiting for video</div>
-        ) : tiles.slice(0, 4).map(tile => (
-          <div key={tile.key} className="fleet-video-shape__tile">
-            <LiveVideoElement tile={tile} />
-            <div className="fleet-video-shape__label">{tile.name || tile.identity}</div>
-          </div>
-        ))}
-      </div>
+      <LiveVideoTiles tiles={tiles} />
+    </div>
+  )
+}
+
+export function LiveVideoTiles({ tiles }: { tiles: LiveVideoTile[] }) {
+  return (
+    <div className="fleet-video-shape__grid">
+      {tiles.length === 0 ? (
+        <div className="fleet-video-shape__empty">waiting for video</div>
+      ) : tiles.slice(0, 4).map(tile => (
+        <div key={tile.key} className="fleet-video-shape__tile">
+          <LiveVideoElement tile={tile} />
+          <div className="fleet-video-shape__label">{tile.name || tile.identity}</div>
+        </div>
+      ))}
     </div>
   )
 }

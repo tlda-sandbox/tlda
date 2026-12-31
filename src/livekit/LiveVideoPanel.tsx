@@ -92,7 +92,8 @@ export function LiveVideoPanel({ editor }: { editor: Editor }) {
         }
       }, { history: 'ignore' })
       videoShapeIdRef.current = reusable.id
-      autoVideoShapeRef.current = false
+      // One that already shows a call was made for it, before a reload.
+      autoVideoShapeRef.current = !!reusable.props.tileKeys && reusable.props.tileKeys !== '[]'
       return
     }
 

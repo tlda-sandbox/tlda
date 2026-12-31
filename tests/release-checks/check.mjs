@@ -2,7 +2,7 @@
 // and says in plain words what passed and what failed. Started by run.sh.
 //
 //   node check.mjs --app <built checkout> --work <folder> --out <folder>
-//     [--checks chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing] [--screens laptop,ipad,iphone]
+//     [--checks chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing,calls] [--screens laptop,ipad,iphone]
 //     [--settings changed,standard] [--only <words in a step's name>]
 //     [--runs N] [--together N]
 import { createRequire } from 'node:module'
@@ -31,17 +31,18 @@ import * as frontPage from './front-page.mjs'
 import * as notebook from './notebook.mjs'
 import * as classroom from './classroom.mjs'
 import * as noWritingLost from './no-writing-lost.mjs'
+import * as calls from './calls.mjs'
 
 const { values: options } = parseArgs({ options: {
   app: { type: 'string' }, work: { type: 'string' }, out: { type: 'string' }, playwright: { type: 'string' },
-  checks: { type: 'string', default: 'chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing' }, screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
+  checks: { type: 'string', default: 'chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing,calls' }, screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
   only: { type: 'string', default: '' }, runs: { type: 'string', default: '1' }, together: { type: 'string', default: '3' },
 } })
 const appDir = resolve(options.app)
 const out = resolve(options.out)
 mkdirSync(out, { recursive: true })
 const playwright = createRequire(join(resolve(options.playwright), 'package.json'))('playwright')
-const known = [chatHoldsStill, chatDoesWhatYouAsk, chatStaysAtTheEnd, chatCardsFold, panelsStayUp, panelsComeAlong, linksAndPreviews, readingHoldsStill, paperAndLean, oldVersions, marksStayOnText, settingsStayPut, dictation, agentsPanel, scrollUnderPointer, pageOpenings, frontPage, notebook, classroom, noWritingLost]
+const known = [chatHoldsStill, chatDoesWhatYouAsk, chatStaysAtTheEnd, chatCardsFold, panelsStayUp, panelsComeAlong, linksAndPreviews, readingHoldsStill, paperAndLean, oldVersions, marksStayOnText, settingsStayPut, dictation, agentsPanel, scrollUnderPointer, pageOpenings, frontPage, notebook, classroom, noWritingLost, calls]
 const checks = options.checks.split(',').map(id => {
   const check = known.find(item => item.id === id)
   if (!check) { console.error(`There is no check called ${id}. The checks are: ${known.map(item => item.id).join(', ')}`); process.exit(2) }
@@ -74,15 +75,17 @@ async function oneRun({ check, screen, settings, run }) {
   mkdirSync(dir, { recursive: true }); mkdirSync(kept, { recursive: true })
   const startedAt = Date.now()
   const result = { check: check.id, screen, settings, run, startedAt: new Date(startedAt).toISOString(), durationMs: 0, steps: [], pageErrors: [], notes: [] }
-  let copy, prepared, browser
+  let copy, prepared, browser, services
   try {
-    copy = await startCopy({ appDir, dir, withDaemon: ['writing', 'agents'].includes(check.id) })
+    services = await check.services?.({ appDir, dir })
+    copy = await startCopy({ appDir, dir, services, withDaemon: ['writing', 'agents'].includes(check.id) })
     copies.add(copy)
     prepared = await check.prepare({ copy, appDir, dir, settings })
-    browser = await playwright[check.engine || SCREENS[screen].engine].launch()
+    const engine = check.engine || SCREENS[screen].engine
+    browser = await playwright[engine].launch(check.launch?.[engine])
     browsers.add(browser)
     await check.run({
-      ...prepared, browser, origin: copy.origin, browserOrigin: copy.browserOrigin, network: copy.network, screen, settings, only: options.only,
+      ...prepared, services, browser, origin: copy.origin, browserOrigin: copy.browserOrigin, network: copy.network, screen, settings, only: options.only,
       report: {
         step: outcome => result.steps.push(outcome),
         note: text => result.notes.push(text),
@@ -103,6 +106,7 @@ async function oneRun({ check, screen, settings, run }) {
     prepared?.close()
     if (browser) { browsers.delete(browser); await browser.close().catch(() => {}) }
     if (copy) { await copy.stop(); copies.delete(copy) }
+    services?.stop()
     rmSync(dir, { recursive: true, force: true })
   }
   result.durationMs = Date.now() - startedAt
