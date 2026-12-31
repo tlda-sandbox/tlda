@@ -59,7 +59,7 @@ jobs:
               curl -fsSLo app.dmg https://cdn.posit.co/positron/releases/mac/arm64/Positron-2026.10.0-297-arm64.dmg
               hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" app.dmg
               cp -R dmg/Positron.app /Applications/
-              APP=/Applications/Positron.app; CLI="$APP/Contents/Resources/app/bin/positron"
+              APP=/Applications/Positron.app; ls "$APP/Contents/Resources/app/bin"; CLI=$(find "$APP/Contents/Resources/app/bin" -type f ! -name "*tunnel*" | head -1)
             else
               curl -fsSLo app.zip 'https://update.code.visualstudio.com/latest/darwin-arm64/stable'
               ditto -xk app.zip /Applications

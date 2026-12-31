@@ -23,13 +23,16 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hand-in-'))
 const folder = path.join(home, path.basename(path.dirname(sourceQmd)))
 fs.cpSync(path.dirname(sourceQmd), folder, { recursive: true })
 const qmd = path.join(folder, path.basename(sourceQmd))
-const profile = path.join(home, 'profile')
-fs.mkdirSync(path.join(profile, 'User'), { recursive: true })
-fs.writeFileSync(path.join(profile, 'User', 'settings.json'), JSON.stringify({ 'security.workspace.trust.enabled': false, 'workbench.startupEditor': 'none', 'telemetry.telemetryLevel': 'off', 'update.mode': 'none', 'window.dialogStyle': 'custom', 'extensions.autoUpdate': false }))
+// The editor's own profile, because the system's link handler opens that one.
+const product = /positron/i.test(app) ? 'Positron' : 'Code'
+const scheme = product === 'Positron' ? 'positron' : 'vscode'
+const settings = path.join({ darwin: path.join(os.homedir(), 'Library', 'Application Support'), win32: process.env.APPDATA }[process.platform] || path.join(os.homedir(), '.config'), product, 'User')
+fs.mkdirSync(settings, { recursive: true })
+fs.writeFileSync(path.join(settings, 'settings.json'), JSON.stringify({ 'security.workspace.trust.enabled': false, 'workbench.startupEditor': 'none', 'telemetry.telemetryLevel': 'off', 'update.mode': 'none', 'window.dialogStyle': 'custom', 'extensions.autoUpdate': false }))
 fs.mkdirSync(evidence, { recursive: true })
 
 const port = 9300 + Math.floor(Math.random() * 500)
-const args = ['--password-store=basic', '--user-data-dir', profile, `--remote-debugging-port=${port}`, folder, qmd]
+const args = ['--password-store=basic', `--remote-debugging-port=${port}`, folder, qmd]
 // On a Mac, `open` starts it as Finder does, without this terminal's PATH.
 const child = app.endsWith('.app') ? spawn('open', ['-na', app, '--args', ...args], { stdio: 'inherit' }) : spawn(app, args, { stdio: 'ignore' })
 child.on('error', error => console.log('could not start the editor:', error.message))
@@ -54,17 +57,25 @@ const look = async () => {
 }
 const until = async (pattern, ms) => { for (const end = Date.now() + ms; Date.now() < end;) { await look(); if (said.some(line => pattern.test(line))) return true; await sleep(250) } return false }
 await sleep(20_000)
+// VS Code's first window asks to sign in to GitHub over the editor.
+for (const button of ['Continue without Signing In', 'Get Started']) await page.getByText(button, { exact: true }).click({ timeout: 3000 }).catch(() => {})
+await sleep(1500)
+// Connect as the class page does: a link with a one-use code, opened by the system.
+const code = (await post(`/courses/${COURSE}/device-transfer`, { editor: true }, { 'x-tlda-student-token': enrollmentToken })).transferCode
+const link = `${scheme}://tlda-labs.tlda-classroom/classroom-code?${new URLSearchParams({ server: 'http://127.0.0.1:7001', code })}`
+if (process.platform === 'darwin') spawn('open', [link], { stdio: 'inherit' })
+else if (process.platform === 'win32') spawn('rundll32', ['url.dll,FileProtocolHandler', link], { stdio: 'inherit' })
+else spawn(app, ['--open-url', '--', link], { stdio: 'ignore' })
+if (await until(/open this URI|Connected to/i, 30_000)) await page.locator('.monaco-dialog-box').getByRole('button', { name: 'Open', exact: true }).click({ timeout: 3000 }).catch(() => {})
+await until(/Connected to/, 20_000)
+await page.screenshot({ path: path.join(evidence, `${name}-connected.png`) })
 const palette = process.platform === 'darwin' ? 'Meta+Shift+P' : 'Control+Shift+P'
 await page.keyboard.press(palette)
 await page.waitForSelector('.quick-input-widget input')
 await page.keyboard.type('Homework: Submit', { delay: 20 }); await sleep(1500)
 await page.screenshot({ path: path.join(evidence, `${name}-command.png`) })
 await page.keyboard.press('Enter')
-const FAILED = /failed|cannot|refused|not found|could not/i
-if (await until(/Paste the classroom token|build failed/i, 90_000) && !said.some(line => /build failed/i.test(line))) {
-  await page.keyboard.type(enrollmentToken); await page.keyboard.press('Enter')
-  await until(new RegExp(`Handed in|${FAILED.source}`, 'i'), 60_000)
-}
+await until(/Handed in|Not handed in|didn’t build|Connect to your class/, 150_000)
 await page.screenshot({ path: path.join(evidence, `${name}-end.png`) })
 const mine = await fetch(`${API}/assignments/${assignment}/mine`, { headers: { 'x-tlda-student-token': enrollmentToken } })
 console.log(mine.ok ? `HANDED IN at ${(await mine.json()).submittedAt}` : 'NOT HANDED IN')

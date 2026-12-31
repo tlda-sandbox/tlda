@@ -124,4 +124,4 @@ async function latestHandIns({ server, assignmentId, classroomToken, fetchImpl =
   return Array.isArray(result?.handIns) ? result.handIns : null
 }
 
-module.exports = { ClassroomUploadError, classroomSubmissionMetadata, homeworkInOtherClass, latestHandIns, submitSubmissionArchive }
+module.exports = { ClassroomUploadError, classroomSubmissionMetadata, homeworkInOtherClass, latestHandIns, request, submitSubmissionArchive }

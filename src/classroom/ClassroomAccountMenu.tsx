@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { saveSticky } from '../sticky/stickySession'
 import { classroomApi, type ClassroomIdentity } from './api'
-import { classroomCourseId, positronConnectUrl, readClassroomToken, rememberClassroomToken, rememberedClassroomAccounts,
+import { classroomCourseId, readClassroomToken, rememberClassroomToken, rememberedClassroomAccounts,
   signOutClassroomAccount } from './classroomToken'
 import { CLASSROOM_SESSION_READY } from './privateTransport'
 import { passkeysSupported, signInWithClassroomPasskey } from './classroomPasskeys'
 import { ClassroomPasskeysSection } from './ClassroomPasskeysSection'
+import { ConnectPositron } from './ClassroomConnectEditor'
 import './ClassroomWorkspace.css'
 
 /**
@@ -104,7 +105,7 @@ export function ClassroomAccountMenu({ identity: knownIdentity, registerHref, on
       <ClassroomPasskeysSection courseId={courseId} activeId={signedInId} />
     </section>}
     {identity.role === 'student' && enrollmentToken
-      && <a className="classroom-account-positron" href={positronConnectUrl(enrollmentToken)}>Connect Positron</a>}
+      && <ConnectPositron courseId={courseId} className="classroom-account-positron" />}
     <button type="button" disabled={busy} onClick={() => {
       setBusy(true)
       setError('')

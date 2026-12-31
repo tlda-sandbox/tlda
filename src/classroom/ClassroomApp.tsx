@@ -23,6 +23,7 @@ import { ClassroomMarking } from './ClassroomMarking'
 import { fetchManifest, FILES_BASE } from '../pageSource'
 import { saveSticky } from '../sticky/stickySession'
 import { useClassroomAnchors } from './useClassroomAnchors'
+import { ClassroomConnectEditor } from './ClassroomConnectEditor'
 import { ClassroomRegistration } from './ClassroomRegistration'
 import { ClassroomLecture } from './ClassroomLecture'
 import { blobToDataUrl, getImageDimensions } from '../loaders/imageLoader'
@@ -372,6 +373,7 @@ export function ClassroomApp() {
   // (no page) keeps every control.
   const homeworkInView = !page || !!assignment
   if (params().get('workspace') === 'classroom-register') return <ClassroomRegistration />
+  if (params().get('workspace') === 'classroom-connect') return <ClassroomConnectEditor />
   return <ClassroomReaderConnection><main className="classroom-app">
     <ClassroomCourseButton label={status?.course.title || 'Classroom'}>
       <strong>{status?.course.title || 'Classroom'}</strong>

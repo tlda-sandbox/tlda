@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { classroomApi, type ClassroomIdentity, type RegisteredStudent } from './api'
-import { positronConnectUrl, readClassroomToken, rememberClassroomToken } from './classroomToken'
+import { readClassroomToken, rememberClassroomToken } from './classroomToken'
 import { ClassroomAccountMenu } from './ClassroomAccountMenu'
 import { SavePasskeyButton } from './ClassroomPasskeysSection'
+import { ConnectPositron } from './ClassroomConnectEditor'
 import './ClassroomWorkspace.css'
 
 /**
@@ -94,7 +95,7 @@ export function ClassroomDeviceTransferRedeem() {
         asked them for a token has no way to answer that question and no way back
         to the page that would have answered it for them; this is that page.
       */}
-      <a className="classroomContinueLink" href={positronConnectUrl(registration.enrollmentToken)}>Connect Positron</a>
+      <ConnectPositron courseId={courseId} className="classroomContinueLink" />
       <a className="classroomContinueLink" href={continueUrl}>Continue to class</a>
     </section>}
     {error && <section className="classroomTokenResult">

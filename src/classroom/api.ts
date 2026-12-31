@@ -160,6 +160,9 @@ export const classroomApi = {
   createDeviceTransfer: (courseId: string, returnPath: string) => request<DeviceTransfer>(`/courses/${encodeURIComponent(courseId)}/device-transfer`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ returnPath }),
   }),
+  createEditorCode: (courseId: string, challenge?: string) => request<{ transferCode: string; expiresAt: string }>(`/courses/${encodeURIComponent(courseId)}/device-transfer`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ editor: true, ...(challenge ? { challenge } : {}) }),
+  }),
   redeemDeviceTransfer: (courseId: string, transferCode: string) => request<RegisteredStudent>(`/courses/${encodeURIComponent(courseId)}/device-transfer/redeem`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transferCode }),
   }),
