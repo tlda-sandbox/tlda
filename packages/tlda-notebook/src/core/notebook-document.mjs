@@ -98,7 +98,8 @@ export function newChunk(code = '', { webr = false, label = null } = {}) {
 
 /** Chunks join only when nothing is lost: same engine, and no option of the second is dropped. */
 export function canMergeCells(first, second) {
-  if (first?.kind !== 'cell' || second?.kind !== 'cell' || !first.runnable || first.info !== second.info) return false
+  if (first?.kind !== 'cell' || second?.kind !== 'cell' || !first.runnable || first.engine !== second.engine) return false
+  if (first.info !== second.info && !/^\{\w+\}$/.test(second.info)) return false
   if (first.setup || second.setup) return false
   const kept = new Set(first.options.map(option => option.trim()))
   return second.options.every(option => identity.test(option) || kept.has(option.trim()))
@@ -115,5 +116,5 @@ export function splitCellSource(cell, offset, label = null) {
   const webr = /^\{webr/.test(cell.info)
   const info = webr ? cell.info : cell.info.replace(/^(\{\w+).*\}$/, '$1}')
   const options = [...(label ? [`#| label: ${label}`] : []), ...(webr ? ['#| autorun: false'] : [])]
-  return `${cellSource(cell, head)}\n\n${cellSource({ info, options }, tail)}`
+  return [cellSource(cell, head), cellSource({ info, options }, tail)]
 }

@@ -35,7 +35,7 @@ const captureTablesAndSvg = `local({
   svg_dir <- tempfile("tlda_svg_")
   dir.create(svg_dir, recursive = TRUE)
   old_dev <- getOption("device")
-  options(device = function(...) grDevices::svg(filename = file.path(svg_dir, "plot-%03d.svg"), width = 7, height = 5, onefile = FALSE))
+  options(device = function(...) grDevices::svg(filename = file.path(svg_dir, "plot-%03d.svg"), width = 7, height = 5, onefile = FALSE, bg = "transparent"))
   on.exit({
     while (length(dev.list()) > 0L) try(dev.off(), silent = TRUE)
     options(device = old_dev)
@@ -105,6 +105,7 @@ export function createNotebookR(setupByQuestion, {
   getResources = () => [],
   getSavedDataState = () => ({ files: [], provenance: {} }),
   onWorkerChange = null,
+  onInstall = null,
 } = {}) {
   let session
   let activeWebR = null
@@ -164,6 +165,26 @@ export function createNotebookR(setupByQuestion, {
         `)
       }
     }
+  }
+
+  /** Packages the code names, installed the first time they are named. */
+  async function installNamedPackages(webR, source) {
+    const code = String(source || '').replace(/#[^\n]*/g, '')
+    const named = [
+      ...code.matchAll(/\b(?:library|require|requireNamespace|loadNamespace)\(\s*["']?([A-Za-z][\w.]*)/g),
+      ...code.matchAll(/\b([A-Za-z][\w.]*):::?[A-Za-z._]/g),
+    ].map(match => match[1])
+    const missing = []
+    for (const name of new Set(named)) {
+      if (installedPackages.has(name)) continue
+      installedPackages.add(name)
+      if (!await webR.evalRBoolean(`nzchar(system.file(package = ${JSON.stringify(name)}))`).catch(() => true)) missing.push(name)
+    }
+    if (!missing.length) return
+    onInstall?.(missing)
+    // A name the package repository does not have fails in R, in R's own words.
+    try { await webR.installPackages(missing, { quiet: true }) } catch { /* library() reports it */ }
+    finally { onInstall?.([]) }
   }
 
   async function getSession() {
@@ -265,6 +286,7 @@ export function createNotebookR(setupByQuestion, {
         for (const chunk of getPreamble()) {
           if (!chunk?.trim()) continue
           try {
+            await installNamedPackages(webR, chunk)
             await webR.evalRVoid(chunk)
           } catch (error) {
             if (standalone) throw new Error(`Notebook setup failed. ${error.message}`)
@@ -286,6 +308,7 @@ export function createNotebookR(setupByQuestion, {
         hasCairo = await webR.evalRBoolean('isTRUE(capabilities("cairo"))').catch(() => false)
       }
 
+      await installNamedPackages(webR, source)
       await ensureFutureSupport(webR, source)
 
       const shelter = await new webR.Shelter()

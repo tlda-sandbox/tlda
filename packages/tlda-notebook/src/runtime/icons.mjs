@@ -25,6 +25,7 @@ const PATHS = {
   download: '<path d="M8 2.5v7.5M4.7 7 8 10.2 11.3 7M2.5 13.5h11"/>',
   restore: '<path d="M3 3v3.5h3.5M3.3 6.3A5.3 5.3 0 1 1 2.8 9.5"/>',
   code: '<path d="m5 4.5-3.5 3.5L5 11.5M11 4.5l3.5 3.5-3.5 3.5M9.3 3l-2.6 10"/>',
+  more: '<path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.2"/>',
   chevronDown: '<path d="m4 6 4 4 4-4"/>',
   chevronUp: '<path d="m4 10 4-4 4 4"/>',
   resize: '<path d="M13.5 6.5v7h-7M13.5 13.5 8.5 8.5"/>',

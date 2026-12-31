@@ -15,6 +15,7 @@ export const NOTEBOOK_STYLES = `
   --nb-red: var(--red, #d94343);
 }
 .nb-ui { font: 12px/1.35 system-ui, sans-serif; color: var(--nb-ink); }
+.nb-page .nb-ui { font-size: .8rem; }
 .nb-ui [hidden], .nb-ui[hidden], .nb-cell [hidden], .nb-empty[hidden] { display: none !important; }
 .nb-gone, .nb-away { display: none !important; }
 .nb-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -36,7 +37,8 @@ export const NOTEBOOK_STYLES = `
 .nb-status { color: var(--nb-muted); }
 .nb-working::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: .4rem; border-radius: 50%; background: var(--nb-accent); vertical-align: 1px; }
 .nb-bar-tools { display: flex; align-items: center; gap: 1px; margin-left: auto; }
-.nb-menu { position: relative; }
+.nb-menu { position: relative; height: 26px; }
+.nb-menu > summary { display: flex; }
 .nb-menu-items { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; display: grid; padding: 4px; }
 .nb-menu-items .nb-button { justify-content: flex-start; }
 .nb-menu-items, .nb-drawer, .nb-notice, .nb-tex-preview { border: 1px solid var(--nb-line); border-radius: 6px; background: var(--nb-canvas); color: var(--nb-ink); box-shadow: 0 2px 8px rgb(0 0 0 / 8%); }
@@ -116,7 +118,10 @@ button.nb-note { margin: 0 .45em 0 0; cursor: pointer; vertical-align: middle; }
 .nb-scroll { max-height: min(24rem, 60vh); overflow: auto; }
 .nb-scroll-end { display: flex; margin: .1rem auto 0; font: 12px/1.35 system-ui, sans-serif; }
 .nb-result { position: relative; width: fit-content; max-width: 100%; margin-bottom: .6rem; }
+.nb-result-plot img { mix-blend-mode: multiply; }
 .nb-result img { display: block; max-width: 100%; height: auto; }
+.nb-result-table { max-width: calc(100% - 72px); }
+.nb-result-table > .nb-over { top: 0; right: auto; left: calc(100% + 6px); flex-wrap: nowrap; }
 .nb-table { max-width: 100%; overflow-x: auto; }
 .nb-table table { width: auto; margin: 0; font-size: .92em; }
 .nb-table caption { caption-side: top; }
@@ -129,6 +134,7 @@ button.nb-note { margin: 0 .45em 0 0; cursor: pointer; vertical-align: middle; }
 @media (hover: none) { .nb-over { opacity: 1; } .nb-over .nb-button { min-width: 30px; height: 30px; } }
 .nb-image { position: relative; display: inline-block; max-width: 100%; }
 .nb-image > img { display: block; width: 100%; }
+.nb-image:not([style*="width"]) > img { width: auto; max-width: 100%; max-height: 20rem; }
 .nb-grip { position: absolute; right: 0; bottom: 0; cursor: nwse-resize; touch-action: none; background: color-mix(in srgb, var(--nb-canvas) 88%, transparent); }
 @media (hover: hover) { .nb-grip { opacity: 0; } .nb-image:hover > .nb-grip, .nb-grip:focus-visible { opacity: 1; } }
 
@@ -150,7 +156,7 @@ button.nb-note { margin: 0 .45em 0 0; cursor: pointer; vertical-align: middle; }
 .nb-insert-actions .nb-button { min-width: 40px; height: 40px; opacity: .7; }
 .nb-insert-actions .nb-icon svg { width: 20px; height: 20px; }
 .nb-r-logo { width: 24px; height: 20px; object-fit: contain; filter: grayscale(1); }
-.nb-tray { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); gap: 6px; width: min(20rem, calc(100vw - 48px)); padding-top: 6px; }
+.nb-tray { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 6px; width: min(20rem, calc(100vw - 48px)); padding-top: 6px; }
 .nb-tile { position: relative; min-width: 0; margin: 0; }
 .nb-tile-face { display: grid; place-items: center; height: 5rem; overflow: hidden; border-radius: 6px; background: var(--nb-wash); }
 .nb-tile-face img { width: 100%; height: 100%; object-fit: contain; }

@@ -8,6 +8,8 @@
   --yellow: #c9a227;
   color-scheme: light;
 }
+/* A figure's white paper takes the page's colour. */
+main.content .cell-output-display img, main.content .nb-result-plot img { mix-blend-mode: multiply; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-bs-theme="light"]) {
     --tlda-canvas-background: #0f0f1a;
@@ -24,7 +26,7 @@
   :root:not([data-bs-theme="light"]) :is(.nb-tok-operator) { color: #b79ac8; }
   :root:not([data-bs-theme="light"]) :is(.nb-tok-call) { color: #86aede; }
   /* Plots are drawn dark on light; turn them over the way the app does. */
-  :root:not([data-bs-theme="light"]) :is(.nb-result-plot img, .cell-output-display img, .nb-r-logo) { filter: invert(.92) hue-rotate(180deg); }
+  :root:not([data-bs-theme="light"]) :is(.nb-result-plot img, .cell-output-display img, .nb-r-logo) { filter: invert(1) hue-rotate(180deg); mix-blend-mode: screen; }
 }
 body, body.fullcontent, #quarto-content, #quarto-content > * {
   background-color: var(--tlda-canvas-background);
@@ -51,4 +53,3 @@ main.content table, main.content .table { color: inherit; --bs-table-bg: transpa
 .callout.callout-style-simple > .callout-header, .callout > .callout-body { background: transparent; color: inherit; }
 main.content pre, main.content div.sourceCode { background: transparent; border: 0; }
 main.content code:not(pre code):not(.sourceCode) { color: inherit; background: color-mix(in srgb, currentColor 7%, transparent); }
-main.content img { background: transparent; }

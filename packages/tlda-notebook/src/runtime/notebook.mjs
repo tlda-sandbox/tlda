@@ -151,8 +151,11 @@ export async function mountNotebook({
     return piece
   }
 
+  // Quarto nests each heading in its own section, so what is already on the
+  // page is never moved; only something new needs a place.
   function place(node, before, home) {
-    if (before) { if (before.nextSibling !== node) before.after(node) }
+    if (node.isConnected) return
+    if (before) before.after(node)
     else {
       const next = [...home.children].find(child => child !== node && (pieceOf.has(child) || [...containers.values()].some(({ element: own }) => own === child)))
       if (next) next.before(node)
@@ -245,7 +248,7 @@ export async function mountNotebook({
       if (!entry.empty.isConnected) entry.body.append(entry.empty)
     }
     undoButton.disabled = !doc.canUndo
-    resetButton.hidden = doc.text === published
+    more.root.hidden = doc.text === published
   }
 
   // ---- Chunk controls.
@@ -288,9 +291,10 @@ export async function mountNotebook({
       const caret = active.editor.caret
       close()
       const { block } = piece
-      const text = splitCellSource(block, caret, labelFor(scopeOf(block)))
-      apply(doc.splice(block.start, block.end, text))
-      openAt(piece.block.end)
+      const { start, end } = block
+      const [head, tail] = splitCellSource(block, caret, labelFor(scopeOf(block)))
+      apply(doc.splice(start, end, `${head}\n\n${tail}`))
+      openAt(start + head.split('\n').length + 1)
     },
     merge(cell, direction) {
       const piece = pieceForCell(cell)
@@ -356,12 +360,21 @@ export async function mountNotebook({
   }
   const undoButton = iconButton('restore', 'Undo', () => undo())
   undoButton.classList.add('nb-undo')
-  const resetButton = iconButton('trash', 'Put the published version back', () => {
+  const menu = (name, label) => {
+    const items = element('div', { className: 'nb-menu-items' })
+    const root = element('details', { className: 'nb-menu' }, element('summary', { className: 'nb-button', title: label, 'aria-label': label }, icon(name)), items)
+    return {
+      root, items,
+      add: (text, run) => items.append(element('button', { type: 'button', className: 'nb-button nb-text-button', onclick: () => { root.open = false; run() } }, text)),
+    }
+  }
+  const more = menu('more', 'More')
+  more.root.hidden = true
+  more.add('Start over from the published version', () => {
     close()
     apply(published)
-    notices.offer('The published version is back.', 'Undo', undo)
+    notices.offer('Back to the published version.', 'Undo', undo)
   })
-  resetButton.hidden = true
   const hiddenButton = iconButton('code', 'Show hidden code', () => {
     showHidden = !showHidden
     writeFlag(HIDDEN_KEY, showHidden)
@@ -372,22 +385,16 @@ export async function mountNotebook({
     hiddenButton.setAttribute('aria-pressed', String(showHidden))
     hiddenButton.title = showHidden ? 'Hide setup code' : 'Show hidden code'
   }
-  const download = element('details', { className: 'nb-menu' }, element('summary', { className: 'nb-button', title: 'Download', 'aria-label': 'Download' }, icon('download')))
-  const choices = element('div', { className: 'nb-menu-items' })
+  const download = menu('download', 'Download')
   for (const [method, label] of [['downloadQmd', 'Download .qmd'], ['downloadZip', 'Download .zip']]) {
     if (typeof adapter[method] !== 'function') continue
-    choices.append(element('button', {
-      type: 'button', className: 'nb-button nb-text-button', onclick: () => {
-        download.open = false
-        void Promise.resolve(adapter[method](currentText())).catch(error => notices.error(`Download failed. ${error.message}`))
-      },
-    }, label))
+    download.add(label, () => void Promise.resolve(adapter[method](currentText())).catch(error => notices.error(`Download failed. ${error.message}`)))
   }
-  download.append(choices)
   if (!lockedByDefault) tools.append(iconButton('playAll', 'Run all chunks', () => void runMany(cells())), hiddenButton)
-  tools.append(undoButton, resetButton)
+  tools.append(undoButton)
   if (!lockedByDefault) tools.append(vimButton())
-  if (choices.childNodes.length) tools.append(download)
+  if (download.items.childNodes.length) tools.append(download.root)
+  tools.append(more.root)
   const submit = adapter.getSubmitLink?.()
   if (submit?.href) tools.append(element('a', { href: submit.href, className: 'nb-button nb-text-button' }, submit.label || 'Submission & hand-in'))
   syncHidden()
@@ -438,6 +445,10 @@ export async function mountNotebook({
     standalone: adapter.name === 'local-standalone',
     getResources: resources,
     getSavedDataState: () => ({ files: Object.values(metadata.savedOutputs || {}).flatMap(saved => saved.dataFiles || []), provenance: {} }),
+    onInstall(names) {
+      runningText = names.length ? `Installing ${names.join(', ')}…` : 'Running…'
+      showWorking()
+    },
     onWorkerChange(info) {
       workerText = !info?.workers ? '' : info.phase === 'starting' ? `Starting ${info.workers} R workers…`
         : info.busy > 0 ? `Running on ${info.workers} R workers…` : `${info.workers} R workers ready`
@@ -730,7 +741,7 @@ export async function mountNotebook({
   }
 
   function insertMarkdown(text, { block = false } = {}) {
-    if (active && !active.piece?.cell) { active.editor.insert(text, { block }); return }
+    if (active && !active.piece?.cell) { active.editor.insert(!block && /\S$/.test(active.editor.text.slice(0, active.editor.caret)) ? ` ${text}` : text, { block }); return }
     if (active) close()
     const { at } = insertionPoint()
     apply(doc.splice(at, at, text))
@@ -822,7 +833,7 @@ export async function mountNotebook({
   document.addEventListener('click', event => {
     const target = event.target instanceof Element ? event.target : event.target.parentElement
     if (!target || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-    if (!download.contains(target)) download.open = false
+    for (const { root } of [download, more]) if (!root.contains(target)) root.open = false
     if (target.closest('.nb-empty')) { openEmpty(target.closest('.nb-empty')); return }
     if (target.closest(CONTROLS)) return
     if (selecting || !getSelection().isCollapsed) return
@@ -922,6 +933,8 @@ export async function mountNotebook({
       if (seen >= count && !skip[at]) { at++; break }
       at++
     }
+    // Just before a word, not just after the last one.
+    if (/\s$/.test(holder.textContent)) while (at < raw.length && (skip[at] || !wordsOf(raw[at]).length) && raw[at] !== '\n') at++
     return at
   }
 
