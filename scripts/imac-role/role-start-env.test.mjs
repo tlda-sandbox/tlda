@@ -13,7 +13,7 @@ import vm from 'node:vm'
 // role-stop.sh, whose pkill patterns are machine-wide.
 const checkout = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const start = join(checkout, 'scripts/imac-role/role-start.sh')
-const WATCHED = ['TLDA_PAPER_ASSISTANT_TOKEN', 'TLDA_CHAT_LOGIN_TOKEN', 'TLDA_ENV', 'QUARTO_R', 'TLDA_PREVIEW_INTEGRATION', 'TLDA_PREVIEW_ARTIFACT_STORE', 'TLDA_PREVIEW_COURSE_PROJECT', 'TLDA_PREVIEW_PROJECT', 'TLDA_BUILD_UTILITY_SMALL', 'TLDA_LAUNCH_TOKEN', 'TLDA_LAUNCH_TOKEN_X', 'IMAC_SNEAK', 'OWNER_TOKEN', 'TLDA_BROKER_PASSWORD', 'TLDA_CLASSROOM_DB', 'TLDA_CLASSROOM_FILES_DIR', 'TLDA_CLASSROOM_ROOMS_DIR', 'TLDA_CLASSROOM_READER_URLS', 'TLDA_FLEET_DB', 'PROJECTS_DIR']
+const WATCHED = ['TLDA_PAPER_ASSISTANT_TOKEN', 'TLDA_CHAT_LOGIN_TOKEN', 'TLDA_GEMINI_CHAT_LOGIN_TOKEN', 'TLDA_ENV', 'QUARTO_R', 'TLDA_PREVIEW_INTEGRATION', 'TLDA_PREVIEW_ARTIFACT_STORE', 'TLDA_PREVIEW_COURSE_PROJECT', 'TLDA_PREVIEW_PROJECT', 'TLDA_BUILD_UTILITY_SMALL', 'TLDA_LAUNCH_TOKEN', 'TLDA_LAUNCH_TOKEN_X', 'IMAC_SNEAK', 'OWNER_TOKEN', 'TLDA_BROKER_PASSWORD', 'TLDA_CLASSROOM_DB', 'TLDA_CLASSROOM_FILES_DIR', 'TLDA_CLASSROOM_ROOMS_DIR', 'TLDA_CLASSROOM_READER_URLS', 'TLDA_FLEET_DB', 'PROJECTS_DIR']
 
 function scratchRole(t, imacEnv) {
   const home = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'role-start-env-')))
@@ -159,6 +159,8 @@ test('a credential in config/secrets reaches the testing server alone, and never
   fs.writeFileSync(join(h.role, 'config/secrets/TLDA_PAPER_ASSISTANT_TOKEN'), paperToken, { mode: 0o600 })
   const chatToken = 'd'.repeat(64)
   fs.writeFileSync(join(h.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), chatToken, { mode: 0o600 })
+  const geminiToken = 'f'.repeat(64)
+  fs.writeFileSync(join(h.role, 'config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN'), geminiToken, { mode: 0o600 })
   // Unrecognized files must not be exported.
   for (const name of ['IMAC_SNEAK', 'OWNER_TOKEN', 'bad-name']) fs.writeFileSync(join(h.role, 'config/secrets', name), 'x', { mode: 0o600 })
   const result = run(h)
@@ -169,6 +171,8 @@ test('a credential in config/secrets reaches the testing server alone, and never
   for (const name of ['preview', 'executor', 'watcher']) assert.equal(value(lines[name], 'TLDA_PAPER_ASSISTANT_TOKEN'), 'unset')
   assert.equal(value(lines.testing, 'TLDA_CHAT_LOGIN_TOKEN'), chatToken)
   for (const name of ['preview', 'executor', 'watcher']) assert.equal(value(lines[name], 'TLDA_CHAT_LOGIN_TOKEN'), 'unset')
+  assert.equal(value(lines.testing, 'TLDA_GEMINI_CHAT_LOGIN_TOKEN'), geminiToken)
+  for (const name of ['preview', 'executor', 'watcher']) assert.equal(value(lines[name], 'TLDA_GEMINI_CHAT_LOGIN_TOKEN'), 'unset')
   assert.equal(value(lines.testing, 'IMAC_SNEAK'), 'unset')
   assert.equal(value(lines.testing, 'OWNER_TOKEN'), 'unset')
   for (const name of ['preview', 'executor', 'watcher']) assert.equal(value(lines[name], 'TLDA_LAUNCH_TOKEN'), 'unset', `the token does not reach ${name}`)
@@ -176,6 +180,7 @@ test('a credential in config/secrets reaches the testing server alone, and never
   assert.ok(!commandLines.includes(token), 'no process command line carries the token')
   assert.ok(!commandLines.includes(paperToken), 'the paper credential stays off command lines')
   assert.ok(!commandLines.includes(chatToken), 'the chat login credential stays off command lines')
+  assert.ok(!commandLines.includes(geminiToken), 'the gemini chat login credential stays off command lines')
 })
 
 test('the apply flow: a token installed by the apply and also present in its environment reaches the testing server alone', async t => {
@@ -187,7 +192,7 @@ test('the apply flow: a token installed by the apply and also present in its env
   const installed = 'sk-ant-oat01-' + 'i'.repeat(40)
   const dir = join(h.role, 'config/secrets')
   installRoleSecrets(dir, planRoleSecrets(dir, [{ name: 'TLDA_LAUNCH_TOKEN', value: installed }]))
-  const applyEnvironment = { PATH: process.env.PATH, HOME: h.home, TLDA_LAUNCH_TOKEN: installed, TLDA_LAUNCH_TOKEN_X: 'from-apply', TLDA_PAPER_ASSISTANT_TOKEN: 'from-apply', TLDA_CHAT_LOGIN_TOKEN: 'from-apply' }
+  const applyEnvironment = { PATH: process.env.PATH, HOME: h.home, TLDA_LAUNCH_TOKEN: installed, TLDA_LAUNCH_TOKEN_X: 'from-apply', TLDA_PAPER_ASSISTANT_TOKEN: 'from-apply', TLDA_CHAT_LOGIN_TOKEN: 'from-apply', TLDA_GEMINI_CHAT_LOGIN_TOKEN: 'from-apply' }
   await runScript(h.role, 'role-start.sh', applyEnvironment)
   const lines = await seen(h, PROCESSES)
   assert.equal(value(lines.testing, 'TLDA_LAUNCH_TOKEN'), installed, 'testing has the installed token')
@@ -195,6 +200,7 @@ test('the apply flow: a token installed by the apply and also present in its env
     assert.equal(value(line, 'TLDA_LAUNCH_TOKEN_X'), 'unset', `${name}: no inherited or imac.env launch token`)
     assert.equal(value(line, 'TLDA_PAPER_ASSISTANT_TOKEN'), 'unset', `${name}: no inherited paper credential`)
     assert.equal(value(line, 'TLDA_CHAT_LOGIN_TOKEN'), 'unset', `${name}: no inherited chat login credential`)
+    assert.equal(value(line, 'TLDA_GEMINI_CHAT_LOGIN_TOKEN'), 'unset', `${name}: no inherited gemini chat login credential`)
     if (name !== 'testing') assert.equal(value(line, 'TLDA_LAUNCH_TOKEN'), 'unset', `${name}: the token does not reach it`)
   }
 })
@@ -435,6 +441,60 @@ test('the front door loop starts only with its port and credential, and inherits
   const env = Object.fromEntries(fs.readFileSync(probe, 'utf8').trim().split('\n').map(line => line.split(/=(.*)/s).slice(0, 2)).filter(([key]) => !['PATH', 'PWD', 'OLDPWD', 'SHLVL', '_', '__CF_USER_TEXT_ENCODING'].includes(key)))
   assert.deepEqual(env, { FRONT_DOOR_PORT: '5199', FRONT_DOOR_TOKEN_FILE: join(h.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), FRONT_DOOR_UPSTREAM: 'http://127.0.0.1:5176' })
   assert.ok(fs.existsSync(join(h.role, 'run/front-door.pid')), 'role-stop sees it')
+
+  // With both tokens installed, both files are passed to the front door.
+  const both = scratchRole(t, 'IMAC_QUARTO_R=$R\nIMAC_FRONT_DOOR_PORT=5199\n')
+  const bothProbe = join(both.home, 'door.log')
+  const bothNode = join(both.role, 'venv/bin/node')
+  fs.writeFileSync(bothNode, fs.readFileSync(bothNode, 'utf8').replace('\n', `\ncase "$*" in *hosted-front-door.mjs*) env >> '${bothProbe}'; exec sleep 30 ;; esac\n`), { mode: 0o755 })
+  fs.mkdirSync(join(both.role, 'config/secrets'), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(join(both.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), 'e'.repeat(64), { mode: 0o600 })
+  fs.writeFileSync(join(both.role, 'config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN'), 'f'.repeat(64), { mode: 0o600 })
+  const bothResult = run(both)
+  assert.equal(bothResult.status, 0, bothResult.stderr)
+  const bothDeadline = Date.now() + 10000
+  while (!(fs.existsSync(bothProbe) && fs.readFileSync(bothProbe, 'utf8')) && Date.now() < bothDeadline) await new Promise(done => setTimeout(done, 50))
+  const bothEnv = Object.fromEntries(fs.readFileSync(bothProbe, 'utf8').trim().split('\n').map(line => line.split(/=(.*)/s).slice(0, 2)).filter(([key]) => !['PATH', 'PWD', 'OLDPWD', 'SHLVL', '_', '__CF_USER_TEXT_ENCODING'].includes(key)))
+  assert.deepEqual(bothEnv, {
+    FRONT_DOOR_PORT: '5199',
+    FRONT_DOOR_TOKEN_FILE: join(both.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'),
+    FRONT_DOOR_GEMINI_TOKEN_FILE: join(both.role, 'config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN'),
+    FRONT_DOOR_UPSTREAM: 'http://127.0.0.1:5176',
+  })
+
+  // Bad, symlinked, or duplicate Gemini token warns and leaves out Gemini while keeping Claude running.
+  for (const [kind, secret, reason] of [['file', 'short', /not 64 lowercase hex/], ['file', 'e'.repeat(64), /must differ/], ['symlink', null, /not a regular file/]]) {
+    const bad = scratchRole(t, 'IMAC_QUARTO_R=$R\nIMAC_FRONT_DOOR_PORT=5199\n')
+    const badProbe = join(bad.home, 'door.log')
+    const badNode = join(bad.role, 'venv/bin/node')
+    fs.writeFileSync(badNode, fs.readFileSync(badNode, 'utf8').replace('\n', `\ncase "$*" in *hosted-front-door.mjs*) env >> '${badProbe}'; exec sleep 30 ;; esac\n`), { mode: 0o755 })
+    fs.mkdirSync(join(bad.role, 'config/secrets'), { recursive: true, mode: 0o700 })
+    fs.writeFileSync(join(bad.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), 'e'.repeat(64), { mode: 0o600 })
+    if (kind === 'symlink') fs.symlinkSync(join(bad.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), join(bad.role, 'config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN'))
+    else fs.writeFileSync(join(bad.role, 'config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN'), secret, { mode: 0o600 })
+    const started = run(bad)
+    assert.equal(started.status, 0, started.stderr)
+    assert.match(started.stderr, /leaving out Gemini/)
+    assert.match(started.stderr, reason)
+    const badDeadline = Date.now() + 10000
+    while (!(fs.existsSync(badProbe) && fs.readFileSync(badProbe, 'utf8')) && Date.now() < badDeadline) await new Promise(done => setTimeout(done, 50))
+    const badEnv = Object.fromEntries(fs.readFileSync(badProbe, 'utf8').trim().split('\n').map(line => line.split(/=(.*)/s).slice(0, 2)).filter(([key]) => !['PATH', 'PWD', 'OLDPWD', 'SHLVL', '_', '__CF_USER_TEXT_ENCODING'].includes(key)))
+    assert.deepEqual(badEnv, {
+      FRONT_DOOR_PORT: '5199',
+      FRONT_DOOR_TOKEN_FILE: join(bad.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'),
+      FRONT_DOOR_UPSTREAM: 'http://127.0.0.1:5176',
+    })
+  }
+
+  // A bad Claude token still keeps the front door off, even if Gemini's token is valid.
+  const badClaude = scratchRole(t, 'IMAC_QUARTO_R=$R\nIMAC_FRONT_DOOR_PORT=5199\n')
+  fs.mkdirSync(join(badClaude.role, 'config/secrets'), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(join(badClaude.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), 'short', { mode: 0o600 })
+  fs.writeFileSync(join(badClaude.role, 'config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN'), 'f'.repeat(64), { mode: 0o600 })
+  const claudeRefused = run(badClaude)
+  assert.equal(claudeRefused.status, 0, claudeRefused.stderr)
+  assert.match(claudeRefused.stderr, /front door off.*not 64 lowercase hex/)
+  assert.equal(fs.existsSync(join(badClaude.role, 'run/front-door.pid')), false)
 })
 
 test('without its config the tunnel is reported off and the role still boots', async t => {

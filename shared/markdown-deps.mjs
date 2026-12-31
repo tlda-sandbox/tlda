@@ -63,12 +63,7 @@ const READ_CALL_RE = new RegExp(
  * this scanner. So the code is scanned separately rather than by unmasking it:
  * the two passes want different patterns and must not see each other's.
  */
-function fencedCodeBlocks(content) {
-  const blocks = []
-  const re = /^[ \t]*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^[ \t]*\1[ \t]*$/gm
-  for (const m of content.matchAll(re)) blocks.push(m[2])
-  return blocks
-}
+const FENCED_CODE_RE = /^[ \t]*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^[ \t]*\1[ \t]*$/gm
 
 // True for refs we must NOT treat as local files: remote URLs, data URIs,
 // protocol-relative URLs.
@@ -149,6 +144,7 @@ function withoutInlineCode(content) {
 export function scanMarkdownDeps(content, baseDir, { includeNavigationLinks = true } = {}) {
   if (!content) return []
   const prose = withoutInlineCode(content)
+  const fences = [...content.matchAll(FENCED_CODE_RE)]
   const seen = new Set()
   const sources = new Set()
   const deps = []
@@ -160,6 +156,8 @@ export function scanMarkdownDeps(content, baseDir, { includeNavigationLinks = tr
         : raw.split(/\s+["'(]/, 1)[0]
       const ref = target.split(/[#?]/)[0].trim()
       if (!ref || isExternal(ref) || seen.has(ref)) continue
+      if (kind === 'link' && /\.lean$/i.test(ref)
+        && fences.some(block => block.index <= m.index && m.index < block.index + block[0].length)) continue
       seen.add(ref)
       deps.push({ ref, kind, abs: resolveRef(ref, baseDir) })
     }
@@ -169,9 +167,9 @@ export function scanMarkdownDeps(content, baseDir, { includeNavigationLinks = tr
   // content, so a build-dependency closure skips them while every bundling
   // caller keeps following them. Images stay in both modes — an embedded
   // figure is content of the page.
-  if (includeNavigationLinks) collect(MD_LINK_RE)
+  if (includeNavigationLinks) collect(MD_LINK_RE, 'link')
   collect(HTML_IMG_RE)
-  if (includeNavigationLinks) collect(HTML_LINK_RE)
+  if (includeNavigationLinks) collect(HTML_LINK_RE, 'link')
   // Tagged, because the closure must treat an include differently from a link:
   // Quarto resolves relative paths inside an INCLUDED file against the top-level
   // document's directory, while a linked document is its own page with its own base.
@@ -180,8 +178,8 @@ export function scanMarkdownDeps(content, baseDir, { includeNavigationLinks = tr
   // Tagged `exec`: an execution-time read resolves where R runs (the rendered
   // document's directory, or the root under execute-dir: project; see
   // executesFromProjectRoot), not beside the file, and callers need the kind.
-  for (const block of fencedCodeBlocks(content)) {
-    deps.push(...scanReadDeps(block, baseDir, seen, sources))
+  for (const block of fences) {
+    deps.push(...scanReadDeps(block[2], baseDir, seen, sources))
   }
   return deps
 }
@@ -216,8 +214,8 @@ function isRSource(file) {
   return /\.r$/i.test(file)
 }
 
-// Do not read through an R asset into an outside or excluded source tree.
-function rSourceTarget(realRoot, real, excluded) {
+// Do not read through an asset into an outside or excluded source tree.
+function containedTarget(realRoot, real, excluded) {
   const rel = path.relative(realRoot, real).replace(/\\/g, '/')
   return rel && rel !== '..' && !rel.startsWith('../') && !path.isAbsolute(rel) && !excluded(rel) ? rel : null
 }
@@ -226,8 +224,12 @@ function rSourceTarget(realRoot, real, excluded) {
 // isSourceFilePath exists to exclude unreferenced build outputs, but it runs
 // before the format branch, so using it here dropped every PDF figure a
 // markdown document includes. The type allowlist still applies.
-function isReferencedAsset(targetRel) {
-  return MARKDOWN_DEPENDENCY_EXTENSIONS.has(path.extname(targetRel).toLowerCase())
+function isReferencedAsset(targetRel, from, kind) {
+  const ext = path.extname(targetRel).toLowerCase()
+  // Lean is a leaf named by a Markdown link. Adding it to the general
+  // extension list would also admit unlinked files in directory scans.
+  if (ext === '.lean') return kind === 'link' && /\.(md|markdown)$/i.test(from)
+  return MARKDOWN_DEPENDENCY_EXTENSIONS.has(ext)
 }
 
 
@@ -357,7 +359,7 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
       continue
     }
     if (rSource) {
-      if (!rSourceTarget(realRoot, realpath(abs), excluded)) continue
+      if (!containedTarget(realRoot, realpath(abs), excluded)) continue
       assets.add(rel)
     } else markdown.add(rel)
     admitLinkTarget(rel)
@@ -382,7 +384,8 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
       }
       // Before the existence check: an excluded reference is not a missing one.
       if (excluded(targetRel)) continue
-      if (diskCapture && !isMarkdownPath(targetRel) && !isReferencedAsset(targetRel)) continue
+      const asset = isReferencedAsset(targetRel, rel, dep.kind)
+      if (diskCapture && !isMarkdownPath(targetRel) && !asset) continue
       const exists = diskCapture ? rememberDiskMember(targetRel) : fs.existsSync(targetAbs) && fs.statSync(targetAbs).isFile()
       if (exists === null) continue
       if (!exists) {
@@ -393,7 +396,8 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
         // An include keeps the current base; anything else starts from itself.
         const childBase = dep.kind === 'include' ? currentBase : path.dirname(targetRel)
         queue.push({ rel: targetRel, base: childBase })
-      } else if (isReferencedAsset(targetRel)) {
+      } else if (asset) {
+        if (!diskCapture && /\.lean$/i.test(targetRel) && !containedTarget(realRoot, fs.realpathSync.native(targetAbs), excluded)) continue
         assets.add(targetRel)
         admitLinkTarget(targetRel)
         // A sourced script runs where the sourcing chunk runs.
@@ -484,7 +488,7 @@ async function isFile(path) {
   }
 }
 
-export async function scanMarkdownDependencyClosureAsync(mainFile, sourceDir, { exclude = [] } = {}) {
+export async function scanMarkdownDependencyClosureAsync(mainFile, sourceDir, { exclude = [], selectAsset = null } = {}) {
   const root = path.resolve(sourceDir)
   const realRoot = await realpath(root).catch(() => root)
   const excluded = rel => exclude.some(prefix => rel === prefix || rel.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`))
@@ -513,7 +517,7 @@ export async function scanMarkdownDependencyClosureAsync(mainFile, sourceDir, { 
       continue
     }
     if (rSource) {
-      const target = rSourceTarget(realRoot, await realpath(abs), excluded)
+      const target = containedTarget(realRoot, await realpath(abs), excluded)
       if (!target) continue
       assets.add(rel)
       assets.add(target)
@@ -532,6 +536,9 @@ export async function scanMarkdownDependencyClosureAsync(mainFile, sourceDir, { 
         continue
       }
       if (excluded(targetRel)) continue
+      // Opening a single linked source still follows the Markdown graph,
+      // but needn't stat every other asset in a large index.
+      if (selectAsset && !isMarkdownPath(targetRel) && !selectAsset(targetRel)) continue
       if (!await isFile(targetAbs)) {
         missing.push({ from: rel, ref: dep.ref, path: targetRel })
         continue
@@ -539,7 +546,8 @@ export async function scanMarkdownDependencyClosureAsync(mainFile, sourceDir, { 
       if (isMarkdownPath(targetRel)) {
         // An include runs in the including document; a linked page in its own directory.
         queue.push({ rel: targetRel, runDir: dep.kind === 'include' ? runDir : path.dirname(targetRel) })
-      } else if (isReferencedAsset(targetRel)) {
+      } else if (isReferencedAsset(targetRel, rel, dep.kind)) {
+        if (/\.lean$/i.test(targetRel) && !containedTarget(realRoot, await realpath(targetAbs), excluded)) continue
         assets.add(targetRel)
         if (dep.readFunction === 'source' && isRSource(targetRel)) queue.push({ rel: targetRel, runDir })
       }

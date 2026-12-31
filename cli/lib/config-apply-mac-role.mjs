@@ -11,7 +11,7 @@ import { voiceRouteReachesBridge } from './voice-route-probe.mjs'
 import { requireTeachingOperation } from '../../shared/teaching-guard.mjs'
 import { agyAccountProblem, cloudLaunchRoutines } from '../../shared/cloud-session-identity.mjs'
 import { validateServerConfigTopLevel } from '../../shared/daemon-config-schema.mjs'
-import { CHAT_LOGIN_TOKEN, DEDICATED_HOSTED_TOKENS, PAPER_ASSISTANT_TOKEN } from '../../shared/hosted-events-config.mjs'
+import { CHAT_LOGIN_TOKENS, DEDICATED_HOSTED_TOKENS, PAPER_ASSISTANT_TOKEN } from '../../shared/hosted-events-config.mjs'
 import { cliEnvironment } from '../../server/lib/claude-cloud-executors.mjs'
 import { assertPublicationCourseDeclarationsUnchanged, publicationCourseDeclaration } from '../../server/lib/classroom-publication-course.mjs'
 
@@ -258,31 +258,54 @@ export function changedLaunchRoutines(before, after, launchChanged) {
 export function validateMacRoleConfigChange(before, after) {
   if (isDeepStrictEqual(before, after)) { validateServerConfigTopLevel(after); return { added: [] } }
   const bindings = after.hostedEvents?.bindings || []
-  // A dedicated credential is installed or revoked with exactly one binding.
-  for (const [field, token, kind] of [
-    ['paperAssistant', PAPER_ASSISTANT_TOKEN, 'paper assistant'],
-    ['chatLogin', CHAT_LOGIN_TOKEN, 'chat login'],
-  ]) {
-    const prior = before.hostedEvents?.bindings?.filter(row => row[field]) || []
-    const next = bindings.filter(row => row[field])
-    if (isDeepStrictEqual(prior, next)) continue
-    validateServerConfigTopLevel(before)
-    validateServerConfigTopLevel(after)
-    const expected = structuredClone(next.length ? after : before)
-    expected.hostedEvents.bindings = expected.hostedEvents.bindings.filter(row => !row[field])
-    // A chat login's scopes or cap may be edited in place, keeping its credential.
-    if (field === 'chatLogin' && prior.length === 1 && next.length === 1) {
-      if (next[0].tokenEnv !== token || ['recipientId', 'hostedThreadId', 'tokenEnv'].some(key => prior[0][key] !== next[0][key]) ||
-          !isDeepStrictEqual(expected, { ...before, hostedEvents: { ...before.hostedEvents, bindings: before.hostedEvents.bindings.filter(row => !row[field]) } })) {
+  // A dedicated paper assistant credential is installed or revoked with one binding.
+  {
+    const prior = before.hostedEvents?.bindings?.filter(row => row.paperAssistant) || []
+    const next = bindings.filter(row => row.paperAssistant)
+    if (!isDeepStrictEqual(prior, next)) {
+      validateServerConfigTopLevel(before)
+      validateServerConfigTopLevel(after)
+      const expected = structuredClone(next.length ? after : before)
+      expected.hostedEvents.bindings = expected.hostedEvents.bindings.filter(row => !row.paperAssistant)
+      if (prior.length + next.length !== 1 || (next[0] || prior[0]).tokenEnv !== PAPER_ASSISTANT_TOKEN ||
+          !isDeepStrictEqual(expected, next.length ? before : after)) {
+        throw new Error(`Role apply can only add or remove one paper assistant using ${PAPER_ASSISTANT_TOKEN} and must preserve all other settings`)
+      }
+      return { added: next, removed: prior, hostedToken: PAPER_ASSISTANT_TOKEN }
+    }
+  }
+  // Chat login bindings use dedicated tokens (one per visitor); each apply may
+  // add one, remove one, or edit existing chat login scopes/limits in place.
+  {
+    const prior = before.hostedEvents?.bindings?.filter(row => row.chatLogin) || []
+    const next = bindings.filter(row => row.chatLogin)
+    if (!isDeepStrictEqual(prior, next)) {
+      validateServerConfigTopLevel(before)
+      validateServerConfigTopLevel(after)
+      const strip = cfg => ({ ...cfg, hostedEvents: { ...cfg.hostedEvents, bindings: (cfg.hostedEvents?.bindings || []).filter(row => !row.chatLogin) } })
+      if (!isDeepStrictEqual(strip(before), strip(after))) {
         throw new Error('Role apply can change only the scopes and limit of the existing chat login and must preserve all other settings')
       }
-      return { added: [], chatLoginChanged: true }
+      const added = next.filter(row => !prior.some(p => p.recipientId === row.recipientId))
+      const removed = prior.filter(row => !next.some(n => n.recipientId === row.recipientId))
+      const edited = next.filter(row => { const p = prior.find(x => x.recipientId === row.recipientId); return p && !isDeepStrictEqual(p, row) })
+      if (!added.length && !removed.length && edited.length) {
+        for (const row of edited) {
+          const prev = prior.find(p => p.recipientId === row.recipientId)
+          if (!CHAT_LOGIN_TOKENS.includes(row.tokenEnv) || ['recipientId', 'hostedThreadId', 'tokenEnv'].some(key => prev[key] !== row[key])) {
+            throw new Error('Role apply can change only the scopes and limit of the existing chat login and must preserve all other settings')
+          }
+        }
+        return { added: [], chatLoginChanged: true }
+      }
+      if (added.length === 1 && !removed.length && !edited.length && CHAT_LOGIN_TOKENS.includes(added[0].tokenEnv)) {
+        return { added, removed: [], hostedToken: added[0].tokenEnv }
+      }
+      if (removed.length === 1 && !added.length && !edited.length && CHAT_LOGIN_TOKENS.includes(removed[0].tokenEnv)) {
+        return { added: [], removed, hostedToken: removed[0].tokenEnv }
+      }
+      throw new Error(`Role apply can only add or remove one chat login using ${CHAT_LOGIN_TOKENS.join(' or ')} and must preserve all other settings`)
     }
-    if (prior.length + next.length !== 1 || (next[0] || prior[0]).tokenEnv !== token ||
-        !isDeepStrictEqual(expected, next.length ? before : after)) {
-      throw new Error(`Role apply can only add or remove one ${kind} using ${token} and must preserve all other settings`)
-    }
-    return { added: next, removed: prior, hostedToken: token }
   }
   for (const [i, binding] of bindings.entries()) {
     const previous = before.hostedEvents?.bindings?.[i]
