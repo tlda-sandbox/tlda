@@ -125,17 +125,19 @@ export function printedRows({ records, fileOf, lineMap, version }) {
   // Some printed words leave no trace of their own. One or two at the end of a
   // line can be on it or on the next. More of them are what a command was given
   // to print, a caption or a footnote: TeX reads that whole and sets all of it
-  // under the line it ends on, so they count on every line that has.
+  // under the line it ends on, so they count on every line that has only that.
+  for (const row of rows) row.alone = row.words.size === 1
   const inOrder = new Map()
   for (const word of words.values()) if (word.rows.length || (word.printed && word.sentences?.length !== 0)) inOrder.set(word.file, [...inOrder.get(word.file) ?? [], word])
   for (const own of inOrder.values()) {
     own.sort((a, b) => a.order - b.order)
     let before = null, silent = []
     const settle = after => {
-      const given = silent.length > 2 || after?.rows.length > 2
+      const block = after?.rows.filter(row => row.alone) ?? []
+      const given = block.length > 0 && (silent.length > 2 || block.length > 2)
       silent.forEach((word, n) => {
         const last = before?.rows.at(-1)
-        if (given) for (const row of after?.rows ?? []) row.words.add(word)
+        if (given) for (const row of block) row.words.add(word)
         if (!given || n === 0) for (const row of new Set([last, after?.rows[0]])) if (row && !row.words.has(word)) row.maybe.add(word)
       })
       silent = []
