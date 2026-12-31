@@ -15,7 +15,7 @@ import { createElement, useLayoutEffect, useState, useCallback, useRef, useEffec
 import type { TLShapeId, Editor } from 'tldraw'
 import { useValue } from 'tldraw'
 import { log } from '../logger'
-import { fetchChangelog, fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchVersionHistory, versionAtTime } from '../historyStore'
+import { fetchChangelog, fetchCheckoutTags, fetchLevel, fetchShadowTimeBounds, fetchShadowMeta, fetchVersionHistory, versionAtTime } from '../historyStore'
 import { versionHistory, type CheckoutTag } from '../historyVersions'
 import type { ShadowVersion, ShadowTimeBounds } from '../historyStore'
 import type { ChangelogCommit } from '../overlays/SpaceTimeDots'
@@ -31,58 +31,27 @@ import { bringIntoView, openEditsColumn, openHistoryVersion, slideBack } from '.
 import { keepVersionsWhole } from './columnHandle'
 import { isActiveColumnShape, usePageColumn } from './usePageColumn'
 import { deckAlignmentX, htmlAlignmentOffset } from '../htmlCompare'
+import { printedTargets } from '../printedDiff'
 import type { FirstPages, PageColumnOptions } from './usePageColumn'
 import { PAGE_GAP, PDF_HEIGHT, PDF_WIDTH, TARGET_WIDTH } from '../layoutConstants'
 import { getReadabilityProfile } from '../readabilityProfile'
-import { fitBeside, OUTER_MARGIN, unfit } from '../columns/fitBeside'
+import { fitBeside, OUTER_MARGIN, unfit, viewSettled } from '../columns/fitBeside'
 import { keepColumns, keptColumns } from '../columns/keptColumns'
 import { useSideColumns } from '../columns/useSideColumns'
 import { closeColumnById, SIDE_COLUMN_GAP, type ColumnSlot, type ReturnPage } from '../columns/sideColumnsModel'
 import type { SideColumnSpec } from '../columns/types'
 
 const OLD_PAGE_GAP = SIDE_COLUMN_GAP
-// A shadow DVI that is compiling finishes in seconds; one that cannot compile
-// never does. Wait about a minute, then stop asking.
-const ALIGN_RETRY_MS = 5000
-const ALIGN_ATTEMPTS = 12
 const PAGE_HEIGHT = PDF_HEIGHT * (TARGET_WIDTH / PDF_WIDTH)
 const PAGE_STRIDE = PAGE_HEIGHT + PAGE_GAP
-// SyncTeX y=0 is at the TeX reference point, 72pt from the top of the page (same as viewBox offset)
-const SYNCTEX_VIEWBOX_OFFSET = 72
-const SCALE_Y = PAGE_HEIGHT / PDF_HEIGHT
 
-// Module-level cache so repeated scrubs don't re-fetch the same data
-const _lookupCache = new Map<string, Record<string, { page: number; y: number }>>()
-
-type LookupEntry = { page: number; y: number; content?: string }
-
-async function fetchLookupLines(url: string): Promise<Record<string, LookupEntry> | null> {
-  if (_lookupCache.has(url)) return _lookupCache.get(url)!
-  try {
-    const resp = await fetch(url)
-    if (!resp.ok) return null
-    const data = await resp.json()
-    const lines = data.lines as Record<string, LookupEntry>
-    _lookupCache.set(url, lines)
-    return lines
-  } catch { return null }
-}
-
-// Extract the first \label{...} from a LaTeX content string
-function extractLabel(content: string | undefined): string | null {
-  if (!content) return null
-  const m = content.match(/\\label\{([^}]+)\}/)
-  return m ? m[1] : null
-}
-
-// Build a label-name → entry map from a lookup record
-function buildLabelMap(lines: Record<string, LookupEntry>): Map<string, LookupEntry> {
-  const map = new Map<string, LookupEntry>()
-  for (const entry of Object.values(lines)) {
-    const label = extractLabel(entry.content)
-    if (label) map.set(label, entry)
-  }
-  return map
+/** Which page a height on the canvas is on, or the one nearest it, and how far down that page. */
+function placeOnPages(pages: readonly { y: number; height: number }[], at: number) {
+  const off = pages.map(({ y, height }) => Math.max(y - at, at - y - height, 0))
+  const row = off.indexOf(Math.min(...off)) + 1
+  if (!row) return null
+  const { y, height } = pages[row - 1]
+  return { row, y: Math.max(0, Math.min(1, (at - y) / height)) }
 }
 
 /** A deck is one page whose source is the slides document. */
@@ -533,7 +502,7 @@ function WholeVersionColumn({
     if (!editorRef.current || !pages) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | null = null
-    let attemptsLeft = ALIGN_ATTEMPTS * 5
+    let attemptsLeft = 60
     const editor = editorRef.current
     const hash7 = committedVersion.hash.slice(0, 7)
     setAlignmentError(null)
@@ -576,84 +545,43 @@ function WholeVersionColumn({
     }
   }, [committedVersion.hash, projectName, alignCounter, isDeck, editorMounted, id])
 
+  // Which version the column has been brought level for: until the first, its
+  // pages would come at a height they then leave.
+  const [levelled, setLevelled] = useState<string | null>(null)
   useEffect(() => {
-    if (!editorRef.current) { setShadowYOffset(0); return }
-    if (htmlPagesRef.current) return
-    if (!hasSourceMapping({
+    const editor = editorRef.current
+    if (!editor || htmlPagesRef.current || !layoutForRender) return
+    let current = true
+    const settle = (offset: number) => { if (current) { setShadowYOffset(offset); setLevelled(committedVersion.hash) } }
+    if (!shadowTargets?.length || !hasSourceMapping({
       format: document.format,
       sourceFormat: document.source?.format,
       renderer: document.source?.renderer,
-    })) {
-      setShadowYOffset(prev => (prev === 0 ? prev : 0))
-      return
-    }
-    let cancelled = false
-    const editor = editorRef.current
-    const hash7 = committedVersion.hash.slice(0, 7)
-    const shadowLookupUrl = `/api/projects/${projectName}/history/shadow/${hash7}/lookup`
-
-    let retryTimer: ReturnType<typeof setTimeout> | null = null
-    let attemptsLeft = ALIGN_ATTEMPTS
-
-    const tryAlign = async () => {
-      if (cancelled) return
-      const vp = editor.getViewportPageBounds()
-      const vpCenterY = vp.y + vp.h / 2
-
-      const [currentLines, shadowLines] = await Promise.all([
-        fetchLookupLines(`/docs/${projectName}/lookup.json`),
-        fetchLookupLines(shadowLookupUrl),
-      ])
-
-      if (cancelled) return
-
-      if (shadowLines !== null && Object.keys(shadowLines).length === 0) {
-        throw new Error(`[useShadowOverlay] shadow lookup for ${shadowLookupUrl} fetched successfully but has 0 entries — server-side ensure bug`)
-      }
-
+    })) { settle(0); return }
+    // A link can be on its way to its page.
+    void viewSettled(editor).then(async () => {
+      if (!current) return
       const pages = documentRef.current.pages
-      if (currentLines && shadowLines && pages.length > 0) {
-        const currentLabels = buildLabelMap(currentLines)
-        const shadowLabels = buildLabelMap(shadowLines)
+      const { y, h } = editor.getViewportPageBounds()
+      const place = placeOnPages(pages.map(({ bounds }) => bounds), y + h / 2)
+      const target = place && printedTargets(pages.length).find(({ first, count }) => place.row >= first && place.row < first + count)
+      if (!place || !target) { settle(0); return }
+      const { bounds } = pages[place.row - 1], page = place.row - target.first + 1
+      const at = shadowTargets.findIndex(({ texBase }) => texBase === target.texBase)
+      const first = 1 + shadowTargets.slice(0, Math.max(0, at)).reduce((rows, { pages }) => rows + pages, 0)
+      const oldY = (row: number, y: number) => (row - 1) * PAGE_STRIDE + y * PAGE_HEIGHT
+      const found = at < 0 ? null : await fetchLevel(projectName, committedVersion.hash, target.texBase, page, place.y).catch(error => {
+        log.warn('history', error instanceof Error ? error.message : String(error))
+        return null
+      })
+      const beside = found && pages[target.first + found.page - 2]?.bounds
+      if (found?.old && beside) settle(beside.y + found.y * beside.height - oldY(first + found.old.page - 1, found.old.y))
+      // Nothing of it is there: the same page of the document, or the last, and without the document, the end.
+      else settle(bounds.y + place.y * bounds.height - (at < 0 ? oldY(shadowTotalPages, 0.5) : oldY(first + Math.min(page, shadowTargets[at].pages) - 1, place.y)))
+    }).catch(error => { log.error('history', error instanceof Error ? error.message : String(error)); settle(0) })
+    return () => { current = false }
+  }, [committedVersion.hash, projectName, alignCounter, editorMounted, layoutForRender, document.format, document.source?.format, document.source?.renderer])
 
-        let bestLabel: string | null = null
-        let bestDist = Infinity
-        for (const [label, entry] of currentLabels) {
-          if (!shadowLabels.has(label)) continue
-          const pg = pages[entry.page - 1]
-          if (!pg) continue
-          const scaleY = pg.bounds.height / PDF_HEIGHT
-          const canvasY = pg.bounds.y + (entry.y + SYNCTEX_VIEWBOX_OFFSET) * scaleY
-          const dist = Math.abs(canvasY - vpCenterY)
-          if (dist < bestDist) { bestDist = dist; bestLabel = label }
-        }
-
-        if (bestLabel && shadowLabels.has(bestLabel)) {
-          const curEntry = currentLabels.get(bestLabel)!
-          const se = shadowLabels.get(bestLabel)!
-          const curPg = pages[curEntry.page - 1]
-          if (curPg) {
-            const curScaleY = curPg.bounds.height / PDF_HEIGHT
-            const L_current = curPg.bounds.y + (curEntry.y + SYNCTEX_VIEWBOX_OFFSET) * curScaleY
-            const shadowLineY = (se.page - 1) * PAGE_STRIDE + (se.y + SYNCTEX_VIEWBOX_OFFSET) * SCALE_Y
-            setShadowYOffset(L_current - shadowLineY)
-            return
-          }
-        }
-      }
-
-      if (attemptsLeft <= 0) return
-      attemptsLeft -= 1
-      _lookupCache.delete(shadowLookupUrl)
-      retryTimer = setTimeout(tryAlign, ALIGN_RETRY_MS)
-    }
-
-    tryAlign()
-    return () => {
-      cancelled = true
-      if (retryTimer) clearTimeout(retryTimer)
-    }
-  }, [committedVersion.hash, projectName, alignCounter, editorMounted, document.format, document.source?.format, document.source?.renderer])
 
   const identityEpoch = useValue('shadow-identity-epoch', () => readIdentityEpoch(), [])
 
@@ -670,14 +598,15 @@ function WholeVersionColumn({
       active,
       onDragPosition: (x, y) => dragColumn(id, x, y),
       onFirstPages: setFirstPages,
+      waiting: !htmlPages && !levelled && slot.manualY === undefined,
       prefetch: 1, opacity: 0.9,
       ...(htmlPages ? { htmlPages } : {}),
     }
-  }, [id, spec.width, committedVersion.hash, projectName, columnX, shadowTotalPages, shadowTargets, shadowYOffset, active, identityEpoch, htmlPages, dragColumn])
+  }, [id, spec.width, committedVersion.hash, projectName, columnX, shadowTotalPages, shadowTargets, shadowYOffset, active, identityEpoch, htmlPages, dragColumn, levelled, slot.manualY])
 
   const column = usePageColumn(editorRef.current, columnOptions)
   const loading = !htmlPages && !layoutForRender
-  const coming = !!firstPages?.coming
+  const coming = !!firstPages?.coming || (!htmlPages && !shadowLayoutError && levelled !== committedVersion.hash)
   const error = shadowLayoutError ?? alignmentError ?? firstPages?.error ?? null
   useLayoutEffect(() => {
     update(id, { status: { y: alignedYOffset, deckX: deckColumnX, loading, coming, error } })

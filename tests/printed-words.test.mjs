@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { comparePrintedPages, documentWords, pageWords } from '../server/lib/printed-words.mjs'
+import { comparePrintedPages, documentWords, levelPlaces, pageWords } from '../server/lib/printed-words.mjs'
 
 // A made-up font of one rectangle: every letter is half an em wide.
 const font = readFileSync(new URL('./fixtures/history-test-advance.woff2', import.meta.url)).toString('base64')
@@ -154,4 +154,35 @@ test('changes are counted by the sentence, and words taken out are counted where
   assert.deepEqual(count([was], [[[0, 10, 'Uno two tres four. Five six'], [0, 22, 'siete eight. Nine ten.']]]), [[1, 10], [1, 22]])
   assert.deepEqual(count([was], [[[0, 10, 'One two three four. Five six'], [0, 22, 'eight. Nine ten.']]]), [[1, 22]])
   assert.deepEqual(count([was], [was]), [])
+})
+
+// A line of ten words that is on no other line.
+const line = (name, y) => [0, y, Array.from({ length: 10 }, (_, i) => `${name}${'abcdefghij'[i]}`).join(' ')]
+const at = (page, y) => ({ page, y: (y + 72) / 792 })
+const near = (found, wanted) => {
+  assert.deepEqual([found.page, found.old.page], [wanted.page, wanted.old.page])
+  assert.ok(Math.abs(found.y - wanted.y) < 1e-6 && Math.abs(found.old.y - wanted.old.y) < 1e-6, JSON.stringify([found, wanted]))
+}
+
+test('a line that moved to another page is level with where it was', () => {
+  const old = build([line('ash', 0), line('elm', 300)], [line('oak', 0)])
+  const current = build([line('new', 0)], [line('ash', 0), line('elm', 300)], [line('oak', 0)])
+  near(levelPlaces(old, current, at(2, 310)), { ...at(2, 300), old: at(1, 300) })
+})
+
+test('a passage that was not there is level with where it would have been', () => {
+  const old = build([line('ash', 0), line('elm', 20)])
+  const current = build([line('ash', 0), ...[100, 200, 300, 400].map(y => line(`new${y}`, y)), line('elm', 600)])
+  near(levelPlaces(old, current, at(1, 280)), { ...at(1, 280), old: at(1, 20) })
+})
+
+test('past the end of the old text, its end is level', () => {
+  const old = build([line('ash', 0), line('elm', 20)])
+  const current = build([line('ash', 0), line('elm', 20)], [line('new', 0)], [line('newer', 0)])
+  near(levelPlaces(old, current, at(3, 0)), { ...at(3, 0), old: at(1, 20) })
+  assert.equal(levelPlaces(old, current, at(3, 0), 0.5), null)
+})
+
+test('two documents with nothing in common have no level place', () => {
+  assert.equal(levelPlaces(build([line('ash', 0)]), build([line('new', 0)]), at(1, 0)), null)
 })

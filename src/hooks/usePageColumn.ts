@@ -45,6 +45,8 @@ export interface PageColumnOptions {
   opacity?: number
   onDragPosition?: (x: number, y: number) => void
   yOffset?: number
+  /** It isn't level yet, and has no pages until it is: only its handle. */
+  waiting?: boolean
   /** False when tucked behind another tab in a stacked lane: hides shapes locally and frees the gutter handle. */
   active?: boolean
   /**
@@ -463,6 +465,7 @@ class PageColumn {
   sync() {
     if (this.destroyed || !this.active) return
     if (!this.handle) this.createHandle()
+    if (this.options.waiting) return
     // Repair shapes deleted out from under us (startup sweep, eraser):
     // loaded accrues only after successful creation, so a missing shape
     // is genuinely gone — drop it so it re-creates below.
@@ -615,6 +618,8 @@ export function usePageColumn(
     col.setActive(options.active ?? true)
     col.setColumnX(options.columnX)
     col.setYOffset(options.yOffset ?? 0)
+    // Moved, or no longer waiting, it can need other pages than it did.
+    col.sync()
   }, [options])
 
   const destroy = useCallback(() => cleanup.current?.(), [])
