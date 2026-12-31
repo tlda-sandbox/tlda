@@ -1,0 +1,94 @@
+diff --git a/node_modules/@tldraw/editor/dist-cjs/lib/editor/Editor.js b/node_modules/@tldraw/editor/dist-cjs/lib/editor/Editor.js
+--- a/node_modules/@tldraw/editor/dist-cjs/lib/editor/Editor.js
++++ b/node_modules/@tldraw/editor/dist-cjs/lib/editor/Editor.js
+@@ -8218,11 +8218,12 @@
+           const { x: cx, y: cy, z: cz } = (0, import_state.unsafe__withoutCapture)(() => this.getCamera());
+           const { x: dx, y: dy, z: dz = 0 } = info.delta;
+-          let behavior = wheelBehavior;
+-          if (info.ctrlKey) behavior = wheelBehavior === "pan" ? "zoom" : "pan";
++          const zoomTool = this.isIn("zoom") && !this.inputs.getIsEditing();
++          let behavior = zoomTool ? "zoom" : wheelBehavior;
++          if (!zoomTool && info.ctrlKey) behavior = wheelBehavior === "pan" ? "zoom" : "pan";
+           switch (behavior) {
+             case "zoom": {
+               const { x, y } = this.inputs.getCurrentScreenPoint();
+               let delta = dz;
+-              if (wheelBehavior === "zoom") {
++              if (zoomTool || wheelBehavior === "zoom") {
+                 if (Math.abs(dy) > 10) {
+                   delta = 10 * Math.sign(dy) / 100;
+diff --git a/node_modules/@tldraw/editor/dist-cjs/lib/components/TldrawViewport.js b/node_modules/@tldraw/editor/dist-cjs/lib/components/TldrawViewport.js
+--- a/node_modules/@tldraw/editor/dist-cjs/lib/components/TldrawViewport.js
++++ b/node_modules/@tldraw/editor/dist-cjs/lib/components/TldrawViewport.js
+@@ -109,5 +109,6 @@
+       event.stopPropagation();
+       const delta = (0, import_normalizeWheel.normalizeWheel)(event.nativeEvent);
+-      if (!event.ctrlKey && !event.metaKey) {
++      const zoomTool = editor.isIn("zoom") && !editor.inputs.getIsEditing();
++      if (!zoomTool && !event.ctrlKey && !event.metaKey) {
+         onCameraChange({
+           x: camera.x + delta.x / camera.z,
+@@ -120,5 +121,8 @@
+       const screenPoint = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+       const pagePoint = screenToPage(screenPoint, camera);
+-      const nextZ = Math.max(0.05, Math.min(8, camera.z * Math.exp(-delta.y / 500)));
++      const scale = zoomTool
++        ? 1 + Math.max(-10, Math.min(10, delta.y)) / 100 * editor.getCameraOptions().zoomSpeed
++        : Math.exp(-delta.y / 500);
++      const nextZ = Math.max(0.05, Math.min(8, camera.z * scale));
+       onCameraChange({
+         x: screenPoint.x / nextZ - pagePoint.x,
+@@ -127,5 +131,5 @@
+       });
+     },
+-    [camera, onCameraChange]
++    [camera, editor, onCameraChange]
+   );
+   const shouldPanWithDirectPointer = (0, import_react.useCallback)(
+diff --git a/node_modules/@tldraw/editor/dist-esm/lib/editor/Editor.mjs b/node_modules/@tldraw/editor/dist-esm/lib/editor/Editor.mjs
+--- a/node_modules/@tldraw/editor/dist-esm/lib/editor/Editor.mjs
++++ b/node_modules/@tldraw/editor/dist-esm/lib/editor/Editor.mjs
+@@ -8254,11 +8254,12 @@
+           const { x: cx, y: cy, z: cz } = unsafe__withoutCapture(() => this.getCamera());
+           const { x: dx, y: dy, z: dz = 0 } = info.delta;
+-          let behavior = wheelBehavior;
+-          if (info.ctrlKey) behavior = wheelBehavior === "pan" ? "zoom" : "pan";
++          const zoomTool = this.isIn("zoom") && !this.inputs.getIsEditing();
++          let behavior = zoomTool ? "zoom" : wheelBehavior;
++          if (!zoomTool && info.ctrlKey) behavior = wheelBehavior === "pan" ? "zoom" : "pan";
+           switch (behavior) {
+             case "zoom": {
+               const { x, y } = this.inputs.getCurrentScreenPoint();
+               let delta = dz;
+-              if (wheelBehavior === "zoom") {
++              if (zoomTool || wheelBehavior === "zoom") {
+                 if (Math.abs(dy) > 10) {
+                   delta = 10 * Math.sign(dy) / 100;
+diff --git a/node_modules/@tldraw/editor/dist-esm/lib/components/TldrawViewport.mjs b/node_modules/@tldraw/editor/dist-esm/lib/components/TldrawViewport.mjs
+--- a/node_modules/@tldraw/editor/dist-esm/lib/components/TldrawViewport.mjs
++++ b/node_modules/@tldraw/editor/dist-esm/lib/components/TldrawViewport.mjs
+@@ -82,5 +82,6 @@
+       event.stopPropagation();
+       const delta = normalizeWheel(event.nativeEvent);
+-      if (!event.ctrlKey && !event.metaKey) {
++      const zoomTool = editor.isIn("zoom") && !editor.inputs.getIsEditing();
++      if (!zoomTool && !event.ctrlKey && !event.metaKey) {
+         onCameraChange({
+           x: camera.x + delta.x / camera.z,
+@@ -93,5 +94,8 @@
+       const screenPoint = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+       const pagePoint = screenToPage(screenPoint, camera);
+-      const nextZ = Math.max(0.05, Math.min(8, camera.z * Math.exp(-delta.y / 500)));
++      const scale = zoomTool
++        ? 1 + Math.max(-10, Math.min(10, delta.y)) / 100 * editor.getCameraOptions().zoomSpeed
++        : Math.exp(-delta.y / 500);
++      const nextZ = Math.max(0.05, Math.min(8, camera.z * scale));
+       onCameraChange({
+         x: screenPoint.x / nextZ - pagePoint.x,
+@@ -100,5 +104,5 @@
+       });
+     },
+-    [camera, onCameraChange]
++    [camera, editor, onCameraChange]
+   );
+   const shouldPanWithDirectPointer = useCallback(
