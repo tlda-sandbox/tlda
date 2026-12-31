@@ -75,7 +75,8 @@ export function isOwnClaudeAccount({ center, accounts, home = os.homedir() }) {
  * `{ center, reason, fellBack }`. `model` is `{ id, alias }`; `seats` and
  * `fresh` are the daemon's held reading. `agentConfigDir` is the lane of a new
  * launch: an account with no copy of it cannot start one. `fellBack` means the readings could
- * not decide and `center` is the configured default.
+ * not decide and `center` is the configured default. `waits` means every
+ * account is out: an agent started now works once `center` resets.
  */
 export function chooseClaudeAccount({ accounts, home = os.homedir(), agentConfigDir, model, seats, fresh = false, now = Date.now() } = {}) {
   const fallback = readClaudeCenter(home, accounts)
@@ -102,5 +103,10 @@ export function chooseClaudeAccount({ accounts, home = os.homedir(), agentConfig
     return { center: usable[0].name, reason: `has usage for ${modelName} and its week ends first (${when(usable[0].atMs)})`, fellBack: false }
   }
   const first = read.sort(soonest)[0]
-  return { center: first.name, reason: `every account is out of usage for ${modelName}; this one is back first (${when(first.atMs)})`, fellBack: false }
+  return { center: first.name, reason: `every account is out of usage for ${modelName}; this one is back first (${when(first.atMs)})`, fellBack: false, waits: true }
+}
+
+/** What a start says when its account is out and it will wait for the reset. */
+export function claudeWaitWarning({ center, reason }) {
+  return `⚠️ Claude account ${center}: ${reason}. The agent starts now and works once it resets.`
 }

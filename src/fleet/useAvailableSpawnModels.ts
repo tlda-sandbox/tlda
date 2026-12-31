@@ -41,6 +41,8 @@ export type AvailableSpawnModels = {
     usage?: SeatUsage | null
     // The Claude account a mint of this model gets when it names none.
     account?: string
+    // Every account is out: a mint naming none starts on `account` and waits.
+    waits?: string
   }>
   defaultAlias: string
   machine: string | null

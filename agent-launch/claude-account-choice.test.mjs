@@ -9,7 +9,7 @@ import test from 'node:test'
 import { automaticWakeAccount } from '../daemon/wake-center.mjs'
 import { mintSeatVerdictFrom } from '../daemon/mint-seat-verdict.mjs'
 import { seatUsageSummary } from '../shared/spawn-model-options.mjs'
-import { chooseClaudeAccount, claudeAccountOwners, personDefaultModel } from './claude-account-choice.mjs'
+import { chooseClaudeAccount, claudeAccountOwners, claudeWaitWarning, personDefaultModel } from './claude-account-choice.mjs'
 import { withDaemonModelAliases } from './permission-ledger.mjs'
 import { collectSeatUsage } from './provider-usage.mjs'
 
@@ -85,6 +85,8 @@ test('with every account out, the one that comes back first is used', async t =>
   const choice = choose(OPUS)
   assert.equal(choice.center, 'beta')
   assert.match(choice.reason, /every account is out.*back first/)
+  assert.equal(choice.waits, true)
+  assert.match(claudeWaitWarning(choice), /beta: every account is out of usage for opus; this one is back first \(resets 2026-11-29T14:00Z\)\. The agent starts now/)
   // Out in both windows, an account is back only when the later one resets.
   const both = await setup(t, { alpha: { five: 100, fiveIn: 1, week: 100, weekIn: 90 }, beta: { week: 100, weekIn: 50 } })
   assert.equal(both.choose(OPUS).center, 'beta')

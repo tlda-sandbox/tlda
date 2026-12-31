@@ -53,7 +53,7 @@
  */
 
 import { retiredRefusal } from '../daemon/retired-refusal.mjs'
-import { chooseClaudeAccount, personDefaultModel } from '../agent-launch/claude-account-choice.mjs'
+import { chooseClaudeAccount, claudeWaitWarning, personDefaultModel } from '../agent-launch/claude-account-choice.mjs'
 import { claudeAccountApplies, claudeLaneAccount, resolveMintClaudeCenter } from '../agent-launch/claude-center.mjs'
 import { mintLaneWarning } from '../agent-launch/paper-lane.mjs'
 import { agentAccountChoices, automaticWakeAccount, mintForPerson, recordWakeClaudeCenter, resolveWakeClaudeCenter, wakeLaunchConfig } from '../daemon/wake-center.mjs'
@@ -2471,9 +2471,11 @@ function resolveMintPlan(params = {}) {
 // The seat-usage policy for a planned mint, from the reading this daemon holds:
 // never a wait (daemon/mint-seat-verdict.mjs).
 // Placing the agent on the default account for want of a reading is said in
-// the same warning.
+// the same warning. With every account out, an automatic choice is not refused:
+// the agent starts on the one that is back first and waits for it.
 function mintSeatVerdictFor(plan, { force = false } = {}) {
   const result = mintSeatVerdictFrom(plan, plan.held.seats, { force, fresh: plan.held.fresh === true })
+  if (plan.automatic?.waits) return { ...result, verdict: { warn: claudeWaitWarning(plan.automatic) } }
   if (!plan.automatic?.fellBack || result.verdict?.refuse) return result
   const note = `Claude account ${plan.automatic.center}: ${plan.automatic.reason}.`
   return { ...result, verdict: { ...result.verdict, warn: [result.verdict?.warn, note].filter(Boolean).join('\n') } }

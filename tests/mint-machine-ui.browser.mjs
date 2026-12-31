@@ -373,3 +373,23 @@ test('each Claude model shows the account it would start on, and Fable\'s own li
   await page.waitForTimeout(300)
   assert.deepEqual(launches.map(launch => [launch.model, launch.claudeCenter]), [['opus', 'team']])
 })
+
+test('with every account out, an agent with no seat picked still starts, and the panel says when it will work', async t => {
+  const spent = { harness: 'claude', account: 'max', status: 'exhausted', windows: [{ name: 'weekly', usedPercent: 100, resetsAtMs: Date.now() + 86_400_000 }] }
+  const { page, panel, launches } = await openMintPanel(t, { machines: ['mini:testing'], defaultDaemonKey: 'mini:testing', claude: {
+    models: [{ alias: 'opus', id: 'claude-opus-5', account: 'max', usage: spent, waits: 'Claude account max: back first. The agent starts now and works once it resets.', options: {} }],
+    accounts: [{ name: 'max', ok: true, usage: spent }],
+  } })
+  await panel.getByRole('button', { name: 'Mint', exact: true }).click()
+  const field = panel.locator('.fleet-agents-spawn-search')
+  const mint = panel.getByRole('button', { name: 'Mint agent ↵' })
+  await field.fill('paper kitty opus')
+  await panel.getByText(/starts now and works once it resets/).waitFor({ state: 'visible' })
+  await field.fill('seat:max paper kitty opus')
+  await panel.getByText(/Seat max is exhausted/).waitFor({ state: 'visible' })
+  await field.fill('paper kitty opus')
+  await page.waitForFunction(button => !button.disabled, await mint.elementHandle())
+  await mint.click()
+  await page.waitForTimeout(300)
+  assert.deepEqual(launches.map(launch => [launch.model, launch.claudeCenter]), [['opus', undefined]])
+})

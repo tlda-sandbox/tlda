@@ -1142,6 +1142,8 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   const seatIsDeclared = Boolean(chosenSeat && mintOptions.seat?.values?.[chosenSeat])
   const selectedSeatVerdict = seatIsDeclared
     ? seatMintVerdict(accountUsage(chosenSeat!), { label: `seat ${chosenSeat}'s` })
+    : selectedModelRow?.waits
+    ? { warn: selectedModelRow.waits, refuse: undefined, seat: seatUsageSummary(selectedModelRow.usage)! }
     : selectedSpawnModel
     ? seatMintVerdict(spawnModelInfo.models.find(model => model.alias === selectedSpawnModel)?.usage, {
         // A Claude model with no seat chosen launches on the daemon's default seat: name it.

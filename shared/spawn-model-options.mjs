@@ -34,6 +34,8 @@ export function flattenAvailableSpawnModels(capabilities) {
         usage: model.usage || harness.usage || null,
         // The Claude account a mint naming none uses for this model.
         ...(model.account ? { account: model.account } : {}),
+        // Set when every account is out: what a mint naming none says and does.
+        ...(model.waits ? { waits: model.waits } : {}),
       })
     }
   }
