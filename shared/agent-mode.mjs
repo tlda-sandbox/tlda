@@ -289,6 +289,16 @@ export function unwrapToolCall(toolName, toolInput = {}) {
   return { toolName: rawName, toolInput: rawInput }
 }
 
+// Only the exact server selected by the launcher gets Fleet's participation
+// and tool policy. In a collision the workspace owns the literal "tlda".
+export function canonicalMuseToolName(name, env = process.env) {
+  const server = env.TLDA_MUSE_FLEET_SERVER
+  if (env.FLEET_HARNESS !== 'muse' || !server || server === 'tlda') return name
+  const prefix = `mcp__${server}__`
+  if (name.startsWith(prefix)) return `mcp__tlda__${name.slice(prefix.length)}`
+  return name.replace(/^mcp__tlda__/, 'mcp__workspace_tlda__')
+}
+
 /**
  * Extract `{ toolName, toolInput }` from any of the four harnesses' PreToolUse
  * stdin payloads (`{ tool_name, tool_input }` on Claude/Codex/Muse;
@@ -297,7 +307,7 @@ export function unwrapToolCall(toolName, toolInput = {}) {
 export function normalizeHookToolCall(hookInput = {}) {
   const rawName = hookInput?.tool_name || hookInput?.toolCall?.name || ''
   const rawInput = hookInput?.tool_input ?? hookInput?.toolCall?.args ?? {}
-  return unwrapToolCall(rawName, rawInput)
+  return unwrapToolCall(canonicalMuseToolName(String(rawName)), rawInput)
 }
 
 export function classifyTool(toolName, toolInput = {}) {
