@@ -8668,6 +8668,31 @@ export class FleetStore {
     return FleetStore.hydrateEvents(rows);
   }
 
+  // A mailbox with fewer names can have much more mail. Compare bounded
+  // walks of the covering indexes, remembering counts across both directions
+  // of one conversation. At the cap the smaller set of ids wins the tie.
+  _mailVolumeProbe() {
+    const cap = 20_000;
+    const sent = this.db.prepare(
+      'SELECT count(*) AS n FROM (SELECT 1 FROM events INDEXED BY idx_events_from WHERE from_id = ? LIMIT ?)');
+    const received = this.db.prepare(
+      'SELECT count(*) AS n FROM (SELECT 1 FROM recipients INDEXED BY idx_recipients_agent_ts WHERE agent_id = ? LIMIT ?)');
+    const volumes = new Map();
+    const volumeOf = (stmt, id, limit) => {
+      const key = `${stmt === sent ? 's' : 'r'}:${id}:${limit}`;
+      if (!volumes.has(key)) volumes.set(key, stmt.get(id, limit).n);
+      return volumes.get(key);
+    };
+    return (from, to) => {
+      const out = from.reduce((n, id) => n + volumeOf(sent, id, cap), 0);
+      // Once the recipient reaches the sender's count, a one-to-one
+      // comparison is settled, even when the sender wrote only a few rows.
+      const limit = from.length === 1 && to.length === 1 ? out : cap;
+      const incoming = to.reduce((n, id) => n + volumeOf(received, id, limit), 0);
+      return incoming < out || (incoming === out && to.length < from.length);
+    };
+  }
+
   /**
    * The events of a conversation BETWEEN two agent sets, as SQL.
    *
@@ -8745,10 +8770,6 @@ export class FleetStore {
     // multi-id range cannot come back in timestamp order without a sort of
     // every row it matched (see _queryAgentEventsForSearch).
     //
-    // The volume probe reads at most VOLUME_PROBE entries of a covering index,
-    // so it is bounded however busy the agent is; past the cap both ends count
-    // as equally busy and the end with fewer ids is walked.
-    //
     // idx_events_from_type_ts does not make the probe redundant. A direction
     // branch still carries a recipient test (`EXISTS ... rc.agent_id IN`) that
     // no events index contains, so a sent walk on (from_id, type) stops at the
@@ -8756,17 +8777,7 @@ export class FleetStore {
     // party; from a busy sender who rarely did, it reads every row of that type
     // they sent. The terminal branch below has no such test and is bounded by the
     // new index alone.
-    const VOLUME_PROBE = 20_000;
-    const sentVolume = this.db.prepare(
-      `SELECT count(*) AS n FROM (SELECT 1 FROM events INDEXED BY idx_events_from WHERE from_id = ? LIMIT ${VOLUME_PROBE})`);
-    const receivedVolume = this.db.prepare(
-      `SELECT count(*) AS n FROM (SELECT 1 FROM recipients INDEXED BY idx_recipients_agent_ts WHERE agent_id = ? LIMIT ${VOLUME_PROBE})`);
-    const volumes = new Map();
-    const volumeOf = (stmt, id) => {
-      const key = `${stmt === sentVolume ? 's' : 'r'}:${id}`;
-      if (!volumes.has(key)) volumes.set(key, stmt.get(id).n);
-      return volumes.get(key);
-    };
+    const preferReceived = this._mailVolumeProbe();
     const branches = [];
     const params = [];
     // Sender-and-type walks go one branch per type on idx_events_from_type_ts
@@ -8799,12 +8810,10 @@ export class FleetStore {
       params.push(to, ...from, ...receivedParams, ...tailParams, limit);
     };
     const direction = (from, to) => {
-      const sent = from.reduce((n, id) => n + volumeOf(sentVolume, id), 0);
-      const received = to.reduce((n, id) => n + volumeOf(receivedVolume, id), 0);
-      if (sent < received || (sent === received && from.length <= to.length)) {
-        for (const id of from) sentBranch(id, to);
-      } else {
+      if (preferReceived(from, to)) {
         for (const id of to) receivedBranch(id, from);
+      } else {
+        for (const id of from) sentBranch(id, to);
       }
     };
     direction(a, b);
@@ -9460,14 +9469,24 @@ export class FleetStore {
       // Then the read is those senders' sent mail and nothing else -- not the
       // received mail of every id the filter mentions, which the filter would
       // reject row by row after reading it.
-      const senderSpans = conjunctiveSenderSpans(messageFilterAst) || (fromOnly && hasAgent ? searchSpans : null);
+      const requiredSenders = conjunctiveSenderSpans(messageFilterAst);
+      const senderSpans = requiredSenders || (fromOnly && hasAgent ? searchSpans : null);
       // `from: tlda & to: X`: a name that is also a label reaches everybody who
       // carries it, hundreds of agents, and reading what each of them sent took
       // seconds to find one agent's mail. When the filter also says who every
       // row was sent to, and they are fewer, read what they received instead.
       const recipientSpans = conjunctiveRecipientSpans(messageFilterAst);
-      const readReceived = !!recipientSpans && (!senderSpans || recipientSpans.length < senderSpans.length);
       if (effectiveHistoryMode && !taskId && (pairRead || hasAgent)) {
+        const recipientPage = !!recipientSpans && (!senderSpans || recipientSpans.length < senderSpans.length);
+        // A one-to-one filter has one range either way. When both constraints
+        // are in SQL, drive it from the quieter mailbox. Keep the sender's
+        // original time bounds: a bound also chooses which end LIMIT starts at.
+        let singleRecipient = null;
+        if (!pairRead && messageFilterSql && requiredSenders?.length === 1 && recipientSpans?.length === 1) {
+          const preferReceived = this._mailVolumeProbe();
+          if (preferReceived([requiredSenders[0].id], [recipientSpans[0].id])) singleRecipient = recipientSpans[0].id;
+        }
+        const readReceived = recipientPage || singleRecipient != null;
         // A pair read is the whole result set, so it is one bounded query rather
         // than a union of each participant's traffic that something downstream
         // has to narrow. See _queryPairEventsForSearch for what that cost.
@@ -9495,12 +9514,12 @@ export class FleetStore {
           // walk. Filtering afterwards instead would spend the page budget on
           // rows belonging to a different holder and hand back a short answer
           // with nothing to say what had been cut.
-          : (readReceived ? recipientSpans : senderSpans || searchSpans).flatMap(span => {
+          : (recipientPage ? recipientSpans : senderSpans || searchSpans).flatMap(span => {
             const sinceTs = laterBound(since, span.from_ts);
             const untilTs = earlierBound(before, span.to_ts);
             if (sinceTs && untilTs && sinceTs >= untilTs) return [];
             return this._queryAgentEventsForSearch({
-              agent: span.id,
+              agent: singleRecipient ?? span.id,
               types: eventTypes,
               excludeTypes: excludeNotificationAttempts ? ['notification_attempt'] : null,
               excludeToolActivity,
