@@ -131,7 +131,8 @@ import { ACTIVITY_DELIVERY_STAGES } from '../../shared/activity-delivery-counter
 import { chatFilterAgentRows, fleetAgentExactName, fleetAgentListed, formatFleetAgentSpawnOptions, getFleetAgentNickColor } from './FleetAgentDirectoryModel'
 import { clickColumn, normalizeAgentsView, type AgentPanelView } from './fleet-agent-panel-order'
 import { choiceTaskChips } from './fleet-task-inbox.mjs'
-import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, findFleetAgents, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
+import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetConnection, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, findFleetAgents, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
+import { resolveRecentConversationAgents, type RecentConversationAgent } from '../initialChatAgent'
 import { rankSearchResults } from '../fleet/search-query'
 import { semanticSearchRequest, threadSearchRequests } from '../fleet/thread-search-request.mjs'
 // @ts-ignore — vanilla JS module
@@ -7332,23 +7333,87 @@ function FleetChatInner({
     }
   }, [convAddMenuOpen])
 
+  const fleetConnected = useFleetConnection()
+  const [convRecentAgents, setConvRecentAgents] = useState<RecentConversationAgent[] | null>(null)
+  const convRecentReqRef = useRef(0)
+  const refreshConvRecentAgents = useCallback(() => {
+    const me = railIdentity.id || getHumanId()
+    if (!isConversational || !me || !fleetConnected) return
+    const reqId = ++convRecentReqRef.current
+    void resolveRecentConversationAgents(me, 30)
+      .then(list => {
+        if (convRecentReqRef.current !== reqId) return
+        setConvRecentAgents(list)
+        const missingIds = list.map(item => item.id).filter(Boolean)
+        if (missingIds.length > 0) ensureFleetAgentsHeld(missingIds)
+      })
+      .catch(() => {
+        // Keep the previous list if a transient search fails.
+      })
+  }, [isConversational, railIdentity.id, fleetConnected])
+
+  useEffect(() => {
+    if (!isConversational || !fleetConnected) return
+    refreshConvRecentAgents()
+  }, [isConversational, fleetConnected, railIdentity.id, refreshConvRecentAgents])
+
   const conversationalAgentOptions = useMemo<ConversationalAgentChoice[]>(() => {
-    const out: ConversationalAgentChoice[] = []
+    const byId = new Map<string, any>()
     for (const a of agents) {
-      if (!a?.id || a.human || a.dead || a.id === 'fleet:tlda') continue
-      const labels: string[] = Array.isArray(a.labels) ? a.labels : []
+      if (a?.id) byId.set(String(a.id), a)
+    }
+    const buildChoice = (id: string, fallbackName: string): ConversationalAgentChoice => {
+      const a = byId.get(id)
+      const labels: string[] = Array.isArray(a?.labels) ? a.labels : []
       const projLabel = labels.find(l => typeof l === 'string' && l.startsWith('project:'))
-      const id = String(a.id)
-      out.push({
+      return {
         id,
-        name: String(a.friendly_name || a.name || id),
+        name: String(a?.friendly_name || a?.name || fallbackName || id),
         project: projLabel ? projLabel.slice('project:'.length) : null,
         hosted: isHostedNonDaemonSeat(a),
         hasUnread: otherUnreadSenderIds.has(id),
-      })
+      }
     }
+
+    const out: ConversationalAgentChoice[] = []
+    const seen = new Set<string>()
+    const add = (id: string, fallbackName: string) => {
+      if (!id || id === 'fleet:tlda' || seen.has(id)) return
+      const a = byId.get(id)
+      if (a?.human) return
+      seen.add(id)
+      out.push(buildChoice(id, fallbackName))
+    }
+
+    // Include any unread senders even if they have not appeared in the recent
+    // conversation query yet.
+    for (const unreadId of otherUnreadSenderIds) {
+      const a = byId.get(unreadId)
+      add(unreadId, String(a?.friendly_name || a?.name || unreadId))
+    }
+
+    if (convRecentAgents && convRecentAgents.length > 0) {
+      for (const recent of convRecentAgents) {
+        add(recent.id, recent.name)
+      }
+    } else {
+      for (const a of agents) {
+        if (!a?.id || a.human || a.dead || a.id === 'fleet:tlda') continue
+        add(String(a.id), String(a.friendly_name || a.name || a.id))
+      }
+    }
+
+    // Keep the currently open conversation visible in the list (e.g. from a
+    // ?message= deep link or freshly minted New Chat).
+    if (primaryAgentId && !seen.has(primaryAgentId) && primaryAgentId !== 'fleet:tlda') {
+      const a = byId.get(primaryAgentId)
+      if (!a?.human) {
+        out.unshift(buildChoice(primaryAgentId, primaryAgentLabel || primaryAgentId))
+      }
+    }
+
     return out
-  }, [agents, otherUnreadSenderIds])
+  }, [agents, convRecentAgents, otherUnreadSenderIds, primaryAgentId, primaryAgentLabel])
 
   const switchConversationalPresentation = useCallback((next: ChatPresentation) => {
     setChatPresentationOverride({
@@ -7407,12 +7472,13 @@ function FleetChatInner({
   const selectConversationalAgent = useCallback((agentChoice: ConversationalAgentChoice) => {
     setConvNewChatError(null)
     setConvPendingMint(null)
+    if (agentChoice.id) ensureFleetAgentsHeld([agentChoice.id])
     pendingFilterVoiceClaimRef.current = true
     editor.updateShape({
       id: shape.id,
       type: shape.type,
       props: {
-        filter: filterForFleetComposerTrafficMode('dm', humanFilterLabel, agentChoice.name),
+        filter: filterForFleetComposerTrafficMode('dm', humanFilterLabel, agentChoice.name || agentChoice.id),
         trafficMode: 'normal',
       },
     })
@@ -8698,6 +8764,7 @@ function FleetChatInner({
             onSelectAgent={selectConversationalAgent}
             onNewChat={() => handleConversationalNewChat()}
             onSwitchPresentation={switchConversationalPresentation}
+            onOpenPicker={refreshConvRecentAgents}
           />
         )}
 

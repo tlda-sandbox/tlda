@@ -6,7 +6,7 @@ registerHooks({ load(url, context, next) {
   if (!/\/src\/(fleet-data-adapter\.ts|fleet\/fleet-data\.mjs)$/.test(url)) return next(url, context)
   return { format: 'module', shortCircuit: true, source: 'export const searchFleet = null, fleetEphemeral = null, getFleetAgents = () => [], getDeviceId = () => null, getHumanId = () => null, fleetDurable = null' }
 } })
-const { resolveInitialChatAgent } = await import('../src/initialChatAgent')
+const { resolveInitialChatAgent, resolveRecentConversationAgents } = await import('../src/initialChatAgent')
 
 const AGENTS = [
   { id: 'fleet:writer', friendly_name: 'writer', labels: [] },
@@ -48,4 +48,21 @@ test('with no agent to be found, the chat is their own', async () => {
   assert.equal((await pick([], [chat('fleet:dev', 'fleet:prof'), chat('fleet:gone')])).chosen, 'fleet:me')
   const crowd = Array.from({ length: 30 }, (_, i) => `fleet:stranger-${i}`)
   assert.equal((await pick([], [chat('fleet:dev', ...crowd)])).chosen, 'fleet:me')
+})
+
+test('resolveRecentConversationAgents orders user conversations newest-first and chunks describe calls to <=20 ids', async () => {
+  const rows = Array.from({ length: 25 }, (_, i) => chat('fleet:me', `fleet:agent-${i}`))
+  const chunkSizes: number[] = []
+  const list = await resolveRecentConversationAgents('fleet:me', 30, {
+    search: async () => rows,
+    describe: async ids => {
+      chunkSizes.push(ids.length)
+      assert.ok(ids.length <= 20, 'describe chunk exceeds server cap of 20')
+      return ids.map(id => ({ id, friendly_name: `name-${id.slice('fleet:'.length)}`, labels: [] }))
+    },
+  })
+  assert.deepEqual(chunkSizes, [20, 5])
+  assert.equal(list.length, 25)
+  assert.deepEqual(list[0], { id: 'fleet:agent-0', name: 'name-agent-0' })
+  assert.deepEqual(list[24], { id: 'fleet:agent-24', name: 'name-agent-24' })
 })

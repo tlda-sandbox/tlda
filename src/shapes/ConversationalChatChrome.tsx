@@ -44,6 +44,7 @@ export function ConversationalHeader({
   onSelectAgent,
   onNewChat,
   onSwitchPresentation,
+  onOpenPicker,
 }: {
   surface: ChatSurface
   agentId: string | null
@@ -55,6 +56,7 @@ export function ConversationalHeader({
   onSelectAgent: (agent: ConversationalAgentChoice) => void
   onNewChat: () => Promise<boolean> | void
   onSwitchPresentation: (next: ChatPresentation) => void
+  onOpenPicker?: () => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -101,7 +103,12 @@ export function ConversationalHeader({
           aria-expanded={pickerOpen}
           aria-label="Conversations"
           title="Conversations"
-          onClick={() => { setPickerOpen(v => !v); setMenuOpen(false) }}
+          onClick={() => {
+            const next = !pickerOpen
+            setPickerOpen(next)
+            setMenuOpen(false)
+            if (next) onOpenPicker?.()
+          }}
         >
           <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M5 4h10a2 2 0 0 1 2 2v6.2a2 2 0 0 1-2 2H8.2L4 17V6a2 2 0 0 1 2-2Z" />
