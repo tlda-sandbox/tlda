@@ -2370,6 +2370,20 @@ const _lastDaemonActivityAt = new Map()  // agentId → timestamp (ms)
 // the consumer's to interpret, and the server never withholds the map
 // for it.
 let _lastDaemonPipeTouchAtMs = null
+// When a person last had a project open, for finding the ones nobody uses.
+// To the hour: a viewer reports every few seconds.
+const projectOpenedAt = new Map()
+async function recordProjectOpened(agent, name) {
+  const now = Date.now()
+  if (now - (projectOpenedAt.get(name) || 0) < 60 * 60 * 1000) return
+  try {
+    if (!(await fleetStore?.getAgent(agent))?.human) return
+    projectOpenedAt.set(name, now)
+    if (await readProject(name)) await updateProject(name, { lastOpenedAt: new Date(now).toISOString() })
+  } catch (error) {
+    console.error(`[projects] ${name}: could not record that it was opened: ${error.message}`)
+  }
+}
 const viewingPresence = createViewingPresence()   // per browser connection: { doc, page, sourceLine, ... , updatedAt }
 let _lastReaperStatus = null       // latest reaper snapshot from daemon
 // The app lane is one address, the on-call label, sent like any other chat:
@@ -7937,6 +7951,8 @@ app.locals.sendDaemonEphemeral = sendDaemonEphemeral
 app.locals.daemonConnections = daemonConnections
 app.locals.sourceRoomDaemon = sourceRoomDaemon
 app.locals.sendProjectSourceDaemon = sendProjectSourceDaemon
+app.locals.projectSourceFolders = project => sourceBindingsForProject(project)
+  .map(({ sourceDir, daemonKey }) => ({ sourceDir, machine: daemonKey?.split(':')[0] || null }))
 // Whether a project's checkouts hold saves that have not reached it, computed
 // when asked (lib/source-sync-state.mjs); nothing stores the answer.
 async function proposalReached(name, revision) {
@@ -10973,6 +10989,7 @@ async function dispatchFleetWsMessage(ws, msg) {
           projectFilter,
           since: msg.since || null,
           before: msg.before || null,
+          includeArchived: msg.includeArchived === true,
         }))
         // `type:document` also answers from every past version: NOW and
         // REMOVED places with their pinned version links. It runs on the
@@ -11989,7 +12006,10 @@ async function dispatchFleetWsMessage(ws, msg) {
 
   if (type === 'viewing') {
     const { agent, context } = msg
-    if (agent && context) viewingPresence.report(ws, agent, context)
+    if (agent && context) {
+      viewingPresence.report(ws, agent, context)
+      if (context.doc) void recordProjectOpened(agent, context.doc)
+    }
     // Promotion, without delaying the reply: a background build the user just
     // opened changes scheduling class in place. Never throws; failure keeps it running.
     void notifyBuildViewingChanged().catch(() => {})

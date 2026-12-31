@@ -6070,6 +6070,8 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         before: beforeTs,
         project: args.project || searchFilters.project,
         historyOnly: !query,
+        // An agent finds its own archived work here, marked as archived.
+        includeArchived: true,
         context_window: contextWindow > 0 ? contextWindow : undefined,
       };
       const data = await mcpFleetTransport.ephemeral('fleet-search', searchParams);
@@ -6322,11 +6324,11 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
             ? `REMOVED in ${r.removedIn?.hash ? r.removedIn.hash.slice(0, 7) : 'an unindexed version'}`
             : 'NOW';
           const pinned = r.historyUrl || (r.lastVersion?.hash ? `version ${r.lastVersion.hash.slice(0, 7)}` : 'not yet in the version index');
-          parts.push(`[document · ${status}] ${where}${r.line ? `:${r.line}` : ''}`);
+          parts.push(`[document · ${status}${r.archived ? ' · ARCHIVED' : ''}] ${where}${r.line ? `:${r.line}` : ''}`);
           parts.push(pinned);
           return { timestamp: r.timestamp, text: `${oneLine(parts.join(' | '))}\n${markLines(snippet)}` };
         }
-        parts.push(`[document] ${where}`);
+        parts.push(`[document${r.archived ? ' · ARCHIVED' : ''}] ${where}`);
         return { timestamp: r.timestamp, text: `${oneLine(parts.join(' | '))}\n${markLines(snippet)}` };
       } else {
         // session source
