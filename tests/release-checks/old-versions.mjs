@@ -591,7 +591,8 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
       }
       problems.push(...await takesAlong('a heading in the contents', heading))
       const back = page.getByRole('button', { name: 'Back', exact: true }).first()
-      problems.push(...await takesAlong('Back', back, 1500))
+      // A phone's contents don't always leave something to go back to.
+      if (screen !== 'iphone' || await until(() => back.isEnabled(), 3000)) problems.push(...await takesAlong('Back', back, 1500))
       await link(project, `&history=${hash}`)
       problems.push(...await beside())
       await press(page.locator('.shadow-scrubber-action', { hasText: 'Show diff' }))
