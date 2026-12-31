@@ -85,10 +85,11 @@ export async function fetchCheckoutTags(projectName: string): Promise<CheckoutTa
  * what was looked through when there is none.
  */
 export async function findVersion(projectName: string, name: string): Promise<ShadowVersion> {
-  // A tag in a message was looked up when the message was sent.
-  const sent = /^[0-9a-f]{7,40}$/i.test(name) ? null
-    : await fetch(`${serverBase}/api/projects/${projectName}/history/version-called?name=${encodeURIComponent(name)}`).then(async res => res.ok ? (await res.json()).version as ShadowVersion : null, () => null)
-  if (sent) return { ...sent, calledAs: name }
+  // Only a tag can be called something that isn't a hash.
+  if (!/^[0-9a-f]{7,40}$/i.test(name)) {
+    const { version } = await answerOf(await fetch(`${serverBase}/api/projects/${projectName}/history/version-called?name=${encodeURIComponent(name)}`), `The version “${name}” is unavailable`)
+    return { ...version as ShadowVersion, calledAs: name }
+  }
   const builds = await fetchVersionHistory(projectName)
   const built = versionCalled(name, versionHistory(builds, []))
   if (built) return built
