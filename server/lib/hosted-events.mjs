@@ -11,6 +11,7 @@ import { withOutputOption, withToolOutput } from '../../mcp-server/lib/tool-outp
 import { leanBuildTool } from '../../shared/lean-build.mjs'
 import { isMaterializableAttachment, sha256Buffer } from '../../shared/inbox-reference-materialization.mjs'
 import { IMAGE_DELIVERY_MAX_BYTES } from '../../shared/image-attachments.mjs'
+import { attachmentWithheld, isOutsideChat } from './hosted-chat-limits.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -65,9 +66,9 @@ export function subscriptionSetupNotice(recipientId) {
   ].join('\n')
 }
 
-export function createHostedEvents(config, { fleetStore, fleetSearchStore, environment = process.env, post = postWebhook, now = Date.now, wait = delay, onRead = () => {}, onClaim = () => {}, onTurn, onWorkers, sendChat, documents, attachmentFiles = null, queueCli, projectAgent, requestLeanBuild, log = null }) {
+export function createHostedEvents(config, { fleetStore, fleetSearchStore, environment = process.env, post = postWebhook, now = Date.now, wait = delay, onRead = () => {}, onClaim = () => {}, onTurn, onWorkers, sendChat, documents, attachmentFiles = null, queueCli, projectAgent, requestLeanBuild, studentProject, log = null }) {
   validateHostedEventsConfig(config)
-  const fleetReader = createHostedFleetReader({ fleetStore, fleetSearchStore, now })
+  const fleetReader = createHostedFleetReader({ fleetStore, fleetSearchStore, studentProject, now })
   const bindings = new Map(), tokens = new Map(), inflight = new Map(), mutations = new Map()
   const enrollment = config.ownerLabelEnrollment
   const labelTemplate = enrollment?.enabled ? config.bindings.find(row => row.recipientId === enrollment.templateRecipientId) : null
@@ -474,6 +475,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
   async function readAttachment(binding, eventId, attachmentId) {
     const event = await fleetStore.getEventById(eventId)
     if (!event || !(hostedFleetReadAllowed(binding) || await fleetStore.inboxShowsEvent(eventId, binding.recipientId))) throw rpcError(-32602, 'attachment requires a message this binding can read')
+    if (isOutsideChat(binding) && (typeof studentProject !== 'function' || attachmentWithheld(event, studentProject))) throw rpcError(-32602, `attachments of message ${eventId} are not readable from a chat: they hold what an agent ran, or a student's work`)
     const attachment = (event.metadata?.inline_attachments || []).find(att => att?.id === attachmentId)
     if (!isMaterializableAttachment(attachment)) throw rpcError(-32602, `message ${eventId} has no file attachment ${attachmentId}`)
     const refuse = reason => { throw rpcError(-32602, `attachment ${attachment.name || attachmentId} on message ${eventId} not delivered: ${reason}`) }

@@ -777,6 +777,10 @@ export class ClassroomStore {
       FROM assignments WHERE solutions_doc_key=? OR source_doc_key=? ORDER BY due_at`).all(docKey, docKey)
   }
 
+  /** Does any course use this document? Its students may write on its shared layer. */
+  isCourseDoc(docKey) {
+    return !!this.db.prepare('SELECT 1 FROM assignments WHERE ? IN (solutions_doc_key, template_doc_key, source_doc_key, handout_doc_key)').get(docKey)
+  }
   assignmentsForHandoutDoc(docKey) {
     if (!docKey) return []
     return this.db.prepare('SELECT id,course_id AS courseId,template_file AS templateFile FROM assignments WHERE handout_doc_key=?').all(docKey)
