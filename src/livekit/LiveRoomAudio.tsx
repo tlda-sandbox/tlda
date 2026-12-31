@@ -214,7 +214,6 @@ export function LiveRoomAudio() {
   const localAppliedDeviceIdRef = useRef('')
   const localTrackRestartCleanupRef = useRef<(() => void) | null>(null)
   const joiningRef = useRef(false)
-  const pageGoneRef = useRef(false)
   const rejoinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const localVideoKeyRef = useRef<string | null>(null)
 
@@ -708,9 +707,11 @@ export function LiveRoomAudio() {
     setMicOn(false)
     setCameraOn(false)
     setParticipantCount(0)
-    if (rejoinTimerRef.current) clearTimeout(rejoinTimerRef.current)
-    rejoinTimerRef.current = null
-    if (!stayInCall) leaveLiveSession()
+    if (!stayInCall) {
+      if (rejoinTimerRef.current) clearTimeout(rejoinTimerRef.current)
+      rejoinTimerRef.current = null
+      leaveLiveSession()
+    }
     if (room) await room.disconnect()
     if (seq === disconnectSeqRef.current) setStatus(nextStatus)
   }, [cleanupAllSpatialTracks, cleanupLocalMicWatchers])
@@ -719,15 +720,18 @@ export function LiveRoomAudio() {
   // again after a page load failed. Stay in it and try again shortly.
   const connectRef = useRef<() => Promise<void>>(async () => {})
   const rejoinSoon = useCallback(async (reason: string) => {
-    if (!getLiveSession().intent || pageGoneRef.current) return
+    if (!getLiveSession().intent) return
     if (!mayRejoinCall()) {
       setError(reason)
       await disconnect('error')
       return
     }
+    // Wait before the first try too: a page that is going away also ends up
+    // here, and must not take the call back from the page that follows it.
+    const timer = setTimeout(() => { rejoinTimerRef.current = null; void connectRef.current() }, REJOIN_EVERY_MS)
+    if (rejoinTimerRef.current) clearTimeout(rejoinTimerRef.current)
+    rejoinTimerRef.current = timer
     await disconnect('connecting', { stayInCall: true })
-    if (!getLiveSession().intent) return
-    rejoinTimerRef.current = setTimeout(() => { rejoinTimerRef.current = null; void connectRef.current() }, REJOIN_EVERY_MS)
   }, [disconnect])
 
   const connect = useCallback(async () => {
@@ -905,16 +909,8 @@ export function LiveRoomAudio() {
     if (status !== 'connected') return
     rememberCall()
     const timer = setInterval(rememberCall, REMEMBER_EVERY_MS)
-    // The next page rejoins; this one must not try to, as its connection closes.
-    const leavingPage = () => { rememberCall(); pageGoneRef.current = true }
-    const backOnPage = () => { pageGoneRef.current = false }
-    window.addEventListener('pagehide', leavingPage)
-    window.addEventListener('pageshow', backOnPage)
-    return () => {
-      clearInterval(timer)
-      window.removeEventListener('pagehide', leavingPage)
-      window.removeEventListener('pageshow', backOnPage)
-    }
+    window.addEventListener('pagehide', rememberCall)
+    return () => { clearInterval(timer); window.removeEventListener('pagehide', rememberCall) }
   }, [status, session.muteIntent, session.cameraIntent])
 
   // A page nobody has touched yet may not play sound. After a rejoin, the first
