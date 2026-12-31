@@ -7,7 +7,8 @@
 # It adds one hidden user that cannot log in and one set of rules that name only
 # that user, so nothing else on this Mac is affected. It removes both at the end,
 # also after Ctrl-C or a closed window, and turns the firewall back off if it
-# was off. If the Mac loses power meanwhile, running it again cleans up.
+# was off. If the Mac loses power meanwhile, running it again cleans up. The
+# firewall remembers the rules' empty name, which does nothing, until a restart.
 main() {
   set -u
   export PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -54,6 +55,6 @@ clean() {
   pfctl -a $anchor -F rules 2>/dev/null
   [ -z "$token" ] || pfctl -X "$token" >/dev/null 2>&1
   dscl . -delete /Users/$user >/dev/null 2>&1; dscl . -delete /Groups/$user >/dev/null 2>&1
-  if dscl . -read /Users/$user >/dev/null 2>&1 || [ -n "$(pfctl -a $anchor -s rules 2>/dev/null)" ]; then echo 'NOT CLEANED UP: run it again.'; else echo 'Everything it added is gone.'; fi
+  if dscl . -read /Users/$user >/dev/null 2>&1 || [ -n "$(pfctl -a $anchor -s rules 2>/dev/null)" ]; then echo 'NOT CLEANED UP: run it again.'; else echo 'The temporary user and the rule are gone.'; fi
 }
 main "$@"
