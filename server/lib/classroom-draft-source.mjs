@@ -123,10 +123,20 @@ export async function readClassroomDraftFile(repository, path, revision = branch
   return git(repository, ['show', `${revision}:${path}`], { binary: true })
 }
 
-/** The whole homework as an ordinary ZIP: one folder with the document, its photos, its data and everything it renders with. */
-export async function zipClassroomDraft(repository, folder) {
+/**
+ * The homework as an ordinary ZIP: one folder with the document, its photos, its
+ * data and everything it renders with. With `ownOnly`, the document and what the
+ * student added or changed, without the files everybody was handed.
+ */
+export async function zipClassroomDraft(repository, folder, { revision = branch, ownOnly = null } = {}) {
   if (!/^[A-Za-z0-9._-]+$/.test(folder)) throw new Error('Expected a plain folder name for the homework ZIP.')
-  return git(repository, ['archive', '--format=zip', `--prefix=${folder}/`, branch], { binary: true })
+  let paths = []
+  if (ownOnly) {
+    const handedOut = (await git(repository, ['rev-list', '--max-parents=0', revision])).trim().split('\n').at(-1)
+    const changed = await git(repository, ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=AM', handedOut, revision])
+    paths = ['--', ...new Set([ownOnly, ...changed.split('\0').filter(Boolean)])]
+  }
+  return git(repository, ['--literal-pathspecs', 'archive', '--format=zip', `--prefix=${folder}/`, revision, ...paths], { binary: true })
 }
 
 export async function classroomDraftRevision(repository) {

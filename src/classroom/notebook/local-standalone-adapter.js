@@ -365,10 +365,6 @@ export function createLocalStandaloneAdapter({
       return formatted
     },
 
-    getSubmitLink() {
-      return null
-    },
-
     getTransferInfo() {
       return null
     },

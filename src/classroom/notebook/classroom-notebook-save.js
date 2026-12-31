@@ -188,6 +188,7 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
 
   return {
     get document() { return state.document },
+    get revision() { return state.revision },
     get metadata() { return confirmed || {} },
     update(document) {
       const pending = crypto.randomUUID()

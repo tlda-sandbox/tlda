@@ -586,7 +586,13 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
       const { repoPath, qmdFile } = await draftManager.ensureStudentDraft(req.classroomDraftAssignment, req.classroomPrincipal.studentId)
       const folder = basename(qmdFile, '.qmd')
       res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' })
-      return res.attachment(`${folder}.zip`).type('application/zip').send(await zipClassroomDraft(repoPath, folder))
+      // `own` is the version being handed in: what the student wrote, as of that version.
+      const own = req.query?.own
+      if (own !== undefined && own !== await classroomDraftRevision(repoPath)) {
+        return res.status(409).json({ error: 'This homework changed while it was being handed in.' })
+      }
+      return res.attachment(`${folder}.zip`).type('application/zip')
+        .send(await zipClassroomDraft(repoPath, folder, own ? { revision: own, ownOnly: qmdFile } : {}))
     } catch (error) {
       if (error.status) return res.status(error.status).json({ error: error.message })
       next(error)
@@ -876,12 +882,11 @@ export function createClassroomDraftPageRouter({
           .replace(/<script\b[^>]*\bdata-hw-notebook\b[^>]*>[\s\S]*?<\/script>\s*/gi, '')
           .replace(/<script\b(?![^>]*\bdata-api-base\b)[^>]*\bsrc=["'][^"']*(?:^|\/)classroom-notebook\.js(?:[?#][^"']*)?["'][^>]*>[\s\S]*?<\/script>\s*/gi, '')
         const apiBase = `/api/classroom/assignments/${encodeURIComponent(assignment.id)}/draft`
-        const submitUrl = `/?workspace=classroom-work&assignment=${encodeURIComponent(assignment.id)}`
         const scriptSrc = bundleFilePath
           ? `/classroom/assignments/${encodeURIComponent(assignment.id)}/draft/classroom-notebook.js`
           : bundleScriptUrl
         const pdfjsBase = '/classroom/notebook-assets/pdfjs/'
-        const controls = `<script src="${escapeAttr(scriptSrc)}" data-assignment="${escapeAttr(assignment.id)}" data-api-base="${escapeAttr(apiBase)}" data-submit-url="${escapeAttr(submitUrl)}" data-pdfjs-base="${escapeAttr(pdfjsBase)}" data-role="${escapeAttr(req.classroomPrincipal.role)}"></script>`
+        const controls = `<script src="${escapeAttr(scriptSrc)}" data-assignment="${escapeAttr(assignment.id)}" data-api-base="${escapeAttr(apiBase)}" data-pdfjs-base="${escapeAttr(pdfjsBase)}" data-role="${escapeAttr(req.classroomPrincipal.role)}"></script>`
         const body = lastBodyCloseIndex(studentHtml)
         const html = body < 0 ? studentHtml + controls : studentHtml.slice(0, body) + controls + studentHtml.slice(body)
         // Enable SharedArrayBuffer for parallel WebR browser workers while

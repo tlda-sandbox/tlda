@@ -62,6 +62,7 @@ function student() {
     return page
   }
   const saved = async () => (await (await fetch(`${origin}/api/classroom/assignments/hw/draft/source`, { headers: { 'x-tlda-student-token': token } })).json()).document
+  const handIns = async () => (await (await fetch(`${origin}/api/classroom/assignments/hw/mine`, { headers: { 'x-tlda-student-token': token } })).json()).handIns?.length ?? 0
   const editor = async change => {
     const folder = mkdtempSync(join(dir, 'editor-'))
     const git = (...args) => run('git', ['-C', folder, '-c', 'user.name=x', '-c', 'user.email=x@example.test', ...args])
@@ -70,7 +71,7 @@ function student() {
     await git('commit', '-qam', 'edit')
     await git('push', '-q')
   }
-  return { open, saved, editor }
+  return { open, saved, handIns, editor }
 }
 async function write(page, text, delay = 0) {
   await page.locator('#ans-exr-one .cm-content').click()
@@ -144,4 +145,53 @@ test('code in an answer finds what the homework defined above it, and its data',
   const output = answer.locator('.classroom-nb-r-output')
   assert.ok(await until(async () => /\S/.test(await output.innerText()), 45_000), 'the code printed nothing')
   assert.equal((await output.innerText()).trim(), '[1] 10')
+})
+
+test('handing in from the website sends the answers as they read, and what was handed in stays as it was', { timeout: 60_000 }, async () => {
+  const one = student()
+  const page = await one.open(await browser.newContext())
+  await write(page, 'The spread is $\\hat\\sigma$ <b>bold</b>.')
+  await page.locator('#ans-exr-two button[aria-label="Run"]').click()
+  assert.ok(await until(async () => /10/.test(await page.locator('#ans-exr-two .classroom-nb-r-output').innerText()), 45_000))
+  await page.getByRole('button', { name: 'Hand in' }).click()
+  const receipt = page.locator('.classroom-nb-receipt')
+  assert.ok(await until(async () => /^Handed in .*See what you handed in$/.test(await receipt.innerText())), await receipt.innerText())
+  await write(page, ' Typed afterwards.')
+  assert.ok(await until(async () => (await one.saved()).includes('Typed afterwards')))
+
+  const [handedIn] = await Promise.all([page.context().waitForEvent('page'), receipt.locator('a').click()])
+  await handedIn.waitForLoadState()
+  const answer = handedIn.locator('#ans-exr-one')
+  assert.match(await answer.innerText(), /The spread is .*<b>bold<\/b>/s)
+  assert.equal(await answer.locator('math').count(), 1)
+  assert.doesNotMatch(await answer.innerText(), /Typed afterwards/)
+  const code = await handedIn.locator('#ans-exr-two').innerText()
+  assert.match(code, /double\(mean\(beds\$size\)\)[^]*\[1\] 10/)
+  assert.equal(await handedIn.locator('.cm-content, script[data-api-base]').count(), 0, 'it can still be edited')
+
+  await page.reload()
+  assert.ok(await until(async () => /Handed in/.test(await receipt.innerText())), 'the receipt is gone after a reload')
+})
+
+test('handing in says first what is missing, and a lost answer is not a second hand-in', { timeout: 60_000 }, async () => {
+  const one = student()
+  const page = await one.open(await browser.newContext())
+  const button = page.getByRole('button', { name: 'Hand in', exact: true })
+  await button.click()
+  const dialog = page.locator('dialog')
+  await dialog.waitFor()
+  assert.match(await dialog.innerText(), /1 of the 2 questions has no answer yet[^]*has not been run/)
+  await dialog.getByRole('button', { name: 'Go back' }).click()
+  assert.equal(await one.handIns(), 0)
+
+  let uploads = 0
+  await page.route('**/mine/upload**', async route => {
+    if (uploads++) return route.continue()
+    await route.fetch()
+    return route.abort()
+  })
+  await button.click()
+  await dialog.getByRole('button', { name: 'Hand in anyway' }).click()
+  assert.ok(await until(async () => /^Handed in/.test(await page.locator('.classroom-nb-receipt').innerText())), await page.locator('.classroom-nb-receipt').innerText())
+  assert.deepEqual([uploads, await one.handIns()], [2, 1])
 })
