@@ -395,6 +395,9 @@ body.power-light-mode .fleet-chat-shape--roomy .chat-line:not(.semantic-operatio
   }
 }
 
+/* Its hidden source comes before a longer message's first block. A gap left
+   above that block would stand outside the row, where MessageList can't count it. */
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) .message-body > .message-md-source + *,
 .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) .message-body > p:first-child {
   margin-top: 0;
 }

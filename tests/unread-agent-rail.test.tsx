@@ -503,8 +503,8 @@ test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup,
   assert.match(chatSource, /sharedUnreadRailSubs/, 'multi-chat panels share one ref-counted to-me rail subscription')
   assert.match(chatSource, /setChatDisplayedUnreadSenders\(shape\.id,\s*displayedUnreadSenderIds\)/)
 
-  // Mount site gates on showUnreadRail and says what a press does
-  const mountStart = chatSource.indexOf('{showUnreadRail && !isConversational && (')
+  // Mount site gates on showUnreadRail (Roomy has its round button instead) and says what a press does
+  const mountStart = chatSource.indexOf('{showUnreadRail && !roomy && (')
   assert.ok(mountStart > 0, 'mount site gates FleetUnreadAgentRail on showUnreadRail')
   const listStart = chatSource.indexOf('<MessageList', mountStart)
   assert.ok(listStart > mountStart)
