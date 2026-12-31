@@ -89,13 +89,13 @@ function recordLaunch(t, {
     return {
       onData(handler) {
         data = handler
-        queueMicrotask(() => data(initial))
+        queueMicrotask(() => redraw('startup', [initial]))
       },
       onExit: handler => { exit = handler },
       write(input) {
         observed.writes.push(input)
         if (input === '/help\r') {
-          for (const chunk of help(thread)) data(chunk)
+          redraw('help', help(thread))
         } else if (input === '\x1b') {
           redraw('composer', [composerRedraw])
         } else if (input === '\r') {
@@ -240,9 +240,10 @@ test('a named approval requires the exact account and project on every start and
 
 test('unverified account status refuses before spawning and keeps diagnostics private', async t => {
   const cli = statusCli(t)
+  const warnings = []
   let launches = 0
   const start = agyCloudStartHandlers({ envName: 'testing', configDir: configDirectory(t), env: cli.env,
-    spawnClient() { launches++ } })['agy-cloud-start']
+    spawnClient() { launches++ }, log: { warn: message => warnings.push(message) } })['agy-cloud-start']
   const signedOut = "Error: not signed in; run 'agy login' to sign in\n"
   const cases = [
     { stdout: '', stderr: signedOut, exitCode: 1, reason: 'account-signed-out' },
@@ -259,9 +260,50 @@ test('unverified account status refuses before spawning and keeps diagnostics pr
   for (const { stdout, stderr, exitCode, reason } of cases) {
     cli.respond(stdout, { stderr, exitCode })
     assert.deepEqual(await start({ projectId, workspaceId, account: 'author.one' }), { state: 'refused', reason })
+    const warning = warnings.at(-1)
+    const evidence = JSON.parse(warning.slice('[agy-cloud-start] '.length))
+    assert.equal(evidence.stage, 'account')
+    assert.equal(evidence.cause, 'login-status')
+    assert.equal(evidence.reason, reason)
+    assert.equal(evidence.accountProbe.exitCode, exitCode ?? 0)
+    assert.equal(evidence.accountProbe.stdoutChars, stdout.length)
+    assert.equal(evidence.accountProbe.stderrChars, stderr?.length ?? 0)
+    assert.doesNotMatch(warning, /author\.one|Unexpected status output|not signed in/)
   }
   assert.equal(cli.calls().length, cases.length)
+  assert.equal(warnings.length, cases.length)
   assert.equal(launches, 0)
+})
+
+test('a fresh project verification failure records which terminal step failed without raw output', async t => {
+  const privateTitle = 'private provider project title'
+  const cases = [
+    { initial: `remote workspace\r\n${privateTitle}`, exitAfterRedraw: 'startup', stage: 'startup',
+      writes: [], cause: 'client-exited', helpHeaders: 0, projectFields: 0, version: null },
+    { help: () => [`Version: 1.6.6\r\nRemote project: ${privateTitle} (${projectId})\r\n`],
+      exitAfterRedraw: 'help', stage: 'help', writes: ['/help\r'], cause: 'client-exited',
+      helpHeaders: 0, projectFields: 1, version: null },
+    { help: () => [`Version 1.6.6\r\nRemote project: ${privateTitle}\r\n`],
+      stage: 'help', writes: ['/help\r'], cause: 'help-identity', helpHeaders: 1, projectFields: 1, version: '1.6.6' },
+  ]
+  for (const { stage, writes, cause, helpHeaders, projectFields, version, ...fixture } of cases) {
+    const { options, observed } = recordLaunch(t, fixture)
+    const warnings = []
+    const start = agyCloudStartHandlers({ ...options, log: { warn: message => warnings.push(message) } })['agy-cloud-start']
+    assert.deepEqual(await start({ projectId, workspaceId, operation_id: otherId }),
+      { state: 'unknown', reason: 'provider-project-unverified' })
+    assert.deepEqual(observed.writes, writes)
+    assert.equal(warnings.length, 1)
+    assert.ok(warnings[0].startsWith('[agy-cloud-start] '))
+    const evidence = JSON.parse(warnings[0].slice('[agy-cloud-start] '.length))
+    assert.equal(evidence.operationId, otherId)
+    assert.equal(evidence.stage, stage)
+    assert.equal(evidence.cause, cause)
+    assert.equal(evidence.terminal.helpHeaders, helpHeaders)
+    assert.equal(evidence.terminal.projectFields, projectFields)
+    assert.equal(evidence.terminal.version, version)
+    assert.ok(!warnings[0].includes(privateTitle) && !warnings[0].includes(projectId))
+  }
 })
 
 test('legacy requests skip the account probe and keep their original reply', async t => {
