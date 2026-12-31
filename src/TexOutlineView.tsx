@@ -1,8 +1,15 @@
-import { createRef, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createRef, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { diffTokens } from '../shared/word-diff.mjs'
 import { defaultOutlineDepth, formatTexOutlineFile } from '../shared/tex-outline-file.mjs'
 import type { TexOutlinePreview } from '../shared/tex-outline.mjs'
+import {
+  getColumnEditorSyncVersion,
+  navigateEditorFromColumn,
+  resolveOutlineSourceLineForCursor,
+  settledCursorForColumnFile,
+  subscribeColumnEditorSync,
+} from './columns/columnEditorSync'
 import { FALLBACK_TIP_MACROS } from './deckOutlineRichText'
 import { useProjectPreambleMacros } from './fleet/useProjectPreambleMacros'
 import { getActiveMacros } from './katexMacros'
@@ -161,7 +168,10 @@ function TexOutlineView({ initial, ref, onClose }: {
   const suppressActiveUntilRef = useRef(0)
   const syncCameraRef = useRef<(() => void) | null>(null)
   const clearActiveTimerRef = useRef<(() => void) | null>(null)
-  useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }) }, [])
+  function focusReader() {
+    if (!document.activeElement?.closest('.fleet-source-editor .cm-editor')) panel.current?.focus({ preventScroll: true })
+  }
+  useLayoutEffect(focusReader, [])
   useLayoutEffect(() => {
     const abort = new AbortController()
     // Keep the previous snapshot visible in place while fetching the next
@@ -318,9 +328,28 @@ function TexOutlineView({ initial, ref, onClose }: {
     }
   }, [project, path])
 
+  const hasSourceSpans = Boolean(snapshot && Object.keys(snapshot.spans).length > 0)
+  const syncTick = useSyncExternalStore(subscribeColumnEditorSync, getColumnEditorSyncVersion, getColumnEditorSyncVersion)
+  const linkedEditorSourceLine = useMemo(() => {
+    void syncTick
+    if (!snapshot || !project || !path) return null
+    const cursor = settledCursorForColumnFile(project, path)
+    return cursor ? resolveOutlineSourceLineForCursor(snapshot.source, cursor, snapshot.sourceStartLine) : null
+  }, [snapshot, project, path, syncTick])
+  const effectiveActiveSourceLine = linkedEditorSourceLine ?? activeSourceLine
+
   const jumpToCanvasLine = useMemo(() => {
-    if (!canJump) return undefined
-    return (sourceLine: number) => {
+    if (!canJump && !hasSourceSpans) return undefined
+    return (sourceLine: number, options?: { explicit?: boolean; alternate?: boolean }) => {
+      const explicit = Boolean(options?.explicit)
+      setActiveSourceLine(sourceLine)
+      if (project && path) {
+        void navigateEditorFromColumn(
+          { surface: 'outline', projectName: project, file: path, line: sourceLine },
+          { explicit, alternate: options?.alternate },
+        )
+      }
+      if (!canJump) return
       const mainEditor = (typeof window !== 'undefined'
         ? (window as Window & { __tldraw_editor__?: any }).__tldraw_editor__
         : undefined)
@@ -339,7 +368,7 @@ function TexOutlineView({ initial, ref, onClose }: {
         else suppressActiveUntilRef.current = 0
       })
     }
-  }, [canJump, project, path])
+  }, [canJump, hasSourceSpans, project, path])
   useEffect(() => {
     if (!dirty && pendingDiscard) setPendingDiscard(null)
   }, [dirty, pendingDiscard])
@@ -359,7 +388,7 @@ function TexOutlineView({ initial, ref, onClose }: {
       revision.current = null
       setEditing(false)
       setTarget({ ...next })
-      panel.current?.focus({ preventScroll: true })
+      focusReader()
     })
   }
   useImperativeHandle(ref, () => open)
@@ -448,7 +477,7 @@ function TexOutlineView({ initial, ref, onClose }: {
       )}
       <button type="button" aria-label="Close outline" onClick={close} disabled={!!busy}>×</button>
     </header>
-    {snapshot ? <TexOutlineEdit snapshot={snapshot} draft={draft} onChange={setDraft} onClose={close} reading={reading} macros={macros} canJump={canJump} activeSourceLine={activeSourceLine} onJumpLine={jumpToCanvasLine} readOnly={reading || busy === 'commit' || submitted} />
+    {snapshot ? <TexOutlineEdit snapshot={snapshot} draft={draft} onChange={setDraft} onClose={close} reading={reading} macros={macros} canJump={canJump} canExplicitJump={hasSourceSpans} activeSourceLine={effectiveActiveSourceLine} onJumpLine={jumpToCanvasLine} readOnly={reading || busy === 'commit' || submitted} />
       : <p role="status">{loadError || 'Loading outline…'}</p>}
     {snapshot && loadError && <p role="alert">{loadError}</p>}
     {report && snapshot && <Changes report={report} snapshot={snapshot} />}

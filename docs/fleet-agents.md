@@ -52,6 +52,12 @@ anew: `delegate({ task_id, handoff: true, agent })` for an existing agent, or
 keeps its delegator, so the successor's `report()` goes to whoever gave you the
 task. A minted successor that fails to start gives the task back to you.
 
+To close an old task without notifying or waking the delegator, use
+`report({ task_id, close: true, quiet: true, reason: 'superseded', summary: 'Replaced by the current review.' })`.
+The original task and report stay in its history. Tasks requiring approval
+still need a human approval message ID in `approval_id`. Omit `quiet` to send
+the usual report to the delegator.
+
 Chat can take a short inline message or a structural selection from a Markdown
 file. Use the Markdown form for a longer report that should remain editable and
 versioned. The tool schema describes the currently supported selector syntax.

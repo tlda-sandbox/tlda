@@ -116,7 +116,7 @@ import { buildExecutorUpUsage, runBuildExecutorUp } from './lib/build-executor-u
 // unchanged. (server/agent self-dispatch and aren't spliced; `doctor` is its
 // own top-level command.)
 const PROJECT_SUBS = new Set([
-  'open', 'push', 'promote', 'publish', 'list', 'ls', 'status', 'errors',
+  'open', 'push', 'promote', 'publish', 'list', 'ls', 'status', 'errors', 'printed',
   'delete', 'rm', 'move', 'rename', 'share', 'scratch', 'link', 'unlink', 'add', 'merge', 'remote', 'reline',
   'repo-doctor', 'init-shadow', 'clear-cache', 'reconcile-lifecycle', 'merge-main',
 ])
@@ -156,6 +156,7 @@ const PROJECT_COMMANDS = [
   ['publish', 'Send what this environment is serving to the class site'],
   ['status', 'Build status'],
   ['errors', 'LaTeX errors/warnings'],
+  ['printed', 'Printed pages, section lengths and the PDF'],
   ['list', 'List projects'],
   ['rename', 'Rename a project, its display title, or its linked directory'],
   ['share', 'Print a shareable read-only URL'],
@@ -294,6 +295,7 @@ tlda project remote preflight <overleaf-remote> [--project <name>]
   open:    'tlda project open [name]\n\n  Open the viewer in the default browser (RW token = presenter permission).',
   share:   'tlda project share [name|.]\n\n  Print a reachable viewer URL with the read-only token.\n    (no arg)  share the index page (root /)\n    .         share the project inferred from the current directory\n    <name>    share that specific project\n  Uses the configured remote server when active, otherwise Funnel/Tailscale/LAN.\n  Does not print localhost as a share URL for users on another machine.\n  Recipients can annotate but cannot present.',
   status:  'tlda project status [name]\n\n  Show build status for a project.',
+  printed: 'tlda project printed [name] [--file supplement.tex]\n\n  Report how long a paper is in print: its pages, how much of a page each section\n  takes, and the address of its PDF. Compiles the PDF if the paper changed.',
   errors:  'tlda project errors [name] [--wait] [--revision <sha>] [--timeout <seconds>]\n\n  Report the last build of the project (LaTeX, Quarto or Markdown): its revision,\n  status, errors and warnings.\n  With --wait (-w), blocks until the current build finishes.\n  With --revision <sha>, waits for a finished build of that source revision (or of a\n  later one that contains it, when the bound checkout can tell), so an edit you just\n  saved is not answered with the previous build. --timeout bounds the wait (default 900 s).',
   'clear-cache': 'tlda project clear-cache <name> [--dry-run]\n\n  Delete the compiler caches carried into the project\'s builds (knitr chunk\n  caches, _freeze, .quarto state, LaTeX build-cache and biber PAR cache).\n  The build executor\'s copy is discarded at the project\'s next build, so\n  that build starts cold. Output and source are never touched.\n  With --dry-run, lists what would be deleted without deleting.',
   build:   'tlda build [name]\n\n  Submit the bound checkout and trigger its build.\n\ntlda build cancel <project>\n\n  Cancel the project\'s pending and running builds. Reports each submission,\n  revision and queue state. Running builds settle when the worker exits.\n\ntlda build <name> --accepted-revision <full SHA>\n\n  Retry the exact server-held accepted revision only when its recorded build failed or was killed.\n  Waits for this replacement attempt and returns its terminal outcome without submitting local edits.',
@@ -4420,6 +4422,11 @@ async function cmdStatus() {
   console.log(`  Status: ${statusColor(data.status)}`)
   if (data.sourceRevision) console.log(`  Revision: ${data.sourceRevision} (submission ${data.acceptSeq})`)
   if (data.phase) console.log(`  Phase: ${data.phase}`)
+  const { targets } = await api('GET', `/api/projects/${name}`)
+  for (const target of targets || []) {
+    console.log(`  ${target.texBase}: ${target.pages} pages in the reader; PDF at ${getServerUrl()}/docs/${encodeURIComponent(name)}/${encodeURIComponent(target.texBase)}.pdf`)
+  }
+  if (targets?.length) console.log(`  Printed pages and section lengths: tlda project printed ${name}`)
   if (data.lastBuild) console.log(`  Build timestamp: ${data.lastBuild}`)
   if (data.log) {
     // Lifecycle status and the retained log have separate publication times.
@@ -4469,6 +4476,16 @@ async function cmdBuild() {
   const head = result?.head ? ` (accepted head ${result.head})` : ''
   console.error(red(`Build not triggered for "${name}": ${result?.status || 'the daemon returned no submission status'}${head}`))
   process.exit(1)
+}
+
+async function cmdPrinted() {
+  const name = getPositional(0) || await inferProjectName()
+  if (!name) exitNotLinkedHere('tlda project printed <name>')
+  const file = getFlag('file')
+  const { printedOutlineMarkdown } = await import('../shared/printed-outline.mjs')
+  // The first ask after a save compiles the PDF.
+  const report = await api('GET', `/api/projects/${encodeURIComponent(name)}/printed${file ? `?target=${encodeURIComponent(file)}` : ''}`, null, { timeoutMs: 600_000 })
+  console.log(printedOutlineMarkdown({ ...report, pdf: getServerUrl() + report.pdf }))
 }
 
 async function cmdErrors() {
@@ -6273,6 +6290,10 @@ function printMintLifecycleEvent(event, data = {}) {
   }
   if (event === 'terminal-local-only') {
     console.log(`Terminal local-only${tmuxSession ? ` in ${tmuxSession}` : ''}: ${data.reason || 'server registration deferred'}`)
+    return
+  }
+  if (event === 'launch-waiting' || event === 'launch-resumed') {
+    console.log(data.reason)
     return
   }
   if (event === 'wake-attempt') {
@@ -9587,6 +9608,7 @@ async function main() {
       case 'ls':     await cmdList(); break
       case 'status': await cmdStatus(); break
       case 'errors': await cmdErrors(); break
+      case 'printed': await cmdPrinted(); break
       case 'clear-cache': await cmdClearCache(); break
       case 'reconcile-lifecycle': await cmdReconcileLifecycle(); break
       case 'delete':  await finishCliOperation('project delete', cmdDelete); break

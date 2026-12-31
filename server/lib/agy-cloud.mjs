@@ -8,7 +8,7 @@ const reasons = new Set([
   'account-signed-out', 'account-mismatch', 'account-unverified',
   'provider-project-mismatch', 'provider-project-unverified',
   'provider-conversation-mismatch', 'provider-release-unverified', 'provider-exited-before-confirmation',
-  'provider-turn-unconfirmed', 'client-spawn-failed', 'launcher-failed',
+  'provider-turn-unconfirmed', 'conversation-busy', 'client-spawn-failed', 'launcher-failed',
 ])
 
 // The launcher allows a new launch ten minutes and a resume four
@@ -37,9 +37,9 @@ export function agyCloudAvailability(machines, daemonConnections) {
 // The launcher starts a process. Its fixed prompt gets the work through Fleet.
 // Never forward caller options, mail, credentials or raw terminal output.
 export function agyProcessStart(send) {
-  return async ({ daemonKey, projectId, workspaceId, conversationId, model, account }, requestId) => {
+  return async ({ daemonKey, projectId, workspaceId, conversationId, model, account, onlyIfIdle }, requestId) => {
     const params = { projectId, workspaceId, ...(conversationId && { conversationId }),
-      ...(model !== undefined && { model }), ...(account !== undefined && { account }) }
+      ...(model !== undefined && { model }), ...(account !== undefined && { account }), ...(onlyIfIdle && { onlyIfIdle }) }
     let result
     try {
       result = await send(daemonKey, 'agy-cloud-start', params, { requestId,
@@ -47,11 +47,11 @@ export function agyProcessStart(send) {
     } catch (error) {
       // A disconnect rejects an already sent RPC with the same NO_DAEMON
       // code. Only the sender's preflight throws the actual NoDaemonError.
-      if (error instanceof NoDaemonError) return { state: 'refused', reason: `No AGY launcher connected on ${daemonKey}` }
+      if (error instanceof NoDaemonError) return { state: 'refused', code: 'launcher-offline', reason: `No AGY launcher connected on ${daemonKey}` }
       return { state: 'unknown', reason: `No confirmed AGY start result from ${daemonKey}. No retry.` }
     }
     const detail = reasons.has(result?.reason) ? ` (${result.reason})` : ''
-    if (result?.state === 'refused') return { state: 'refused', reason: `AGY launcher on ${daemonKey} refused the start${detail}` }
+    if (result?.state === 'refused') return { state: 'refused', ...(detail && { code: result.reason }), reason: `AGY launcher on ${daemonKey} refused the start${detail}` }
     if (result?.state !== 'started' || result.verified !== true || result.projectId !== projectId ||
         (account !== undefined && result.account !== account) ||
         !isAgyCloudSessionId(result.conversationId) || result.conversationId !== result.conversationId.toLowerCase() ||

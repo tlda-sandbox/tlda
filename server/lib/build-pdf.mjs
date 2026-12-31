@@ -10,7 +10,7 @@ import { isMissingCommandError, missingToolchainError } from '../../shared/toolc
 
 const execFile = promisify(execFileCb)
 
-async function runPoppler(tool, args, options = {}) {
+export async function runPoppler(tool, args, options = {}) {
   try {
     return await execFile(tool, args, options)
   } catch (error) {

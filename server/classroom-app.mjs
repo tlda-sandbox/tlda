@@ -9,7 +9,7 @@ import { ClassroomStore } from './lib/classroom-store.mjs'
 import { initAuth } from './lib/auth.mjs'
 import { classroomFiles } from './lib/classroom-files.mjs'
 import { createClassroomSubmissionFiles } from './lib/classroom-submission-files.mjs'
-import { classroomReaderCors, classroomReaderUrls, classroomSocketOriginAllowed, requestOrigin, approvedReaderOrigins } from './lib/classroom-reader-session.mjs'
+import { classroomPasskeyDeployment, classroomReaderCors, classroomReaderUrls, classroomSocketOriginAllowed, requestOrigin, approvedReaderOrigins } from './lib/classroom-reader-session.mjs'
 import { classroomPrincipal, createClassroomRouter, requireClassroomDocumentAccess, serveReceivedClassroomSubmission } from './routes/classroom-api.mjs'
 import { createClassroomDraftManager, createClassroomDraftPageRouter } from './lib/classroom-notebook-route.mjs'
 import { createClassroomDraftGit } from './lib/classroom-draft-git.mjs'
@@ -34,13 +34,14 @@ import { classroomCommonRoomCourse } from './lib/classroom-publication-course.mj
 import { paperFeedbackRouter } from './routes/paper-feedback.mjs'
 
 /** A Classroom-only process: explicit storage, existing persons and room schema. */
-export function createClassroomBackend({ database, filesRoot, roomsRoot, clientLogFile, readerUrls = [], buildInfoPath, publicationManifestPath = null, papers }) {
+export function createClassroomBackend({ database, filesRoot, roomsRoot, clientLogFile, readerUrls = [], passkeyDeployment, buildInfoPath, publicationManifestPath = null, papers }) {
   // Notebook deployments have their own accounts and no operator or course routes.
   if (papers !== undefined) {
     if (!isAbsolute(database) || !isAbsolute(filesRoot)) throw new Error('Notebook needs absolute database and filesRoot paths')
     const app = express()
     app.disable('x-powered-by')
     app.locals.classroomReaderUrls = classroomReaderUrls(readerUrls)
+    app.locals.classroomPasskeyDeployment = classroomPasskeyDeployment(passkeyDeployment, app.locals.classroomReaderUrls)
     const store = new ClassroomStore(database)
     const server = createServer(app)
     const sync = new WebSocketServer({ noServer: true })
@@ -101,6 +102,7 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
   app.disable('x-powered-by')
   app.locals.classroomStore = store
   app.locals.classroomReaderUrls = readers
+  app.locals.classroomPasskeyDeployment = classroomPasskeyDeployment(passkeyDeployment, readers)
   app.locals.classroomFrontendEntry = 'app.html'
   app.locals.classroomSubmissionFiles = createClassroomSubmissionFiles(files.projectDir)
   app.use(classroomReaderCors(app.locals.classroomReaderUrls))

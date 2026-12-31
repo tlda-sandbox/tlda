@@ -26,7 +26,7 @@ test('deck bridge hides native controls only on the navigator handshake', () => 
   const rulesBlock = out.slice(rulesStart, out.indexOf('var style = document.createElement', rulesStart))
   assert.match(rulesBlock, /overflow: visible/, 'layout rules still unconditional')
   assert.doesNotMatch(rulesBlock, /\.reveal \.controls/, 'no unconditional controls hide')
-  assert.match(out, /if \(!deckMode\) styleRules = styleRules\.concat\(tldaNavHideRules\)/, 'legacy path keeps its hide')
+  assert.match(out, /if \(legacySlideLock\) styleRules = styleRules\.concat\(tldaNavHideRules\)/, 'only a locked frame hides controls before the handshake')
 })
 
 test('deck bridge restores native config when the navigator goes away', () => {

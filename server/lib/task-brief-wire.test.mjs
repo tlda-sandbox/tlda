@@ -1,4 +1,5 @@
 import './test-support/wire-env.mjs'
+import { markLines } from '../../shared/quoted-message.mjs'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -78,13 +79,13 @@ test('HTTP and MCP inbox and task thread share the latest handoff and open the i
   const inbox = await read('inbox', { peek: true })
   const thread = await read('thread', { task_id: task.id })
   for (const text of [inbox, thread]) {
-    assert.ok(text.includes(visible))
+    assert.ok(text.includes(markLines(text === inbox ? visible : visible.slice(0, visible.indexOf('\n\n8 earlier sections')))))
     assert.doesNotMatch(text, /Original instructions|Assignment [1-7]/)
     assert.equal(text.match(/Assignment 8/g).length, 1)
     assert.equal(text.match(/"brief_offset":0/g).length, 1)
   }
-  assert.ok(inbox.includes(plain.message))
-  assert.ok((await read('thread', { task_id: plain.id })).includes(plain.message))
+  assert.ok(inbox.includes(markLines(plain.message)))
+  assert.ok((await read('thread', { task_id: plain.id })).includes(markLines(plain.message)))
   assert.match(thread.split('## Recorded task events')[1], /Later ordinary transfer/)
 
   const link = text => JSON.parse(/thread\((\{[^\n]*"brief_offset"[^\n]*\})\)/.exec(text)?.[1] || 'null')
@@ -97,7 +98,7 @@ test('HTTP and MCP inbox and task thread share the latest handoff and open the i
     assert.ok(Buffer.byteLength(page) <= 25000)
     const chunk = page.split(/## Current brief[^\n]*\n\n/)[1].split(/\n\n(?:\[Current brief: bytes|## Recorded task events)/)[0]
     assert.ok(chunk.length)
-    full += chunk
+    full += chunk.replace(/^> ?/gm, '')
     next = link(page)
   }
   assert.equal(full, task.message)

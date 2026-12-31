@@ -2040,6 +2040,8 @@ export class FleetStore {
     // lineage_name while an id lookup does — a real inconsistency, but an
     // existing one, and not this change's to alter.)
     this._getLiveAgentRowByFriendlyName = this.db.prepare('SELECT * FROM agents WHERE friendly_name = ? AND dead = 0');
+    this._getLastHolderOfName = this.db.prepare(`SELECT agents.* FROM name_history JOIN agents ON agents.id = name_history.fleet_id
+      WHERE lower(name_history.friendly_name) = lower(?) AND name_history.friendly_name = ? ORDER BY name_history.from_ts DESC, name_history.id DESC LIMIT 1`);
     this._getAgentDaemonRoute = this.db.prepare('SELECT agent_id, daemon_key FROM agent_daemon_routes WHERE agent_id = ?');
     // When an agent most recently ENTERED a runtime status. Walks
     // idx_runtime_status_history_fleet (fleet_id, from_ts).
@@ -2131,6 +2133,7 @@ export class FleetStore {
       ORDER BY delegated_at DESC, id DESC
       LIMIT @limit
     `);
+    this._getHumanIds = this.db.prepare('SELECT id FROM agents WHERE human = 1');
     this._getAllTasks = this.db.prepare('SELECT * FROM tasks ORDER BY delegated_at DESC');
     this._hasSessionEntries = this.db.prepare('SELECT 1 FROM session_entries WHERE session_id = ? LIMIT 1');
     this._getDelegateEventForTask = this.db.prepare(`
@@ -2851,7 +2854,7 @@ export class FleetStore {
   getReportCloseOperationResult(operationId) {
     if (!operationId) return null
     const rows = this.db.prepare(`
-      SELECT id, type, task_id
+      SELECT id, type, task_id, json_extract(metadata, '$.quiet') AS quiet
       FROM events
       WHERE type IN ('report', 'chat', 'task_done')
         AND json_extract(metadata, '$.client_operation_id') = ?
@@ -2863,6 +2866,7 @@ export class FleetStore {
     const close = rows.find(row => row.type === 'task_done') || null
     return {
       reportEventId: report ? Number(report.id) : null,
+      quiet: report?.quiet === 1,
       chatEventId: chat ? Number(chat.id) : null,
       closeEventId: close ? Number(close.id) : null,
       taskId: close?.task_id || report?.task_id || null,
@@ -4443,6 +4447,12 @@ export class FleetStore {
     return this.getAgentsByDaemonKey(`${machineId}:${envName}`);
   }
 
+  // Every worker, finished ones too, that a hosted agent has reported.
+  getHostedWorkers(parentId) {
+    return this.db.prepare("SELECT * FROM agents WHERE parent_agent_id = ? AND json_extract(metadata, '$.hosted_worker') IS NOT NULL")
+      .all(parentId).map(row => this._hydrateAgent(row));
+  }
+
   // Every row, live or dead, that recorded joining from this cloud session.
   getAgentsByCloudSession(session) {
     if (!session) return [];
@@ -4826,6 +4836,9 @@ export class FleetStore {
     // been awake the last time their record was synced for some other reason,
     // which is why `awake & <name>` found nobody and roster found sixteen.
     if (changed) this._syncAgentRegistry(id);
+    if (changed && storedKind === RUNTIME_KIND.AI && durableStatus !== RUNTIME_STATUS.AWAKE) {
+      this.closeEndedNativeSubagentTasks(id, at);
+    }
     return changed;
   }
 
@@ -4952,6 +4965,14 @@ export class FleetStore {
     });
   }
 
+  // Who an unheld name last belonged to, when that agent is living: it was
+  // renamed, and mail to its old name follows it. A retired last holder answers
+  // null, so nothing is forwarded past it to an earlier one.
+  _livingLastHolder(name) {
+    const last = this._getLastHolderOfName.get(name, name);
+    return last && !last.dead ? last : null;
+  }
+
   findAgent(query) {
     if (!query) return null;
 
@@ -4965,7 +4986,7 @@ export class FleetStore {
       // one unrepresentable — so there is nothing to disambiguate and liveness
       // never enters the question. Falls back to any row (incl. dead) only when
       // no living agent holds the name, so reanimate-by-name still resolves.
-      row = this._getLiveAgentRowByFriendlyName.get(query) || this._getAgentByName.get(query);
+      row = this._getLiveAgentRowByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
     }
     return row ? this.projectAgentDaemonRoute(this._hydrateAgent(row)) : null;
   }
@@ -4974,7 +4995,7 @@ export class FleetStore {
     if (!query) return null;
     let row = this._getAgent.get(query);
     if (!row) {
-      row = this._getLiveAgentRowByFriendlyName.get(query) || this._getAgentByName.get(query);
+      row = this._getLiveAgentRowByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
     }
     return row ? this._hydrateAgent(row) : null;
   }
@@ -5701,6 +5722,7 @@ export class FleetStore {
   markDead(id, _at = new Date().toISOString()) {
     this.db.prepare('UPDATE hosted_owner_labels SET revoked_at = COALESCE(revoked_at, ?) WHERE recipient_id = ?').run(_at, id);
     this._markAgentDead.run(id);
+    this.closeEndedNativeSubagentTasks(id, _at);
     this.retireTasksForGoneAgent(id, 'agent marked dead');
     this._bustAgentsCache();
     this._syncAgentRegistry(id);
@@ -6276,6 +6298,77 @@ export class FleetStore {
     );
   }
 
+  // A native child has no process of its own. Its roster label (often
+  // hibernating even while working) is not evidence that its work ended.
+  // Recheck durable evidence on startup and on late transcript delivery.
+  closeEndedNativeSubagentTasks(rootId = null, at = new Date().toISOString()) {
+    const lookup = this.db.prepare(`
+      SELECT parent_agent_id, dead, json_extract(metadata, '$.native_subagent') AS native
+      FROM agents WHERE id = ?
+    `);
+    // History includes ISO timestamps and older epoch-millisecond values.
+    const exited = this.db.prepare(`
+      SELECT from_ts FROM runtime_status_history
+      WHERE fleet_id = ? AND kind = 'ai' AND status IN ('hibernating', 'dead')
+        AND CASE WHEN from_ts NOT GLOB '*[^0-9.]*' THEN CAST(from_ts AS INTEGER) >= ?
+                 ELSE julianday(from_ts) >= julianday(?) END
+      ORDER BY id LIMIT 1
+    `);
+    const returned = this.db.prepare(`
+      SELECT timestamp FROM events WHERE task_id = ?
+        AND json_extract(metadata, '$.via') = 'native-subagent'
+        AND json_extract(metadata, '$.native_kind') = 'return'
+      ORDER BY timestamp DESC LIMIT 1
+    `);
+    const changes = [];
+    this.db.transaction(() => {
+      // On a live edge use idx_agents_parent, never a fleet-wide scan.
+      const candidates = rootId ? this.db.prepare(`
+        WITH RECURSIVE family(id) AS (
+          SELECT ? UNION SELECT a.id FROM agents a JOIN family f ON a.parent_agent_id = f.id
+          WHERE json_extract(a.metadata, '$.native_subagent') = 1
+        ) SELECT id FROM family
+      `).all(rootId) : this.db.prepare(`
+        SELECT agent AS id FROM tasks WHERE status = 'working' AND id = 'native:subagent:' || agent
+      `).all();
+      for (const { id } of candidates) {
+        const task = this.getTask(`native:subagent:${id}`);
+        if (task?.status !== 'working' || task.agent !== id || !task.metadata?.native ||
+            task.metadata.requires_approval || !task.delegated_by) continue;
+        const started = Date.parse(task.delegated_at);
+        const seen = new Set();
+        for (let owner = id; owner && !seen.has(owner); ) {
+          seen.add(owner);
+          const agent = lookup.get(owner);
+          if (!agent || (owner === id && (!agent.native || agent.parent_agent_id !== task.delegated_by))) break;
+          if (agent.native && this.getAgentDaemonRoute(owner)) break;
+          const end = agent.native
+            ? returned.get(`native:subagent:${owner}`)?.timestamp
+            : exited.get(owner, started, task.delegated_at)?.from_ts;
+          const ended = /^\d+(?:\.0+)?$/.test(end) ? Number(end) : Date.parse(end);
+          if (agent.dead || ended >= started) {
+            const reason = owner === id ? 'native-subagent-ended' : 'parent-session-ended';
+            const timestamp = ended >= started ? new Date(ended).toISOString() : new Date(at).toISOString();
+            this._writeTask({ ...task, status: 'done', completed_at: timestamp,
+              metadata: { ...task.metadata, closed_by: 'system', close_reason: reason } });
+            const event = this._insertTaskStateEvent({ taskId: task.id, agentId: id, status: 'done',
+              timestamp, reason, detail: { ended_agent_id: owner } });
+            changes.push({ task: this.getTask(task.id), event });
+            break;
+          }
+          if (!agent.native) break;
+          owner = agent.parent_agent_id;
+        }
+      }
+    })();
+    for (const { task, event } of changes) {
+      this._queueTaskDocChange({ type: 'update', task, actor: 'system' });
+      this._queueTaskDelta({ type: 'upsert', task });
+      this._notifyEvent(event);
+    }
+    return changes.length;
+  }
+
   // Native delivery already happened. Commit its addressed history and task
   // together, then publish the ordinary store event to connected readers.
   recordNativeSubagentEvent({ parent_agent_id: parentId, child_agent_id: childId, harness,
@@ -6318,13 +6411,15 @@ export class FleetStore {
           delegated_by: parentId, delegated_at: timestamp, acknowledged: true,
           status: returned ? 'done' : 'working', completed_at: returned?.timestamp,
           metadata: { native: true, native_system: harness } };
-      } else if (kind === 'return' && existing?.status === 'working') {
+      } else if (kind === 'return' && existing?.status === 'working' && existing.agent === childId &&
+          existing.delegated_by === parentId && existing.metadata?.native && !existing.metadata.requires_approval) {
         task = { ...existing, completed_at: timestamp, status: 'done' };
       }
       if (task) this._writeTask(task);
       const metadata = { via: 'native-subagent', native_kind: kind, native_system: harness,
         client_operation_id: key, addressed_to: [to], ...(spawn ? { message: text } : {}) };
-      const type = spawn ? 'delegate' : completionOnly ? 'task_done' : 'chat';
+      const type = spawn ? 'delegate' : !completionOnly ? 'chat' :
+        existing?.metadata?.requires_approval ? 'task_update' : 'task_done';
       const eventText = title || text || 'Native subagent completed its turn';
       const agentId = completionOnly ? childId : null;
       const result = this._insertEvent.run(type, timestamp, from, eventText, JSON.stringify(metadata), taskId, agentId);
@@ -6342,7 +6437,8 @@ export class FleetStore {
       this._noteLastActive(from, timestamp);
       this._notifyEvent(event);
     }
-    return { taskChanged: Boolean(task), eventId: event?.id || null };
+    const closed = event && (spawn || kind === 'return') ? this.closeEndedNativeSubagentTasks(childId) : 0;
+    return { taskChanged: Boolean(task || closed), eventId: event?.id || null };
   }
 
   // Reverse a specific mistaken closure without replacing the task, changing
@@ -6438,7 +6534,7 @@ export class FleetStore {
     return this._getActiveTaskCount.get().c;
   }
 
-  getActiveTasksPage({ limit = 100, cursor = null } = {}) {
+  getActiveTasksPage({ limit = 100, cursor = null, withoutAgentBriefs = false } = {}) {
     const size = Math.max(1, Math.min(Number(limit) || 100, 200));
     let boundary = { delegatedAt: '9999-12-31T23:59:59.999Z', id: '\uffff' };
     if (cursor) {
@@ -6455,6 +6551,10 @@ export class FleetStore {
     const rows = this._getActiveTasksPage.all({ ...boundary, limit: size + 1 });
     const hasMore = rows.length > size;
     const tasks = rows.slice(0, size).map(r => this._hydrateTask(r));
+    if (withoutAgentBriefs) {
+      const humans = new Set(this._getHumanIds.all().map(r => r.id));
+      for (const task of tasks) if (!humans.has(task.agent)) delete task.message;
+    }
     const tail = tasks[tasks.length - 1];
     const nextCursor = hasMore && tail
       ? Buffer.from(JSON.stringify({ delegatedAt: tail.delegated_at || '', id: tail.id })).toString('base64url')

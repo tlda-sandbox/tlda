@@ -1,9 +1,6 @@
-// Agents lists hold their order while a person is interacting with them: the
-// main panel while hovered or while a name is grabbed, the chat filter's mini
-// Agents picker for its whole open lifetime (on touch screens, where nothing
-// hovers, too). Values keep refreshing in place; an explicit sort reorders on
-// demand; rows a filter edit adds take their sorted slot, and the rows already
-// matching do not reshuffle from activity. Passive order resumes afterwards.
+// The main panel holds while hovered or grabbing. The chat Filter holds
+// from the first interaction with the roster until the picker closes.
+// Both refresh values in place and take an explicit sort immediately.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks, stripTypeScriptTypes } from 'node:module'
@@ -66,10 +63,8 @@ test('heldOrder keeps the held rows\' order and drops rows that no longer match'
   assert.deepEqual(heldOrder(null, rows, row => row.id).map(row => row.id), ['c', 'x', 'a'], 'nothing held: the current order')
 })
 
-// The two lists hold through the hook above: the panel while hovered or while a
-// name is grabbed, the picker from when its first load is in until it closes. Read from the
-// components' source because their data comes from the live fleet connection.
-test('the Agents panel holds while hovered or grabbing; the chat filter picker holds once loaded', () => {
+// Check the event wiring separately from the hook behavior below.
+test('the Agents panel holds while hovered or grabbing and Filter holds from the first interaction', () => {
   const panel = readFileSync(new URL('../src/shapes/FleetAgentsShape.tsx', import.meta.url), 'utf8')
   assert.match(panel, /const shownAgents = useHeldOrder\(sortedAgents, holding, `\$\{view\.sort\}:\$\{view\.asc\}`, agentId, arrivals\)/)
   assert.match(panel, /useAgentDirectoryOrder\(\s*directoryContext, view, tasks, projectContextNames, spawnModelInfo\.models, panelHovered \|\| grabbing,/)
@@ -77,10 +72,10 @@ test('the Agents panel holds while hovered or grabbing; the chat filter picker h
   assert.match(panel, /onPointerEnter=\{\(\) => setPanelHovered\(true\)\}\s+onPointerLeave=\{\(\) => setPanelHovered\(false\)\}/)
   assert.match(panel, /dragRef\.current = initialDrag\s+setGrabbing\(true\)/, 'a grab starts the hold')
   const chat = readFileSync(new URL('../src/shapes/FleetChatShape.tsx', import.meta.url), 'utf8')
-  assert.match(chat, /useAgentDirectoryOrder\(\s*choices, view, tasks, projects, spawnModels, orderSettled, 'append',/)
-  assert.match(chat, /className="fleet-agents-body"\s+onPointerDownCapture=\{\(\) => setOrderSettled\(true\)\}\s+onScroll=\{\(e\) => \{\s+setOrderSettled\(true\)/, 'touching or scrolling the list holds it')
+  assert.match(chat, /useAgentDirectoryOrder\(\s*choices, view, tasks, projects, spawnModels, heldView !== null, 'append',/)
+  assert.match(chat, /className="fleet-agents-body"\s+onPointerEnter=\{holdOrder\}\s+onPointerDownCapture=\{holdOrder\}\s+onFocusCapture=\{holdOrder\}\s+onScroll=\{\(e\) => \{\s+holdOrder\(\)/)
   assert.match(chat, /chatFilterAgentRows\(filterRows, choiceQuery, choiceScope\)/)
-  assert.match(chat, /<FleetAgentDirectoryHeader compact view=\{view\} sortBy=\{sort => setView\(current => clickColumn\(current, sort\)\)\}/)
+  assert.match(chat, /<FleetAgentDirectoryHeader compact view=\{view\} sortBy=\{sort => setHeldView\(clickColumn\(view, sort\)\)\}/)
   assert.match(chat, /setChoiceQuery\(e.target.value\); families.clearSearchFolds\(\)/)
   assert.doesNotMatch(chat, /setPref\('fleet-agents-view'|useFleetProjects\(/)
 })
@@ -97,89 +92,72 @@ async function loadPicker(live: Record<string, unknown>) {
   const panel = readFileSync(new URL('../src/shapes/FleetAgentsShape.tsx', import.meta.url), 'utf8')
   const chat = readFileSync(new URL('../src/shapes/FleetChatShape.tsx', import.meta.url), 'utf8')
   const hooks = panel.slice(panel.indexOf('export function useAgentDirectoryOrder('), panel.indexOf('function FleetAgentsInner('))
-  const start = chat.indexOf('  const [view, setView]', chat.indexOf('export function FleetChatFilterMode('))
+  const start = chat.indexOf('  const savedView =', chat.indexOf('export function FleetChatFilterMode('))
   const picker = chat.slice(start, chat.indexOf('  const { startDrag }', start))
   const deps = {
     ...model, ...order, sortableAgent, useHeldOrder, agentDisplayLabel: model.fleetAgentDisplayLabel,
     useState: React.useState, useRef: React.useRef, useCallback: React.useCallback, useMemo: React.useMemo,
     useEffect: React.useEffect, useLayoutEffect: React.useLayoutEffect, useSyncExternalStore: React.useSyncExternalStore,
-    ROW_CLOCK_MS: 10000, FILTER_LIST_LOAD_MS: 60, FILTER_SEARCH_PAUSE_MS: 20, agentId: (row: Row) => row.id, loadAwakeFleetAgents: async () => [],
+    ROW_CLOCK_MS: 10000, FILTER_SEARCH_PAUSE_MS: 20, agentId: (row: Row) => row.id,
+    subscribePref: () => () => {}, getPref: () => undefined, loadAwakeFleetAgents: async () => {},
     findFleetAgents: async () => null, ...live,
   }
   const usePicker = new Function(...Object.keys(deps), stripTypeScriptTypes(`
     ${hooks.replaceAll('export function', 'function')}
     function usePicker(choiceAgents, choiceQuery, choiceScope, tasks) {
       ${picker}
-      return { families, view, setView, visibleFilterRows, getTasksForAgent, setOrderSettled, findMoreRef }
+      return { families, view, setView: setHeldView, visibleFilterRows, getTasksForAgent, holdOrder, findMoreRef }
     }
   `) + '\nreturn usePicker')(...Object.values(deps))
   return { usePicker, order }
 }
 
-test('the Filter tab sorts its first load into place as it arrives, then holds', async t => {
-  const agent = (name: string) => ({ id: 'fleet:' + name, friendly_name: name, labels: [], runtime_status: { kind: 'ai', status: 'awake' } })
-  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(agent)
-  const hover = { subscribe: () => () => {}, getDirectoryMetadata: () => metadata }
+test('Filter follows late names and the Agents sort until interaction, then keeps targets still', async t => {
+  const agent = (name: string, status = 'awake') => ({
+    id: 'fleet:' + name, friendly_name: name, labels: [], runtime_status: { kind: 'ai', status },
+  })
+  const a = agent('a', 'hibernating'), b = agent('b'), c = agent('c'), d = agent('d')
   const metadata = { projects: [], spawnModels: [] }
-  const open = async (load: () => Promise<string[]>) => {
-    const { usePicker } = await loadPicker({
-      getPref: () => ({ sort: 'name', asc: true }), useFleetAgentHoverActions: () => hover, loadAwakeFleetAgents: load,
-    })
-    let state: ReturnType<typeof usePicker>
-    const noTasks: never[] = []
-    function Probe({ agents }: { agents: unknown[] }) {
-      const current = usePicker(agents, '', 'all', noTasks)
-      React.useLayoutEffect(() => { state = current })
-      return null
-    }
-    const root = createRoot(document.getElementById('root')!)
-    const close = () => act(async () => root.unmount())
-    t.after(close)
-    return {
-      show: async (...agents: unknown[]) => {
-        await act(async () => root.render(h(Probe, { agents })))
-        return state.visibleFilterRows.map((row: { exactName: string }) => row.exactName).join('')
-      },
-      touch: () => act(async () => state.setOrderSettled(true)),
-      wait: (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) }),
-      close,
-    }
+  const hover = { subscribe: () => () => {}, getDirectoryMetadata: () => metadata }
+  let saved = { sort: 'name', asc: false }
+  let notify: () => void
+  const { usePicker, order } = await loadPicker({
+    getPref: () => saved,
+    subscribePref: (listener: () => void) => { notify = listener; return () => {} },
+    useFleetAgentHoverActions: () => hover,
+  })
+  const noTasks: never[] = []
+  let state: ReturnType<typeof usePicker>
+  function Probe({ agents }: { agents: unknown[] }) {
+    const current = usePicker(agents, '', 'all', noTasks)
+    React.useLayoutEffect(() => { state = current })
+    return null
   }
+  const root = createRoot(document.getElementById('root')!)
+  t.after(() => act(async () => root.unmount()))
+  const show = (...agents: unknown[]) => act(async () => root.render(h(Probe, { agents })))
+  const names = () => state.visibleFilterRows.map((row: { exactName: string }) => row.exactName).join('')
+  const changePref = (asc: boolean) => act(async () => { saved = { sort: 'name', asc }; notify() })
 
-  const list = await open(async () => [a.id, b.id, c.id, d.id])
-  assert.equal(await list.show(b, d), 'bd')
-  assert.equal(await list.show(b, c, d), 'bcd', 'a first piece takes its sorted place')
-  assert.equal(await list.show(a, b, c, d), 'abcd', 'so does the last one')
-  await list.close()
+  await show()
+  await show(b, d)
+  assert.equal(names(), 'db')
+  await changePref(true)
+  assert.equal(names(), 'bd', 'a delayed preference applies without waiting for another roster update')
+  await show(b, d, c)
+  assert.equal(names(), 'bcd', 'an awake name arrives after the lookup resolves')
+  await show(b, d, c, a)
+  assert.equal(names(), 'abcd', 'a sleeping name arriving later still belongs in the initial order')
 
-  const slow = await open(async () => [a.id, b.id, d.id])
-  await slow.show()
-  await slow.wait(120)
-  assert.equal(await slow.show(b, d), 'bd')
-  assert.equal(await slow.show(a, b, d), 'abd', 'the wait for an empty list does not use up the time to sort it')
-  await slow.close()
-
-  const complete = await open(async () => [b.id])
-  assert.equal(await complete.show(b, d), 'bd')
-  assert.equal(await complete.show(a, b, d), 'bda', 'once loaded, a newcomer goes last and moves nothing')
-  await complete.close()
-
-  const touched = await open(async () => [a.id, b.id, d.id])
-  await touched.show(b, d)
-  await touched.touch()
-  assert.equal(await touched.show(a, b, d), 'bda', 'touching the list holds it before the load is complete')
-  await touched.close()
-
-  const offline = await open(async () => { throw new Error('offline') })
-  await offline.show(b, d)
-  assert.equal(await offline.show(a, b, d), 'bda', 'a failed load holds what is there')
-  await offline.close()
-
-  const missing = await open(async () => [b.id, 'fleet:never'])
-  await missing.show(b, d)
-  await missing.wait(120)
-  assert.equal(await missing.show(a, b, d), 'bda', 'an agent that never arrives does not keep the list moving')
-  await missing.close()
+  await act(async () => state.holdOrder())
+  await changePref(false)
+  assert.equal(names(), 'abcd', 'the Agents preference no longer moves a target')
+  await show(b, d, c, a, agent('ax'))
+  assert.equal(names(), 'abcdax', 'new names go last once a person is interacting')
+  await act(async () => state.setView(order.clickColumn(state.view, 'name')))
+  assert.equal(names(), 'dcbaxa', 'an explicit local sort takes effect immediately')
+  await changePref(true)
+  assert.equal(names(), 'dcbaxa', 'the local sort survives later preference updates')
 })
 
 test('searching the Filter tab asks the server for agents the page does not hold', async t => {
@@ -188,7 +166,7 @@ test('searching the Filter tab asks the server for agents the page does not hold
   const asked: { text: string; cursor: string | null; signal: AbortSignal }[] = []
   let fail = false
   const { usePicker } = await loadPicker({
-    getPref: () => ({ sort: 'name', asc: true }), useFleetAgentHoverActions: () => hover,
+    useFleetAgentHoverActions: () => hover,
     findFleetAgents: async (text: string, cursor: string | null, signal: AbortSignal) => {
       asked.push({ text, cursor, signal })
       if (fail) throw new Error('offline')

@@ -163,6 +163,9 @@ export function buildCmd({
     } catch { /* No readable root: only a local mkcert server is out of reach. */ }
   }
   parts.push('NODE_TLS_REJECT_UNAUTHORIZED=1')
+  // Claude Code gives MCP servers 30 s to start. On a loaded machine the fleet
+  // tools take longer, and the session comes up without them.
+  parts.push(`MCP_TIMEOUT=${sq(env.MCP_TIMEOUT || '120000')}`)
   if (name) parts.push(`FLEET_NAME=${sq(name)}`)
   if (env.TLDA_MACHINE_ID) parts.push(`TLDA_MACHINE_ID=${sq(env.TLDA_MACHINE_ID)}`)
   const configName = activeEnvName(config, env)

@@ -1,4 +1,4 @@
-import { agyAccountProblem, canonicalCloudSession, cloudSessionFleetId, isCloudSessionId } from '../../shared/cloud-session-identity.mjs'
+import { agyAccountProblem, canonicalCloudSession, cloudLaunchRoutines, cloudSessionFleetId, isCloudSessionId } from '../../shared/cloud-session-identity.mjs'
 import { AGY_CLOUD_MODELS, isAgyAccount } from '../../shared/agy-cloud-model.mjs'
 
 // The routine fire API's documented limit on `text`.
@@ -54,8 +54,7 @@ export function createCloudLaunch({ machines = {}, fleetStore, fireRoutine, clou
     if (!Object.hasOwn(machines, machine)) throw failure('refused', `${JSON.stringify(machine)} is not a configured cloud machine (server.yaml cloudMachines: ${Object.keys(machines).join(', ') || 'none'})`)
     const agy = machines[machine].provider === 'agy'
     if (explicit && !agy) throw failure('refused', 'account selection is only available for AGY cloud machines')
-    if (model !== undefined) {
-      if (!agy) throw failure('refused', `model selection is only available for AGY cloud machines. ${machine} uses ${machines[machine].provider || 'claude'}.`)
+    if (model !== undefined && agy) {
       if (!AGY_CLOUD_MODELS.includes(model)) throw failure('refused', 'unsupported AGY model. Expected an exact Gemini model and effort ID.')
     }
     if (!agy && (machines[machine]?.provider || 'claude') !== 'claude') {
@@ -64,6 +63,12 @@ export function createCloudLaunch({ machines = {}, fleetStore, fireRoutine, clou
     let routine = machines[machine].launch
     if (!routine) throw failure('refused', `cloud machine ${machine} has no launch routine (server.yaml cloudMachines.${machine}.launch)`)
     if (typeof name !== 'string' || !name.trim()) throw failure('refused', 'a name is required')
+    if (!agy) {
+      const routines = new Map(cloudLaunchRoutines(routine))
+      model ??= routines.keys().next().value
+      if (!routines.has(model)) throw failure('refused', `model ${JSON.stringify(model)} has no launch routine on ${machine}, which runs ${[...routines.keys()].join(', ')}`)
+      routine = routines.get(model)
+    }
     if (agy) {
       if (prompt != null) throw failure('refused', 'AGY starts with a fixed Fleet login. Send work to the named agent through Fleet.')
       if (!launchAgy || !operationId) throw failure('refused', 'AGY requires a configured launcher and a Fleet operation ID')
@@ -120,11 +125,11 @@ export function createCloudLaunch({ machines = {}, fleetStore, fireRoutine, clou
         // The session may already have joined under its default name.
         const row = await fleetStore.getAgent(agentId)
         if (row?.friendly_name !== name) await fleetStore.renameAgentFriendlyName(agentId, name, { actorId: launchedBy, reason: 'cloud-launch' })
-        await fleetStore.updateAgentMeta(agentId, { launched_by: launchedBy })
+        await fleetStore.updateAgentMeta(agentId, { launched_by: launchedBy, model, cloud_title: {} })
       } catch (error) {
         throw failure('registration-incomplete', `launched ${sessionUrl}, but its registration as ${agentId} named "${name}" failed: ${error.message}`)
       }
-      return { agent_id: agentId, name, session_id: session, session_url: sessionUrl, launched_by: launchedBy }
+      return { agent_id: agentId, name, session_id: session, session_url: sessionUrl, launched_by: launchedBy, model }
     } finally {
       launching.delete(name)
     }

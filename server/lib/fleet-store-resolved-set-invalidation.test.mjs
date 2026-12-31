@@ -86,8 +86,11 @@ test('a rename invalidates the old name as well as the new', () => withStore(asy
 
   store.upsertAgent({ id: 'fleet:r', friendly_name: 'newname', labels: [], registered_at: NOW, last_seen: NOW })
 
-  assert.deepEqual(recipients(store, 'oldname'), [], 'the old name must stop resolving')
+  assert.deepEqual(recipients(store, 'oldname'), ['fleet:r'], 'mail to the old name follows the rename while nobody else has it')
   assert.deepEqual(recipients(store, 'newname'), ['fleet:r'], 'the new name must resolve')
+
+  store.upsertAgent({ id: 'fleet:s', friendly_name: 'oldname', labels: [], registered_at: NOW, last_seen: NOW })
+  assert.deepEqual(recipients(store, 'oldname'), ['fleet:s'], 'and must not be answered from the cache once someone takes it')
 }))
 
 // The sender is excluded from their own send. That exclusion is a PROJECTION

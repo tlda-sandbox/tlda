@@ -385,6 +385,14 @@ export async function wsCloudIdentity(sessionId, machine, { api = resolveApi(), 
   return { fleetId: result.agent_id, joined: result.joined === true }
 }
 
+// Keeps a session's tlda name and claude.ai title the same (server: cloud-title).
+export async function wsCloudTitle(sessionId, machine, title, { api = resolveApi(), timeoutMs = 5000 } = {}) {
+  const requestId = `cloud-title:${randomUUID()}`
+  const peer = 'unbound-cloud-session'
+  return wsIdentityAttempt('cloud-title', requestId, peer, `${wsForm(api)}/ws/fleet?agent=${peer}`,
+    { type: 'cloud-title', id: requestId, session_id: sessionId, machine, title }, { api, timeoutMs, attempt: 1 })
+}
+
 export async function wsReserveShell(options = {}) {
   const subscriptions = mintSubscriptions()
   return wsIdentityMessage('reserve-shell', { ...options, shell: true, subscriptions })

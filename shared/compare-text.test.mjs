@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CUT_HERE, findPassage, highlightNew, inlineDiff, markNew, placeInVersions, comparisonMessage, printedNames, readable, replacePassage, reversibleSpan, surroundingSentences } from './compare-text.mjs'
+import { CUT_HERE, findPassage, highlightNew, inlineDiff, plainType, TYPE, markNew, placeInVersions, comparisonMessage, printedNames, readable, replacePassage, reversibleSpan, surroundingSentences } from './compare-text.mjs'
 
 test('a cut or repeated replacement stays uniquely selectable for undo', () => {
   const text = 'Here. We water. There. Here.'
@@ -197,4 +197,13 @@ test("an equation's number has its parentheses whatever the paper calls the comm
   const names = printedNames([], [{ 'eq:sun': { number: '10' } }])
   assert.match(readable('See~\\peqref{eq:sun} and \\eqref{eq:sun}.', 'main.tex', names), /^See \((?:10|eq:sun)\) and \((?:10|eq:sun)\)\.$/)
   assert.equal(readable("The Mat\\'ern and Erd\\\"{o}s beds, $x\\'y$", 'main.tex'), "The Matérn and Erdös beds, $x\\'y$")
+})
+
+test('the type the paper prints a word in is kept when asked for, apart from the marks of a change', () => {
+  const tex = '\\paragraph{Beds.} \\textbf{North} gets \\emph{some} sun.'
+  assert.equal(readable(tex, 'main.tex'), '§ Beds. North gets *some* sun.')
+  const typed = readable(tex, 'main.tex', undefined, { type: true })
+  assert.equal(typed, `${TYPE.italicOn}Beds.${TYPE.italicOff} ${TYPE.boldOn}North${TYPE.boldOff} gets ${TYPE.italicOn}some${TYPE.italicOff} sun.`)
+  assert.equal(plainType(typed), 'Beds. North gets some sun.')
+  assert.equal(highlightNew(typed, typed.replace('some', 'full')), typed.replace(`${TYPE.italicOn}some${TYPE.italicOff}`, `**${TYPE.italicOn}full${TYPE.italicOff}**`))
 })

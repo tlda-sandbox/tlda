@@ -386,10 +386,13 @@ test('a logged-in agent launches a cloud session through cloud_launch; the sessi
   }
   const joinedRow = id => d.seed(async store => { const route = await store.getAgentDaemonRoute(id); const agent = await store.getAgent(id); return route && agent && !agent.metadata.shell ? { route, agent } : null })
   try {
-    d.configure(undefined, { tokenGating: false, cloudMachines: { [MACHINE]: { provider: 'claude', accountContext: d.account, launch: { routineId: 'trig_wirelaunch', tokenEnv: 'TLDA_LAUNCH_TOKEN' } } } })
+    d.configure(undefined, { tokenGating: false, cloudMachines: { [MACHINE]: { provider: 'claude', accountContext: d.account, launch: { routineId: 'trig_wirelaunch', tokenEnv: 'TLDA_LAUNCH_TOKEN' } },
+      'gemini-cloud-wire': { provider: 'agy', launch: { daemonKey: 'launcher:testing', projectId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' } } } })
     await d.seed(async store => {
       await store.upsertAgent({ id: 'fleet:test-sender', friendly_name: 'test-sender', human: true })
       await store.upsertAgent({ id: 'fleet:holder', friendly_name: 'taken-name', human: false, dead: false })
+      await store.upsertAgent({ id: 'fleet:dots-worker', parent_agent_id: 'fleet:holder', friendly_name: 'taken-name:audit', human: false, dead: false,
+        metadata: { native_subagent: true, hosted_worker: { id: 'w1', status: 'running' } } })
       await store.upsertAgent({ id: 'fleet:person', friendly_name: 'person', human: true, dead: false })
     })
     const rpc = await d.start()
@@ -440,7 +443,7 @@ test('a logged-in agent launches a cloud session through cloud_launch; the sessi
 
     // Refusals fire nothing; a refused fire claims no row.
     for (const [args, pattern] of [
-      [{ ...launchArgs, name: 'other-worker', machine: 'claude-cloud-typo' }, /refused: "claude-cloud-typo" is not a configured cloud machine \(server.yaml cloudMachines: claude-cloud-wire\)/],
+      [{ ...launchArgs, name: 'other-worker', machine: 'claude-cloud-typo' }, /refused: "claude-cloud-typo" is not a configured cloud machine \(server.yaml cloudMachines: claude-cloud-wire, gemini-cloud-wire\)/],
       [{ ...launchArgs, name: 'taken-name' }, /refused: name "taken-name" is unavailable/],
     ]) {
       const refused = await launcher.tool('cloud_launch', args)
@@ -462,6 +465,66 @@ test('a logged-in agent launches a cloud session through cloud_launch; the sessi
     await assert.rejects(rpc('cloud-launch', { ...launchArgs, name: 'stale-worker' }), /refused: cloud-launch requires a connection logged in/)
     await rpc('login', { name: 'person' })
     assert.equal((await rpc('cloud-launch', { ...launchArgs, name: 'relogin-worker' })).launched_by, 'fleet:person')
+
+    // The same launch as an ordinary delegate mint: machine "cloud", a name
+    // made from the job, and the task attached before the session joins.
+    assert.match((await launcher.tool('delegate', { help: true })).text, /cloud \(opus\)/)
+    const minted = await launcher.tool('delegate', { mint: { machine: 'cloud', model: 'opus' }, message: 'Fix the phone zoom in decks. PRIVATE-JOB-TEXT', success_criteria: ['it zooms'], notify_every: 3600 })
+    assert.equal(minted.isError, false, minted.text)
+    const mintedId = minted.text.match(/agent_id: (fleet:\w+)/)[1], taskId = minted.text.match(/delegated \[([^\]]+)\]/)[1]
+    assert.match(minted.text, /Minted phone-zoom-decks on cloud \(opus\)/)
+    const mintFire = d.routineFires().at(-1)
+    assert.match(mintFire.body.text, /You are "phone-zoom-decks"/)
+    assert.doesNotMatch(mintFire.body.text, /PRIVATE-JOB-TEXT/)
+    const mintedSession = await d.seed(async store => {
+      const task = await store.getTask(taskId)
+      assert.equal(task.agent, mintedId)
+      assert.equal(task.delegated_by, launcherId)
+      return (await store.getAgent(mintedId)).metadata.cloud_session_id
+    })
+    const agent = join_(mintedSession)
+    agent.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'wire', version: '0' } })
+    await until('the minted session joining', () => joinedRow(mintedId))
+    assert.match((await agent.tool('inbox', {})).text, /PRIVATE-JOB-TEXT/)
+    assert.match((await launcher.tool('mint-mailbox', { mailbox_id: minted.text.match(/mint_mailbox_id: (\S+)/)[1] })).text, /completed|joined/i)
+
+    // It renames itself: the title follows, and its old name still reaches it.
+    const title = reported => rpc('cloud-title', { session_id: mintedSession, machine: MACHINE, title: reported })
+    assert.equal((await title('routine name')).set_title, 'phone-zoom-decks')
+    assert.equal((await title('phone-zoom-decks')).set_title, undefined)
+    assert.equal((await agent.tool('label', { agent: mintedId, name: 'phone-pan' })).isError, false)
+    assert.equal((await title('phone-zoom-decks')).set_title, 'phone-pan')
+    const toOld = await launcher.tool('chat', { to: 'phone-zoom-decks', message: 'Sent to the old name.' })
+    assert.match(toOld.text, /"phone-zoom-decks" is now named "phone-pan"/)
+    assert.match((await agent.tool('inbox', {})).text, /Sent to the old name\./)
+
+    // A model without a routine starts nothing.
+    const fires = d.routineFires().length
+    assert.match((await launcher.tool('delegate', { mint: { machine: 'cloud', model: 'sonnet', name: 'no-model' }, message: 'x job here.' })).text, /refused: model "sonnet" has no launch routine/)
+    assert.equal(d.routineFires().length, fires)
+
+    // Mail to a worker another agent runs goes to that agent; a task is refused.
+    const toWorker = await launcher.tool('chat', { to: 'taken-name:audit', message: 'For the worker.' })
+    assert.match(toWorker.text, /It went to taken-name because that agent runs taken-name:audit\./)
+    await d.seed(async store => {
+      const event = store.db.prepare("SELECT id FROM events WHERE text = 'For the worker.'").get()
+      const stored = await store.getEventById(event.id)
+      assert.deepEqual(stored.recipients, ['fleet:holder'])
+      assert.deepEqual(stored.metadata.for_workers, { 'fleet:holder': [{ id: 'fleet:dots-worker', name: 'taken-name:audit' }] })
+    })
+    assert.match((await launcher.tool('delegate', { agent: 'taken-name:audit', message: 'Do this job.' })).text, /is a worker run by fleet:holder/)
+
+    // A Gemini model on "cloud" goes to Gemini's machine with its task. With no
+    // launcher connected the start is refused, and the task goes with it.
+    const gemini = await launcher.tool('delegate', { mint: { machine: 'cloud', model: 'neon', effort: 'high' }, message: 'Check the proof bounds.' })
+    assert.equal(gemini.isError, false, gemini.text)
+    assert.match(gemini.text, /Minted proof-bounds on cloud \(gemini-4-neon-high\)/)
+    assert.doesNotMatch(gemini.text, /session:/)
+    const geminiTask = gemini.text.match(/delegated \[([^\]]+)\]/)[1], geminiBox = gemini.text.match(/mint_mailbox_id: (\S+)/)[1]
+    const failedStart = await until('the refused Gemini start', async () => { const { text } = await launcher.tool('mint-mailbox', { mailbox_id: geminiBox }); return /No AGY launcher connected/.test(text) && text })
+    assert.match(failedStart, /could not start proof-bounds/)
+    await d.seed(async store => assert.equal((await store.getTask(geminiTask)).status, 'retracted'))
+    assert.equal(d.routineFires().length, fires, 'no Claude session starts for a Gemini model')
   } catch (error) {
     error.message += '\nLauncher stderr:\n' + children.map(child => child.stderrText).join('\n---\n') + '\nDisposable unified-server log:\n' + d.log()
     throw error

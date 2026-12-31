@@ -13,7 +13,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DIST_DIR = join(REPO_ROOT, 'dist')
 const EXTENSION_ASSETS_DIR = join(REPO_ROOT, 'extensions', 'hw-notebook', '_extensions', 'hw-notebook', 'assets')
 
-export function syncHwNotebookExtension({ distDir = DIST_DIR, targetDir = EXTENSION_ASSETS_DIR } = {}) {
+export function syncHwNotebookExtension({ distDir = DIST_DIR, targetDir = EXTENSION_ASSETS_DIR, replace = true } = {}) {
   const bundleSrc = join(distDir, 'classroom-notebook.js')
   const pdfjsSrc = join(distDir, 'assets', 'pdfjs')
   if (!existsSync(bundleSrc)) {
@@ -22,10 +22,10 @@ export function syncHwNotebookExtension({ distDir = DIST_DIR, targetDir = EXTENS
   if (!existsSync(join(pdfjsSrc, 'pdf.min.mjs')) || !existsSync(join(pdfjsSrc, 'pdf.worker.min.mjs'))) {
     throw new Error(`Missing built PDF.js assets at ${pdfjsSrc}. Run \`npm run build\` first.`)
   }
-  rmSync(targetDir, { recursive: true, force: true })
+  if (replace) rmSync(targetDir, { recursive: true, force: true })
   mkdirSync(targetDir, { recursive: true })
-  cpSync(bundleSrc, join(targetDir, 'classroom-notebook.js'))
   cpSync(pdfjsSrc, join(targetDir, 'pdfjs'), { recursive: true })
+  cpSync(bundleSrc, join(targetDir, 'classroom-notebook.js'))
   return { bundlePath: join(targetDir, 'classroom-notebook.js'), pdfjsDir: join(targetDir, 'pdfjs') }
 }
 

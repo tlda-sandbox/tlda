@@ -1178,17 +1178,22 @@ test('a shared message in the HUD opens a chat at the client point with its mess
   const point = { x: 730, y: 340 }
   const size = { w: 400, h: 600 }
   const rect = { x: 530, y: 40, ...size }
+  const dropRect = { x: 530, y: 640, ...size }
+  const place = result => (ed, at, dims) => {
+    assert.equal(ed, editor)
+    assert.equal(at, point)
+    assert.equal(dims, size)
+    return result
+  }
   const panels = []
   const h = setup('', {
     '../wm/editor-host-bridge': { getHudEditor: () => editor },
     '../wm/viewport-coordinates': { clientPointToPage: () => assert.fail('document camera used for HUD opening') },
     './fleet-panel-registry': { FLEET_TOOL_DIMS: { 'fleet-chat': size } },
-    './fleet-placement': { panelPreview: (ed, at, dims) => {
-      assert.equal(ed, editor)
-      assert.equal(at, point)
-      assert.equal(dims, size)
-      return rect
-    } },
+    './fleet-placement': {
+      panelForPress: place(rect),
+      panelPreview: place(dropRect),
+    },
     './fleet-utils': { createHudPanel: (...args) => panels.push(args) },
   })
   await h.api.openChatRecordReference(editor, point, 'chat#10000001')
@@ -1200,6 +1205,9 @@ test('a shared message in the HUD opens a chat at the client point with its mess
   assert.equal(bounds, rect)
   assert.equal(props.filter[0][0][1], 'writer')
   assert.equal(meta.homeMessage, '10000001')
+  // A drop lands where its outline showed, even partly off screen.
+  await h.api.openChatRecordReference(editor, point, 'chat#10000001', 'drop')
+  assert.equal(panels[1][2], dropRect)
 })
 
 test('unavailable records do not create misleading empty conversations', async () => {

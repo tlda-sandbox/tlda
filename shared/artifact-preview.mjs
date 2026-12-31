@@ -6,7 +6,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { create as openFont } from 'fontkit';
 import {
   DEFAULT_CACHE_TTL_MS,
   DEFAULT_MAX_IMAGE_BYTES,
@@ -168,7 +167,6 @@ export function previewLocalArtifact(targetPath, {
     : path.join(cacheDir, 'bundles', `${stem}-${Math.trunc(stat.mtimeMs)}-${stat.size}`);
 
   const bundle = exportArtifact(resolvedPath, {
-    woff2FontOpener: openFont,
     ...exportOpts,
     outDir: effectiveOutDir,
     cacheDir,

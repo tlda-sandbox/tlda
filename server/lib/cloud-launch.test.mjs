@@ -39,7 +39,7 @@ test('a launch fires the machine routine once with the prompt, then claims, name
   const launched = await launch(args('fired', { prompt: 'Your first task.' }))
   assert.deepEqual(calls, [{ routineId: 'trig_launchA', tokenEnv: 'TLDA_LAUNCH_TOKEN_A', text: 'Your first task.' }])
   const id = cloudSessionFleetId('session_fired')
-  assert.deepEqual(launched, { agent_id: id, name: 'fired', session_id: 'session_fired', session_url: 'https://claude.ai/code/session_fired', launched_by: BY })
+  assert.deepEqual(launched, { agent_id: id, name: 'fired', session_id: 'session_fired', session_url: 'https://claude.ai/code/session_fired', launched_by: BY, model: 'opus' })
   const row = await store.getAgent(id)
   assert.equal(row.friendly_name, 'fired')
   assert.equal(row.metadata.cloud_session_id, 'session_fired')
@@ -54,8 +54,7 @@ test('refusals before any fire: no caller, no machine, no launch routine, no pro
     [args('x', { machine: 'claude-cloud-typo' }), /^refused: "claude-cloud-typo" is not a configured cloud machine/],
     [args('x', { machine: 'muse-cloud-dev' }), /^refused: cloud machine muse-cloud-dev uses provider "muse"; cloud_launch routines are only supported for provider "claude"$/],
     [args('x', { machine: 'claude-cloud-nolaunch' }), /^refused: cloud machine claude-cloud-nolaunch has no launch routine \(server.yaml cloudMachines.claude-cloud-nolaunch.launch\)$/],
-    [args('x', { model: 'gemini-helium-xhigh' }), /^refused: .*model.*AGY/],
-    [args('x', { model: null }), /^refused: .*model.*AGY/],
+    [args('x', { model: 'gemini-helium-xhigh' }), /^refused: model "gemini-helium-xhigh" has no launch routine on claude-cloud-a, which runs opus$/],
     [args('x', { prompt: ' ' }), /^refused: a first prompt is required/],
     [args('x', { prompt: 'x'.repeat(65537) }), /^refused: the first prompt is 65537 characters; the routine fire API accepts at most 65536$/],
   ]) assert.match(await message(launch(request)), pattern)
@@ -167,7 +166,7 @@ test('the launch block of a cloud machine is validated where server.yaml is read
   assert.doesNotThrow(() => validateCloudMachinesConfig({ m: { ...base, launch: { routineId: 'trig_abc', tokenEnv: 'TLDA_LAUNCH_TOKEN' } } }))
   assert.throws(() => validateCloudMachinesConfig({ m: { ...base, launch: { routineId: 'routine_abc', tokenEnv: 'T' } } }), /launch.routineId must be the routine's trig_… id/)
   assert.throws(() => validateCloudMachinesConfig({ m: { ...base, launch: { routineId: 'trig_abc', tokenEnv: 'sk-ant-oat01-raw' } } }), /launch.tokenEnv must be TLDA_LAUNCH_TOKEN or TLDA_LAUNCH_TOKEN_<NAME>/)
-  assert.throws(() => validateCloudMachinesConfig({ m: { ...base, launch: { routineId: 'trig_abc', tokenEnv: 'T', token: 'x' } } }), /launch supports only routineId and tokenEnv/)
+  assert.throws(() => validateCloudMachinesConfig({ m: { ...base, launch: { routineId: 'trig_abc', tokenEnv: 'T', token: 'x' } } }), /launch supports only routineId, tokenEnv, models/)
   for (const tokenEnv of ['OWNER_TOKEN', 'HOME', 'NODE_OPTIONS', 'TLDA_LAUNCH_TOKENX', 'TLDA_LAUNCH_TOKEN_']) {
     assert.throws(() => validateCloudMachinesConfig({ m: { ...base, launch: { routineId: 'trig_abc', tokenEnv } } }), /tokenEnv must be TLDA_LAUNCH_TOKEN/, tokenEnv)
   }

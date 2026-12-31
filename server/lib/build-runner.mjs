@@ -2068,6 +2068,17 @@ export function appBuildWarnings(warnings) {
   return (warnings || []).filter(w => /(?:^|: )WARN: /.test(String(w?.message ?? ''))).slice(0, 5)
 }
 
+// References and citations the build could not resolve. They print as question
+// marks and TeX still exits clean, so the writer hears of them on the card.
+export function unresolvedReferences(warnings) {
+  const found = new Set()
+  for (const warning of warnings || []) {
+    const match = /(Reference|Citation) [`'"]([^'"`]+)['"`].*undefined/s.exec(String(warning?.message ?? ''))
+    if (match) found.add(`${match[1].toLowerCase()} ${match[2]}`)
+  }
+  return [...found]
+}
+
 export async function finalizeBuildVersion({
   name,
   ctx = { addLog: (message) => console.log(`[build:${name}] ${message}`) },
@@ -2272,6 +2283,7 @@ export async function finalizeBuildVersion({
       // reads build.log itself. Reading only the snapshot left every deck card
       // without its WARN lines on testing (2026-11-16, submission 87571).
       warnings: appBuildWarnings(recorded.warnings),
+      unresolved: unresolvedReferences(recorded.warnings),
     }
     _reporter.emitGlobalEvent('build-card', card)
   } catch (cardErr) {

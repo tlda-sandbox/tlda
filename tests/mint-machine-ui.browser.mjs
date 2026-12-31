@@ -9,6 +9,8 @@
 //    `machine:` key prefix when applied.
 // 3. Someone with no usual machine is asked to choose one, and can then change
 //    the project without losing it.
+// 5. `cloud` is one more machine in the same picker, with its own models and an
+//    optional project, and starts one agent through cloud-launch.
 // 4. From an archived project the form suggests no project, and cannot start an
 //    agent until one is chosen.
 import assert from 'node:assert/strict'
@@ -19,7 +21,7 @@ import { chromium } from 'playwright'
 import { TLSocketRoom } from '@tldraw/sync-core'
 import { syncSchema } from '../server/lib/sync-rooms.mjs'
 
-async function openMintPanel(t, { machines, defaultDaemonKey, active = ['paper'] }) {
+async function openMintPanel(t, { machines, defaultDaemonKey, active = ['paper'], cloud = null }) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   const page = await browser.newPage({ viewport: { width: 1280, height: 880 } })
   const room = new TLSocketRoom({ schema: syncSchema })
@@ -56,7 +58,7 @@ async function openMintPanel(t, { machines, defaultDaemonKey, active = ['paper']
       ws.onMessage(raw => {
         const msg = JSON.parse(raw)
         if (!msg.id) return
-        if (msg.type === 'spawn') launches.push(msg)
+        if (msg.type === 'spawn' || msg.type === 'cloud-launch') launches.push(msg)
         const actor = { id: 'fleet:control', name: 'control' }
         const replies = {
           login: actor,
@@ -76,12 +78,15 @@ async function openMintPanel(t, { machines, defaultDaemonKey, active = ['paper']
     if (url.origin !== origin) return route.abort()
     const path = url.pathname.replace('/docs/' + project + '/', '/')
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: index })
-    if (path === '/api/health') return route.fulfill({ json: { ok: true, machines } })
+    if (path === '/api/health') return route.fulfill({ json: { ok: true, machines, cloud } })
     if (path === '/api/fleet/spawn-availability') {
       const requestedMachine = url.searchParams.get('machine')
       availabilityMachines.push(requestedMachine)
       const resolvedKey = requestedMachine || defaultDaemonKey
       if (!resolvedKey) return route.fulfill(noMachine)
+      if (resolvedKey === 'cloud') return route.fulfill({ json: { ok: true, machine_id: 'cloud', daemon_key: 'cloud', capabilities: {
+        default: { alias: cloud.defaultModel }, harnesses: { claude: { kind: 'claude', available: true, models: cloud.models.map(alias => ({ alias })) },
+        agy: cloud.gemini } } } })
       return route.fulfill({
         json: {
           ok: true,
@@ -275,4 +280,60 @@ test('an archived project is not swapped for another one', async t => {
   await mint.click()
   await page.waitForTimeout(300)
   assert.deepEqual(launches.map(launch => launch.project), ['notes'])
+})
+
+test('cloud is picked like any machine, offers its models, and needs no project', async t => {
+  const cloud = { machine: 'claude-cloud-a', models: ['opus', 'sonnet'], defaultModel: 'opus',
+    gemini: { kind: 'agy', available: true, defaultAccount: 'author.one', accounts: [{ name: 'author.one', ok: true }, { name: 'author.two', ok: true }, { name: 'author.three', ok: false }],
+      models: [{ alias: 'neon', options: { effort: { default: 'low', values: { low: {}, high: {} } } } }] } }
+  const { page, panel, launches, projectMachines } = await openMintPanel(t, { machines: ['air:testing', 'mini:testing'], defaultDaemonKey: 'mini:testing', active: ['notes'], cloud })
+  await panel.getByRole('button', { name: 'Mint', exact: true }).click()
+  const field = panel.locator('.fleet-agents-spawn-search')
+  const mint = panel.getByRole('button', { name: 'Mint agent ↵' })
+  await panel.locator('.fleet-agents-mint-option', { hasText: /^machine:/ }).click()
+  const machines = panel.locator('[aria-label="option choices"] .fleet-agents-mint-choice')
+  await machines.first().waitFor({ state: 'visible' })
+  assert.deepEqual(await machines.allTextContents(), ['air', 'mini', 'cloud'])
+  await machines.filter({ hasText: /^cloud$/ }).click()
+  await panel.getByText('This agent gets its own box, which starts with only the tlda code.').waitFor({ state: 'visible' })
+  assert.ok(projectMachines.includes('cloud'))
+
+  await panel.locator('.fleet-agents-mint-field', { hasText: /^model$/ }).click()
+  const models = panel.locator('[aria-label="model choices"] .fleet-agents-mint-choice')
+  await models.filter({ hasText: /^sonnet$/ }).waitFor({ state: 'visible' })
+  assert.deepEqual((await models.allTextContents()).sort(), ['neon', 'opus', 'sonnet'])
+  await models.filter({ hasText: /^sonnet$/ }).click()
+  if (process.env.TLDA_TEST_SHOT) await page.screenshot({ path: `${process.env.TLDA_TEST_SHOT}-cloud.png` })
+
+  await field.fill('machine:cloud effort:high no-project phone-zoom sonnet')
+  await panel.getByText('sonnet in the cloud takes no effort').first().waitFor({ state: 'visible' })
+  assert.equal(await mint.isDisabled(), true)
+  await field.press('Enter')
+  assert.equal(launches.length, 0)
+
+  await field.fill('machine:cloud no-project phone-zoom sonnet')
+  await page.waitForFunction(button => !button.disabled, await mint.elementHandle())
+  await mint.click()
+  await page.waitForTimeout(300)
+  assert.equal(launches.length, 1)
+  const { type, machine, name, model, project } = launches[0]
+  assert.deepEqual({ type, machine, name, model, project }, { type: 'cloud-launch', machine: 'cloud', name: 'phone-zoom', model: 'sonnet', project: undefined })
+
+  // A Gemini model on the same machine brings its own effort and Google account.
+  await panel.getByRole('button', { name: 'Mint', exact: true }).click()
+  await field.fill('machine:cloud no-project proof-reader neon')
+  const row = panel.locator('[aria-label="mint options"]')
+  await row.getByText('author.one').waitFor({ state: 'visible' })
+  assert.match(await row.innerText(), /effort:\s*low/)
+  assert.equal(await panel.getByText('AGY Cloud').count(), 0)
+  await field.fill('machine:cloud no-project proof-reader neon seat:')
+  await panel.locator('.fleet-agents-mint-choice', { hasText: /^author\.two$/ }).waitFor({ state: 'visible' })
+  assert.equal(await panel.locator('.fleet-agents-mint-choice', { hasText: 'author.three' }).count(), 0)
+  await field.fill('machine:cloud effort:high seat:author.two no-project proof-reader neon')
+  if (process.env.TLDA_TEST_SHOT) await page.screenshot({ path: `${process.env.TLDA_TEST_SHOT}-gemini.png` })
+  await page.waitForFunction(button => !button.disabled, await mint.elementHandle())
+  await mint.click()
+  await page.waitForTimeout(300)
+  assert.equal(launches.length, 2)
+  assert.deepEqual([launches[1].machine, launches[1].model, launches[1].effort], [{ name: 'cloud', account: 'author.two' }, 'neon', 'high'])
 })

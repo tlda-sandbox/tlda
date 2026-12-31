@@ -268,18 +268,18 @@ os.setPriority = (...args) => {
   await waitUntil(() => symptomsFor(OBSERVER).length === 2, `two wake reports for the observer ${OBSERVER}`)
   const observerHeld = await held(OBSERVER, 'msg')
   assert.equal(observerHeld.length, 1)
-  assert.match(observerHeld[0].text, /^📬 \[Subscription · not addressed to you\] notify-sender → notify-target \(id:\d+; not in your inbox — read with thread\(\{ message_id: \d+ \}\)\): second for the target$/)
+  assert.match(observerHeld[0].text, /^📬 \[Subscription · not addressed to you\] notify-sender → notify-target \(id:\d+; not in your inbox — read with thread\(\{ message_id: \d+ \}\)\): "second for the target"$/)
   assert.doesNotMatch(observerHeld[0].text, /Check your inbox\s*\(/i)
   assert.doesNotMatch(observerHeld[0].text, /You have a message from/i)
   assert.deepEqual(symptomsFor(TARGET), ['no-channel', 'no-channel'], 'the addressed agent too')
   const targetHeld = await held(TARGET, 'msg')
   assert.equal(targetHeld.length, 1)
-  assert.match(targetHeld[0].text, /^📬 Check your inbox\(\)\. You have a message from notify-sender: second for the target \(2 unread\)$/)
+  assert.match(targetHeld[0].text, /^📬 Check your inbox\(\)\. You have a message from notify-sender: "second for the target" \(2 unread\)$/)
 
   await waitUntil(() => symptomsFor(BATCHED_OBSERVER).length === 1, `one batched wake report for ${BATCHED_OBSERVER}`, 15_000)
   const batchedObserverHeld = await held(BATCHED_OBSERVER, 'msg')
   assert.equal(batchedObserverHeld.length, 1)
-  assert.match(batchedObserverHeld[0].text, /^📬 \[Subscription · not addressed to you\] 2 subscribed messages \(latest: notify-sender → notify-target, id:\d+; not in your inbox — read with thread\(\{ message_id: \d+ \}\)\): second for the target$/)
+  assert.match(batchedObserverHeld[0].text, /^📬 \[Subscription · not addressed to you\] 2 subscribed messages \(latest: notify-sender → notify-target, id:\d+; not in your inbox — read with thread\(\{ message_id: \d+ \}\)\): "second for the target"$/)
   assert.doesNotMatch(batchedObserverHeld[0].text, /Check your inbox\s*\(/i)
 
   // 8. Directed: an addressed agent with no matching subscription is not

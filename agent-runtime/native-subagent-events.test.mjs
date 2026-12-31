@@ -38,6 +38,46 @@ test('Claude attributes a sidechain brief, successful exchanges and returned res
   assert.equal(read({ type: 'user', message: { content: 'My own typed message' } }).some(o => o.type === 'terminalChat'), true)
 })
 
+test('a child can finish without publishing a reply, including a child whose parent never recorded the result', () => {
+  const state = createNativeTaskState()
+  function read(fields, scope = child) {
+    return extractRecordOutputsWithState({ harnessKind: 'claude', terminalChat: !scope, nativeSubagent: scope },
+      { timestamp, uuid: 'end', ...fields }, state).filter(o => o.type === 'nativeSubagent').map(o => o.event)
+  }
+  const last = { type: 'assistant', isSidechain: true, agentId: 'agent-a',
+    message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'child transcript only' }] } }
+  assert.deepEqual(read(last, null), [])
+  assert.deepEqual(read({ ...last, agentId: 'agent-b' }), [])
+  assert.deepEqual(read({ ...last, message: { stop_reason: 'tool_use' } }), [])
+  assert.deepEqual(read({ ...last, message: { stop_reason: 'end_turn', content: [{ type: 'tool_use' }] } }), [])
+  const end = { kind: 'return', peer: 'parent', direction: 'to_parent', record_id: 'end', timestamp }
+  assert.deepEqual(read(last), [end])
+  const notice = status => ({ type: 'user', origin: { kind: 'task-notification' },
+    message: { content: '<task-notification><task-id>agent-a</task-id><tool-use-id>spawn</tool-use-id><status>' +
+      status + '</status></task-notification>' } })
+  assert.deepEqual(read(notice('running'), null), [])
+  assert.deepEqual(read({ ...notice('completed'), origin: null }, null), [])
+  for (const status of ['completed', 'failed', 'stopped']) {
+    assert.deepEqual(read(notice(status), null), [{ ...end, peer: 'agent-a' }])
+  }
+  const result = { agentId: 'agent-a', status: 'completed', prompt: 'brief', content: [] }
+  assert.deepEqual(read({ type: 'user', toolUseResult: result }, null).at(-1), { ...end, peer: 'agent-a' })
+})
+
+test('a Codex child completion excludes the copied parent prefix and keeps the answer private', () => {
+  const state = {}
+  function wait(payload) {
+    return nativeSubagentEvents('codex', { timestamp, type: 'response_item', payload: { call_id: 'wait', ...payload } }, state)
+  }
+  wait({ type: 'function_call', name: 'wait_agent' })
+  assert.deepEqual(wait({ type: 'function_call_output', output: { status: { 'agent-a': 'running' } } }), [])
+  const event = { type: 'event_msg', timestamp, payload: { type: 'task_complete', turn_id: 't', last_agent_message: 'private' } }
+  assert.deepEqual(nativeSubagentEvents('codex', { ...event, ordinal: 9 }, {}, child), [])
+  assert.deepEqual(nativeSubagentEvents('codex', { ...event, ordinal: 11 }, {}), [])
+  assert.deepEqual(nativeSubagentEvents('codex', { ...event, ordinal: 11 }, {}, child),
+    [{ kind: 'return', peer: 'parent', direction: 'to_parent', record_id: 'turn:t', timestamp }])
+})
+
 test('Codex uses the structured addressees and body, including encrypted and forked records', () => {
   const state = {}
   function receive(type, author, recipient, text, ordinal, scope) {

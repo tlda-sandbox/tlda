@@ -121,3 +121,64 @@ test('an update that rewrites this script while it runs still completes', t => {
   assert.match(f.run(), new RegExp(`^tlda checkout: updated ${before.slice(0, 9)} to origin main ${rewritten.slice(0, 9)} at \\S+\\n$`))
   assert.equal(f.head(), rewritten)
 })
+
+// The same hook runs when a session resumes, on a checkout an agent works in.
+const kept = (before, why) => new RegExp(`^tlda checkout: kept at ${before.slice(0, 9)}, not updated to origin main \\S+ at \\S+: ${why}`)
+
+test('a branch with its own commits is left where it is, at every later start', t => {
+  const f = fixture(t)
+  git(f.checkout, 'checkout', '-qb', 'fix/mine')
+  writeFileSync(join(f.checkout, 'README'), 'my work\n')
+  git(f.checkout, 'commit', '-qam', 'mine')
+  const mine = f.head()
+  f.commit('worker.cjs', "require('dep') // two\n", 'two')
+  for (let start = 0; start < 2; start++) {
+    assert.match(f.run(), kept(mine, 'fix/mine has work of its own'))
+    assert.equal(f.head(), mine)
+  }
+  // Pushed work too: the branch is the agent's, wherever its commits also are.
+  git(f.checkout, 'push', '-q', 'origin', 'fix/mine')
+  assert.match(f.run(), kept(mine, 'fix/mine has work of its own'))
+  assert.equal(git(f.checkout, 'branch', '--show-current'), 'fix/mine')
+})
+
+test('uncommitted changes are left alone, staged or not, and the update resumes once they are gone', t => {
+  const f = fixture(t)
+  const before = f.head()
+  const two = f.commit('worker.cjs', "require('dep') // two\n", 'two')
+  writeFileSync(join(f.checkout, 'README'), 'unsaved\n')
+  assert.match(f.run(), kept(before, 'uncommitted changes'))
+  git(f.checkout, 'add', 'README')
+  assert.match(f.run(), kept(before, 'uncommitted changes'))
+  assert.equal(readFileSync(join(f.checkout, 'README'), 'utf8'), 'unsaved\n')
+  git(f.checkout, 'checkout', '-q', 'HEAD', '--', 'README')
+  assert.match(f.run(), /: updated /)
+  assert.equal(f.head(), two)
+})
+
+test('a new file the update would overwrite is kept; one it would not is no obstacle', t => {
+  const f = fixture(t)
+  const before = f.head()
+  writeFileSync(join(f.checkout, 'notes.md'), 'mine\n')
+  writeFileSync(join(f.checkout, 'new.md'), 'mine\n')
+  const two = f.commit('new.md', 'theirs\n', 'two')
+  assert.match(f.run(), new RegExp(`moving to origin main ${two.slice(0, 9)} failed at .*still running ${before.slice(0, 9)}`))
+  assert.equal(f.head(), before)
+  assert.equal(readFileSync(join(f.checkout, 'new.md'), 'utf8'), 'mine\n')
+  rmSync(join(f.checkout, 'new.md'))
+  assert.match(f.run(), /: updated /)
+  assert.equal(readFileSync(join(f.checkout, 'notes.md'), 'utf8'), 'mine\n')
+})
+
+test('a branch without commits of its own still follows origin main, though the session fetched in between', t => {
+  const f = fixture(t)
+  git(f.checkout, 'checkout', '-qb', 'claude/fresh')
+  const two = f.commit('README', 'two\n', 'two')
+  git(f.checkout, 'fetch', '-q', 'origin', 'main')
+  f.run()
+  assert.equal(f.head(), two)
+  const three = f.commit('README', 'three\n', 'three')
+  git(f.checkout, 'fetch', '-q', 'origin', 'main')
+  assert.match(f.run(), /: updated /)
+  assert.equal(f.head(), three)
+})

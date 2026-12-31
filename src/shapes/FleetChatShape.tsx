@@ -35,7 +35,7 @@ import { composerFontSize, focusSilencesTickers, getReadabilityProfile, readabil
 import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
 
 // @ts-ignore — vanilla JS module
-import { chatMessageVersion, renderChatLine, reconcileTaskAndReportCards, resolveInlineAttachments, esc, chatLineAttachmentRenderSignature, agentNameTitle, agentLaunchWarningIcon } from '../fleet/chat-render.mjs'
+import { chatMessageVersion, delegationDirection, delegationPairs, renderChatLine, reconcileTaskAndReportCards, resolveInlineAttachments, esc, chatLineAttachmentRenderSignature, agentNameTitle, agentLaunchWarningIcon } from '../fleet/chat-render.mjs'
 // @ts-ignore — vanilla JS module
 import { compareCardLiveStatusKey, latestCompareProjectInMessages } from '../fleet/compare-card.mjs'
 import { useEditsSummary } from '../columns/editsSummaryStore'
@@ -93,6 +93,7 @@ import {
 // @ts-ignore — vanilla JS module
 import { getAgents, getHumanId, getHumanName, getDeviceId, getLastViewingContext, isDeviceReady, updateEventById, sendViewingContext, setViewingEnrichFn, setFleetEventsLiveTailPinned, clearFleetEventsLiveTailPinned, oldestBufferedEventCursor, requestEarlierBufferedChatHistory, chatTailWindowHandler, emptyChatOnlyState, recordBrowserActivityRendered, fleetDurable, fleetEphemeral, sendKey, getLastEventId, convertChatEvent, noteRenameFilterRewrite } from '../fleet/fleet-data.mjs'
 import { openOutlineLink } from '../outlineLink'
+import { outlineLinkTarget } from '../../shared/outline-link.mjs'
 import { previewPaperPlace } from '../paperPlacePreview'
 // Deliberately NOT calling forgetPanel() on unmount: a panel's tail state
 // surviving a remount is informative — the viewport-driven unmount at the bottom
@@ -134,7 +135,7 @@ import { chatTargetsInView } from '../fleet/chat-targets-in-view.mjs'
 import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
 import { ACTIVITY_DELIVERY_STAGES } from '../../shared/activity-delivery-counters.mjs'
 import { chatFilterAgentRows, fleetAgentExactName, fleetAgentListed, formatFleetAgentSpawnOptions, getFleetAgentNickColor } from './FleetAgentDirectoryModel'
-import { clickColumn, normalizeAgentsView } from './fleet-agent-panel-order'
+import { clickColumn, normalizeAgentsView, type AgentPanelView } from './fleet-agent-panel-order'
 import { choiceTaskChips } from './fleet-task-inbox.mjs'
 import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, findFleetAgents, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
 import { rankSearchResults } from '../fleet/search-query'
@@ -1712,13 +1713,17 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
   const suggestionsByAgent = useMemo(() => {
     const m = new Map<string, Suggestion[]>()
     for (const s of suggestions) {
-      const key = suggestionOwnerId(s)
-      if (!key) continue
+      const owner = suggestionOwnerId(s)
+      if (!owner) continue
+      // Standalone suggestions can be posted under a friendly name. Join
+      // that name to its live holder's status without rewriting the action.
+      const key = owner.startsWith('fleet:') ? owner
+        : ctx.getAgents().find((a: any) => !a.dead && a.friendly_name === owner)?.id ?? owner
       if (!m.has(key)) m.set(key, [])
       m.get(key)!.push(s)
     }
     return m
-  }, [suggestions])
+  }, [suggestions, ctx])
   const rowAgentIds = useMemo(() => {
     const ids = new Set<string>(statusAgents.keys())
     for (const k of suggestionsByAgent.keys()) ids.add(k)
@@ -1860,8 +1865,9 @@ function suggestionTargetId(s: Suggestion): string {
   return s.targetId || suggestionOwnerId(s)
 }
 function suggestionDisplayGroup(s: Suggestion): string {
-  // Each tooltip names one destination. Clearing still uses the author's original group.
-  return `${groupKeyOf(s)}::${suggestionTargetId(s)}`
+  // A row can contain actions posted under both a name and an ID. Each
+  // tooltip has one destination and each dismissal clears one original owner.
+  return `${groupKeyOf(s)}::${suggestionTargetId(s)}::${suggestionOwnerId(s)}`
 }
 function groupChips(chips: Suggestion[]): Map<string, Suggestion[]> {
   const m = new Map<string, Suggestion[]>()
@@ -2061,6 +2067,7 @@ function agentRenderSignature(agent: any) {
   return [
     agent.id,
     agent.friendly_name,
+    !!agent.dead,
     agent.name,
     !!agent.human,
     agent.metadata?.inPlanMode,
@@ -2310,34 +2317,52 @@ function useFloatingCollapse(host: HTMLElement) {
 // A thread renders open, drawn by the same visualization the transcript used to
 // feed. The messages come out of the database instead, so the gap marker in the
 // middle expands to the actual messages rather than to another ellipsis.
-// The brief of a task, read from the task itself: a delegation whose brief was
-// given as a file carries none in its call, so its activity row draws the
-// stored message here.
+// The brief of a task, read from the task itself when its card is opened. The
+// text the delegation was sent with, if any, shows until then, and stays if the
+// stored brief is no longer or can't be read.
 const TASK_BRIEF_CACHE = new Map<string, string>()
-function TaskBriefView({ taskId, renderCtx, expandedRows }: { taskId: string; renderCtx: any; expandedRows: Set<string> }) {
-  const [html, setHtml] = useState(TASK_BRIEF_CACHE.get(taskId) ?? '')
+function TaskBriefView({ taskId, sentHtml, sentLength, renderCtx, expandedRows }: {
+  taskId: string; sentHtml: string; sentLength: number; renderCtx: any; expandedRows: Set<string>
+}) {
+  const [brief, setBrief] = useState(TASK_BRIEF_CACHE.get(taskId) ?? '')
   const [error, setError] = useState('')
+  const [open, setOpen] = useState(false)
+  const holder = useRef<HTMLDivElement>(null)
+  // A closed card isn't displayed, so it never intersects anything.
   useEffect(() => {
-    if (!taskId || TASK_BRIEF_CACHE.has(taskId)) return
+    if (open || !holder.current) return
+    const seen = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) setOpen(true) })
+    seen.observe(holder.current)
+    return () => seen.disconnect()
+  }, [open])
+  useEffect(() => {
+    if (!taskId || !open) return
     let live = true
     fleetEphemeral('task-by-id', { task_id: taskId }).then((reply: any) => {
       const task = reply?.task
       if (!task) throw new Error(`Task ${taskId} not found`)
       const text = String(task.message || task.description || '')
-      const md = renderCtx?.renderMarkdown ? renderCtx.renderMarkdown(esc(text)) : esc(text)
-      const drawn = `<div class="tool-pretty-result tool-pretty-markdown code-block-wrap">`
-        + `<div class="code-block-header"><span class="code-block-lang">brief · ${esc(taskId)}</span></div>`
-        + `<div class="pretty-msg-body fold-body">${md}</div>`
-        + `</div>`
-      TASK_BRIEF_CACHE.set(taskId, drawn)
-      if (live) setHtml(drawn)
+      TASK_BRIEF_CACHE.set(taskId, text)
+      if (live) setBrief(text)
     }).catch((err: any) => { if (live) setError(err?.message || 'task read failed') })
     return () => { live = false }
-  }, [taskId, renderCtx])
-  const rendered = useRenderedFolds(html, expandedRows)
-  if (error) return <div className="tool-detail">{`brief of ${taskId} unavailable: ${error}`}</div>
-  if (!html) return <div className="tool-detail">{`loading the brief of ${taskId}…`}</div>
-  return <div data-semantic-key={taskId} {...rendered} />
+  }, [taskId, open])
+  const html = useMemo(() => {
+    if (!brief || (sentLength && brief.length <= sentLength)) return ''
+    const md = renderCtx?.renderMarkdown ? renderCtx.renderMarkdown(esc(brief)) : esc(brief)
+    return sentLength ? md : `<div class="tool-pretty-result tool-pretty-markdown code-block-wrap">`
+      + `<div class="code-block-header"><span class="code-block-lang">brief · ${esc(taskId)}</span></div>`
+      + `<div class="pretty-msg-body fold-body">${md}</div>`
+      + `</div>`
+  }, [brief, sentLength, taskId, renderCtx])
+  const rendered = useRenderedFolds(html || sentHtml, expandedRows)
+  return (
+    <div ref={holder}>
+      {(html || sentHtml) ? <div data-semantic-key={taskId} {...rendered} /> : null}
+      {!html && !brief && !error && !sentHtml ? <div className="tool-detail">{`loading the brief of ${taskId}…`}</div> : null}
+      {error && !html ? <div className="tool-detail">{`${sentHtml ? 'the rest of the brief' : 'brief'} of ${taskId} unavailable: ${error}`}</div> : null}
+    </div>
+  )
 }
 
 // A single activity row can hold thousands of messages inside folded threads.
@@ -3187,7 +3212,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   const reportedActivityIdsRef = useRef<Set<string>>(new Set())
   // Replacing a row's HTML must not briefly empty an unchanged nested card.
   // The list measures that transient height and moves the reader mid-fold.
-  type CardMount = { body: HTMLElement; root: ReturnType<typeof createRoot>; descriptor: any }
+  type CardMount = { body: HTMLElement; root: ReturnType<typeof createRoot>; descriptor: any; sentHtml: string }
   const cardMounts = useRef<Map<string, CardMount[]>>(new Map())
   useLayoutEffect(() => () => {
     for (const mounts of cardMounts.current.values()) {
@@ -3287,6 +3312,9 @@ export const ChatMessageRow = memo(function ChatMessageRow({
       // Identical operations in separate slots still own separate React roots.
       const retained = previousCards.get(identity)?.shift()
       const body = retained?.body ?? slot
+      // The text the row was drawn with. A slot already mounted holds the view
+      // drawn over that text, so it is read once and kept.
+      const sentHtml = retained && body === slot ? retained.sentHtml : slot.innerHTML
       if (body !== slot) {
         body.dataset.semanticOperation = rawOp
         if (slot.dataset.semanticKey) body.dataset.semanticKey = slot.dataset.semanticKey
@@ -3297,7 +3325,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
       }
       const root = retained?.root ?? createRoot(body)
       const mounts = nextCards.get(identity) ?? []
-      mounts.push({ body, root, descriptor })
+      mounts.push({ body, root, descriptor, sentHtml })
       nextCards.set(identity, mounts)
       // createRoot mounts a React tree with no ancestors of its own, so it does
       // not inherit context from the surrounding app -- EditorContext included.
@@ -3314,7 +3342,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
           ? <TaskCallView descriptor={descriptor} renderCtx={semanticRenderCtx} host={body} expandedRows={expanded}
               foldKey={JSON.stringify([itemKey, 'task-call', descriptor.call.callId || descriptor.call.eventId || descriptor.call.timestamp])} />
           : descriptor.kind === 'task'
-          ? <TaskBriefView taskId={String(descriptor.task_id || '')} renderCtx={semanticRenderCtx} expandedRows={expanded} />
+          ? <TaskBriefView taskId={String(descriptor.task_id || '')} sentHtml={sentHtml} sentLength={Number(descriptor.sentLength) || 0} renderCtx={semanticRenderCtx} expandedRows={expanded} />
           : descriptor.kind === 'thread'
           ? <ThreadChatOperationView
               descriptor={descriptor}
@@ -3790,7 +3818,7 @@ function FleetChatInner({
     const deduped = filtered.filter(n => {
       // Key on target too: the same label (e.g. "hand off") can be pending for
       // multiple agents at once, and each must stay clickable against its own target.
-      const key = n.taskId ? n.id : `${suggestionDisplayGroup(n)}::${suggestionOwnerId(n)}::${n.label}`
+      const key = n.taskId ? n.id : `${suggestionDisplayGroup(n)}::${n.label}`
       if (seen.has(key)) return false
       seen.add(key)
       return true
@@ -3921,6 +3949,11 @@ function FleetChatInner({
   const ctx = useMemo(() => makeCtx(ctxAgents, ctxTasks, preambleMacros, viewerIsHuman), [ctxRenderKey])
   const ctxRef = useRef(ctx)
   ctxRef.current = ctx
+  // What a line draws from the task list, which can arrive after the line does.
+  const lineTasks = useMemo(() => {
+    const list = ctx.getTasks()
+    return { pairs: delegationPairs(list), byId: new Map<string, any>(list.map((task: any) => [task.id, task])) }
+  }, [ctx])
   const semanticOperationPageSize = Math.max(5, Number(getPref('semantic-operation-page-size')) || 40)
 
   const shapeContainerRef = useRef<HTMLDivElement | null>(null)
@@ -4464,8 +4497,11 @@ function FleetChatInner({
             return lineCtx.renderMarkdown(input)
           },
         }
+        const lineTask = lineTasks.byId.get(m._taskId || m.task_id || m.metadata?.taskId || '')
         const cacheKey = [
           contentRenderKey,
+          delegationDirection(renderM, lineTasks.pairs),
+          lineTask ? `${lineTask.description || ''}:${String(lineTask.message || '').length}` : '',
           thinkingKey,
           sendTargetsKey,
           itemKey,
@@ -4565,7 +4601,7 @@ function FleetChatInner({
     }
     return items
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, activityAutoFoldSeconds, editsSummary])
+  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, lineTasks, activityAutoFoldSeconds, editsSummary])
 
   // Per-item post-processing: applies chip replacement, URL linkification, and
   // doc-link resolution to a single item's HTML. Called by ChatMessageRow only
@@ -7694,8 +7730,19 @@ function FleetChatInner({
     // means a drag-to-scroll that lifts off on a chip does NOT fire an open;
     // the timestamp dedupe stops a mouse `click` from double-firing.
     let downX = 0, downY = 0, lastTouchHandled = 0
+    // Keep the writer's selection. WebKit sends a compatibility mousedown
+    // to the newly opened panel, so cancel that sequence on the link's
+    // touchend once its pointerup has actually handled the tap.
+    const keepWriterFocus = (e: MouseEvent | TouchEvent) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      if ('button' in e ? e.button !== 0 : !pressFollowedLinkRef.current || e.touches.length) return
+      if (!document.activeElement?.closest('.fleet-source-editor .cm-editor')) return
+      const link = (e.target as Element).closest<HTMLAnchorElement>('a.chat-link[href]')
+      if (link && outlineLinkTarget(link.href, window.location.href)) e.preventDefault()
+    }
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
+      pressFollowedLinkRef.current = false
       downX = e.clientX; downY = e.clientY
     }
     const onPointerUp = (e: PointerEvent) => {
@@ -7732,10 +7779,14 @@ function FleetChatInner({
     }
     el.addEventListener('pointerdown', onPointerDown)
     el.addEventListener('pointerup', onPointerUp)
+    el.addEventListener('mousedown', keepWriterFocus, true)
+    el.addEventListener('touchend', keepWriterFocus, { capture: true, passive: false })
     el.addEventListener('click', onClick)
     return () => {
       el.removeEventListener('pointerdown', onPointerDown)
       el.removeEventListener('pointerup', onPointerUp)
+      el.removeEventListener('mousedown', keepWriterFocus, true)
+      el.removeEventListener('touchend', keepWriterFocus, true)
       el.removeEventListener('click', onClick)
     }
   }, [chatLogEl, handleDocLinkClick])
@@ -9187,8 +9238,6 @@ function FleetChatInner({
                 ))}
               </div>
             )}
-            {/* Highlight underlay — mirrors textarea text, highlights <<ref>> tokens */}
-            <InputHighlightUnderlay inputRef={inputRef} />
             {/* One row over the field: the rail, bare field to press, the send target. */}
             <div className="fleet-composer-overlay">
             <SendHint
@@ -9370,42 +9419,46 @@ function FleetChatInner({
             )}
             </PersistentCornerButtonSlider>
             </div>
-            <ChatComposer
-              sendTargets={sendTargets}
-              agentNames={agentNames}
-              onSend={composerSend}
-              onCommand={composerCommand}
-              onKeyActivity={composerKeyActivity}
-              onDrop={composerDrop}
-              onDragOver={composerDragOver}
-              onPaste={composerPaste}
-              inputRef={inputRef}
-              isTouchDevice={_isTouchDevice}
-              draftKey={composerDraftKey}
-              voiceTargetSnapshotRef={composerVoiceTargetSnapshotRef}
-              claimVoiceOnMount={claimVoiceOnMount}
-              style={{
-                width: '100%',
-                backgroundColor: 'transparent',
-                border: '1px solid rgba(128, 128, 128, 0.15)',
-                borderRadius: 4,
-                // No right gutter reserved for the send hint. The controls on
-                // the right take no space, like the ones on the left. The hint
-                // overlays at background level instead of pushing the text in.
-                padding: '4px 8px',
-                fontSize: composerFontSize(_isPhone),
-                color: 'inherit',
-                outline: 'none',
-                resize: 'none',
-                lineHeight: 1.4,
-                fontFamily: 'inherit',
-                position: 'relative',
-                zIndex: 1,
-                fieldSizing: 'content',
-                minHeight: 'calc(1.4em + 10px)',
-                maxHeight: 200,
-              } as any}
-            />
+            <ComposerScaleBox scaleKey={String((fleetStyleVars as Record<string, string>)['--fleet-composer-scale'] || '1')}>
+              {/* Highlight underlay — mirrors textarea text, highlights <<ref>> tokens */}
+              <InputHighlightUnderlay inputRef={inputRef} />
+              <ChatComposer
+                sendTargets={sendTargets}
+                agentNames={agentNames}
+                onSend={composerSend}
+                onCommand={composerCommand}
+                onKeyActivity={composerKeyActivity}
+                onDrop={composerDrop}
+                onDragOver={composerDragOver}
+                onPaste={composerPaste}
+                inputRef={inputRef}
+                isTouchDevice={_isTouchDevice}
+                draftKey={composerDraftKey}
+                voiceTargetSnapshotRef={composerVoiceTargetSnapshotRef}
+                claimVoiceOnMount={claimVoiceOnMount}
+                style={{
+                  width: '100%',
+                  backgroundColor: 'transparent',
+                  border: '1px solid rgba(128, 128, 128, 0.15)',
+                  borderRadius: 4,
+                  // No right gutter reserved for the send hint. The controls on
+                  // the right take no space, like the ones on the left. The hint
+                  // overlays at background level instead of pushing the text in.
+                  padding: '4px 8px',
+                  fontSize: composerFontSize(_isPhone),
+                  color: 'inherit',
+                  outline: 'none',
+                  resize: 'none',
+                  lineHeight: 1.4,
+                  fontFamily: 'inherit',
+                  position: 'relative',
+                  zIndex: 1,
+                  fieldSizing: 'content',
+                  minHeight: 'calc(1.4em + 10px)',
+                  maxHeight: 200,
+                } as any}
+              />
+            </ComposerScaleBox>
           </div>
           )}
           {composerUploads.map(upload => (
@@ -10196,9 +10249,6 @@ function FleetUnreadAgentRail({
   )
 }
 
-// How long the Filter tab goes on sorting its first load into place, from the
-// first name listed: on a slow page nothing arrives for longer than this.
-const FILTER_LIST_LOAD_MS = 5000
 // How long typing pauses before the Filter tab searches the server.
 const FILTER_SEARCH_PAUSE_MS = 250
 
@@ -10232,38 +10282,22 @@ export function FleetChatFilterMode({
   const choiceAgents = useFleetAgents()
   const [choiceQuery, setChoiceQuery] = useState('')
   const [choiceScope, setChoiceScope] = useState<'all' | 'awake'>('all')
-  // Open with the Agents order. A header click here belongs to this picker only.
-  const [view, setView] = useState(() => normalizeAgentsView(getPref('fleet-agents-view')))
+  // Names and the Agents sort can arrive independently, even after the awake
+  // lookup finishes. Follow both until the person starts choosing a row.
+  const savedView = useSyncExternalStore(subscribePref, () => getPref('fleet-agents-view'))
+  const [heldView, setHeldView] = useState<AgentPanelView | null>(null)
+  const view = useMemo(() => heldView ?? normalizeAgentsView(savedView), [heldView, savedView])
+  const holdOrder = () => setHeldView(view)
   // Use the panel's existing metadata without fetching projects or accounts on open.
   const { subscribe, getDirectoryMetadata } = useFleetAgentHoverActions()
   const { projects, spawnModels } = useSyncExternalStore(subscribe, getDirectoryMetadata, getDirectoryMetadata)
   const choices = useMemo(() => ({ agents: choiceAgents.filter(agent => fleetAgentListed(agent)) }), [choiceAgents])
-  // The first load arrives in pieces. Sort each one in until every awake agent
-  // is listed, the person touches or scrolls the list, or the wait runs out.
-  const [orderSettled, setOrderSettled] = useState(false)
-  const [awaitedAgents, setAwaitedAgents] = useState<readonly string[] | null>(null)
   useEffect(() => {
-    let open = true
-    // Rejects offline, or in a playback session without a live fleet server.
-    loadAwakeFleetAgents().then(ids => { if (open) setAwaitedAgents(ids) }, () => { if (open) setOrderSettled(true) })
-    return () => { open = false }
+    loadAwakeFleetAgents().catch((error: Error) => console.warn('[fleet] awake agents unavailable:', error.message))
   }, [])
-  const anyListed = choices.agents.length > 0
-  useEffect(() => {
-    if (!anyListed) return
-    const wait = window.setTimeout(() => setOrderSettled(true), FILTER_LIST_LOAD_MS)
-    return () => window.clearTimeout(wait)
-  }, [anyListed])
-  // In an effect, so the render that lists the last arrivals sorts them first.
-  useEffect(() => {
-    if (!awaitedAgents) return
-    const listed = new Set(choiceAgents.map(agent => agent.id))
-    if (awaitedAgents.every(id => listed.has(id))) setOrderSettled(true)
-  }, [awaitedAgents, choiceAgents])
-  // From then on hold the full roster, including on touch. Only a sort click
-  // resets positions. Append newcomers so the current targets stay still.
+  // Once held, only a local header click reorders the roster. New rows go last.
   const { shownAgents: heldAgents, getTasksForAgent } = useAgentDirectoryOrder(
-    choices, view, tasks, projects, spawnModels, orderSettled, 'append',
+    choices, view, tasks, projects, spawnModels, heldView !== null, 'append',
   )
   const filterRows = useMemo(() => getFleetAgentDirectoryRows(heldAgents, { spawnModels }), [heldAgents, spawnModels])
   const awakeChoiceCount = useMemo(() => filterRows.filter(row => !row.dimmed).length, [filterRows])
@@ -10837,12 +10871,14 @@ export function FleetChatFilterMode({
                 >all</button>
               </span>
             </div>
-            <FleetAgentDirectoryHeader compact view={view} sortBy={sort => setView(current => clickColumn(current, sort))} />
+            <FleetAgentDirectoryHeader compact view={view} sortBy={sort => setHeldView(clickColumn(view, sort))} />
             <div
               className="fleet-agents-body"
-              onPointerDownCapture={() => setOrderSettled(true)}
+              onPointerEnter={holdOrder}
+              onPointerDownCapture={holdOrder}
+              onFocusCapture={holdOrder}
               onScroll={(e) => {
-                setOrderSettled(true)
+                holdOrder()
                 const el = e.currentTarget
                 if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
                   if (findMoreRef.current) findMoreRef.current()
@@ -10871,6 +10907,67 @@ export function FleetChatFilterMode({
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+/**
+ * Scales the Working-mode composer field and its highlight underlay together via
+ * CSS `transform: scale()` when the phone/coarse-pointer 16px Safari focus floor
+ * is larger than the reader's chosen chat text size (#11870822, #12653816), and
+ * syncs the outer host height to the visual scaled height so no dead gap opens.
+ */
+function ComposerScaleBox({ scaleKey, children }: { scaleKey: string; children: React.ReactNode }) {
+  const hostRef = useRef<HTMLDivElement>(null)
+  const innerRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const host = hostRef.current
+    const inner = innerRef.current
+    if (!host || !inner) return
+    let rafId = 0
+    const sync = () => {
+      const raw = getComputedStyle(inner).getPropertyValue('--composer-field-scale').trim()
+      const scale = raw ? Number.parseFloat(raw) : 1
+      const nextHeight = Number.isFinite(scale) && scale > 0 && scale < 0.999 && inner.offsetHeight > 0
+        ? `${Math.ceil(inner.offsetHeight * scale)}px`
+        : ''
+      if (host.style.height !== nextHeight) host.style.height = nextHeight
+    }
+    const scheduleSync = () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        sync()
+      })
+    }
+    sync()
+    // Sync synchronously on input and textarea style.height changes (typing /
+    // clearing on send) so host height updates in the same frame as the
+    // textarea with zero 1-frame reversal; defer ResizeObserver via rAF so
+    // passive viewport/width changes never trigger ResizeObserver loop errors.
+    inner.addEventListener('input', sync)
+    const mo = typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(sync)
+      : null
+    mo?.observe(inner, { subtree: true, attributes: true, attributeFilter: ['style'] })
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleSync) : null
+    ro?.observe(inner)
+    window.addEventListener('resize', scheduleSync)
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      inner.removeEventListener('input', sync)
+      mo?.disconnect()
+      ro?.disconnect()
+      window.removeEventListener('resize', scheduleSync)
+    }
+  }, [scaleKey])
+
+  return (
+    <div ref={hostRef} className="fleet-composer-scale-host">
+      <div ref={innerRef} className="fleet-composer-scale-inner">
+        {children}
+      </div>
     </div>
   )
 }

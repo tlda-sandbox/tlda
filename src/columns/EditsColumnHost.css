@@ -58,13 +58,17 @@
   -webkit-hyphens: auto;
 }
 
+/* KaTeX sets its formulas a fifth larger than the text; here both are its own type. */
+.edits-col .katex { font-size: 1em; }
+
 /* The unchanged sentences either side of a version. */
 .edits-col__context {
   color: var(--text-dim);
   opacity: var(--content-tone-muted, 0.72);
 }
 
-/* Words a version has that the paper doesn't: what was there, or what would be. */
+/* Words a version has that the paper doesn't: what was there, or what would be.
+   In the colors Show diff's highlighter has on the page (printedDiff.ts). */
 .edits-col__text strong {
   font-weight: inherit;
   border-radius: 3px;
@@ -73,10 +77,10 @@
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
-.edits-col__text--was strong { background: color-mix(in srgb, var(--red) 26%, transparent); }
-.edits-col__text--new strong { background: color-mix(in srgb, var(--green) 26%, transparent); }
-.tl-theme__dark .edits-col__text--was strong { background: color-mix(in srgb, var(--red) 34%, transparent); }
-.tl-theme__dark .edits-col__text--new strong { background: color-mix(in srgb, var(--green) 34%, transparent); }
+.edits-col__text--was strong { background: rgb(255 127 163 / 0.5); }
+.edits-col__text--new strong { background: rgb(101 246 65 / 0.5); }
+.tl-theme__dark .edits-col__text--was strong { background: rgb(219 0 91 / 0.5); }
+.tl-theme__dark .edits-col__text--new strong { background: rgb(0 160 0 / 0.5); }
 .edits-col__text s {
   color: var(--text-dim);
   text-decoration: line-through;
@@ -121,7 +125,7 @@
   align-items: flex-start;
   gap: 2px;
 }
-.edits-col__header .edits-col__act { position: static; width: auto; flex-direction: row; align-items: baseline; gap: 8px; margin-left: auto; }
+.edits-col__header .edits-col__act { position: static; flex: none; width: auto; flex-direction: row; align-items: baseline; gap: 8px; }
 
 .edits-col__use,
 .edits-col__summary,
@@ -350,3 +354,15 @@
 }
 .edits-col__away--above { top: calc(44px + env(safe-area-inset-top) + var(--tlda-vv-top, 0px)); }
 .edits-col__away--below { bottom: calc(16px + env(safe-area-inset-bottom) + var(--tlda-vv-bottom, 0px)); }
+
+.edits-col__place--editor-linked > .edits-col__slot {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 65%, transparent);
+  border-radius: 4px;
+}
+
+.edits-col__draft-guard {
+  margin: 4px 0;
+  font-size: 11.8px;
+  line-height: 1.35;
+}

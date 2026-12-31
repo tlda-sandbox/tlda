@@ -219,8 +219,12 @@ function reference(command, label, { labels }) {
 const NO_NAMES = printedNames()
 const ACCENTS = { "'": '\u0301', '`': '\u0300', '^': '\u0302', '"': '\u0308' }
 
-/** Paper source as a person reads it in chat. Markdown is that already. */
-export function readable(tex, file, names = NO_NAMES) {
+/** Bold and italic as the paper prints them, in `readable(…, { type: true })`: apart from the bold that marks a change. */
+export const TYPE = { boldOn: '\uE001', boldOff: '\uE002', italicOn: '\uE003', italicOff: '\uE004' }
+export const plainType = text => text.replace(/[\uE001-\uE004]/g, '')
+
+/** Paper source as a person reads it in chat. Markdown is that already. `type` keeps its bold and italics (`TYPE`). */
+export function readable(tex, file, names = NO_NAMES, { type = false } = {}) {
   if (!isTex(file)) return tex.trim()
   const theoremEnv = (_, kind, opt, body) => {
     const label = body.match(/\\label\{([^{}]*)\}/)?.[1]
@@ -250,12 +254,14 @@ export function readable(tex, file, names = NO_NAMES) {
     .replace(/\\([cC]ite[a-zA-Z]*)\*?((?:\s*\[[^\]]*\]){0,2})\s*\{([^{}]*)\}/g, (_, command, notes, keys) =>
       citation(command, [...notes.matchAll(/\[([^\]]*)\]/g)].map(note => note[1].trim()), keys, names))
     .replace(/\\(?!href\b)([a-zA-Z]*ref)\*?\{([^{}]*)\}/g, (_, command, label) => reference(command, label, names))
-    .replace(/\\(?:emph|textit)\{([^{}]*)\}/g, '*$1*')
+    .replace(/\\textbf\{([^{}]*)\}/g, type ? `${TYPE.boldOn}$1${TYPE.boldOff}` : '$1')
+    .replace(/\\(?:emph|textit)\{([^{}]*)\}/g, type ? `${TYPE.italicOn}$1${TYPE.italicOff}` : '*$1*')
     // Bold is what marks a change in these messages, so the paper's own is dropped.
     .replace(/\\text(?:bf|rm|sf|tt|sc)\{([^{}]*)\}/g, '$1')
     .replace(/\\\(\s*([\s\S]*?)\s*\\\)/g, (_, formula) => `$${formula}$`)
     .replace(/\\(?:sub)*(?:section|paragraph)\*?\{([^{}]*)\}/g, (_, title) => {
       const clean = title.trim()
+      if (type) return `${TYPE.italicOn}${/[.!?:]$/.test(clean) ? clean : `${clean}.`}${TYPE.italicOff}`
       return `§ ${/[.!?:]$/.test(clean) ? clean : `${clean}.`}`
     })
     .replace(/(?<!\\)~/g, ' ')

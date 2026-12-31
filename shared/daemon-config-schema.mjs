@@ -99,6 +99,10 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   'primaryBook',
   // Explicit HTTPS reader bases for the opt-in classroom browser transport.
   'classroomReaderUrls',
+  // A permanent name for this deployment's passkeys, different on every
+  // deployment read from the same host. Never change it once people have
+  // signed up. Ships BEFORE any server.yaml names it: this list is closed.
+  'classroomPasskeyDeployment',
   // Optional deployment-owned local publication authority for common rooms only.
   'classroomPublicationManifest',
   // A Mac role's boot-time LaunchDaemon, managed by `tlda config apply --only
@@ -412,6 +416,8 @@ export function diskHealthConfig(value = {}) {
   return { intervalMs, alertsEnabled: value.alertsEnabled !== false }
 }
 
+export const isPasskeyDeployment = value => typeof value === 'string' && /^[a-z0-9-]{1,64}$/.test(value)
+
 export function validateServerConfigTopLevel(root, label = 'server config') {
   const config = validateTopLevelKeys(root, SERVER_CONFIG_TOP_LEVEL_KEYS, label)
   diskHealthConfig(config.diskHealth)
@@ -456,6 +462,9 @@ export function validateServerConfigTopLevel(root, label = 'server config') {
         throw new Error(`${label}: classroomReaderUrls must contain HTTPS bases ending in / without credentials, query or fragment`)
       }
     }
+  }
+  if (config.classroomPasskeyDeployment !== undefined && !isPasskeyDeployment(config.classroomPasskeyDeployment)) {
+    throw new Error(`${label}: classroomPasskeyDeployment must be 1 to 64 lowercase letters, digits or hyphens`)
   }
   if (config.appName !== undefined && (typeof config.appName !== 'string' || !config.appName.trim())) {
     throw new Error(`${label}: "appName" must be a nonempty string`)

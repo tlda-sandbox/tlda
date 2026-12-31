@@ -94,7 +94,23 @@ the routine used by `cloud_launch` to start a new session is a separate path.
 
 ## Antigravity Fleet launch
 
-Use `cloud_launch(machine="agy-example", name="proof-reader")` without a
+Start one like any other agent, with its job as a tracked task:
+
+```
+delegate({ mint: { machine: "cloud", model: "neon", effort: "high", name }, message, success_criteria })
+```
+
+On `cloud` the model says whose cloud it is. `neon`, `helium`, `hydrogen` and
+`carbon` are Gemini's, each with an effort (default `low`), and are offered while
+a launcher is connected. `delegate(help: true)` and the app's start form list
+them beside Claude's. The form also offers the Google account, as the seat. The
+task waits in the inbox through the login-only first turn, and is retracted if
+the launcher refuses the start. Between turns the roster shows the agent as
+hibernating: its conversation is saved and a message starts a turn. That does
+not say the provider has finished its last turn.
+
+The lower-level `cloud_launch(machine="agy-example", name="proof-reader")` starts
+one without a task and without a
 prompt. Pass the returned mailbox ID to `mint_mailbox`. Once it reports a
 completed join, send work with ordinary `chat` or `delegate`. A new message
 starts an inbox turn in the same conversation. Verify the reply and any
@@ -109,8 +125,8 @@ The supported IDs in `agy models` have the prefix `gemini-4-neon`,
 `gemini-helium`, `gemini-4-hydrogen` or `gemini-4-carbon` followed by
 `-low`, `-medium` or `-high`. Neon, Helium and Hydrogen also support `-xhigh`.
 
-When the server offers named accounts, choose **AGY Cloud** in Mint's project
-picker, then choose a name, model and account. The agent starts in the
+When the server offers named accounts, choose the machine `cloud` in Mint, then
+a Gemini model and the account as its `seat`. The agent starts in the
 account's Antigravity project. Give it its paper or other work through Fleet.
 Local Mint still opens a local checkout. From MCP, the equivalent request is
 `cloud_launch(machine="agy-example", account="author.one", name="proof-reader")`.
@@ -177,6 +193,16 @@ on resume, the saved conversation ID in that same CLI session.
 A new worker's first turn only logs in. Fleet needs that turn to end before it
 can save the conversation ID, so it allows ten minutes for the workspace to
 start and log in, then wakes the worker for any work already sent.
+The first wake for a message is one attempt. While that message stays unread,
+Fleet asks for another turn after 1, 2, 4 and 8 minutes and then every 15, one
+turn for everything waiting (`server/lib/agy-follow-up.mjs`). These retries carry
+`onlyIfIdle`: the launcher must type nothing unless it sees the conversation
+idle. It answers `refused` with `conversation-busy` when it saw the conversation
+busy or blocked before any input and then detached cleanly, and `unknown` when it
+cannot show both; either is checked again later. A launcher
+without that field refuses the retry, so nothing is typed. After an hour unread,
+or at once when the refusal needs a person, the sender is told. A read stops the
+retries and says nothing about whether the provider's turn has ended.
 Fleet keeps each agent on its original launcher and project. Re-enable a
 paused route with the original sign-in and project to resume those agents.
 Changing the default only affects new launches. When converting
@@ -189,6 +215,22 @@ workspace UUID cannot identify the provider conversation for automatic
 follow-ups.
 
 ## dot / ChatGPT connector
+
+### Workers an OpenAI conversation runs
+
+An OpenAI binding can show the workers it runs itself with `report_workers`
+(`server/lib/hosted-workers.mjs`): each with its own id and start time, a name, a
+one-line job, `running`, `finished` or `failed`, and a link for a work thread a
+person can open. `complete: true` says the list is all of them, which finishes
+any running worker it leaves out. They appear folded under their owner. A
+finished one is retired at once; a failed one stays until it is reported
+finished. TLDA shows when each was last reported, and calls it running only for
+30 minutes after that. Nothing makes the reports automatic, so the list can be
+out of date.
+
+A worker cannot be started, woken or given a task from TLDA. A message to one
+goes to its owner, names the worker in `for_workers`, and the sender's receipt
+says so.
 
 **Operator prerequisite:** configure the private endpoint, scoped credential,
 recipient/conversation routing and callback origin using

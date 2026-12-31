@@ -8,8 +8,17 @@ export function useEditsMarks() {
 
 const WAYS = [['highlight', 'Highlight changes'], ['cross-out', 'Cross out']] as const
 
-export function EditsMarksSwitch() {
+/** `narrow`: one button saying what it is now, where there is no room for both. */
+export function EditsMarksSwitch({ narrow = false }: { narrow?: boolean }) {
   const marks = useEditsMarks()
+  if (narrow) {
+    const crossed = marks === 'cross-out'
+    return (
+      <div className="column-lane-marks">
+        <button type="button" aria-pressed="true" aria-label={`Changes are ${crossed ? 'crossed out' : 'highlighted'}. Press to change`} onPointerDown={event => event.stopPropagation()} onClick={() => setPref('edits-marks', crossed ? 'highlight' : 'cross-out')}>{crossed ? 'Cross out' : 'Highlight'}</button>
+      </div>
+    )
+  }
   return (
     <div className="column-lane-marks" role="group" aria-label="How changes are shown">
       {WAYS.map(([way, label]) => (

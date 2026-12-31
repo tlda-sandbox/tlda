@@ -14,6 +14,7 @@ const backend = createClassroomBackend({
   clientLogFile: process.env.TLDA_CLASSROOM_CLIENT_LOG,
   publicationManifestPath: process.env.TLDA_CLASSROOM_PUBLICATION_MANIFEST || null,
   readerUrls: JSON.parse(process.env.TLDA_CLASSROOM_READER_URLS || '[]'),
+  passkeyDeployment: process.env.TLDA_CLASSROOM_PASSKEY_DEPLOYMENT,
   buildInfoPath: fileURLToPath(new URL('./build-info.json', import.meta.url)),
 })
 backend.server.listen(port, process.env.HOST || '127.0.0.1', () => {

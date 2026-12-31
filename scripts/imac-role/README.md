@@ -572,3 +572,7 @@ with the cluster host key pinned. The mini must already trust the iMac host.
 
 See [Attended QTM builds](../../docs/live-deploy.md#attended-qtm-builds) for
 the command, its status line, and fallback behavior.
+The first allocation for each installed revision builds the client in the
+cluster checkout before accepting work. Homework renders use that checkout's
+notebook JavaScript and PDF.js assets. The allocation reuses a matching client
+build on later starts when those files are present.

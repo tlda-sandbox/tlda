@@ -2340,6 +2340,11 @@ const wakeMint = createDaemonWakeCore({
     name: facts.friendlyName,
     kind: facts.launchRecipe?.kind,
     harness: facts.launchRecipe?.modelSpec?.harness,
+    onLifecycleEvent: wakeParams.onLifecycleEvent,
+    checkWaiting: () => {
+      const retired = retiredRefusal(mintStore.get(facts.mintId), facts.mintId)
+      if (retired) throw Object.assign(retired, { permanent: true })
+    },
     ...(wakeParams.pressureMaxWaitMs !== undefined ? { pressureMaxWaitMs: wakeParams.pressureMaxWaitMs } : {}),
   }, async slot => {
     const ledgerGrant = facts.fleetId ? (permissionLedger.get(facts.fleetId)?.permissionGrant || null) : null

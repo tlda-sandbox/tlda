@@ -133,7 +133,7 @@ trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-srun --immediate=20 --nodes=1 --nodelist="$(hostname -s)" --ntasks=1 --cpus-per-task=4 --mem=8G --gres=none --partition="$6" --time="$7" --kill-on-bad-exit=1 sh -c "$8" &
+srun --immediate=20 --nodes=1 --nodelist="$(hostname -s)" --ntasks=1 --cpus-per-task=4 --mem=8G --gres=none --partition="$6" --time="$7" --kill-on-bad-exit=1 sh -c "$8" attended-build-task "$revision" &
 runner=$!
 wait "$runner"
 `
@@ -145,6 +145,25 @@ for field in $allocation; do
     EndTime=*) printf 'TLDA_ALLOCATION %s %s\\n' "$SLURM_JOB_ID" "\${field#EndTime=}" ;;
   esac
 done
+revision=$1
+stamp=dist/.attended-executor-client-revision
+has_notebook_assets() {
+  test -s dist/classroom-notebook.js &&
+    test -s dist/assets/pdfjs/pdf.min.mjs &&
+    test -s dist/assets/pdfjs/pdf.worker.min.mjs
+}
+if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$revision" ] || ! has_notebook_assets; then
+  printf 'TLDA_ATTENDED_CLIENT_BUILD\\n'
+  printf 'Building the attended executor client at %s\\n' "$revision"
+  rm -f "$stamp"
+  env -u TLDA_BUILD_EXECUTOR_TOKEN -u TLDA_BUILD_EXECUTOR_GIT_TOKEN npm run build
+  if ! has_notebook_assets; then
+    printf 'The client build at %s omitted the homework notebook JavaScript or PDF.js assets.\\n' "$revision" >&2
+    exit 1
+  fi
+  printf '%s\\n' "$revision" > "$stamp"
+fi
+printf 'TLDA_ATTENDED_CLIENT_READY\\n'
 exec node bin/build-executor.mjs
 `
   const child = spawn('ssh', [
@@ -160,10 +179,17 @@ exec node bin/build-executor.mjs
   let allocation = null
   let exit = null
   let interrupted = null
+  let buildingClient = false
+  let deadline = Date.now() + 45_000
   const lines = createInterface({ input: child.stdout })
   lines.on('line', line => {
     const marker = line.match(/^TLDA_ALLOCATION (\d+) (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)$/)
     if (marker) allocation = { jobId: marker[1], end: marker[2] }
+    else if (line === 'TLDA_ATTENDED_CLIENT_BUILD') buildingClient = true
+    else if (line === 'TLDA_ATTENDED_CLIENT_READY') {
+      buildingClient = false
+      deadline = Date.now() + 45_000
+    }
     else console.error(line)
   })
   const closed = new Promise(resolve => {
@@ -180,11 +206,12 @@ exec node bin/build-executor.mjs
   process.on('SIGTERM', terminate)
   try {
     const healthUrl = `http://127.0.0.1:${executorPort}/health`
-    const deadline = Date.now() + 45_000
     let lastHealth = 'waiting for a Slurm job and its health reply'
     let ready = false
-    while (!exit && !interrupted && Date.now() < deadline) {
-      if (allocation) {
+    // The allocation bounds the build. The listener timeout starts once the
+    // assets it needs have been prepared.
+    while (!exit && !interrupted && (buildingClient || Date.now() < deadline)) {
+      if (allocation && !buildingClient) {
         try {
           const response = await fetch(healthUrl, { signal: AbortSignal.timeout(700) })
           const health = await response.json()

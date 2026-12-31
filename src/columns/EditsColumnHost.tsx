@@ -26,9 +26,9 @@
  */
 import MarkdownIt from 'markdown-it'
 import { createPortal } from 'react-dom'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createShapeId, useValue, type Editor, type TLShapeId } from 'tldraw'
-import { CUT_HERE, highlightNew, inlineDiff } from '../../shared/compare-text.mjs'
+import { CUT_HERE, highlightNew, inlineDiff, plainType, TYPE } from '../../shared/compare-text.mjs'
 import { STORE_HTTP } from '../activeConfig'
 import { beginJump } from '../canvasJump'
 import { getDeviceId, getHumanId, isDeviceReady, subscribe, whenDeviceReady } from '../fleet/fleet-data.mjs'
@@ -50,6 +50,14 @@ import { draftGuardMessage, evaluateAppliedRenderReceipt, isAppliedSlot, isPendi
 import { useEditsMarks } from './EditsMarks'
 import { publishEditsSummaryFromSlots, refreshEditsSummary } from './editsSummaryStore'
 import { clearPendingEditsSlot, OPEN_EDITS_SLOT_EVENT, peekPendingEditsSlot, requestOpenEditsSlot } from './openEditsSlot'
+import {
+  activeEditorLinkedEditsSlotId,
+  blockingEditorDraftMessage,
+  createColumnExplicitClickGate,
+  getColumnEditorSyncVersion,
+  navigateEditorFromColumn,
+  subscribeColumnEditorSync,
+} from './columnEditorSync'
 import type { EditsColumnHostProps, PassageOption, PassageOptionsResponse, PassageSlot, SlotPlacement } from './types'
 import './EditsColumnHost.css'
 
@@ -62,11 +70,14 @@ const INTERACTIVE_TARGET = 'button, input, textarea, select, a, label'
 // Agents write the reasons and proposals shown here: no HTML of theirs is rendered.
 const md = new MarkdownIt({ html: false, breaks: false, linkify: false })
 
+const PRINTED: Record<string, string> = { [TYPE.boldOn]: '<b>', [TYPE.boldOff]: '</b>', [TYPE.italicOn]: '<i>', [TYPE.italicOff]: '</i>' }
+const printedType = (html: string) => html.replace(/[\uE001-\uE004]/g, mark => PRINTED[mark])
+
 /** Readable text as inline HTML: KaTeX with the paper's macros, a paragraph break kept as a break. */
 function inline(text: string): string {
   if (!text.trim()) return ''
-  return renderMarkdownMathWith(text, false, md).trim()
-    .replace(/^<p>/, '').replace(/<\/p>$/, '').replace(/<\/p>\s*<p>/g, '<br><br>')
+  return printedType(renderMarkdownMathWith(text, false, md).trim()
+    .replace(/^<p>/, '').replace(/<\/p>$/, '').replace(/<\/p>\s*<p>/g, '<br><br>'))
 }
 
 const api = (project: string, path: string) => `${STORE_HTTP}/api/projects/${encodeURIComponent(project)}${path}`
@@ -308,10 +319,10 @@ function OptionCard({ slot, option, live, state, onUse }: {
     <div className={`edits-col__option${option.superseded_by ? ' edits-col__option--superseded' : ''}`} data-option-id={option.option_id}>
       <div className="edits-col__header">
         <span className="edits-col__label">{option.is_live ? 'In the paper now' : option.kind === 'previous' ? 'Before that edit' : option.label}</span>
+        {!option.is_live && <UseButton option={option} state={state} onUse={onUse} />}
         {option.superseded_by && <span className="edits-col__note">earlier draft</span>}
         {ranked && <span className="edits-col__ranked" title={notes || undefined}>{ranked}</span>}
         <span className="edits-col__why" dangerouslySetInnerHTML={{ __html: whyHtml }} />
-        {!option.is_live && <UseButton option={option} state={state} onUse={onUse} />}
       </div>
       {state?.error && <div className="edits-col__error edits-col__action-error" role="alert">{state.error}</div>}
       <Splice slot={slot} option={option} live={live} />
@@ -405,36 +416,128 @@ function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, 
   const settled = applied?.settled ? { reverted: applied.reverted } : null
   const pending = isPendingSlot(slot)
   const durableApplied = isAppliedSlot(slot)
+  const [draftBlockError, setDraftBlockError] = useState<string | null>(null)
+  const syncTick = useSyncExternalStore(subscribeColumnEditorSync, getColumnEditorSyncVersion, getColumnEditorSyncVersion)
+  const activeDraftBlock = useMemo(() => {
+    void syncTick
+    return blockingEditorDraftMessage(projectName, slot.file)
+  }, [projectName, slot.file, syncTick])
+  useEffect(() => {
+    if (!activeDraftBlock && draftBlockError) setDraftBlockError(null)
+  }, [activeDraftBlock, draftBlockError])
+  const guardedApply = useCallback((option: PassageOption) => {
+    const blocked = blockingEditorDraftMessage(projectName, slot.file)
+    if (blocked) {
+      setDraftBlockError(blocked)
+      return
+    }
+    setDraftBlockError(null)
+    void apply(option)
+  }, [projectName, slot.file, apply])
   const statusClass = slot.stale
     ? ' edits-col__slot--stale'
     : (!pending && durableApplied ? ' edits-col__slot--settled' : '')
+  const buttonGateRef = useRef<ReturnType<typeof createColumnExplicitClickGate> | null>(null)
+  if (!buttonGateRef.current) buttonGateRef.current = createColumnExplicitClickGate()
+  const bodyGateRef = useRef<ReturnType<typeof createColumnExplicitClickGate> | null>(null)
+  if (!bodyGateRef.current) bodyGateRef.current = createColumnExplicitClickGate()
+  const hasNonCollapsedSelection = () => {
+    const sel = typeof window !== 'undefined' ? window.getSelection() : null
+    return Boolean(sel && !sel.isCollapsed)
+  }
+  const navigateSlotSource = (explicit: boolean, alternate = false) => {
+    void navigateEditorFromColumn(
+      { surface: 'side-column', projectName, file: slot.file, line: slot.line },
+      { explicit, alternate },
+    )
+  }
+  const explicitButtonEvents = {
+    onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => {
+      buttonGateRef.current!.onPointerDown(event)
+      if (event.metaKey || event.ctrlKey) {
+        event.preventDefault()
+      }
+    },
+    onPointerUp: (event: ReactPointerEvent<HTMLButtonElement>) => {
+      const verdict = buttonGateRef.current!.onPointerUp(event, hasNonCollapsedSelection())
+      if (verdict.action === 'explicit-jump') {
+        event.preventDefault()
+        navigateSlotSource(true, verdict.shiftKey)
+      }
+    },
+    onClick: (event: ReactMouseEvent<HTMLButtonElement>) => {
+      const verdict = buttonGateRef.current!.onClick(event, hasNonCollapsedSelection())
+      if (verdict.action === 'suppressed') {
+        event.preventDefault()
+        return
+      }
+      if (verdict.action === 'explicit-jump') {
+        event.preventDefault()
+        navigateSlotSource(true, verdict.shiftKey)
+        return
+      }
+      onToggle()
+    },
+  }
+  const onBodyPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    const target = event.target as Element | null
+    if (target?.closest(INTERACTIVE_TARGET)) return
+    bodyGateRef.current!.onPointerDown(event)
+  }
+  const onBodyPointerUp = (event: ReactPointerEvent<HTMLElement>) => {
+    const target = event.target as Element | null
+    if (target?.closest(INTERACTIVE_TARGET)) return
+    const verdict = bodyGateRef.current!.onPointerUp(event, hasNonCollapsedSelection())
+    if (verdict.action === 'explicit-jump') {
+      event.preventDefault()
+      navigateSlotSource(true, verdict.shiftKey)
+    }
+  }
+  const onBodyClick = (event: ReactMouseEvent<HTMLElement>) => {
+    const target = event.target as Element | null
+    if (target?.closest(INTERACTIVE_TARGET)) return
+    const verdict = bodyGateRef.current!.onClick(event, hasNonCollapsedSelection())
+    if (verdict.action === 'suppressed') {
+      event.preventDefault()
+      return
+    }
+    if (verdict.action === 'explicit-jump') {
+      event.preventDefault()
+      navigateSlotSource(true, verdict.shiftKey)
+    } else if (!open && isSimple(slot)) {
+      navigateSlotSource(false)
+    }
+  }
   const events = {
     'data-slot-state': slot.stale ? 'stale' : pending ? 'pending' : durableApplied ? 'applied' : 'other',
     onPointerEnter: () => onFocus(true), onPointerLeave: () => onFocus(false),
+    onPointerDown: onBodyPointerDown, onPointerUp: onBodyPointerUp, onClick: onBodyClick,
   }
-  const inPaper = !slot.stale && <InPaper slot={slot} applied={settled} states={states} onUse={apply} />
+  const inPaper = !slot.stale && <InPaper slot={slot} applied={settled} states={states} onUse={guardedApply} />
+  const blocked = draftBlockError && <div className="edits-col__error edits-col__draft-guard" role="alert">{draftBlockError}</div>
 
   if (!open) {
     const snippet = (edits[0] ?? live ?? slot.options[0])?.readable ?? slot.readable
     return (
       <div className={`edits-col__slot edits-col__slot--closed${statusClass}${navFocused ? ' edits-col__slot--focused' : ''}`} {...events}>
+        {blocked}
         <div className="edits-col__line">
-          <button type="button" className="edits-col__summary" onClick={onToggle} aria-expanded={false}>
-            <span className="edits-col__snippet" dangerouslySetInnerHTML={{ __html: inline(snippet) }} />
+          {inPaper}
+          <button type="button" className="edits-col__summary" {...explicitButtonEvents} aria-expanded={false}>
             {edits.length > 0 && <span className="edits-col__pill">{count(edits.length, 'edit')}</span>}
+            <span className="edits-col__snippet" dangerouslySetInnerHTML={{ __html: inline(snippet) }} />
             {slot.top_attribution && <span className="edits-col__ranked">{slot.top_attribution}</span>}
           </button>
-          {inPaper}
         </div>
       </div>
     )
   }
-  const card = (option: PassageOption) => <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} onUse={apply} />
+  const card = (option: PassageOption) => <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} onUse={guardedApply} />
   const names = [...older.map(option => option.kind === 'previous' ? 'before that edit' : option.label), ...(superseded.length ? [count(superseded.length, 'earlier draft')] : [])]
   return (
     <div className={`edits-col__slot edits-col__slot--open${statusClass}`} {...events}>
       <div className="edits-col__line">
-        <button type="button" className="edits-col__close" onClick={onToggle} aria-expanded>
+        <button type="button" className="edits-col__close" {...explicitButtonEvents} aria-expanded>
           {edits.length ? count(edits.length, 'edit') : 'No edits waiting'}{slot.top_attribution ? ` · ${slot.top_attribution}` : ''}{slot.stale ? ' · the paper has changed here since' : ''}
         </button>
         {inPaper}
@@ -444,6 +547,7 @@ function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, 
           </button>
         )}
       </div>
+      {blocked}
       {coversPaper && live && card(live)}
       {edits.map(card)}
       {showOlder && [...older, ...superseded].map(card)}
@@ -539,7 +643,7 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     const mine = ++generation.current
     try {
       const read = async (params: Record<string, string>) =>
-        readJson<PassageOptionsResponse>(await fetch(api(projectName, `/passage-options?${new URLSearchParams({ includeSuperseded: '1', ...params })}`)), 'Reading the edits')
+        readJson<PassageOptionsResponse>(await fetch(api(projectName, `/passage-options?${new URLSearchParams({ includeSuperseded: '1', type: '1', ...params })}`)), 'Reading the edits')
       const options = await read({ versions })
       if (mine !== generation.current) return
       const found = Array.isArray(options?.slots) ? options.slots : []
@@ -565,7 +669,7 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
       }
       const located = await readJson<{ slots: Record<string, SlotPlacement> }>(await fetch(api(projectName, '/history/passage-boxes'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slots: found.map(({ slot_id, file, line, readable, target }) => ({ slot_id, file, line, readable, ...(target ? { target } : {}) })) }),
+        body: JSON.stringify({ slots: found.map(({ slot_id, file, line, readable, target }) => ({ slot_id, file, line, readable: plainType(readable), ...(target ? { target } : {}) })) }),
       }), 'Finding the passages on the page')
       if (mine === generation.current) {
         const incoming = located?.slots ?? {}
@@ -643,6 +747,10 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
       setOpenId(slot.slot_id)
       setHeld(slot)
       setNavFocusId(slot.slot_id)
+      void navigateEditorFromColumn(
+        { surface: 'side-column', projectName, file: slot.file, line: slot.line },
+        { explicit: false },
+      )
     }
   }
   const openRequestedSlot = useCallback((slotId: string) => {
@@ -844,7 +952,11 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     const targetX = vp.w > colWidth * 1.5 ? left - RAIL_GAP : left + colWidth / 2
     recordPlaceDeparture(editor)
     beginJump(editor).centerOnPoint({ x: targetX, y: targetY })
-  }, [editor])
+    void navigateEditorFromColumn(
+      { surface: 'side-column', projectName, file: slot.file, line: slot.line },
+      { explicit: false },
+    )
+  }, [editor, projectName])
 
   const stepToSlot = useCallback((delta: -1 | 0 | 1) => {
     const list = navRowsRef.current
@@ -899,10 +1011,15 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   }, [active, navCount, navDisplayIndex, pendingCount, totalCount, stepToSlot])
   useEffect(() => () => navChangeRef.current?.(null), [])
 
-  // The exact span on the paper while a place is focused.
+  // The exact span on the paper while a place is focused (or passively matched by the settled editor cursor when Follow ↳ is on).
   const [hoverId, setHoverId] = useState<string | null>(null)
+  const syncVersion = useSyncExternalStore(subscribeColumnEditorSync, getColumnEditorSyncVersion, getColumnEditorSyncVersion)
+  const editorLinkedSlotId = useMemo(() => {
+    void syncVersion
+    return active ? activeEditorLinkedEditsSlotId(projectName, slots) : null
+  }, [active, projectName, slots, syncVersion])
   const highlight = useMemo(() => new SlotHighlight(editor, column.id), [editor, column.id])
-  const focusedId = active ? (openId ?? navFocusId ?? hoverId) : null
+  const focusedId = active ? (openId ?? navFocusId ?? hoverId ?? editorLinkedSlotId) : null
   const focusedRects = focusedId ? places.get(focusedId)?.rects : undefined
   useEffect(() => {
     if (active && focusedRects?.length) highlight.show(focusedRects, wholeDocDiffVisible)
@@ -939,8 +1056,8 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   }
   const slotViews = ordered.map(({ slot, top }) => (
     <div
-      key={slot.slot_id} data-slot-id={slot.slot_id} ref={rowRef(slot.slot_id)}
-      className="edits-col__place" style={{ top, visibility: settled ? undefined : 'hidden' }} {...own}
+      key={slot.slot_id} data-slot-id={slot.slot_id} data-editor-linked={editorLinkedSlotId === slot.slot_id ? 'true' : undefined} ref={rowRef(slot.slot_id)}
+      className={`edits-col__place${editorLinkedSlotId === slot.slot_id ? ' edits-col__place--editor-linked' : ''}`} style={{ top, visibility: settled ? undefined : 'hidden' }} {...own}
     >{slotView(slot)}</div>
   ))
   const lastRow = ordered.at(-1)

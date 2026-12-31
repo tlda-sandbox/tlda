@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os'
 
 import { ClassroomStore } from './classroom-store.mjs'
 import { createClassroomRouter } from '../routes/classroom-api.mjs'
+import { classroomPasskeyDeployment } from './classroom-reader-session.mjs'
+import { validateServerConfigTopLevel } from '../../shared/daemon-config-schema.mjs'
 import {
   base64urlEncode,
   decodeCborStrict,
@@ -425,4 +427,88 @@ test('end-to-end Classroom passkey API: student & instructor enroll, sign-in, re
   }
   const capRes = await post('/courses/qtm285/passkeys/register/options', {}, { 'x-tlda-student-token': aliceToken })
   assert.equal(capRes.status, 409)
+})
+
+test('one person signs up for the same course on the test site and then the real one, and both passkeys keep working', async (t) => {
+  const origin = 'https://reader.example.github.io'
+  const rpId = 'reader.example.github.io'
+  const site = async (deployment) => {
+    const dir = mkdtempSync(join(tmpdir(), 'classroom-webauthn-site-'))
+    const store = new ClassroomStore(join(dir, 'classroom.db'))
+    store.upsertCourse({ id: 'econ101', title: 'Econ 101', preferredName: 'Instructor' })
+    const token = crypto.randomBytes(32).toString('hex')
+    store.registerStudent({ courseId: 'econ101', preferredName: 'Alice', universityLogin: 'alice', enrollmentToken: token })
+    const app = express()
+    app.locals.classroomReaderUrls = [`${origin}/course/`]
+    app.locals.classroomPasskeyDeployment = deployment
+    app.use(express.json())
+    app.use('/api/classroom', createClassroomRouter({
+      store, submissionFiles: { read: async () => Buffer.alloc(0) }, projectDir: () => dir, sourceDir: () => dir,
+    }))
+    const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
+    t.after(async () => {
+      await new Promise(resolve => server.close(resolve))
+      store.close()
+      rmSync(dir, { recursive: true, force: true })
+    })
+    return async (path, body = {}, headers = {}) => {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/classroom/courses/econ101/passkeys${path}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, 'x-tlda-student-token': token, ...headers }, body: JSON.stringify(body),
+      })
+      return { status: res.status, body: await res.json() }
+    }
+  }
+  // What a browser does: one passkey per RP ID and user handle, the newest wins.
+  const authenticator = new Map()
+  const signUp = async (post) => {
+    const { body: options } = await post('/register/options')
+    const key = makeAuthenticatorKey(-7), credentialId = crypto.randomBytes(32)
+    const saved = await post('/register/verify', { challenge: options.challenge,
+      credential: buildRegistrationPayload({ key, credentialId, challenge: options.challenge, origin, rpId: options.rp.id }) })
+    assert.equal(saved.status, 201)
+    authenticator.set(`${options.rp.id} ${options.user.id}`, { key, credentialId, userHandle: options.user.id })
+  }
+  // The person picks whichever saved passkey this site accepts.
+  const canSignIn = async (post) => {
+    for (const held of authenticator.values()) {
+      const { body: options } = await post('/authenticate/options')
+      const result = await post('/authenticate/verify', { challenge: options.challenge,
+        credential: buildAssertionPayload({ ...held, challenge: options.challenge, origin, rpId, signCount: 0 }) })
+      if (result.status === 200) return true
+    }
+    return false
+  }
+
+  const testSite = await site('course-test'), realSite = await site('course')
+  await signUp(testSite)
+  await signUp(realSite)
+  assert.equal(await canSignIn(testSite), true, 'the test site still accepts its passkey')
+  assert.equal(await canSignIn(realSite), true, 'the real site accepts its passkey')
+})
+
+test('a passkey saved before the deployment was named still signs in, and the handle without a name is unchanged', () => {
+  const person = { courseId: 'econ101', principalType: 'student', principalId: 'econ101:alice' }
+  const before = base64urlEncode(crypto.createHash('sha256').update('tlda-classroom-webauthn-user:v1\0econ101\0student\0econ101:alice').digest())
+  assert.equal(deterministicUserHandle(person), before)
+  assert.notEqual(deterministicUserHandle({ ...person, deployment: 'course' }), before)
+  const origin = 'https://course.example.edu', rpId = 'course.example.edu', challenge = base64urlEncode(crypto.randomBytes(32))
+  const key = makeAuthenticatorKey(-7), credentialId = crypto.randomBytes(32)
+  const stored = verifyRegistrationResponse({ credential: buildRegistrationPayload({ key, credentialId, challenge, origin, rpId }),
+    expectedChallenge: challenge, expectedOrigin: origin, expectedRpId: rpId })
+  assert.doesNotThrow(() => verifyAuthenticationResponse({
+    credential: buildAssertionPayload({ key, credentialId, challenge, origin, rpId, userHandle: before }),
+    storedPasskey: { ...stored, userHandle: before }, expectedChallenge: challenge, expectedOrigin: origin, expectedRpId: rpId,
+  }))
+})
+
+test('the deployment name is validated, and leaving it out on a course site says what can go wrong', () => {
+  assert.equal(classroomPasskeyDeployment('course'), 'course')
+  assert.throws(() => classroomPasskeyDeployment('Course Site'), /lowercase/)
+  assert.throws(() => validateServerConfigTopLevel({ classroomPasskeyDeployment: '' }), /classroomPasskeyDeployment/)
+  assert.doesNotThrow(() => validateServerConfigTopLevel({ classroomPasskeyDeployment: 'course' }))
+  const said = []
+  assert.equal(classroomPasskeyDeployment(undefined, ['https://reader.example/course/'], line => said.push(line)), null)
+  assert.match(said[0], /classroomPasskeyDeployment.*reader\.example/)
+  assert.equal(classroomPasskeyDeployment(undefined, [], line => said.push(line)), null)
+  assert.equal(said.length, 1)
 })

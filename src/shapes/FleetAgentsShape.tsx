@@ -30,7 +30,7 @@ const agentId = (agent: { id: string }) => String(agent.id)
 import { daemonCapabilityFor } from '../fleet/daemon-capabilities.mjs'
 import { Virtuoso } from 'react-virtuoso'
 import { useFleetAgents, useFleetAgentTotals, useFleetTasks, useFleetProjectChoices, useFleetMintProjects, useFleetBookCollections, useFleetIdentity, resolveFleetAgentLabelIds, fleetEphemeral, fleetDurable, hibernateSession, spawnAgent, loadNextAgentsPage, loadAwakeFleetAgents } from '../fleet-data-adapter'
-import { useFleetChatAgents, useFleetConnection } from '../fleet-data-adapter'
+import { useFleetChatAgents } from '../fleet-data-adapter'
 import { clickColumn, fleetAgentProject, normalizeAgentsView, shouldPageMoreAgentRows, type AgentPanelSort, type AgentPanelView } from './fleet-agent-panel-order'
 import { bookPickerRows, currentProjectFirst } from '../../shared/project-picker.mjs'
 import { dropPillOnTarget, focusExistingAgentChat } from './FleetPillShape'
@@ -48,7 +48,7 @@ import { cancelWMDrop, finishWMDrop, updateWMDrop } from '../wm/drop-targets'
 import { useAvailableSpawnModels } from '../fleet/useAvailableSpawnModels'
 import { useConnectedDaemons } from '../fleet/useConnectedDaemons'
 import { ProjectContext } from '../PanelContext'
-import { activeMintToken, applyMintCandidate, focusMintOption, mintCandidateDisplayLabel, mintMachineDisplayNames, mintOptionCandidates, mintOptionLabels, mintOptionSpecs, moveToMintField, parseMintInput, resolveMintMachineKey, splitMintOptions } from '../fleet/mint-input'
+import { activeMintToken, applyMintCandidate, CLOUD_MACHINE, NO_PROJECT, focusMintOption, mintCandidateDisplayLabel, mintMachineDisplayNames, mintOptionCandidates, mintOptionLabels, mintOptionSpecs, moveToMintField, parseMintInput, resolveMintMachineKey, splitMintOptions } from '../fleet/mint-input'
 import { getPref, setPref, subscribePref } from '../preferences'
 import { readabilityStyleVars } from '../readabilityProfile'
 import {
@@ -64,12 +64,8 @@ import {
 } from './FleetAgentDirectoryRow'
 import { type SpawnModelCatalogEntry, familyPlacementLeads, fleetAgentModelLabel, fleetAgentModelCatalogOrder, fleetAgentVisibleName, fleetTableDeadRowToAgent, orderFleetAgentDirectory, placedActivityCell, projectFleetAgentDirectoryContext } from './FleetAgentDirectoryModel'
 import { FleetAgentHoverHost, useFleetAgentHoverActions } from './FleetAgentHoverCard'
-import { getFleetHttpBase, getSpawnMailbox, ensureFleetAgentsHeld, launchAgyCloud } from '../fleet/fleet-data.mjs'
-import {
-  AGY_CLOUD_CHOICE, AGY_CLOUD_TOKEN, DEFAULT_AGY_CLOUD_MODEL, cloudMailboxReadError, cloudMint, cloudMintOutcome,
-  cloudModels, cloudOffer, cloudReceipt, type CloudLaunch, type CloudOffer, type CloudSelection,
-} from '../fleet/agy-cloud-mint'
-import { confirmedMintAgent, mintOutcome, type MintOutcome } from '../fleet/mint-outcome'
+import { getSpawnMailbox, ensureFleetAgentsHeld, launchCloudAgent } from '../fleet/fleet-data.mjs'
+import { confirmedMintAgent, cloudReceipt, mintOutcome, type MintOutcome } from '../fleet/mint-outcome'
 import { AgentPanelFilterPicker, AgentFilterGlyph, MintGlyph, type AgentFilterField } from './AgentPanelFilterPicker'
 import { EMPTY_AGENT_PANEL_FILTER, agentPanelFilterSummary, awakeCountLabel, initialAgentPanelFilter, isProjectOnlyFilter, type AgentPanelFilter } from './agent-panel-filter'
 import { useAgentPanelFilter } from './useAgentPanelFilter'
@@ -152,7 +148,6 @@ function getStagedTabCompletion(input: string, projects: string[], catName: stri
 }
 
 const SEG_LABELS = ['project', 'name', 'model', 'option']
-type MintCandidate = string | typeof AGY_CLOUD_CHOICE
 
 // Candidate list for the token the cursor is currently in.
 // Shows primary models when untyped (hiding pinned/aliased version entries
@@ -223,7 +218,6 @@ interface OptimisticAgent extends MintOutcome {
   force?: boolean      // minted onto an exhausted seat with "Mint anyway"
   machine?: string     // the connected daemon chosen in the panel; absent, the usual route
   seat?: string        // the Claude account chosen in the panel; absent, the daemon's choice
-  cloud?: CloudLaunch
   startedAt: number    // Date.now() at submit
 }
 
@@ -847,36 +841,26 @@ function FleetAgentsInner({ shape }: { shape: any }) {
 
   // Optimistic spawn cards — transient per-device state, not shared.
   const { id: userId } = useFleetIdentity()
-  const connected = useFleetConnection()
   const [optimisticAgents, setOptimisticAgents] = useState<OptimisticAgent[]>([])
   const [spawnNotice, setSpawnNotice] = useState('')
   const pendingMints = JSON.stringify(optimisticAgents
-    .filter(opt => opt.status === 'spawning' && opt.mailboxId &&
-      (!opt.cloud || (connected && opt.cloud.humanId === userId)))
-    .map(opt => [opt.optimisticId, opt.mailboxId, opt.cloud?.request.machine.account, opt.agentId]))
+    .filter(opt => opt.status === 'spawning' && opt.mailboxId)
+    .map(opt => [opt.optimisticId, opt.mailboxId]))
   useEffect(() => {
-    const pending: [string, string, string | null, string][] = JSON.parse(pendingMints)
+    const pending: [string, string][] = JSON.parse(pendingMints)
     if (!pending.length) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
-      await Promise.all(pending.map(async ([optimisticId, mailboxId, account, agentId]) => {
+      await Promise.all(pending.map(async ([optimisticId, mailboxId]) => {
         try {
-          const reply = await getSpawnMailbox(mailboxId, account ? userId : null)
-          const result = account ? cloudMintOutcome(reply, { account, agentId, mailboxId }) : mintOutcome(reply)
-          if (cancelled) return
-          if (result.status === 'spawning') {
-            if (account) setOptimisticAgents(rows => rows.some(row => row.optimisticId === optimisticId && row.errorMessage)
-              ? rows.map(row => row.optimisticId === optimisticId ? { ...row, errorMessage: undefined } : row) : rows)
-            return
-          }
-          if (!account && result.status === 'error') setSpawnError(result.errorMessage || 'Mint failed before the agent joined.')
+          const result = mintOutcome(await getSpawnMailbox(mailboxId))
+          if (cancelled || result.status === 'spawning') return
+          if (result.status === 'error') setSpawnError(result.errorMessage || 'Mint failed before the agent joined.')
           setOptimisticAgents(rows => rows.map(row => row.optimisticId === optimisticId ? { ...row, ...result } : row))
         } catch (error: any) {
           if (cancelled) return
-          const update = account
-            ? cloudMailboxReadError(error)
-            : { errorMessage: `Awaiting launch confirmation: ${error?.message || error}` }
+          const update = { errorMessage: `Awaiting launch confirmation: ${error?.message || error}` }
           setOptimisticAgents(rows => rows.map(row => row.optimisticId === optimisticId ? { ...row, ...update } : row))
         }
       }))
@@ -887,24 +871,25 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   }, [pendingMints, userId])
 
   const requestMint = useCallback((opt: OptimisticAgent) => {
-    const launch = opt.cloud
-      ? launchAgyCloud(opt.cloud.humanId, opt.cloud.request)
+    const launch = opt.machine === CLOUD_MACHINE
+      ? launchCloudAgent(userId, { name: opt.name, model: opt.model || undefined, effort: opt.effort, seat: opt.seat, project: opt.project })
       : spawnAgent(opt.model || undefined, opt.project, opt.name, opt.modelOptions || {}, { force: opt.force === true, machine: opt.machine || null, claudeCenter: opt.seat || null })
     launch
       .then((result: any) => {
-        const outcome = opt.cloud ? cloudMintOutcome(result, opt.cloud) : mintOutcome(result)
-        if (!opt.cloud && outcome.status === 'error') setSpawnError(outcome.errorMessage || 'Mint failed before the agent joined.')
+        const outcome = mintOutcome(result)
+        if (outcome.status === 'error') setSpawnError(outcome.errorMessage || 'Mint failed before the agent joined.')
         setOptimisticAgents(rows => rows.map(row => row.optimisticId === opt.optimisticId
           ? { ...row, ...outcome } : row))
       })
       .catch((error: any) => {
-        const unconfirmed = opt.cloud && !error?.fleetServerRejected
-        const message = (unconfirmed ? 'AGY Cloud launch not confirmed. ' : '') + String(error?.message || error || 'Mint failed')
-        if (!opt.cloud) setSpawnError(message)
+        // One attempt: a cloud launch that may have started is never offered again.
+        const unconfirmed = opt.machine === CLOUD_MACHINE && (!error?.fleetServerRejected || /^(unknown-outcome|registration-incomplete): /.test(error.message))
+        const message = (unconfirmed ? 'Cloud launch not confirmed. ' : '') + String(error?.message || error || 'Mint failed')
+        if (opt.machine !== CLOUD_MACHINE) setSpawnError(message)
         setOptimisticAgents(rows => rows.map(row => row.optimisticId === opt.optimisticId
           ? { ...row, status: unconfirmed ? 'unconfirmed' : 'error', errorMessage: message } : row))
       })
-  }, [])
+  }, [userId])
 
   // Headers own the table's sort; awake/hibernating state never gates rows.
   const [view, setView] = useState<AgentPanelView>(() => normalizeAgentsView(getPref('fleet-agents-view')))
@@ -983,20 +968,6 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   // Spawn input — always visible, fetches projects for autocomplete.
   // Starts empty/ghosted; the ghost shows the currently viewed project.
   const [spawnDoc, setSpawnDoc] = useState('')
-  // Keep the selected machine and handle across revalidation, even if the
-  // endpoint disappears. Only picking a local project returns to local Mint.
-  const [cloud, setCloud] = useState<CloudSelection | null>(null)
-  const [offer, setOffer] = useState<CloudOffer | null>(null)
-  useEffect(() => {
-    setOffer(null)
-    if (!spawnFocused || !userId || !connected) return
-    const controller = new AbortController()
-    fetch(`${getFleetHttpBase()}/api/fleet/agy-cloud`, { signal: controller.signal, cache: 'no-store' })
-      .then(response => response.ok ? response.json() : null)
-      .then(data => { if (!controller.signal.aborted) setOffer(cloudOffer(data)) })
-      .catch(() => {}) // Older servers have no named cloud destination.
-    return () => controller.abort()
-  }, [spawnFocused, userId, connected])
   useEffect(() => {
     const rememberChat = (event: Event) => {
       const target = event.target instanceof Element ? event.target : null
@@ -1050,14 +1021,16 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     () => resolveMintMachineKey(typedMintMachine, connectedDaemons),
     [typedMintMachine, connectedDaemons],
   )
-  const mintMachine = !cloud && resolvedTypedMintMachine && resolvedTypedMintMachine !== usualMintMachine
+  const mintMachine = resolvedTypedMintMachine && resolvedTypedMintMachine !== usualMintMachine
     ? resolvedTypedMintMachine
     : null
+  // A cloud box holds only the tlda code, so a project there is an optional label.
+  const onCloud = mintMachine === CLOUD_MACHINE
   const { projects: projectChoices, loading: mintProjectsFetching, error: mintProjectsError, refresh: refreshMintProjects } = useFleetMintProjects(userId, mintMachine)
   // Waiting only when there is nothing to choose from yet: a background
   // refetch keeps the list it has and leaves Mint usable.
   const mintProjectsLoading = mintProjectsFetching && !projectChoices.length
-  const rawProjectList = useMemo(() => projectChoices.map(project => project.name), [projectChoices])
+  const rawProjectList = useMemo(() => [...(onCloud ? [NO_PROJECT] : []), ...projectChoices.map(project => project.name)], [projectChoices, onCloud])
   const projectParents = useMemo(() => Object.fromEntries(projectChoices.map(project => [project.name, project.pickerParent])), [projectChoices])
   const bookCollections = useFleetBookCollections()
   const projectList = useMemo(
@@ -1066,9 +1039,9 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   )
   const projectContextKey = useMemo(() => allProjectChoices.map(project => project.name).join('\0'), [allProjectChoices])
   const projectContextNames = useMemo(() => projectContextKey ? projectContextKey.split('\0') : [], [projectContextKey])
-  const defaultMintProject = cloud ? AGY_CLOUD_TOKEN : projectList.includes(currentDoc) ? currentDoc : ''
+  const defaultMintProject = projectList.includes(currentDoc) ? currentDoc : onCloud ? NO_PROJECT : ''
   const parsedSpawn = useMemo(() => parseMintInput(spawnDoc), [spawnDoc])
-  const spawnAvailabilityProject = cloud ? currentDoc : parsedSpawn.project || currentDoc
+  const spawnAvailabilityProject = parsedSpawn.project || currentDoc
   const spawnModelInfo = useAvailableSpawnModels(userId, { project: spawnAvailabilityProject, machine: mintMachine })
   useEffect(() => {
     if (!mintMachine && !spawnModelInfo.loading) setUsualMintMachine(spawnModelInfo.daemonKey)
@@ -1076,29 +1049,28 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   const shownMintMachine = mintMachine || usualMintMachine
   // Someone new has no usual machine, so with several connected the server
   // cannot list projects until they pick one.
-  const mintListError = mintProjectsError && !cloud && !shownMintMachine && connectedDaemons.length > 1
+  const mintListError = mintProjectsError && !shownMintMachine && connectedDaemons.length > 1
     ? `Choose a machine first: ${[...mintMachineDisplayNames(connectedDaemons).values()].join(' or ')}`
     : mintProjectsError
   const agentHover = useFleetAgentHoverActions()
   useEffect(() => {
     agentHover.setSpawnModels(spawnModelInfo.models, projectContextNames)
   }, [agentHover, spawnModelInfo.models, projectContextNames])
-  const spawnModels = cloud ? cloudModels : spawnModelInfo.aliases
+  const spawnModels = spawnModelInfo.aliases
   const primarySpawnModels = useMemo(() => {
-    if (cloud) return cloudModels
     const primary = spawnModelInfo.models.filter(model => !model.pinned && !model.aliasedBy).map(model => model.alias)
     return primary.length ? primary : spawnModels
-  }, [cloud, spawnModelInfo.models, spawnModels])
+  }, [spawnModelInfo.models, spawnModels])
   const modelByAlias = useMemo(
     () => new Map(spawnModelInfo.models.map(model => [model.alias, model])),
     [spawnModelInfo.models],
   )
-  const defaultSpawnModel = cloud ? DEFAULT_AGY_CLOUD_MODEL : spawnModelInfo.defaultAlias
+  const defaultSpawnModel = spawnModelInfo.defaultAlias
   const [catName] = useState(() => CAT_NAMES[Math.floor(Math.random() * CAT_NAMES.length)])
   const spawnInputRef = useRef<HTMLInputElement>(null)
   const fieldSelectorRef = useRef<HTMLSpanElement>(null)
   // A refreshed list must never put another destination under the Enter key.
-  const [dropdownChoice, setDropdownChoice] = useState<MintCandidate>()
+  const [dropdownChoice, setDropdownChoice] = useState<string>()
   const [dropdownDismissed, setDropdownDismissed] = useState(false)
   const closeFieldSelector = useCallback(() => {
     setFieldOpen(false)
@@ -1131,24 +1103,19 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   )
   const selectedModelKind = spawnModelInfo.models.find(model => model.alias === (parsedSpawn.model || defaultSpawnModel))?.kind || null
   // Machine, the model's own options, seat: every option the mint offers, in row order.
-  const cloudAccounts = cloud && cloud.machine === offer?.machine && userId === cloud.humanId ? offer.accounts : undefined
-  const mintOptions = useMemo<SpawnOptionSpecs>(() => cloud ? {
-    account: { default: cloud.account, values: Object.fromEntries((cloudAccounts || []).map(account => [account.name, {}])) },
-  } : mintOptionSpecs({
+  const seatAccounts = selectedModelKind === 'claude' ? spawnModelInfo.claudeAccounts
+    : onCloud && selectedModelKind === 'agy' ? spawnModelInfo.geminiAccounts.filter(account => account.ok) : []
+  const mintOptions = useMemo<SpawnOptionSpecs>(() => mintOptionSpecs({
     modelOptions: activeOptionSpecs,
     machines: connectedDaemons,
     defaultMachine: shownMintMachine,
-    accounts: selectedModelKind === 'claude' ? spawnModelInfo.claudeAccounts.map(account => account.name) : [],
-    defaultAccount: spawnModelInfo.defaultClaudeAccount,
-  }), [cloud, cloudAccounts, activeOptionSpecs, connectedDaemons, shownMintMachine, selectedModelKind, spawnModelInfo.claudeAccounts, spawnModelInfo.defaultClaudeAccount])
+    accounts: seatAccounts.map(account => account.name),
+    defaultAccount: selectedModelKind === 'agy' ? spawnModelInfo.defaultGeminiAccount : spawnModelInfo.defaultClaudeAccount,
+  }), [activeOptionSpecs, connectedDaemons, shownMintMachine, seatAccounts.map(account => account.name).join('\0'), selectedModelKind, spawnModelInfo.defaultGeminiAccount, spawnModelInfo.defaultClaudeAccount])
   const mintLabels = useMemo(() => mintOptionLabels(mintOptions, parsedSpawn.options || {}), [mintOptions, parsedSpawn.options])
   const { pos: segPos, candidates: rawCandidates } = useMemo(() => {
-    const result = getSegmentCandidates(spawnDoc, projectList, spawnModels, mintOptions, primarySpawnModels)
-    // Choosing the account first fills the default model. Reopening the model
-    // field should still offer every effort without erasing the current one.
-    if (cloud && result.pos === 3 && cloudModels.includes(result.prefix)) result.candidates = cloudModels
-    return result
-  }, [cloud, spawnDoc, projectList, spawnModels, mintOptions, primarySpawnModels])
+    return getSegmentCandidates(spawnDoc, projectList, spawnModels, mintOptions, primarySpawnModels)
+  }, [spawnDoc, projectList, spawnModels, mintOptions, primarySpawnModels])
   const activeOptionPrefix = segPos === 4 ? activeMintToken(spawnDoc).prefix : ''
   const activeOptionKey = segPos === 4 ? (activeOptionPrefix.split(':')[0] || null) : null
   const accountUsage = (name: string) => spawnModelInfo.claudeAccounts.find(account => account.name === name)?.usage
@@ -1166,7 +1133,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   // exhausted seat needs "Mint anyway", a low one says so, an unread one is silent.
   const chosenSeat = splitMintOptions(parsedSpawn.options || {}).seat
   const seatIsDeclared = Boolean(chosenSeat && mintOptions.seat?.values?.[chosenSeat])
-  const selectedSeatVerdict = cloud ? null : seatIsDeclared
+  const selectedSeatVerdict = seatIsDeclared
     ? seatMintVerdict(accountUsage(chosenSeat!), { label: `seat ${chosenSeat}'s` })
     : selectedSpawnModel
     ? seatMintVerdict(spawnModelInfo.models.find(model => model.alias === selectedSpawnModel)?.usage, {
@@ -1176,31 +1143,26 @@ function FleetAgentsInner({ shape }: { shape: any }) {
           : `${selectedSpawnModel}'s`,
       })
     : null
-  const showCloud = segPos === 1 && offer && userId && ('agy cloud'.startsWith(spawnDoc.trim().toLowerCase()) || spawnDoc === AGY_CLOUD_TOKEN)
-  const unavailableAccount = (candidate: string) => cloudAccounts?.find(account =>
-    !account.available && account.name === candidate.replace(/^account:/, ''))
-  const segCandidates: MintCandidate[] = segPos === 1
+  const segCandidates = segPos === 1
     ? projectCandidateRows.filter(row => rawCandidates.includes(row.project)).map(row => row.project)
-    : cloud && segPos === 4 ? rawCandidates.filter(candidate => !unavailableAccount(candidate)) : rawCandidates
-  if (showCloud) segCandidates.unshift(AGY_CLOUD_CHOICE)
-  const selectedMintProject = cloud ? AGY_CLOUD_CHOICE : parsedSpawn.project || defaultMintProject
+    : rawCandidates
+  const selectedMintProject = parsedSpawn.project || defaultMintProject
   const dropdownIdx = dropdownChoice === undefined ? -1 : segCandidates.indexOf(dropdownChoice)
   const highlightedCandidate = dropdownChoice ?? (segPos === 1 ? selectedMintProject : undefined)
   const projectInvalid = useMemo(
-    () => projectUnresolvable(spawnDoc, projectList, currentDoc),
-    [spawnDoc, projectList, currentDoc],
+    () => projectUnresolvable(spawnDoc, projectList, onCloud ? defaultMintProject : currentDoc),
+    [spawnDoc, projectList, currentDoc, onCloud, defaultMintProject],
   )
   // spawnError holds a real spawn FAILURE (set in submitSpawn's catch), shown
   // briefly in the tooltip. Name-collision pre-checking is intentionally not
   // done here — friendly-name uniqueness is a separate concern handled server-side.
   const [spawnError, setSpawnError] = useState('')
+  const cloudOptions = onCloud ? Object.keys(parsedSpawn.options || {}).filter(key => !mintOptions[key]) : []
   const spawnValidationError = projectInvalid
     ? projectProblem(spawnDoc, currentDoc)
-    : ''
-  const cloudDraft = cloudMint(spawnDoc, cloud, offer, userId)
-  const spawnInvalid = cloudDraft ? !!cloudDraft.error : projectInvalid || !!spawnError || mintProjectsLoading || !!mintProjectsError || !projectList.length
-  const spawnTooltip = cloudDraft ? cloudDraft.error || 'Mint in the AGY Cloud workspace' :
-    spawnError || mintListError || spawnValidationError || (mintProjectsLoading ? 'Loading mint projects' : !projectList.length ? 'No active projects bound on the mint machine' : 'Mint agent')
+    : cloudOptions.length ? `${selectedSpawnModel} in the cloud takes no ${cloudOptions.join(' or ')}` : ''
+  const spawnInvalid = projectInvalid || !!spawnValidationError || !!spawnError || mintProjectsLoading || !!mintProjectsError || !projectList.length
+  const spawnTooltip = spawnError || mintListError || spawnValidationError || (mintProjectsLoading ? 'Loading mint projects' : !projectList.length ? 'No active projects bound on the mint machine' : 'Mint agent')
   const submitSpawn = useCallback((opts?: { force?: boolean }) => {
     const force = opts?.force === true
     if (selectedSeatVerdict?.refuse && !force) {
@@ -1208,8 +1170,8 @@ function FleetAgentsInner({ shape }: { shape: any }) {
       spawnInputRef.current?.focus()
       return
     }
-    if (cloudDraft && !cloudDraft.launch) return
-    if (!cloudDraft && !canSubmitSpawn(spawnDoc, projectList, currentDoc)) {
+    if (onCloud && cloudOptions.length) return
+    if (!canSubmitSpawn(spawnDoc, projectList, onCloud ? defaultMintProject : currentDoc)) {
       setSpawnError(projectProblem(spawnDoc, currentDoc))
       spawnInputRef.current?.focus()
       return
@@ -1222,28 +1184,24 @@ function FleetAgentsInner({ shape }: { shape: any }) {
 
     // Add optimistic card immediately — the real agent will reconcile it away.
     const optimisticId = `opt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-    const launch = cloudDraft?.launch
     const optimistic: OptimisticAgent = {
       optimisticId,
-      model: launch?.request.model || model || defaultSpawnModel,
-      name,
-      ...(launch ? { cloud: launch } : {
-        project: project || currentDoc || undefined,
-        effort: options.effort || undefined,
-        modelOptions: options,
-        ...(force ? { force: true } : {}),
-        ...(mintMachine ? { machine: mintMachine } : {}),
-        ...(seatIsDeclared ? { seat: chosenSeat } : {}),
-      }),
+      model: model || defaultSpawnModel,
+      name: name || (onCloud ? catName : undefined),
+      project: [project || (onCloud ? defaultMintProject : currentDoc)].find(value => value && value !== NO_PROJECT),
+      effort: options.effort || undefined,
+      modelOptions: options,
+      ...(force ? { force: true } : {}),
+      ...(mintMachine ? { machine: mintMachine } : {}),
+      ...(seatIsDeclared ? { seat: chosenSeat } : {}),
       startedAt: Date.now(),
       status: 'spawning',
     }
     setOptimisticAgents(prev => [...prev, optimistic])
 
     requestMint(optimistic)
-    if (launch) { setCloud(null); setSpawnDoc('') }
     closeFieldSelector()
-  }, [cloudDraft, spawnDoc, projectList, currentDoc, parsedSpawn, defaultSpawnModel, requestMint, closeFieldSelector, selectedSeatVerdict, mintMachine, seatIsDeclared, chosenSeat])
+  }, [spawnDoc, projectList, currentDoc, parsedSpawn, defaultSpawnModel, requestMint, closeFieldSelector, selectedSeatVerdict, mintMachine, seatIsDeclared, chosenSeat, onCloud, cloudOptions.length, defaultMintProject, catName])
   const dropdownOpen = spawnFocused && !dropdownDismissed && dropdownChoice !== undefined
   const spawnDefaults = useMemo<[string, string, string]>(() => [
     defaultMintProject,
@@ -1251,35 +1209,21 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     defaultSpawnModel,
   ], [defaultMintProject, catName, defaultSpawnModel])
   const chooseSpawnField = useCallback((pos: number) => {
-    setSpawnDoc(current => cloud && pos === 1 ? ''
-      : cloud && pos === 4 ? focusMintOption(current, 'account', spawnDefaults)
-        : moveToMintField(current, pos, spawnDefaults))
+    setSpawnDoc(current => moveToMintField(current, pos, spawnDefaults))
     setDropdownChoice(undefined)
     setDropdownDismissed(false)
     requestAnimationFrame(() => spawnInputRef.current?.focus())
-  }, [cloud, spawnDefaults])
+  }, [spawnDefaults])
   const editMint = (value: string) => {
-    const account = parseMintInput(value).options.account
-    if (cloud && account !== undefined) setCloud({ ...cloud, account })
     setSpawnDoc(value)
     setSpawnError('')
     setSpawnNotice('')
     setDropdownChoice(undefined)
     setDropdownDismissed(false)
   }
-  const acceptCandidate = (candidate: MintCandidate) => {
+  const acceptCandidate = (candidate: string) => {
     if (!segCandidates.includes(candidate)) return
-    if (candidate === AGY_CLOUD_CHOICE) {
-      if (!offer || !userId) return
-      const account = cloud?.humanId === userId ? cloud.account : offer.defaultAccount
-      setCloud({ machine: offer.machine, account, humanId: userId })
-      editMint(AGY_CLOUD_TOKEN + ' ')
-    } else if (cloud && segPos === 1) {
-      setCloud(null)
-      editMint(candidate)
-    } else {
-      editMint(applyMintCandidate(spawnDoc, candidate))
-    }
+    editMint(applyMintCandidate(spawnDoc, candidate))
     setDropdownDismissed(true)
     spawnInputRef.current?.focus()
   }
@@ -1297,7 +1241,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     let notice = ''
     let changed = false
     const remaining = optimisticAgents.filter(opt => {
-      const matchingNewAgent = matchingAgentForOptimistic(opt, opt.cloud ? childFolding.visibleAgents : agents)
+      const matchingNewAgent = matchingAgentForOptimistic(opt, opt.machine === CLOUD_MACHINE ? childFolding.visibleAgents : agents)
       if (matchingNewAgent) {
         if (opt.name && matchingNewAgent.friendly_name && matchingNewAgent.friendly_name !== opt.name) {
           notice = `"${opt.name}" was taken; minted "${matchingNewAgent.friendly_name}"`
@@ -1314,7 +1258,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
 
   const rowItems = useMemo<AgentListItem[]>(() => {
     const unfoldedAgentIds = new Set<string>()
-    const unfoldingItems = (filteredRoster.active ? [] : optimisticAgents.filter(opt => !opt.cloud)).map((opt): AgentListItem => {
+    const unfoldingItems = (filteredRoster.active ? [] : optimisticAgents.filter(opt => opt.machine !== CLOUD_MACHINE)).map((opt): AgentListItem => {
       if (opt.agentId && opt.status !== 'unconfirmed') unfoldedAgentIds.add(opt.agentId)
       const agent = matchingAgentForOptimistic(opt, agents)
       if (!agent) return { type: 'optimistic', opt }
@@ -1451,7 +1395,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
 
         <div ref={footerRef} className="fleet-agents-footer" onPointerDown={stopEventPropagation} onTouchStart={stopEventPropagation} onTouchEnd={stopEventPropagation}>
           {optimisticAgents.map(opt => {
-            const receipt = cloudReceipt(opt, userId, childFolding.visibleAgents)
+            const receipt = cloudReceipt(opt, childFolding.visibleAgents)
             if (!receipt) return null
             return (
               <div key={opt.optimisticId} className="fleet-agents-applied-filter" role={opt.status === 'error' ? 'alert' : 'status'}>
@@ -1514,19 +1458,11 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                     onMouseDown={e => e.preventDefault()} onClick={() => submitSpawn()}>Mint agent ↵</button>
                 </div>
                 <div className="fleet-agents-mint-choices" aria-label={`${SEG_LABELS[segPos - 1] || 'field'} choices`}>
-                  {/* Keep this target above the changing checkout rows, including their loading and error states. */}
-                  {showCloud && (
-                    <button type="button" className={'fleet-agents-mint-choice' + (highlightedCandidate === AGY_CLOUD_CHOICE ? ' is-active' : '')}
-                      style={{ flexBasis: '100%' }} aria-pressed={!!cloud} title="Provider workspace without a local checkout"
-                      onMouseEnter={() => setDropdownChoice(AGY_CLOUD_CHOICE)}
-                      onMouseDown={e => { e.preventDefault(); acceptCandidate(AGY_CLOUD_CHOICE) }}
-                    >AGY Cloud</button>
-                  )}
                   {segPos === 1 && (mintProjectsLoading || mintProjectsError) ? (
                     <span className="fleet-agents-mint-empty">{mintListError || 'Loading mint projects…'}</span>
-                  ) : !cloud && spawnModelInfo.loading && segPos === 3 ? (
+                  ) : spawnModelInfo.loading && segPos === 3 ? (
                     <span className="fleet-agents-mint-empty">asking daemon…</span>
-                  ) : !cloud && spawnModelInfo.error && segPos === 3 ? (
+                  ) : spawnModelInfo.error && segPos === 3 ? (
                     <span className="fleet-agents-mint-empty">models unavailable</span>
                   ) : segCandidates.length || rawCandidates.length ? (segPos === 1 ? projectCandidateRows : rawCandidates.map(project => ({ project, depth: 0 }))).map(({ project: candidate, depth }) => (
                     <button
@@ -1544,13 +1480,11 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                       return label.isUnfoldedValue
                         ? <span className="fleet-agents-mint-option-value">{label.text}</span>
                         : label.text
-                    })()}{segPos === 4 && unavailableAccount(candidate) && (
-                      <span className="fleet-agents-mint-seat"> · {unavailableAccount(candidate)?.reason || 'Account unavailable'}</span>
-                    )}{!cloud && segPos === 3 && modelByAlias.get(candidate)?.aliasOf && (
+                    })()}{segPos === 3 && modelByAlias.get(candidate)?.aliasOf && (
                       <span className="fleet-agents-mint-seat" title={modelByAlias.get(candidate)?.id || undefined}> → {modelByAlias.get(candidate)!.aliasOf}</span>
-                    )}{!cloud && segPos === 4 && (activeOptionKey === 'seat' || candidate.startsWith('seat:')) && seatUsageSummary(accountUsage(candidate.replace(/^seat:/, ''))) && (
+                    )}{segPos === 4 && (activeOptionKey === 'seat' || candidate.startsWith('seat:')) && seatUsageSummary(accountUsage(candidate.replace(/^seat:/, ''))) && (
                       <span className="fleet-agents-mint-seat"> · {seatUsageSummary(accountUsage(candidate.replace(/^seat:/, '')))!.text}</span>
-                    )}{!cloud && segPos === 3 && seatLine(candidate) && (
+                    )}{segPos === 3 && seatLine(candidate) && (
                       <span className={'fleet-agents-mint-seat' + (seatLine(candidate)!.exhausted ? ' is-exhausted' : '')}
                         title={seatLine(candidate)!.detail}> · {seatLine(candidate)!.text}</span>
                     )}</button>
@@ -1569,6 +1503,9 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                         onMouseDown={e => { e.preventDefault(); submitSpawn({ force: true }) }}>Mint anyway</button>
                     )}
                   </div>
+                )}
+                {onCloud && !spawnInvalid && !spawnNotice && (
+                  <span className="fleet-agents-spawn-error fleet-agents-spawn-notice" role="status">This agent gets its own box, which starts with only the tlda code.</span>
                 )}
                 {(spawnInvalid || spawnNotice) && (
                   <span id="fleet-agents-spawn-error" className={'fleet-agents-spawn-error' + (!spawnInvalid ? ' fleet-agents-spawn-notice' : '')} role={spawnInvalid ? 'alert' : 'status'}>
@@ -1764,7 +1701,7 @@ function OptimisticAgentRow({
         <span className="fleet-agents-col-seen">now</span>
         <span className="fleet-agents-col-task" style={{ opacity: isError || unconfirmed ? 1 : 0.6 }} title={opt.errorMessage} role={isError ? 'alert' : undefined}>
           {(isError || unconfirmed) && (opt.errorMessage || 'Launch not confirmed')}
-          {showActions && isError && !opt.cloud && (
+          {showActions && isError && opt.machine !== CLOUD_MACHINE && (
             <button
               className="fleet-agents-opt-retry"
               onPointerDown={(e) => { stopEventPropagation(e); e.preventDefault() }}

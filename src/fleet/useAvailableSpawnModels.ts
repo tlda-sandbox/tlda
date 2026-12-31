@@ -23,6 +23,9 @@ export type AvailableSpawnModels = {
   // Claude accounts (seats) a launch from the project's lane can bill to.
   claudeAccounts: ClaudeAccountChoice[]
   defaultClaudeAccount: string | null
+  // On the machine "cloud": the Google accounts a Gemini agent can run on.
+  geminiAccounts: Array<{ name: string; ok: boolean; reason: string | null }>
+  defaultGeminiAccount: string | null
   models: Array<{
     alias: string
     id?: string
@@ -49,6 +52,8 @@ export const EMPTY_SPAWN_MODELS: AvailableSpawnModels = {
   aliases: [],
   claudeAccounts: [],
   defaultClaudeAccount: null,
+  geminiAccounts: [],
+  defaultGeminiAccount: null,
   models: [],
   defaultAlias: '',
   machine: null,
@@ -80,6 +85,8 @@ export async function loadAvailableSpawnModels(
     aliases: next.aliases,
     claudeAccounts: next.claudeAccounts || [],
     defaultClaudeAccount: next.defaultClaudeAccount || null,
+    geminiAccounts: next.geminiAccounts || [],
+    defaultGeminiAccount: next.defaultGeminiAccount || null,
     models: next.models,
     defaultAlias: next.defaultAlias,
     machine: next.machine,
@@ -112,6 +119,8 @@ export function useAvailableSpawnModels(
           aliases: next.aliases,
           claudeAccounts: next.claudeAccounts,
           defaultClaudeAccount: next.defaultClaudeAccount,
+          geminiAccounts: next.geminiAccounts,
+          defaultGeminiAccount: next.defaultGeminiAccount,
           models: next.models,
           defaultAlias: next.defaultAlias,
           machine: next.machine,

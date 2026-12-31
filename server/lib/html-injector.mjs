@@ -1947,11 +1947,10 @@ ${PREVIEW_EYE_BRIDGE}
         }
       }
     });
-    // Prevent iframe from capturing wheel/touch scroll events (Safari ignores
-    // pointer-events:none on iframes for scroll gestures).
-    // Forward to parent so TLDraw still scrolls when text-select tool is active.
+    // Only the embedding canvas can take over a gesture. The same HTML
+    // opened in a tab must keep its native wheel and touch scrolling.
     function tldaAllowsInternalScroll(target) {
-      return !!(target && target.closest && target.closest('.tlda-scroll'));
+      return window.parent === window || !!(target && target.closest && target.closest('.tlda-scroll'));
     }
     ${markdownFenceWheelX}
     ${overflowingCodeFence}
@@ -1988,7 +1987,7 @@ ${PREVIEW_EYE_BRIDGE}
     // parent's listener cannot see it, so it is forwarded like the wheel above. The
     // matching mouseup and auxclick are claimed so the browser does not navigate
     // history on them.
-    function tldaIsSideButton(e) { return e.button === 3 || e.button === 4; }
+    function tldaIsSideButton(e) { return window.parent !== window && (e.button === 3 || e.button === 4); }
     document.addEventListener('mousedown', function(e) {
       if (!tldaIsSideButton(e)) return;
       e.preventDefault();
@@ -2270,7 +2269,7 @@ ${PREVIEW_EYE_BRIDGE}
     }
 
     function postDocLinkClick(e, docLink) {
-      if (!docLink || docLink.classList.contains('doc-link-unresolved')) return false;
+      if (window.parent === window || !docLink || docLink.classList.contains('doc-link-unresolved')) return false;
       e.preventDefault();
       var payload = docLinkPayload(docLink);
       payload.type = 'tlda-doc-link-click';
@@ -2515,6 +2514,7 @@ ${PREVIEW_EYE_BRIDGE}
     });
     // Intercept link clicks — route navigation through parent canvas
     document.addEventListener('click', function(e) {
+      if (window.parent === window) return;
       var docLink = e.target.closest && e.target.closest('.doc-link');
       if (postDocLinkClick(e, docLink)) return;
       var a = e.target.closest('a[href]');
@@ -4194,12 +4194,11 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
     // Reveal's own navigation stays on until tlda's navigator claims the deck
     // (see the handshake above). Legacy per-slide iframes are always
     // parent-driven, so they take the unconditional hide they always had.
-    if (!deckMode) {
+    if (legacySlideLock) {
       Reveal.configure({
         keyboard: false,
         controls: false,
-        touch: false,
-        mouseWheel: false,
+        ...(legacySlideLock ? { touch: false, mouseWheel: false } : {}),
         embedded: true,
         progress: false,
         slideNumber: false,
@@ -4207,8 +4206,12 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
         history: false,
         overview: false,
       });
-    } else {
+    } else if (deckMode) {
       setTldaNavActive(tldaNavWanted);
+    } else {
+      // The tlda format turns off swipe for canvas panning. A tab has
+      // no canvas, so Reveal owns navigation here.
+      Reveal.configure({ keyboard: true, controls: true, touch: true });
     }
 
     // Prevent reveal from changing slides (lock to this slide). Embedded
@@ -4258,7 +4261,7 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
       'html:has(> body.reveal-scroll) { overflow: hidden !important; }',
       'body.reveal-viewport.reveal-scroll { overflow-x: hidden !important; overflow-y: auto !important; }',
     );
-    if (!deckMode) styleRules = styleRules.concat(tldaNavHideRules);
+    if (legacySlideLock) styleRules = styleRules.concat(tldaNavHideRules);
     var style = document.createElement('style');
     style.textContent = styleRules.join('\\n');
     document.head.appendChild(style);
@@ -5071,6 +5074,8 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
       }
     }
 
+    // Only a parent canvas can use the pointer, side button and gesture reports.
+    if (window.parent === window) return;
     // Pointer presses stay native; report them so parent chrome can dismiss.
     document.addEventListener('pointerdown', function() {
       if (window.parent !== window) {
@@ -5078,9 +5083,9 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
       }
     }, true);
 
-    // Forward wheel events to parent (TLDraw handles scrolling)
+    // As on an HTML page, only an embedded deck hands gestures to tldraw.
     function tldaSlideAllowsInternalScroll(target) {
-      return !!(target && target.closest && target.closest('.tlda-scroll'));
+      return window.parent === window || !!(target && target.closest && target.closest('.tlda-scroll'));
     }
     document.addEventListener('wheel', function(e) {
       if (tldaSlideAllowsInternalScroll(e.target)) return;
@@ -5200,7 +5205,7 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
 
   var splitXrefBound = false;
   function bindSplitXrefNavigation() {
-    if (splitXrefBound) return;
+    if (window.parent === window || splitXrefBound) return;
     splitXrefBound = true;
     document.addEventListener('click', function(e) {
       var link = e.target.closest && e.target.closest('a.quarto-xref');
@@ -5327,10 +5332,8 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
 const STANDALONE_DECK_LAYOUT_STYLE_ID = 'tlda-standalone-deck-layout'
 
 // A published deck is also opened directly, with no tlda viewer around it, and
-// every injected SCRIPT is gated on `_tldaShape` (see publicationScript) so none
-// of it runs there. That gate is right for behaviour -- ungating it would run
-// the `if (!deckMode)` branch of the slides bridge and switch reveal's own
-// controls, keyboard and touch off on a page that has nothing else to drive it.
+// the viewer's scripts are gated on `_tldaShape` (see publicationScript).
+// That gate is right for behaviour.
 // It is wrong for layout, because the bridge is also where the anti-clipping
 // rules live, so a standalone deck keeps quarto's
 // `.reveal .slide:not(.center){height:100%;overflow-y:auto}` pinning every slide
@@ -5479,8 +5482,9 @@ const STANDALONE_DECK_ADDRESS_SCRIPT = `
 const SLIDES_HEAD_SCRIPT = `
 <script>
 (function() {
-  // This page has a bridge, so it is the viewer's, and the standalone layout
-  // rules above must not reach reveal. Dropped here rather than overridden:
+  if (window.parent === window) return;
+  // The viewer's frames don't need the standalone layout rules or a
+  // previously stored slide position. Drop the rules before Reveal starts:
   // removing the element is the whole of it, where an override would have to
   // restore reveal's own section geometry rule by rule.
   var standaloneLayout = document.getElementById('tlda-standalone-deck-layout');

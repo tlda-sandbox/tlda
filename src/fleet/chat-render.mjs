@@ -108,6 +108,19 @@ function chipifyMarkdownApiFileLinks(html) {
 // chipification of quoted URLs. Plain <code> is selectable and copyable.)
 function linkifyCodeUrls(html) { return html }
 
+/** Who has an unfinished task from whom, for `delegationDirection`. */
+export function delegationPairs(tasks) {
+  return new Set((tasks || []).filter(t => t.status !== 'done').map(t => `${t.delegated_by}>${t.agent}`))
+}
+
+/** Which way the arrow in a message's header points: 'down' to someone the
+ *  sender gave a task, 'up' to someone who gave the sender one, else 'none'. */
+export function delegationDirection(m, pairs) {
+  const recipients = recipientIds(m)
+  if (recipients.some(id => pairs.has(`${m.from}>${id}`))) return 'down'
+  return recipients.some(id => pairs.has(`${id}>${m.from}`)) ? 'up' : 'none'
+}
+
 function bigGapClass(m, ctx) {
   const prev = ctx?.previousMessageTimestamp
   if (!prev || !m?.timestamp) return ''
@@ -726,11 +739,13 @@ export function renderChatLine(m, ctx) {
     // toggle reveals what was actually asked. An always-open card wrapped
     // its title a letter per line on a phone, and the old tap-the-message
     // toggle did nothing (its class had no CSS at all).
-    const messageHtml = message
-      ? `<div class="lc-message">${linkifyCodeUrls(renderMarkdown(message))}</div>`
-      : taskId
-      ? `<div class="lc-message"><div class="semantic-operation-body task-brief-body" data-semantic-operation="${esc(JSON.stringify({ kind: 'task', task_id: taskId }))}"></div></div>`
-      : ''
+    // The event carries the text it was sent with, and a brief can grow after
+    // that. When the task here has no text of its own, the card reads the brief
+    // by id once it is opened, with the event's text standing in until then.
+    const bodyHtml = message ? linkifyCodeUrls(renderMarkdown(message)) : ''
+    const messageHtml = taskId && !taskMessage
+      ? `<div class="lc-message"><div class="semantic-operation-body task-brief-body" data-semantic-operation="${esc(JSON.stringify({ kind: 'task', task_id: taskId, sentLength: message.length }))}">${bodyHtml}</div></div>`
+      : bodyHtml ? `<div class="lc-message">${bodyHtml}</div>` : ''
     const hasBody = Boolean(messageHtml || criteria.length)
     const toggleHtml = hasBody
       ? `<button type="button" class="lc-expand-btn" data-lc-collapsed-label="show full task">show full task</button>`
@@ -1027,10 +1042,7 @@ export function renderChatLine(m, ctx) {
   })
   const lineClass = `chat-line${isFromUser ? ' from-user' : ''}${isAmbient ? ' ambient' : ''}${isQueued ? ' chat-queued' : ''}${bigGapClass(m, ctx)}`
   // Delegation arrows
-  const activeTasks = getTasks().filter(t => t.status !== 'done')
-  const isDelegator = activeTasks.some(t => t.delegated_by === m.from && recipients.includes(t.agent))
-  const isDelegatee = activeTasks.some(t => recipients.includes(t.delegated_by) && t.agent === m.from)
-  const arrowHtml = isDelegator ? '&#8600;' : isDelegatee ? '&#8599;' : '&rarr;'
+  const arrowHtml = { down: '&#8600;', up: '&#8599;', none: '&rarr;' }[delegationDirection(m, delegationPairs(getTasks()))]
   const planMode = sender?.metadata?.inPlanMode || sender?.metadata?.permission_mode === 'plan'
   const planModeType = sender?.metadata?.planModeType
   const planEmoji = planModeType === 'outline' ? '📝' : '📅'

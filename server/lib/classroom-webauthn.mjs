@@ -48,10 +48,16 @@ function timingSafeBufferEqual(a, b) {
   return crypto.timingSafeEqual(a, b)
 }
 
-export function deterministicUserHandle({ courseId, principalType, principalId }) {
+// An authenticator holds one passkey per (RP ID, user handle), and a second
+// registration replaces the first. Two deployments read from one host (a test
+// and a real course site on one GitHub Pages domain) share an RP ID, so the
+// handle must name the deployment. Sign-in compares against the handle stored
+// with each passkey, so passkeys made before `deployment` was set keep working.
+export function deterministicUserHandle({ deployment = null, courseId, principalType, principalId }) {
+  const scope = deployment ? `v2\0${deployment}` : 'v1'
   const digest = crypto
     .createHash('sha256')
-    .update(`tlda-classroom-webauthn-user:v1\0${courseId}\0${principalType}\0${principalId}`)
+    .update(`tlda-classroom-webauthn-user:${scope}\0${courseId}\0${principalType}\0${principalId}`)
     .digest()
   return base64urlEncode(digest)
 }

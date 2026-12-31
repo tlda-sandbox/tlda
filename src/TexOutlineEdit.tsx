@@ -108,10 +108,15 @@ function sourceLineFromOffset(source: string, offset: number): number {
   return line
 }
 
-function sourceLineBounds(source: string, span: [number, number]): [number, number] {
-  const startLine = sourceLineFromOffset(source, span[0])
+function snapshotBaseLineOffset(snapshot: Pick<TexOutlineSnapshot, 'sourceStartLine'>): number {
+  const start = Number(snapshot.sourceStartLine)
+  return Number.isFinite(start) && start >= 1 ? Math.floor(start) - 1 : 0
+}
+
+function sourceLineBounds(source: string, span: [number, number], baseLineOffset = 0): [number, number] {
+  const startLine = sourceLineFromOffset(source, span[0]) + baseLineOffset
   const endOffset = Math.max(span[0], span[1] > span[0] ? span[1] - 1 : span[0])
-  const endLine = sourceLineFromOffset(source, endOffset)
+  const endLine = sourceLineFromOffset(source, endOffset) + baseLineOffset
   return [startLine, endLine]
 }
 
@@ -120,7 +125,7 @@ export function outlineRowSourceLine(snapshot: TexOutlineSnapshot, doc: Text, li
   if (!id || !Object.hasOwn(snapshot.spans, id)) return null
   const span = snapshot.spans[id]
   if (!span || !Number.isFinite(span[0]) || span[0] < 0) return null
-  return sourceLineFromOffset(snapshot.source, span[0])
+  return sourceLineFromOffset(snapshot.source, span[0]) + snapshotBaseLineOffset(snapshot)
 }
 
 export function outlineRowLineForSourceLine(
@@ -129,6 +134,7 @@ export function outlineRowLineForSourceLine(
   sourceLine: number | null | undefined,
 ): number | null {
   if (sourceLine == null || !Number.isFinite(sourceLine) || sourceLine < 1) return null
+  const baseLineOffset = snapshotBaseLineOffset(snapshot)
   let best: { lineNumber: number; spanSize: number } | null = null
   for (let i = 1; i <= doc.lines; i++) {
     const line = doc.line(i)
@@ -137,7 +143,7 @@ export function outlineRowLineForSourceLine(
     if (!id || !Object.hasOwn(snapshot.spans, id)) continue
     const span = snapshot.spans[id]
     if (!span || !Number.isFinite(span[0]) || !Number.isFinite(span[1])) continue
-    const [startLine, endLine] = sourceLineBounds(snapshot.source, span)
+    const [startLine, endLine] = sourceLineBounds(snapshot.source, span, baseLineOffset)
     if (sourceLine < startLine || sourceLine > endLine) continue
     const spanSize = Math.max(0, span[1] - span[0])
     if (!best || spanSize < best.spanSize) best = { lineNumber: i, spanSize }
@@ -315,6 +321,8 @@ function makeVisualExtension(
 export interface TexOutlineSnapshot {
   body: string
   source: string
+  /** 1-based line number of `source` byte 0 inside the full file (`> 1` after a `.tex` preamble or section `Scope`). */
+  sourceStartLine?: number
   spans: Record<string, [number, number]>
   sections: Array<{ value: string; rank: number; title: string }>
   meta: { project: string; file: string; expectedRevision: string | null; section: string | null; depth: number; lock: 'moves' | 'none' }
@@ -330,6 +338,7 @@ export function TexOutlineEdit({
   reading = !!snapshot.readOnly,
   macros,
   canJump = false,
+  canExplicitJump,
   activeSourceLine = null,
   onJumpLine,
   onClose,
@@ -341,8 +350,9 @@ export function TexOutlineEdit({
   reading?: boolean
   macros?: KatexMacroMap
   canJump?: boolean
+  canExplicitJump?: boolean
   activeSourceLine?: number | null
-  onJumpLine?: (sourceLine: number) => void
+  onJumpLine?: (sourceLine: number, options?: { explicit?: boolean; alternate?: boolean }) => void
   onClose: () => void
 }) {
   const host = useRef<HTMLDivElement>(null)
@@ -355,14 +365,17 @@ export function TexOutlineEdit({
   readingRef.current = reading
   const canJumpRef = useRef(canJump)
   canJumpRef.current = canJump
+  const resolvedExplicitJump = canExplicitJump ?? Object.keys(snapshot.spans).length > 0
+  const canExplicitJumpRef = useRef(resolvedExplicitJump)
+  canExplicitJumpRef.current = resolvedExplicitJump
   const onJumpLineRef = useRef(onJumpLine)
   onJumpLineRef.current = onJumpLine
   const pointerDownRef = useRef<{ id: number; x: number; y: number } | null>(null)
   const useVim = useSyncExternalStore(subscribeVimMode, getVimMode)
   const markdownInline = /\.(q?md)$/i.test(snapshot.meta.file)
   const jumpableIds = useMemo(
-    () => (canJump ? new Set(Object.keys(snapshot.spans)) : undefined),
-    [canJump, snapshot.spans],
+    () => (canJump || resolvedExplicitJump ? new Set(Object.keys(snapshot.spans)) : undefined),
+    [canJump, resolvedExplicitJump, snapshot.spans],
   )
 
   useLayoutEffect(() => {
@@ -383,45 +396,69 @@ export function TexOutlineEdit({
         foldService.of((state, from) => state.field(foldIndex).get(from) ?? null),
         foldGutter({ openText: '▾', closedText: '▸' }),
         keymap.of(foldKeymap),
-        Prec.high(keymap.of([{
-          key: 'Enter',
-          run: v => {
-            if (!readingRef.current || !canJumpRef.current || !onJumpLineRef.current) return false
-            const lineNum = v.state.doc.lineAt(v.state.selection.main.head).number
-            const sourceLine = outlineRowSourceLine(snapshot, v.state.doc, lineNum)
-            if (sourceLine == null) return false
-            onJumpLineRef.current(sourceLine)
-            return true
+        Prec.high(keymap.of([
+          {
+            key: 'Mod-Enter',
+            run: v => {
+              if ((!canJumpRef.current && !canExplicitJumpRef.current) || !onJumpLineRef.current) return false
+              const lineNum = v.state.doc.lineAt(v.state.selection.main.head).number
+              const sourceLine = outlineRowSourceLine(snapshot, v.state.doc, lineNum)
+              if (sourceLine == null) return false
+              onJumpLineRef.current(sourceLine, { explicit: true })
+              return true
+            },
           },
-        }])),
+          {
+            key: 'Enter',
+            run: v => {
+              if (!readingRef.current || (!canJumpRef.current && !canExplicitJumpRef.current) || !onJumpLineRef.current) return false
+              const lineNum = v.state.doc.lineAt(v.state.selection.main.head).number
+              const sourceLine = outlineRowSourceLine(snapshot, v.state.doc, lineNum)
+              if (sourceLine == null) return false
+              onJumpLineRef.current(sourceLine, { explicit: false })
+              return true
+            },
+          },
+        ])),
         EditorView.domEventHandlers({
-          pointerdown(e) {
+          pointerdown(e, v) {
             const target = e.target as Element | null
             if (!e.isPrimary || e.button !== 0 || target?.closest('.cm-foldGutter, .cm-foldPlaceholder')) {
               pointerDownRef.current = null
               return false
             }
             pointerDownRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
+            if ((e.metaKey || e.ctrlKey) && target?.closest('.cm-line')) {
+              const pos = v.posAtCoords({ x: e.clientX, y: e.clientY })
+              if (pos != null && outlineRowSourceLine(snapshot, v.state.doc, v.state.doc.lineAt(pos).number) != null) {
+                e.preventDefault()
+                return true
+              }
+            }
             return false
           },
           pointerup(e, v) {
             const down = pointerDownRef.current
             pointerDownRef.current = null
             if (!down || down.id !== e.pointerId) return false
-            if (!canJumpRef.current || !onJumpLineRef.current) return false
-            if (!readingRef.current && !(e.metaKey || e.ctrlKey)) return false
+            const explicit = Boolean(e.metaKey || e.ctrlKey)
+            if (!onJumpLineRef.current) return false
+            if (explicit ? (!canJumpRef.current && !canExplicitJumpRef.current) : (!canJumpRef.current && !canExplicitJumpRef.current)) return false
+            if (!readingRef.current && !explicit) return false
             const target = e.target as Element | null
             if (target?.closest('.cm-foldGutter, .cm-foldPlaceholder')) return false
             if (!target?.closest('.cm-line')) return false
             if (Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 6) return false
-            const domSel = v.root instanceof Document ? v.root.getSelection() : window.getSelection()
-            if ((domSel && !domSel.isCollapsed) || !v.state.selection.main.empty) return false
+            if (!explicit) {
+              const domSel = v.root instanceof Document ? v.root.getSelection() : window.getSelection()
+              if ((domSel && !domSel.isCollapsed) || !v.state.selection.main.empty) return false
+            }
             const pos = v.posAtCoords({ x: e.clientX, y: e.clientY })
             if (pos == null) return false
             const sourceLine = outlineRowSourceLine(snapshot, v.state.doc, v.state.doc.lineAt(pos).number)
             if (sourceLine == null) return false
-            onJumpLineRef.current(sourceLine)
-            return false
+            onJumpLineRef.current(sourceLine, { explicit, alternate: Boolean(e.shiftKey) })
+            return explicit
           },
         }),
         hoverTooltip((v, pos) => {

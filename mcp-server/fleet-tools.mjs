@@ -33,6 +33,7 @@ import { announcePageTop, announcePageBottom } from '../shared/pagination-announ
 import { compactPrettyResult, indentPrettyResult } from '../shared/activity-pretty-result.mjs';
 import { observedTerminalReport } from '../shared/observed-terminal.mjs';
 import { canonicalEventReference, parseCanonicalEventReference } from '../shared/canonical-references.mjs';
+import { markLines, oneLine } from '../shared/quoted-message.mjs';
 import { chatCardMarkdown } from '../src/fleet/chat-card-markdown.mjs';
 import { eventBodyMarkdown } from '../src/fleet/thread-markdown.mjs';
 import { formatTaskThreadPage, normalizeTaskThreadCursor } from '../shared/task-thread-page.mjs';
@@ -99,6 +100,7 @@ import {
   THREAD_HYDRATE_MAX_IMAGES,
   describeImageAttachment,
   extractImageRefAlts,
+  imageContentBlock,
   isImageAttachment,
   resolveEventImages,
   substituteImageRefs,
@@ -119,6 +121,7 @@ import { normalizeRefNumber as _normalizeRefNumber, refTypeForName as _refTypeFo
 import { harnessFromEnv, harnessHydratesMcpImages, harnessKindFromEnv } from './lib/harness-adapters.mjs';
 import { acquirePaneInputLock, readParkedWake, writeParkedWake, clearParkedWake } from '../shared/pane-input-lock.mjs';
 import { agyComposerRegion, clearAgyComposer, stripAgyComposerHint } from '../shared/agy-composer.mjs';
+import { jobName } from '../shared/job-name.mjs';
 import { AGY_CLOUD_MODELS, DEFAULT_AGY_CLOUD_MODEL, isAgyAccount } from '../shared/agy-cloud-model.mjs';
 import { seatUsageLinesFromSeats } from '../shared/spawn-model-options.mjs';
 import { timerSetEventIdFromAck, timerSetMessage } from './lib/timer-protocol.mjs';
@@ -747,7 +750,7 @@ async function spawnMachineChoices() {
     const res = await fleetFetch(`${TLDA_FLEET_SERVER}/api/health`);
     const data = await res.json();
     if (!Array.isArray(data?.machines)) return { unknown: 'unreported' };
-    return { machines: data.machines };
+    return { machines: data.machines, cloud: data.cloud || null, cloudMachines: data.cloudMachines || [] };
   } catch {
     return { unknown: 'unreachable' };
   }
@@ -757,9 +760,31 @@ export function formatSpawnMachinesSummary(result) {
   if (result?.unknown === 'unreachable') return 'Machines: (unknown — server unreachable)'
   if (result?.unknown === 'unreported') return 'Machines: (connected daemons not reported by this server build)'
   const machines = result?.machines || []
-  if (!machines.length) return 'Machines: (none connected)'
-  return `Machines: ${machines.join(', ')}`
+  const cloud = result?.cloud ? [`cloud (${[...result.cloud.models, ...(result.cloud.gemini?.models || []).map(({ alias, efforts }) => `${alias} [effort ${efforts.join('|')}]`)].join(', ')})`] : []
+  if (!machines.length && !cloud.length) return 'Machines: (none connected)'
+  return `Machines: ${[...machines, ...cloud].join(', ')}`
 }
+
+// Starts an agent on a cloud machine over this agent's own logged-in socket, as
+// cloud_launch does: one attempt, never queued, because the provider cannot
+// recognize a repeat and a retry could start a second agent.
+const CLOUD_LAUNCH_DEADLINE_MS = 90_000;
+async function requestCloudLaunch(params) {
+  try {
+    return await mcpFleetTransport.ephemeral('cloud-launch', params, {
+      deadlineMs: CLOUD_LAUNCH_DEADLINE_MS,
+      makeDeadlineError: () => new Error(`unknown-outcome: no answer by the ${CLOUD_LAUNCH_DEADLINE_MS / 1000}s deadline. A session may have been created. The launch was not retried.`),
+    });
+  } catch (e) {
+    // The server's answers carry their category. Anything else is the
+    // transport: certain only when the request was never sent.
+    if (/^(refused|unknown-outcome|registration-incomplete): /.test(e.message) || /the request was never sent/.test(e.message)) throw e;
+    throw new Error(`unknown-outcome: the connection failed after the launch request was sent (${e.message}); a session may have been created; not retried`);
+  }
+}
+
+// Mint settings a cloud session cannot be started with, among those the caller gave.
+const cloudUnsupported = mint => Object.keys(mint).filter(key => !['machine', 'model', 'name', 'effort'].includes(key) && mint[key] != null && mint[key] !== '' && mint[key] !== false);
 
 function configuredSpawnProfileNames() {
   try {
@@ -2292,7 +2317,7 @@ export function getFleetTools() {
               name: { type: 'string', description: 'Agent name (auto-generated if omitted)' },
               cwd: { type: 'string', description: 'Working directory (inherits from caller if omitted)' },
               model: { type: 'string', description: 'Configured daemon model alias.' },
-              machine: { type: 'string', description: 'Connected daemon to launch on, e.g. "air:testing" (delegate(help: true) lists them as Machines). Anything not connected is refused with the connected list. Omit for the usual route: your own machine.' },
+              machine: { type: 'string', description: 'Connected daemon to launch on, e.g. "air:testing", or "cloud" for an agent in its own cloud box (delegate(help: true) lists them as Machines). Anything not connected is refused with the connected list. Omit for the usual route: your own machine.' },
               force: { type: 'boolean', description: 'Mint even though the seat this model launches on is exhausted. Without it, a mint onto an exhausted seat is refused with its usage and reset time; a low seat (10% or less left) mints with a warning.' },
               effort: {
                 type: 'string',
@@ -2777,6 +2802,7 @@ export function getFleetTools() {
           file: { type: 'string', description: 'Path to a markdown file (absolute or relative to your cwd). With `selector`, the selected markdown becomes the report summary.' },
           selector: { type: 'string', description: 'CSS selector within `file` selecting markdown structure. Bare heading ids are accepted as shorthand, e.g. `the-plan` means `#the-plan`.' },
           close: { type: 'boolean', description: 'Close the selected task after posting the report. Replaces task_done().' },
+          quiet: { type: 'boolean', description: 'With close=true, save the report and close reason without sending the delegator a chat, notification or wake. Approval requirements still apply.' },
           reason: { type: 'string', description: 'Optional durable task-close reason, e.g. done, canceled, superseded, rejected, or never_should_have_existed.' },
           verified: { type: 'boolean', description: 'Optional assertion that you verified the claims in this report.' },
           approval_id: { type: 'integer', description: 'Event ID of a human approval message. Required when the task requires approval and close=true.' },
@@ -2870,8 +2896,13 @@ export async function resolveMarkdownImagesForMcp(text, {
           failure = `HTTP ${resp.status}`;
         } else {
           const buf = Buffer.from(await resp.arrayBuffer());
-          const ext = pathImpl.extname(new URL(url).pathname) || '.png';
-          localPath = pathImpl.join(tmpDir, `fleet-img-${now()}-${images.length}${ext}`);
+          // /api/file carries the uploaded name in its query. Guessing PNG
+          // from the extensionless route stranded SVG bytes in a .png file.
+          const address = new URL(url);
+          const mime = resp.headers?.get('content-type')?.split(';')[0].trim().toLowerCase();
+          const ext = mime === 'image/svg+xml' ? '.svg'
+            : pathImpl.extname(address.searchParams.get('path') || address.pathname) || '.png';
+          localPath = pathImpl.join(tmpDir, `fleet-img-${now()}-${crypto.randomUUID()}${ext}`);
           fsImpl.writeFileSync(localPath, buf, { mode: 0o600 });
         }
       } catch (e) {
@@ -2881,7 +2912,15 @@ export async function resolveMarkdownImagesForMcp(text, {
 
     if (localPath) {
       const hydrates = harnessHydratesMcpImages();
-      if (hydrates) {
+      if (mimeTypeForImagePath(localPath) === 'image/svg+xml') {
+        const result = imageContentBlock(localPath, 'image/svg+xml', fsImpl);
+        if (result.failure) {
+          cleaned = cleaned.replace(full, `[${alt ? 'image: ' + alt : 'image'} not pre-materialized: ${result.failure}]`);
+          continue;
+        }
+        localPath = result.rasterizedPath;
+        if (hydrates) images.push(result.block);
+      } else if (hydrates) {
         images.push({ path: localPath, mimeType: mimeTypeForImagePath(localPath), alt: alt || '' });
       }
       const localLine = !hydrates ? `\n  File on this machine: ${JSON.stringify(localPath)}` : '';
@@ -2941,7 +2980,7 @@ function inboxTaskSummary(task) {
   const nativeLabel = nativeSystem === 'claude' ? 'Claude Code' : nativeSystem;
   const notify = formatTaskNotify(task.metadata?.at);
   const lines = [
-    `[${task.id}] ${task.description || '(untitled task)'}`,
+    `[${task.id}] ${oneLine(task.description) || '(untitled task)'}`,
     `State: ${task.status || 'active'}${Number.isFinite(age) ? ` | delegated ${age}m ago` : ''}${notify ? ` | ${notify}` : ''}`,
   ];
   if (task.metadata?.native) lines.push(`Native task in ${nativeLabel || 'native harness'}`);
@@ -2979,12 +3018,12 @@ function inboxTaskBlocks(tasks, briefSeen, reminders) {
     const due = reminders.has(t.id);
     const summary = due ? `Resume [${t.id}] according to its current brief.\n${inboxTaskSummary(t)}` : inboxTaskSummary(t);
     if (!t?.message) return summary;
-    if (!briefSeen || !t.id) return `${summary}\n\n${t.message}`;
+    if (!briefSeen || !t.id) return `${summary}\n\n${markLines(t.message)}`;
     if (!due && briefSeen.get(t.id) === t.message) {
       return `${summary}\nBrief unchanged since this session read it — full text: thread({ task_id: "${t.id}" })`;
     }
     briefSeen.set(t.id, t.message);
-    return `${summary}\n\n${t.message}`;
+    return `${summary}\n\n${markLines(t.message)}`;
   }).filter(Boolean);
 }
 
@@ -3065,7 +3104,7 @@ export async function resolveInboxMessage(message, resolvers) {
   // Build findings live in metadata. Use the same card body as thread() so
   // inbox delivery does not reduce a completed build to its recorded title.
   const card = message.metadata?.type === 'build_result'
-    ? chatCardMarkdown(message, message.metadata)
+    ? chatCardMarkdown(message, message.metadata, { brief: true })
     : null;
   const body = card
     ? (card.textIsRedundant ? card.markdown : `${card.markdown}\n\n${message.text}`)
@@ -3134,7 +3173,7 @@ export async function resolveInboxMessage(message, resolvers) {
     .filter(r => !describedImageIds.has(String(r.att.id)))
     .map(r => imageDescribeById.get(String(r.att.id)));
   const imageBlock = unreferencedDescribes.length ? `\n${unreferencedDescribes.join('\n')}` : '';
-  const reminder = message.metadata?.chatReminder ? `\n⚠️ ${message.metadata.chatReminder}` : '';
+  const reminder = message.metadata?.chatReminder ? `\n${markLines(message.metadata.chatReminder, '⚠️')}` : '';
   const pendingFootnote = renderedPendingPlaceholder || hasPendingAttachmentPlaceholders(message.metadata, readerId)
     ? `\n\n${PENDING_ATTACHMENT_FOOTNOTE}`
     : '';
@@ -3188,7 +3227,9 @@ export async function resolveInboxMessage(message, resolvers) {
     // Every field is preserved (sender, id, viewing/machine, reply target) —
     // this is a formatter, not a filter. `\n` renders as a line break (marked
     // `breaks:true`).
-    line: `${headerLine}\n${viewSummary}${imgResolvedText}${imageBlock}${pendingFootnote}${reminder}`,
+    // The sender's text is quoted line by line, so nothing in it can read as
+    // another message's header. The stored message is unchanged.
+    line: `${oneLine(headerLine)}\n${viewSummary}${markLines(`${imgResolvedText}${imageBlock}`)}${pendingFootnote}${reminder}`,
   };
 }
 
@@ -3231,8 +3272,15 @@ function inboxPolicyHint(message) {
   return message.notificationPolicy ? ` [policy:${message.notificationPolicy}]` : '';
 }
 
+// tlda's own notes go on the header line, which tlda writes. At the end they would
+// sit on the last line of the sender's text, which could imitate them.
+function withHeaderHints(line, hints) {
+  const [header, ...rest] = line.split('\n');
+  return [`${header}${hints}`, ...rest].join('\n');
+}
+
 function inboxDefaultLine(message, now = Date.now()) {
-  return `${message.line}${inboxPriorityHint(message)}${inboxTimingHint(message, now)}${inboxPolicyHint(message)}${inboxStatusHint(message)}`;
+  return withHeaderHints(message.line, `${inboxPriorityHint(message)}${inboxTimingHint(message, now)}${inboxPolicyHint(message)}${inboxStatusHint(message)}`);
 }
 
 function groupedInboxLines(messages) {
@@ -3330,7 +3378,7 @@ export function formatRaisedUnreadText(rows = [], data = null, now = Date.now())
   lines.push(`## RAISED, NOBODY HAS READ IT (${rows.length})`);
   pushInboxEntries(lines, rows, m => {
     const age = inboxRelativeAge(now - Date.parse(m?.timestamp));
-    return `${m.line}${inboxPriorityHint(m)}${age ? ` [raised ${age}]` : ''}`;
+    return withHeaderHints(m.line, `${inboxPriorityHint(m)}${age ? ` [raised ${age}]` : ''}`);
   });
   return lines.join('\n');
 }
@@ -3514,7 +3562,7 @@ function formatInboxBody({ mode, task, tasks, messages, counts = null, now = Dat
         if (i > 0) lines.push('');
         const blockedBy = Array.isArray(t.blockedBy) && t.blockedBy.length ? ` blocked by ${t.blockedBy.join(', ')}` : '';
         const approval = t.metadata?.requires_approval ? ' [requires approval before close]' : '';
-        lines.push(`- [${t.id}] ${t.description || '(untitled task)'} — ${t.status || 'active'}${blockedBy}${approval}`);
+        lines.push(`- [${t.id}] ${oneLine(t.description) || '(untitled task)'} — ${t.status || 'active'}${blockedBy}${approval}`);
       });
     }
     return lines.join('\n').trimEnd();
@@ -4174,6 +4222,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
             `Permission profiles: ${profiles.length ? profiles.join(', ') : '(none configured)'}`,
             formatSpawnMachinesSummary(machines),
             'Mint targets your own machine by default; mint.machine picks one of the machines above.',
+            ...(machines.cloud ? [`cloud is an agent in its own box, which starts with only the tlda code. Its models are listed beside it${machines.cloud.defaultModel ? ` (default ${machines.cloud.defaultModel})` : ''}; it takes a name and a model, a Gemini one also an effort, and no other mint settings.`] : []),
             '',
             formatMintSeats(await mintSeatUsage()),
           ].join('\n'),
@@ -4299,6 +4348,21 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     // not need a deadline it cannot meet.
     if (args.mint) {
       const spawnOpts = args.mint;
+      const choices = spawnOpts.machine && !String(spawnOpts.machine).includes(':') ? await spawnMachineChoices() : null;
+      if (choices && (spawnOpts.machine === 'cloud' || choices.cloudMachines?.includes(spawnOpts.machine))) {
+        const unsupported = cloudUnsupported(spawnOpts);
+        if (unsupported.length) return { content: [{ type: 'text', text: `mint refused: a cloud agent takes only a name, a model and (for Gemini) an effort, not ${unsupported.join(', ')}. Nothing was started.` }], isError: true };
+        const requested = spawnOpts.name || jobName(headline) || `agent-${Date.now().toString(36).slice(-4)}`;
+        try {
+          const launched = await requestCloudLaunch({ machine: spawnOpts.machine, name: requested, ...(spawnOpts.model ? { model: spawnOpts.model } : {}), ...(spawnOpts.effort ? { effort: spawnOpts.effort } : {}),
+            delegate: await buildDelegateBody(null, args.operation_id || `${activeAgentId()}:mcp-mint-delegate:${crypto.randomUUID()}`, { allowPendingAgent: true }) });
+          const name = launched.assigned_name;
+          if (!launched.agent_id || !launched.task_id) throw new Error(`the server started ${name || requested}${launched.agent_id ? ` (${launched.agent_id})` : ''} but returned no task id, so the task did not attach. Delegate to it by name; do not start another`);
+          return { content: [{ type: 'text', text: `${name !== requested ? `⚠️ "${requested}" was taken — this agent is "${name}". "${requested}" names someone else.\n` : ''}Minted ${name} on cloud (${launched.model}) and ${args.handoff ? 'handed off' : 'delegated'} [${launched.task_id}] to ${launched.agent_id}: ${headline}\nmint_mailbox_id: ${launched.mailbox_id}\nagent_id: ${launched.agent_id}\nfriendly_name: ${name}${launched.session_url ? `\nsession: ${launched.session_url}` : ''}\nThe task is attached now; the agent is still starting and finds it in its inbox. A launch failure retracts the task.\nWait on the join: mint-mailbox ${launched.mailbox_id}.` }] };
+        } catch (e) {
+          return { content: [{ type: 'text', text: `cloud mint failed: ${e.message}` }], isError: true };
+        }
+      }
       const agentName = spawnOpts.name || `agent-${Date.now().toString(36).slice(-4)}`;
       const agentCwd = spawnOpts.cwd || getAgentCwd();
       const operationId = args.operation_id || `${activeAgentId()}:mcp-mint-delegate:${crypto.randomUUID()}`;
@@ -4888,11 +4952,20 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     ) + warning;
 
     const amendHint = messageId != null ? ` (message id ${messageId} — chat({ amend_id: ${messageId} }) only to fix broken compilation/syntax/links; never rewrite substance in place)` : '';
-    const sentSummary = formatRecipientStatusSummary(sent, agents, receipts);
+    // The server's receipts say who it went to, which is not always who was named.
+    const reported = receipts.map(receipt => receipt.recipient || receipt.to).filter(Boolean);
+    const sentSummary = formatRecipientStatusSummary(reported.length ? reported : sent, agents, receipts);
     const deliveryText = receipts.length
       ? `.\n${sentSummary.split(', ').join('\n')}`
       : ` for ${sentSummary || sent.join(', ')}.`;
-    return { content: [{ type: 'text', text: `Message queued${deliveryText}${amendHint}${warning}` }] };
+    // Harnesses ask for a closing summary, so agents answered a person here and
+    // then wrote the same answer again in the terminal. Only an accepted send
+    // earns this: a failed one still needs saying there.
+    const reachedPerson = !queuedOperationId && sent.some(id => (agents || []).some(a => a.id === id && a.human));
+    const answeredNote = reachedPerson
+      ? '\n\nThey have this message now. If it was your answer, end your turn here, without writing it again or summing it up.'
+      : '';
+    return { content: [{ type: 'text', text: `Message queued${deliveryText}${amendHint}${warning}${answeredNote}` }] };
   }
 
   // ---- request_terminal ----
@@ -5101,7 +5174,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
         const ownerLabel = ownerAgent?.friendly_name || t.delegated_by;
         owner = ` | by:${ownerLabel}`;
       }
-      return `[${t.id}] ${t.agent} | ${status} | ${t.description} | ${age}m ago${owner}${healthNote ? ` | ${healthNote}` : ''}`;
+      return oneLine(`[${t.id}] ${t.agent} | ${status} | ${t.description} | ${age}m ago${owner}${healthNote ? ` | ${healthNote}` : ''}`);
     });
 
     text += lines.join('\n');
@@ -5133,6 +5206,8 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     if (!activeAgentId()) return { content: [{ type: 'text', text: 'Not logged in. Call login() first.' }], isError: true };
 
     const targetTaskId = typeof args.task_id === 'string' ? args.task_id.trim() : '';
+    const quiet = args.quiet === true;
+    let quietSupported = false;
     let task = null;
     if (!targetTaskId) {
       let taskData;
@@ -5142,6 +5217,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
         return { content: [{ type: 'text', text: `Fleet transport failed before ACK. Active task lookup was not completed: ${e.message}` }], isError: true };
       }
       task = taskData.task;
+      quietSupported = taskData.quiet_close_supported;
       if (!task) return { content: [{ type: 'text', text: 'No active task to report on.' }], isError: true };
     } else if (!args.summary && !(args.file && args.selector)) {
       return { content: [{ type: 'text', text: 'Pass summary when reporting on a task_id.' }], isError: true };
@@ -5156,6 +5232,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       try {
         const found = await mcpFleetTransport.ephemeral('task-by-id', { task_id: targetTaskId });
         owner = found?.task?.agent || null;
+        quietSupported = found?.quiet_close_supported;
       } catch (e) {
         process.stderr.write(`[fleet] report task-owner lookup failed: ${e.message}\n`);
       }
@@ -5176,6 +5253,9 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       // recording a PASS verdict on a task it means to leave open must not have
       // it closed underneath them.
       const closeRequested = args.close !== false && (args.close === true || args.pass === true);
+      if (quiet && !closeRequested) return { content: [{ type: 'text', text: 'Quiet reporting requires close=true. No report was sent.' }], isError: true };
+      // An older server would ignore quiet and wake the delegator.
+      if (quiet && !quietSupported) return { content: [{ type: 'text', text: 'The task lookup did not confirm quiet close support. No report was sent.' }], isError: true };
       if (closeRequested && !targetTaskId && task.metadata?.requires_approval && !args.approval_id) {
         return { content: [{ type: 'text', text: `This task requires Skip's approval to close. Get approval in chat, then call report({ summary: "...", close: true, approval_id: <id> }) with the message ID shown in brackets (e.g. id:332656).` }] };
       }
@@ -5187,7 +5267,8 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
         : '';
       const summaryHash = crypto.createHash('sha256').update(String(summary)).digest('hex').slice(0, 16);
       const reportTaskId = targetTaskId || task.id;
-      const operationId = args.operation_id || `${activeAgentId()}:mcp-report:${reportTaskId}:${closeRequested ? 'close' : 'report'}:${summaryHash}`;
+      const action = quiet ? 'quiet-close' : closeRequested ? 'close' : 'report';
+      const operationId = args.operation_id || `${activeAgentId()}:mcp-report:${reportTaskId}:${action}:${summaryHash}`;
       let data;
       try {
         data = await mcpFleetTransport.durable('report-close', {
@@ -5195,6 +5276,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
           task_id: reportTaskId,
           summary,
           close: closeRequested,
+          ...(quiet ? { quiet: true } : {}),
           reason: args.reason || undefined,
           approval_id: args.approval_id || undefined,
           operation_id: operationId,
@@ -5212,7 +5294,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       let msg = data?.queued
         ? `Report queued durably for ${taskDescription}. Operation: ${data.operation_id || operationId}.`
         : closeCompleted
-          ? `Report accepted. Closed task: ${taskDescription}.`
+          ? `Report accepted. Closed task: ${taskDescription}.${data?.quiet ? ' No notification sent.' : ''}`
           : closeRequested
             ? `Report accepted; task remains open: the close request was not accepted.`
           : `Report accepted for task: ${taskDescription}.`;
@@ -6117,7 +6199,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       const cTo = fmtRecipients(c.recipients, c.toNames, c.toNamesNow);
       const cDir = cTo ? `${cFrom} → ${cTo}` : cFrom;
       const text = (c.text || '').length > 300 ? c.text.slice(0, 300) + '...' : (c.text || '');
-      return `  [${fmtTs(c.timestamp)}] ${cDir}: ${text}`;
+      return `${oneLine(`[${fmtTs(c.timestamp)}] ${cDir}`)}\n${markLines(text)}`;
     };
 
     const parseEventMetadata = (metadata) => {
@@ -6174,7 +6256,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       if (row.latest_activity?.session_id) lines.push(`  session: ${row.latest_activity.session_id}`);
       const summary = (row.latest_activity?.summary || '').trim();
       if (summary) lines.push(`  activity: ${summary.length > 240 ? `${summary.slice(0, 240)}...` : summary}`);
-      return lines.join('\n');
+      return lines.map(line => line.replace(/^( *)([^]*)$/, (_all, indent, rest) => indent + oneLine(rest))).join('\n');
     };
 
     // The ids this query named outright, with `id:`. Those rows render WHOLE.
@@ -6203,7 +6285,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         let text;
         if (contextWindow > 0 && r.timestamp && contextMap[r.timestamp]) {
           const ctx = contextMap[r.timestamp];
-          const matchLine = `  [${fmtTs(r.timestamp)}] ${direction}: ${display.replace(/\n/g, '\n    ')}  ← MATCH`;
+          const matchLine = `${oneLine(`[${fmtTs(r.timestamp)}] ${direction}`)}  ← MATCH\n${markLines(display)}`;
           text = `=== Match ===\n${ctx.before.map(fmtCtxMsg).join('\n')}`;
           if (ctx.before.length > 0) text += '\n';
           text += matchLine;
@@ -6212,8 +6294,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
           const parts = [];
           if (r.timestamp) parts.push(new Date(r.timestamp).toLocaleString(undefined, displayZoneOptions()));
           parts.push(`[fleet] [${r.type}] ${direction}${searchFilters.eventType === 'task' && r.task_id ? ` · task ${r.task_id} — thread(task_id: "${r.task_id}")` : ''}`);
-          parts.push(display);
-          text = parts.join(' | ');
+          text = `${oneLine(parts.join(' | '))}\n${markLines(display)}`;
         }
         // Retrieval stays lazy: history names the evidence (same describe
         // line inbox and thread print) without hydrating it. The reader
@@ -6224,7 +6305,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
             const descs = md.inline_attachments
               .filter(isImageAttachment)
               .map(a => describeImageAttachment(a));
-            if (descs.length) text += `\n${descs.join('\n')}`;
+            if (descs.length) text += `\n${markLines(descs.join('\n'))}`;
           }
         }
         return { timestamp: r.timestamp, text };
@@ -6244,21 +6325,18 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
             : 'NOW';
           const pinned = r.historyUrl || (r.lastVersion?.hash ? `version ${r.lastVersion.hash.slice(0, 7)}` : 'not yet in the version index');
           parts.push(`[document · ${status}] ${where}${r.line ? `:${r.line}` : ''}`);
-          parts.push(snippet);
           parts.push(pinned);
-          return { timestamp: r.timestamp, text: parts.join(' | ') };
+          return { timestamp: r.timestamp, text: `${oneLine(parts.join(' | '))}\n${markLines(snippet)}` };
         }
         parts.push(`[document] ${where}`);
-        parts.push(snippet);
-        return { timestamp: r.timestamp, text: parts.join(' | ') };
+        return { timestamp: r.timestamp, text: `${oneLine(parts.join(' | '))}\n${markLines(snippet)}` };
       } else {
         // session source
         const agentName = tag(r.agentId, r.agentName, r.agentNameNow) || r.agentId || '';
         const parts = [];
         if (r.timestamp) parts.push(new Date(r.timestamp).toLocaleString(undefined, displayZoneOptions()));
         parts.push(`[session] [${r.role}] ${agentName}`);
-        parts.push(snippet);
-        return { timestamp: r.timestamp, text: parts.join(' | ') };
+        return { timestamp: r.timestamp, text: `${oneLine(parts.join(' | '))}\n${markLines(snippet)}` };
       }
     });
 
@@ -7041,6 +7119,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       // field does, such as the page a runtime error fired on. The one
       // suppression is a text byte-identical to the card.
       const card = chatCardMarkdown(m, m.metadata, {
+        brief: true,
         fromLabel: from,
         recipientLabels: m.recipients.map((id, i) => tag(id, m.toNames?.[i], m.toNamesNow?.[i])),
       });
@@ -7055,7 +7134,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       const viewMark = (m.type === 'chat' || m.type === 'amend')
         ? formatViewingHint(m.metadata?.context)
         : '';
-      const line = `[${ts}${verStr}${refMark}] ${from} → ${to}${viewMark}${amendMark}${taskMark}\n${body}`;
+      const line = `${oneLine(`[${ts}${verStr}${refMark}] ${from} → ${to}${viewMark}${amendMark}${taskMark}`)}\n${markLines(body)}`;
       if (isTaskRead) {
         taskRows.push({ id: m.id, timestamp: m.timestamp, text: line });
         continue;
@@ -7299,7 +7378,8 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         const status = a.pending ? 'pending' : a.status;
         const channel = a.channel_health?.symptom;
         const channelText = channel ? `channel: ${channel === 'no-channel' ? 'no reader' : channel}${a.channel_health.observed_at ? ` (observed ${a.channel_health.observed_at})` : ''}` : '';
-        return { name: a.name, status, seen, inbox: a.inbox_status || '', delivery: a.delivery_channel || '', model: a.model || '', act: [health || act, channelText].filter(Boolean).join('; ') };
+        const row = { name: a.name, status, seen, inbox: a.inbox_status || '', delivery: a.delivery_channel || '', model: a.model || '', act: [health || act, channelText].filter(Boolean).join('; ') };
+        return Object.fromEntries(Object.entries(row).map(([key, value]) => [key, oneLine(value)]));
       };
       const f = rows.map(fmt);
       const w = (k) => Math.max(k.length, ...f.map(r => String(r[k]).length));
@@ -7335,7 +7415,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       });
       const rosterTail = rosterFooter ? `\n\n⚠️ ${rosterFooter}` : '';
       const unknownDetails = rows.filter(row => !row.pending && row.status === 'unknown')
-        .map(row => `${row.name}: unknown — ${row.runtime_status?.evidence?.liveness_reason || row.runtime_status?.reason || 'no runtime evidence received'}. Liveness evidence observed: ${row.runtime_status?.evidence?.liveness_at || 'never received'}; roster checked: ${new Date().toISOString()}.`);
+        .map(row => oneLine(`${row.name}: unknown — ${row.runtime_status?.evidence?.liveness_reason || row.runtime_status?.reason || 'no runtime evidence received'}. Liveness evidence observed: ${row.runtime_status?.evidence?.liveness_at || 'never received'}; roster checked: ${new Date().toISOString()}.`));
       const evidenceText = unknownDetails.length ? `\n\n${unknownDetails.join('\n')}` : '';
       return { content: [{ type: 'text', text: `${header}${scope}${summaryText}\n\n${colHead}\n${lines.join('\n')}${evidenceText}${rosterTail}` }] };
     } catch (e) {
@@ -7415,7 +7495,6 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
   // Over this agent's own logged-in socket, which is the identity the server
   // records as the launcher. Ephemeral, not durable: a launch is one attempt.
   if (name === 'cloud_launch') {
-    const deadlineMs = 90_000;
     try {
       if (typeof args.machine !== 'string') throw new Error('refused: a cloud machine name is required');
       if (args.account !== undefined && !isAgyAccount(args.account)) {
@@ -7423,12 +7502,9 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       }
       // A string-only server must refuse an explicit account, never ignore it.
       const machine = args.account === undefined ? args.machine : { name: args.machine, account: args.account };
-      const launched = await mcpFleetTransport.ephemeral('cloud-launch', {
+      const launched = await requestCloudLaunch({
         machine, name: args.name, prompt: args.prompt,
         ...(args.model !== undefined && { model: args.model }),
-      }, {
-        deadlineMs,
-        makeDeadlineError: () => new Error(`unknown-outcome: no answer by the ${deadlineMs / 1000}s deadline. A session may have been created. The launch was not retried.`),
       });
       if (args.account !== undefined || launched.account !== undefined) {
         if (launched.ok !== true || launched.queued || launched.pending !== true || launched.status !== 'pending' ||
@@ -7444,14 +7520,9 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         const account = launched.account ? ` on ${launched.account}` : '';
         return { content: [{ type: 'text', text: `Reserved ${launched.name} as ${launched.agent_id}${account}. ${selection} AGY startup and login are pending. Follow the result with mint-mailbox ${launched.mailbox_id}.` }] };
       }
-      return { content: [{ type: 'text', text: `Launched ${launched.name} as ${launched.agent_id} in ${launched.session_url}. It joins the fleet when the session starts.` }] };
+      return { content: [{ type: 'text', text: `Launched ${launched.assigned_name || launched.name} as ${launched.agent_id} in ${launched.session_url}. It joins the fleet when the session starts.` }] };
     } catch (e) {
-      // The server's answers carry their category. Anything else is the
-      // transport: certain only when the request was never sent.
-      const text = /^(refused|unknown-outcome|registration-incomplete): /.test(e.message) || /the request was never sent/.test(e.message)
-        ? e.message
-        : `unknown-outcome: the connection failed after the launch request was sent (${e.message}); a session may have been created; not retried`;
-      return { content: [{ type: 'text', text: `cloud_launch failed: ${text}` }], isError: true };
+      return { content: [{ type: 'text', text: `cloud_launch failed: ${e.message}` }], isError: true };
     }
   }
 

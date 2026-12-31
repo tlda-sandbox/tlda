@@ -43,7 +43,7 @@ async function waitForServer(child) {
   let output = ''
   child.stdout.on('data', chunk => { output += chunk })
   child.stderr.on('data', chunk => { output += chunk })
-  const deadline = Date.now() + 90_000
+  const deadline = Date.now() + 240_000
   while (!output.includes('Unified server running')) {
     if (child.exitCode != null) throw new Error(`server exited ${child.exitCode}: ${output}`)
     if (Date.now() >= deadline) throw new Error(`server did not start: ${output}`)
@@ -101,7 +101,7 @@ function request(ws, id, type, payload) {
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-test('chat and roster expose broker channel health without changing awake or restarting the process', { ...NEED_NATS, timeout: 90_000 }, async t => {
+test('chat and roster expose broker channel health without changing awake or restarting the process', { ...NEED_NATS, timeout: 360_000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-channel-health-'))
   t.after(() => removeTempDir(dir))
   const dbPath = join(dir, 'fleet.db')
@@ -115,10 +115,25 @@ test('chat and roster expose broker channel health without changing awake or res
     await store.upsertTask({ id, agent: 'fleet:sender', description: id,
       delegated_by: delegator, delegated_at: now, status: 'working' })
   }
+  for (const id of ['quiet-one', 'quiet-two', 'quiet-approval']) {
+    await store.upsertTask({ id, agent: 'fleet:sender', description: id, message: 'Original brief ' + id,
+      delegated_by: 'fleet:recipient', delegated_at: now, status: 'working',
+      metadata: { requires_approval: id === 'quiet-approval' } })
+  }
   // An observer has a matching tap, but the task only designates its delegator.
   await store.upsertAgent({ id: 'fleet:observer', friendly_name: 'observer', labels: ['fleet:recipient'],
     registered_at: now, last_seen: now })
   await store.ensureSubscription({ owner: 'fleet:observer', query: 'from:sender', notificationPolicy: 'immediate' })
+  const before = ms => new Date(Date.parse(now) - ms).toISOString()
+  store.recordRuntimeState('fleet:recipient', { kind: 'ai', status: 'hibernating' }, before(1000))
+  for (const name of ['former', 'current', 'direct']) {
+    const agent = 'fleet:' + name
+    await store.upsertAgent({ id: agent, friendly_name: name, parent_agent_id: 'fleet:recipient',
+      registered_at: now, metadata: { native_subagent: true } })
+    await store.upsertTask({ id: 'native:subagent:' + agent, agent, description: 'Native work',
+      delegated_by: 'fleet:recipient', delegated_at: name === 'former' ? before(2000) : now,
+      status: 'working', acknowledged: true, metadata: { native: true, native_system: 'agy' } })
+  }
   store.setAgentDaemonRoute('fleet:recipient', 'channel-health:test')
   await store.ensureSubscription({ owner: 'fleet:recipient', query: 'to:me', notificationPolicy: 'immediate' })
   await store.close()
@@ -227,10 +242,63 @@ test('chat and roster expose broker channel health without changing awake or res
     // Same absent reader, but a daemon-reported absent process. The sender
     // must see a pending wake, and must not wait for the wake RPC to finish.
     holdWake = true
+    const nativeTask = async name => (await request(ws, 'native-' + name + '-' + Date.now(), 'task-by-id',
+      { task_id: 'native:subagent:fleet:' + name })).task
+    assert.equal((await nativeTask('former')).status, 'done')
+    assert.equal((await nativeTask('current')).status, 'working')
+    const wakesBeforeExit = daemon.rpcs.filter(rpc => rpc.op === 'notification-symptom').length
+    await t.test('a child terminal record reaches the task reader without a parent reply', async () => {
+      assert.equal((await nativeTask('direct')).status, 'working')
+      daemon.socket.send({ type: 'native-subagent-event', parent_agent_id: 'fleet:recipient', child_agent_id: 'fleet:direct',
+        harness: 'agy', kind: 'return', direction: 'to_parent', timestamp: new Date().toISOString(),
+        source_session_id: 'direct-session', record_id: 'end' })
+      const deadline = Date.now() + 15_000
+      while ((await nativeTask('direct')).status !== 'done' && Date.now() < deadline) await sleep(50)
+      assert.equal((await nativeTask('direct')).status, 'done')
+      assert.equal((await nativeTask('current')).status, 'working')
+      assert.equal(daemon.rpcs.filter(rpc => rpc.op === 'notification-symptom').length, wakesBeforeExit)
+    })
     daemon.socket.send({ type: 'process-liveness', agent_id: 'fleet:recipient', alive: false })
     const hibernationDeadline = Date.now() + 15_000
     while ((await roster()).status !== 'hibernating' && Date.now() < hibernationDeadline) await sleep(50)
     assert.equal((await roster()).status, 'hibernating')
+    const wakeRequests = () => daemon.rpcs.filter(rpc => rpc.op === 'notification-symptom').length
+    await t.test('startup and a daemon-confirmed parent exit close only the corresponding native work without wake', async () => {
+      assert.equal((await nativeTask('current')).status, 'done')
+      assert.equal((await nativeTask('former')).metadata.close_reason, 'parent-session-ended')
+      assert.equal(wakeRequests(), wakesBeforeExit)
+    })
+    const priorRequests = wakeRequests()
+    await t.test('quiet close retains each task and report without notifying a sleeping delegator', async () => {
+      const db = new Database(dbPath, { readonly: true })
+      try {
+        const quiet = task_id => ({ task_id, close: true, quiet: true, reason: 'superseded',
+          summary: 'Combined with the current review.', operation_id: 'quiet-' + task_id })
+        for (const id of ['quiet-one', 'quiet-two']) {
+          const args = quiet(id)
+          const response = await mcp.callTool({ name: 'report', arguments: args })
+          assert.ok(!response.isError, JSON.stringify(response))
+          const readTask = await request(ws, 'inspect-' + id, 'task-by-id', { task_id: id })
+          assert.equal(readTask.task.status, 'done')
+          assert.equal(readTask.task.message, 'Original brief ' + id)
+          assert.equal(readTask.task.metadata.close_reason, 'superseded')
+          const replay = await request(ws, 'retry-' + id, 'report-close', { ...args, agent: 'fleet:sender' })
+          assert.equal(replay.chat_event_id, null)
+          const events = db.prepare("SELECT type, text FROM events WHERE json_extract(metadata, '$.client_operation_id') = ? ORDER BY id").all(args.operation_id)
+          assert.deepEqual(events.map(row => row.type), ['report', 'task_done'])
+          assert.equal(events[0].text, args.summary)
+          const traces = await getJson(base + '/api/diagnostics/control-plane-traces?trace_id=' + encodeURIComponent(replay.trace_id))
+          assert.ok(!traces.trace.events.some(row => row.operation === 'notify.publish'))
+        }
+        const refused = await mcp.callTool({ name: 'report', arguments: quiet('quiet-approval') })
+        assert.equal(refused.isError, true)
+        assert.match(refused.content[0].text, /requires approval/)
+        assert.equal(db.prepare("SELECT status FROM tasks WHERE id = 'quiet-approval'").get().status, 'working')
+        assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE task_id = 'quiet-approval'").get().n, 0)
+        assert.equal(wakeRequests(), priorRequests)
+        assert.equal((await roster()).status, 'hibernating')
+      } finally { db.close() }
+    })
     const pending = await sendThroughMcp('hibernating receipt proof')
     assert.match(pending, /Recipient is hibernating; notification queued; automatic wake requested at .*daemon confirmation pending.*Delivery is pending/)
     assert.doesNotMatch(pending, /not delivered|wake started/)
@@ -254,6 +322,7 @@ test('chat and roster expose broker channel health without changing awake or res
       assert.equal(entry.wake_request.daemon_key, 'channel-health:test')
       assert.deepEqual(published, ['published'])
     })
+    assert.ok(wakeRequests() > priorRequests, 'ordinary directed mail reached the daemon wake path')
     holdWake = false
     releaseWake({ ok: true, acted: true, action: 'wake', already_alive: false })
     daemon.socket.send({ type: 'process-liveness', agent_id: 'fleet:recipient', alive: true })

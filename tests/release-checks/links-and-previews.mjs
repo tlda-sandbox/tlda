@@ -82,7 +82,7 @@ function pagesOnScreen() {
 
 // Runs in the page: whether a section's heading can be read, on the page itself
 // or inside the viewer, whose edges cut off what it doesn't show.
-function headingShows({ paper, at, heading, inViewer }) {
+export function headingShows({ paper, at, heading, inViewer }) {
   const viewer = [...document.querySelectorAll('[data-shape-type="fleet-docview"], .fleet-docview-shape')].map(item => item.getBoundingClientRect()).filter(box => box.width > 50)
   const frames = inViewer ? viewer : [{ left: 0, top: 0, right: innerWidth, bottom: innerHeight }]
   for (const page of document.querySelectorAll(`[data-shape-id$="${paper}-page-${at}"] .svg-page-content`)) {
@@ -94,6 +94,8 @@ function headingShows({ paper, at, heading, inViewer }) {
   }
   return false
 }
+
+export const paperReference = (page, { number }) => page.locator('[data-shape-id$="body-page-0"] .svg-page-content a[data-href], [data-shape-id$="body-page-0"] .svg-page-content a[data-anchor]').nth(number)
 
 export async function run({ browser, browserOrigin: origin, project, screen, report, only = '' }) {
   const { context: contextOptions, engine } = SCREENS[screen]
@@ -224,7 +226,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
     const wrong = await landedOn('body', 0)
     if (wrong) throw new Error(`could not get to the page with the references: ${wrong}`)
   }
-  const reference = ({ number }) => page.locator('[data-shape-id$="body-page-0"] .svg-page-content a[data-href], [data-shape-id$="body-page-0"] .svg-page-content a[data-anchor]').nth(number)
+  const reference = which => paperReference(page, which)
 
   await step('a paper that states no page size keeps its whole page', async () => {
     await openContents()

@@ -41,6 +41,57 @@ export async function prepare({ copy, appDir, dir }) {
 
 export async function run(options) {
   await (SCREENS[options.screen].context.hasTouch ? withFingers : withMouse)(options)
+  if (options.screen === 'laptop') await standalonePages(options)
+}
+
+// A link in the front-page chat opens the rendered HTML itself. There is
+// no canvas in that tab to receive a gesture the page hands to its parent.
+async function standalonePages({ browser, origin, browserOrigin, screen, people, report, only = '' }) {
+  const name = 'a page opened on its own from chat scrolls with the wheel'
+  if (!name.includes(only)) return
+  const outcome = { name, places: [] }
+  const pages = ['notes', 'a deck']
+  for (const what of pages) {
+    const [project] = DOCUMENTS[what]
+    const [page] = await fetch(`${origin}/docs/${project}/page-info.json`).then(response => response.json())
+    // Use Reveal's scrolling view so even a deck of short slides has more
+    // than a screenful. In that view the body is the scrolling element.
+    const href = `/docs/${project}/${page.file}${what === 'a deck' ? '?view=scroll' : ''}`
+    await people.helperSays(`${people.passage(1).text} [Open ${what}](${href})`)
+  }
+  const reader = await Reader.open({ browser, origin: browserOrigin, screen, seat: 'links', mode: 'normal', place: 'the front page' })
+  try {
+    for (const what of pages) {
+      const problems = []
+      const [tab] = await Promise.all([
+        reader.context.waitForEvent('page', { timeout: 8000 }),
+        reader.page.getByRole('link', { name: `Open ${what}`, exact: true }).click(),
+      ])
+      try {
+        await tab.waitForLoadState('load')
+        if (what === 'a deck') await tab.waitForFunction(() => window.Reveal?.isReady() && document.body.classList.contains('reveal-scroll'), null, { timeout: 8000 })
+        const position = () => tab.evaluate(() => {
+          const scroller = document.querySelector('body.reveal-scroll') || document.scrollingElement
+          return { top: scroller.scrollTop, remaining: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop, snap: getComputedStyle(scroller).scrollSnapType }
+        })
+        // Reveal can snap a short scroll back to the current slide.
+        const by = what === 'a deck' ? tab.viewportSize().height : 150
+        const before = await position()
+        if (before.remaining < by) problems.push(`only ${before.remaining} px available to scroll`)
+        await tab.mouse.move(600, 400)
+        await tab.mouse.wheel(0, by)
+        await sleep(700)
+        const moved = (await position()).top - before.top
+        report.note(`${what} moved ${moved} px for a ${by} px wheel gesture (scroll snap ${before.snap})`)
+        if (moved < 100) problems.push(`a ${by} px wheel gesture moved the page ${moved} px`)
+        if (problems.length) await report.evidence(`${name} in ${what}`, { page: tab }, { before, moved })
+        outcome.places.push({ where: what, problems, ok: !problems.length })
+      } finally { await tab.close() }
+    }
+  } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
+  finally { await reader.close() }
+  outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
+  report.step(outcome)
 }
 
 async function withFingers({ browser, browserOrigin: origin, screen, report, only = '' }) {

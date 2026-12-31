@@ -235,6 +235,7 @@ export function installClassroomPasskeyRoutes(router, {
       }
       const challenge = generateWebAuthnChallenge()
       const userHandle = deterministicUserHandle({
+        deployment: req.app?.locals?.classroomPasskeyDeployment,
         courseId,
         principalType: who.principalType,
         principalId: who.principalId,
@@ -308,6 +309,7 @@ export function installClassroomPasskeyRoutes(router, {
         expectedRpId,
       })
       const userHandle = deterministicUserHandle({
+        deployment: req.app?.locals?.classroomPasskeyDeployment,
         courseId,
         principalType: who.principalType,
         principalId: who.principalId,

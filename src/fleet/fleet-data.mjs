@@ -872,19 +872,21 @@ export function spawnAgent(model, project, name, options = {}, { force = false, 
 // different socket, or let unrelated traffic prolong a lost acknowledgement.
 function requireCloudHuman(humanId) {
   if (!humanId || humanId !== _humanId || humanId !== _socketHumanId || _ws?.readyState !== 1) {
-    throw new Error('AGY Cloud requires the selected person to be logged in on this connection.')
+    throw new Error('A cloud agent needs the selected person to be logged in on this connection.')
   }
 }
 
-export async function launchAgyCloud(humanId, { machine, name, model }) {
+// `seat` is the Google account a Gemini agent runs on. It travels inside the
+// machine, so a server that does not know it refuses instead of ignoring it.
+export async function launchCloudAgent(humanId, { name, model, effort, seat, project }) {
   requireCloudHuman(humanId)
-  return browserFleetTransport.ephemeral('cloud-launch', { machine, name, model }, { deadlineMs: WS_REQUEST_IDLE_MS })
+  return browserFleetTransport.ephemeral('cloud-launch', { machine: seat ? { name: 'cloud', account: seat } : 'cloud', name, model,
+    ...(effort ? { effort } : {}), ...(project ? { project } : {}) }, { deadlineMs: WS_REQUEST_IDLE_MS })
 }
 
-/** @param {string} mailboxId @param {string | null} [cloudHumanId] */
-export async function getSpawnMailbox(mailboxId, cloudHumanId = null) {
-  if (cloudHumanId !== null) requireCloudHuman(cloudHumanId)
-  return browserFleetTransport.ephemeral('spawn-mailbox', { mailbox_id: mailboxId }, cloudHumanId ? { deadlineMs: WS_REQUEST_IDLE_MS } : {})
+/** @param {string} mailboxId */
+export async function getSpawnMailbox(mailboxId) {
+  return browserFleetTransport.ephemeral('spawn-mailbox', { mailbox_id: mailboxId }, { deadlineMs: WS_REQUEST_IDLE_MS })
 }
 
 export function renameAgent(id, name) {
@@ -1708,15 +1710,37 @@ export function connect() {
 }
 
 // --- Initial load ---
+// `withoutAgentBriefs` leaves out the full text of tasks assigned to agents,
+// which nothing here draws from the list: a card reads its brief by task id.
+// Tasks assigned to a person keep theirs, because the inbox shows it.
 async function fetchAllActiveTasks() {
   const tasks = []
   let cursor = null
   do {
-    const page = await browserFleetTransport.ephemeral('tasks-page', { limit: 200, cursor })
+    const page = await browserFleetTransport.ephemeral('tasks-page', { limit: 200, cursor, withoutAgentBriefs: true })
     tasks.push(...(page.tasks || []))
     cursor = page.nextCursor || null
   } while (cursor)
   return tasks
+}
+
+// The pages are read one after another, so a task can change after its page was
+// read. Changes that arrive during a load are applied again on top of it, and a
+// load that a newer one has replaced is dropped.
+let _taskLoad = null
+async function loadTasks() {
+  const load = { deltas: [] }
+  _taskLoad = load
+  try {
+    const tasks = await fetchAllActiveTasks()
+    if (_taskLoad !== load) return
+    updateTasks(load.deltas.reduce(withTaskDelta, tasks))
+  } catch (e) {
+    // The page works without the list, and changed tasks still arrive one by one.
+    console.warn('[fleet-data] tasks transport failed:', e.message)
+  } finally {
+    if (_taskLoad === load) _taskLoad = null
+  }
 }
 
 export async function init() {
@@ -1727,16 +1751,16 @@ export async function init() {
   // Establish the one fleet wire before loading state. HTTP is not a fallback
   // feature transport.
   connect()
-  const [agentsRes, tasksRes] = await Promise.all([
-    browserFleetTransport.ephemeral('agents-page', { limit: 100 }).catch(e => { console.warn('[fleet-data] agents transport failed:', e.message); return {} }),
-    fetchAllActiveTasks().catch(e => { console.warn('[fleet-data] tasks transport failed:', e.message); return [] }),
-  ])
+  const agentsRes = await browserFleetTransport.ephemeral('agents-page', { limit: 100 })
+    .catch(e => { console.warn('[fleet-data] agents transport failed:', e.message); return {} })
 
-  // Populate agents + tasks
   _nextAgentsCursor = agentsRes.nextCursor || null
   if (agentsRes.totals) _agentTotals = agentsRes.totals
   updateAgents(agentsRes.agents || [])
-  updateTasks(tasksRes || [])
+
+  // Every fleet hook, the chat included, waits for init. The task list is long
+  // and nothing needs it to start, so it loads behind them.
+  void loadTasks()
 
   const fetchItemsForHuman = () => {
     if (!_humanId) return
@@ -1801,28 +1825,28 @@ function updateTasks(tasks) {
   notify('tasks', { type: 'tasks', tasks })
 }
 
-function applyTaskDelta(delta) {
-  if (!delta) return
-  if (delta.overflow) {
-    fetchAllActiveTasks()
-      .then(updateTasks)
-      .catch(e => console.warn('[fleet-data] task refresh transport failed:', e.message))
-    return
-  }
-  const changed = Array.isArray(delta.changed) ? delta.changed : []
-  const removed = Array.isArray(delta.removed) ? delta.removed : []
-  if (!(changed.length || removed.length)) return
-  const byId = new Map(_tasks.map(t => [t.id, t]))
-  for (const id of removed) byId.delete(id)
-  for (const task of changed) {
+function withTaskDelta(tasks, delta) {
+  const byId = new Map(tasks.map(t => [t.id, t]))
+  for (const id of delta.removed || []) byId.delete(id)
+  for (const task of delta.changed || []) {
     if (!task?.id) continue
     if (task.status === 'done' || task.status === 'retracted') byId.delete(task.id)
     else byId.set(task.id, task)
   }
-  _tasks = [...byId.values()].sort((a, b) =>
+  return [...byId.values()].sort((a, b) =>
     (Date.parse(b.delegated_at || '') || 0) - (Date.parse(a.delegated_at || '') || 0)
   )
-  notify('tasks', { type: 'tasks', tasks: _tasks })
+}
+
+function applyTaskDelta(delta) {
+  if (!delta) return
+  if (delta.overflow) {
+    void loadTasks()
+    return
+  }
+  if (!(delta.changed?.length || delta.removed?.length)) return
+  _taskLoad?.deltas.push(delta)
+  updateTasks(withTaskDelta(_tasks, delta))
 }
 
 /**

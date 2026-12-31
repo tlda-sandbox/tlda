@@ -43,7 +43,7 @@ if (!process.argv.includes('--i-am-tlda-cli')) {
 import { defaultTexTarget, firstDeclaredRoot } from '../shared/document-roots.mjs'
 import { DEDICATED_HOSTED_TOKENS } from '../shared/hosted-events-config.mjs'
 import { brokerPasswordEnvironment } from './lib/broker-password-at-start.mjs'
-import { APP_LANE_ADDRESS, APP_LANE_LABEL, buildCardRecipients, createUnattributedNotice, fallsBackToProjectAgents, workingAgentLookup, reportWorkingAgentLookup, tellAppLaneSafely } from './lib/build-card-recipients.mjs'
+import { APP_LANE_ADDRESS, APP_LANE_LABEL, buildCardRecipients, createUnattributedNotice, fallsBackToProjectAgents, paperCardAgent, workingAgentLookup, reportWorkingAgentLookup, tellAppLaneSafely } from './lib/build-card-recipients.mjs'
 import { buildCardMetadata } from './lib/build-timings.mjs'
 import { publishBuildCompletion } from './lib/build-completion.mjs'
 import { launchMetadataDiffPatch, preserveRecordedLaunchMetadata } from './lib/agent-launch-metadata.mjs'
@@ -61,6 +61,7 @@ import { adoptClickedSourceDocument, clickedSourceOwner } from './lib/clicked-so
 import { companionViewFormat } from './lib/reader-companion.mjs'
 import { spaFallbackRefusal } from '../shared/spa-fallback-refusal.mjs'
 import { coalesceInflight } from '../shared/inflight-coalesce.mjs'
+import { quotedPreview } from '../shared/quoted-message.mjs'
 import { formatObserverBatchWakeText, formatObserverChatWakeText } from '../shared/observer-wake-text.mjs'
 import { addChatMark, removeChatMark, restatusChatMark } from '../shared/chat-marks.mjs'
 import { observedTerminalReport } from '../shared/observed-terminal.mjs'
@@ -194,6 +195,11 @@ import { createCloudJoin } from './lib/cloud-join.mjs'
 import { createCloudSessionReader, createCloudSessionStateReader } from './lib/claude-cloud-session-access.mjs'
 import { createCloudLaunchWatch } from './lib/cloud-launch-watch.mjs'
 import { createCloudLaunch } from './lib/cloud-launch.mjs'
+import { createHostedWorkers, hostedWorkerOwner } from './lib/hosted-workers.mjs'
+import { createCloudMint } from './lib/cloud-mint.mjs'
+import { createCloudTitle } from './lib/cloud-title.mjs'
+import { cloudMintOffer, cloudLaunchRoutines, geminiCloudOffer, resolveCloudMachine } from '../shared/cloud-session-identity.mjs'
+import { AGY_DEFAULT_EFFORT } from '../shared/agy-cloud-model.mjs'
 import { agyCloudAvailability, agyProcessStart, createAgyCloudLaunch } from './lib/agy-cloud.mjs'
 import { createHostedDocuments } from './lib/hosted-documents.mjs'
 import { hostedCompletionOwner, needsLocalAttachmentCopy, ownMailboxCompletionOwner } from './lib/hosted-completion-delivery.mjs'
@@ -227,7 +233,7 @@ import { CAPTURE_PANE_RPC_TIMEOUT_MS, createFleetRouter, RESOLVED_UPLOAD_DIR } f
 import { createDaemonTransport } from './lib/daemon-transport.mjs'
 import { previewCopyReceiverConfig, startPreviewCopyReceiver } from './routes/preview-copy.mjs'
 import { createStaticPublicationRouter } from './lib/static-publication-router.mjs'
-import { approvedReaderOrigins, classroomReaderCors, classroomReaderUrls, classroomSocketOriginAllowed, requestOrigin } from './lib/classroom-reader-session.mjs'
+import { approvedReaderOrigins, classroomPasskeyDeployment, classroomReaderCors, classroomReaderUrls, classroomSocketOriginAllowed, requestOrigin } from './lib/classroom-reader-session.mjs'
 import { privatePageCapturePolicy, privatePageIdentityHeaders } from './lib/private-page-policy.mjs'
 import { copyAttachmentsToUploadDir } from './lib/chat-attachment-store.mjs'
 import { applyEmailPolicyDelivery, createEmailNotificationTransport, createSmtpTransport, startImapReceiver } from './lib/email-notification-transport.mjs'
@@ -563,6 +569,7 @@ const fleetStore = new FleetStoreClient(process.env.TLDA_FLEET_DB, {
   taskDocOptions: { projectsDir: PROJECTS_DIR },
 })
 await traceStartupPhase('fleet-store-ready', () => fleetStore.ready())
+await traceStartupPhase('native-subagent-tasks', () => fleetStore.closeEndedNativeSubagentTasks())
 const existingTldaIdentity = await fleetStore.getAgent('fleet:tlda')
 await fleetStore.upsertAgent({
   id: 'fleet:tlda',
@@ -1634,17 +1641,9 @@ async function taskInboxStatusFor(agentId) {
   return normalizeInboxStatus(status)
 }
 
-// A notification is one line, so the message it previews cannot bring its own
-// line breaks along: a quoted second line arrives unmarked and reads back as
-// something a person typed at the terminal.
-function taskWakePreview(raw, max = 120) {
-  const s = String(raw || '').replace(/\s+/g, ' ').trim()
-  return s.length > max ? `${s.slice(0, max)}… (${s.length - max} more characters)` : s
-}
-
 async function taskDelegateWakeText(description, agentId, from) {
   const name = from ? (await fleetStore.getAgent?.(from))?.friendly_name || from : 'someone'
-  return `${NOTIFICATION_MARKER} Check your inbox(). You have a task from ${name}: ${taskWakePreview(description)}`
+  return `${NOTIFICATION_MARKER} Check your inbox(). You have a task from ${name}: ${quotedPreview(description)}`
 }
 
 // detectPlanApproval removed — plan detection is handled by the daemon
@@ -2130,7 +2129,7 @@ serverTimerScheduler = new ServerTimerScheduler({
     to,
     event?.metadata?.task_id
       ? `${NOTIFICATION_MARKER} Check your inbox(). Task reminder [${event.metadata.task_id}]. Read the current brief and continue if still assigned.`
-      : `${NOTIFICATION_MARKER} Check your inbox(). You have a timer: ${taskWakePreview(message || event?.metadata?.message || event?.text || 'Timer fired')}`,
+      : `${NOTIFICATION_MARKER} Check your inbox(). You have a timer: ${quotedPreview(message || event?.metadata?.message || event?.text || 'Timer fired')}`,
     event?.from || null,
     event?.metadata?.trace_id || null,
     { sourceEventId: event?.id || null, sourceTaskId: event?.metadata?.task_id || null,
@@ -2802,10 +2801,9 @@ function deliverSpawnMailboxCompletion(entry, status, detail) {
 // on a loaded Mini kept retrying the mint instead.
 function cloudLaunchAlternative(reason) {
   if (!/refused: .*\bcap is \d+/.test(reason)) return ''
-  const machines = Object.entries(serverRuntimeConfig.cloudMachines || {})
-    .filter(([, machine]) => machine?.launch && machine.provider !== 'agy').map(([name]) => name)
-  if (!machines.length) return ''
-  return `\n\nA cloud session runs off this box and outside its cap: \`cloud_launch\` with machine ${machines.map(name => `\`${name}\``).join(' or ')}, a name, and the prompt as its first turn.`
+  const offer = cloudOffer()
+  if (!offer) return ''
+  return `\n\nA cloud agent runs off this box and outside its cap: the same delegate with \`mint: { machine: "cloud" }\` (models: ${[...offer.models, ...(offer.gemini?.models || []).map(model => model.alias)].join(', ')}).`
 }
 
 const chatMintProgress = createMintProgressNotice({
@@ -3197,6 +3195,7 @@ async function performDelegate(msg) {
       : null
   )
   if (!resolved) return { error: `agent not found: ${agentQuery}` }
+  if (hostedWorkerOwner(resolved)) return { error: `${resolved.friendly_name} is a worker run by ${resolved.parent_agent_id}, which cannot be given tasks here; delegate to that agent` }
   const existingTask = task_id ? await fleetStore.getTask?.(task_id) : null
   if (task_id && !existingTask) return { error: `task not found: ${task_id}` }
   if (existingTask && (existingTask.status === 'done' || existingTask.status === 'retracted')) return { error: `cannot delegate closed task: ${task_id}` }
@@ -4231,7 +4230,6 @@ onGlobalEvent(async (event) => {
       }
     }
     const cardText = figureFindings.length ? `${text}\n\n${figureFindings.map(finding => finding.text).join('\n\n')}` : text
-    const metadata = buildCardMetadata(event, { cardWarnings, figureFindings })
 
     // Address the card to the agent whose edit triggered this build (resolved by
     // the daemon at proposal time) plus any monitor subscribers. With no saver,
@@ -4242,6 +4240,9 @@ onGlobalEvent(async (event) => {
     // to subscribers only (build-card-recipients.mjs).
     const cardProject = await readProject(docName).catch(() => null)
     const paper = !!cardProject && sourceFormat(cardProject) === 'tex'
+    const documents = paper && Array.isArray(cardProject.targets)
+      ? cardProject.targets.map(target => ({ name: target.texBase, pages: target.pages })) : []
+    const metadata = buildCardMetadata(event, { cardWarnings, figureFindings, documents })
     const subs = buildCardRecipients({
       subscribers: await Promise.all((await tldaFeedback.deliverySubscribers(docName)).map(id => fleetStore.findAgent(id))),
       diagnostic: !!(buildFailed || mirrorFailed || katexError || errors.length || cardWarnings.length || lintFindings.length || figureFindings.length),
@@ -4254,10 +4255,14 @@ onGlobalEvent(async (event) => {
     for (const agentId of subs) {
       await fleetStore.chat('fleet:tlda', agentId, cardText, metadata)
     }
-    const lookup = !fallsBackToProjectAgents({ editedBy, editorIsHuman, paper })
+    const uncreditedPaper = paper && !editedBy
+    const lookup = !uncreditedPaper && !fallsBackToProjectAgents({ editedBy, editorIsHuman, paper })
       ? { agentIds: [], incomplete: [] }
       : await workingAgentLookup(fleetStore, docName, sendDaemonEphemeral, { daemonless })
-    const workingAgents = lookup.agentIds
+    const paperAgent = uncreditedPaper
+      ? paperCardAgent({ lookup, lastSaver: cardProject.lastEditedBy ? await fleetStore.findAgent(cardProject.lastEditedBy) : null })
+      : null
+    const workingAgents = uncreditedPaper ? [paperAgent].filter(Boolean) : lookup.agentIds
     for (const agentId of workingAgents) {
       if (!subs.includes(agentId)) await fleetStore.chat('fleet:tlda', agentId, cardText, metadata)
     }
@@ -4270,7 +4275,7 @@ onGlobalEvent(async (event) => {
           ? `${workingAgents.length} confirmed working agent(s); the lookup was incomplete, so other project workers could not be determined`
           : workingAgents.length ? `the ${workingAgents.length} awake agent(s) working on it` : 'no working agent, since none awake is working on it'
         const reached = paper
-          ? `the card went to its ${subs.length} subscriber(s) only, since ${docName} is a paper and has no working-agent fallback`
+          ? `the card went to its ${subs.length} subscriber(s) and ${paperAgent ? `to ${paperAgent}, ${lookup.agentIds.length === 1 && !lookup.incomplete.length ? 'the only agent working on it' : 'who saved it last'}` : 'to no agent, since none could be singled out'}`
           : `its working-agent fallback reached ${destination}`
         const notice = `A save of ${docName} built (${hash || 'no build'}) with no saver identified; ${reached}. Further unattributed saves of ${docName} in the next six hours are not reported.`
         await tellAppLaneSafely(tellAppLane, notice, { type: 'build_unattributed', name: docName, hash: hash || null })
@@ -4684,6 +4689,7 @@ const serverRuntimeConfig = loadServerConfig()
 const serveCourseContent = serverRuntimeConfig.serveCourseContent !== false
 const requireFleetAuthentication = serverRuntimeConfig.requireFleetAuthentication === true
 app.locals.classroomReaderUrls = classroomReaderUrls(serverRuntimeConfig.classroomReaderUrls)
+app.locals.classroomPasskeyDeployment = classroomPasskeyDeployment(serverRuntimeConfig.classroomPasskeyDeployment, app.locals.classroomReaderUrls)
 const cloudCliQueue = createCliQueue()
 const requestLeanBuild = createLeanBuildRequest({
   bindingsFor: sourceBindingsForProject,
@@ -4691,7 +4697,8 @@ const requestLeanBuild = createLeanBuildRequest({
   send: (key, op, params) => sendDaemonEphemeral(key, op, params, { timeoutMs: 30000 }),
 })
 const startAgy = agyProcessStart(sendDaemonEphemeral)
-const cloudMachineWake = serverRuntimeConfig.cloudMachines ? createCloudMachineWake({ machines: serverRuntimeConfig.cloudMachines, fleetStore, queueCli: cloudCliQueue, startAgy }) : null
+const cloudMachineWake = serverRuntimeConfig.cloudMachines ? createCloudMachineWake({ machines: serverRuntimeConfig.cloudMachines, fleetStore, queueCli: cloudCliQueue, startAgy,
+  tell: (to, text, metadata) => fleetStore.chat('fleet:tlda', to, text, metadata) }) : null
 const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serverRuntimeConfig.hostedEvents, {
   environment: hostedEnvironment,
   requestLeanBuild,
@@ -4706,6 +4713,7 @@ const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serve
     if (result.applied) await fleetStore.recordRuntimeState(agentId, { kind: RUNTIME_KIND.AI, status: result.status }, new Date(result.atMs).toISOString())
     return result
   },
+  onWorkers: createHostedWorkers({ fleetStore, retire: (id, reason) => markAgentDeadAndRetire(id, reason), changed: id => broadcastState(id) }),
   sendChat: (payload, options) => dispatchInternalChat(payload, options),
   queueCli: cloudCliQueue,
   attachmentFiles: { uploadsDir: RESOLVED_UPLOAD_DIR, serverOrigins: [getServerUrl(), getFleetServerUrl()] },
@@ -4736,6 +4744,7 @@ let daemonBrokerLink = null
 // Authenticate and apply the bounded MCP parser before general JSON/CORS.
 const cloudJoin = createCloudJoin({ machines: serverRuntimeConfig.cloudMachines || {}, fleetStore, readSession: createCloudSessionReader() })
 const _cloudLaunchInflight = new Map()
+const cloudTitle = createCloudTitle({ cloudJoin, fleetStore })
 const cloudLaunch = createCloudLaunch({ machines: serverRuntimeConfig.cloudMachines || {}, fleetStore, fireRoutine: createRoutineFire(), cloudJoin, formatCollisions: formatNameCollisions,
   launchAgy: createAgyCloudLaunch({ cloudJoin, fleetStore, start: startAgy, mailboxes: mailboxLibrarian, spawns: spawnLibrarian,
     report: deliverSpawnMailboxCompletion, failShell: failServerMintShell, notify: (id, source) => cloudMachineWake.notify(id, source) }) })
@@ -4743,9 +4752,20 @@ const watchCloudLaunch = createCloudLaunchWatch({
   machines: serverRuntimeConfig.cloudMachines || {},
   readSessionState: createCloudSessionStateReader(),
   fleetStore,
-  retire: (agentId, reason) => markAgentDeadAndRetire(agentId, reason),
+  // As for a daemon mint that fails to launch: a task attached to it goes back.
+  retire: (agentId, reason) => failServerMintShell(agentId, reason),
   notify: (to, text, metadata) => fleetStore.chat('fleet:tlda', to, text, metadata),
 })
+const cloudMint = createCloudMint({ machines: serverRuntimeConfig.cloudMachines || {}, launch: cloudLaunch, fleetStore, performDelegate,
+  mailboxes: mailboxLibrarian, spawns: spawnLibrarian, report: deliverSpawnMailboxCompletion, watch: watchCloudLaunch })
+// What the machine "cloud" offers a mint now, or null (delegate's help, the
+// start form, and a daemon's cap refusal).
+function cloudOffer() {
+  const machines = serverRuntimeConfig.cloudMachines || {}
+  const claude = cloudMintOffer(machines, process.env)
+  const gemini = geminiCloudOffer(machines, daemonKey => daemonConnections.get(daemonKey)?.readyState === 1)
+  return claude || gemini ? { machine: null, models: [], defaultModel: null, ...claude, gemini } : null
+}
 // A cloud session's bearer names its binding; the binding's account context
 // names the cloud machine; the machine names the daemon holding the surface.
 async function cloudAppSurface(binding) {
@@ -5687,11 +5707,22 @@ app.get('/api/fleet/seat-usage', requireRead, async (req, res) => {
   res.json(result)
 })
 
-app.get('/api/fleet/agy-cloud', requireRead, (req, res) => {
-  res.set('Cache-Control', 'no-store').json(agyCloudAvailability(serverRuntimeConfig.cloudMachines || {}, daemonConnections))
-})
-
 app.get('/api/fleet/spawn-availability', requireRead, async (req, res) => {
+  if (req.query.machine === 'cloud') {
+    const offer = cloudOffer()
+    const google = agyCloudAvailability(serverRuntimeConfig.cloudMachines || {}, daemonConnections)
+    res.json({ schema: 1, target: 'fresh-spawn-current', ...(offer
+      ? { ok: true, machine_id: 'cloud', daemon_key: 'cloud', capabilities: { default: { alias: offer.defaultModel },
+        harnesses: {
+          claude: { kind: 'claude', available: offer.models.length > 0, models: offer.models.map(alias => ({ alias })) },
+          agy: { kind: 'agy', available: !!offer.gemini, defaultAccount: google.defaultAccount,
+            accounts: google.accounts.map(({ name, available, reason }) => ({ name, ok: available, reason: reason || null })),
+            models: (offer.gemini?.models || []).map(({ alias, efforts }) => ({ alias,
+            options: { effort: { default: AGY_DEFAULT_EFFORT, values: Object.fromEntries(efforts.map(effort => [effort, {}])) } } })) },
+        } } }
+      : { ok: false, error: 'No cloud machine can start an agent now' }) })
+    return
+  }
   const context = await resolveSpawnModelContext({ project: req.query.project, cwd: req.query.cwd })
   if (context.error) {
     res.status(404).json({ schema: 1, ok: false, error: context.error, aliases: [], defaultAlias: '' })
@@ -7945,6 +7976,8 @@ app.locals.projectsSyncHealth = names => computeProjectsSyncHealth(names, {
 app.locals.mintableProjectNames = async (userId, machine = null) => {
   const caller = userId && await fleetStore.getAgent(userId)
   if (!caller) throw new Error('Mint project choices require a registered reader')
+  // A cloud box holds no project files; there a project is only the agent's label.
+  if (machine === 'cloud') return new Set((await listProjects()).filter(project => !project.archived).map(project => project.name))
   const route = await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
   return new Set(mintableProjects(await listProjects(), Object.values(readSourceBindingRegistry().bindings || {}), route)
     .map(project => project.name))
@@ -8095,6 +8128,11 @@ const fleetRouter = createFleetRouter({
   inboxEnv,
   addInboxGuidance,
   diskHealth: dataDiskHealth.snapshot,
+  cloudChoices: () => ({
+    cloud: cloudOffer(),
+    cloudMachines: Object.entries(serverRuntimeConfig.cloudMachines || {})
+      .filter(([, machine]) => machine.provider === 'agy' ? machine.launch : cloudLaunchRoutines(machine.launch).length).map(([name]) => name).sort(),
+  }),
   channelHealth: async agent => {
     if (!fleetBroker || agent.human || agent.status === 'dead'
       || hostedEvents?.configured(agent.id) || await cloudMachineWake?.route(agent.id)) return null
@@ -9653,6 +9691,7 @@ async function dispatchFleetWsMessage(ws, msg) {
     const page = await fleetStore.getActiveTasksPage({
       limit: msg.limit,
       cursor: msg.cursor || null,
+      withoutAgentBriefs: msg.withoutAgentBriefs === true,
     })
     reply({ ...page, total: await fleetStore.getActiveTaskCount() })
     return
@@ -9809,6 +9848,16 @@ async function dispatchFleetWsMessage(ws, msg) {
     return
   }
 
+  // A session's prompt hook reports its claude.ai title; see createCloudTitle.
+  if (type === 'cloud-title') {
+    try {
+      const result = await cloudTitle(msg.session_id, msg.machine, msg.title)
+      if (result.renamed) broadcastState(result.agent_id)
+      reply({ ok: true, ...result })
+    } catch (e) { error(e.message) }
+    return
+  }
+
   if (type === 'cloud-reassociate') {
     const request = ws._fleetAccess?.request
     if (!request || resolveIdentity(extractToken(request))?.kind !== 'operator') {
@@ -9833,12 +9882,20 @@ async function dispatchFleetWsMessage(ws, msg) {
     if (Object.hasOwn(msg, 'account')) { error('refused: account selection must be part of the cloud machine'); return }
     let launched
     try {
-      launched = await coalesceInflight(_cloudLaunchInflight, clientOperationId, () => cloudLaunch({
-        machine: msg.machine, name: msg.name, prompt: msg.prompt, model: msg.model, launchedBy, operationId: clientOperationId,
-      }))
+      const request = { machine: msg.machine, name: msg.name, prompt: msg.prompt, model: msg.model, launchedBy, operationId: clientOperationId }
+      // A mint: "cloud", or a task to attach. cloud_launch names its machine.
+      const target = typeof msg.machine === 'string' ? msg.machine : msg.machine?.name
+      const minting = target === 'cloud' || !!msg.delegate
+      const machines = serverRuntimeConfig.cloudMachines || {}
+      const machine = resolveCloudMachine(machines, target, msg.model)
+      const mint = machine && (machines[machine].provider === 'claude' || (minting && machines[machine].provider === 'agy'))
+      if (!mint && msg.delegate) throw new Error('refused: a task can be attached only when starting an agent on a Claude or Gemini cloud machine')
+      launched = await coalesceInflight(_cloudLaunchInflight, clientOperationId, () => mint
+        ? cloudMint({ ...request, machine: target, account: typeof msg.machine === 'string' ? undefined : msg.machine.account, effort: msg.effort, project: msg.project, delegate: msg.delegate })
+        : cloudLaunch(request))
     } catch (e) { error(e.message); return }
     reply({ ok: true, ...launched })
-    if (!launched.pending) watchCloudLaunch({ machine: msg.machine, session: launched.session_id, agentId: launched.agent_id, name: launched.name, launchedBy, sessionUrl: launched.session_url })
+    if (launched.agent_id) broadcastState(launched.agent_id)
     return
   }
 
@@ -10263,7 +10320,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       error('task-by-id requires task_id')
       return
     }
-    reply({ task: await fleetStore.getTask(msg.task_id) || null })
+    reply({ task: await fleetStore.getTask(msg.task_id) || null, quiet_close_supported: true })
     return
   }
 
@@ -11024,12 +11081,6 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
 
-  const previewForWake = (raw, max = 120) => {
-    // Collapsed for the same reason as taskWakePreview: the notification is one
-    // line, and a preview that carries newlines spills unmarked lines.
-    const s = String(raw || '').replace(/\s+/g, ' ').trim()
-    return s.length > max ? `${s.slice(0, max)}… (${s.length - max} more characters)` : s
-  }
   // Reads the agent, so async — and the read is immediately property-accessed,
   // which is the `(await …)?.x` shape that must not be written as
   // `await …?.x`: that reads .metadata off a Promise and normalises undefined.
@@ -11040,13 +11091,13 @@ async function dispatchFleetWsMessage(ws, msg) {
   const unreadPendingFor = (eventId, agentId) => fleetStore.isUnreadPending(eventId, agentId)
   const agentDisplayName = async (id) => (id ? (await fleetStore.getAgent?.(id))?.friendly_name || id : 'someone')
   const wakeText = ({ what, preview }) => `${NOTIFICATION_MARKER} Check your inbox(). You have ${what}${preview ? `: ${preview}` : '.'}`
-  const chatWakeText = async (text, agentId, from) => wakeText({ what: `a message from ${await agentDisplayName(from)}`, preview: previewForWake(text) })
+  const chatWakeText = async (text, agentId, from) => wakeText({ what: `a message from ${await agentDisplayName(from)}`, preview: quotedPreview(text) })
   const observerChatWakeText = async (text, from, toIds, eventId) => formatObserverChatWakeText({
     marker: NOTIFICATION_MARKER,
     fromName: await agentDisplayName(from),
     toNames: await Promise.all((toIds || []).map(agentDisplayName)),
     eventId,
-    preview: previewForWake(text),
+    preview: quotedPreview(text),
   })
   const subscriptionBatchKey = (delivery, addressed = true) => `${delivery.recipient}\u0000${delivery.subscription_id}\u0000${delivery.notification_policy}\u0000${addressed ? 'direct' : 'observer'}`
   const reserveSubscriptionBatch = (delivery, { addressed = true } = {}) => {
@@ -11118,7 +11169,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       const textToSend = state.addressed
         ? wakeText({
             what: `messages from ${await agentDisplayName(state.from)}`,
-            preview: previewForWake(state.preview),
+            preview: quotedPreview(state.preview),
           })
         : formatObserverBatchWakeText({
             marker: NOTIFICATION_MARKER,
@@ -11126,7 +11177,7 @@ async function dispatchFleetWsMessage(ws, msg) {
             toNames: await Promise.all((state.recipients || []).map(agentDisplayName)),
             count: state.eventIds.size,
             latestEventId: state.latestEventId,
-            preview: previewForWake(state.preview),
+            preview: quotedPreview(state.preview),
           })
       await requestWake(state.recipient, textToSend, state.from, state.traceId, {
         sourceEventIds: [...state.eventIds],
@@ -11400,6 +11451,15 @@ async function dispatchFleetWsMessage(ws, msg) {
     if (recipients.length === 0 && metadata?.type === 'mailbox_complete') {
       recipients = await fleetStore.resolveChatRecipients(filterAst, { from, filter: rawTo, includeSelf: true })
     }
+    // A worker another agent runs cannot be reached: its mail goes to that agent.
+    const forwarded = new Map()
+    if (recipients.length) {
+      const workers = new Map((await fleetStore.getAgentsByIds(recipients)).filter(agent => hostedWorkerOwner(agent)).map(agent => [agent.id, agent]))
+      if (workers.size) {
+        for (const worker of workers.values()) forwarded.set(hostedWorkerOwner(worker), [...forwarded.get(hostedWorkerOwner(worker)) || [], { id: worker.id, name: worker.friendly_name }])
+        recipients = [...new Set(recipients.map(id => hostedWorkerOwner(workers.get(id)) || id))].filter(id => id !== from)
+      }
+    }
     // Server-owner pseudo-recipient: not in the roster, so evaluate the filter
     // against its literal id/name label set. An empty filter (null) does NOT
     // fan out to the owner.
@@ -11447,7 +11507,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       if (machine) outContext = { ...(context || {}), machine }
     }
     return deliverResolvedChat({
-      from, rawTo, recipients, filterAst, text, metadata, traceId,
+      forwarded, from, rawTo, recipients, filterAst, text, metadata, traceId,
       processedAttachments, inline_attachments, outContext, preambleRef, chatReminder, source,
       completionOwner: hostedCompletionOwner(ws._hostedDocumentCompletionOwner, { from, to: rawTo, metadata }),
       tempId: msg._tempId, onStored: reply, warnings, choiceWrite: msg.choiceSections != null && { sections: msg.choiceSections },
@@ -11481,7 +11541,7 @@ async function dispatchFleetWsMessage(ws, msg) {
   // insert, delivery policy, receipt and dispatch without resolving the delegator ID
   // as a recipient filter or creating a second addressed event.
   async function deliverResolvedChat({
-    from, rawTo, recipients, filterAst, text, metadata, traceId,
+    forwarded = new Map(), from, rawTo, recipients, filterAst, text, metadata, traceId,
     processedAttachments, inline_attachments, outContext, preambleRef, chatReminder, source,
     completionOwner, tempId, onStored, directOnly = false, choiceWrite, warnings = [],
   }) {
@@ -11653,11 +11713,12 @@ async function dispatchFleetWsMessage(ws, msg) {
     // Per-recipient attachment refs are written only by this server: a ref is
     // what lets a reader's own process fetch a file (readerFetchAttachment), so
     // a sender-supplied one would make another reader's machine fetch and write.
-    const { recipient_refs: _clientRecipientRefs, ...clientMetadata } = metadata || {}
+    const { recipient_refs: _clientRecipientRefs, for_workers: _clientForWorkers, ...clientMetadata } = metadata || {}
     let combinedMetadata = {
       ...clientMetadata,
       priority: basePriority,
       trace_id: traceId,
+      ...(forwarded.size ? { for_workers: Object.fromEntries(forwarded) } : {}),
       recipient_delivery: perRecipient.map(r => r.entry),
       ...(processedAttachments ? { attachments: processedAttachments } : {}),
       ...(inline_attachments ? { inline_attachments } : {}),
@@ -11754,8 +11815,14 @@ async function dispatchFleetWsMessage(ws, msg) {
       },
     })
     eventIds.push(eventId)
+    // Addressed by a name its holder was renamed away from: the receipt says
+    // the current one, so the sender learns it.
+    const addressed = filterAst?.t === 'lit' ? await fleetStore.findAgent(filterAst.v) : null
+    const formerName = addressed && ![addressed.id, addressed.friendly_name].includes(filterAst.v) ? filterAst.v : null
     for (const r of perRecipient) {
       receipts.push({
+        ...(formerName && r.to === addressed.id ? { formerName, currentName: addressed.friendly_name } : {}),
+        ...(forwarded.has(r.to) ? { forWorkers: forwarded.get(r.to).map(worker => worker.name), currentName: r.recipientAgent?.friendly_name } : {}),
         recipient: r.to,
         status: r.entry.status,
         tag: r.entry.statusTag,
@@ -12015,6 +12082,10 @@ async function dispatchFleetWsMessage(ws, msg) {
 
   if (type === 'report-close') {
     const { agent: rawAgent, task_id, summary, close, reason, approval_id, operation_id } = msg
+    if (msg.quiet === true && (close !== true || msg.choiceAnswer !== undefined)) {
+      error('Quiet close requires a closing report with close=true.')
+      return
+    }
     if (!rawAgent) { error('missing agent'); return }
     if (!summary && !msg.choiceAnswer) { error('missing summary'); return }
     if (!operation_id) { error('missing operation_id'); return }
@@ -12067,6 +12138,12 @@ async function dispatchFleetWsMessage(ws, msg) {
       return
     }
     const previous = await fleetStore.getReportCloseOperationResult?.(operation_id)
+    // A retry after committing the close must not fill in a deliberately absent chat.
+    const quiet = previous?.quiet === true || msg.quiet === true
+    if (quiet && previous?.reportEventId && !previous.quiet) {
+      error('This operation already recorded an ordinary report. It cannot be made quiet retroactively.')
+      return
+    }
     let reportEventId = previous?.reportEventId || null
     let chatEventId = previous?.chatEventId || null
     let closeEventId = previous?.closeEventId || null
@@ -12076,6 +12153,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         trace_id: traceId,
         client_operation_id: operation_id,
         close_requested: !!close,
+        ...(quiet ? { quiet: true } : {}),
       })
       reportEventId = insertedReport?.id || null
       controlPlaneTraces.append({
@@ -12122,7 +12200,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       })
     }
 
-    if (!chatEventId && task.delegated_by) {
+    if (!quiet && !chatEventId && task.delegated_by) {
       const metadata = {
         trace_id: traceId,
         client_operation_id: operation_id,
@@ -12153,6 +12231,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       task_id: task.id,
       task_description: task.description,
       report_event_id: reportEventId,
+      ...(quiet ? { quiet: true } : {}),
       chat_event_id: chatEventId,
       close_event_id: closeEventId,
       event_id: closeEventId || reportEventId,
@@ -12179,6 +12258,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       : null
     reply({
       inbox_view: view,
+      quiet_close_supported: true,
       ...inboxTaskBriefs(task, tasks, inboxEnv),
       messages: await addInboxGuidance(messages, agentId, msg.peek === true),
       counts: {
@@ -14710,6 +14790,7 @@ server.listen(PORT, HOST, () => {
   app.locals.selfBaseUrl = localServerBaseUrl()
   const proto = useTls ? 'https' : 'http'
   console.log(`Unified server running on ${proto}://${HOST}:${PORT}`)
+  void cloudMachineWake?.resumeFollowing().catch(error => console.error(`[agy-follow-up] not resumed after start: ${error?.message || error}`))
   // Fill old versions even when no build occurs after boot. Each commit runs
   // on the existing search child and gives the queue a turn before the next.
   // The same per-project chain keeps live build feeds behind its backfill.
