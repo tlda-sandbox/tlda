@@ -305,7 +305,9 @@ free disk per session):
   (`scripts/claude-cloud-worker/update-checkout.sh`, which also reinstalls the
   npm dependencies when `package-lock.json` changed) and then runs the updated
   hook. Its status line says what it ran; a failed fetch keeps the cached
-  revision and says so. The tlda MCP server may start before that update
+  revision and says so. The hook also runs when a session resumes: a checkout
+  with commits of its own or uncommitted changes is kept where it is, and the
+  line says why. New files git does not have yet are never overwritten. The tlda MCP server may start before that update
   finishes, so in the session where an update lands it can run the previous
   revision until the next session. What `setup.sh` itself installs, the hook
   wrapper included, and `toolchain.sh`'s packages change only when the cache
