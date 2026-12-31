@@ -49,6 +49,13 @@ test('real worker preserves text/Buffer output and invocation cwd/env on one lif
   assert.equal(starts, 1)
 })
 
+test('input reaches the child whole, and ends', async t => {
+  const executor = createDaemonGitExecutor()
+  t.after(() => executor.close('test finished'))
+  const input = 'line\n'.repeat(50_000)
+  assert.equal((await executor.execFile('git', ['stripspace'], { encoding: 'utf8', input })).stdout, input)
+})
+
 test('normal process errors preserve caller-used fields, bytes and error class without poisoning the worker', async t => {
   const executor = createDaemonGitExecutor()
   t.after(() => executor.close('test finished'))

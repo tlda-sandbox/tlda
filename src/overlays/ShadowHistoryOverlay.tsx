@@ -331,7 +331,7 @@ export function ShadowHistoryOverlay({
               <p key={`${pane}:${says}`}>
                 {says}{pane && pages && <>: {pane === 'historical' ? 'old ' : ''}{pages.length > 1 ? 'pages' : 'page'}{' '}
                   {pages.map((page, i) => (
-                    <Fragment key={page}>{i > 0 && ', '}<button type="button" onClick={() => onGoToPage?.({ pane, page })} title={`Go to ${pane === 'historical' ? 'old ' : ''}page ${page}`}>{page}</button></Fragment>
+                    <Fragment key={page}><span><button type="button" onClick={() => onGoToPage?.({ pane, page })} title={`Go to ${pane === 'historical' ? 'old ' : ''}page ${page}`}>{page}</button>{i < pages.length - 1 && ','}</span> </Fragment>
                   ))}</>}
               </p>
             ))}

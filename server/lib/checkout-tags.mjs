@@ -108,24 +108,33 @@ async function buildsWithText(repoDir, tags, run = execFile) {
   return (await work).hashes
 }
 
+// Every commit of a project's accepted source, for as long as its head stays:
+// asking git about one tag at a time started a process for each, every time.
+const acceptedCache = new Map()
+
+async function acceptedCommits(name, run) {
+  const git = await (await sourceLifecycleStore(name)).gitRepository()
+  const head = await git.head(name)
+  if (!head) return new Set()
+  const known = acceptedCache.get(git.gitDir)
+  if (known?.head === head) return known.commits
+  const commits = run('git', ['--git-dir', git.gitDir, 'rev-list', head], { encoding: 'utf8', timeout: 60_000, maxBuffer: 256 * 1024 * 1024 })
+    .then(({ stdout }) => new Set(stdout.split('\n')))
+  acceptedCache.set(git.gitDir, { head, commits })
+  commits.catch(() => { if (acceptedCache.get(git.gitDir)?.commits === commits) acceptedCache.delete(git.gitDir) })
+  return commits
+}
+
 /** [{ name, named, hash, at, source? }]: `hash` is null for a tag that is of nothing here. */
 export async function versionsOfTags(name, listed, run = execFile) {
   if (!listed.length) return []
   const tags = filesOfTags(listed)
   const repoDir = shadowRepoDir(name)
   const builds = existsSync(join(repoDir, '.git')) ? await buildsWithText(repoDir, tags, run) : tags.map(() => null)
-  let source = null
-  const inSource = async commit => {
-    source ??= (async () => {
-      const git = await (await sourceLifecycleStore(name)).gitRepository()
-      return { gitDir: git.gitDir, head: await git.head(name) }
-    })()
-    const { gitDir, head } = await source
-    return head && execFile('git', ['--git-dir', gitDir, 'merge-base', '--is-ancestor', commit, head], { timeout: 10_000 }).then(() => true, () => false)
-  }
-  return Promise.all(tags.map(async (tag, t) => {
+  const accepted = builds.every(Boolean) ? new Set() : await acceptedCommits(name, run)
+  return tags.map((tag, t) => {
     const found = { name: tag.name, named: tag.named, at: tag.at * 1000 }
     if (builds[t]) return { ...found, hash: builds[t] }
-    return await inSource(tag.commit) ? { ...found, hash: tag.commit, source: true } : { ...found, hash: null }
-  }))
+    return accepted.has(tag.commit) ? { ...found, hash: tag.commit, source: true } : { ...found, hash: null }
+  })
 }

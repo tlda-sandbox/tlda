@@ -574,8 +574,11 @@ body.phone-mode .shadow-scrubber-container {
 .shadow-diff-notes p {
   margin: 0;
 }
+.shadow-diff-notes p span {
+  white-space: nowrap;
+}
 .shadow-diff-notes p button {
-  padding: 2px 3px;
+  padding: 2px 1px;
   border: none;
   border-radius: 4px;
   background: none;
@@ -596,7 +599,7 @@ body.phone-mode .shadow-scrubber-container {
 }
 @media (pointer: coarse) {
   .shadow-diff-notes p button {
-    padding: 7px 6px;
+    padding: 7px 4px;
   }
   .shadow-diff-notes .shadow-scrubber-close {
     width: 32px;
