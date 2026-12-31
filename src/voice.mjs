@@ -792,6 +792,9 @@ function beginVoiceSpan() {
   // span starts wherever the caret is in a document voice does not own.
   const anchor = _accumulator ? (_accumulator.getCursor?.() ?? 0) : 0
   _span = { anchor, committed: _left || '', interimLen: 0 }
+  // `_left` is empty in an accumulator, so nothing else sees the word already
+  // there, and the first new word would be written against it.
+  if (!_left && /\S/.test(_accumulator?.getCharBefore?.() ?? '')) _left = ' '
 }
 
 // Deepgram's interim is a separate word run from the committed text: every display
@@ -2835,6 +2838,8 @@ export function clearVoiceTarget(textarea) {
 //     the sink's job: voice.mjs computes the edit (see voiceSpanEdit) so that
 //     finalized text is only ever appended.
 // sink.getCursor()  where in the sink's document dictation should start.
+// sink.getCharBefore() the character before that place, '' at the start (optional).
+//     When it isn't a space, dictation starts with one.
 // sink.onSend(text) the "send" voice keyword was heard (optional).
 // sink.onStop()     recording stopped (optional).
 // sink.label        shown in the HUD, e.g. 'note'.
@@ -2876,6 +2881,7 @@ export function setVoiceAccumulator(sink) {
   _accumulator = {
     applyEdit,
     getCursor: sink.getCursor || null,
+    getCharBefore: sink.getCharBefore || null,
     onSend: sink.onSend || null,
     onStop: sink.onStop || null,
     label: label || 'note',

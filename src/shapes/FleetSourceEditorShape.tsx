@@ -1589,6 +1589,11 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     setVoiceAccumulator({
       applyEdit: voiceUpdateRef.current!,
       getCursor: () => voiceSessionRef.current?.view.state.selection.main.head ?? 0,
+      getCharBefore: () => {
+        const state = voiceSessionRef.current?.view.state
+        const at = state?.selection.main.head ?? 0
+        return state?.sliceDoc(Math.max(0, at - 1), at) ?? ''
+      },
       onStop: voiceStopRef.current!,
       label,
     })

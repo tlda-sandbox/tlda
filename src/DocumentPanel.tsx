@@ -1456,7 +1456,11 @@ function VoiceTargetFollowsSelection() {
       a = { applyEdit, getCursor }
       accumsRef.current.set(id, a)
     }
-    setVoiceAccumulator({ applyEdit: a.applyEdit, getCursor: a.getCursor, label: 'note' })
+    setVoiceAccumulator({
+      ...a,
+      getCharBefore: () => (((editor.getShape(id) as any)?.props?.text as string) || '').slice(-1),
+      label: 'note',
+    })
   }, [editor, selectedIds, editingId])
   return null
 }
