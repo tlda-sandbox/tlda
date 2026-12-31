@@ -53,6 +53,19 @@ export function fitPanelOpening(
   return { ...placed, y, h: end - y }
 }
 
+/** Moves a panel so all of it is on screen, and shrinks it only if the screen is smaller. */
+export function fitPanelOnScreen(rect: PanelRect, screen: FleetLayoutViewportSize): PanelRect {
+  const inset = FLEET_CHAT_VIEWPORT_INSET_PX
+  const w = Math.min(rect.w, screen.w - 2 * inset)
+  const h = Math.min(rect.h, screen.h - 2 * inset)
+  return {
+    x: Math.min(Math.max(rect.x, inset), screen.w - inset - w),
+    y: Math.min(Math.max(rect.y, inset), screen.h - inset - h),
+    w,
+    h,
+  }
+}
+
 export function projectedDocumentSpan(
   pageToScreen: (point: { x: number; y: number }) => { x: number; y: number },
   bounds: { minLeft: number; minTop: number; maxRight: number; maxBottom: number },

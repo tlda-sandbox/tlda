@@ -18,7 +18,7 @@ import { createDocCard, createReadingCard, docPlaceCard, paperCardPoint } from '
 import { documentSourceFile } from './document-download.mjs'
 import { createMiniChat } from './MiniChatShape'
 import { createHudPanel } from './fleet-utils'
-import { panelPreview } from './fleet-placement'
+import { panelForPress, panelPreview } from './fleet-placement'
 import { FLEET_TOOL_DIMS } from './fleet-panel-registry'
 import { parseCanonicalEventReference } from '../../shared/canonical-references.mjs'
 import { fleetSearchResultAgentChatFilter } from '../../shared/filter-semantics.mjs'
@@ -46,7 +46,7 @@ import { MARKDOWN_CHIP_SELECTOR, chipFileTitle, markdownChipSource, markdownChip
 export type OpenedDocument = { shapeId?: TLShapeId; externalUrl?: string; focusError?: string }
 
 /** Keep the opening point in client coordinates until we know the destination layer. */
-export async function openChatRecordReference(editor: Editor, screen: { x: number; y: number }, reference: string) {
+export async function openChatRecordReference(editor: Editor, screen: { x: number; y: number }, reference: string, gesture: 'press' | 'drop' = 'press') {
   const eventRef = parseCanonicalEventReference(reference)
   let event
   let agent
@@ -75,7 +75,7 @@ export async function openChatRecordReference(editor: Editor, screen: { x: numbe
   if (!conversation.length) throw new Error(`${reference}: conversation unavailable`)
   const homeMessage = String(event.id)
   if (getHudEditor() === editor) {
-    const rect = panelPreview(editor, screen, FLEET_TOOL_DIMS['fleet-chat'])
+    const rect = (gesture === 'press' ? panelForPress : panelPreview)(editor, screen, FLEET_TOOL_DIMS['fleet-chat'])
     return createHudPanel(editor, 'fleet-chat', rect, { filter: conversation }, { homeMessage })
   }
   return createMiniChat(editor, clientPointToPage(editor, screen), conversation, homeMessage, { composer: true })

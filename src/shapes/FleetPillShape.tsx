@@ -747,7 +747,7 @@ export async function dropPillOnTarget(
     if (isFleetPillRecord(pill) &&
         (pillType === 'task' || (pillType === 'msg' && !pill.meta.sourceMessage && parseCanonicalEventReference(pill.props.value)))) {
       try {
-        await openChatRecordReference(createEditor, screen, String(pill.props.value))
+        await openChatRecordReference(createEditor, screen, String(pill.props.value), 'drop')
       } catch (error) {
         showError?.(`Could not open ${pill.props.value}: ${error instanceof Error ? error.message : String(error)}`)
       }
