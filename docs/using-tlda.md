@@ -438,20 +438,22 @@ held.
 
 A course that pins `STUDENT_SHA256` in its Pages workflow keeps its release
 checks outside the student site. The publisher reads `class-publish.json`
-from the tlda configuration directory. The file names two private directories
-on the publishing machine.
+from the tlda configuration directory. It locates the reviewed files on the
+publishing machine.
 
 ```json
 {
   "tools": "/path/to/private/checks",
-  "policy": "/path/to/private/reviewed-policy"
+  "policy": "/path/to/private/reviewed-workflow",
+  "headers": "/path/to/private/header-cleaner.py"
 }
 ```
 
-The trusted tools directory supplies `course_release.py` and `private_gate.py`.
-The policy directory supplies the reviewed `standard.yml` workflow and its
-`controls/` directory with the checker, solution rules and issued-solution
-list pinned by the private gate. Keep these files outside all published trees.
+The trusted tools directory supplies `course_release.py`, `private_gate.py`
+and the `controls/` directory with the checker, solution rules and issued
+solution list pinned by the private gate. The policy directory supplies
+`standard.yml`. The header cleaner exports `reviewed_headers` for the
+course's TeX and JavaScript macros. Keep these files outside the site.
 For a private rehearsal, `CLASS_PUBLISH_CONFIG` selects an alternate settings
 file.
 
