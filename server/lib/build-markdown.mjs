@@ -10,7 +10,7 @@
  */
 
 import { headingId } from '../../shared/markdown-section.mjs'
-import { firstDeclaredRoot } from '../../shared/document-roots.mjs'
+import { firstDeclaredRoot, normalizeDocumentRoots } from '../../shared/document-roots.mjs'
 import MarkdownIt from 'markdown-it'
 import markdownItAnchor from 'markdown-it-anchor'
 import markdownItFootnote from 'markdown-it-footnote'
@@ -982,14 +982,23 @@ export async function buildMarkdownDocument(name, addLog = console.log, { view =
 
   mkdirSync(outDir, { recursive: true })
   const columns = await listDocumentColumns(name, { project, srcDir })
-  const closure = scanMarkdownDependencyClosure(mainFile, srcDir)
+  const markdownRoots = normalizeDocumentRoots(project.documentRoots)
+    .filter(root => root.format === 'markdown')
+    .map(root => root.path)
+  const assets = new Set()
+  const relevantFiles = new Set()
+  for (const root of new Set([mainFile, ...markdownRoots])) {
+    const closure = scanMarkdownDependencyClosure(root, srcDir)
+    for (const asset of closure.assets) assets.add(asset)
+    for (const file of closure.files) relevantFiles.add(file)
+  }
   // This document's table of contents is this document's headings. Merging
   // several documents' structure into one TOC is book assembly, and a book is a
   // declared format with a config file — not something a markdown project falls
   // into by linking to another file.
   const toc = markdownTocForSource(source, 1)
 
-  for (const rel of closure.assets) {
+  for (const rel of assets) {
     const from = join(srcDir, rel)
     const to = join(outDir, rel)
     mkdirSync(dirname(to), { recursive: true })
@@ -1008,7 +1017,7 @@ export async function buildMarkdownDocument(name, addLog = console.log, { view =
   // is not written out — it belongs to the project that owns it.
   writeFileSync(
     join(outDir, 'relevant-files.json'),
-    JSON.stringify({ generated_at: new Date().toISOString(), files: closure.files }, null, 2),
+    JSON.stringify({ generated_at: new Date().toISOString(), files: [...relevantFiles].sort() }, null, 2),
   )
 
   const pageInfo = pageInfoFromDocumentColumns(name, columns)
