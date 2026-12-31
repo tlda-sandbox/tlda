@@ -83,6 +83,15 @@ unrecognized path or missing baseline selects the whole suite. Each decision
 appears before submission. Manual screen, step or check filters are separate
 from this comparison.
 
+## How the marks check shares the workers
+
+Each screen uses five independent app copies for drawing speed, a long
+paper, an edited paper, notes and slides. Each document's edits stay in
+order. They share the normal worker limit. The summary keeps one result
+per screen with all 37 steps and the time spent on each part. A missing
+part or repeated step blocks the run. A manual `--only` filter still uses
+a single copy.
+
 ## Run your own browser script
 
 ```sh
