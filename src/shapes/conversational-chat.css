@@ -408,7 +408,7 @@
   display: none !important;
 }
 
-/* Conversational dictation capsule owns its own status & waveform;
+/* The microphone in the box says it is listening;
    suppress the legacy floating #voice-hud toast via body class. */
 body.conv-chat-active #voice-hud {
   display: none !important;
@@ -560,14 +560,9 @@ body.conv-chat-active #voice-hud {
   border: 1px solid var(--conv-border);
   border-radius: 26px;
   padding: 6px 7px 6px 7px;
-  box-shadow: var(--conv-composer-shadow), 0 0 0 2px var(--voice-ring, transparent);
-  transition: box-shadow 0.3s;
+  box-shadow: var(--conv-composer-shadow);
   box-sizing: border-box;
   position: relative;
-}
-
-.conv-composer-capsule.is-dictating .conv-composer-row {
-  display: none;
 }
 
 /* Over the last lines, so its coming and going moves nothing. */
@@ -652,7 +647,7 @@ body.conv-chat-active #voice-hud {
 
 .fleet-chat-shape--roomy .conv-composer-capsule textarea {
   border: 0 !important;
-  box-shadow: none !important; /* the voice ring is on the capsule */
+  box-shadow: none !important; /* the microphone shows it is listening, not the box */
   padding: 7px 2px 5px !important;
   line-height: 1.4 !important;
   min-height: 36px !important;
@@ -704,12 +699,13 @@ body.conv-chat-active #voice-hud {
   color: var(--conv-send-fg);
 }
 
-.conv-send-btn:hover:not(:disabled) {
+.conv-send-btn:hover:not(.is-empty, :disabled) {
   background: var(--conv-send-bg);
   color: var(--conv-send-fg);
   opacity: 0.88;
 }
 
+.conv-send-btn.is-empty,
 .conv-send-btn:disabled {
   background: var(--conv-surface-2);
   color: var(--conv-text-faint);
@@ -717,91 +713,46 @@ body.conv-chat-active #voice-hud {
   cursor: default;
 }
 
-/* Recording state inside the exact same rounded capsule */
-.conv-dictation-capsule {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+/* Listening shows in the microphone and nowhere else: the theme's accent, and
+   inside its own circle a faint, slow measure of what it hears. */
+.conv-mic-btn {
+  position: relative;
 }
 
-.conv-dictation-issue {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 2px 10px 0;
-  font-size: 12.5px;
-  color: var(--conv-danger);
+.conv-mic-btn::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 999px;
+  background: var(--conv-accent);
+  opacity: 0;
+  transform: scale(calc(0.55 + 0.45 * var(--mic-level, 0)));
+  transition: transform 500ms ease-out, opacity 300ms ease;
+  pointer-events: none;
 }
 
-.conv-dict-retry-link {
-  border: 0;
-  background: transparent;
-  color: var(--conv-text);
-  font-size: 12.5px;
-  font-weight: 500;
-  text-decoration: underline;
-  cursor: pointer;
-  padding: 2px 4px;
+.conv-mic-btn.is-listening,
+.conv-mic-btn.is-listening:hover:not(:disabled) {
+  color: var(--conv-accent);
 }
 
-.conv-dictation-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 38px;
+.conv-mic-btn.is-listening::before {
+  opacity: 0.14;
 }
 
-.conv-dict-cancel-btn {
-  background: var(--conv-surface-2);
-  color: var(--conv-text);
-}
-
-.conv-dict-finish-btn {
-  background: var(--conv-send-bg);
-  color: var(--conv-send-fg);
-}
-
-.conv-dict-finish-btn:hover {
-  background: var(--conv-send-bg);
-  color: var(--conv-send-fg);
-  opacity: 0.88;
-}
-
-.conv-level-trace {
-  flex: 1;
-  height: 28px;
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0 2px;
-}
-
-.conv-level-bar {
-  flex: 1;
-  min-height: 3px;
-  border-radius: 2px;
-  background: var(--conv-text-muted);
-  opacity: 0.34;
-  transition: height 80ms linear;
-}
-
-.conv-level-bar.is-active {
-  background: var(--conv-text);
-  opacity: 0.84;
-}
-
-.conv-dictation-capsule.is-silence .conv-level-bar,
-.conv-dictation-capsule.is-error .conv-level-bar {
-  background: var(--conv-danger);
-  opacity: 0.45;
-}
-
-.conv-dictation-timer {
-  font-variant-numeric: tabular-nums;
-  font-size: 12.5px;
-  color: var(--conv-text-muted);
-  flex-shrink: 0;
+/* In the space under the row, so it moves nothing. */
+.conv-mic-failure {
+  position: absolute;
+  left: 52px;
+  right: 92px;
+  bottom: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  line-height: 12px;
+  color: var(--conv-text-faint);
+  pointer-events: none;
 }
 
 /* --- 6. MOVE TO PROJECT SHEET & DIRECT CONFIRMATION CARD --- */

@@ -472,13 +472,26 @@ export function applyDeferredDictationEdit(buffer: string, from: number, to: num
   return buffer.slice(0, safeFrom) + String(insert ?? '') + buffer.slice(safeTo)
 }
 
-export function mergeDictationIntoDraft(existingDraft: string, spokenBuffer: string): string {
-  const base = String(existingDraft || '')
-  const spoken = String(spokenBuffer || '').trim()
-  if (!spoken) return base
-  if (!base.trim()) return spoken
-  const sep = /[\s\n]$/.test(base) ? '' : ' '
-  return `${base}${sep}${spoken}`
+/** The spoken words as they go in between `before` and `after`, spaced from both. */
+export function dictationBetween(before: string, spoken: string, after: string): string {
+  const words = String(spoken || '').trim()
+  if (!words) return ''
+  return (before && !/\s$/.test(before) ? ' ' : '') + words + (after && !/^[\s.,;:!?)\]]/.test(after) ? ' ' : '')
+}
+
+/** Puts spoken words in at the cursor, as one step that Undo takes back out.
+ *  Without `focus`, for when you have gone on to write somewhere else. */
+export function insertDictation(field: HTMLTextAreaElement, spoken: string, focus = true): void {
+  const { value, selectionStart: from, selectionEnd: to } = field
+  const words = dictationBetween(value.slice(0, from), spoken, value.slice(to))
+  if (!words) return
+  if (focus) {
+    field.focus({ preventScroll: true })
+    // Deprecated, and still the only edit a page can make that Undo knows about.
+    if (document.execCommand('insertText', false, words)) return
+  }
+  field.setRangeText(words, from, to, 'end')
+  field.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
 export type MoveStepId = 'finishing_turn' | 'moving_workspace' | 'waking' | 'verifying'
