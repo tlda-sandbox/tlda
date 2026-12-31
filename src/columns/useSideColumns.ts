@@ -99,9 +99,11 @@ export function useSideColumns({ projectName, geometry, defaultVersion }: UseSid
     })
   }, [projectName, hasLean, commit])
 
+  const slotsNow = useCallback(() => stateRef.current.slots, [])
+
   const openVersion = useCallback((
     version: ShadowVersion | null,
-    options?: { returnPage?: ReturnPage; newColumn?: boolean; laneId?: string; detach?: boolean },
+    options?: { returnPage?: ReturnPage; newColumn?: boolean; mirrored?: boolean; laneId?: string; detach?: boolean },
   ): string | undefined => {
     let createdId: string | undefined
     commit(current => {
@@ -244,6 +246,8 @@ export function useSideColumns({ projectName, geometry, defaultVersion }: UseSid
 
   return {
     state,
+    /** What is open now, before this renders again. */
+    slotsNow,
     lanes: resolved.lanes,
     columns: resolved.columns,
     slots: state.slots,
