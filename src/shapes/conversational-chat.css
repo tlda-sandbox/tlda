@@ -322,7 +322,7 @@
 .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *)[data-sender-human="true"] {
   width: fit-content;
   max-width: min(82%, 520px);
-  margin: 4px 20px 20px auto !important;
+  margin: 0 20px 20px auto !important; /* none above: it moved the text when older rows loaded over it */
   padding: 11px 16px !important;
   border-radius: 20px;
   background: var(--conv-user-bubble) !important;
@@ -338,9 +338,11 @@
 }
 
 /* Between two people it is clear who is speaking, so no names. The time is
-   also the handle a message is dragged by, so it stands under the message, in
-   the space between it and the next: always for a finger, and for a mouse when
-   it points at the message. With more people, both stay in the line. */
+   also the handle a message is dragged by, so it stands over the message, in
+   the space between it and the last: always for a finger, and for a mouse when
+   it points at the message. With more people, both stay in the line.
+   Over and not under: it comes first in the message, and MessageList holds your
+   place by reading a message's text from the top down. */
 .fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *) .chat-nick,
 .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-user .chat-nick {
   display: none !important;
@@ -352,7 +354,7 @@
 
 .fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *) > .chat-ts {
   position: absolute;
-  top: 100%;
+  bottom: 100%;
   left: 0;
   font-size: var(--fleet-font-micro);
   line-height: 18px;

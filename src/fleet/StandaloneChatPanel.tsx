@@ -375,6 +375,7 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
       onFilterCommit={props.onFilterCommit}
       homeMessage={props.homeMessage}
       panelKey={panelKey}
+      fillsScreen={props.fillsScreen}
       links={indexChatLinks}
       maximize={{ maximized, toggle: () => setMaximized(value => !value) }}
       projects={props.projects}
@@ -397,6 +398,7 @@ export function StandaloneChatPanel({
   panelKey = 'index',
   surface = 'index',
   homeMessage,
+  fillsScreen,
   maximize,
   senderDragCanvas,
   links,
@@ -451,7 +453,8 @@ export function StandaloneChatPanel({
     return () => observer.disconnect()
   }, [editor, shapeId])
 
-  // Maximize and Restore change the element's size in the same commit. The
+  // Maximize and Restore, and a page that gives the chat its whole screen or
+  // takes it back, change the element's size in the same commit. The
   // observer above would report it only after layout, and for that one pass
   // the chat would draw at its old size without the maximized header, a
   // height it never really has. The log clamps its position to that height's
@@ -462,7 +465,7 @@ export function StandaloneChatPanel({
     const element = containerRef.current
     if (!element) return
     editor.updateShape({ id: shapeId, props: { w: element.clientWidth, h: element.clientHeight } })
-  }, [editor, shapeId, maximized])
+  }, [editor, shapeId, maximized, fillsScreen])
 
   // Picking an agent on the index sets the chat's filter — the same value the
   // filter pane writes, through the same path, so choosing an agent and editing

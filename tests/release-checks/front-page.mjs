@@ -191,12 +191,15 @@ async function drawnEachWay({ browser, browserOrigin: origin, project, screen, p
     const draft = `${people.passage(1).text} half a thou`
     await field.fill(draft)
     await reader.scroll(-900); await reader.settle()
-    const place = (await page.evaluate(() => window.__painted.visibleMarks()))[0].mark
-    const messageShows = () => page.evaluate(mark => {
+    // Clear of the button that stands over Roomy's top.
+    const shows = mark => page.evaluate(mark => {
       const log = window.__painted.panel().getBoundingClientRect()
       const message = [...document.querySelectorAll('.fleet-chat-log .chat-line')].find(item => item.textContent.includes(mark))?.getBoundingClientRect()
       return !!message && message.bottom > log.top + 60 && message.top < log.bottom
-    }, place)
+    }, mark)
+    let place = null
+    for (const { mark } of await page.evaluate(() => window.__painted.visibleMarks())) if (await shows(mark)) { place = mark; break }
+    if (!place) throw new Error('no message was on screen after scrolling up')
     const roomy = () => page.locator('.fleet-chat-shape--roomy:visible').count()
     const segment = look => page.locator('[aria-label="Chats"] button', { hasText: look })
     await press(page.locator('.phone-toc-btn').first()); await until(async () => await page.locator('.doc-panel-open').count())
@@ -206,7 +209,7 @@ async function drawnEachWay({ browser, browserOrigin: origin, project, screen, p
       if (!await until(async () => !!await roomy() === (look === 'Roomy'), 3000)) { problems.push(`pressing ${look} did not change the chat`); break }
       await sleep(1000)
       if (await field.inputValue() !== draft) problems.push(`in ${look} the message box holds “${(await field.inputValue()).slice(0, 60)}”`)
-      if (!await messageShows()) problems.push(`in ${look} the message you were reading went off the screen`)
+      if (!await shows(place)) problems.push(`in ${look} the message you were reading went off the screen`)
     }
     outcome.places.push({ where: 'on the front page', problems, ok: !problems.length })
   } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
