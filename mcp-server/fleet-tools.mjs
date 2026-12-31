@@ -4892,7 +4892,14 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     const deliveryText = receipts.length
       ? `.\n${sentSummary.split(', ').join('\n')}`
       : ` for ${sentSummary || sent.join(', ')}.`;
-    return { content: [{ type: 'text', text: `Message queued${deliveryText}${amendHint}${warning}` }] };
+    // Harnesses ask for a closing summary, so agents answered a person here and
+    // then wrote the same answer again in the terminal. Only an accepted send
+    // earns this: a failed one still needs saying there.
+    const reachedPerson = !queuedOperationId && sent.some(id => (agents || []).some(a => a.id === id && a.human));
+    const answeredNote = reachedPerson
+      ? '\n\nThey have this message now. If it was your answer, end your turn here, without writing it again or summing it up.'
+      : '';
+    return { content: [{ type: 'text', text: `Message queued${deliveryText}${amendHint}${warning}${answeredNote}` }] };
   }
 
   // ---- request_terminal ----
