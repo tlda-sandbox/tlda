@@ -1465,11 +1465,7 @@ html[data-theme="dark"] .identity-auto-notice {
 .doc-card:hover .doc-card-ctl {
   opacity: 0.8;
 }
-/* By touch, a tap on the card shows them (tapShowsControls.ts), and until then
-   a press where they would be does nothing. */
-@media (hover: none) {
-  .doc-card:not([data-tapped]) .doc-card-ctl:not(.doc-card-lock--locked) { pointer-events: none; }
-}
+/* By touch, a tap on the card shows them (tapShowsControls.ts). */
 .doc-card[data-tapped] .doc-card-ctl {
   opacity: 0.8;
 }

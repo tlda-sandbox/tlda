@@ -473,6 +473,10 @@ html.mousemove .fleet-shape:not(.fleet-chat-shape):not(.fleet-search-shape):hove
   opacity: var(--ui-tone-full);
   transition: opacity 0.2s;
 }
+/* And they go as fast as they came: a button on its way out still takes a press. */
+@media (hover: none) {
+  .fleet-shape .fleet-btn-group { transition: opacity 0.2s; }
+}
 @media (pointer: coarse) {
   .fleet-btn-group button { position: relative; }
   .fleet-btn-group button::after { content: ""; position: absolute; inset: 0 0 0 -22px; }
@@ -7094,11 +7098,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   opacity: var(--ui-tone-rest);
 }
 
-/* By touch, a tap on the clipping shows it (tapShowsControls.ts), and until
-   then a press where it would be closes nothing. */
-@media (hover: none) {
-  .doc-clip-shape:not([data-tapped]) .doc-clip-close { pointer-events: none; }
-}
+/* By touch, a tap on the clipping shows it (tapShowsControls.ts). */
 .doc-clip-shape[data-tapped] .doc-clip-close {
   opacity: var(--ui-tone-rest);
 }
