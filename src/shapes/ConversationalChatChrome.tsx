@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  projectFrozenPickerOptions,
   SIMULATED_MOVE_STEPS,
   type ChatPresentation,
   type ChatSurface,
@@ -60,6 +61,7 @@ export function ConversationalHeader({
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [frozenPickerSnapshot, setFrozenPickerSnapshot] = useState<readonly ConversationalAgentChoice[] | null>(null)
   const headerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -68,11 +70,13 @@ export function ConversationalHeader({
       if (headerRef.current?.contains(e.target as Node)) return
       setMenuOpen(false)
       setPickerOpen(false)
+      setFrozenPickerSnapshot(null)
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setMenuOpen(false)
         setPickerOpen(false)
+        setFrozenPickerSnapshot(null)
       }
     }
     document.addEventListener('pointerdown', onPointerDown, true)
@@ -94,6 +98,20 @@ export function ConversationalHeader({
     return [...unread, ...rest]
   }, [agentOptions, agentId])
 
+  // If the picker was opened before the initial list finished loading, freeze
+  // the first non-empty list that arrives so rows still cannot jump afterward.
+  useEffect(() => {
+    if (!pickerOpen) return
+    if ((!frozenPickerSnapshot || frozenPickerSnapshot.length === 0) && orderedOptions.length > 0) {
+      setFrozenPickerSnapshot(orderedOptions)
+    }
+  }, [pickerOpen, frozenPickerSnapshot, orderedOptions])
+
+  const displayedOptions = useMemo(
+    () => (pickerOpen ? projectFrozenPickerOptions(frozenPickerSnapshot, agentOptions) : orderedOptions),
+    [pickerOpen, frozenPickerSnapshot, agentOptions, orderedOptions],
+  )
+
   return (
     <div ref={headerRef} className="conv-top-overlay" data-conv-surface={surface}>
       <div className="conv-top-left">
@@ -107,7 +125,12 @@ export function ConversationalHeader({
             const next = !pickerOpen
             setPickerOpen(next)
             setMenuOpen(false)
-            if (next) onOpenPicker?.()
+            if (next) {
+              setFrozenPickerSnapshot(orderedOptions.length > 0 ? orderedOptions : null)
+              onOpenPicker?.()
+            } else {
+              setFrozenPickerSnapshot(null)
+            }
           }}
         >
           <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -142,10 +165,10 @@ export function ConversationalHeader({
             )}
             <div className="conv-popover-divider" />
             <div className="conv-agent-list">
-              {orderedOptions.length === 0 && (
+              {displayedOptions.length === 0 && (
                 <div className="conv-popover-empty">No conversations yet.</div>
               )}
-              {orderedOptions.slice(0, 20).map(opt => (
+              {displayedOptions.slice(0, 20).map(opt => (
                 <button
                   key={opt.id}
                   type="button"
@@ -155,6 +178,7 @@ export function ConversationalHeader({
                   onClick={() => {
                     onSelectAgent(opt)
                     setPickerOpen(false)
+                    setFrozenPickerSnapshot(null)
                   }}
                 >
                   <span className="conv-popover-item-title">{opt.name}</span>

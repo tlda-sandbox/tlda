@@ -1011,3 +1011,19 @@ export function resolveConversationalViewportMetrics(
   const below = vvHeight ? Math.max(0, Math.round(innerHeight - vvHeight)) : 0
   return { height: h, below }
 }
+
+/**
+ * Keep the open conversation picker's row order completely frozen while visible
+ * so background refreshes or newly arriving unread messages never shift rows
+ * under a finger (`#12673014`). Live unread dots and resolved names still
+ * update in place without moving any item.
+ */
+export function projectFrozenPickerOptions<T extends { id: string }>(
+  frozenSnapshot: readonly T[] | null,
+  liveOptions: readonly T[],
+): readonly T[] {
+  if (!frozenSnapshot || frozenSnapshot.length === 0) return liveOptions
+  const byId = new Map<string, T>()
+  for (const item of liveOptions) byId.set(item.id, item)
+  return frozenSnapshot.map(item => byId.get(item.id) ?? item)
+}

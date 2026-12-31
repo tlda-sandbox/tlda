@@ -16,6 +16,7 @@ import {
   mergeDictationIntoDraft,
   partitionConversationalEvents,
   partitionConversationalTurns,
+  projectFrozenPickerOptions,
   recordSimulatedAgentMove,
   resolveChatPresentation,
   resolveConversationalDictationStatus,
@@ -415,4 +416,20 @@ test('resolveConversationalViewportMetrics computes keyboard overlap from height
   assert.deepEqual(resolveConversationalViewportMetrics(812, 510), { height: 510, below: 302 })
   assert.deepEqual(resolveConversationalViewportMetrics(812, null), { height: 812, below: 0 })
   assert.equal(resolveConversationalViewportMetrics(812, 180), null)
+})
+
+test('projectFrozenPickerOptions preserves open picker order while updating unread dots in place (#12673014)', () => {
+  const snapshot = [
+    { id: 'fleet:a', name: 'alpha', hasUnread: false },
+    { id: 'fleet:b', name: 'beta', hasUnread: false },
+  ]
+  const refreshedLive = [
+    { id: 'fleet:c', name: 'gamma', hasUnread: true },
+    { id: 'fleet:b', name: 'beta', hasUnread: true },
+    { id: 'fleet:a', name: 'alpha', hasUnread: false },
+  ]
+  assert.deepEqual(projectFrozenPickerOptions(snapshot, refreshedLive), [
+    { id: 'fleet:a', name: 'alpha', hasUnread: false },
+    { id: 'fleet:b', name: 'beta', hasUnread: true },
+  ])
 })
