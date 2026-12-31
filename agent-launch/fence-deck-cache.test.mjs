@@ -20,6 +20,8 @@ test('a scoped grant permits reader cache writes without granting the config dir
   assert.ok(roots.includes(path.join(config, 'deck-capture-artifacts', '**')))
   assert.ok(roots.includes(path.join(config, 'document-view-artifacts')))
   assert.ok(roots.includes(path.join(config, 'document-view-artifacts', '**')))
+  assert.ok(roots.includes(path.join(config, 'preview-cache')))
+  assert.ok(roots.includes(path.join(config, 'preview-cache', '**')))
   // rehearse/attend keep their state under the reader's config dir too.
   assert.ok(roots.includes(path.join(config, 'deck-rehearsals')))
   assert.ok(roots.includes(path.join(config, 'deck-rehearsals', '**')))
@@ -44,6 +46,9 @@ test('the cache follows the effective config override rather than the harness co
     assert.ok(roots.includes(path.join(config, 'deck-capture-artifacts', '**')))
     assert.ok(roots.includes(path.join(config, 'document-view-artifacts')))
     assert.ok(roots.includes(path.join(config, 'document-view-artifacts', '**')))
+    assert.ok(roots.includes(path.join(config, 'preview-cache')))
+    assert.ok(roots.includes(path.join(config, 'preview-cache', '**')))
+    assert.ok(!roots.includes(path.join(os.homedir(), '.config', 'tlda', 'preview-cache')))
     assert.ok(roots.includes(path.join(config, 'deck-rehearsals')))
     assert.ok(roots.includes(path.join(config, 'deck-rehearsals', '**')))
     assert.ok(roots.includes(path.join(config, 'deck-capture.*.json')))
@@ -71,7 +76,7 @@ test('explicit denies remain after cache allowances and empty grants gain no cac
   assert.ok(profile.indexOf(`(literal "${pointerDenied}")`) > profile.indexOf(pathPatternMatcher(path.join(config, 'document-view.*.json'))))
   const empty = fenceSettings({ ...policy, empty: true }, { env: { TLDA_CONFIG_DIR: config } })
   assert.equal(empty.filesystem.defaultDenyRead, true)
-  assert.ok(!empty.filesystem.allowWrite.some(root => /deck-capture|document-view|deck-rehearsals/.test(root)))
+  assert.ok(!empty.filesystem.allowWrite.some(root => /deck-capture|document-view|deck-rehearsals|preview-cache/.test(root)))
   assert.ok(buildSeatbeltProfile(empty).includes('(deny file-write* (subpath "/"))'))
 })
 
@@ -167,6 +172,7 @@ test('wd Seatbelt profile permits every file createDeckRehearsal and document-vi
 
     assert.ok(profile.includes(`(subpath "${path.join(configDir, 'deck-rehearsals')}")`))
     assert.ok(profile.includes(`(subpath "${path.join(configDir, 'document-view-artifacts')}")`))
+    assert.ok(profile.includes(`(subpath "${path.join(configDir, 'preview-cache')}")`))
     assert.ok(!profile.includes(`(subpath "${configDir}")`))
   } finally {
     fs.rmSync(configDir, { recursive: true, force: true })
@@ -260,6 +266,14 @@ test('live: wd Seatbelt profile allows deck-rehearsals and document-view-artifac
       const docViewDir = path.join(configDir, 'document-view-artifacts', 'testing');
       fs.mkdirSync(docViewDir, { recursive: true });
       fs.writeFileSync(path.join(docViewDir, 'page-1.png'), 'png');
+      for (const cache of ['testing', 'svg-attachments']) {
+        const dir = path.join(configDir, 'preview-cache', cache);
+        fs.mkdirSync(dir, { recursive: true });
+        const png = path.join(dir, 'plot.png');
+        fs.writeFileSync(png + '.tmp', 'preview');
+        fs.renameSync(png + '.tmp', png);
+        assert.equal(fs.readFileSync(png, 'utf8'), 'preview');
+      }
     `)
 
     execFileSync(process.execPath, [seatbelt, '--settings', settingsFile, '--', process.execPath, runnerScript], {

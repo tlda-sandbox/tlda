@@ -239,6 +239,7 @@ export function fenceSettings(policy, { api, dnsAlias, env = process.env } = {})
   const configDir = path.resolve(policy.workspace || process.cwd(), env.TLDA_CONFIG_DIR || path.join(os.homedir(), '.config', 'tlda'))
   const deckArtifacts = path.join(configDir, 'deck-capture-artifacts')
   const docViewArtifacts = path.join(configDir, 'document-view-artifacts')
+  const previewCache = path.join(configDir, 'preview-cache')
   const deckRehearsals = path.join(configDir, 'deck-rehearsals')
   const allowRead = uniqueSorted([...(policy.read_roots || []), ...(emptyPermission ? [] : FENCE_AGENT_READ_ROOTS)].map(expandPathPattern))
   const broadWriteRoots = []
@@ -251,6 +252,8 @@ export function fenceSettings(policy, { api, dnsAlias, env = process.env } = {})
       `${deckArtifacts}/**`,
       docViewArtifacts,
       `${docViewArtifacts}/**`,
+      previewCache,
+      `${previewCache}/**`,
       deckRehearsals,
       `${deckRehearsals}/**`,
       path.join(configDir, 'deck-capture.*.json'),
