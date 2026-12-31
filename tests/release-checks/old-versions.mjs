@@ -126,7 +126,13 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
   page.setDefaultTimeout(20_000)
   const pageErrors = []
   page.on('pageerror', error => pageErrors.push(String(error?.message || error).slice(0, 300)))
-  const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
+  const pressOn = async locator => { if (touch) await locator.tap(); else await locator.click() }
+  const press = async locator => {
+    // A newcomer is told how to set up their workspace, over the tabs on a small screen.
+    const notice = locator.page().locator('.fleet-hud-diagnostic button').first()
+    if (await notice.isVisible()) await pressOn(notice)
+    await pressOn(locator)
+  }
   const look = () => page.evaluate(whereIs)
   const open = async (place = '') => {
     await page.goto(`${origin}/?project=${project}&name=reader${place}`)
@@ -632,10 +638,10 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     const track = await page.locator('.shadow-track').boundingBox()
     await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2)
     const now = await until(async () => { const now = await shown(); return now.dots.length && now })
-    // The second draft changed all four pages, and the first is where the history starts.
-    if (now?.dots.length !== 4) return [...problems, `it shows ${now?.dots.length ?? 'no'} changes, not 4`]
-    if (now.dots.some(({ x }) => Math.abs(x - track.x - track.width) > 2)) problems.push('the changes aren’t over the version they are of')
-    const third = now.dots.sort((a, b) => a.y - b.y)[2]
+    // The second draft changed all four pages, and what was used from Edits after it, one at a time.
+    const second = (now?.dots ?? []).filter(({ x }, _, all) => all.filter(dot => Math.abs(dot.x - x) < 0.2).length === 4)
+    if (second.length !== 4) return [...problems, `it doesn’t show the four pages the second draft changed, one above another: ${JSON.stringify(now?.dots ?? [])}`]
+    const third = second.sort((a, b) => a.y - b.y)[2]
     await page.mouse.move(third.x, third.y, { steps: 8 }); await page.mouse.down(); await page.mouse.up()
     if (!await until(async () => { const { version, page } = await look(); return version === newest && page === 3 })) problems.push('pressing the change on page 3 didn’t go to that version there')
     await page.mouse.move(track.x, 80)
