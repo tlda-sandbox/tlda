@@ -155,9 +155,55 @@ tests/claude-door-mac.sh                    # what confines it; a disposable Mac
 They do not cover claude.ai itself, a working tunnel, or Tailscale's own network
 interface: the Mac test uses a stand-in of the same kind.
 
-## What this does not protect against
+## What can reach what
 
-A Claude chat that reads something malicious can use everything the binding
-allows, and so can anyone who gets into the owner's Claude account.
-`oidc-provider`, Node and `cloudflared` need updates like any other
-dependency. Installing one takes the administrator password.
+| From | To | Held by |
+| --- | --- | --- |
+| Internet | Cloudflare, and through it `/mcp`, `/token` and discovery on the door | Tunnel settings on this Mac, then the door's own list of paths |
+| Tailnet | The sign-in page | `tailscale serve`, then the door's check of the owner's login |
+| Tailnet | The front door, if it is on another computer | The connector's token |
+| This Mac's users | Both of the door's ports | The sign-in, the passkey and the ten-minute window; a local program can write the headers that name the caller |
+| `_claudetunnel` | Cloudflare's tunnel addresses on port 7844, and the door's public port | Firewall and sandbox. The sandbox holds port 7844 but not the addresses. Names are looked up by the system for it. |
+| `_claudedoor` | The front door's one port on one address | Firewall and sandbox. The sandbox holds the port but not the address. |
+
+Nothing listens beyond this Mac: both ports are on `127.0.0.1`. At every start
+each part first tries port 443 at tlda's address, as its own user, and does not start
+if that connects. Once the server is this Mac, that proves
+nothing, and `tests/claude-door-mac.sh` is what covers it.
+
+## What is stored where
+
+| What | Where | Who can read it |
+| --- | --- | --- |
+| Cloudflare API token | Nowhere. Typed once into `door address`. | |
+| Tunnel key | `etc/tunnel.json` | root, `_claudetunnel` |
+| Connector's token | `etc/upstream_token`, and on tlda's server | root, `_claudedoor` |
+| Passkeys (public halves), sign-ins, the one-time code | `data/door.db`; tokens and codes only as hashes | root, `_claudedoor` |
+| Claude's access token (10 minutes) and refresh token (30 days, replaced at each use) | At Anthropic | |
+| Settings | `etc/door.env`, `etc/tunnel.yml` | everyone on this Mac; only root can change them |
+
+## What somebody gets by taking over
+
+- **Cloudflare, or the owner's Cloudflare account.** They read everything Claude
+  and tlda say to each other. They also see Claude's tokens and can use them to do what a
+  Claude chat can, until `door cut`. They cannot start a connection of their own,
+  which needs the window and the passkey, or reach anything else here: a new
+  route added at Cloudflare still ends at the tunnel's walls.
+- **The Cloudflare API token.** The same, by pointing the address elsewhere, for as
+  long as the token lasts. Delete it after setup.
+- **The tunnel key.** A second copy of the tunnel, which Cloudflare would send some of
+  Claude's calls to. The same again, for those calls.
+- **The sign-in page.** Whoever runs as the everyday user can publish it to the
+  internet or put another page at its address. A stranger gets a refusal. A false
+  page can catch a one-time code while the owner types it, and save a passkey with
+  it, but still needs a window that only the administrator password opens. `door
+  status` lists the saved passkeys. A passkey cannot be used from another address.
+- **Claude's side:** the owner's Claude account, or a chat that reads something
+  malicious. Everything the binding allows, which includes messages to agents that
+  run commands. Claude's own setting to ask before `chat` is the only thing between,
+  and somebody in the account can change it.
+- **The door itself.** The connector's token, so chats of their own at the front
+  door, and everything Claude sends. Not tlda's own port, other computers or files.
+
+`oidc-provider`, Node and `cloudflared` need updates like any other dependency.
+Installing one takes the administrator password.
