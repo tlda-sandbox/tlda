@@ -1,5 +1,5 @@
 import { AGY_CLOUD_MODELS, DEFAULT_AGY_CLOUD_MODEL, isAgyAccount } from '../../shared/agy-cloud-model.mjs'
-import { parseMintInput } from './mint-input.ts'
+import { CLOUD_MACHINE, parseMintInput } from './mint-input.ts'
 import { confirmedMintAgent, mintOutcome, type MintOutcome } from './mint-outcome.ts'
 
 // Only the picker can bind a cloud destination. The token in the editable
@@ -78,8 +78,13 @@ export function cloudMailboxReadError(error: any): MintOutcome {
 
 // Cloud agents have no local project. A filtered-out agent can't serve as
 // the person's confirmation, and a visible shell can't confirm a launch.
-export function cloudReceipt(row: MintOutcome & { cloud?: CloudLaunch }, humanId: string | null, visibleAgents: any[]) {
-  if (!row.cloud || row.cloud.humanId !== humanId || confirmedMintAgent(row, visibleAgents)) return null
+export function cloudReceipt(row: MintOutcome & { cloud?: CloudLaunch; machine?: string; name?: string }, humanId: string | null, visibleAgents: any[]) {
+  if (confirmedMintAgent(row, visibleAgents)) return null
+  if (row.machine === CLOUD_MACHINE) {
+    const status = row.errorMessage || (row.status === 'completed' ? 'Started' : row.status === 'spawning' ? 'Starting in the cloud' : 'Launch not confirmed')
+    return `${row.assignedName || row.name} · ${status}`
+  }
+  if (!row.cloud || row.cloud.humanId !== humanId) return null
   const status = row.status === 'completed' ? 'Launched'
     : row.errorMessage || (row.status === 'spawning' ? 'Minting' : 'Launch not confirmed')
   return `${row.cloud.request.name} · ${status}`

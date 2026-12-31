@@ -73,6 +73,11 @@ export function applyMintCandidate(input: string, candidate: string): string {
 export type MintOptionSpec = { default: string; values: Record<string, { options?: Record<string, MintOptionSpec> }> }
 export type MintOptionSpecs = Record<string, MintOptionSpec>
 
+/** The machine that starts a Claude agent in its own cloud box (server.yaml cloudMachines). */
+export const CLOUD_MACHINE = 'cloud'
+/** What the project field holds when a cloud agent gets no project label. */
+export const NO_PROJECT = 'no-project'
+
 /** The keys that route a mint rather than configure the model. */
 export const MINT_ROUTING_OPTIONS = ['machine', 'seat'] as const
 
@@ -122,7 +127,7 @@ export function mintOptionSpecs({ modelOptions = {}, machines = [], defaultMachi
   defaultAccount?: string | null
 }): MintOptionSpecs {
   const out: MintOptionSpecs = {}
-  if (machines.length > 1) {
+  if (machines.length > 1 || machines.includes(CLOUD_MACHINE)) {
     const displayByKey = mintMachineDisplayNames(machines)
     const displayMachines = machines.map(m => displayByKey.get(m) || m)
     const resolvedDefault = defaultMachine ? (displayByKey.get(defaultMachine) || defaultMachine) : ''

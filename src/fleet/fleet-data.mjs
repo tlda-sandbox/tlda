@@ -872,13 +872,19 @@ export function spawnAgent(model, project, name, options = {}, { force = false, 
 // different socket, or let unrelated traffic prolong a lost acknowledgement.
 function requireCloudHuman(humanId) {
   if (!humanId || humanId !== _humanId || humanId !== _socketHumanId || _ws?.readyState !== 1) {
-    throw new Error('AGY Cloud requires the selected person to be logged in on this connection.')
+    throw new Error('A cloud agent needs the selected person to be logged in on this connection.')
   }
 }
 
 export async function launchAgyCloud(humanId, { machine, name, model }) {
   requireCloudHuman(humanId)
   return browserFleetTransport.ephemeral('cloud-launch', { machine, name, model }, { deadlineMs: WS_REQUEST_IDLE_MS })
+}
+
+// A Claude agent on the machine "cloud", under the same one-attempt rule.
+export async function launchClaudeCloud(humanId, { name, model, project }) {
+  requireCloudHuman(humanId)
+  return browserFleetTransport.ephemeral('cloud-launch', { machine: 'cloud', name, model, ...(project ? { project } : {}) }, { deadlineMs: WS_REQUEST_IDLE_MS })
 }
 
 /** @param {string} mailboxId @param {string | null} [cloudHumanId] */

@@ -1012,6 +1012,25 @@ test('launch apply admits adding, changing and removing an existing machine\'s l
   assert.deepEqual(validateMacRoleConfigChange({ ...openaiDesired(), exposeHostedEndpoint: true }, cloudDesired()).addedMachines, ['claude-cloud-owner'], 'adding a machine is still the migration stage')
 })
 
+test('adding a model installs only its own token, and "cloud" can be pointed at a machine', async t => {
+  const machine = { provider: 'claude', accountContext: '/srv/claude/owner', launch: launchBlock }
+  const config = { tokenGating: true, cloudMachines: { 'claude-cloud-owner': machine } }
+  const next = structuredClone(config)
+  next.cloudMachines['claude-cloud-owner'].default = true
+  next.cloudMachines['claude-cloud-owner'].launch.models = { sonnet: { routineId: 'trig_sonnet', tokenEnv: 'TLDA_LAUNCH_TOKEN_SONNET' } }
+  assert.deepEqual(validateMacRoleConfigChange(config, next), { added: [], launchChanged: ['claude-cloud-owner'] })
+  const { apply, role, target } = bootRole(t, { config })
+  const refused = await apply(next, { dryRun: true })
+  assert.match(String(refused.error), /TLDA_LAUNCH_TOKEN_SONNET in this apply's environment is not a routine fire token/)
+  const change = await apply(next, { environment: { TLDA_LAUNCH_TOKEN_SONNET: 'sk-ant-oat01-' + 'n'.repeat(40) } })
+  assert.ifError(change.error)
+  assert.match(change.output, /routine trig_sonnet for sonnet; install TLDA_LAUNCH_TOKEN_SONNET/)
+  assert.doesNotMatch(change.output, /for opus/)
+  assert.match(change.output, /"cloud" means to claude-cloud-owner/)
+  assert.deepEqual(readdirSync(join(role, 'config/secrets')), ['TLDA_LAUNCH_TOKEN_SONNET'])
+  assert.deepEqual(YAML.parse(readFileSync(target.installed, 'utf8')), next)
+})
+
 test('launch apply refuses any other change alongside it, and an invalid or role-reserved launch block', () => {
   for (const mutate of [
     value => { value.cloudMachines['claude-cloud-owner'].accountContext = '/srv/claude/other' },

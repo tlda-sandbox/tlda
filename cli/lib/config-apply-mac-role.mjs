@@ -9,7 +9,7 @@ import { createConnection } from 'node:net'
 import YAML from 'yaml'
 import { voiceRouteReachesBridge } from './voice-route-probe.mjs'
 import { requireTeachingOperation } from '../../shared/teaching-guard.mjs'
-import { agyAccountProblem } from '../../shared/cloud-session-identity.mjs'
+import { agyAccountProblem, cloudLaunchRoutines } from '../../shared/cloud-session-identity.mjs'
 import { validateServerConfigTopLevel } from '../../shared/daemon-config-schema.mjs'
 import { CHAT_LOGIN_TOKEN, DEDICATED_HOSTED_TOKENS, PAPER_ASSISTANT_TOKEN } from '../../shared/hosted-events-config.mjs'
 import { cliEnvironment } from '../../server/lib/claude-cloud-executors.mjs'
@@ -225,10 +225,11 @@ export function validateCloudRoleMigration(before, after) {
   return { added: [], removed, addedMachines, ...(launchChanged.length ? { launchChanged } : {}) }
 }
 
-// Change only the provider's launch settings. Preserve accounts and bindings.
+// Change only the provider's launch settings and which machine "cloud" means.
+// Preserve accounts and bindings.
 export function validateCloudLaunchChange(before, after) {
   validateServerConfigTopLevel(before); validateServerConfigTopLevel(after)
-  const strip = machines => Object.fromEntries(Object.entries(machines || {}).map(([name, { launch: _launch, ...machine }]) => [name, machine]))
+  const strip = machines => Object.fromEntries(Object.entries(machines || {}).map(([name, { launch: _launch, default: _default, ...machine }]) => [name, machine]))
   const { cloudMachines: oldMachines, ...oldRest } = before
   const { cloudMachines: newMachines, ...newRest } = after
   if (!oldMachines || !newMachines || !isDeepStrictEqual(oldRest, newRest) || !isDeepStrictEqual(strip(oldMachines), strip(newMachines))) {
@@ -236,10 +237,22 @@ export function validateCloudLaunchChange(before, after) {
   }
   const launchChanged = Object.keys(newMachines).filter(name => !isDeepStrictEqual(oldMachines[name].launch, newMachines[name].launch))
   for (const name of launchChanged) {
-    const tokenEnv = newMachines[name].launch?.tokenEnv
-    if (tokenEnv !== undefined && !LAUNCH_TOKEN_NAME.test(tokenEnv)) throw new Error(`cloudMachines.${name}.launch.tokenEnv must be TLDA_LAUNCH_TOKEN or TLDA_LAUNCH_TOKEN_<NAME>`)
+    for (const [, { tokenEnv }] of cloudLaunchRoutines(newMachines[name].launch)) {
+      if (!LAUNCH_TOKEN_NAME.test(tokenEnv)) throw new Error(`cloudMachines.${name}.launch.tokenEnv must be TLDA_LAUNCH_TOKEN or TLDA_LAUNCH_TOKEN_<NAME>`)
+    }
   }
   return { added: [], launchChanged }
+}
+
+// Each routine a launch change adds or alters: the ones whose fire token this
+// apply installs. An unchanged routine keeps the token it has.
+export function changedLaunchRoutines(before, after, launchChanged) {
+  return launchChanged.flatMap(name => {
+    const prior = new Map(cloudLaunchRoutines(before.cloudMachines?.[name]?.launch))
+    return cloudLaunchRoutines(after.cloudMachines[name].launch)
+      .filter(([model, routine]) => !isDeepStrictEqual(prior.get(model), routine))
+      .map(([model, routine]) => ({ name, model, ...routine }))
+  })
 }
 
 export function validateMacRoleConfigChange(before, after) {
@@ -367,7 +380,7 @@ export function validateMacRoleConfigChange(before, after) {
     if (!isDeepStrictEqual(oldRest, newRest)) throw new Error('Attended executor apply must preserve every unrelated role setting')
     return { added: [], attendedBuildExecutorChanged: true }
   }
-  const withoutLaunch = machines => machines && Object.fromEntries(Object.entries(machines).map(([name, { launch: _launch, ...machine }]) => [name, machine]))
+  const withoutLaunch = machines => machines && Object.fromEntries(Object.entries(machines).map(([name, { launch: _launch, default: _default, ...machine }]) => [name, machine]))
   if (before.cloudMachines && after.cloudMachines && !isDeepStrictEqual(before.cloudMachines, after.cloudMachines)
     && isDeepStrictEqual(withoutLaunch(before.cloudMachines), withoutLaunch(after.cloudMachines))) {
     return validateCloudLaunchChange(before, after)
@@ -919,7 +932,8 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   // written to its own secret file; each file's prior content (or absence) is
   // held in memory for rollback.
   const secretsDir = join(role, 'config/secrets')
-  const wanted = launchChanged.map(name => newConfig.cloudMachines[name].launch).filter(launch => launch?.tokenEnv).map(launch => ({ name: launch.tokenEnv, value: environment[launch.tokenEnv] }))
+  const newRoutines = changedLaunchRoutines(oldConfig, newConfig, launchChanged)
+  const wanted = newRoutines.map(({ tokenEnv }) => ({ name: tokenEnv, value: environment[tokenEnv] }))
   if (hostedToken) wanted.push({ name: hostedToken, value: added.length ? (environment[hostedToken] ?? '') : null })
   const secrets = planRoleSecrets(secretsDir, wanted, wanted.length ? readFileSync(join(role, 'config/imac.env'), 'utf8') : '')
   const liveConfig = YAML.parse(readFileSync(installed, 'utf8'))
@@ -973,10 +987,17 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
         : `  Remove AGY launch for ${name}.`)
       continue
     }
-    console.log(launch
-      ? `  Set cloud machine ${name} launch routine ${launch.routineId}; install ${launch.tokenEnv} from this apply's environment as ${join(secretsDir, launch.tokenEnv)}, given to the testing server only (value not shown)`
-      : `  Remove cloud machine ${name} launch routine; launches through it are refused. Its token file stays under ${secretsDir}.`)
+    if (!launch) console.log(`  Remove cloud machine ${name} launch routine; launches through it are refused. Its token file stays under ${secretsDir}.`)
+    for (const { model, routineId, tokenEnv } of newRoutines.filter(routine => routine.name === name)) {
+      console.log(`  Set cloud machine ${name} launch routine ${routineId} for ${model}; install ${tokenEnv} from this apply's environment as ${join(secretsDir, tokenEnv)}, given to the testing server only (value not shown)`)
+    }
+    const kept = new Set(cloudLaunchRoutines(launch).map(([model]) => model))
+    for (const [model] of cloudLaunchRoutines(oldConfig.cloudMachines?.[name]?.launch)) {
+      if (launch && !kept.has(model)) console.log(`  Remove cloud machine ${name} launch routine for ${model}. Its token file stays under ${secretsDir}.`)
+    }
   }
+  const defaultCloud = config => Object.keys(config.cloudMachines || {}).find(name => config.cloudMachines[name].default) || null
+  if (defaultCloud(oldConfig) !== defaultCloud(newConfig)) console.log(`  Set the machine "cloud" means to ${defaultCloud(newConfig) || '(none marked)'}.`)
   console.log(`Role: ${role}; environment: ${envName}; revision: ${sha}; changed configuration files: ${rows.length}`)
   for (const row of rows) console.log(`  ${row.source} -> ${row.installed}`)
   if (attendedBuildExecutorChanged) console.log('  Change attended executor settings only. Builds use the default executor while the attended session is down.')

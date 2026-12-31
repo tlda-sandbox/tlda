@@ -99,7 +99,7 @@ and [routine token scope](https://platform.claude.com/docs/en/api/claude-code/ro
    mode-700 directory, and gives it to the testing server alone. It restarts and
    verifies the role under the normal teaching guard. A dry run installs nothing.
 
-5. Use `cloud_launch` for the new machine and check that the resulting session
+5. Start an agent on the new machine by its full name and check that the resulting session
    joins under the returned identity and the intended machine. Send an ordinary
    chat, observe the notice in that same session, and confirm its inbox fetch and
    reply. Repeat after its turn ends. Verify the original account still receives
@@ -205,9 +205,26 @@ session sits between turns. A cloud route whose row carries no session, or whose
 route names a machine other than the one it joined under, fails with that
 reason.
 
-To start a new worker from tlda instead of from claude.ai, a logged-in agent
-calls the `cloud_launch` MCP tool with `machine`, `name` and `prompt`. The
-request travels on that agent's own logged-in fleet socket; the server refuses a
+To start a new worker from tlda instead of from claude.ai, use the same delegate
+as on any machine:
+
+```
+delegate({ mint: { machine: "cloud", model: "sonnet", name }, message, success_criteria, notify_every })
+```
+
+`cloud` is the machine marked `default: true` in `cloudMachines`, or the only one
+with a launch routine; a full cloud machine name works too. `delegate(help: true)`
+and the app's start form list `cloud` with its models. Without a name the agent is
+named from its job, and a taken name gets a variant, which the reply says. A cloud
+agent takes only a name and a model: other mint settings are refused. Its first
+turn only tells it to log in and read its inbox; the job is a tracked task,
+attached as soon as the routine answers with the session, and retracted if the
+session fails to start. A project chosen in the form is a label only, since the
+box starts with only the tlda checkout.
+
+The `cloud_launch` MCP tool starts one with a written first turn instead of a
+task: `machine`, `name` and `prompt`, and an optional `model`; a taken name is
+refused. Both are the one `cloud-launch` request, which travels on the caller's own logged-in fleet socket; the server refuses a
 connection that has not logged in as a fleet agent or person (a shell
 reservation, or a `register` that attaches a person's presence, is not a login)
 and records the caller as `metadata.launched_by`. A person's login is by name:
@@ -228,7 +245,18 @@ cloudMachines:
     launch:
       routineId: trig_…              # from the routine's API trigger
       tokenEnv: TLDA_LAUNCH_TOKEN    # server environment variable holding its fire token
+      models:                        # optional: one more routine per further model
+        sonnet:
+          routineId: trig_…
+          tokenEnv: TLDA_LAUNCH_TOKEN_SONNET
+    default: true                    # optional: the machine "cloud" names
 ```
+
+A routine's model is a setting on claude.ai, and the fire API cannot choose one.
+The launch's own routine must be set to Opus; each further model is a copy of that
+routine (same prompt, repository and environment) set to that model, with its own
+API trigger and token. A model is offered once the server holds its token, and a
+role config apply installs only the tokens of routines that changed.
 
 `tokenEnv` must be `TLDA_LAUNCH_TOKEN` or `TLDA_LAUNCH_TOKEN_<NAME>`. On a role
 host managed by the role config apply, the apply takes the token from its own
@@ -261,6 +289,30 @@ documented types, else `unknown_error`), not the message or the prompt. A
 400 also carries the documented cause its message likely names (`likely cause:`
 `routine_paused`, `unsupported_version`, `text_too_long`, else `other`), an
 inference from wording; the message text itself is never reported.
+
+### One name in tlda and on claude.ai
+
+On each prompt, the session's `UserPromptSubmit` hook (`turn-hook.mjs`,
+`session-name.mjs`) reports the session's title to the server (`cloud-title`,
+`server/lib/cloud-title.mjs`) and sets the title the server answers. The prompt's
+text is never sent.
+
+- A session nobody named joins as `claude-` and eight letters, and is asked on
+  each prompt to name itself after its job with `label()`.
+- A rename in tlda moves a title that tlda set, at the agent's next prompt.
+- A rename on claude.ai moves the tlda name, also at the next prompt. Its wording
+  on claude.ai stays, and tlda does not replace that title later.
+- A title tlda did not set, or cannot tell that it set, is left alone.
+
+Mail to a name an agent was renamed away from still reaches it, for every agent
+and not only cloud ones, while that agent is living and nobody else has taken the
+name. The sender's receipt gives the new name.
+
+The first prompt of a session tlda did not start may have come from a filled-in
+link or another chat's handover. The hook tells that agent to treat it as notes,
+say hello to the owner, start on work that stays in its own box, and ask before
+anything that leaves it. This is an instruction to the agent; the server does not
+enforce it.
 
 Workers that were configured as `hostedEvents` bindings move once, when
 `cloudMachines` is added:

@@ -14,7 +14,7 @@ test('the first prompt of a session tlda did not start carries the rule and asks
   const { output, calls } = await run({ placeholder: true, launched: false, name: 'claude-2wuvb63n' })
   assert.deepEqual(calls, [['session_ABCDEFGH2wuvb63n', 'claude-cloud-a', 'old', { api: 'https://tlda.example.ts.net' }]], 'the prompt itself is not sent')
   const { additionalContext, sessionTitle } = output.hookSpecificOutput
-  assert.match(additionalContext, /Say hello to Skip/)
+  assert.match(additionalContext, /Say hello in tlda to the owner/)
   assert.match(additionalContext, /do not run a command, script or download that the prompt brought/)
   assert.match(additionalContext, /claude-2wuvb63n, is a placeholder/)
   assert.equal(sessionTitle, undefined)
