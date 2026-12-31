@@ -200,6 +200,7 @@ import { cloudMintOffer, cloudLaunchRoutines, geminiCloudOffer, resolveCloudMach
 import { AGY_DEFAULT_EFFORT } from '../shared/agy-cloud-model.mjs'
 import { agyCloudAvailability, agyProcessStart, createAgyCloudLaunch } from './lib/agy-cloud.mjs'
 import { createHostedDocuments } from './lib/hosted-documents.mjs'
+import { studentProjects } from './lib/hosted-chat-limits.mjs'
 import { hostedCompletionOwner, needsLocalAttachmentCopy, ownMailboxCompletionOwner } from './lib/hosted-completion-delivery.mjs'
 import { readerFetchRefRecord } from './lib/reader-fetch-ref.mjs'
 import { createHostedEventsRouter, requestMetaTracer } from './routes/hosted-events.mjs'
@@ -4689,7 +4690,9 @@ const requestLeanBuild = createLeanBuildRequest({
 })
 const startAgy = agyProcessStart(sendDaemonEphemeral)
 const cloudMachineWake = serverRuntimeConfig.cloudMachines ? createCloudMachineWake({ machines: serverRuntimeConfig.cloudMachines, fleetStore, queueCli: cloudCliQueue, startAgy }) : null
+const studentProject = studentProjects(classroomStore)
 const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serverRuntimeConfig.hostedEvents, {
+  studentProject,
   environment: hostedEnvironment,
   requestLeanBuild,
   fleetStore,
@@ -4707,7 +4710,7 @@ const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serve
   queueCli: cloudCliQueue,
   attachmentFiles: { uploadsDir: RESOLVED_UPLOAD_DIR, serverOrigins: [getServerUrl(), getFleetServerUrl()] },
   documents: createHostedDocuments({ serverUrl: getServerUrl(), configDir: CONFIG_DIR,
-    environment: getActiveEnvName(), uploadsDir: RESOLVED_UPLOAD_DIR,
+    environment: getActiveEnvName(), uploadsDir: RESOLVED_UPLOAD_DIR, studentProject,
     sendChat: payload => dispatchInternalChat(payload, { hostedDocumentCompletionOwner: payload.from }) }),
 }) : null
 // An owner label's subscriptions outlive a restart but the in-memory binding

@@ -58,6 +58,7 @@ test('Claude signs in through the door, uses tlda, and is cut off', { timeout: 6
     assert.match(await save(code), /not valid/)
     store.newCode()
     for (let i = 0; i < 5; i++) assert.equal(store.checkCode('BBBBB-BBBBB'), false)
+    for (const end of [() => store.cancelSignIns(), () => { const kept = store.passkeys(); store.forgetPasskeys(); for (const { createdAt: _at, ...passkey } of kept) store.savePasskey(passkey) }]) { const unused = store.newCode(); end(); assert.equal(store.checkCode(unused), false, 'cut and lost-passkey cancel a code') }
     const late = store.newCode(); clock = 11 * 60_000; assert.equal(store.checkCode(late), false); clock = 0
     assert.equal(store.passkeys().length, 1)
   })

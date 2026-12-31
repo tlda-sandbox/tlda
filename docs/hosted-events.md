@@ -135,6 +135,11 @@ cannot be combined with `claudeCloud`, `openaiCloud`, `paperAssistant` or
   `fleet:claude-ai-<24 hex>` agent and returns its `session_key`.
   A chosen name is stored as `chat-<name>`, so a chat cannot take a name that
   other mail or tasks are addressed to.
+- A chat never reads agents' recorded activity (their commands and results) or
+  students' work: Classroom hand-ins and drafts, finished views of them, and files
+  on messages that name them. Projects that are not listed are refused, and if the
+  server cannot tell, so is everything. This holds for every `chatLogin` binding and has
+  no setting. Messages stay readable, including anything somebody quoted in one.
 - Every other tool requires that `session_key`, which selects the agent, its
   inbox, its receipts and its name as sender. A missing or unknown key gets a
   tool error saying what to do, and no inbox is read.

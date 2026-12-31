@@ -9,6 +9,7 @@ import { createOperationMailbox, operationMailboxStartedResult, operationMailbox
 import { resolveEventImages, extractImageRefAlts, THREAD_HYDRATE_MAX_IMAGES, IMAGE_DELIVERY_MAX_BYTES } from '../../shared/image-attachments.mjs'
 import { uploadBufferToServer } from '../../shared/chat-file-processing.mjs'
 import { tldaFetch } from '../../shared/http-client.mjs'
+import { isOutsideChat } from './hosted-chat-limits.mjs'
 import { formatNote, formatHighlight, resolveHighlightMeta } from '../../mcp-server/format-annotation.mjs'
 
 const readOnly = { readOnlyHint: true, openWorldHint: false, destructiveHint: false }
@@ -45,7 +46,7 @@ function invalid(message) { const error = new Error(message); error.code = -3260
 export function createHostedDocuments({ serverUrl, configDir, environment,
   projectRoot = fileURLToPath(new URL('../../', import.meta.url)), uploadsDir,
   serverFetch = (url, options = {}) => tldaFetch(url, { ...options, server: serverUrl }),
-  sendChat, upload = (bytes, name) => uploadBufferToServer(bytes, name, serverUrl),
+  studentProject, sendChat, upload = (bytes, name) => uploadBufferToServer(bytes, name, serverUrl),
 } = {}) {
   async function readCurrentPaper(binding, name, args, active) {
     const keys = paperToolKeys.get(name)
@@ -73,9 +74,18 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
     if (!await active()) invalid('Document access is not authorized')
     return result
   }
+  // For a chat, only projects that are listed under exactly this name and are not
+  // students' work. One that cannot be placed is refused.
+  async function chatMayRead(binding, project) {
+    if (!isOutsideChat(binding)) return true
+    if (typeof studentProject !== 'function') return false
+    if (studentProject(project)) return false
+    return (await serverFetch('/api/projects')).projects.some(listed => listed.name === project)
+  }
   async function admit(binding, project, active) {
     if (!hasHostedDocumentScope(binding) || !await active()) invalid('Document access is not authorized')
     if (typeof project !== 'string' || !project || /[\/\\?#\0]/.test(project) || ['.', '..'].includes(project)) invalid('Invalid project name')
+    if (!await chatMayRead(binding, project)) invalid(`No project ${project} that a chat may read`)
   }
   async function tool(binding, name, args, { active }) {
     if (binding.paperAssistant) return readCurrentPaper(binding, name, args, active)
@@ -106,7 +116,8 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
       }
       if (!await active()) invalid('Recipient access was revoked')
       const inventory = await serverFetch('/api/projects')
-      rows = inventory.projects.filter(project => !args.query || `${project.name} ${project.title || ''}`.toLowerCase().includes(args.query.toLowerCase()))
+      if (isOutsideChat(binding) && typeof studentProject !== 'function') invalid('This server cannot tell which projects are students\' work, so a chat may read none')
+      rows = inventory.projects.filter(project => !isOutsideChat(binding) || !studentProject(project.name)).filter(project => !args.query || `${project.name} ${project.title || ''}`.toLowerCase().includes(args.query.toLowerCase()))
         .map(project => ({ project: project.name, title: project.title, documentRoots: project.documentRoots, sourceRevision: project.sourceRevision, buildStatus: project.buildStatus }))
       return { projects: rows.slice(offset, offset + limit), total: rows.length, nextOffset: offset + limit < rows.length ? offset + limit : null }
     }
@@ -124,6 +135,7 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
         const referencedProjects = new Set([embedded?.project, shape.meta?.sourceAnchor?.project].filter(Boolean))
         let readable = true
         for (const project of referencedProjects) {
+          if (!await chatMayRead(binding, project)) { readable = false; break }
           await admit(binding, project, active)
           try { await serverFetch(`/api/projects/${encodeURIComponent(project)}`) }
           catch (error) { if (![403, 404].includes(error.status)) throw error; readable = false; break }

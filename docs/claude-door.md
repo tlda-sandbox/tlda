@@ -88,8 +88,10 @@ deployment. Names and addresses are examples.
    | `OWNER_LOGIN=owner@example.org` | The owner's tailnet login, as `tailscale whois` shows it. The page answers nobody else. |
    | `FRONT_DOOR_ADDRESS=100.100.0.2` | The tailnet address of tlda's server, in numbers. `127.0.0.1` if it is this Mac. |
    | `FRONT_DOOR_PORT=5199` | The front door's port there. |
+   | `SERVER_PORT=443` | Optional. A port of tlda itself at that address, which has to be open: each start checks that the door cannot reach it. |
 
-   Port 8453 must be free too, or set `PUBLIC_PORT`.
+   Port 8453 must be free too, or set `PUBLIC_PORT`. The installer accepts these
+   lines only, and shows the values before anything starts.
 
 ## Set up
 
@@ -102,14 +104,14 @@ deployment. Names and addresses are examples.
    runs as the everyday user could have changed it:
 
    ```sh
-   sudo sh -c 'cd "$(mktemp -d /private/var/root/door.XXXXXX)" && curl -fsSL https://github.com/<owner>/tlda/archive/<commit>.tar.gz | tar xz --strip-components 1 && claude-door/office/install.sh <folder> && D=/Library/tlda-claude-door/door && $D address && $D start && $D add-passkey'
+   sudo /usr/bin/env -i HOME=/var/root PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh -c 'cd "$(mktemp -d /private/var/root/door.XXXXXX)" && curl -q -fsSL https://github.com/<owner>/tlda/archive/<commit>.tar.gz | tar xz --strip-components 1 && claude-door/office/install.sh <folder> && D=/Library/tlda-claude-door/door && $D address && $D start && $D add-passkey'
    ```
 
    It creates the users, downloads Node and cloudflared checked against fixed
    sums, asks for the Cloudflare token, makes the tunnel and its DNS record,
    and starts. The token is not kept and can be deleted afterwards. The tunnel's
-   settings stay in a file of root's on this Mac, so nobody can change at
-   Cloudflare what it leads to. The last lines say whether the address reaches
+   settings are a file of root's on this Mac. Somebody in the Cloudflare account may
+   still be able to send it others; the firewall and sandbox are what confine it. The last lines say whether the address reaches
    the door from outside, and give the code for the passkey.
 3. **Test it** before Claude is connected: `door status` from outside, and
    `nc -z -G 3 <tlda's address> 443` once as yourself, which connects, and once
@@ -123,8 +125,8 @@ deployment. Names and addresses are examples.
 ## When tlda's server moves
 
 Set `FRONT_DOOR_ADDRESS` in `/Library/tlda-claude-door/etc/door.env` to the new
-address, or to `127.0.0.1` if the server moves to the door's Mac, and run `door
-start`. Take the published front door off the old server with
+address, or to `127.0.0.1` with `SERVER_PORT` set to tlda's own port there if the
+server moves to the door's Mac, and run `door start`. Take the published front door off the old server with
 `tailscale serve --tcp=5199 off`. The sign-ins, passkeys, web address and
 tunnel stay with the door, so Claude does not have to connect again as long as
 the connector's token moves with the server.
@@ -140,8 +142,9 @@ followed by one of these. They work over `ssh -t` as well.
 | `start` | Opens it, or restarts it to take up new settings. Claude has to connect again only after a cut. |
 | `connect` | Accepts one new connection from Claude within ten minutes. Needed again only if Claude loses its sign-in, which happens after 30 days unused. |
 | `add-passkey` | Prints a code that saves one passkey. |
-| `lost-passkey` | Forgets every passkey and ends every sign-in. Then `add-passkey` and `connect` again. |
+| `lost-passkey` | Forgets every passkey, cancels a code that was not used, and ends every sign-in. Then `add-passkey` and `connect` again. |
 | `address` | Makes the tunnel and its DNS record if they are missing. Asks for a Cloudflare token. |
+| `remove` | Takes all of it off this computer. See [Remove](#remove). |
 | `status` | What is running, whether the web address reaches the door, and how many sign-ins and passkeys there are. |
 
 ## Checks
@@ -155,6 +158,20 @@ tests/claude-door-mac.sh                    # what confines it; a disposable Mac
 They do not cover claude.ai itself, a working tunnel, or Tailscale's own network
 interface: the Mac test uses a stand-in of the same kind.
 
+## Remove
+
+`door remove` stops both parts and takes their users, services, firewall rules,
+programs, keys and sign-ins off this computer. It also cleans up after an install that did
+not finish. These are elsewhere, and are done by hand:
+
+- At Cloudflare: the DNS record for the web address, the tunnel
+  (`tlda-claude-door-` and a date), and the API token if it still exists.
+- `tailscale serve --https=8447 off` on this Mac, and
+  `tailscale serve --tcp=5199 off` on tlda's server.
+- The connector in Claude's settings.
+- The binding and its token on tlda's server, if nothing else uses them, and the
+  prepared folder.
+
 ## What can reach what
 
 | From | To | Held by |
@@ -167,9 +184,9 @@ interface: the Mac test uses a stand-in of the same kind.
 | `_claudedoor` | The front door's one port on one address | Firewall and sandbox. The sandbox holds the port but not the address. |
 
 Nothing listens beyond this Mac: both ports are on `127.0.0.1`. At every start
-each part first tries port 443 at tlda's address, as its own user, and does not start
-if that connects. Once the server is this Mac, that proves
-nothing, and `tests/claude-door-mac.sh` is what covers it.
+root first connects to tlda's own port (`SERVER_PORT`) and then each part's user
+tries the same. A part starts only if root gets through and its user does not, so
+nothing starts while tlda is down.
 
 ## What is stored where
 
@@ -185,7 +202,7 @@ nothing, and `tests/claude-door-mac.sh` is what covers it.
 ## What somebody gets by taking over
 
 - **Cloudflare, or the owner's Cloudflare account.** They read everything Claude
-  and tlda say to each other. They also see Claude's tokens and can use them to do what a
+  and tlda say to each other, and can put false answers in front of Claude. They also see Claude's tokens and can use them to do what a
   Claude chat can, until `door cut`. They cannot start a connection of their own,
   which needs the window and the passkey, or reach anything else here: a new
   route added at Cloudflare still ends at the tunnel's walls.
@@ -199,9 +216,12 @@ nothing, and `tests/claude-door-mac.sh` is what covers it.
   it, but still needs a window that only the administrator password opens. `door
   status` lists the saved passkeys. A passkey cannot be used from another address.
 - **Claude's side:** the owner's Claude account, or a chat that reads something
-  malicious. Everything the binding allows, which includes messages to agents that
-  run commands. Claude's own setting to ask before `chat` is the only thing between,
-  and somebody in the account can change it.
+  malicious. It can message agents that run commands; Claude's own setting to ask
+  before `chat` covers that, and somebody in the account can change it. It can also
+  pass on what it has read through another tool in the same chat, such as web
+  search or another connector, and asking before `chat` does not cover that. So use
+  tlda in chats where those are off. The door cannot see or enforce that. What such a chat
+  can never read is [what agents ran and students' work](hosted-events.md#one-agent-per-chat).
 - **The door itself.** The connector's token, so chats of their own at the front
   door, and everything Claude sends. Not tlda's own port, other computers or files.
 

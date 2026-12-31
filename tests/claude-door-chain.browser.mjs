@@ -89,6 +89,24 @@ test('the whole way in', { timeout: 110_000 }, async t => {
     assert.equal((await tool(mine, 'chat', { session_key: a.session_key, to: b.recipient_id, message: 'hello from one' })).isError, false)
     assert.deepEqual((await tool(mine, 'inbox', { session_key: b.session_key })).structuredContent.messages.map(m => m.text), ['hello from one'])
   })
+  await t.test('Claude is not shown a student\'s work or what agents ran', async () => {
+    const handIn = 'submission-week1-course-somebody'
+    for (const name of ['notes', handIn]) {
+      const made = await fetch(`${base}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, title: name, documentRoots: [{ path: 'main.md', format: 'markdown' }] }) })
+      assert.ok(made.ok, `${name}: ${await made.text()}`)
+    }
+    const { session_key } = (await tool(mine, 'login', { name: 'reader' })).structuredContent
+    const text = result => JSON.stringify(result)
+    const list = await tool(mine, 'documents', { session_key })
+    assert.match(text(list), /notes/); assert.doesNotMatch(text(list), /submission-/)
+    assert.notEqual((await tool(mine, 'documents', { session_key, project: 'notes' })).isError, true)
+    for (const [name, args] of [['documents', {}], ['ref', { file: 'main.md' }], ['document_search', { query: 'xx' }], ['view', {}], ['annotations', {}]]) {
+      const refused = await tool(mine, name, { session_key, project: handIn, ...args })
+      assert.equal(refused.isError, true, name); assert.match(text(refused), /that a chat may read/, name)
+    }
+    const ran = await tool(mine, 'thread', { session_key, agent_id: 'fleet:claude-ai-connector', types: ['activity'] })
+    assert.equal(ran.isError, true); assert.match(text(ran), /what agents ran/)
+  })
   await t.test('a new server address keeps the sign-in: the door is restarted, and Claude does not connect again', async () => {
     const moved = createFrontDoor({ token, upstream: base, log: () => {} }); const port = await listen(moved); undo.push(() => { moved.closeAllConnections(); moved.close() })
     await stop(); front.closeAllConnections(); front.close()

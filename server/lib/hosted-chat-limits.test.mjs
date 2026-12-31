@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { attachmentWithheld, studentProjects, withheldFromOutsideChat } from './hosted-chat-limits.mjs'
+import { createHostedDocuments } from './hosted-documents.mjs'
+import { createHostedFleetReader } from './hosted-fleet-reader.mjs'
+
+const HAND_IN = 'submission-week1-course:somebody', OLD = 'older-hand-in', agent = 'fleet:worker'
+const studentProject = studentProjects({ submissionDocumentOwner: name => name === OLD ? { studentId: 's' } : null })
+const chat = { recipientId: 'fleet:chat', chatSession: 'x', documentRead: true, fleetRead: true }, other = { ...chat, chatSession: undefined }
+const active = { active: async () => true }
+
+test('a hand-in is known by its record or its prefix, however it is written', () => {
+  for (const name of [HAND_IN, HAND_IN.toUpperCase(), OLD, 'classroom-drafts']) assert.equal(studentProject(name), true, name)
+  for (const name of ['week1', 'my-submission-plan', 'journal-submission']) assert.equal(studentProject(name), false, name)
+})
+
+test('no document tool gives a chat a student\'s work, or a project it cannot place', async () => {
+  const listed = ['book', HAND_IN, OLD], shapes = [
+    { typeName: 'shape', type: 'text', id: 'shape:a', props: { text: 'mine' } },
+    { typeName: 'shape', type: 'text', id: 'shape:b', props: { text: 'theirs' }, meta: { onEmbedded: { project: HAND_IN } } },
+    { typeName: 'shape', type: 'text', id: 'shape:c', props: { text: 'theirs' }, meta: { sourceAnchor: { project: OLD } } },
+  ]
+  const asked = []
+  const serverFetch = async url => { asked.push(url); return url === '/api/projects' ? { projects: listed.map(name => ({ name })) } : url.endsWith('/shapes') ? shapes : { files: [], pageInfo: [] } }
+  const make = extra => createHostedDocuments({ serverUrl: 'https://app.example', configDir: '/nowhere', environment: 'unit', uploadsDir: '/nowhere', serverFetch, sendChat: async () => {}, ...extra })
+  const documents = make({ studentProject })
+  assert.deepEqual((await documents.tool(chat, 'documents', {}, active)).projects.map(row => row.project), ['book'])
+  assert.deepEqual((await documents.tool(other, 'documents', {}, active)).projects.map(row => row.project), listed)
+  assert.equal((await documents.tool(chat, 'documents', { query: 'submission' }, active)).total, 0)
+  for (const project of [HAND_IN, OLD, HAND_IN.toUpperCase(), 'not-listed']) {
+    asked.length = 0
+    for (const [name, args] of [['documents', {}], ['ref', { file: 'a.qmd' }], ['ref', { file: 'a.qmd', version: 'abcdef0' }], ['document_search', { query: 'xx' }], ['view', {}], ['view', { outline: true }], ['view', { overview: true }], ['annotations', {}]]) {
+      await assert.rejects(documents.tool(chat, name, { project, ...args }, active), /that a chat may read/, `${name} ${project}`)
+    }
+    assert.ok(asked.every(url => url === '/api/projects'), 'nothing of the project was asked for')
+  }
+  assert.deepEqual((await documents.tool(chat, 'annotations', { project: 'book' }, active)).annotations.map(row => row.text), ['mine'])
+  assert.equal((await documents.tool(other, 'annotations', { project: 'book' }, active)).annotations.length, 3)
+  for (const broken of [make({}), make({ studentProject: () => { throw new Error('store closed') } })]) {
+    await assert.rejects(broken.tool(chat, 'documents', {}, active))
+    await assert.rejects(broken.tool(chat, 'ref', { project: 'book', file: 'a.qmd' }, active))
+  }
+})
+
+test('a chat reads messages, but not what agents ran or a finished view of a student\'s work', async () => {
+  const view = project => ({ type: 'mailbox_complete', mailbox_kind: 'document-view', detail: { project } })
+  const events = [
+    { id: 1, type: 'chat', text: `about ${HAND_IN}`, metadata: {} }, { id: 2, type: 'activity', text: 'ran a command', metadata: { tool: 'Bash' } },
+    { id: 3, type: 'chat', text: 'a view', metadata: view(HAND_IN) }, { id: 4, type: 'chat', text: 'a view', metadata: JSON.stringify(view(OLD)) }, { id: 5, type: 'chat', text: 'a view', metadata: view('book') },
+  ].map(event => ({ timestamp: '2026-01-01T00:00:00Z', from: agent, recipients: [], ...event }))
+  let types
+  const worker = { getFleetEventsPage: async options => { types = options.types; return events.filter(event => options.types.includes(event.type)).toReversed() }, searchAll: async () => events.map(event => ({ source: 'fleet', from: agent, id: event.id, type: event.type, text: event.text })) }
+  const fleetStore = { getEventById: async id => events.find(event => event.id === id), getAgent: async () => ({}), getTask: async () => ({}) }
+  const reader = createHostedFleetReader({ fleetStore, fleetSearchStore: worker, studentProject })
+  for (const scope of [{ agent_id: agent }, { task_id: 't' }]) {
+    assert.deepEqual((await reader.tool(chat, 'thread', scope)).messages.map(row => row.id), [1, 5])
+    assert.equal(types.includes('activity'), false)
+    assert.equal((await reader.tool(other, 'thread', scope)).messages.length, 5)
+  }
+  await assert.rejects(reader.tool(chat, 'thread', { agent_id: agent, types: ['activity'] }), /what agents ran/)
+  for (const id of [2, 3, 4]) { await assert.rejects(reader.tool(chat, 'thread', { message_id: id }), /not readable from a chat/); assert.ok(await reader.tool(other, 'thread', { message_id: id })) }
+  for (const id of [1, 5]) assert.ok((await reader.tool(chat, 'thread', { message_id: id })).event)
+  assert.deepEqual((await reader.tool(chat, 'search', { query: 'view', agent_id: agent })).results.map(row => row.id), [1, 5])
+  await assert.rejects(createHostedFleetReader({ fleetStore, fleetSearchStore: worker }).tool(chat, 'thread', { agent_id: agent }), /cannot tell/)
+})
+
+test('files are withheld when anything beside the message\'s text names a student\'s work', () => {
+  const file = url => ({ type: 'chat', text: 'see this', metadata: { inline_attachments: [{ id: 0, url }] } })
+  for (const url of [`/docs/${encodeURIComponent(HAND_IN)}/page.html`, `https://app.example/api/projects/${OLD}/x.png`]) assert.equal(attachmentWithheld(file(url), studentProject), true, url)
+  assert.equal(attachmentWithheld({ type: 'chat', metadata: { context: { project: HAND_IN } } }, studentProject), true)
+  assert.equal(attachmentWithheld({ type: 'activity', metadata: {} }, studentProject), true)
+  assert.equal(attachmentWithheld(file('/api/file?path=/uploads/plan.pdf'), studentProject), false)
+  assert.equal(withheldFromOutsideChat(file(`/docs/${HAND_IN}/x`), studentProject), false, 'the message itself stays readable')
+})
