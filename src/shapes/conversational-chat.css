@@ -4,75 +4,48 @@
    Sparse floating corner controls, generous breathing room, soft rounded
    controls, and content-first message typography inheriting TLDA's theme accent. */
 
-.PickerScreen.PickerScreen--conversational {
-  padding: 0 !important;
-  scroll-behavior: smooth;
-  --conv-bg: #ffffff;
-  --conv-surface: #ffffff;
-  --conv-surface-2: #f4f5f7;
-  --conv-border: rgba(15, 23, 42, 0.09);
-  --conv-pill-bg: rgba(255, 255, 255, 0.92);
-  --conv-pill-border: rgba(15, 23, 42, 0.07);
+.PickerScreen.PickerScreen--conversational,
+.fleet-chat-shape--conversational {
+  /* The theme's own colors (themes.css). */
+  --conv-bg: var(--surface);
+  --conv-surface: var(--surface);
+  --conv-surface-2: var(--surface-raised);
+  --conv-border: color-mix(in srgb, var(--text-bright) 10%, transparent);
+  --conv-pill-bg: color-mix(in srgb, var(--surface) 92%, transparent);
+  --conv-pill-border: color-mix(in srgb, var(--text-bright) 8%, transparent);
   --conv-pill-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
   --conv-composer-shadow: 0 2px 14px rgba(15, 23, 42, 0.08);
-  --conv-text: #111317;
-  --conv-text-muted: #666c77;
-  --conv-text-faint: #8c929d;
-  --conv-accent: var(--accent, #5b63e6);
-  --conv-accent-soft: color-mix(in srgb, var(--accent, #5b63e6) 11%, transparent);
-  --conv-danger: #b91c1c;
-  --conv-danger-soft: rgba(185, 28, 28, 0.09);
-  --conv-user-bubble: color-mix(in srgb, var(--accent, #5b63e6) 10%, var(--conv-bg));
-  --conv-user-text: #142238;
-  --conv-send-bg: #1c1d2e;
-  --conv-send-fg: #ffffff;
-  background: var(--conv-bg);
-  color: var(--conv-text);
+  --conv-text: var(--text-bright);
+  --conv-text-muted: var(--text-muted);
+  --conv-text-faint: color-mix(in srgb, var(--text-muted) 72%, var(--surface));
+  --conv-accent: var(--accent);
+  --conv-accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --conv-danger: var(--red);
+  --conv-danger-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --conv-user-bubble: color-mix(in srgb, var(--accent) 10%, var(--conv-bg));
+  --conv-user-text: var(--text-bright);
+  --conv-send-bg: var(--text-bright);
+  --conv-send-fg: var(--surface);
 }
 
 .PickerScreen--conversational.tl-theme__dark,
 .tl-theme__dark .fleet-chat-shape--conversational {
-  --conv-bg: #17181c;
-  --conv-surface: #22242b;
-  --conv-surface-2: #2a2d36;
-  --conv-border: rgba(255, 255, 255, 0.1);
-  --conv-pill-bg: rgba(34, 36, 43, 0.88);
-  --conv-pill-border: rgba(255, 255, 255, 0.09);
+  --conv-surface: var(--surface-raised);
+  --conv-surface-2: color-mix(in srgb, var(--surface) 87%, var(--text));
+  --conv-pill-bg: color-mix(in srgb, var(--surface-raised) 88%, transparent);
   --conv-pill-shadow: 0 2px 12px rgba(0, 0, 0, 0.34);
   --conv-composer-shadow: 0 4px 18px rgba(0, 0, 0, 0.32);
-  --conv-text: #f2f3f6;
-  --conv-text-muted: #9da4b0;
-  --conv-text-faint: #777f8d;
-  --conv-accent: var(--accent, #9370db);
-  --conv-accent-soft: color-mix(in srgb, var(--accent, #9370db) 18%, transparent);
-  --conv-danger: #f87171;
-  --conv-danger-soft: rgba(248, 113, 113, 0.14);
-  --conv-user-bubble: #2a2e38;
-  --conv-user-text: #f2f3f6;
-  --conv-send-bg: #f2f3f6;
-  --conv-send-fg: #17181c;
+  --conv-user-bubble: var(--conv-surface-2);
+}
+
+.PickerScreen.PickerScreen--conversational {
+  padding: 0 !important;
+  scroll-behavior: smooth;
+  background: var(--conv-bg);
+  color: var(--conv-text);
 }
 
 .fleet-chat-shape--conversational {
-  --conv-bg: #ffffff;
-  --conv-surface: #ffffff;
-  --conv-surface-2: #f4f5f7;
-  --conv-border: rgba(15, 23, 42, 0.09);
-  --conv-pill-bg: rgba(255, 255, 255, 0.92);
-  --conv-pill-border: rgba(15, 23, 42, 0.07);
-  --conv-pill-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
-  --conv-composer-shadow: 0 2px 14px rgba(15, 23, 42, 0.08);
-  --conv-text: #111317;
-  --conv-text-muted: #666c77;
-  --conv-text-faint: #8c929d;
-  --conv-accent: var(--accent, #5b63e6);
-  --conv-accent-soft: color-mix(in srgb, var(--accent, #5b63e6) 11%, transparent);
-  --conv-danger: #b91c1c;
-  --conv-danger-soft: rgba(185, 28, 28, 0.09);
-  --conv-user-bubble: color-mix(in srgb, var(--accent, #5b63e6) 10%, var(--conv-bg));
-  --conv-user-text: #142238;
-  --conv-send-bg: #1c1d2e;
-  --conv-send-fg: #ffffff;
   background: var(--conv-bg) !important;
   color: var(--conv-text) !important;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif !important;
@@ -139,12 +112,8 @@
   align-items: center;
   justify-content: space-between;
   pointer-events: none;
-  background: linear-gradient(to bottom, var(--conv-bg) 0%, var(--conv-bg) 62%, rgba(255, 255, 255, 0) 100%);
+  background: linear-gradient(to bottom, var(--conv-bg) 0%, var(--conv-bg) 62%, transparent 100%);
   z-index: 30;
-}
-
-.tl-theme__dark .conv-top-overlay {
-  background: linear-gradient(to bottom, var(--conv-bg) 0%, var(--conv-bg) 62%, rgba(23, 24, 28, 0) 100%);
 }
 
 .conv-top-left,
