@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { readCheckoutTags } from '../daemon/checkout-tags.mjs'
 import { versionsOfTags } from '../server/lib/checkout-tags.mjs'
-import { initProjectStore, projectDir } from '../server/lib/project-store.mjs'
+import { closeProjectStore, initProjectStore, projectDir, sourceLifecycleStore } from '../server/lib/project-store.mjs'
 
 // Importing the project store starts a timer that never ends.
 test.after(() => { setTimeout(() => process.exit(), 200) })
@@ -30,7 +30,7 @@ function commit(repo, files, minute) {
 test("each tag in a checkout is of the build with its text, or of nothing", async t => {
   const root = mkdtempSync(join(tmpdir(), 'tlda-checkout-tags-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  initProjectStore(root)
+  await initProjectStore(root)
   const checkout = join(root, 'checkout'), builds = join(projectDir('paper'), 'shadow-repo')
   for (const repo of [checkout, builds]) { mkdirSync(repo, { recursive: true }); git(repo, 'init', '-q', '-b', 'main'); git(repo, 'config', 'user.name', 'fixture'); git(repo, 'config', 'user.email', 'fixture@example.test') }
   writeFileSync(join(projectDir('paper'), 'project.json'), JSON.stringify({ name: 'paper', documentRoots: ['main.tex'] }))
@@ -64,10 +64,10 @@ test("each tag in a checkout is of the build with its text, or of nothing", asyn
 
   // Repeated versionsOfTags on the same shadow HEAD hits the cache (only rev-parse, no git log).
   const cachedCalls = []
-  const track = (cmd, args, opts) => { cachedCalls.push(args[0]); return promisify(execFile)(cmd, args, opts) }
+  const track = (cmd, args, opts) => { cachedCalls.push(args); return promisify(execFile)(cmd, args, opts) }
   const again = Object.fromEntries((await versionsOfTags('paper', JSON.parse(JSON.stringify(tags)), track)).map(({ name, named, hash }) => [name, [named, hash]]))
   assert.deepEqual(again, found)
-  assert.deepEqual(cachedCalls, ['rev-parse'], 'unchanged shadow HEAD reuses cached build map without re-running git log')
+  assert.deepEqual(cachedCalls.filter(args => args[0] === 'log'), [], 'unchanged shadow HEAD reuses cached build map without re-running git log')
 
   // A new build commit updates incrementally via prevHead..head and resolves a newly matching tag.
   const newlyBuilt = commit(builds, { 'main.tex': 'never built', 'paper.tex': 'four' }, 40)
@@ -90,4 +90,31 @@ test("each tag in a checkout is of the build with its text, or of nothing", asyn
 
   git(checkout, 'tag', '-d', 'before-cleanup')
   assert.equal((await readCheckoutTags(checkout, run)).tags.length, 3)
+})
+
+test("a tag is of its own commit when the server has it with other drawings, and is dated as that was written", async t => {
+  const root = mkdtempSync(join(tmpdir(), 'tlda-checkout-tags-drawn-'))
+  t.after(async () => { await closeProjectStore(); rmSync(root, { recursive: true, force: true }) })
+  await initProjectStore(root)
+  const checkout = join(root, 'checkout'), builds = join(projectDir('paper'), 'shadow-repo')
+  for (const repo of [checkout, builds]) { mkdirSync(repo, { recursive: true }); git(repo, 'init', '-q', '-b', 'main'); git(repo, 'config', 'user.name', 'fixture'); git(repo, 'config', 'user.email', 'fixture@example.test') }
+  writeFileSync(join(projectDir('paper'), 'project.json'), JSON.stringify({ name: 'paper', documentRoots: ['main.tex'] }))
+  // A build has a blank PDF where the checkout has the figure's own.
+  const both = (label, minute, files, build = files) => { const own = commit(checkout, { ...files, 'plot.pdf': `real ${label}` }, minute); git(checkout, 'tag', label); return { own, built: commit(builds, { ...build, 'plot.pdf': 'blank' }, minute + 1) } }
+  const same = both('same', 0, { 'main.tex': 'one', 'plot.svg': 'a curve' })
+  const redrawn = both('redrawn', 10, { 'main.tex': 'two', 'plot.svg': 'a new curve' }, { 'main.tex': 'two', 'plot.svg': 'the old curve' })
+  // Written on the 1st, and put in the history again on the 20th.
+  execFileSync('git', ['commit', '-q', '--amend', '--no-edit'], { cwd: checkout, env: { ...process.env, GIT_COMMITTER_DATE: '2026-12-20T12:00:00Z' } })
+  git(checkout, 'tag', '-f', 'redrawn'); redrawn.own = git(checkout, 'rev-parse', 'HEAD')
+  const elsewhere = both('elsewhere', 20, { 'main.tex': 'three', 'plot.svg': 'x' }, { 'main.tex': 'three', 'plot.svg': 'y' })
+  const { gitDir } = await (await sourceLifecycleStore('paper')).gitRepository()
+  git(checkout, 'push', '-q', gitDir, 'redrawn:refs/tlda/side/box/redrawn')
+  const { tags } = await readCheckoutTags(checkout, exec)
+  const found = await versionsOfTags('paper', JSON.parse(JSON.stringify(tags)))
+  assert.deepEqual(Object.fromEntries(found.map(({ name, hash, source }) => [name, [hash, !!source]])), {
+    same: [same.built, false], redrawn: [redrawn.own, true],
+    // Not on the server, so there is only the build.
+    elsewhere: [elsewhere.built, false],
+  })
+  assert.equal(new Date(found.find(({ name }) => name === 'redrawn').at).toISOString(), '2026-12-01T12:10:00.000Z')
 })

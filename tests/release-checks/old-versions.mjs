@@ -126,7 +126,13 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
   page.setDefaultTimeout(20_000)
   const pageErrors = []
   page.on('pageerror', error => pageErrors.push(String(error?.message || error).slice(0, 300)))
-  const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
+  const pressOn = async locator => { if (touch) await locator.tap(); else await locator.click() }
+  const press = async locator => {
+    // A newcomer is told how to set up their workspace, over the tabs on a small screen.
+    const notice = locator.page().locator('.fleet-hud-diagnostic button').first()
+    if (await notice.isVisible()) await pressOn(notice)
+    await pressOn(locator)
+  }
   const look = () => page.evaluate(whereIs)
   const open = async (place = '') => {
     await page.goto(`${origin}/?project=${project}&name=reader${place}`)
@@ -619,6 +625,35 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
       return problems
     })
   }
+  if (!touch) await step('pointing at the history slider shows what each version changed, and a press on that goes to it', async () => {
+    await open(`&history=${hash}`)
+    const problems = await beside()
+    if (problems.length) return problems
+    const shown = () => page.evaluate(() => {
+      const map = document.querySelector('.history-map'), field = map?.querySelector('.history-map__dots svg')?.getBoundingClientRect()
+      const dots = map ? [...map.querySelectorAll('.history-map__dots path')].flatMap(path => (path.getAttribute('d') ?? '').split('M').slice(1).map(dot => dot.split(/[ h]/).map(Number))) : []
+      return { map: !!map, dots: dots.map(([x, y]) => ({ x: field.x + x, y: field.y + y })) }
+    })
+    if ((await shown()).map) problems.push('it shows before the slider is pointed at')
+    const track = await page.locator('.shadow-track').boundingBox(), handle = () => page.locator('.shadow-track-dot.selected').boundingBox()
+    // On the way to a button beside it.
+    await page.mouse.move(track.x + 20, track.y - 60); await page.mouse.move(track.x + 40, track.y + track.height / 2); await page.mouse.move(track.x + 40, track.y + 60); await sleep(600)
+    if ((await shown()).map) problems.push('it shows when the pointer only crosses the slider')
+    await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2)
+    const now = await until(async () => { const now = await shown(); return now.dots.length && now })
+    // The second draft changed all four pages, and what was used from Edits after it, one at a time.
+    const second = (now?.dots ?? []).filter(({ x }, _, all) => all.filter(dot => Math.abs(dot.x - x) < 0.2).length === 4)
+    if (second.length !== 4) return [...problems, `it doesn’t show the four pages the second draft changed, one above another: ${JSON.stringify(now?.dots ?? [])}`]
+    const third = second.sort((a, b) => a.y - b.y)[2]
+    await page.mouse.move(third.x, third.y, { steps: 8 }); await page.mouse.down(); await page.mouse.up()
+    if (!await until(async () => { const { version, page } = await look(); return version === newest && page === 3 })) problems.push('pressing the change on page 3 didn’t go to that version there')
+    const put = await handle()
+    await page.mouse.move(track.x, 80)
+    if (await until(async () => !(await shown()).map, 3000) === false) problems.push('it stayed when the pointer had left')
+    const kept = await handle()
+    if (Math.abs(kept.x - put.x) > 1) problems.push(`the handle moved ${Math.round(kept.x - put.x)} px after it was let go of`)
+    return problems
+  })
   const canvas = where => where.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
   const enter = async (where, place = '', paper = project) => { await where.goto(`${origin}/?project=${paper}&name=reader${place}`); await canvas(where) }
   enter.reload = async where => { await where.reload(); await canvas(where) }

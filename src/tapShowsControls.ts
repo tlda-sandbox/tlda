@@ -16,7 +16,7 @@ export const TAPPED = 'data-tapped'
 const CONTROLS = '.doc-card-ctl, .doc-clip-close'
 const SHOWN_MS = 5000
 /** A control that has just appeared leaves the rest of a double tap alone. */
-const SETTLE_MS = 400
+export const SETTLE_MS = 400
 const STILL_PX = 10
 const TAP_MS = 500
 

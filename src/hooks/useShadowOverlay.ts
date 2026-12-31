@@ -14,8 +14,9 @@ import { useWorkshopEffects } from '../workshopEffects'
 import { createElement, useLayoutEffect, useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import type { TLShapeId, Editor } from 'tldraw'
 import { useValue } from 'tldraw'
-import { fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchSourceRevisions, fetchVersionHistory, versionAtTime } from '../historyStore'
-import { versionHistory, versionStops, type CheckoutTag } from '../historyVersions'
+import { log } from '../logger'
+import { fetchChangelog, fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchVersionHistory, versionAtTime } from '../historyStore'
+import { versionHistory, type CheckoutTag } from '../historyVersions'
 import type { ShadowVersion, ShadowTimeBounds } from '../historyStore'
 import type { ChangelogCommit } from '../overlays/SpaceTimeDots'
 import type { SvgDocument } from '../svgDocumentLoader'
@@ -103,6 +104,8 @@ export function compareColumnX(pages: SvgDocument['pages']): number {
   return firstPage.bounds.x + firstPage.bounds.width + OLD_PAGE_GAP
 }
 
+const NO_VERSIONS: ShadowVersion[] = []
+
 export function useShadowOverlay(
   editorRef: React.MutableRefObject<Editor | null>,
   document: SvgDocument,
@@ -163,15 +166,10 @@ export function useShadowOverlay(
   const scrubberSlot = side.activeVersionSlot
   const historyVisible = side.anyVersionVisible && !!scrubberColumn
   const activeVersion = scrubberColumn?.version ?? null
-  const taggedOnly = scrubberSlot?.taggedOnly ?? false
 
   const hide = useCallback(() => {
     if (scrubberColumn) side.closeColumn(scrubberColumn.id)
   }, [scrubberColumn, side.closeColumn])
-
-  const setShadowTaggedOnly = useCallback((nextTaggedOnly: boolean) => {
-    if (scrubberColumn) side.updateSlot(scrubberColumn.id, { taggedOnly: nextTaggedOnly })
-  }, [scrubberColumn, side.updateSlot])
 
   const realignShadow = useCallback(() => {
     if (!scrubberColumn || !scrubberSlot) return
@@ -182,10 +180,6 @@ export function useShadowOverlay(
     if (page && page.project !== projectName) { page.finish(null); return }
     return side.openVersion(version, { returnPage: page })
   }, [projectName, side.openVersion])
-
-  // Changelog dots are absent until event history is available through the
-  // subscription/search boundary instead of direct server-loop JSONL reads.
-  const [changelog] = useState<{ commits: ChangelogCommit[]; totalPages: number }>({ commits: [], totalPages: 0 })
 
   // Fetch time bounds on mount and after new builds.
   const fetchBounds = useCallback(async () => {
@@ -202,6 +196,7 @@ export function useShadowOverlay(
   const hasAnyVersionColumn = side.versionColumns.length > 0
   const [builds, setBuilds] = useState<ShadowVersion[] | null>(null)
   const [checkoutTags, setCheckoutTags] = useState<CheckoutTag[]>([])
+  const [changelog, setChangelog] = useState<{ commits: ChangelogCommit[]; totalPages: number } | null>(null)
   const [tagsError, setTagsError] = useState<string | null>(null)
   const [historyError, setHistoryError] = useState<string | null>(null)
   useEffect(() => {
@@ -212,6 +207,10 @@ export function useShadowOverlay(
       next => { if (!cancelled) setBuilds(next) },
       error => { if (!cancelled) setHistoryError(error instanceof Error ? error.message : String(error)) },
     )
+    fetchChangelog(projectName).then(
+      next => { if (!cancelled) setChangelog(next) },
+      error => log.error('history', error instanceof Error ? error.message : String(error)),
+    )
     // From another machine, which can be asleep: the rest doesn't wait for it.
     fetchCheckoutTags(projectName).then(
       tags => { if (!cancelled) { setCheckoutTags(tags); setTagsError(null) } },
@@ -220,27 +219,7 @@ export function useShadowOverlay(
     return () => { cancelled = true }
   }, [hasAnyVersionColumn, projectName, workshopEffects])
   const history = useMemo(() => builds && versionHistory(builds, checkoutTags), [builds, checkoutTags])
-  const stops = useMemo(() => (history ? versionStops(history, taggedOnly) : []), [history, taggedOnly])
-
-  // The project's accepted source revisions, for comparing against a revision
-  // older than the first build. Fetched when history is actually open, because
-  // a closed scrubber has nothing to offer them to.
-  const [sourceRevisions, setSourceRevisions] = useState<ShadowVersion[] | null>(null)
-  const [sourceRevisionsError, setSourceRevisionsError] = useState<string | null>(null)
-  useEffect(() => {
-    if (!hasAnyVersionColumn || !workshopEffects) return
-    let cancelled = false
-    setSourceRevisionsError(null)
-    fetchSourceRevisions(projectName).then(
-      revisions => { if (!cancelled) setSourceRevisions(revisions) },
-      error => {
-        if (cancelled) return
-        setSourceRevisions(null)
-        setSourceRevisionsError(error instanceof Error ? error.message : String(error))
-      },
-    )
-    return () => { cancelled = true }
-  }, [hasAnyVersionColumn, projectName, workshopEffects])
+  const stops = history?.builds ?? NO_VERSIONS
 
   useEffect(() => {
     const editor = editorRef.current
@@ -418,8 +397,6 @@ export function useShadowOverlay(
     toggleEdits,
     toggleHistory,
     shadowChangelog: changelog,
-    shadowSourceRevisions: sourceRevisions,
-    shadowSourceRevisionsError: sourceRevisionsError,
     showShadowOverlay: show,
     hideShadowOverlay: hide,
     toggleShadowOverlay: toggleHistory,
@@ -427,8 +404,6 @@ export function useShadowOverlay(
     shadowHistoryError: historyError,
     shadowTagsError: tagsError,
     shadowStops: stops,
-    shadowTaggedOnly: taggedOnly,
-    setShadowTaggedOnly,
     handleShadowScrubVersion: handleScrubVersion,
     refreshShadowTimeBounds: fetchBounds,
     realignShadow,

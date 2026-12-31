@@ -626,7 +626,7 @@ router.get('/shadow', requireRead, async (req, res) => {
 })
 
 /**
- * GET /version-index — every build, for the history scrubber,
+ * GET /version-index — every build, and the versions from before the first, for the history scrubber,
  * which goes through them one at a time and looks them up without asking again.
  */
 router.get('/version-index', requireRead, async (req, res) => {
