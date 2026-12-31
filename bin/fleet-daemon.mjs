@@ -53,7 +53,7 @@
  */
 
 import { retiredRefusal } from '../daemon/retired-refusal.mjs'
-import { chooseClaudeAccount, claudeWaitWarning, personDefaultModel } from '../agent-launch/claude-account-choice.mjs'
+import { chooseClaudeAccount, claudeWaitWarning, personClaudeAccount, personDefaultModel } from '../agent-launch/claude-account-choice.mjs'
 import { claudeAccountApplies, claudeLaneAccount, resolveMintClaudeCenter } from '../agent-launch/claude-center.mjs'
 import { mintLaneWarning } from '../agent-launch/paper-lane.mjs'
 import { agentAccountChoices, automaticWakeAccount, mintForPerson, recordWakeClaudeCenter, resolveWakeClaudeCenter, wakeLaunchConfig } from '../daemon/wake-center.mjs'
@@ -2466,9 +2466,11 @@ function resolveMintPlan(params = {}) {
   const held = cachedSeatUsage({ cwd })
   // Nobody picked an account: the owner's one that resets soonest and has usage
   // for this model, where the launch can be placed on an account at all.
-  const automatic = mintCenter.source === 'default' && mintCenter.center !== undefined
+  const usage = { accounts: spawnConfig.accounts, model: modelSpec, seats: held.seats, fresh: held.fresh === true }
+  const automatic = mintCenter.source === 'person' ? personClaudeAccount({ ...usage, center: mintCenter.center })
+    : mintCenter.source === 'default' && mintCenter.center !== undefined
     && claudeLaneAccount(spawnConfig.agentConfigDir, { accounts: spawnConfig.accounts })
-    ? chooseClaudeAccount({ accounts: spawnConfig.accounts, agentConfigDir: spawnConfig.agentConfigDir, model: modelSpec, seats: held.seats, fresh: held.fresh === true })
+    ? chooseClaudeAccount({ ...usage, agentConfigDir: spawnConfig.agentConfigDir })
     : null
   const mintClaudeCenter = mintCenter.source !== 'default' ? mintCenter.center : automatic?.center
   return { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter, automatic, held }
@@ -2477,8 +2479,8 @@ function resolveMintPlan(params = {}) {
 // The seat-usage policy for a planned mint, from the reading this daemon holds:
 // never a wait (daemon/mint-seat-verdict.mjs).
 // Placing the agent on the default account for want of a reading is said in
-// the same warning. With every account out, an automatic choice is not refused:
-// the agent starts on the one that is back first and waits for it.
+// the same warning. With every account out, or the person's own, a start that
+// picked none is not refused: the agent waits on the one that is back first.
 function mintSeatVerdictFor(plan, { force = false } = {}) {
   const result = mintSeatVerdictFrom(plan, plan.held.seats, { force, fresh: plan.held.fresh === true })
   if (plan.automatic?.waits) return { ...result, verdict: { warn: claudeWaitWarning(plan.automatic) } }

@@ -9,7 +9,7 @@ import test from 'node:test'
 import { automaticWakeAccount } from '../daemon/wake-center.mjs'
 import { mintSeatVerdictFrom } from '../daemon/mint-seat-verdict.mjs'
 import { seatUsageSummary } from '../shared/spawn-model-options.mjs'
-import { chooseClaudeAccount, claudeAccountOwners, claudeWaitWarning, personDefaultModel } from './claude-account-choice.mjs'
+import { chooseClaudeAccount, claudeAccountOwners, claudeWaitWarning, personClaudeAccount, personDefaultModel } from './claude-account-choice.mjs'
 import { withDaemonModelAliases } from './permission-ledger.mjs'
 import { collectSeatUsage } from './provider-usage.mjs'
 
@@ -169,4 +169,13 @@ test('with no model named, an agent for a person with a Claude account is a Clau
   assert.equal(pick(config('sol'), null), null)
   assert.equal(pick(config('sol', { agentConfigDir: path.join(f.home, 'elsewhere') })), null, 'no account applies there')
   assert.deepEqual([claudeAccountOwners({ ...f, center: 'beta' }), claudeAccountOwners({ ...f, center: 'alpha' })], [['fleet:person'], []])
+})
+
+test('a person\'s start stays on their account, and waits when it is out for the model', async t => {
+  const f = await setup(t, { alpha: { weekIn: 5 }, beta: { weekIn: 50, fable: 100 } }, { people: { 'fleet:person': 'beta' } })
+  const own = model => personClaudeAccount({ ...f, center: 'beta', model })
+  assert.deepEqual([own(OPUS).center, own(OPUS).waits], ['beta', undefined])
+  assert.deepEqual([own(FABLE).center, own(FABLE).waits], ['beta', true])
+  assert.match(claudeWaitWarning(own(FABLE)), /beta: out of usage for fable \(resets 2026-12-01T14:00Z\)\. The agent starts now/)
+  assert.equal(personClaudeAccount({ ...f, center: 'beta', model: FABLE, seats: null }).waits, undefined)
 })

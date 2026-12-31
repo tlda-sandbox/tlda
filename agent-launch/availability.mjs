@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { listModels } from './models.mjs'
 import { readDaemonConfig, readDaemonConfigForCwd, withDaemonModelAliases } from './permission-ledger.mjs'
 import { claudeAccountTokens, codexHomeFor } from './launch-credentials.mjs'
-import { chooseClaudeAccount, claudeAccountOwners, claudeWaitWarning, personDefaultModel } from './claude-account-choice.mjs'
+import { chooseClaudeAccount, claudeAccountOwners, claudeWaitWarning, personClaudeAccount, personDefaultModel } from './claude-account-choice.mjs'
 import { readClaudeCenter } from './claude-center.mjs'
 import { claudeUsageForModel } from '../shared/spawn-model-options.mjs'
 import { collectSeatUsage, createSeatUsageCache } from './provider-usage.mjs'
@@ -313,7 +313,7 @@ export async function probeSpawnAvailability({ cwd = null, env = process.env, no
     // A mint that names no account gets one per model, so each model shows its own.
     if (harnesses.claude.defaultAccount) {
       harnesses.claude.models = harnesses.claude.models.map(model => {
-        const choice = personAccount ? { center: personAccount } : chooseClaudeAccount({ accounts: config.accounts, agentConfigDir: config.agentConfigDir, model, seats, fresh: true })
+        const choice = personAccount ? personClaudeAccount({ center: personAccount, accounts: config.accounts, model, seats, fresh: true }) : chooseClaudeAccount({ accounts: config.accounts, agentConfigDir: config.agentConfigDir, model, seats, fresh: true })
         const { center } = choice
         const reading = claudeUsageForModel(of('claude', center), model)
         return { ...model, account: center, ...(choice.waits ? { waits: claudeWaitWarning(choice) } : {}), ...(reading ? { usage: reading } : {}) }

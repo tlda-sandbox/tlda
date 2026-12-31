@@ -106,6 +106,17 @@ export function chooseClaudeAccount({ accounts, home = os.homedir(), agentConfig
   return { center: first.name, reason: `every account is out of usage for ${modelName}; this one is back first (${when(first.atMs)})`, fellBack: false, waits: true }
 }
 
+/**
+ * The account of the person a start is for, in the shape above. It is theirs
+ * whatever its usage; when it is out, the start waits for it.
+ */
+export function personClaudeAccount({ center, accounts, home = os.homedir(), model, seats, fresh = false, now = Date.now() }) {
+  const account = claudeAccounts({ accounts, home }).values.find(row => row.name === center)
+  const read = account && allowance(account, { seats, fresh, model, now })
+  if (!read?.out) return { center, reason: "the person's own account", fellBack: false }
+  return { center, reason: `out of usage for ${model?.alias || model?.id || 'this model'} (${when(read.atMs)})`, fellBack: false, waits: true }
+}
+
 /** What a start says when its account is out and it will wait for the reset. */
 export function claudeWaitWarning({ center, reason }) {
   return `⚠️ Claude account ${center}: ${reason}. The agent starts now and works once it resets.`
