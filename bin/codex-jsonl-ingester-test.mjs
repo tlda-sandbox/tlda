@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import { extractRecordOutputs } from './fleet-jsonl-ingester.mjs'
 import { createClaudeStatusState } from '../agent-runtime/claude-status.mjs'
-import { isUsageLimitRefusal } from '../server/lib/fleet-event-activity.mjs'
+import { isUsageLimitRefusal } from '../shared/fleet-event-activity.mjs'
 
 const TS = '2026-09-28T04:00:25.907Z'
 const opts = {

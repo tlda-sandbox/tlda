@@ -4,7 +4,7 @@ import type { LiveSessionState } from '../livekit/liveSession'
  * The TOC voice control's label and hover-title, from one derivation.
  *
  * These used to read different sources — the label from intent
- * (`intent`/`muteIntent`), the title from runtime (`micOn`) — so the control
+ * (`intent`/`voiceIntent`), the title from runtime (`micOn`) — so the control
  * could claim "Voice on" while offering "Unmute your voice" with no room at
  * all. Both readings now come from here, so they cannot disagree again.
  *
@@ -20,7 +20,7 @@ export interface VoiceControlStrings {
 }
 
 export function voiceControlStrings(
-  s: Pick<LiveSessionState, 'intent' | 'muteIntent' | 'status' | 'error'>,
+  s: Pick<LiveSessionState, 'intent' | 'voiceIntent' | 'cameraIntent' | 'status' | 'error'>,
 ): VoiceControlStrings {
   if (s.status === 'error') {
     return {
@@ -35,10 +35,10 @@ export function voiceControlStrings(
   if (s.intent && s.status === 'connecting') {
     return { label: 'Connecting…', title: 'Joining the live voice room', active: false, failed: false }
   }
-  const on = s.intent && !s.muteIntent
+  const on = s.intent && s.voiceIntent
   return {
     label: on ? 'Voice on' : 'Voice off',
-    title: !s.intent ? 'Join the live voice room' : on ? 'Mute your voice' : 'Unmute your voice',
+    title: !s.intent ? 'Join the live voice room' : !on ? 'Turn your voice on' : s.cameraIntent ? 'Turn your voice off' : 'Leave the live voice room',
     active: on,
     failed: false,
   }

@@ -1,7 +1,7 @@
 import type { Editor, TLShapeId } from 'tldraw'
 import { coalesceInflight } from '../../shared/inflight-coalesce.mjs'
 import { log } from '../logger'
-import { createMarkdownDocviewFromContent, createTemporaryMarkdownColumn, MARKDOWN_DOCVIEW_W, MARKDOWN_DOCVIEW_H } from './FleetPillShape'
+import { createMarkdownDocviewFromContent, showMarkdownDocument, createTemporaryMarkdownColumn } from './FleetPillShape'
 import { getAgents, fleetEphemeral, getDeviceId, getHumanId, whenDeviceReady } from '../fleet/fleet-data.mjs'
 import { clientPointToPage } from '../wm/viewport-coordinates'
 import { getHudEditor } from '../wm/editor-host-bridge'
@@ -23,7 +23,7 @@ import { FLEET_TOOL_DIMS } from './fleet-panel-registry'
 import { parseCanonicalEventReference } from '../../shared/canonical-references.mjs'
 import { fleetSearchResultAgentChatFilter } from '../../shared/filter-semantics.mjs'
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter'
-import type { AnnotationViewerFrame } from '../wm/annotation-viewer-surface'
+import type { AnnotationViewerFrame, AnnotationViewerSlideFrame } from '../wm/annotation-viewer-surface'
 import { dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
 import { documentPreviewTarget, loadDocumentLinkPreview, projectLinkTarget, slidePreviewTarget } from '../fleet/reference-preview.mjs'
 import { resolveSlideFrame } from '../slideFramePlace'
@@ -149,17 +149,17 @@ export function openProjectPageLink(editor: Editor, target: HTMLElement, doc: Pi
     else navigateToPage(mainEditor, doc, link.page)
   }
   // After the move: the old version or Edits column is lined up with the paper where it is read.
-  if (link.history) openHistoryVersion(doc.projectName, link, showError)
+  if (link.history) openHistoryVersion(doc.projectName, link)
   if (link.edits) openEditsColumn(doc.projectName, link.edits)
   return true
 }
 
 /** A click on `paper@1a2b3c4` or `@1a2b3c4`: that version, beside the paper open here or in another paper's own tab. */
-export function openVersionReference(reference: string, openProject: string | null | undefined, showError: (message: string) => void): boolean {
+export function openVersionReference(reference: string, openProject: string | null | undefined): boolean {
   const version = readProjectVersion(reference)
   const project = version && (version.project || openProject)
   if (!version || !project) return false
-  if (project === openProject) openHistoryVersion(project, version, showError)
+  if (project === openProject) openHistoryVersion(project, version)
   else window.open(appendToken(new URL(projectLinkHref({ project, history: version.history }), window.location.href).toString()), '_blank', 'noopener,noreferrer')
   return true
 }
@@ -423,16 +423,6 @@ function takeSharedDocument(placeHref: string, now = Date.now()) {
   return entry?.read
 }
 
-function markdownPanelPoint(editor: Editor, point: { x: number; y: number }, placement: 'click' | 'drop') {
-  // A clicked panel must fit beside the chat when possible. Drops keep the
-  // pointer's exact position. Fleet panels use the HUD's frame while it is open.
-  const clientPoint = placement === 'click' ? {
-    x: Math.max(8, Math.min(point.x, window.innerWidth - MARKDOWN_DOCVIEW_W - 8)),
-    y: Math.max(8, Math.min(point.y, window.innerHeight - MARKDOWN_DOCVIEW_H - 8)),
-  } : point
-  return clientPointToPage(editor, clientPoint, getHudEditor() ? FLEET_HUD_VIEWPORT_ID : undefined)
-}
-
 /** Rendered links arrive in screen coordinates; their destination owns the frame. */
 export async function openChatDocument(editor: Editor, clientPoint: { x: number; y: number }, href: string, title: string, prefetched?: Promise<DocumentSourceRead>, placement: 'click' | 'drop' = 'drop', beforeCreate?: () => void, showError?: (message: string) => void): Promise<OpenedDocument> {
   const card = docPlaceCard(href, title)
@@ -441,12 +431,15 @@ export async function openChatDocument(editor: Editor, clientPoint: { x: number;
   if ('error' in source) throw source.error
   const { owner, file } = source
   const openProject = openProjectName()
-  // Clicks and drops keep the panel even when the cited passage is missing.
-  // Preview Go handles the same result in the preview itself.
-  function reportPanel(panel: OpenedDocument | null) {
-    if (!panel) throw new Error('The document resolved, but no document panel could be created for the current user and device.')
-    if (panel.focusError) showError?.(panel.focusError)
-    return panel
+  // The document stays open even when the cited passage is missing. Preview Go
+  // handles the same result in the preview itself.
+  async function open(name: string, meta: Record<string, unknown>, url: string, place: AnnotationViewerSlideFrame['place'] | null, identity?: 'rendered-url') {
+    const opened = placement === 'click'
+      ? await showMarkdownDocument(editor, clientPoint, name, meta, url, place, identity)
+      : await createMarkdownDocviewFromContent(editor, clientPointToPage(editor, clientPoint, getHudEditor() ? FLEET_HUD_VIEWPORT_ID : undefined), name, '', meta, url, place, identity)
+    if (!opened) throw new Error('The document resolved, but no document panel could be created for the current user and device.')
+    if (opened.focusError) showError?.(opened.focusError)
+    return opened
   }
   if (/\.(md|markdown|lean)$/i.test(file) && openProject && owner !== openProject && !source.version) {
     // Another project's document opens as a source Part of the open project:
@@ -459,12 +452,12 @@ export async function openChatDocument(editor: Editor, clientPoint: { x: number;
     const resolved = await resolveLiveMarkdown(openProject, file, title, undefined, owner)
     if (!resolved.ok) throw new Error(resolved.error)
     beforeCreate?.()
-    return createMarkdownDocviewFromContent(editor, markdownPanelPoint(editor, clientPoint, placement), resolved.title || title, '', {
+    return open(resolved.title || title, {
       materializedDoc: openProject,
       materializedFile: resolved.outputFile,
       sourceFileName: file.split('/').pop() || file,
       spatialWorldIdentity: sourcePartIdentity(owner, file),
-    }, `/docs/${openProject}/${resolved.outputFile}?t=${Date.now()}`, parsed.place).then(reportPanel)
+    }, `/docs/${openProject}/${resolved.outputFile}?t=${Date.now()}`, parsed.place)
   }
   if (!/\.(md|markdown)$/i.test(file)) {
     // A card loads this same address. When the server answers it with an
@@ -479,11 +472,11 @@ export async function openChatDocument(editor: Editor, clientPoint: { x: number;
     const address = new URL(href, window.location.href)
     const parsed = parseDocPlace(`${address.pathname}${address.hash}`)
     if (!parsed) throw new Error(`No rendered Markdown place in ${href}.`)
-    return createMarkdownDocviewFromContent(editor, markdownPanelPoint(editor, clientPoint, placement), title, '', {
+    return open(title, {
       materializedDoc: owner,
       materializedFile: parsed.file,
       sharedDocPath: file,
-    }, `${parsed.url}${address.search}`, parsed.place, 'rendered-url').then(reportPanel)
+    }, `${parsed.url}${address.search}`, parsed.place, 'rendered-url')
   }
   const externalUrl = appendToken(new URL(href, window.location.href).toString())
   window.open(externalUrl, '_blank', 'noopener,noreferrer')

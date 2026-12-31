@@ -246,7 +246,35 @@ export function changedWords(old, current) {
     // The same letters with a different space between them: TeX set it looser.
     return spelled(old, hunk.old) !== spelled(current, hunk.current)
   })
-  return { old: changed.flatMap(hunk => hunk.old).sort((x, y) => x - y), current: changed.flatMap(hunk => hunk.current).sort((x, y) => x - y) }
+  return { old: changed.flatMap(hunk => hunk.old).sort((x, y) => x - y), current: changed.flatMap(hunk => hunk.current).sort((x, y) => x - y), hunks: changed }
+}
+
+/**
+ * Where the changes are in the current text, counted as a reader would: words
+ * changed in the same sentence are one change. Words that were only taken out
+ * are where they stood.
+ */
+function changesBySentence(words, hunks, pages) {
+  const sentence = []
+  words.forEach((word, i) => {
+    const before = words[i - 1]
+    const starts = i > 0 && /[.?!][)\]”’"']*$/.test(before.text ?? '') && /^[“‘"'([]*[\p{Lu}\d]/u.test(word.text ?? '')
+    sentence.push((sentence[i - 1] ?? 0) + (starts ? 1 : 0))
+  })
+  const changes = []
+  let until = -1
+  for (const { current, from } of hunks) {
+    const first = Math.min(current[0] ?? from, words.length - 1), last = Math.min(current.at(-1) ?? from, words.length - 1)
+    if (first < 0) continue
+    const repeats = sentence[first] <= until
+    until = Math.max(until, sentence[last])
+    if (repeats) continue
+    const place = (words[first].places ?? words.slice(0, first).findLast(word => word.places)?.places)?.[0]
+    if (!place) continue
+    const { top, height } = pages[place.page - 1]
+    changes.push({ page: place.page, y: (place.y - top) / height })
+  }
+  return changes
 }
 
 /** Strokes for changed words, given as indices: one for each run of them on a line, in fractions of the page. */
@@ -268,26 +296,47 @@ function strokes(words, changed, pages) {
 }
 
 /**
+ * The pages with a figure that differs. A figure has no words to compare, so it
+ * is only the same or not, and one that moved is the same. One drawn again is
+ * on both sides: it counts once, on its current page. An old page is given only
+ * where fewer figures stand now between the same neighbours, so one went.
+ */
+export function changedFigures(old, current) {
+  const spare = figures => { const count = new Map(); for (const { digest } of figures) count.set(digest, (count.get(digest) ?? 0) + 1); return count }
+  const only = (figures, other) => {
+    const left = spare(other)
+    return new Set(figures.filter(({ digest }) => { const n = left.get(digest) ?? 0; left.set(digest, n - 1); return n <= 0 }))
+  }
+  const gone = only(old, current), fresh = only(current, old), went = []
+  let i = 0, j = 0
+  for (const [x, y] of [...diffTokens(old.map(f => f.digest), current.map(f => f.digest)).matches, [old.length, current.length]]) {
+    const before = old.slice(i, x).filter(figure => gone.has(figure)), after = current.slice(j, y).filter(figure => fresh.has(figure))
+    if (before.length > after.length) went.push(...before)
+    i = x + 1
+    j = y + 1
+  }
+  const pages = figures => [...new Set(figures.map(({ page }) => page))]
+  return { old: pages(went), current: pages([...fresh]) }
+}
+
+/**
  * Compare two builds. Each is its pages in order, `{ number, words, … }` as
  * `pageWords` gives them, or `{ number, error }` for one that cannot be read.
  */
 export function comparePrintedPages(old, current) {
   const was = documentWords(old), is = documentWords(current)
-  const marks = { historical: [], current: [] }
+  const marks = { historical: [], current: [] }, changes = []
   for (const stream of ['body', 'small']) {
     const changed = changedWords(was[stream], is[stream])
     marks.historical.push(...strokes(was[stream], changed.old, old))
     marks.current.push(...strokes(is[stream], changed.current, current))
+    changes.push(...changesBySentence(is[stream], changed.hunks, current))
   }
-  // Figures have no words to compare, so one is only the same or not.
-  const spare = figures => { const count = new Map(); for (const { digest } of figures) count.set(digest, (count.get(digest) ?? 0) + 1); return count }
-  const only = (figures, other) => {
-    const left = spare(other)
-    return [...new Set(figures.filter(({ digest }) => { const n = left.get(digest) ?? 0; left.set(digest, n - 1); return n <= 0 }).map(({ page }) => page))]
-  }
+  const figures = changedFigures(was.figures, is.figures)
   const failed = pages => pages.filter(page => page.error).map(({ number, error }) => ({ page: number, reason: error }))
   return {
-    historical: { marks: marks.historical, figures: only(was.figures, is.figures), unreadable: failed(old) },
-    current: { marks: marks.current, figures: only(is.figures, was.figures), unreadable: failed(current) },
+    changes: changes.sort((a, b) => a.page - b.page || a.y - b.y),
+    historical: { marks: marks.historical, figures: figures.old, unreadable: failed(old) },
+    current: { marks: marks.current, figures: figures.current, unreadable: failed(current) },
   }
 }

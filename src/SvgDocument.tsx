@@ -77,7 +77,7 @@ import { DocViewerStateShapeUtil } from './shapes/DocViewerStateShape'
 import { PlaybackFrameShapeUtil } from './shapes/PlaybackFrameShape'
 import { AvStickyShapeUtil } from './shapes/AvStickyShape'
 import { HtmlSnapshotShapeUtil } from './shapes/HtmlSnapshotShape'
-import { getSvgViewBox, setNavigateToAnchor, setIndexDeferredAnchors, setOnSourceClick, anchorIndex, dismissAllChanges, changedPages } from './stores'
+import { getSvgViewBox, setNavigateToAnchor, setIndexDeferredAnchors, setOnSourceClick, anchorIndex, anchorKey, dismissAllChanges, changedPages } from './stores'
 import { fetchSvgPagesAsync, indexUnloadedPageAnchors } from './editorSetup'
 import { BrowseTool } from './tools/BrowseTool/BrowseTool'
 import { PenTool } from './tools/PenTool/PenTool'
@@ -92,7 +92,6 @@ import { FleetSourceEditorTool } from './tools/FleetSourceEditorTool'
 import { TerminalTool } from './tools/TerminalTool'
 import { PlaybackTool } from './tools/PlaybackTool'
 import { FleetVideoShapeUtil } from './shapes/FleetVideoShape'
-import { LiveRoomController } from './livekit/LiveRoomController'
 import { RibbonEraserTool } from './tools/RibbonEraserTool'
 import { RibbonHighlightTool } from './tools/RibbonHighlightTool'
 import { initSignalConnection, teardownSignalConnection, dispatchSignalDirect, broadcastCamera, broadcastPresenter, onBuildStatusSignal, onCompareSignal, type BuildError, type BuildWarning } from './useYjsSync'
@@ -132,12 +131,14 @@ import { PDF_HEIGHT } from './layoutConstants'
 import { SYNCTEX_VIEWBOX_OFFSET } from './synctexAnchor'
 import { openSource } from './sourceEditorJump'
 import { showSourceJumpNotice } from './texsync'
-import { goToPaperReference, updateReferenceDocviews } from './docviewReference'
+import { goToPaperReference, referenceViewerOnScreen, updateReferenceDocviews } from './docviewReference'
 import { isFleetHudHidden } from './wm/fleet-hud-state'
 import { setupSvgEditor, syncDocumentShapes, anchorIdToLabel, type ReloadResult } from './editorSetup'
 import * as sourceMap from './sourceMap'
 import { getFormatConfig, homeTool as getHomeTool } from './formatConfig'
 import { useCameraLink } from './hooks/useCameraLink'
+import { useLinkedBeside } from './hooks/useLinkedBeside'
+import { ChangesAway } from './overlays/ChangesAway'
 import { getCameraLinked } from './cameraLink'
 import { useProofToggle } from './hooks/useProofToggle'
 import { useYjsSignals } from './hooks/useYjsSignals'
@@ -154,6 +155,7 @@ import { useEditBridge } from './hooks/useEditBridge'
 import { useDividerDiff } from './hooks/useDividerDiff'
 import { useWholeDocumentDiff } from './hooks/useWholeDocumentDiff'
 import { ShadowHistoryOverlay } from './overlays/ShadowHistoryOverlay'
+import { VersionOpeningAlone } from './overlays/VersionOpening'
 import { EditsColumnHost } from './columns/EditsColumnHost'
 import { ColumnLaneHeader } from './columns/ColumnLaneHeader'
 import { useEditsSummary } from './columns/editsSummaryStore'
@@ -600,7 +602,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     return document
   }, [appDocumentRoute, document, routedAppPage, routedDeckFile])
   const isPresentation = document.format === 'slides' || Boolean(routedDeckFile)
-  const { suppressBroadcastRef, broadcastTimerRef } = useCameraLink(editorRef, isPresentation)
+  const { suppressBroadcastRef, broadcastTimerRef, lead: leadCameras } = useCameraLink(editorRef, editorMounted, isPresentation)
 
   // Role only meaningful in presentation (slides) format
   useMemo(() => {
@@ -654,11 +656,11 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   const [bridgeColumnOffsetApplied, setBridgeColumnOffsetApplied] = useState(0)
   const [bridgeDeckGapApplied, setBridgeDeckGapApplied] = useState(0)
   const {
-    shadowTimeBounds, shadowActiveVersion, shadowLoading, shadowVisible,
+    mirrorVersion, versionMirrored, ownVersion,
+    shadowTimeBounds, shadowActiveVersion, shadowLoading, shadowComing, shadowVisible,
     shadowColumnX, shadowLayoutError, shadowChangelog,
     diffActiveVersion, diffLoading, diffColumnX, diffYOffset, diffColumnId, diffColumnActive,
-    shadowSourceRevisions, shadowSourceRevisionsError,
-    shadowHistory, shadowHistoryError, shadowTagsError, shadowStops, shadowTaggedOnly, setShadowTaggedOnly,
+    shadowHistory, shadowHistoryError, shadowTagsError, shadowStops,
     hideShadowOverlay, handleShadowScrubVersion, realignShadow,
     lanes, columns, versionColumns, selectedVersionColumnId,
     hasLean, leanVisible, editsOpen, editsActive,
@@ -727,6 +729,14 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     }
   }, [document, editorMounted])
 
+  const pageOnScreen = useCallback(() => {
+    const y = editorRef.current?.getViewportPageBounds().center.y
+    if (y === undefined) return null
+    // Between two pages, it is the one before.
+    const next = document.pages.findIndex(({ bounds }) => bounds.y > y)
+    return (next < 0 ? document.pages.length : next) || null
+  }, [document.pages])
+
   // Divider diff: draw on the gap between columns to trigger word-level diff
   useDividerDiff(editorRef, projectName, diffColumnActive ? diffActiveVersion?.hash ?? null : null, document.pages, diffColumnX, diffYOffset, editorMounted, diffColumnId)
   const {
@@ -734,7 +744,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     wholeDocumentDiffLoading,
     wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffNotes,
     wholeDocumentDiffProgress,
-    toggleWholeDocumentDiff,
+    wholeDocumentDiffChanges, toggleWholeDocumentDiff, goToDiffPage, goToDiffChange,
   } = useWholeDocumentDiff(
     editorRef,
     projectName,
@@ -746,6 +756,13 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     diffColumnId,
     diffColumnActive,
   )
+
+  useLinkedBeside({
+    editorRef, editorMounted, own: ownVersion, mirrored: versionMirrored, mirror: mirrorVersion,
+    diffVisible: wholeDocumentDiffVisible, toggleDiff: toggleWholeDocumentDiff, lead: leadCameras,
+    mayLead: () => !isPresentation || getRole() === 'presenter',
+    mayFollow: () => !isPresentation || getRole() === 'viewer',
+  })
 
   // Side-by-side version comparison — relay Yjs signal to window event
   useEffect(() => {
@@ -1015,12 +1032,9 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
 
   // Hide non-owned fleet shapes (belong to another user or orphans). Owned fleet
   // shapes must remain visible to custom WM viewports; the HUD renders from the
-  // same editor/store, not a copy store. Video is the exception: local self-view
-  // stays owner-scoped inside FleetVideoShape, but remote camera tiles must be
-  // renderable by receivers.
+  // same editor/store, not a copy store.
   const getShapeVisibility = useCallback((shape: any) => {
     if (FLEET_SHAPE_TYPES.has(shape.type)) {
-      if (shape.type === 'fleet-video') return undefined
       if (!isMyFleetShape(shape)) return 'hidden' as const
     }
     // Hiding this room's annotation layer. The document itself is not part of
@@ -1350,6 +1364,10 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           onNavigationChange={setEditsNav}
         />
       ))}
+      {!(shadowVisible && selectedVersionColumnId) && <VersionOpeningAlone />}
+      {editorRef.current && diffColumnActive && wholeDocumentDiffVisible && (
+        <ChangesAway editor={editorRef.current} pages={document.pages} changes={wholeDocumentDiffChanges} columnX={diffColumnX} onGo={goToDiffChange} />
+      )}
       {shadowVisible && selectedVersionColumnId && (
         <ShadowHistoryOverlay
           versionColumns={versionColumns.map(col => ({ id: col.id, version: col.version!, active: col.active }))}
@@ -1357,10 +1375,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           onSelectColumn={selectVersionColumn}
           history={shadowHistory}
           stops={shadowStops}
-          taggedOnly={shadowTaggedOnly}
-          onTaggedOnly={setShadowTaggedOnly}
           activeVersion={shadowActiveVersion ?? null}
-          loading={shadowLoading}
+          loading={shadowLoading || shadowComing}
           layoutError={shadowLayoutError}
           historyError={shadowHistoryError}
           tagsError={shadowTagsError}
@@ -1373,11 +1389,10 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           wholeDocumentDiffError={wholeDocumentDiffError}
           wholeDocumentDiffPending={wholeDocumentDiffPending}
           wholeDocumentDiffNotes={wholeDocumentDiffNotes}
+          onGoToPage={goToDiffPage}
           wholeDocumentDiffProgress={wholeDocumentDiffProgress}
-          changelog={shadowChangelog.commits.length > 0 ? shadowChangelog : undefined}
-          sourceRevisions={shadowSourceRevisions}
-          sourceRevisionsError={shadowSourceRevisionsError}
-          onSelectSourceRevision={handleShadowScrubVersion}
+          changelog={shadowChangelog}
+          pageOnScreen={pageOnScreen}
         />
       )}
       <ReaderPills
@@ -1416,12 +1431,6 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
          * and no longer does. */}
         <FollowingBadge />
         <PlaybackPill state={playbackState} />
-        {editorRef.current && (
-          <LiveRoomController
-            projectName={document.name}
-            editor={editorRef.current}
-          />
-        )}
         <SyncErrorPill />
         <RecorderErrorPill />
         <BuildErrorPill />
@@ -1585,7 +1594,18 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             sourceMap.load(document.name, document.targets?.map(t => ({ name: t.name, pages: t.pages })))
           }
 
-          setIndexDeferredAnchors(() => indexUnloadedPageAnchors(editor, document))
+          setIndexDeferredAnchors(async () => {
+            // Whoever has gone on reading meanwhile is not taken away from it.
+            // The view also moves by itself, as when it follows somebody else's,
+            // and that is no reason to drop what the reader pressed.
+            let readOn = false
+            const reading = () => { readOn = true }
+            const ways = ['pointerdown', 'wheel', 'keydown'] as const
+            for (const way of ways) window.addEventListener(way, reading, { capture: true, passive: true })
+            try { await indexUnloadedPageAnchors(editor, document) }
+            finally { for (const way of ways) window.removeEventListener(way, reading, true) }
+            return !readOn
+          })
           setNavigateToAnchor((anchorId: string, title: string, targetName?: string) => {
             // Every paper-link resolution reports which lookup answered and
             // where it sent the reader, so a report of "it took me somewhere
@@ -1635,8 +1655,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             // its top is hyperref's rendered destination. SyncTeX can record the
             // passage's first line in the paragraph before it or the one after,
             // so start at that destination without adopting the page-sized height.
-            const candidateEntry = anchorIndex.get(anchorId)
-            const entry = candidateEntry && (!targetName || document.pages.some(p => p.shapeId === candidateEntry.pageShapeId && p.targetName === targetName)) ? candidateEntry : undefined
+            const holder = document.pages.find(p => (!targetName || p.targetName === targetName) && anchorIndex.has(anchorKey(p.shapeId, anchorId)))
+            const entry = holder && anchorIndex.get(anchorKey(holder.shapeId, anchorId))
             if (entry) {
               const svgPageIdx = document.pages.findIndex(p => p.shapeId === entry.pageShapeId)
               const svgVB = getSvgViewBox(entry.pageShapeId)
@@ -1681,7 +1701,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
               title: dvTitle,
             })
             // With no viewer on screen to show it, go there.
-            if (docviews === 0 || isFleetHudHidden()) goToPaperReference(editor, document.pages[page - 1].shapeId, yTop)
+            if (docviews === 0 || isFleetHudHidden() || !referenceViewerOnScreen()) goToPaperReference(editor, document.pages[page - 1].shapeId, yTop)
             trace(via, { page, label: labelForRegion, docviews })
             return true
           })
@@ -1884,7 +1904,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
                 // A resumed Preview has a camera too: fitting its saved slide
                 // again discards pans made to reveal the HUD band above it.
                 // Explicit slide/camera links still own their landing.
-                editor.setCamera(session.camera)
+                editorSetup.restoreCamera(session.camera)
               }
               // Every document of the project is a column beside the built one
               // (projectDocumentPlacement). A first visit -- no link naming a

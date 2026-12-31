@@ -10,6 +10,7 @@
  * extracting line/row rects so the focus highlight and margin bracket match
  * TeX's visual grammar cleanly.
  */
+import { plainType } from '../../shared/compare-text.mjs'
 import type { Editor } from 'tldraw'
 import { htmlIframeElements } from '../htmlIframeRegistry'
 import {
@@ -178,7 +179,7 @@ export function locateHtmlSlotOnCanvas(
   }
 
   const bounds = editor.getShapePageBounds(shape.id as never)
-  const contentHint = (slot.readable || '').replace(/\s+/g, ' ').trim().slice(0, 120) || undefined
+  const contentHint = plainType(slot.readable || '').replace(/\s+/g, ' ').trim().slice(0, 120) || undefined
   const byWords = htmlSourceLineCanvasPosition(shape, bounds, line, slot.file, contentHint)
   if (byWords && 'canvasY' in byWords) {
     return { rects: [], anchor: byWords.canvasY }

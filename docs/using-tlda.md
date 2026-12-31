@@ -105,26 +105,62 @@ is carried instead.
 
 #### When an agent creates a project
 
-An agent that creates a project says why, by adding one of these to
-`tlda project link`, `tlda project scratch`, `tlda book link`,
-`tlda classroom new` or `tlda classroom setup`:
+A project an agent creates with `tlda project link` or `tlda project scratch`
+starts archived: it is not on the index, and it still opens from its link,
+syncs, builds and can be edited. Restoring or starring it, from a search on the
+index page, brings it out. An agent's own search still finds it, marked as
+archived.
 
-- `--approval chat#<id>` cites the chat message in which a person on this server
-  asked for the project. One message covers every project the command creates.
-- `--test` makes a test copy. It is archived as it is created, so it never
-  appears on the index. It still opens from its link, syncs and builds, and
-  nothing removes it later. Restoring or starring it on the index makes it an
-  ordinary project.
+If the document is already in a project, or the new name extends an existing one
+(`paper-test` of `paper`), the command says so before it creates anything, with
+the existing project's link and folder. Edit that one: every version is saved, so
+any change can be undone. The command does not stop.
 
-Without either, the server refuses and the command changes nothing. To share a
-draft or a report, an agent sends the Markdown file in chat.
+Course and book items start visible, because a book shows only items that are not
+archived. An agent creating them with `tlda book link`, `tlda classroom new` or
+`tlda classroom setup` adds `--approval chat#<id>`, citing the chat message in
+which a person on this server asked for them. One message covers every project
+the command creates. Without it the server refuses and nothing changes.
 
 Nothing changes for a person, or for an agent working on a project that already
-exists. Everything created through `tlda-dev` is a test copy.
+exists. `--test`, and everything created through `tlda-dev`, makes a test copy,
+which is archived whoever creates it.
 
 This catches mistakes; it is not access control. The server believes the agent
 identity a command sends (`FLEET_ID`), and treats a request that sends none as a
 person's.
+
+#### Clearing out what agents leave behind
+
+```sh
+tlda project strays                          # list them
+tlda project strays --archive <project> ...  # take these off the index
+tlda project strays --remove <project> ...   # move these to the Trash
+```
+
+The list is the projects agents made that no person has opened and nobody has
+changed in 14 days, or `--days <n>`, with who made each and when. Below it are
+the other projects agents made, each with the reason it is not a stray.
+
+Removing moves the server's copy to the Trash of the machine the server runs on.
+The linked folder goes to the Trash of its own machine if it was made for the
+project. It stays if it is older than the project, is a worktree or part of
+another repository, has a remote on another machine, or is used by another
+project. If its machine is not connected, that project is not removed.
+
+A project is never listed, archived or removed this way if a person made it,
+brought it out, named, tagged, marked or edited it, or if it has an edit that
+nobody is recorded as making. Course and book items are left out too.
+
+Projects made before the server recorded their makers count as a person's. When
+you know that an agent made one, say so:
+
+```sh
+tlda project strays --made-by <agent> <project> ...
+```
+
+That clears nothing. The project is then judged like any other an agent made, and
+the list says from when its openings were recorded.
 
 The local path belongs only to this machine's daemon binding. The daemon watches
 the checkout and sends revision-checked source transactions to the server. The
@@ -143,15 +179,32 @@ tlda project link proof-notes README.md
 
 ### Adding a file to a project you already linked
 
-`tlda project add` puts another document into a project without relinking it:
+`tlda project add` makes a file a separate document of the project, built by
+itself with its own pages, such as a supplement beside a paper:
 
 ```sh
 cd /path/to/my-paper
 tlda project add supplement.tex
 ```
 
-It does three things, in this order. If the file is present but untracked it
-runs `git add` on it, which is what puts the file in the next submitted
+You do not need it for a file a document already includes. An `\input` or
+`\include` file, or a Markdown file a document links to, comes along with that
+document. The command says so when it is given one, or a `.tex` file with no
+`\documentclass`, which cannot be built by itself. It adds the file all the same.
+
+To undo it:
+
+```sh
+tlda project remove-document supplement.tex
+```
+
+That takes the file off the project's list of documents. The file stays on disk
+and in Git, and a document that includes it still does. The checkout's daemon
+takes the new list at once and the other documents are rebuilt. A project's only
+document cannot be taken off.
+
+`tlda project add` does three things, in this order. If the file is present but
+untracked it runs `git add` on it, which is what puts the file in the next submitted
 revision — the daemon submits tracked changes only. It then adds the file to
 the project's document roots on the server, which is what makes the server
 render it as a document of the project; the existing roots, their order and
@@ -160,7 +213,8 @@ documents from the server's record, so the two cannot disagree. Then it
 submits, so the document is in the project when the command returns.
 
 If you later delete a document's file, it stops being a document on the next
-save: the project's other documents keep syncing and building. If none of a
+save: the project's other documents keep syncing and building, and the build says
+that it is still on the list. If none of a
 project's documents is left on its branch, the save is refused, and the editor,
 the project's sync health and the build card all say why. Restoring a document
 file, or committing the project's document, ends it.

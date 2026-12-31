@@ -12,7 +12,7 @@ import type { DiffPageResult } from './historyPageProof'
 interface Mark { page: number; x: number; w: number; y: number; h: number }
 interface Side { pages: string[]; marks: Mark[]; figures: number[]; unreadable: { page: number; reason: string }[] }
 /** `first` is the row of the old column its first page is on. */
-type PrintedDiff = { absent: true } | { absent?: false; current: Side; historical: Side & { first: number } }
+type PrintedDiff = { absent: true } | { absent?: false; changes: { page: number; y: number }[]; current: Side; historical: Side & { first: number } }
 /** One document among the pages on the canvas; `first` is the number of its first page there. */
 export interface PrintedTarget { texBase: string; first: number; count: number }
 
@@ -87,14 +87,37 @@ export function printedPages(
   return found
 }
 
-/** What the highlights cannot show, in words. Page numbers are the ones on the canvas. */
-export function printedNotes(target: PrintedTarget, diff: PrintedDiff): string[] {
-  if (diff.absent) return [`This version has no ${target.texBase}`]
-  const now = (page: number) => target.first + page - 1, then = (page: number) => diff.historical.first + page - 1
+/** One change, as a reader counts them, and the page it is on, numbered as on the canvas. */
+export interface DiffChange { texBase: string; page: number; y: number }
+
+export function printedChanges(target: PrintedTarget, diff: PrintedDiff): DiffChange[] {
+  return diff.absent ? [] : diff.changes.map(({ page, y }) => ({ texBase: target.texBase, page: target.first + page - 1, y }))
+}
+
+/** Something the highlights cannot show: what it is, and the pages it is on, numbered as on the canvas. */
+export interface DiffNote { says: string; pane?: 'current' | 'historical'; pages?: number[] }
+
+/** What the highlights of one document cannot show. */
+export function printedNotes(target: PrintedTarget, diff: PrintedDiff): DiffNote[] {
+  if (diff.absent) return [{ says: `This version has no ${target.texBase}` }]
+  const on = (pane: 'current' | 'historical', says: string, pages: number[]): DiffNote[] => {
+    const first = pane === 'current' ? target.first : diff.historical.first
+    return pages.length ? [{ says, pane, pages: pages.map(page => first + page - 1) }] : []
+  }
+  const unread = (pane: 'current' | 'historical') => diff[pane].unreadable.flatMap(({ page, reason }) => on(pane, `Couldn’t be compared (${reason})`, [page]))
   return [
-    ...diff.current.figures.map(page => `A figure on page ${now(page)} is new or changed`),
-    ...diff.historical.figures.map(page => `A figure on old page ${then(page)} is gone or changed`),
-    ...diff.current.unreadable.map(({ page, reason }) => `Page ${now(page)} couldn’t be compared: ${reason}`),
-    ...diff.historical.unreadable.map(({ page, reason }) => `Old page ${then(page)} couldn’t be compared: ${reason}`),
+    ...on('current', 'Figures new or changed', diff.current.figures),
+    ...on('historical', 'Figures gone or changed', diff.historical.figures),
+    ...unread('current'), ...unread('historical'),
   ]
+}
+
+/** One line for each kind of thing, with all its pages in order. */
+export function gatherNotes(notes: readonly DiffNote[]): DiffNote[] {
+  const lines = new Map<string, DiffNote>()
+  for (const note of notes) {
+    const key = JSON.stringify([note.pane, note.says]), line = lines.get(key)
+    lines.set(key, line?.pages ? { ...line, pages: [...new Set([...line.pages, ...note.pages ?? []])].sort((a, b) => a - b) } : note)
+  }
+  return [...lines.values()]
 }

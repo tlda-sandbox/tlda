@@ -139,6 +139,11 @@ recorder.switchRecordingEditor(sticky!, mine.editor, { baseShapes: shape => shap
 await settle()
 
 const lectureInk = lectureDoc.annotate('lecture')
+// An old version beside the paper is this tab's alone, so its pages come as if
+// from elsewhere. The class saw them; what somebody else draws is theirs.
+const ink = lectureDoc.store.get(lectureInk as any) as any
+const oldPage = 'shape:col-1-shadow-abcdef1-p3', othersInk = 'shape:somebody-else'
+lectureDoc.store.mergeRemoteChanges(() => lectureDoc.store.put([{ ...ink, id: oldPage }, { ...ink, id: othersInk }]))
 const stickyInk = mine.annotate('sticky')
 await settle()
 
@@ -166,6 +171,8 @@ ok(holds(stickyMeta, stickyInk), 'the sticky holds the ink written in it')
 ok(!holds(stickyMeta, lectureInk), 'the sticky does not hold the lecture\'s ink')
 ok(!holds(lectureMeta, stickyInk), 'the lecture does not hold the sticky\'s ink')
 ok(holds(lectureMeta, lectureInk), 'the lecture holds its own ink')
+ok(holds(lectureMeta, oldPage), 'the lecture holds the old version that was open beside the paper')
+ok(!holds(lectureMeta, othersInk), 'the lecture does not hold what came from somebody else')
 ok(!holds(stickyMeta, earlierInk), 'ink on the layer before the sticky started is not in it')
 
 // Losing the microphone while a sticky is paused saves its take and publishes

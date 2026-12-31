@@ -21,6 +21,7 @@ import {
   writeProjectPartsManifest as writePartsManifestForRoot,
 } from './project-parts-scanner.mjs'
 import { resolveContainedPath } from './path-containment.mjs'
+import { moveToTrash } from '../../shared/move-to-trash.mjs'
 import { createSourceLifecycleStore } from './source-lifecycle.mjs'
 import { createSourceGitStore } from './source-git-store.mjs'
 import { ProjectFilesStoreClient } from './project-files-store-client.mjs'
@@ -250,10 +251,13 @@ export async function readQuartoConfigAtRevision(project, revision) {
 // one is a fact the build would then trust. Undeclared is a state the build
 // tolerates; declared-and-absent is an error.
 //
-// A test copy (`test`) is archived in the record it is created with. It is
-// never on the index, nothing archives it later, and it opens, syncs and builds
-// from its link like any other archived project.
-export function createProject({ name, title, documentRoots = null, archived = false, test = false }) {
+// A test copy (`test`) and a project an agent makes are archived in the record
+// they are created with: never on the index until a person brings them out, and
+// they open, sync and build from their link like any other archived project.
+//
+// `createdByAgent` is the agent that made it. A project without it is a
+// person's (project-strays.mjs). `courseItem` marks one a book or course needs.
+export function createProject({ name, title, documentRoots = null, archived = false, test = false, createdByAgent = null, courseItem = false }) {
   const dir = join(projectsDir, name)
   if (projectStoreReservations.has(name) || existsSync(join(dir, 'project.json'))) {
     throw new Error(`Project "${name}" already exists`)
@@ -275,6 +279,8 @@ export function createProject({ name, title, documentRoots = null, archived = fa
     buildStatus: 'none',
     ...(archived || test ? { archived: true } : {}),
     ...(test ? { test: true } : {}),
+    ...(createdByAgent ? { createdByAgent } : {}),
+    ...(courseItem ? { courseItem: true } : {}),
   }
 
   writeFileSync(join(dir, 'project.json'), JSON.stringify(project, null, 2))
@@ -314,6 +320,22 @@ export async function addProjectDocumentRoot(name, path, format = null) {
     return updateProject(name, {
       documentRoots,
     }, { expected: { documentRoots: project.documentRoots } })
+  })
+}
+
+/** Take one document off the declaration. Its file is untouched. */
+export async function removeProjectDocumentRoot(name, path) {
+  const wanted = String(path || '').replace(/\\/g, '/').replace(/^\.\//, '')
+  return serializeProjectStoreOperation(name, async () => {
+    const project = await readProject(name)
+    if (!project) throw Object.assign(new Error(`Project ${name} not found`), { status: 404 })
+    const roots = project.documentRoots || []
+    const documentRoots = roots.filter(root => (root.path || root) !== wanted)
+    if (documentRoots.length === roots.length) {
+      throw Object.assign(new Error(`${wanted} is not a document of ${name}. Its documents are ${roots.map(root => root.path || root).join(', ') || 'none'}`), { status: 404 })
+    }
+    if (!documentRoots.length) throw Object.assign(new Error(`${wanted} is the only document of ${name}, so it stays`), { status: 409 })
+    return updateProject(name, { documentRoots }, { expected: { documentRoots: project.documentRoots } })
   })
 }
 
@@ -508,7 +530,11 @@ export async function removeProjectSourceRecovery(name, id) {
 }
 
 
-export async function deleteProject(name) {
+/**
+ * With `trash`, the project's directory goes to this machine's Trash whole, with
+ * the list of its source files beside it, and the answer is where it went.
+ */
+export async function deleteProject(name, { trash = false } = {}) {
   if (!projectFilesDb) throw new Error('project store is not initialized')
   const dir = resolveContainedPath(projectsDir, name)
   if (!existsSync(dir) || !statSync(dir).isDirectory()) {
@@ -523,8 +549,13 @@ export async function deleteProject(name) {
     if (error.code !== 'ENOENT') throw error
   }
   return withRoomDisposed(`doc-${name}`, async () => {
-    rmSync(dir, { recursive: true })
+    let trashedTo = null
+    if (trash) {
+      await writeFile(join(dir, 'client-source-manifest.json'), JSON.stringify(await projectFilesDb.read(name), null, 2))
+      trashedTo = await moveToTrash(dir)
+    } else rmSync(dir, { recursive: true })
     await projectFilesDb.replace(name, [])
+    return trashedTo
   })
 }
 
@@ -934,6 +965,19 @@ export function writeSourceFile(name, filePath, content) {
   }
   writeFileSync(full, content)
   return true
+}
+
+/**
+ * The path in the project of a file a mark names. A page's line index knows a
+ * file by its name alone, so `./beds.tex` can be `sections/beds.tex`; when no
+ * one file has that name, what was written is all there is.
+ */
+export async function projectSourcePath(name, file) {
+  const written = String(file || '').replace(/^\.\//, '')
+  if (!written || await pathExists(sourceFilePath(name, written))) return written || null
+  const dir = sourceDir(name)
+  const named = (await walkDirAsync(dir)).map(full => relative(dir, full).replace(/\\/g, '/')).filter(path => path.endsWith(`/${written}`))
+  return named.length === 1 ? named[0] : written
 }
 
 /**

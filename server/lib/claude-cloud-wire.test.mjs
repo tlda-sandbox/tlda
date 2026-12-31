@@ -391,6 +391,8 @@ test('a logged-in agent launches a cloud session through cloud_launch; the sessi
     await d.seed(async store => {
       await store.upsertAgent({ id: 'fleet:test-sender', friendly_name: 'test-sender', human: true })
       await store.upsertAgent({ id: 'fleet:holder', friendly_name: 'taken-name', human: false, dead: false })
+      await store.upsertAgent({ id: 'fleet:dots-worker', parent_agent_id: 'fleet:holder', friendly_name: 'taken-name:audit', human: false, dead: false,
+        metadata: { native_subagent: true, hosted_worker: { id: 'w1', status: 'running' } } })
       await store.upsertAgent({ id: 'fleet:person', friendly_name: 'person', human: true, dead: false })
     })
     const rpc = await d.start()
@@ -500,6 +502,17 @@ test('a logged-in agent launches a cloud session through cloud_launch; the sessi
     const fires = d.routineFires().length
     assert.match((await launcher.tool('delegate', { mint: { machine: 'cloud', model: 'sonnet', name: 'no-model' }, message: 'x job here.' })).text, /refused: model "sonnet" has no launch routine/)
     assert.equal(d.routineFires().length, fires)
+
+    // Mail to a worker another agent runs goes to that agent; a task is refused.
+    const toWorker = await launcher.tool('chat', { to: 'taken-name:audit', message: 'For the worker.' })
+    assert.match(toWorker.text, /It went to taken-name because that agent runs taken-name:audit\./)
+    await d.seed(async store => {
+      const event = store.db.prepare("SELECT id FROM events WHERE text = 'For the worker.'").get()
+      const stored = await store.getEventById(event.id)
+      assert.deepEqual(stored.recipients, ['fleet:holder'])
+      assert.deepEqual(stored.metadata.for_workers, { 'fleet:holder': [{ id: 'fleet:dots-worker', name: 'taken-name:audit' }] })
+    })
+    assert.match((await launcher.tool('delegate', { agent: 'taken-name:audit', message: 'Do this job.' })).text, /is a worker run by fleet:holder/)
 
     // A Gemini model on "cloud" goes to Gemini's machine with its task. With no
     // launcher connected the start is refused, and the task goes with it.

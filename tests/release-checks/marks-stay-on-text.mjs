@@ -61,19 +61,60 @@ const FORMULAS = Array.from({ length: 6 }, (_, i) => `$\\hat{\\mu}_{${i}}(x) = \
 // KaTeX's formulas are the ones the app has to take apart to read the words.
 const deckOf = slides => `---\ntitle: "The garden"\nformat:\n  revealjs:\n    html-math-method: katex\n---\n\n${Array.from({ length: slides }, (_, n) => `## Bed ${n + 1}\n\n${FORMULAS.map((formula, i) => `- Row ${i + 1} grows as ${formula} by the end of June.`).join('\n')}\n`).join('\n')}`
 
-export async function prepare({ copy, appDir, dir }) {
-  for (const [name, slides] of Object.values(DECKS)) await createProject(copy.origin, { name, title: `A deck of ${slides} slides`, files: [['deck.qmd', deckOf(slides)]] })
+// A project keeps its edits in order. Other documents can run on other workers.
+export const parts = [
+  { id: 'stroke', steps: 1 },
+  { id: 'long', steps: 2 },
+  { id: 'paper', document: 'a paper', steps: 16 },
+  { id: 'notes', document: 'notes', steps: 16 },
+  { id: 'deck', document: 'a deck', steps: 4 },
+]
+
+export function combineParts(rows) {
+  const errors = []
+  const seen = new Set()
+  let finishedAt = -Infinity
+  const result = { ...rows.find(Boolean), steps: [], pageErrors: [], notes: [], partDurationsMs: {}, durationMs: 0 }
+  for (const [index, part] of parts.entries()) {
+    const row = rows[index]
+    if (!row) { errors.push('Missing ' + part.id); continue }
+    if (row.error) errors.push(part.id + ' ' + row.error)
+    if (row.steps.length !== part.steps) errors.push(part.id + ' ran ' + row.steps.length + ' of ' + part.steps + ' steps')
+    for (const step of row.steps) {
+      if (seen.has(step.name)) errors.push('Repeated ' + step.name)
+      seen.add(step.name)
+    }
+    result.steps.push(...row.steps)
+    result.pageErrors.push(...row.pageErrors)
+    result.notes.push(...row.notes)
+    if (row.startedAt < result.startedAt) result.startedAt = row.startedAt
+    finishedAt = Math.max(finishedAt, Date.parse(row.startedAt) + row.durationMs)
+    result.partDurationsMs[part.id] = row.durationMs
+  }
+  if (result.startedAt) result.durationMs = finishedAt - Date.parse(result.startedAt)
+  if (errors.length) result.error = errors.join('\n')
+  return result
+}
+
+export async function prepare({ copy, appDir, dir, part }) {
   const change = {}
-  const files = { [LONG.file]: longPaper() }
-  await createProject(copy.origin, { name: LONG.project, title: 'A well-marked paper', files: Object.entries(files) })
-  change.long = changer(copy, LONG.project, files)
+  if (!part || part.id === 'stroke') {
+    for (const [name, slides] of Object.values(DECKS)) await createProject(copy.origin, { name, title: `A deck of ${slides} slides`, files: [['deck.qmd', deckOf(slides)]] })
+  }
+  if (!part || part.id === 'long') {
+    const files = { [LONG.file]: longPaper() }
+    await createProject(copy.origin, { name: LONG.project, title: 'A well-marked paper', files: Object.entries(files) })
+    change.long = changer(copy, LONG.project, files)
+  }
   for (const [what, { project, file, write }] of Object.entries(DOCUMENTS)) {
+    if (part && part.document !== what) continue
     const files = { [file]: write() }
     await createProject(copy.origin, { name: project, title: `Marked: ${what}`, files: Object.entries(files) })
     change[what] = changer(copy, project, files)
   }
   const people = await openPeople({ origin: copy.origin, appDir, dir })
-  return { project: DOCUMENTS['a paper'].project, people, change, close: () => people.close() }
+  const project = part?.id === 'long' ? LONG.project : part?.id === 'stroke' ? DECKS.short[0] : DOCUMENTS[part?.document || 'a paper'].project
+  return { part, project, people, change, close: () => people.close() }
 }
 
 // Runs in the page: where some words are, on screen and on the canvas, one box
@@ -143,7 +184,7 @@ function whereInk(name) {
   return painted.map(box => { const a = editor.screenToPage({ x: box.left, y: box.top }), b = editor.screenToPage({ x: box.right, y: box.bottom }); return { left: a.x + wide / 2, right: b.x - wide / 2, top: a.y + wide / 2, bottom: b.y - wide / 2 } }).sort((a, b) => a.top - b.top)
 }
 
-export async function run({ browser, browserOrigin: origin, change, screen, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, change, part, screen, report, only = '' }) {
   const { context: contextOptions } = SCREENS[screen]
   const pageErrors = []
   const open = async (project, name = 'reader') => {
@@ -228,7 +269,7 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
   }
 
   const atOnce = 'a pen stroke starts as quickly on a deck of 70 slides as on one of 3'
-  if (atOnce.includes(only)) {
+  if ((!part || part.id === 'stroke') && atOnce.includes(only)) {
     const outcome = { name: atOnce, places: [] }
     let page
     const took = {}
@@ -273,7 +314,7 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
   }
 
   const oneTap = 'one tap on the round pen button takes up the highlighter'
-  if (oneTap.includes(only)) {
+  if ((!part || part.id === 'long') && oneTap.includes(only)) {
     const outcome = { name: oneTap, places: [] }
     let page
     try {
@@ -289,7 +330,7 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
   }
 
   const manyMarks = 'in a paper marked all the way through, only the marks whose text moved go anywhere'
-  if (manyMarks.includes(only)) {
+  if ((!part || part.id === 'long') && manyMarks.includes(only)) {
     const outcome = { name: manyMarks, places: [] }
     let page
     try {
@@ -341,6 +382,7 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
   }
 
   for (const [what, { project, file, write }] of Object.entries(DOCUMENTS)) {
+    if (part && part.document !== what) continue
     let written = write()
     const put = async changes => {
       const next = write(changes)
@@ -576,6 +618,61 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
       if (!broken.size) throw new Error('the words never broke over two lines, so this proves only part')
       await put({}); await arrives(page, `Edit ${edit}.`, true)
       return [...problems, ...(await bothLines(page)).map(problem => `with the text as it was, ${problem}`)]
+    })
+    /** Draws a ring around some words. */
+    const ring = async (page, phrase) => {
+      const at = await words(page, phrase), name = `the ring around “${phrase}”`
+      if (at.lines.length > 1) throw new Error(`“${phrase}” was on two lines to begin with`)
+      const before = new Set((await marks(page)).map(mark => mark.id)), middle = { x: (at.left + at.right) / 2, y: (at.top + at.bottom) / 2 }
+      const from = await bring(page, middle), zoom = await page.evaluate(() => window.__tldraw_editor__.getZoomLevel())
+      const across = ((at.right - at.left) / 2 + 10) * zoom, down = ((at.bottom - at.top) / 2 + 3) * zoom
+      const point = turn => [from.x - across * Math.cos(turn), from.y - down * Math.sin(turn)]
+      await page.evaluate(() => { window.__tldraw_editor__.setCurrentTool('draw') })
+      await page.mouse.move(...point(0)); await page.mouse.down()
+      for (let part = 1; part <= 40; part++) { await page.mouse.move(...point(part * Math.PI / 20)); await sleep(12) }
+      await page.mouse.up()
+      const made = await until(async () => (await marks(page)).find(mark => !before.has(mark.id) && mark.tied), 6000)
+      await page.evaluate(() => { window.__tldraw_editor__.setCurrentTool('select') })
+      if (!made) throw new Error(`${name} was not drawn, or not tied to the text`)
+      await page.evaluate(({ id, name }) => { const editor = window.__tldraw_editor__, shape = editor.getShape(id); editor.updateShape({ id, type: shape.type, meta: { ...shape.meta, checksName: name } }) }, { id: made.id, name })
+      await sleep(1500)
+    }
+    /** What is wrong with where a ring is, or null if on each line its words are on it goes round them and nothing much else. */
+    const ringOn = async (page, phrase) => {
+      const now = await words(page, phrase), name = `the ring around “${phrase}”`
+      await bring(page, { x: (now.left + now.right) / 2, y: now.top })
+      const at = await words(page, phrase), ink = await page.evaluate(whereInk, name)
+      for (const { left, right, top, bottom } of at.lines) {
+        const here = ink.filter(piece => piece.left < right && piece.right > left && Math.abs((piece.top + piece.bottom) / 2 - (top + bottom) / 2) < bottom - top)
+        if (!here.length) return `${name} was not around its words`
+        const box = { left: Math.min(...here.map(i => i.left)), right: Math.max(...here.map(i => i.right)), top: Math.min(...here.map(i => i.top)), bottom: Math.max(...here.map(i => i.bottom)) }
+        const across = Math.max(Math.abs(box.left - left), Math.abs(box.right - right))
+        if (across > 24) return `${name} was ${Math.round(across)} px to the side of its words, or the wrong length`
+        if (box.top > top + 2 || box.bottom < bottom - 2) return `${name} was not around its words`
+      }
+      return null
+    }
+    await step('a ring drawn around words goes with them, along the line and onto the next', async () => {
+      await ring(page, BUCKET)
+      await backTo(page, BUCKET)
+      const start = await ringOn(page, BUCKET)
+      if (start) throw new Error(`before any change, ${start}`)
+      const problems = [], from = await words(page, BUCKET)
+      let along = false, broken = false, below = false
+      for (let length = 12; length <= LEAD.length && !(along && broken && below); length += 9) {
+        const lead = `Edit ${++edit}. ${LEAD.slice(0, length).trim()} `
+        await put({ lead }); await arrives(page, `Edit ${edit}.`)
+        const now = await words(page, BUCKET)
+        if (now.lines.length > 1) broken = true
+        else if (now.top > from.top + 8) below = true
+        else if (now.left > from.left + 20) along = true
+        const problem = await ringOn(page, BUCKET)
+        if (problem) problems.push(`with ${lead.length} letters added before them, ${problem}`)
+      }
+      if (!along || !below) throw new Error('the words never moved along the line and then to the next, so this proves only part')
+      await put({}); await arrives(page, `Edit ${edit}.`, true)
+      const problem = await ringOn(page, BUCKET)
+      return [...problems, ...(problem ? [`with the text as it was, ${problem}`] : [])]
     })
     await step('a line drawn further on, on another page of a paper, follows its words', async () => {
       const phrase = 'striped umbrella', saying = `Edit ${++edit}. By the wall there is a ${phrase}.`

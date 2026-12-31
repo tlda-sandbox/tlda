@@ -43,7 +43,7 @@ if (!process.argv.includes('--i-am-tlda-cli')) {
 import { defaultTexTarget, firstDeclaredRoot } from '../shared/document-roots.mjs'
 import { DEDICATED_HOSTED_TOKENS } from '../shared/hosted-events-config.mjs'
 import { brokerPasswordEnvironment } from './lib/broker-password-at-start.mjs'
-import { APP_LANE_ADDRESS, APP_LANE_LABEL, buildCardRecipients, createUnattributedNotice, fallsBackToProjectAgents, workingAgentLookup, reportWorkingAgentLookup, tellAppLaneSafely } from './lib/build-card-recipients.mjs'
+import { APP_LANE_ADDRESS, APP_LANE_LABEL, buildCardRecipients, createUnattributedNotice, fallsBackToProjectAgents, paperCardAgent, workingAgentLookup, reportWorkingAgentLookup, tellAppLaneSafely } from './lib/build-card-recipients.mjs'
 import { buildCardMetadata } from './lib/build-timings.mjs'
 import { publishBuildCompletion } from './lib/build-completion.mjs'
 import { launchMetadataDiffPatch, preserveRecordedLaunchMetadata } from './lib/agent-launch-metadata.mjs'
@@ -93,6 +93,7 @@ import { createDataDiskHealth } from './lib/data-disk-health.mjs'
 import { createContinuousProfiler } from './lib/continuous-profiler.mjs'
 import { startMemorySampler } from './lib/memory-sampler.mjs'
 import { createFleetFrameStallTracker, resolveStallMs } from './lib/fleet-frame-stalls.mjs'
+import { createLinkedVersions } from './lib/linked-versions.mjs'
 import { createClientLogHandler } from './lib/client-log-sink.mjs'
 import { createRuntimeErrorCardFanin } from './lib/runtime-error-card-fanin.mjs'
 import { createClientProfileWindowHandler } from './lib/client-profile-window-sink.mjs'
@@ -133,7 +134,7 @@ import { documentProjectFilter, documentResultFilter, resultKindFilter, SEARCH_R
 const MODEL_PREFILTER_MAX_AGENTS = 50
 import { daemonHelloDecision } from '../shared/daemon-identity.mjs'
 import { resolveServerIsolation } from '../shared/server-identity.mjs'
-import { initProjectStore, listProjects, readProject, readRequestProject, updateProject, getProjectsDir, projectDir as getProjectDir, liveProjectDir, readProjectPartsManifest, readClientSourceManifest, searchProjectContent, sourceLifecycleStore, resolveProjectName, renameProjectFiles, serializeProjectStoreOperation } from './lib/project-store.mjs'
+import { initProjectStore, listProjects, projectSourcePath, readProject, readRequestProject, updateProject, getProjectsDir, projectDir as getProjectDir, liveProjectDir, readProjectPartsManifest, readClientSourceManifest, searchProjectContent, sourceLifecycleStore, resolveProjectName, renameProjectFiles, serializeProjectStoreOperation } from './lib/project-store.mjs'
 import { assertProjectRestored, isOffloadedProject, PROJECT_RESTORE_REQUIRED, projectRestoreRequiredMessage, sendProjectRestoreRequired } from './lib/project-offload.mjs'
 import { createFormerNameRoutes } from './lib/former-name-routes.mjs'
 import { createProjectRenameOperation } from './lib/project-rename-operation.mjs'
@@ -194,6 +195,7 @@ import { createCloudJoin } from './lib/cloud-join.mjs'
 import { createCloudSessionReader, createCloudSessionStateReader } from './lib/claude-cloud-session-access.mjs'
 import { createCloudLaunchWatch } from './lib/cloud-launch-watch.mjs'
 import { createCloudLaunch } from './lib/cloud-launch.mjs'
+import { createHostedWorkers, hostedWorkerOwner } from './lib/hosted-workers.mjs'
 import { createCloudMint } from './lib/cloud-mint.mjs'
 import { createCloudTitle } from './lib/cloud-title.mjs'
 import { cloudMintOffer, cloudLaunchRoutines, geminiCloudOffer, resolveCloudMachine } from '../shared/cloud-session-identity.mjs'
@@ -237,6 +239,7 @@ import { privatePageCapturePolicy, privatePageIdentityHeaders } from './lib/priv
 import { copyAttachmentsToUploadDir } from './lib/chat-attachment-store.mjs'
 import { applyEmailPolicyDelivery, createEmailNotificationTransport, createSmtpTransport, startImapReceiver } from './lib/email-notification-transport.mjs'
 import { buildRuntimeStatus } from './lib/runtime-status.mjs'
+import { previewWatchFailure } from './lib/preview-integration.mjs'
 import { createAgentRuntimeStatusStore, RUNTIME_KIND, RUNTIME_STATUS } from './lib/agent-runtime-status.mjs'
 import { createHumanPresenceTracker } from './lib/human-presence.mjs'
 import { createIdentitySocketPresence } from './lib/identity-socket-presence.mjs'
@@ -254,6 +257,8 @@ import { admitWakeBaseResolved } from './lib/wake-base-admission.mjs'
 import { loginReturnNoticeHandover } from './lib/login-return-notice.mjs'
 import { emitAgentDiedEvent } from './lib/agent-died-event.mjs'
 import { buildSpawnMailboxStatus } from './lib/spawn-mailbox-status.mjs'
+import { createGuestPeople } from './lib/guest-people.mjs'
+import { mintPerson } from './lib/mint-person.mjs'
 import { inheritedMintPlace, normalizeSpawnRelayInput } from './lib/spawn-relay-input.mjs'
 import { spawnCallerId } from './lib/spawn-caller.mjs'
 import { choiceTaskAnswer, isChoiceDismissInput, validateChoiceTaskDismiss } from './lib/choice-task.mjs'
@@ -262,8 +267,8 @@ import { resolveFreshSpawnAvailabilityModels } from './lib/spawn-availability-mo
 import { appendTaskLifecycle, completeTaskLifecycle, transferTaskLifecycle } from './lib/task-lifecycle.mjs'
 import { writeCandidateClip } from './lib/recording-publication.mjs'
 import { livenessFromCheckAliveResult, runMoveAccountLifecycle, runWakeRouteLifecycle } from './lib/wake-route-lifecycle.mjs'
-import { limitEvidenceAgents, limitedAccounts, usageLimitMoveTarget } from './lib/usage-limit-move.mjs'
-import { isActualFleetActivity, isUsageLimitRefusal } from './lib/fleet-event-activity.mjs'
+import { limitEvidenceAgents, limitedAccounts, recordAccountMove, recordLocalAccountMove, usageLimitMoves, usageLimitMoveTarget } from './lib/usage-limit-move.mjs'
+import { isActualFleetActivity, isUsageLimitRefusal } from '../shared/fleet-event-activity.mjs'
 import { createActivityBroadcast } from './lib/agent-activity-broadcast.mjs'
 import { rejectMatchingWsRequests } from '../shared/fleet-transport.mjs'
 import {
@@ -1078,6 +1083,20 @@ const humanPresence = createHumanPresenceTracker({
       { kind: RUNTIME_KIND.HUMAN, status },
       new Date(atMs).toISOString(),
     ).catch(e => console.error(`[human-presence] durable state write failed for ${humanId}: ${e?.message || e}`))
+  },
+})
+
+// People who are only looking (lib/guest-people.mjs).
+const guestPeople = createGuestPeople({
+  sockets: () => wsFleetClients,
+  isStored: async id => !!await fleetStore.getAgent(id),
+  store: async (ws, guest) => {
+    await dispatchFleetWsMessage(ws, {
+      type: 'register', agent_id: guest.id, name: guest.friendly_name, pretty_name: guest.pretty_name, human: true,
+      [FLEET_FRAME_ACCESS_EPOCH]: ws._fleetAccess?.epoch,
+    })
+    // They were here before there was a row to say so on.
+    await fleetStore.recordRuntimeState(guest.id, { kind: RUNTIME_KIND.HUMAN, status: RUNTIME_STATUS.HERE })
   },
 })
 
@@ -2082,6 +2101,9 @@ function broadcastEvent(type, data, options = {}) {
   if (type === 'fleet-event') {
     if (isChatHistoryEventType(data?.type)) void pushFilteredEvent(data, { updateOnly: !!options.updateOnly })
     if (!options.updateOnly) {
+      // Direct chat publishes here after delivery metadata is set, without
+      // firing the store listener. It clears a refusal just like a tool call.
+      rebroadcastOnUsageLimitChange(data)
       if (isActualFleetActivity(data?.type, data?.metadata, data?.text)) noteAgentActivity(data?.from_id || data?.from)
       presenceContext.observe(data).catch(error => console.error(`[presence] observe failed for event ${data?.id}: ${error?.message || error}`))
     }
@@ -2371,6 +2393,20 @@ const _lastDaemonActivityAt = new Map()  // agentId → timestamp (ms)
 // the consumer's to interpret, and the server never withholds the map
 // for it.
 let _lastDaemonPipeTouchAtMs = null
+// When a person last had a project open, for finding the ones nobody uses.
+// To the hour: a viewer reports every few seconds.
+const projectOpenedAt = new Map()
+async function recordProjectOpened(agent, name) {
+  const now = Date.now()
+  if (now - (projectOpenedAt.get(name) || 0) < 60 * 60 * 1000) return
+  try {
+    if (!(await fleetStore?.getAgent(agent))?.human) return
+    projectOpenedAt.set(name, now)
+    if (await readProject(name)) await updateProject(name, { lastOpenedAt: new Date(now).toISOString() })
+  } catch (error) {
+    console.error(`[projects] ${name}: could not record that it was opened: ${error.message}`)
+  }
+}
 const viewingPresence = createViewingPresence()   // per browser connection: { doc, page, sourceLine, ... , updatedAt }
 let _lastReaperStatus = null       // latest reaper snapshot from daemon
 // The app lane is one address, the on-call label, sent like any other chat:
@@ -3194,6 +3230,7 @@ async function performDelegate(msg) {
       : null
   )
   if (!resolved) return { error: `agent not found: ${agentQuery}` }
+  if (hostedWorkerOwner(resolved)) return { error: `${resolved.friendly_name} is a worker run by ${resolved.parent_agent_id}, which cannot be given tasks here; delegate to that agent` }
   const existingTask = task_id ? await fleetStore.getTask?.(task_id) : null
   if (task_id && !existingTask) return { error: `task not found: ${task_id}` }
   if (existingTask && (existingTask.status === 'done' || existingTask.status === 'retracted')) return { error: `cannot delegate closed task: ${task_id}` }
@@ -3372,8 +3409,9 @@ async function performSpawnRelay(caller, msg) {
     name, agent, model, project: requestedProject, cwd: requestedCwd, respawn, fresh, refresh, effort, mode,
     permissionRequest, enroll, routeAgent,
     iLikeToLiveDangerously, mailboxTarget, modelOptions, force, machine, claudeCenter,
-    pretty_name: requestedPrettyName,
+    pretty_name: requestedPrettyName, for: requestedPerson,
   } = normalizeSpawnRelayInput(msg)
+  const forPerson = await mintPerson({ requested: requestedPerson, caller, fleetStore })
   let project = requestedProject
   let cwd = requestedCwd
   if (refresh) {
@@ -3628,10 +3666,9 @@ async function performSpawnRelay(caller, msg) {
       permissionGrant: caller.metadata?.permissionGrant || undefined,
       daemonId: caller.route_daemon_key || undefined,
     },
-    // A person minting an agent mints it for themself; the daemon bills a new
-    // Claude agent to that person's account when one is configured. An agent's
-    // mint carries no person, and the daemon passes on its own.
-    for: caller.human ? caller.id : undefined,
+    // Whose agent this is (server/lib/mint-person.mjs); the daemon bills a new
+    // Claude agent to that person's account when one is configured.
+    for: forPerson,
     spawnRoute: route.source,
     daemon_env_name: route.env_name,
     respawn: refresh ? false : resolved.respawn,
@@ -3853,7 +3890,6 @@ async function performSpawnRelay(caller, msg) {
 if (fleetStore) {
   fleetStore.onEvent?.((event) => {
     broadcastEvent('fleet-event', event)
-    rebroadcastOnUsageLimitChange(event)
   })
 }
 
@@ -3861,7 +3897,7 @@ if (fleetStore) {
 // that sets it, and the first real activity after it, change the row. Only
 // those two are rebroadcast; every other event leaves the field as it was.
 function rebroadcastOnUsageLimitChange(event) {
-  const from = event?.from_id
+  const from = event?.from_id || event?.from
   if (!from) return
   if (isUsageLimitRefusal(event.type, event.metadata, event.text)
     || (isActualFleetActivity(event.type, event.metadata, event.text) && _lastAgentJson.get(from)?.includes('"usage_limit":{'))) {
@@ -3933,6 +3969,11 @@ async function configureTldaFeedback() {
       .filter(Boolean),
     deliverChat: deliverTldaFeedbackChat,
     findAgent: id => fleetStore.findAgent(id),
+    describeShape: async (roomName, shape) => {
+      const anchor = shape.meta?.sourceAnchor
+      if (shape.type === 'highlight' || !anchor?.file || anchor.anchored === false) return null
+      return { sourceFile: await projectSourcePath(roomName.replace(/^doc-/, ''), anchor.file) }
+    },
   })
   await tldaFeedback.armPersisted()
 }
@@ -4228,7 +4269,6 @@ onGlobalEvent(async (event) => {
       }
     }
     const cardText = figureFindings.length ? `${text}\n\n${figureFindings.map(finding => finding.text).join('\n\n')}` : text
-    const metadata = buildCardMetadata(event, { cardWarnings, figureFindings })
 
     // Address the card to the agent whose edit triggered this build (resolved by
     // the daemon at proposal time) plus any monitor subscribers. With no saver,
@@ -4239,6 +4279,9 @@ onGlobalEvent(async (event) => {
     // to subscribers only (build-card-recipients.mjs).
     const cardProject = await readProject(docName).catch(() => null)
     const paper = !!cardProject && sourceFormat(cardProject) === 'tex'
+    const documents = paper && Array.isArray(cardProject.targets)
+      ? cardProject.targets.map(target => ({ name: target.texBase, pages: target.pages })) : []
+    const metadata = buildCardMetadata(event, { cardWarnings, figureFindings, documents })
     const subs = buildCardRecipients({
       subscribers: await Promise.all((await tldaFeedback.deliverySubscribers(docName)).map(id => fleetStore.findAgent(id))),
       diagnostic: !!(buildFailed || mirrorFailed || katexError || errors.length || cardWarnings.length || lintFindings.length || figureFindings.length),
@@ -4251,10 +4294,14 @@ onGlobalEvent(async (event) => {
     for (const agentId of subs) {
       await fleetStore.chat('fleet:tlda', agentId, cardText, metadata)
     }
-    const lookup = !fallsBackToProjectAgents({ editedBy, editorIsHuman, paper })
+    const uncreditedPaper = paper && !editedBy
+    const lookup = !uncreditedPaper && !fallsBackToProjectAgents({ editedBy, editorIsHuman, paper })
       ? { agentIds: [], incomplete: [] }
       : await workingAgentLookup(fleetStore, docName, sendDaemonEphemeral, { daemonless })
-    const workingAgents = lookup.agentIds
+    const paperAgent = uncreditedPaper
+      ? paperCardAgent({ lookup, lastSaver: cardProject.lastEditedBy ? await fleetStore.findAgent(cardProject.lastEditedBy) : null })
+      : null
+    const workingAgents = uncreditedPaper ? [paperAgent].filter(Boolean) : lookup.agentIds
     for (const agentId of workingAgents) {
       if (!subs.includes(agentId)) await fleetStore.chat('fleet:tlda', agentId, cardText, metadata)
     }
@@ -4267,7 +4314,7 @@ onGlobalEvent(async (event) => {
           ? `${workingAgents.length} confirmed working agent(s); the lookup was incomplete, so other project workers could not be determined`
           : workingAgents.length ? `the ${workingAgents.length} awake agent(s) working on it` : 'no working agent, since none awake is working on it'
         const reached = paper
-          ? `the card went to its ${subs.length} subscriber(s) only, since ${docName} is a paper and has no working-agent fallback`
+          ? `the card went to its ${subs.length} subscriber(s) and ${paperAgent ? `to ${paperAgent}, ${lookup.agentIds.length === 1 && !lookup.incomplete.length ? 'the only agent working on it' : 'who saved it last'}` : 'to no agent, since none could be singled out'}`
           : `its working-agent fallback reached ${destination}`
         const notice = `A save of ${docName} built (${hash || 'no build'}) with no saver identified; ${reached}. Further unattributed saves of ${docName} in the next six hours are not reported.`
         await tellAppLaneSafely(tellAppLane, notice, { type: 'build_unattributed', name: docName, hash: hash || null })
@@ -4328,15 +4375,30 @@ function agentDaemonAddress(agent) {
   return agent?.route_daemon_key || null
 }
 
-async function usageLimitMoveFor(agent, choices) {
-  if (!agent?.usage_limit) return null
-  const evidence = limitEvidenceAgents(await fleetStore.getAliveAgents(), agent.id)
+async function usageLimitMoveFor(agent, choices, daemonKey) {
+  if (!agent?.usage_limit || !choices?.current) return { usage_limit_moves: [], usage_limit_move: null }
+  const evidence = choices.accounts?.some(row => !('limited' in row))
+    ? limitEvidenceAgents(await fleetStore.getAliveAgents(), agent.id)
+    : []
   const limited = await limitedAccounts(evidence, async other => {
     const { seat } = await agentRouteOrError(other)
-    if (!seat || daemonConnections.get(seat.daemon_key)?.readyState !== 1) return null
-    return sendDaemonDurable(seat.daemon_key, 'agent-accounts', { fleet_id: other.id })
+    if (!seat || seat.daemon_key !== daemonKey || daemonConnections.get(seat.daemon_key)?.readyState !== 1) return null
+    const account = await sendDaemonDurable(seat.daemon_key, 'agent-accounts', { fleet_id: other.id })
+    // A completed move writes a lifecycle event that clears the old refusal.
+    // The roster snapshot above may precede that event and the RPC follow it.
+    const current = await fleetStore.getAgent(other.id)
+    return current?.usage_limit?.at === other.usage_limit.at ? account : null
   })
-  return usageLimitMoveTarget({ agent, choices, limited })
+  const options = { agent, choices, limited }
+  const moves = await Promise.all(usageLimitMoves(options).map(async row => {
+    if (!row.ownerIds?.length) return row
+    const names = await Promise.all(row.ownerIds.map(async id => {
+      const owner = await fleetStore.getAgent(id)
+      return owner?.pretty_name || owner?.friendly_name || id.replace(/^fleet:/, '')
+    }))
+    return { ...row, owner: names.join(', ') }
+  }))
+  return { usage_limit_moves: moves, usage_limit_move: usageLimitMoveTarget(options) }
 }
 
 // Liveness is checked here, explicitly, rather than inferred from the absence of
@@ -4689,7 +4751,8 @@ const requestLeanBuild = createLeanBuildRequest({
   send: (key, op, params) => sendDaemonEphemeral(key, op, params, { timeoutMs: 30000 }),
 })
 const startAgy = agyProcessStart(sendDaemonEphemeral)
-const cloudMachineWake = serverRuntimeConfig.cloudMachines ? createCloudMachineWake({ machines: serverRuntimeConfig.cloudMachines, fleetStore, queueCli: cloudCliQueue, startAgy }) : null
+const cloudMachineWake = serverRuntimeConfig.cloudMachines ? createCloudMachineWake({ machines: serverRuntimeConfig.cloudMachines, fleetStore, queueCli: cloudCliQueue, startAgy,
+  tell: (to, text, metadata) => fleetStore.chat('fleet:tlda', to, text, metadata) }) : null
 const studentProject = studentProjects(classroomStore)
 const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serverRuntimeConfig.hostedEvents, {
   studentProject,
@@ -4706,6 +4769,7 @@ const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serve
     if (result.applied) await fleetStore.recordRuntimeState(agentId, { kind: RUNTIME_KIND.AI, status: result.status }, new Date(result.atMs).toISOString())
     return result
   },
+  onWorkers: createHostedWorkers({ fleetStore, retire: (id, reason) => markAgentDeadAndRetire(id, reason), changed: id => broadcastState(id) }),
   sendChat: (payload, options) => dispatchInternalChat(payload, options),
   queueCli: cloudCliQueue,
   attachmentFiles: { uploadsDir: RESOLVED_UPLOAD_DIR, serverOrigins: [getServerUrl(), getFleetServerUrl()] },
@@ -5675,17 +5739,21 @@ app.get('/api/fleet/seat-usage', requireRead, async (req, res) => {
     }))
     return res.json({ ok: true, machines })
   }
+  // `defaulted` marks a model the caller did not name: the daemon picks it, as
+  // the mint itself will.
   const mint = req.query.model || req.query.kind
-    ? { ...(req.query.model ? { model: String(req.query.model) } : {}), ...(req.query.kind ? { kind: String(req.query.kind) } : {}), ...(req.query.force === '1' ? { force: true } : {}), ...(req.query.permission ? { permissionRequest: String(req.query.permission) } : {}) }
+    ? { ...(req.query.model && req.query.defaulted !== '1' ? { model: String(req.query.model) } : {}), ...(req.query.kind ? { kind: String(req.query.kind) } : {}), ...(req.query.force === '1' ? { force: true } : {}), ...(req.query.permission ? { permissionRequest: String(req.query.permission) } : {}) }
     : null
   let result
   try {
     result = await resolveFreshSpawnAvailabilityModels({
       userId: req.query.user,
+      guest: guestPeople.find,
       project: context.project,
       cwd: context.cwd,
       operation: 'seat-usage',
       mint,
+      forPerson: req.query.for,
       machine: req.query.machine ? String(req.query.machine) : null,
       fleetStore,
       daemonConnections,
@@ -5723,6 +5791,7 @@ app.get('/api/fleet/spawn-availability', requireRead, async (req, res) => {
   if (req.query.target === 'fresh-spawn-current') {
     const result = await resolveFreshSpawnAvailabilityModels({
       userId: req.query.user,
+      guest: guestPeople.find,
       project: context.project,
       cwd: context.cwd,
       // Each seat's remaining allowance, for the surfaces where a seat is chosen.
@@ -5855,6 +5924,15 @@ app.get('/api/fleet/agents/:id/interaction-mode', requireRead, async (req, res) 
   // `write`. The mint-time default is written by the daemon at launch; the
   // server having no opinion must not read as a mode.
   res.json({ ok: true, interactionMode: await fleetStore.getAgentInteractionMode(req.params.id) })
+})
+
+app.get('/api/runtime-status/preview', requireRead, async (_req, res) => {
+  res.set('Cache-Control', 'no-store')
+  try {
+    res.json({ failure: await previewWatchFailure() })
+  } catch {
+    res.status(503).json({ error: 'Preview state unreadable' })
+  }
 })
 
 app.get('/api/runtime-status', requireRead, async (_req, res) => {
@@ -6991,6 +7069,7 @@ if (serveCourseContent) app.get('/static/:project{/*sourcePath}', requireRead, a
 function configForRequest(req) {
   const cfg = resolveConfig()
   if (!serveCourseContent) cfg.classroomCourseUrl = serverRuntimeConfig.classroomCourseUrl
+  if (serverRuntimeConfig.historyClock) cfg.historyClock = serverRuntimeConfig.historyClock
   try {
     const first = v => String(v || '').split(',')[0].trim()
     const host = first(req.get('x-forwarded-host')) || first(req.get('host'))
@@ -7485,7 +7564,10 @@ app.use('/docs', async (req, res, next) => {
     // `hasSourceMapping` is the same question the annotation anchor and the
     // source-map loader ask — is this a LaTeX render — so the three agree by
     // construction instead of each testing for a set of formats.
-    if (!hasSourceMapping(project)) {
+    //
+    // A history copy's pages are a past version's, saved as they were, so its
+    // LaTeX pages are served the same way.
+    if (serverRuntimeConfig.historyClock || !hasSourceMapping(project)) {
       const rendered = join(PROJECTS_DIR, name, 'output', `${texBase}-page-${pageNum}.svg`)
       const contained = resolveContainedPath(join(PROJECTS_DIR, name, 'output'), `${texBase}-page-${pageNum}.svg`)
       if (contained && existsSync(rendered)) {
@@ -7940,6 +8022,21 @@ app.locals.sendDaemonEphemeral = sendDaemonEphemeral
 app.locals.daemonConnections = daemonConnections
 app.locals.sourceRoomDaemon = sourceRoomDaemon
 app.locals.sendProjectSourceDaemon = sendProjectSourceDaemon
+// Where a project's folder is, asked of each machine that has one linked and is
+// connected. A machine that does not answer is left out.
+app.locals.projectSourceFolders = async project => (await Promise.all(sourceBindingsForProject(project)
+  .filter(binding => daemonConnections.has(binding.daemonKey))
+  .map(async ({ bindingId, daemonKey }) => {
+    try {
+      const { sourceDir } = await sendProjectSourceDaemon(project, 'project-source-directory', { bindingId }, { timeoutMs: 3000 })
+      return { sourceDir, machine: daemonKey.split(':')[0] }
+    } catch { return null }
+  }))).filter(Boolean)
+const linkedVersions = createLinkedVersions({
+  readTags: project => sendProjectSourceDaemon(project, 'project-git-remote', { operation: 'checkout-tags' }),
+  sendTag: (project, tag) => sendProjectSourceDaemon(project, 'project-git-remote', { operation: 'tag-version', tag }),
+})
+app.locals.linkedVersions = linkedVersions
 // Whether a project's checkouts hold saves that have not reached it, computed
 // when asked (lib/source-sync-state.mjs); nothing stores the answer.
 async function proposalReached(name, revision) {
@@ -7964,7 +8061,7 @@ app.locals.projectsSyncHealth = names => computeProjectsSyncHealth(names, {
 })
 // `machine`: a connected daemon the reader chose in the Mint panel; omitted, their usual route.
 app.locals.mintableProjectNames = async (userId, machine = null) => {
-  const caller = userId && await fleetStore.getAgent(userId)
+  const caller = userId && (await fleetStore.getAgent(userId) || guestPeople.find(userId))
   if (!caller) throw new Error('Mint project choices require a registered reader')
   // A cloud box holds no project files; there a project is only the agent's label.
   if (machine === 'cloud') return new Set((await listProjects()).filter(project => !project.archived).map(project => project.name))
@@ -8105,6 +8202,17 @@ app.use('/api/recognize', recognizeRoutes)
 // /api/livekit/config reports configured:false and /api/livekit/token returns 503.
 import livekitRoutes from './routes/livekit.mjs'
 app.use('/api/livekit', livekitRoutes)
+
+// Who is in the call, and the transcripts, which belong to no project.
+import { createCall } from './lib/call.mjs'
+import { createCallRouter, isClassroomStudent } from './routes/call.mjs'
+const call = createCall({
+  dir: join(CONFIG_DIR, 'calls'),
+  bridgeUrl: DEEPGRAM_SDK_BRIDGE_URL,
+  titleOf: async name => (await readProject(name))?.title,
+})
+app.use('/api/calls', createCallRouter(call))
+const callWss = new WebSocketServer({ noServer: true })
 
 // ---------- Fleet API (embedded) ----------
 function clearEphemeralState(agentId) {
@@ -8981,6 +9089,16 @@ server.on('upgrade', async (req, socket, head) => {
     return
   }
 
+  // /ws/call — who is in the call, and each person's own sound for the transcript.
+  if (url.pathname === '/ws/call') {
+    if (isClassroomStudent(req)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      return
+    }
+    callWss.handleUpgrade(req, socket, head, page => call.connect(page))
+    return
+  }
+
   // /voice/deepgram-sdk — same-origin relay to the SDK Deepgram bridge.
   if (url.pathname === '/voice/deepgram-sdk') {
     voiceWss.handleUpgrade(req, socket, head, (browserWs) => {
@@ -9081,7 +9199,7 @@ setInterval(() => { void releaseHeldNotifications('retry') }, HELD_NOTIFICATION_
 // notifications: no process, or no MCP) and `channel-silent` (its MCP pulls
 // and does not acknowledge). See `readerSymptom` in server/lib/fleet-broker.mjs
 // and the daemon's action map in daemon/notification-symptom-action.mjs.
-async function reportNotificationSymptom(agent, symptom, traceId = null, observedAt = new Date().toISOString()) {
+async function reportNotificationSymptom(agent, symptom, traceId = null, observedAt = new Date().toISOString(), sender = null) {
   if (!symptom) return
   const route = await processRoute(agent.id)
   const daemonKey = route?.daemon_key || null
@@ -9117,15 +9235,16 @@ async function reportNotificationSymptom(agent, symptom, traceId = null, observe
   }
   // Return the request fact, not the eventual wake verdict. A daemon may wait
   // for its harness prompt; that wait must not hold the sender's receipt.
-  void recordNotificationRemedy(agent, symptom, traceId, observedAt, daemonKey)
+  void recordNotificationRemedy(agent, symptom, traceId, observedAt, daemonKey, sender)
   return report
 }
 
-async function recordNotificationRemedy(agent, symptom, traceId, observedAt, daemonKey) {
+async function recordNotificationRemedy(agent, symptom, traceId, observedAt, daemonKey, sender) {
   try {
     const remedy = await sendDaemonDurable(daemonKey, 'notification-symptom', {
       agent_id: agent.id,
       symptom,
+      sender,
       observed_at: observedAt,
       // The daemon echoes this on its `channel-unreachable` emission so the
       // sustained-gap signal lands on the trace of the wake that produced it.
@@ -9275,7 +9394,7 @@ async function requestWake(agentId, nudgeText = null, asker = null, traceId = nu
       return { ok: true, delivered: true, status: 'bot-socket-connected', channel_health: channelHealth }
     }
     const recipientRuntime = runtimeStatusStore.project(agent)
-    const report = await reportNotificationSymptom(agent, 'no-channel', traceId, channelHealth.observed_at)
+    const report = await reportNotificationSymptom(agent, 'no-channel', traceId, channelHealth.observed_at, asker)
     const wakeRequest = recipientRuntime.status === 'hibernating' && report ? report : null
     if (traceId) controlPlaneTraces.append({
       trace_id: traceId, component: 'server', operation: 'wake.request', status: 'symptom-reported',
@@ -9305,7 +9424,7 @@ async function requestWake(agentId, nudgeText = null, asker = null, traceId = nu
   }
   const symptom = channelHealth.symptom === 'unknown' ? null : channelHealth.symptom
   const recipientRuntime = runtimeStatusStore.project(agent)
-  const report = symptom ? await reportNotificationSymptom(agent, symptom, traceId, channelHealth.observed_at) : null
+  const report = symptom ? await reportNotificationSymptom(agent, symptom, traceId, channelHealth.observed_at, asker) : null
   const wakeRequest = symptom === 'no-channel' && recipientRuntime.status === 'hibernating' && report
     ? report : null
   const status = symptom ? 'symptom-reported' : 'notification-published'
@@ -9434,6 +9553,7 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   if (!fleetStore) { error('fleet store unavailable'); return }
+  try { await guestPeople.beforeMessage(ws, type) } catch (e) { error(e); return }
   if (type === 'ribbon-section-lock' && (!ws._tldaHumanId || ws._tldaAgentId)) {
     if (id) sendFleetResponseFrame(ws, { id, error: 'Only a human browser session can change section locks' })
     return
@@ -9499,6 +9619,11 @@ async function dispatchFleetWsMessage(ws, msg) {
           ws._tldaAgentId = msg.agent_id
           ws._tldaLaunchPrincipal = msg.agent_id
           if (daemonless(replayRoute.daemon_key)) daemonlessSeatPresence.attach(ws, msg.agent_id)
+        }
+        // The same for a guest: the new socket holds them until they do something.
+        if (type === 'register' && previous.payload?.guest) {
+          if (!await fleetStore.getAgent(previous.payload.agent.id)) guestPeople.bind(ws, previous.payload.agent)
+          humanPresence.attach(ws, previous.payload.agent.id)
         }
         acceptBinding()
         sendFleetResponseFrame(ws, { id, result: previous.payload })
@@ -9928,6 +10053,7 @@ async function dispatchFleetWsMessage(ws, msg) {
     ws._tldaLaunchPrincipal = null
     const now = new Date().toISOString()
     const existing = await fleetStore.getAgent?.(agentId)
+    if (type === 'register') guestPeople.release(ws)
     // The friendly name is set once (first identity creation) and is thereafter owned
     // by rename/rotation. Re-login must NOT clobber it with the spawn name
     // — that would undo a lineage rotation. So only the *first* name is taken
@@ -10011,6 +10137,14 @@ async function dispatchFleetWsMessage(ws, msg) {
       // json_patch, which DELETES a key only when the patch sets it to null —
       // omitting it would leave the old shell:true intact through the merge.
       agent.metadata = { ...agent.metadata, shell: null }
+    }
+    // Only looking: no row, no event and no roster change until they act.
+    if (agent.human && msg.guest === true && !existing) {
+      guestPeople.bind(ws, agent)
+      ws._tldaAgentId = null
+      humanPresence.attach(ws, agent.id)
+      reply({ ok: true, guest: true, agent, server_agent_id: agent.id, assigned_name: agent.friendly_name, requested_name: requestedName, name_changed: agent.friendly_name !== requestedName })
+      return
     }
     try {
       await fleetStore.upsertAgent(agent)
@@ -10228,6 +10362,8 @@ async function dispatchFleetWsMessage(ws, msg) {
       agentFleetConnections.set(loginAgentId, ws)
       ws._tldaAgentId = loginAgentId
       if (daemonless(routeProof.daemon_key)) daemonlessSeatPresence.attach(ws, loginAgentId)
+      else void sendDaemonEphemeral(routeProof.daemon_key, 'server-activity', { agent_id: loginAgentId, login: true })
+        .catch(e => console.warn(`[login] could not report ${loginAgentId} to ${routeProof.daemon_key}: ${e.message}`))
       // The one identity this socket logged in as, which a launch is
       // attributed to. A shell reservation or register binds an identity to
       // the socket too, without a login, and clears this.
@@ -10251,6 +10387,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       return
     }
     await fleetStore.upsertAgent({ ...agent, last_seen: new Date().toISOString() })
+    guestPeople.release(ws)
     ws._tldaAgentId = null
     humanPresence.attach(ws, agent.id)
     // A name login names a fleet person; it authenticates no account.
@@ -10272,6 +10409,10 @@ async function dispatchFleetWsMessage(ws, msg) {
     }
     return
   }
+
+  // A mark is saved with the page, not sent here, so the browser says it made
+  // one. A guest was stored on the way in (guestPeople.beforeMessage).
+  if (type === 'save-person') { reply({ ok: true }); return }
 
   if (type === 'resolve-chat-recipients') {
     let filterAst
@@ -10546,6 +10687,32 @@ async function dispatchFleetWsMessage(ws, msg) {
       // Both ends null is unconditional: an id, and `me`, name the same agent at
       // every instant.
       const unconditionalSpan = (id) => ({ id, from_ts: null, to_ts: null })
+      // `A <> B` names each side four times once it is written out, and each
+      // lookup is a turn in the search process's queue. One request asks for a
+      // name once.
+      const spansBySelector = new Map()
+      const spansOf = (selector) => {
+        const key = JSON.stringify(selector)
+        if (!spansBySelector.has(key)) {
+          spansBySelector.set(key, fleetSearchStore.resolveAgentSpans({ ...selector, _requestContext: searchRequestContext }))
+        }
+        return spansBySelector.get(key)
+      }
+      // A word that is a living agent's name and also a label meant both, as
+      // labels do. Agents' tools say so, with how to write the one agent.
+      const namesThatAreLabels = async () => {
+        const found = []
+        for (const [key, lookup] of spansBySelector) {
+          const name = JSON.parse(key).fragment
+          const carriers = new Set((await lookup).filter(span => span.byLabel).map(span => span.id))
+          if (!carriers.size) continue
+          const holder = (await fleetStore.getLiveAgentsByFriendlyName(name))[0]
+          if (!holder) continue
+          carriers.delete(holder.id)
+          if (carriers.size) found.push({ name, id: holder.id, others: carriers.size })
+        }
+        return found
+      }
       const resolveAgentNode = async (node) => {
         if (!node) return []
         switch (node.t) {
@@ -10556,10 +10723,7 @@ async function dispatchFleetWsMessage(ws, msg) {
             // query dozens or hundreds of times for one search request.
             if (Array.isArray(node.spans)) return node.spans
             if (node.v?.startsWith?.('fleet:')) return [unconditionalSpan(node.v)]
-            const spans = await fleetSearchStore.resolveAgentSpans({
-              ...(node.selector || { fragment: node.v }),
-              _requestContext: searchRequestContext,
-            })
+            const spans = await spansOf(node.selector || { fragment: node.v })
             if (!spans.length) unresolvedNames.add(node.v)
             return spans
           }
@@ -10770,8 +10934,8 @@ async function dispatchFleetWsMessage(ws, msg) {
       if (msg.agent) resolvedAgentIds = (Array.isArray(msg.agent) ? msg.agent : [msg.agent]).filter(Boolean)
       const documentProjectSelector = resultKind === 'document' && msg.project && msg.agentResolve?.fragment === `project:${msg.project}`
       if ((msg.agentQuery || msg.agentResolve) && !documentProjectSelector) {
-        const selector = { ...(msg.agentResolve || { fragment: msg.agentQuery }), _requestContext: searchRequestContext }
-        const spans = await fleetSearchStore.resolveAgentSpans(selector)
+        const selector = msg.agentResolve || { fragment: msg.agentQuery }
+        const spans = await spansOf(selector)
         const ids = [...new Set(spans.map(span => span.id))]
         if (!ids.length) unresolvedNames.add(selector.fragment)
         searchAgent = ids.length ? ids : [noMatch];
@@ -10976,6 +11140,7 @@ async function dispatchFleetWsMessage(ws, msg) {
           projectFilter,
           since: msg.since || null,
           before: msg.before || null,
+          includeArchived: msg.includeArchived === true,
         }))
         // `type:document` also answers from every past version: NOW and
         // REMOVED places with their pinned version links. It runs on the
@@ -11058,6 +11223,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         page,
         ...(autoWindowSince ? { autoWindowSince, nextBefore: autoWindowSince, morePossible: true } : {}),
         unresolvedNames: [...unresolvedNames],
+        alsoLabels: await namesThatAreLabels(),
         ...(msg.task_id ? { task_id: msg.task_id, ...(taskCursor ? { task_cursor: taskCursor } : {}) } : {}),
       })
       lap('reply')
@@ -11441,6 +11607,15 @@ async function dispatchFleetWsMessage(ws, msg) {
     if (recipients.length === 0 && metadata?.type === 'mailbox_complete') {
       recipients = await fleetStore.resolveChatRecipients(filterAst, { from, filter: rawTo, includeSelf: true })
     }
+    // A worker another agent runs cannot be reached: its mail goes to that agent.
+    const forwarded = new Map()
+    if (recipients.length) {
+      const workers = new Map((await fleetStore.getAgentsByIds(recipients)).filter(agent => hostedWorkerOwner(agent)).map(agent => [agent.id, agent]))
+      if (workers.size) {
+        for (const worker of workers.values()) forwarded.set(hostedWorkerOwner(worker), [...forwarded.get(hostedWorkerOwner(worker)) || [], { id: worker.id, name: worker.friendly_name }])
+        recipients = [...new Set(recipients.map(id => hostedWorkerOwner(workers.get(id)) || id))].filter(id => id !== from)
+      }
+    }
     // Server-owner pseudo-recipient: not in the roster, so evaluate the filter
     // against its literal id/name label set. An empty filter (null) does NOT
     // fan out to the owner.
@@ -11488,7 +11663,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       if (machine) outContext = { ...(context || {}), machine }
     }
     return deliverResolvedChat({
-      from, rawTo, recipients, filterAst, text, metadata, traceId,
+      forwarded, from, rawTo, recipients, filterAst, text, metadata, traceId,
       processedAttachments, inline_attachments, outContext, preambleRef, chatReminder, source,
       completionOwner: hostedCompletionOwner(ws._hostedDocumentCompletionOwner, { from, to: rawTo, metadata }),
       tempId: msg._tempId, onStored: reply, warnings, choiceWrite: msg.choiceSections != null && { sections: msg.choiceSections },
@@ -11522,7 +11697,7 @@ async function dispatchFleetWsMessage(ws, msg) {
   // insert, delivery policy, receipt and dispatch without resolving the delegator ID
   // as a recipient filter or creating a second addressed event.
   async function deliverResolvedChat({
-    from, rawTo, recipients, filterAst, text, metadata, traceId,
+    forwarded = new Map(), from, rawTo, recipients, filterAst, text, metadata, traceId,
     processedAttachments, inline_attachments, outContext, preambleRef, chatReminder, source,
     completionOwner, tempId, onStored, directOnly = false, choiceWrite, warnings = [],
   }) {
@@ -11694,11 +11869,12 @@ async function dispatchFleetWsMessage(ws, msg) {
     // Per-recipient attachment refs are written only by this server: a ref is
     // what lets a reader's own process fetch a file (readerFetchAttachment), so
     // a sender-supplied one would make another reader's machine fetch and write.
-    const { recipient_refs: _clientRecipientRefs, ...clientMetadata } = metadata || {}
+    const { recipient_refs: _clientRecipientRefs, for_workers: _clientForWorkers, ...clientMetadata } = metadata || {}
     let combinedMetadata = {
       ...clientMetadata,
       priority: basePriority,
       trace_id: traceId,
+      ...(forwarded.size ? { for_workers: Object.fromEntries(forwarded) } : {}),
       recipient_delivery: perRecipient.map(r => r.entry),
       ...(processedAttachments ? { attachments: processedAttachments } : {}),
       ...(inline_attachments ? { inline_attachments } : {}),
@@ -11802,6 +11978,7 @@ async function dispatchFleetWsMessage(ws, msg) {
     for (const r of perRecipient) {
       receipts.push({
         ...(formerName && r.to === addressed.id ? { formerName, currentName: addressed.friendly_name } : {}),
+        ...(forwarded.has(r.to) ? { forWorkers: forwarded.get(r.to).map(worker => worker.name), currentName: r.recipientAgent?.friendly_name } : {}),
         recipient: r.to,
         status: r.entry.status,
         tag: r.entry.statusTag,
@@ -11923,6 +12100,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       ...(warnings.length ? { warnings } : {}),
       ...(inserted.answer ? { answer: inserted.answer } : {}) }
     onStored?.(result)
+    void linkedVersions.prepare(text)
     for (const ev of insertedEvents) {
       const { materializableAttachments: _materializableAttachments, materializationRecipients, readerFetchOnlyRecipients = [], ...broadcastEv } = ev
       broadcastEvent('fleet-event', broadcastEv)
@@ -11992,7 +12170,10 @@ async function dispatchFleetWsMessage(ws, msg) {
 
   if (type === 'viewing') {
     const { agent, context } = msg
-    if (agent && context) viewingPresence.report(ws, agent, context)
+    if (agent && context) {
+      viewingPresence.report(ws, agent, context)
+      if (context.doc) void recordProjectOpened(agent, context.doc)
+    }
     // Promotion, without delaying the reply: a background build the user just
     // opened changes scheduling class in place. Never throws; failure keeps it running.
     void notifyBuildViewingChanged().catch(() => {})
@@ -12685,9 +12866,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         throw rpcErr
       }
       if (type === 'agent-accounts') {
-        // The chat composer asks this for a usage-limited agent: the account it
-        // may be moved to, or null (server/lib/usage-limit-move.mjs).
-        const extra = msg.usage_limit_move ? { usage_limit_move: await usageLimitMoveFor(agent, choices) } : {}
+        const extra = msg.usage_limit_move ? await usageLimitMoveFor(agent, choices, seat.daemon_key) : {}
         reply({ agent: agent.friendly_name || agent.id, ...choices, ...extra })
         return
       }
@@ -12703,16 +12882,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         rpcOptions: wakeRpcOptions(),
         appendControlTrace: (event) => controlPlaneTraces.append(event),
         getAgentDaemonRoute: (id) => fleetStore.getAgentDaemonRoute(id),
-        insertWakeLifecycleEvent: async () => {
-          await fleetStore.insertEventRecord({
-            type: 'lifecycle',
-            timestamp: new Date().toISOString(),
-            from: agent.id,
-            to: agent.id,
-            text: `Moved to account ${account}`,
-            unread: false,
-          }, { notify: false })
-        },
+        insertWakeLifecycleEvent: ({ startedAt }) => recordAccountMove(fleetStore, agent.id, account, startedAt),
         broadcastState,
       })
       reply(moved)
@@ -14204,7 +14374,9 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
   }
 
   // ---- channel-unreachable ----
-  // The daemon's sustained-gap signal: consecutive no-channel/channel-closed
+  // Pre-login exits go only to the sender and on-call. Keep terminal
+  // diagnostics out of the broadcast for the usual sustained-gap signal.
+  // That signal reports consecutive no-channel/channel-closed
   // symptoms for an agent whose process is alive. Same contract as
   // process-liveness — the daemon counted, the server writes down what it is
   // told — except there is no roster verdict to flip (the agent IS awake;
@@ -14231,6 +14403,21 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
         status: 'reported',
         detail,
       })
+      if (msg.symptom === 'exited-before-login') {
+        const agent = await fleetStore.getAgent(agent_id)
+        if (!agent || (await processRoute(agent_id))?.daemon_key !== ws._daemonKey) return
+        const label = agent.friendly_name || agent_id
+        const sender = typeof msg.sender === 'string' && /^fleet:[\w-]+$/.test(msg.sender) && msg.sender !== 'fleet:tlda' ? msg.sender : null
+        const tail = msg.pane_tail ? '\n\n    ' + msg.pane_tail.replaceAll('\n', '\n    ') : ' No terminal output was available.'
+        await dispatchInternalChat({
+          from: 'fleet:tlda', to: sender ? `${sender} | (${APP_LANE_ADDRESS})` : APP_LANE_ADDRESS,
+          _tempId: `wake-paused-${msg.operation_id || agent_id + '-' + msg.observed_at}`,
+          message: `**\`${label}\` exited before login ${msg.consecutive} times in a row.** `
+            + `${detail.daemon} paused automatic starts at ${msg.observed_at}. Mail is waiting. An explicit wake clears the pause.${tail}`,
+          metadata: { type: 'agent_startup_problem', agent_id },
+        })
+        return
+      }
       broadcastEvent('channel-unreachable', { ...detail, observed_at: msg.observed_at || null, trace_id: unreachableTraceId })
     } catch (e) {
       await reportDaemonEventFailure(msg, 'channel-unreachable-write', e)
@@ -14261,6 +14448,11 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
       await reportDaemonEventFailure(msg, 'never-joined-write', e)
       throw e
     }
+    return
+  }
+
+  if (type === 'wake-account-moved') {
+    if (fleetStore && await recordLocalAccountMove(fleetStore, ws._daemonKey, msg)) broadcastState(msg.agent_id)
     return
   }
 
@@ -14768,6 +14960,7 @@ server.listen(PORT, HOST, () => {
   app.locals.selfBaseUrl = localServerBaseUrl()
   const proto = useTls ? 'https' : 'http'
   console.log(`Unified server running on ${proto}://${HOST}:${PORT}`)
+  void cloudMachineWake?.resumeFollowing().catch(error => console.error(`[agy-follow-up] not resumed after start: ${error?.message || error}`))
   // Fill old versions even when no build occurs after boot. Each commit runs
   // on the existing search child and gives the queue a turn before the next.
   // The same per-project chain keeps live build feeds behind its backfill.

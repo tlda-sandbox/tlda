@@ -77,6 +77,8 @@ function setup(html = '', overrides = {}, fetchImpl = null) {
     '../logger': { log: { error() {}, warn() {} } },
     './FleetPillShape': {
       createMarkdownDocviewFromContent: async (...args) => markdownPanels.push(args),
+      // A click: the same document, in the open panel or the pinned viewer.
+      showMarkdownDocument: async (editor, point, title, meta, url, place, identity) => markdownPanels.push([editor, point, title, '', meta, url, place, identity]),
       createTemporaryMarkdownColumn: async (...args) => {
         markdownPanels.push(args)
         return { shapeId: 'shape:document', bounds: { x: 400, y: 500, w: 800, h: 1200 },
@@ -295,11 +297,12 @@ test('a closed preview cannot create a destination after its source lookup, and 
   await assert.rejects(opening, /preview closed/)
   assert.equal(h.opened.length, 0)
   h.imports['./document-download.mjs'].documentSourceFile = async () => ({ owner: 'course', file: 'notes.md' })
-  h.imports['./FleetPillShape'].createMarkdownDocviewFromContent = async () => ({ shapeId: 'shape:panel', focusError: 'section #claim could not be located' })
+  const opens = open => Object.assign(h.imports['./FleetPillShape'], { createMarkdownDocviewFromContent: open, showMarkdownDocument: open })
+  opens(async () => ({ shapeId: 'shape:panel', focusError: 'section #claim could not be located' }))
   await assert.rejects(h.api.openAnnotationFrame({}, { x: 1, y: 1 }, {
     href: '/docs/course/notes.html#claim',
   }, 'claim'), /section #claim could not be located/)
-  h.imports['./FleetPillShape'].createMarkdownDocviewFromContent = async () => null
+  opens(async () => null)
   await assert.rejects(h.api.openAnnotationFrame({}, { x: 1, y: 1 }, {
     href: '/docs/course/notes.html#claim',
   }, 'claim'), /no document panel could be created/)
@@ -346,8 +349,9 @@ function markdownIdentityHarness(fetchImpl) {
       editor.createShape({ id, type, x, y, props, meta: {} })
       return id
     },
-    MARKDOWN_DOCVIEW_W: 650, MARKDOWN_DOCVIEW_H: 450,
+    MARKDOWN_DOCVIEW_W: 650, MARKDOWN_DOCVIEW_H: 450, markdownPlaceTop: async () => ({}),
   })
+  h.imports['./FleetPillShape'].showMarkdownDocument = (editor, point, title, ...rest) => panel(editor, point, title, '', ...rest)
   h.imports['./FleetPillShape'].createTemporaryMarkdownColumn = column
   h.imports['./FleetPillShape'].createMarkdownDocviewFromContent = panel
   h.imports['./document-download.mjs'].documentSourceFile = async ({ url }) => ({ owner: parseDocPlace(new URL(url, h.dom.window.location.href).pathname).project, file: 'notes/proposal.md' })
@@ -903,7 +907,7 @@ test('Markdown links from either project and source chips all open the native Ma
   assert.equal(h.opened.length, 2, 'both open the annotation viewer')
 })
 
-test('clicked Markdown links and uploaded files fit the screen in the panel viewport, while non-Markdown cards use the document viewport', async () => {
+test('clicked Markdown links open beside the chat, and dropped ones make a panel where they are dropped', async () => {
   const h = setup('<a class="chat-link" data-doc-url="/docs/course/proposal.html" href="/docs/course/app/proposal.html#whole-proposal">proposal</a>')
   h.dom.window.innerWidth = 1200
   h.dom.window.innerHeight = 836
@@ -917,7 +921,7 @@ test('clicked Markdown links and uploaded files fit the screen in the panel view
   const editor = { markHistoryStoppingPoint() {}, getCurrentPageId: () => 'page:main', getShape: () => undefined }
   h.api.openChatPlaceLink(editor, h.target)
   await settled()
-  assert.deepEqual({ ...h.markdownPanels[0][1] }, { x: 542 - 57467, y: 378 + 59588 })
+  assert.deepEqual({ ...h.markdownPanels[0][1] }, { x: 1043, y: 700 }, 'the viewer is placed on the screen')
   await h.api.openChatMarkdownColumn({ editor, sourceShapeId: 'shape:chat', title: 'uploaded', sourceEl: h.target,
     sourcePath: '/author/proposal.md', sourceUrl: '/api/file?path=uploads/proposal.md', projectName: 'course', logPrefix: 'test' })
   assert.deepEqual({ ...h.markdownPanels[1][1] }, { x: 1043 / 2 - 100, y: 700 / 2 - 500 }, 'source chips create a document in the document viewport')
@@ -926,7 +930,7 @@ test('clicked Markdown links and uploaded files fit the screen in the panel view
   h.imports['../wm/editor-host-bridge'].getHudEditor = () => null
   h.api.openChatPlaceLink(editor, h.target)
   await settled()
-  assert.deepEqual({ ...h.markdownPanels[3][1] }, { x: 542 / 2 - 100, y: 378 / 2 - 500 }, 'without a HUD, the panel uses the document viewport')
+  assert.deepEqual({ ...h.markdownPanels[3][1] }, { x: 1043, y: 700 })
   h.imports['./document-download.mjs'].documentSourceFile = async () => ({ owner: 'course', file: 'chapter.qmd' })
   const openedBefore = h.opened.length
   h.api.openChatPlaceLink(editor, h.target)
@@ -1077,14 +1081,14 @@ test('chat and paper report a missing Markdown destination even when the panel o
   const report = message => errors.push(message)
   const focusError = 'The document opened, but line 656 was missing.'
   h.imports['./document-download.mjs'].documentSourceFile = async () => ({ owner: 'course', file: 'notes.md' })
-  h.imports['./FleetPillShape'].createMarkdownDocviewFromContent = async () => ({ shapeId: 'shape:panel', focusError })
+  h.imports['./FleetPillShape'].showMarkdownDocument = async () => ({ shapeId: 'shape:page', focusError })
   assert.equal(h.api.openChatPlaceLink(editor, h.target, null, report), true)
   await settled()
   assert.deepEqual(errors, [focusError])
   h.api.openPaperDocumentLink(editor, { x: 1, y: 2 }, href, report)
   await settled()
   assert.deepEqual(errors, [focusError, focusError])
-  h.imports['./FleetPillShape'].createMarkdownDocviewFromContent = async () => ({ shapeId: 'shape:panel' })
+  h.imports['./FleetPillShape'].showMarkdownDocument = async () => ({ shapeId: 'shape:page' })
   h.api.openChatPlaceLink(editor, h.target, null, report)
   await settled()
   assert.equal(errors.length, 2)
@@ -1114,7 +1118,7 @@ test('the native Markdown panel waits for its document load before focusing, eve
   const panels = [], updates = []
   let finishLoad
   const loaded = new Promise(resolve => { finishLoad = resolve })
-  const open = evaluateFunction('FleetPillShape.tsx', 'createMarkdownDocviewFromContent', {
+  const page = {
     window: dom.window, URL,
     createTemporaryMarkdownColumn: async () => ({ shapeId: 'shape:page', url: '/docs/course/notes/proposal.html' }),
     createFleetShape: async (...args) => { panels.push(args); return 'shape:panel' },
@@ -1128,7 +1132,9 @@ test('the native Markdown panel waits for its document load before focusing, eve
       return { loaded, dispose() {} }
     },
     placeElement: (doc, place) => doc.getElementById(place.slideId),
-  })
+  }
+  for (const name of ['markdownPlaceTop', 'showDocviewFrom']) page[name] = evaluateFunction('FleetPillShape.tsx', name, page)
+  const open = evaluateFunction('FleetPillShape.tsx', 'createMarkdownDocviewFromContent', page)
   const opening = open({ getShape: () => ({ props: { w: 800 } }), updateShape: update => updates.push(update) },
     { x: 10, y: 20 }, 'proposal', '', {}, '/docs/course/notes/proposal.html', { kind: 'slide', slideId: 'whole-proposal' })
   await settled()
@@ -1678,7 +1684,7 @@ test('a relative path in its original message previews before filing and retains
   assert.equal(h.calls.filter(c => c.method === 'DELETE').length, 0, 'the currently displayed preview remains readable')
 })
 
-test('a shared Markdown upload or a link to another project\'s Markdown writes its transient part on arrival and opens nothing', async () => {
+test('a shared Markdown upload or a link to another project\'s Markdown writes nothing on arrival and opens nothing', async () => {
   const h = transientHarness({
     html: '<div class="chat-line" data-msg-id="31"><span class="md-file-card" data-url="/api/file?path=%2Fuploads%2F1795-notes.md" data-path="notes.md">notes.md</span>'
       + '<a class="chat-link" data-doc-url="/docs/notes/week-1.html" href="/docs/notes/app/week-1.html">week 1</a></div>',
@@ -1687,10 +1693,7 @@ test('a shared Markdown upload or a link to another project\'s Markdown writes i
   h.api.noteSharedChatMessages([{ _dbId: 31, from: 'fleet:writer' }], ['reader'])
   h.api.preopenSharedChatDocuments(h.dom.window.document.querySelector('main'))
   await settled(); await settled()
-  assert.deepEqual(h.calls.map(call => [call.method, call.url, call.body]), [
-    ['POST', '/api/projects/course/parts/transient', { sourceUrl: '/api/file?path=%2Fuploads%2F1795-notes.md' }],
-    ['POST', '/api/projects/course/parts/transient', { sourceProject: 'notes', sourcePath: 'week-1.md' }],
-  ], 'a share writes only the transient part: nothing is committed')
+  assert.deepEqual(h.calls, [], 'reading a message writes to no project')
   assert.equal(h.markdownPanels.length, 0, 'no column opens by itself')
 })
 
@@ -1715,10 +1718,7 @@ test('50 live shares render nothing on the canvas: no shape, column, card or ifr
     await settled()
   }
   await settled(); await settled()
-  const writes = h.calls.filter(call => call.url === '/api/projects/course/parts/transient')
-  assert.equal(writes.length, N, `every share writes its transient part (${writes.length} of ${N})`)
-  assert.ok(writes.every(call => call.method === 'POST' && call.body.clicked === undefined), 'a share is not a use')
-  assert.deepEqual(h.calls.filter(call => !call.url.endsWith('/parts/transient')), [], 'nothing else is requested: no commit, no part page')
+  assert.deepEqual(h.calls, [], 'a share is not a use: no part, no commit, no part page')
   assert.equal(h.requests.filter(url => typeof url === 'string' && /^\/docs\/[^/]+\/parts\/.+\.html/.test(url)).length, 0, 'no /docs/<p>/parts/*.html is fetched')
   assert.equal(h.markdownPanels.length, 0, 'no column or panel')
   assert.equal(h.opened.length, 0, 'no card, chat or viewer')
@@ -1754,7 +1754,7 @@ for (const via of ['click', 'Go']) {
 }
 
 for (const via of ['chat link', 'paper link']) {
-  test(`a ${via} to another project's Markdown document takes the same add-to-project path`, async () => {
+  test(`a ${via} to another project's Markdown document opens it as a live window, with no copy here`, async () => {
     const h = transientHarness({
       html: '<a class="chat-link" data-doc-url="/docs/notes/week-1.html" href="/docs/notes/app/week-1.html">week 1</a>',
       source: { owner: 'notes', file: 'week-1.md', version: null },
@@ -1762,13 +1762,14 @@ for (const via of ['chat link', 'paper link']) {
     if (via === 'chat link') h.api.openChatPlaceLink(h.editor, h.target)
     else h.api.openPaperDocumentLink(h.editor, { x: 0, y: 0 }, '/docs/notes/week-1.html')
     await settled(); await settled()
-    assert.deepEqual(h.calls.find(call => call.url.endsWith('/parts/transient')).body, { sourceProject: 'notes', sourcePath: 'week-1.md', title: via === 'chat link' ? 'week 1' : 'week-1.html', clicked: true })
-    assert.deepEqual(h.calls.find(call => call.url === '/api/projects/course/parts').body, { sourcePath: 'week-1.md', sourceProject: 'notes' })
-    assert.match(h.markdownPanels[0][5], /^\/docs\/course\/parts\/p1\.html/, 'shown in the open project, not as the other project\'s card')
-    h.served('notes/week-1.html')
+    assert.deepEqual(h.calls.map(call => [call.method, call.url, call.body]), [
+      ['POST', '/api/projects/course/parts', { sourcePath: 'week-1.md', sourceProject: 'notes' }],
+    ], 'one source part, and no transient copy')
+    assert.equal(h.markdownPanels.length, 0, 'nothing shows until the part has an address')
+    h.served('sources/p1.html')
     await settled(); await settled()
-    assert.match(h.updates[0].props.url, /^\/docs\/course\/notes\/week-1\.html/)
-    assert.ok(h.calls.some(call => call.method === 'DELETE'))
+    assert.equal(h.markdownPanels.length, 1)
+    assert.match(h.markdownPanels[0][5], /^\/docs\/course\/sources\/p1\.html/, 'shown in the open project, not as the other project\'s card')
   })
 }
 

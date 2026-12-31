@@ -164,7 +164,7 @@ for await (const line of rl) {
   if (currentPage) pageLines.push(line)
 }
 
-function recordPosition({ type, input: inputId, line: lineNum, x: rawX, y: rawY, borrowed }) {
+function recordPosition({ type, input: inputId, line: lineNum, x: rawX, y: rawY, borrowed, loose }) {
   // We care about x (character), h (horizontal box), v (vertical box)
   // These give us the position of source line content on the page.
   if (type !== 'x' && type !== 'h' && type !== 'v') return
@@ -196,7 +196,7 @@ function recordPosition({ type, input: inputId, line: lineNum, x: rawX, y: rawY,
   // keeps the first it borrowed, marked, so nothing takes it for the line's own.
   const found = lineData.get(key)
   if (!found || (found.borrowed && !borrowed)) {
-    lineData.set(key, { page: currentPage, x, y, ...(borrowed ? { borrowed } : {}) })
+    lineData.set(key, { page: currentPage, x, y, ...(borrowed ? { borrowed } : {}), ...(loose ? { loose } : {}) })
   }
 }
 

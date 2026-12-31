@@ -7,7 +7,8 @@
   bottom: 56px; /* above tldraw's bottom toolbar */
   left: 50%;
   transform: translateX(-50%);
-  z-index: 500;
+  /* The chats' own layer (.fleet-hud-wrap) is beside it in .bottom-panels. */
+  z-index: var(--tlda-z-hud-toolbar);
 
   width: min(710px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
@@ -22,6 +23,9 @@
   opacity: 1;
 }
 .shadow-scrubber-container.active {
+  opacity: 1;
+}
+.shadow-scrubber-container.active:not(:hover, :has(.shadow-diff-notes)) .shadow-scrubber-bar {
   opacity: 0.85;
 }
 
@@ -197,7 +201,7 @@
 /* Label area — fixed width prevents layout shift */
 .shadow-scrubber-label {
   flex: none;
-  width: 112px;
+  width: 170px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -220,6 +224,7 @@ button.shadow-scrubber-label:not(:disabled) {
   color: inherit;
   user-select: text;
 }
+.shadow-scrubber-label .shadow-time + .shadow-tag { margin-left: 6px; }
 .shadow-scrubber-label .shadow-tag {
   color: rgba(226, 232, 240, 0.9);
 }
@@ -353,48 +358,12 @@ button.shadow-scrubber-label:not(:disabled) {
 }
 
 
-/* ─── Space-time dots panel ────────────────────────────────────── */
+/* ─── Edits as dots, in the project index ────────────────────────────────────── */
 
-/* Hidden by default, appears on hover over the container */
-.spacetime-panel {
-  display: flex;
-  height: 160px;
-  margin-bottom: 4px;
-  opacity: 0;
-  transition: opacity 0.25s ease;
-  pointer-events: none;
-}
-.shadow-scrubber-container:hover .spacetime-panel {
-  opacity: 1;
-  pointer-events: all;
-}
-
-/* Y axis labels column */
-.spacetime-y-axis {
-  position: relative;
-  width: 22px;
-  flex: none;
-}
-
-.spacetime-y-label {
-  position: absolute;
-  right: 2px;
-  transform: translateY(-50%);
-  font-size: 8px;
-  font-family: var(--tl-font-sans, system-ui, sans-serif);
-  color: rgba(148, 163, 184, 0.45);
-  line-height: 1;
-}
-
-/* Dot scatter field.
-   Aligned with the slider track: the bar has padding(10) + step(22) + gap(8)
-   before the range input, and gap(8) + step(22) + gap(8) + label(120) + buttons(~50) + padding(10)
-   after it. The field margins match to line up X positions with the slider. */
+.spacetime-panel { display: flex; }
 .spacetime-field {
   position: relative;
   flex: 1;
-  margin-left: 18px;   /* padding(10) + step(22) + gap(8) - y-axis(22) = 18 */
-  margin-right: 210px;  /* gap(8) + step(22) + gap(8) + label(120) + gap(8) + btns(~40) + padding(10) */
   border-left: 1px solid rgba(148, 163, 184, 0.1);
 }
 
@@ -455,35 +424,6 @@ button.shadow-scrubber-label:not(:disabled) {
   font-size: 9px;
 }
 
-/* Source-revision picker — the scrubber's own type and spacing, so it reads as
-   part of the control rather than a second one bolted beside it. appearance: none
-   + color-scheme: dark prevent WebKit/iOS from painting a white native pill
-   behind light slate text. */
-.shadow-scrubber-source-revision {
-  flex: none;
-  -webkit-appearance: none;
-  appearance: none;
-  color-scheme: dark;
-  max-width: 140px;
-  height: 22px;
-  line-height: 18px;
-  border: none;
-  background-color: rgba(148, 163, 184, 0.18);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2.5 3.75 5 6.25l2.5-2.5' fill='none' stroke='%23cbd5e1' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 6px center;
-  color: rgba(226, 232, 240, 0.9);
-  font: inherit;
-  font-size: 11px;
-  padding: 2px 20px 2px 7px;
-  border-radius: 4px;
-  cursor: pointer;
-  transition: background-color 0.15s;
-}
-.shadow-scrubber-source-revision option {
-  background: #0f172a;
-  color: #e2e8f0;
-}
 @media (max-width: 720px) {
   /* Stay clear of the stacked bottom-left corner pills (build status, column
      toggles, and jump controls reach ~124px above the bottom safe area). */
@@ -494,50 +434,113 @@ button.shadow-scrubber-label:not(:disabled) {
     gap: 5px 6px;
     padding: 5px 8px;
   }
-  .shadow-scrubber-label {
-    width: auto;
-    max-width: 112px;
-  }
-}
-/* DocumentPanel.css enforces a 16px select font-size floor on coarse pointers
-   and phone-mode to prevent iOS Safari focus-zoom; give the picker enough
-   height and width so "Source revision…" never clips. */
-@media (pointer: coarse) {
-  .shadow-scrubber-source-revision {
-    height: auto;
-    min-height: 24px;
-    line-height: 1.25;
-    max-width: 168px;
-  }
-}
-body.phone-mode .shadow-scrubber-source-revision {
-  height: auto;
-  min-height: 24px;
-  line-height: 1.25;
-  max-width: 168px;
+  .shadow-scrubber-label { width: 112px; }
 }
 /* On phone-mode the bottom-right Fleet basestar sits at bottom: 128px with a
    44px touch target (128px..172px), so lift the full-width scrubber above it. */
 body.phone-mode .shadow-scrubber-container {
   bottom: calc(180px + env(safe-area-inset-bottom) + var(--tlda-vv-bottom, 0px));
 }
-.shadow-scrubber-source-revision:hover:not(:disabled) {
-  background-color: rgba(148, 163, 184, 0.3);
-}
-.shadow-scrubber-source-revision:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
 
-.shadow-history-error {
-  max-width: min(65ch, 90vw);
-  margin: 0 auto 4px;
-  padding: 4px 8px;
-  background: var(--color-panel);
-  color: var(--color-text);
-  overflow-wrap: anywhere;
-  user-select: text;
-  max-height: 35vh;
+/* What the bar has to say, over the bar and in its colors. It takes no room of
+   its own, so the bar stays where it is, and it is solid: chats are behind it. */
+.shadow-scrubber-says {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-height: calc(100vh - 240px);
+  pointer-events: none;
+}
+.shadow-scrubber-says > div {
+  position: relative;
+  box-sizing: border-box;
+  max-width: min(60ch, 100%);
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  padding: 7px 12px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 10px;
+  /* What the bar comes to over the canvas, and solid. */
+  background: color-mix(in srgb, rgb(15, 23, 42) 88%, var(--tlda-canvas-background));
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  color: rgb(226, 232, 240);
+  font: 12px/1.5 var(--tl-font-sans, system-ui, sans-serif);
+  overflow-wrap: anywhere;
+  user-select: text;
+  pointer-events: all;
+}
+.shadow-scrubber-says .shadow-diff-notes {
+  padding-right: 38px;
+}
+.shadow-diff-notes b {
+  font-weight: 600;
+}
+.shadow-diff-notes p {
+  margin: 0;
+}
+.shadow-diff-notes p span {
+  white-space: nowrap;
+}
+.shadow-diff-notes p button {
+  margin: 0 -1px;
+  padding: 2px 1px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: rgb(165, 180, 252);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.shadow-diff-notes .shadow-scrubber-close {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  width: 24px;
+  height: 24px;
+  color: inherit;
+}
+@media (pointer: coarse) {
+  .shadow-diff-notes p button {
+    /* A finger's worth to press, in lines no further apart. */
+    margin: -7px -4px;
+    padding: 7px 4px;
+  }
+  .shadow-diff-notes .shadow-scrubber-close {
+    width: 32px;
+    height: 32px;
+  }
+  .shadow-scrubber-says .shadow-diff-notes {
+    padding-right: 46px;
+  }
+}
+/* A finger's worth to press around each control, which stays the size it is. */
+@media (pointer: coarse) {
+  .shadow-scrubber-bar :is(.shadow-scrubber-step, .shadow-scrubber-action, .shadow-scrubber-realign, .shadow-scrubber-close) {
+    position: relative;
+  }
+  .shadow-scrubber-bar :is(.shadow-scrubber-step, .shadow-scrubber-action, .shadow-scrubber-realign, .shadow-scrubber-close, .shadow-track)::after {
+    content: "";
+    position: absolute;
+    inset: -11px -3px;
+  }
+}
+/* The bar has two rows here, so only half the space between them is each one's. */
+@media (pointer: coarse) and (max-width: 720px) {
+  .shadow-scrubber-bar :is(.shadow-scrubber-step, .shadow-scrubber-action, .shadow-scrubber-realign, .shadow-scrubber-close, .shadow-track)::after {
+    inset: -3px;
+  }
+}
+.shadow-scrubber-alone {
+  height: 36px;
+  pointer-events: none;
 }

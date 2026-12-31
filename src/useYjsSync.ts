@@ -135,12 +135,30 @@ const screenshotBoundsHandle = bus.register<ScreenshotBoundsSignal>({
 })
 export const onScreenshotBounds = screenshotBoundsHandle.on
 
-export type CameraLinkSignal = { x: number; y: number; z: number; viewerId: string; timestamp: number }
+/** The old version somebody has beside the paper, where it sits, and whether Show diff is on. */
+export type LinkedBeside = { hash: string; timestamp: number; calledAs?: string; y: number; diff: boolean }
+/** `beside` is null with nothing open, and absent from somebody who is only following. */
+export type CameraLinkSignal = { x: number; y: number; z: number; beside?: LinkedBeside | null; viewerId: string; timestamp: number }
 const cameraLinkHandle = bus.register<CameraLinkSignal>({
   key: 'signal:camera-link',
+  bySender: true,
   accept: (s) => s.viewerId !== localViewerId,
 })
 export const onCameraLink = cameraLinkHandle.on
+
+/** What somebody has beside the paper, or that it is nothing, without moving anybody's view. */
+export type BesideSignal = { beside: LinkedBeside | null; viewerId: string; timestamp: number }
+export const onBeside = bus.register<BesideSignal>({ key: 'signal:beside', bySender: true, accept: s => s.viewerId !== localViewerId }).on
+/** Whether it was sent. */
+export const broadcastBeside = (beside: LinkedBeside | null) => writeSignal('signal:beside', { beside, viewerId: localViewerId })
+
+// Somebody has just linked, or is back. Everybody tells what they have open.
+export const onAskedWhatIsBeside = bus.register<{ viewerId: string; timestamp: number }>({
+  key: 'signal:camera-link-asked',
+  bySender: true,
+  accept: s => s.viewerId !== localViewerId,
+}).on
+export function askWhatIsBeside() { writeSignal('signal:camera-link-asked', { viewerId: localViewerId }) }
 
 // An invitation to look at an existing shared mark. Never replay on join.
 export function reviewLocation(lines: unknown[]) {
@@ -264,11 +282,11 @@ export const onAgentHeartbeat = agentHeartbeatHandle.on
 
 
 /**
- * Write a signal via HTTP POST. Timestamp is added automatically.
+ * Write a signal via HTTP POST. Timestamp is added automatically. Answers whether it was sent.
  * Also caches locally and dispatches to the signal bus so own UI reacts.
  */
-export function writeSignal(key: string, payload: Record<string, unknown>): void {
-  if (!activeProjectName) return
+export async function writeSignal(key: string, payload: Record<string, unknown>): Promise<boolean> {
+  if (!activeProjectName) return false
   const data = { ...payload, timestamp: Date.now() }
   // Cache locally
   signalCache.set(key, data)
@@ -280,11 +298,17 @@ export function writeSignal(key: string, payload: Record<string, unknown>): void
   const isCrossOrigin = activeServerUrl && typeof window !== 'undefined'
     && new URL(activeServerUrl).origin !== window.location.origin
   const signalUrl = isCrossOrigin ? signalPath : `${activeServerUrl}${signalPath}`
-  fetch(signalUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ key, ...data }),
-  }).catch(e => console.warn('[yjs] signal post failed:', e.message))
+  try {
+    const { ok } = await fetch(signalUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, ...data }),
+    })
+    return ok
+  } catch (e) {
+    console.warn('[yjs] signal post failed:', (e as Error).message)
+    return false
+  }
 }
 
 /** Read a signal from the local cache. Returns null if not found. */
@@ -304,8 +328,13 @@ export function broadcastPresenter(active: boolean) {
 }
 
 
+let beside: () => LinkedBeside | null | undefined = () => undefined
+/** What goes with the camera to the people linked to it (hooks/useLinkedBeside.ts). */
+export function setLinkedBeside(read: typeof beside) { beside = read }
+
 export function broadcastCamera(x: number, y: number, z: number) {
-  writeSignal('signal:camera-link', { x, y, z, viewerId: localViewerId })
+  const open = beside()
+  writeSignal('signal:camera-link', { x, y, z, ...(open === undefined ? {} : { beside: open }), viewerId: localViewerId })
 }
 
 export function broadcastSlideFragment(shapeId: string, current: number, total: number) {

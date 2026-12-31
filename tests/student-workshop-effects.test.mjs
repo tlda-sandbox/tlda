@@ -127,7 +127,7 @@ test('mounted StudentWork keeps activation off while identity resolves and prese
         if (name === 'react') return React
         if (name.endsWith('workshopEffects')) return policy
         if (name.endsWith('ApplicationDocumentEditor')) return { ApplicationDocumentEditor: EditorProbe }
-        if (name.endsWith('/api')) return { classroomApi: api }
+        if (name.endsWith('/api')) return { classroomApi: api, classroomDraftHref: id => `/classroom/assignments/${id}/draft` }
         if (name.endsWith('useContentAnchoredMarks')) return { useContentAnchoredMarks() {} }
         if (name.endsWith('svgDocumentLoader')) return { createHtmlDocumentFromPageInfo: () => ({ name: 'fixture', pages: [] }) }
         if (name.endsWith('classroomToken')) return { readClassroomToken: () => null }

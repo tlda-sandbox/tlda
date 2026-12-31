@@ -11,6 +11,7 @@ import { openPeople } from './people.mjs'
 import { whereWords } from './marks-stay-on-text.mjs'
 import { changer } from './reading-holds-still.mjs'
 import { SCREENS } from './reader.mjs'
+import { wholeOrNoneSteps } from './whole-or-none.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 10_000) => {
@@ -27,11 +28,11 @@ export const SETTINGS = { standard: { label: 'standard settings' } }
 
 const PROJECT = 'paper-with-history', FILE = 'main.tex'
 const TEXT = 'The north bed dried out faster than the south one, so I moved the hose and checked it again after lunch. '
-const paper = draft => `\\documentclass{article}\\usepackage[letterpaper,margin=1in]{geometry}\\begin{document}\n${['Tomatoes', 'Beans', 'Squash', 'Soil'].map(name => `\\section{${name}}\\label{sec:${name.toLowerCase()}}\n${draft} draft. ${TEXT.repeat(12)}\n`).join('\\newpage\n')}\\end{document}\n`
+const paper = draft => `\\documentclass{article}\\usepackage[letterpaper,margin=1in]{geometry}\\usepackage{hyperref}\\begin{document}\n${['Tomatoes', 'Beans', 'Squash', 'Soil'].map(name => `\\section{${name}}\\label{sec:${name.toLowerCase()}}\n${draft} draft. ${TEXT.repeat(12)}${name === 'Tomatoes' ? 'See Section~\\ref{sec:soil}.' : ''}\n`).join('\\newpage\n')}\\end{document}\n`
 
 // Between these two the paragraph by the gate moved to a file of its own, one
 // word changed above the figure and one below it, and so did the figure.
-const FIGURED = 'paper-with-a-figure'
+const FIGURED = 'paper-with-a-figure', FRAMED = 'page-in-a-frame'
 const figure = fill => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 288 144"><rect width="288" height="144" fill="${fill}"/></svg>\n`
 const GATE = bucket => `By the gate there is a cracked ${bucket} bucket that nobody has moved since the spring.\n`
 const SHED = ladder => `The ${ladder} ladder leans on the shed until somebody brings it inside again.\n`
@@ -50,13 +51,24 @@ export async function prepare({ copy, appDir, dir }) {
     const [old] = await until(async () => { const all = await versions(name); return all.length && all }, 60_000)
     await changer(copy, name, { ...first })(second)
     if (!await until(async () => (await versions(name))[0] !== old, 60_000)) throw new Error(`the second draft of ${title} never became a version`)
-    return old.slice(0, 7)
+    return [old, (await versions(name))[0]].map(hash => hash.slice(0, 7))
   }
-  const hash = await twoDrafts(PROJECT, 'A paper with a history', { [FILE]: paper('First') }, { [FILE]: paper('Second') })
-  const figuredHash = await twoDrafts(FIGURED, 'A paper with a figure', THEN, NOW)
+  const [hash, newest] = await twoDrafts(PROJECT, 'A paper with a history', { [FILE]: paper('First') }, { [FILE]: paper('Second') })
+  const [figuredHash] = await twoDrafts(FIGURED, 'A paper with a figure', THEN, NOW)
+  // A page of a document of its own, which gets its presses in a frame.
+  await createProject(copy.origin, { name: FRAMED, title: 'A page in a frame', files: [['notes.md', `# Garden\n\n${`${TEXT.repeat(4)}\n\n`.repeat(12)}## Frost\n\n${`${TEXT.repeat(4)}\n\n`.repeat(6)}`]] })
+  // Somebody proposes a wording for a sentence on the last page.
+  const proposed = await fetch(`${copy.origin}/api/projects/${PROJECT}/passage-options`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ file: FILE, before: `\\section{Soil}\\label{sec:soil}\nSecond draft. ${TEXT.trim()}`, after: `\\section{Soil}\\label{sec:soil}\nSecond draft. The \\textbf{north} bed dried out first, so I moved the hose.`, why: 'Shorter.', author: 'fleet:gardener', author_name: 'gardener', edited: false }),
+  })
+  if (!proposed.ok) throw new Error(`the edit for the Edits column was refused: ${(await proposed.text()).slice(0, 200)}`)
+  const { slot_id: slot } = await proposed.json()
   const people = await openPeople({ origin: copy.origin, appDir, dir })
   await people.helperSays(`The first draft is [the first draft](/?project=${PROJECT}&history=${hash}&page=2), or ${PROJECT}@${hash}.`)
-  return { project: PROJECT, hash, figuredHash, people, close: () => people.close() }
+  // As `compare` puts it: a sentence halfway through a section, and one after it.
+  await people.helperSays(`**\`${FILE}\`, line 5.** Says why. · [Open in Edits](/?project=${PROJECT}&edits=${slot})\n\n**Option, not in the paper** (**added**)\n\n> Second draft. **It was a dry week.**`)
+  return { project: PROJECT, hash, newest, figuredHash, people, close: () => people.close() }
 }
 
 // Runs in the page: the old pages, the handle and the paper, on screen.
@@ -106,7 +118,7 @@ function comparisonMarks() {
   })
 }
 
-export async function run({ browser, browserOrigin: origin, project, hash, figuredHash, screen, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, project, hash, newest, figuredHash, screen, report, only = '' }) {
   const { context: contextOptions, engine } = SCREENS[screen]
   const touch = engine === 'webkit'
   const { width, height } = contextOptions.viewport
@@ -116,7 +128,13 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
   page.setDefaultTimeout(20_000)
   const pageErrors = []
   page.on('pageerror', error => pageErrors.push(String(error?.message || error).slice(0, 300)))
-  const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
+  const pressOn = async locator => { if (touch) await locator.tap(); else await locator.click() }
+  const press = async locator => {
+    // A newcomer is told how to set up their workspace, over the tabs on a small screen.
+    const notice = locator.page().locator('.fleet-hud-diagnostic button').first()
+    if (await notice.isVisible()) await pressOn(notice)
+    await pressOn(locator)
+  }
   const look = () => page.evaluate(whereIs)
   const open = async (place = '') => {
     await page.goto(`${origin}/?project=${project}&name=reader${place}`)
@@ -340,6 +358,40 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
     const after = await look()
     return Math.abs(after.paper.x - before.paper.x) > 4 || Math.abs(after.paper.y - before.paper.y) > 4 ? [`the view went ${Math.round(after.paper.x - before.paper.x)} across and ${Math.round(after.paper.y - before.paper.y)} down`] : []
   })
+  await step('the paper reopens at the place and the zoom it was left at', async () => {
+    const camera = () => page.evaluate(() => { const { x, y, z } = window.__tldraw_editor__.getCamera(); return { x, y, z } })
+    const problems = []
+    // Read closely, then left at once: with an old version just opened beside it, and without.
+    for (const place of ['', `&history=${hash}`]) {
+      await open()
+      await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x: x - 40, y: -1700, z: z * 1.3 }) })
+      if (place) {
+        await page.evaluate(at => window.__shadowScrubVersion({ hash: at, timestamp: 1 }), hash)
+        await until(async () => (await look()).bar, 30_000)
+      }
+      const left = await camera()
+      await page.goto('about:blank')
+      await open()
+      for (const [when, wait] of [['as it opened', 0], ['five seconds later', 5000]]) {
+        await sleep(wait)
+        const now = await camera()
+        const off = [(now.x - left.x) * left.z, (now.y - left.y) * left.z].map(Math.round), zoom = now.z / left.z
+        if (off.some(by => Math.abs(by) > 4) || Math.abs(zoom - 1) > 0.01) problems.push(`left ${place ? 'with an old version beside it' : 'by itself'}, ${when}: ${off[0]} across, ${off[1]} down, and ${zoom.toFixed(2)} times the zoom`)
+      }
+    }
+    return problems
+  })
+  await step('a version its link opened stays closed after a reload', async () => {
+    await open(`&history=${hash}`)
+    const problems = await beside()
+    if (problems.length) return problems
+    await page.locator('.shadow-scrubber-bar .shadow-scrubber-close').click()
+    await sleep(1000)
+    await page.reload()
+    await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+    await sleep(6000)
+    return await page.locator('.shadow-scrubber-bar:visible').count() ? ['the version that was closed came back'] : []
+  })
   await step('a link to a version and a page opens that version here, at that page', async () => {
     const problems = await inTab('the link', page.locator('.fleet-chat-log a', { hasText: 'the first draft' }).first())
     if (problems.length) return problems
@@ -348,6 +400,310 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
   })
   await step('pressing a version named in a message opens it here', () =>
     inTab('the version', page.locator(`.fleet-chat-log [data-commit-ref="${project}@${hash}"]`).first()))
+  await step('a press on an old version says it is being got ready until a page of it is there', async () => {
+    await open(screen === 'iphone' ? '' : '&fleetLayout=both-margins')
+    const link = page.locator('a[href*="history="]').first()
+    await bringIn(link)
+    await page.evaluate(() => {
+      window.__said = []
+      const watch = () => {
+        const old = window.__tldraw_editor__.getCurrentPageShapes().some(shape => /^shape:col-.*-shadow-.*-p\d+$/.test(shape.id))
+        window.__said.push({ at: performance.now(), says: [...document.querySelectorAll('.shadow-scrubber-says [role="status"]')].map(node => node.innerText).join(' '), old })
+        if (!old) requestAnimationFrame(watch)
+      }
+      document.addEventListener('click', () => { window.__pressed = performance.now(); watch() }, { capture: true, once: true })
+    })
+    await press(link)
+    const problems = await beside()
+    const { said, pressed } = await page.evaluate(() => ({ said: window.__said, pressed: window.__pressed }))
+    const first = said.find(({ says }) => says.includes('Getting'))
+    if (!first || first.at - pressed > 250) problems.push(first ? `it took ${Math.round(first.at - pressed)} ms to say anything` : 'nothing said that the version was being got ready')
+    else if (said.some(({ at, says, old }) => at > first.at && !old && !says)) problems.push('it stopped saying so before there was a page')
+    return problems
+  })
+  // The paper reopens where the last step left it, so go to its top, above the edit.
+  const editBelow = async () => {
+    await open('&edits=1')
+    const below = page.locator('.away-marker--below')
+    // The paper opens where it was left, near the edit, and can go there again while it loads.
+    return await until(async () => {
+      if (await below.count()) return true
+      await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: 0, z }) })
+      await showMargin('shape:edits-col-handle-')
+      await sleep(500)
+    }, 30_000) ? below : null
+  }
+  /** On a phone the words can fill the screen, and then nothing is said over them. */
+  const showMargin = async handle => {
+    if (screen !== 'iphone') return
+    await until(() => page.evaluate(handle => {
+      const editor = window.__tldraw_editor__, { y, z } = editor.getCamera(), at = editor.getCurrentPageShapes().find(({ id }) => id.startsWith(handle))
+      if (at) editor.setCamera({ x: innerWidth / 2 / z - at.x, y, z })
+      return !!at
+    }, handle))
+  }
+  /** What says there is something above or below covers no words, and has no box of its own. */
+  const quiet = marker => marker.evaluate(marker => {
+    const box = marker.getBoundingClientRect(), style = getComputedStyle(marker), text = document.createRange()
+    text.selectNodeContents(marker)
+    const own = text.getBoundingClientRect()
+    const over = [...document.querySelectorAll('.tl-canvas .svg-page-content text, .edits-col__option, .edits-col__summary')].filter(words => {
+      const { left, right, top, bottom } = words.getBoundingClientRect()
+      return right > own.left && left < own.right && bottom > own.top && top < own.bottom
+    })
+    return [...over.length ? [`“${marker.textContent}” covers “${over[0].textContent.slice(0, 40)}”`] : [],
+      ...style.boxShadow !== 'none' || style.borderTopWidth !== '0px' || !/, 0\)$|transparent/.test(style.backgroundColor) ? ['it has a box of its own'] : [],
+      ...own.right > innerWidth || own.left < 0 || !box.width ? ['it runs off the screen'] : []]
+  })
+  await step('the Edits column says where the edits are, goes to one, and shows its new words as the paper prints them', async () => {
+    const below = await editBelow()
+    if (!below) return ['nothing said there was an edit below']
+    const problems = [...await quiet(below), ...await below.getAttribute('aria-label') === '1 edit below' ? [] : [`the marker said “${await below.getAttribute('aria-label')}”`]]
+    await press(below)
+    const place = page.locator('.edits-col__slot--open')
+    await place.waitFor()
+    await sleep(1500)
+    const box = await place.boundingBox()
+    if (!box || box.y > height || box.y + box.height < 0) problems.push('the edit it went to is not on the screen')
+    if (await below.count()) problems.push('it still says there is an edit below')
+    if (!await place.locator('b', { hasText: 'north' }).count()) problems.push('bold in the paper is not bold in the edit')
+    if (!await place.locator('strong').count()) problems.push('nothing marks what is new')
+    // The paper's words are lit only while the edit is pointed at.
+    const lit = () => page.evaluate(() => window.__tldraw_editor__.getCurrentPageShapes().filter(({ id }) => id.startsWith('shape:edits-slot-words-')).length)
+    if (!touch) {
+      await page.mouse.move(5, height - 5)
+      if (!await until(async () => !await lit(), 3000)) problems.push('the paper’s words are lit when nobody is pointing at the edit')
+      await place.hover()
+      if (!await until(lit, 3000)) problems.push('pointing at the edit doesn’t light up its words in the paper')
+      await page.mouse.move(5, height - 5)
+      if (!await until(async () => !await lit(), 3000)) problems.push('its words stay lit after')
+    }
+    if (screen !== 'iphone' && /In the paper now/.test(await place.innerText())) problems.push('the paper’s own words are offered beside the paper')
+    return problems
+  })
+  await step('an edit can be used, and put back, in the paper itself', async () => {
+    const below = await editBelow()
+    if (!below) return ['nothing said there was an edit below']
+    await press(below)
+    const place = page.locator('.edits-col__slot--open'), problems = []
+    const button = name => page.locator('.edits-col').getByRole('button', { name, exact: true })
+    const inPaper = async () => {
+      const files = await (await fetch(`${origin}/api/projects/${project}/passage-options?versions=`)).json()
+      return files.slots.flatMap(slot => slot.options).find(option => option.is_live)?.source.includes('dried out first, so I moved the hose')
+    }
+    // Clear of the round buttons at the side of the screen, wherever the zoom left it.
+    const reach = async name => {
+      await button(name).waitFor()
+      const box = await button(name).boundingBox()
+      if (box.x < 60 || box.x + box.width > width - 80 || box.y < 90 || box.y + box.height > height - 120) {
+        await page.evaluate(([dx, dy]) => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + dx / z, y: y + dy / z, z }) }, [width / 2 - box.x, height / 2 - box.y])
+        await sleep(500)
+      }
+      await press(button(name))
+    }
+    await place.waitFor(); await sleep(1500)
+    // The place stays where it is while the paper is saved and built.
+    await page.evaluate(() => {
+      window.__tops = new Set()
+      window.__lefts = {}
+      const watch = () => {
+        const row = document.querySelector('.edits-col__slot--open')?.closest('.edits-col__place')
+        if (row) window.__tops.add(Math.round(parseFloat(row.style.top)))
+        // Of the edit, not of the paper's own words above it where the column covers the paper.
+        const header = row?.querySelector('.edits-col__option:has(.edits-col__spot) .edits-col__header')
+        for (const [what, part] of [['name', '.edits-col__label'], ['reason', '.edits-col__why']]) {
+          const box = header?.querySelector(part)
+          if (box) { const at = box.offsetLeft - header.offsetLeft; if (!(window.__lefts[what] ??= []).includes(at)) { window.__lefts[what].push(at); (window.__rows ??= []).push([...header.children].map(item => `${item.className.split(' ')[0].replace('edits-col__', '')} ${item.offsetWidth}`).join(' + ')) } }
+        }
+        requestAnimationFrame(watch)
+      }
+      watch()
+    })
+    await reach('Use this')
+    // Every place each thing on the edit's own line has been, from before the press to after the build.
+    if (!await until(async () => await inPaper() && await button('Put back').count(), 60_000)) return [...problems, 'Use this didn’t put the edit in the paper']
+    if (await place.locator('button').getByText('Approve', { exact: true }).count()) problems.push('Approve was offered for text nobody had approved')
+    const lefts = await page.evaluate(() => window.__lefts)
+    for (const [what, seen] of Object.entries(lefts)) if (Math.max(...seen) - Math.min(...seen) > 1) problems.push(`the ${what} moved sideways while the edit was used: ${seen.join(', ')} (${await page.evaluate(() => window.__rows.join(' → '))})`)
+    await reach('Put back')
+    if (!await until(async () => !await inPaper(), 60_000)) problems.push('Put back didn’t take it out again')
+    await sleep(3000)
+    const tops = await page.evaluate(() => [...window.__tops])
+    if (Math.max(...tops) - Math.min(...tops) > 40) problems.push(`the edit moved about the column while it was used and put back: ${tops.join(', ')}`)
+    return problems
+  })
+  await step('Show diff says where the changes are, and a press goes to one', async () => {
+    await open(`&history=${hash}`)
+    const problems = await beside()
+    if (problems.length) return problems
+    await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: 0, z }) })
+    await press(page.locator('.shadow-scrubber-action', { hasText: 'Show diff' }))
+    await showMargin('shape:shadow-col-handle-')
+    const below = page.locator('.away-marker--below')
+    if (!await until(() => below.count(), 30_000)) return ['nothing said there was a change below']
+    problems.push(...await quiet(below))
+    const said = await below.getAttribute('aria-label')
+    if (!/^\d+ changes? below$/.test(said)) problems.push(`the marker said “${said}”`)
+    await press(below)
+    const seen = () => page.evaluate(() => {
+      const editor = window.__tldraw_editor__, view = editor.getViewportPageBounds()
+      return editor.getCurrentPageShapes().some(({ meta, y }) => meta?.diffTrigger && y > view.y && y < view.maxY)
+    })
+    if (!await until(seen)) problems.push('pressing it didn’t bring a change into view')
+    return problems
+  })
+  await step('a change sent in chat can be read where it would go, in a card that stays its size', async () => {
+    await open(screen === 'iphone' ? '' : '&fleetLayout=both-margins')
+    const text = page.locator('.compare-card__scroll').first()
+    await text.waitFor({ timeout: 60_000 })
+    // On a phone the chat is wider than the clear part of the screen.
+    if (screen !== 'iphone') await bringIn(text)
+    const now = () => text.evaluate(scroll => {
+      const quote = scroll.parentElement, change = scroll.querySelector('.compare-card__change')
+      return {
+        off: Math.round(change.getBoundingClientRect().top - quote.getBoundingClientRect().top), height: quote.getBoundingClientRect().height,
+        alone: change.getBoundingClientRect().height, above: scroll.scrollTop, below: scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop, chat: scroll.closest('.fleet-chat-log').scrollTop,
+      }
+    })
+    const problems = [], first = await now()
+    if (first.off < 0 || first.off > 14) problems.push(`it opened ${first.off} px from the change`)
+    if (first.height > first.alone + 40) problems.push(`the card grew to ${first.height} px for a change of ${first.alone}`)
+    if (first.below < 40) problems.push('there is nothing to read after the change')
+    if (screen !== 'laptop') return problems
+    await text.hover()
+    await page.mouse.wheel(0, 30)
+    if (!await until(async () => (await now()).above > first.above)) problems.push('it doesn’t scroll')
+    const then = await now()
+    if (then.chat !== first.chat || then.height !== first.height) problems.push('scrolling in it moved the chat, or its size')
+    return problems
+  })
+  await step('with cameras linked, the other person sees the old version you open, and nobody else does', async () => {
+    const others = await Promise.all([1, 0].map(async linked => {
+      const other = await (await browser.newContext(contextOptions)).newPage()
+      await other.goto(`${origin}/?project=${project}&name=reader&cameraLink=${linked}`)
+      await other.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+      return other
+    }))
+    try {
+      await open(`&cameraLink=1&history=${hash}`)
+      const problems = await beside()
+      if (problems.length) return problems
+      const shown = other => other.evaluate(whereIs).then(({ version }) => version)
+      if (!await until(async () => await shown(others[0]) === hash, 20_000)) problems.push('the person linked to you doesn’t see it')
+      if (await shown(others[1])) problems.push('somebody who isn’t linked sees it')
+      const marked = other => other.evaluate(comparisonMarks).then(marks => marks.length)
+      await press(page.locator('.shadow-scrubber-action', { hasText: 'Show diff' }))
+      if (!await until(async () => await marked(page) && await marked(others[0]), 30_000)) problems.push('Show diff didn’t mark the changes for both of you')
+      if (await marked(others[1])) problems.push('somebody who isn’t linked sees the marks')
+      const late = await (await browser.newContext(contextOptions)).newPage()
+      others.push(late)
+      await late.goto(`${origin}/?project=${project}&name=reader&cameraLink=1`)
+      await late.waitForFunction(() => window.__tldraw_editor__, null, { timeout: 60_000 })
+      if (!await until(async () => await shown(late) === hash && await marked(late), 60_000)) problems.push('somebody who links later doesn’t see it until you move')
+      await late.evaluate(() => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x, y: y - 40, z }) })
+      await sleep(1500)
+      if (await shown(others[0]) !== hash) problems.push('it closed for one person when another moved')
+      await press(page.locator('.shadow-scrubber-bar .shadow-scrubber-close'))
+      await sleep(2500)
+      if (await marked(page) || await marked(others[0])) problems.push('marks stayed behind when it was closed')
+      if (!await until(async () => !await shown(others[0]), 10_000)) problems.push('it stayed open for them after you closed it')
+      return problems
+    } finally {
+      for (const other of others) await other.context().close()
+      await page.evaluate(() => localStorage.removeItem('tlda-camera-linked'))
+    }
+  })
+  await step('with cameras linked, what one person presses takes the other along', async () => {
+    const theirs = await browser.newContext(contextOptions), other = await theirs.newPage()
+    const link = async (project, place = '') => {
+      await Promise.all([page, other].map(async (where, i) => {
+        await where.goto(`${origin}/?project=${project}&name=reader&cameraLink=1${i ? '' : place}`)
+        await where.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+      }))
+      await sleep(3000)
+    }
+    const middle = where => where.evaluate(() => window.__tldraw_editor__.getViewportPageBounds().center.y)
+    /** The other one led last, so this one was following when it presses. */
+    const takesAlong = async (what, thing, start = 0) => {
+      // From somewhere else: a view that is there already has nothing to say.
+      for (const y of [start + 400, start]) {
+        await other.evaluate(y => { dispatchEvent(new WheelEvent('wheel')); const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: -y, z }) }, y)
+        await sleep(300)
+      }
+      const there = await until(async () => { const [a, b] = [await middle(page), await middle(other)]; return Math.abs(a - b) < 3 && a })
+      if (!there) return [`before ${what}: the other one led and this one didn’t follow`]
+      await sleep(600)
+      await press(typeof thing === 'function' ? await thing() : thing)
+      if (!await until(async () => Math.abs(await middle(page) - there) > 200, 15_000)) return [`${what} went nowhere`]
+      await sleep(2500)
+      const apart = Math.round(await middle(page) - await middle(other))
+      return Math.abs(apart) > 5 ? [`${what} left the other person ${apart} away`] : []
+    }
+    try {
+      const problems = []
+      await link(project)
+      const heading = async () => {
+        // The closed drawer stays in the page, unseen, and its button is there only then.
+        const opener = page.locator('.phone-toc-btn:visible')
+        if (await opener.count()) { await press(opener.first()); await until(async () => !await opener.count(), 3000); await sleep(400) }
+        return page.locator('.toc-item .toc-title:visible', { hasText: 'Soil' }).first()
+      }
+      problems.push(...await takesAlong('a heading in the contents', heading))
+      const back = page.getByRole('button', { name: 'Back', exact: true }).first()
+      // A phone's contents don't always leave something to go back to.
+      if (screen !== 'iphone' || await until(() => back.isEnabled(), 3000)) problems.push(...await takesAlong('Back', back, 1500))
+      let panels
+      problems.push(...await takesAlong('a reference in the paper', async () => {
+        const reference = page.locator('.tl-canvas .svg-page-content a[data-anchor], .tl-canvas .svg-page-content a[data-href]').first()
+        await bringIn(reference)
+        // A viewer among the panels would show it, and the paper would stay where it is.
+        panels = await page.evaluate(() => { const was = localStorage.getItem('fleet-hud-expanded'); localStorage.setItem('fleet-hud-expanded', '0'); return was })
+        return reference
+      }))
+      await page.evaluate(was => { if (was !== null) localStorage.setItem('fleet-hud-expanded', was) }, panels)
+      await link(project, screen === 'iphone' ? '' : '&fleetLayout=both-margins')
+      problems.push(...await takesAlong('a link in the chat', async () => {
+        const inChat = page.locator('.fleet-chat-log a', { hasText: 'the first draft' }).first()
+        await bringIn(inChat)
+        return inChat
+      }))
+      await link(project, `&history=${hash}`)
+      problems.push(...await beside())
+      await press(page.locator('.shadow-scrubber-action', { hasText: 'Show diff' }))
+      problems.push(...await takesAlong('what says there are changes below', async () => {
+        await showMargin('shape:shadow-col-handle-')
+        const below = page.locator('.away-marker--below')
+        await below.waitFor({ timeout: 30_000 })
+        return below
+      }))
+      if (!touch) problems.push(...await takesAlong('a change on the slider', async () => {
+        const track = await page.locator('.shadow-track').boundingBox()
+        await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2)
+        await page.locator('.history-map__dots').waitFor()
+        const dot = await page.evaluate(() => {
+          const field = document.querySelector('.history-map__dots svg').getBoundingClientRect()
+          const dots = [...document.querySelectorAll('.history-map__dots path')].flatMap(path => (path.getAttribute('d') ?? '').split('M').slice(1).map(dot => dot.split(/[ h]/).map(Number)))
+          const [x, y] = dots.sort((a, b) => b[1] - a[1])[0]
+          return { x: field.x + x, y: field.y + y }
+        })
+        await page.mouse.move(dot.x, dot.y, { steps: 6 })
+        return { page: () => page, click: () => page.mouse.click(dot.x, dot.y) }
+      }))
+      await link(FRAMED)
+      // The press is in the frame, and the app moves the view for it.
+      problems.push(...await takesAlong('what the app does after a press in a page in a frame', async () => ({
+        page: () => page,
+        ...Object.fromEntries(['click', 'tap'].map(way => [way, async () => {
+          await page.frameLocator('iframe').first().locator('p').nth(2)[way]()
+          await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x, y: y - 600, z }) })
+        }])),
+      })))
+      return problems
+    } finally {
+      await theirs.close()
+      await page.evaluate(() => localStorage.removeItem('tlda-camera-linked'))
+    }
+  })
   await step('someone else opening the paper takes nothing away', async () => {
     await open(`&history=${hash}`)
     const problems = await beside()
@@ -358,9 +714,10 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
       await theirs.goto(`${origin}/?project=${project}&name=reader`)
       await theirs.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
       await sleep(5000)
+      if ((await theirs.evaluate(whereIs)).version) problems.push('the old version opened for them too')
     } finally { await other.close() }
     const now = await look()
-    return [...!now.old ? ['the old pages went away'] : [], ...!now.bar ? ['the handle went away'] : []]
+    return [...problems, ...!now.old ? ['the old pages went away'] : [], ...!now.bar ? ['the handle went away'] : []]
   })
 
   /** The paper with a figure beside its first draft, both in view. */
@@ -425,6 +782,39 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
       return problems
     })
   }
+  if (!touch) await step('pointing at the history slider shows what each version changed, and a press on that goes to it', async () => {
+    await open(`&history=${hash}`)
+    const problems = await beside()
+    if (problems.length) return problems
+    const shown = () => page.evaluate(() => {
+      const map = document.querySelector('.history-map'), field = map?.querySelector('.history-map__dots svg')?.getBoundingClientRect()
+      const dots = map ? [...map.querySelectorAll('.history-map__dots path')].flatMap(path => (path.getAttribute('d') ?? '').split('M').slice(1).map(dot => dot.split(/[ h]/).map(Number))) : []
+      return { map: !!map, dots: dots.map(([x, y]) => ({ x: field.x + x, y: field.y + y })) }
+    })
+    if ((await shown()).map) problems.push('it shows before the slider is pointed at')
+    const track = await page.locator('.shadow-track').boundingBox(), handle = () => page.locator('.shadow-track-dot.selected').boundingBox()
+    // On the way to a button beside it.
+    await page.mouse.move(track.x + 20, track.y - 60); await page.mouse.move(track.x + 40, track.y + track.height / 2); await page.mouse.move(track.x + 40, track.y + 60); await sleep(600)
+    if ((await shown()).map) problems.push('it shows when the pointer only crosses the slider')
+    await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2)
+    const now = await until(async () => { const now = await shown(); return now.dots.length && now })
+    // The second draft changed all four pages, and what was used from Edits after it, one at a time.
+    const second = (now?.dots ?? []).filter(({ x }, _, all) => all.filter(dot => Math.abs(dot.x - x) < 0.2).length === 4)
+    if (second.length !== 4) return [...problems, `it doesn’t show the four pages the second draft changed, one above another: ${JSON.stringify(now?.dots ?? [])}`]
+    const third = second.sort((a, b) => a.y - b.y)[2]
+    await page.mouse.move(third.x, third.y, { steps: 8 }); await page.mouse.down(); await page.mouse.up()
+    if (!await until(async () => { const { version, page } = await look(); return version === newest && page === 3 })) problems.push('pressing the change on page 3 didn’t go to that version there')
+    const put = await handle()
+    await page.mouse.move(track.x, 80)
+    if (await until(async () => !(await shown()).map, 3000) === false) problems.push('it stayed when the pointer had left')
+    const kept = await handle()
+    if (Math.abs(kept.x - put.x) > 1) problems.push(`the handle moved ${Math.round(kept.x - put.x)} px after it was let go of`)
+    return problems
+  })
+  const canvas = where => where.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+  const enter = async (where, place = '', paper = project) => { await where.goto(`${origin}/?project=${paper}&name=reader${place}`); await canvas(where) }
+  enter.reload = async where => { await where.reload(); await canvas(where) }
+  await wholeOrNoneSteps({ step, origin, page, press, enter, hash, newest, project, other: FIGURED, contextOptions })
   await step('the address of a version that isn’t there says so', async () => {
     await page.goto(`${origin}/?project=${project}&name=reader&history=0000000`)
     return await until(() => page.evaluate(() => /has no version “0000000”/.test(document.body.innerText)), 60_000) ? [] : ['nothing was said']

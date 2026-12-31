@@ -43,7 +43,9 @@ function setup(t, run = () => started, machines = legacy) {
   const spawns = new SpawnLibrarian({ loginDeadlineMs: 1000 })
   const cloudJoin = createCloudJoin({ machines, fleetStore: store })
   const start = agyProcessStart(async (...request) => { calls.push(request); return run(calls.length, ...request) })
-  const wake = createCloudMachineWake({ machines, fleetStore: store, startAgy: start })
+  const timers = [], told = []
+  const wake = createCloudMachineWake({ machines, fleetStore: store, startAgy: start,
+    tell: async (...message) => told.push(message), setTimer: fn => { timers.push(fn) } })
   const launchAgy = createAgyCloudLaunch({ cloudJoin, fleetStore: store, start, mailboxes, spawns,
     failShell: async (id, reason) => { spawns.failPending(id, reason); await store.markDead(id) },
     notify: wake.notify, report: entry => reports.push(entry), log: line => warnings.push(line) })
@@ -65,7 +67,7 @@ function setup(t, run = () => started, machines = legacy) {
     const event = await mail(msg.agent, { task: msg.message }, 'delegate')
     return { reply: { task_id: 'task-1', delegate_event_id: event } }
   } })
-  return { mint, store, launch, login, mail, calls, reports, warnings, wake, cloudJoin, mailboxes }
+  return { timers, told, mint, store, launch, login, mail, calls, reports, warnings, wake, cloudJoin, mailboxes }
 }
 
 test('AGY launch is opt-in, project-specific, and cannot forward instructions or choose its own daemon', async t => {
@@ -661,4 +663,24 @@ test('a Gemini mint refuses an unknown effort, and Claude and Gemini models each
   assert.deepEqual(offer.models.find(model => model.alias === 'neon').efforts, ['low', 'medium', 'high', 'xhigh'])
   assert.equal(offer.models.length, 4)
   assert.doesNotMatch(JSON.stringify(geminiCloudOffer(machinesFor(named), () => true)), /author/, 'account names stay out of it')
+})
+
+test('an unread message gets a further turn on the same conversation, asked for only if it is idle, also after a restart', async t => {
+  const { launch, login, mail, wake, store, calls, timers } = setup(t, n => n === 1 ? started : n === 2 ? { state: 'unknown', reason: 'provider-turn-unconfirmed' } : started)
+  const { agent_id: id } = await launch(args)
+  login(id)
+  await tick()
+  const eventId = await mail(id)
+  await wake.notify(id, { sourceEventId: eventId })
+  assert.equal(Object.hasOwn(calls[1][2], 'onlyIfIdle'), false, 'the first attempt is as before')
+  assert.equal(timers.length, 1)
+  timers.shift()()
+  await tick()
+  assert.equal(calls.length, 3)
+  assert.equal(calls[2][2].onlyIfIdle, true)
+  assert.equal(calls[2][2].conversationId, conversationId)
+  assert.equal(store.getEventById(eventId).metadata.hosted_dispatch[id].state, 'unknown', 'the claimed attempt keeps its own record')
+  const later = []
+  await createCloudMachineWake({ machines: legacy, fleetStore: store, startAgy: async () => started, tell: async () => {}, setTimer: fn => { later.push(fn) } }).resumeFollowing()
+  assert.equal(later.length, 1)
 })

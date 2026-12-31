@@ -29,7 +29,6 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { create as openFont } from 'fontkit'
 import { rasterizeSvgToPng } from '../packages/paper-export/src/rasterize.mjs'
 import {
   MATERIALIZATION_MAX_BYTES,
@@ -240,7 +239,6 @@ export function imageContentBlock(absPath, mimeType = 'image/png', fsImpl = fs) 
         background: '#ffffff',
         cacheDir,
         maxImageBytes: IMAGE_DELIVERY_MAX_BYTES,
-        woff2FontOpener: openFont,
       })
       return {
         block: {

@@ -52,14 +52,17 @@
  * Spec: scratch/fleet-daemon-spec.md (Phase 1).
  */
 
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { retiredRefusal } from '../daemon/retired-refusal.mjs'
+import { chooseClaudeAccount, claudeWaitWarning, personClaudeAccount, personDefaultModel } from '../agent-launch/claude-account-choice.mjs'
 import { claudeAccountApplies, claudeLaneAccount, resolveMintClaudeCenter } from '../agent-launch/claude-center.mjs'
 import { mintLaneWarning } from '../agent-launch/paper-lane.mjs'
-import { agentAccountChoices, mintForPerson, recordWakeClaudeCenter, resolveWakeClaudeCenter, wakeLaunchConfig } from '../daemon/wake-center.mjs'
+import { agentAccountChoices, automaticWakeAccount, mintForPerson, recordWakeClaudeCenter, resolveWakeClaudeCenter, wakeLaunchConfig } from '../daemon/wake-center.mjs'
 import { createRestart } from '../daemon/restart-core.mjs'
 import { readAppSurface } from '../daemon/app-surface.mjs'
 import { WebSocket } from 'ws'
 import { createDroppedDocumentsNoticeGate } from '../daemon/dropped-documents-notice.mjs'
+import { trashProjectFolder } from '../daemon/trash-project-folder.mjs'
 import { courseItemLinkRefusal } from '../shared/course-book-spec.mjs'
 import { createDaemonBrokerTransport } from '../daemon/broker-transport.mjs'
 import { createTransportProgress } from '../daemon/transport-progress.mjs'
@@ -118,6 +121,7 @@ import { createJsonlIngestor } from '../daemon/jsonl-ingestor.mjs'
 import { actionForSymptom, notificationIsStale, performNotificationSymptomAction, suggestRestartDue } from '../daemon/notification-symptom-action.mjs'
 import { createDeferredNotificationWakes, DEFERRED_WAKE_CAUSE } from '../daemon/deferred-notification-wakes.mjs'
 import { clearChannelGap, noteChannelGapNoOp } from '../daemon/channel-unreachable.mjs'
+import { createNotificationStarts } from '../daemon/notification-starts.mjs'
 import {
   createJsonlProcessBindingReconciler,
   oncePerTurn,
@@ -156,7 +160,7 @@ import { ensureModesForLiveAgents, rebuildModeFiles, removeModeFiles, setModeFor
 import { createCourseLockMirror, removeCourseLockFiles } from '../agent-launch/course-lock-file.mjs'
 import { createLocalAgentLedger } from '../agent-launch/local-agent-ledger.mjs'
 import { isEnforcedHarness } from '../shared/agent-mode.mjs'
-import { listRuntimeSessionNames, listRunningSessionNames, listSessionNames, sessionConfirmedDead, sessionRuntimeState, terminateOwnedTmuxPane, terminateTmuxSession } from '../agent-launch/tmux.mjs'
+import { exitedPaneOutput, listRuntimeSessionNames, listRunningSessionNames, listSessionNames, sessionConfirmedDead, sessionRuntimeState, terminateOwnedTmuxPane, terminateTmuxSession } from '../agent-launch/tmux.mjs'
 import { mintSessionName, repoRoot, sanitizeSessionName } from '../agent-launch/identity.mjs'
 import { resolvePartialMintRuntime } from '../daemon/partial-mint-runtime-recovery.mjs'
 import { resolvePartialMintPermissionAuthority } from '../daemon/partial-mint-permission-authority.mjs'
@@ -726,7 +730,9 @@ const museServeIngest = createMuseServeIngest({
 })
 
 // ---------- source watching ----------
-const daemonGitExecutor = createDaemonGitExecutor()
+const daemonGitExecutor = createDaemonGitExecutor({
+  onSlowCommand: detail => recordSourceTiming('source-command-latency', detail),
+})
 const droppedDocumentsNotice = createDroppedDocumentsNoticeGate({
   statePath: path.join(CONFIG_DIR, `dropped-documents-notified.${ACTIVE_ENV}.json`),
   log: message => log.warn(message),
@@ -1196,6 +1202,21 @@ async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null
   return { ...result, workBranch, submission }
 }
 
+// The server's list of a project's documents changed. Take it now, everywhere
+// this daemon keeps a copy: a later pass over an old copy would put it back.
+async function rpcFollowDocumentRoots({ project, submit = false, teaching = {} }) {
+  const sourceDir = sourceSync.getSourceDir(project)
+  if (!sourceDir) throw new Error(`${project}: no linked checkout on this machine`)
+  const metadata = await daemonApi('GET', `/api/projects/${encodeURIComponent(project)}`)
+  if (!Array.isArray(metadata?.documentRoots) || !metadata.documentRoots.length) throw new Error(`${project}: the server lists no documents`)
+  serverProjects = [...serverProjects.filter(item => item.name !== project), metadata]
+  sourceSync.bindSource(project, sourceDir, { documentRoots: metadata.documentRoots })
+  // The files are the same, so only a forced submission builds the new list.
+  const submission = submit ? await sourceSync.submit(project, { forceRebuild: true, explicitOperation: 'relink', teaching }) : null
+  applyProjectWorldOwnership('document-roots')
+  return { linked: true, sourceDir, documentRoots: metadata.documentRoots, submission }
+}
+
 async function rpcRelineProjectSource({ project, onto, apply = false, teaching = {} }) {
   if (!project) throw new Error('project is required')
   // Moving a project's branch is a teaching operation, as a relink is.
@@ -1377,12 +1398,21 @@ const lastSuggestRestartByAgent = new Map()
 // cooldown above: a daemon restart clears it, and the bounded worst case is
 // a continuing gap re-firing after two more symptoms.
 const channelGapByAgent = new Map()
+const notificationStarts = createNotificationStarts({
+  readExit: pane => exitedPaneOutput(pane, { tmuxSocket: TMUX_SOCKET }),
+  send: sendMsg,
+  stopping: () => shutdownStarted,
+  log: message => log.warn(`[notification-symptom] ${message}`),
+})
+function wakeForNotice(agentId, notice, cause = DEFERRED_WAKE_CAUSE) {
+  return rpcWake({ fleet_id: agentId, agent_id: agentId, pressureMaxWaitMs: 0 }, { cause, notice })
+}
 // Notification wakes refused at the agent cap, served when a slot frees
 // (daemon/deferred-notification-wakes.mjs). In memory, like the maps above.
 const deferredWakes = createDeferredNotificationWakes({
   census: () => launchCap.census(),
   checkPressure: () => launchThrottle.inspectPressure(),
-  wake: agentId => rpcWake({ fleet_id: agentId, agent_id: agentId, pressureMaxWaitMs: 0 }, { cause: DEFERRED_WAKE_CAUSE }),
+  wake: wakeForNotice,
   sessionOf: agentId => mintStore.resolve(agentId)?.processState?.tmux_session || null,
   maxAgeMs: () => getNotificationWakeMaxAgeMs(),
   log: message => log.warn(`[notification-symptom] ${message}`),
@@ -1393,7 +1423,7 @@ setInterval(() => {
   if (!deferredWakes.size()) return
   deferredWakes.serve().catch(error => log.warn(`[notification-symptom] deferred notification wakes: census failed: ${error?.message || error}`))
 }, DEFERRED_WAKE_CENSUS_MS).unref?.()
-async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, trace_id }) {
+async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, trace_id, sender }) {
   if (!agent_id) throw new Error('missing agent_id')
   if (!symptom) throw new Error('missing symptom')
   log.warn(`[notification-symptom] ${agent_id}: ${symptom}` +
@@ -1437,7 +1467,11 @@ async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, 
     lastSuggestRestartByAgent.set(agent_id, Date.now())
   }
 
-  if (actionForSymptom(symptom) === 'ensure-process' && deferredWakes.refreshIfPending(agent_id, observed_at)) {
+  const notice = { sender, trace_id }
+  if (actionForSymptom(symptom) === 'ensure-process' && notificationStarts.paused(agent_id)) {
+    return { ok: true, agent_id, symptom, recorded: true, acted: false, action: null, paused: true }
+  }
+  if (actionForSymptom(symptom) === 'ensure-process' && deferredWakes.refreshIfPending(agent_id, observed_at, notice)) {
     log.warn(`[notification-symptom] ${agent_id}: ${symptom} -> not acted (its wake is deferred until a slot frees)`)
     return { ok: true, agent_id, symptom, recorded: true, acted: false, action: null, deferred: true }
   }
@@ -1458,7 +1492,7 @@ async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, 
     let wakeResult = null
     const performed = await performNotificationSymptomAction({
       symptom,
-      ensureProcess: async () => { wakeResult = await rpcWake({ fleet_id: agent_id, agent_id, pressureMaxWaitMs: 0 }, { cause: `notification with no reader (${symptom})` }); return wakeResult },
+      ensureProcess: async () => { wakeResult = await wakeForNotice(agent_id, notice, `notification with no reader (${symptom})`); return wakeResult },
       suggestRestart: () => terminalRpc.notifyConnectionDisconnected({ agent_id }),
     })
     if (performed) {
@@ -1494,13 +1528,12 @@ async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, 
     return { ok: true, agent_id, symptom, recorded: true, acted: true, action: performed, already_alive: wakeResult?.alreadyAlive ?? null }
   } catch (e) {
     if ((e?.code === 'cap-refused' || e?.code === 'memory-pressure-held') && actionForSymptom(symptom) === 'ensure-process') {
-      deferredWakes.defer(agent_id, { observedAt: observed_at || null, census: e.census, reason: e.reason || e.message })
+      deferredWakes.defer(agent_id, { observedAt: observed_at || null, census: e.census, reason: e.reason || e.message, notice })
       return { ok: true, agent_id, symptom, recorded: true, acted: false, action: null, deferred: true, ...(e.code === 'memory-pressure-held' ? { reason: e.reason || e.message } : {}) }
     }
     // Reported, not thrown, and NOT death. The server is not waiting on this and
     // decides nothing from it; a remedy that failed is this machine's problem to
-    // show in its own log, and the next symptom report will try again because
-    // both actions converge. See AGENTS.md §"DEATH IS A FLAG IN THE DATABASE".
+    // show in its own log. Three pre-login exits also pause message wakes.
     log.warn(`[notification-symptom] ${agent_id}: remedy failed: ${e?.message || e}`)
     return { ok: false, agent_id, symptom, recorded: true, acted: false, error: e?.message || String(e) }
   }
@@ -1574,6 +1607,7 @@ const agentLiveness = createAgentLiveness({
     const { probed, names } = await listRunningSessionNames({ tmuxSocket: TMUX_SOCKET })
     if (!probed) return observed
     const running = new Set(names || [])
+    await notificationStarts.sweep(running)
     for (const binding of bindings) {
       if (!binding.tmuxSession) {
         observed.set(binding.id, LIVENESS_PROCESS.UNKNOWN)
@@ -2340,6 +2374,12 @@ const wakeMint = createDaemonWakeCore({
     name: facts.friendlyName,
     kind: facts.launchRecipe?.kind,
     harness: facts.launchRecipe?.modelSpec?.harness,
+    onRuntimeExited: () => notificationStarts.exited(facts.fleetId, wakeParams.notice),
+    onLifecycleEvent: wakeParams.onLifecycleEvent,
+    checkWaiting: () => {
+      const retired = retiredRefusal(mintStore.get(facts.mintId), facts.mintId)
+      if (retired) throw Object.assign(retired, { permanent: true })
+    },
     ...(wakeParams.pressureMaxWaitMs !== undefined ? { pressureMaxWaitMs: wakeParams.pressureMaxWaitMs } : {}),
   }, async slot => {
     const ledgerGrant = facts.fleetId ? (permissionLedger.get(facts.fleetId)?.permissionGrant || null) : null
@@ -2354,6 +2394,7 @@ const wakeMint = createDaemonWakeCore({
     })
     const modelOverride = resolveWakeModelOverride({ facts, requestedModel: wakeParams.model, config: wakePermission.config })
     assertWakeModelGrant({ ...wakePermission, override: modelOverride, permissionGrant: ledgerGrant })
+    let trackPane
     const processFact = await launchMintProcess({
       ...recipeForWake(facts.launchRecipe, facts.mintId, { repoRoot: repoRoot() }),
       ...modelOverride,
@@ -2388,8 +2429,11 @@ const wakeMint = createDaemonWakeCore({
         slot?.setSession(tmuxSession)
         return mintStore.recordPreSpawnSession(facts.mintId, tmuxSession, daemonKey)
       },
-      onBeforeProcessStart: ({ tmuxSession }) => slot?.markStarting(tmuxSession),
-      onProcessCreated: ({ paneId }) => slot?.setPane(paneId),
+      onBeforeProcessStart: async ({ tmuxSession }) => {
+        if (wakeParams.notice) trackPane = await notificationStarts.begin(facts.fleetId, wakeParams.notice)
+        slot?.markStarting(tmuxSession)
+      },
+      onProcessCreated: pane => { slot?.setPane(pane.paneId); trackPane?.(pane) },
       onProcessNotStarted: () => slot?.markNotStarted(),
       onStartupProblem: problem => facts.fleetId && sendStartupProblem(facts.fleetId, problem),
     })
@@ -2429,14 +2473,19 @@ function resolveMintPlan(params = {}) {
   } = params.modelOptions && typeof params.modelOptions === 'object' && !Array.isArray(params.modelOptions)
     ? params.modelOptions
     : {}
+  const requester = params.requester || { id: 'localhost', human: true }
+  const forPerson = mintForPerson({
+    requestedFor: params.for,
+    requester,
+    recordedFor: id => mintStore.resolve(id)?.launchRecipe?.for || null,
+  })
   const modelSpec = explicitKind === 'bot'
     ? BOT_MODEL_SPEC
-    : resolveLaunchModelSpec(params.model, {
+    : resolveLaunchModelSpec(params.model || (!explicitKind || explicitKind === 'claude' ? personDefaultModel({ config: spawnConfig, forPerson }) : null), {
         config: spawnConfig,
         modelOptions: requestedModelOptions,
         effort: params.effort,
       })
-  const requester = params.requester || { id: 'localhost', human: true }
   // Whose agent this is, and so which Claude account a new Claude agent bills:
   // an explicit account, else that person's (accounts.claude.people), else the
   // default. The account is recorded whenever one applies, the default
@@ -2444,11 +2493,6 @@ function resolveMintPlan(params = {}) {
   // the default switch (which the owner flips). A default mint records it only
   // when the lane is under a declared account: there the launch picks the same
   // tree either way, and elsewhere no account applies to it.
-  const forPerson = mintForPerson({
-    requestedFor: params.for,
-    requester,
-    recordedFor: id => mintStore.resolve(id)?.launchRecipe?.for || null,
-  })
   const mintCenter = claudeAccountApplies({
     kind: explicitKind || modelSpec.harness,
     model: modelSpec.id || params.model,
@@ -2456,16 +2500,30 @@ function resolveMintPlan(params = {}) {
   })
     ? resolveMintClaudeCenter({ requestedCenter: params.claudeCenter, forPerson, accounts: spawnConfig.accounts })
     : { center: params.claudeCenter, source: params.claudeCenter === undefined ? 'default' : 'explicit' }
-  const mintClaudeCenter = mintCenter.source !== 'default' ? mintCenter.center
-    : mintCenter.center !== undefined && claudeLaneAccount(spawnConfig.agentConfigDir, { accounts: spawnConfig.accounts }) ? mintCenter.center
-      : undefined
-  return { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter }
+  const held = cachedSeatUsage({ cwd })
+  // Nobody picked an account: the owner's one that resets soonest and has usage
+  // for this model, where the launch can be placed on an account at all.
+  const usage = { accounts: spawnConfig.accounts, model: modelSpec, seats: held.seats, fresh: held.fresh === true }
+  const automatic = mintCenter.source === 'person' ? personClaudeAccount({ ...usage, center: mintCenter.center })
+    : mintCenter.source === 'default' && mintCenter.center !== undefined
+    && claudeLaneAccount(spawnConfig.agentConfigDir, { accounts: spawnConfig.accounts })
+    ? chooseClaudeAccount({ ...usage, agentConfigDir: spawnConfig.agentConfigDir })
+    : null
+  const mintClaudeCenter = mintCenter.source !== 'default' ? mintCenter.center : automatic?.center
+  return { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter, automatic, held }
 }
 
 // The seat-usage policy for a planned mint, from the reading this daemon holds:
 // never a wait (daemon/mint-seat-verdict.mjs).
-function mintSeatVerdictFor(plan, { force = false, held = cachedSeatUsage({ cwd: plan.cwd }) } = {}) {
-  return mintSeatVerdictFrom(plan, held.seats, { force, fresh: held.fresh === true })
+// Placing the agent on the default account for want of a reading is said in
+// the same warning. With every account out, or the person's own, a start that
+// picked none is not refused: the agent waits on the one that is back first.
+function mintSeatVerdictFor(plan, { force = false } = {}) {
+  const result = mintSeatVerdictFrom(plan, plan.held.seats, { force, fresh: plan.held.fresh === true })
+  if (plan.automatic?.waits) return { ...result, verdict: { warn: claudeWaitWarning(plan.automatic) } }
+  if (!plan.automatic?.fellBack || result.verdict?.refuse) return result
+  const note = `Claude account ${plan.automatic.center}: ${plan.automatic.reason}.`
+  return { ...result, verdict: { ...result.verdict, warn: [result.verdict?.warn, note].filter(Boolean).join('\n') } }
 }
 
 // The base-lane warning for a planned mint (agent-launch/paper-lane.mjs), read
@@ -2480,7 +2538,8 @@ function mintLaneWarningFor(plan, params = {}) {
 
 async function rpcMint(params = {}) {
   const plan = resolveMintPlan(params)
-  const { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter } = plan
+  const { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter, automatic } = plan
+  if (automatic) log.info(`mint ${params.friendly_name || params.name || '(unnamed)'}: Claude account ${automatic.center}: ${automatic.reason}`)
   const refusal = agentLauncher.mintGuidanceRefusal({ cwd, config: daemonConfig, kind: explicitKind || modelSpec.harness, claudeCenter: mintClaudeCenter })
   if (refusal) return refusal
   const laneWarning = mintLaneWarningFor(plan, params)
@@ -2629,7 +2688,7 @@ async function rpcMint(params = {}) {
         acknowledgeNoSecurity: params.acknowledgeNoSecurity,
         requester: params.requester,
         ...(forPerson ? { for: forPerson } : {}),
-        ...(mintClaudeCenter !== undefined ? { claudeCenter: mintClaudeCenter } : {}),
+        ...(mintClaudeCenter !== undefined ? { claudeCenter: mintClaudeCenter, claudeCenterSource: mintCenter.source } : {}),
       },
     })
   } catch (e) {
@@ -2706,7 +2765,33 @@ async function rpcMint(params = {}) {
   }
 }
 
-async function rpcWake(params = {}, { cause = 'unstated' } = {}) {
+// A wake that names no account, on the one chosen now when nobody picked the
+// agent's (automaticWakeAccount). Choosing never fails a wake: without a
+// choice the agent comes back on the account it has.
+async function wakeOnAccount(params) {
+  const facts = mintStore.resolve(params.mint_id || params.mintId || params.fleet_id || params.fleetId || params.name)
+  if (!params.notice) notificationStarts.clear(facts?.fleetId)
+  if (params.claudeCenter !== undefined || !facts?.launchRecipe?.claudeCenter) return wakeMint(params)
+  const { cwd } = facts.launchRecipe
+  let choice = null
+  try {
+    const config = withDaemonModelAliases(loadDaemonLaunchConfig(), cwd ? readDaemonConfigForCwd(cwd) : {})
+    const held = cachedSeatUsage({ cwd })
+    choice = automaticWakeAccount({
+      facts, accounts: config.accounts, seats: held.seats, fresh: held.fresh === true,
+      model: params.model ? resolveLaunchModelSpec(params.model, { config }) : undefined,
+    })
+  } catch (error) {
+    log.warn(`wake ${facts.friendlyName || facts.fleetId}: kept Claude account ${facts.launchRecipe.claudeCenter}; choosing one failed: ${error.message}`)
+  }
+  if (!choice || (choice.center === facts.launchRecipe.claudeCenter) || await mintProcessAlive(facts)) return wakeMint(params)
+  log.info(`wake ${facts.friendlyName || facts.fleetId}: Claude account ${facts.launchRecipe.claudeCenter} -> ${choice.center}: ${choice.reason}`)
+  const out = await wakeMint({ ...params, claudeCenter: choice.center })
+  if (out?.ok && out.resumed) recordWakeClaudeCenter({ store: mintStore, mintId: facts.mintId, center: choice.center, source: 'default', result: out })
+  return out
+}
+
+async function rpcWake(params = {}, { cause = 'unstated', local = false, notice = null } = {}) {
   const identifier = params.mint_id || params.mintId || params.fleet_id || params.fleetId || params.name
   const facts = mintStore.resolve(identifier)
   // Every wake says who asked. A wake the log cannot explain is a loop nobody
@@ -2773,8 +2858,24 @@ async function rpcWake(params = {}, { cause = 'unstated' } = {}) {
       })
     }
   }
-  const out = await wakeMint(params)
+  const previous = facts?.launchRecipe?.claudeCenter
+  const started = new Date().toISOString()
+  const out = await wakeOnAccount({ ...params, notice })
   recordWakeClaudeCenter({ store: mintStore, mintId: facts?.mintId, center: claudeCenter, result: out })
+  // Local wakes bypass the server move route. Only announce a confirmed
+  // change, dated before the resume so a fresh refusal survives the reply.
+  const account = local && out?.ok && out.resumed && facts?.fleetId
+    ? mintStore.get(facts.mintId)?.launchRecipe?.claudeCenter : null
+  if (account && previous && account !== previous) {
+    try {
+      const sent = await sendMsg({ type: 'wake-account-moved', agent_id: facts.fleetId, account, ts: started })
+      if (!sent) throw new Error('the daemon transport did not accept the account change')
+    } catch (error) {
+      out.lifecycle_errors = [...(out.lifecycle_errors || []), {
+        event: 'wake-account-moved', error: `${facts.fleetId} resumed on ${account} at ${started}, but the previous limit may still show. ${error.message}`,
+      }]
+    }
+  }
   await announceWakeBaseResolution(out)
   await recordWakeProvisionalSession(facts?.mintId, out)
   const wokenAgentId = out?.fleet_id || out?.fleetId || facts?.fleetId || null
@@ -2981,7 +3082,7 @@ const rpcRestart = createRestart({
   store: mintStore,
   killSession: args => terminalRpc.handlers['kill-session'](args),
   listSessions: () => terminalRpc.handlers['list-sessions'](),
-  wakeMint: params => wakeMint(params),
+  wakeMint: params => wakeOnAccount(params),
   announceWake: woke => announceWakeBaseResolution(woke),
 })
 
@@ -2997,7 +3098,11 @@ machineRpc.register({
   'resolve-agent-route': resolveAgentRoute,
   'project-working-agents': createProjectWorkingAgents({ permissionLedger, daemonKey: `${MACHINE_ID}:${ACTIVE_ENV}`, log }),
   'hook-evidence': params => remoteEvidence.admitHook(params),
-  'server-activity': params => remoteEvidence.admitServerActivity(params),
+  'server-activity': params => {
+    if (!params.login) return remoteEvidence.admitServerActivity(params)
+    notificationStarts.clear(params.agent_id)
+    return { ok: true }
+  },
   'native-subagent-routes': ({ parent_agent_id, child_agent_ids }) =>
     jsonlIngestor.nativeSubagentRoutes(parent_agent_id, child_agent_ids),
   'native-subagent-route-for-tool-use': ({ parent_agent_id, tool_use_id }) =>
@@ -3024,9 +3129,8 @@ machineRpc.register({
     if (!params?.mint || typeof params.mint !== 'object') return cachedSeatUsage({ cwd: params?.cwd || null })
     try {
       const plan = resolveMintPlan({ ...params.mint, requester: params.mint.requester || undefined })
-      const held = cachedSeatUsage({ cwd: plan.cwd })
-      const result = mintSeatVerdictFor(plan, { force: params.mint.force === true, held })
-      return { ...held, mint: { ...result, lane_warning: mintLaneWarningFor(plan, params.mint) } }
+      const result = mintSeatVerdictFor(plan, { force: params.mint.force === true })
+      return { ...plan.held, mint: { ...result, lane_warning: mintLaneWarningFor(plan, params.mint) } }
     } catch (e) {
       // A model this daemon cannot resolve is the mint's own error to report.
       return { ...cachedSeatUsage({ cwd: params.cwd || null }), mint: { seat: null, verdict: null, error: e.message || String(e) } }
@@ -3038,7 +3142,8 @@ machineRpc.register({
     const identifier = params.fleet_id || params.fleetId
     const facts = mintStore.resolve(identifier)
     if (!facts) return { ok: false, error: `no mint row for ${identifier} on ${MACHINE_ID}:${ACTIVE_ENV}` }
-    return agentAccountChoices({ facts, accounts: loadDaemonLaunchConfig().accounts })
+    return agentAccountChoices({ facts, accounts: loadDaemonLaunchConfig().accounts,
+      held: facts.launchRecipe?.kind === 'claude' ? cachedSeatUsage({ cwd: facts.launchRecipe.cwd }) : null })
   },
   ...localArtifacts.handlers,
   'mirror-shadow-ref': shadowMirror.mirrorShadowRef,
@@ -3061,10 +3166,13 @@ machineRpc.register({
   'project-book-edit': ({ itemProject, completedBook, projectMetadata }) =>
     sourceSync.runInteractive([itemProject], () =>
       editCompletedBookItem({ project: itemProject, completedBook, projectMetadata, sourceSync, linkSource: rpcLinkProjectSource })),
+  'project-source-trash': ({ project, createdAt }) => sourceSync.runInteractive([project], () =>
+    trashProjectFolder({ project, createdAt, sourceSync, unlinkSource: rpcUnlinkProjectSource })),
   'project-source-rename-directory': ({ outer: _, ...params }) => rpcRenameProjectDirectory(params),
   // Its own operation, so that a daemon without it cannot rename the checkout
   // itself instead of the directory it sits in.
   'project-source-rename-outer-directory': params => rpcRenameProjectDirectory({ ...params, destinationDir: null, outer: true }),
+  'project-document-roots': params => sourceSync.runInteractive([params.project], () => rpcFollowDocumentRoots(params)),
   'project-source-rename-name': rpcRenameProjectName,
   // Every refusal of the rename above, changing nothing. Its own operation, so
   // that a daemon without it cannot take the question for the rename.
@@ -3097,7 +3205,7 @@ function startLocalLifecycleRpc() {
         const op = String(request.op || '').trim()
         const handlers = {
           mint: rpcMint,
-          wake: params => rpcWake(params, { cause: 'local lifecycle socket (tlda agent wake on this machine)' }),
+          wake: params => rpcWake(params, { cause: 'local lifecycle socket (tlda agent wake on this machine)', local: true }),
           restart: rpcRestart,
           spawn: agentLauncher.handlers.spawn,
           'project-source-link': params => params?.project && !params?.preflightOnly
@@ -3578,9 +3686,14 @@ const HEARTBEAT_INTERVAL_MS = 60_000
 let _heartbeatTimer = null
 function startHeartbeat() {
   if (_heartbeatTimer) return
+  const loopDelay = monitorEventLoopDelay({ resolution: 50 })
+  loopDelay.enable()
   _heartbeatTimer = setInterval(() => {
     const mem = process.memoryUsage()
-    log.info(`heartbeat pid=${process.pid} rss=${(mem.rss / 1e6).toFixed(1)}MB heap=${(mem.heapUsed / 1e6).toFixed(1)}MB uptime=${Math.round(process.uptime())}s`)
+    const maxDelayMs = Math.round(loopDelay.max / 1e6)
+    const p99DelayMs = Math.round(loopDelay.percentile(99) / 1e6)
+    loopDelay.reset()
+    log.info(`heartbeat pid=${process.pid} rss=${(mem.rss / 1e6).toFixed(1)}MB heap=${(mem.heapUsed / 1e6).toFixed(1)}MB uptime=${Math.round(process.uptime())}s loopMax=${maxDelayMs}ms loopP99=${p99DelayMs}ms`)
   }, HEARTBEAT_INTERVAL_MS).unref?.() || _heartbeatTimer
 }
 

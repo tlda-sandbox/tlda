@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { boxesOnCanvas, SHOW_DIFF_DIMMED, SlotHighlight } from '../src/columns/editsHighlight'
 import { isHtmlEditsDocument } from '../src/columns/editsHtmlPlacement'
-import { draftGuardMessage, evaluateAppliedRenderReceipt, isAppliedSlot, isPendingSlot, isSimple, nextEditsSlotIndex, rankedBy, selectEditsNavSlots, splitOptions, stackRows, updatesBetween, buildSummaryFromSlots } from '../src/columns/editsSlots'
+import { draftGuardMessage, editsAndOlder, evaluateAppliedRenderReceipt, isAppliedSlot, isPendingSlot, isSimple, nextEditsSlotIndex, rankedBy, replacedBy, selectEditsNavSlots, splitOptions, stackRows, updatesBetween, buildSummaryFromSlots, withVersions } from '../src/columns/editsSlots'
 import type { PassageOption, PassageOptionsSummaryResponse, PassageSlot } from '../src/columns/types'
 import { renderChatLine } from '../src/fleet/chat-render.mjs'
 import { compareCardLiveStatusKey, latestCompareProjectInMessages, parseCompareMessage, resolveCompareCardStatus } from '../src/fleet/compare-card.mjs'
@@ -21,10 +21,26 @@ const slot = (options: PassageOption[]): PassageSlot => ({
 })
 const live = option('live', { kind: 'live', label: 'In paper now', is_live: true })
 
-test('one older version beside the paper reads as one line; a proposal or two versions open as a place', () => {
-  assert.equal(isSimple(slot([live, option('v1', { kind: 'version', label: 'submitted · 76ee625' })])), true)
-  assert.equal(isSimple(slot([live, option('p1')])), false)
-  assert.equal(isSimple(slot([live, option('v1', { kind: 'version' }), option('v2', { kind: 'version' })])), false)
+test('a place with an edit in the paper and none waiting is one line with the way back; one with an edit to look at opens', () => {
+  const previous = option('prev', { kind: 'previous', created_at: '2026-12-02' })
+  assert.equal(isSimple(slot([live, previous])), true)
+  assert.equal(isSimple(slot([live, option('p1'), previous])), false)
+  assert.equal(isSimple(slot([live, option('v1', { kind: 'version' })])), false)
+  assert.equal(replacedBy(slot([live, option('older', { kind: 'previous', created_at: '2026-12-01' }), previous]))?.option_id, 'prev', 'Put back puts back the latest')
+})
+
+test('an open place shows the edits, and folds old versions and what an edit replaced', () => {
+  const { edits, older } = editsAndOlder(slot([live, option('p1'), option('v1', { kind: 'version' }), option('a1', { kind: 'applied' }), option('prev', { kind: 'previous' })]))
+  assert.deepEqual([edits, older].map(some => some.map(o => o.option_id)), [['p1', 'a1'], ['v1', 'prev']])
+})
+
+test('old versions join the places already showing and change nothing else about them', () => {
+  const shown = slot([live, option('p1')])
+  const more = { ...slot([live, option('v1', { kind: 'version' }), option('p1', { source: 'and more of the paper' })]), anchor_source: 'now and more' }
+  const [joined] = withVersions([shown], [more])
+  assert.deepEqual(joined.options.map(o => [o.option_id, o.source, o.passage]), [['live', 'live', undefined], ['p1', 'p1', undefined], ['v1', 'v1', 'now and more']], 'a version that reaches further replaces what it reaches')
+  assert.equal(updatesBetween(shown, joined), 0, 'and is no update to an open place')
+  assert.equal(withVersions([joined], [more])[0], joined, 'and is there once')
 })
 
 test("a writer's superseded drafts stay separate from active options and drop once their text is active", () => {
@@ -110,9 +126,9 @@ test("marking a slot fades Show diff and puts it back, all in this tab only", as
   editor.shapes.set('shape:note', { id: 'shape:note', type: 'highlight', opacity: 0.5, meta: {} })
   const mark = new SlotHighlight(editor as any, 'col-1')
   const rects = [{ page: 1, x: 100, y: 200, w: 300, h: 13 }, { page: 1, x: 100, y: 220, w: 120, h: 13 }]
-  mark.show(rects, true)
+  mark.show({ rects }, true, { rects })
   const marks = [...editor.shapes.values()].filter(shape => shape.meta?.editsSlotMark === 'col-1')
-  assert.equal(marks.filter(shape => shape.type === 'highlight').length, 2, 'a band on each line')
+  assert.equal(marks.filter(shape => shape.type === 'highlight').length, 2, 'its words on each line, while it is pointed at')
   assert.equal(marks.filter(shape => shape.type === 'line').length, 1, 'one bracket for the page')
   assert.ok(marks.every(shape => shape.isLocked))
   assert.equal(editor.shapes.get('shape:diff-a').opacity, SHOW_DIFF_DIMMED)
@@ -134,7 +150,7 @@ test('marking a slot with Show diff off leaves its highlights as they are', () =
   const editor = fakeEditor()
   editor.shapes.set('shape:diff-a', { id: 'shape:diff-a', type: 'highlight', opacity: 0.5, meta: { diffTrigger: 'whole-doc:abc' } })
   const mark = new SlotHighlight(editor as any, 'col-1')
-  mark.show([{ page: 1, x: 0, y: 0, w: 10, h: 10 }], false)
+  mark.show({ rects: [{ page: 1, x: 0, y: 0, w: 10, h: 10 }] }, false)
   assert.equal(editor.shapes.get('shape:diff-a').opacity, 0.5)
   mark.clear()
 })
@@ -142,10 +158,15 @@ test('marking a slot with Show diff off leaves its highlights as they are', () =
 test('moving the mark to another slot replaces its shapes rather than adding to them', () => {
   const editor = fakeEditor()
   const mark = new SlotHighlight(editor as any, 'col-1')
-  mark.show([{ page: 1, x: 0, y: 0, w: 10, h: 10 }, { page: 1, x: 0, y: 20, w: 10, h: 10 }, { page: 2, x: 0, y: 1200, w: 10, h: 10 }], false)
-  assert.equal(editor.shapes.size, 5)
-  mark.show([{ page: 1, x: 50, y: 500, w: 10, h: 10 }], false)
-  assert.equal(editor.shapes.size, 2)
+  const rects = [{ page: 1, x: 0, y: 0, w: 10, h: 10 }, { page: 1, x: 0, y: 20, w: 10, h: 10 }, { page: 2, x: 0, y: 1200, w: 10, h: 10 }]
+  mark.show({ rects }, false)
+  assert.deepEqual([...editor.shapes.values()].map(shape => shape.type), ['line', 'line'], 'a bracket on each page, and no color over the words')
+  mark.show({ rects, cut: [rects[1]] }, false, { rects, cut: [rects[1]] })
+  assert.equal(editor.shapes.size, 3, 'pointed at, the words it takes out')
+  mark.show({ rects, cut: [], spots: [rects[1]] }, false, { rects, cut: [], spots: [rects[1]] })
+  assert.deepEqual([...editor.shapes.values()].map(shape => shape.type), ['line', 'line', 'line'], 'an edit that only adds lights up nothing')
+  mark.show({ rects: [{ page: 1, x: 50, y: 500, w: 10, h: 10 }] }, false)
+  assert.equal(editor.shapes.size, 1)
   mark.clear()
   assert.equal(editor.shapes.size, 0)
 })
@@ -453,6 +474,11 @@ test('evaluateAppliedRenderReceipt keeps Saved, building distinct from Applied i
     evaluateAppliedRenderReceipt({ ...base, renderedRevision: 'rev_competing', optionsRevision: 'rev_competing', liveSource: 'Original sentence.', slotStale: true }),
     'superseded',
     'detects superseded/refused write instead of lying Applied',
+  )
+  assert.equal(
+    evaluateAppliedRenderReceipt({ ...base, renderedRevision: 'rev_before', optionsRevision: 'rev_before', madeOnRevision: 'rev_before' }),
+    'building',
+    'the edit it waited for coming on screen does not mean it was not applied',
   )
   assert.equal(
     evaluateAppliedRenderReceipt({ ...base, submittedRevision: null, liveSource: 'Tightened sentence.' }),

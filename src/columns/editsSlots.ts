@@ -10,10 +10,43 @@ export function splitOptions(slot: PassageSlot) {
   return { live, others, superseded }
 }
 
-/** A place with one other version and no competing proposal or earlier drafts reads as one line. */
+/**
+ * What an open place shows and what it folds. The edits are what the reader
+ * came for: ranked if anybody ranked them, otherwise newest first. Old versions
+ * and what an edit replaced are a line, there for whoever wants them.
+ */
+export function editsAndOlder(slot: PassageSlot) {
+  const { live, others, superseded } = splitOptions(slot)
+  const isEdit = (option: PassageOption) => option.kind === 'proposal' || option.kind === 'applied'
+  return {
+    live, edits: others.filter(isEdit), older: others.filter(option => !isEdit(option)), superseded,
+  }
+}
+
+/** The text an applied edit replaced, newest first: what Put back puts back. */
+export function replacedBy(slot: PassageSlot): PassageOption | null {
+  return splitOptions(slot).others.filter(option => option.kind === 'previous').sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))[0] ?? null
+}
+
+/**
+ * The slots with their old versions, which take longer to read, added from
+ * `full`. Nothing else of a slot changes: it is already on the screen.
+ */
+export function withVersions(slots: readonly PassageSlot[], full: readonly PassageSlot[]): PassageSlot[] {
+  const byId = new Map(full.map(slot => [slot.slot_id, slot]))
+  return slots.map(slot => {
+    const more = byId.get(slot.slot_id)
+    const held = new Set(slot.options.map(option => option.option_id))
+    const versions = more?.options.filter(option => option.kind === 'version' && !held.has(option.option_id)) ?? []
+    if (!more || !versions.length) return slot
+    return { ...slot, options: [...slot.options, ...versions.map(option => more.anchor_source === slot.anchor_source || option.passage ? option : { ...option, passage: more.anchor_source })] }
+  })
+}
+
+/** A place with nothing left to choose, an edit already in the paper, reads as one line with the way back. */
 export function isSimple(slot: PassageSlot) {
-  const { others, superseded } = splitOptions(slot)
-  return others.length === 1 && others[0].kind !== 'proposal' && superseded.length === 0
+  const { edits, superseded } = editsAndOlder(slot)
+  return edits.length === 0 && superseded.length === 0 && !!replacedBy(slot)
 }
 
 /** True when this slot has at least one undecided writer proposal waiting on the reader. */
@@ -101,8 +134,10 @@ export const rankNotes = (option: PassageOption) => option.rankings.filter(vote 
 /** How many things differ between what an open place shows and what has since arrived for it: 0 when nothing does. */
 export function updatesBetween(shown: PassageSlot, latest: PassageSlot | undefined) {
   if (!latest) return 1
-  if (JSON.stringify(shown) === JSON.stringify(latest)) return 0
-  const was = new Set(shown.options.map(option => option.option_id)), now = new Set(latest.options.map(option => option.option_id))
+  // Old versions come later than the rest, to their own folded line.
+  const own = (slot: PassageSlot) => slot.options.filter(option => option.kind !== 'version')
+  if (JSON.stringify({ ...shown, options: own(shown), ordered_option_ids: null }) === JSON.stringify({ ...latest, options: own(latest), ordered_option_ids: null })) return 0
+  const was = new Set(own(shown).map(option => option.option_id)), now = new Set(own(latest).map(option => option.option_id))
   const added = [...now].filter(id => !was.has(id)).length, removed = [...was].filter(id => !now.has(id)).length
   return Math.max(1, added + removed)
 }
@@ -186,6 +221,8 @@ export function evaluateAppliedRenderReceipt(params: {
   submittedRevision: string | null
   renderedRevision: string | null
   renderedRevisionAtApply: string | null
+  /** The version the edit was put on, which can come on screen after it was sent. */
+  madeOnRevision?: string | null
   optionsRevision: string | null
   appliedSource: string
   liveSource: string
@@ -216,7 +253,7 @@ export function evaluateAppliedRenderReceipt(params: {
 
   // A different revision rendered after we applied (either a successor build
   // that includes our edit, or a competing edit that superseded ours).
-  if (params.renderedRevision && params.renderedRevision !== params.renderedRevisionAtApply) {
+  if (params.renderedRevision && params.renderedRevision !== params.renderedRevisionAtApply && params.renderedRevision !== params.madeOnRevision) {
     if (params.optionsRevision !== params.renderedRevision) return 'building'
     if (!params.slotStale && textMatches) return 'rendered'
     return 'superseded'

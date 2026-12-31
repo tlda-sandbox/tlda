@@ -6,13 +6,18 @@ import { editedPassage } from './editedPassage'
 import { onReloadSignal } from './useYjsSync'
 import { optionalJson } from './optionalJson'
 import { documentBase } from './pageSource'
-export { lookupLineEntry } from './lookupLine'
+import { collectTexLookupDocumentFiles, filesShareTexDocument, lookupLineEntry } from './lookupLine'
+export { collectTexLookupDocumentFiles, filesShareTexDocument, lookupLineEntry }
 
 export interface LookupEntry {
   page: number
   x: number
   y: number
   content: string
+  /** Placed by words of another source line, printed before it. */
+  borrowed?: boolean
+  /** Placed on some line of the paragraph before it, and on another after an edit. */
+  loose?: boolean
 }
 
 export interface LookupData {
@@ -21,6 +26,7 @@ export interface LookupData {
     generated: string
     totalLines: number
     inputFiles?: string[]
+    documentFileGroups?: string[][]
     appendixLine?: { line: number; file?: string }
   }
   lines: Record<string, LookupEntry>
@@ -46,6 +52,16 @@ export function setTexLayout(projectName: string, layout: TexLayout) {
   lookupCache.delete(projectName)
 }
 
+/** How many pages come before a document's own, or null when it isn't in the page column. */
+export function texPageOffset(projectName: string, texBase: string): number | null {
+  let offset = 0
+  for (const target of texLayouts.get(projectName) ?? []) {
+    if (target.texBase === texBase) return offset
+    offset += target.pages
+  }
+  return null
+}
+
 /**
  * Every TeX document's own lookup, merged on the canvas's global page numbering.
  *
@@ -61,9 +77,12 @@ export function mergeTexLookups(parts: Array<{ lookup: LookupData | null; pageOf
   if (!present.length) return null
   const lines: Record<string, LookupEntry> = {}
   const inputFiles = new Set<string>()
+  const documentFileGroups: string[][] = []
   let totalLines = 0
   for (const { lookup, pageOffset } of present) {
     const own = String(lookup!.meta?.texFile || '').replace(/^\.\//, '')
+    const docGroup = collectTexLookupDocumentFiles(lookup!)
+    if (docGroup.length) documentFileGroups.push(docGroup)
     if (own) inputFiles.add(own)
     for (const file of lookup!.meta?.inputFiles || []) inputFiles.add(String(file).replace(/^\.\//, ''))
     totalLines += Number(lookup!.meta?.totalLines) || 0
@@ -75,7 +94,7 @@ export function mergeTexLookups(parts: Array<{ lookup: LookupData | null; pageOf
   }
   const first = present[0].lookup!
   return {
-    meta: { ...first.meta, inputFiles: [...inputFiles], totalLines },
+    meta: { ...first.meta, inputFiles: [...inputFiles], documentFileGroups, totalLines },
     lines,
   }
 }
@@ -143,6 +162,9 @@ export async function getSourceAnchorStatic(
     const line = colonIdx >= 0 ? parseInt(key.slice(colonIdx + 1)) : parseInt(key)
     candidates.push({ line, file, entry, pageOffset })
   }
+  // A mark tied to a line placed by other words jumps when they are edited.
+  const steady = candidates.filter(({ entry }) => !entry.borrowed && !entry.loose)
+  if (steady.length) candidates.splice(0, candidates.length, ...steady)
 
   if (candidates.length === 0) return null
 

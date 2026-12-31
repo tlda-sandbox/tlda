@@ -18,3 +18,13 @@ test('compiled destinations survive nested titles and counter aliases', () => {
   ])
   assert.equal(labels[0].title, String.raw`A \emph{nested} title`)
 })
+
+test('numbers a class writes in braces read as they print, and destinations keep theirs', () => {
+  const labels = parseAuxLabels(String.raw`
+\newlabel{eq:first}{{{10}}{4}{}{equation.{0}.{2}.{10}}{}}
+\newlabel{sec:beds}{{D.{3}.{4}}{14}{Beds}{subsubsection.Alph4.{3}.{4}}{}}
+`)
+  assert.deepEqual(labels.map(l => [l.number, l.page, l.anchor]), [
+    ['10', 4, 'equation.{0}.{2}.{10}'], ['D.3.4', 14, 'subsubsection.Alph4.{3}.{4}'],
+  ])
+})

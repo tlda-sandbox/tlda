@@ -19,6 +19,13 @@ export function updateReferenceDocviews(editor: Editor, reference: DocviewRefere
   return updateOwnedReferenceDocviews(editor, reference, isMyFleetShape)
 }
 
+/** Whether a viewer of ours has at least half of itself on screen, across and down, to show a reference in. */
+export function referenceViewerOnScreen() {
+  const half = (start: number, end: number, screen: number) => Math.min(end, screen) - Math.max(start, 0) >= (end - start) / 2
+  return [...document.querySelectorAll('.fleet-hud-wrap .fleet-docview')].map(viewer => viewer.getBoundingClientRect())
+    .some(({ left, right, top, bottom }) => right > left && half(left, right, window.innerWidth) && half(top, bottom, window.innerHeight))
+}
+
 /**
  * Take the reader to a place in a paper, a third of the way down the screen,
  * for a reference with no viewer to show it in. The page keeps its place across

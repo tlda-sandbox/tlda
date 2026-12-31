@@ -329,9 +329,10 @@ export class FleetSearchClient {
       const entry = {
         ts: new Date().toISOString(), kind: 'fleet-search-request', method: waiter.method,
         ms: Math.round(elapsedMs), queuedMs: Math.round(waiter.startedAt - waiter.queuedAt), runMs: Math.round(now - waiter.startedAt),
+        ...message.totals,
         worker: waiter.workerIndex ?? null, waitedBehind: waiter.waitedBehind || null, context: waiter.context || null,
       }
-      console.warn(`[fleet-search-request] ${elapsedMs.toFixed(1)}ms queued ${entry.queuedMs}ms ran ${entry.runMs}ms on worker ${entry.worker}`
+      console.warn(`[fleet-search-request] ${elapsedMs.toFixed(1)}ms queued ${entry.queuedMs}ms ran ${entry.runMs}ms${message.totals ? ` (${message.totals.statements} statements, ${message.totals.sqlMs}ms)` : ''} on worker ${entry.worker}`
         + `${entry.waitedBehind ? ` behind: ${entry.waitedBehind}` : ''} ${JSON.stringify(waiter.context || {})}`)
       appendSlowQueryLine(entry, 'fleet-search-request')
     }

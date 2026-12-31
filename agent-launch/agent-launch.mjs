@@ -755,7 +755,7 @@ export function createAgentLauncher({
     handlers: {
       spawn,
       wake,
-      'spawn-availability': (params = {}) => probeSpawnAvailability({ cwd: params?.cwd || null, usage: params?.usage === true }),
+      'spawn-availability': (params = {}) => probeSpawnAvailability({ cwd: params?.cwd || null, usage: params?.usage === true, forPerson: params?.for || null }),
     },
     probeSpawnStartupFailure,
   }

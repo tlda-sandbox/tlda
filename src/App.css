@@ -192,78 +192,6 @@ html[data-theme="dark"] .LoadingScreen {
   height: 100%;
 }
 
-.index-settings-btn {
-  position: fixed;
-  top: 14px;
-  right: 16px;
-  z-index: 900;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 1px solid rgba(15, 23, 42, 0.1);
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.72);
-  color: rgba(15, 23, 42, 0.62);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  cursor: pointer;
-  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
-}
-
-.index-settings-btn:hover,
-.index-settings-btn.is-open {
-  color: rgba(15, 23, 42, 0.92);
-  background: rgba(255, 255, 255, 0.94);
-  border-color: rgba(15, 23, 42, 0.22);
-}
-
-/* The settings drawer IS the workspace's settings panel (.doc-panel
-   .doc-panel-open, DocumentPanel.css): same surface, type and contrast. Only
-   where it sits differs: under the index's settings button. */
-.doc-panel.index-settings-drawer {
-  top: 52px;
-  right: 16px;
-  bottom: 16px;
-  width: min(300px, calc(100vw - 32px));
-  max-height: none;
-  z-index: 900;
-  border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
-  user-select: auto;
-  -webkit-user-select: auto;
-}
-
-/* The workspace panel's right-edge hover strip has no job here. */
-.doc-panel.index-settings-drawer::after {
-  display: none;
-}
-
-.index-settings-drawer .prefs-tab {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.tl-theme__dark .index-settings-btn {
-  border-color: rgba(255, 255, 255, 0.12);
-  background: rgba(24, 24, 32, 0.72);
-  color: rgba(255, 255, 255, 0.65);
-}
-
-.tl-theme__dark .index-settings-btn:hover,
-.tl-theme__dark .index-settings-btn.is-open {
-  color: rgba(255, 255, 255, 0.95);
-  background: rgba(28, 28, 38, 0.94);
-  border-color: rgba(255, 255, 255, 0.24);
-}
-
-.tl-theme__dark .doc-panel.index-settings-drawer {
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-}
-
 /* Every standalone chat panel is a positioning context: tldraw's HTMLContainer
    inside it is `position: absolute`, and against a static parent it resolves
    against the page — which put the index chat at viewport x=0 while its box sat
@@ -1464,6 +1392,15 @@ html[data-theme="dark"] .identity-auto-notice {
 }
 .doc-card:hover .doc-card-ctl {
   opacity: 0.8;
+}
+/* By touch, a tap on the card shows them (tapShowsControls.ts). */
+.doc-card[data-tapped] .doc-card-ctl {
+  opacity: 0.8;
+}
+@media (pointer: coarse) {
+  .doc-card .doc-card-ctl::after { content: ""; position: absolute; inset: -12px -1px -14px -10px; }
+  .doc-card .doc-card-fold::after { inset: -12px -14px -14px -12px; }
+  .doc-card .doc-card-close::after { inset: -12px -12px -14px -2px; }
 }
 .doc-card .doc-card-fold {
   left: 2px;

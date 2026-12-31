@@ -8,7 +8,7 @@ import test from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
-test('real stdio MCP advertises output and saves ref response bytes', { timeout: 20000 }, async t => {
+test('real stdio MCP lists tools before loading renderers, saves ref bytes and starts rehearsal on demand', { timeout: 60000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'output-wire-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const source = await readFile(new URL('../README.md', import.meta.url), 'utf8')
@@ -16,7 +16,7 @@ test('real stdio MCP advertises output and saves ref response bytes', { timeout:
     if (req.url === '/api/projects/output-wire/source/README.md') return res.end(source)
     if (req.url === '/api/projects/output-wire') {
       res.setHeader('content-type', 'application/json')
-      return res.end(JSON.stringify({ mainFile: 'README.md', pages: 1, buildStatus: 'ready' }))
+      return res.end(JSON.stringify({ documentRoots: [{ path: 'README.md', format: 'markdown' }], pages: 1, buildStatus: 'ready' }))
     }
     res.statusCode = 404; res.end('Not found')
   })
@@ -25,8 +25,22 @@ test('real stdio MCP advertises output and saves ref response bytes', { timeout:
   const url = `http://127.0.0.1:${backend.address().port}`
   await writeFile(join(dir, 'daemon.yaml'), `environments:\n  default: output-wire\n  values:\n    output-wire:\n      database: ${url}\n      store: ${url}\n      licenseKey: ""\n`)
   await writeFile(join(dir, 'server.yaml'), JSON.stringify({ tokenGating: true, tokensFromEnvironmentOnly: true }))
+  // Trace real module loads instead of asserting a machine-specific memory limit.
+  const trace = join(dir, 'imports.log')
+  const recorder = join(dir, 'record.mjs')
+  await writeFile(recorder, `import { registerHooks } from 'node:module'
+import { appendFileSync } from 'node:fs'
+registerHooks({ resolve(name, context, next) {
+  if (['jsdom', 'fontkit'].includes(name) || name.endsWith('/document-reader.mjs') || name.endsWith('/deck-rehearsal.mjs')) {
+    appendFileSync(${JSON.stringify(trace)}, name + '\\n')
+  }
+  return next(name, context)
+} })
+`)
+  await writeFile(trace, '')
+  const imports = () => readFile(trace, 'utf8')
   const transport = new StdioClientTransport({ command: process.execPath,
-    args: [new URL('./index.mjs', import.meta.url).pathname], stderr: 'pipe',
+    args: ['--import', recorder, new URL('./index.mjs', import.meta.url).pathname], stderr: 'pipe',
     env: { ...process.env, TLDA_CONFIG_DIR: dir, TLDA_ENV: 'output-wire', FLEET_ID: '', FLEET_HARNESS: 'claude', TLDA_TOKEN_AGENT: 'output-wire-token' },
   })
   let stderr = ''
@@ -35,12 +49,15 @@ test('real stdio MCP advertises output and saves ref response bytes', { timeout:
   t.after(() => client.close())
   try { await client.connect(transport) } catch (error) { throw new Error(`${error.message}\n${stderr}`) }
   const catalog = await client.listTools()
+  assert.equal(await imports(), '', 'listing tools should not load renderers')
   for (const tool of catalog.tools) assert.equal(tool.inputSchema.properties.output.type, 'string', tool.name)
   t.diagnostic(`Shared output catalog: ${catalog.tools.map(tool => tool.name).join(', ')}`)
   const call = output => client.callTool({ name: 'ref', arguments: { project: 'output-wire', ...(output ? { output } : {}) } })
   const context = await call()
   assert.ok(!context.isError, JSON.stringify(context))
   assert.match(context.content[0].text, /tlda/i)
+  assert.match(await imports(), /document-reader\.mjs/)
+  assert.doesNotMatch(await imports(), /deck-rehearsal|jsdom|fontkit/)
   const destination = join(dir, 'readme.md')
   const saved = await call(destination)
   assert.equal(saved.content[0].text, destination)
@@ -50,4 +67,8 @@ test('real stdio MCP advertises output and saves ref response bytes', { timeout:
   assert.equal(failed.isError, true)
   assert.ok(failed.content[0].text.includes(missing))
   assert.match(failed.content[0].text, /ENOENT/)
+  const status = await client.callTool({ name: 'rehearse', arguments: { action: 'status', rehearsalId: 'not-started' } })
+  assert.match(status.content[0].text, /no rehearsal "not-started"/)
+  assert.match(await imports(), /deck-rehearsal\.mjs/)
+  assert.match(await imports(), /jsdom/)
 })

@@ -6,6 +6,7 @@ import { Router } from 'express'
 import { findPassage, passageSpan, placeInVersions, printedNames } from '../../shared/compare-text.mjs'
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
 import { versionsOfTags } from '../lib/checkout-tags.mjs'
+import { sectionAround } from '../lib/passage-section.mjs'
 import { presentSlot, problem, readSlots, recordRanking, registerOption, requireSlot, saveSlots, summarizeSlot } from '../lib/passage-options-store.mjs'
 import { outputDir, readRequestProject, serializeProjectStoreOperation, sourceLifecycleStore, validateSourceFilePath } from '../lib/project-store.mjs'
 import { historicalRenderInput } from '../lib/shadow-repo.mjs'
@@ -201,7 +202,7 @@ async function list(req, res) {
       const versions = text ? await readVersions(name, file, refs) : []
       const target = (targets.find(t => t.mainFile === file) || (targets.length === 1 && targets[0]))?.texBase
       for (const slot of selected.filter(s => s.file === file)) {
-        result.push({ target, ...presentSlot(slot, { text, revision, versions, names, includeSuperseded: req.query.includeSuperseded === '1' }) })
+        result.push({ target, ...presentSlot(slot, { text, revision, versions, names, includeSuperseded: req.query.includeSuperseded === '1', type: req.query.type === '1' }) })
       }
     }
   }
@@ -256,9 +257,31 @@ async function critique(req, res) {
   const send = req.app.locals.sendPassageCritique
   if (!send) throw problem(503, 'Fleet chat is unavailable for ' + name)
   const result = await send({ from, to: target, metadata,
-    message: 'None of these (' + name + ', ' + slot.file + ', line ' + line + ', ' + slot.slot_id + '): ' + message.trim() })
+    message: (slot.options.filter(o => o.kind === 'proposal' && !o.superseded_by).length > 1 ? 'None of these (' : 'What’s wrong with this edit (') + name + ', ' + slot.file + ', line ' + line + ', ' + slot.slot_id + '): ' + message.trim() })
   if (!result?.event_ids?.length) throw problem(502, result?.error || 'Fleet did not confirm a critique for ' + target)
   res.json({ ok: true, event_ids: result.event_ids })
+}
+
+/**
+ * POST /passage-section { file, line, shown: [text, …], slot_id?, option_id? }
+ * — the rest of the section around a passage somebody was shown in chat, as
+ * `{ before, after, macros }`. It is read from the version the change was made
+ * against, or else from the paper as it is, and is 404 when neither has it.
+ */
+async function section(req, res) {
+  const { file, line, shown, slot_id, option_id } = req.body ?? {}
+  if (typeof file !== 'string' || !Array.isArray(shown) || !shown.length || shown.length > 4 || shown.some(text => typeof text !== 'string')) throw problem(400, 'Required: file, and shown, the passage as it was shown')
+  const { name, project, git, revision, slots } = await snapshot(req)
+  const slot = slots.find(slot => slot.slot_id === slot_id && slot.file === file)
+  const option = slot?.options.find(option => option.option_id === option_id) ?? slot?.options[0]
+  const texts = await Promise.all([...new Set([option?.base_revision, revision].filter(Boolean))].map(async at => {
+    try { return (await git.readRevisionFiles(at, [file])).get(file)?.toString('utf8') } catch { return null }
+  }))
+  const { names, macros } = await buildNames(name, project, [])
+  const around = sectionAround(texts, shown, { file, line: Number(line) || 1, names })
+  if (!around) throw problem(404, 'That passage is not in ' + file + ' as it is, nor as it was when the change was made')
+  res.set('Cache-Control', 'no-store')
+  res.json({ ...around, macros })
 }
 
 export function passageOptionsRouter({ requireRead, requireOperatorWrite }) {
@@ -272,6 +295,7 @@ export function passageOptionsRouter({ requireRead, requireOperatorWrite }) {
   }
   router.get(root, requireRead, handle(list))
   router.post(root, requireOperatorWrite, handle(register, true))
+  router.post('/:name/passage-section', requireRead, handle(section))
   router.post(root + '/:slotId/rank', requireOperatorWrite, handle(rank, true))
   router.post(root + '/:slotId/critique', requireOperatorWrite, handle(critique))
   return router

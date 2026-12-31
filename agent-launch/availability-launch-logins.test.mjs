@@ -12,6 +12,8 @@ import test from 'node:test'
 const home = mkdtempSync(join(tmpdir(), 'availability-logins-home-'))
 process.env.HOME = home
 const { probeSpawnAvailability } = await import('./availability.mjs')
+const { withDaemonModelAliases } = await import('./permission-ledger.mjs')
+const { collectSeatUsage } = await import('./provider-usage.mjs')
 test.after(() => rmSync(home, { recursive: true, force: true }))
 
 const binaries = { claude: '/bin/claude', codex: '/bin/codex', goose: null, muse: null, agy: null }
@@ -93,4 +95,48 @@ test('the declared default Claude account is named beside the accounts', async t
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const result = await probeSpawnAvailability({ env: {}, deps: { config, run } })
   assert.equal(result.harnesses.claude.defaultAccount, 'max')
+})
+
+test('each Claude model names the account a mint of it would use, with that account\'s usage for it', async t => {
+  const { root, config } = lane()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { max, team } = config.accounts.claude.values
+  mkdirSync(join(team.configRoot, 'app', 'claude'), { recursive: true })
+  writeFileSync(max.token, 'token-max')
+  writeFileSync(team.token, 'token-team')
+  const at = hours => new Date(Date.now() + hours * 3_600_000).toISOString()
+  const fetchFn = async (_url, { headers }) => {
+    const isTeam = headers.Authorization.endsWith('-team')
+    return { ok: true, status: 200, text: async () => JSON.stringify({
+      seven_day: { utilization: 30, resets_at: at(isTeam ? 20 : 90) },
+      limits: [{ kind: 'weekly_scoped', percent: isTeam ? 100 : 5, resets_at: at(isTeam ? 20 : 90), scope: { model: { display_name: 'Fable' } } }],
+    }) }
+  }
+  const models = { default: 'opus', values: Object.fromEntries([['opus', 'claude-opus-5-5'], ['fable', 'claude-fable-5-2']]
+    .map(([alias, id]) => [alias, { id, harness: { kind: 'claude', required: [], preferences: [], controls: true }, group: 'claude', level: 1, description: alias, options: {} }])) }
+  const deps = { config: { ...config, ...withDaemonModelAliases({}, { ...config, models }) }, run, usageCache: collect => collect(),
+    collectSeatUsage: request => collectSeatUsage({ ...request, installed: { claude: true }, deps: { run, fetchFn } }) }
+  const { harnesses } = await probeSpawnAvailability({ env: {}, usage: true, deps })
+  const rows = Object.fromEntries(harnesses.claude.models.map(m => [m.alias, m]))
+  assert.deepEqual([rows.opus.account, rows.opus.usage.account, rows.opus.usage.status], ['team', 'team', 'ok'])
+  assert.deepEqual([rows.fable.account, rows.fable.usage.account], ['max', 'max'])
+  assert.deepEqual(rows.fable.usage.windows.map(w => w.name), ['weekly', 'weekly fable'])
+})
+
+test('a person with an account is offered it first and by default; anyone else sees it last, with whose it is', async t => {
+  const { root, config } = lane()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { max, team } = config.accounts.claude.values
+  const claude = { default: 'max', values: { theirs: { configRoot: join(root, 'theirs'), token: join(root, 'tokens', 'theirs') }, max, team }, people: { 'fleet:person': 'theirs' } }
+  const model = (id, kind) => ({ id, harness: { kind, required: [], preferences: [], controls: true }, group: kind, level: 1, description: id, options: {} })
+  const models = { default: 'gpt', values: { gpt: model('gpt-6', 'codex'), opus: model('claude-opus-5-5', 'claude') } }
+  const full = { ...config, ...withDaemonModelAliases({}, { ...config, accounts: { claude }, models }) }
+  const probe = async forPerson => {
+    const reply = await probeSpawnAvailability({ env: {}, forPerson, usage: true, deps: { config: full, run, usageCache: async () => [] } })
+    const { accounts, defaultAccount, models } = reply.harnesses.claude
+    return [accounts.map(a => a.name), defaultAccount, reply.default?.alias, models[0].account]
+  }
+  assert.deepEqual(await probe('fleet:person'), [['theirs', 'max', 'team'], 'theirs', 'opus', 'theirs'])
+  assert.deepEqual(await probe('fleet:owner'), [['max', 'team', 'theirs'], 'max', 'gpt', 'max'])
+  assert.deepEqual(await probe(null), [['max', 'team', 'theirs'], 'max', 'gpt', 'max'])
 })

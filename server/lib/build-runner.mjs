@@ -89,6 +89,7 @@ import { orientationWarnings } from './orientation-warnings.mjs'
 import { sourceLabelNames, sourceLabelTypes, labelIndexType } from '../../shared/tex-label-types.mjs'
 import { collectReadingBlocks, currentReadingIndex, leanReadingWarnings, leanReadingRefusalWarnings } from './lean-reading.mjs'
 import { writePaperLean } from './paper-lean.mjs'
+import { isTexDocument } from '../../shared/tex-deps.mjs'
 import { dviPaperSize } from './paper-size.mjs'
 import { parseAuxCrefTypes, parseAuxLabels, sourceCrefNames } from '../../shared/tex-aux-labels.mjs'
 
@@ -1772,9 +1773,23 @@ function detectXrSiblings(srcDir, mainFile, tree) {
 export function texRenderRoots(project, srcDir, tree) {
   // The declared TeX roots in their order -- not the last build's targets.
   const mainFile = defaultTexTarget({ ...project, targets: null })?.mainFile || 'main.tex'
-  return latexDocumentRootPaths(project.documentRoots, {
+  const roots = latexDocumentRootPaths(project.documentRoots, {
     mainFile, xrSiblings: detectXrSiblings(srcDir, mainFile, tree),
   })
+  // One listed file that cannot be a document -- a part of the paper, or one
+  // whose file was deleted -- must not stop the others. The first is the paper
+  // itself: with its file gone, the build fails and names it.
+  const present = root => tree ? tree.file(root) : existsSync(join(srcDir, root))
+  const documents = roots.filter((root, index) => present(root) ? isTexDocument(root, srcDir, tree) : index === 0)
+  return documents.length ? documents : roots
+}
+
+// The declared TeX roots left out of the render, for the document to say so.
+function listedWithoutPages(project, mainFiles, srcDir) {
+  return latexDocumentRootPaths(project.documentRoots).filter(root => !mainFiles.includes(root)).map(root => ({
+    message: `${root} is listed as a document but ${existsSync(join(srcDir, root)) ? 'has no \\documentclass' : 'its file is not here'}, so it has no pages. To take it off the list: tlda project remove-document ${root}`,
+    file: root,
+  }))
 }
 
 // Topologically sort mainFiles so xr-dependents come AFTER their targets.
@@ -2068,6 +2083,17 @@ export function appBuildWarnings(warnings) {
   return (warnings || []).filter(w => /(?:^|: )WARN: /.test(String(w?.message ?? ''))).slice(0, 5)
 }
 
+// References and citations the build could not resolve. They print as question
+// marks and TeX still exits clean, so the writer hears of them on the card.
+export function unresolvedReferences(warnings) {
+  const found = new Set()
+  for (const warning of warnings || []) {
+    const match = /(Reference|Citation) [`'"]([^'"`]+)['"`].*undefined/s.exec(String(warning?.message ?? ''))
+    if (match) found.add(`${match[1].toLowerCase()} ${match[2]}`)
+  }
+  return [...found]
+}
+
 export async function finalizeBuildVersion({
   name,
   ctx = { addLog: (message) => console.log(`[build:${name}] ${message}`) },
@@ -2272,6 +2298,7 @@ export async function finalizeBuildVersion({
       // reads build.log itself. Reading only the snapshot left every deck card
       // without its WARN lines on testing (2026-11-16, submission 87571).
       warnings: appBuildWarnings(recorded.warnings),
+      unresolved: unresolvedReferences(recorded.warnings),
     }
     _reporter.emitGlobalEvent('build-card', card)
   } catch (cardErr) {
@@ -2659,7 +2686,7 @@ async function _runBuildInner(name, { sourceRevision = null, readingInput = null
     const { errors: buildErrSnapshot, warnings: extractedWarnings } = await extractBuildErrors(name)
     // A Lean block whose bare label two TeX targets define attaches to
     // neither; the document says which block and how to choose.
-    const buildWarnSnapshot = [...(extractedWarnings || []), ...leanReadingRefusalWarnings(readingRefusals)]
+    const buildWarnSnapshot = [...(extractedWarnings || []), ...leanReadingRefusalWarnings(readingRefusals), ...listedWithoutPages(project, mainFiles, srcDir)]
 
     // Total pages across all targets — what the viewer reports as project.pages.
     const expectedPages = totalPages

@@ -24,41 +24,14 @@ export function remoteEditsStayOutOfHistory(isApplyingRemoteEdit: () => boolean)
 }
 
 /**
- * Cmd-Z / Cmd-Y in a Vim editor run Vim's own undo and redo, which only work in
- * normal mode. Leave insert mode, run it, and re-enter insert mode if the
- * person was typing, so undo does not silently turn their next keystrokes into
- * normal-mode commands.
- *
- * Leaving insert mode moves the cursor one character left, and nothing moves it
- * back when there was nothing to undo. With a `selection` guard, a call that
- * left the document unchanged puts the selection back as it was.
+ * Cmd-Z / Cmd-Y in a Vim editor's normal or visual mode run Vim's own undo and
+ * redo. In insert mode they are the editor's plain undo and redo: leaving the
+ * mode for `u` and coming back with `i` put the cursor before the last
+ * character of the line, so what was typed next landed inside the text.
  */
-export type EditorSelectionGuard<T> = {
-  capture: () => T
-  documentChanged: (before: T) => boolean
-  restore: (before: T) => void
-}
-
-export function vimUndoRedoKeepingMode<T = never>(
-  handleKey: (key: string) => unknown,
-  wasInsertMode: boolean,
-  redoRequested: boolean,
-  selection?: EditorSelectionGuard<T>,
-): void {
-  const before = selection?.capture()
+export function vimUndoRedo(handleKey: (key: string) => unknown, redoRequested: boolean): void {
   handleKey('<Esc>')
   handleKey(redoRequested ? '<C-r>' : 'u')
-  if (wasInsertMode) handleKey('i')
-  if (selection && !selection.documentChanged(before as T)) selection.restore(before as T)
-}
-
-/** The guard for a CodeMirror view: the document and selection before the call. */
-export function viewSelectionGuard(view: Pick<EditorView, 'state' | 'dispatch'>): EditorSelectionGuard<EditorState> {
-  return {
-    capture: () => view.state,
-    documentChanged: (before) => !view.state.doc.eq(before.doc),
-    restore: (before) => view.dispatch({ selection: before.selection }),
-  }
 }
 
 /**

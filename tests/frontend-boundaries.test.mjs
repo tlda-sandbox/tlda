@@ -67,8 +67,8 @@ test('route controls retain the independent course, transport and app-route pred
 
 test('TOC requests and identity settings retain their panel lifetimes', () => {
   const panel = read('src/DocumentPanel.tsx')
-  assert.match(panel, /tab === 'document' && documentTab\(query\)/)
-  assert.match(panel, /tab === 'prefs' && prefsTab\(query\)/)
+  assert.match(panel, /tab === 'document' && !reset && documentTab\(query\)/)
+  assert.match(panel, /tab === 'prefs' && prefsTab\?\.\(query\)/)
   const prefs = read('src/panels/PrefsTab.tsx')
   assert.match(prefs, /\{open && \(/)
   assert.match(prefs, /<IdentitySectionBody[^>]+identityContent=\{identityContent\}[^>]+accountAdditions=\{accountAdditions\}/)
@@ -85,7 +85,7 @@ test('editor slots preserve document remounts and marking states', () => {
   const editor = read('src/SvgDocument.tsx')
   assert.match(editor, /InFrontOfTheCanvas: \(\) => chrome/)
   assert.match(editor, /<CanvasControlsSlot \/>/)
-  assert.match(editor, /\[document, projectName\]/)
+  assert.match(editor, /\[document, projectName, ToolbarAccessory\]/)
   assert.match(editor, /CanvasControlsContext.Provider value=\{controls.canvas\}/)
   assert.match(editor, /document.format === 'slides' \|\| routedAppPage\?\.meta\?\.spatialWorldDocument/)
   const adapter = read('src/ApplicationDocumentEditor.tsx')

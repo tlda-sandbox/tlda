@@ -88,8 +88,11 @@ export interface PassageOption {
   /** The source as a person reads it (`readable` in shared/compare-text.mjs). */
   readable: string
   is_live: boolean
+  created_at?: string | null
   superseded_by?: string | null
   rankings: OptionRanking[]
+  /** Set when this replaces more of the paper than its slot's `anchor_source`: an old version can reach further than the edits do. */
+  passage?: string
 }
 
 /** One place in the paper with more than one version, its options in ranked order. */
@@ -165,8 +168,9 @@ export interface PrintedBox { page: number; x: number; y: number; w: number; h: 
 /**
  * Where a slot's span is printed. Pages are numbered within `target`. With
  * `approximate`, its words weren't found (a formula, say): the place is its
- * source line's and there are no boxes.
+ * source line's and there are no boxes. `cut` is what the place's first edit
+ * takes out, and `spots` where it adds words when it takes out none.
  */
 export type SlotPlacement =
-  | { target: string; page: number; anchorY: number; boxes: PrintedBox[]; approximate?: string; error?: undefined }
+  | { target: string; page: number; anchorY: number; boxes: PrintedBox[]; cut?: PrintedBox[]; spots?: PrintedBox[]; approximate?: string; error?: undefined }
   | { error: string }

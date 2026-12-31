@@ -29,7 +29,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { taskStateDigest } from '../../shared/task-state-digest.mjs';
 import { isAgyCloudSessionId, matchesAgyLaunchRoute } from '../../shared/cloud-session-identity.mjs';
 import { firingOfTimer, timerFiringNoticeId } from '../../shared/timer-firing.mjs';
-import { isActualFleetActivity, isUsageLimitRefusal } from './fleet-event-activity.mjs';
+import { isActualFleetActivity, isUsageLimitRefusal } from '../../shared/fleet-event-activity.mjs';
 import { chatCounterpartsForCandidates, agentActivityPage } from './fleet-panel-queries.mjs';
 
 import { createLiveStore } from '../../shared/live-store.ts';
@@ -52,10 +52,11 @@ import {
   isFleetRosterAgent,
   runtimeState,
 } from '../../shared/fleet-runtime-status.mjs';
-import { agentSpanPredicate, conjunctiveSenderSpans, conjunctiveTimeWindow, filterExcludesSessions, hasConjunctiveId, messageFilterSqlCompiler } from './message-filter-sql.mjs';
+import { agentSpanPredicate, conjunctiveRecipientSpans, conjunctiveSenderSpans, conjunctiveTimeWindow, filterExcludesSessions, hasConjunctiveId, messageFilterSqlCompiler } from './message-filter-sql.mjs';
 import { createTaskDocMaterializer } from './task-doc-materializer.mjs';
 import { CHAT_HISTORY_EVENT_TYPES, agentSpansCover, earlierBound, laterBound, resolveNameAt } from './fleet-history.mjs';
 import { appendSlowQueryLine } from './slowquery-log.mjs';
+import { fleetTableRow } from './fleet-roster-page.mjs';
 
 export { CHAT_HISTORY_EVENT_TYPES } from './fleet-history.mjs';
 
@@ -342,7 +343,7 @@ function usageLimitFromJson(json) {
   if (!json) return null
   let limit
   try { limit = JSON.parse(json) } catch { return null }
-  return isUsageLimitRefusal('activity', { tool: '_text' }, limit?.text) ? { at: limit.at, text: limit.text } : null
+  return isUsageLimitRefusal(limit?.type, { tool: '_text' }, limit?.text) ? { at: limit.at, text: limit.text } : null
 }
 
 // One agent's rows come off its index newest first and stop at LIMIT. Several
@@ -432,16 +433,25 @@ export class FleetStore {
     {
       const SLOW_MS = Number(process.env.TLDA_SLOWQUERY_MS || 25);
       const _origPrepare = this.db.prepare.bind(this.db);
+      // One call can also run hundreds of statements, each too quick for a line
+      // of its own. These totals say so on the slow call's line.
+      const totals = this.statementTotals = { count: 0, ms: 0 };
       this.db.prepare = (sql) => {
+        const prepareAt = process.hrtime.bigint();
         const stmt = _origPrepare(sql);
+        totals.ms += Number(process.hrtime.bigint() - prepareAt) / 1e6;
         for (const m of ['all', 'get']) {
           const orig = stmt[m].bind(stmt);
           stmt[m] = (...args) => {
             const t = process.hrtime.bigint();
             const r = orig(...args);
             const ms = Number(process.hrtime.bigint() - t) / 1e6;
+            totals.count++; totals.ms += ms;
             if (ms >= SLOW_MS) {
-              const flat = String(sql).replace(/\s+/g, ' ').trim().slice(0, 200);
+              // Many statements share a long column list, so the end, with its
+              // WHERE and ORDER BY, is what tells one from another.
+              const full = String(sql).replace(/\s+/g, ' ').trim();
+              const flat = full.length <= 400 ? full : `${full.slice(0, 200)} … ${full.slice(-200)}`;
               const n = Array.isArray(r) ? r.length : (r ? 1 : 0);
               const context = this._activeSearchContext || null;
               const contextText = context ? ` request=${context.requestId} caller=${context.caller || 'unknown'} surface=${context.surface || 'unknown'}` : '';
@@ -542,6 +552,13 @@ export class FleetStore {
       return results;
     });
     return tx();
+  }
+
+  /** The statements run since the last time this was asked: `{ statements, sqlMs }`. */
+  takeStatementTotals() {
+    const { count, ms } = this.statementTotals;
+    Object.assign(this.statementTotals, { count: 0, ms: 0 });
+    return { statements: count, sqlMs: Math.round(ms) };
   }
 
   _createTables() {
@@ -1592,8 +1609,16 @@ export class FleetStore {
       CREATE INDEX IF NOT EXISTS idx_agents_friendly_name ON agents(friendly_name);
       CREATE INDEX IF NOT EXISTS idx_agents_friendly_name_lower ON agents(lower(friendly_name));
       CREATE INDEX IF NOT EXISTS idx_agents_id_lower ON agents(lower(id));
+      -- Finding who holds a label, and whether a name is free, reads every
+      -- agent. This holds what they read without the rest of the row, which is
+      -- mostly metadata.
+      CREATE INDEX IF NOT EXISTS idx_agents_labels ON agents(dead, labels, friendly_name, id);
+      CREATE INDEX IF NOT EXISTS idx_agents_people ON agents(id, friendly_name) WHERE human = 1 AND dead = 0;
+      CREATE INDEX IF NOT EXISTS idx_tasks_operation_id ON tasks(json_extract(metadata, '$.client_operation_id'))
+        WHERE json_extract(metadata, '$.client_operation_id') IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_recipients_unread ON recipients(event_id) WHERE read = 0;
     `);
+    this._indexUnreadByAgent();
 
     // ---- Name provenance (name-at-time) ----
     // friendly_name rotates (lineage phases, renames, aging out). To render any
@@ -2004,11 +2029,14 @@ export class FleetStore {
       // last_active is the agent's newest word: it is limited until it acts
       // again. Only the events after last_active are read.
       `CASE WHEN agents.dead = 0 AND agents.human = 0 THEN (
-        SELECT json_object('at', e.timestamp, 'text', e.text) FROM events e INDEXED BY idx_events_from
+        SELECT json_object('at', e.timestamp, 'text', e.text, 'type', e.type) FROM events e INDEXED BY ${this._hasIndex('idx_events_from_type_ts') ? 'idx_events_from_type_ts' : 'idx_events_from'}
         WHERE e.from_id = agents.id AND e.timestamp > COALESCE(agents.last_active, '')
-          AND e.type = 'activity' AND json_extract(e.metadata, '$.tool') = '_text'
-          AND e.text LIKE '%hit your%limit%'
-        ORDER BY e.timestamp DESC LIMIT 1
+          -- Named by itself so the index can use the type and the time together.
+          AND e.type IN ('activity', 'terminal_attention')
+          AND ((e.type = 'activity' AND json_extract(e.metadata, '$.tool') = '_text' AND e.text LIKE '%hit your%limit%')
+            OR (e.type = 'terminal_attention' AND e.text LIKE 'out of credits%'))
+        -- Prefer the transcript's dated reset to the terminal's shorter warning.
+        ORDER BY e.type = 'activity' DESC, e.timestamp DESC LIMIT 1
       ) END AS usage_limit_json`,
     ].join(', ');
     const AGENT_JOIN = `FROM agents
@@ -2034,13 +2062,7 @@ export class FleetStore {
     this._getLiveAgentsByFriendlyName = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} WHERE agents.dead = 0 AND agents.friendly_name = ?`);
     this._getLiveHumanByFriendlyName = this.db.prepare('SELECT * FROM agents WHERE friendly_name = ? AND dead = 0 AND human = 1');
     this._nameTakenByOther = this.db.prepare('SELECT id FROM agents WHERE friendly_name = ? AND dead = 0 AND id != ?');
-    // findAgent's name branch. Deliberately the bare row, not AGENT_SELECT: the
-    // branch this replaced also read `SELECT *`, so keeping it identical makes
-    // removing the tie-break a pure deletion. (It means a name lookup returns no
-    // lineage_name while an id lookup does — a real inconsistency, but an
-    // existing one, and not this change's to alter.)
-    this._getLiveAgentRowByFriendlyName = this.db.prepare('SELECT * FROM agents WHERE friendly_name = ? AND dead = 0');
-    this._getLastHolderOfName = this.db.prepare(`SELECT agents.* FROM name_history JOIN agents ON agents.id = name_history.fleet_id
+    this._getLastHolderOfName = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} JOIN name_history ON agents.id = name_history.fleet_id
       WHERE lower(name_history.friendly_name) = lower(?) AND name_history.friendly_name = ? ORDER BY name_history.from_ts DESC, name_history.id DESC LIMIT 1`);
     this._getAgentDaemonRoute = this.db.prepare('SELECT agent_id, daemon_key FROM agent_daemon_routes WHERE agent_id = ?');
     // When an agent most recently ENTERED a runtime status. Walks
@@ -2066,22 +2088,22 @@ export class FleetStore {
     // subquery, then a grouped index pass); both scanned ~400k events per call
     // and pinned the event loop for seconds-to-tens-of-seconds under load.
     this._getAllAgents = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} ORDER BY agents.last_seen DESC`);
-    // Live-only roster (the agents panel never shows dead agents). Indexed by
-    // idx_agents_alive(dead, last_seen DESC) → returns ~tens of rows, not ~1300.
-    this._getAliveAgents = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} WHERE agents.dead = 0 AND COALESCE(json_extract(agents.metadata, '$.shell'), 0) != 1 ORDER BY agents.last_seen DESC`);
-    // The complement: alive rows still carrying the mint's shell flag. A mint writes
-    // metadata.shell=1 before the daemon launches, and login is the only thing that
-    // clears it — so a launch that never reaches login leaves a real, fully populated
-    // row that no roster read returns. Selected separately rather than by widening the
-    // query above, which the agents panel and the descendant walks also use.
-    this._getPendingShellAgents = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} WHERE agents.dead = 0 AND COALESCE(json_extract(agents.metadata, '$.shell'), 0) = 1 ORDER BY agents.last_seen DESC`);
+    // Every living agent, read once to fill the in-memory registry. It includes
+    // the rows still carrying the mint's shell flag: a mint writes
+    // metadata.shell=1 before the daemon launches, and login is the only thing
+    // that clears it, so a launch that never reaches login leaves a real, fully
+    // populated row. The roster leaves those out (isFleetRosterAgent);
+    // getPendingShellAgents returns them.
+    this._getAliveAgents = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} WHERE agents.dead = 0 ORDER BY agents.last_seen DESC`);
+    // SQLite prefers the general index on dead, so this one is named. A read-only
+    // store can open a file that lacks it.
+    this._liveHumans = this.db.prepare(`SELECT id, friendly_name FROM agents ${this._hasIndex('idx_agents_people') ? 'INDEXED BY idx_agents_people' : ''} WHERE human = 1 AND dead = 0`);
     // Dead discovery (tail-11): the dead table for roster routes whose filter
     // can match a dead row. Read only on that path — the live roster never
     // pays for it. Indexed the same way as the alive read.
     this._getDeadAgents = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} WHERE agents.dead = 1 ORDER BY agents.last_seen DESC`);
-    // id→friendly_name only — for labeling chat history without hydrating all
-    // ~1300 agents (parsing labels/metadata/session JSON per row).
-    this._getAgentNames = this.db.prepare(`SELECT id, friendly_name FROM agents`);
+    // id→friendly_name for the ids one page shows, as a JSON array.
+    this._getAgentNames = this.db.prepare(`SELECT id, friendly_name FROM agents WHERE id IN (SELECT value FROM json_each(?))`);
     this._getAgentDisplayNames = this.db.prepare(`
       SELECT agents.id, agents.pretty_name, agents.friendly_name,
              lineages.friendly_name AS lineage_name
@@ -2394,6 +2416,8 @@ export class FleetStore {
     if (event.from && isActualFleetActivity(event.type, metadata, event.text)) {
       this._wAwait(this._updateAgentLastActive, [ts, ts, JSON.stringify([event.from])]);
       this._noteLastActive(event.from, ts);
+    } else if (event.from && isUsageLimitRefusal(event.type, metadata, event.text)) {
+      this._syncAgentRegistry(event.from);
     }
 
     const inserted = {
@@ -2998,7 +3022,10 @@ export class FleetStore {
   _noteLastActive(id, ts) {
     for (const registry of [this._agentRegistry, this._aliveAgentRegistry]) {
       const agent = registry?.get(id);
-      if (agent && !(agent.last_active >= ts)) registry.upsert({ ...agent, last_active: ts });
+      if (agent && !(agent.last_active >= ts)) registry.upsert({
+        ...agent, last_active: ts,
+        usage_limit: agent.usage_limit?.at > ts ? agent.usage_limit : null,
+      });
     }
   }
 
@@ -3320,15 +3347,18 @@ export class FleetStore {
       }
       const rows = this.db.prepare(`
         SELECT ${this._AGENT_SELECT} ${this._AGENT_JOIN}
-        WHERE agents.dead = 0
+        WHERE +agents.dead = 0
           AND COALESCE(json_extract(agents.metadata, '$.shell'), 0) != 1
-          AND (
-            agents.id = @label
-            OR agents.friendly_name = @label
-            OR EXISTS (
-              SELECT 1
-              FROM json_each(COALESCE(agents.labels, '[]'))
-              WHERE value = @label
+          -- Each way to match reads its own index. OR-ed on one row they read
+          -- every living agent in full, and so does the planner's own choice of
+          -- the index on dead, which the unary + takes away.
+          AND agents.rowid IN (
+            SELECT rowid FROM agents WHERE id = @label
+            UNION ALL
+            SELECT rowid FROM agents WHERE friendly_name = @label
+            UNION ALL
+            SELECT rowid FROM agents WHERE dead = 0 AND EXISTS (
+              SELECT 1 FROM json_each(COALESCE(labels, '[]')) WHERE value = @label
             )
           )
         ORDER BY agents.last_seen DESC
@@ -3376,7 +3406,7 @@ export class FleetStore {
       }
       // Addressing one agent by name or id, and the registries have nothing.
       //
-      // The registries are built from _getAliveAgents, which excludes rows
+      // The roster registry excludes rows
       // still carrying the mint's shell flag — an agent whose login never completed.
       // That predicate is the ROSTER's question (is this one of the three runtime
       // states) and it is the wrong question here: "not running" is not "does not
@@ -3549,7 +3579,6 @@ export class FleetStore {
   setAgentDaemonRoute(agentId, daemonKey) {
     if (!agentId || !daemonKey) throw new Error('agent daemon route requires agentId and daemonKey');
     this._setAgentDaemonRoute.run(String(agentId), String(daemonKey));
-    this._bustAgentsCache();
     this._syncAgentRegistry(agentId);
     return this.getAgentDaemonRoute(agentId);
   }
@@ -3573,7 +3602,6 @@ export class FleetStore {
       this._setAgentDaemonRoute.run(agentId, daemonKey);
       return { agentId, daemonKey };
     }).immediate();
-    this._bustAgentsCache();
     this._syncAgentRegistry(agentId);
     return result;
   }
@@ -3595,7 +3623,6 @@ export class FleetStore {
       this.db.prepare("UPDATE agents SET metadata = json_set(metadata, '$.agy_launch.conversationId', ?) WHERE id = ?")
         .run(conversationId, agentId);
     }).immediate();
-    this._bustAgentsCache();
     this._syncAgentRegistry(agentId);
   }
 
@@ -3620,7 +3647,6 @@ export class FleetStore {
       this._syncAgentRegistry(agent.id);
       throw error;
     }
-    this._bustAgentsCache();
     this._syncAgentRegistry(agent.id);
     return this.getAgent(agent.id);
   }
@@ -3770,7 +3796,6 @@ export class FleetStore {
         WHERE id = ?`
     ).run(JSON.stringify(next), id).changes;
     if (!changed) throw new Error(`no agent row for ${id}; refusing to create one from a mode change`);
-    this._bustAgentsCache();
     this._syncAgentRegistry(id);
     return next;
   }
@@ -3958,7 +3983,6 @@ export class FleetStore {
           }
         }
       })();
-      this._bustAgentsCache();
       this._syncAgentRegistry(agent.id);
       if (insertedEvent) this._notifyEvent(insertedEvent);
     } catch (e) {
@@ -4108,7 +4132,6 @@ export class FleetStore {
       };
     })();
 
-    this._bustAgentsCache();
     this._bustSubscriptionTapCache();
     for (const id of changedAgents) this._syncAgentRegistry(id);
     for (const event of emitted) this._notifyEvent(event);
@@ -4267,7 +4290,6 @@ export class FleetStore {
       for (const { agent_id } of agents) this._rebuildLabelHistoryForAgent(agent_id);
       return { agents: agents.length };
     })();
-    this._bustAgentsCache();
     this._reloadAgentRegistry();
     return result;
   }
@@ -4434,7 +4456,6 @@ export class FleetStore {
       this._rebuildLabelHistoryForAgent(id);
       labels = JSON.parse(this._getAgent.get(id).labels || '[]');
     })();
-    this._bustAgentsCache();
     this._syncAgentRegistry(id);
     this._notifyEvent(inserted);
     return { agent: id, labels, eventId: inserted.id };
@@ -4445,6 +4466,12 @@ export class FleetStore {
   getAgentsByDaemon(machineId, envName) {
     if (!machineId || !envName) return [];
     return this.getAgentsByDaemonKey(`${machineId}:${envName}`);
+  }
+
+  // Every worker, finished ones too, that a hosted agent has reported.
+  getHostedWorkers(parentId) {
+    return this.db.prepare("SELECT * FROM agents WHERE parent_agent_id = ? AND json_extract(metadata, '$.hosted_worker') IS NOT NULL")
+      .all(parentId).map(row => this._hydrateAgent(row));
   }
 
   // Every row, live or dead, that recorded joining from this cloud session.
@@ -4566,6 +4593,19 @@ export class FleetStore {
       WHERE type = 'chat' AND metadata LIKE '%"chat_marks"%'`);
     this.db.prepare('INSERT INTO store_migrations (name, ran_at) VALUES (?, ?)').run(name, new Date().toISOString());
     console.log(`[fleet-store] ${name}: built in ${Date.now() - startedAt}ms`);
+  }
+
+  // An agent's unread mail in time order, for the page and its counts. Building
+  // it reads the whole recipients table, many seconds on a large store with no
+  // server answering, so the start says so first.
+  _indexUnreadByAgent() {
+    const name = 'idx_recipients_unread_agent_ts';
+    if (this._hasIndex(name)) return;
+    const stored = !!this.db.prepare('SELECT 1 FROM recipients LIMIT 1').get();
+    if (stored) console.log(`[fleet-store] ${name}: building once, over every stored message; the server answers when it is done`);
+    const startedAt = Date.now();
+    this.db.exec(`CREATE INDEX ${name} ON recipients(agent_id, timestamp DESC) WHERE read = 0`);
+    if (stored) console.log(`[fleet-store] ${name}: built in ${Date.now() - startedAt}ms`);
   }
 
   _backfillDefaultSubscriptions() {
@@ -4980,7 +5020,9 @@ export class FleetStore {
       // one unrepresentable — so there is nothing to disambiguate and liveness
       // never enters the question. Falls back to any row (incl. dead) only when
       // no living agent holds the name, so reanimate-by-name still resolves.
-      row = this._getLiveAgentRowByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
+      // A filter's name lookup replaces the browser's row for that id.
+      // It needs the same derived fields, including the current refusal.
+      row = this._getLiveAgentsByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
     }
     return row ? this.projectAgentDaemonRoute(this._hydrateAgent(row)) : null;
   }
@@ -4989,7 +5031,7 @@ export class FleetStore {
     if (!query) return null;
     let row = this._getAgent.get(query);
     if (!row) {
-      row = this._getLiveAgentRowByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
+      row = this._getLiveAgentsByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
     }
     return row ? this._hydrateAgent(row) : null;
   }
@@ -5002,7 +5044,10 @@ export class FleetStore {
   // not running — but they exist, they hold their friendly name, and "where is X" has
   // to be able to answer with them.
   getPendingShellAgents() {
-    return this._getPendingShellAgents.all().map(row => this.projectAgentDaemonRoute(this._hydrateAgent(row)));
+    this._ensureAgentRegistryLoaded();
+    return this._agentRegistry.all()
+      .filter(agent => !agent.dead && agent.metadata?.shell)
+      .sort((a, b) => String(b.last_seen || '').localeCompare(String(a.last_seen || '')));
   }
 
   getAgentDisplayNames() {
@@ -5047,29 +5092,10 @@ export class FleetStore {
     };
   }
 
-  // Plain { id: friendly_name } map for labeling subscription history. The hot
-  // subscription path only needs display names, so this avoids pulling and
-  // hydrating the full ~1300-row roster (the remaining `agents ORDER BY
-  // last_seen` slow query). Cached 1s, busted by the same structural hook.
-  // Returns the cached object directly — callers must not mutate it (spread
-  // it first if they need to add keys).
-  getAgentNameMap() {
-    const TTL_MS = 1000;
-    const now = Date.now();
-    if (this._nameMapCache && (now - this._nameMapCacheTs) < TTL_MS) {
-      return this._nameMapCache;
-    }
-    const map = {};
-    for (const r of this._getAgentNames.all()) map[r.id] = r.friendly_name || r.id;
-    this._nameMapCache = map;
-    this._nameMapCacheTs = now;
-    return map;
-  }
-
-  // Force the next getAgentNameMap() to rebuild. Agent roster membership/order is
-  // maintained by _syncAgentRegistry(id) and _reloadAgentRegistry().
-  _bustAgentsCache() {
-    this._nameMapCacheTs = 0;
+  // Plain { id: friendly_name } map of these agents, for labeling chat rows.
+  _agentNames(ids) {
+    const wanted = [...new Set(ids.filter(Boolean))];
+    return Object.fromEntries(this._getAgentNames.all(JSON.stringify(wanted)).map(r => [r.id, r.friendly_name || r.id]));
   }
 
   // Single gate for naming/labeling. Returns [] if all `names` are available.
@@ -5303,10 +5329,19 @@ export class FleetStore {
   // view and touches no SQL at all, yet carried the worst mean wait of any
   // method at 106ms. It was not slow; it was queued. Folding the three together
   // makes that read free again rather than making it faster.
-  getFleetTableSnapshot() {
+  //
+  // There are thousands of pending shells, and an unfiltered page shows none, so
+  // their rows cross to the caller only when it asks for them.
+  //
+  // Every living agent crosses, because the page's filter and order depend on
+  // liveness the caller holds. The main thread stops while it receives them, so
+  // a row carries only what the page reads (fleetTableRow).
+  getFleetTableSnapshot({ pendingRows = true } = {}) {
+    const pending = this.getPendingShellAgents();
     return {
-      roster: this.getAliveAgents(),
-      pendingShells: this.getPendingShellAgents(),
+      roster: this.getAliveAgents().map(fleetTableRow),
+      pendingShells: pendingRows ? pending.map(fleetTableRow) : [],
+      pendingCount: pending.length,
       wholeFleet: this.getAgentSummary(),
     };
   }
@@ -5391,10 +5426,9 @@ export class FleetStore {
     return byId && byId.human && !byId.dead ? this._hydrateAgent(byId) : null;
   }
 
-  // Live humans, here or away, as { id, friendly_name }. The agents table is
-  // small; this is cheap enough to read per call.
+  // Live humans, here or away, as { id, friendly_name }.
   liveHumans() {
-    return this.db.prepare('SELECT id, friendly_name FROM agents WHERE human = 1 AND dead = 0').all();
+    return this._liveHumans.all();
   }
 
   resolveMostRecentSpokenHuman(agentId, candidateHumanIds = []) {
@@ -5718,7 +5752,6 @@ export class FleetStore {
     this._markAgentDead.run(id);
     this.closeEndedNativeSubagentTasks(id, _at);
     this.retireTasksForGoneAgent(id, 'agent marked dead');
-    this._bustAgentsCache();
     this._syncAgentRegistry(id);
     this._bustSubscriptionTapCache();
     this._resolvableWiretapCache = null;
@@ -5728,7 +5761,6 @@ export class FleetStore {
     const changed = this.db.transaction(() => this._retirePendingShell.run(id).changes === 1)();
     if (!changed) return false;
     this.retireTasksForGoneAgent(id, 'pending shell terminally absent');
-    this._bustAgentsCache();
     this._syncAgentRegistry(id);
     return true;
   }
@@ -5784,7 +5816,6 @@ export class FleetStore {
     // own bookkeeping: the flag means "this agent's processes are being refused
     // and someone has been told", which stops being true exactly now.
     this.clearDeadIdentityLoginNotice(id);
-    this._bustAgentsCache();
     this._syncAgentRegistry(id);
     this._bustSubscriptionTapCache();
     return this.getAgent(id);
@@ -5834,7 +5865,6 @@ export class FleetStore {
     this.db.transaction(() => {
       this.db.prepare('UPDATE agents SET friendly_name = ?, pretty_name = ? WHERE id = ?')
         .run(newName, prettyName === undefined ? null : serializePrettyName(prettyName), id);
-      this._bustAgentsCache();
       this._syncAgentRegistry(id);
     })();
     await this.lifecycle('rename', id, `${oldName || id} -> ${newName || '(unnamed)'}`, {
@@ -6000,7 +6030,6 @@ export class FleetStore {
       for (const { fleetId } of nameAssignments) {
         clear.run(fleetId);
       }
-      this._bustAgentsCache();
     })();
     for (const { fleetId, labels } of nameAssignments) {
       if (labels !== undefined) {
@@ -6048,7 +6077,6 @@ export class FleetStore {
       insert.run(lineageId, incomingId, pos, now + (++tick), reason);
       affected.add(incomingId);
       this.db.prepare('UPDATE agents SET lineage_id = ? WHERE id = ?').run(lineageId, incomingId);
-      this._bustAgentsCache();
     })();
     await this._applyNameAssignments(nameAssignments, { actorId, reason: `stack-${reason}` });
     for (const { fleetId } of nameAssignments) affected.add(fleetId);
@@ -6086,7 +6114,6 @@ export class FleetStore {
       }
       this.db.prepare('UPDATE agents SET lineage_id = NULL WHERE id = ?').run(top.fleet_id);
       if (successor) this.transferTasks(top.fleet_id, successor);
-      this._bustAgentsCache();
     })();
     await this._applyNameAssignments(nameAssignments, { actorId, reason: `stack-${reason}` });
     for (const { fleetId } of nameAssignments) affected.add(fleetId);
@@ -6109,7 +6136,6 @@ export class FleetStore {
         .run(lineageId, incomingId, idx, now, reason);
       this.db.prepare('UPDATE agents SET lineage_id = ? WHERE id = ?').run(lineageId, incomingId);
       this.db.prepare('UPDATE agents SET lineage_id = NULL WHERE id = ?').run(recipientId);
-      this._bustAgentsCache();
       affected.add(recipientId); affected.add(incomingId);
     })();
     await this._applyNameAssignments(nameAssignments, { actorId, reason: `stack-${reason}` });
@@ -6606,6 +6632,26 @@ export class FleetStore {
     return FleetStore.hydrateEvents(this._getEventsForTask.all(taskId, Math.min(Math.max(limit, 1), 500)));
   }
 
+  // The newest `size` ids of these types that one identity index yields. The
+  // indexes hold no type, and testing it in the same query read the event row
+  // of everything an agent ever sent or received before the LIMIT applied. So
+  // take the newest ids from the index alone, test the type on those rows, and
+  // go further back only when they do not fill the page.
+  _newestIdsOfTypes(sql, identity, beforeId, typeSql, types, size) {
+    const kept = [];
+    for (let step = size * 4, before = beforeId; ; step *= 8) {
+      const newest = this.db.prepare(`${sql} ORDER BY 1 DESC LIMIT ?`).all(identity, before, step).map(row => row.id);
+      if (!types.length) return newest.slice(0, size);
+      if (newest.length) {
+        kept.push(...this.db.prepare(
+          `SELECT id FROM events WHERE id IN (SELECT value FROM json_each(?))${typeSql} ORDER BY id DESC LIMIT ?`
+        ).all(JSON.stringify(newest), ...types, size - kept.length).map(row => row.id));
+      }
+      if (kept.length >= size || newest.length < step) return kept;
+      before = newest.at(-1);
+    }
+  }
+
   // Read the same canonical events as local history, using IDs so equal
   // timestamps cannot lose rows between pages. No receipt or heartbeat writes.
   getFleetEventsPage({ agent = null, taskId = null, beforeId = Number.MAX_SAFE_INTEGER, limit = 51, types = null } = {}) {
@@ -6617,16 +6663,21 @@ export class FleetStore {
     // with no activity, spending 95 seconds proving that there were zero rows.
     // Pin existing identity indexes; CROSS JOIN keeps the received branch
     // driven by that recipient rather than by every event of the selected type.
+    // What the agent sent has an index that holds the type, where the attended
+    // build has run: each type is read from its own entries.
+    const sentByType = agent && types?.length && this._hasIndex('idx_events_from_type_ts');
+    const sent = sentByType ? types.flatMap(type => this.db.prepare(
+      'SELECT id FROM events INDEXED BY idx_events_from_type_ts WHERE from_id = ? AND type = ? AND id < ? ORDER BY id DESC LIMIT ?'
+    ).all(agent, type, beforeId, size).map(row => row.id)) : [];
     const branches = agent ? [
-      ['SELECT id FROM events INDEXED BY idx_events_from WHERE from_id = ? AND id < ?', agent],
-      ['SELECT events.id FROM recipients r INDEXED BY idx_recipients_agent_ts CROSS JOIN events ON events.id = r.event_id WHERE r.agent_id = ? AND events.id < ?', agent],
+      ...(sentByType ? [] : [['SELECT id FROM events INDEXED BY idx_events_from WHERE from_id = ? AND id < ?', agent]]),
+      ['SELECT event_id AS id FROM recipients INDEXED BY idx_recipients_agent_ts WHERE agent_id = ? AND event_id < ?', agent],
       ['SELECT id FROM events INDEXED BY idx_events_agent WHERE agent_id = ? AND id < ?', agent],
     ] : [
       ['SELECT id FROM events INDEXED BY idx_events_task WHERE task_id = ? AND id < ?', taskId],
     ];
-    const ids = [...new Set(branches.flatMap(([sql, identity]) => this.db.prepare(
-      `${sql}${typeSql} ORDER BY events.id DESC LIMIT ?`
-    ).all(identity, beforeId, ...(types || []), size).map(row => row.id)))].sort((a, b) => b - a).slice(0, size);
+    const ids = [...new Set([...sent, ...branches.flatMap(([sql, identity]) => this._newestIdsOfTypes(sql, identity, beforeId, typeSql, types || [], size))])]
+      .sort((a, b) => b - a).slice(0, size);
     if (!ids.length) return [];
     return FleetStore.hydrateEvents(this.db.prepare(
       `SELECT ${this._EVT} FROM events WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY id DESC`
@@ -8361,7 +8412,7 @@ export class FleetStore {
       agent: e.agent ?? e.agent_id,
     }));
 
-    const agentMap = { ...this.getAgentNameMap() };
+    const agentMap = this._agentNames([serverOwnerId, ...rows.flatMap(e => [e.from, ...e.recipients])]);
     if (serverOwnerId || serverOwnerName) {
       agentMap.web = agentMap[serverOwnerId] || serverOwnerName || serverOwnerId || 'web';
     }
@@ -8419,7 +8470,7 @@ export class FleetStore {
   // alias. It belongs in `tail` with the type and time bounds for one reason:
   // everything in `tail` is applied before `LIMIT`, and a filter applied after
   // it turns a page budget into a silent cut. See message-filter-sql.mjs.
-  _queryAgentEventsForSearch({ agent, types = null, excludeTypes = null, sinceTs = null, untilTs = null, afterId = 0, beforeId = null, limit = 200, filterSql = null, excludeToolActivity = false, sentOnly = false, distinctTask = false, excludeTaskIds = null }) {
+  _queryAgentEventsForSearch({ agent, types = null, excludeTypes = null, sinceTs = null, untilTs = null, afterId = 0, beforeId = null, limit = 200, filterSql = null, excludeToolActivity = false, sentOnly = false, receivedOnly = false, distinctTask = false, excludeTaskIds = null }) {
     // Aliased back to the bare names the outer UNION and hydrateEvents expect.
     // Qualifying is required, not tidiness: the received branch joins
     // `recipients`, which has its own `timestamp`, and an unqualified one there
@@ -8604,9 +8655,13 @@ export class FleetStore {
     // the received walk is skipped rather than run to exhaustion.
     const sql = sentOnly
       ? `SELECT * FROM (${sentBranch}) ORDER BY ${order} LIMIT ?`
+      : receivedOnly
+      ? `SELECT * FROM (${receivedBranch}) ORDER BY ${order} LIMIT ?`
       : `SELECT * FROM (${sentBranch} UNION ${receivedBranch}) ORDER BY ${order} LIMIT ?`;
     const params = sentOnly
       ? [...sentParams, limit]
+      : receivedOnly
+      ? [agentIds[0], ...receivedParams, ...tailParams, limit, limit]
       : [...sentParams, agentIds[0], ...receivedParams, ...tailParams, limit, limit];
     const rows = this.db.prepare(sql).all(...params);
     if (beforeId) rows.reverse();
@@ -8946,13 +9001,17 @@ export class FleetStore {
     }
     const q = baseFragment;
     const idAliases = q.startsWith('fleet:') ? [q] : [q, `fleet:${q}`];
+    // JSON writes these characters as themselves, so a label equal to `q`
+    // contains it as text. Anything else may be escaped: an empty needle is in
+    // every string, and all rows are tested.
+    const labelNeedle = /^[ !#-\[\]-~]+$/.test(q) ? q : '';
     const rows = this.db.prepare(`
       SELECT id, coalesce(last_seen, registered_at, '') AS seen_at,
-             NULL AS from_ts, NULL AS to_ts FROM agents
+             NULL AS from_ts, NULL AS to_ts, 0 AS by_label FROM agents
         WHERE lower(id) IN (${idAliases.map(() => '?').join(',')})
       UNION ALL
       SELECT fleet_id AS id, coalesce(to_ts, from_ts, '') AS seen_at,
-             from_ts, to_ts FROM name_history
+             from_ts, to_ts, 0 FROM name_history
         WHERE lower(friendly_name) = ?
       UNION ALL
       -- A named agent normally has an open span: the name_history triggers open
@@ -8963,7 +9022,7 @@ export class FleetStore {
       -- because an unconditional current-name match is the dynamic scope this
       -- method exists to remove.
       SELECT id, coalesce(last_seen, registered_at, '') AS seen_at,
-             coalesce(registered_at, '') AS from_ts, NULL AS to_ts FROM agents
+             coalesce(registered_at, '') AS from_ts, NULL AS to_ts, 0 FROM agents
         WHERE lower(friendly_name) = ?
           AND NOT EXISTS (
             SELECT 1 FROM name_history nh
@@ -8971,10 +9030,12 @@ export class FleetStore {
           )
       UNION ALL
       SELECT agents.id, coalesce(agents.last_seen, agents.registered_at, '') AS seen_at,
-             NULL AS from_ts, NULL AS to_ts
+             NULL AS from_ts, NULL AS to_ts, 1
         FROM agents, json_each(CASE WHEN json_valid(agents.labels) THEN agents.labels ELSE '[]' END) AS label
-        WHERE lower(label.value) = ?
-    `).all(...idAliases, q, q, q);
+        -- Which rows can match is read from idx_agents_labels alone.
+        WHERE agents.rowid IN (SELECT rowid FROM agents WHERE instr(lower(labels), ?) > 0)
+          AND lower(label.value) = ?
+    `).all(...idAliases, q, q, labelNeedle, q);
     // Lineage stack first — its order is occupancy order, which is what a
     // positional selector counts against — then every id the name reached, most
     // recently seen first. Ordered here rather than in SQL because the sort key
@@ -8992,7 +9053,8 @@ export class FleetStore {
     const spansById = new Map();
     for (const id of stackIds) spansById.set(id, [{ id, from_ts: null, to_ts: null }]);
     for (const row of rows) {
-      const span = { id: row.id, from_ts: row.from_ts || null, to_ts: row.to_ts || null };
+      // `byLabel`: reached because it carries the word as a label, not as its name.
+      const span = { id: row.id, from_ts: row.from_ts || null, to_ts: row.to_ts || null, ...(row.by_label ? { byLabel: true } : {}) };
       const held = spansById.get(row.id);
       if (!held) { spansById.set(row.id, [span]); continue }
       // An unconditional entry covers every instant, so it absorbs the bounded
@@ -9332,20 +9394,23 @@ export class FleetStore {
       }
     };
 
-    // Up to a page of rowids matching the whole query as a phrase, for the
-    // top-up below. No ORDER BY: ranking happens in JS over pool + top-up, so
-    // this stops at the first page of matches instead of ranking every phrase
-    // occurrence. Fails soft — a missed top-up is pool-only ranking, never an
-    // error.
-    const phraseTopUpIds = (table, rowidClauses, rowidParams) => {
-      if (!phraseTopUpQuery) return [];
+    // Up to a page of rows matching the whole query as a phrase, as id -> rank,
+    // for the top-up below. No ORDER BY: ranking happens in JS over pool +
+    // top-up, so this stops at the first page of matches instead of ranking
+    // every phrase occurrence. The rank is read here because scoring one row
+    // counts every match of the phrase in the index, once for each query that
+    // asks: read again for the page's rows by `rowid IN (...)`, FTS5 counted
+    // them once for each row, 9.6s for 50 rows of a common phrase. Fails soft —
+    // a missed top-up is pool-only ranking, never an error.
+    const phraseTopUp = (table, rowidClauses, rowidParams, have) => {
+      if (!phraseTopUpQuery) return new Map();
       try {
         const where = [`${table} MATCH ?`, ...rowidClauses].join(' AND ');
-        return this.db.prepare(
-          `SELECT rowid FROM ${table} WHERE ${where} LIMIT ?`
-        ).all(phraseTopUpQuery, ...rowidParams, limit).map(r => r.rowid);
+        return new Map(this.db.prepare(
+          `SELECT rowid AS id, rank FROM ${table} WHERE ${where} LIMIT ?`
+        ).all(phraseTopUpQuery, ...rowidParams, limit).filter(r => !have.has(r.id)).map(r => [r.id, r.rank]));
       } catch {
-        return [];
+        return new Map();
       }
     };
 
@@ -9396,6 +9461,12 @@ export class FleetStore {
       // received mail of every id the filter mentions, which the filter would
       // reject row by row after reading it.
       const senderSpans = conjunctiveSenderSpans(messageFilterAst) || (fromOnly && hasAgent ? searchSpans : null);
+      // `from: tlda & to: X`: a name that is also a label reaches everybody who
+      // carries it, hundreds of agents, and reading what each of them sent took
+      // seconds to find one agent's mail. When the filter also says who every
+      // row was sent to, and they are fewer, read what they received instead.
+      const recipientSpans = conjunctiveRecipientSpans(messageFilterAst);
+      const readReceived = !!recipientSpans && (!senderSpans || recipientSpans.length < senderSpans.length);
       if (effectiveHistoryMode && !taskId && (pairRead || hasAgent)) {
         // A pair read is the whole result set, so it is one bounded query rather
         // than a union of each participant's traffic that something downstream
@@ -9424,7 +9495,7 @@ export class FleetStore {
           // walk. Filtering afterwards instead would spend the page budget on
           // rows belonging to a different holder and hand back a short answer
           // with nothing to say what had been cut.
-          : (senderSpans || searchSpans).flatMap(span => {
+          : (readReceived ? recipientSpans : senderSpans || searchSpans).flatMap(span => {
             const sinceTs = laterBound(since, span.from_ts);
             const untilTs = earlierBound(before, span.to_ts);
             if (sinceTs && untilTs && sinceTs >= untilTs) return [];
@@ -9437,7 +9508,8 @@ export class FleetStore {
               untilTs,
               limit: historyLimit,
               filterSql: messageFilterSql?.events('events') || null,
-              sentOnly: !!senderSpans,
+              sentOnly: !readReceived && !!senderSpans,
+              receivedOnly: readReceived,
               distinctTask,
               excludeTaskIds,
             });
@@ -9698,21 +9770,18 @@ export class FleetStore {
         if (effectiveHistoryMode && _rawStats) _rawStats.rawCount = eventRows.length;
         if (!effectiveHistoryMode && phraseTopUpQuery && poolExactCount(eventRows) < limit) {
           const have = new Set(eventRows.map(r => r.id));
-          const ids = phraseTopUpIds(searchTable, eRowidClauses, eRowidParams).filter(id => !have.has(id));
-          if (ids.length) {
+          const ranks = phraseTopUp(searchTable, eRowidClauses, eRowidParams, have);
+          if (ranks.size) {
             // The branch prefilters apply here too: a phrase match outside the
             // window or the agent set is not a candidate. eParams' trailing
             // entry is the pool LIMIT, not a filter param.
-            const inIds = paddedInIds(ids);
-            const clauses = [...eClauses, `${searchTable}.rowid IN (${inIds.map(() => '?').join(',')})`, `${searchTable} MATCH ?`];
+            const clauses = [...eClauses, `e.id IN (${[...ranks].map(() => '?').join(',')})`];
             const topUp = this.db.prepare(`
-              SELECT DISTINCT e.id, e.type, e.timestamp, e.from_id as "from", e.text, e.metadata, e.agent_id, e.task_id,
-                     (SELECT json_group_array(agent_id) FROM recipients WHERE event_id = e.id) as "to_json",
-                     NULL as snippet, ${searchTable}.rank as fts_rank
-              FROM ${searchTable}
-              JOIN events e ON e.id = ${searchTable}.rowid
+              SELECT e.id, e.type, e.timestamp, e.from_id as "from", e.text, e.metadata, e.agent_id, e.task_id,
+                     (SELECT json_group_array(agent_id) FROM recipients WHERE event_id = e.id) as "to_json"
+              FROM events e
               WHERE ${clauses.join(' AND ')}
-            `).all(...eParams.slice(0, -1), ...inIds, phraseTopUpQuery).map(r => ({
+            `).all(...eParams.slice(0, -1), ...ranks.keys()).map(r => ({
               source: 'fleet',
               id: r.id,
               type: r.type,
@@ -9724,7 +9793,7 @@ export class FleetStore {
               task_id: r.task_id ?? null,
               metadata: r.metadata ? JSON.parse(r.metadata) : null,
               snippet: null,
-              ftsRank: r.fts_rank ?? 0,
+              ftsRank: ranks.get(r.id) ?? 0,
             })).filter(row => eventRowMatches(row) && textMatchesSearchExpression(row, textExpression));
             eventRows.push(...topUp);
           }
@@ -9837,17 +9906,14 @@ export class FleetStore {
       })).filter(row => (effectiveHistoryMode || sessionRowMatches(row)) && textMatchesSearchExpression(row, textExpression));
       if (!effectiveHistoryMode && phraseTopUpQuery && poolExactCount(sessionRows) < limit) {
         const have = new Set(sessionRows.map(r => r.id));
-        const ids = phraseTopUpIds('session_entries_fts', sRowidClauses, sRowidParams).filter(id => !have.has(id));
-        if (ids.length) {
-          const inIds = paddedInIds(ids);
-          const clauses = [...sClauses, `session_entries_fts.rowid IN (${inIds.map(() => '?').join(',')})`, 'session_entries_fts MATCH ?'];
+        const ranks = phraseTopUp('session_entries_fts', sRowidClauses, sRowidParams, have);
+        if (ranks.size) {
+          const clauses = [...sClauses, `s.id IN (${[...ranks].map(() => '?').join(',')})`];
           const topUp = this.db.prepare(`
-            SELECT DISTINCT s.id, s.agent_id, s.session_id, s.role, s.timestamp, s.text,
-                   NULL as snippet, session_entries_fts.rank as fts_rank
-            FROM session_entries_fts
-            JOIN session_entries s ON s.id = session_entries_fts.rowid
+            SELECT s.id, s.agent_id, s.session_id, s.role, s.timestamp, s.text
+            FROM session_entries s
             WHERE ${clauses.join(' AND ')}
-          `).all(...sParams.slice(0, -1), ...inIds, phraseTopUpQuery).map(r => ({
+          `).all(...sParams.slice(0, -1), ...ranks.keys()).map(r => ({
             source: 'session',
             id: r.id,
             agentId: r.agent_id,
@@ -9856,7 +9922,7 @@ export class FleetStore {
             timestamp: r.timestamp,
             text: r.text,
             snippet: null,
-            ftsRank: r.fts_rank ?? 0,
+            ftsRank: ranks.get(r.id) ?? 0,
           })).filter(row => sessionRowMatches(row) && textMatchesSearchExpression(row, textExpression));
           sessionRows.push(...topUp);
         }

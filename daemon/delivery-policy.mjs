@@ -30,6 +30,7 @@ const DURABLE_TYPES = new Set([
   'never-joined',
   'channel-unreachable',
   'wake-base-resolved',
+  'wake-account-moved',
 ])
 
 // A heartbeat is not activity, and activity is never dropped. The server

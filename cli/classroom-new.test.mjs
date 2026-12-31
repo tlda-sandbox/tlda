@@ -128,7 +128,7 @@ function assertCanonicalItem(course, link, { kind, name, path, frontMatter }) {
   assert.equal(git(course, 'ls-tree', '-r', '--name-only', `tlda/${name}`).split('\n').filter(file => /_quarto\.ya?ml$/.test(file)).join(','), '_quarto.yml')
   assert.doesNotMatch(frontMatter, /mathjax|html-math-method|include-in-header/i)
   const { actor, ...project } = link.projects.get(name)
-  assert.deepEqual(project, { name, title: project.title, documentRoots: [{ path, format: 'qmd' }] })
+  assert.deepEqual(project, { name, title: project.title, documentRoots: [{ path, format: 'qmd' }], courseItem: true })
   const linkCall = link.calls.find(call => call.daemon === 'project-source-link' && call.params.project === name)
   assert.equal(linkCall.params.sourceDir, worktree)
   assert.deepEqual(linkCall.params.documentRoots, [path])

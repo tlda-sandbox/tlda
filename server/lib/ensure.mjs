@@ -54,11 +54,12 @@ import { projectDir, outputDir, sourceDir, readProject } from './project-store.m
 import { svgFigures } from './svg-figures.mjs'
 import { keepPlacedFigures } from './tex-figures.mjs'
 import { HISTORICAL_TEX_RECIPE } from '../../shared/historical-tex.mjs'
+import { PRINT_GEOMETRY_TEX, measurePrintedLength, sourceReader } from './printed-length.mjs'
 import { extractActiveXrAuxSpecsFromLog, resolveCompanionTargetForAuxSpec } from './tex-xr-deps.mjs'
 
 const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../scripts')
 const COLD_SVG_RENDER_LIMIT = Math.max(1, availableParallelism() - 1)
-export const PDF_EXPORT_RECIPE_VERSION = 6
+export const PDF_EXPORT_RECIPE_VERSION = 7
 
 // pdfTeX writes the absolute path of every included PDF into the output
 // (PTEX.FileName), which names the server's account and data directory in a
@@ -67,8 +68,8 @@ export const PDF_EXPORT_RECIPE_VERSION = 6
 const PDFTEX_NO_PTEX_INFO = '\\pdfsuppressptexinfo=-1'
 export function pdfExportCommands(texBase, buildDir) {
   return {
-    latexmk: ['-pdf', '-f', '-interaction=nonstopmode', `-usepretex=${PDFTEX_NO_PTEX_INFO}`, `-output-directory=${buildDir}`, `${texBase}.tex`],
-    pdflatex: ['-interaction=nonstopmode', `-output-directory=${buildDir}`, `-jobname=${texBase}`, `${PDFTEX_NO_PTEX_INFO}\\input{${texBase}.tex}`],
+    latexmk: ['-pdf', '-f', '-interaction=nonstopmode', '-synctex=1', `-usepretex=${PDFTEX_NO_PTEX_INFO}${PRINT_GEOMETRY_TEX}`, `-output-directory=${buildDir}`, `${texBase}.tex`],
+    pdflatex: ['-interaction=nonstopmode', '-synctex=1', `-output-directory=${buildDir}`, `-jobname=${texBase}`, `${PDFTEX_NO_PTEX_INFO}${PRINT_GEOMETRY_TEX}\\input{${texBase}.tex}`],
   }
 }
 let coldSvgActive = 0
@@ -669,7 +670,7 @@ async function buildHistoricalDvi(ctx) {
       } catch (error) { console.warn(`[ensure] historical Lean reading unavailable: ${error.message}`) }
     }
     // Directory-aware, loud-on-failure compile (shared with shadow-repo).
-    const { dviPath, synctexPath, compileDir, logPath } = await compileHistoricalDvi({ srcDir: tmpSrc, mainFile: historicalRoot })
+    const { dviPath, synctexPath, compileDir, logPath } = await compileHistoricalDvi({ srcDir: tmpSrc, mainFile: historicalRoot, quiet: ctx.quiet === true })
 
     // Delete any preserved .bbl BEFORE the new DVI lands (same atomic-pair
     // reasoning as the live publish): a failure or crash between the copies
@@ -1124,6 +1125,24 @@ async function supplyMissingCompanionXrAuxFiles({
   return suppliedAny
 }
 
+/**
+ * Why a BibTeX document's PDF would print every citation as a question mark,
+ * or null. With -f, latexmk leaves such a PDF and nothing else says so. One
+ * citation missing from the .bib is the author's and does not count.
+ */
+export function missingBibtexBibliography(buildDir, texBase) {
+  const read = extension => {
+    try { return readFileSync(join(buildDir, `${texBase}${extension}`), 'latin1') } catch (error) {
+      if (error.code === 'ENOENT') return ''
+      throw error
+    }
+  }
+  const aux = read('.aux')
+  if (!/^\\bibdata\{/m.test(aux) || !/^\\citation\{/m.test(aux) || /\\bibitem/.test(read('.bbl'))) return null
+  const said = read('.blg').split('\n').filter(line => /error|warning|couldn't|can't|not writing/i.test(line)).slice(0, 3).join(' ')
+  return `BibTeX left no entries for a document that cites. ${said || 'It wrote no message.'}`
+}
+
 export async function buildPdfExport(ctx, target) {
   const { texBase } = decodeTarget(target)
 
@@ -1155,6 +1174,13 @@ export async function buildPdfExport(ctx, target) {
         }
       }
     }
+    // The build cache expires on a paper nobody has touched for a day or two.
+    // The bibliography the reader's pages were set with is still beside them.
+    const publishedBbl = join(ctx.outDir, `${texBase}.bbl`)
+    const preseededBbl = hasNonEmptyFile(join(buildDir, `${texBase}.bbl`))
+    if (!preseededBbl && hasNonEmptyFile(publishedBbl)) {
+      copyFileSync(publishedBbl, join(buildDir, `${texBase}.bbl`))
+    }
     const figureDir = join(buildDir, 'print-figures')
     await printSvgFigures(ctx.srcDir, figureDir)
     const figureTexDir = join(figureDir, dirname(mainFile))
@@ -1182,6 +1208,11 @@ export async function buildPdfExport(ctx, target) {
       execErr = e
       execTool = 'latexmk'
       latexmkOutput = `${e?.stdout || ''}\n${e?.stderr || ''}`
+      // With -f there is usually a PDF anyway, and this scratch directory goes
+      // with the reason. BibTeX's own log says why a bibliography is missing.
+      const blg = join(buildDir, `${texBase}.blg`)
+      const bibliography = existsSync(blg) ? readFileSync(blg, 'latin1').trim().split('\n').slice(-6).join('\n') : 'BibTeX wrote no log'
+      console.warn(`[ensure] ${ctx.name}/${texBase}.pdf: latexmk reported a failure (${e.code ?? e.signal ?? e.message})\n${latexmkOutput.trim().split('\n').slice(-12).join('\n')}\n${bibliography}`)
     }
 
     const logPath = join(buildDir, `${texBase}.log`)
@@ -1246,12 +1277,35 @@ export async function buildPdfExport(ctx, target) {
       if (warning) throw new Error(`Incomplete bibliography for ${ctx.name}/${texBase}.pdf. Final LaTeX log: ${warning}`)
     }
 
+    // latexmk skips BibTeX without an error when it cannot find the .bib file.
+    const bibdata = hasNonEmptyFile(mainAuxPath) && /^\\bibdata\{([^}]*)\}/m.exec(readFileSync(mainAuxPath, 'latin1'))?.[1]
+    if (bibdata && !preseededBbl && !existsSync(join(buildDir, `${texBase}.blg`))) {
+      const absent = bibdata.split(',').map(file => file.trim().replace(/(\.bib)?$/, '.bib'))
+        .filter(file => !existsSync(join(texDir, file)) && !existsSync(join(ctx.srcDir, file)))
+      console.warn(`[ensure] ${ctx.name}/${texBase}.pdf: BibTeX did not run${absent.length ? `; not in the project's source: ${absent.join(', ')}` : ''}. ${hasNonEmptyFile(publishedBbl) ? "The reader's bibliography was used." : ''}`)
+    }
+    const bibliographyProblem = missingBibtexBibliography(buildDir, texBase)
+    if (bibliographyProblem) throw new Error(`Incomplete bibliography for ${ctx.name}/${texBase}.pdf: ${bibliographyProblem}`)
+
+    const finalLog = existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''
+    let printed = null
+    try {
+      printed = measurePrintedLength({
+        synctexPath: join(buildDir, `${texBase}.synctex.gz`), log: finalLog, srcDir: ctx.srcDir, mainFile,
+        pages: Number(/Output written on [\s\S]*?\((\d+) pages?/.exec(finalLog)?.[1]) || null,
+        readSource: sourceReader(ctx.srcDir),
+      })
+    } catch (error) {
+      // The PDF is good without its measurements; the reason is kept for whoever asks for them.
+      printed = { error: error.message }
+    }
+
     // Rename into place so a reader never downloads a half-written file.
     const dest = artifactPath(ctx, target)
     const tmpDest = `${dest}.partial`
     copyFileSync(pdfPath, tmpDest)
     renameSync(tmpDest, dest)
-    writeFileSync(`${dest}.recipe.json`, JSON.stringify({ version: PDF_EXPORT_RECIPE_VERSION }))
+    writeFileSync(`${dest}.recipe.json`, JSON.stringify({ version: PDF_EXPORT_RECIPE_VERSION, exportedAt: new Date().toISOString(), printed }))
     console.log(`[ensure] ${texBase}.pdf ready for ${ctx.name}`)
   } finally {
     // Best-effort: the PDF is already copied out by here, so a scratch dir that

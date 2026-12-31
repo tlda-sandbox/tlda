@@ -6,12 +6,12 @@ import {
   react,
   sortByIndex,
 } from 'tldraw'
-import type { TLShapePartial, Editor, JsonObject, TLShape, TLShapeId, Box } from 'tldraw'
+import type { TLShapePartial, Editor, JsonObject, TLShape, TLShapeId, Box, TLCamera } from 'tldraw'
 import { initialCameraBounds, liveCameraBounds } from './loaders/pageLayout'
 import { PAGES_FROM } from './activeConfig'
 import { fetchDocumentManifest } from './loaders/documentFormatLoader'
 import { pagesForView, documentViewKind } from './loaders/documentFormatRouting'
-import { getSvgText, setSvgText, svgViewBoxStore, anchorIndex, setChangeHighlights, dismissAllChanges, getPageUrl, setPageRenderHash, setBuiltPageCount } from './stores'
+import { getSvgText, setSvgText, svgViewBoxStore, anchorIndex, anchorKey, setChangeHighlights, dismissAllChanges, getPageUrl, setPageRenderHash, setBuiltPageCount } from './stores'
 import { extractTextFromSvgAsync, type PageTextData } from './TextSelectionLayer'
 import { setCurrentDocumentInfo, createSvgDocumentLayout, createHtmlDocumentFromPageInfo, type SvgDocument } from './svgDocumentLoader'
 import { createSvgShapes, createHtmlShapes, createSlidesShapes, createImageShapes, removeDocumentPageShapes } from './loaders/createShapes'
@@ -29,7 +29,7 @@ import { beginHighlightCard, cancelHighlightVoice, highlightSnapped } from './hi
 import { BESIDE_PAPER_ROLE, placeBesidePaper } from './loaders/besidePaper'
 import type { HtmlPageEntry } from './loaders/htmlLoader'
 import { compareColumnRightEdge, paperLeanHandleId, watchBesidePaper } from './besidePaperRestack'
-import { getDeviceId, getHumanId, isDeviceReady, subscribe, whenDeviceReady } from './fleet/fleet-data.mjs'
+import { getDeviceId, getHumanId, isDeviceReady, savePerson, subscribe, whenDeviceReady } from './fleet/fleet-data.mjs'
 import { checkLeanLinks, installLeanLinks } from './leanLinks'
 import { installLeanJudgments } from './leanJudgments'
 
@@ -46,7 +46,7 @@ async function readProjectSource(project: string, file: string) {
 import { yankHighlightSource } from './highlightYank'
 import { log } from './logger'
 import { processHighlightFeedback } from './highlightFeedback'
-import { processRibbonHighlight, isInRibbonZone, clearLineYIndexCache, remapRibbonSegments, initRibbon, setupRibbonEraser } from './ribbonInteraction'
+import { processRibbonHighlight, isInRibbonZone, initRibbon, refreshRibbon, ribbonPageChanges, ribbonPagesReload, setupRibbon } from './ribbonInteraction'
 import { showTranscriptionToast } from './transcriptionToast'
 import { captureSnapshot } from './snapshotStore'
 import { diffWords, extractFlatWords } from './wordDiff'
@@ -66,7 +66,8 @@ import {
 } from './annotationVisibility'
 // getRole import removed (unused)
 import { cleanupHtmlShapeData } from './shapes/HtmlPageShape'
-import { SPATIAL_MAP_ZOOM_STEPS } from './spatialDocumentWorld'
+import { SPATIAL_MAP_ZOOM, SPATIAL_MAP_ZOOM_STEPS } from './spatialDocumentWorld'
+import { isPhoneViewport } from './phoneViewport'
 import {
   deckReloadNowMs,
   deckReloadWallMs,
@@ -108,8 +109,10 @@ type AnnotationMeta = {
  *  as solo annotations (`math-note` and `inline-doc`). Margin clusters
  *  (`draw`, `arrow`, `geo`, `text`, `line` in the margin) move vertically as
  *  a group; on-text pen marks stay stationary; highlights track their exact
- *  source text span via `remapHighlights`; understanding-lines use
- *  `remapRibbonSegments`. */
+ *  source text span via `remapHighlights`; the ribbon is drawn afresh from
+ *  its marks (`refreshRibbon`). */
+// What a reader draws or writes, as opposed to the panels and pages the app places.
+const READER_MARK_TYPES = new Set(['draw', 'highlight', 'arrow', 'geo', 'text', 'line', 'math-note'])
 const VERTICAL_ANCHORED_TYPES = new Set(['math-note', 'inline-doc'])
 
 /**
@@ -363,7 +366,7 @@ function processPage(
   for (const view of views) {
     const id = view.getAttribute('id')
     if (id) {
-      anchorIndex.set(id, {
+      anchorIndex.set(anchorKey(page.shapeId, id), {
         pageShapeId: page.shapeId,
         viewBox: view.getAttribute('viewBox') || undefined,
       })
@@ -408,7 +411,7 @@ export async function indexUnloadedPageAnchors(editor: Editor, document: SvgDocu
     }
     for (const view of svgDoc.querySelectorAll('view')) {
       const id = view.getAttribute('id')
-      if (id && !anchorIndex.has(id)) anchorIndex.set(id, { pageShapeId: page.shapeId, viewBox: view.getAttribute('viewBox') || undefined })
+      if (id && !anchorIndex.has(anchorKey(page.shapeId, id))) anchorIndex.set(anchorKey(page.shapeId, id), { pageShapeId: page.shapeId, viewBox: view.getAttribute('viewBox') || undefined })
     }
   }))
 }
@@ -778,6 +781,31 @@ async function reconcileSlideLayout(editor: Editor, document: SvgDocument, befor
   }
 }
 
+/**
+ * A page's shape id names its document only when the project has more than one,
+ * so adding a second document or removing it renames every page. What each page
+ * shows goes with it, and it stays on screen until its new text is fetched.
+ */
+export function keepShownPages(before: SvgDocument['pages'], after: SvgDocument['pages']) {
+  const key = (page: SvgDocument['pages'][number]) => `${page.targetName}\0${page.pageInTarget}`
+  const shown = new Map(before.map(page => [key(page), page]))
+  for (const page of after) {
+    const old = shown.get(key(page))
+    if (!old || old.shapeId === page.shapeId) continue
+    const svgText = getSvgText(old.shapeId)
+    if (!svgText) continue
+    const viewBox = svgViewBoxStore.get(old.shapeId)
+    if (viewBox) svgViewBoxStore.set(page.shapeId, viewBox)
+    page.textData = old.textData
+    for (const [key, entry] of [...anchorIndex]) {
+      if (entry.pageShapeId !== old.shapeId) continue
+      anchorIndex.delete(key)
+      anchorIndex.set(anchorKey(page.shapeId, key.slice(key.indexOf('#') + 1)), { ...entry, pageShapeId: page.shapeId })
+    }
+    setSvgText(page.shapeId, svgText)
+  }
+}
+
 export async function reloadPages(
   editor: Editor,
   document: SvgDocument,
@@ -895,6 +923,7 @@ export async function reloadPages(
           const fresh = createSvgDocumentLayout(document.name, docBasePath, targets)
           // Mutate the live layout object in place so every reader — this reload,
           // remapAnnotations below, and future reloads — sees the new page set.
+          keepShownPages(document.pages, fresh.pages)
           document.pages.length = 0
           document.pages.push(...fresh.pages)
           document.targets = fresh.targets
@@ -949,6 +978,7 @@ export async function reloadPages(
 
   console.log(`[Reload] Fetching ${indices.length} page(s): ${indices.map(i => i + 1).join(', ')}`)
 
+  const pagesAreIn = ribbonPagesReload()
   const timestamp = Date.now()
 
   // Fetch SVGs in parallel with cache-bust
@@ -976,6 +1006,7 @@ export async function reloadPages(
   // Superseded by a newer reload — discard these results
   if (!isCurrent()) {
     console.log('[Reload] Superseded by newer reload, discarding')
+    pagesAreIn()
     return { failedPages: [] }
   }
 
@@ -1015,7 +1046,7 @@ export async function reloadPages(
     const parser = new DOMParser()
     const svgDoc = parser.parseFromString(svgText, 'image/svg+xml')
     const textData = await extractTextFromSvgAsync(svgDoc)
-    if (!isCurrent()) return { failedPages: [] }
+    if (!isCurrent()) { pagesAreIn(); return { failedPages: [] } }
     const svgEl = svgDoc.querySelector('svg')
     if (svgEl) {
       const vb = svgEl.getAttribute('viewBox')
@@ -1030,7 +1061,7 @@ export async function reloadPages(
     for (const view of views) {
       const id = view.getAttribute('id')
       if (id) {
-        anchorIndex.set(id, {
+        anchorIndex.set(anchorKey(page.shapeId, id), {
           pageShapeId: page.shapeId,
           viewBox: view.getAttribute('viewBox') || undefined,
         })
@@ -1070,21 +1101,20 @@ export async function reloadPages(
     }
 
     // Update reactive SVG text store — triggers component re-render
+    ribbonPageChanges(index, oldSvg, svgText)
     setSvgText(page.shapeId, svgText)
     if (buildHash) setPageRenderHash(page.shapeId, buildHash)
     console.log(`[Reload] Updated svg-page for page ${index + 1}`)
   }
+  pagesAreIn()
 
   // After a full reload, remap annotations and ribbon shapes
   let remapResult: { failed: number; total: number } | undefined
   if (!pageNumbers) {
     remapResult = await remapAnnotations(editor, document)
     await remapHighlights(editor, document)
-    // Phase 2: clear stale synctex cache and reposition understanding-line shapes.
-    // (diff/png formats already returned early above, so no format check needed)
-    clearLineYIndexCache(document.name)
-    await remapRibbonSegments(editor, document.name, document.pages)
     await initRibbon(editor, document.name, document.pages)
+    await refreshRibbon(editor, document.name, document.pages)
   }
 
   console.log(`[Reload] Done — ${indices.length} page(s) updated`)
@@ -1158,6 +1188,7 @@ export function syncDocumentShapes(editor: Editor, document: SvgDocument): boole
 export function setupSvgEditor(editor: Editor, document: SvgDocument): {
   shapeIdSet: Set<TLShapeId>
   shapeIds: TLShapeId[]
+  restoreCamera: (camera: Pick<TLCamera, 'x' | 'y' | 'z'>) => void
   updateBounds: (bounds: any) => void
   ensurePagesAtBottom: () => void
   refreshPageShapes: () => void
@@ -1200,7 +1231,7 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
       document.format !== 'slides' && document.format !== 'markdown'
   if (ribbonEnabled) {
     void initRibbon(editor, document.name, document.pages)
-    setupRibbonEraser(editor, document.name, document.pages)
+    setupRibbon(editor, document.name, document.pages)
   }
 
   // Make sure the shapes are below any of the other shapes
@@ -1259,6 +1290,7 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
       // hidden from presenter until published. (The old remove+mergeRemoteChanges
       // approach fought @tldraw/sync's rebase protocol and shapes disappeared.)
       if (source === 'user' && !shape.meta?.createdAt) {
+        if (READER_MARK_TYPES.has(shape.type)) savePerson()
         const isViewerDraft = isDraftMode()
         editor.store.update(shape.id, (s: any) => ({
           ...s,
@@ -1318,7 +1350,7 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
           // Ribbon zone: highlight drawn in left margin → update understanding lines
           if (isInRibbonZone(editor, shape.id as any)) {
             cancelHighlightVoice(shape.id)
-            processRibbonHighlight(editor, shape.id as any, document.name, document.pages)
+            void processRibbonHighlight(editor, shape.id as any)
             return
           }
           const snapped = snapHighlighterToText(editor, shape.id, document.name, document.targets)
@@ -1418,6 +1450,44 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
   let targetBounds = initialCameraBounds(document.pages)
 
   const isSlides = document.format === 'slides'
+  const isHtml = HTML_PAGE_FORMATS.has(document.format || '')
+
+  function pageCameraConstraints(bounds: Box) {
+    return {
+      bounds,
+      padding: { x: isSlides ? 16 : isHtml && isPhoneViewport() ? 0 : 100, y: isSlides ? 16 : 50 },
+      origin: { x: isSlides ? 0 : 0.5, y: 0 },
+      initialZoom: isSlides ? 'default' as const : 'fit-x-100' as const,
+      baseZoom: 'default' as const,
+      behavior: 'free' as const,
+    }
+  }
+
+  function fitPhoneHtmlPage(bounds: Box) {
+    const { w: width } = editor.getViewportScreenBounds()
+    // A very wide page still needs a reading zoom that mounts its frame.
+    const z = Math.max(SPATIAL_MAP_ZOOM + 0.01, Math.min(1, width / bounds.w))
+    editor.setCamera({ x: width / (2 * z) - bounds.center.x, y: 50 / z - bounds.y, z })
+  }
+
+  function restoreCamera(camera: Pick<TLCamera, 'x' | 'y' | 'z'>) {
+    const firstPage = document.pages[0]
+    if (isHtml && firstPage && isPhoneViewport() && PAGES_FROM !== 'files'
+      && camera.z > 0 && camera.z <= SPATIAL_MAP_ZOOM && editor.getCurrentPageShapeIds().has(firstPage.shapeId)) {
+      const { w: width } = editor.getViewportScreenBounds()
+      const bounds = initialCameraBounds(document.pages)
+      const oldZoom = (width - 200) / bounds.w
+      // A reload can restore the old automatic fit. Recognize its exact
+      // margins so deliberately zoomed or scrolled views keep their place.
+      if (Math.abs(camera.z - oldZoom) < 0.00001
+        && Math.abs((camera.x + bounds.x) * camera.z - 100) < 0.5
+        && Math.abs((camera.y + bounds.y) * camera.z - 50) < 0.5) {
+        fitPhoneHtmlPage(liveCameraBounds([firstPage], id => editor.getShape(id)))
+        return
+      }
+    }
+    editor.setCamera(camera)
+  }
 
   function applyCameraBounds() {
     if (isSlides) {
@@ -1476,16 +1546,6 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
         }
       }
     } else {
-      const constraintsFor = (bounds: Box) => ({
-        constraints: {
-          bounds,
-          padding: { x: 100, y: 50 },
-          origin: { x: 0.5, y: 0 },
-          initialZoom: 'fit-x-100' as const,
-          baseZoom: 'default' as const,
-          behavior: 'free' as const,
-        },
-      })
       // A document whose chapters sit on separate TLDraw pages spreads them side
       // by side, so fitting the width of all of them frames the first chapter at
       // a hundredth of its size. On a copy whose pages are files, nothing else
@@ -1493,13 +1553,18 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
       // fits the first page's own width; the constraints then widen to the whole
       // document without moving the camera. Other modes are unchanged.
       const firstPage = document.pages[0]
+      if (isHtml && firstPage && isPhoneViewport()) {
+        editor.setCameraOptions({ constraints: pageCameraConstraints(targetBounds) })
+        fitPhoneHtmlPage(liveCameraBounds([firstPage], id => editor.getShape(id)))
+        return
+      }
       const spreadAcrossPages = PAGES_FROM === 'files'
         && new Set(document.pages.map(page => page.tldrawPageId)).size > 1
-      editor.setCameraOptions(constraintsFor(spreadAcrossPages && firstPage ? firstPage.bounds : targetBounds))
+      editor.setCameraOptions({ constraints: pageCameraConstraints(spreadAcrossPages && firstPage ? firstPage.bounds : targetBounds) })
       editor.setCamera(editor.getCamera(), { reset: true })
       if (spreadAcrossPages) {
         const camera = editor.getCamera()
-        editor.setCameraOptions(constraintsFor(targetBounds))
+        editor.setCameraOptions({ constraints: pageCameraConstraints(targetBounds) })
         editor.setCamera({ x: camera.x, y: camera.y, z: camera.z })
       }
     }
@@ -1508,16 +1573,7 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
   // Constraints only — never move the camera. Used by the viewport-size signal
   // and by the post-merge page refresh, both of which must not jump the reader.
   function applyPageConstraints() {
-    editor.setCameraOptions({
-      constraints: {
-        bounds: targetBounds,
-        padding: isSlides ? { x: 16, y: 16 } : { x: 100, y: 50 },
-        origin: { x: isSlides ? 0 : 0.5, y: 0 },
-        initialZoom: isSlides ? 'default' : 'fit-x-100',
-        baseZoom: 'default',
-        behavior: 'free',
-      },
-    })
+    editor.setCameraOptions({ constraints: pageCameraConstraints(targetBounds) })
   }
 
   let isMobile = editor.getViewportScreenBounds().width < 840
@@ -1547,22 +1603,15 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
   const result = {
     shapeIdSet,
     shapeIds,
+    restoreCamera,
     updateBounds: (newBounds: any) => {
       const prevW = targetBounds.w
       const cam = editor.getCamera()
       targetBounds = newBounds
-      editor.setCameraOptions({
-        constraints: {
-          bounds: targetBounds,
-          padding: isSlides ? { x: 16, y: 16 } : { x: 100, y: 50 },
-          origin: { x: isSlides ? 0 : 0.5, y: 0 },
-          initialZoom: isSlides ? 'default' : 'fit-x-100',
-          baseZoom: 'default',
-          behavior: 'free',
-        },
-      })
+      applyPageConstraints()
       if (newBounds.w > prevW * 1.2 && !isSlides) {
-        editor.setCamera(editor.getCamera(), { reset: true })
+        if (isHtml && isPhoneViewport()) fitPhoneHtmlPage(targetBounds)
+        else editor.setCamera(cam, { reset: true })
       } else {
         editor.setCamera({ x: cam.x, y: cam.y, z: cam.z })
       }

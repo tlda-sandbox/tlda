@@ -6,7 +6,7 @@
  * imperative (outside React render cycles) to avoid TLDraw hooks crashes.
  */
 
-import { ColumnHandle, RAIL_GAP } from './columnHandle'
+import { ColumnHandle, drawInThisTab, inThisTab, isDrawnHere, RAIL_GAP } from './columnHandle'
 import { useRef, useCallback, useLayoutEffect } from 'react'
 import { createShapeId } from 'tldraw'
 import type { Editor, TLShapeId } from 'tldraw'
@@ -53,7 +53,11 @@ export interface PageColumnOptions {
    * of PDF rows. Absent for paged documents.
    */
   htmlPages?: Array<{ root: string; shapeId: string }>
+  /** Told while the first pages are on their way, and when they are there or can't be. */
+  onFirstPages?: (pages: FirstPages) => void
 }
+
+export interface FirstPages { coming: boolean; error: string | null }
 
 export interface PageColumnHandle {
   loadTargetPage: (target: string, localPage: number) => Promise<TLShapeId | null>
@@ -181,7 +185,7 @@ function visiblePageRange(
 
 
 const activeColumns = new Set<PageColumn>()
-/** Whether a shape is of a column showing in this tab, so a sweep for what earlier sessions left passes it by. */
+/** Whether a shape is of a column that is open in this tab. */
 export const isActiveColumnShape = (id: string) => [...activeColumns].some(column => column.owns(id))
 /** Whether a shape belongs to a stacked-behind (locally hidden) page column tab. */
 export const isHiddenPageColumnShape = (id: string) => [...activeColumns].some(column => !column.isActive() && column.owns(id))
@@ -196,6 +200,7 @@ class PageColumn {
   columnX: number
   private yOffset: number
   private active: boolean
+  private firstPages: FirstPages | null = null
   // The column's handle: drag it to move the column (src/hooks/columnHandle.ts).
   private handle: ColumnHandle | null = null
   private hiddenStyleEl: HTMLStyleElement | null = null
@@ -245,6 +250,9 @@ class PageColumn {
     if (active) this.sync()
   }
 
+  /** An open column is this tab's: another tab, or somebody else reading the paper, didn't ask for it. */
+  private write(change: (editor: Editor) => void) { inThisTab(this.editor, () => change(this.editor)) }
+
   private pageMeta(pageNum: number, bounds: { x: number; y: number; w: number; h: number }) {
     const request = createPageColumnSurfaceRequest({
       columnKey: this.columnId,
@@ -284,10 +292,6 @@ class PageColumn {
 
   /** Its handle comes before its pages, and with every column: without it the two can't be brought level. */
   private createHandle() {
-    // Handles left in the document by earlier sessions, when they were synced.
-    for (const s of this.editor.getCurrentPageShapes()) {
-      if ((s.id as string).startsWith('shape:shadow-col-handle-') && !isActiveColumnShape(s.id)) this.editor.deleteShapes([s.id])
-    }
     this.handle = new ColumnHandle(this.editor, {
       id: createShapeId(`shadow-col-handle-${this.columnId}`),
       meta: bounds => ({ ...this.handleMeta(bounds), sideColumnWidth: this.options.width }),
@@ -309,8 +313,7 @@ class PageColumn {
       this.loaded.delete(p)
       const shape = this.editor.getShape(shapeId)
       if (shape) {
-        if (shape.isLocked) this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: false })
-        this.editor.deleteShapes([shapeId])
+        this.write(editor => editor.deleteShapes([shapeId]))
       }
     }
   }
@@ -347,11 +350,11 @@ class PageColumn {
     }
     if (this.destroyed) return
     const shapeId = makeShapeId(this.columnId, pageNum)
-    if (!this.editor.getShape(shapeId)) {
+    if (!isDrawnHere(this.editor, shapeId)) {
       const x = this.columnX + (current.x - first.x)
       const y = current.y + this.yOffset
       const bounds = { x, y, w: current.props.w, h: current.props.h }
-      this.editor.createShape({
+      drawInThisTab(this.editor, [{
         id: shapeId, type: 'html-page' as any,
         x, y,
         isLocked: true, opacity: this.options.opacity ?? 0.9,
@@ -359,7 +362,7 @@ class PageColumn {
         // so the editor, annotations and the highlighter never anchor to it.
         props: { w: current.props.w, h: current.props.h, url, source: '' },
         meta: this.pageMeta(pageNum, bounds),
-      })
+      }])
     }
     this.loaded.add(pageNum)
   }
@@ -397,7 +400,12 @@ class PageColumn {
       try {
         const url = pageUrl(this.options.source, this.options.projectName, pageNum)
         const resp = await fetch(url)
-        if (!resp.ok || this.destroyed) return
+        if (this.destroyed) return
+        if (!resp.ok) {
+          const answer = await resp.json().catch(() => null) as { error?: string; detail?: string } | null
+          this.tellFirstPages({ coming: false, error: `Page ${pageNum} can’t be shown: ${answer?.detail || answer?.error || `the server answered ${resp.status}`}` })
+          return
+        }
         svgText = await resp.text()
       } catch (e) {
         // An explicitly unmappable shadow row renders its failure visibly
@@ -416,9 +424,9 @@ class PageColumn {
 
       if (this.destroyed) return  // final check before creating shape
       const pageY = this.yOffset + (pageNum - 1) * (PAGE_HEIGHT + PAGE_GAP)
-      if (!this.editor.getShape(shapeId)) {
+      if (!isDrawnHere(this.editor, shapeId)) {
         const pageBounds = { x: this.columnX, y: pageY, w: TARGET_WIDTH, h: dims.height * scale }
-        this.editor.createShape({
+        drawInThisTab(this.editor, [{
           id: shapeId, type: 'svg-page' as any,
           x: this.columnX, y: pageY,
           isLocked: true, opacity: this.options.opacity ?? 0.9,
@@ -434,12 +442,22 @@ class PageColumn {
               : {}),
           },
           meta: this.pageMeta(pageNum, pageBounds),
-        })
+        }])
       }
       this.loaded.add(pageNum)
+      this.tellFirstPages({ coming: false, error: null })
     } catch (e) {
       console.warn(`[page-column] fetch page ${pageNum} failed:`, e)
+      this.tellFirstPages({ coming: false, error: `Page ${pageNum} can’t be shown: ${e instanceof Error ? e.message : String(e)}` })
     }
+  }
+
+  /** Only until there is a page to see: after that, what is there speaks for itself. */
+  private tellFirstPages(now: FirstPages) {
+    if (this.destroyed || (this.loaded.size > 0 && (now.coming || now.error))) return
+    if (now.coming === this.firstPages?.coming && now.error === this.firstPages.error) return
+    this.firstPages = now
+    this.options.onFirstPages?.(now)
   }
 
   sync() {
@@ -449,7 +467,7 @@ class PageColumn {
     // loaded accrues only after successful creation, so a missing shape
     // is genuinely gone — drop it so it re-creates below.
     for (const p of this.loaded) {
-      if (!this.editor.getShape(makeShapeId(this.columnId, p))) this.loaded.delete(p)
+      if (!isDrawnHere(this.editor, makeShapeId(this.columnId, p))) this.loaded.delete(p)
     }
     // An HTML document has a page per root, not hundreds of PDF rows: the
     // column holds all of them.
@@ -465,6 +483,7 @@ class PageColumn {
     )
     if (!range) {
       if (this.loaded.size > 0) this.removePages([...this.loaded])
+      this.tellFirstPages({ coming: false, error: null })
       return
     }
 
@@ -481,6 +500,10 @@ class PageColumn {
       if (!this.loaded.has(p) && !this.fetching.has(p)) toAdd.push(p)
     }
     if (toAdd.length > 0) {
+      // The page being looked at first, then the ones around it.
+      const middle = (this.editor.getViewportPageBounds().center.y - this.yOffset) / (PAGE_HEIGHT + PAGE_GAP) + 0.5
+      toAdd.sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle))
+      this.tellFirstPages({ coming: true, error: null })
       ;(async () => {
         for (const p of toAdd) {
           if (this.destroyed) break
@@ -498,13 +521,6 @@ class PageColumn {
     this.handle = null
     this.hiddenStyleEl?.remove()
     this.hiddenStyleEl = null
-    // Clean up orphan handles from old session-counter-based naming scheme
-    for (const s of this.editor.getCurrentPageShapes()) {
-      if (/^shape:col-\d+.*-handle$/.test(s.id as string)) {
-        if (s.isLocked) this.editor.updateShape({ id: s.id, type: s.type, isLocked: false })
-        this.editor.deleteShapes([s.id])
-      }
-    }
     // Remove tracked pages
     if (this.loaded.size > 0) this.removePages([...this.loaded])
     // Scan for orphan shapes from in-flight fetches
@@ -514,8 +530,7 @@ class PageColumn {
     for (const s of orphans) {
       deleteSvgText(s.id as string)
       svgViewBoxStore.delete(s.id as string)
-      if (s.isLocked) this.editor.updateShape({ id: s.id, type: s.type, isLocked: false })
-      this.editor.deleteShapes([s.id])
+      this.write(editor => editor.deleteShapes([s.id]))
     }
     this.loaded = new Set()
     this.fetching.clear()
@@ -529,10 +544,8 @@ class PageColumn {
       const shapeId = makeShapeId(this.columnId, p)
       const shape = this.editor.getShape(shapeId)
       if (shape) {
-        if (shape.isLocked) this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: false })
         const nextX = shape.x + delta
-        this.editor.updateShape({ id: shapeId, type: shape.type, x: nextX, meta: this.updatePageMeta(p, shape, { x: nextX }) })
-        this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: true })
+        this.write(editor => editor.updateShape({ id: shapeId, type: shape.type, x: nextX, meta: this.updatePageMeta(p, shape, { x: nextX }) }))
       }
     }
     this.handle?.moveTo(this.columnX - RAIL_GAP)
@@ -546,10 +559,8 @@ class PageColumn {
       const shapeId = makeShapeId(this.columnId, p)
       const shape = this.editor.getShape(shapeId)
       if (shape) {
-        if (shape.isLocked) this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: false })
         const nextY = shape.y + delta
-        this.editor.updateShape({ id: shapeId, type: shape.type, y: nextY, meta: this.updatePageMeta(p, shape, { y: nextY }) })
-        this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: true })
+        this.write(editor => editor.updateShape({ id: shapeId, type: shape.type, y: nextY, meta: this.updatePageMeta(p, shape, { y: nextY }) }))
       }
     }
   }

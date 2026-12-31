@@ -705,7 +705,13 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
         // EditorView.updateListener fires and saves to shape props
       }
       const onVoiceCursor = () => cmViewRef.current?.state.selection.main.head ?? 0
-      setVoiceAccumulator({ applyEdit: onVoiceEdit, getCursor: onVoiceCursor, label: 'note' })
+      const voiceSink = {
+        applyEdit: onVoiceEdit,
+        getCursor: onVoiceCursor,
+        getCharBefore: () => cmViewRef.current?.state.sliceDoc(Math.max(0, onVoiceCursor() - 1), onVoiceCursor()) ?? '',
+        label: 'note',
+      }
+      setVoiceAccumulator(voiceSink)
 
       // Re-register accumulator whenever CodeMirror regains focus.
       // If a chat composer took the sink via setVoiceTarget (which clears
@@ -714,7 +720,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
       // This comment used to say setVoiceTarget "calls hardResetVoice"; it never did,
       // and it did not clear _accumulator either. Believing it already enforced
       // one-target-at-a-time is what left dictation welded to a voice note.
-      const onCmFocus = () => setVoiceAccumulator({ applyEdit: onVoiceEdit, getCursor: onVoiceCursor, label: 'note' })
+      const onCmFocus = () => setVoiceAccumulator(voiceSink)
       view.dom.addEventListener('focus', onCmFocus, true)
 
       // Dispatch pending entry mode (from 'i' or ':' key when note was selected)
@@ -1328,6 +1334,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
                 regardless of selection. A movement guard preserves drag-to-move:
                 a no-move tap expands; a drag passes through to TLDraw. */}
             <div
+              className="note-dot"
               onPointerDown={(e) => { dotDownRef.current = { x: e.clientX, y: e.clientY } }}
               onPointerUp={(e) => {
                 const d = dotDownRef.current
@@ -1411,6 +1418,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
               not over the first line of text and a press meant for the
               text cannot collapse the note. */}
           <div
+            className="note-dot note-dot--open"
             onPointerDown={(e) => {
               stopEventPropagation(e)
               // A collapsed note cannot be edited (canEdit), so collapsing one

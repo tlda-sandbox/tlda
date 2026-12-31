@@ -259,6 +259,10 @@
 [data-shape-type="doc-clip"]:not(.fleet-hud-wrap *) {
   z-index: var(--tlda-z-managed-surface) !important;
 }
+/* What is new on the canvas is given the ink's opacity. The paper would show through. */
+[data-shape-type="doc-clip"] {
+  opacity: 1 !important;
+}
 [data-shape-type="fleet-chat"] {
   isolation: isolate;
 }
@@ -467,6 +471,20 @@ html.mousemove .fleet-shape:not(.fleet-chat-shape):not(.fleet-search-shape):hove
   opacity: var(--ui-tone-full);
   transition: opacity 2s;
 }
+/* By touch, a tap on the panel instead (tapShowsControls.ts). */
+.fleet-shape[data-tapped] .fleet-btn-group,
+.fleet-source-editor[data-tapped] .fleet-btn-group {
+  opacity: var(--ui-tone-full);
+  transition: opacity 0.2s;
+}
+/* And they go as fast as they came: a button on its way out still takes a press. */
+@media (hover: none) {
+  .fleet-shape .fleet-btn-group { transition: opacity 0.2s; }
+}
+@media (pointer: coarse) {
+  .fleet-btn-group button { position: relative; }
+  .fleet-btn-group button::after { content: ""; position: absolute; inset: 0 0 0 -22px; }
+}
 /* Filter mode replaces the chat body, so the :has(:hover) selector above won't fire — show buttons explicitly */
 .fleet-shape:has(.fleet-filter-mode) .fleet-btn-group {
   opacity: var(--ui-tone-full);
@@ -498,8 +516,7 @@ html.mousemove .fleet-shape:not(.fleet-chat-shape):not(.fleet-search-shape):hove
    filter, so the chat keeps just that button, enlarged to a real thumb target.
 
    Standalone chats keep the filter; the index also owns a maximize control.
-   Desktop uses the normal compact buttons and phone widths use thumb targets.
-   The index does not render DocumentPanel, so it never sets body.phone-mode. */
+   Desktop uses the normal compact buttons and phone widths use thumb targets. */
 body.phone-mode .fleet-btn-group {
   display: none;
 }
@@ -4619,6 +4636,23 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   font-size: var(--fleet-font-body);
   line-height: 1.4;
   color: #a8a8c0;
+  /* The box is dark in every theme, so what is in it takes the dark theme's
+     colors (themes.css). A light theme's bold words and links were black on
+     black. */
+  color-scheme: dark;
+  --text-bright: #c0c0d4;
+  --surface: #161625;
+  --text: #a8a8c0;
+  --text-muted: #9999b2;
+  --text-dim: var(--text-muted);
+  --accent: #9370db;
+  --green: #7ab8a0;
+  --yellow: #c8b060;
+  --blue: #7a9ec8;
+  --purple: #9370db;
+  --orange: #c8956a;
+  --cyan: #6aafb0;
+  --red: #e55;
   max-height: 200px;
   overflow-y: auto;
 }
@@ -6297,6 +6331,11 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   cursor: pointer;
   line-height: 1.1;
 }
+/* Taller to press for a finger; the strip stays as tall as it is. */
+@media (pointer: coarse) {
+  .fleet-source-editor-face-btn { position: relative; }
+  .fleet-source-editor-face-btn::after { content: ""; position: absolute; inset: -9px -1px; }
+}
 .fleet-source-editor-face-btn:hover,
 .fleet-source-editor-depth-btn:hover,
 .fleet-source-editor-notes-btn:hover,
@@ -7045,7 +7084,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   overflow: hidden;
   border: 1px solid rgba(128, 128, 128, 0.15);
   border-radius: 2px;
-  background: var(--surface);
+  background: var(--tlda-canvas-background);
 }
 
 .doc-clip-bar {
@@ -7076,6 +7115,11 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
 }
 
 .doc-clip-shape:hover .doc-clip-close {
+  opacity: var(--ui-tone-rest);
+}
+
+/* By touch, a tap on the clipping shows it (tapShowsControls.ts). */
+.doc-clip-shape[data-tapped] .doc-clip-close {
   opacity: var(--ui-tone-rest);
 }
 
@@ -7171,6 +7215,23 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
 .fleet-chat-shape .fleet-usage-limit-notice {
   display: block;
   line-height: 1.45;
+}
+.fleet-chat-shape .chat-thinking .fleet-usage-limit-notice {
+  padding: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.fleet-chat-shape .fleet-usage-limit-notice :is(select, .fleet-dead-reanimate) {
+  pointer-events: auto;
+}
+.fleet-chat-shape .fleet-usage-limit-notice select {
+  max-width: 100%;
+  font: inherit;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
 }
 .fleet-chat-shape .fleet-dead-agent-notice-error {
   color: #d56a6a;
@@ -7576,6 +7637,26 @@ html[data-theme="dark"] .message-body .chat-mark-cut-atom { background: rgba(230
 .compare-card__body blockquote p:last-child {
   margin-bottom: 0;
 }
+/* The rest of the section scrolls over what sets the size (compareContext.ts). */
+.compare-card__body blockquote.compare-card__passage {
+  position: relative;
+}
+.compare-card__size {
+  visibility: hidden;
+}
+.compare-card__scroll {
+  position: absolute;
+  inset: 0;
+  padding: inherit;
+  overflow-x: hidden;
+  overflow-y: auto;
+  touch-action: pan-y;
+  scrollbar-width: none;
+}
+.compare-card__scroll::-webkit-scrollbar { display: none; }
+.compare-card__around p { margin: 0 0 5px; }
+.compare-card__around[data-apart]:first-child,
+.compare-card__change:has(+ [data-apart]) { padding-bottom: 5px; }
 .compare-card__body blockquote del,
 .compare-card__body blockquote s {
   color: var(--text-muted);

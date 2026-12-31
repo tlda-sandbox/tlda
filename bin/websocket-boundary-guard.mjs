@@ -111,6 +111,13 @@ const MINIFIED = /\.min\.js$/
 // a product site that has not been looked at yet.
 
 const ALLOWED = {
+  'src/livekit/callConnection.ts': {
+    count: 1,
+    category: 'product',
+    reason: 'The call protocol, /ws/call: who is in the call, and a stream of the person\'s own sound with '
+      + 'its age, sent in order and dropped oldest first. Fleet transport carries fleet envelopes that are '
+      + 'acknowledged and replayed one by one, not a sound stream, and its Node client cannot run in a page.',
+  },
   'test/fly-selfhost-entrypoint.test.mjs': {
     count: 1,
     category: 'tooling',
@@ -137,12 +144,25 @@ const ALLOWED = {
       + 'stored-person test headers. Fleet transport carries fleet envelopes, acknowledgments and '
       + 'replay, not this protocol; it would replace the upgrade boundary being tested.',
   },
+  'server/lib/guest-people-wire.test.mjs': {
+    count: 1,
+    category: 'tooling',
+    reason: 'Speaks the /ws/fleet request/reply envelope to a loopback server as a browser that has only looked, '
+      + 'to measure when its person is stored: two first messages sent at once, and a connection lost while '
+      + 'registering. Fleet transport would add its own hello, queueing and replay around exactly those moments.',
+  },
   'tests/deepgram-recording-clock.test.mjs': {
     count: 1,
     category: 'tooling',
     reason: 'Connects to the real loopback Deepgram SDK bridge with speech_epoch, timed_audio and Finalize '
       + 'messages to measure returned word capture clocks against a mocked SDK. This is the voice PCM/transcript '
       + 'protocol, not the fleet envelope/acknowledgment protocol; the raw client is the wire under test.',
+  },
+  'server/lib/search-names-once-wire.test.mjs': {
+    count: 1,
+    category: 'tooling',
+    reason: 'Sends fleet-search frames to a throwaway loopback server and reads the raw replies. The reply '
+      + 'as it crosses the wire is what is under test, and the transport library would unwrap it.',
   },
   'server/lib/deepgram-voice-proxy.test.mjs': {
     count: 2,

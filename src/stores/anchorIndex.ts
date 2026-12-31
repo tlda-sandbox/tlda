@@ -8,7 +8,14 @@ export interface AnchorEntry {
   // view element's viewBox attribute gives us the scroll target
   viewBox?: string
 }
+/** Destinations by `anchorKey`. */
 export const anchorIndex = new Map<string, AnchorEntry>()
+
+/**
+ * A <view>'s name is only its document's: a paper and its supplement each have
+ * a "loc4". The page's shape says which document it is in.
+ */
+export const anchorKey = (pageShapeId: string, id: string) => `${pageShapeId.replace(/-page-\d+$/, '')}#${id}`
 
 // Callback for cross-page navigation — set by SvgDocument
 // anchorId is the <view> element ID (e.g. "loc84"), title is xlink:title (e.g. "equation.28")
@@ -21,9 +28,10 @@ export function getNavigateToAnchor() { return navigateToAnchor }
 
 // Pages load as they near the viewport, so a link to a page the reader has not
 // reached names a <view> that is not indexed yet. Set by SvgDocument: reads
-// the <view> anchors of the pages not yet fetched.
-let indexDeferredAnchors: (() => Promise<void>) | null = null
-export function setIndexDeferredAnchors(fn: (() => Promise<void>) | null) {
+// the <view> anchors of the pages not yet fetched, and says whether the reader
+// is still where they pressed the link.
+let indexDeferredAnchors: (() => Promise<boolean>) | null = null
+export function setIndexDeferredAnchors(fn: (() => Promise<boolean>) | null) {
   indexDeferredAnchors = fn
 }
 export function getIndexDeferredAnchors() { return indexDeferredAnchors }

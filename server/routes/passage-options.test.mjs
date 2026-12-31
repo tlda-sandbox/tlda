@@ -1,3 +1,4 @@
+import { presentSlot, registerOption, summarizeSlot } from '../lib/passage-options-store.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
@@ -114,7 +115,7 @@ test('accepted Git source, history, rankings, critique, selection and undo', asy
   await call(route + '/critique', { from: 'fleet:reader', message: 'Keep the timing.' })
   assert.deepEqual(sent[0].metadata, { project: name, file, line: 2, slot_id })
   assert.equal(sent[0].to, 'fleet:ada')
-  assert.match(sent[0].message, /^None of these .*Keep the timing\./)
+  assert.match(sent[0].message, /^(?:None of these|What’s wrong with this edit) .*Keep the timing\./)
   const use = { file, slot_id, option_id, passage: slot.anchor_source, next: body.after }
   await call('/passage', { ...use, next: 'Other.' }, 409)
   reject = true

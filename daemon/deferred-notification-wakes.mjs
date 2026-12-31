@@ -46,12 +46,15 @@ export function createDeferredNotificationWakes({
     return Number.isFinite(seen) ? seen : entry.deferredAt
   }
 
-  function refreshIfPending(agentId, observedAt) {
+  function refreshIfPending(agentId, observedAt, notice) {
     const entry = pending.get(agentId)
     if (!entry) return false
     // As at initial admission, an undated notification is current at receipt.
     if (!Number.isFinite(Date.parse(observedAt))) observedAt = new Date(now()).toISOString()
-    if (Date.parse(observedAt) > noticeTime(entry)) entry.observedAt = observedAt
+    if (Date.parse(observedAt) > noticeTime(entry)) {
+      entry.observedAt = observedAt
+      if (notice) entry.notice = notice
+    }
     return true
   }
 
@@ -67,9 +70,9 @@ export function createDeferredNotificationWakes({
     size: () => pending.size,
     entries: () => [...pending.entries()].map(([agentId, entry]) => ({ agentId, ...entry })),
 
-    defer(agentId, { observedAt = null, census, reason = null } = {}) {
-      if (!agentId || refreshIfPending(agentId, observedAt)) return false
-      pending.set(agentId, { deferredAt: now(), observedAt, ...(reason ? { reason } : {}) })
+    defer(agentId, { observedAt = null, census, reason = null, notice } = {}) {
+      if (!agentId || refreshIfPending(agentId, observedAt, notice)) return false
+      pending.set(agentId, { deferredAt: now(), observedAt, ...(reason ? { reason } : {}), ...(notice ? { notice } : {}) })
       if (reason) {
         log(`deferred notification wake created: agent=${agentId} queued=${pending.size} reason=${reason}`)
       } else {
@@ -123,7 +126,7 @@ export function createDeferredNotificationWakes({
           // notice can renew it, or an independent wake can satisfy it.
           const attemptedAt = noticeTime(entry)
           try {
-            const result = await wake(agentId)
+            const result = await wake(agentId, entry.notice)
             if (pending.get(agentId) === entry) pending.delete(agentId)
             served++
             free--

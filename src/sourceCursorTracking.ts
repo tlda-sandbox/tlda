@@ -172,6 +172,9 @@ export function classifyCanvasPointerForSourceTrack(
   if (doc?.body?.classList?.contains('tlda-pan-mode') || doc?.documentElement?.classList?.contains('is-scrolling')) {
     return 'ignore'
   }
+  if (typeof target?.closest === 'function' && target.closest('.tex-outline-panel, .edits-col, [data-edits-column]')) {
+    return 'ignore'
+  }
   if (typeof target?.closest === 'function' && target.closest('.fleet-hud-wrap, .fleet-hud-chrome-strip, .tlui-layout')) {
     return 'clear'
   }

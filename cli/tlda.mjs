@@ -26,6 +26,7 @@ import {
 } from '../shared/config.mjs'
 import { tldaFetch } from '../shared/http-client.mjs'
 import { BOOK_OWNED_REASON, BOOK_OWNED_REMEDY, partitionDropped } from '../shared/dropped-documents.mjs'
+import { archivedCreationNotice, existingProjectNotice } from '../shared/project-creation-notice.mjs'
 import { MODES as INTERACTION_MODES, MODE_LABELS as INTERACTION_MODE_LABELS, modeIdentityCandidates } from '../shared/agent-mode.mjs'
 import { daemonLifecycleSocketPath, daemonStateSuffix } from '../shared/daemon-socket-path.mjs'
 import { DEV_COMMANDS } from './lib/dev-commands.mjs'
@@ -33,6 +34,7 @@ import { checkoutRemoteUrl, classSiteRefusal, configuredPublicationTarget, publi
 import { surfaceServesPublishRawApp } from './lib/publish-capability.mjs'
 import { getFunnelUrl, findTailscaleIPv4, findLanIPv4, selectDevShareBase, selectDocShareBase, viewerLoginUrl, detectAuthMode, shareLinkFor } from './lib/share-url.mjs'
 import { scanMarkdownDependencyClosure } from '../shared/markdown-deps.mjs'
+import { isTexDocument, scanTexDependencyClosure } from '../shared/tex-deps.mjs'
 import { bookItemProjectName, bookItemTitle, bookRootsFrom, findQuartoProjectConfigSync, isAnyProjectConfig } from '../shared/quarto-project-config.mjs'
 import { existingBookItemWorktree } from '../shared/course-book-spec.mjs'
 import { planLaunchdApply } from './lib/config-apply-plan.mjs'
@@ -116,9 +118,9 @@ import { buildExecutorUpUsage, runBuildExecutorUp } from './lib/build-executor-u
 // unchanged. (server/agent self-dispatch and aren't spliced; `doctor` is its
 // own top-level command.)
 const PROJECT_SUBS = new Set([
-  'open', 'push', 'promote', 'publish', 'list', 'ls', 'status', 'errors',
-  'delete', 'rm', 'move', 'rename', 'share', 'scratch', 'link', 'unlink', 'add', 'merge', 'remote', 'reline',
-  'repo-doctor', 'init-shadow', 'clear-cache', 'reconcile-lifecycle', 'merge-main',
+  'open', 'push', 'promote', 'publish', 'list', 'ls', 'status', 'errors', 'printed',
+  'delete', 'rm', 'move', 'rename', 'share', 'scratch', 'link', 'unlink', 'add', 'remove-document', 'merge', 'remote', 'reline',
+  'repo-doctor', 'init-shadow', 'clear-cache', 'strays', 'reconcile-lifecycle', 'merge-main',
 ])
 const REMOVED_PROJECT_SUBS = new Set(['create', 'preview', 'init', 'book'])
 const CONFIG_SUBS = new Set(['setup', 'mcp-setup', 'auth'])  // config subs that map to existing handlers
@@ -144,7 +146,8 @@ const TOP_LEVEL_COMMANDS = [
 ]
 const PROJECT_COMMANDS = [
   ['link', 'Link an existing project, push files, build'],
-  ['add', 'Add a file to the project as a document root'],
+  ['add', 'Make a file a separate document of the project, with its own pages'],
+  ['remove-document', 'Undo add: take a document off the project, leaving its file'],
   ['merge', 'Land the project\'s version history on a real branch'],
   ['reline', 'Move the project\'s branch onto a chosen commit'],
   ['merge-main', 'Merge a book item into course main, keeping its project open'],
@@ -156,10 +159,12 @@ const PROJECT_COMMANDS = [
   ['publish', 'Send what this environment is serving to the class site'],
   ['status', 'Build status'],
   ['errors', 'LaTeX errors/warnings'],
+  ['printed', 'Printed pages, section lengths and the PDF'],
   ['list', 'List projects'],
   ['rename', 'Rename a project, its display title, or its linked directory'],
   ['share', 'Print a shareable read-only URL'],
   ['delete', 'Delete a project'],
+  ['strays', 'List projects agents made that nobody uses, and archive or remove them'],
   ['scratch', 'Publish a scratch .md'],
   ['repo-doctor', 'Diagnose/repair a project source repo'],
   ['init-shadow', 'Rebuild a project shadow history repo'],
@@ -274,7 +279,7 @@ const COMMAND_HELP = {
   book:    'tlda book link [dir]\n\n  Reads the Quarto book manifest in [dir] and creates one project per manifest item,\n  each on its own Git worktree under [dir]/_projects, with that item as its live root.\n  Append-only: an item whose project exists is left alone, an item whose branch exists\n  attaches to it, and a project is never removed when its item leaves the manifest.\n\n  The primary book checkout stays on main. Each item uses tlda/<project>.\n\ntlda book path <project>\n\n  Print only the directory containing the project\'s main QMD, using its existing\n  source binding and any already-mounted NFS export. Exact names or unique prefixes\n  are accepted; ambiguous names or checkouts fail. --list lists bound QMD projects\n  for shell completion. To enable bookcd in zsh, source cli/bookcd.zsh from the\n  installed tlda checkout in ~/.zshrc.\n\ntlda book complete <project>\n\n  Check that the item can close and merge its accepted branch into course main.\n  Completion keeps the compiled page readable, unbinds the watcher, and removes\n  the item worktree and branch.\n\ntlda book edit <project>\n\n  Recreate the _projects/<project> worktree and tlda/<project> branch for a completed\n  item. Reconnect its watcher, then bring in changes from course main. A conflict\n  leaves the item open on its retained branch and reports the affected files.',
   link:    'tlda project link <name> <root> [root ...] [--restore] [--source-owner <project>] [--version <branch>@<commit>] [--github] [--title "Title"] [--format slides|html|markdown|qmd]\n\n  Create a project from the current existing Git repository. Positional paths are document roots (.tex, .qmd, .md, .html or .pdf); each root and its include graph seed project history. To read an existing PDF, commit it to a Git repository first (git init; git add paper.pdf; git commit), then run tlda project link <name> paper.pdf from that repository. --source-owner creates a declared-root projection of an existing project bound to this checkout; the owner remains the only branch and watcher. --version selects the branch and endpoint (default: the checked-out branch at HEAD). --github creates a private repository with the authenticated gh account and adds it through the ordinary Git remote path.\n  --restore registers this checkout and explicit roots for an EXISTING project only. It preserves the branch, files, index and history; it does not seed history or submit source. Synchronization uses main for the primary book checkout and tlda/<project> otherwise. Cannot combine with history, source-owner, title, format or main-file options.\n  An existing different binding is refused until it is explicitly unlinked.',
   unlink:  'tlda project unlink <name> <source>\n\n  Detach exactly the local checkout currently linked to the project. The source must match the existing binding.',
-  add:     'tlda project add <file> [file ...] [--project <name>] [--from <branch>]\n\n  Put files into the project this checkout is linked to, by putting them on its\n  tlda branch. The existing branch and history are preserved: this never\n  unlinks or reseeds. Running it twice adds nothing the second time.\n\n  A file that is present but untracked is staged with `git add` first, so the\n  settle includes it in the project branch.\n  --from  Take a file that is not in this working tree from another branch\n          (`git checkout <branch> -- <file>`), which is how you pull a file\n          that only exists on main into the project.',
+  add:     'tlda project add <file> [file ...] [--project <name>] [--from <branch>]\n\n  Make each file a separate document of the project this checkout is linked to,\n  built by itself with its own pages, like a supplement beside a paper.\n\n  A file a document already includes (\\input, \\include, a link in Markdown)\n  needs nothing: it comes along with that document.\n\n  Undo it with `tlda project remove-document <file>`.\n\n  The existing branch and history are preserved: this never unlinks or reseeds.\n  Running it twice adds nothing the second time.\n\n  A file that is present but untracked is staged with `git add` first, so the\n  settle includes it in the project branch.\n  --from  Take a file that is not in this working tree from another branch\n          (`git checkout <branch> -- <file>`), which is how you pull a file\n          that only exists on main into the project.',
   merge:   'tlda project merge [project] [--into <branch>] [--repo <path>] [--ff-only] [--from <repo>]\ntlda project merge --continue | --abort | --status [--repo <path>]\n\n  Land the version history tlda accumulated for a project on a real branch —\n  your own repository, or a linked remote such as Overleaf.\n\n  The app\'s copy shares no commit identity with your repository, so this is a\n  replay rather than a merge: every change is re-applied as its own commit,\n  keeping its author, date and message. Commits already present are recognised\n  by content, so running it twice lands nothing the second time.\n\n  --ff-only  Play the whole sequence or move nothing. This is the mode the\n             server runs unattended; it never resolves a conflict.\n  (default)  Play patches until one needs a decision, then stop with that\n             conflict in a scratch working tree for you to resolve.\n\n  --into     Branch to land on (default: the checked-out branch).\n  --repo     Repository to land in (default: the current directory).\n  --from     Replay from a repository already on this box instead of fetching.',
   remote:  `tlda project remote add <remote> <url> [--project <name>]
 tlda project remote delete <remote> [--project <name>]
@@ -294,9 +299,12 @@ tlda project remote preflight <overleaf-remote> [--project <name>]
   open:    'tlda project open [name]\n\n  Open the viewer in the default browser (RW token = presenter permission).',
   share:   'tlda project share [name|.]\n\n  Print a reachable viewer URL with the read-only token.\n    (no arg)  share the index page (root /)\n    .         share the project inferred from the current directory\n    <name>    share that specific project\n  Uses the configured remote server when active, otherwise Funnel/Tailscale/LAN.\n  Does not print localhost as a share URL for users on another machine.\n  Recipients can annotate but cannot present.',
   status:  'tlda project status [name]\n\n  Show build status for a project.',
+  printed: 'tlda project printed [name] [--file supplement.tex]\n\n  Report how long a paper is in print: its pages, how much of a page each section\n  takes, and the address of its PDF. Compiles the PDF if the paper changed.',
   errors:  'tlda project errors [name] [--wait] [--revision <sha>] [--timeout <seconds>]\n\n  Report the last build of the project (LaTeX, Quarto or Markdown): its revision,\n  status, errors and warnings.\n  With --wait (-w), blocks until the current build finishes.\n  With --revision <sha>, waits for a finished build of that source revision (or of a\n  later one that contains it, when the bound checkout can tell), so an edit you just\n  saved is not answered with the previous build. --timeout bounds the wait (default 900 s).',
   'clear-cache': 'tlda project clear-cache <name> [--dry-run]\n\n  Delete the compiler caches carried into the project\'s builds (knitr chunk\n  caches, _freeze, .quarto state, LaTeX build-cache and biber PAR cache).\n  The build executor\'s copy is discarded at the project\'s next build, so\n  that build starts cold. Output and source are never touched.\n  With --dry-run, lists what would be deleted without deleting.',
   build:   'tlda build [name]\n\n  Submit the bound checkout and trigger its build.\n\ntlda build cancel <project>\n\n  Cancel the project\'s pending and running builds. Reports each submission,\n  revision and queue state. Running builds settle when the worker exits.\n\ntlda build <name> --accepted-revision <full SHA>\n\n  Retry the exact server-held accepted revision only when its recorded build failed or was killed.\n  Waits for this replacement attempt and returns its terminal outcome without submitting local edits.',
+  'remove-document': 'tlda project remove-document <file> [file ...] [--project <name>]\n\n  Take files off the project\'s list of documents, which undoes `tlda project add`.\n  They stop having pages of their own. The files stay where they are, on disk and\n  in Git, and a document that includes one still does. The project\'s other\n  documents are rebuilt and keep their pages. The last document cannot be removed.',
+  strays:  'tlda project strays [--days <n>]\ntlda project strays [--days <n>] --archive <project> ...\ntlda project strays [--days <n>] --remove <project> ...\ntlda project strays --made-by <agent> <project> ...\n\n  List the projects agents made that no person has opened, and nobody has\n  changed, in 14 days (or --days), with who made each and when.\n\n  --archive  Take the named ones off the index. They still open from their links.\n  --remove   Move the named ones to the Trash: tlda\'s copy, and the folder when it\n             was made for that project and nothing else uses it.\n  --made-by  Record which agent made projects from before tlda recorded it, so\n             they are judged like any other an agent made. Clears nothing.\n\n  A project a person made, brought out, named, marked or edited is never listed\n  or touched, nor is a course or book item.',
   delete:  'tlda project delete <name>\n\n  Delete a project and all its data.',
   rename:  'tlda project rename [project] [--title "Title"] [--dir <name-or-path>]\n  tlda project rename <project> --outer-dir <name>\n  tlda project rename <project> --name <new-name>\n\n  Update a project\'s display title, its linked checkout directory, or both.\n  Pass a single directory name to rename in place, or a path to move it.\n\n  --outer-dir renames the directory the checkout sits in, when that directory\n  is a Git repository of its own and no other project is linked inside it.\n\n  --name renames the project itself: on the server, and in every linked\n  checkout (refs, branch, binding; a course item\'s directory and file). The\n  old name stays reserved and its links lead to the new one. A rename that\n  stops partway is finished by running the same command again.',
   server:  'tlda server [start|restart|stop|status|log|install|uninstall]\n\n  launchd supervises an installed server. Start and stop refuse rather than overriding that supervision; restart terminates the process and KeepAlive returns it. Config apply reconciles the service declaration.',
@@ -320,9 +328,11 @@ COMMAND_HELP.config += '\n  Enabling an absent Classroom publication input requi
 COMMAND_HELP.config += '\n\n  --only fly-readers --from <deployment-owned server.yaml>\n  --expect-server <installed SHA-256> --expect-daemon <installed SHA-256>\n  applies only classroomReaderUrls through the configured guarded Fly receiver.\n  Both installed hashes are required. --dry-run reads and validates without cutover.'
 COMMAND_HELP.config += '\n  --authorize-cloud-account <new-machine> explicitly authorizes a new Claude\n  account directory through the provider browser login before role changes.\n  Existing native logins are reused; prior credentials or account profiles are not replaced.'
 
-// The commands that create projects, and what an agent running one must add.
-const AGENT_CREATION_HELP = '\n\n  An agent creating a project adds one of:\n    --approval chat#<id>  the message in which a person asked for it; one message\n                          covers every project the command creates\n    --test                a test copy: it opens from its link and stays off the index\n  Nothing changes for a person, or for a project that already exists.'
-for (const command of ['link', 'scratch', 'book', 'classroom']) COMMAND_HELP[command] += AGENT_CREATION_HELP
+// What the commands that create projects do for an agent.
+const AGENT_CREATION_HELP = '\n\n  A project an agent creates starts archived: it opens from its link, builds and\n  can be edited, and it is not on the index until a person brings it out. If the\n  document is already in a project, the command says which one: edit that.'
+const COURSE_CREATION_HELP = '\n\n  An agent creating course items adds:\n    --approval chat#<id>  the message in which a person asked for them; one\n                          message covers every project the command creates'
+for (const command of ['link', 'scratch']) COMMAND_HELP[command] += AGENT_CREATION_HELP
+for (const command of ['book', 'classroom']) COMMAND_HELP[command] += COURSE_CREATION_HELP
 
 // Flags that take a value (--flag value). All others are boolean.
 const VALUE_FLAGS = new Set([
@@ -338,7 +348,7 @@ const VALUE_FLAGS = new Set([
   'homework-root', 'homework', 'project-prefix', 'quarto-bin',
   'handout-generator', 'support-file', 'extension', 'work-dir',
   'to', 'subdir', 'url', 'accepted-revision', 'tree', 'onto', 'approval',
-  'evidence-dir',
+  'evidence-dir', 'days', 'made-by',
   // The preview destination's. A flag that is not here returns `true` rather
   // than its value, silently -- `--to-preview tlda-pic` gave `previewApp ===
   // true` and the first thing to actually USE the value threw
@@ -581,32 +591,46 @@ function declaredRoots(roots, primary, format = null) {
   return (named ? [named, ...list] : list).map(root => root.format ? root : root.path)
 }
 
-// What the server needs to decide whether this command may create a project: an
-// agent says who it is and cites the message asking for the project
-// (server/lib/project-creation.mjs). A person's request carries none of it.
+// Who is creating the project, for the server to decide what becomes of it
+// (server/lib/project-creation.mjs). A person's request carries none of it. An
+// agent's course item also cites the message asking for it.
 //
 // A project made through `tlda-dev` is a developer's fixture, so it is a test
 // copy and stays off the index.
-function projectCreationFields() {
+function projectCreationFields({ courseItem = false } = {}) {
   const agent = modeIdentityCandidates()[0] || process.env.FLEET_NAME
   return {
     ...(process.env.TLDA_DEV_CLI || hasFlag('test') ? { test: true } : {}),
+    ...(courseItem ? { courseItem: true } : {}),
     ...(agent ? { actor: agent, ...(hasFlag('approval') ? { approval_id: String(getFlag('approval') ?? '') } : {}) } : {}),
   }
 }
 
-async function createProjectApi(body) {
-  return api('POST', '/api/projects', { ...body, ...projectCreationFields() })
+async function createProjectApi(body, options = {}) {
+  const project = await api('POST', '/api/projects', { ...body, ...projectCreationFields(options) })
+  if (project.createdByAgent && project.archived && !project.relinked) console.log(archivedCreationNotice(project.name))
+  return project
 }
 
-// The same decision, before a command changes anything else on its way to
-// creating a project. A server from before the check answers 404 and has
-// nothing to refuse.
-async function requireProjectCreationAllowed() {
-  const fields = projectCreationFields()
+// Asked before a command changes anything on its way to creating a project. An
+// agent's course item can be refused here. Any other project an agent makes is
+// only compared with the ones already here, and the agent is told of a match.
+// A server from before the check answers 404 and has nothing to say.
+async function checkProjectCreation({ name, courseItem = false, files = [] }) {
+  const fields = projectCreationFields({ courseItem })
   if (!fields.actor) return
+  const documents = files.flatMap(file => {
+    try {
+      const text = statSync(file).size <= 2 * 1024 * 1024 && /\.(?:tex|md|markdown|qmd|html?)$/i.test(file) ? readFileSync(file, 'utf8') : null
+      return text ? [{ path: basename(file), text }] : []
+    } catch {
+      return [] // The command names a missing root itself.
+    }
+  })
   try {
-    await api('GET', `/api/projects/creation-check?${new URLSearchParams(fields)}`)
+    const { existing } = await api('POST', '/api/projects/creation-check', { ...fields, name, documents })
+    const notice = existingProjectNotice(existing, getServer())
+    if (notice) console.log(yellow(notice))
   } catch (error) {
     if (error?.status !== 404) throw error
   }
@@ -1313,7 +1337,7 @@ async function cmdBookLinkManifest() {
       console.log(`  ${dim('=')} ${name} ${dim(`(exists, left alone) ${item}`)}`)
       continue
     }
-    if (!created.length && !failed.length) await requireProjectCreationAllowed()
+    if (!created.length && !failed.length) await checkProjectCreation({ name, courseItem: true })
     const worktree = join(dir, '_projects', name)
     const branch = `tlda/${name}`
     let added = false
@@ -1333,7 +1357,7 @@ async function cmdBookLinkManifest() {
         added = true
         if (haveBranch) console.log(`  ${dim('·')} ${name} ${dim(`attached to existing ${branch}`)}`)
       }
-      await createProjectApi({ name, title: bookItemTitle(item), documentRoots: [{ path: item, format: 'qmd' }] })
+      await createProjectApi({ name, title: bookItemTitle(item), documentRoots: [{ path: item, format: 'qmd' }] }, { courseItem: true })
       const projectMetadata = await api('GET', `/api/projects/${name}`)
       await callLocalDaemonLifecycle('project-source-link', {
         project: name,
@@ -1424,6 +1448,7 @@ async function cmdScratch() {
   console.log(dim(`  Title: ${title}`))
 
   // Create or update markdown project
+  if (!await api('GET', `/api/projects/${name}`).catch(() => null)) await checkProjectCreation({ name, files: [absPath] })
   try {
     await createProjectApi({ name, title, documentRoots: [{ path: fileName, format: 'markdown' }] })
     console.log(green(`Created scratch project "${name}".`))
@@ -1476,7 +1501,7 @@ async function cmdCreate() {
     ? await api('GET', `/api/projects/${encodeURIComponent(name)}`).catch(() => null)
     : null
   if (!name || (rootArgs.length === 0 && !existingProject)) { console.error('Usage: tlda project link <name> <root> [root ...] [--version <branch>@<commit>]'); process.exit(1) }
-  if (!existingProject) await requireProjectCreationAllowed()
+  if (!existingProject) await checkProjectCreation({ name, files: rootArgs.map(root => resolve(root)) })
 
   // An existing project's FORMAT and main file come from the project, the same
   // as its roots. Re-inferring them on a relink is how relinking a markdown
@@ -1969,16 +1994,16 @@ async function cmdUnlink() {
 
 /**
  * `tlda project add <file...>` — put a file into a project this checkout is
- * already linked to, by putting it on the project's branch.
+ * already linked to, as a separate document.
  *
  * Pulling a new file from main into a tlda project needs an add.
  *
- * IT DOES NOT UNLINK AND IT DOES NOT RE-DECLARE. The project's documents ARE
- * the documents on its tlda branch — roots are a computed property of that
- * branch, not a stored list — so getting a file in is putting it on the branch.
- * Relinking would re-run the history seed, and the thing that must survive is
- * the project's existing tlda branch and history, so there is nothing for a
- * reseed to buy.
+ * Each file becomes a document of its own: it joins the project's declared
+ * roots on the server, and is built by itself with its own pages. A file that a
+ * document already includes needs nothing. `cmdProjectRemoveDocument` undoes it.
+ *
+ * IT DOES NOT UNLINK. Relinking would re-run the history seed, and the thing
+ * that must survive is the project's existing tlda branch and history.
  *
  * TWO STEPS, AND THE ORDER IS LOAD-BEARING.
  *
@@ -1993,6 +2018,48 @@ async function cmdUnlink() {
  * IDEMPOTENT. A file that is already tracked is not re-staged, and a submit
  * whose tree already equals the branch's submits nothing.
  */
+// Why a file about to become a document of its own probably should not, or null.
+function documentDoubt(path, repoRoot, roots) {
+  const others = roots.map(root => root?.path || root).filter(root => root !== path && existsSync(join(repoRoot, root)))
+  for (const root of others) {
+    const scan = /\.tex$/i.test(root) ? scanTexDependencyClosure : /\.(?:md|markdown|qmd)$/i.test(root) ? scanMarkdownDependencyClosure : null
+    let files = []
+    try { files = scan ? scan(root, repoRoot).files : [] } catch { /* the build reports a document it cannot read */ }
+    if (files.includes(path)) return `${root} already includes ${path}, so it was already in the project and needed nothing.`
+  }
+  if (/\.tex$/i.test(path) && !isTexDocument(path, repoRoot)) {
+    return `${path} has no \\documentclass, so it cannot be built by itself. If it is part of a paper, \\input it there instead: it then comes along with the paper.`
+  }
+  return null
+}
+
+/** `tlda project remove-document <file...>` -- the undo of `tlda project add`. */
+async function cmdProjectRemoveDocument() {
+  await cliQuietWindowPrecheck('relink', 'tlda project remove-document')
+  const files = getPositionals()
+  if (!files.length) throw new Error('Usage: tlda project remove-document <file> [file ...] [--project <name>]')
+  const name = getFlag('project') || getFlag('name') || await inferProjectName()
+  if (!name) exitNotLinkedHere('tlda project remove-document <file> --project <name>')
+  const dir = resolve(getFlag('dir') || '.')
+  let repoRoot = dir
+  try { repoRoot = execFileSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { /* run from elsewhere: the names are the project's own */ }
+  const { documentRoots } = await api('GET', `/api/projects/${encodeURIComponent(name)}`)
+  const listed = new Set((documentRoots || []).map(root => root?.path || root))
+  for (const file of files) {
+    // Named from here, or as the project names it.
+    const here = relative(repoRoot, resolve(dir, file)).replace(/\\/g, '/')
+    const path = listed.has(here) ? here : file
+    const result = await api('DELETE', `/api/projects/${encodeURIComponent(name)}/document-roots`, { path }, { timeoutMs: 180_000 })
+    console.log(green(`${path} is no longer a document of "${name}". The file itself is unchanged.`))
+    console.log(`  Its documents are now: ${result.documentRoots.map(root => root?.path || root).join(', ')}`)
+    const { checkout = {} } = result
+    if (checkout.error) {
+      console.error(red(`  The list is changed, but ${checkout.error}. It follows when that machine's daemon next connects.`))
+      process.exitCode = 1
+    } else if (checkout.submission) printSubmittedRevision(checkout.submission)
+  }
+}
+
 async function cmdProjectAdd() {
   await cliQuietWindowPrecheck('relink', 'tlda project add')
   const files = getPositionals()
@@ -2023,6 +2090,7 @@ async function cmdProjectAdd() {
 
   const fromBranch = getFlag('from')
   const addedRoots = []
+  const doubts = new Map()
   const git = (...gitArgs) => execFileSync('git', ['-C', repoRoot, ...gitArgs], { encoding: 'utf8' }).trim()
   const isTracked = path => {
     try {
@@ -2079,6 +2147,8 @@ async function cmdProjectAdd() {
     }
 
     addedRoots.push(path)
+    const doubt = documentDoubt(path, repoRoot, project.documentRoots || [])
+    if (doubt) doubts.set(path, doubt)
 
     if (!isTracked(path)) {
       git('add', '--', path)
@@ -2116,6 +2186,13 @@ async function cmdProjectAdd() {
       ...(documentRoots ? { documentRoots } : {}),
     })
   })
+  for (const path of addedRoots) {
+    console.log(/\.tex$/i.test(path) && !isTexDocument(path, repoRoot)
+      ? `${path} is now listed as a separate document of "${name}", but it has no pages of its own.`
+      : `${path} is now a separate document of "${name}", built by itself with its own pages.`)
+    if (doubts.has(path)) console.warn(yellow(`  This is probably not what you want: ${doubts.get(path)}`))
+    console.log(dim(`  To undo: tlda project remove-document ${path}${getFlag('project') ? ` --project ${name}` : ''}`))
+  }
   printSubmittedRevision(linked.submission)
 }
 
@@ -4420,6 +4497,11 @@ async function cmdStatus() {
   console.log(`  Status: ${statusColor(data.status)}`)
   if (data.sourceRevision) console.log(`  Revision: ${data.sourceRevision} (submission ${data.acceptSeq})`)
   if (data.phase) console.log(`  Phase: ${data.phase}`)
+  const { targets } = await api('GET', `/api/projects/${name}`)
+  for (const target of targets || []) {
+    console.log(`  ${target.texBase}: ${target.pages} pages in the reader; PDF at ${getServerUrl()}/docs/${encodeURIComponent(name)}/${encodeURIComponent(target.texBase)}.pdf`)
+  }
+  if (targets?.length) console.log(`  Printed pages and section lengths: tlda project printed ${name}`)
   if (data.lastBuild) console.log(`  Build timestamp: ${data.lastBuild}`)
   if (data.log) {
     // Lifecycle status and the retained log have separate publication times.
@@ -4469,6 +4551,16 @@ async function cmdBuild() {
   const head = result?.head ? ` (accepted head ${result.head})` : ''
   console.error(red(`Build not triggered for "${name}": ${result?.status || 'the daemon returned no submission status'}${head}`))
   process.exit(1)
+}
+
+async function cmdPrinted() {
+  const name = getPositional(0) || await inferProjectName()
+  if (!name) exitNotLinkedHere('tlda project printed <name>')
+  const file = getFlag('file')
+  const { printedOutlineMarkdown } = await import('../shared/printed-outline.mjs')
+  // The first ask after a save compiles the PDF.
+  const report = await api('GET', `/api/projects/${encodeURIComponent(name)}/printed${file ? `?target=${encodeURIComponent(file)}` : ''}`, null, { timeoutMs: 600_000 })
+  console.log(printedOutlineMarkdown({ ...report, pdf: getServerUrl() + report.pdf }))
 }
 
 async function cmdErrors() {
@@ -4725,7 +4817,7 @@ function requiredClassroomSetupFlag(name) {
 
 async function createOrUpdateClassroomProject({ name, title, mainFile, format }) {
   try {
-    await createProjectApi({ name, title, documentRoots: declaredRoots([], mainFile, format || null) })
+    await createProjectApi({ name, title, documentRoots: declaredRoots([], mainFile, format || null) }, { courseItem: true })
   } catch (error) {
     if (!error.message?.includes('already exists')) throw error
   }
@@ -4800,7 +4892,7 @@ async function cmdClassroomSetup() {
       return null
     })
     if (existing) continue
-    await requireProjectCreationAllowed()
+    await checkProjectCreation({ name, courseItem: true })
     break
   }
   let classroomToken = null
@@ -5157,7 +5249,7 @@ async function cmdClassroomNew() {
     console.error(red(`Project ${name} already exists on ${getServer()}; nothing was created`))
     process.exit(1)
   }
-  await requireProjectCreationAllowed()
+  await checkProjectCreation({ name, courseItem: true })
   let item
   try {
     item = scaffoldCourseItem({
@@ -5190,7 +5282,7 @@ async function cmdClassroomNew() {
     throw Object.assign(new Error(`${what} failed after ${item.path} was committed on ${item.branch} at ${item.worktree}: ${error?.message || error}. `
       + `The checkout is complete; to finish: cd ${item.worktree} && tlda project link ${name} ${item.path}`), { status: error?.status, code: error?.code })
   }
-  await createProjectApi({ name, title: item.title, documentRoots: [{ path: item.path, format: 'qmd' }] }).catch(linkFailure('Creating project'))
+  await createProjectApi({ name, title: item.title, documentRoots: [{ path: item.path, format: 'qmd' }] }, { courseItem: true }).catch(linkFailure('Creating project'))
   const projectMetadata = await api('GET', `/api/projects/${encodeURIComponent(name)}`).catch(linkFailure('Reading the new project'))
   await callLocalDaemonLifecycle('project-source-link', {
     project: name,
@@ -5329,6 +5421,48 @@ async function fetchAgentsByExactCwd(cwd, { apiImpl = api } = {}) {
   return agents.filter(agent => resolve(agent.cwd || '') === cwd)
 }
 
+// `tlda project strays` -- what agents made that nobody has opened or changed
+// in a while, and archiving or removing the chosen ones together.
+async function cmdProjectStrays() {
+  const names = getPositionals()
+  const actions = ['archive', 'remove', 'made-by'].filter(action => hasFlag(action))
+  if (actions.length > 1 || !!actions.length !== !!names.length) throw new Error('Usage: tlda project strays [--days <n>] [--archive|--remove|--made-by <agent> <project> ...]')
+  if (hasFlag('made-by')) {
+    const { maker, results } = await api('POST', '/api/projects/strays', { action: 'record-maker', names, agent: getFlag('made-by') }, { timeoutMs: 180_000 })
+    for (const { name, ok, error } of results) {
+      if (ok) console.log(green(`${name} is recorded as made by ${maker}.`))
+      else console.error(red(`${name} was not changed: ${error}.`))
+    }
+    if (results.some(result => !result.ok)) process.exitCode = 1
+    return
+  }
+  const days = getFlag('days')
+  const day = iso => String(iso || '').slice(0, 10)
+  if (!actions.length) {
+    const { days: idle, strays, kept } = await api('GET', `/api/projects/strays${days == null ? '' : `?days=${encodeURIComponent(days)}`}`, null, { timeoutMs: 180_000 })
+    console.log(strays.length
+      ? `${strays.length} made by agents, not opened by a person or changed in ${idle} days:`
+      : `No project an agent made has gone ${idle} days without being opened or changed.`)
+    for (const p of strays) {
+      console.log(`  ${bold(p.name)}  made ${day(p.createdAt)} by ${p.agentName}, changed ${day(p.changedAt)}, ${p.openedAt ? `opened ${day(p.openedAt)}` : p.openingsUnknownBefore ? `openings not recorded before ${day(p.openingsUnknownBefore)}` : 'never opened by a person'}${p.archived ? '' : ', on the index'}`)
+    }
+    if (kept.length) console.log(dim(`\nNot strays (${kept.length}):`))
+    for (const p of kept) console.log(dim(`  ${p.name}  made ${day(p.createdAt)} by ${p.agentName}: ${p.reason}`))
+    if (strays.length) console.log(`\nTake the ones you choose off the index: tlda project strays --archive <project> ...\nMove them to the Trash:                 tlda project strays --remove <project> ...`)
+    return
+  }
+  const [action] = actions
+  const { results } = await api('POST', '/api/projects/strays', { action, names, ...(days == null ? {} : { days }) }, { timeoutMs: 600_000 })
+  for (const { name, ok, error, folders = [], trashedTo } of results) {
+    if (ok) console.log(green(action === 'archive' ? `Archived ${name}.` : `Removed ${name}. tlda's copy is in the Trash: ${trashedTo}`))
+    else console.error(red(`${name} was not ${action === 'archive' ? 'archived' : 'removed'}: ${error}.`))
+    for (const folder of folders) {
+      console.log(folder.trashedTo ? `  Its folder is in the Trash: ${folder.trashedTo}` : `  Its folder stays at ${folder.sourceDir}: ${folder.stays}.`)
+    }
+  }
+  if (results.some(result => !result.ok)) process.exitCode = 1
+}
+
 async function cmdMoveProject() {
   if (!hasFlag('dry-run')) await cliQuietWindowPrecheck('relink', 'tlda project move')
   const name = getPositional(0) || await inferProjectName()
@@ -5378,6 +5512,8 @@ async function cmdMoveProject() {
       title: project.title || project.name,
       documentRoots: project.documentRoots,
       sourceDir,
+      // One an agent made that nobody has brought out stays that way there.
+      ...(project.archived && project.createdByAgent ? { actor: project.createdByAgent } : {}),
     })
   } catch (e) {
     if (!String(e.message).includes('already exists')) throw e
@@ -6273,6 +6409,10 @@ function printMintLifecycleEvent(event, data = {}) {
   }
   if (event === 'terminal-local-only') {
     console.log(`Terminal local-only${tmuxSession ? ` in ${tmuxSession}` : ''}: ${data.reason || 'server registration deferred'}`)
+    return
+  }
+  if (event === 'launch-waiting' || event === 'launch-resumed') {
+    console.log(data.reason)
     return
   }
   if (event === 'wake-attempt') {
@@ -7488,8 +7628,9 @@ Claude-native model for that launch, preserving the session and durable grant. H
 the old runtime first. Without an override, wake replays the saved model recipe.
 For an existing Claude session, wake --center selects and saves that agent's account
 after a successful resume; the accounts are daemon.yaml's accounts.claude. Hibernate the
-old runtime first. Without --center, wake uses the saved account selection, or the
-configured default if none was saved.
+old runtime first. Without --center, wake keeps an account somebody selected; otherwise
+it uses the owner's account whose weekly limit resets first and that still has usage
+for the agent's model.
 
 message is BREAK-GLASS and does two things, one of which does not work yet:
   It DOES reach an agent on this machine when the server is unreachable, because it
@@ -9574,6 +9715,7 @@ async function main() {
       // unbounded loop that printed `Fetching the version history…` eleven times and
       // never stopped. The retry that helps a push hides the failure here.
       case 'add':    await cmdProjectAdd(); break
+      case 'remove-document': await cmdProjectRemoveDocument(); break
       case 'merge':  await cmdProjectMerge(); break
       case 'merge-main': await cmdProjectMergeMain(); break
       case 'reline': await cmdProjectReline(); break
@@ -9587,10 +9729,12 @@ async function main() {
       case 'ls':     await cmdList(); break
       case 'status': await cmdStatus(); break
       case 'errors': await cmdErrors(); break
+      case 'printed': await cmdPrinted(); break
       case 'clear-cache': await cmdClearCache(); break
       case 'reconcile-lifecycle': await cmdReconcileLifecycle(); break
       case 'delete':  await finishCliOperation('project delete', cmdDelete); break
       case 'rm':      await finishCliOperation('project delete', cmdDelete); break
+      case 'strays':  await cmdProjectStrays(); break
       case 'move':    await finishCliOperation('project move', cmdMoveProject); break
       case 'rename':  await cmdRenameProject(); break
       case 'auth': await cmdAuth(); break

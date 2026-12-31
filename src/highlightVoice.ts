@@ -254,7 +254,10 @@ export function beginHighlightCard(editor: Editor, id: TLShapeId, sourceForStrok
   card.append(actions, quote)
   if (dictating) card.append(speech)
   card.append(stack, source)
-  card.onpointerdown = e => { e.stopPropagation(); e.preventDefault() }
+  // Leaves the keyboard where it was. Done to the pointer instead, WebKit
+  // makes no click of a finger's tap, and none of the buttons work.
+  card.onpointerdown = e => e.stopPropagation()
+  card.onmousedown = e => { e.stopPropagation(); e.preventDefault() }
   card.onclick = e => e.stopPropagation()
   document.querySelectorAll('.hl-source-card').forEach(el => el.remove())
   // Keep grouping consecutive strokes even when Review shows the passage.

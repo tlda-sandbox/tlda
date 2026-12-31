@@ -10,8 +10,12 @@ import { hudPanels, hudPlacement, panelPosition, rememberHudPlacement, type HudP
 import { writePermanentGuides } from './fleet-permanent-guide-store'
 import type { FleetMarginSide } from './fleet-layout-wrap'
 import { forceDeleteShapes } from './fleet-utils'
+import { chatWithFilter, type FleetPillDropFilter } from './fleet-pill-drop-filter'
+import { setCameraForApp } from '../appCameraMoves'
+import { isPhoneViewport } from '../phoneViewport'
 
-type SlotPanel = PanelRect & { type: FleetPanelType; side: FleetMarginSide }
+/** `filter` names whose chat a chat panel shows; without it a reused panel keeps its own. */
+export type SlotPanel = PanelRect & { type: FleetPanelType; side: FleetMarginSide; filter?: FleetPillDropFilter; trafficMode?: string }
 export type LayoutSlots = Record<number, SlotPanel[]>
 const empty: LayoutSlots = {}
 export function deviceLayouts() {
@@ -30,21 +34,23 @@ export function storeLayout(editor: Editor, slot: number, clear = false) {
 
 // Only the rectangles and panel kinds come from preferences. Reuse mounted
 // panels so filters, drafts, open files and editor selections stay live.
-function arrange(editor: Editor, view: HudPlacement, panels: SlotPanel[]) {
+export function arrangePanels(editor: Editor, view: HudPlacement, panels: SlotPanel[]) {
   const userId = getHumanId(), deviceId = getDeviceId()
   if (!userId || !deviceId || !panels.length) return
   const unused = hudPanels(editor, view.origins)
   const updates: TLShapePartial[] = [], creates: TLShapePartial[] = []
   for (const panel of panels) {
-    const { type, side, w, h } = panel
+    const { type, side, w, h, filter, trafficMode } = panel
     const position = panelPosition(view, { ...panel, x: view.edges[side] + panel.x }, side)
-    const existing = unused.findIndex(p => p.shape.type as string === type)
+    const addressed = filter && chatWithFilter(unused.map(p => p.shape), filter)
+    const existing = addressed ? unused.findIndex(p => p.shape === addressed)
+      : unused.findIndex(p => p.shape.type as string === type)
     if (existing >= 0) {
       const { shape } = unused.splice(existing, 1)[0]
-      updates.push({ id: shape.id, type: shape.type, ...position, meta: { ...shape.meta, ...position.meta }, props: { w, h } } as TLShapePartial)
+      updates.push({ id: shape.id, type: shape.type, ...position, meta: { ...shape.meta, ...position.meta }, props: { w, h, ...(filter && { filter }), ...(trafficMode && { trafficMode }) } } as TLShapePartial)
     } else {
       creates.push({ id: createShapeId(), type, ...position, opacity: 1,
-        props: { ...fleetPanelDefaultProps(type), userId, deviceId, w, h } } as TLShapePartial)
+        props: { ...fleetPanelDefaultProps(type), userId, deviceId, w, h, ...(filter && { filter }), ...(trafficMode && { trafficMode }) } } as TLShapePartial)
     }
   }
   editor.markHistoryStoppingPoint()
@@ -61,7 +67,7 @@ export function recallLayout(editor: Editor, slot: number) {
   const panels = deviceLayouts()[slot]
   const view = hudPlacement(editor)
   if (!view || !panels?.length) return
-  arrange(editor, view, panels)
+  arrangePanels(editor, view, panels)
   const first = panels[0]
   if (panels.every(p => p.side === first.side)) {
     const left = first.side === 'left'
@@ -82,6 +88,12 @@ export function showInnerColumn(editor: Editor) {
   if (!column) return true
   const viewport = editor.getViewportScreenBounds()
   const outer = view.edges.left - getLayoutReadabilityTokens(viewport).marginGap - column.w
+  if (isPhoneViewport()) {
+    // A phone has no room for both, so the column that was asked for has the screen.
+    const camera = editor.getCamera(), dx = readingLeft(editor) - outer
+    if (dx > 0) setCameraForApp(editor, { ...camera, x: camera.x + dx / camera.z })
+    return true
+  }
   const edge = readingEdge(editor, view, 'left')
   if (outer < readingLeft(editor) && edge < viewport.maxX) showBesideColumn(editor, 'left', outer, edge)
   return true
@@ -112,6 +124,6 @@ export function readingLayout(editor: Editor, mode: 'Chat' | 'Editor' | 'Stack' 
   const y = Math.min(100, Math.max(0, vp.h - totalH))
   const panels: SlotPanel[] = [{ type: mode === 'Editor' ? 'fleet-source-editor' : 'fleet-chat', x, y, w, h, side }]
   if (mode === 'Stack') panels.push({ type: 'fleet-source-editor', x, y: y + h + gap, w, h, side })
-  arrange(editor, view, panels)
+  arrangePanels(editor, view, panels)
   showBesideColumn(editor, side, view.edges[side] + x + (left ? 0 : w), edge)
 }

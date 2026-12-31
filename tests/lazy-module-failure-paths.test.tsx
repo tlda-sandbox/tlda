@@ -60,7 +60,7 @@ test('a mounted component retries a failed load in place', async () => {
 test('while the voice module downloads the session reads as connecting, and the label says so', () => {
   const loading = liveRoomLoadingRuntime({ intent: true, status: 'idle' }, null)
   assert.deepEqual(loading, { leave: false, runtime: { status: 'connecting', error: null } })
-  const label = voiceControlStrings({ intent: true, muteIntent: false, status: 'connecting', error: null })
+  const label = voiceControlStrings({ intent: true, voiceIntent: true, cameraIntent: false, status: 'connecting', error: null })
   assert.equal(label.label, 'Connecting…')
   assert.equal(label.active, false)
 })
@@ -70,7 +70,7 @@ test('a failed voice download clears the intent and shows the join failure', () 
   assert.equal(failed.leave, true, 'the intent is cleared so joining again retries the download')
   assert.equal(failed.runtime?.status, 'error')
   assert.match(String(failed.runtime?.error), /voice module failed to load: chunk 404/)
-  const label = voiceControlStrings({ intent: false, muteIntent: false, status: 'error', error: String(failed.runtime?.error) })
+  const label = voiceControlStrings({ intent: false, voiceIntent: false, cameraIntent: false, status: 'error', error: String(failed.runtime?.error) })
   assert.equal(label.failed, true)
 })
 
@@ -107,7 +107,7 @@ test('mounted voice controller: a failed download, then a rejoin that succeeds l
   const tick = () => act(async () => { await new Promise(r => setTimeout(r, 0)) })
 
   const root = createRoot(dom.window.document.getElementById('root')!)
-  await act(async () => { root.render(createElement(LiveRoomController, { module, projectName: 'p', editor: {} as never })) })
+  await act(async () => { root.render(createElement(LiveRoomController, { module })) })
 
   await act(async () => { live.joinLiveSession() })
   await tick(); await tick()

@@ -792,6 +792,9 @@ function beginVoiceSpan() {
   // span starts wherever the caret is in a document voice does not own.
   const anchor = _accumulator ? (_accumulator.getCursor?.() ?? 0) : 0
   _span = { anchor, committed: _left || '', interimLen: 0 }
+  // `_left` is empty in an accumulator, so nothing else sees the word already
+  // there, and the first new word would be written against it.
+  if (!_left && /\S/.test(_accumulator?.getCharBefore?.() ?? '')) _left = ' '
 }
 
 // Deepgram's interim is a separate word run from the committed text: every display
@@ -981,7 +984,6 @@ function collapseRadioSubtitle() {
   _radioExpanded = false
   _radioReaderExpanded = false
   if (_recording) showRecordingHud()
-  else if (_callState) showHud('', '#7ab8a0')
   else hideHud()
 }
 
@@ -1243,6 +1245,9 @@ function setTextareaGlow(color) {
   // colour-only and never moves.
   ta.style.transition = 'box-shadow 0.3s'
   ta.style.boxShadow = `0 0 0 2px ${color || 'transparent'}`
+  // Conversational draws the ring on the rounded box around the field, from
+  // this (conversational-chat.css); on the field it is a second, square box.
+  ta.closest('.conv-composer-capsule')?.style.setProperty('--voice-ring', color || 'transparent')
 }
 
 // Call when onresult fires — audio is flowing
@@ -1703,7 +1708,6 @@ function showHud(text, stateColor) {
     })
     statusRow.appendChild(target)
   }
-  appendCallSegment(statusRow)
   if (_radioExpanded && _radioSubtitle) {
     const transcript = document.createElement('div')
     transcript.dataset.radioTranscript = 'true'
@@ -1852,7 +1856,7 @@ function showHud(text, stateColor) {
   hud.style.color = activeAgentColor() || stateColor || 'rgba(255,255,255,0.7)'
   paintMicLevel()
   requestAnimationFrame(() => { hud.style.opacity = '1' })
-  // Composer mode rendering the HUD (fallback, radio, a call, idle): sync
+  // Composer mode rendering the HUD (fallback, radio, idle): sync
   // React so composer chrome clears. Skipped in hud mode — nothing new runs.
   if (normalizeVoiceIndicatorMode(getPref('voice-indicator-mode')) === VOICE_INDICATOR_COMPOSER) renderVoiceIndicator()
 }
@@ -1899,52 +1903,6 @@ async function logSpeechContext(stage, extra = {}) {
   }
   log.metric('voice', stage, data)
   return data
-}
-
-// --- Live voice/video call status (folded into the speech HUD) ---
-// The LiveKit live-room controller reports call mic state here so it shows in
-// the same HUD as dictation, rather than as a separate floating indicator.
-// `_callState` = { inCall, micOn, participantCount } | null.
-let _callState = null
-const CALL_MIC_LIVE = '#7ab8a0'   // mic open in the call (matches DOT_GREEN)
-const CALL_MIC_MUTED = '#c8956a'  // muted (matches DOT_AMBER)
-
-function appendCallSegment(hud) {
-  if (!_callState || !_callState.inCall) return
-  const sep = document.createElement('span')
-  sep.textContent = '·'
-  Object.assign(sep.style, { margin: '0 6px', opacity: '0.4' })
-  hud.appendChild(sep)
-  const dot = document.createElement('span')
-  Object.assign(dot.style, {
-    display: 'inline-block',
-    width: '6px',
-    height: '6px',
-    borderRadius: '50%',
-    marginRight: '5px',
-    backgroundColor: _callState.micOn ? CALL_MIC_LIVE : CALL_MIC_MUTED,
-    opacity: '0.7',
-  })
-  hud.appendChild(dot)
-  const label = document.createElement('span')
-  const count = _callState.participantCount > 1 ? ` (${_callState.participantCount})` : ''
-  label.textContent = `${_callState.micOn ? 'call' : 'call muted'}${count}`
-  label.style.opacity = '0.7'
-  hud.appendChild(label)
-}
-
-// Called by the live-room controller. Pass null when leaving the call.
-export function setCallMicState(state) {
-  _callState = state && state.inCall ? state : null
-  if (_recording) {
-    // Dictation HUD is already visible; re-render it to include the call segment.
-    showRecordingHud()
-  } else if (_callState) {
-    // Not dictating but in a call — show the HUD with just the call segment.
-    showHud('', '#7ab8a0')
-  } else {
-    hideHud()
-  }
 }
 
 // Is a transcript actually coming back right now? This is the honest "receiving"
@@ -2219,17 +2177,16 @@ function fadeHud(delayMs = 2000) {
 
 // --- Composer voice indicator (default; the floating HUD is opt-in) ---
 // When voice-indicator-mode is 'composer' and the voice target is a chat
-// composer textarea on screen — and no radio subtitle or call segment needs
-// the HUD — recording state renders in the composer itself: the glow ring
+// composer textarea on screen — and no radio subtitle needs the HUD — recording state renders in the composer itself: the glow ring
 // (existing), a 2px bottom-edge meter, a mic glyph beside the send target,
 // and ghost/strip status for non-live states. The floating HUD stays off
-// screen. Anything else — hud mode, no visible composer, radio, a call —
+// screen. Anything else — hud mode, no visible composer, radio —
 // renders the HUD exactly as before. React subscribes through
 // onVoiceIndicatorChange; the meter paints imperatively every mic frame so
 // 60 Hz levels never re-render components.
 
 function voiceHudForced() {
-  return Boolean((_radioExpanded && _radioSubtitle) || (_callState && _callState.inCall))
+  return Boolean(_radioExpanded && _radioSubtitle)
 }
 
 // The chat composer currently owning the voice indicator, or null. DOM-
@@ -2664,6 +2621,62 @@ function targetHandleTargetsKey(targetHandle) {
   return Array.isArray(targets) ? targets.join('\u0000') : ''
 }
 
+// The last word or two said before the box is pointed elsewhere can come back from
+// the recognizer after it, marked with the epoch they were spoken in. They belong to
+// the message they were said into, not the new one, and not nowhere.
+let _leftBehind = null // { epoch, written, interimWords, apply }
+
+function noteWordsLeftBehind() {
+  _leftBehind = null
+  const textarea = _activeTextarea
+  if (_documentRecording || _backend !== 'deepgram' || !_recording || !textarea) return
+  _leftBehind = {
+    epoch: _speechEpoch,
+    written: _left + (_interim ? ' ' + _interim : ''),
+    interimWords: normalizeDeepgramText(_interim || '').split(' ').filter(Boolean).length,
+    apply: add => {
+      if (!textarea.isConnected) return
+      textarea.value = add(textarea.value)
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    },
+  }
+}
+
+/** Where the words left behind go, when it isn't simply the field they were said into. */
+export function keepWordsLeftBehind(apply) {
+  if (_leftBehind) _leftBehind.apply = apply
+}
+
+/** The words of a late final that are not in what was already written: `heard` can repeat some. */
+export function wordsNotYetWritten(written, interimWords, heard) {
+  const have = normalizeDeepgramText(written).split(' ').filter(Boolean)
+  const words = heard.split(/\s+/).filter(Boolean)
+  const said = words.map(word => normalizeDeepgramText(word))
+  for (let k = Math.min(said.length, have.length); k > 0; k--) {
+    if (said.slice(0, k).join(' ') === have.slice(-k).join(' ')) return words.slice(k).join(' ')
+  }
+  // Heard differently the second time: what was written stays, and only what came after it is added.
+  return words.slice(interimWords).join(' ')
+}
+
+function deliverWordsLeftBehind(msg) {
+  const behind = _leftBehind
+  if (!behind || msg.epoch !== behind.epoch) return false
+  const more = postProcessTranscript(wordsNotYetWritten(behind.written, behind.interimWords, msg.text)).trim()
+  vlog('late words go to the message they were said into', { epoch: msg.epoch, text: vtail(more, 60) })
+  if (more) {
+    const { written } = behind
+    behind.apply(text => {
+      const at = written && text.startsWith(written) ? written.length : text.length
+      const [before, after] = [text.slice(0, at), text.slice(at)]
+      return `${before}${before && !/\s$/.test(before) ? ' ' : ''}${more}${after}`
+    })
+    behind.written = `${written} ${more}`.trim()
+  }
+  behind.interimWords = 0
+  return true
+}
+
 export function setVoiceTarget(textarea, targetHandle) {
   const nextTargetsKey = targetHandleTargetsKey(targetHandle)
   const nextHasTargetsKey = typeof targetHandle?.getSendTargets === 'function'
@@ -2697,6 +2710,7 @@ export function setVoiceTarget(textarea, targetHandle) {
   }
   if (textarea !== _activeTextarea || sameTextareaTargetSwitch) {
     const wasRecording = _recording
+    noteWordsLeftBehind()
     vlog(sameTextareaTargetSwitch ? 'setVoiceTarget: switching recipient on active textarea' : 'setVoiceTarget: switching chat', {
       wasRecording,
       backend: _backend,
@@ -2824,6 +2838,8 @@ export function clearVoiceTarget(textarea) {
 //     the sink's job: voice.mjs computes the edit (see voiceSpanEdit) so that
 //     finalized text is only ever appended.
 // sink.getCursor()  where in the sink's document dictation should start.
+// sink.getCharBefore() the character before that place, '' at the start (optional).
+//     When it isn't a space, dictation starts with one.
 // sink.onSend(text) the "send" voice keyword was heard (optional).
 // sink.onStop()     recording stopped (optional).
 // sink.label        shown in the HUD, e.g. 'note'.
@@ -2865,6 +2881,7 @@ export function setVoiceAccumulator(sink) {
   _accumulator = {
     applyEdit,
     getCursor: sink.getCursor || null,
+    getCharBefore: sink.getCharBefore || null,
     onSend: sink.onSend || null,
     onStop: sink.onStop || null,
     label: label || 'note',
@@ -4511,6 +4528,7 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
         (msg.type === 'transcript' || msg.type === 'speech_started' || msg.type === 'utterance_end') && msg.epoch !== _speechEpoch) {
       // Speech dies here with no trace. Recording it is the whole point: an epoch
       // mismatch on a *transcript* means words came back and were thrown away.
+      if (msg.type === 'transcript' && msg.text && msg.is_final && deliverWordsLeftBehind(msg)) return
       if (msg.type === 'transcript' && msg.text) {
         // WAS ANYTHING ACTUALLY LOST? A dropped final is only a spec violation if those
         // words never reached him. The obvious check — is the text already in `_left` —
@@ -6526,7 +6544,7 @@ export async function initVoice() {
       window.__tldaVoiceTest = __test
     }
   }
-  if (!_recording && !_callState) showHud('off', '#9370db')
+  if (!_recording) showHud('off', '#9370db')
   if (shouldAutoStartOnInit(_isTouchDevice, _backend)) startRecording()
   return _backend !== 'none'
 }
@@ -6557,10 +6575,6 @@ export function getActiveVoiceTextarea() { return _activeTextarea }
 export function isVoiceAccumulatorActive() { return Boolean(_accumulator) }
 export function hasActiveVoiceTarget() {
   return Boolean(_documentRecording || (_activeTextarea && _activeTextarea.isConnected !== false) || _accumulator || _voiceDumping)
-}
-export function getTranscript() {
-  if (_accumulator) return _left + _interim
-  return _activeTextarea ? _activeTextarea.value : ''
 }
 export function addVocabReplacement(pattern, replacement) {
   VOCAB_REPLACEMENTS.push([pattern, replacement])

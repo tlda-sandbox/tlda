@@ -5,40 +5,17 @@ import {
   ProvenanceDetail,
   STATUS_COLORS,
   STATUS_LABELS,
-  type RibbonSegment,
 } from './UnderstandingLineShape'
+import { RIBBON_SHAPE_ID, ribbonBands, type RibbonBand } from '../ribbonInteraction'
 import './provenance-overlays.css'
 
 const HIT_WIDTH = 14
 
 type PinnedSpan = {
-  seg: RibbonSegment
-  index: number
+  seg: RibbonBand
 }
 
-type RibbonShape = {
-  id: TLShapeId
-  x: number
-  y: number
-  props: {
-    w: number
-    segments?: string
-  }
-}
-
-const RIBBON_ID = 'shape:understanding-ribbon' as TLShapeId
-
-function parseSegments(raw: unknown): RibbonSegment[] {
-  if (typeof raw !== 'string') return []
-  try { return JSON.parse(raw) as RibbonSegment[] }
-  catch { return [] }
-}
-
-function segmentHasProvenance(seg: RibbonSegment): boolean {
-  return !!(seg.checkedByName || seg.checkedAt || seg.method || seg.reason || seg.taskId)
-}
-
-function StatusBadge({ status }: { status: RibbonSegment['status'] }) {
+function StatusBadge({ status }: { status: RibbonBand['status'] }) {
   return (
     <span className="provenance-status-badge" style={{ background: STATUS_COLORS[status] }}>
       {STATUS_LABELS[status]}
@@ -51,11 +28,9 @@ function InlineBody({ pinned }: { pinned: PinnedSpan }) {
     <>
       <div className="provenance-card-header">
         <StatusBadge status={pinned.seg.status} />
-        <span className="provenance-card-lines">lines {pinned.seg.startLine}–{pinned.seg.endLine}</span>
-        {pinned.seg.stale && <span className="provenance-card-stale">stale</span>}
       </div>
-      {segmentHasProvenance(pinned.seg) ? (
-        <ProvenanceDetail seg={pinned.seg} />
+      {pinned.seg.mark ? (
+        <ProvenanceDetail mark={pinned.seg.mark} />
       ) : (
         <div className="provenance-muted">no provenance recorded</div>
       )}
@@ -69,15 +44,15 @@ export function ProvenanceInline() {
   const [pinned, setPinned] = useState<PinnedSpan | null>(null)
 
   const ribbonState = useValue('provenance-inline-ribbon-state', () => {
-    const ribbon = editor.getShape(RIBBON_ID) as RibbonShape | undefined
-    if (!ribbon?.props?.segments) return null
+    const ribbon = editor.getShape(RIBBON_SHAPE_ID) as { id: TLShapeId; x: number; y: number; props: { w: number } } | undefined
+    if (!ribbon) return null
     const bounds = editor.getShapePageBounds(ribbon.id)
     if (!bounds) return null
     const topLeft = editor.pageToScreen({ x: bounds.minX, y: bounds.minY })
     const bottomRight = editor.pageToScreen({ x: bounds.maxX, y: bounds.maxY })
     return {
       ribbon,
-      segments: parseSegments(ribbon.props.segments),
+      segments: ribbonBands(editor, true),
       screen: {
         left: topLeft.x,
         top: topLeft.y,
@@ -98,12 +73,8 @@ export function ProvenanceInline() {
     if (!ribbonState) return
     const pagePoint = editor.screenToPage({ x: ribbonState.screen.left, y: clientY })
     const relY = pagePoint.y - ribbonState.ribbon.y
-    const index = ribbonState.segments.findIndex((seg) => relY >= seg.y1 && relY <= seg.y2)
-    if (index < 0) {
-      setPinned(null)
-      return
-    }
-    setPinned({ seg: ribbonState.segments[index], index })
+    const seg = ribbonState.segments.find((band) => relY >= band.y1 && relY <= band.y2)
+    setPinned(seg ? { seg } : null)
   }, [editor, ribbonState])
 
   if (mode !== 'inline' || !ribbonState) return null

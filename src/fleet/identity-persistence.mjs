@@ -52,18 +52,24 @@ export function shouldAutoAssignTemporaryIdentity({ identityResolved, needsIdent
   return !!identityResolved && !!needsIdentity && !id && !isUsableIdentityName(name)
 }
 
+const TEMPORARY_NAMES = [
+  'big-bird',
+  'cookie',
+  'grover',
+  'oscar',
+  'snuffy',
+  'abby',
+  'bert',
+  'ernie',
+  'count',
+]
+
+/** Whether `name` is one `temporaryIdentityName` makes up for a visitor. */
+export function isTemporaryIdentityName(name) {
+  return TEMPORARY_NAMES.some(base => String(name).startsWith(`${base}-`) && /^[a-z0-9]{1,4}$/.test(String(name).slice(base.length + 1)))
+}
+
 export function temporaryIdentityName() {
-  const names = [
-    'big-bird',
-    'cookie',
-    'grover',
-    'oscar',
-    'snuffy',
-    'abby',
-    'bert',
-    'ernie',
-    'count',
-  ]
-  const base = names[Math.floor(Math.random() * names.length)]
+  const base = TEMPORARY_NAMES[Math.floor(Math.random() * TEMPORARY_NAMES.length)]
   return `${base}-${Math.random().toString(36).slice(2, 6)}`
 }

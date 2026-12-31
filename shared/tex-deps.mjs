@@ -163,6 +163,15 @@ export function symbolicCompanionAssociations(sources, companions, options) {
 const isLakePath = file => file.split('/').includes('.lake')
 export const isCompanionPath = file => file.startsWith('checks/') && file.endsWith('.lean') && !excludedReadingPath(file) && !isLakePath(file)
 
+/**
+ * Whether a TeX file is a document LaTeX can build: it, or something it inputs,
+ * has a \\documentclass. A chapter or an appendix of a paper does not.
+ */
+export function isTexDocument(file, root, tree) {
+  return scanTexSources(file, path.resolve(root), null, tree).sources
+    .some(({ content }) => /\\document(?:class|style)\b/.test(stripComments(content)))
+}
+
 function readingPathFilter(exclusions) {
   return rel => excludedReadingPath(rel)
     || exclusions.some(prefix => rel === prefix || rel.startsWith(`${prefix.replace(/\/$/, '')}/`))

@@ -1,40 +1,19 @@
 import { useEffect, useState } from 'react'
-import { useEditor, useValue, type TLShapeId } from 'tldraw'
+import { useEditor, useValue } from 'tldraw'
 import { useProvenanceMode } from '../useProvenanceMode'
 import {
   ProvenanceDetail,
   STATUS_COLORS,
   STATUS_LABELS,
-  type RibbonSegment,
 } from './UnderstandingLineShape'
+import { RIBBON_SHAPE_ID, ribbonBands, type RibbonBand } from '../ribbonInteraction'
 import './provenance-overlays.css'
 
 type ActiveSpan = {
-  seg: RibbonSegment
-  index: number
+  seg: RibbonBand
 }
 
-type RibbonShape = {
-  id: TLShapeId
-  y: number
-  props: {
-    segments?: string
-  }
-}
-
-const RIBBON_ID = 'shape:understanding-ribbon' as TLShapeId
-
-function parseSegments(raw: unknown): RibbonSegment[] {
-  if (typeof raw !== 'string') return []
-  try { return JSON.parse(raw) as RibbonSegment[] }
-  catch { return [] }
-}
-
-function segmentHasProvenance(seg: RibbonSegment): boolean {
-  return !!(seg.checkedByName || seg.checkedAt || seg.method || seg.reason || seg.taskId)
-}
-
-function StatusBadge({ status }: { status: RibbonSegment['status'] }) {
+function StatusBadge({ status }: { status: RibbonBand['status'] }) {
   return (
     <span className="provenance-status-badge" style={{ background: STATUS_COLORS[status] }}>
       {STATUS_LABELS[status]}
@@ -49,11 +28,9 @@ function ProvenanceCardBody({ active }: {
     <>
       <div className="provenance-card-header">
         <StatusBadge status={active.seg.status} />
-        <span className="provenance-card-lines">lines {active.seg.startLine}–{active.seg.endLine}</span>
-        {active.seg.stale && <span className="provenance-card-stale">stale</span>}
       </div>
-      {segmentHasProvenance(active.seg) ? (
-        <ProvenanceDetail seg={active.seg} />
+      {active.seg.mark ? (
+        <ProvenanceDetail mark={active.seg.mark} />
       ) : (
         <div className="provenance-muted">no provenance recorded</div>
       )}
@@ -67,14 +44,11 @@ export function ProvenancePanel() {
   const [lastActive, setLastActive] = useState<ActiveSpan | null>(null)
 
   const hoveredSpan = useValue('provenance-panel-hovered-span', () => {
-    const ribbon = editor.getShape(RIBBON_ID) as RibbonShape | undefined
-    if (!ribbon?.props?.segments) return null
-    if (editor.getHoveredShapeId() !== ribbon.id) return null
+    const ribbon = editor.getShape(RIBBON_SHAPE_ID)
+    if (!ribbon || editor.getHoveredShapeId() !== ribbon.id) return null
     const relY = editor.inputs.currentPagePoint.y - ribbon.y
-    const segments = parseSegments(ribbon.props.segments)
-    const index = segments.findIndex((seg) => relY >= seg.y1 && relY <= seg.y2)
-    if (index < 0) return null
-    return { seg: segments[index], index }
+    const seg = ribbonBands(editor, true).find((band) => relY >= band.y1 && relY <= band.y2)
+    return seg ? { seg } : null
   }, [editor])
 
   useEffect(() => {

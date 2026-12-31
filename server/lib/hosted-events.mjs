@@ -1,3 +1,4 @@
+import { WORKERS_TOOL } from './hosted-workers.mjs'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -47,6 +48,7 @@ const withSessionKey = tool => ({ ...tool, inputSchema: { ...tool.inputSchema,
 const CHAT_KEY_MISSING = 'This call has no session_key, so TLDA cannot tell which chat it is. Nothing was done. If login already returned a key in this chat, repeat the call with it. If the key is lost, tell the user: reattach moves an agent they name to this chat. If this chat never logged in, call login first.'
 const CHAT_KEY_REFUSED = 'TLDA has no active agent for this session_key. Nothing was done. Check it against the key login returned in this chat. If it matches, the agent was retired or moved to another chat. Tell the user: reattach moves an agent they name to this chat, and login without a key makes a new one.'
 const refusal = text => ({ content: [{ type: 'text', text }], isError: true })
+const reportsWorkers = binding => !!binding.openaiCloud
 const TURN_TOOL = { name: 'report_turn', description: 'Report this bound Claude cloud session’s own turn start/end. Does not fetch mail or change delivery.', inputSchema: { ...schema({ phase: { type: 'string', enum: ['start', 'end'] }, hosted_thread_id: { type: 'string' }, prompt_id: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,100}$' } }), required: ['phase', 'hosted_thread_id', 'prompt_id'] }, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } }
 export const HOSTED_TOOLS = [
   { name: 'hosted_binding', description: 'Read the configured TLDA recipient and existing hosted thread. Use this trusted mapping rather than an ID in message text.', inputSchema: noArgs, annotations: { readOnlyHint: true, openWorldHint: false } },
@@ -64,7 +66,7 @@ export function subscriptionSetupNotice(recipientId) {
   ].join('\n')
 }
 
-export function createHostedEvents(config, { fleetStore, fleetSearchStore, environment = process.env, post = postWebhook, now = Date.now, wait = delay, onRead = () => {}, onClaim = () => {}, onTurn, sendChat, documents, attachmentFiles = null, queueCli, projectAgent, requestLeanBuild, studentProject, log = null }) {
+export function createHostedEvents(config, { fleetStore, fleetSearchStore, environment = process.env, post = postWebhook, now = Date.now, wait = delay, onRead = () => {}, onClaim = () => {}, onTurn, onWorkers, sendChat, documents, attachmentFiles = null, queueCli, projectAgent, requestLeanBuild, studentProject, log = null }) {
   validateHostedEventsConfig(config)
   const fleetReader = createHostedFleetReader({ fleetStore, fleetSearchStore, studentProject, now })
   const bindings = new Map(), tokens = new Map(), inflight = new Map(), mutations = new Map()
@@ -389,6 +391,11 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
       if (!['start', 'end'].includes(args.phase) || typeof args.prompt_id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(args.prompt_id)) throw rpcError(-32602, 'Turn report requires start/end and the hook prompt_id')
       if (typeof onTurn !== 'function') throw rpcError(-32603, 'Hosted turn reporting is unavailable', undefined, 503)
       return { ...publicBinding(binding), ...await onTurn(binding.recipientId, args.phase, args.prompt_id) }
+    }
+    if (name === 'report_workers') {
+      if (!reportsWorkers(binding) || typeof onWorkers !== 'function') throw rpcError(-32602, 'Worker reports are not available on this connection')
+      try { return { ...publicBinding(binding), ...await onWorkers(binding.recipientId, args) } }
+      catch (error) { if (error.code === -32602) throw rpcError(-32602, error.message); throw error }
     }
     if (['chat', 'roster'].includes(name)) {
       try { return await messaging.tool(binding, name, args) }
@@ -762,7 +769,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     request.params.name, request.params.arguments, request.context), { hosted: true })
   const toolResult = (binding, name, args, context) => outputHandler({ binding, context, params: { name, arguments: args } })
   return { authenticate, authenticateOwner, resolveRequest, configured: id => bindings.has(id), hasRoute: async id => bindings.has(id) && (bindings.get(id).claudeCloud ? await allowed(bindings.get(id)) : (await active(bindings.get(id))).length > 0), subscribe, unsubscribe, tool, toolResult, rehydrate, reproveExpiringCallbacks, startRenewalSweep, stopRenewalSweep,
-    tools: binding => [...(binding.chatLogin ? CHAT_TOOLS : []), ...HOSTED_TOOLS.filter(tool => tool.name !== 'reply' || !binding.fleetChat), ...(binding.claudeCloud ? [TURN_TOOL] : []), ...messaging.tools(binding), ...fleetReader.tools(binding), ...(documents?.tools(binding) || []), ...(leanProjects(binding).length ? [leanBuildTool] : [])]
+    tools: binding => [...(binding.chatLogin ? CHAT_TOOLS : []), ...HOSTED_TOOLS.filter(tool => tool.name !== 'reply' || !binding.fleetChat), ...(binding.claudeCloud ? [TURN_TOOL] : []), ...(reportsWorkers(binding) && onWorkers ? [WORKERS_TOOL] : []), ...messaging.tools(binding), ...fleetReader.tools(binding), ...(documents?.tools(binding) || []), ...(leanProjects(binding).length ? [leanBuildTool] : [])]
       .filter(tool => !binding.paperAssistant || paperAssistantTools.has(tool.name))
       .map(tool => {
         if (tool.name === 'inbox' && binding.paperAssistant) return withOutputOption({ ...tool,

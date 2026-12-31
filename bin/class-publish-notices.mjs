@@ -11,6 +11,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { getReadToken, getServerUrl } from '../shared/config.mjs'
 import { bookRootsFrom, findQuartoProjectConfigSync, isAnyProjectConfig } from '../shared/quarto-project-config.mjs'
 
 /** Top-level front-matter `key: value` lines of a QMD source, or null when it has none. */
@@ -85,8 +86,30 @@ export function formatClassPublishNotices({ divergent, unlinked, withheld }, ind
   return lines.join('\n')
 }
 
+// In both publication modes, show the preview warning before placement.
+// An offline server or an older server without this route cannot stop a post.
+export async function classPreviewNotice() {
+  try {
+    const token = getReadToken()
+    if (!token) return ''
+    const response = await fetch(getServerUrl().replace(/\/$/, '') + '/api/runtime-status/preview', {
+      headers: { authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(1500),
+    })
+    if (!response.ok) return ''
+    const { failure } = await response.json()
+    if (!failure) return ''
+    const when = failure.failedAt ? ` at ${failure.failedAt}` : ''
+    const cause = failure.code ? ` (${failure.code})` : ''
+    const delivered = failure.deliveredAt ? ` Last delivery was at ${failure.deliveredAt}.` : ''
+    return `Class preview may be out of date. Automatic refresh failed${when}${cause}.${delivered} It will retry when inputs change or on a manual refresh.`
+  } catch {
+    return ''
+  }
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [indexDir] = process.argv.slice(2)
+  const preview = classPreviewNotice()
   try {
     const { prepareClassPublishSpec } = await import('./class-publish-spec.mjs')
     const { bookGit } = await import('../cli/lib/book-path.mjs')
@@ -101,4 +124,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   } catch (error) {
     console.log(`publisher notices unavailable (${new Date().toISOString()}): ${error?.message || error}`)
   }
+  const notice = await preview
+  if (notice) console.log(notice)
 }

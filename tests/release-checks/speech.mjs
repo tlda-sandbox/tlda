@@ -144,3 +144,66 @@ export async function addSpeechService(page, { delayMs = 120 } = {}) {
     connected: () => !!socket,
   }
 }
+
+/**
+ * Hears sound as words: `onWord(index, ms)` as each ends, with how long before
+ * the end of this sound it began, and `onQuiet()` after a pause. A busy test
+ * WebKit drops a moment of sound now and then, and a person would still hear one
+ * word: a break shorter than any between words doesn't end it.
+ */
+export function listener({ onWord, onQuiet }) {
+  const breakFrames = 3
+  let left = new Int16Array(0), word = -1, frames = 0, odd, quiet = 0, before = 0, broken = 0
+  const end = () => { if (word >= 0 && frames >= 4) onWord(word, before); word = -1; frames = 0 }
+  return {
+    end,
+    sound(samples) {
+      const all = new Int16Array(left.length + samples.length); all.set(left); all.set(samples, left.length)
+      let at = 0
+      for (; at + FRAME <= all.length; at += FRAME) {
+        const now = wordIn(all.subarray(at, at + FRAME))
+        if (now === word) { frames += 1 + broken; broken = 0; odd = undefined }
+        else if (now < 0 && word >= 0 && broken < breakFrames) broken++
+        // One slice that passes for another word doesn't end this one: see above.
+        else if (now >= 0 && word >= 0 && odd === undefined) odd = now
+        else { before = (all.length - at) / RATE * 1000 + (frames + broken) * 20; broken = 0; end(); word = now; frames = now === odd ? 2 : 1; odd = undefined }
+        quiet = now < 0 ? quiet + 20 : 0
+        if (quiet === 400) onQuiet()
+      }
+      left = all.slice(at)
+    },
+  }
+}
+
+/**
+ * Two cameras, whose pictures are drawn here: "Front camera" and "Back camera",
+ * which faces away. It adds to the devices `addMicrophone` makes, so call that first.
+ */
+export async function addCameras(context) {
+  await context.addInitScript(() => {
+    const cameras = [['front', 'Front camera', 'user'], ['back', 'Back camera', 'environment']]
+    const picture = ([id, label, facingMode]) => {
+      const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240
+      const draw = canvas.getContext('2d'); let turn = 0
+      const timer = setInterval(() => { draw.fillStyle = id === 'front' ? '#345' : '#543'; draw.fillRect(0, 0, 320, 240); draw.fillStyle = '#fff'; draw.fillRect(turn++ * 7 % 320, 40, 30, 30) }, 60)
+      const [track] = canvas.captureStream(15).getVideoTracks(), stop = track.stop.bind(track)
+      track.stop = () => { clearInterval(timer); stop() }
+      Object.defineProperty(track, 'label', { value: label })
+      track.getSettings = () => ({ deviceId: id, facingMode, width: 320, height: 240, frameRate: 15 })
+      track.getConstraints = () => ({ deviceId: { exact: id } }); track.applyConstraints = async () => {}
+      return track
+    }
+    const { mediaDevices } = navigator, sound = mediaDevices.getUserMedia, listed = mediaDevices.enumerateDevices
+    mediaDevices.getUserMedia = async wanted => {
+      const stream = wanted.audio ? await sound(wanted) : new MediaStream()
+      if (wanted.video) {
+        const id = wanted.video.deviceId?.exact
+        const camera = id ? cameras.find(([known]) => known === id) : cameras[0]
+        if (!camera) throw new DOMException('no such camera', 'OverconstrainedError')
+        stream.addTrack(picture(camera))
+      }
+      return stream
+    }
+    mediaDevices.enumerateDevices = async () => [...await listed(), ...cameras.map(([deviceId, label]) => ({ kind: 'videoinput', deviceId, label, groupId: deviceId, toJSON() { return this } }))]
+  })
+}

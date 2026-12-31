@@ -3,7 +3,7 @@ import { request } from 'node:http'
 import test from 'node:test'
 import { gunzipSync } from 'node:zlib'
 import express from 'express'
-import { gzipHtmlResponses } from './gzip-html-responses.mjs'
+import { gzipHtmlResponses, gzipJsonResponses } from './gzip-html-responses.mjs'
 
 const page = `<!doctype html><html><body>${'<section><h2>slide</h2><p>text</p></section>'.repeat(400)}</body></html>`
 
@@ -60,4 +60,23 @@ test('a repeat request with the gzipped ETag is answered 304', async t => {
   assert.ok(first.headers.etag)
   const again = await get(port, '/docs/deck.html', { 'Accept-Encoding': 'gzip', 'If-None-Match': first.headers.etag })
   assert.equal(again.status, 304)
+})
+
+test('the agents list goes out compressed above a few KB, once, and is the same list', async t => {
+  const app = express()
+  const rows = Array.from({ length: 200 }, (_, id) => ({ id: `fleet:${id}`, status: 'hibernating' }))
+  app.get('/list', gzipJsonResponses, (req, res) => res.json({ rows }))
+  app.get('/short', gzipJsonResponses, (req, res) => res.json({ rows: rows.slice(0, 5) }))
+  app.get('/already', gzipJsonResponses, (req, res) => res.set('Content-Encoding', 'br').type('json').send(Buffer.alloc(9000, 'x')))
+  const server = app.listen(0)
+  t.after(() => server.close())
+  await new Promise(resolve => server.once('listening', resolve))
+  const ask = (path, headers = { 'Accept-Encoding': 'gzip' }) => get(server.address().port, path, headers)
+  const list = await ask('/list')
+  assert.equal(list.headers['content-encoding'], 'gzip')
+  assert.deepEqual(JSON.parse(gunzipSync(list.body)), { rows })
+  assert.equal((await ask('/list', {})).headers['content-encoding'], undefined)
+  assert.equal((await ask('/short')).headers['content-encoding'], undefined)
+  const already = await ask('/already')
+  assert.deepEqual([already.headers['content-encoding'], already.body.length], ['br', 9000])
 })

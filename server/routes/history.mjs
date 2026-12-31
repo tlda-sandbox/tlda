@@ -36,8 +36,10 @@ import { loadSynctex } from '../lib/synctex-query.mjs'
 import { readPublishedAcceptSeq } from '../lib/build-runner.mjs'
 import { builtSavesOf } from '../lib/build-dispatch.mjs'
 import { comparePrinted, locatePrintedPassages } from '../lib/printed-diff.mjs'
+import { markFromAgent, ribbonAgainst, ribbonReport, ribbonRows, ribbonSentences } from '../lib/ribbon.mjs'
 import { retainedBuildFile } from '../lib/retained-build-file.mjs'
 import { tellAppLaneSafely } from '../lib/build-card-recipients.mjs'
+import { isTemporaryIdentityName } from '../../src/fleet/identity-persistence.mjs'
 
 async function pathExists(path) {
   try {
@@ -624,7 +626,7 @@ router.get('/shadow', requireRead, async (req, res) => {
 })
 
 /**
- * GET /version-index — every build, for the history scrubber,
+ * GET /version-index — every build, and the versions from before the first, for the history scrubber,
  * which goes through them one at a time and looks them up without asking again.
  */
 router.get('/version-index', requireRead, async (req, res) => {
@@ -648,12 +650,34 @@ router.get('/checkout-tags', requireRead, async (req, res) => {
   if (!await readProject(name)) return res.status(404).json({ error: 'Project not found' })
   res.set('Cache-Control', 'no-store')
   try {
-    const { tags } = await req.app.locals.sendProjectSourceDaemon(name, 'project-git-remote', { operation: 'checkout-tags' })
-    res.json({ tags: await versionsOfTags(name, tags) })
+    const answer = await req.app.locals.sendProjectSourceDaemon(name, 'project-git-remote', { operation: 'checkout-tags' })
+    await req.app.locals.linkedVersions?.listed(name, answer)
+    res.json({ tags: await versionsOfTags(name, answer.tags) })
   } catch (e) {
     // A project written in the browser has no checkout, so no tags of its own.
     if (e.code === 'NO_CHECKOUT') return res.json({ tags: [] })
     res.status(503).json({ error: `The tags in this project's checkout couldn't be read: ${e.message}` })
+  }
+})
+
+/**
+ * GET /version-called?name=<tag> — the version a Git tag in the project's
+ * checkout is of (lib/linked-versions.mjs). One that a message linked to was
+ * looked up when it was sent; otherwise the machine with the checkout is asked.
+ */
+router.get('/version-called', requireRead, async (req, res) => {
+  const { name } = req.params
+  if (!await readProject(name)) return res.status(404).json({ error: 'Project not found' })
+  const tag = String(req.query.name || ''), linked = req.app.locals.linkedVersions
+  res.set('Cache-Control', 'no-store')
+  const none = why => res.status(404).json({ error: `${name} has no version “${tag}”: ${why}` })
+  try {
+    const version = linked.known(name, tag) ?? await linked.find(name, tag)
+    if (!version) return none('its checkout has no Git tag called that.')
+    res.json({ version })
+  } catch (e) {
+    if (e.code === 'NO_CHECKOUT') return none('it has no linked checkout, so no Git tags.')
+    res.status(503).json({ error: `The version “${tag}” couldn't be had from the checkout: ${e.message}` })
   }
 })
 
@@ -1166,15 +1190,17 @@ router.get('/printed-diff', requireRead, async (req, res) => {
  * `{ slots: { [slot_id]: { target, page, anchorY, boxes: [{ page, x, y, w, h }] } | { error } } }`,
  * with pages numbered within the target and positions as fractions of the
  * page, as /printed-diff gives them. A slot without `target` is looked for in
- * the document whose line table has its file.
+ * the document whose line table has its file. With `edit`, what the passage
+ * would read instead, `cut` has the boxes of the words that would go, or `spots`
+ * the places words are added when none go.
  */
 router.post('/passage-boxes', requireRead, async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const { name } = req.params
   const slots = req.body?.slots
   if (!Array.isArray(slots) || slots.length > 500 || slots.some(slot => !slot || typeof slot.slot_id !== 'string' || typeof slot.readable !== 'string' ||
-      (slot.file != null && typeof slot.file !== 'string') || (slot.line != null && !Number.isInteger(slot.line)) || (slot.target != null && typeof slot.target !== 'string'))) {
-    return res.status(400).json({ error: 'Required: slots, an array of at most 500 { slot_id, readable, file?, line?, target? }' })
+      (slot.file != null && typeof slot.file !== 'string') || (slot.line != null && !Number.isInteger(slot.line)) || (slot.target != null && typeof slot.target !== 'string') || (slot.edit != null && typeof slot.edit !== 'string'))) {
+    return res.status(400).json({ error: 'Required: slots, an array of at most 500 { slot_id, readable, file?, line?, target?, edit? }' })
   }
   const project = await readProject(name)
   if (!project) return res.status(404).json({ error: 'Project not found' })
@@ -1191,7 +1217,7 @@ router.post('/passage-boxes', requireRead, async (req, res) => {
         const path = join(dir, `${t.texBase}-page-${page}.svg`)
         return await pathExists(path) ? path : buildCurrentPage(name, page, t.texBase)
       }),
-    }))), slots.map(({ slot_id, file, line, readable, target }) => ({ slot_id, file, line, readable, target })))
+    }))), slots.map(({ slot_id, file, line, readable, target, edit }) => ({ slot_id, file, line, readable, target, edit })))
     res.json({ slots: located })
   } catch (error) {
     console.error(`[history] locating passages in ${name}: ${error.message}`)
@@ -1244,108 +1270,42 @@ router.get('/shadow/adjacent', requireRead, async (req, res) => {
   }
 })
 
-/** Parse `git diff -U0` output into OLD-side hunk ranges. */
-export function parseOldSideHunks(diffOut) {
-  const hunks = []
-  for (const line of diffOut.split('\n')) {
-    if (!line.startsWith('@@')) continue
-    const m = line.match(/^@@ -(\d+)(?:,(\d+))? \+/)
-    if (!m) continue
-    const start = parseInt(m[1], 10)
-    const count = m[2] != null ? parseInt(m[2], 10) : 1
-    hunks.push({ start, count })
+const answerRibbon = work => async (req, res) => {
+  try {
+    res.json(await work(req))
+  } catch (error) {
+    if (!error.status) console.error(`[ribbon] ${req.params.name}: ${error.stack || error}`)
+    res.status(error.status ?? 500).json({ error: error.message })
   }
-  return hunks
 }
-
-/** Does an old-side hunk touch the inclusive line range [lo, hi]? */
-export function hunkIntersectsRange(hunk, lo, hi) {
-  if (hunk.count === 0) {
-    // Pure insertion after old line `start`: the text lands between start and
-    // start+1. Count it only when that point is strictly interior to the span,
-    // so an insertion abutting either boundary doesn't false-alarm.
-    return hunk.start >= lo && hunk.start <= hi - 1
-  }
-  const hStart = hunk.start
-  const hEnd = hunk.start + hunk.count - 1
-  return hStart <= hi && hEnd >= lo
-}
-
-const _COMMIT_RE = /^[0-9a-fA-F]{4,40}$|^HEAD$/
 
 /**
- * POST /ribbon-stale — Given approved ribbon segments, report which have gone
- * stale because their source lines changed since the commit they were approved at.
- *
- * Body: { segments: [{ file, startLine, endLine, approvedAtCommit }], currentCommit? }
- * Response: { results: [{ stale, reason? }] } in the same order as the input.
- *
- * Each segment's line numbers are relative to its approvedAtCommit (the build that
- * was on screen when it was approved), so we diff approvedAtCommit..currentCommit
- * and intersect the OLD-side hunk ranges with the segment's [startLine, endLine].
+ * POST /ribbon — what is approved in a version of the paper, worked out afresh
+ * from the marks. Body: { version?, person?, document?, file?, startLine?, endLine? };
+ * the version readers have on screen when none is named. With `rows` it answers for
+ * the printed lines of the current build, which is what the ribbon draws, with
+ * those of `others` who have approved something, and
+ * with `sentences` for those of one `file`, with its text. Both take the
+ * reader's own `marks` from their browser. With `against`, versions as
+ * `{ called, version }`, it says instead whether the words of the passage are in each.
  */
-router.post('/ribbon-stale', requireRead, async (req, res) => {
-  const { name } = req.params
-  const { segments = [], currentCommit = 'HEAD' } = req.body ?? {}
+router.post('/ribbon', requireRead, answerRibbon(async req => {
+  const { version, person, document, file, startLine, endLine, rows, sentences, marks, automated, against } = req.body ?? {}
+  if (against) return ribbonAgainst(req.params.name, { ref: version, against, file, startLine, endLine })
+  if (!rows && !sentences) return ribbonReport(req.params.name, { ref: version, person, document, file, startLine, endLine })
+  if (marks !== undefined && !Array.isArray(marks)) throw Object.assign(new Error('marks must be an array'), { status: 400 })
+  const fleet = req.app.locals.fleetStore
+  const isPerson = async id => { const who = await fleet?.getAgent(id); return !!who?.human && !isTemporaryIdentityName(who.friendly_name) }
+  const reader = { ref: version, person, marks, automated: automated === true, isPerson }
+  if (sentences) return ribbonSentences(req.params.name, { ...reader, file })
+  return ribbonRows(req.params.name, reader)
+}))
 
-  const project = await readProject(name)
-  if (!project) return res.status(404).json({ error: 'Project not found' })
-  if (!Array.isArray(segments)) return res.status(400).json({ error: 'segments must be an array' })
-  if (typeof currentCommit !== 'string' || !_COMMIT_RE.test(currentCommit)) {
-    return res.status(400).json({ error: 'currentCommit must be a git hash or HEAD' })
-  }
-
-  const repoDir = getShadowRepoDir(name)
-  if (!await pathExists(join(repoDir, '.git'))) {
-    return res.json({ results: segments.map(() => ({ stale: false, reason: 'no-shadow-repo' })) })
-  }
-
-  const mainFile = defaultTexTarget(project)?.mainFile || 'main.tex'
-  const relFileFor = (f) => (f && f !== '') ? f : mainFile
-
-  // One git diff per distinct (commit, file) pair; test every segment in the pair.
-  const results = segments.map(() => ({ stale: false }))
-  const groups = new Map()
-  segments.forEach((seg, i) => {
-    if (!seg || typeof seg.approvedAtCommit !== 'string' || !_COMMIT_RE.test(seg.approvedAtCommit)) {
-      results[i] = { stale: false, reason: 'no-anchor' }
-      return
-    }
-    const file = relFileFor(seg.file)
-    if (file.includes('\0') || file.includes('\n')) { results[i] = { stale: false, reason: 'bad-file' }; return }
-    const key = `${seg.approvedAtCommit}\0${file}`
-    if (!groups.has(key)) groups.set(key, { commit: seg.approvedAtCommit, file, idxs: [] })
-    groups.get(key).idxs.push(i)
-  })
-
-  for (const { commit, file, idxs } of groups.values()) {
-    if (commit === currentCommit) {
-      for (const i of idxs) results[i] = { stale: false, reason: 'current' }
-      continue
-    }
-    let hunks
-    try {
-      // execFile (no shell) — file/commit are client-supplied; never interpolate into a shell.
-      const { stdout } = await execFileAsync(
-        'git', ['diff', '-U0', commit, currentCommit, '--', file],
-        { cwd: repoDir, timeout: 15000, maxBuffer: 20 * 1024 * 1024 },
-      )
-      hunks = parseOldSideHunks(stdout)
-    } catch (e) {
-      // Unknown commit / git failure: can't determine — report it, don't false-alarm.
-      for (const i of idxs) results[i] = { stale: false, reason: `diff-failed: ${String(e.message).split('\n')[0]}` }
-      continue
-    }
-    for (const i of idxs) {
-      const seg = segments[i]
-      const lo = Math.min(seg.startLine, seg.endLine)
-      const hi = Math.max(seg.startLine, seg.endLine)
-      results[i] = { stale: hunks.some(h => hunkIntersectsRange(h, lo, hi)) }
-    }
-  }
-
-  res.json({ results })
-})
+/**
+ * POST /ribbon/mark — an agent's mark, or a person's that an agent passes on.
+ * Body: { status, version?, file?, startLine?, endLine?, said?, actor }.
+ */
+router.post('/ribbon/mark', requireOperatorWrite, answerRibbon(req => markFromAgent(req.params.name, req.body, req.app.locals.fleetStore)))
 
 /**
  * POST /invalidation/dry-run — structural (dependency-graph) invalidation of a

@@ -1,11 +1,11 @@
 import { useWorkshopEffects } from '../workshopEffects'
-import { type ReactNode, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useContext, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
+import { type MouseEvent as ReactMouseEvent, type ReactNode, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useContext, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { DocumentDownloadButton, type PdfDownloadTarget } from '../shapes/DocumentDownloadButton'
 import { openOutline } from '../outlineLink'
 import { htmlIframeElements } from '../htmlIframeRegistry'
 import { useBook } from '../BookContext'
-import { useEditor, useValue } from 'tldraw'
+import { useEditor, useMaybeEditor, useValue } from 'tldraw'
 import type { TLShapeId, TLViewportId } from 'tldraw'
 import { CanvasClipPanel, type ClipBounds } from '../CanvasClipPanel'
 import { getHtmlHeadingY } from '../document-pages/htmlPageRegistries'
@@ -35,7 +35,7 @@ import { getCameraLinked, toggleCameraLinked, subscribeCameraLinked } from '../c
 import { getPlaceStackDepth, subscribePlaceStack, goBackPlace, goForwardPlace, recordPlaceDeparture } from '../placeStack'
 import { beginJump } from '../canvasJump'
 import {
-  getLiveSession, subscribeLiveSession, toggleLiveSession, toggleMute, toggleCamera,
+  getLiveSession, subscribeLiveSession, toggleVoice, toggleCamera,
   probeLiveSessionConfig,
 } from '../livekit/liveSession'
 import { voiceControlStrings } from './tocVoiceState'
@@ -93,6 +93,13 @@ type TocMarks = { byPage: ReadonlyMap<number, TocMarkRow>; bySource: ReadonlyMap
 const EMPTY_MARKS: TocMarks = { byPage: new Map<number, TocMarkRow>(), bySource: new Map<string, TocMarkRow>() }
 
 const EMPTY_PAGE_FILES: readonly string[] = []
+
+/** The whole row goes where its words do for a finger, whose press lands beside them. */
+function tapOnRow(nav: () => void) {
+  return (event: ReactMouseEvent) => {
+    if (event.target === event.currentTarget && window.matchMedia?.('(pointer: coarse)').matches) nav()
+  }
+}
 
 // React 19 compares `dangerouslySetInnerHTML` by object, so a fresh
 // `{ __html }` on each render rewrites the row's DOM even when its HTML is
@@ -1327,6 +1334,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
         key={i}
         aria-current={current ? 'page' : undefined}
         className={`toc-item ${h.level}${h.unbuilt ? ' toc-item-unbuilt' : ''}`}
+        onClick={h.unbuilt ? undefined : tapOnRow(h.nav)}
       >
         {hasChildren ? (
           <span
@@ -1397,6 +1405,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
       <div
         key={i}
         className="toc-item subsubsection"
+        onClick={tapOnRow(h.nav)}
       >
         <span className="toc-fold-spacer" />
         {renderCenterButton(h)}
@@ -1643,13 +1652,15 @@ export function CameraLinkToggle() {
 }
 
 export function JoinVoiceVideoToggle() {
-  const editor = useEditor()
+  // The front page has none, so nowhere to drag the video to.
+  const editor = useMaybeEditor()
   const s = useSyncExternalStore(subscribeLiveSession, getLiveSession)
   const dragStartRef = useRef<{ x: number; y: number; summoned: boolean } | null>(null)
   const suppressVideoClickRef = useRef(false)
   useEffect(() => { void probeLiveSessionConfig() }, [])
 
   const summonVideoContainer = useCallback(async (clientX: number, clientY: number) => {
+    if (!editor) return
     const dims = FLEET_TOOL_DIMS['fleet-video']
     await placeFleetShapeAtScreenPoint(editor, 'fleet-video', clientX, clientY, dims.w, dims.h, {
       tileKeys: '[]',
@@ -1710,13 +1721,14 @@ export function JoinVoiceVideoToggle() {
   // Label and title share one derivation, so they cannot disagree, and a failed
   // join renders the error state the controller promises instead of a quiet off.
   const voice = voiceControlStrings(s)
+  const videoTitle = `Turn camera ${s.cameraIntent || s.cameraOn ? 'off' : 'on'}${editor ? '; drag to place video' : ''}`
 
   return (
     <>
       <button
         className={`toc-diff-hint toc-state-control${voice.active ? ' toc-state-control--active' : ''}${voice.failed ? ' toc-state-control--error' : ''}`}
         type="button"
-        onClick={s.intent ? toggleMute : toggleLiveSession}
+        onClick={toggleVoice}
         title={voice.title}
         aria-label={voice.title}
         aria-pressed={voice.active}
@@ -1732,15 +1744,14 @@ export function JoinVoiceVideoToggle() {
             suppressVideoClickRef.current = false
             return
           }
-          if (!s.intent) toggleLiveSession()
           toggleCamera()
         }}
         onPointerDown={onVideoPointerDown}
         onPointerMove={onVideoPointerMove}
         onPointerUp={clearVideoDrag}
         onPointerCancel={clearVideoDrag}
-        title={s.cameraIntent || s.cameraOn ? 'Turn camera off; drag to place video' : 'Turn camera on; drag to place video'}
-        aria-label={s.cameraIntent || s.cameraOn ? 'Turn camera off; drag to place video' : 'Turn camera on; drag to place video'}
+        title={videoTitle}
+        aria-label={videoTitle}
         aria-pressed={s.cameraIntent || s.cameraOn}
       >
         <VideoCameraIcon />

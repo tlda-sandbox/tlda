@@ -133,7 +133,11 @@ test('a figure is new or changed as a whole, wherever it sits', () => {
   const moved = comparePrintedPages(pages(figure('beds', 5), plain), pages(plain, figure('beds', 50)))
   assert.deepEqual([moved.historical.figures, moved.current.figures], [[], []])
   const changed = comparePrintedPages(pages(figure('beds', 5)), pages(figure('paths', 5)))
-  assert.deepEqual([changed.historical.figures, changed.current.figures], [[1], [1]])
+  assert.deepEqual([changed.historical.figures, changed.current.figures], [[], [1]], 'one drawn again is named once, where it is now')
+  const went = comparePrintedPages(pages(figure('beds', 5), figure('paths', 5)), pages(figure('beds', 5), plain))
+  assert.deepEqual([went.historical.figures, went.current.figures], [[2], []])
+  const added = comparePrintedPages(pages(figure('beds', 5)), pages(plain, figure('paths', 5), figure('beds', 5)))
+  assert.deepEqual([added.historical.figures, added.current.figures], [[], [2]])
 })
 
 test('a rewritten document costs little', () => {
@@ -141,4 +145,13 @@ test('a rewritten document costs little', () => {
   const started = performance.now()
   assert.ok(comparePrintedPages(words('a'), words('b')).current.marks.length > 1000)
   assert.ok(performance.now() - started < 10_000)
+})
+
+test('changes are counted by the sentence, and words taken out are counted where they stood', () => {
+  const count = (old, current) => comparePrintedPages(build(...old), build(...current)).changes.map(({ page, y }) => [page, Math.round(y * 792) - 72])
+  const was = [[0, 10, 'One two three four. Five six'], [0, 22, 'seven eight. Nine ten.']]
+  // Two words of the first sentence, and one of the second on its second line.
+  assert.deepEqual(count([was], [[[0, 10, 'Uno two tres four. Five six'], [0, 22, 'siete eight. Nine ten.']]]), [[1, 10], [1, 22]])
+  assert.deepEqual(count([was], [[[0, 10, 'One two three four. Five six'], [0, 22, 'eight. Nine ten.']]]), [[1, 22]])
+  assert.deepEqual(count([was], [was]), [])
 })

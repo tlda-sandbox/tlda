@@ -42,7 +42,7 @@ export function setCompareRef(projectName, hash7) {
   if (hash7) _compareRefs.set(projectName, hash7)
   else _compareRefs.delete(projectName)
 }
-import { tmpdir } from 'os'
+import { constants, setPriority, tmpdir } from 'os'
 import { createHash } from 'crypto'
 import { projectDir, liveProjectDir, sourceDir, outputDir, readProject, sourceLifecycleStore } from './project-store.mjs'
 import { committedVersionOrigin } from './source-lifecycle.mjs'
@@ -50,6 +50,7 @@ import { markdownVersionTriggerProjection } from '../../shared/markdown-volatile
 import { parseBuildTreeTrailer } from '../../shared/build-tree-trailers.mjs'
 import { isOsMetadataPath } from '../../shared/source-manifest.mjs'
 import { PRETEX, sizeTexFigures } from './tex-figures.mjs'
+import { planCompanionXrTargets } from './tex-xr-deps.mjs'
 import { DEFAULT_SHADOW_CACHE_MAX_BYTES, pruneProjectShadowCache } from './recording-protected-renders.mjs'
 
 const GITIGNORE_CONTENT = `# Build artifacts
@@ -756,12 +757,42 @@ export async function adjacentVersion(name, hash, dir) {
 }
 
 /**
- * Every build, small enough to send whole: 40 characters and a time for each,
- * newest first, in the order the history list has them. `times` holds seconds,
- * each as the difference from the one before it.
+ * The revisions of the source from before the project's first build, newest
+ * first: what its authors committed before it was in tlda. Only those that have
+ * one of its documents, under today's name or a former one. The app's own
+ * commits are not versions anybody made.
+ */
+async function revisionsBefore(name, firstBuild) {
+  if (!hasSourceHistory(name)) return []
+  const targets = ((await readProject(name))?.targets ?? []).filter(target => target?.mainFile)
+  const git = await (await sourceLifecycleStore(name)).gitRepository(), head = await git.head(name)
+  if (!head || !targets.length) return []
+  const { stdout } = await execFileAsync('git', ['--git-dir', git.gitDir, 'log', '--format=%H %at %s', head], { timeout: 15000, maxBuffer: 50 * 1024 * 1024 })
+  const revisions = stdout.split('\n').filter(Boolean).map(line => {
+    const [hash, seconds, ...subject] = line.split(' ')
+    return { hash, timestamp: Number(seconds) * 1000, message: subject.join(' ') }
+  }).filter(({ timestamp, message }) => timestamp < firstBuild && !/^tlda /.test(message))
+  if (!revisions.length) return []
+  const mainFiles = [...new Set(targets.map(target => target.mainFile))]
+  const paths = [...new Set([...mainFiles, ...await formerRootNames(name, mainFiles)])].filter(path => !path.includes('\n'))
+  const types = (await gitBatch(git.gitDir, ['cat-file', '--batch-check=%(objecttype)'], revisions.flatMap(({ hash }) => paths.map(path => `${hash}:${path}\n`)).join(''))).split('\n')
+  return revisions.filter((_, i) => paths.some((_, j) => types[i * paths.length + j] === 'blob'))
+}
+
+/**
+ * Every version, small enough to send whole: 40 characters and a time for each,
+ * newest first, in the order the history list has them. The builds, and then
+ * what there was before the first. `times` holds seconds, each as the
+ * difference from the one before it.
  */
 export async function versionIndex(name) {
-  const versions = await listRenderableVersions(name)
+  const builds = await listRenderableVersions(name)
+  // A history that can't be read takes nothing away from the builds.
+  const earlier = !builds.length ? [] : await revisionsBefore(name, Math.min(...builds.map(build => build.timestamp))).catch(error => {
+    console.warn(`[history] What ${name} was before its first build could not be read: ${error.message}`)
+    return []
+  })
+  const versions = [...builds, ...earlier]
   let last = 0
   const times = versions.map(({ timestamp }) => { const seconds = timestamp / 1000, step = seconds - last; last = seconds; return step })
   // Tabs opened before 28 December 2026 expect `names` here, and break without
@@ -1328,6 +1359,54 @@ export function getShadowRepoDir(name) {
 // ── On-demand shadow page generation ─────────────────────────────────────────
 
 /**
+ * What stopped a LaTeX run, from its log: the first errors and the source line
+ * each was on. The rest of a log is the memory TeX used and what it was run
+ * with, and it filled the page of whoever opened the version. LaTeX breaks a
+ * log line at 79 characters.
+ */
+export function texErrors(log) {
+  const lines = log.replace(/^(.{79})\n/gm, '$1').split('\n')
+  return lines.flatMap((line, i) => {
+    if (!line.startsWith('! ') || /^! (?:Emergency stop|==> Fatal error)/.test(line)) return []
+    const at = lines.slice(i + 1, i + 12).find(next => /^l\.\d+ /.test(next))
+    return [at ? `${line} (${at.trim()})` : line]
+  }).slice(0, 3).join('\n')
+}
+
+/**
+ * The numbers of the documents this one refers to, such as a paper's
+ * supplement, put where `\externaldocument` reads them. Without them every
+ * such reference is printed as "??".
+ *
+ * One pass of LaTeX numbers everything that has a label. Only page numbers
+ * need the whole of it: the references and the bibliography fill in later, and
+ * move the pages. A document that doesn't compile leaves its references "??".
+ */
+async function numberCompanions({ srcDir, mainFile, texBase, compileDir, run }) {
+  const companions = planCompanionXrTargets({ srcDir, rootTexBase: texBase, rootMainFile: mainFile })
+  if (!companions.length) return
+  const refersToPages = readdirSync(srcDir, { recursive: true, withFileTypes: true })
+    .some(file => file.isFile() && file.name.endsWith('.tex') && /\\(?:[cC]|auto)?pageref|\\[vV]ref/.test(readFileSync(join(file.parentPath, file.name), 'latin1')))
+  for (const companion of companions) {
+    const base = basename(companion.mainFile, '.tex'), dir = join(srcDir, dirname(companion.mainFile))
+    const aux = join(dir, `${base}.aux`)
+    try {
+      if (refersToPages) await run('latexmk', ['-dvi', '-f', '-interaction=nonstopmode', `-usepretex=${PRETEX}`, `${base}.tex`], dir)
+      else await run('latex', ['-interaction=nonstopmode', `-jobname=${base}`, `${PRETEX}\\input{${base}.tex}`], dir)
+    } catch (e) {
+      // LaTeX exits with an error for the least complaint, and has usually written the numbers.
+      if (!existsSync(aux)) console.warn(`[shadow] ${companion.mainFile} wrote no numbers, so ${mainFile} prints "??" for references to it: ${String(e.stdout || e.message).trim().split('\n').slice(-3).join(' / ')}`)
+    }
+    if (!existsSync(aux)) continue
+    for (const read of companion.auxRelPaths.map(path => join(compileDir, path))) {
+      if (read === aux) continue
+      mkdirSync(dirname(read), { recursive: true })
+      copyFileSync(aux, read)
+    }
+  }
+}
+
+/**
  * Compile a checked-out historical source tree to a DVI — the ONE place that
  * runs latexmk for a shadow/historical version. Directory-aware: latexmk runs
  * in the directory that actually contains the main tex, because `mainFile` may
@@ -1340,12 +1419,13 @@ export function getShadowRepoDir(name) {
  * (or the exec error). Callers must NOT swallow this — a blank shadow column
  * is exactly the failure mode we're eliminating.
  *
- * @param {{ srcDir: string, mainFile: string }} args
+ * @param {{ srcDir: string, mainFile: string, quiet?: boolean }} args
  *   srcDir  — root of the checked-out source tree
  *   mainFile — repo-relative path to the main tex (may include a subdir)
+ *   quiet — nobody is waiting for it yet, so it runs below other work
  * @returns {{ texBase, compileDir, dviPath, synctexPath, logPath }}
  */
-export async function compileHistoricalDvi({ srcDir, mainFile }) {
+export async function compileHistoricalDvi({ srcDir, mainFile, quiet = false }) {
   const texBase = basename(mainFile, '.tex')
   const compileDir = join(srcDir, dirname(mainFile))
 
@@ -1382,12 +1462,17 @@ export async function compileHistoricalDvi({ srcDir, mainFile }) {
   // The figures, prepared as a current build prepares them.
   sizeTexFigures([compileDir, srcDir], line => console.log(`[shadow] ${line}`))
 
+  const run = async (command, args, cwd) => {
+    const running = execFileAsync(command, args, { cwd, timeout: 180000, maxBuffer: 50 * 1024 * 1024 })
+    // What latexmk starts after this inherits it.
+    if (quiet && running.child?.pid) try { setPriority(running.child.pid, constants.priority.PRIORITY_BELOW_NORMAL) } catch { /* it has already ended */ }
+    await running
+  }
+  await numberCompanions({ srcDir, mainFile, texBase, compileDir, run })
+
   let execErr = null
   try {
-    await execFileAsync(
-      'latexmk', ['-dvi', '-recorder', '-synctex=1', '-f', '-interaction=nonstopmode', `-usepretex=${PRETEX}`, `${texBase}.tex`],
-      { cwd: compileDir, timeout: 180000, maxBuffer: 50 * 1024 * 1024 },
-    )
+    await run('latexmk', ['-dvi', '-recorder', '-synctex=1', '-f', '-interaction=nonstopmode', `-usepretex=${PRETEX}`, `${texBase}.tex`], compileDir)
   } catch (e) { execErr = e }
 
   const dviPath = join(compileDir, `${texBase}.dvi`)
@@ -1396,7 +1481,8 @@ export async function compileHistoricalDvi({ srcDir, mainFile }) {
     if (isMissingCommandError(execErr, 'latexmk')) throw missingToolchainError('latex', 'latexmk', execErr)
     let detail
     if (existsSync(logPath)) {
-      detail = readFileSync(logPath, 'utf8').split('\n').slice(-40).join('\n')
+      const log = readFileSync(logPath, 'utf8')
+      detail = texErrors(log) || log.split('\n').slice(-40).join('\n')
     } else {
       detail = execErr?.message || 'latexmk produced no log and no DVI'
     }

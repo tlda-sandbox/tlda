@@ -1911,6 +1911,14 @@ ${PREVIEW_EYE_BRIDGE}
   // The deck bridge already does the same for slides; this is the chapter
   // half the parity commit dropped, and the pages went white without it.
   function letCanvasShowThrough() {
+    if (window.parent !== window) {
+      try {
+        var theme = window.parent.document.documentElement.dataset.theme;
+        if (theme === 'dark' || theme === 'light') {
+          document.documentElement.classList.toggle('tlda-dark', theme === 'dark');
+        }
+      } catch (error) { /* Cross-origin frames receive theme messages. */ }
+    }
     document.body.style.background = 'transparent';
     document.documentElement.style.background = 'transparent';
   }

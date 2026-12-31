@@ -66,9 +66,12 @@ top-level HTML files.
 current directory is a Git repository with `git rev-parse --show-toplevel`,
 resolves positional arguments as document roots, creates or updates the project
 through the server API, and calls the local daemon with `project-source-link`.
-A command run by an agent sends the agent's id with the request, and the server
-creates the project only if it cites a person's chat message or is a test copy
+A command run by an agent sends the agent's id with the request. The server records
+it as `createdByAgent` and creates the project archived, except a course or book
+item, which must cite a person's chat message
 (`server/lib/project-creation.mjs`; [Using tlda](using-tlda.md#when-an-agent-creates-a-project)).
+`tlda project strays` clears out the ones nobody uses
+(`server/lib/project-strays.mjs`, `daemon/trash-project-folder.mjs`).
 
 The daemon seeds existing project history by configuring a `tlda` Git remote for
 the server's `/git/<project>` endpoint and pushing the chosen revision to the

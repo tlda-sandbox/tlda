@@ -4,75 +4,48 @@
    Sparse floating corner controls, generous breathing room, soft rounded
    controls, and content-first message typography inheriting TLDA's theme accent. */
 
-.PickerScreen.PickerScreen--conversational {
-  padding: 0 !important;
-  scroll-behavior: smooth;
-  --conv-bg: #ffffff;
-  --conv-surface: #ffffff;
-  --conv-surface-2: #f4f5f7;
-  --conv-border: rgba(15, 23, 42, 0.09);
-  --conv-pill-bg: rgba(255, 255, 255, 0.92);
-  --conv-pill-border: rgba(15, 23, 42, 0.07);
+.PickerScreen.PickerScreen--conversational,
+.fleet-chat-shape--conversational {
+  /* The theme's own colors (themes.css). */
+  --conv-bg: var(--surface);
+  --conv-surface: var(--surface);
+  --conv-surface-2: var(--surface-raised);
+  --conv-border: color-mix(in srgb, var(--text-bright) 10%, transparent);
+  --conv-pill-bg: color-mix(in srgb, var(--surface) 92%, transparent);
+  --conv-pill-border: color-mix(in srgb, var(--text-bright) 8%, transparent);
   --conv-pill-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
   --conv-composer-shadow: 0 2px 14px rgba(15, 23, 42, 0.08);
-  --conv-text: #111317;
-  --conv-text-muted: #666c77;
-  --conv-text-faint: #8c929d;
-  --conv-accent: var(--accent, #5b63e6);
-  --conv-accent-soft: color-mix(in srgb, var(--accent, #5b63e6) 11%, transparent);
-  --conv-danger: #b91c1c;
-  --conv-danger-soft: rgba(185, 28, 28, 0.09);
-  --conv-user-bubble: color-mix(in srgb, var(--accent, #5b63e6) 10%, var(--conv-bg));
-  --conv-user-text: #142238;
-  --conv-send-bg: #1c1d2e;
-  --conv-send-fg: #ffffff;
-  background: var(--conv-bg);
-  color: var(--conv-text);
+  --conv-text: var(--text-bright);
+  --conv-text-muted: var(--text-muted);
+  --conv-text-faint: color-mix(in srgb, var(--text-muted) 72%, var(--surface));
+  --conv-accent: var(--accent);
+  --conv-accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --conv-danger: var(--red);
+  --conv-danger-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --conv-user-bubble: color-mix(in srgb, var(--accent) 10%, var(--conv-bg));
+  --conv-user-text: var(--text-bright);
+  --conv-send-bg: var(--text-bright);
+  --conv-send-fg: var(--surface);
 }
 
 .PickerScreen--conversational.tl-theme__dark,
 .tl-theme__dark .fleet-chat-shape--conversational {
-  --conv-bg: #17181c;
-  --conv-surface: #22242b;
-  --conv-surface-2: #2a2d36;
-  --conv-border: rgba(255, 255, 255, 0.1);
-  --conv-pill-bg: rgba(34, 36, 43, 0.88);
-  --conv-pill-border: rgba(255, 255, 255, 0.09);
+  --conv-surface: var(--surface-raised);
+  --conv-surface-2: color-mix(in srgb, var(--surface) 87%, var(--text));
+  --conv-pill-bg: color-mix(in srgb, var(--surface-raised) 88%, transparent);
   --conv-pill-shadow: 0 2px 12px rgba(0, 0, 0, 0.34);
   --conv-composer-shadow: 0 4px 18px rgba(0, 0, 0, 0.32);
-  --conv-text: #f2f3f6;
-  --conv-text-muted: #9da4b0;
-  --conv-text-faint: #777f8d;
-  --conv-accent: var(--accent, #9370db);
-  --conv-accent-soft: color-mix(in srgb, var(--accent, #9370db) 18%, transparent);
-  --conv-danger: #f87171;
-  --conv-danger-soft: rgba(248, 113, 113, 0.14);
-  --conv-user-bubble: #2a2e38;
-  --conv-user-text: #f2f3f6;
-  --conv-send-bg: #f2f3f6;
-  --conv-send-fg: #17181c;
+  --conv-user-bubble: var(--conv-surface-2);
+}
+
+.PickerScreen.PickerScreen--conversational {
+  padding: 0 !important;
+  scroll-behavior: smooth;
+  background: var(--conv-bg);
+  color: var(--conv-text);
 }
 
 .fleet-chat-shape--conversational {
-  --conv-bg: #ffffff;
-  --conv-surface: #ffffff;
-  --conv-surface-2: #f4f5f7;
-  --conv-border: rgba(15, 23, 42, 0.09);
-  --conv-pill-bg: rgba(255, 255, 255, 0.92);
-  --conv-pill-border: rgba(15, 23, 42, 0.07);
-  --conv-pill-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
-  --conv-composer-shadow: 0 2px 14px rgba(15, 23, 42, 0.08);
-  --conv-text: #111317;
-  --conv-text-muted: #666c77;
-  --conv-text-faint: #8c929d;
-  --conv-accent: var(--accent, #5b63e6);
-  --conv-accent-soft: color-mix(in srgb, var(--accent, #5b63e6) 11%, transparent);
-  --conv-danger: #b91c1c;
-  --conv-danger-soft: rgba(185, 28, 28, 0.09);
-  --conv-user-bubble: color-mix(in srgb, var(--accent, #5b63e6) 10%, var(--conv-bg));
-  --conv-user-text: #142238;
-  --conv-send-bg: #1c1d2e;
-  --conv-send-fg: #ffffff;
   background: var(--conv-bg) !important;
   color: var(--conv-text) !important;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif !important;
@@ -129,28 +102,6 @@
 
 /* --- 2. SPARSE FLOATING CORNER CONTROLS (familiar TLDA single-chat slots) --- */
 
-.PickerScreen--conversational .index-settings-btn {
-  position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 12px);
-  right: 16px;
-  width: 38px;
-  height: 38px;
-  border-radius: 999px;
-  border: 1px solid var(--conv-pill-border);
-  background: var(--conv-pill-bg);
-  color: var(--conv-text);
-  box-shadow: var(--conv-pill-shadow);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-
-.PickerScreen--conversational .index-settings-btn:hover,
-.PickerScreen--conversational .index-settings-btn.is-open {
-  background: var(--conv-surface);
-  color: var(--conv-text);
-  border-color: var(--conv-border);
-}
-
 .conv-top-overlay {
   position: absolute;
   top: 0;
@@ -161,12 +112,8 @@
   align-items: center;
   justify-content: space-between;
   pointer-events: none;
-  background: linear-gradient(to bottom, var(--conv-bg) 0%, var(--conv-bg) 62%, rgba(255, 255, 255, 0) 100%);
+  background: linear-gradient(to bottom, var(--conv-bg) 0%, var(--conv-bg) 62%, transparent 100%);
   z-index: 30;
-}
-
-.tl-theme__dark .conv-top-overlay {
-  background: linear-gradient(to bottom, var(--conv-bg) 0%, var(--conv-bg) 62%, rgba(23, 24, 28, 0) 100%);
 }
 
 .conv-top-left,
@@ -323,61 +270,6 @@
   margin: 5px 6px;
 }
 
-/* Quiet Settings integration for switching THIS chat to Working and back */
-.PickerScreen--conversational .doc-panel.index-settings-drawer {
-  background: var(--conv-surface) !important;
-  border: 1px solid var(--conv-border);
-  border-radius: 16px;
-}
-
-.conv-settings-chat-section {
-  padding: 12px 12px 10px;
-  border-bottom: 1px solid var(--conv-border, var(--border, rgba(15, 23, 42, 0.12)));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.conv-settings-chat-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.conv-settings-chat-label {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--conv-text-muted, var(--text-muted, #5c6078));
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.conv-settings-chat-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.conv-settings-action-btn {
-  border: 0;
-  background: transparent;
-  color: var(--conv-text, var(--text-bright, #1c1d2e));
-  font-size: 12.5px;
-  padding: 4px 2px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.conv-settings-action-btn:hover {
-  text-decoration: underline;
-}
-
-.conv-settings-action-subtle {
-  color: var(--conv-text-muted, var(--text-muted, #5c6078));
-}
-
 .conv-segmented {
   display: grid;
   grid-template-columns: auto auto;
@@ -507,30 +399,6 @@
    suppress the legacy floating #voice-hud toast via body class. */
 body.conv-chat-active #voice-hud {
   display: none !important;
-}
-
-/* Canvas-only opt-in return pill when in Working view */
-.conv-working-switch-btn {
-  position: absolute;
-  top: 8px;
-  right: 54px;
-  z-index: 22;
-  border: 1px solid rgba(128, 128, 128, 0.25);
-  background: rgba(255, 255, 255, 0.88);
-  color: #18181b;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-size: 11.5px;
-  font-weight: 500;
-  padding: 3px 10px;
-  border-radius: 999px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.tl-theme__dark .conv-working-switch-btn {
-  background: rgba(29, 31, 36, 0.92);
-  color: #f1f2f4;
-  border-color: rgba(255, 255, 255, 0.16);
 }
 
 /* --- 4. EXPANDABLE DETAILS (plain text + understated inline chevron, zero box) --- */
@@ -679,7 +547,8 @@ body.conv-chat-active #voice-hud {
   border: 1px solid var(--conv-border);
   border-radius: 26px;
   padding: 6px 7px 6px 7px;
-  box-shadow: var(--conv-composer-shadow);
+  box-shadow: var(--conv-composer-shadow), 0 0 0 2px var(--voice-ring, transparent);
+  transition: box-shadow 0.3s;
   box-sizing: border-box;
   position: relative;
 }
@@ -728,6 +597,7 @@ body.conv-chat-active #voice-hud {
 
 .fleet-chat-shape--conversational .conv-composer-capsule textarea {
   border: 0 !important;
+  box-shadow: none !important; /* the voice ring is on the capsule */
   padding: 7px 2px 5px !important;
   font-size: 16px !important;
   line-height: 1.4 !important;

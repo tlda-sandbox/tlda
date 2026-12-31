@@ -14,8 +14,9 @@ import { useWorkshopEffects } from '../workshopEffects'
 import { createElement, useLayoutEffect, useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import type { TLShapeId, Editor } from 'tldraw'
 import { useValue } from 'tldraw'
-import { fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchSourceRevisions, fetchVersionHistory, versionAtTime } from '../historyStore'
-import { versionHistory, versionStops, type CheckoutTag } from '../historyVersions'
+import { log } from '../logger'
+import { fetchChangelog, fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchVersionHistory, versionAtTime } from '../historyStore'
+import { versionHistory, type CheckoutTag } from '../historyVersions'
 import type { ShadowVersion, ShadowTimeBounds } from '../historyStore'
 import type { ChangelogCommit } from '../overlays/SpaceTimeDots'
 import type { SvgDocument } from '../svgDocumentLoader'
@@ -26,11 +27,14 @@ import { readIdentityEpoch } from '../fleet/identity-epoch.mjs'
 // @ts-ignore — vanilla JS module
 import { hasSourceMapping } from '../../shared/document-formats.mjs'
 import { readProjectLink } from '../../shared/project-link.mjs'
-import { openEditsColumn, openHistoryVersion } from '../openHistoryVersion'
+import { bringIntoView, openEditsColumn, openHistoryVersion, slideBack } from '../openHistoryVersion'
+import { keepVersionsWhole } from './columnHandle'
 import { isActiveColumnShape, usePageColumn } from './usePageColumn'
 import { deckAlignmentX, htmlAlignmentOffset } from '../htmlCompare'
-import type { PageColumnOptions } from './usePageColumn'
+import type { FirstPages, PageColumnOptions } from './usePageColumn'
 import { PAGE_GAP, PDF_HEIGHT, PDF_WIDTH, TARGET_WIDTH } from '../layoutConstants'
+import { getReadabilityProfile } from '../readabilityProfile'
+import { fitBeside, OUTER_MARGIN, unfit } from '../columns/fitBeside'
 import { useSideColumns } from '../columns/useSideColumns'
 import { SIDE_COLUMN_GAP, type ColumnSlot, type ReturnPage } from '../columns/sideColumnsModel'
 import type { SideColumnSpec } from '../columns/types'
@@ -101,6 +105,8 @@ export function compareColumnX(pages: SvgDocument['pages']): number {
   return firstPage.bounds.x + firstPage.bounds.width + OLD_PAGE_GAP
 }
 
+const NO_VERSIONS: ShadowVersion[] = []
+
 export function useShadowOverlay(
   editorRef: React.MutableRefObject<Editor | null>,
   document: SvgDocument,
@@ -161,15 +167,10 @@ export function useShadowOverlay(
   const scrubberSlot = side.activeVersionSlot
   const historyVisible = side.anyVersionVisible && !!scrubberColumn
   const activeVersion = scrubberColumn?.version ?? null
-  const taggedOnly = scrubberSlot?.taggedOnly ?? false
 
   const hide = useCallback(() => {
     if (scrubberColumn) side.closeColumn(scrubberColumn.id)
   }, [scrubberColumn, side.closeColumn])
-
-  const setShadowTaggedOnly = useCallback((nextTaggedOnly: boolean) => {
-    if (scrubberColumn) side.updateSlot(scrubberColumn.id, { taggedOnly: nextTaggedOnly })
-  }, [scrubberColumn, side.updateSlot])
 
   const realignShadow = useCallback(() => {
     if (!scrubberColumn || !scrubberSlot) return
@@ -180,10 +181,6 @@ export function useShadowOverlay(
     if (page && page.project !== projectName) { page.finish(null); return }
     return side.openVersion(version, { returnPage: page })
   }, [projectName, side.openVersion])
-
-  // Changelog dots are absent until event history is available through the
-  // subscription/search boundary instead of direct server-loop JSONL reads.
-  const [changelog] = useState<{ commits: ChangelogCommit[]; totalPages: number }>({ commits: [], totalPages: 0 })
 
   // Fetch time bounds on mount and after new builds.
   const fetchBounds = useCallback(async () => {
@@ -200,6 +197,7 @@ export function useShadowOverlay(
   const hasAnyVersionColumn = side.versionColumns.length > 0
   const [builds, setBuilds] = useState<ShadowVersion[] | null>(null)
   const [checkoutTags, setCheckoutTags] = useState<CheckoutTag[]>([])
+  const [changelog, setChangelog] = useState<{ commits: ChangelogCommit[]; totalPages: number } | null>(null)
   const [tagsError, setTagsError] = useState<string | null>(null)
   const [historyError, setHistoryError] = useState<string | null>(null)
   useEffect(() => {
@@ -210,6 +208,10 @@ export function useShadowOverlay(
       next => { if (!cancelled) setBuilds(next) },
       error => { if (!cancelled) setHistoryError(error instanceof Error ? error.message : String(error)) },
     )
+    fetchChangelog(projectName).then(
+      next => { if (!cancelled) setChangelog(next) },
+      error => log.error('history', error instanceof Error ? error.message : String(error)),
+    )
     // From another machine, which can be asleep: the rest doesn't wait for it.
     fetchCheckoutTags(projectName).then(
       tags => { if (!cancelled) { setCheckoutTags(tags); setTagsError(null) } },
@@ -218,53 +220,12 @@ export function useShadowOverlay(
     return () => { cancelled = true }
   }, [hasAnyVersionColumn, projectName, workshopEffects])
   const history = useMemo(() => builds && versionHistory(builds, checkoutTags), [builds, checkoutTags])
-  const stops = useMemo(() => (history ? versionStops(history, taggedOnly) : []), [history, taggedOnly])
+  const stops = history?.builds ?? NO_VERSIONS
 
-  // The project's accepted source revisions, for comparing against a revision
-  // older than the first build. Fetched when history is actually open, because
-  // a closed scrubber has nothing to offer them to.
-  const [sourceRevisions, setSourceRevisions] = useState<ShadowVersion[] | null>(null)
-  const [sourceRevisionsError, setSourceRevisionsError] = useState<string | null>(null)
   useEffect(() => {
-    if (!hasAnyVersionColumn || !workshopEffects) return
-    let cancelled = false
-    setSourceRevisionsError(null)
-    fetchSourceRevisions(projectName).then(
-      revisions => { if (!cancelled) setSourceRevisions(revisions) },
-      error => {
-        if (cancelled) return
-        setSourceRevisions(null)
-        setSourceRevisionsError(error instanceof Error ? error.message : String(error))
-      },
-    )
-    return () => { cancelled = true }
-  }, [hasAnyVersionColumn, projectName, workshopEffects])
-
-  // Startup cleanup: sweep orphan shadow shapes left over from previous sessions.
-  // Runs 1.5s after mount to ensure Yjs has synced and the editor is available.
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      const editor = editorRef.current
-      if (!editor) return
-      const shapes = editor.getCurrentPageShapes()
-      const present = new Set(shapes.map(s => s.id as string))
-      const toDelete = shapes.filter(s => {
-        const id = s.id as string
-        if (isActiveColumnShape(id)) return false
-        if (id.startsWith('shape:shadow-col-handle-')) return true
-        if (/^shape:col-\d+-shadow-/.test(id)) return true
-        const trigger = String((s.meta as { diffTrigger?: unknown })?.diffTrigger || '')
-        if (trigger.startsWith('whole-doc:')) return true
-        return !!trigger && !present.has(trigger)
-      })
-      if (toDelete.length === 0) return
-      for (const s of toDelete) {
-        if (s.isLocked) editor.updateShape({ id: s.id, type: s.type, isLocked: false })
-      }
-      editor.deleteShapes(toDelete.map(s => s.id))
-    }, 1500)
-    return () => clearTimeout(timer)
-  }, [])
+    const editor = editorRef.current
+    return editor ? keepVersionsWhole(editor, isActiveColumnShape) : undefined
+  }, [editorRef, editorMounted])
 
   const slotById = useMemo(() => new Map(side.slots.map(slot => [slot.id, slot])), [side.slots])
   const laneById = useMemo(() => new Map(side.lanes.map(lane => [lane.id, lane])), [side.lanes])
@@ -294,13 +255,14 @@ export function useShadowOverlay(
     const bounds = timeBounds ?? await fetchBounds()
     if (!bounds) return
     const version = await versionAtTime(projectName, bounds.newest.timestamp)
-    if (version) side.openVersion(version, options)
+    const id = version && side.openVersion(version, options)
+    return version && id ? { version, id } : undefined
   }, [timeBounds, fetchBounds, projectName, side.openVersion])
 
   /** Corner History toggle: open if none, reveal if stacked behind, close if visible. */
   const toggleHistory = useCallback(() => {
     if (!side.versionColumns.length) {
-      void show()
+      void show().then(opened => { if (opened) void bringIntoView(opened.version, opened.id, true) })
       return
     }
     const target = side.selectedVersionColumn ?? side.versionColumns[0]
@@ -311,6 +273,12 @@ export function useShadowOverlay(
     side.closeColumn(target.id)
   }, [side.versionColumns, side.selectedVersionColumn, side.selectVersionColumn, side.closeColumn, show])
 
+  /** Corner Edits toggle: opening or revealing brings the column into view, as a link to it does. */
+  const toggleEdits = useCallback(() => {
+    if (side.editsActive) side.toggleEdits()
+    else openEditsColumn(projectName, '1', { comeBack: true })
+  }, [side.editsActive, side.toggleEdits, projectName])
+
   const addVersionColumn = useCallback(async (options?: { laneId?: string; detach?: boolean }) => {
     const existing = side.selectedVersionColumn?.version ?? side.versionColumns[0]?.version ?? timeBounds?.newest
     if (existing) {
@@ -319,6 +287,43 @@ export function useShadowOverlay(
     }
     await show({ ...options, newColumn: true })
   }, [side.selectedVersionColumn, side.versionColumns, side.addColumn, timeBounds, show])
+
+  // The first column to open fits the two on the screen; the last to close undoes it.
+  const besideOpen = side.columns.some(column => column.mode !== 'lean')
+  const wasOpen = useRef(false)
+  const staying = useRef(false)
+  const columnSpan = useRef({ left: 0, right: 0 })
+  const first = side.columns.find(column => column.mode !== 'lean')
+  // Only a typeset page's margins are known to be blank.
+  const margin = document.pages.length && !/\.html?(?:[?#]|$)/i.test(String(document.pages[0].src || '')) ? OUTER_MARGIN : 0
+  columnSpan.current = { left: (document.pages[0]?.bounds.x ?? 0) + margin, right: (first ? first.x + first.width : 0) - margin }
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!editor || isDeck || besideOpen === wasOpen.current) return
+    wasOpen.current = besideOpen
+    if (!besideOpen) { unfit(editor); slideBack(editor) }
+    else if (!staying.current && getReadabilityProfile().fitBeside) void fitBeside(editor, () => (columnSpan.current.right > 0 ? columnSpan.current : null))
+    staying.current = false
+  }, [besideOpen, isDeck, editorRef, editorMounted])
+
+  // Somebody else's old version, shown because the cameras are linked (useLinkedBeside.ts).
+  const mirroredId = side.slots.find(slot => slot.mirrored)?.id ?? null
+  const mirrorVersion = (beside: { hash: string; timestamp: number; calledAs?: string; y: number } | null) => {
+    // It can be told twice before this renders again.
+    const shown = side.slotsNow().find(slot => slot.mirrored)
+    if (shown && shown.version?.hash !== beside?.hash) side.closeColumn(shown.id)
+    if (!beside) return
+    const { y, ...version } = beside
+    const there = side.slotsNow().find(slot => slot.version?.hash === beside.hash)
+    if (there) {
+      if (there.mirrored && Math.abs((there.manualY ?? 0) - y) > 0.5) side.updateSlot(there.id, { manualY: y })
+      return
+    }
+    // The camera is theirs, so nothing is fitted here.
+    if (!besideOpen) staying.current = true
+    const id = side.openVersion(version, { newColumn: true, mirrored: true })
+    if (id) side.updateSlot(id, { manualY: y })
+  }
 
   const initialHistoryHandledRef = useRef(false)
   useEffect(() => {
@@ -329,9 +334,31 @@ export function useShadowOverlay(
     // Reloaded, the tab stays where its reader had got to.
     const [opened] = window.performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
     const stay = !!opened && opened.type !== 'navigate'
-    if (link.history) openHistoryVersion(projectName, link, undefined, { stay })
+    staying.current = stay
+    if (link.history) openHistoryVersion(projectName, link, { stay })
     if (link.edits) openEditsColumn(projectName, link.edits, { stay })
   }, [projectName])
+
+  // An address that opened a column names what is beside the paper now, so a
+  // reload doesn't bring back a version that was closed or stepped away from.
+  const showing = side.selectedVersionColumn
+  const ownHash = showing && showing.id === mirroredId ? undefined : showing?.version?.hash.slice(0, 7) ?? null
+  const besideAddress = useRef<{ history?: string | null; edits?: string | null }>({})
+  useEffect(() => {
+    if (ownHash === undefined) return // Somebody else's, over ours.
+    const url = new URL(window.location.href), was = besideAddress.current
+    const now = { history: ownHash, edits: side.editsOpen ? '1' : null }
+    besideAddress.current = now
+    for (const name of ['history', 'edits'] as const) {
+      // Nothing yet, while the address's own version is still being found.
+      if (!url.searchParams.has(name) || !was[name] || was[name] === now[name]) continue
+      if (now[name]) url.searchParams.set(name, now[name])
+      else url.searchParams.delete(name)
+      url.searchParams.delete('historyTime')
+    }
+    if (url.href === window.location.href) return
+    try { window.history.replaceState(window.history.state, '', url.toString()) } catch { /* restricted history */ }
+  }, [ownHash, side.editsOpen])
 
   // Expose on window for VersionStamp and chat links.
   ;(window as any).__shadowScrubVersion = handleScrubVersion
@@ -341,15 +368,23 @@ export function useShadowOverlay(
   }
 
   // Keep whole-document diff attached to the selected Version column even when
-  // tucked behind Edits (so current-paper highlights stay alive while old-pane
-  // marks hide locally until that Version column is visible again).
+  // tucked behind Edits: its marks are hidden, not gone, until that Version column
+  // is visible again.
   const diffCol = side.selectedVersionColumn
   const diffSlot = side.selectedVersionSlot
 
+  const mirrored = !!diffCol && diffCol.id === mirroredId
+
   return {
+    mirrorVersion,
+    versionMirrored: mirrored,
+    ownVersion: mirrored ? undefined : diffCol?.version
+      ? { hash: diffCol.version.hash, timestamp: diffCol.version.timestamp, calledAs: diffCol.version.calledAs, y: diffCol.yOffset }
+      : null,
     shadowTimeBounds: timeBounds,
     shadowActiveVersion: activeVersion,
     shadowLoading: !!activeVersion && (scrubberSlot?.status?.loading ?? true),
+    shadowComing: scrubberSlot?.status?.coming ?? false,
     shadowVisible: historyVisible,
     shadowColumnX: scrubberColumn?.x ?? firstX,
     shadowYOffset: scrubberColumn?.yOffset ?? 0,
@@ -381,11 +416,9 @@ export function useShadowOverlay(
     addColumn: side.addColumn,
     addVersionColumn,
     openEdits: side.openEdits,
-    toggleEdits: side.toggleEdits,
+    toggleEdits,
     toggleHistory,
     shadowChangelog: changelog,
-    shadowSourceRevisions: sourceRevisions,
-    shadowSourceRevisionsError: sourceRevisionsError,
     showShadowOverlay: show,
     hideShadowOverlay: hide,
     toggleShadowOverlay: toggleHistory,
@@ -393,8 +426,6 @@ export function useShadowOverlay(
     shadowHistoryError: historyError,
     shadowTagsError: tagsError,
     shadowStops: stops,
-    shadowTaggedOnly: taggedOnly,
-    setShadowTaggedOnly,
     handleShadowScrubVersion: handleScrubVersion,
     refreshShadowTimeBounds: fetchBounds,
     realignShadow,
@@ -437,6 +468,7 @@ function WholeVersionColumn({
   const shadowLayoutError = layoutForRender?.error ?? null
   const [deckColumnX, setDeckColumnX] = useState<number | null>(null)
   const [alignmentError, setAlignmentError] = useState<string | null>(null)
+  const [firstPages, setFirstPages] = useState<FirstPages | null>(null)
   const documentRef = useRef(document)
   documentRef.current = document
 
@@ -630,6 +662,7 @@ function WholeVersionColumn({
       columnX, totalPages: shadowTotalPages, yOffset: shadowYOffset,
       active,
       onDragPosition: (x, y) => dragColumn(id, x, y),
+      onFirstPages: setFirstPages,
       prefetch: 1, opacity: 0.9,
       ...(htmlPages ? { htmlPages } : {}),
     }
@@ -637,10 +670,11 @@ function WholeVersionColumn({
 
   const column = usePageColumn(editorRef.current, columnOptions)
   const loading = !htmlPages && !layoutForRender
-  const error = shadowLayoutError ?? alignmentError
+  const coming = !!firstPages?.coming
+  const error = shadowLayoutError ?? alignmentError ?? firstPages?.error ?? null
   useLayoutEffect(() => {
-    update(id, { status: { y: alignedYOffset, deckX: deckColumnX, loading, error } })
-  }, [id, committedVersion.hash, alignedYOffset, deckColumnX, loading, error, update])
+    update(id, { status: { y: alignedYOffset, deckX: deckColumnX, loading, coming, error } })
+  }, [id, committedVersion.hash, alignedYOffset, deckColumnX, loading, coming, error, update])
 
   const loadTargetPage = column?.loadTargetPage
   useEffect(() => {

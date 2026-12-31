@@ -21,10 +21,11 @@
  */
 
 import { getSnapshot } from 'tldraw'
-import type { Editor, TLRecord, TLShapeId } from 'tldraw'
+import type { Editor, RecordsDiff, TLRecord, TLShapeId } from 'tldraw'
 import { FLEET_SHAPE_TYPES } from '../shapes/fleet-panel-registry'
 import { discardDraft, persistAndDeliverDraft, persistDraftCheckpoint, retryPendingDrafts, type DraftDestination } from './draftOutbox'
 import { WarpRecorder } from '../../shared/annotation-thread.mjs'
+import { isOfOneTab } from '../hooks/columnHandle'
 import { cameraIsAppMade } from '../appCameraMoves'
 import type { RecordingTranscript, TranscriptCapture } from './recordingTranscript'
 import {
@@ -1065,7 +1066,7 @@ function attachEditor(capture: Capture, editor: Editor): void {
   // Every local user change to a non-fleet document shape.
   // System/build reloads are excluded by source; fleet HUD shapes are excluded
   // because they are participant chrome rather than lecture content.
-  capture.unlistenStore = editor.store.listen((entry) => {
+  const record = (entry: { changes: RecordsDiff<TLRecord> }, isRecordable: (record: TLRecord) => boolean) => {
     if (capture.paused) return // off the record — capture nothing
     const { added, updated, removed } = entry.changes
     const put: TLRecord[] = []
@@ -1087,7 +1088,13 @@ function attachEditor(capture: Capture, editor: Editor): void {
     if (put.length || remove.length) {
       appendStroke(capture, now(capture), put, remove)
     }
-  }, { source: 'user', scope: 'document' })
+  }
+  const stops = [
+    editor.store.listen(entry => record(entry, isRecordable), { source: 'user', scope: 'document' }),
+    // An old version opened beside the paper is this tab's alone, so it doesn't come as the reader's change.
+    editor.store.listen(entry => record(entry, rec => isOfOneTab(rec) && isRecordable(rec)), { source: 'remote', scope: 'document' }),
+  ]
+  capture.unlistenStore = () => stops.forEach(stop => stop())
 
   // 3. Camera — sampled. Only emit when it actually moved.
   capture.cameraInterval = setInterval(() => {

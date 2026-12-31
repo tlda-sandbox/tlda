@@ -48,6 +48,7 @@ import {
   getAwakeFleetAgentCount,
   getFleetAgents,
   getFleetEvents,
+  getRecordedFleetEvents,
   getFilteredFleetEvents,
   getResolvedFleetAgentIdsForLabel,
   getResolvedFleetAgentIds,
@@ -71,6 +72,7 @@ import { log } from './logger'
 import { fetchBookCollections, type BookCollection } from './pageSource'
 import { noteSnapshot, forgetSnapshot } from './fleet/chat-freeze-probe.mjs'
 import { getLastEventId } from './fleet/fleet-data.mjs'
+import { hasHistoryClock, historyNow, recordedWork, subscribeHistoryClock, throughHistoryClock } from './historyClock'
 import { loadPrefs } from './preferences'
 import { createChatAgentsSnapshotStore } from './fleet/chat-agent-signature'
 import { fleetIdentityStateFromEvent } from './fleet/identity-event'
@@ -479,24 +481,27 @@ export function useFleetEvents(dnfFilter?: [string, string][][] | null, frameId?
       matchesFilter: liveMatcher,
       bufferKey,
     })
-    liveSnapshotRef.current = { key: eventViewKey, list: liveView.get() }
+    liveSnapshotRef.current = { key: eventViewKey, list: throughHistoryClock(liveView.get()) }
     const unsubscribe = liveView.subscribe((list) => {
-      liveSnapshotRef.current = { key: eventViewKey, list }
+      liveSnapshotRef.current = { key: eventViewKey, list: throughHistoryClock(list) }
       onStoreChange()
     })
     // A filter can match agents by label, so an agents change can change which
     // events match. Recompute here and publish only a list that differs: most
     // agents updates leave the matching events as they were.
-    const unsubscribeAgents = subscribe('agents', null, () => {
+    const publishIfDifferent = () => {
       const next = getFilteredFleetEvents(filter, { matchesFilter: liveMatcher, bufferKey })
       const cached = liveSnapshotRef.current
       if (cached?.key === eventViewKey && sameEntries(cached.list, next)) return
       liveSnapshotRef.current = { key: eventViewKey, list: next }
       onStoreChange()
-    })
+    }
+    const unsubscribeAgents = subscribe('agents', null, publishIfDifferent)
+    const unsubscribeClock = subscribeHistoryClock(publishIfDifferent)
     return () => {
       unsubscribe()
       unsubscribeAgents()
+      unsubscribeClock()
       liveView.dispose()
       forgetSnapshot(eventViewKey)
       if (liveSnapshotRef.current?.key === eventViewKey) liveSnapshotRef.current = null
@@ -611,7 +616,9 @@ export function useFleetStatusTargets(dnfFilter?: [string, string][][] | null, f
       : getResolvedFleetAgentIds(filter)
     const hibernatingIds: readonly string[] = playbackAgents
       ? targetIds.filter((id) => playbackAgents.some((agent: any) => agent.id === id && agent.runtime_status?.status === 'hibernating'))
-      : getResolvedFleetAgentIds(filter, { status: 'hibernating' })
+      // Agent status is this moment's. A history copy has no record of it at the
+      // clock's time, so it says nothing rather than something untrue.
+      : hasHistoryClock ? [] : getResolvedFleetAgentIds(filter, { status: 'hibernating' })
     const key = `${filterKey}\n${statusTargetKey(targetIds, hibernatingIds)}`
     const cached = snapshotRef.current
     if (cached?.key === key) return cached.value
@@ -769,6 +776,16 @@ export function useFleetThinking(dnfFilter?: string[][] | [string,string][][] | 
       function inFilter(agentId: string): boolean {
         if (!filter) return true
         return matchesFilter(filter, { agent: agentId, from: agentId })
+      }
+
+      if (hasHistoryClock) {
+        const read = () => {
+          const next = new Map([...recordedWork(getRecordedFleetEvents(), historyNow())].filter(([id]) => inFilter(id)))
+          setThinking(prev => prev.size === next.size && [...next].every(([id, since]) => prev.get(id) === since) ? prev : next)
+        }
+        read()
+        unsubStatus = subscribeHistoryClock(read)
+        return
       }
 
       setThinking(new Map(getAgents()
@@ -1118,7 +1135,7 @@ export async function searchFleet(query: string, limit = 50, filters: FleetSearc
       if (!Array.isArray(data?.results)) throw new Error('Search did not return a complete result page')
       if (data.unresolvedNames?.length) throw new Error(`Unknown conversation names: ${data.unresolvedNames.join(', ')}`)
     }
-    const results = Array.isArray(data?.results) ? [...data.results] : []
+    const results = Array.isArray(data?.results) ? [...throughHistoryClock(data.results as any[])] : []
     const autoWindowSince = data?.page?.autoWindowSince || data?.autoWindowSince || null
     const nextBefore = data?.page?.nextBefore || data?.nextBefore || autoWindowSince
     const morePossible = Boolean(data?.page?.morePossible || data?.morePossible || nextBefore)
@@ -1292,7 +1309,7 @@ export function useFleetConnection(): boolean {
 
 // --- Identity hook ---
 
-export function useFleetIdentity(): { id: string | null, name: string | null, identityResolved: boolean, needsIdentity: boolean, login: (name: string) => Promise<any>, register: (name: string, options?: { persist?: boolean; agentId?: string; prettyName?: string | null }) => Promise<any> } {
+export function useFleetIdentity(): { id: string | null, name: string | null, identityResolved: boolean, needsIdentity: boolean, login: (name: string) => Promise<any>, register: (name: string, options?: { persist?: boolean; agentId?: string; prettyName?: string | null; guest?: boolean }) => Promise<any> } {
   const [identity, setIdentity] = useState({ id: getHumanId(), name: getHumanName(), identityResolved: isIdentityResolved(), needsIdentity: _needsIdentity() })
 
   useEffect(() => {

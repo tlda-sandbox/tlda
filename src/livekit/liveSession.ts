@@ -1,32 +1,33 @@
 /**
  * Live voice/video session store.
  *
- * The *document* is the shared room: joining voice/video is a facet of
- * co-presence on the paper, mirroring the "link cameras" affordance. This
- * module is the single source of truth that connects the entry-point UI
- * (the "Join voice/video" option in the TOC, next to "Link cameras") with the
- * headless `LiveRoomAudio` controller that owns the actual LiveKit room.
+ * The call is between people, not inside a project: one call for the whole
+ * tlda, which stays up while each person moves between projects and the index.
+ * This module connects the controls that join and leave with the headless
+ * `LiveRoomAudio` controller, mounted above every page, that owns the room.
  *
  * - The UI sets *intents* (join/leave, mute, camera).
- * - The controller publishes *runtime* (status, micOn, participant count).
+ * - The controller publishes *runtime* (status, micOn). Who is in the call comes
+ *   from the server, for pages in it and out of it alike (`callConnection.ts`).
  *
- * There is deliberately no always-on corner chrome: nothing is rendered until
- * the user joins, and mic status folds into the dictation speech HUD.
+ * Some moves load a new page, and so does a reload. The call this tab is in is
+ * kept in sessionStorage, and the next page rejoins it.
  */
 
 import { DATABASE_HTTP } from '../activeConfig'
+import { setVideoPlace } from './callVideoPlace.ts'
 
 export type LiveStatus = 'idle' | 'connecting' | 'connected' | 'error'
 
 export interface LiveSessionState {
   /** null = not yet probed; false = server has no LiveKit creds (503). */
   configured: boolean | null
-  /** User wants to be in the call. */
+  /** User wants to be in the call: Voice or Video is on. */
   intent: boolean
-  /** User wants their mic muted. */
+  /** Voice is on in the contents. Muted on the Video panel, it still is. */
+  voiceIntent: boolean
+  /** User wants their mic silent: muted, or Voice is off. */
   muteIntent: boolean
-  /** User wants spatial audio. This is a preference, default-on, not chrome. */
-  spatialIntent: boolean
   /** User wants their camera enabled. */
   cameraIntent: boolean
   status: LiveStatus
@@ -34,23 +35,59 @@ export interface LiveSessionState {
   micOn: boolean
   /** Camera actually live in the room (controller-reported). */
   cameraOn: boolean
-  /** Spatial audio actually engaged (controller-reported). */
-  spatialEnabled: boolean
-  participantCount: number
   error: string | null
 }
 
+// --- The call this tab is in, across page loads ---
+
+const CALL_KEY = 'tlda:call'
+/**
+ * How long after it was last connected a tab may rejoin by itself. A reload or a
+ * network drop is over well within it. A tab the browser restores the next day,
+ * or a laptop opened hours later, must not turn a microphone on unasked.
+ */
+export const REJOIN_WITHIN_MS = 2 * 60_000
+
+type SavedCall = { voice: boolean, muted: boolean, camera: boolean, connectedAt: number }
+
+function savedCall(): SavedCall | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(CALL_KEY) || 'null')
+    return Number.isFinite(saved?.connectedAt) ? saved : null
+  } catch {
+    return null
+  }
+}
+
+/** Whether this tab was connected so recently that it may rejoin unasked. */
+export function mayRejoinCall(): boolean {
+  const saved = savedCall()
+  return !!saved && Date.now() - saved.connectedAt < REJOIN_WITHIN_MS
+}
+
+/** The controller calls this while connected, and as the page goes away. */
+export function rememberCall() {
+  try {
+    sessionStorage.setItem(CALL_KEY, JSON.stringify({ voice: state.voiceIntent, muted: state.muteIntent, camera: state.cameraIntent, connectedAt: Date.now() }))
+  } catch { /* without storage a reload leaves the call, as it always did */ }
+}
+
+function forgetCall() {
+  try { sessionStorage.removeItem(CALL_KEY) } catch { /* nothing was stored */ }
+}
+
+const rejoining = mayRejoinCall() ? savedCall() : null
+if (!rejoining) setVideoPlace({ closed: false })
+
 let state: LiveSessionState = {
   configured: null,
-  intent: false,
-  muteIntent: false,
-  spatialIntent: true,
-  cameraIntent: false,
-  status: 'idle',
+  intent: !!rejoining,
+  voiceIntent: !!rejoining?.voice,
+  muteIntent: !!rejoining?.muted,
+  cameraIntent: !!rejoining?.camera,
+  status: rejoining ? 'connecting' : 'idle',
   micOn: false,
   cameraOn: false,
-  spatialEnabled: false,
-  participantCount: 0,
   error: null,
 }
 
@@ -79,30 +116,45 @@ export function subscribeLiveSession(fn: () => void): () => void {
 
 export function joinLiveSession() {
   if (state.configured === false) return
-  set({ intent: true, muteIntent: false, error: null })
+  set({ intent: true, voiceIntent: true, muteIntent: false, error: null })
 }
 
 export function leaveLiveSession() {
-  set({ intent: false })
+  forgetCall()
+  setVideoPlace({ closed: false })
+  set({ intent: false, voiceIntent: false, muteIntent: false, cameraIntent: false })
 }
 
-export function toggleLiveSession() {
-  if (state.intent) leaveLiveSession()
-  else joinLiveSession()
+/** Voice in the contents. With Voice and Video both off, you have left. */
+export function toggleVoice() {
+  if (!state.intent) joinLiveSession()
+  else if (!state.voiceIntent) set({ voiceIntent: true, muteIntent: false })
+  else if (state.cameraIntent) set({ voiceIntent: false, muteIntent: true })
+  else leaveLiveSession()
 }
 
+/** Mute on the Video panel, which stays in the call. */
 export function toggleMute() {
-  set({ muteIntent: !state.muteIntent })
+  set(state.muteIntent ? { voiceIntent: true, muteIntent: false } : { muteIntent: true })
 }
 
+/** Video in the contents. Joining with it turns Voice on too. */
 export function toggleCamera() {
-  set({ cameraIntent: !state.cameraIntent })
+  if (state.cameraIntent) {
+    if (state.voiceIntent) set({ cameraIntent: false })
+    else leaveLiveSession()
+    return
+  }
+  // This is also how to get back a video panel that was closed.
+  setVideoPlace({ closed: false })
+  if (!state.intent) joinLiveSession()
+  if (state.intent) set({ cameraIntent: true })
 }
 
 // --- Runtime (controller → store) ---
 
 export function setLiveRuntime(
-  patch: Partial<Pick<LiveSessionState, 'status' | 'micOn' | 'cameraOn' | 'participantCount' | 'spatialEnabled' | 'error'>>,
+  patch: Partial<Pick<LiveSessionState, 'status' | 'micOn' | 'cameraOn' | 'error'>>,
 ) {
   set(patch)
 }

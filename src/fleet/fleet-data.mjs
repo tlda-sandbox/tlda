@@ -23,6 +23,7 @@ import { newestBufferedEventTimestamp } from './fleet-data.ts'
 export { noteRenameFilterRewrite } from './fleet-data.ts'
 import { matchesFleetFilter, resolveFleetFilter } from '../../shared/filter-semantics.mjs'
 import { makeEventStore } from './event-store.mjs'
+import { historyConfig } from '../historyClock.ts'
 import { shouldForceReconnectForSilence } from './ws-liveness.mjs'
 import { bumpIdentityEpoch } from './identity-epoch.mjs'
 import {
@@ -695,6 +696,7 @@ export async function login(name, { persist = true } = {}) {
   _socketHumanId = null
   const res = await browserFleetTransport.durable('login', { name: clean })
   const identity = completedLoginIdentity(res)
+  _guest = false
   _socketHumanId = identity.id
   await flushBrowserDurableOutbox(identity.id)
   _humanId = identity.id
@@ -714,15 +716,32 @@ export async function login(name, { persist = true } = {}) {
   return res
 }
 
+let _guest = false
+
+/** The reader made a mark, which does not go through the server: store them if they were only looking. */
+export function savePerson() {
+  if (!_guest) return
+  _guest = false
+  browserFleetTransport.ephemeral('save-person').catch(error => {
+    _guest = true
+    log.warn('fleet-data', 'could not save the reader as a person', { error: error.message })
+  })
+}
+
 /** Register a new human agent. Used by the IdentityPicker for new users. */
-/** @param {string} name @param {{persist?: boolean, agentId?: string | null, prettyName?: string | null}} [options] */
-export async function registerHuman(name, { persist = true, agentId = null, prettyName = null } = {}) {
+/**
+ * A `guest` is somebody with a made-up name who is only looking: the server
+ * keeps them on this connection and stores the person when they first do something.
+ * @param {string} name @param {{persist?: boolean, agentId?: string | null, prettyName?: string | null, guest?: boolean}} [options]
+ */
+export async function registerHuman(name, { persist = true, agentId = null, prettyName = null, guest = false } = {}) {
   const sanitized = sanitizeIdentityName(name)
   if (!isUsableIdentityName(sanitized)) throw new Error('invalid identity name')
   const humanId = agentId || `fleet:${sanitized}`
   _socketHumanId = null
-  const res = await browserFleetTransport.durable('register', { agent_id: humanId, name: sanitized, pretty_name: prettyName, human: true })
+  const res = await browserFleetTransport.durable('register', { agent_id: humanId, name: sanitized, pretty_name: prettyName, human: true, ...(guest ? { guest: true } : {}) })
   const identity = completedRegistrationIdentity(res)
+  _guest = res.guest === true
   _socketHumanId = identity.id
   await flushBrowserDurableOutbox(identity.id)
   _humanId = identity.id
@@ -1292,10 +1311,33 @@ function markOutboxRowTransmitted(operationId) {
   if (changed) writeBrowserDurableOutbox(rows)
 }
 
+/**
+ * Chats written while the line was down go out as soon as it opens, all of them
+ * and in the order they were written. Left to the flush below, which waits for
+ * each answer, they were overtaken by the newer ones whose sends were still
+ * waiting for this connection. The server drops the repeat of those by its
+ * operation id.
+ */
+function sendWaitingChats() {
+  for (const row of readBrowserDurableOutbox()) {
+    if (row.operation !== 'chat') continue
+    const settled = () => writeBrowserDurableOutbox(readBrowserDurableOutbox().filter(item => item.operationId !== row.operationId))
+    sendBrowserRequestAttempt(row.operation, { ...row.payload, operation_id: row.operationId }, {
+      envelope: row.envelope,
+      onBeforeSend: () => markOutboxRowTransmitted(row.operationId),
+    }).then(settled, error => {
+      if (!error?.fleetServerRejected) return
+      log.error('fleet-transport', 'waiting chat rejected', { operation_id: row.operationId, error: error.message })
+      settled()
+    })
+  }
+}
+
 async function flushBrowserDurableOutbox(humanId = null) {
   if (!humanId && _browserDurableFlush) return _browserDurableFlush
   const flush = (async () => {
     for (const row of readBrowserDurableOutbox()) {
+      if (row.operation === 'chat') continue // sendWaitingChats
       // Socket-open replay precedes login. Identity-bound writes wait for the
       // matching human's completed claim.
       const requiredHuman = requiredSocketHuman(row.operation, row.payload)
@@ -1482,6 +1524,7 @@ export function connect() {
         log.error('fleet-data', 'reconnect agent refresh failed', { error: cause })
       },
     )
+    sendWaitingChats()
     flushBrowserDurableOutbox().catch(error => {
       log.error('fleet-transport', 'durable outbox flush failed', { error: error.message })
     })
@@ -1489,7 +1532,12 @@ export function connect() {
     // Log in if we have a requested or stored identity. The URL is explicit for
     // this tab and must beat stale browser storage.
     const urlName = readUrlIdentity()
-    const boot = bootIdentity({ urlName, storedName: readStoredIdentity(), temporaryName: readTemporaryIdentity() })
+    const boot = bootIdentity({
+      urlName,
+      // A history copy shows one person's screen, and opens as that person.
+      storedName: readStoredIdentity() || historyConfig?.viewer || null,
+      temporaryName: readTemporaryIdentity(),
+    })
     const storedName = boot?.name ?? null
     const temporary = !!boot?.temporary
     _identityResolved = true
@@ -1515,7 +1563,7 @@ export function connect() {
         // Fresh/test servers may not have the human row yet. Preserve the
         // browser identity by creating that same human instead of forcing a
         // manual switch or temporary identity.
-        registerHuman(storedName, { persist: !urlName && !temporary }).catch(() => {
+        registerHuman(storedName, { persist: !urlName && !temporary, guest: temporary }).catch(() => {
           _identifyPending = true
           if (!_humanId || _humanName !== storedName) {
             notify('identity', { type: 'identity', id: null, name: storedName, identityResolved: true, needsIdentity: true })

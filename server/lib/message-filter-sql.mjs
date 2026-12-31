@@ -80,7 +80,12 @@ export function conjunctiveTimeWindow(node) {
  * path). Spans are read from the resolved tree (`node.spans`), so this runs
  * after the caller has resolved the filter's names.
  */
-export function conjunctiveSenderSpans(node) {
+export const conjunctiveSenderSpans = node => conjunctiveSpans(node, 'from')
+
+/** The same for a top-level `to:` term: every row was sent to one of these. */
+export const conjunctiveRecipientSpans = node => conjunctiveSpans(node, 'to')
+
+function conjunctiveSpans(node, side) {
   const unionSpans = n => {
     if (!n) return null
     if (n.t === 'lit' || n.t === 'me') return Array.isArray(n.spans) ? n.spans : null
@@ -94,7 +99,7 @@ export function conjunctiveSenderSpans(node) {
   const walk = n => {
     if (!n) return null
     if (n.t === 'and') return walk(n.l) || walk(n.r)
-    if (n.t === 'from') return unionSpans(n.x)
+    if (n.t === side) return unionSpans(n.x)
     return null
   }
   return walk(node)

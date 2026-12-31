@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 const gradebook = readFileSync(new URL('../src/classroom/GradebookWorkspace.tsx', import.meta.url), 'utf8')
-const toc = readFileSync(new URL('../src/panels/TocTab.tsx', import.meta.url), 'utf8')
+const toc = readFileSync(new URL('../src/classroom/ClassroomTocTab.tsx', import.meta.url), 'utf8')
 const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
 
 // These assertions read the SOURCE TEXT. That catches a line being changed or
@@ -39,7 +39,7 @@ test('gradebook files emailed work through the existing instructor upload and re
 })
 
 test('the book homework occurrence links returned students to their own work', () => {
-  assert.match(toc, /homeworkByPage\.get\(h\.targetFile\)/)
-  assert.match(toc, /homework\?\.returned/)
+  assert.match(toc, /homeworkPages\.get\(key\)/)
+  assert.match(toc, /homework\.returned/)
   assert.match(toc, /workspace=classroom-work&assignment=/)
 })

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { findPassage, inlineDiff, markNew, placeInVersions, comparisonMessage, printedNames, readable, replacePassage, reversibleSpan, surroundingSentences } from './compare-text.mjs'
+import { CUT_HERE, findPassage, highlightNew, inlineDiff, plainType, TYPE, markNew, placeInVersions, comparisonMessage, printedNames, readable, replacePassage, reversibleSpan, surroundingSentences } from './compare-text.mjs'
 
 test('a cut or repeated replacement stays uniquely selectable for undo', () => {
   const text = 'Here. We water. There. Here.'
@@ -181,4 +181,29 @@ test('readable strips TeX control-space in prose without breaking linebreaks, co
     readable('End of para e.g.\\\n\nNext paragraph.', 'beds.tex'),
     'End of para e.g.\\\n\nNext paragraph.',
   )
+})
+
+test('the new text alone, with what is new marked and a sign where words only went', () => {
+  assert.equal(highlightNew('The north bed gets sun.', 'The south bed gets sun.'), 'The **south** bed gets sun.')
+  assert.equal(highlightNew('Water it.', 'Water it.'), null)
+  assert.equal(highlightNew('Water it well.', 'Water it.'), `Water it. ${CUT_HERE}`, 'one word gone is said when nothing else is')
+  assert.equal(highlightNew('We dug the bed, which took all day, by hand.', 'We dug the bed by hand.'), `We dug the bed ${CUT_HERE} by hand.`)
+  assert.equal(highlightNew('Beds take two days to dig in spring.', 'Beds take days to dig in autumn.'), 'Beds take days to dig in **autumn.**', 'a word or two gone beside a change is not')
+  assert.equal(highlightNew('Nothing here is kept.', 'All of it was written again.'), '**All of it was written again.**', 'a rewrite is marked too')
+  assert.equal(highlightNew('Take $x + y$ now', 'Take $x + z$ now'), 'Take **$x + z$** now')
+})
+
+test("an equation's number has its parentheses whatever the paper calls the command, and accents are letters", () => {
+  const names = printedNames([], [{ 'eq:sun': { number: '10' } }])
+  assert.match(readable('See~\\peqref{eq:sun} and \\eqref{eq:sun}.', 'main.tex', names), /^See \((?:10|eq:sun)\) and \((?:10|eq:sun)\)\.$/)
+  assert.equal(readable("The Mat\\'ern and Erd\\\"{o}s beds, $x\\'y$", 'main.tex'), "The Matérn and Erdös beds, $x\\'y$")
+})
+
+test('the type the paper prints a word in is kept when asked for, apart from the marks of a change', () => {
+  const tex = '\\paragraph{Beds.} \\textbf{North} gets \\emph{some} sun.'
+  assert.equal(readable(tex, 'main.tex'), '§ Beds. North gets *some* sun.')
+  const typed = readable(tex, 'main.tex', undefined, { type: true })
+  assert.equal(typed, `${TYPE.italicOn}Beds.${TYPE.italicOff} ${TYPE.boldOn}North${TYPE.boldOff} gets ${TYPE.italicOn}some${TYPE.italicOff} sun.`)
+  assert.equal(plainType(typed), 'Beds. North gets some sun.')
+  assert.equal(highlightNew(typed, typed.replace('some', 'full')), typed.replace(`${TYPE.italicOn}some${TYPE.italicOff}`, `**${TYPE.italicOn}full${TYPE.italicOff}**`))
 })

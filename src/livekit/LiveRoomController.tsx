@@ -1,10 +1,8 @@
 import { useEffect, useSyncExternalStore, type ComponentType } from 'react'
-import type { Editor } from 'tldraw'
 import { lazyModule, useLazyModule, type LazyModule } from '../lazyModule'
 import { getLiveSession, leaveLiveSession, liveRoomLoadingRuntime, setLiveRuntime, subscribeLiveSession } from './liveSession'
 
-type LiveRoomAudioProps = { projectName: string, editor: Editor }
-type LiveRoomAudioModule = { LiveRoomAudio: ComponentType<LiveRoomAudioProps> }
+type LiveRoomAudioModule = { LiveRoomAudio: ComponentType }
 
 // livekit-client is 0.55 MB of the main chunk and only a live room uses it. The
 // controller renders nothing and owns the room, so it loads when someone joins,
@@ -15,7 +13,7 @@ type LiveRoomAudioModule = { LiveRoomAudio: ComponentType<LiveRoomAudioProps> }
 const liveRoomAudioModule: LazyModule<LiveRoomAudioModule> =
   lazyModule(() => import('./LiveRoomAudio'))
 
-export function LiveRoomController({ module = liveRoomAudioModule, ...props }: LiveRoomAudioProps & { module?: LazyModule<LiveRoomAudioModule> }) {
+export function LiveRoomController({ module = liveRoomAudioModule }: { module?: LazyModule<LiveRoomAudioModule> }) {
   const session = useSyncExternalStore(subscribeLiveSession, getLiveSession)
   const { mod, error } = useLazyModule(module, session.intent)
   useEffect(() => {
@@ -25,5 +23,5 @@ export function LiveRoomController({ module = liveRoomAudioModule, ...props }: L
     if (next.runtime) setLiveRuntime(next.runtime)
   }, [mod, error, session])
   if (!mod || (!session.intent && session.status === 'idle')) return null
-  return <mod.LiveRoomAudio {...props} />
+  return <mod.LiveRoomAudio />
 }

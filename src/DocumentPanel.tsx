@@ -1,6 +1,6 @@
-import { type ReactNode, useState, useEffect, useId, useRef, useCallback, useContext, useMemo, useSyncExternalStore } from 'react'
+import { type MouseEvent as ReactMouseEvent, type ReactNode, useState, useEffect, useId, useRef, useCallback, useContext, useMemo, useSyncExternalStore } from 'react'
 import { setStopRecordingCallback, setFinishPlacementCallback } from './tools/VoiceNoteTool'
-import { setVoiceTarget, clearVoiceTarget, setVoiceAccumulator, stopRecording, isRecording, onRecordingChange, toggleRecording, voiceTap } from './voice.mjs'
+import { setVoiceAccumulator, stopRecording, isRecording, onRecordingChange, toggleRecording, voiceTap } from './voice.mjs'
 import { composerMicAppearance } from './composerMicAppearance'
 import { createPortal } from 'react-dom'
 import { useEditor, useValue, stopEventPropagation, DefaultColorStyle } from 'tldraw'
@@ -104,8 +104,16 @@ function PanelSearch({
   )
 }
 
+// Opens the index without loading a new page when the app takes it on, as it
+// does during a call. Otherwise, and for a new tab, it is an ordinary link.
+function openIndexInPage(event: ReactMouseEvent) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  if (!window.dispatchEvent(new CustomEvent('tlda:open-index', { cancelable: true }))) event.preventDefault()
+}
+
 export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, header, coursePost, resetOnClose }: {
-  documentTab: (query: string) => ReactNode
+  /** Absent on the front page, which has no document: its panel is Settings alone. */
+  documentTab?: (query: string) => ReactNode
   /** Reopen a published reader on the current chapter, including after a search. */
   resetOnClose?: boolean
   projectTab?: (query: string) => ReactNode
@@ -118,7 +126,9 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, he
 }) {
   const doc = useContext(ProjectContext)
   const isHtml = HTML_PAGE_FORMATS.has(doc?.format || '')
-  const [tab, setTab] = useState<Tab>('document')
+  const [chosenTab, setTab] = useState<Tab>('document')
+  const hasDocument = !!documentTab
+  const tab = hasDocument ? chosenTab : 'prefs'
   const [query, setQuery] = useState('')
   const projectContent = projectTab?.(query)
   const [open, setOpen] = useState(false)
@@ -183,6 +193,7 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, he
   // Auto-open panel when a fleet drag enters the window — close when drag stops
   const dragTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
+    if (!hasDocument) return
     function onDragOver(e: DragEvent) {
       const types = e.dataTransfer?.types
       if (!types?.includes('text/plain') && !types?.includes('application/x-chat-attachment')) return
@@ -202,7 +213,7 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, he
       window.removeEventListener('drop', onDrop, true)
       if (dragTimeout.current) clearTimeout(dragTimeout.current)
     }
-  }, [])
+  }, [hasDocument])
 
   // TLDraw-native drop target: open panel when shapes are dragged to right edge
   useEffect(() => {
@@ -258,16 +269,16 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, he
         onTouchEnd={stopEventPropagation}
       >
         {(indexHref || header || coursePost) && <div className="doc-panel-header">
-          {indexHref && <a className="doc-panel-header-link doc-panel-index" href={indexHref} title="All projects">
+          {indexHref && <a className="doc-panel-header-link doc-panel-index" href={indexHref} title="All projects" onClick={openIndexInPage}>
             ← Index
           </a>}
           {header}
           {coursePost && doc?.projectName && <CourseSitePost project={doc.projectName} />}
         </div>}
         <div className="doc-panel-tabs">
-          <button className={`doc-panel-tab ${tab === 'document' ? 'active' : ''}`} onClick={() => setTab('document')}>
+          {hasDocument && <button className={`doc-panel-tab ${tab === 'document' ? 'active' : ''}`} onClick={() => setTab('document')}>
             Document
-          </button>
+          </button>}
           {projectContent && <button className={`doc-panel-tab ${tab === 'project' ? 'active' : ''}`} onClick={() => setTab('project')}>
             Project
           </button>}
@@ -276,7 +287,7 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, he
           </button>}
         </div>
         <PanelSearch query={query} setQuery={setQuery} />
-        {tab === 'document' && !reset && documentTab(query)}
+        {tab === 'document' && !reset && documentTab?.(query)}
         {tab === 'project' && projectContent}
         {tab === 'prefs' && prefsTab?.(query)}
       </div>
@@ -781,7 +792,8 @@ function PhonePageIndicator() {
   )
 }
 
-export function PhoneOverlay() {
+/** `opens` names what the button opens where that isn't a document's contents; such a page has no pages to count. */
+export function PhoneOverlay({ opens }: { opens?: string } = {}) {
   const doc = useContext(ProjectContext)
   const [menuOpen, setMenuOpen] = useState(false)
   const menuOpenRef = useRef(menuOpen)
@@ -846,7 +858,7 @@ export function PhoneOverlay() {
       {!menuOpen && (
         <button
           className="phone-toc-btn"
-          aria-label="Open table of contents"
+          aria-label={opens ?? 'Open table of contents'}
           onClick={() => window.dispatchEvent(new CustomEvent('toc-button-toggle'))}
           onPointerDown={stopEventPropagation}
           onPointerUp={stopEventPropagation}
@@ -879,7 +891,7 @@ export function PhoneOverlay() {
           same button, each with its own selected-mode state, stacked at the
           same fixed position. One painted, the other took the tap, and they
           stopped agreeing the moment a selection was made. */}
-      {isPhone && (
+      {isPhone && !opens && (
         <>
           {/* Page number indicator — shows during scroll, fades out */}
           <PhonePageIndicator />
@@ -1009,7 +1021,6 @@ export function SemanticHighlightPill() { return null }
 
 function useVoiceNoteController() {
   const editor = useEditor()
-  const hiddenTARef = useRef<HTMLTextAreaElement | null>(null)
   const keepRef = useRef<TLShapeId[]>([])
   const [recording, setRecording] = useState(false)
   const isPlacing = useValue('voice-placing', () => editor.getCurrentToolId() === 'voice-note', [editor])
@@ -1023,11 +1034,6 @@ function useVoiceNoteController() {
 
   const cleanupPlacement = useCallback(({ stopVoice, resetTool }: { stopVoice: boolean; resetTool: boolean }) => {
     if (stopVoice && isRecording()) stopRecording()
-    if (hiddenTARef.current) {
-      clearVoiceTarget(hiddenTARef.current)
-      hiddenTARef.current.remove()
-      hiddenTARef.current = null
-    }
     setStopRecordingCallback(null)
     setFinishPlacementCallback(null)
     setRecording(false)
@@ -1038,16 +1044,6 @@ function useVoiceNoteController() {
   // passes a point just left of the button; mouse omits it and uses the cursor.
   const startPlacement = useCallback((initialPoint?: { x: number; y: number }) => {
     cleanupPlacement({ stopVoice: false, resetTool: false })
-    const ta = document.createElement('textarea')
-    ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;width:1px;height:1px;top:-9999px'
-    document.body.appendChild(ta)
-    hiddenTARef.current = ta
-    setVoiceTarget(ta, {
-      getSendTargets: () => [],
-      getAgentNames: () => ({}),
-      getAgentColor: () => null,
-    })
-    if (!isRecording()) toggleRecording()
     setStopRecordingCallback(() => {
       cleanupPlacement({ stopVoice: true, resetTool: false })
     })
@@ -1055,7 +1051,9 @@ function useVoiceNoteController() {
       cleanupPlacement({ stopVoice: false, resetTool: false })
     })
     setRecording(true)
+    // Entering the tool makes the note what dictation writes to.
     editor.setCurrentTool('voice-note', initialPoint ? { initialPoint } : undefined)
+    if (!isRecording()) toggleRecording()
   }, [cleanupPlacement, editor])
 
   // Desktop keeps the historical "voice-note button cancels/stops placement"
@@ -1405,7 +1403,7 @@ function VoiceNoteButtonInner({ classroom, voiceNote }: {
 // untouched — the only thing a tap changes is where voice goes. Independent of
 // recording state (the mic button owns on/off). When a note IS open in edit
 // mode, its CodeMirror owns the sink instead (MathNoteShape), so we skip it
-// here. Touch-only; desktop keeps its hidden-textarea placement flow.
+// here. Touch-only; desktop keeps its placement flow.
 function VoiceTargetFollowsSelection() {
   const editor = useEditor()
   const selectedIds = useValue('voice-sel', () => editor.getSelectedShapeIds(), [editor])
@@ -1444,7 +1442,11 @@ function VoiceTargetFollowsSelection() {
       a = { applyEdit, getCursor }
       accumsRef.current.set(id, a)
     }
-    setVoiceAccumulator({ applyEdit: a.applyEdit, getCursor: a.getCursor, label: 'note' })
+    setVoiceAccumulator({
+      ...a,
+      getCharBefore: () => (((editor.getShape(id) as any)?.props?.text as string) || '').slice(-1),
+      label: 'note',
+    })
   }, [editor, selectedIds, editingId])
   return null
 }

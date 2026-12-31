@@ -16,6 +16,7 @@ export function normalizeSpawnRelayInput(msg = {}) {
     name, agent, model, project, cwd, respawn, fresh, refresh, effort, mode,
     permissionRequest, enroll, routeAgent,
     iLikeToLiveDangerously, mailboxTarget, pretty_name, force, machine, claudeCenter,
+    for: forPerson,
   } = msg || {}
   const spawnReservedKeys = new Set([
     'type', 'name', 'agent', 'model', 'project', 'cwd', 'respawn', 'fresh', 'refresh',
@@ -28,6 +29,8 @@ export function normalizeSpawnRelayInput(msg = {}) {
     'machine',
     // The Claude account (seat) a mint bills to; the daemon checks it is declared.
     'claudeCenter',
+    // The person the new agent is for; the server resolves it to a fleet id.
+    'for',
     // Transport/composition metadata belongs to the server operation, never to
     // the model option namespace validated by the daemon.
     'delegate', 'operation_id', 'fleet_operation', 'id',
@@ -66,6 +69,7 @@ export function normalizeSpawnRelayInput(msg = {}) {
     force: force === true,
     machine: machine == null || machine === '' ? undefined : machine,
     claudeCenter: typeof claudeCenter === 'string' && /^[A-Za-z0-9._-]+$/.test(claudeCenter) ? claudeCenter : undefined,
+    for: forPerson == null || forPerson === '' ? undefined : forPerson,
     modelOptions,
   }
 }

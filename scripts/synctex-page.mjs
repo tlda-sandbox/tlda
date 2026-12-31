@@ -11,7 +11,9 @@
  * TeX also stamps the start of each printed line of a paragraph with the source
  * line the paragraph ended on, such as a \begin{equation} right under it. Those
  * records are `borrowed`: words from an earlier source line follow them on the
- * same printed line.
+ * same printed line. One that has them only on a later printed line of the
+ * paragraph is `loose`: a printed line can be without a record of its own words,
+ * and which one is changes with every edit, so nothing should be tied to it.
  */
 const RECORD = /^([[(xhvkg$])(\d+),(\d+):(-?\d+),(-?\d+)/
 
@@ -42,6 +44,7 @@ export function pageText(lines) {
   const inText = found => { while (found && found !== text) found = found.parent; return !!found }
   const kept = text ? records.filter(record => !record.furniture || inText(record.box)) : records
   markBorrowed(kept)
+  markLoose(kept)
   return kept
 }
 
@@ -57,5 +60,26 @@ function markBorrowed(records) {
     const after = lines.get(record.input) ?? Infinity
     record.borrowed = after < record.line
     lines.set(record.input, Math.min(after, record.line))
+  }
+}
+
+function markLoose(records) {
+  const rows = new Map()   // the printed lines, from the bottom up -> their records
+  for (const record of records.toReversed()) {
+    let row = record.box
+    if (row.vertical) continue
+    while (row.parent && !row.parent.vertical) row = row.parent
+    if (!rows.has(row)) rows.set(row, [])
+    rows.get(row).push(record)
+  }
+  const tag = record => `${record.input},${record.line}`
+  // "input,line" -> earliest source line on the printed lines below that also have
+  // it. Not only the next one: printed line numbers can stand between them.
+  const below = new Map()
+  for (const row of rows.values()) {
+    const earliest = new Map()   // input -> on this printed line
+    for (const { input, line } of row) earliest.set(input, Math.min(earliest.get(input) ?? Infinity, line))
+    for (const record of row) record.loose = (below.get(tag(record)) ?? Infinity) < record.line
+    for (const record of row) below.set(tag(record), Math.min(below.get(tag(record)) ?? Infinity, earliest.get(record.input)))
   }
 }

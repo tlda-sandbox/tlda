@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { alignPaperLeanEntryWithPassage, alignPaperLeanEntryWithPrinted, attachPaperLeanSourceClick, collapsePaperLeanLinks, jumpToPaperLeanEntry, showPaperLeanDependency } from '../src/paperLeanJump.ts'
-import { getPaperLeanReturn, hasActivePaperLean, isPaperLeanVisible, registerPaperLeanEditor, returnPaperLeanBack, setPaperLeanReturn, setPaperLeanVisible, togglePaperLeanVisible } from '../src/paperLeanVisibility.ts'
+import { getPaperLeanReturn, hasActivePaperLean, isPaperLeanShownOnCanvas, isPaperLeanVisible, registerPaperLeanEditor, returnPaperLeanBack, setPaperLeanReturn, setPaperLeanStackedHidden, setPaperLeanVisible, togglePaperLeanVisible } from '../src/paperLeanVisibility.ts'
 import { htmlIframeElements, noteHtmlIframeLoaded } from '../src/htmlIframeRegistry.ts'
 import type { ReadingEntry } from '../src/leanReading.ts'
 import type { SvgPage } from '../src/loaders/types.ts'
@@ -333,4 +333,15 @@ test('a paper item the column has no entry for opens where the paper prints it, 
     setNavigateToAnchor(null)
     detach()
   }
+})
+
+test('a rebuild leaves the Lean behind the tab the reader has in front', () => {
+  const editor = {} as Parameters<typeof registerPaperLeanEditor>[0], project = 'lean-behind-a-tab'
+  const rebuilt = registerPaperLeanEditor(editor, project)
+  setPaperLeanStackedHidden(project, true)
+  rebuilt()
+  const closed = registerPaperLeanEditor(editor, project)
+  assert.equal(isPaperLeanShownOnCanvas(project), false)
+  setPaperLeanStackedHidden(project, false)
+  closed()
 })

@@ -1,6 +1,9 @@
 /**
- * An agent's new project cites a person's message or is a test copy; everybody
- * else creates projects as before (server/lib/project-creation.mjs).
+ * An agent's new project starts archived and names the agent, and the agent is
+ * told when the document is already in a project. Its course items cite a
+ * person's message. Everybody else creates projects as before
+ * (server/lib/project-creation.mjs). Clearing out what agents leave behind is
+ * at the end (server/lib/project-strays.mjs).
  *
  * The real commands run against a real server whose fleet store holds a person,
  * an agent and a message from each. Only the machine daemon is a stand-in: it
@@ -101,7 +104,7 @@ before(async () => {
   server = await startServer({
     port: await unusedPort(), projectsDir: join(root, 'projects'), fleetDb,
     bindingRegistry: join(root, 'bindings.json'),
-    env: { ...Object.fromEntries(inherited.map(key => [key, undefined])), HOME: home, TLDA_CONFIG_DIR: configDir },
+    env: { ...Object.fromEntries(inherited.map(key => [key, undefined])), XDG_DATA_HOME: undefined, HOME: home, TLDA_CONFIG_DIR: configDir },
   })
   base = server.origin
 
@@ -130,54 +133,57 @@ after(async () => {
   rmSync(root, { recursive: true, force: true })
 })
 
-test('project link: an agent is refused before anything changes, and a person is not', async () => {
+test('project link: an agent makes an archived project that names it, and a person makes a visible one', async () => {
   const dir = checkout('link')
-  const calls = daemonCalls.length
-  const refused = await run(dir, ['project', 'link', 'linked', 'doc.md', '--github'], { agent: true })
-  assert.notEqual(refused.code, 0)
-  assert.match(refused.out, new RegExp(`No project was created: this request came from agent ${AGENT}, and it cites no message`))
-  assert.match(refused.out, /--approval chat#<id>.*--test.*send the Markdown file in chat/s)
-  assert.equal(await record('linked'), null)
-  assert.equal(existsSync(join(root, 'gh-ran')), false, 'the refused command had already run gh')
-  assert.equal(daemonCalls.length, calls, 'the refused command had already called the daemon')
+  const agents = await run(dir, ['project', 'link', 'by-agent', 'doc.md'], { agent: true })
+  assert.equal(agents.code, 0, agents.out)
+  assert.match(agents.out, /"by-agent" starts archived: it opens from its link/)
+  assert.doesNotMatch(agents.out, /already/)
+  const made = await record('by-agent')
+  assert.equal(made.archived, true)
+  assert.equal(made.createdByAgent, AGENT)
+  assert.ok(!(await indexNames()).includes('by-agent'))
+  assert.equal(daemonCalls.filter(call => call.params.project === 'by-agent' && !call.params.preflightOnly).length, 1, 'its folder is linked and submitted as any other')
 
   const person = await run(dir, ['project', 'link', 'linked', 'doc.md'])
   assert.equal(person.code, 0, person.out)
-  const made = await record('linked')
-  assert.equal(made.archived, undefined)
-  assert.equal(made.test, undefined)
+  assert.doesNotMatch(person.out, /archived/)
+  const own = await record('linked')
+  assert.equal(own.archived, undefined)
+  assert.equal(own.createdByAgent, undefined)
   assert.ok((await indexNames()).includes('linked'))
 
   const relinked = await run(dir, ['project', 'link', 'linked', 'doc.md'], { agent: true })
-  assert.equal(relinked.code, 0, `an agent relinks an existing project without citing anyone:\n${relinked.out}`)
+  assert.equal(relinked.code, 0, relinked.out)
+  assert.ok((await indexNames()).includes('linked'), 'an agent relinking a person\'s project leaves it where it was')
 })
 
-test('a citation counts when a person on this server wrote it', async () => {
-  const dir = checkout('cited')
-  for (const [approval, why] of [
-    [`chat#${fromAgent}`, /was written by some-agent, not by a person/],
-    ['chat#99999999', /this server has no message chat#99999999/],
-    ['yes', /"yes" is not a chat message id/],
-  ]) {
-    const refused = await run(dir, ['project', 'link', 'cited', 'doc.md', '--approval', approval], { agent: true })
-    assert.notEqual(refused.code, 0)
-    assert.match(refused.out, why)
-    assert.equal(await record('cited'), null)
-  }
-  const admitted = await run(dir, ['project', 'link', 'cited', 'doc.md', '--approval', `chat#${fromPerson}`], { agent: true })
-  assert.equal(admitted.code, 0, admitted.out)
-  assert.equal((await record('cited')).archived, undefined)
-})
+const PAPER = Array.from({ length: 12 }, (_, i) => `Sentence number ${i} of a paper about estimating things.`).join('\n\n')
 
-test('project scratch is checked too', async () => {
-  const dir = checkout('scratch', { 'idea.md': '# Idea\n' })
-  const refused = await run(dir, ['project', 'scratch', 'idea.md'], { agent: true })
-  assert.notEqual(refused.code, 0)
-  assert.match(refused.out, /No project was created/)
-  assert.equal(await record('scratch-idea'), null)
-  const person = await run(dir, ['project', 'scratch', 'idea.md'])
-  assert.equal(person.code, 0, person.out)
-  assert.ok(await record('scratch-idea'))
+test('an agent copying a project is told where the real one is, and is not stopped', async () => {
+  const dir = checkout('paper', { 'paper.md': `# Paper\n\n${PAPER}\n` })
+  assert.equal((await run(dir, ['project', 'link', 'real-one', 'paper.md', '--title', 'The Real One'])).code, 0)
+  // The stand-in daemon submits nothing, so put the source where a submission would.
+  writeFileSync(join(root, 'projects', 'real-one', 'source', 'paper.md'), `# Paper\n\n${PAPER}\n`)
+  const copy = checkout('elsewhere', { 'renamed.md': `# Trying something\n\n${PAPER.replace('number 3', 'number three')}\n`, 'other.md': '# Other\n\nA different document with its own words in it.\n' })
+
+  const copied = await run(copy, ['project', 'link', 'my-attempt', 'renamed.md'], { agent: true })
+  assert.equal(copied.code, 0, copied.out)
+  assert.match(copied.out, /already a project here:\n +The Real One: https?:\/\/\S+\/\?project=real-one\n/)
+  assert.match(copied.out, /Edit the real one\. It is safe: every version is saved/)
+  assert.ok(await record('my-attempt'))
+
+  const scratch = await run(copy, ['project', 'scratch', 'renamed.md'], { agent: true })
+  assert.equal(scratch.code, 0, scratch.out)
+  assert.match(scratch.out, /project=real-one/)
+  assert.doesNotMatch(scratch.out, /project=my-attempt/, 'another agent copy is not the real one')
+
+  const named = await run(copy, ['project', 'link', 'real-one-test', 'other.md'], { agent: true })
+  assert.match(named.out, /project=real-one/, 'its name says what it copies')
+  const unrelated = await run(copy, ['project', 'link', 'unrelated', 'other.md'], { agent: true })
+  assert.doesNotMatch(unrelated.out, /already/)
+  const person = await run(copy, ['project', 'link', 'persons-copy', 'renamed.md'])
+  assert.doesNotMatch(person.out, /already/)
 })
 
 test('a test copy is created archived, and taking it off the archive keeps it', async () => {
@@ -213,7 +219,7 @@ test('tlda-dev makes test copies, and relinking a real project with it leaves th
   assert.ok((await indexNames()).includes('real-paper'))
 })
 
-test('book link: one citation covers every item, and a refusal leaves no worktree or branch', async () => {
+test('book link: a citation counts when a person on this server wrote it, and one citation covers every item, and a refusal leaves no worktree or branch', async () => {
   const dir = checkout('book', {
     '_quarto.yml': 'project:\n  type: book\nbook:\n  title: B\n  chapters:\n    - one.qmd\n    - two.qmd\n',
     'one.qmd': '---\ntitle: One\n---\n', 'two.qmd': '---\ntitle: Two\n---\n',
@@ -224,8 +230,20 @@ test('book link: one citation covers every item, and a refusal leaves no worktre
   assert.equal(existsSync(join(dir, '_projects')), false)
   assert.equal(git(dir, 'branch', '--list', 'tlda/*'), '')
 
+  for (const [approval, why] of [
+    [`chat#${fromAgent}`, /was written by some-agent, not by a person/],
+    ['chat#99999999', /this server has no message chat#99999999/],
+    ['yes', /"yes" is not a chat message id/],
+  ]) {
+    const cited = await run(dir, ['book', 'link', '--approval', approval], { agent: true })
+    assert.notEqual(cited.code, 0)
+    assert.match(cited.out, why)
+  }
+
   const linked = await run(dir, ['book', 'link', '--approval', `chat#${fromPerson}`], { agent: true })
   assert.match(linked.out, /2 created, 0 already existed, 0 failed/)
+  assert.equal((await record('one')).archived, undefined, 'a book shows only items that are not archived')
+  assert.equal((await record('one')).createdByAgent, AGENT)
   const again = await run(dir, ['book', 'link'], { agent: true })
   assert.match(again.out, /0 created, 2 already existed, 0 failed/, 'items that exist need no citation')
 })
@@ -256,9 +274,100 @@ test('a request that names no caller creates a project, as a new server seeding 
   const post = body => fetch(`${base}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ documentRoots: [{ path: 'main.md', format: 'markdown' }], ...body }) })
   assert.equal((await post({ name: 'unattributed' })).status, 201)
   assert.equal((await post({ name: 'by-a-person', actor: 'fleet:dana' })).status, 201)
-  const refused = await post({ name: 'by-an-agent', actor: AGENT })
+  const refused = await post({ name: 'course-item', actor: AGENT, courseItem: true })
   assert.equal(refused.status, 403)
-  assert.equal(existsSync(join(root, 'projects', 'by-an-agent')), false)
+  assert.equal(existsSync(join(root, 'projects', 'course-item')), false)
   const saved = JSON.parse(readFileSync(join(root, 'projects', 'unattributed', 'project.json'), 'utf8'))
   assert.equal(Object.hasOwn(saved, 'archived'), false)
+})
+
+// ---- Clearing out what agents left behind ----
+
+const OLD = '2026-01-02T00:00:00.000Z'
+const edit = (name, change) => {
+  const path = join(root, 'projects', name, 'project.json')
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), ...change }))
+}
+async function agentMade(name, change = {}) {
+  const response = await fetch(`${base}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, actor: AGENT, documentRoots: [{ path: 'main.md', format: 'markdown' }] }) })
+  assert.equal(response.status, 201)
+  edit(name, { createdAt: OLD, ...change })
+}
+const mark = (name, meta) => writeFileSync(join(root, 'projects', name, 'sync-snapshot.json'), JSON.stringify({
+  documents: [{ state: { typeName: 'shape', type: 'highlight', id: 'shape:a', meta } }] }))
+
+test('strays: only what agents made and nobody uses is listed, archived or removed', async () => {
+  for (const name of ['stray-one', 'stray-two', 'agent-marked', 'stray-visible']) await agentMade(name)
+  mark('agent-marked', { createdBy: 'claude', fleet_id: AGENT, createdAt: Date.parse(OLD) })
+  // What the app itself leaves on a canvas when somebody opens it.
+  writeFileSync(join(root, 'projects', 'stray-two', 'sync-snapshot.json'), JSON.stringify({ documents: [
+    { state: { typeName: 'shape', type: 'geo', id: 'shape:wm-project-layer-model', meta: { wmLayerModel: {} } } },
+    { state: { typeName: 'shape', type: 'geo', id: 'shape:fleet-hud-anchor--dana--1', meta: { authorId: 'viewer-3', createdAt: Date.parse(OLD) } } },
+  ] }))
+  edit('stray-visible', { archived: false })
+  await agentMade('person-marked'); mark('person-marked', { authorId: 'viewer-3', createdAt: Date.parse(OLD) })
+  await agentMade('person-noted'); mark('person-noted', { fleet_id: 'fleet:dana', createdAt: Date.parse(OLD) })
+  await agentMade('person-starred')
+  for (const starred of [true, false]) await fetch(`${base}/api/projects/person-starred/star`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ starred }) })
+  await fetch(`${base}/api/projects/person-starred/archive`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: '{"archived":true}' })
+  await agentMade('person-opened', { lastOpenedAt: new Date().toISOString() })
+  await agentMade('in-a-course', { courseItem: true })
+  assert.equal((await run(root, ['project', 'link', 'x'])).code, 1)
+  await fetch(`${base}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'persons-old', documentRoots: [{ path: 'main.md', format: 'markdown' }] }) })
+  edit('persons-old', { createdAt: OLD })
+
+  const { strays, kept } = await (await fetch(`${base}/api/projects/strays`)).json()
+  assert.deepEqual(strays.map(p => p.name).sort(), ['agent-marked', 'stray-one', 'stray-two', 'stray-visible'])
+  assert.deepEqual([strays[0].agentName, strays[0].createdAt], ['some-agent', OLD])
+  const why = Object.fromEntries(kept.map(p => [p.name, p.reason]))
+  assert.equal(why['person-marked'], 'a person marked it')
+  assert.equal(why['person-noted'], 'a person marked it')
+  assert.equal(why['person-starred'], 'a person brought it out')
+  assert.equal(why['person-opened'], 'it is in use')
+  assert.equal(why['in-a-course'], 'it is part of a course or a book')
+  assert.equal(why['by-agent'], 'it is in use')
+  assert.ok(![...strays, ...kept].some(p => p.name === 'persons-old'))
+
+  const listed = await run(root, ['project', 'strays'], { agent: true })
+  assert.match(listed.out, /stray-one +made 2026-01-02 by some-agent, changed 2026-01-02, never opened by a person/)
+
+  const archived = await run(root, ['project', 'strays', '--archive', 'stray-visible', 'stray-two'], { agent: true })
+  assert.equal(archived.code, 0, archived.out)
+  assert.equal((await record('stray-visible')).archived, true)
+
+  const removed = await run(root, ['project', 'strays', '--remove', 'stray-one', 'person-marked', 'persons-old', 'agent-marked', 'person-opened'], { agent: true })
+  assert.equal(removed.code, 1)
+  assert.match(removed.out, /Removed stray-one\. tlda's copy is in the Trash: (.+)/)
+  assert.match(removed.out, /Removed agent-marked/)
+  assert.match(removed.out, /person-marked was not removed: a person marked it/)
+  assert.match(removed.out, /persons-old was not removed: it is not recorded as made by an agent/)
+  assert.match(removed.out, /person-opened was not removed: it is in use/)
+  assert.equal(await record('stray-one'), null)
+  for (const name of ['person-marked', 'persons-old', 'person-opened', 'stray-two']) assert.ok(await record(name), name)
+  const trashed = removed.out.match(/stray-one\. tlda's copy is in the Trash: (.+)/)[1].trim()
+  assert.ok(trashed.startsWith(root + sep), `test Trash ${trashed} is outside ${root}`)
+  assert.equal(JSON.parse(readFileSync(join(trashed, 'project.json'), 'utf8')).name, 'stray-one')
+})
+
+test('strays: a project from before makers were recorded is one once its maker is said', async () => {
+  const strays = (...args) => run(root, ['project', 'strays', ...args], { agent: true })
+  for (const name of ['old-by-agent', 'old-marked']) {
+    await fetch(`${base}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, documentRoots: [{ path: 'main.md', format: 'markdown' }] }) })
+    edit(name, { createdAt: OLD })
+  }
+  mark('old-marked', { authorId: 'viewer-3', createdAt: Date.parse(OLD) })
+  assert.doesNotMatch((await strays()).out, /old-/)
+
+  assert.match((await strays('--made-by', 'dana', 'old-by-agent')).out, /dana is a person/)
+  assert.match((await strays('--made-by', 'nobody-here', 'old-by-agent')).out, /this server has no agent nobody-here/)
+  assert.equal((await record('old-by-agent')).createdByAgent, undefined)
+
+  const said = await strays('--made-by', 'some-agent', 'old-by-agent', 'old-marked', 'no-such-project')
+  assert.equal(said.code, 1)
+  assert.match(said.out, /old-by-agent is recorded as made by some-agent/)
+  assert.match(said.out, /no-such-project was not changed: there is no such project/)
+  assert.ok((await indexNames()).includes('old-by-agent'), 'saying who made it leaves it where it was')
+  const listed = (await strays()).out
+  assert.match(listed, /old-by-agent +made 2026-01-02 by some-agent, changed 2026-01-02, openings not recorded before \d{4}-/)
+  assert.match(listed, /old-marked +made 2026-01-02 by some-agent: a person marked it/)
 })

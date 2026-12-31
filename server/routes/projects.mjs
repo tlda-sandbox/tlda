@@ -35,7 +35,7 @@ import { roomAccessFor } from '../lib/room-access.mjs'
 import { VOICE_TITLE } from '../../shared/voice-transcript.mjs'
 import { appendVoiceTurns, readVoiceTranscript, validVoiceTurns } from '../lib/voice-transcript.mjs'
 import {
-  createProject, readProject, updateProject, listProjects, addProjectDocumentRoot,
+  createProject, readProject, updateProject, listProjects, addProjectDocumentRoot, removeProjectDocumentRoot,
   readProjectMeta, readRequestProject, resolveProjectName,
   listSourceFiles, hashSourceFiles, readSourceFileAsync, readSourceFileBytesAsync, writeSourceFileAsync, deleteSourceFileAsync, readBuildLogAsync, buildLogModifiedAsync, sourceDir as getSourceDir, outputDir as getOutputDir,
   extractBuildErrors, extractPipelineWarningsAsync, getProjectsDir, projectDir as getProjectDir,
@@ -53,6 +53,7 @@ import {
   serializeProjectStoreOperation,
 } from '../lib/project-store.mjs'
 import { deriveBookCollections, hasRetainedBookPage } from '../lib/book-collections.mjs'
+import { WRITE_WAIT_MS } from '../lib/source-room-daemon.mjs'
 import { deleteProjectAndBuildSubmissions, serializedPublication, withBuildAdmissionsHeld, rerunFailedRevision, rebuildMissingArtifacts, reconcileStrandedLifecycles, acceptedRevisionBuildStatus, isRevisionQueued, killBuild, revisionAcceptedAt, runningBuildOf, runningBuildsOf, activeBuildRevisionsOf, builtSavesOf } from '../lib/build-dispatch.mjs'
 import { DEFAULT_ONLINE_PRUNE_EXPIRE, pruneSourceGitRefsAndScheduleRepack } from '../lib/source-git-maintenance.mjs'
 import { historicalRenderInput, listVersions, shadowRepoDir } from '../lib/shadow-repo.mjs'
@@ -72,7 +73,7 @@ import { outlineForRegion, regionFromSpan, regionOffsetsFromSpan, structuralLeav
 import { buildModel, assertRoundTrip, emitModelMarkdown, parseEditedOutline, check as checkOutlineEdit, render as renderOutline, openedEdit, checkOpenedEdit } from '../lib/outline/model.mjs'
 import { checkLabelInsert } from '../lib/outline/label-insert.mjs'
 import { formatEditableTexOutline, previewTexOutlineEdits, texOutlineEditorData } from '../../shared/tex-outline.mjs'
-import { outlineHeadings, parseTexOutline, selectTexOutline } from '../../shared/tex-outline-parser.mjs'
+import { outlineSections, parseTexOutline, selectTexOutline } from '../../shared/tex-outline-parser.mjs'
 import { addTexOutlineClauses } from '../lib/outline/tex-outline-clauses.mjs'
 import { defaultOutlineDepth, formatTexOutlineFile, isScratchOutline, outlineSourceFormat, readTexOutlineFile } from '../../shared/tex-outline-file.mjs'
 import { parseMarkdownOutline } from '../../shared/md-outline-parser.mjs'
@@ -111,7 +112,8 @@ import { createProjectPartRecord, isSourcePart } from '../../shared/project-part
 import { sourcePartOutputFile, sourcePartsIndex } from '../lib/source-parts-index.mjs'
 import { CopyLiveRoomError, copyLiveRoomSnapshot } from '../lib/copy-live-room.mjs'
 import { CopySubmissionTreeError, copySubmissionTree } from '../lib/copy-submission-tree.mjs'
-import { projectCreationRefusal } from '../lib/project-creation.mjs'
+import { existingProjectsFor, projectCreationTerms } from '../lib/project-creation.mjs'
+import { STRAY_DAYS, clearStrays, listStrays, recordMaker } from '../lib/project-strays.mjs'
 import { readDocumentSummaries, readOriginManifestFrom } from '../lib/root-manifests.mjs'
 
 const router = Router()
@@ -594,17 +596,53 @@ function isDevbotHealthProbe(body) {
   )
 }
 
-// Whether POST / below would create a project for this caller, asked before a
-// command that changes other things first (a worktree, a GitHub repository).
-router.get('/creation-check', requireRead, async (req, res) => {
+// What an agent's POST / below would do, asked before a command that changes
+// other things first (a worktree, a GitHub repository): whether it is refused,
+// and which projects already here hold the document it is about to copy.
+router.post('/creation-check', requireOperatorWrite, async (req, res) => {
   try {
-    const refusal = await projectCreationRefusal(req.app.locals.fleetStore, { ...req.query, test: req.query.test === 'true' })
+    const { agent, refusal } = await projectCreationTerms(req.app.locals.fleetStore, req.body)
     if (refusal) return res.status(403).json({ error: refusal })
-    res.json({ ok: true })
+    const existing = agent ? await existingProjectsFor(req.body) : []
+    const folders = req.app.locals.projectSourceFolders
+    res.json({ ok: true, existing: await Promise.all(existing.map(async project => ({ ...project, folders: await folders?.(project.name) || [] }))) })
   } catch (error) {
     res.status(500).json({ error: error.message })
   }
 })
+
+// What agents made and nobody has opened or changed in a while.
+router.get('/strays', requireRead, async (req, res) => {
+  try {
+    res.json(await listStrays({ fleetStore: req.app.locals.fleetStore, days: strayDays(req.query.days) }))
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message })
+  }
+})
+
+// Archive the named strays, move them to the Trash, or record the agent that
+// made projects from before that was recorded.
+router.post('/strays', requireOperatorWrite, async (req, res) => {
+  try {
+    const { action, names, days, agent } = req.body || {}
+    if (!['archive', 'remove', 'record-maker'].includes(action)) return res.status(400).json({ error: 'action must be archive, remove or record-maker' })
+    if (!Array.isArray(names) || !names.length || names.some(name => !/^[a-z0-9][a-z0-9-]*$/.test(name))) return res.status(400).json({ error: 'names must list the projects' })
+    const { fleetStore, sendProjectSourceDaemon, sourceRoomDaemon } = req.app.locals
+    if (action === 'record-maker') return res.json(await recordMaker({ names, agent, fleetStore }))
+    const results = await clearStrays({ action, names, days: strayDays(days), fleetStore, sendProjectSourceDaemon, sourceRoomDaemon })
+    for (const { name, ok } of results) if (ok) emitGlobalEvent('project-changed', { name })
+    res.json({ results })
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message })
+  }
+})
+
+function strayDays(value) {
+  if (value === undefined || value === null || value === '') return STRAY_DAYS
+  const days = Number(value)
+  if (!Number.isFinite(days) || days < 0) throw Object.assign(new Error('days must be a number, 0 or more'), { status: 400 })
+  return days
+}
 
 // Create project
 router.post('/', requireOperatorWrite, async (req, res) => {
@@ -662,13 +700,21 @@ router.post('/', requireOperatorWrite, async (req, res) => {
         return { project, removedRoots }
       })
       emitGlobalEvent('project-changed', { name })
+      if (removedRoots.length) {
+        void followDocumentRoots(req, name).then(({ error }) => {
+          if (error) console.warn(`[projects] ${name}: ${error}`)
+        })
+      }
       return res.status(200).json({ ...project, relinked: true, removedRoots })
     }
     const devbotProbe = isDevbotHealthProbe(req.body)
     const test = req.body.test === true
-    const refusal = devbotProbe ? null : await projectCreationRefusal(req.app.locals.fleetStore, req.body)
+    const { agent, courseItem, refusal } = devbotProbe ? {} : await projectCreationTerms(req.app.locals.fleetStore, req.body)
     if (refusal) return res.status(403).json({ error: refusal })
-    const project = createProject({ name, title, documentRoots, archived: devbotProbe || test, test })
+    const project = createProject({
+      name, title, documentRoots, test, courseItem, createdByAgent: agent,
+      archived: devbotProbe || test || (!!agent && !courseItem),
+    })
     await (await sourceLifecycleStore(project.name)).gitRepository()
     emitGlobalEvent('project-changed', { name: project.name })
     res.status(201).json(project)
@@ -1439,6 +1485,62 @@ router.get('/:name/reading-capture', requireRead, async (req, res) => {
   }
 })
 
+// A TeX document as it prints (server/lib/printed-length.mjs): its PDF, how
+// many pages it runs to and how much of a page each section takes, or one of
+// those pages as a picture. The PDF is compiled on the first ask after a save.
+async function exportedPdf(req, res) {
+  const name = req.params.name
+  const project = await readProject(name)
+  if (!project) { res.status(404).json({ error: `No project "${name}"` }); return null }
+  const targets = projectTargets(project) || []
+  if (!targets.length || !projectHasSourceLookup(project)) {
+    res.status(409).json({ error: `${name} has no built TeX document. tlda prints TeX papers only, so there is no PDF, page count or printed length for it` })
+    return null
+  }
+  const wanted = typeof req.query.target === 'string' && req.query.target ? req.query.target : null
+  const target = wanted ? targets.find(t => t.texBase === wanted || t.mainFile === wanted) : targets[0]
+  if (!target) {
+    res.status(404).json({ error: `${name} has no document "${wanted}". Its documents are: ${targets.map(t => t.texBase).join(', ')}.` })
+    return null
+  }
+  const { ensure, currentCtx } = await import('../lib/ensure.mjs')
+  const path = await ensure(currentCtx(name, target.texBase), `${target.texBase}.pdf`)
+  return { name, target, targets, path }
+}
+
+router.get('/:name/printed', requireRead, async (req, res) => {
+  try {
+    const pdf = await exportedPdf(req, res)
+    if (!pdf) return
+    const { name, target, targets, path } = pdf
+    const { printed, exportedAt } = JSON.parse(await readFile(`${path}.recipe.json`, 'utf8'))
+    const status = projectRevisionStatus((await sourceLifecycleStore(name)).listRevisionLifecycles(name))
+    res.set('Cache-Control', 'no-store').json({
+      project: name, target: target.texBase, targets: targets.map(t => t.texBase),
+      pdf: `/docs/${encodeURIComponent(name)}/${encodeURIComponent(target.texBase)}.pdf`,
+      exportedAt, buildStatus: status.status, sourceRevision: status.sourceRevision, readerPages: target.pages ?? null, printed,
+    })
+  } catch (error) {
+    res.status(error.status || 502).json({ error: error?.message || String(error) })
+  }
+})
+
+router.get('/:name/printed/:page.png', requireRead, async (req, res) => {
+  try {
+    const page = Number(req.params.page)
+    if (!Number.isSafeInteger(page) || page < 1) return res.status(400).json({ error: `page must be a positive page number, not ${JSON.stringify(req.params.page)}` })
+    const pdf = await exportedPdf(req, res)
+    if (!pdf) return
+    const { runPoppler, parsePdfInfo } = await import('../lib/build-pdf.mjs')
+    const { pages } = parsePdfInfo((await runPoppler('pdfinfo', [pdf.path], { encoding: 'utf8' })).stdout)
+    if (page > pages) return res.status(404).json({ error: `${pdf.name}/${pdf.target.texBase} prints on ${pages} pages; page ${page} is out of range` })
+    const { stdout } = await runPoppler('pdftoppm', ['-png', '-r', '110', '-f', String(page), '-l', String(page), '-singlefile', pdf.path], { encoding: 'buffer', maxBuffer: 50 * 1024 * 1024 })
+    res.set('Cache-Control', 'no-store').type('image/png').send(stdout)
+  } catch (error) {
+    res.status(error.status || 502).json({ error: error?.message || String(error) })
+  }
+})
+
 // Reverse Library capture: save selected shapes, a frame, or a clipped
 // document/PDF+ink region as an immutable versioned Library entry.
 function projectLibraryCaptureDeps(req) {
@@ -1986,8 +2088,8 @@ router.patch('/:name/archive', requireOperatorWrite, async (req, res) => {
     const result = await serializeProjectStoreOperation(req.params.name, async () => {
       if (completeBook !== true) {
         refuseCompletedBookItem(await readProject(req.params.name))
-        // Taking a test copy off the archive keeps it: it is an ordinary project now.
-        return { project: await updateProject(req.params.name, { archived: !!archived, ...(archived ? {} : { test: undefined }) }) }
+        // Taking one off the archive keeps it: it is an ordinary project now.
+        return { project: await updateProject(req.params.name, { archived: !!archived, ...(archived ? {} : { test: undefined, broughtOut: true }) }) }
       }
       const start = await bookActionContext(req.params.name, false, { requireMember: 'if-member' })
       const send = req.app?.locals?.sendProjectSourceDaemon
@@ -2149,7 +2251,7 @@ router.patch('/:name/star', requireOperatorWrite, async (req, res) => {
   try {
     const { starred } = req.body
     const updates = { starred: !!starred }
-    if (updates.starred) Object.assign(updates, { archived: false, test: undefined })
+    if (updates.starred) Object.assign(updates, { archived: false, test: undefined, broughtOut: true })
     // Starring unarchives, so a completed book item returns only through Edit.
     const project = await serializeProjectStoreOperation(req.params.name, async () => {
       if (updates.starred) refuseCompletedBookItem(await readProject(req.params.name))
@@ -2215,6 +2317,31 @@ router.post('/:name/document-roots', requireOperatorWrite, async (req, res) => {
     const project = await addProjectDocumentRoot(req.params.name, req.body?.path)
     emitGlobalEvent('project-changed', { name: project.name })
     res.json({ documentRoots: project.documentRoots })
+  } catch (error) {
+    res.status(error.status || 409).json({ error: error.message })
+  }
+})
+
+// Each machine with the checkout linked keeps a copy of the list, and saves by
+// it. It takes the server's list now rather than when its daemon next connects.
+// `submit` also saves and builds, so the pages follow the list.
+async function followDocumentRoots(req, name, { submit = false } = {}) {
+  const send = req.app?.locals?.sendProjectSourceDaemon
+  if (!send) return { error: 'Project source daemon routing is not configured' }
+  try {
+    return await send(name, 'project-document-roots', { submit, teaching: teachingOverrideFromRequest(req) })
+  } catch (error) {
+    return error.code === 'NO_CHECKOUT' ? { linked: false } : { error: `the linked checkout did not take the new list of documents (${error.message})` }
+  }
+}
+
+// Take one document off the list. Nothing on disk changes, and the project's
+// other documents keep their pages, order and formats.
+router.delete('/:name/document-roots', requireOperatorWrite, teachingGate('relink'), async (req, res) => {
+  try {
+    const project = await removeProjectDocumentRoot(req.params.name, req.body?.path)
+    emitGlobalEvent('project-changed', { name: project.name })
+    res.json({ documentRoots: project.documentRoots, checkout: await followDocumentRoots(req, project.name, { submit: true }) })
   } catch (error) {
     res.status(error.status || 409).json({ error: error.message })
   }
@@ -2392,7 +2519,7 @@ router.post('/:name/source-room/files', requireOperatorWrite, async (req, res) =
   const daemon = req.app?.locals?.sourceRoomDaemon
   if (!daemon?.submitFiles) return res.status(503).json({ ok: false, error: 'source-room Git submission is not configured' })
   try {
-    const result = await daemon.submitFiles(req.params.name, req.body || {})
+    const result = await daemon.submitFiles(req.params.name, req.body || {}, { gone: () => res.destroyed })
     res.status(result.status).json(result.body)
   } catch (error) {
     res.status(400).json({ ok: false, error: error.message })
@@ -3239,12 +3366,12 @@ async function readOutlineSource(req, name, file) {
   }
 }
 
-async function submitOpenedFile(req, name, path, content, expectedRevision, editedBy, restoredProse = null) {
+async function submitOpenedFile(req, name, path, content, expectedRevision, editedBy, restoredProse = null, waitMs = undefined) {
   const daemon = req.app?.locals?.sourceRoomDaemon
   if (!daemon?.submitFiles) throw Object.assign(new Error('source-room Git submission is not configured'), { status: 503 })
   return daemon.submitFiles(name, {
     files: [{ path, content, encoding: 'utf8' }], expectedRevision, ...(editedBy && { editedBy }),
-  }, { restoredProse })
+  }, { restoredProse, gone: () => req.res?.destroyed, ...(waitMs !== undefined && { waitMs }) })
 }
 
 router.use(passageOptionsRouter({ requireRead, requireOperatorWrite }))
@@ -3252,7 +3379,21 @@ router.use(passageOptionsRouter({ requireRead, requireOperatorWrite }))
 // Puts one version of a passage in the paper: `passage` as the file has it,
 // and `next` to go there. Only that passage changes. When it is no longer in
 // the file as given, somebody has edited it since, and nothing is written.
-router.post('/:name/passage', requireOperatorWrite, (req, res) => serializeProjectStoreOperation(req.params.name, async () => {
+// It goes into the paper as it is once every edit before it is in, so the
+// waiting is done here, before the project's lock and before the file is read.
+router.post('/:name/passage', requireOperatorWrite, async (req, res) => {
+  const { name } = req.params
+  const until = Date.now() + WRITE_WAIT_MS
+  let answered = false
+  while (!answered) {
+    try { await req.app?.locals?.sourceRoomDaemon?.waitForWrites?.(name, until - Date.now()) } catch { /* the write below says what is wrong */ }
+    if (res.destroyed) return
+    answered = await serializeProjectStoreOperation(name, () => applyPassage(req, res, until))
+  }
+})
+
+/** False when another edit got in first and there is still time to wait for it. */
+async function applyPassage(req, res, until) {
   const { name } = req.params
   const { file, passage, next, editedBy, base_revision } = req.body || {}
   if ([file, passage, next].some(value => typeof value !== 'string') || !passage.trim() || !file || /[\r\n\0]/.test(file)) {
@@ -3273,7 +3414,8 @@ router.post('/:name/passage', requireOperatorWrite, (req, res) => serializeProje
         ? 'This passage is in the file more than once.' : 'This passage has changed since. Nothing was written.' })
     }
     const { slots, slot, option, selectedOption } = await prepareSelection(name, text, head, req.body, replaced)
-    const submitted = await submitOpenedFile(req, name, file, replaced.text, head, editedBy)
+    const submitted = await submitOpenedFile(req, name, file, replaced.text, head, editedBy, null, 0)
+    if (submitted.body?.status === 'busy' && Date.now() < until) return false
     const written = submitted.status < 300 && submitted.body?.ok === true
     if (written) {
       try { await persistOptions(name, slots, slot, 'apply') }
@@ -3312,11 +3454,11 @@ router.post('/:name/passage', requireOperatorWrite, (req, res) => serializeProje
         }
       }
     }
-    return res.status(submitted.status).json({ ...submitted.body, line: replaced.line, slot_id: slot.slot_id, option_id: option?.option_id ?? null, written })
+    return res.status(submitted.status).json({ ...submitted.body, made_on: head, line: replaced.line, slot_id: slot.slot_id, option_id: option?.option_id ?? null, written })
   } catch (error) {
     return res.status(error.status || 500).json({ error: error.message, written: false })
   }
-}))
+}
 
 // Only a TeX file opened from an accepted revision is editable.
 router.get('/:name/tex-outline', requireRead, async (req, res) => {
@@ -3335,13 +3477,7 @@ router.get('/:name/tex-outline', requireRead, async (req, res) => {
     const root = selectTexOutline(fileRoot, section)
     if (depth === 5) await addTexOutlineClauses(text, root)
     if (req.query.editor === '1') {
-      const headings = outlineHeadings(fileRoot)
-      const names = new Set(headings.flatMap(n => [n.title.text, n.label]))
-      const sections = headings.filter(n => n.rank <= 2).map(n => {
-        let value = '@' + n.id
-        while (names.has(value)) value = '@' + value
-        return { value, title: n.title.text, rank: n.rank }
-      })
+      const sections = outlineSections(fileRoot)
       return res.set('Cache-Control', 'no-store').json({ ...texOutlineEditorData(text, settings, root), meta, sections, readOnly })
     }
     const markdown = formatTexOutlineFile(meta, formatEditableTexOutline(text, settings, root))

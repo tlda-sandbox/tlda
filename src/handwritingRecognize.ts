@@ -26,7 +26,7 @@ function extractStrokes(shape: TLShape): { x: number[]; y: number[] }[] {
   const strokes: { x: number[]; y: number[] }[] = []
   for (const seg of props.segments) {
     // TLDraw v4 stores points as base64-encoded path via b64Vecs
-    const points = seg.path ? b64Vecs.decodePoints(seg.path) : seg.points
+    const points = seg.path ? b64Vecs.decodePoints(seg.path, seg.dim) : seg.points
     if (!points || points.length < 2) continue
     const x: number[] = []
     const y: number[] = []

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import ts from 'typescript'
+import { anchorKey } from '../src/stores/anchorIndex.ts'
 
 // Exercise the callback installed by the document, rather than a parallel
 // implementation of its navigation. SVG <view> bounds describe a viewport;
@@ -32,13 +33,15 @@ function navigateWith(match, opts = {}) {
   const dependencies = {
     document,
     sourceMap: { resolveReference: () => match },
-    anchorIndex: opts.anchorIndex || new Map([['loc426', { pageShapeId: 'page:one', viewBox: '-9 482.812 486 663.862' }]]),
+    anchorIndex: opts.anchorIndex || new Map([[anchorKey('page:one', 'loc426'), { pageShapeId: 'page:one', viewBox: '-9 482.812 486 663.862' }]]),
+    anchorKey,
     getSvgViewBox: () => ({ minY: -72, height: 792 }),
     PDF_HEIGHT: 792,
     SYNCTEX_VIEWBOX_OFFSET: 72,
     anchorIdToLabel: title => ({ displayLabel: title }),
     updateReferenceDocviews: (_editor, reference) => { updates.push(reference); return opts.viewers ?? 1 },
     isFleetHudHidden: () => !!opts.hidden,
+    referenceViewerOnScreen: () => true,
     goToPaperReference: (_editor, page, yTop) => went.push([page, yTop]),
     editor: { getCamera: () => ({ x: 0, y: 0, z: 1 }) },
     log: { metric: () => {} },
@@ -64,7 +67,7 @@ test('a same-page hyperref <view> trims preceding-paragraph bleed from SyncTeX w
     {
       anchorId: 'loc135',
       title: 'equation.3.15',
-      anchorIndex: new Map([['loc135', { pageShapeId: 'page:one', viewBox: '-8.99999 214.399 487.309 664.173' }]]),
+      anchorIndex: new Map([[anchorKey('page:one', 'loc135'), { pageShapeId: 'page:one', viewBox: '-8.99999 214.399 487.309 664.173' }]]),
     },
   )
   assert.equal(reference.label, 'eq:assign_model')
@@ -76,7 +79,7 @@ test('a same-page hyperref <view> trims preceding-paragraph bleed from SyncTeX w
 test('a passage SyncTeX records below its own equation starts at the link destination', () => {
   const reference = navigateWith(
     { label: 'eq:depth', type: 'eq', number: '1', page: 1, yTop: 152.7, yBottom: 182.7 },
-    { anchorIndex: new Map([['loc426', { pageShapeId: 'page:one', viewBox: '-9 120 486 663.862' }]]) },
+    { anchorIndex: new Map([[anchorKey('page:one', 'loc426'), { pageShapeId: 'page:one', viewBox: '-9 120 486 663.862' }]]) },
   )
   assert.deepEqual([reference.yTop, reference.yBottom], [192, 254.7])
 })
@@ -99,4 +102,15 @@ test('a reference with no viewer on screen takes the reader to the place', () =>
   navigateWith(match, { viewers: 0, goes: [['page:two', 172]] })
   navigateWith(match, { viewers: 1, hidden: true, goes: [['page:two', 172]] })
   navigateWith(match, { viewers: 1, goes: [] })
+})
+
+test('a paper and its supplement can name their own destinations alike', () => {
+  const [paper, supplement] = ['shape:p-body-page-3', 'shape:p-appendix-page-0']
+  assert.equal(anchorKey(paper, 'loc4'), anchorKey('shape:p-body-page-0', 'loc4'), 'one document, wherever in it the destination is now')
+  const anchorIndex = new Map([paper, supplement].map((pageShapeId, i) => [anchorKey(pageShapeId, 'loc4'), { pageShapeId, viewBox: `-9 ${100 + i * 100} 486 663` }]))
+  const reference = navigateWith(null, {
+    anchorId: 'loc4', title: 'cite.beds2020', anchorIndex,
+    pages: [{ shapeId: paper, targetName: 'body' }, { shapeId: supplement, targetName: 'appendix' }],
+  })
+  assert.deepEqual([reference.page, Math.round(reference.yTop)], [2, 272])
 })

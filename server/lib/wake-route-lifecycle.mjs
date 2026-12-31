@@ -122,6 +122,9 @@ export async function runMoveAccountLifecycle({
   }
   const killResult = await sendDaemonDurable(daemonKey, 'kill-session', killPayload)
   assertMoveAccountKillSucceeded({ agent, daemonKey, account, killResult })
+  // Only retire limits from the old account. The new process may have
+  // reported its own limit by the time the wake reply gets here.
+  const startedAt = new Date().toISOString()
   const result = await runWakeRouteLifecycle({
     agentId: agent.id,
     agent,
@@ -132,8 +135,8 @@ export async function runMoveAccountLifecycle({
     rpcOptions,
     appendControlTrace,
     getAgentDaemonRoute,
-    insertWakeLifecycleEvent,
+    insertWakeLifecycleEvent: event => insertWakeLifecycleEvent({ ...event, startedAt }),
   })
   broadcastState(agent.id)
-  return { ok: true, agent: label, account, action: result.action }
+  return { ok: true, agent: label, account, action: result.action, startedAt }
 }

@@ -6,6 +6,7 @@ import { getPageFilename } from './stores/pageUrlStore'
 import { STORE_HTTP } from './activeConfig'
 import { log } from './logger'
 import { historicalPagePath } from '../shared/historical-tex.mjs'
+import type { ChangelogCommit } from './overlays/SpaceTimeDots'
 import { readVersionIndex, versionCalled, versionHistory, type CheckoutTag } from './historyVersions'
 
 const serverBase = STORE_HTTP
@@ -17,6 +18,8 @@ export interface ShadowVersion {
   hash: string
   timestamp: number
   message?: string
+  /** What the link that opened it calls it, when that is a Git tag. */
+  calledAs?: string
 }
 
 /**
@@ -73,6 +76,16 @@ export async function fetchVersionHistory(projectName: string): Promise<ShadowVe
   return readVersionIndex(await answerOf(res, 'Versions unavailable', { project: projectName }))
 }
 
+/** For each build that changed the paper, the pages where, as they are now. */
+export async function fetchChangelog(projectName: string): Promise<{ commits: ChangelogCommit[]; totalPages: number }> {
+  const answer = await answerOf(await fetch(`${serverBase}/api/projects/history/shadow/changelog/batch`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projects: [projectName] }),
+  }), 'What each version changed is unavailable', { project: projectName })
+  const changelog = answer.projects[projectName]
+  if (!changelog || changelog.error) throw new Error(changelog?.error ?? `${projectName} is not in the answer`)
+  return changelog
+}
+
 /** The Git tags in the project's checkout. Throws when the machine that has it can't be asked. */
 export async function fetchCheckoutTags(projectName: string): Promise<CheckoutTag[]> {
   return (await answerOf(await fetch(`${serverBase}/api/projects/${projectName}/history/checkout-tags`), "The checkout's tags are unavailable")).tags
@@ -83,15 +96,24 @@ export async function fetchCheckoutTags(projectName: string): Promise<CheckoutTa
  * what was looked through when there is none.
  */
 export async function findVersion(projectName: string, name: string): Promise<ShadowVersion> {
+  // Only a tag can be called something that isn't a hash.
+  if (!/^[0-9a-f]{7,40}$/i.test(name)) {
+    const { version } = await answerOf(await fetch(`${serverBase}/api/projects/${projectName}/history/version-called?name=${encodeURIComponent(name)}`), `The version “${name}” is unavailable`)
+    return { ...version as ShadowVersion, calledAs: name }
+  }
   const builds = await fetchVersionHistory(projectName)
   const built = versionCalled(name, versionHistory(builds, []))
   if (built) return built
-  // Neither of these is needed for a build, and the tags are on another machine.
-  const [tags, revisions] = await Promise.allSettled([fetchCheckoutTags(projectName), fetchSourceRevisions(projectName)])
-  const found = versionCalled(name, versionHistory(builds, tags.status === 'fulfilled' ? tags.value : []))
-    ?? (revisions.status === 'fulfilled' ? versionCalled(name, versionHistory(revisions.value, [])) : undefined)
+  // Neither of these is needed for a build, and the tags are on another
+  // machine. The first that has it will do.
+  const tagged = fetchCheckoutTags(projectName).then(tags => {
+    const found = versionCalled(name, versionHistory(builds, tags))
+    return found && (tags.some(tag => tag.name === name) ? { ...found, calledAs: name } : found)
+  })
+  const accepted = fetchSourceRevisions(projectName).then(revisions => versionCalled(name, versionHistory(revisions, [])))
+  const found = await Promise.any([tagged, accepted].map(answer => answer.then(version => version ?? Promise.reject()))).catch(() => null)
   if (found) return found
-  const why = [tags, revisions].flatMap(answer => answer.status === 'rejected' ? [answer.reason instanceof Error ? answer.reason.message : String(answer.reason)] : [])
+  const why = (await Promise.allSettled([tagged, accepted])).flatMap(answer => answer.status === 'rejected' ? [answer.reason instanceof Error ? answer.reason.message : String(answer.reason)] : [])
   throw new Error(`${projectName} has no version “${name}”: it is not among its ${builds.length} builds, its Git tags or its source revisions.${why.length ? ` ${why.join(' ')}` : ''}`)
 }
 
@@ -156,27 +178,61 @@ export async function fetchShadowMeta(projectName: string, hash: string): Promis
   return answerOf(res, 'Shadow layout unavailable', { project: projectName, version: hash7, includeStatus: true })
 }
 
-export interface RibbonStaleResult { stale: boolean; reason?: string }
+export type SentenceState = [from: number, to: number, approved: boolean, broken: boolean, bySomebodyElse?: boolean]
 
-/**
- * Ask the server which approved ribbon segments went stale since they were vetted.
- * Returns results in the same order as `segments`, or null if the call failed.
- */
-export async function checkRibbonStale(
+/** Something a person did to the ribbon, or an agent passed on for them (server/lib/ribbon.mjs). */
+export type RibbonMark = {
+  id: string
+  status: string
+  approvedAtCommit: string
+  at: number
+  by: string
+  byName?: string
+  spans: Array<[file: string, from: number, to: number]>
+  whole?: boolean
+  files?: string[]
+  automated?: boolean
+  /** The edit it approved, as `slot/option`, so putting that back takes it off. */
+  edit?: string
+  said?: number
+  viaName?: string
+  reason?: string
+  method?: string
+  taskId?: string
+}
+
+export type RibbonAnswer = {
+  version: string
+  rows: Array<{
+    target: string; page: number; top: number; bottom: number; sentences: number[]; maybe: number[]
+    status: import('./shapes/UnderstandingLineShape').LineStatus | null; marks?: number[]; breakAbove?: boolean; breakBelow?: boolean
+  }>
+  sentences: Array<[file: string, from: number, to: number]>
+  marks: string[]
+  /** Everybody else who has approved something, each with the ids of the marks beside every row or null. */
+  others: Array<{ by: string; rows: Array<{ marks: string[]; breakAbove?: boolean; breakBelow?: boolean } | null> }>
+  /** When each version a mark is on was made. */
+  versions: Record<string, number>
+}
+
+/** A file as it is in a version: its text, and its sentences, each with whether the reader approved it, whether something they approved is gone from before it, and whether somebody else approved it. */
+export async function fetchSentences(
   projectName: string,
-  segments: Array<{ file: string; startLine: number; endLine: number; approvedAtCommit: string }>,
-  currentCommit: string,
-): Promise<RibbonStaleResult[] | null> {
-  try {
-    const res = await fetch(`${serverBase}/api/projects/${projectName}/history/ribbon-stale`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ segments, currentCommit }),
-    })
-    if (!res.ok) return null
-    const data = await res.json()
-    return Array.isArray(data.results) ? data.results : null
-  } catch {
-    return null
-  }
+  body: { version: string; sentences: true; file: string; person: string; automated: boolean; marks: RibbonMark[] },
+): Promise<{ version: string; text: string | null; sentences: SentenceState[] }> {
+  const response = await fetch(`${serverBase}/api/projects/${projectName}/history/ribbon`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  return answerOf(response, 'What is approved is unavailable')
+}
+
+/** What the marks come to on the printed lines of the build on screen. */
+export async function fetchRibbon(
+  projectName: string,
+  body: { version: string; rows: true; person: string; automated: boolean; marks: RibbonMark[] },
+): Promise<RibbonAnswer> {
+  const response = await fetch(`${serverBase}/api/projects/${projectName}/history/ribbon`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  return answerOf(response, 'What is approved is unavailable')
 }

@@ -31,6 +31,96 @@ export function axisLockedDrag(dx: number, dy: number) {
   return { dx: Math.abs(dx) > Math.abs(dy) * AXIS_RATIO ? dx : 0, dy }
 }
 
+/** Changes applied as remote stay in this tab: only a user's are sent. Nor are they the reader's to undo. */
+export function inThisTab(editor: Editor, write: () => void) {
+  editor.store.mergeRemoteChanges(() => editor.run(write, { history: 'ignore', ignoreShapeLock: true }))
+}
+
+/** Everything of an old version that this tab has drawn: its pages, its handle, and the marks comparing with it. */
+const drawnHere = new WeakMap<Editor, Set<TLShapeId>>()
+const drawnIn = (editor: Editor) => {
+  let drawn = drawnHere.get(editor)
+  if (!drawn) drawnHere.set(editor, drawn = new Set())
+  return drawn
+}
+export const isDrawnHere = (editor: Editor, id: TLShapeId) => drawnIn(editor).has(id) && !!editor.getShape(id)
+
+/** Part of an old version's column, drawn in this tab only, in place of any that is in the document. */
+export function drawInThisTab(editor: Editor, shapes: Parameters<Editor['createShapes']>[0]) {
+  const drawn = drawnIn(editor), ids = shapes.flatMap(({ id }) => id ? [id] : [])
+  eraseMarks(editor, ids.filter(id => !drawn.has(id)))
+  for (const id of ids) drawn.add(id)
+  inThisTab(editor, () => { editor.createShapes(shapes) })
+}
+
+/**
+ * Takes parts of an old version away. The server knows nothing of this tab's
+ * own and would put them back if told they were deleted; what an earlier
+ * version of the app left in everybody's document goes for everybody. Anything
+ * a person attached to one stays.
+ */
+export function eraseMarks(editor: Editor, ids: readonly TLShapeId[]) {
+  const drawn = drawnIn(editor), there = ids.filter(id => editor.getShape(id))
+  const own = there.filter(id => drawn.has(id)), shared = there.filter(id => !drawn.has(id))
+  if (own.length) inThisTab(editor, () => { editor.deleteShapes(own) })
+  if (shared.length) {
+    const theirs = shared.flatMap(id => editor.getSortedChildIdsForParent(id)).filter(id => !shared.includes(id))
+    editor.run(() => {
+      if (theirs.length) editor.reparentShapes(theirs, editor.getCurrentPageId())
+      editor.deleteShapes(shared)
+    }, { history: 'ignore', ignoreShapeLock: true })
+    // Who may only read can't delete it for everybody.
+    const left = shared.filter(id => editor.getShape(id))
+    if (left.length) editor.store.mergeRemoteChanges(() => { editor.store.remove(left) })
+  }
+  for (const id of own) drawn.delete(id)
+}
+
+/**
+ * Whether a shape is part of an old version's column, by the type and the id
+ * that only this app gives it: a page, a handle, or a mark comparing with one.
+ */
+export const isOldVersionPart = ({ id, type, meta }: { id: string; type: string; meta?: unknown }) =>
+  type === 'svg-page' || type === 'html-page' ? /^shape:col-\d+-shadow-[0-9a-f]+-p\d+$/.test(id)
+    : type === 'line' ? /^shape:shadow-col-handle-|^shape:col-\d+\D.*-handle$/.test(id)
+      : type === 'highlight' && /^shape:diff-/.test(id) && !!(meta as { diffTrigger?: unknown } | undefined)?.diffTrigger
+
+/**
+ * Keeps old versions whole: a part that this tab didn't draw has no tab, no ×
+ * and no slider to go with it, so it goes, when the paper opens or whenever it
+ * comes. `isOpen` tells whose column is open here.
+ *
+ * A tab still running an earlier version of the app puts its own parts back
+ * each time they are deleted for everybody, so that is done once for each.
+ */
+export function keepVersionsWhole(editor: Editor, isOpen: (id: TLShapeId) => boolean) {
+  const drawn = drawnIn(editor), deleted = new Set<TLShapeId>()
+  const sweep = () => {
+    const stray = editor.store.allRecords().filter((record): record is TLShape => record.typeName === 'shape'
+      && isOldVersionPart(record) && !(drawn.has(record.id) && (record.type === 'highlight' || isOpen(record.id)))).map(({ id }) => id)
+    const again = stray.filter(id => deleted.has(id)), first = stray.filter(id => !deleted.has(id))
+    for (const id of first) if (!drawn.has(id)) deleted.add(id)
+    if (first.length) eraseMarks(editor, first)
+    if (again.length) editor.store.mergeRemoteChanges(() => { editor.store.remove(again) })
+  }
+  let due: ReturnType<typeof setTimeout> | undefined
+  const stop = editor.store.listen(({ changes }) => {
+    for (const id of Object.keys(changes.removed)) drawn.delete(id as TLShapeId)
+    // Nothing can be written from in here.
+    if (!due && (Object.values(changes.added) as TLRecord[]).some(record => record.typeName === 'shape' && isOldVersionPart(record))) due = setTimeout(() => { due = undefined; sweep() }, 0)
+  }, { scope: 'document' })
+  sweep()
+  return () => { clearTimeout(due); stop() }
+}
+
+/**
+ * Whether a record is an old version's page, or a mark comparing with one:
+ * shown in one tab only (`inThisTab`). A lecture recording keeps them, since
+ * they are what the class saw.
+ */
+export const isOfOneTab = (record: { id: string; meta?: unknown }) =>
+  /^shape:col-\d+-shadow-/.test(record.id) || !!(record.meta as { diffTrigger?: unknown } | undefined)?.diffTrigger
+
 type Bounds = { x: number; y: number; w: number; h: number }
 type Point = { x: number; y: number }
 
@@ -74,14 +164,13 @@ export class ColumnHandle {
 
   get id() { return this.options.id }
 
-  /** Changes applied as remote stay in this tab: only a user's are sent. */
-  private local(write: () => void) {
-    this.editor.store.mergeRemoteChanges(() => this.editor.run(write, { history: 'ignore', ignoreShapeLock: true }))
-  }
+  private local(write: () => void) { inThisTab(this.editor, write) }
 
   private place() {
     if (this.destroyed) return
-    const { editor, options: { id, meta } } = this, x = this.x, y = columnHandleTop(editor), there = editor.getShape(id)
+    const { editor, options: { id, meta } } = this, x = this.x, y = columnHandleTop(editor)
+    if (!isDrawnHere(editor, id)) eraseMarks(editor, [id])
+    const there = editor.getShape(id)
     if (there && there.parentId === editor.getCurrentPageId() && Math.abs(there.x - x) <= 0.5 && Math.abs(there.y - y) <= COLUMN_HANDLE_HEIGHT / 4) return
     const shape: TLShapePartial<TLLineShape> = {
       id, type: 'line', x, y, isLocked: false, opacity: 0.3,
@@ -95,7 +184,7 @@ export class ColumnHandle {
       meta: meta({ x, y, w: 1, h: COLUMN_HANDLE_HEIGHT }),
     }
     this.local(() => {
-      if (!there) editor.createShape({ ...shape, parentId: editor.getCurrentPageId() })
+      if (!there) { drawnIn(editor).add(id); editor.createShape({ ...shape, parentId: editor.getCurrentPageId() }) }
       else {
         if (there.parentId !== editor.getCurrentPageId()) editor.reparentShapes([id], editor.getCurrentPageId())
         editor.updateShape(shape)

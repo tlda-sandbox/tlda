@@ -38,6 +38,7 @@ import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
 import { chatMessageVersion, delegationDirection, delegationPairs, renderChatLine, reconcileTaskAndReportCards, resolveInlineAttachments, esc, chatLineAttachmentRenderSignature, agentNameTitle, agentLaunchWarningIcon } from '../fleet/chat-render.mjs'
 // @ts-ignore — vanilla JS module
 import { compareCardLiveStatusKey, latestCompareProjectInMessages } from '../fleet/compare-card.mjs'
+import { addCompareContext } from '../fleet/compareContext'
 import { useEditsSummary } from '../columns/editsSummaryStore'
 // @ts-ignore — vanilla JS module
 import { sortChatMessagesChronologically } from '../fleet/chat-ordering.mjs'
@@ -93,12 +94,14 @@ import {
 // @ts-ignore — vanilla JS module
 import { getAgents, getHumanId, getHumanName, getDeviceId, getLastViewingContext, isDeviceReady, updateEventById, sendViewingContext, setViewingEnrichFn, setFleetEventsLiveTailPinned, clearFleetEventsLiveTailPinned, oldestBufferedEventCursor, requestEarlierBufferedChatHistory, chatTailWindowHandler, emptyChatOnlyState, recordBrowserActivityRendered, fleetDurable, fleetEphemeral, sendKey, getLastEventId, convertChatEvent, noteRenameFilterRewrite } from '../fleet/fleet-data.mjs'
 import { openOutlineLink } from '../outlineLink'
+import { outlineLinkTarget } from '../../shared/outline-link.mjs'
 import { previewPaperPlace } from '../paperPlacePreview'
 // Deliberately NOT calling forgetPanel() on unmount: a panel's tail state
 // surviving a remount is informative — the viewport-driven unmount at the bottom
 // of this file tears down every subscription, and a remount whose tail goes
 // BACKWARDS is exactly what that would look like.
 import { noteFollowTransition, notePanelPaint, notePanelTail } from '../fleet/chat-freeze-probe.mjs'
+import { hasHistoryClock, historyNow } from '../historyClock'
 import { chatHistoryBoundary, chatHistoryContinuationVersion, chatHistoryStatus, subscribeChat, subscribeChatHistoryContinuation } from '../fleet/chat-subscription.mjs'
 // @ts-ignore — vanilla JS module
 import { installChatImageRetry } from '../fleet/chat-image-retry.mjs'
@@ -146,7 +149,7 @@ import { loadPaperItemPreview } from '../fleet/paper-item-preview'
 import { paperItemHref } from '../../shared/paper-item-link.mjs'
 import { isTerminalAvailableForAgent, visibleChatEvents } from '../fleet/fleet-chat-visibility.mjs'
 import type { Suggestion } from '../fleet-data-adapter'
-import { FleetUsageLimitNotice } from './FleetUsageLimitNotice'
+import { useUsageLimitStatus } from './FleetUsageLimitNotice'
 import { usageLimitedTarget } from '../fleet/usage-limited-target'
 import { dropPillOnTarget, commitRegisteredChatFilterDrop, chatInsertBus, filterDropPreview, chipContentStore, focusExistingAgentChat, defaultAgentChatTarget } from './FleetPillShape'
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter'
@@ -162,7 +165,7 @@ import {
   sendZoneNames,
   type FleetFilterDropRole,
 } from './fleet-filter-drop-preview'
-import { agentDisplayLabel, agentExactName, consumePendingVoiceClaim, createFleetShape, isFleetShapeForOwnerKey, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
+import { agentDisplayLabel, agentExactName, consumePendingVoiceClaim, createFleetShape, searchResultHomeMessage, isFleetShapeForOwnerKey, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
 import { useAgentDirectoryFamilies, useAgentDirectoryOrder, usePillDrag, type FleetPillDropData } from './FleetAgentsShape'
 import { useHeldOrder } from './held-order'
 
@@ -221,7 +224,7 @@ import { CHAT_DOC_LINK_SELECTOR, chatPlaceLink, chatRecordReference, followLink,
 import { openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchChatDocument, forgetPrefetchedChatDocument, noteSharedChatMessages, preopenSharedChatDocuments, openChatMarkdownColumn, openMarkdownChipFromTarget as openMarkdownChipFromTargetElement, openProjectPageLink, openVersionReference, paperItemViewerContent, openSourceLineChip, openSourcePlaceChip } from './fleet-chat-markdown-open'
 import { MINI_CHAT_TYPE, miniChatClassName } from './miniChatType'
 import { consumeBulletContexts, subscribeBulletContext, getBulletContexts } from '../stores/bulletContextStore'
-import { clearComposerDraft, getComposerDraft, peekClearedComposerDraft, stashClearedComposerDraft, takeClearedComposerDraft, dropClearedComposerDraft } from '../stores/composerDraftStore'
+import { chatDraftKey, clearComposerDraft, getComposerDraft, saveComposerDraft, peekClearedComposerDraft, stashClearedComposerDraft, takeClearedComposerDraft, dropClearedComposerDraft } from '../stores/composerDraftStore'
 import { getPref, subscribePref } from '../preferences'
 import { beginUiIntent, hashUiIntentState } from '../uiIntentTelemetry'
 import { DATABASE_HTTP } from '../activeConfig'
@@ -437,6 +440,10 @@ function addTap(el: Element | null | undefined, fn: (e: Event) => void) {
     fn(e)
   })
 }
+
+/** What can be open over a chat and closes on Escape: a picture, an agent's
+ *  mode menu, a link's preview, a Conversational menu, an agent's card. */
+const ESCAPE_CLOSES = '.chat-lightbox, .agent-mode-picker, .annotation-viewer--hovering, .chip-hover-popover, .conv-popover, .fleet-skill-hover-pane, .fleet-agent-task-hover-popover'
 
 // On touch devices, the shared ChatComposer suppresses the iOS keyboard while an
 // app voice backend is selected (Browser/Deepgram/Whisper). With Voice Off, the
@@ -1633,7 +1640,7 @@ export class FleetChatShapeUtil extends BaseBoxShapeUtil<any> {
 }
 
 function formatElapsedTime(startMs: number): string {
-  const secs = Math.floor((Date.now() - startMs) / 1000)
+  const secs = Math.max(0, Math.floor((historyNow() - startMs) / 1000))
   return secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`
 }
 
@@ -1671,7 +1678,8 @@ function ContextBadge({ percent }: { percent?: number }) {
  * fought the virtualized chat layout — flashed on every message — and was
  * reverted; see scratch/status-line-spec.md.)
  */
-function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibernatingAgents, statusTargetIds, ctx, itemCount: _itemCount, escalationState, suggestions, voiceStatus }: {
+function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibernatingAgents, statusTargetIds, ctx, itemCount: _itemCount, escalationState, suggestions, voiceStatus, usage }: {
+  usage: ReturnType<typeof useUsageLimitStatus>
   thinkingAgents: Map<string, number>
   compactingAgents: Map<string, number>
   contextPercent: Map<string, number>
@@ -1725,6 +1733,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
   }, [suggestions, ctx])
   const rowAgentIds = useMemo(() => {
     const ids = new Set<string>(statusAgents.keys())
+    if (usage) ids.add(usage.id)
     for (const k of suggestionsByAgent.keys()) ids.add(k)
     // A row with suggestions but no status and no context% is a bot (e.g. todd) —
     // float it above the working agents. Order within each group is preserved.
@@ -1734,7 +1743,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
       contextPercent.get(id) === undefined
     const all = [...ids]
     return [...all.filter(isBot), ...all.filter((id) => !isBot(id))]
-  }, [statusAgents, suggestionsByAgent, contextPercent])
+  }, [statusAgents, suggestionsByAgent, contextPercent, usage?.id])
 
   const statusKeysStr = [...statusAgents.keys()].join(',')
   useEffect(() => {
@@ -1808,7 +1817,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
         return [
           <div key={agentId} className="chat-line chat-thinking" style={{ padding: '2px 0', lineHeight: 1.5, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'baseline', gap: 6 }}>
             {/* left: agent + status */}
-            <span style={{ justifySelf: 'start', minWidth: 0 }}>
+            {usage?.id === agentId ? usage.notice : <span style={{ justifySelf: 'start', minWidth: 0 }}>
               <span className="thinking-text">
                 <PrettyName prettyName={ctx.agentPrettyName(agentId) ?? ctx.agentFullName(agentId)} />
               </span>
@@ -1821,7 +1830,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
                   <span style={{ opacity: tierOpacity(3), transition: 'opacity 0.15s' }}>💀</span>
                 </span>
               )}
-            </span>
+            </span>}
             {/* right: voice status (composer mode) + context info */}
             <span style={{ justifySelf: 'end', display: 'inline-flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
               {showVoiceOnRow && voiceStatusEl}
@@ -2574,10 +2583,11 @@ function ActivityFoldControls({ host, deadline, onCollapse, onExpire, onKeepOpen
       onExpire()
     }
     const tick = () => {
-      const left = deadline - Date.now()
+      const left = deadline - historyNow()
       if (left > 0) {
         setSeconds(Math.ceil(left / 1000))
-        timer = setTimeout(tick, left % 1000 || 1000)
+        // A history copy's clock runs at its own speeds, stops and is dragged.
+        timer = setTimeout(tick, hasHistoryClock ? 200 : left % 1000 || 1000)
         return
       }
       // Folding under a reader who has scrolled up either moves the text they
@@ -2765,7 +2775,7 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
         autoOpenKey = JSON.stringify(['auto-open', fold.dataset.agent, liveAt])
         const waiting = expandedRows.has(autoOpenKey)
           && readerIsAwayFromTail(fold.closest<HTMLElement>('.fleet-chat-log-anchored'))
-        if (proposed > Date.now() || waiting) {
+        if (proposed > historyNow() || waiting) {
           deadline = proposed
           expandedRows.add(autoOpenKey)
         } else if (expandedRows.delete(autoOpenKey)) {
@@ -3131,7 +3141,7 @@ function SemanticChatOperationView({
       w: rec.props.w,
       h: rec.props.h,
       filter,
-    })
+    }, searchResultHomeMessage(result))
     if (newId) editor.bringToFront([newId as TLShapeId])
   }, [editor, hostShapeId, renderCtx])
 
@@ -3236,6 +3246,11 @@ export const ChatMessageRow = memo(function ChatMessageRow({
       .forEach(block => bindChatProposal(block, controller.signal))
     return () => controller.abort()
   }, [processed])
+
+  useLayoutEffect(() => {
+    if (!processed.includes('data-compare-passages=')) return
+    return addCompareContext(divRef.current!, itemKey, tldaRenderMarkdown)
+  }, [processed, itemKey])
 
   // Restore expand state after dangerouslySetInnerHTML replaces the DOM.
   useLayoutEffect(() => {
@@ -3470,6 +3485,8 @@ function FleetChatInner({
   const [claimVoiceOnMount] = useState(() => consumePendingVoiceClaim(String(shape.id)))
   const pendingFilterVoiceClaimRef = useRef(false)
   const [filterOpen, setFilterOpen] = useState(false)
+  const filterOpenRef = useRef(filterOpen)
+  filterOpenRef.current = filterOpen
   const [filterOpenByPill, setFilterOpenByPill] = useState(false)
   const { startDrag: startUnreadRailDrag, grabbing: unreadRailGrabbing } = usePillDrag()
 
@@ -4870,7 +4887,7 @@ function FleetChatInner({
       openPage: link => { openChatPlaceLink(editor, link.element, beside, showError) },
       // A link to a page of the project being read moves this reader there.
       goToProjectPlace: link => openProjectPageLink(editor, link, doc, showError),
-      openVersion: reference => openVersionReference(reference, doc?.projectName, showError),
+      openVersion: reference => openVersionReference(reference, doc?.projectName),
       // An outline link opens its outline here, over the chat it was sent in.
       openOutline: openOutlineLink,
       showAnnotation: chip => showAnnotationChip(chip, true),
@@ -4943,13 +4960,18 @@ function FleetChatInner({
     label: string,
   ) => {
     const id = ++composerUploadId.current
+    const uploadDraftKey = chatDraftKey(shape.id, sendTargetsRef.current)
     setComposerUploads(current => [...current, { id, label }])
     try {
       const { entries, isFlat } = await source
       if (!entries.length) throw new Error('No readable files were provided')
       const links = await uploadEntriesAsChatLinks(entries, isFlat)
       const ta = inputRef.current as HTMLTextAreaElement | null
-      if (links.length && ta) insertAttachmentIntoTextarea(ta, links.join('\n'))
+      if (links.length && JSON.stringify(filterRef.current) !== filterKey) {
+        // The panel has moved on to somebody else; the picture was for this one.
+        const draft = getComposerDraft(uploadDraftKey)
+        saveComposerDraft(uploadDraftKey, `${draft}${draft ? '\n' : ''}${links.join('\n')}`)
+      } else if (links.length && ta) insertAttachmentIntoTextarea(ta, links.join('\n'))
       setComposerUploads(current => current.filter(upload => upload.id !== id))
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
@@ -4959,7 +4981,7 @@ function FleetChatInner({
       }
       setComposerUploads(current => current.filter(upload => !upload.error).map(upload => upload.id === id ? { ...upload, error: reason } : upload))
     }
-  }, [filterKey])
+  }, [filterKey, shape.id])
   const [shapeDropActive, setShapeDropActive] = useState(false)
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -5602,7 +5624,7 @@ function FleetChatInner({
     const logEl = chatLogEl
     if (!logEl) return
     const tick = () => {
-      const nowMs = Date.now()
+      const nowMs = historyNow()
       const bodyFocus = typeof document !== 'undefined' ? document.body.dataset.focus : undefined
       const isQuiet = silenceTickers || bodyFocus === 'discussion-thinking' || bodyFocus === 'discussion'
       const nodes = logEl.querySelectorAll<HTMLElement>('.chat-timer-countdown[data-timer-until], .lc-task-schedule[data-timer-until]')
@@ -5816,8 +5838,17 @@ function FleetChatInner({
   }, [chatLogEl, flushDeferredGeometry])
 
   const termHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // This panel's composer text survives any shape recreation. See composerDraftStore.
-  const composerDraftKey = `chat:${shape.id}`
+  // This panel's composer text survives any shape recreation, and stays with
+  // whom it was written to. See composerDraftStore.
+  const composerDraftKey = chatDraftKey(shape.id, sendTargets)
+  // Who the box sends to can also change within one conversation: the agent was
+  // renamed, the agents list arrived, or the send target was picked by hand.
+  const composerDraftHeldRef = useRef({ filterKey, untargeted: sendTargets.length === 0 })
+  const composerDraftFollows = composerDraftHeldRef.current.untargeted
+    || composerDraftHeldRef.current.filterKey === filterKey || renameRewriteKeyRef.current === filterKey
+  useEffect(() => { composerDraftHeldRef.current = { filterKey, untargeted: sendTargets.length === 0 } }, [filterKey, sendTargets])
+  // What was cleared can be put back in this panel, whomever it points at.
+  const composerClearedKey = `chat:${shape.id}`
   const composerVoiceTargetSnapshotRef = useRef<(() => VoiceTargetHandle) | null>(null)
   const imageFileInputRef = useRef<HTMLInputElement | null>(null)
   const termAutoPinnedRef = useRef(false)
@@ -6343,15 +6374,31 @@ function FleetChatInner({
 	      overlay.addEventListener('pointermove', catchModalEvent)
 	      overlay.addEventListener('pointerup', catchModalEvent)
 	      overlay.addEventListener('wheel', catchModalEvent)
-	      addTap(overlay, () => {
+	      const closePicture = () => {
+	        window.removeEventListener('keydown', onPictureKey, true)
 	        dismissManagedSurface(window, activeRequest.kind)
 	        overlay.remove()
+	      }
+	      const onPictureKey = (event: KeyboardEvent) => {
+	        if (event.key !== 'Escape') return
+	        event.preventDefault()
+	        event.stopPropagation()
+	        closePicture()
+	      }
+	      // Closing it on a tap leaves the browser's click for that tap to fall on
+	      // whatever is behind, which can be the picture itself.
+	      overlay.addEventListener('touchend', event => event.preventDefault(), { passive: false })
+	      addTap(overlay, event => {
+	        // The browser's own click for the tap that opened the picture lands here.
+	        if (event.type === 'click' && Date.now() < redispatchedTapUntil) return
+	        closePicture()
 	      })
+	      window.addEventListener('keydown', onPictureKey, true)
 	      document.body.appendChild(overlay)
     }
     // Touch/stylus: the toggles handled above are text <div>/<span> elements
     // (code-block fold, build-result header, pretty-expand, lifecycle/terminal
-    // cards, plan-mode badge, delegation-message collapse) — a tap synthesizes
+    // cards, plan-mode badge, delegation-message collapse) or pictures — a tap synthesizes
     // no `click`, so the delegated handler is dead on iPad/pen. On a deliberate
     // tap, re-dispatch a real .click() on the nearest such element: that fires
     // the inline onclick (code-block fold) AND this delegated handler, exactly
@@ -6415,7 +6462,7 @@ function FleetChatInner({
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
       if (t.closest('button')) return
       const hit = t.closest(
-        'mark.chat-mark, .code-block-toggle, .build-result-header, .pretty-expand-btn, .lc-message, .lc-terminal-card, .bullet-card-go, .plan-badge-click',
+        'mark.chat-mark, .code-block-toggle, .build-result-header, .pretty-expand-btn, .lc-message, .lc-terminal-card, .bullet-card-go, .plan-badge-click, img:not(a img)',
       ) as HTMLElement | null
       const expandableToolLine = !hit && !t.closest('.fold-collapse-shell, .ref-chip')
         ? t.closest('.tool-line-expandable') as HTMLElement | null
@@ -6642,6 +6689,13 @@ function FleetChatInner({
     function onEscKey(e: KeyboardEvent) {
       if (e.key !== 'Escape') return
       if (!chatActiveRef.current) return
+      // Escape closes what is open over the chat, and only that.
+      if (filterOpenRef.current || [...document.querySelectorAll(ESCAPE_CLOSES)].some(el => el.getClientRects().length)) {
+        e.preventDefault()
+        setFilterOpen(false)
+        setFilterOpenByPill(false)
+        return
+      }
       const ta = inputRef.current as HTMLTextAreaElement | null
       if (ta && ta.value !== '') return
       const targets = sendTargetsRef.current
@@ -6667,11 +6721,12 @@ function FleetChatInner({
       if (!chatActiveRef.current) return
       resetEscState()
     }
-    document.addEventListener('keydown', onEscKey, true)
+    // On the window: ahead of whatever is open, which goes on this same key.
+    window.addEventListener('keydown', onEscKey, true)
     document.addEventListener('keydown', onNonEscKey, true)
     document.addEventListener('pointerdown', onPointerDownReset, true)
     return () => {
-      document.removeEventListener('keydown', onEscKey, true)
+      window.removeEventListener('keydown', onEscKey, true)
       document.removeEventListener('keydown', onNonEscKey, true)
       document.removeEventListener('pointerdown', onPointerDownReset, true)
     }
@@ -7127,10 +7182,10 @@ function FleetChatInner({
 
   void composerDraftVersion
   const composerHasText = !!((inputRef.current as HTMLTextAreaElement | null)?.value ?? getComposerDraft(composerDraftKey))
-  const canUnclearComposer = !composerHasText && !!peekClearedComposerDraft(composerDraftKey)
+  const canUnclearComposer = !composerHasText && !!peekClearedComposerDraft(composerClearedKey)
 
   const expireClearedComposerDraft = () => {
-    dropClearedComposerDraft(composerDraftKey)
+    dropClearedComposerDraft(composerClearedKey)
   }
 
   const resizeComposerTextarea = (ta: HTMLTextAreaElement) => {
@@ -7373,11 +7428,12 @@ function FleetChatInner({
 
   const switchConversationalPresentation = useCallback((next: ChatPresentation) => {
     setChatPresentationOverride({
+      surface,
       presentation: next,
       agentId: primaryAgentId,
       panelKey: String(shape.id),
     })
-  }, [primaryAgentId, shape.id])
+  }, [primaryAgentId, shape.id, surface])
 
   useEffect(() => {
     if (!isConversational || convDictating) {
@@ -7453,7 +7509,7 @@ function FleetChatInner({
       )
       if (!result.ok) throw new Error(result.error)
       setConvPendingMint({ id: result.id, name: result.name, mintedAt: Date.now() })
-      setChatPresentationOverride({ presentation: 'conversational', agentId: result.id, panelKey: String(shape.id) })
+      setChatPresentationOverride({ surface, presentation: 'conversational', agentId: result.id, panelKey: String(shape.id) })
       pendingFilterVoiceClaimRef.current = true
       editor.updateShape({
         id: shape.id,
@@ -7471,7 +7527,7 @@ function FleetChatInner({
     } finally {
       setConvCreatingChat(false)
     }
-  }, [agents, convCreatingChat, editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type])
+  }, [agents, convCreatingChat, editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type, surface])
 
   const executeSimulatedMove = useCallback((target: ProjectMoveChoice, shouldFailThisAttempt: boolean, attempt = 1) => {
     if (convMoveTimerRef.current !== null) {
@@ -7560,7 +7616,7 @@ function FleetChatInner({
     const ta = inputRef.current as HTMLTextAreaElement | null
     if (!ta) return
     if (ta.value !== '') {
-      stashClearedComposerDraft(composerDraftKey, {
+      stashClearedComposerDraft(composerClearedKey, {
         text: ta.value,
         voiceTarget: composerVoiceTargetSnapshotRef.current?.() ?? null,
       })
@@ -7570,7 +7626,7 @@ function FleetChatInner({
       dumpVoiceTarget()
       return
     }
-    const draft = takeClearedComposerDraft(composerDraftKey)
+    const draft = takeClearedComposerDraft(composerClearedKey)
     if (!draft?.text) return
     ta.value = draft.text
     resizeComposerTextarea(ta)
@@ -7650,6 +7706,13 @@ function FleetChatInner({
   )
   const loadUsageLimitOffer = useCallback((agentId: string) => fleetEphemeral('agent-accounts', { agent: agentId, usage_limit_move: true }), [])
   const moveUsageLimitedAgent = useCallback((agentId: string, account: string) => fleetDurable('move-account', { agent: agentId, account }), [])
+  const usage = useUsageLimitStatus({
+    target: deadTargetAgent ? null : usageLimitTarget,
+    scope: sendTargetsKey,
+    events,
+    loadOffer: loadUsageLimitOffer,
+    move: moveUsageLimitedAgent,
+  })
 
   const triggerReanimate = useCallback((agent: { id: string; name: string }) => {
     setReanimateStatus({ agentId: agent.id, state: 'pending' })
@@ -7729,8 +7792,19 @@ function FleetChatInner({
     // means a drag-to-scroll that lifts off on a chip does NOT fire an open;
     // the timestamp dedupe stops a mouse `click` from double-firing.
     let downX = 0, downY = 0, lastTouchHandled = 0
+    // Keep the writer's selection. WebKit sends a compatibility mousedown
+    // to the newly opened panel, so cancel that sequence on the link's
+    // touchend once its pointerup has actually handled the tap.
+    const keepWriterFocus = (e: MouseEvent | TouchEvent) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      if ('button' in e ? e.button !== 0 : !pressFollowedLinkRef.current || e.touches.length) return
+      if (!document.activeElement?.closest('.fleet-source-editor .cm-editor')) return
+      const link = (e.target as Element).closest<HTMLAnchorElement>('a.chat-link[href]')
+      if (link && outlineLinkTarget(link.href, window.location.href)) e.preventDefault()
+    }
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
+      pressFollowedLinkRef.current = false
       downX = e.clientX; downY = e.clientY
     }
     const onPointerUp = (e: PointerEvent) => {
@@ -7767,10 +7841,14 @@ function FleetChatInner({
     }
     el.addEventListener('pointerdown', onPointerDown)
     el.addEventListener('pointerup', onPointerUp)
+    el.addEventListener('mousedown', keepWriterFocus, true)
+    el.addEventListener('touchend', keepWriterFocus, { capture: true, passive: false })
     el.addEventListener('click', onClick)
     return () => {
       el.removeEventListener('pointerdown', onPointerDown)
       el.removeEventListener('pointerup', onPointerUp)
+      el.removeEventListener('mousedown', keepWriterFocus, true)
+      el.removeEventListener('touchend', keepWriterFocus, true)
       el.removeEventListener('click', onClick)
     }
   }, [chatLogEl, handleDocLinkClick])
@@ -8739,22 +8817,6 @@ function FleetChatInner({
             (people kept triggering it by accident); the composer's terminal
             button is the only way to open the pane. */}
         {maximize?.maximized && <div ref={terminalTopRef} className="index-chat-top-edge" />}
-        {trialEnabled && !isConversational && surface === 'canvas' && (
-          <button
-            type="button"
-            className="conv-working-switch-btn"
-            onPointerUp={(e) => {
-              stopEventPropagation(e)
-              switchConversationalPresentation('conversational')
-            }}
-            onClick={(e) => {
-              if (e.detail === 0) switchConversationalPresentation('conversational')
-            }}
-            title="Switch to Conversational view (keeps agent & transcript)"
-          >
-            Conversational
-          </button>
-        )}
         <FleetPanelButtonGroup editor={editor} shape={shape} maximize={maximize}>
           {homeMessage && (
             <button
@@ -8881,6 +8943,7 @@ function FleetChatInner({
                 ) : item?._status ? (
                   isConversational ? null : (
                   <ThinkingStatus
+                    usage={deadTargetAgent ? null : usage}
                     thinkingAgents={thinkingAgents}
                     compactingAgents={compactingAgents}
                     contextPercent={contextPercent}
@@ -9057,9 +9120,7 @@ function FleetChatInner({
               {reanimateStatus?.message && <span className="fleet-dead-reanimate-status">{reanimateStatus.message}</span>}
             </div>
           )}
-          {!deadTargetAgent && (
-            <FleetUsageLimitNotice key={sendTargetsKey} target={usageLimitTarget} loadOffer={loadUsageLimitOffer} move={moveUsageLimitedAgent} />
-          )}
+          {!deadTargetAgent && isConversational && usage?.notice}
           <input
             ref={imageFileInputRef}
             type="file"
@@ -9147,6 +9208,7 @@ function FleetChatInner({
                     placeholder={primaryAgentLabel ? `Message ${primaryAgentLabel}` : 'Message'}
                     isTouchDevice={_isTouchDevice}
                     draftKey={composerDraftKey}
+                draftFollows={composerDraftFollows}
                     voiceTargetSnapshotRef={composerVoiceTargetSnapshotRef}
                     claimVoiceOnMount={claimVoiceOnMount}
                     style={{
@@ -9418,6 +9480,7 @@ function FleetChatInner({
                 inputRef={inputRef}
                 isTouchDevice={_isTouchDevice}
                 draftKey={composerDraftKey}
+                draftFollows={composerDraftFollows}
                 voiceTargetSnapshotRef={composerVoiceTargetSnapshotRef}
                 claimVoiceOnMount={claimVoiceOnMount}
                 style={{
@@ -9474,6 +9537,9 @@ function FleetChatInner({
  * delivery. There is no second history access path.
  */
 const CHAT_FIRST_PAGE = 100
+// With a clock the newest rows are the ones it holds back, so a panel asks for
+// the most the server answers at once.
+const HISTORY_CLOCK_PAGE = 500
 
 function useChatFilterSubscription(shape: any) {
   const { filter } = shape.props as { filter: [string, string][][] }
@@ -9491,7 +9557,7 @@ function useChatFilterSubscription(shape: any) {
     const bufferKey = `chat:${shape.id}`
     return subscribeChat(
       dnf,
-      CHAT_FIRST_PAGE,
+      hasHistoryClock ? HISTORY_CLOCK_PAGE : CHAT_FIRST_PAGE,
       // The panel's rows land in the panel's own buffer, which is what
       // useFleetEvents already reads. Always MERGE by id — never replace.
       //

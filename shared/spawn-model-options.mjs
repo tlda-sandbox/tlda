@@ -32,6 +32,10 @@ export function flattenAvailableSpawnModels(capabilities) {
         options: model.options && typeof model.options === 'object' ? model.options : {},
         // Per-model quota bucket when present (e.g. opus-agy -> agy 3p), else the harness seat.
         usage: model.usage || harness.usage || null,
+        // The Claude account a mint naming none uses for this model.
+        ...(model.account ? { account: model.account } : {}),
+        // Set when every account is out: what a mint naming none says and does.
+        ...(model.waits ? { waits: model.waits } : {}),
       })
     }
   }
@@ -54,7 +58,7 @@ export function flattenAvailableSpawnModels(capabilities) {
   const claude = harnesses.claude
   const claudeAccounts = claude?.available ? (claude.accounts || [])
     .filter(account => account?.name)
-    .map(account => ({ name: account.name, ok: account.ok !== false, usage: account.usage || null, reason: account.reason || null })) : []
+    .map(account => ({ name: account.name, ok: account.ok !== false, usage: account.usage || null, reason: account.reason || null, owners: account.owners || [] })) : []
 
   // On the machine "cloud", the Google accounts a Gemini agent can run on.
   const geminiAccounts = harnesses.agy?.available ? harnesses.agy.accounts || [] : []
@@ -122,10 +126,34 @@ function formatSeatWindow(w, now) {
   return `${label}${left}% left${reset}`
 }
 
+// A weekly limit that one model family has to itself (`weekly fable`), which
+// says nothing about an agent on another model.
+const modelOfWindow = w => /^weekly (.+)$/.exec(String(w?.name || '').toLowerCase())?.[1] || null
+const usedUp = w => w.usedPercent >= 100
+
+/** Whether a limit that every model shares is used up. */
+export function sharedWindowUsedUp(windows) {
+  return (windows || []).some(w => !modelOfWindow(w) && usedUp(w))
+}
+
+/**
+ * A Claude reading as one model meets it: the limits every model shares and
+ * the model's own, with `status` worked out from those alone. `model` is
+ * `{ id, alias }`. Another harness's reading comes back as it was.
+ */
+export function claudeUsageForModel(usage, model) {
+  if (usage?.harness !== 'claude' || !usage.windows?.length || !(model?.id || model?.alias)) return usage
+  const name = `${model.id || ''} ${model.alias || ''}`.toLowerCase()
+  const windows = usage.windows.filter(w => !modelOfWindow(w) || name.includes(modelOfWindow(w)))
+  if (!windows.length) return { ...usage, status: 'unknown', reason: 'the reading has no limit that applies to this model', windows }
+  return { ...usage, status: windows.some(usedUp) ? 'exhausted' : 'ok', windows }
+}
+
 // What to tell a person or agent choosing a seat, from `spawn-availability`'s
 // per-seat `usage` (agent-launch/provider-usage.mjs). Every active quota window
 // (e.g. both 5h and weekly) is shown with its remaining share and reset time;
-// `leftPercent` tracks the tightest window for low-seat policy.
+// `leftPercent` tracks the tightest window for low-seat policy. A limit that
+// belongs to one model counts only in that model's reading (claudeUsageForModel).
 // `exhausted` is true only on a reading, never on an unknown.
 export function seatUsageSummary(usage, now = Date.now()) {
   if (!usage) return null
@@ -140,14 +168,16 @@ export function seatUsageSummary(usage, now = Date.now()) {
   // Epoch 0 (e.g. agy's 1970-01-01T00:00:00Z on an unused 100% bucket) means
   // no active reset window, not a past reset time.
   const active = read.filter(w => !(Number.isFinite(w?.resetsAtMs) && w.resetsAtMs > 0 && w.resetsAtMs <= now))
-  if (active.length < read.length && (usage.status === 'exhausted' ? !active.some(w => w.usedPercent >= 100) : !active.length)) {
+  if (active.length < read.length && (usage.status === 'exhausted' ? !active.some(usedUp) : !active.length)) {
     return { exhausted: false, known: false, text: 'usage unknown', detail: 'the last reading is past its reset time; it is being read again' }
   }
   const windows = active
     .map((w, idx) => ({ w, idx }))
     .sort((a, b) => windowRank(a.w?.name) - windowRank(b.w?.name) || a.idx - b.idx)
     .map(entry => entry.w)
-  const tightest = windows.reduce((worst, w) => (!worst || w.usedPercent > worst.usedPercent ? w : worst), null)
+  const shared = windows.filter(w => !modelOfWindow(w))
+  const counted = shared.length && windows.some(w => modelOfWindow(w) && usedUp(w)) && usage.status !== 'exhausted' ? shared : windows
+  const tightest = counted.reduce((worst, w) => (!worst || w.usedPercent > worst.usedPercent ? w : worst), null)
   const stale = usage.stale
     ? (Number.isFinite(usage.observedAt)
         ? ` · as of ${now - usage.observedAt < 60_000 ? '<1m' : untilText(now, usage.observedAt)} ago`

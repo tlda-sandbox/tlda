@@ -443,6 +443,11 @@ body.phone-mode .doc-panel.doc-panel-open .doc-panel-header {
   justify-content: center;
 }
 
+/* At the right end, where it is beside other tabs, also when it has none. */
+.doc-panel-tab--gear:only-child {
+  margin-left: auto;
+}
+
 /* Preferences panel */
 .doc-panel-content.prefs-tab {
   --prefs-font-body: clamp(11px, var(--fleet-font-secondary, 11px), 15px);
@@ -792,8 +797,7 @@ body.phone-mode .prefs-inline-btn { min-height: 32px; padding: 4px 10px; }
 
 /* iOS Safari page-zooms when focusing text controls below 16px, and the zoom
    stays after blur; it can push fixed recovery controls offscreen. The floor
-   holds on every page with a coarse pointer, including the index page, which
-   has no document panel to set phone-mode; phone-mode keeps it as well. A
+   holds on every page with a coarse pointer; phone-mode keeps it as well. A
    desktop pointer keeps its inputs' own sizes. */
 body.phone-mode input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
 body.phone-mode textarea,
@@ -2230,6 +2234,13 @@ html[data-theme="dark"] .doc-panel-open .notes-table-section td {
   margin-left: 4px;
 }
 
+/* A note's dot, folding it or folded: more of it to press for a finger. The
+   open note's reaches outward only, clear of the note's first line. */
+@media (pointer: coarse) {
+  .note-dot::after { content: ""; position: absolute; inset: -14px; }
+  .note-dot--open::after { inset: -20px 0 0 -20px; }
+}
+
 /* Tab bar scrollbar hidden */
 .math-note-tabbar::-webkit-scrollbar {
   display: none;
@@ -2512,6 +2523,10 @@ html[data-theme="dark"] .history-compare-btn.active {
   gap: 7px;
   padding: 2px 8px 6px;
 }
+
+/* The front page has Voice and Video in its Settings, among other rows. */
+.prefs-section > .toc-bottom-controls { padding: 0 0 6px; }
+.prefs-section > .toc-bottom-controls:empty { display: none; }
 
 .toc-bottom-controls .toc-diff-hint {
   margin: 0;

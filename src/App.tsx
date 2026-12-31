@@ -8,6 +8,9 @@ import { fetchDocumentManifest, loadDocumentByFormat } from './loaders/documentF
 import { clearDocumentStores } from './stores'
 import { initToken, fetchAuthLevel, canPublishRecording, isPresentPermissionKnown, subscribeCanPresent } from './authToken'
 import { listenToProjectEvents } from './projectEvents'
+import { LiveRoomController } from './livekit/LiveRoomController'
+import { setCallPlace } from './livekit/callConnection'
+import { getLiveSession } from './livekit/liveSession'
 import { attachAppRecordingEditor, isAppRecordingOn, recordsByDefault, setAppRecording } from './recording/recorder'
 import { openPendingRoutedDocument, setPendingRoutedDocument } from './routedProjectDocument'
 import { isClassroomSurface } from './classroom/classroomSurface'
@@ -26,6 +29,7 @@ import { projectPickerRows, duplicateProjectTitles } from '../shared/project-pic
 import { projectLinkHref } from '../shared/project-link.mjs'
 import { useIndexTags } from './IndexTags'
 import type { IndexTags } from './paperIndexModel'
+import { HistoryClockBar } from './HistoryClockBar'
 import { subscribeChatArrivals } from './fleet/chat-subscription.mjs'
 import { convertChatEvent } from './fleet/convert-chat-event.mjs'
 import { getHumanId, sendViewingContext, subscribe as subscribeFleet } from './fleet/fleet-data.mjs'
@@ -67,7 +71,9 @@ import {
   resolveMessageDeepLink,
   type MessageDeepLinkState,
 } from './fleet/StandaloneChatPanel'
+import { DocumentPanel, PhoneOverlay } from './DocumentPanel'
 import { PrefsTab } from './panels/PrefsTab'
+import { JoinVoiceVideoToggle } from './panels/TocTab'
 import { WorkspaceIdentitySettings } from './workspace/WorkspaceIdentitySettings'
 import { getPref, setPref, subscribePref } from './preferences'
 import {
@@ -83,6 +89,7 @@ import {
 import { getReadabilityProfile } from './readabilityProfile'
 import { fleetChatTargetForMode, type FleetChatDefaultMode } from './shapes/fleet-agent-filter-choices'
 import { resolveInitialChatAgent } from './initialChatAgent'
+import { chatDraftTargets } from './stores/composerDraftStore'
 // @ts-ignore — vanilla JS module
 // @ts-ignore — vanilla JS module
 // @ts-ignore — vanilla JS module
@@ -322,7 +329,7 @@ function openInitialConversationalAgentWhenNamed(editor: Editor | null) {
   initialConvAgentHandled = window.location.href
   const rawPres = params.get('chatPresentation')
   if (rawPres === 'conversational' || rawPres === 'working') {
-    setChatPresentationOverride({ agentId: chatAgent, presentation: rawPres as ChatPresentation })
+    setChatPresentationOverride({ surface: 'canvas', agentId: chatAgent, presentation: rawPres as ChatPresentation })
   }
   void (async () => {
     const [{ getHudEditor }, { createHudPanel }, { panelPreview }, { FLEET_TOOL_DIMS }, { createMiniChat }, { clientPointToPage }, { fleetFilterForPillDrop }] = await Promise.all([
@@ -432,6 +439,11 @@ function DocumentApp() {
   const loadingProject = state?.phase === 'loading' && state.roomId.startsWith('doc-')
     ? state.roomId.slice(4)
     : null
+  // The transcript says which project was open as each person spoke, from when
+  // they picked it: a long paper can be talked about before it has loaded.
+  const placeInCall = state?.phase === 'book' ? state.bookName : loadingProject ?? readerProject
+  const placeKnown = !!loadingProject || (!!state && state.phase !== 'loading')
+  useEffect(() => { if (placeKnown) setCallPlace(placeInCall) }, [placeKnown, placeInCall])
 
   useEffect(() => {
     if (!viewingIdentity.id || !loadingProject) return
@@ -522,6 +534,86 @@ function DocumentApp() {
       void recoveryController.probeNow('startup')
     }
 
+    const tryManifest = async (attempts = 4) => {
+      const entry = new URL(window.location.href)
+      const launcher = isReaderLaunch(entry) && !isClassroomSurface() && PAGES_FROM === 'store'
+      const last = launcher ? lastReaderProject() : null
+      setState({ phase: 'loading', message: 'Loading...', roomId: '' })
+      // Retry manifest fetch a few times — server may still be initializing projects
+      for (let i = 0; i < attempts && !cancelled; i++) {
+        let manifest: Record<string, DocConfig>
+        try {
+          manifest = await fetchManifest()
+        } catch (e) {
+          if (cancelled) return
+          const msg = (e as Error).message
+          setState({ phase: 'error', message: msg, errorType: msg.includes('Authentication') ? 'auth' : 'generic' })
+          return
+        }
+        if (cancelled) return
+        // Only resume a project the current manifest still lists. Keep
+        // credentials, shared links and camera coordinates out of the saved
+        // launch target. With no projects at all, the index opens empty.
+        const launch = manifestLaunch(Object.keys(manifest), last, i === attempts - 1)
+        if ('retry' in launch) {
+          await new Promise(r => setTimeout(r, 1000))
+          continue
+        }
+        if (launcher) entry.searchParams.delete('resume')
+        const name = 'open' in launch ? launch.open : null
+        if (name) {
+          entry.searchParams.set('project', name)
+          window.history.replaceState(window.history.state, '', entry)
+          const roomId = `doc-${name}`
+          setState({ phase: 'loading', message: `Loading ${name}...`, roomId })
+          loadDocument(name, roomId, undefined, true)
+        } else {
+          const rawMessage = entry.searchParams.get('message')
+          const [collectionsResult, archivedKeys, initialMessageLink] = await Promise.all([
+            fetchBookCollections().then(
+              data => ({ collections: data.collections, errors: data.errors, error: null as string | null }),
+              e => ({ collections: [] as BookCollection[], errors: [] as BookCollectionError[], error: e instanceof Error ? e.message : String(e) }),
+            ),
+            fetch(`${ASSET_BASE}/api/projects/archived`)
+              .then(r => r.ok ? r.json() : { projects: [] })
+              .then(data => (data.projects || []).map((p: ArchivedProject) => p.name))
+              .catch(() => [] as string[]),
+            rawMessage
+              ? resolveMessageDeepLink(rawMessage, ASSET_BASE, getHeldFleetAgents(), getHumanId())
+              : Promise.resolve(null),
+          ])
+          if (cancelled) return
+          if (launcher) window.history.replaceState(window.history.state, '', entry)
+          if (entry.pathname === '/' && !entry.search && !entry.hash && document.visibilityState === 'visible') {
+            rememberReaderProject(null)
+          }
+          setState({
+            phase: 'picker',
+            manifest,
+            initialBookCollections: collectionsResult.collections,
+            initialBookCollectionErrors: collectionsResult.errors,
+            initialBookCollectionsError: collectionsResult.error,
+            initialArchivedKeys: archivedKeys,
+            initialMessageLink,
+          })
+        }
+        return
+      }
+    }
+    // During a call the index opens in this page. A new page would take the
+    // microphone away for a moment, and Safari may ask for it again each time.
+    const openIndex = (event: Event) => {
+      if (!getLiveSession().intent) return
+      event.preventDefault()
+      loadGeneration++
+      loadAbort?.abort()
+      window.history.replaceState({}, '', import.meta.env.BASE_URL)
+      startupLoaderRef.current = () => { void tryManifest() }
+      void tryManifest()
+    }
+    window.addEventListener('tlda:open-index', openIndex)
+    const stop = () => { cancelled = true; window.removeEventListener('tlda:open-index', openIndex) }
+
     if (projectName && params.get('project')) {
       const startProject = () => {
         // A ?project= naming a renamed project's former name: the record the
@@ -542,7 +634,7 @@ function DocumentApp() {
       }
       startupLoaderRef.current = startProject
       startProject()
-      return () => { cancelled = true }
+      return stop
     } else if (projectName) {
       const startRoutedProject = () => {
         const roomId = `doc-${projectName}`
@@ -551,77 +643,11 @@ function DocumentApp() {
       }
       startupLoaderRef.current = startRoutedProject
       startRoutedProject()
-      return () => { cancelled = true }
+      return stop
     } else {
-      const tryManifest = async (attempts = 4) => {
-        const entry = new URL(window.location.href)
-        const launcher = isReaderLaunch(entry) && !isClassroomSurface() && PAGES_FROM === 'store'
-        const last = launcher ? lastReaderProject() : null
-        setState({ phase: 'loading', message: 'Loading...', roomId: '' })
-        // Retry manifest fetch a few times — server may still be initializing projects
-        for (let i = 0; i < attempts && !cancelled; i++) {
-          let manifest: Record<string, DocConfig>
-          try {
-            manifest = await fetchManifest()
-          } catch (e) {
-            if (cancelled) return
-            const msg = (e as Error).message
-            setState({ phase: 'error', message: msg, errorType: msg.includes('Authentication') ? 'auth' : 'generic' })
-            return
-          }
-          if (cancelled) return
-          // Only resume a project the current manifest still lists. Keep
-          // credentials, shared links and camera coordinates out of the saved
-          // launch target. With no projects at all, the index opens empty.
-          const launch = manifestLaunch(Object.keys(manifest), last, i === attempts - 1)
-          if ('retry' in launch) {
-            await new Promise(r => setTimeout(r, 1000))
-            continue
-          }
-          if (launcher) entry.searchParams.delete('resume')
-          const name = 'open' in launch ? launch.open : null
-          if (name) {
-            entry.searchParams.set('project', name)
-            window.history.replaceState(window.history.state, '', entry)
-            const roomId = `doc-${name}`
-            setState({ phase: 'loading', message: `Loading ${name}...`, roomId })
-            loadDocument(name, roomId, undefined, true)
-          } else {
-            const rawMessage = entry.searchParams.get('message')
-            const [collectionsResult, archivedKeys, initialMessageLink] = await Promise.all([
-              fetchBookCollections().then(
-                data => ({ collections: data.collections, errors: data.errors, error: null as string | null }),
-                e => ({ collections: [] as BookCollection[], errors: [] as BookCollectionError[], error: e instanceof Error ? e.message : String(e) }),
-              ),
-              fetch(`${ASSET_BASE}/api/projects/archived`)
-                .then(r => r.ok ? r.json() : { projects: [] })
-                .then(data => (data.projects || []).map((p: ArchivedProject) => p.name))
-                .catch(() => [] as string[]),
-              rawMessage
-                ? resolveMessageDeepLink(rawMessage, ASSET_BASE, getHeldFleetAgents(), getHumanId())
-                : Promise.resolve(null),
-            ])
-            if (cancelled) return
-            if (launcher) window.history.replaceState(window.history.state, '', entry)
-            if (entry.pathname === '/' && !entry.search && !entry.hash && document.visibilityState === 'visible') {
-              rememberReaderProject(null)
-            }
-            setState({
-              phase: 'picker',
-              manifest,
-              initialBookCollections: collectionsResult.collections,
-              initialBookCollectionErrors: collectionsResult.errors,
-              initialBookCollectionsError: collectionsResult.error,
-              initialArchivedKeys: archivedKeys,
-              initialMessageLink,
-            })
-          }
-          return
-        }
-      }
       startupLoaderRef.current = () => { void tryManifest() }
       void tryManifest()
-      return () => { cancelled = true }
+      return stop
     }
   }, [])
 
@@ -1214,6 +1240,9 @@ export function ProjectAgentCell({
   )
 }
 
+/** Whether Settings' search finds one of the front page's own rows. */
+const found = (query: string, words: string) => query.trim().toLowerCase().split(/\s+/).every(term => words.includes(term))
+
 function DocumentPicker({
   isDark,
   manifest,
@@ -1278,32 +1307,9 @@ function DocumentPicker({
       vv?.removeEventListener('resize', update)
     }
   }, [conversationalTrial])
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsQuery, setSettingsQuery] = useState('')
-  const settingsDrawerRef = useRef<HTMLDivElement>(null)
-  const settingsButtonRef = useRef<HTMLButtonElement>(null)
   // Whether the page itself is zoomed: see src/index-viewport-scale.ts.
   useEffect(() => watchViewportScale(window.visualViewport, (msg, reading) => log.metric('index-viewport', msg, reading)), [])
   useEffect(() => pickerRootRef.current ? guardDoubleTapZoom(pickerRootRef.current) : undefined, [])
-  useEffect(() => {
-    if (!settingsOpen) return
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null
-      if (!target) return
-      if (settingsDrawerRef.current?.contains(target)) return
-      if (settingsButtonRef.current?.contains(target)) return
-      setSettingsOpen(false)
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSettingsOpen(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true)
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  }, [settingsOpen])
   const [archived, setArchived] = useState<ArchivedProject[]>([])
   const [restoredKeys, setRestoredKeys] = useState<Set<string>>(new Set())
   const [restoredProjects, setRestoredProjects] = useState<Record<string, DocConfig>>({})
@@ -1739,9 +1745,13 @@ function DocumentPicker({
     },
     [initialChatAgentId, agentRows],
   )
+  // A message left half-written here in the last hour comes first: a phone
+  // reloads the page by itself, and somebody else may have written since.
+  const [draftTargets] = useState(() => chatDraftTargets('shape:standalone-chat:index', Date.now() - 60 * 60 * 1000))
   const initialChatFilter = useMemo(
-    () => (initialChatAgentName ? fleetChatTargetForMode(humanChatLabel, initialChatAgentName, chatDefaultMode).filter : [] as FleetChatFilter),
-    [initialChatAgentName, humanChatLabel, chatDefaultMode],
+    () => (draftTargets.length ? draftTargets : initialChatAgentName ? [initialChatAgentName] : [])
+      .flatMap(name => fleetChatTargetForMode(humanChatLabel, name, chatDefaultMode).filter) as FleetChatFilter,
+    [draftTargets, initialChatAgentName, humanChatLabel, chatDefaultMode],
   )
   const defaultIndexTrafficMode = useMemo(
     () => fleetChatTargetForMode(humanChatLabel, 'probe', chatDefaultMode).trafficMode,
@@ -2118,7 +2128,6 @@ function DocumentPicker({
               changelog={changelog}
               timeRange={timeRange}
               timeScale="log-age"
-              showPageLabels={false}
               className="project-index-spacetime"
               onSelect={(commit, page) => openHistoryPoint(key, commit, page)}
             />
@@ -2453,80 +2462,45 @@ function DocumentPicker({
       className={`PickerScreen${isDark ? ' tl-theme__dark' : ''}${conversationalActive ? ' PickerScreen--conversational' : ''}`}
       style={pickerStyle}
     >
-      <button
-        ref={settingsButtonRef}
-        type="button"
-        className={`index-settings-btn${settingsOpen ? ' is-open' : ''}`}
-        aria-label="Settings"
-        aria-expanded={settingsOpen}
-        title="Settings"
-        onClick={() => setSettingsOpen(open => !open)}
-      >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" aria-hidden="true">
-          <path d="M2.5 4.25H13.5M2.5 8H13.5M2.5 11.75H13.5" />
-          <circle cx="5.5" cy="4.25" r="1.4" fill="currentColor" stroke="none" />
-          <circle cx="10.5" cy="8" r="1.4" fill="currentColor" stroke="none" />
-          <circle cx="6.5" cy="11.75" r="1.4" fill="currentColor" stroke="none" />
-        </svg>
-      </button>
-      {settingsOpen && (
-        // The workspace's own settings panel, open: its surface, type and
-        // contrast come from the same `.doc-panel-open` rules, and PrefsTab's
-        // content (a `.doc-panel-content`) is at full strength only inside it.
-        <aside ref={settingsDrawerRef} className="doc-panel doc-panel-open index-settings-drawer" aria-label="Settings">
-          <div className="conv-settings-chat-section" role="region" aria-label="Index chat">
-            <div className="conv-settings-chat-row">
-              <span className="conv-settings-chat-label">Index chat</span>
-              <div className="conv-segmented" role="group" aria-label="Chat view">
-                <button
+      {/* The paper's own panel and button, with Settings and no document. */}
+      <DocumentPanel prefsTab={query => <PrefsTab
+        query={query}
+        identityContent={() => <WorkspaceIdentitySettings />}
+        showEmergencyDump={false}
+        first={<>
+          {found(query, 'voice video call camera') && <div className="toc-bottom-controls"><JoinVoiceVideoToggle /></div>}
+          {found(query, 'index chat view working conversational move to project') && <>
+          <div className="prefs-choice-row">
+            <span>Index chat</span>
+            <div className="prefs-segment-row" role="group" aria-label="Chat view">
+              {(['working', 'conversational'] as const).map(view => {
+                const active = conversationalActive === (view === 'conversational')
+                return <button
+                  key={view}
                   type="button"
-                  className={!conversationalActive ? 'is-active' : ''}
-                  aria-pressed={!conversationalActive}
-                  onClick={() => switchIndexChatPresentation('working')}
+                  className={`prefs-segment${active ? ' active' : ''}`}
+                  aria-pressed={active}
+                  onClick={() => switchIndexChatPresentation(view)}
                 >
-                  Working
+                  {view === 'working' ? 'Working' : 'Conversational'}
                 </button>
-                <button
-                  type="button"
-                  className={conversationalActive ? 'is-active' : ''}
-                  aria-pressed={conversationalActive}
-                  onClick={() => switchIndexChatPresentation('conversational')}
-                >
-                  Conversational
-                </button>
-              </div>
+              })}
             </div>
-            {conversationalActive && (
-              <div className="conv-settings-chat-actions">
-                <button
-                  type="button"
-                  className="conv-settings-action-btn"
-                  onClick={() => {
-                    setSettingsOpen(false)
-                    window.dispatchEvent(new CustomEvent('tlda:conv-open-move'))
-                  }}
-                >
-                  Move to project…
-                </button>
-              </div>
-            )}
           </div>
-          <div className="search-input-wrap">
-            <input
-              type="search"
-              className="search-input"
-              placeholder="Search settings..."
-              value={settingsQuery}
-              onChange={e => setSettingsQuery(e.target.value)}
-            />
-          </div>
-          <PrefsTab
-            query={settingsQuery}
-            identityContent={() => <WorkspaceIdentitySettings />}
-            showEmergencyDump={false}
-          />
-        </aside>
-      )}
+          {conversationalActive && <button
+            type="button"
+            className="prefs-inline-btn"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('toc-toggle', { detail: { open: false } }))
+              window.dispatchEvent(new CustomEvent('tlda:conv-open-move'))
+            }}
+          >
+            Move to project…
+          </button>}
+          </>}
+        </>}
+      />} />
+      <PhoneOverlay opens="Settings" />
       {conversationalActive ? (
         <>
           <section
@@ -2624,7 +2598,14 @@ function App() {
   // never mounted. Redeeming here makes a handoff link open the document as
   // instructor. With no `handoff` param this wrapper is inert -- `ready`
   // starts true and children render immediately.
-  return <ClassroomInstructorHandoff><DocumentApp /></ClassroomInstructorHandoff>
+  return (
+    <ClassroomInstructorHandoff>
+      <DocumentApp />
+      <HistoryClockBar />
+      {/* Beside the page and not in it, so a call outlives the project it began in. */}
+      <LiveRoomController />
+    </ClassroomInstructorHandoff>
+  )
 }
 
 export default App

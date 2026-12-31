@@ -93,6 +93,13 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // accepted so a server.yaml that still names it is not refused at start.
   'deferLiveRProjects',
   'classroomCourseUrl',
+  // This server runs on a frozen copy of past rows, and pages show them through
+  // a clock: `{ stretches: [{ from, to, speed }] }`, in order, with ISO times.
+  // `speed` is record time over playing time (absent = 1), and the clock jumps
+  // over the time between two stretches. `tour` is the guide's stops, in order:
+  // `{ at, page, down, paper, chats, traffic, card }` (src/historyTour.ts).
+  // `viewer` is the name a browser opens as when it has none. Absent = no clock.
+  'historyClock',
   'requireFleetAuthentication',
   // The project the index pins first and opens by default as the deployment's book.
   // Absent means this deployment names none, and no project is guessed to be one.
@@ -418,6 +425,34 @@ export function diskHealthConfig(value = {}) {
 
 export const isPasskeyDeployment = value => typeof value === 'string' && /^[a-z0-9-]{1,64}$/.test(value)
 
+function validateHistoryClock(value, label) {
+  const stretches = isRecord(value) ? value.stretches : null
+  if (!Array.isArray(stretches) || !stretches.length) throw new Error(`${label}: historyClock.stretches must be a nonempty list`)
+  let previous = -Infinity
+  stretches.forEach((stretch, index) => {
+    const from = Date.parse(stretch?.from)
+    const to = Date.parse(stretch?.to)
+    if (!(from >= previous && to > from)) {
+      throw new Error(`${label}: historyClock.stretches[${index}] must have from before to, at or after the end of the stretch before it; got ${JSON.stringify(stretch)}`)
+    }
+    if (stretch.speed !== undefined && !(Number.isFinite(stretch.speed) && stretch.speed > 0)) {
+      throw new Error(`${label}: historyClock.stretches[${index}].speed must be a positive number, got ${JSON.stringify(stretch.speed)}`)
+    }
+    previous = to
+  })
+  if (value.viewer !== undefined && (typeof value.viewer !== 'string' || !value.viewer.trim())) {
+    throw new Error(`${label}: historyClock.viewer must be a nonempty name`)
+  }
+  if (value.tour === undefined) return
+  if (!Array.isArray(value.tour)) throw new Error(`${label}: historyClock.tour must be a list of stops`)
+  previous = -Infinity
+  value.tour.forEach((stop, index) => {
+    const at = Date.parse(stop?.at)
+    if (!(at >= previous)) throw new Error(`${label}: historyClock.tour[${index}].at must be a time at or after the stop before it, got ${JSON.stringify(stop?.at)}`)
+    previous = at
+  })
+}
+
 export function validateServerConfigTopLevel(root, label = 'server config') {
   const config = validateTopLevelKeys(root, SERVER_CONFIG_TOP_LEVEL_KEYS, label)
   diskHealthConfig(config.diskHealth)
@@ -451,6 +486,7 @@ export function validateServerConfigTopLevel(root, label = 'server config') {
       throw new Error(`${label}: classroomCourseUrl must be an HTTPS URL without credentials, query or fragment`)
     }
   }
+  if (config.historyClock !== undefined) validateHistoryClock(config.historyClock, label)
   validateHostedEventsConfig(config.hostedEvents)
   validateCloudMachinesConfig(config.cloudMachines, label)
   if (config.classroomReaderUrls !== undefined) {

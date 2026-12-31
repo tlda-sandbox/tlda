@@ -67,7 +67,7 @@ export function IdentityPicker() {
           try { await login(targetName) }
           catch { await register(targetName) }
         } else {
-          await register(targetName, { persist: false })
+          await register(targetName, { persist: false, guest: true })
         }
         if (!cancelled) {
           setNotice(requestedName

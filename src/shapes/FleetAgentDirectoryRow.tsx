@@ -1,3 +1,5 @@
+// @ts-ignore — shared vanilla module
+import { hostedWorkerLine } from '../../shared/hosted-worker-line.mjs'
 import React, { useEffect, useRef, useState } from 'react'
 import { PrettyName } from './PrettyName'
 import { useFleetAgentHoverActions } from './FleetAgentHoverCard'
@@ -345,6 +347,7 @@ export function FleetAgentDirectoryRow({
     }
   }
   const isNativeChild = isNativeFleetSubagent(row.agent)
+  const worker = hostedWorkerLine(row.agent)
   const isChildRow = isChild || isNativeChild
   const hasChildren = childCount > 0
   const stateLabel = expanded ? 'details' : hasChildren && !childrenFolded ? 'subtree' : 'collapsed'
@@ -446,10 +449,16 @@ export function FleetAgentDirectoryRow({
           {row.ago}
           {row.agoStarred && <span className="fleet-agents-seen-star" aria-hidden="true">*</span>}
         </span>
-        <span className="fleet-agents-col-task" title={taskTitle}>
-          {row.dimmed && <span className="fleet-agents-health">{sleepingStatusName(row.agent)} </span>}
-          {row.activityHealth && <span className="fleet-agents-health">{row.activityHealth}</span>}
-          <span>{taskDesc ? taskDesc.substring(0, 50) : ''}</span>
+        <span className="fleet-agents-col-task" title={worker ? [worker.state, worker.job].filter(Boolean).join(': ') : taskTitle}>
+          {worker ? <>
+            <span className="fleet-agents-health">{worker.state} </span>
+            {worker.link && <a href={worker.link} target="_blank" rel="noopener noreferrer" onPointerDown={e => e.stopPropagation()}>open </a>}
+            <span>{worker.job}</span>
+          </> : <>
+            {row.dimmed && <span className="fleet-agents-health">{sleepingStatusName(row.agent)} </span>}
+            {row.activityHealth && <span className="fleet-agents-health">{row.activityHealth}</span>}
+            <span>{taskDesc ? taskDesc.substring(0, 50) : ''}</span>
+          </>}
         </span>
         <span
           className="fleet-agents-col-labels"
@@ -482,7 +491,9 @@ export function FleetAgentDirectoryRow({
               <button
                 className="fleet-agents-detail-hibernate"
                 style={{ color: row.color }}
-                onPointerDown={(e) => { e.stopPropagation(); e.preventDefault() }}
+                // Cancelled on the pointer, WebKit makes no click of a finger's tap.
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={requestHibernate}
                 disabled={hibernatePending}
                 aria-busy={hibernatePending}
