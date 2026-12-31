@@ -385,6 +385,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   }
 
   async function initializeRepository(item, reservation) {
+    const startedAt = performance.now()
     const runStartup = (fn, options = {}) => withStartupSlot(fn, {
       priority: reservation.interactive ? 'interactive' : 'background',
       onWaiter: promote => {
@@ -414,9 +415,11 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       }
       return fs.promises.realpath(commonDir)
     })
+    const identifiedAt = performance.now()
     return serializeRepository(repositoryStarts, repository, async () => {
       assertCurrentStart(item, reservation)
-      const runtime = await initialize(item, reservation)
+      const preparingAt = performance.now()
+      const runtime = await initialize(item, reservation, { startedAt, identifiedAt, preparingAt })
       runtime.repository = repository
       return runtime
     }, runStartup, {
@@ -837,8 +840,9 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     }
   }
 
-  async function initialize(item, reservation) {
+  async function initialize(item, reservation, { startedAt, identifiedAt, preparingAt }) {
     await ensureRepo(item)
+    const repositoryReadyAt = performance.now()
     assertCurrentStart(item, reservation)
     let runtime
     const sync = createProjectSync({
@@ -1117,7 +1121,9 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     }) : null
     // The filter must be populated locally before the watcher is advertised:
     // an installed watcher with an empty filter would silently drop edits.
+    const membershipStartedAt = performance.now()
     await refreshWatchedMembers()
+    const membersReadyAt = performance.now()
     let indexPath
     try {
       const resolved = await execFile('git', ['rev-parse', '--git-path', 'index'], { cwd: item.sourceDir, encoding: 'utf8', timeout: 10000 })
@@ -1189,6 +1195,18 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     // recovery sweep can use the same paths a settle does.
     runtime = { item, sync, cluster, watcher, indexWatcher, remoteBridge, remoteTimer: null, remotePollInFlight: false, refreshWatchedMembers, settleInFlight: false, headConflictTold: null, reportSyncRefusal, noticeSyncChanged, cancelBranchRefusal, startRemotePolling, recoverStartup }
     runtimes.set(item.project, runtime)
+    const readyAt = performance.now()
+    const durationMs = Math.round(readyAt - startedAt)
+    recordSourceTiming('source-watcher-ready', {
+      project: item.project, durationMs, interactive: reservation.interactive,
+      identifyRepositoryMs: Math.round(identifiedAt - startedAt),
+      preparationWaitMs: Math.round(preparingAt - identifiedAt),
+      configureRepositoryMs: Math.round(repositoryReadyAt - preparingAt),
+      initializeRuntimeMs: Math.round(membershipStartedAt - repositoryReadyAt),
+      watchedMembersMs: Math.round(membersReadyAt - membershipStartedAt),
+      installWatcherMs: Math.round(readyAt - membersReadyAt),
+      members: watchedMembers.size,
+    })
     // Explicit room transactions can use the local runtime without publishing
     // its retained tree first. Ordinary startup runs this only after every
     // eligible binding has completed local registration.

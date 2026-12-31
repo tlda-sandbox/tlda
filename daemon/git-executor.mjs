@@ -16,6 +16,7 @@ const CHILD_NICENESS = 10
 const childNiceness = () => Math.min(constants.priority.PRIORITY_LOW, getPriority() + CHILD_NICENESS)
 const ERROR_FIELDS = ['name', 'message', 'stack', 'code', 'errno', 'syscall', 'path', 'spawnargs', 'killed', 'signal', 'stdout', 'stderr', 'cmd']
 const ERROR_TYPES = { Error, TypeError, RangeError, SyntaxError }
+const GIT_COMMAND = /^(archive|cat-file|checkout|commit-tree|config|diff|diff-tree|fetch|log|ls-files|ls-tree|merge-base|push|read-tree|rev-parse|status|update-ref|write-tree)$/
 
 // Copy only the visible bytes, not a pooled Buffer's unrelated backing bytes.
 function encode(value) {
@@ -38,6 +39,7 @@ function decodeError(fields) {
 
 if (!isMainThread) {
   parentPort.on('message', async ({ id, file, args, options }) => {
+    const startedAt = performance.now()
     let reply
     try {
       const running = execFile(file, args, options)
@@ -50,13 +52,14 @@ if (!isMainThread) {
     } catch (error) {
       reply = { id, ok: false, error: encodeError(error) }
     }
-    parentPort.postMessage(reply)
+    parentPort.postMessage({ ...reply, startedAt, finishedAt: performance.now() })
   })
 }
 
 /** One daemon-owned execution boundary; Git/source decisions stay with callers. */
 export function createDaemonGitExecutor({
   createWorker = () => new Worker(new URL('./git-executor.mjs', import.meta.url), { execArgv: [] }),
+  onSlowCommand = null,
 } = {}) {
   let worker = null
   let workerThreadId = null
@@ -100,6 +103,20 @@ export function createDaemonGitExecutor({
           if (failure) return
           const request = pending.get(reply?.id)
           if (!request) { fail('returned an invalid reply'); return }
+          const receivedAt = performance.now()
+          if (onSlowCommand && receivedAt - request.sentAt >= 2000 && Number.isFinite(reply.finishedAt)) {
+            try {
+              onSlowCommand({
+                program: request.program,
+                command: request.command,
+                startWaitMs: Math.round(reply.startedAt - request.sentAt),
+                childMs: Math.round(reply.finishedAt - reply.startedAt),
+                replyWaitMs: Math.round(receivedAt - reply.finishedAt),
+                inFlight: pending.size,
+                ok: reply.ok === true,
+              })
+            } catch { /* Incoming Git replies must survive diagnostic failures. */ }
+          }
           try {
             if (reply.ok === true) request.finish(null, { stdout: decode(reply.stdout), stderr: decode(reply.stderr) })
             else if (reply.ok === false && reply.error) request.finish(decodeError(reply.error))
@@ -120,6 +137,9 @@ export function createDaemonGitExecutor({
       const id = ++nextId
       const request = {
         dispatched: false,
+        sentAt: performance.now(),
+        program: file === 'git' || file === 'tar' ? file : 'other',
+        command: file === 'git' && GIT_COMMAND.test(args?.[0]) ? args[0] : null,
         finish(error, result) {
           if (!pending.delete(id)) return
           if (pending.size === 0) target.unref()

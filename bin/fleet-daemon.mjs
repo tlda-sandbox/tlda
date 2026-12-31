@@ -52,6 +52,7 @@
  * Spec: scratch/fleet-daemon-spec.md (Phase 1).
  */
 
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { retiredRefusal } from '../daemon/retired-refusal.mjs'
 import { claudeAccountApplies, claudeLaneAccount, resolveMintClaudeCenter } from '../agent-launch/claude-center.mjs'
 import { mintLaneWarning } from '../agent-launch/paper-lane.mjs'
@@ -726,7 +727,9 @@ const museServeIngest = createMuseServeIngest({
 })
 
 // ---------- source watching ----------
-const daemonGitExecutor = createDaemonGitExecutor()
+const daemonGitExecutor = createDaemonGitExecutor({
+  onSlowCommand: detail => recordSourceTiming('source-command-latency', detail),
+})
 const droppedDocumentsNotice = createDroppedDocumentsNoticeGate({
   statePath: path.join(CONFIG_DIR, `dropped-documents-notified.${ACTIVE_ENV}.json`),
   log: message => log.warn(message),
@@ -3578,9 +3581,14 @@ const HEARTBEAT_INTERVAL_MS = 60_000
 let _heartbeatTimer = null
 function startHeartbeat() {
   if (_heartbeatTimer) return
+  const loopDelay = monitorEventLoopDelay({ resolution: 50 })
+  loopDelay.enable()
   _heartbeatTimer = setInterval(() => {
     const mem = process.memoryUsage()
-    log.info(`heartbeat pid=${process.pid} rss=${(mem.rss / 1e6).toFixed(1)}MB heap=${(mem.heapUsed / 1e6).toFixed(1)}MB uptime=${Math.round(process.uptime())}s`)
+    const maxDelayMs = Math.round(loopDelay.max / 1e6)
+    const p99DelayMs = Math.round(loopDelay.percentile(99) / 1e6)
+    loopDelay.reset()
+    log.info(`heartbeat pid=${process.pid} rss=${(mem.rss / 1e6).toFixed(1)}MB heap=${(mem.heapUsed / 1e6).toFixed(1)}MB uptime=${Math.round(process.uptime())}s loopMax=${maxDelayMs}ms loopP99=${p99DelayMs}ms`)
   }, HEARTBEAT_INTERVAL_MS).unref?.() || _heartbeatTimer
 }
 

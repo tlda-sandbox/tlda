@@ -34,6 +34,7 @@ import { formatActorTrailers, parseActorTrailers } from '../shared/revision-acto
 import { formatGuardedSourcePinTrailer, parseGuardedSourcePinTrailer } from '../shared/guarded-source-pin-trailers.mjs'
 import { atomicWrite } from '../shared/atomic-write.mjs'
 import { gitHttpInvocation, sourceOperationGitOptions } from '../shared/git-http-credentials.mjs'
+import { createSourceTimingLog } from '../shared/source-timing-log.mjs'
 
 const execFile = promisify(execFileCb)
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
@@ -183,6 +184,7 @@ export function createGitProjectSync({
   preserveAcceptedBuildTree = false,
 } = {}) {
   if (!sourceDir || !project || !daemonId || !bindingId) throw new Error('sourceDir, project, daemonId, and bindingId are required')
+  const recordSourceTiming = createSourceTimingLog(log)
   const projectPart = safeRefPart(project)
   const daemonPart = safeRefPart(daemonId)
   const branchPart = safeRefPart(branch)
@@ -936,7 +938,7 @@ export function createGitProjectSync({
     return (await git(['diff', '--name-only', '--diff-filter=U', '-z'])).stdout.split('\0').filter(Boolean)
   }
 
-  async function filteredProjectCommit(workingCommit, { acceptedParent = null, namesBuildTree = false, extraTrailers = null, buildTreeCommit = null, baseTreeCommit = null, sourceOperation = null, acceptedOverlayPaths = null, revisionActor = null, requireSourceCommit = false } = {}) {
+  async function filteredProjectCommit(workingCommit, { acceptedParent = null, namesBuildTree = false, extraTrailers = null, buildTreeCommit = null, baseTreeCommit = null, sourceOperation = null, acceptedOverlayPaths = null, revisionActor = null, requireSourceCommit = false, markPhase } = {}) {
     // A pinned overlay changes files within the accepted project. Reuse its
     // recorded roots so a dependency on disk cannot become a new document.
     const pinnedRoots = acceptedOverlayPaths
@@ -1052,6 +1054,7 @@ export function createGitProjectSync({
         ? paths.filter(file => isSourceFilePath(file, { format: 'html', mainFile: htmlRoots[0] }))
         : []
       const qmdClosureDeps = { deriveCourseBookSpec, qmdDeckRenderRoots, qmdChunkSourcedFiles }
+      markPhase?.('revision-dependencies')
       // SELECTIVE POPULATION (eligible roots only): the bulk archive above is
       // skipped, so populate the scratch tree demand-first. Every byte placed
       // here comes from the same immutable commit the bulk path extracts, so
@@ -1496,6 +1499,7 @@ export function createGitProjectSync({
         }
         return DOCUMENT_FILE.test(file) && !isLocalGuidancePath(file) && !revisionEntries.has(file)
       })
+      markPhase?.('revision-tree-write')
       const index = path.join(archiveDir, 'index')
       const env = { ...process.env, GIT_INDEX_FILE: index }
       await git(['read-tree', '--empty'], { env })
@@ -1729,6 +1733,7 @@ export function createGitProjectSync({
       const actorTree = namedBuildTree || tree
       let actorMembers = []
       let attribution = revisionActor
+      markPhase?.('revision-attribution')
       if (!attribution && typeof resolveActor === 'function') {
         try {
           const { stdout } = await git(['diff-tree', '-r', '--no-renames', '--name-only', '-z', parentBuildTree || parent || EMPTY_TREE, actorTree])
@@ -1739,6 +1744,7 @@ export function createGitProjectSync({
         }
       }
       const { body, consume } = await resolveAttribution(actorMembers, actorTree, attribution)
+      markPhase?.('revision-commit')
       const trailers = [body]
       if (buildTreeTrailer) trailers.push(buildTreeTrailer)
       if (sourceCommitTrailer) trailers.push(sourceCommitTrailer)
@@ -1785,6 +1791,7 @@ export function createGitProjectSync({
       const commit = (await git(args)).stdout.trim()
       return { commit, tree, buildTree: namedBuildTree, roots, members: [...members], consumeAttribution: consume, dropped, changed: true }
     } finally {
+      markPhase?.('revision-cleanup')
       await walks.close()
       await fs.promises.rm(archiveDir, { recursive: true, force: true })
     }
@@ -1974,18 +1981,21 @@ export function createGitProjectSync({
     return dropped.filter(file => changed.has(file))
   }
 
-  async function commitSettledTree({ sourceOperation = null, requireSourceCommit = false } = {}) {
+  async function commitSettledTree({ sourceOperation = null, requireSourceCommit = false, markPhase } = {}) {
     const conflicts = await unresolved()
     if (conflicts.length) return { ok: false, status: 'conflicted', conflicted: conflicts }
     // A merge the PERSON started is theirs to finish, and MERGE_HEAD is theirs too.
     if (await rev('MERGE_HEAD')) return { ok: false, status: 'merge-in-progress' }
+    markPhase?.('disk-closure')
     const diskMembers = (await diskSourceMembers()).captureFiles
+    markPhase?.('working-tree-capture')
     const untracked = diskMembers.length
       ? new Set((await git(['ls-files', '--others', '--exclude-standard', '-z'])).stdout.split('\0').filter(Boolean))
       : new Set()
     const settledState = await settledCommit({ extraAdd: diskMembers.filter(file => untracked.has(file)) })
     if (!settledState) return { ok: false, status: 'empty-checkout' }
     const { commit: settled, members, previousHead, indexPath, previousIndex } = settledState
+    markPhase?.('accepted-base')
     let buildTreeCommit = null
     let acceptedParent = null
     if (preserveAcceptedBuildTree) {
@@ -2059,7 +2069,9 @@ export function createGitProjectSync({
     // `build-worker.mjs`'s scope read. A full-tree revision would version `_extensions` and
     // the library, and would make one library edit trigger rebuilds across every book root,
     // which the spec forbids by name.
-    const filtered = await filteredProjectCommit(settled, { namesBuildTree: true, buildTreeCommit, acceptedParent, sourceOperation, requireSourceCommit })
+    markPhase?.('revision-tree-read')
+    const filtered = await filteredProjectCommit(settled, { namesBuildTree: true, buildTreeCommit, acceptedParent, sourceOperation, requireSourceCommit, markPhase })
+    markPhase?.('local-ref-and-index')
     // The branch CAS also needs Git's index lock through index publication.
     // Otherwise a merge can start after the CAS and lose its staged result to
     // our later reset. Compare the captured index after taking the lock so a
@@ -2399,11 +2411,20 @@ export function createGitProjectSync({
     return `${project} is not syncing because this checkout is on ${head || 'a detached HEAD'} rather than its work branch ${shortBranch}. Run \`git checkout ${shortBranch}\` to sync.`
   }
 
-  async function settle({ explicitOperation = 'unknown' } = {}) {
+  async function settle({ explicitOperation = 'unknown' } = {}, queuedAt = performance.now()) {
     const cycle = ++settleCycle
     const settleT0 = Date.now()
+    const startedAt = performance.now()
+    let phaseStartedAt = startedAt
+    let phase = 'branch'
+    const phaseMs = {}
+    const markPhase = next => {
+      const now = performance.now()
+      phaseMs[phase] = Math.round(now - phaseStartedAt)
+      phaseStartedAt = now
+      phase = next
+    }
     const outcome = (status, revision = null) => log.info?.(`${project}: settle cycle ${cycle} (${explicitOperation}) outcome=${status} revision=${revision ? revision.slice(0, 12) : '-'} in ${Date.now() - settleT0}ms`)
-    await adoptWorkBranch()
     // With a daemon-managed branch checked out, it commits and pushes. Otherwise
     // it does not.
     //
@@ -2420,14 +2441,26 @@ export function createGitProjectSync({
     // by ensureRepo with nobody standing in it, so there is no author to commit
     // under and nothing to be dirty against. Gating it would stop the browser
     // source editor's path outright, which is the opposite of the repair.
-    const branchStatus = await workBranchStatus()
-    if (!branchStatus.ok) { outcome(`branch:${branchStatus.status || 'refused'}`); return branchStatus }
-    const previousProposal = await rev(localRef)
-    const settledTree = await commitSettledTree({ sourceOperation: explicitOperation })
-    if (!settledTree.ok) { outcome(`commit:${settledTree.status || 'failed'}`); return settledTree }
-    // A settle runs on every save and at every daemon start; it says only the
-    // drops its own edit touched. An explicit submit (`submit`) says them all.
-    const committed = { ...settledTree, dropped: await droppedByThisEdit(settledTree.dropped, previousProposal, settledTree.settled) }
+    let previousProposal, committed
+    try {
+      await adoptWorkBranch()
+      const branchStatus = await workBranchStatus()
+      if (!branchStatus.ok) { outcome(`branch:${branchStatus.status || 'refused'}`); return branchStatus }
+      previousProposal = await rev(localRef)
+      markPhase('conflicts')
+      const settledTree = await commitSettledTree({ sourceOperation: explicitOperation, markPhase })
+      if (!settledTree.ok) { outcome(`commit:${settledTree.status || 'failed'}`); return settledTree }
+      // A settle says only the dropped files its own edit touched.
+      markPhase('dropped-files')
+      committed = { ...settledTree, dropped: await droppedByThisEdit(settledTree.dropped, previousProposal, settledTree.settled) }
+    } finally {
+      markPhase(null)
+      const durationMs = Math.round(phaseStartedAt - startedAt)
+      const checkoutWaitMs = Math.round(startedAt - queuedAt)
+      if (durationMs + checkoutWaitMs >= 1000) recordSourceTiming('source-local-settle', {
+        project, cycle, operation: explicitOperation, checkoutWaitMs, durationMs, phaseMs, revision: committed?.revision ?? null,
+      })
+    }
     outcome(`committed members=${committed.members?.length ?? '-'} dropped=${committed.dropped?.length ?? 0} prevProposal=${previousProposal ? previousProposal.slice(0, 12) : '-'}`, committed.revision)
     // Revision-level submit idempotency: one save submits once. This runs
     // inside the serialized chain, so a recovery settle queued behind a watch
@@ -4050,7 +4083,10 @@ export function createGitProjectSync({
     // The checkout's one serialization, for git work the sync does not do itself:
     // a remote poll's fetch, pull and merge run between settles, never beside one.
     withCheckout: operation => serialized(operation),
-    editClusterSettled: options => serialized(() => settle(options)),
+    editClusterSettled: options => {
+      const queuedAt = performance.now()
+      return serialized(() => settle(options, queuedAt))
+    },
     workBranchStatus,
     standOnWorkBranch: options => serialized(() => standOnWorkBranch(options)),
     submitCurrent: options => serialized(() => submitCurrent(options)),
