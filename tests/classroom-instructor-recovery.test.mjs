@@ -76,6 +76,26 @@ test('instructor-recovery over a presented bearer rotates the token and mints a 
   }
 })
 
+test('a class with nothing to mark on yet still signs its instructor in, to the class itself', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tlda-classroom-recovery-first-day-'))
+  const store = new ClassroomStore(path.join(dir, 'classroom.db'))
+  store.upsertCourse({ id: 'garden', title: 'Gardening', preferredName: 'Fern' })
+  store.registerInstructor({ courseId: 'garden', displayName: 'Fern', universityLogin: 'fern', token: 'fern' })
+  store.upsertAssignment({ id: 'beds', courseId: 'garden', title: 'Beds', dueAt: '2027-01-21T23:59:00-05:00' })
+  const { server, base } = await serve(store)
+  try {
+    const answer = await post(`${base}/courses/garden/instructor-recovery`, {}, 'bearer')
+    assert.equal(answer.status, 201)
+    const link = new URL((await answer.json()).handoffUrl)
+    assert.equal(link.searchParams.get('course'), 'garden')
+    assert.ok(link.searchParams.get('handoff'))
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+    store.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('recovery names ambiguous marking destinations before rotating identity, and CLI assignment selects one', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tlda-classroom-recovery-choice-'))
   const store = new ClassroomStore(path.join(dir, 'classroom.db'))
@@ -83,9 +103,6 @@ test('recovery names ambiguous marking destinations before rotating identity, an
   store.registerInstructor({ courseId: 'qtm285', displayName: 'Skip', universityLogin: 'skip', token: 'old-secret' })
   const { server, base } = await serve(store)
   try {
-    const none = await post(`${base}/courses/qtm285/instructor-recovery`, {}, 'bearer')
-    assert.equal(none.status, 400)
-    assert.match((await none.json()).error, /0 assignments with a solution book destination/)
     store.upsertAssignment({ id: 'hw0', courseId: 'qtm285', title: 'Unbuilt', dueAt: '2026-09-01T20:00:00Z' })
     for (const id of ['hw1', 'hw2']) store.upsertAssignment({ id, courseId: 'qtm285', title: id, dueAt: '2026-10-01T20:00:00Z', solutionsDocKey: `${id}-solutions`, bookPageFile: `homework/${id}.html` })
     const ambiguous = await post(`${base}/courses/qtm285/instructor-recovery`, {}, 'bearer')

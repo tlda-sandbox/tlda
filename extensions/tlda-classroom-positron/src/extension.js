@@ -8,13 +8,13 @@ const { attachPdf } = require('./attach-pdf')
 const { answerBaseline } = require('./answer-baseline')
 const images = require('./images')
 const visualModeCss = require('./visual-mode-css')
-const { ClassroomUploadError, classroomSubmissionMetadata } = require('./classroom-upload')
-const { connect, forgetSignIn, installConnect, savedSignIn } = require('./connect')
+const { classroomSubmissionMetadata, homeworkHeader } = require('./classroom-upload')
+const { installConnect, lastServer, savedSignIn } = require('./connect')
 const { homeworkFiles } = require('./homework-files')
 const { findQuarto, rEnvironment } = require('./find-tools')
 const { build, buildAsItIs, explainFailure } = require('./build-homework')
-const { handIn, askWhetherHandedIn } = require('./hand-in')
-const { inRightClass, offerRightClass } = require('./right-class')
+const { offerWaiting, sendKept } = require('./submit-command')
+const { waitingHandIns } = require('./waiting-hand-in')
 const { returnToClassroom } = require('./return-to-classroom')
 const { syncHomework } = require('./sync-command')
 
@@ -149,61 +149,26 @@ async function zipForSubmission() {
 // Hand in without leaving the editor. The ZIP command stays: it is the way to
 // hand in when the network is the thing that is broken, and it is what a
 // student who has already been told "upload this" is looking for.
-async function submitHomework() {
-  let metadata = null
+async function submitHomework(context, waiting) {
   try {
     const file = await activeQmd()
     if (!file) return
-    metadata = classroomSubmissionMetadata(fs.readFileSync(file, 'utf8'))
-    if (!metadata) {
-      await vscode.window.showErrorMessage('This .qmd does not say which classroom server and assignment it belongs to. Download the assignment again from the class book, and use "Zip for submission" if you need to hand in now.')
+    const pressedAt = new Date().toISOString()
+    const header = homeworkHeader(fs.readFileSync(file, 'utf8'))
+    // A header that is broken or missing is ours to sort out, not the student's:
+    // the class server takes the work and the instructor says where it belongs.
+    const server = header.server || lastServer(context) || vscode.workspace.getConfiguration('tldaClassroom').get('server')
+    if (!server) {
+      await vscode.window.showErrorMessage('Not handed in. This file doesn’t say which class it belongs to. Download the homework again from the class website, or use "Zip for submission" and send that to your instructor.')
       return
     }
-
-    const classroomToken = await connect(metadata)
-    if (!classroomToken) return
-    if (!await inRightClass({ ...metadata, classroomToken })) return
-
     const prepared = await prepareArchive('Submit anyway', file)
     if (!prepared) return
-
-    const handing = { ...metadata, classroomToken }
-    let result = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `Submitting ${metadata.assignmentId}…` },
-      progress => handIn({ ...handing, archiveBytes: prepared.bytes, pagePath: prepared.pagePath,
-        onDoubt: () => progress.report({ message: 'No answer yet. Asking the class server whether it arrived.' }) }),
-    )
-    while (result.state === 'unknown') {
-      const again = await vscode.window.showWarningMessage('It isn’t certain yet whether your homework was handed in.', {
-        modal: true,
-        detail: `The class server stopped answering. Your work is safe in ${prepared.file}. Check again in a minute, or submit again later: handing in twice does no harm.`,
-      }, 'Check again')
-      if (again !== 'Check again') return
-      const held = await askWhetherHandedIn({ ...handing, sha256: result.sha256 })
-      if (held) result = { state: 'handed-in', submittedAt: held.submittedAt }
-      else if (held === false) result = { ...result, state: 'not-handed-in' }
-    }
-    if (result.state === 'not-handed-in') {
-      await vscode.window.showErrorMessage('Not handed in.', {
-        modal: true,
-        detail: result.problem
-          ? `The class server had a problem: ${result.problem} Your work is safe in ${prepared.file}. Submit again in a few minutes.`
-          : `The class server couldn’t be reached. Your work is safe in ${prepared.file}. Check your internet connection, then submit again.`,
-      })
-      return
-    }
-    const left = prepared.notSent.length ? ` Not sent, because your homework doesn’t show ${prepared.notSent.length === 1 ? 'it' : 'them'}: ${prepared.notSent.join(', ')}.` : ''
-    await vscode.window.showInformationMessage(`Handed in ${metadata.assignmentId} at ${new Date(result.submittedAt).toLocaleString()}.${left}`)
+    const work = { server, assignmentId: header.assignmentId || 'unnamed', file, pressedAt, pagePath: prepared.pagePath, notSent: prepared.notSent, archiveBytes: prepared.bytes, source: prepared.source }
+    waiting.keep(work)
+    await sendKept(work, waiting)
   } catch (error) {
-    // A token that the server refuses is a token worth forgetting, or the
-    // student is stuck retrying with the bad one and has no way to clear it.
-    if (error instanceof ClassroomUploadError && error.status === 401) {
-      if (metadata) await forgetSignIn(metadata.server)
-      await vscode.window.showErrorMessage('Not handed in. Your sign-in has ended. Submit again to connect.')
-      return
-    }
-    if (error instanceof ClassroomUploadError && error.otherClass) return offerRightClass(error.otherClass)
-    await vscode.window.showErrorMessage(`Not handed in. ${error instanceof ClassroomUploadError ? error.message : explainFailure(error)}`)
+    await vscode.window.showErrorMessage(`Not handed in. ${explainFailure(error)}`)
   }
 }
 
@@ -223,13 +188,15 @@ function activate(context) {
   }
   // Photos land beside the document, so they travel with the archive.
   images.register(context)
-  installConnect(context)
+  const waiting = waitingHandIns(path.join(context.globalStorageUri.fsPath, 'waiting'))
+  installConnect(context, () => offerWaiting(waiting))
+  void offerWaiting(waiting)
   context.subscriptions.push(
     vscode.commands.registerCommand('tldaClassroom.checkSubmission', checkSubmission),
     vscode.commands.registerCommand('tldaClassroom.attachPdf', attachPdf),
     vscode.commands.registerCommand('tldaClassroom.zipForSubmission', zipForSubmission),
     vscode.commands.registerCommand('tldaClassroom.sync', () => syncHomework(activeQmd)),
-    vscode.commands.registerCommand('tldaClassroom.submit', () => submitHomework()),
+    vscode.commands.registerCommand('tldaClassroom.submit', () => submitHomework(context, waiting)),
     vscode.commands.registerCommand('tldaClassroom.returnToClassroom', async () => {
       try {
         const file = await activeQmd()

@@ -8,14 +8,23 @@ const { request } = require('./classroom-upload')
 const secretKey = server => `tldaClassroom.studentToken:${server}`
 const waiting = new Map()
 let secrets = null
+let memory = null
+let onConnected = () => {}
 
-/** Keep sign-ins where `context` keeps them, and listen for the website's answer. */
-function installConnect(context) {
+/**
+ * Keep sign-ins where `context` keeps them, and listen for the website's
+ * answer. `connected` runs when the website connects this editor by itself.
+ */
+function installConnect(context, connected = () => {}) {
   secrets = context.secrets
+  memory = context.globalState
+  onConnected = connected
   context.subscriptions.push(vscode.window.registerUriHandler({ handleUri: receiveCode }))
 }
 
 const savedSignIn = server => secrets.get(secretKey(server))
+/** The class server this editor was last connected to, for a homework that doesn't name one. */
+const lastServer = context => context.globalState?.get('tldaClassroom.lastServer')
 const forgetSignIn = server => secrets.delete(secretKey(server))
 
 /** Trade a code for this editor's own sign-in, and keep it. */
@@ -26,6 +35,7 @@ async function redeem({ server, code, verifier }) {
   const result = await response.json().catch(() => null)
   if (!response.ok || !result?.enrollmentToken) throw new Error(result?.error || `The class server did not accept this code (${response.status}).`)
   await secrets.store(secretKey(server), result.enrollmentToken)
+  await memory?.update('tldaClassroom.lastServer', server)
   void vscode.window.showInformationMessage(`Connected to ${result.course.title} as ${result.student.displayName}. You can hand in homework from here.`)
   return result.enrollmentToken
 }
@@ -45,6 +55,7 @@ async function receiveCode(uri) {
     const server = new URL(params.get('server') || '')
     if (server.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(server.hostname)) throw new Error('That class link is not valid.')
     await redeem({ server: server.origin, code })
+    void onConnected()
   } catch (error) { await vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)) }
 }
 
@@ -77,4 +88,4 @@ async function connect({ server, assignmentId }) {
   }
 }
 
-module.exports = { connect, forgetSignIn, installConnect, receiveCode, savedSignIn }
+module.exports = { connect, forgetSignIn, installConnect, lastServer, receiveCode, savedSignIn }

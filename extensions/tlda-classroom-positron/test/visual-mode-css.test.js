@@ -51,7 +51,7 @@ test('a stylesheet that cannot be patched is reported once, not on every activat
   const missing = path.join(os.tmpdir(), 'tlda-classroom-no-quarto-here')
   const vscode = mockVscode({ extensions: { getExtension: () => ({ extensionPath: missing }) } })
   const stored = new Map()
-  const context = { subscriptions: [], globalState: { get: key => stored.get(key), update: async (key, value) => { stored.set(key, value) } } }
+  const context = { subscriptions: [], globalStorageUri: { fsPath: '/nonexistent' }, globalState: { get: key => stored.get(key), update: async (key, value) => { stored.set(key, value) } } }
   const { loaded: [extension], restore } = withVscode(vscode, ['extension'])
   t.after(restore)
   extension.activate(context)

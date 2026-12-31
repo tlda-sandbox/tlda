@@ -5,6 +5,7 @@ import { strToU8, unzipSync } from 'fflate'
 import { studentOverlayRoomOwner } from '../../shared/classroom-rooms.mjs'
 import { roomAccessFor } from './room-access.mjs'
 import { resolvePublishedAssetPath } from './site-lib-asset.mjs'
+import { readHandIn } from './classroom-submission.mjs'
 import { solutionsVariantFileFor } from './classroom-solution-variant.mjs'
 
 const RECORDING_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -15,8 +16,7 @@ export async function submittedPageIdentities({ store, principal, contentRef, pr
   const received = store.submissionArtifact(contentRef)
   if (received) {
     const entryPath = submissionFiles.entryPath(received.archiveFile, received.pagePath)
-    const archive = await submissionFiles.read(contentRef, received.archiveFile)
-    const bytes = unzipSync(new Uint8Array(archive), { filter: entry => entry.name === entryPath })[entryPath]
+    const bytes = await submissionFiles.entry(contentRef, received.archiveFile, entryPath)
     if (!bytes) throw new Error('The received entry page is absent from its stored ZIP.')
     return [{ documentKey: contentRef, file: received.pagePath, resolvedFile: received.pagePath,
       pageSha256: sha256(bytes), build: null, title: received.title || '' }]
@@ -60,6 +60,12 @@ async function sourceFiles(dir, base = dir) {
     else found.push({ path: relative(base, path), bytes: new Uint8Array(await readFile(path)) })
   }
   return found
+}
+
+/** A received ZIP's files, or the ZIP itself when it can't be opened or would write outside its folder. */
+function handedInFiles(archive) {
+  if (readHandIn(archive).unreadable) return [{ path: 'as-handed-in.zip', bytes: archive }]
+  return Object.entries(unzipSync(archive)).filter(([name]) => !name.endsWith('/')).map(([path, bytes]) => ({ path, bytes }))
 }
 
 function recordedShapes(meta) {
@@ -131,8 +137,7 @@ export async function buildClassroomExport({ store, principal, course, students,
       try {
         const received = store.submissionArtifact(submission.contentRef)
         const submittedFiles = received
-          ? Object.entries(unzipSync(new Uint8Array(await submissionFiles.read(submission.contentRef, received.archiveFile)))).filter(([name]) => !name.endsWith('/'))
-            .map(([path, bytes]) => ({ path, bytes }))
+          ? handedInFiles(new Uint8Array(await submissionFiles.read(submission.contentRef, received.archiveFile)))
           : await sourceFiles(sourceDir(submission.contentRef))
         for (const file of submittedFiles) {
           await put(`${root}/${file.path}`, file.bytes)

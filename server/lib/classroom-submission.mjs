@@ -193,6 +193,57 @@ export function inspectBuiltSubmissionArchive(bytes, { pagePath = null } = {}) {
   return { ok: true, errors: [], entries, files, pagePath: page, qmdPath, answerIds, title, buildFailed }
 }
 
+export const TEXT_PAGE = 'as-handed-in.html'
+const escapeHtml = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/**
+ * A page for work handed in without one: the document's own text, each answer
+ * in its box, so that a grader can read and mark it like any other.
+ */
+export function handedInTextPage(entries) {
+  const names = Object.keys(entries).filter(name => !JUNK.test(name) && !name.endsWith('/') && !isUnsafeEntry(name))
+  const documents = names.filter(name => /\.(qmd|rmd|md|txt|r|ipynb)$/i.test(name))
+  // The homework itself, where there is one, and not the shared code beside it.
+  const main = documents.filter(name => new RegExp(ANSWER_ID.source).test(strFromU8(entries[name])))
+  const out = []
+  let box = false
+  for (const name of main.length ? main : documents) {
+    out.push(`<h2>${escapeHtml(name)}</h2><pre>`)
+    for (const line of strFromU8(entries[name]).split(/\r?\n/)) {
+      const open = !box && line.match(new RegExp(`^${ANSWER_ID.source}`))
+      if (open) { out.push(`</pre><div id="${open[1]}" class="callout callout-answer"><pre>`); box = true }
+      else if (box && /^:::+\s*$/.test(line)) { out.push('</pre></div><pre>'); box = false }
+      else out.push(escapeHtml(line))
+    }
+    out.push(box ? '</pre></div>' : '</pre>')
+    box = false
+  }
+  const pictures = names.filter(name => /\.(png|jpe?g|gif|webp|svg)$/i.test(name))
+    .map(name => `<figure><img src="${name.split('/').map(encodeURIComponent).join('/')}" alt=""><figcaption>${escapeHtml(name)}</figcaption></figure>`)
+  return `<!doctype html><html><head><meta charset="utf-8"><title>As handed in</title><style>body{font:16px/1.5 system-ui,sans-serif;margin:2em}pre{white-space:pre-wrap}img{max-width:100%}</style></head><body>
+<p role="note"><strong>This was handed in without a built page.</strong> This is its own text${pictures.length ? ', with its pictures below' : ''}.</p>
+${out.join('\n')}
+${pictures.join('\n')}
+<p>Files: ${names.map(escapeHtml).join(', ') || 'none'}</p></body></html>`
+}
+
+/**
+ * What a hand-in is, whatever its state: never a refusal. `unreadable` says in
+ * words why its bytes could not be opened, and is null when they could.
+ */
+export function readHandIn(bytes, { pagePath = null } = {}) {
+  const built = inspectBuiltSubmissionArchive(bytes, { pagePath })
+  if (built.ok) return { ...built, unreadable: null }
+  let entries
+  try { entries = unzipSync(new Uint8Array(bytes)) }
+  catch (error) { return { unreadable: `The file isn’t a ZIP that opens (${error.message}).` } }
+  if (Object.keys(entries).some(isUnsafeEntry)) return { unreadable: 'The ZIP has a file in it that would be written outside its own folder, so it wasn’t opened.' }
+  if (!Object.keys(entries).some(name => !JUNK.test(name) && !name.endsWith('/'))) return { unreadable: 'The ZIP is empty.' }
+  const page = handedInTextPage(entries)
+  const answerIds = [...new Set([...page.matchAll(/<div id="(ans-[A-Za-z0-9_-]+)"/g)].map(match => match[1]))]
+  return { unreadable: null, entries, pagePath: TEXT_PAGE, qmdPath: null, answerIds, title: null, buildFailed: true }
+}
+
 /**
  * The document with code removed, for asking what it *refers to*.
  *

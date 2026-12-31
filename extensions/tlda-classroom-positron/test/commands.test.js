@@ -11,7 +11,7 @@ test('every command and button the plugin shows does something', () => {
   const original = Module._load
   Module._load = function (request, ...rest) { return request === 'vscode' ? vscode : original.call(this, request, ...rest) }
   try {
-    require('../src/extension').activate({ subscriptions: [], secrets: {}, globalState: { get: () => true, update() {} } })
+    require('../src/extension').activate({ subscriptions: [], secrets: {}, globalStorageUri: { fsPath: '/nonexistent' }, globalState: { get: () => true, update() {} } })
   } finally { Module._load = original }
   const shown = [...contributes.commands, ...contributes.menus['editor/title']].map(({ command }) => command)
   assert.ok(shown.includes('tldaClassroom.sync'))

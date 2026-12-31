@@ -1,0 +1,128 @@
+// Pressing Submit always counts: a homework whose header is broken still goes
+// in, and one submitted before signing in goes in once somebody has, as them
+// only if they say so.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createRequire } from 'node:module'
+import { zipSync, strToU8 } from 'fflate'
+import { createClassroomBackend } from '../server/classroom-app.mjs'
+
+process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
+const require = createRequire(import.meta.url)
+const { mockVscode, withVscode } = require('../extensions/tlda-classroom-positron/test/vscode-mock.js')
+const { homeworkHeader } = require('../extensions/tlda-classroom-positron/src/classroom-upload.js')
+const SERVER = 'tlda-classroom-server: "https://class.example"', NAME = 'tlda-classroom-assignment: "beds"'
+
+test('what is left of a broken header is still read', () => {
+  const whole = { server: 'https://class.example', assignmentId: 'beds' }
+  for (const [what, text, expected] of [
+    ['whole', `---\n${SERVER}\n${NAME}\n---\nx`, whole],
+    ['Windows line ends', `---\r\n${SERVER}\r\n${NAME}\r\n---\r\nx`, whole],
+    ['no closing line', `---\n${SERVER}\n${NAME}\n\n# Beds`, whole],
+    ['no opening line', `${SERVER}\n${NAME}\n---\n# Beds`, whole],
+    ['text or a hidden mark above it', `\uFEFFmy homework\n---\n${SERVER}\n${NAME}\n---`, whole],
+    ['another line that is not YAML', `---\ntitle: "Beds: part "one"\n\t${SERVER}\n${NAME}\n---`, whole],
+    ['a server that is no address', `---\ntlda-classroom-server: class\n${NAME}\n---`, { server: null, assignmentId: 'beds' }],
+    ['no header', '# Beds\n', { server: null, assignmentId: null }],
+  ]) assert.deepEqual(homeworkHeader(text), expected, what)
+})
+
+async function editor(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waiting-'))
+  const backend = createClassroomBackend({ database: path.join(dir, 'c.db'), filesRoot: dir, roomsRoot: dir, clientLogFile: path.join(dir, 'log') })
+  await new Promise(resolve => backend.server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => { await backend.close(); fs.rmSync(dir, { recursive: true, force: true }) })
+  const { store } = backend, server = `http://127.0.0.1:${backend.server.address().port}`
+  store.upsertCourse({ id: 'garden', title: 'Gardening', preferredName: 'Fern' })
+  for (const name of ['Ada', 'Bo']) store.registerStudent({ courseId: 'garden', preferredName: name, universityLogin: name.toLowerCase(), enrollmentToken: name })
+  store.upsertAssignment({ id: 'beds', courseId: 'garden', title: 'Beds', dueAt: '2999-01-21T23:59:00-05:00' })
+  const kept = new Map(), asked = [], answers = []
+  const say = async (message, options, ...buttons) => {
+    asked.push(`${message} ${options?.detail || ''}`)
+    const answer = answers.shift()
+    assert.ok(answer === undefined || buttons.includes(answer), `${message} offers ${buttons}, not ${answer}`)
+    return answer
+  }
+  const vscode = mockVscode({ window: { showWarningMessage: say, showInputBox: async () => undefined, withProgress: (_options, work) => work({ report() {} }) },
+    env: { uriScheme: 'vscode', openExternal: async () => true }, Uri: { parse: value => value } })
+  vscode.CancellationTokenSource = class { cancel() {} }
+  const { loaded: [commands, connect, storage], restore } = withVscode(vscode, ['submit-command.js', 'connect.js', 'waiting-hand-in.js'])
+  t.after(restore)
+  const key = `tldaClassroom.studentToken:${server}`
+  connect.installConnect({ subscriptions: [], secrets: { get: async name => kept.get(name), store: async (name, value) => { kept.set(name, value) }, delete: async name => { kept.delete(name) } } })
+  const file = path.join(dir, 'beds.qmd')
+  const work = text => {
+    fs.writeFileSync(file, text)
+    return { server, assignmentId: 'beds', file, pressedAt: new Date(Date.now() - 20 * 60_000).toISOString(), pagePath: 'beds.html', notSent: [], source: text,
+      archiveBytes: Buffer.from(zipSync({ 'beds.html': strToU8(`<div id="ans-beds">${text}</div>`) })) }
+  }
+  return { store, vscode, commands, waiting: storage.waitingHandIns(path.join(dir, 'waiting')), work, file, asked, answers, signIn: name => name ? kept.set(key, name) : kept.delete(key) }
+}
+
+test('submitted before connecting: it says so, survives a restart, and goes in afterwards with both times', async t => {
+  const { store, vscode, commands, waiting, work, asked, answers, signIn } = await editor(t)
+  const first = work('Six.'), second = work('Seven.')
+  waiting.keep(first)
+  waiting.keep(second)
+  await commands.sendKept(second, waiting)
+  assert.match(asked[0], /^Not handed in yet\. It’ll go in when you connect/)
+  await commands.offerWaiting(waiting)
+  assert.equal(asked.length, 1, 'nobody is signed in, so nobody is asked')
+  assert.equal(waiting.all().length, 1, 'only the newer one is kept')
+
+  signIn('Ada')
+  answers.push('Hand it in')
+  await commands.offerWaiting(waiting)
+  assert.match(asked[1], /^Hand in the homework you submitted on .*, as Ada\?/)
+  const held = store.getSubmission('beds', 'garden:ada')
+  assert.equal(held.handIns[0].pressedAt, second.pressedAt)
+  assert.ok(Date.parse(held.submittedAt) > Date.parse(second.pressedAt))
+  assert.match(vscode.calls.info[0], /^Handed in beds at .*, as Ada\.$/)
+  assert.deepEqual(waiting.all(), [])
+})
+
+test('on a shared computer it is not sent as somebody else, and a file changed since is said to be', async t => {
+  const { store, commands, waiting, work, file, asked, answers, signIn } = await editor(t)
+  waiting.keep(work('Ada’s work.'))
+  fs.writeFileSync(file, 'Changed.')
+  signIn('Bo')
+  await commands.offerWaiting(waiting)
+  assert.match(asked[0], /as Bo\? .*You’ve changed that file since/)
+  assert.equal(store.getSubmission('beds', 'garden:bo'), null)
+  assert.equal(waiting.all().length, 1, 'closing the question decides nothing')
+  answers.push('Forget it')
+  await commands.offerWaiting(waiting)
+  assert.deepEqual(waiting.all(), [])
+})
+
+test('a sign-in that has ended is asked for again, and the work waits for it', async t => {
+  const { store, commands, waiting, work, asked, signIn } = await editor(t)
+  const mine = work('Seven.')
+  waiting.keep(mine)
+  signIn('a sign-in that ended')
+  await commands.sendKept(mine, waiting)
+  assert.match(asked[0], /^Not handed in yet/)
+  assert.equal(waiting.all().length, 1)
+  signIn('Ada')
+  await commands.sendKept(mine, waiting)
+  assert.ok(store.getSubmission('beds', 'garden:ada'))
+})
+
+test('homework for another class, or under an old name, goes in when the student says so', async t => {
+  const { store, commands, waiting, work, asked, answers, signIn } = await editor(t)
+  store.upsertCourse({ id: 'pond', title: 'Ponds', preferredName: 'Fern' })
+  store.upsertAssignment({ id: 'reeds', courseId: 'pond', title: 'Reeds', dueAt: '2999-01-21T23:59:00-05:00' })
+  signIn('Ada')
+  for (const [assignmentId, question] of [['reeds', /homework is for Ponds/], ['week1', /old copy/], ['unnamed', null]]) {
+    const odd = { ...work(assignmentId), assignmentId }
+    waiting.keep(odd)
+    if (question) answers.push('Submit anyway')
+    await commands.sendKept(odd, waiting)
+    if (question) assert.match(asked.pop(), question)
+  }
+  assert.deepEqual(asked, [], 'a file with no name asks nothing')
+  assert.deepEqual(store.needsSorting('garden').map(row => row.assignmentId), ['reeds', 'week1', 'unnamed'])
+})

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { classroomApi, type CourseStatus } from './api'
-import { ExportArchiveButton } from './ExportArchiveButton'
+import { classroomApi, type CourseStatus, type WaitingHandIn } from './api'
+import { ExportArchiveButton, downloadPrivate } from './ExportArchiveButton'
 
 /** A link that signs one student back in, for somebody who has lost every device that was. */
 export function SignInLink({ courseId, studentId, name }: { courseId: string; studentId: string; name: string }) {
@@ -19,6 +19,36 @@ export function SignInLink({ courseId, studentId, name }: { courseId: string; st
     }}>Copy sign-in link</button>
     {error && <small role="alert" className="classroomError">{error}</small>}
   </>
+}
+
+const when = (time: string) => new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+
+/** One hand-in that something was odd about: what, the file, and where it belongs. */
+function Waiting({ courseId, status, row, onChange }: { courseId: string; status: CourseStatus; row: WaitingHandIn; onChange: () => void }) {
+  const [assignmentId, setAssignmentId] = useState(status.assignments.some(item => item.id === row.assignmentId) ? row.assignmentId : '')
+  const [studentId, setStudentId] = useState(row.likelyStudentId || '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const act = (work: Promise<unknown>) => {
+    setBusy(true); setError('')
+    void work.catch(failure => setError((failure as Error).message)).finally(() => setBusy(false))
+  }
+  return <tr>
+    <th>{row.displayName}{row.universityLogin && <small> {row.universityLogin}</small>}</th>
+    <td>{when(row.submittedAt)}{row.pressedAt && <small> Pressed Submit {when(row.pressedAt)}, by their computer’s clock</small>}</td>
+    <td>{row.problem}</td>
+    <td><button type="button" disabled={busy} onClick={() => act(downloadPrivate(`/courses/${encodeURIComponent(courseId)}/hand-ins/${row.archiveFile}`, `${row.displayName}.zip`))}>Download</button></td>
+    <td>
+      <select aria-label={`Homework for ${row.displayName}’s hand-in`} value={assignmentId} onChange={event => setAssignmentId(event.target.value)}>
+        <option value="">Which homework?</option>{status.assignments.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+      </select>
+      <select aria-label={`Student for ${row.displayName}’s hand-in`} value={studentId} onChange={event => setStudentId(event.target.value)}>
+        <option value="">Which student?</option>{status.rows.map(student => <option key={student.id} value={student.id}>{student.displayName}</option>)}
+      </select>
+      <button type="button" disabled={busy || !assignmentId || !studentId} onClick={() => act(classroomApi.placeHandIn(courseId, row.archiveFile, { assignmentId, studentId }).then(onChange))}>Put it there</button>
+      {error && <small role="alert" className="classroomError">{error}</small>}
+    </td>
+  </tr>
 }
 
 /** Under the table of hand-ins: who is expected and hasn't joined, the class list, and everything as files. */
@@ -40,6 +70,10 @@ export function ClassroomRoster({ courseId, status, onChange }: { courseId: stri
     }).catch(failure => setNotice((failure as Error).message)).finally(() => setBusy(false))
   }
   return <>
+    {(status.needsSorting?.length ?? 0) > 0 && <>
+      <h2>These need sorting</h2>
+      <table><tbody>{status.needsSorting!.map(row => <Waiting key={row.archiveFile} courseId={courseId} status={status} row={row} onChange={onChange} />)}</tbody></table>
+    </>}
     {(status.notJoined?.length ?? 0) > 0 && <p>Hasn’t joined: {status.notJoined!.map(person => person.name).join(', ')}</p>}
     <details onToggle={event => { if (event.currentTarget.open) open() }}>
       <summary>Class list</summary>

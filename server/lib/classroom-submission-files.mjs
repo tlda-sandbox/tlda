@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { strToU8, unzipSync } from 'fflate'
+import { TEXT_PAGE, handedInTextPage } from './classroom-submission.mjs'
 
 const ARCHIVE_FILE = /^[a-f0-9-]{36}\.zip$/
 
@@ -17,6 +19,14 @@ export function createClassroomSubmissionFiles(directoryFor) {
     return join(directoryFor(contentRef), 'received', file)
   }
   return {
+    /** One file out of a received ZIP, or null; the text page is made here for work that came without a page. */
+    async entry(contentRef, file, entryPath) {
+      const bytes = new Uint8Array(await fs.readFile(archivePath(contentRef, file)))
+      if (entryPath !== TEXT_PAGE) return unzipSync(bytes, { filter: entry => entry.name === entryPath })[entryPath] ?? null
+      let entries = {}
+      try { entries = unzipSync(bytes) } catch { /* Nothing in it can be read: the page says it has no files. */ }
+      return entries[TEXT_PAGE] ?? strToU8(handedInTextPage(entries))
+    },
     async save(contentRef, bytes) {
       const file = `${randomUUID()}.zip`
       const path = archivePath(contentRef, file)
