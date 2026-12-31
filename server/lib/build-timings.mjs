@@ -97,7 +97,7 @@ export function assembleBuildTimings({
   })
 }
 
-export function buildCardMetadata(event, { cardWarnings = event?.warnings || [], figureFindings = [] } = {}) {
+export function buildCardMetadata(event, { cardWarnings = event?.warnings || [], figureFindings = [], documents = [] } = {}) {
   const {
     name: docName,
     hash,
@@ -114,6 +114,7 @@ export function buildCardMetadata(event, { cardWarnings = event?.warnings || [],
     lastBuildSuccess,
     buildFiles,
     timings,
+    unresolved = [],
   } = event || {}
   return {
     type: 'build_result',
@@ -130,6 +131,10 @@ export function buildCardMetadata(event, { cardWarnings = event?.warnings || [],
     lastMirrorSuccess: lastMirrorSuccess || null,
     lastBuildSuccess: lastBuildSuccess || null,
     buildFiles: buildFiles || null,
+    // For agents reading the card as text (chat-card-markdown.mjs); not `warnings`,
+    // which decides who the card goes to.
+    unresolved,
+    documents,
     timings: normalizeBuildTimings(timings),
   }
 }

@@ -119,9 +119,9 @@ test('a build inbox row carries findings and diagnostics stored in card metadata
 
   assert.match(resolved.line, /Lint findings:\n- Slide 4: unintended wrap/)
   assert.match(resolved.line, /Warnings:\n- A referenced image is missing/)
-  assert.match(resolved.line, /Updated slide 4\./)
-  assert.match(resolved.line, /From 1 source file:\n- decks\/copied-deck\.qmd/)
-  assert.match(resolved.line, /Build abc1234 — copied-deck/)
+  assert.match(resolved.line, /Build `abc1234` — copied-deck/)
+  // Not news to the agent that saved it, and most of the message on a paper.
+  assert.doesNotMatch(resolved.line, /source file|Updated slide 4/)
 })
 
 test('a failed build inbox row preserves the observed failure and error', async () => {

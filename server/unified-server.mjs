@@ -4230,7 +4230,6 @@ onGlobalEvent(async (event) => {
       }
     }
     const cardText = figureFindings.length ? `${text}\n\n${figureFindings.map(finding => finding.text).join('\n\n')}` : text
-    const metadata = buildCardMetadata(event, { cardWarnings, figureFindings })
 
     // Address the card to the agent whose edit triggered this build (resolved by
     // the daemon at proposal time) plus any monitor subscribers. With no saver,
@@ -4241,6 +4240,9 @@ onGlobalEvent(async (event) => {
     // to subscribers only (build-card-recipients.mjs).
     const cardProject = await readProject(docName).catch(() => null)
     const paper = !!cardProject && sourceFormat(cardProject) === 'tex'
+    const documents = paper && Array.isArray(cardProject.targets)
+      ? cardProject.targets.map(target => ({ name: target.texBase, pages: target.pages })) : []
+    const metadata = buildCardMetadata(event, { cardWarnings, figureFindings, documents })
     const subs = buildCardRecipients({
       subscribers: await Promise.all((await tldaFeedback.deliverySubscribers(docName)).map(id => fleetStore.findAgent(id))),
       diagnostic: !!(buildFailed || mirrorFailed || katexError || errors.length || cardWarnings.length || lintFindings.length || figureFindings.length),

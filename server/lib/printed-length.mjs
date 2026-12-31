@@ -42,7 +42,7 @@ export function parsePrintGeometry(log) {
 function plainTitle(text) {
   let title = text.replace(/\\label\s*\{[^{}]*\}/g, '')
   for (let at; (at = title.indexOf('\\texorpdfstring')) >= 0;) {
-    const printed = readTexArgument(title, at + 16, '{', '}')
+    const printed = readTexArgument(title, at + 15, '{', '}')
     const bookmark = printed && readTexArgument(title, printed.end, '{', '}')
     if (!bookmark) break
     title = title.slice(0, at) + printed.text + title.slice(bookmark.end)
@@ -128,7 +128,7 @@ export function measurePrintedLength({ synctexPath, log, srcDir, mainFile, pages
   const second = left + columnWidth + columnSep
   // A paper in two columns can set its appendix in one, so each page is asked.
   const twoColumns = printed.map(records => columnWidth < 0.6 * width
-    && new Set((records ?? []).filter(r => Math.abs(r.x - second) < 1).map(r => Math.round(r.y))).size > 5)
+    && new Set((records ?? []).filter(r => r.type === '(' && Math.abs(r.x - second) < 0.1).map(r => Math.round(r.y))).size > 1)
   const down = y => Math.min(1, Math.max(0, (y - top) / height))
   const place = record => {
     const column = twoColumns[record.page - 1] && record.x > second - columnSep ? 1 : 0

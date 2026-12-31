@@ -1,5 +1,6 @@
 // Shared document readers. Local and hosted MCPs use the same selection,
 // capture drivers and artifact identity; transports own admission and delivery.
+import { printedOutlineMarkdown } from '../../shared/printed-outline.mjs';
 import { captureFailureMessage } from './capture-failure.mjs';
 import { paperItemMarkdownLink } from '../../shared/paper-item-link.mjs';
 import { projectVersionMarkdownLink } from '../../shared/project-link.mjs';
@@ -96,6 +97,23 @@ const VERSION_REBUILT_AFTER_MS = 5_000;
  * `slots` holders at once, the rest waiting. The headless runner takes one
  * this way, which caps the browsers on the box.
  */
+const PRINTED_TIMEOUT_MS = 10 * 60_000;
+// An outline is answered in the call itself, and clients drop a call after a minute.
+const PRINTED_OUTLINE_WAIT_MS = 45_000;
+const MAX_PRINTED_PAGES = 12;
+
+/** "1-3,5" as [1, 2, 3, 5]; null when it is not that, or names too many. */
+export function parsePageSelection(selection) {
+  const pages = new Set();
+  for (const part of String(selection).split(',')) {
+    const match = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(part);
+    const from = Number(match?.[1]), to = Number(match?.[2] ?? match?.[1]);
+    if (!match || from < 1 || to < from || to - from >= MAX_PRINTED_PAGES) return null;
+    for (let page = from; page <= to; page++) pages.add(page);
+  }
+  return pages.size <= MAX_PRINTED_PAGES ? [...pages] : null;
+}
+
 export async function withDeckCaptureLock(lockDir, fn, { key = 'all', owner = null, waitMs = DECK_CAPTURE_LOCK_WAIT_MS, slots = 0 } = {}) {
   if (slots > 0) return withAnyCaptureSlot(lockDir, fn, { key, owner, waitMs, slots });
   const prev = inProcessDeckCaptureChains.get(key) || Promise.resolve();
@@ -1238,6 +1256,7 @@ function viewUploadCache(recordPath, artifactId) {
   async function runView(args) {
     const project = args?.project;
     if (!project) return { content: [{ type: 'text', text: 'view: `project` is required.' }], isError: true };
+    if (args.pages !== undefined) return runPrintedPages(args);
     const deckStyle = ['range', 'title', 'slideId', 'fragments', 'resolution'].some(k => args?.[k] !== undefined);
     const chapterStyle = args?.lines !== undefined || args?.heading !== undefined;
     if (deckStyle && args?.state !== undefined) {
@@ -1247,7 +1266,7 @@ function viewUploadCache(recordPath, artifactId) {
       return { content: [{ type: 'text', text: 'view: pass either deck selectors (range/title/slideId, optional fragments/resolution) or a chapter selection (lines/heading), not both.' }], isError: true };
     }
     if (!deckStyle && !chapterStyle) {
-      return { content: [{ type: 'text', text: 'view: select what to view — decks: exactly one of range, title or slideId (optional fragments, resolution); chapters and other served HTML documents: exactly one of lines ("120" or "120-186") or heading (exact heading text).' }], isError: true };
+      return { content: [{ type: 'text', text: 'view: select what to view — decks: exactly one of range, title or slideId (optional fragments, resolution); papers: pages ("3" or "1-3") for the printed pages, or outline: true for how long each section prints; chapters and other served HTML documents: exactly one of lines ("120" or "120-186") or heading (exact heading text).' }], isError: true };
     }
     let info;
     const metadataRequestId = correlateMetadataRequests && deckStyle ? randomUUID() : null;
@@ -1476,6 +1495,43 @@ function viewUploadCache(recordPath, artifactId) {
   }
 
 
+  // A paper is measured on its printed pages (server/lib/printed-length.mjs).
+  // The first ask after a save compiles the PDF, so it can take minutes.
+  const isTexPaper = info => Array.isArray(info?.targets) && info.targets.length > 0 && !(info.pageInfo?.length);
+  const printedPath = (project, suffix, file) => `/api/projects/${encodeURIComponent(project)}/printed${suffix}`
+    + (file ? `?target=${encodeURIComponent(String(file).replace(/^\.\//, ''))}` : '');
+
+  async function runPrintedOutline(project, args) {
+    try {
+      const report = await serverFetch(printedPath(project, '', args?.file), { timeoutMs: PRINTED_OUTLINE_WAIT_MS });
+      return { content: [{ type: 'text', text: printedOutlineMarkdown(report) }] };
+    } catch (e) {
+      if (/^Request timed out/.test(e.message)) {
+        return { content: [{ type: 'text', text: `view: tlda is still compiling the PDF of ${project} after ${PRINTED_OUTLINE_WAIT_MS / 1000} s. The compile keeps going; the same call again returns its length.` }] };
+      }
+      return { content: [{ type: 'text', text: `view: ${project} has no printed length to report: ${e.message}` }], isError: true };
+    }
+  }
+
+  async function runPrintedPages(args) {
+    const { project } = args;
+    const wanted = parsePageSelection(args.pages);
+    if (!wanted) return { content: [{ type: 'text', text: `view: pages must name up to ${MAX_PRINTED_PAGES} pages, like "3" or "1-3,5"; got ${JSON.stringify(args.pages)}.` }], isError: true };
+    try {
+      const report = await serverFetch(printedPath(project, '', args.file), { timeoutMs: PRINTED_TIMEOUT_MS });
+      const content = [];
+      for (const page of wanted) {
+        const response = await serverFetch(printedPath(project, `/${page}.png`, report.target), { raw: true, timeoutMs: PRINTED_TIMEOUT_MS });
+        if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `printed page ${page}: HTTP ${response.status}`);
+        content.push({ type: 'text', text: `Printed page ${page} of ${report.printed?.pages ?? '?'}: ${project} (${report.target})` });
+        content.push({ type: 'image', data: Buffer.from(await response.arrayBuffer()).toString('base64'), mimeType: 'image/png' });
+      }
+      return { content, provenance: { project, target: report.target, sourceRevision: report.sourceRevision, pdf: report.pdf, exportedAt: report.exportedAt } };
+    } catch (e) {
+      return { content: [{ type: 'text', text: `view: ${e.message}` }], isError: true };
+    }
+  }
+
   async function runDeckOutline(args) {
     const project = args?.project;
     if (!project) return { content: [{ type: 'text', text: 'view: `project` is required.' }], isError: true };
@@ -1492,6 +1548,12 @@ function viewUploadCache(recordPath, artifactId) {
       info = await serverFetch(`/api/projects/${encodeURIComponent(project)}?include=page-info`);
     } catch (e) {
       return { content: [{ type: 'text', text: projectMetadataFailure('deck', project, e) }], isError: true };
+    }
+
+    if (isTexPaper(info)) return runPrintedOutline(project, args);
+    const webPages = (info?.pageInfo || []).filter(page => page?.file?.endsWith('.html') && page.variant !== 'slides' && !Array.isArray(page.slides));
+    if (webPages.length && webPages.length === info.pageInfo.length) {
+      return { content: [{ type: 'text', text: `view: ${project} has no slides deck page; it is a web page (${webPages.map(page => page.file).join(', ')}). tlda does not print those, so it has no page count or printed length. Pass heading or lines to see a section.` }], isError: true };
     }
 
     let entry;

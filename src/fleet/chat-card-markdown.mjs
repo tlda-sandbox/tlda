@@ -35,6 +35,53 @@ const messageOf = (entry) => {
   return String(entry.message ?? entry.text ?? JSON.stringify(entry))
 }
 
+const placeOf = (entry) => {
+  // TeX names the file by its place in the build's own temporary copy.
+  const file = String(entry?.file ?? '').replace(/^\/.*?\/source\//, '')
+  const place = [file, entry?.line].filter(part => part != null && part !== '').join(':')
+  return !place ? '' : file ? `${place}: ` : `line ${place}: `
+}
+
+// What an agent reads in inbox() and thread(): one line when nothing is wrong,
+// and otherwise what is wrong and where.
+function buildResultBrief(metadata) {
+  const {
+    name, hash, lintFindings = [], mirrorFailed, buildFailed, buildCancelled, katexError,
+    runtimeError, runtimeErrorKind, errors = [], warnings = [],
+    lastBuildSuccess, lastMirrorSuccess, unresolved, documents = [],
+  } = metadata
+
+  const failure = buildFailed || mirrorFailed || katexError || runtimeError
+  const pages = documents.map(doc => `[${doc.name}](/docs/${encodeURIComponent(name)}/${encodeURIComponent(doc.name)}.pdf) ${doc.pages}`)
+
+  // Nothing wrong is said in words, or the reader goes and asks. The source list
+  // and the per-section line counts are left out: they were most of the card.
+  let title = `Build \`${hash}\` — ${name}`
+  if (buildCancelled) title = `Build cancelled — ${name}`
+  else if (buildFailed) title = `Build failed — ${name}`
+  else if (katexError) title = `Math failed to render — ${name}`
+  else if (runtimeError) title = `${runtimeErrorKind === 'capability' ? 'Document capability failed' : 'Runtime error'} — ${name}`
+  // Cards from before `unresolved` was recorded cannot claim there were none.
+  const clean = !failure && !buildCancelled && !errors.length && !warnings.length && Array.isArray(unresolved) && !unresolved.length
+  const lines = [[`**🔨 ${title}**`, clean ? 'no errors' : '', failure || buildCancelled ? '' : pages.length ? `pages in the reader: ${pages.join(', ')}` : ''].filter(Boolean).join(' · ')]
+
+  if (failure) lines.push('', failure)
+  if (buildFailed) lines.push('', buildFailureRetentionText(lastBuildSuccess))
+  if (errors.length) lines.push('', 'Errors:', ...errors.map(e => bullet(placeOf(e) + messageOf(e))))
+  if (unresolved?.length) {
+    const more = unresolved.length - 10
+    lines.push('', `Unresolved, printed as question marks: ${unresolved.slice(0, 10).join(', ')}${more > 0 ? ` and ${more} more` : ''}`)
+  }
+  if (warnings.length) lines.push('', 'Warnings:', ...warnings.map(w => bullet(placeOf(w) + messageOf(w))))
+  if (lintFindings.length) lines.push('', 'Lint findings:', ...lintFindings.map(f => bullet(messageOf(f))))
+  // `lastBuildSuccess` reaches the retention sentence above only when the build
+  // itself failed; on a mirror, math or runtime failure it is said here.
+  if (failure && lastBuildSuccess && !buildFailed) lines.push('', `Last successful build: ${lastBuildSuccess}`)
+  if (mirrorFailed && lastMirrorSuccess) lines.push('', `Last mirror success: ${lastMirrorSuccess}`)
+
+  return lines.join('\n')
+}
+
 function buildResultMarkdown(metadata) {
   const {
     name, hash, summary, lintFindings = [], mirrorFailed, buildFailed, buildCancelled, katexError,
@@ -132,13 +179,13 @@ function planApprovalMarkdown(metadata, { fromLabel }) {
  * time, and resolving it here would reach for the present roster and print
  * today's names onto old rows.
  */
-export function chatCardMarkdown(event, metadata, { fromLabel = '', recipientLabels = [] } = {}) {
+export function chatCardMarkdown(event, metadata, { fromLabel = '', recipientLabels = [], brief = false } = {}) {
   const meta = metadata || {}
   const type = event?.type || ''
 
   let markdown = null
   if (meta.type === 'build_result') {
-    markdown = buildResultMarkdown(meta)
+    markdown = brief ? buildResultBrief(meta) : buildResultMarkdown(meta)
   } else if (type === 'plan_approval' || event?._evType === 'plan_approval') {
     markdown = planApprovalMarkdown(meta, { fromLabel: fromLabel || event?.from || 'an agent' })
   } else if (type === 'kill-session') {
@@ -150,5 +197,11 @@ export function chatCardMarkdown(event, metadata, { fromLabel = '', recipientLab
   if (markdown == null) return null
 
   const text = String(event?.text ?? '').trim()
-  return { markdown, textIsRedundant: !text || text === markdown }
+  // The server words a build's text as the card's title, or its failure under
+  // one. Any other text says something the card does not, and is kept.
+  const failure = meta.buildFailed || meta.mirrorFailed || meta.katexError
+  const repeatsTitle = brief && meta.type === 'build_result'
+    && (text === `Build ${meta.hash} — ${meta.name}` || text === `Build cancelled — ${meta.name}`
+      || (!!failure && text.includes(`— ${meta.name}`) && text.endsWith(`: ${failure}`)))
+  return { markdown, textIsRedundant: !text || text === markdown || repeatsTitle }
 }
