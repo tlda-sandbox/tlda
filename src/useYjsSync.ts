@@ -141,13 +141,21 @@ export type LinkedBeside = { hash: string; timestamp: number; calledAs?: string;
 export type CameraLinkSignal = { x: number; y: number; z: number; beside?: LinkedBeside | null; viewerId: string; timestamp: number }
 const cameraLinkHandle = bus.register<CameraLinkSignal>({
   key: 'signal:camera-link',
+  bySender: true,
   accept: (s) => s.viewerId !== localViewerId,
 })
 export const onCameraLink = cameraLinkHandle.on
 
-// Somebody has just linked. Whoever has an old version open answers with their camera.
+/** What somebody has beside the paper, or that it is nothing, without moving anybody's view. */
+export type BesideSignal = { beside: LinkedBeside | null; viewerId: string; timestamp: number }
+export const onBeside = bus.register<BesideSignal>({ key: 'signal:beside', bySender: true, accept: s => s.viewerId !== localViewerId }).on
+/** Whether it was sent. */
+export const broadcastBeside = (beside: LinkedBeside | null) => writeSignal('signal:beside', { beside, viewerId: localViewerId })
+
+// Somebody has just linked, or is back. Everybody tells what they have open.
 export const onAskedWhatIsBeside = bus.register<{ viewerId: string; timestamp: number }>({
   key: 'signal:camera-link-asked',
+  bySender: true,
   accept: s => s.viewerId !== localViewerId,
 }).on
 export function askWhatIsBeside() { writeSignal('signal:camera-link-asked', { viewerId: localViewerId }) }
@@ -274,11 +282,11 @@ export const onAgentHeartbeat = agentHeartbeatHandle.on
 
 
 /**
- * Write a signal via HTTP POST. Timestamp is added automatically.
+ * Write a signal via HTTP POST. Timestamp is added automatically. Answers whether it was sent.
  * Also caches locally and dispatches to the signal bus so own UI reacts.
  */
-export function writeSignal(key: string, payload: Record<string, unknown>): void {
-  if (!activeProjectName) return
+export async function writeSignal(key: string, payload: Record<string, unknown>): Promise<boolean> {
+  if (!activeProjectName) return false
   const data = { ...payload, timestamp: Date.now() }
   // Cache locally
   signalCache.set(key, data)
@@ -290,11 +298,17 @@ export function writeSignal(key: string, payload: Record<string, unknown>): void
   const isCrossOrigin = activeServerUrl && typeof window !== 'undefined'
     && new URL(activeServerUrl).origin !== window.location.origin
   const signalUrl = isCrossOrigin ? signalPath : `${activeServerUrl}${signalPath}`
-  fetch(signalUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ key, ...data }),
-  }).catch(e => console.warn('[yjs] signal post failed:', e.message))
+  try {
+    const { ok } = await fetch(signalUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, ...data }),
+    })
+    return ok
+  } catch (e) {
+    console.warn('[yjs] signal post failed:', (e as Error).message)
+    return false
+  }
 }
 
 /** Read a signal from the local cache. Returns null if not found. */

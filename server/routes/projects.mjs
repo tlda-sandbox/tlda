@@ -53,6 +53,7 @@ import {
   serializeProjectStoreOperation,
 } from '../lib/project-store.mjs'
 import { deriveBookCollections, hasRetainedBookPage } from '../lib/book-collections.mjs'
+import { WRITE_WAIT_MS } from '../lib/source-room-daemon.mjs'
 import { deleteProjectAndBuildSubmissions, serializedPublication, withBuildAdmissionsHeld, rerunFailedRevision, rebuildMissingArtifacts, reconcileStrandedLifecycles, acceptedRevisionBuildStatus, isRevisionQueued, killBuild, revisionAcceptedAt, runningBuildOf, runningBuildsOf, activeBuildRevisionsOf, builtSavesOf } from '../lib/build-dispatch.mjs'
 import { DEFAULT_ONLINE_PRUNE_EXPIRE, pruneSourceGitRefsAndScheduleRepack } from '../lib/source-git-maintenance.mjs'
 import { historicalRenderInput, listVersions, shadowRepoDir } from '../lib/shadow-repo.mjs'
@@ -3365,12 +3366,12 @@ async function readOutlineSource(req, name, file) {
   }
 }
 
-async function submitOpenedFile(req, name, path, content, expectedRevision, editedBy, restoredProse = null) {
+async function submitOpenedFile(req, name, path, content, expectedRevision, editedBy, restoredProse = null, waitMs = undefined) {
   const daemon = req.app?.locals?.sourceRoomDaemon
   if (!daemon?.submitFiles) throw Object.assign(new Error('source-room Git submission is not configured'), { status: 503 })
   return daemon.submitFiles(name, {
     files: [{ path, content, encoding: 'utf8' }], expectedRevision, ...(editedBy && { editedBy }),
-  }, { restoredProse })
+  }, { restoredProse, ...(waitMs !== undefined && { waitMs }) })
 }
 
 router.use(passageOptionsRouter({ requireRead, requireOperatorWrite }))
@@ -3378,7 +3379,20 @@ router.use(passageOptionsRouter({ requireRead, requireOperatorWrite }))
 // Puts one version of a passage in the paper: `passage` as the file has it,
 // and `next` to go there. Only that passage changes. When it is no longer in
 // the file as given, somebody has edited it since, and nothing is written.
-router.post('/:name/passage', requireOperatorWrite, (req, res) => serializeProjectStoreOperation(req.params.name, async () => {
+// It goes into the paper as it is once every edit before it is in, so the
+// waiting is done here, before the project's lock and before the file is read.
+router.post('/:name/passage', requireOperatorWrite, async (req, res) => {
+  const { name } = req.params
+  const until = Date.now() + WRITE_WAIT_MS
+  let answered = false
+  while (!answered) {
+    try { await req.app?.locals?.sourceRoomDaemon?.waitForWrites?.(name, until - Date.now()) } catch { /* the write below says what is wrong */ }
+    answered = await serializeProjectStoreOperation(name, () => applyPassage(req, res, until))
+  }
+})
+
+/** False when another edit got in first and there is still time to wait for it. */
+async function applyPassage(req, res, until) {
   const { name } = req.params
   const { file, passage, next, editedBy, base_revision } = req.body || {}
   if ([file, passage, next].some(value => typeof value !== 'string') || !passage.trim() || !file || /[\r\n\0]/.test(file)) {
@@ -3399,7 +3413,8 @@ router.post('/:name/passage', requireOperatorWrite, (req, res) => serializeProje
         ? 'This passage is in the file more than once.' : 'This passage has changed since. Nothing was written.' })
     }
     const { slots, slot, option, selectedOption } = await prepareSelection(name, text, head, req.body, replaced)
-    const submitted = await submitOpenedFile(req, name, file, replaced.text, head, editedBy)
+    const submitted = await submitOpenedFile(req, name, file, replaced.text, head, editedBy, null, 0)
+    if (submitted.body?.status === 'busy' && Date.now() < until) return false
     const written = submitted.status < 300 && submitted.body?.ok === true
     if (written) {
       try { await persistOptions(name, slots, slot, 'apply') }
@@ -3442,7 +3457,7 @@ router.post('/:name/passage', requireOperatorWrite, (req, res) => serializeProje
   } catch (error) {
     return res.status(error.status || 500).json({ error: error.message, written: false })
   }
-}))
+}
 
 // Only a TeX file opened from an accepted revision is editable.
 router.get('/:name/tex-outline', requireRead, async (req, res) => {

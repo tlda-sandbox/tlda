@@ -12,7 +12,7 @@ function between(start, end) {
   assert.ok(from >= 0 && to > from)
   return source.slice(from, to)
 }
-const handlers = between('  const showSourceRoomDisconnected =', '  const queueSecondaryWrite =')
+const handlers = between('  const showSourceRoomDisconnected =', '  const runEditorUndoRedo =')
   + between('        const handleWriteOnBlur =', "        view.dom.addEventListener('focusout'")
 
 function editor(connected = true, trigger = 'pause') {

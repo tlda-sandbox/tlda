@@ -1,18 +1,16 @@
 import type { ChangeSet, Text } from '@codemirror/state'
+import { hasConflictMarkers } from '../../shared/conflict-markers.mjs'
 
-export function hasConflictMarkers(text: string) {
-  return text.includes('<<<<<<<') || text.includes('=======') || text.includes('>>>>>>>')
-}
+export { hasConflictMarkers }
 
-// If the previous document was clear, a new seven-character marker must
-// intersect a changed range (including the join left by a deletion). Inspect
-// six characters on either side so split insertions and joins are included.
+// If the previous document was clear, a new marker must stand on a line the
+// change touched (including the join left by a deletion).
 export function conflictMarkersAfterChanges(previous: boolean, changes: ChangeSet, doc: Text) {
   if (changes.empty) return previous
   if (previous) return hasConflictMarkers(doc.toString())
   let found = false
   changes.iterChangedRanges((_from, _to, from, to) => {
-    if (!found) found = hasConflictMarkers(doc.sliceString(Math.max(0, from - 6), Math.min(doc.length, to + 6)))
+    if (!found) found = hasConflictMarkers(doc.sliceString(doc.lineAt(from).from, doc.lineAt(to).to))
   })
   return found
 }

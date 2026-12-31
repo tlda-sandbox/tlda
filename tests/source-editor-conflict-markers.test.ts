@@ -4,7 +4,7 @@ import { EditorState } from '@codemirror/state'
 import { hasConflictMarkers, conflictMarkersAfterChanges } from '../src/shapes/source-editor-conflict-markers'
 
 test('incremental marker detection agrees through split typing, deletion joins and resolution', () => {
-  for (const char of ['<', '=', '>']) {
+  for (const char of ['<', '>']) {
     let state = EditorState.create({ doc: 'start\nend' }), found = false
     for (let n = 0; n < 7; n++) {
       const tr = state.update({ changes: { from: 6, insert: char } })
@@ -20,12 +20,19 @@ test('incremental marker detection agrees through split typing, deletion joins a
   }
 })
 
-test('multiple remote changes and a retained marker use the same substring semantics', () => {
+test('multiple remote changes and a retained marker use the same test', () => {
   let state = EditorState.create({ doc: 'alpha\nbeta\ngamma' })
-  let tr = state.update({ changes: [{ from: 0, insert: 'ordinary' }, { from: 11, insert: '=======' }] })
+  let tr = state.update({ changes: [{ from: 0, insert: 'ordinary' }, { from: 6, insert: '>>>>>>> theirs' }] })
   assert.equal(conflictMarkersAfterChanges(false, tr.changes, tr.newDoc), true)
   state = tr.state
   tr = state.update({ changes: { from: 1, insert: 'word' } })
   assert.equal(conflictMarkersAfterChanges(true, tr.changes, tr.newDoc), true)
   assert.equal(conflictMarkersAfterChanges(true, state.changes(), state.doc), true)
+})
+
+test('rules and headings made of equals signs are not a conflict', () => {
+  for (const doc of ['% ======= Sampling =======\nText.\n', '%=======\nText.\n', 'Heading\n=======\n\nText.\n', 'a <<<<<<< b\n']) {
+    assert.equal(hasConflictMarkers(doc), false, doc)
+  }
+  assert.equal(hasConflictMarkers('a\n<<<<<<< ours\nb\n=======\nc\n>>>>>>> theirs\n'), true)
 })
