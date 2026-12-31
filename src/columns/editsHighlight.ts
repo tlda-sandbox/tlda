@@ -2,7 +2,8 @@
  * The exact span a slot in the Edits column would replace, marked on the
  * paper: a warm band over its printed words, from the first to the last, and
  * a bracket in the margin beside it. The words its edit takes out stand out in
- * the band; for an edit that only adds some, a stroke stands where they go. While it shows, Show diff's highlights
+ * the band; for an edit that only adds some, a stroke in the
+ * green of new words stands where they go. While it shows, Show diff's highlights
  * elsewhere on the page fade so the slot's span is the one that stands out.
  *
  * Everything here is this tab's alone. The band and bracket are written as
@@ -85,7 +86,7 @@ function markShapes(key: string, rects: readonly CanvasRect[], cut: readonly Can
     x: spot.x + 2, y: spot.y,
     opacity: 0.9,
     isLocked: true,
-    props: { points: { a1: point(1, 0, 0), a2: point(2, 0, spot.h) }, color: 'orange' as const, dash: 'solid' as const, size: 's' as const, spline: 'line' as const, scale: 1 },
+    props: { points: { a1: point(1, 0, 0), a2: point(2, 0, spot.h) }, color: 'green' as const, dash: 'solid' as const, size: 's' as const, spline: 'line' as const, scale: 1 },
     meta: { editsSlotMark: key },
   }))
   let n = 0
