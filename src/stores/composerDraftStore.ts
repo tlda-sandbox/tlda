@@ -29,28 +29,41 @@ const cleared = new Map<string, ClearedComposerDraft>()
 let hydrated = false
 let writeTimer: ReturnType<typeof setTimeout> | null = null
 
-function hydrate() {
-  if (hydrated) return
-  hydrated = true
+/** Keys this tab has changed since it last wrote, so another tab's drafts are left alone. */
+const changed = new Set<string>()
+
+/** What is saved, by every tab. Null when it could not be read. */
+function readSaved(): Map<string, StoredDraft> | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return
-    const parsed = JSON.parse(raw) as Record<string, StoredDraft>
+    const saved = new Map<string, StoredDraft>()
     const cutoff = Date.now() - MAX_AGE_MS
-    for (const [key, entry] of Object.entries(parsed)) {
+    for (const [key, entry] of Object.entries(JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') as Record<string, StoredDraft>)) {
       if (!entry || typeof entry.text !== 'string' || !entry.text) continue
       if (!(entry.ts > cutoff)) continue
-      drafts.set(key, entry)
+      saved.set(key, entry)
     }
+    return saved
   } catch (e) {
     // Nothing to recover, but say so: silent draft loss is the bug this file exists to fix.
     console.warn('[composer-draft] could not read saved drafts:', e)
+    return null
   }
 }
 
-/** Serialize the in-memory map, dropping stale and surplus entries. */
+function hydrate() {
+  if (hydrated) return
+  hydrated = true
+  for (const [key, entry] of readSaved() ?? []) drafts.set(key, entry)
+}
+
+/** Write this tab's changes over what is saved now, dropping stale and surplus entries. */
 function persist() {
   writeTimer = null
+  const saved = readSaved()
+  if (saved) {
+    for (const key of [...drafts.keys()]) if (!changed.has(key) && !saved.has(key)) drafts.delete(key)
+    for (const [key, entry] of saved) if (!changed.has(key)) drafts.set(key, entry)
+  }
   const cutoff = Date.now() - MAX_AGE_MS
   for (const [key, entry] of drafts) {
     if (!(entry.ts > cutoff)) drafts.delete(key)
@@ -61,6 +74,7 @@ function persist() {
   }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(drafts)))
+    changed.clear()
   } catch (e) {
     // Private mode or quota. The in-memory copy still survives remounts, which is
     // the case that actually bit him; only reload durability is lost. Say which.
@@ -108,6 +122,7 @@ export function getComposerDraft(key: string): string {
  */
 export function saveComposerDraft(key: string, text: string) {
   hydrate()
+  changed.add(key)
   if (text) drafts.set(key, { text, ts: Date.now() })
   else drafts.delete(key)
   if (writeTimer) return
@@ -123,6 +138,7 @@ export function flushComposerDraft(key: string, text: string) {
     if (!drafts.has(key)) return
     drafts.delete(key)
   }
+  changed.add(key)
   if (writeTimer) {
     clearTimeout(writeTimer)
     writeTimer = null
