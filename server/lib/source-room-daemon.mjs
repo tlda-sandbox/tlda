@@ -7,8 +7,8 @@ import { promisify } from 'util'
 import { atomicWrite } from '../../shared/atomic-write.mjs'
 import { safeRefPart } from '../../daemon/git-project-sync.mjs'
 import * as Y from 'yjs'
-import { diff } from '@codemirror/merge'
 import { sourceTextDiff } from './source-text-diff.mjs'
+import { sourceTextDiffRanges } from './source-text-diff-ranges.mjs'
 import { parseGuardedSourcePinTrailer } from '../../shared/guarded-source-pin-trailers.mjs'
 import { buildAsQueued } from './project-revision-status.mjs'
 import { assertProjectRestored } from './project-offload.mjs'
@@ -234,7 +234,11 @@ function mergeText({ base, current, incoming, project, filePath }) {
   }
 }
 
-function replaceYText(ytext, text, changes = diff(ytext.toString(), text)) {
+// Under a second for a long paper rewritten throughout: this holds up everything
+// else the server does.
+const DIFF_BUDGET = 5_000_000
+
+function replaceYText(ytext, text, changes = sourceTextDiffRanges(ytext.toString(), text, { budget: DIFF_BUDGET })) {
   // Keep unchanged Yjs items: disconnected editors can still have deletions
   // and insertions anchored to them. Recreating the whole file resurrects
   // deleted text and moves offline insertions to a different place.
