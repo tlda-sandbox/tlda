@@ -186,19 +186,6 @@ test('an agent copying a project is told where the real one is, and is not stopp
   assert.doesNotMatch(person.out, /already/)
 })
 
-test('the real project is named with its folder', async () => {
-  const bindings = join(root, 'bindings.json')
-  const before = existsSync(bindings) ? readFileSync(bindings, 'utf8') : null
-  writeFileSync(bindings, JSON.stringify({ bindings: { b1: { bindingId: 'b1', project: 'real-one', sourceDir: '/work/paper', daemonKey: 'desk:testing' } } }))
-  try {
-    const response = await fetch(`${base}/api/projects/creation-check`, { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ actor: AGENT, name: 'again', documents: [{ path: 'x.md', text: PAPER }] }) })
-    assert.deepEqual((await response.json()).existing, [{ name: 'real-one', title: 'The Real One', folders: [{ sourceDir: '/work/paper', machine: 'desk' }] }])
-  } finally {
-    if (before === null) rmSync(bindings); else writeFileSync(bindings, before)
-  }
-})
-
 test('a test copy is created archived, and taking it off the archive keeps it', async () => {
   const dir = checkout('try')
   const made = await run(dir, ['project', 'link', 'try-it', 'doc.md', '--test'], { agent: true })

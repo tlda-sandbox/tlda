@@ -7951,8 +7951,16 @@ app.locals.sendDaemonEphemeral = sendDaemonEphemeral
 app.locals.daemonConnections = daemonConnections
 app.locals.sourceRoomDaemon = sourceRoomDaemon
 app.locals.sendProjectSourceDaemon = sendProjectSourceDaemon
-app.locals.projectSourceFolders = project => sourceBindingsForProject(project)
-  .map(({ sourceDir, daemonKey }) => ({ sourceDir, machine: daemonKey?.split(':')[0] || null }))
+// Where a project's folder is, asked of each machine that has one linked and is
+// connected. A machine that does not answer is left out.
+app.locals.projectSourceFolders = async project => (await Promise.all(sourceBindingsForProject(project)
+  .filter(binding => daemonConnections.has(binding.daemonKey))
+  .map(async ({ bindingId, daemonKey }) => {
+    try {
+      const { sourceDir } = await sendProjectSourceDaemon(project, 'project-source-directory', { bindingId }, { timeoutMs: 3000 })
+      return { sourceDir, machine: daemonKey.split(':')[0] }
+    } catch { return null }
+  }))).filter(Boolean)
 // Whether a project's checkouts hold saves that have not reached it, computed
 // when asked (lib/source-sync-state.mjs); nothing stores the answer.
 async function proposalReached(name, revision) {

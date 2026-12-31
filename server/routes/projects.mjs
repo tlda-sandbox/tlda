@@ -604,7 +604,7 @@ router.post('/creation-check', requireOperatorWrite, async (req, res) => {
     if (refusal) return res.status(403).json({ error: refusal })
     const existing = agent ? await existingProjectsFor(req.body) : []
     const folders = req.app.locals.projectSourceFolders
-    res.json({ ok: true, existing: existing.map(project => ({ ...project, folders: folders?.(project.name) || [] })) })
+    res.json({ ok: true, existing: await Promise.all(existing.map(async project => ({ ...project, folders: await folders?.(project.name) || [] }))) })
   } catch (error) {
     res.status(500).json({ error: error.message })
   }
