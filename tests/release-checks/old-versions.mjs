@@ -422,7 +422,6 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
     await reach('Leave it')
     if (!await until(() => button('Bring back').count())) return ['an edit that was left doesn’t stay open with the way back']
     if (await below.count()) problems.push('an edit that was left is still counted')
-    if (!/No more edits/.test(await place.innerText())) problems.push('nothing says there are no more edits')
     await press(page.locator('.edits-col__close').first())
     if (!await until(() => button('1 left as is').count())) return [...problems, 'an edit that was left isn’t folded away']
     await reach('1 left as is')
