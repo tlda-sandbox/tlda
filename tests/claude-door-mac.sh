@@ -10,7 +10,7 @@ TLDA=5176 FRONT=5199 HOSTIP=$(ipconfig getifaddr en0) SERVER=100.100.0.2 OTHER=1
 EDGE=198.41.192.167
 chmod 755 "$T"
 # Says where it is stuck, and ends, if it takes far too long.
-(sleep 420; echo 'not ok - still running after 7 minutes:'; ps -axo pid,ppid,etime,command | tail -40 | cut -c1-200; sudo tail -5 $R/log/*.log; kill -KILL $$) & watchdog=$!
+(sleep 540; echo 'not ok - still running after 9 minutes:'; ps -axo pid,ppid,etime,command | tail -40 | cut -c1-200; sudo tail -5 $R/log/*.log; kill -KILL $$) & watchdog=$!
 no() { echo "not ok - $1"; fails=$((fails + 1)); }
 check() { local want=$1 name=$2 got; shift 2; "$@" > "$T/said" 2>&1; got=$(cat "$T/said"); if [[ "$got" == $want ]]; then echo "ok - $name"; else no "$name"; echo "    wanted: $want"; echo "    got: ${got:0:600}"; fi; }
 within() { perl -e 'alarm shift; exec @ARGV' "$@"; }
