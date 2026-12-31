@@ -54,7 +54,7 @@ import { bindChatProposal, highlightSyntax, langFromFilePath, renderMarkdown as 
 import { ANCHORED_SENSOR_MID, MessageList, type MessageListHandle, type MessageListPaint } from '../MessageList'
 import { fitKatexDisplayEquations } from '../../shared/katex-shrink-to-fit.mjs'
 // @ts-ignore — vanilla JS module
-import { initVoice, setVoiceTarget, resetTranscript, restartRecording, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, onMicLevelChange, getVoiceStatusSnapshot } from '../voice.mjs'
+import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, onMicLevelChange, getVoiceStatusSnapshot } from '../voice.mjs'
 import './conversational-chat.css'
 import {
   applyDeferredDictationEdit,
@@ -65,7 +65,7 @@ import {
   getSimulatedAgentMove,
   isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
-  mergeDictationIntoDraft,
+  insertDictation,
   mintConversationalChatAgent,
   partitionConversationalEvents,
   recordSimulatedAgentMove,
@@ -84,7 +84,6 @@ import {
 } from '../fleet/conversationalMode'
 import {
   ConversationalActivityBar,
-  ConversationalDictationBar,
   ConversationalDirectMoveCard,
   ConversationalHeader,
   ConversationalMoveSheet,
@@ -7203,6 +7202,9 @@ function FleetChatInner({
   useEffect(() => onRecordingChange(setComposerRecording), [])
   const voiceIndicator = useVoiceComposerIndicator(inputRef)
 
+  // Dictation begun by the shortcut: its words appear in the box as you speak.
+  const convLiveVoice = composerRecording && voiceIndicator.isTarget
+
   const toggleComposerVoice = () => {
     const ta = inputRef.current as HTMLTextAreaElement | null
     if (ta && !isRecording()) {
@@ -7212,64 +7214,56 @@ function FleetChatInner({
     toggleRecording()
   }
 
-  // --- Conversational deferred dictation (same audio stream & recognizer, hidden partial words) ---
-  const CONV_TRACE_BARS = 24
+  // --- Conversational dictation: the words stay hidden until you stop ---
+  // Only the microphone changes meanwhile. The row, and what is written in it,
+  // stay as they are, so nothing jumps when it starts, hears you, or stops.
   const [convDictating, setConvDictating] = useState(false)
-  const [convDictLevels, setConvDictLevels] = useState<number[]>(() => Array(CONV_TRACE_BARS).fill(0.06))
-  const [convDictElapsed, setConvDictElapsed] = useState(0)
-  const [convDictStatus, setConvDictStatus] = useState<{ kind: 'listening' | 'silence' | 'reconnecting' | 'error'; message: string }>({
-    kind: 'listening',
-    message: 'Listening…',
-  })
+  const [convDictFailure, setConvDictFailure] = useState<string | null>(null)
+  const convMicRef = useRef<HTMLButtonElement | null>(null)
   const convDictatingRef = useRef(false)
-  const convPreDictDraftRef = useRef('')
+  const convDictStoppingRef = useRef(false)
   const convDictBufferRef = useRef('')
-  const convDictStartedAtRef = useRef(0)
-  const convDictLastAudibleAtRef = useRef(0)
+  const convDictHeardAtRef = useRef(0)
   const convDictApplyRef = useRef<((from: number, to: number, insert: string) => void) | null>(null)
 
-  const finishConversationalDictation = useCallback((mode: 'commit' | 'cancel') => {
+  const finishConversationalDictation = useCallback((then?: () => void) => {
     if (!convDictatingRef.current) return
     convDictatingRef.current = false
+    convDictStoppingRef.current = true
     setConvDictating(false)
-    // Always stop/flush so any buffered trickle words land in convDictBufferRef
-    // before we release the accumulator and reveal the editable draft.
-    stopRecording()
-    if (convDictApplyRef.current) {
-      clearVoiceAccumulator(convDictApplyRef.current)
-      convDictApplyRef.current = null
+    const putIn = () => {
+      convDictStoppingRef.current = false
+      // Always stop/flush so any buffered trickle words land in convDictBufferRef
+      // before we release the accumulator.
+      stopRecording()
+      if (convDictApplyRef.current) {
+        clearVoiceAccumulator(convDictApplyRef.current)
+        convDictApplyRef.current = null
+      }
+      const ta = inputRef.current as HTMLTextAreaElement | null
+      const words = convDictBufferRef.current
+      convDictBufferRef.current = ''
+      if (ta) {
+        insertDictation(ta, words)
+        setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
+      }
+      then?.()
     }
-    const ta = inputRef.current as HTMLTextAreaElement | null
-    if (ta) {
-      const nextText = mode === 'commit'
-        ? mergeDictationIntoDraft(convPreDictDraftRef.current, convDictBufferRef.current)
-        : convPreDictDraftRef.current
-      ta.value = nextText
-      resizeComposerTextarea(ta)
-      ta.dispatchEvent(new Event('input', { bubbles: true }))
-      setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
-      ta.focus()
-      ta.setSelectionRange(ta.value.length, ta.value.length)
-    }
-    convDictBufferRef.current = ''
+    // The last words may still be on their way back from the recognizer. It is
+    // waited for by itself once it has answered at all; a first word only just
+    // said has no answer yet, so give the last sound half a second.
+    const stop = () => { if (!submitWhenVoiceFinal(putIn)) putIn() }
+    const wait = convDictHeardAtRef.current + 500 - Date.now()
+    if (wait > 0) window.setTimeout(stop, wait)
+    else stop()
   }, [])
 
   const startConversationalDictation = useCallback(() => {
-    const ta = inputRef.current as HTMLTextAreaElement | null
-    convPreDictDraftRef.current = ta?.value ?? ''
+    if (convDictStoppingRef.current) return
     convDictBufferRef.current = ''
-    const now = Date.now()
-    convDictStartedAtRef.current = now
-    convDictLastAudibleAtRef.current = now
-    setConvDictElapsed(0)
-    setConvDictLevels(Array(CONV_TRACE_BARS).fill(0.06))
-    setConvDictStatus({ kind: 'listening', message: 'Listening… partial words stay hidden until you stop' })
-
+    setConvDictFailure(null)
     const applyEdit = (from: number, to: number, insert: string) => {
       convDictBufferRef.current = applyDeferredDictationEdit(convDictBufferRef.current, from, to, insert)
-      if (String(insert || '').trim()) {
-        convDictLastAudibleAtRef.current = Date.now()
-      }
     }
     convDictApplyRef.current = applyEdit
     setVoiceAccumulator({
@@ -7277,71 +7271,73 @@ function FleetChatInner({
       getCursor: () => convDictBufferRef.current.length,
       label: 'conversational-dictation',
       disableMagicCommands: true,
+      field: inputRef.current,
+      // Another box took the microphone: what was said here stays here.
+      onTaken: () => {
+        convDictatingRef.current = false
+        convDictApplyRef.current = null
+        setConvDictating(false)
+        const words = convDictBufferRef.current
+        convDictBufferRef.current = ''
+        if (inputRef.current) insertDictation(inputRef.current, words, false)
+      },
     })
     convDictatingRef.current = true
     setConvDictating(true)
     if (!isRecording()) toggleRecording()
   }, [])
 
-  const retryConversationalDictation = useCallback(() => {
-    const now = Date.now()
-    convDictLastAudibleAtRef.current = now
-    setConvDictStatus({ kind: 'listening', message: 'Retrying microphone…' })
-    if (isRecording()) restartRecording()
-    else toggleRecording()
-  }, [])
-
   useEffect(() => {
     if (!convDictating) return
-    let lastSampleAt = 0
-    const unsubLevel = onMicLevelChange((level: number) => {
-      const now = performance.now()
-      if (level >= 0.03) convDictLastAudibleAtRef.current = Date.now()
-      if (now - lastSampleAt < 65) return
-      lastSampleAt = now
-      setConvDictLevels(prev => [...prev.slice(1), Math.max(0.06, Math.min(1, level))])
+    const mic = convMicRef.current
+    let level = 0
+    const unsubLevel = onMicLevelChange((heard: number) => {
+      level = Math.max(level, heard)
+      if (heard >= 0.035) convDictHeardAtRef.current = Date.now()
     })
-    const interval = window.setInterval(() => {
-      const now = Date.now()
-      setConvDictElapsed(Math.max(0, Math.floor((now - convDictStartedAtRef.current) / 1000)))
-      const snap = getVoiceStatusSnapshot()
-      if (snap.audible || snap.level >= 0.03) convDictLastAudibleAtRef.current = now
-      if (snap.statusWord === 'mic dead' || snap.backend === 'none') {
-        setConvDictStatus({
-          kind: 'error',
-          message: snap.reason || 'Microphone unavailable — check permission or retry',
-        })
-      } else if (snap.statusWord === 'reconnecting' || snap.statusWord === 'buffered') {
-        setConvDictStatus({
-          kind: 'reconnecting',
-          message: snap.reason || 'Reconnecting recognizer… your speech is held',
-        })
-      } else if (snap.micWarning || (now - convDictLastAudibleAtRef.current >= 4500 && !convDictBufferRef.current.trim())) {
-        setConvDictStatus({
-          kind: 'silence',
-          message: snap.micWarning?.detail
-            ? `No audio detected (${snap.micWarning.detail})`
-            : 'No speech detected yet — keep speaking, or check your mic',
-        })
-      } else {
-        setConvDictStatus({
-          kind: 'listening',
-          message: 'Listening… tap Stop to review and edit before sending',
-        })
-      }
+    // Four times a second, and eased in between by the stylesheet: a hint that
+    // it hears you, not a picture of the sound.
+    const paint = window.setInterval(() => {
+      mic?.style.setProperty('--mic-level', String(Math.min(1, level).toFixed(2)))
+      level = 0
+    }, 250)
+    let failingSince = 0
+    const watch = window.setInterval(() => {
+      const voice = getVoiceStatusSnapshot()
+      const failing = voice.statusWord === 'mic dead' || voice.backend === 'none'
+      if (!failing) { failingSince = 0; return }
+      if (!failingSince) failingSince = Date.now()
+      // Starting up is not failing.
+      if (voice.backend !== 'none' && Date.now() - failingSince < 3000) return
+      setConvDictFailure(voice.backend === 'none' ? 'Voice is off in Settings' : voice.reason || 'The microphone isn’t working')
+      finishConversationalDictation()
     }, 400)
     return () => {
       unsubLevel()
-      window.clearInterval(interval)
+      window.clearInterval(paint)
+      window.clearInterval(watch)
+      mic?.style.removeProperty('--mic-level')
     }
-  }, [convDictating])
+  }, [convDictating, finishConversationalDictation])
+
+  // Enter sends what you have said along with what is written.
+  useEffect(() => {
+    const ta = inputRef.current as HTMLTextAreaElement | null
+    if (!convDictating || !ta || _isTouchDevice) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+      e.preventDefault()
+      e.stopPropagation()
+      finishConversationalDictation(() => composerVoiceTargetSnapshotRef.current?.()?.submitCurrent())
+    }
+    ta.addEventListener('keydown', onKey, true)
+    return () => ta.removeEventListener('keydown', onKey, true)
+  }, [convDictating, finishConversationalDictation])
 
   // If user switches to Working presentation while dictating, commit cleanly so
   // live word-by-word transcription resumes without losing buffered words.
   useEffect(() => {
-    if (!isConversational && convDictatingRef.current) {
-      finishConversationalDictation('commit')
-    }
+    if (!isConversational && convDictatingRef.current) finishConversationalDictation()
   }, [isConversational, finishConversationalDictation])
 
   useEffect(() => () => {
@@ -7436,7 +7432,7 @@ function FleetChatInner({
   }, [primaryAgentId, shape.id, surface])
 
   useEffect(() => {
-    if (!isConversational || convDictating) {
+    if (!isConversational) {
       setConvComposerMultiline(false)
       return
     }
@@ -7463,7 +7459,7 @@ function FleetChatInner({
       ta.removeEventListener('input', syncMultiline)
       ro?.disconnect()
     }
-  }, [isConversational, convDictating, composerHasText, primaryAgentId])
+  }, [isConversational, composerHasText, primaryAgentId])
 
   useEffect(() => {
     if (!convPendingMint) return
@@ -9134,18 +9130,8 @@ function FleetChatInner({
             }}
           />
           {isConversational ? (
-            <div className={`conv-composer-capsule${convDictating ? ' is-dictating' : ''}`}>
-              {convDictating && (
-                <ConversationalDictationBar
-                  levels={convDictLevels}
-                  elapsedSec={convDictElapsed}
-                  statusKind={convDictStatus.kind}
-                  statusMessage={convDictStatus.message}
-                  onStop={() => finishConversationalDictation('commit')}
-                  onCancel={() => finishConversationalDictation('cancel')}
-                  onRetry={retryConversationalDictation}
-                />
-              )}
+            <div className="conv-composer-capsule">
+              {convDictFailure && <span className="conv-mic-failure" role="status">{convDictFailure}</span>}
               <div className={`conv-composer-row${convComposerMultiline ? ' is-multiline' : ''}`}>
                 <div ref={convAddMenuRef} className="conv-composer-left-slot">
                   <button
@@ -9231,25 +9217,30 @@ function FleetChatInner({
                 <div className="conv-composer-right-slot">
                   <button
                     type="button"
-                    className="conv-slot-btn conv-mic-btn"
+                    ref={convMicRef}
+                    className={`conv-slot-btn conv-mic-btn${convDictating || convLiveVoice ? ' is-listening' : ''}`}
                     onClick={() => {
                       setConvAddMenuOpen(false)
-                      startConversationalDictation()
+                      if (convDictating) finishConversationalDictation()
+                      else if (convLiveVoice) toggleComposerVoice()
+                      else startConversationalDictation()
                     }}
-                    aria-label="Record"
-                    title="Record"
+                    aria-pressed={convDictating || convLiveVoice}
+                    aria-label={convDictating || convLiveVoice ? 'Stop recording' : 'Record'}
+                    title={convDictating || convLiveVoice ? 'Stop recording' : 'Record'}
                   >
                     <VoiceMicGlyph glyph={null} slashed={false} size={17} />
                   </button>
                   <button
                     type="button"
-                    className="conv-slot-btn conv-send-btn"
-                    disabled={!composerHasText || sendTargets.length === 0}
+                    className={`conv-slot-btn conv-send-btn${composerHasText && sendTargets.length ? '' : ' is-empty'}`}
+                    disabled={sendTargets.length === 0 || !(composerHasText || convDictating)}
                     aria-label="Send"
                     title="Send"
                     onClick={() => {
-                      const target = composerVoiceTargetSnapshotRef.current?.()
-                      target?.submitCurrent()
+                      const submit = () => composerVoiceTargetSnapshotRef.current?.()?.submitCurrent()
+                      if (convDictating) finishConversationalDictation(submit)
+                      else submit()
                     }}
                   >
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
