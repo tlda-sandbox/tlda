@@ -14,7 +14,8 @@ import { useWorkshopEffects } from '../workshopEffects'
 import { createElement, useLayoutEffect, useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import type { TLShapeId, Editor } from 'tldraw'
 import { useValue } from 'tldraw'
-import { fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchVersionHistory, versionAtTime } from '../historyStore'
+import { log } from '../logger'
+import { fetchChangelog, fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchVersionHistory, versionAtTime } from '../historyStore'
 import { versionHistory, type CheckoutTag } from '../historyVersions'
 import type { ShadowVersion, ShadowTimeBounds } from '../historyStore'
 import type { ChangelogCommit } from '../overlays/SpaceTimeDots'
@@ -180,10 +181,6 @@ export function useShadowOverlay(
     return side.openVersion(version, { returnPage: page })
   }, [projectName, side.openVersion])
 
-  // Changelog dots are absent until event history is available through the
-  // subscription/search boundary instead of direct server-loop JSONL reads.
-  const [changelog] = useState<{ commits: ChangelogCommit[]; totalPages: number }>({ commits: [], totalPages: 0 })
-
   // Fetch time bounds on mount and after new builds.
   const fetchBounds = useCallback(async () => {
     if (!workshopEffects) return null
@@ -199,6 +196,7 @@ export function useShadowOverlay(
   const hasAnyVersionColumn = side.versionColumns.length > 0
   const [builds, setBuilds] = useState<ShadowVersion[] | null>(null)
   const [checkoutTags, setCheckoutTags] = useState<CheckoutTag[]>([])
+  const [changelog, setChangelog] = useState<{ commits: ChangelogCommit[]; totalPages: number } | null>(null)
   const [tagsError, setTagsError] = useState<string | null>(null)
   const [historyError, setHistoryError] = useState<string | null>(null)
   useEffect(() => {
@@ -208,6 +206,10 @@ export function useShadowOverlay(
     fetchVersionHistory(projectName).then(
       next => { if (!cancelled) setBuilds(next) },
       error => { if (!cancelled) setHistoryError(error instanceof Error ? error.message : String(error)) },
+    )
+    fetchChangelog(projectName).then(
+      next => { if (!cancelled) setChangelog(next) },
+      error => log.error('history', error instanceof Error ? error.message : String(error)),
     )
     // From another machine, which can be asleep: the rest doesn't wait for it.
     fetchCheckoutTags(projectName).then(
