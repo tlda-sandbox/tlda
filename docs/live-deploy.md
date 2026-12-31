@@ -235,8 +235,42 @@ A push rejected after the receiver accepted (step 6) means the iMac may already
 be running the new sha. Read `/api/build-info` before pushing again; if it
 serves the pushed sha, push again and the ref catches up.
 
-To deploy a known-good older sha, `testing` accepts only canonical `main`, so
-the rollback is a new commit on `main` (a revert) pushed the same way.
+## Attended rollback of a compatible pair
+
+Use the same deployment owner as for a push. The testing role can keep one
+previous verified checkout and its installed scripts by setting
+`"retainPrevious": true` in its private `deploy.json`. Enable this only after
+installing the matching receiver and Mini hooks. The first subsequent clean
+deploy records a target. Budget 2.6 GB for the retained tree and 2.6 GB for
+staging above the 20 GB floor. The Mini pins the preceding daemon runtime
+inside its existing retention allowance.
+
+From the canonical Mini checkout, with the deployment SSH alias configured
+for the testing role, run this command with the full **served** revision.
+
+```sh
+node bin/rollback.mjs --expect <full-served-sha>
+```
+
+The switch checks both deployment locks, the accepted tip, both built
+trees, installed scripts, configuration and quiet windows. A separate
+daemon override prevents switching. Compatibility currently requires an
+identical executable tree. Only documentation, client CSS and release-check
+changes are eligible by default. The release owner can append
+`--allow-unverified-formats` to proceed after reviewing the risks for an
+unproved pair. This prints the affected paths and risks before stopping
+services. It still refuses detected storage migrations, schema changes,
+missing artifacts and changes to the verified deployment inputs. The
+detector cannot recognize every incompatible format. A revert on main and
+the ordinary guarded push remain available.
+
+The receiver stops writers, checks the broker where present, verifies
+the retained application and waits for confirmation of the Mini runtime
+and its fresh daemon stamps. A failed switch restores the previous pair.
+If recovery cannot be verified, the lock stays held for attended recovery.
+Neither Git tip moves. The receiver records the served revision and the
+opposite target in `run/retained.json`. The Mini link identifies its active
+runtime. The same command with the newly served SHA switches forward.
 
 ## Local-runtime-only push
 

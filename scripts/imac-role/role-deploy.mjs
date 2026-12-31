@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { spawn, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { accessSync, chmodSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync, closeSync } from 'node:fs'
+import { accessSync, chmodSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, statfsSync, utimesSync, writeFileSync, writeSync, closeSync } from 'node:fs'
+import { createInterface } from 'node:readline'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -436,21 +437,21 @@ async function checkQuietWindow(phase, sha) {
     throw new Error(`quiet window phase=${phase} sha=${sha}: ${what}; deploy refused before ${phase === 'admission' ? 'building' : 'cutover'}, nothing changed. To deploy anyway: git push -o quiet-window-override`)
   }
 }
-function snapshot() {
-  const status = git(checkout, ['status', '--porcelain', '--untracked-files=all'])
+function snapshot(tree = checkout) {
+  const status = git(tree, ['status', '--porcelain', '--untracked-files=all'])
   const permitted = []
   for (const target of deploymentInputs()) {
     const relative = target.slice(join(role, 'config').length + 1)
-    const source = join(checkout, 'config', relative)
+    const source = join(tree, 'config', relative)
     if (existsSync(source) && digest(source) === digest(target)) permitted.push(`?? config/${relative}`)
   }
-  const sha = git(checkout, ['rev-parse', 'HEAD'])
-  if (git(checkout, ['symbolic-ref', '--short', 'HEAD']) !== 'main') throw new Error('canonical checkout must be on main')
-  const stamp = readJson(join(checkout, 'server/build-info.json'))
+  const sha = git(tree, ['rev-parse', 'HEAD'])
+  if (git(tree, ['symbolic-ref', '--short', 'HEAD']) !== 'main') throw new Error('canonical checkout must be on main')
+  const stamp = readJson(join(tree, 'server/build-info.json'))
   const legacy = legacyOverlayStatus(status, stamp)
   if (!legacy && status.split('\n').filter(Boolean).some(line => !permitted.includes(line))) throw new Error(`canonical checkout has unreviewed changes:\n${status}`)
   if (stamp.gitSha !== sha || stamp.sha !== sha || Boolean(stamp.dirty) !== legacy) throw new Error(`stamp disagrees with checkout ${sha}: gitSha=${stamp.gitSha}, sha=${stamp.sha}, dirty=${stamp.dirty}`)
-  return { sha, dirty: legacy, status, scripts: scriptDigests(join(role, 'bin')), files: Object.fromEntries(inputFiles().map(path => [path, digest(path)])), stamp: digest(join(checkout, 'server/build-info.json')) }
+  return { sha, dirty: legacy, status, scripts: scriptDigests(join(role, 'bin')), files: Object.fromEntries(inputFiles().map(path => [path, digest(path)])), stamp: digest(join(tree, 'server/build-info.json')) }
 }
 function loadConfig() {
   const cfg = readJson(configPath)
@@ -818,6 +819,11 @@ async function pre() {
     checkRoleConfiguration()
     if (cfg.heldSourceRecovery && !attempt.recoveryOf) throw new Error('held recovery config requires its retained stopped attempt')
     attempt.before = snapshot()
+    attempt.retain = cfg.retainPrevious === true && cfg.listeners.includes('testing') && !attempt.recoveryOf && !attempt.before.dirty
+    if (attempt.retain) {
+      checkSpace(2_600_000_000)
+      attempt.assets = clientFiles(checkout)
+    }
     const hold = cfg.rollbackStartHold
     if (hold && (hold.fromSha !== attempt.before.sha || hold.candidateSha !== sha)) {
       throw new Error('rollbackStartHold differs from this exact original/candidate; cutover refused')
@@ -902,6 +908,7 @@ terminal.onExit(({ exitCode }) => { clearTimeout(timer); if (exitCode !== 0 || !
     emit(`candidate role scripts: ${JSON.stringify(candidateScripts(attempt.candidate))}`)
     if (JSON.stringify(snapshot()) !== JSON.stringify(attempt.before)) throw new Error('current checkout or deployment inputs changed while preparing; refusing cutover')
     checkAbort()
+    if (attempt.retain) checkSpace(0)
     await checkQuietWindow('role-cutover', sha)
     stage = 'carry previous client assets'
     emit(`carried ${carryPreviousAssets(join(checkout, 'dist/assets'), join(attempt.candidate, 'dist/assets'))} client assets from the previous build`)
@@ -970,6 +977,166 @@ terminal.onExit(({ exitCode }) => { clearTimeout(timer); if (exitCode !== 0 || !
     throw error
   } finally { clearInterval(watcher); clearInterval(heartbeat) }
 }
+// One prior accepted checkout, at its original path. Never delete or move
+// a path supplied by a malformed receipt.
+function retainedPath() { return join(role, 'run/retained.json') }
+function retained() {
+  const item = readJson(retainedPath())
+  if (!/^[a-f0-9]{40}$/.test(item.accepted) || !/^[a-f0-9]{40}$/.test(item.live) ||
+      !/^[a-f0-9]{40}$/.test(item.target?.sha) || !Number.isSafeInteger(item.pid) ||
+      item.tree !== join(role, `.previous-${item.live}-${item.pid}`) ||
+      item.backup !== join(role, `.scripts-${item.accepted}-${item.installPid}`) ||
+      !Number.isSafeInteger(item.installPid)) throw new Error('Unrecognized retained checkout or scripts')
+  return item
+}
+function writeRetained(item) {
+  const temp = retainedPath() + '.' + process.pid
+  writeFileSync(temp, JSON.stringify(item) + '\n', { mode: 0o600 })
+  renameSync(temp, retainedPath())
+}
+function checkSpace(bytes) {
+  const { bavail, bsize } = statfsSync(role)
+  const free = bavail * bsize
+  if (free < 20_000_000_000 + bytes) throw new Error(`Role has ${free} bytes free, needs a 20 GB floor plus ${bytes} bytes for staging`)
+}
+function clientFiles(tree) {
+  const root = join(tree, 'dist')
+  const hashes = {}
+  for (const file of readdirSync(root, { recursive: true }).sort()) {
+    if (/\.map(?:\.gz)?$/.test(file)) continue
+    const path = join(root, file)
+    if (lstatSync(path).isFile()) hashes[file] = digest(path)
+  }
+  if (!hashes['index.html']) throw new Error('No built client at ' + root)
+  return hashes
+}
+function finishAcceptance() {
+  const old = existsSync(retainedPath()) && retained()
+  if (attempt.retain && attempt.scripts && !attempt.before.dirty) {
+    if (old && old.live === attempt.sha && old.tree === attempt.previous) return
+    writeRetained({ accepted: attempt.sha, live: attempt.sha, target: attempt.before,
+      tree: attempt.previous, pid: attempt.pid, backup: attempt.scripts.backup,
+      installPid: attempt.pid, assets: attempt.assets })
+  } else {
+    rmSync(attempt.previous, { recursive: true, force: true })
+    if (attempt.scripts) rmSync(attempt.scripts.backup, { recursive: true, force: true })
+    if (old) rmSync(retainedPath())
+  }
+  if (old) {
+    rmSync(old.tree, { recursive: true, force: true })
+    rmSync(old.backup, { recursive: true, force: true })
+  }
+}
+
+// Equality of all executable inputs covers migrations, readers, writers
+// and queue formats. An attended exception must identify what is unknown.
+function checkPair(item, expected, allowUnverified) {
+  const tip = git(repo, ['rev-parse', 'refs/heads/main'])
+  if (tip !== item.accepted || ![expected, item.target.sha].includes(tip) || expected !== item.live || item.target.sha === expected) {
+    throw new Error(`Expected ${expected}, served ${item.live}, accepted ${tip}, retained for ${item.accepted}`)
+  }
+  const unsafe = git(repo, ['diff', '--name-only', '--no-renames', '-z', item.target.sha, expected, '--'])
+    .split('\0').filter(file => file && !/^(?:docs\/.*\.md|src\/.*\.css|tests\/release-checks\/.*|README\.md)$/.test(file))
+  if (unsafe.length) {
+    const risk = 'Unproved stored-data compatibility for ' + unsafe.slice(0, 12).join(', ') +
+      (unsafe.length > 12 ? ' and ' + (unsafe.length - 12) + ' other paths' : '') +
+      '. Older code may misread saved documents, lose queued writes or reject the current configuration.'
+    if (!allowUnverified) throw new Error(risk)
+    const schema = git(repo, ['diff', '--no-ext-diff', '--name-only', '--no-renames', '-z', '-G',
+      '([Aa][Ll][Tt][Ee][Rr]|[Dd][Rr][Oo][Pp]|[Cc][Rr][Ee][Aa][Tt][Ee])[[:space:]]+([Tt][Aa][Bb][Ll][Ee]|[Vv][Ii][Ee][Ww])|[Ss]chema[Vv]ersion|store_migrations|user_version',
+      item.target.sha, expected, '--', 'server', 'daemon', 'shared', 'bin']).split('\0').filter(Boolean)
+    const migration = unsafe.find(file => /(?:^|\/)(?:migrations?\/|[^/]*\.sql$)/i.test(file))
+    if (migration || schema.length) throw new Error('Storage migration or schema changed in ' + (migration || schema.join(', ')) + '. ' + risk)
+    emit('ATTENDED FORMAT OVERRIDE ' + expected + ' -> ' + item.target.sha + '. ' + risk)
+  }
+  const live = snapshot()
+  if (live.dirty || live.sha !== expected || item.target.dirty ||
+      JSON.stringify(snapshot(item.tree)) !== JSON.stringify(item.target) ||
+      JSON.stringify(scriptDigests(item.backup)) !== JSON.stringify(item.target.scripts) ||
+      JSON.stringify(candidateScripts(item.tree)) !== JSON.stringify(item.target.scripts)) {
+    throw new Error('Live checkout, retained checkout, role scripts or configuration differ from the verified pair')
+  }
+  for (const [file, hash] of Object.entries(item.assets)) {
+    if (digest(join(item.tree, 'dist', file)) !== hash) throw new Error('Retained client changed at ' + file)
+  }
+  return live
+}
+
+async function restoreSwitch(cfg) {
+  if (attempt.phase !== 'preparing') await rollback(cfg)
+  rmSync(lock)
+}
+
+async function switchRetained(expected, exchange, allowUnverified = false) {
+  if (!/^[a-f0-9]{40}$/.test(expected)) throw new Error('Expected the full served revision')
+  const cfg = loadConfig()
+  if (cfg.retainPrevious !== true || !cfg.listeners.includes('testing') || cfg.rollbackStartHold || cfg.heldSourceRecovery) {
+    throw new Error('This role has no enabled, unheld testing rollback')
+  }
+  const log = join(repo, 'deploy-logs', `${Date.now()}-${expected}-rollback-${process.pid}.log`)
+  logFd = openSync(log, 'wx', 0o600)
+  closeSync(openSync(lock, 'wx', 0o600))
+  attempt = { retainedSwitch: true, phase: 'preparing', log, pid: process.pid, signature: identity(process.pid) }
+  save()
+  try {
+    const item = retained()
+    const sha = item.target.sha
+    const before = checkPair(item, expected, allowUnverified)
+    if (!item.assets?.['index.html']) throw new Error('Missing retained client hashes')
+    checkRoleConfiguration()
+    if (attachedWorktrees(checkout).length || attachedWorktrees(item.tree).length) throw new Error('A checkout has attached worktrees')
+    await checkQuietWindow('admission', sha)
+    await verifyOnce(expected, cfg)
+    const oldPids = Object.fromEntries(cfg.listeners.map(name => [name, pidFromFile(join(role, 'run', name + '.child.pid'))]))
+    for (const { name } of brokersAt(checkout)) oldPids[name] = pidFromFile(brokerPidFile(name))
+    const previous = join(role, `.previous-${sha}-${process.pid}`)
+    if (existsSync(previous)) throw new Error('Retained destination already exists at ' + previous)
+    Object.assign(attempt, { sha, before, previous, candidate: item.tree, oldPids })
+    save()
+    if (await exchange('target', sha, item.accepted) !== 'switch') throw new Error('Runtime did not confirm the pair')
+    const assets = clientFiles(checkout)
+    await checkQuietWindow('role-cutover', sha)
+    checkAbort()
+    attempt.phase = 'cutover'
+    save()
+    if (brokerExpected()) {
+      attempt.brokerDrainHeld = true
+      save()
+      await run('stop writers', 'sh', [join(role, 'bin/role-stop.sh'), '--keep-broker'])
+      await run('check broker drain', 'sh', [join(role, 'bin/role-broker-drain.sh')])
+      attempt.brokerDrainHeld = false
+      save()
+    }
+    await run('stop role and release ports', 'sh', [join(role, 'bin/role-stop.sh')])
+    if (JSON.stringify(checkPair(item, expected, allowUnverified)) !== JSON.stringify(before)) throw new Error('Role changed during shutdown')
+    carryPreviousAssets(join(checkout, 'dist/assets'), join(item.tree, 'dist/assets'))
+    renameSync(checkout, previous)
+    renameSync(item.tree, checkout)
+    await run('start retained role', 'sh', [join(role, 'bin/role-start.sh')])
+    await verify(sha, cfg, true)
+    if (await exchange('verified', sha, item.accepted) !== 'accept') throw new Error('Runtime did not confirm the switch')
+    writeRetained({ ...item, live: sha, target: before, pid: process.pid, tree: previous, assets })
+  } catch (error) {
+    try { await restoreSwitch(cfg) }
+    catch (failure) { throw new Error(`${error.message}. Recovery failed: ${failure.message}. Retained ${lock}`) }
+    throw error
+  }
+  rmSync(lock)
+  emit('Verified both runtimes at ' + attempt.sha)
+}
+
+async function attendedRollback() {
+  const lines = createInterface({ input: process.stdin, terminal: false })
+  const replies = lines[Symbol.asyncIterator]()
+  try {
+    await switchRetained(process.argv[4], async (phase, sha, accepted) => {
+      process.stdout.write(phase + ' ' + sha + ' ' + accepted + '\n')
+      const timer = setTimeout(() => lines.close(), 180_000)
+      try { return (await replies.next()).value } finally { clearTimeout(timer) }
+    }, process.argv[5] === '--allow-unverified-formats')
+  } finally { lines.close() }
+}
+
 async function post() {
   const updates = await stdin()
   attempt = readJson(lock)
@@ -978,8 +1145,7 @@ async function post() {
   if (git(repo, ['rev-parse', 'refs/heads/main']) !== attempt.sha) throw new Error('Git accepted ref disagrees with verified attempt; lock retained')
   emit(`accepted: ${attempt.sha}`)
   checkAbort()
-  rmSync(attempt.previous, { recursive: true })
-  if (attempt.scripts) rmSync(attempt.scripts.backup, { recursive: true, force: true })
+  finishAcceptance()
   rmSync(lock)
 }
 async function cancel() {
@@ -1000,6 +1166,13 @@ async function recover() {
   const refs = git(repo, ['for-each-ref', '--format=%(objectname)', 'refs/heads/main'])
   const accepted = refs || null
   const cfg = loadConfig()
+  if (attempt.retainedSwitch) {
+    if (retained().live === attempt.sha) {
+      await verify(attempt.sha, cfg)
+      rmSync(lock)
+    } else await restoreSwitch(cfg)
+    return
+  }
   if (attempt.phase === 'rollback-start-held') {
     throw new Error(`Rollback start remains held for ${attempt.before.sha}; no services started or acceptance verified. Retained ${lock}; supervised safe restart required.`)
   }
@@ -1017,8 +1190,10 @@ async function recover() {
   }
   if (accepted === attempt.sha && attempt.phase === 'verified') {
     await verify(attempt.sha, cfg)
-    rmSync(attempt.previous, { recursive: true, force: true })
+    finishAcceptance()
     emit(`recovered acceptance: ${attempt.sha}`)
+    rmSync(lock)
+    return
   } else if (['cutover', 'verified', 'rollback-failed', 'rollback-drain-held'].includes(attempt.phase)) {
     await rollback(cfg)
   } else emit('recovery: preparation never reached cutover')
@@ -1104,8 +1279,8 @@ async function install() {
 }
 
 try {
-  const action = { pre, post, ref: abortedRef, cancel, recover, install }[mode]
-  if (!action) throw new Error('usage: role-deploy.mjs install|pre|post|cancel|recover [role-root]')
+  const action = { pre, post, ref: abortedRef, cancel, recover, install, rollback: attendedRollback }[mode]
+  if (!action) throw new Error('usage: role-deploy.mjs install|pre|post|cancel|recover [role-root], or rollback <role-root> <expected-sha>')
   await action()
 } catch (error) {
   emit(`FAIL: ${stage}: ${error.message}`)

@@ -812,6 +812,104 @@ const PORTS_V2 = '# inert, second version\n'
 const binHashes = h => hashTree(join(h.role, 'bin'))
 const scriptBackups = h => fs.readdirSync(h.role).filter(name => name.startsWith('.scripts-'))
 
+async function retainedPair(t, file = 'src/example.css') {
+  const h = fixture(t)
+  const { B, C } = h.shas
+  await receive(h, B, C)
+  accept(h, B, C)
+  fs.writeFileSync(join(h.role, 'config/deploy.json'), JSON.stringify({ ...h.config, retainPrevious: true }))
+  fs.mkdirSync(dirname(join(h.seed, file)), { recursive: true })
+  fs.writeFileSync(join(h.seed, file), '/* changed */\n')
+  const D = scriptCommit(h, {})
+  const deploy = controls(h, C, D)
+  deploy.context.statfsSync = () => ({ bavail: 30_000_000, bsize: 1000 })
+  try { await deploy.context.pre() } finally { deploy.close() }
+  accept(h, C, D)
+  assert.equal(leftovers(h).length, 1)
+  assert.equal(scriptBackups(h).length, 1)
+  return { h, C, D }
+}
+
+async function switchPair(h, from, to, reply = 'accept', allowUnverified = false) {
+  const ctl = controls(h, from, to)
+  const phases = []
+  try {
+    await ctl.context.switchRetained(from, async (phase, target) => {
+      assert.equal(target, to)
+      assert.equal(fs.existsSync(lockPath(h)), true)
+      phases.push(phase)
+      if (phase === 'target') return 'switch'
+      assertState(h, to)
+      return reply
+    }, allowUnverified)
+    if (allowUnverified) assert.ok(ctl.events.some(e => e.includes('ATTENDED FORMAT OVERRIDE') && e.includes('saved documents')))
+    assert.deepEqual(phases, ['target', 'verified'])
+    assert.equal(ctl.events.some(e => e.includes('build')), false)
+    assert.ok(ctl.events.includes('verify ' + to.slice(0, 7) + ' newProcesses=true dirty=false'))
+  } finally { ctl.close() }
+}
+
+test('retained pair switches both ways without builds or ref changes and undoes a missing Mini confirmation', async t => {
+  const { h, C, D } = await retainedPair(t)
+  await contained(h, async () => {
+    const asset = addRetiredAsset(h, 'bundle-R7nbc2j5.js')
+    await switchPair(h, D, C)
+    assertState(h, C)
+    assert.ok(fs.existsSync(join(h.checkout, asset)))
+    assert.equal(h.git(h.repo, 'rev-parse', 'refs/heads/main'), D)
+    await switchPair(h, C, D)
+    assertState(h, D)
+    await assert.rejects(switchPair(h, D, C, 'abort'), /Runtime did not confirm the switch/)
+    assertState(h, D)
+    assert.equal(fs.existsSync(lockPath(h)), false)
+    assert.equal(leftovers(h).length, 1)
+    assert.equal(scriptBackups(h).length, 1)
+    assert.equal(h.git(h.repo, 'rev-parse', 'refs/heads/main'), D)
+    const before = actionsOf(h)
+    await assert.rejects(switchPair(h, C, D), /Expected/)
+    const kept = JSON.parse(fs.readFileSync(join(h.role, 'run/retained.json')))
+    fs.writeFileSync(join(kept.tree, 'dist/index.html'), 'drift')
+    await assert.rejects(switchPair(h, D, C), /Retained client changed/)
+    assert.equal(actionsOf(h), before)
+  })
+})
+
+test('retained pair enforces the disk floor before staging or stopping', async t => {
+  const { h, C, D } = await retainedPair(t)
+  const ctl = controls(h, D, C)
+  ctl.context.statfsSync = () => ({ bavail: 22_599_999, bsize: 1000 })
+  const before = actionsOf(h)
+  try { await assert.rejects(ctl.context.pre(), /20 GB floor/) } finally { ctl.close() }
+  assert.equal(actionsOf(h), before)
+  assertState(h, D)
+  assert.equal(leftovers(h).length, 1)
+  assert.equal(fs.existsSync(lockPath(h)), false)
+})
+
+test('retained pair cannot override a migration', async t => {
+  const { h, C, D } = await retainedPair(t, 'server/migrations/new.sql')
+  const before = actionsOf(h)
+  await assert.rejects(switchPair(h, D, C, 'accept', true), /Storage migration/)
+  assert.equal(actionsOf(h), before)
+  assertState(h, D)
+})
+
+test('retained pair describes the risk of an explicitly permitted format exception', async t => {
+  const { h, C, D } = await retainedPair(t, 'src/chat.tsx')
+  await assert.rejects(switchPair(h, D, C), /Unproved stored-data compatibility.*chat\.tsx/)
+  await switchPair(h, D, C, 'accept', true)
+  assertState(h, C)
+})
+
+test('retained pair refuses changed storage code before any stop', async t => {
+  const { h, C, D } = await retainedPair(t, 'server/lib/fleet-store.mjs')
+  const before = actionsOf(h)
+  await assert.rejects(switchPair(h, D, C), /Unproved stored-data compatibility.*fleet-store/)
+  assert.equal(actionsOf(h), before)
+  assertState(h, D)
+  assert.equal(fs.existsSync(lockPath(h)), false)
+})
+
 test('a deploy installs the candidate scripts, hash-checked, after the stop and before the start', async t => {
   const h = fixture(t)
   const { B, C } = h.shas
