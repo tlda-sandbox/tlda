@@ -153,6 +153,9 @@ test('chatLogin is validated and its recipient ids are reserved', () => {
   for (const chatLogin of [true, { maxAgents: 0 }, { other: 1 }]) assert.throws(() => check({ chatLogin }))
   assert.throws(() => check({ openaiCloud: { owner: 'o', sessionHash: 'a'.repeat(64) }, initializeClient: undefined }), /plain binding/)
   assert.throws(() => check({ documentRead: true, leanBuildProjects: ['p'] }), /plain binding/)
+  assert.doesNotThrow(() => check({ chatProjects: ['a', 'b'] }))
+  for (const chatProjects of ['a', ['*'], ['a', 'a'], [''], [' a'], [1]]) assert.throws(() => check({ chatProjects }), /exact project names/)
+  assert.throws(() => check({ chatLogin: undefined, chatProjects: ['a'] }), /belongs to a chatLogin/)
   assert.throws(() => check({ recipientId: 'fleet:claude-ai-' + 'a'.repeat(24) }), /reserved chat-login/)
 })
 

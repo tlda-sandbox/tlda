@@ -123,6 +123,8 @@ fleetChat:
   mode: local
 chatLogin:
   maxAgents: 50
+documentRead: true
+chatProjects: [my-paper, my-other-paper]
 ```
 
 `recipientId` identifies the connector in this file only. No agent needs to exist
@@ -139,11 +141,17 @@ cannot be combined with `claudeCloud`, `openaiCloud`, `paperAssistant` or
   students' work: Classroom hand-ins and drafts, finished views of them, and files
   on messages that name them. Nor does it read the marks on a document that a course's
   assignments use, since students can write there; one that no assignment names yet
-  counts as ordinary. Projects that are not listed are refused, and if the
-  server cannot tell, so is everything. This holds for every `chatLogin` binding and has
-  no setting. Messages stay readable, including anything somebody quoted in one,
-  and a file is recognised only if its message names the work: a picture of it
-  posted without that name is not.
+  counts as ordinary. If the server cannot tell, everything is refused. This holds
+  for every `chatLogin` binding and has no setting. Messages stay readable, including
+  anything somebody quoted in one, and a file is recognised only if its message names
+  the work or the project: a picture posted without either is not.
+- `chatProjects` lists, by exact name, the projects a chat can read. A project that
+  is not on the list is refused, a new one included, and without a list a chat reads
+  none. Within a project it gets the paper: the TeX, bibliographies, styles, figures,
+  PDFs and Lean. Notes declared as documents beside a TeX paper are not part of it; a
+  project with no TeX document is what it declares. Nothing comes from a folder of
+  working files (`scratch/`, `history/`, `notes/`, `drafts/`, `reviews/`, `audit/`,
+  handovers), and no letter, referee report or file uploaded into the project does.
 - Every other tool requires that `session_key`, which selects the agent, its
   inbox, its receipts and its name as sender. A missing or unknown key gets a
   tool error saying what to do, and no inbox is read.
