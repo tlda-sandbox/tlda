@@ -18,6 +18,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { useValue, type Editor } from 'tldraw'
 import { tagsOf, type VersionHistory } from '../historyVersions'
 import { getVisiblePaperLeanSections } from '../paperLeanVisibility'
+import { EditsMarksSwitch } from './EditsMarks'
 import type { EditsNavigationHandle, SideColumnLaneSpec, SideColumnMode, SideColumnSpec } from './types'
 import './ColumnLaneHeader.css'
 
@@ -347,6 +348,8 @@ export function ColumnLaneHeader({
                 </div>
               )
             })()}
+
+            {activeCol?.mode === 'edits' && <EditsMarksSwitch />}
 
             <div className="column-lane-header__actions">
               {stacked && activeCol && (

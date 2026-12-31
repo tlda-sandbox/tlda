@@ -210,13 +210,14 @@ function citation(command, notes, keys, { cites }) {
 /** A reference the way the paper prints it. A paper's own command for its appendix has "app" in its name. */
 function reference(command, label, { labels }) {
   const known = labels.get(label)
-  if (command === 'eqref') return `(${known?.number ?? label})`
+  if (/eqref$/.test(command)) return `(${known?.number ?? label})`
   if (!known) return /^(ref|pageref)$/.test(command) ? label : `(${label})`
   const name = /app/i.test(command) ? 'Appendix' : /^[cC]ref|^autoref/.test(command) ? known.name : ''
   return [name, known.number].filter(Boolean).join(' ')
 }
 
 const NO_NAMES = printedNames()
+const ACCENTS = { "'": '\u0301', '`': '\u0300', '^': '\u0302', '"': '\u0308' }
 
 /** Paper source as a person reads it in chat. Markdown is that already. */
 export function readable(tex, file, names = NO_NAMES) {
@@ -263,7 +264,7 @@ export function readable(tex, file, names = NO_NAMES) {
     // Strip TeX control-space (`\ ` / `\<newline>`) in prose only, keeping `\\`
     // linebreaks, `\command` names, and math-mode spacing (`$a \ b$`) intact.
     .split(/(\$\$[\s\S]*?\$\$|\$[^$\n]+\$)/g)
-    .map((part, i) => (i % 2 === 1 ? part : part.replace(/(?<!\\)((?:\\\\)*)\\(?:[ \t]+|(?:\r?\n(?!\s*\r?\n)))/g, '$1 ')))
+    .map((part, i) => (i % 2 === 1 ? part : part.replace(/\\(['`^"])(?:\{([a-zA-Z])\}|([a-zA-Z]))/g, (_, accent, braced, plain) => `${braced ?? plain}${ACCENTS[accent]}`.normalize('NFC')).replace(/(?<!\\)((?:\\\\)*)\\(?:[ \t]+|(?:\r?\n(?!\s*\r?\n)))/g, '$1 ')))
     .join('')
     .split(/\n\s*\n/).map(paragraph => paragraph.trim().replace(/\s*\n\s*/g, ' ')).filter(Boolean).join('\n\n')
 }
@@ -437,6 +438,54 @@ export function markNew(text, others) {
     from = end
   }
   return out + text.slice(from)
+}
+
+/** Stands in `highlightNew`'s text where words of the other version are missing. */
+export const CUT_HERE = '\uE000'
+
+/**
+ * The whole of `after` with what `before` doesn't have in bold, as Show diff
+ * marks the paper in History, however much is new. Where words only went there
+ * is nothing to mark, so `CUT_HERE` stands there: for a few words or more, or
+ * for any when nothing else would show. Null when the two read the same.
+ */
+export function highlightNew(before, after) {
+  const split = value => [...value.matchAll(READABLE_TOKEN)]
+  const bare = match => match[0].replace(/(?<=.)[.,;:]+$/, '')
+  const was = split(before ?? ''), now = split(after ?? '')
+  if (!now.length || was.length * now.length > 4_000_000) return null
+  const pairs = lcsPairs(was.map(bare), now.map(bare)), kept = new Set(pairs.map(([, j]) => j))
+  const paragraph = i => /\n\s*\n/.test(after.slice(now[i].index, now[i + 1].index))
+  const runs = []
+  for (let j = 0; j < now.length; j++) {
+    if (kept.has(j)) continue
+    const run = runs.at(-1)
+    if (run && j - run[1] - 1 <= SMALL_GAP && !Array.from({ length: j - run[1] }, (_, k) => paragraph(run[1] + k)).some(Boolean)) run[1] = j
+    else runs.push([j, j])
+  }
+  // Before which word of `after` something went, and how many words.
+  const cuts = new Map()
+  const anchors = [[-1, -1], ...pairs, [was.length, now.length]]
+  for (let k = 1; k < anchors.length; k++) {
+    const gone = anchors[k][0] - anchors[k - 1][0] - 1
+    if (gone > 0 && anchors[k][1] === anchors[k - 1][1] + 1 && (gone > SMALL_GAP || !runs.length)) cuts.set(anchors[k][1], gone)
+  }
+  if (!runs.length && !cuts.size) return null
+  let out = '', from = 0
+  const upTo = end => { out += after.slice(from, end); from = end }
+  const starts = new Map(runs.map(run => [run[0], run]))
+  for (let j = 0; j <= now.length; j++) {
+    const at = now[j]?.index ?? after.trimEnd().length
+    const inside = runs.some(([first, last]) => j > first && j <= last)
+    if (cuts.has(j) && !inside) { upTo(at); out += j === now.length ? ` ${CUT_HERE}` : `${CUT_HERE} ` }
+    const run = starts.get(j)
+    if (!run) continue
+    const end = now[run[1]].index + now[run[1]][0].length
+    upTo(at)
+    out += wrapDiffSpan(after.slice(at, end), '**', '*')
+    from = end
+  }
+  return out + after.slice(from)
 }
 
 const quote = text => text.split('\n').map(line => `> ${line}`.trimEnd()).join('\n')

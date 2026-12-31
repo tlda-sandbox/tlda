@@ -327,7 +327,7 @@ export function ShadowHistoryOverlay({
         {!wholeDocumentDiffError && !!wholeDocumentDiffNotes?.length && closedNotes !== notesKey && (
           <div role="status" className="shadow-diff-notes">
             <button type="button" className="shadow-scrubber-close" onClick={() => setClosedNotes(notesKey)} title="Close" aria-label="Close these notes">×</button>
-            {wholeDocumentDiffNotes.some(note => note.pages) && <b>Not highlighted</b>}
+            {wholeDocumentDiffNotes.some(note => note.pages) && <b>Not shown by the highlights</b>}
             {wholeDocumentDiffNotes.map(({ says, pane, pages }) => (
               <p key={`${pane}:${says}`}>
                 {says}{pane && pages && <>: {pane === 'historical' ? 'old ' : ''}{pages.length > 1 ? 'pages' : 'page'}{' '}
