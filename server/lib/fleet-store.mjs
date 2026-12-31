@@ -52,7 +52,7 @@ import {
   isFleetRosterAgent,
   runtimeState,
 } from '../../shared/fleet-runtime-status.mjs';
-import { agentSpanPredicate, conjunctiveSenderSpans, conjunctiveTimeWindow, filterExcludesSessions, hasConjunctiveId, messageFilterSqlCompiler } from './message-filter-sql.mjs';
+import { agentSpanPredicate, conjunctiveRecipientSpans, conjunctiveSenderSpans, conjunctiveTimeWindow, filterExcludesSessions, hasConjunctiveId, messageFilterSqlCompiler } from './message-filter-sql.mjs';
 import { createTaskDocMaterializer } from './task-doc-materializer.mjs';
 import { CHAT_HISTORY_EVENT_TYPES, agentSpansCover, earlierBound, laterBound, resolveNameAt } from './fleet-history.mjs';
 import { appendSlowQueryLine } from './slowquery-log.mjs';
@@ -433,14 +433,20 @@ export class FleetStore {
     {
       const SLOW_MS = Number(process.env.TLDA_SLOWQUERY_MS || 25);
       const _origPrepare = this.db.prepare.bind(this.db);
+      // One call can also run hundreds of statements, each too quick for a line
+      // of its own. These totals say so on the slow call's line.
+      const totals = this.statementTotals = { count: 0, ms: 0 };
       this.db.prepare = (sql) => {
+        const prepareAt = process.hrtime.bigint();
         const stmt = _origPrepare(sql);
+        totals.ms += Number(process.hrtime.bigint() - prepareAt) / 1e6;
         for (const m of ['all', 'get']) {
           const orig = stmt[m].bind(stmt);
           stmt[m] = (...args) => {
             const t = process.hrtime.bigint();
             const r = orig(...args);
             const ms = Number(process.hrtime.bigint() - t) / 1e6;
+            totals.count++; totals.ms += ms;
             if (ms >= SLOW_MS) {
               // Many statements share a long column list, so the end, with its
               // WHERE and ORDER BY, is what tells one from another.
@@ -546,6 +552,13 @@ export class FleetStore {
       return results;
     });
     return tx();
+  }
+
+  /** The statements run since the last time this was asked: `{ statements, sqlMs }`. */
+  takeStatementTotals() {
+    const { count, ms } = this.statementTotals;
+    Object.assign(this.statementTotals, { count: 0, ms: 0 });
+    return { statements: count, sqlMs: Math.round(ms) };
   }
 
   _createTables() {
@@ -8453,7 +8466,7 @@ export class FleetStore {
   // alias. It belongs in `tail` with the type and time bounds for one reason:
   // everything in `tail` is applied before `LIMIT`, and a filter applied after
   // it turns a page budget into a silent cut. See message-filter-sql.mjs.
-  _queryAgentEventsForSearch({ agent, types = null, excludeTypes = null, sinceTs = null, untilTs = null, afterId = 0, beforeId = null, limit = 200, filterSql = null, excludeToolActivity = false, sentOnly = false, distinctTask = false, excludeTaskIds = null }) {
+  _queryAgentEventsForSearch({ agent, types = null, excludeTypes = null, sinceTs = null, untilTs = null, afterId = 0, beforeId = null, limit = 200, filterSql = null, excludeToolActivity = false, sentOnly = false, receivedOnly = false, distinctTask = false, excludeTaskIds = null }) {
     // Aliased back to the bare names the outer UNION and hydrateEvents expect.
     // Qualifying is required, not tidiness: the received branch joins
     // `recipients`, which has its own `timestamp`, and an unqualified one there
@@ -8638,9 +8651,13 @@ export class FleetStore {
     // the received walk is skipped rather than run to exhaustion.
     const sql = sentOnly
       ? `SELECT * FROM (${sentBranch}) ORDER BY ${order} LIMIT ?`
+      : receivedOnly
+      ? `SELECT * FROM (${receivedBranch}) ORDER BY ${order} LIMIT ?`
       : `SELECT * FROM (${sentBranch} UNION ${receivedBranch}) ORDER BY ${order} LIMIT ?`;
     const params = sentOnly
       ? [...sentParams, limit]
+      : receivedOnly
+      ? [agentIds[0], ...receivedParams, ...tailParams, limit, limit]
       : [...sentParams, agentIds[0], ...receivedParams, ...tailParams, limit, limit];
     const rows = this.db.prepare(sql).all(...params);
     if (beforeId) rows.reverse();
@@ -9436,6 +9453,12 @@ export class FleetStore {
       // received mail of every id the filter mentions, which the filter would
       // reject row by row after reading it.
       const senderSpans = conjunctiveSenderSpans(messageFilterAst) || (fromOnly && hasAgent ? searchSpans : null);
+      // `from: tlda & to: X`: a name that is also a label reaches everybody who
+      // carries it, hundreds of agents, and reading what each of them sent took
+      // seconds to find one agent's mail. When the filter also says who every
+      // row was sent to, and they are fewer, read what they received instead.
+      const recipientSpans = conjunctiveRecipientSpans(messageFilterAst);
+      const readReceived = !!recipientSpans && (!senderSpans || recipientSpans.length < senderSpans.length);
       if (effectiveHistoryMode && !taskId && (pairRead || hasAgent)) {
         // A pair read is the whole result set, so it is one bounded query rather
         // than a union of each participant's traffic that something downstream
@@ -9464,7 +9487,7 @@ export class FleetStore {
           // walk. Filtering afterwards instead would spend the page budget on
           // rows belonging to a different holder and hand back a short answer
           // with nothing to say what had been cut.
-          : (senderSpans || searchSpans).flatMap(span => {
+          : (readReceived ? recipientSpans : senderSpans || searchSpans).flatMap(span => {
             const sinceTs = laterBound(since, span.from_ts);
             const untilTs = earlierBound(before, span.to_ts);
             if (sinceTs && untilTs && sinceTs >= untilTs) return [];
@@ -9477,7 +9500,8 @@ export class FleetStore {
               untilTs,
               limit: historyLimit,
               filterSql: messageFilterSql?.events('events') || null,
-              sentOnly: !!senderSpans,
+              sentOnly: !readReceived && !!senderSpans,
+              receivedOnly: readReceived,
               distinctTask,
               excludeTaskIds,
             });
