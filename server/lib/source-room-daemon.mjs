@@ -654,6 +654,13 @@ export function createSourceRoomDaemon({
     })
   }
 
+  /** The room's newest accepted save, when it is newer than the text it stands on. */
+  async function lastSaveAccepted(room) {
+    const sent = room.publishedSubmissions.findLast(item => item.accepted === true && item.revision)?.revision
+    if (!sent || !room.workingRevision || sent === room.workingRevision || !await hasCommit(room, sent)) return null
+    return await isWorkingAncestor(room, room.workingRevision, sent) ? sent : null
+  }
+
   /**
    * Bring one room up to `revision`, keeping anything unsaved in it.
    *
@@ -683,7 +690,12 @@ export function createSourceRoomDaemon({
       }
       const authored = Boolean(published)
       const unprovenFingerprint = isSourceFingerprint(room.workingRevision)
-      const base = authored || unprovenFingerprint ? incoming : await workingRevisionValue(room, room.workingRevision)
+      // Another file's save can be accepted with this room's in it. What this
+      // room last sent is then the text both sides started from: judged from an
+      // older one, its own words are set against what was typed after them.
+      const sent = authored || unprovenFingerprint ? null : await lastSaveAccepted(room)
+      const base = authored || unprovenFingerprint ? incoming
+        : sent ? await revisionValue(repository, sent, room.filePath) : await workingRevisionValue(room, room.workingRevision)
       const guard = await workingGuard(room)
       // A guarded commit is a pending proposal until the accepted history
       // contains it. The checkout keeps standing on it after its proposal is
