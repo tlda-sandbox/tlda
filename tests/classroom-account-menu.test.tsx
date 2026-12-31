@@ -64,7 +64,7 @@ async function renderMenu(element: React.ReactElement) {
 }
 
 // The browser signs in with passkeys only. Signed out, the one menu offers
-// only Sign in with passkey and Register for this class — no credential box,
+// only Sign in with passkey and Join this class — no credential box,
 // no switching, no device transfer, none of the signed-in controls.
 test('the signed-out menu shows only passkey sign-in and registration', async () => {
   routes.clear()
@@ -77,7 +77,7 @@ test('the signed-out menu shows only passkey sign-in and registration', async ()
     const passkey = [...menu.querySelectorAll('button')].find(button => button.textContent === 'Sign in with passkey')
     assert.ok(passkey, 'passkey sign-in is offered')
     assert.ok(passkey.classList.contains('classroom-account-primary'), 'as the primary action')
-    assert.equal(menu.querySelector('.classroom-account-register')?.textContent, 'Register for this class')
+    assert.equal(menu.querySelector('.classroom-account-register')?.textContent, 'Join this class')
     assert.equal(menu.querySelectorAll('input').length, 0, 'no credential box')
     assert.equal(menu.querySelectorAll('details').length, 0, 'no nested disclosures')
     const text = menu.textContent || ''
@@ -109,7 +109,7 @@ test('the signed-in student menu shows identity, passkeys, Positron, and sign-ou
     assert.equal(menu.querySelectorAll('input').length, 0, 'no credential box')
     assert.equal(menu.querySelectorAll('details').length, 0, 'no nested disclosures')
     const text = menu.textContent || ''
-    for (const gone of ['Sign in with passkey', 'Register for this class', 'Another device', 'Switch', 'Add account', 'Classroom credential'])
+    for (const gone of ['Sign in with passkey', 'Join this class', 'Another device', 'Switch', 'Add account', 'Classroom credential'])
       assert.ok(!text.includes(gone), `signed in shows no ${gone}`)
   } finally {
     dom.window.localStorage.removeItem('tlda-classroom-token:qtm285')
@@ -144,7 +144,7 @@ test('the signed-in instructor menu shows identity, passkeys, and sign-out — a
     assert.ok(menu.textContent?.includes('Save a passkey'), 'first passkey can be saved')
     assert.ok([...menu.querySelectorAll('button')].some(button => button.textContent === 'Sign out'), 'sign-out')
     const text = menu.textContent || ''
-    for (const gone of ['Connect Positron', 'Sign in with passkey', 'Register for this class', 'Another device', 'Switch', 'Classroom credential'])
+    for (const gone of ['Connect Positron', 'Sign in with passkey', 'Join this class', 'Another device', 'Switch', 'Classroom credential'])
       assert.ok(!text.includes(gone), `instructor sees no ${gone}`)
     assert.equal(menu.querySelectorAll('input').length, 0, 'no credential box')
   } finally { await unmount() }
@@ -162,7 +162,7 @@ test('the account chip opens the one menu on both views, and Escape closes it', 
     assert.match(chip.textContent || '', /Sign in/)
     assert.equal(host.querySelector('[role=dialog]'), null, 'closed, only the chip shows')
     await act(async () => { chip.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })); await tick() })
-    assert.match(host.querySelector('[role=dialog]')?.textContent || '', /Register for this class/, 'open, the account menu shows')
+    assert.match(host.querySelector('[role=dialog]')?.textContent || '', /Join this class/, 'open, the account menu shows')
     await act(async () => { dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape' })) })
     assert.equal(host.querySelector('[role=dialog]'), null, 'Escape closes it')
   } finally { await unmount() }

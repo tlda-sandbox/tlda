@@ -15,6 +15,14 @@ export function hashEnrollmentToken(token) {
   return crypto.createHash('sha256').update(String(token)).digest('hex')
 }
 
+// An instructor's passkeys are for one class; a student's are the person's, whichever class they were made in.
+const PASSKEYS_OF_ONE = `principal_type=@principalType AND (
+  (principal_id=@principalId AND course_id=@courseId)
+  OR (principal_type='student' AND principal_id IN (SELECT id FROM students WHERE COALESCE(person_id,id)=(SELECT COALESCE(person_id,id) FROM students WHERE id=@principalId))))`
+
+/** Handed in after the homework was due. A homework with no recorded deadline has nothing to be late for. */
+const isLate = (assignment, submittedAt) => Boolean(assignment.dueAt) && Date.parse(submittedAt) > Date.parse(assignment.dueAt)
+
 export class ClassroomStore {
   constructor(dbPath = DEFAULT_DB) {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true })
@@ -235,6 +243,14 @@ export class ClassroomStore {
     const studentColumns = new Set(this.db.pragma('table_info(students)').map(column => column.name))
     if (!studentColumns.has('preferred_name')) this.db.exec('ALTER TABLE students ADD COLUMN preferred_name TEXT')
     if (!studentColumns.has('pronouns')) this.db.exec('ALTER TABLE students ADD COLUMN pronouns TEXT')
+    // One person can be a student in several classes: the same value on each
+    // of their rows, and one passkey for all of them.
+    if (!studentColumns.has('person_id')) this.db.exec('ALTER TABLE students ADD COLUMN person_id TEXT')
+    if (!this.db.pragma('table_info(courses)').some(column => column.name === 'closed')) this.db.exec('ALTER TABLE courses ADD COLUMN closed INTEGER NOT NULL DEFAULT 0')
+    this.db.exec(`CREATE TABLE IF NOT EXISTS class_list (
+      course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      email TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (course_id, email)
+    )`)
     if (!studentColumns.has('university_login')) this.db.exec('ALTER TABLE students ADD COLUMN university_login TEXT')
     if (!studentColumns.has('layer_scope')) this.db.exec("ALTER TABLE students ADD COLUMN layer_scope TEXT NOT NULL DEFAULT 'student' CHECK (layer_scope IN ('student','common'))")
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_students_course_login ON students(course_id, university_login) WHERE university_login IS NOT NULL')
@@ -387,12 +403,55 @@ export class ClassroomStore {
     return this.getStudent(id)
   }
 
-  registerStudent({ courseId, preferredName, pronouns = null, universityLogin, enrollmentToken }) {
+  registerStudent({ courseId, preferredName, pronouns = null, universityLogin, enrollmentToken, personId = crypto.randomUUID() }) {
     const id = `${courseId}:${universityLogin}`
     const tokenHash = hashEnrollmentToken(enrollmentToken)
-    this.db.prepare(`INSERT INTO students(id,course_id,display_name,preferred_name,pronouns,enrollment_token_hash,active,university_login)
-      VALUES (?,?,?,?,?,?,1,?)`).run(id, courseId, preferredName, preferredName, pronouns || null, tokenHash, universityLogin)
+    this.db.prepare(`INSERT INTO students(id,course_id,display_name,preferred_name,pronouns,enrollment_token_hash,active,university_login,person_id)
+      VALUES (?,?,?,?,?,?,1,?,?)`).run(id, courseId, preferredName, preferredName, pronouns || null, tokenHash, universityLogin, personId)
     return this.getStudent(id)
+  }
+
+  /** The classes somebody can join now, for a page anybody may read: names only. */
+  openCourses() { return this.db.prepare('SELECT id, title FROM courses WHERE closed=0 ORDER BY title').all() }
+
+  /** Who a student is across classes: their person, email and names. */
+  personOf(studentId) {
+    return this.db.prepare(`SELECT COALESCE(person_id,id) AS personId, university_login AS universityLogin, COALESCE(preferred_name,display_name) AS preferredName, pronouns
+      FROM students WHERE id=?`).get(studentId) || null
+  }
+  studentOfPerson(personId, courseId) {
+    const row = this.db.prepare('SELECT id FROM students WHERE COALESCE(person_id,id)=? AND course_id=? AND active=1').get(personId, courseId)
+    return row ? this.getStudent(row.id) : null
+  }
+
+  /** Replace a class's list. People already in the class are not touched: the list only says who was expected. */
+  setClassList(courseId, people) {
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM class_list WHERE course_id=?').run(courseId)
+      const add = this.db.prepare('INSERT OR REPLACE INTO class_list(course_id,email,name) VALUES (?,?,?)')
+      for (const { email, name } of people) add.run(courseId, email, name)
+    })()
+    return this.classList(courseId)
+  }
+  classList(courseId) { return this.db.prepare('SELECT email, name FROM class_list WHERE course_id=? ORDER BY name').all(courseId) }
+
+  /**
+   * End a class's student sign-ins, keeping every student, hand-in and mark:
+   * their browsers, editors, links and passkeys stop working, and nobody new
+   * can join. Instructors keep theirs.
+   */
+  endStudentSignIns(courseId, now = new Date().toISOString()) {
+    return this.db.transaction(() => {
+      const students = this.db.prepare('SELECT id FROM students WHERE course_id=?').all(courseId)
+      const lock = this.db.prepare('UPDATE students SET enrollment_token_hash=? WHERE id=?')
+      for (const { id } of students) lock.run(hashEnrollmentToken(crypto.randomBytes(32).toString('hex')), id)
+      const devices = this.db.prepare('DELETE FROM student_device_credentials WHERE student_id IN (SELECT id FROM students WHERE course_id=?)').run(courseId).changes
+      const passkeys = this.db.prepare(`UPDATE classroom_passkeys SET revoked_at=? WHERE principal_type='student' AND revoked_at IS NULL
+        AND principal_id IN (SELECT id FROM students WHERE course_id=?)`).run(now, courseId).changes
+      this.db.prepare('UPDATE courses SET closed=1 WHERE id=?').run(courseId)
+      const kept = this.db.prepare('SELECT COUNT(*) AS n FROM submissions WHERE student_id IN (SELECT id FROM students WHERE course_id=?)').get(courseId).n
+      return { students: students.length, devices, passkeys, submissionsKept: kept }
+    })()
   }
 
   getStudent(id) { return this.db.prepare('SELECT id, course_id AS courseId, COALESCE(preferred_name,display_name) AS displayName, preferred_name AS preferredName, pronouns, active, layer_scope AS layerScope FROM students WHERE id=?').get(id) || null }
@@ -645,8 +704,8 @@ export class ClassroomStore {
       principal_id AS principalId, credential_id AS credentialId, rp_id AS rpId,
       transports_json AS transportsJson, label, created_at AS createdAt, last_used_at AS lastUsedAt
       FROM classroom_passkeys
-      WHERE course_id=? AND principal_type=? AND principal_id=? AND revoked_at IS NULL
-      ORDER BY created_at DESC`).all(courseId, principalType, principalId).map((row) => ({
+      WHERE ${PASSKEYS_OF_ONE} AND revoked_at IS NULL
+      ORDER BY created_at DESC`).all({ courseId, principalType, principalId }).map((row) => ({
       id: row.id,
       courseId: row.courseId,
       principalType: row.principalType,
@@ -662,10 +721,7 @@ export class ClassroomStore {
 
   savePasskey({ id = crypto.randomUUID(), courseId, principalType, principalId, userHandle, credentialId, rpId, publicKeyJwk, alg, signCount = 0, transports = [], label = 'Passkey', createdAt = new Date().toISOString(), maxPerPrincipal = 20 }) {
     return this.db.transaction(() => {
-      const countRow = this.db.prepare(`SELECT COUNT(*) AS count FROM classroom_passkeys
-        WHERE course_id=? AND principal_type=? AND principal_id=? AND revoked_at IS NULL`)
-        .get(courseId, principalType, principalId)
-      if ((countRow?.count || 0) >= maxPerPrincipal) {
+      if (this.listPasskeys({ courseId, principalType, principalId }).length >= maxPerPrincipal) {
         const err = new Error(`Passkey limit reached (maximum ${maxPerPrincipal} active passkeys per account)`)
         err.code = 'PASSKEY_LIMIT_REACHED'
         throw err
@@ -709,8 +765,9 @@ export class ClassroomStore {
       rp_id AS rpId, public_key_jwk AS publicKeyJwk, alg, sign_count AS signCount,
       transports_json AS transportsJson, label, created_at AS createdAt, last_used_at AS lastUsedAt
       FROM classroom_passkeys
-      WHERE course_id=? AND rp_id=? AND credential_id=? AND revoked_at IS NULL`)
-      .get(courseId, rpId, credentialId)
+      WHERE (course_id=@courseId OR principal_type='student') AND rp_id=@rpId AND credential_id=@credentialId AND revoked_at IS NULL
+      ORDER BY course_id=@courseId DESC`)
+      .get({ courseId, rpId, credentialId })
     if (!row) return null
     return {
       ...row,
@@ -726,8 +783,8 @@ export class ClassroomStore {
 
   revokePasskey({ id, courseId, principalType, principalId, revokedAt = new Date().toISOString() }) {
     const result = this.db.prepare(`UPDATE classroom_passkeys
-      SET revoked_at=? WHERE id=? AND course_id=? AND principal_type=? AND principal_id=? AND revoked_at IS NULL`)
-      .run(revokedAt, id, courseId, principalType, principalId)
+      SET revoked_at=@revokedAt WHERE id=@id AND ${PASSKEYS_OF_ONE} AND revoked_at IS NULL`)
+      .run({ revokedAt, id, courseId, principalType, principalId })
     return result.changes > 0
   }
 
@@ -1061,7 +1118,7 @@ export class ClassroomStore {
 
   /** Every hand-in of one student's for one homework, newest first. */
   handIns(assignmentId, studentId) {
-    return this.db.prepare(`SELECT archive_file AS archiveFile,submitted_at AS submittedAt,title,sha256,build_failed AS buildFailed
+    return this.db.prepare(`SELECT archive_file AS archiveFile,submitted_at AS submittedAt,page_path AS pagePath,title,sha256,build_failed AS buildFailed
       FROM hand_ins WHERE assignment_id=? AND student_id=? ORDER BY submitted_at DESC, rowid DESC`)
       .all(assignmentId, studentId).map(row => ({ ...row, buildFailed: !!row.buildFailed }))
   }
@@ -1086,11 +1143,15 @@ export class ClassroomStore {
       ...student,
       assignments: assignments.map(assignment => {
         const submission = byKey.get(`${assignment.id}\0${student.id}`)
-        return submission ? { assignmentId: assignment.id, state: submission.gradingStatus, ...submission, received: !!submission.received, buildFailed: !!submission.buildFailed } : { assignmentId: assignment.id, state: 'not-submitted' }
+        return submission ? { assignmentId: assignment.id, state: submission.gradingStatus, ...submission, received: !!submission.received, buildFailed: !!submission.buildFailed, late: isLate(assignment, submission.submittedAt) } : { assignmentId: assignment.id, state: 'not-submitted' }
       }),
     }))
     const cells = rows.flatMap(row => row.assignments)
-    return { course: this.getCourse(courseId), assignments, rows, counts: {
+    const expected = studentId === null ? this.classList(courseId) : []
+    const names = student => (person => person === student.universityLogin || person.split('@')[0] === student.universityLogin)
+    if (expected.length) for (const row of rows) row.onClassList = expected.some(person => names(row)(person.email))
+    const notJoined = expected.filter(person => !students.some(student => names(student)(person.email)))
+    return { ...(expected.length ? { notJoined } : {}), course: this.getCourse(courseId), assignments, rows, counts: {
       missing: cells.filter(x => x.state === 'not-submitted').length,
       ungraded: cells.filter(x => x.state === 'ungraded').length,
       graded: cells.filter(x => x.state === 'graded').length,

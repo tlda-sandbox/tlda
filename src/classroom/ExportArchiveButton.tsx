@@ -3,7 +3,7 @@ import { DATABASE_HTTP } from '../activeConfig'
 import { readClassroomToken } from './classroomToken'
 import { privateCredentials } from './privateTransport'
 
-export function ExportArchiveButton({ courseId, assignmentId }: { courseId?: string; assignmentId?: string }) {
+export function ExportArchiveButton({ courseId, assignmentId, only }: { courseId?: string; assignmentId?: string; only?: { id: string; title: string } }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const download = async () => {
@@ -14,7 +14,7 @@ export function ExportArchiveButton({ courseId, assignmentId }: { courseId?: str
       const token = readClassroomToken()
       const path = assignmentId
         ? `/assignments/${encodeURIComponent(assignmentId)}/mine/export`
-        : `/courses/${encodeURIComponent(courseId!)}/export`
+        : `/courses/${encodeURIComponent(courseId!)}/export${only ? `?assignment=${encodeURIComponent(only.id)}` : ''}`
       const endpoint = `${DATABASE_HTTP}/api/classroom${path}`
       const response = await fetch(endpoint, {
         credentials: privateCredentials(endpoint), headers: token ? { 'x-tlda-student-token': token } : {},
@@ -24,7 +24,7 @@ export function ExportArchiveButton({ courseId, assignmentId }: { courseId?: str
       const url = URL.createObjectURL(await response.blob())
       const link = document.createElement('a')
       link.href = url
-      link.download = assignmentId ? `${assignmentId}-my-work.zip` : `${courseId}-submissions.zip`
+      link.download = assignmentId ? `${assignmentId}-my-work.zip` : `${only?.id ?? courseId}-submissions.zip`
       link.click()
       requestAnimationFrame(() => URL.revokeObjectURL(url))
     } catch (failure) {
@@ -33,7 +33,7 @@ export function ExportArchiveButton({ courseId, assignmentId }: { courseId?: str
   }
   return <>
     <button type="button" disabled={busy} onClick={() => void download()}>
-      {busy ? 'Preparing download…' : assignmentId ? 'Download source and feedback files' : 'Export submission and feedback files'}
+      {busy ? 'Preparing download…' : assignmentId ? 'Download source and feedback files' : only ? `Download ${only.title}` : 'Export submission and feedback files'}
     </button>
     {error && <span className="classroomError" role="alert">{error}</span>}
   </>

@@ -24,6 +24,7 @@ import { fetchManifest, FILES_BASE } from '../pageSource'
 import { saveSticky } from '../sticky/stickySession'
 import { useClassroomAnchors } from './useClassroomAnchors'
 import { ClassroomConnectEditor } from './ClassroomConnectEditor'
+import { ClassroomRoster, SignInLink } from './ClassroomRoster'
 import { ClassroomRegistration } from './ClassroomRegistration'
 import { ClassroomLecture } from './ClassroomLecture'
 import { blobToDataUrl, getImageDimensions } from '../loaders/imageLoader'
@@ -389,6 +390,8 @@ export function ClassroomApp() {
       {identity && homeworkInView && <label>Hand-in <input aria-label="Built hand-in ZIP" type="file" accept=".zip" disabled={busy || (identity.role === 'instructor' && !studentId)} onChange={event => { const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = '' }} /></label>}
       {identity && assignment && <a href={classroomDraftHref(assignment.id)}>{identity.role === 'instructor' ? 'Preview homework notebook' : 'Open homework notebook'}</a>}
       {submission && <button type="button" onClick={() => setPage(receivedPage(submission))}>{identity?.role === 'instructor' ? 'Open handed-in work' : 'Open your handed-in work'}</button>}
+      {submission?.handIns?.filter(handIn => handIn.archiveFile !== submission.archiveFile && handIn.pagePath).map(handIn =>
+        <button key={handIn.archiveFile} type="button" onClick={() => setPage(receivedPage({ ...submission, pagePath: handIn.pagePath }))}>Earlier hand-in, {new Date(handIn.submittedAt).toLocaleString()}</button>)}
       {assignment?.solutionsDocKey && <button type="button" onClick={() => void openSolutions(assignment).catch(failure => setError(failure.message))}>{identity?.role === 'instructor' ? 'Open solution page' : 'Open your returned homework'}</button>}
       {assignment && <span>{assignment.dueAt ? `Due ${new Date(assignment.dueAt).toLocaleString()}` : 'No recorded deadline'}</span>}
       {!page && courseBookHref && <a href={courseBookHref} onClick={onCourseBookClick}>Course book</a>}
@@ -404,12 +407,13 @@ export function ClassroomApp() {
       <ClassroomAccountChip identity={identity} registerHref={registrationHref()} onSignedIn={reload} />
     </div>
     {error && <div role="alert" className="classroom-message">{error}<button type="button" onClick={routeReady ? reload : () => window.location.reload()}>Retry connection</button></div>}
-    {otherClass && <div role="status" className="classroom-message">You’re signed in to {otherClass}. This is a different class. <a href={registrationHref()}>Register for this class</a></div>}
+    {otherClass && <div role="status" className="classroom-message">You’re signed in to {otherClass}. This is a different class. <a href={registrationHref()}>Join this class</a></div>}
     {!page && status && <section className="classroom-gradebook">{courseBookHref && <p className="classroom-gradebook-nav"><a href={courseBookHref} onClick={onCourseBookClick}>Open course book</a></p>}<table><thead><tr><th>Student</th>{status.assignments.map(row => <th key={row.id}>{row.title}{identity?.role === 'instructor' && <>{' '}<a className="classroom-gradebook-notebook" href={classroomDraftHref(row.id)}>Notebook</a></>}</th>)}</tr></thead>
-      <tbody>{status.rows.map(row => <tr key={row.id}><th>{row.displayName}</th>{status.assignments.map(assignment => {
+      <tbody>{status.rows.map(row => <tr key={row.id}><th>{row.displayName}{row.onClassList === false && <small> Not on the class list</small>}</th>{status.assignments.map(assignment => {
         const cell = row.assignments.find(cell => cell.assignmentId === assignment.id)
-        return <td key={assignment.id}><button type="button" disabled={!cell?.contentRef} onClick={() => { setStudentId(row.id); setAssignmentId(assignment.id); reload() }}>{cell?.state === 'not-submitted' || !cell ? 'Not handed in' : cell.state}</button>{cell?.buildFailed && <small> Didn’t build</small>}{identity?.role === 'student' && <>{' '}<a href={classroomDraftHref(assignment.id)}>Notebook</a></>}</td>
-      })}</tr>)}</tbody></table></section>}
+        return <td key={assignment.id}><button type="button" disabled={!cell?.contentRef} onClick={() => { setStudentId(row.id); setAssignmentId(assignment.id); reload() }}>{cell?.state === 'not-submitted' || !cell ? 'Not handed in' : cell.state}</button>{cell?.submittedAt && <small> {new Date(cell.submittedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}{cell.late && <strong> Late</strong>}{cell.buildFailed && ' Didn’t build'}</small>}{identity?.role === 'student' && <>{' '}<a href={classroomDraftHref(assignment.id)}>Notebook</a></>}</td>
+      })}{identity?.role === 'instructor' && <td><SignInLink courseId={courseId} studentId={row.id} name={row.displayName} /></td>}</tr>)}</tbody></table>
+      {identity?.role === 'instructor' && <ClassroomRoster courseId={courseId} status={status} onChange={reload} />}</section>}
     {page && <ClassroomDocument key={`${page.documentKey}/${page.file}`} page={page} beside={handedInBeside(page, identity?.role, assignment, submission)} identity={identity} assignment={assignment}
       submission={submission} status={status} onStudent={setStudentId} onPage={navigatePage}
       onOpenSolution={() => assignment ? openSolutions(assignment) : Promise.resolve()} />}

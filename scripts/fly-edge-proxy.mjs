@@ -103,7 +103,7 @@ async function connectHolding(deadline, port = null) {
   }
 }
 
-function frontPort(port, upstreamPort = null) {
+function frontPort(port, upstreamPort = null, host = '127.0.0.1') {
   const server = net.createServer((client) => {
   // Nothing may be read off the client until there is somewhere to put it.
   client.pause()
@@ -132,14 +132,25 @@ function frontPort(port, upstreamPort = null) {
   })
 })
 
-  server.listen(port, '127.0.0.1', () => {
+  server.listen(port, host, () => {
     const named = upstreamPort ? `${(upstreamPointer || configuredUpstream)} on :${upstreamPort}` : (upstreamPointer || configuredUpstream)
-    console.log(`[edge] 127.0.0.1:${port} -> ${named}, holding up to ${holdMs}ms`)
+    console.log(`[edge] ${host}:${port} -> ${named}, holding up to ${holdMs}ms`)
   })
   return server
 }
 
 frontPort(listenPort)
+// The same front door for the host's own public address (fly.pic.toml), which
+// arrives from outside this machine and so cannot reach a loopback port. Only
+// the front door: the extra ports below stay where the tailnet publishes them.
+if (process.env.TLDA_EDGE_PUBLIC_PORT) {
+  const publicPort = Number(process.env.TLDA_EDGE_PUBLIC_PORT)
+  if (!Number.isInteger(publicPort) || publicPort <= 0 || publicPort > 65535) {
+    console.error(`[edge] FATAL: TLDA_EDGE_PUBLIC_PORT is ${JSON.stringify(process.env.TLDA_EDGE_PUBLIC_PORT)}, which is not a port`)
+    process.exit(1)
+  }
+  frontPort(publicPort, null, '0.0.0.0')
+}
 // Each extra port fronts the same app machine on its own number. They hold the
 // same way the front door does: when the app machine is gone a connection waits
 // rather than failing, which is the whole reason this process exists.

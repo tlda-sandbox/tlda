@@ -46,6 +46,8 @@ primary_region = "sjc"
   TLDA_EDGE_HOLD_SECONDS = "180"
   TLDA_EDGE_RETRY_MS = "250"
   TLDA_EDGE_HEALTH_PORT = "5178"
+  # The front door again, where the [[services]] block below can reach it.
+  TLDA_EDGE_PUBLIC_PORT = "5182"
 
   # The preview site, as ports on this name rather than a second app: 443 is the
   # course, 8443 its preview's store, 10000 the built copy the preview serves as
@@ -84,10 +86,25 @@ primary_region = "sjc"
   TLDA_EDGE_EXTRA_PORTS = "5179,5180"
   TLDA_EDGE_PREVIEW_PORTS = "8443:5179 10000:5180"
 
-# No [http_service] — public access uses `tailscale funnel` on the licensed
-# *.example-tailnet.ts.net hostname; see scripts/fly-entrypoint-live.sh. No Fly
-# public service means no autostop, so the machine stays running on its CMD and
-# its persistent volume.
+# The course's own name reaches the edge process here, and nothing else does:
+# Fly holds its certificate and passes requests on as HTTP, with the
+# x-forwarded-proto the Classroom server reads. The older *.example-tailnet.ts.net
+# name keeps working through `tailscale funnel`; see
+# scripts/fly-entrypoint-live.sh. Neither process ever stops by itself.
+[[services]]
+  internal_port = 5182
+  protocol = "tcp"
+  processes = ["edge"]
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  [[services.ports]]
+    port = 443
+    handlers = ["tls", "http"]
+  [[services.ports]]
+    port = 80
+    handlers = ["http"]
+    force_https = true
+
 [[vm]]
   size = "performance-2x"
   memory = "4096"

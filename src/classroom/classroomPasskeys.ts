@@ -109,7 +109,7 @@ export async function saveClassroomPasskey(courseId: string, label?: string, api
   return passkey
 }
 
-export async function signInWithClassroomPasskey(courseId: string, api: PasskeyApi = classroomApi): Promise<PasskeyAuthResult> {
+export async function signInWithClassroomPasskey(courseId: string, api: PasskeyApi = classroomApi, { join = false } = {}): Promise<PasskeyAuthResult> {
   if (!passkeysSupported()) throw new Error('This browser does not support passkeys.')
   const options = await api.passkeyAuthenticateOptions(courseId)
   const publicKey: PublicKeyCredentialRequestOptions = {
@@ -140,6 +140,7 @@ export async function signInWithClassroomPasskey(courseId: string, api: PasskeyA
   const pk = asserted as PublicKeyCredential
   const response = pk.response as AuthenticatorAssertionResponse
   const result = await api.passkeyAuthenticateVerify(courseId, {
+    ...(join ? { join } : {}),
     challenge: options.challenge,
     credential: {
       id: pk.id,

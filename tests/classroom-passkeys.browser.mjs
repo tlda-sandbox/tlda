@@ -26,6 +26,7 @@ if (!existsSync(join(distDir, 'classroom.html'))) {
 const workDir = mkdtempSync(join(tmpdir(), 'classroom-passkeys-e2e-'))
 const store = new ClassroomStore(join(workDir, 'classroom.db'))
 store.upsertCourse({ id: 'qtm285', title: 'QTM 285', preferredName: 'Skip' })
+store.upsertCourse({ id: 'ponds', title: 'Ponds', preferredName: 'Instructor' })
 
 let baseUrl = ''
 const app = express()
@@ -73,21 +74,13 @@ try {
     },
   })
 
-  // 1. Student registers and saves a passkey on the completion screen.
+  // 1. A student joins and makes a passkey.
   await page.goto(`${baseUrl}/classroom.html?workspace=classroom-register&course=qtm285`, { waitUntil: 'domcontentloaded' })
-  await page.getByLabel('Preferred name').fill('Ada Lovelace')
-  await page.getByLabel('University login').fill('ada')
-  await page.getByRole('button', { name: 'Register' }).click()
-  await page.getByRole('heading', { name: 'Registration complete' }).waitFor()
-
-  const saveBtn = page.getByRole('button', { name: 'Save a passkey' })
-  await saveBtn.waitFor()
-  await saveBtn.click()
-  const savedOrErr = await Promise.race([
-    page.getByRole('button', { name: 'Passkey saved' }).waitFor({ timeout: 10000 }).then(() => 'saved'),
-    page.locator('.classroomPasskeyAction [role="alert"]').waitFor({ timeout: 10000 }).then(async () => `error: ${await page.locator('.classroomPasskeyAction [role="alert"]').innerText()}`),
-  ])
-  assert.equal(savedOrErr, 'saved', `Save a passkey failed: ${savedOrErr}`)
+  await page.getByLabel('Name', { exact: true }).fill('Ada Lovelace')
+  await page.getByLabel('University email').fill('ada@school.example')
+  await page.getByRole('button', { name: 'Join', exact: true }).click()
+  await page.getByRole('button', { name: 'Make a passkey' }).click()
+  await page.getByText('Signed in as Ada Lovelace.').waitFor()
 
   // 2. Open the course view, verify the passkey appears in the one account menu, then sign out.
   await page.goto(`${baseUrl}/classroom.html?course=qtm285`, { waitUntil: 'domcontentloaded' })
@@ -108,7 +101,7 @@ try {
   await page.locator('button.classroom-account-chip').click()
 
   // 3. Sign back in using only the passkey (no cookie, no localStorage token).
-  await page.getByRole('link', { name: 'Register for this class' }).waitFor()
+  await page.getByRole('link', { name: 'Join this class' }).waitFor()
   assert.equal(await page.locator('.classroom-account-popover input').count(), 0, 'no credential box while signed out either')
   const signInPasskeyBtn = page.getByRole('button', { name: 'Sign in with passkey' }).first()
   await signInPasskeyBtn.waitFor()
@@ -118,6 +111,15 @@ try {
   // Verify token was remembered for the switcher.
   const storedRaw = await page.evaluate(() => window.localStorage.getItem('tlda-classroom-token:qtm285'))
   assert.ok(storedRaw && storedRaw.includes('Ada Lovelace'), 'passkey sign-in remembered Ada in ClassroomAccountMenu storage')
+
+  // A second class, picked from the list, with the passkey and nothing typed.
+  await page.goto(`${baseUrl}/classroom.html?workspace=classroom-register`, { waitUntil: 'domcontentloaded' })
+  await page.getByRole('button', { name: 'Ponds' }).click()
+  await page.getByRole('button', { name: 'Join with my passkey' }).click()
+  await page.getByRole('heading', { name: 'You’re in Ponds' }).waitFor()
+  await page.getByText('Signed in as Ada Lovelace.').waitFor()
+  await page.goto(`${baseUrl}/classroom.html?course=qtm285`, { waitUntil: 'domcontentloaded' })
+  await page.getByText('Ada Lovelace').first().waitFor()
 
   // 4. Revoke the passkey, sign out, and confirm the revoked passkey is refused.
   await page.locator('button.classroom-account-chip').click()

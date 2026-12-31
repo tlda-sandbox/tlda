@@ -6,7 +6,7 @@ import { injectBridge } from '../lib/html-injector.mjs'
 import { carryClassroomTokenInStylesheet, carryClassroomTokenOnRelativeImports, carryClassroomTokenOnRelativeLinks } from '../lib/classroom-token-links.mjs'
 import { privatePageCapturePolicy, privatePageIdentityHeaders } from '../lib/private-page-policy.mjs'
 import { join, extname } from 'node:path'
-import { zipSync, unzipSync, strFromU8 } from 'fflate'
+import { Zip, ZipPassThrough, unzipSync, strFromU8 } from 'fflate'
 import { buildClassroomExport } from '../lib/classroom-export.mjs'
 import { solutionsOpenAt } from '../lib/classroom-solution-opening.mjs'
 import { inspectBuiltSubmissionArchive } from '../lib/classroom-submission.mjs'
@@ -18,7 +18,7 @@ import { createRequire } from 'node:module'
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { studentOverlayRoomId } from '../../shared/classroom-rooms.mjs'
 import { attachClassroomDraftApiRoutes } from '../lib/classroom-notebook-route.mjs'
-import { installClassroomPasskeyRoutes } from '../lib/classroom-passkey-routes.mjs'
+import { ALREADY_JOINED, installClassroomPasskeyRoutes, joinRefusal } from '../lib/classroom-passkey-routes.mjs'
 
 /** A recording id that names a file in a recordings directory and nothing else. */
 const RECORDING_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -416,20 +416,22 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   // class link the credential, which is exactly the model being removed. The
   // `resolveRegistrationAccess` parameter stays accepted and ignored so older
   // callers keep constructing.
+  router.get('/courses/open', (_req, res) => res.json({ courses: store.openCourses() }))
   router.post('/courses/:courseId/register', (req, res) => {
     const preferredName = String(req.body?.preferredName || '').trim()
     const pronouns = String(req.body?.pronouns || '').trim()
     const universityLogin = String(req.body?.universityLogin || '').trim().toLowerCase()
     if (!preferredName || !universityLogin) return res.status(400).json({ error: 'preferredName and universityLogin are required' })
-    if (!/^[a-z0-9._-]+$/.test(universityLogin)) return res.status(400).json({ error: 'universityLogin contains unsupported characters' })
-    if (!store.getCourse(req.params.courseId)) return res.status(404).json({ error: 'Course not found' })
+    if (!/^[a-z0-9._+-]+(@[a-z0-9.-]+)?$/.test(universityLogin)) return res.status(400).json({ error: 'That email has a character this page can’t use. Check it and try again.' })
+    const refused = joinRefusal(store, req.params.courseId)
+    if (refused) return res.status(refused.status).json({ error: refused.error })
     const enrollmentToken = crypto.randomBytes(32).toString('hex')
     try {
       const student = store.registerStudent({ courseId: req.params.courseId, preferredName, pronouns, universityLogin, enrollmentToken })
       signInClassroomBrowser(req, res, store, enrollmentToken)
       return res.status(201).json({ student, enrollmentToken })
     } catch (error) {
-      if (String(error?.code || '').startsWith('SQLITE_CONSTRAINT')) return res.status(409).json({ error: 'That university login is already registered for this course' })
+      if (String(error?.code || '').startsWith('SQLITE_CONSTRAINT')) return res.status(409).json({ error: ALREADY_JOINED })
       throw error
     }
   })
@@ -610,6 +612,13 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   router.post('/courses/:courseId/students/:studentId/repair-link', (req, res, next) => {
     if (!presentedBearer(req)) return next()
     return mintRepairLink(req, res)
+  })
+  // End a finished class's student sign-ins (`tlda classroom end`). Operators
+  // only, and not an instructor's button: every student is signed out at once.
+  router.post('/courses/:courseId/end-student-sign-ins', (req, res) => {
+    if (!presentedBearer(req)) return res.status(401).json({ error: 'Unauthorized' })
+    if (!store.getCourse(req.params.courseId)) return res.status(404).json({ error: 'Course not found' })
+    res.json(store.endStudentSignIns(req.params.courseId))
   })
   // The course's assignments, read from a shell over the bearer
   // (`tlda classroom assignments`). A caller without a presented bearer
@@ -914,6 +923,21 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     }
   })
 
+  // Who is expected in the class, pasted as it comes: one person a line, with an
+  // email somewhere in it. Nobody is let in or kept out by it.
+  router.put('/courses/:courseId/class-list', instructor, (req, res) => {
+    if (typeof req.body?.text !== 'string') return res.status(400).json({ error: 'text is required' })
+    const people = [], unread = []
+    for (const line of req.body.text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)) {
+      const email = line.match(/[^\s,;<>"()]+@[^\s,;<>"()]+/)?.[0]
+      if (!email) { unread.push(line); continue }
+      const name = line.replace(email, ' ').replace(/[<>"()]/g, ' ').replace(/\s+/g, ' ').replace(/^[\s,;]+|[\s,;]+$/g, '')
+      people.push({ email: email.toLowerCase(), name: name || email })
+    }
+    res.json({ people: store.setClassList(req.params.courseId, people), unread })
+  })
+  router.get('/courses/:courseId/class-list', instructor, (req, res) => res.json({ people: store.classList(req.params.courseId) }))
+
   router.post('/courses/:courseId/students', instructor, (req, res) => {
     const { id, displayName, preferredName, pronouns, enrollmentToken, active, layerScope } = req.body || {}
     if (!id || !(preferredName || displayName) || !enrollmentToken) return res.status(400).json({ error: 'id, preferredName, and enrollmentToken are required' })
@@ -928,6 +952,17 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   router.post('/courses/:courseId/assignments', instructor, (req, res) => {
     const { id, title, dueAt, solutionsDocKey, solutionsVersion, sourceDocKey, handoutDocKey, handoutFilter, solutionFilter, bookPageFile } = req.body || {}
     if (!id || !title || !dueAt) return res.status(400).json({ error: 'id, title, and dueAt are required' })
+    // The due date says what is late and when solutions open, so it has to be
+    // one moment, not a day that starts at a different time in every zone.
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(String(dueAt)) || Number.isNaN(Date.parse(dueAt))) {
+      return res.status(400).json({ error: `The due date ${JSON.stringify(dueAt)} needs a time and a time zone, such as 2027-01-21T23:59:00-05:00.` })
+    }
+    // A homework's name is its key for every class on this server: taking one
+    // from another class would leave that class's homework without its due date.
+    const taken = store.getAssignment(String(id))
+    if (taken && taken.courseId !== req.params.courseId) {
+      return res.status(409).json({ error: `Another class already has a homework named ${id}. Choose another name.` })
+    }
     if (bookPageFile && (String(bookPageFile).startsWith('/') || String(bookPageFile).split('/').includes('..') || !String(bookPageFile).endsWith('.html'))) {
       return res.status(400).json({ error: 'bookPageFile must be a relative HTML path' })
     }
@@ -972,16 +1007,42 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   const sendExport = async (req, res, course, students, assignments, filename) => {
     try {
       if (typeof readRoomRecords !== 'function' || typeof listFeedbackRooms !== 'function') throw new Error('Feedback layer reads are not configured; no export was produced.')
-      const { files } = await buildClassroomExport({ store, principal: req.classroomPrincipal, course, students, assignments,
-        sourceDir, projectDir, submissionFiles, readRoomRecords, listFeedbackRooms, resolveSubmissionBuild })
-      const archive = Buffer.from(zipSync(files))
-      res.setHeader('Cache-Control', 'private, no-store')
-      res.setHeader('Content-Type', 'application/zip')
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
-      res.setHeader('Content-Length', archive.length)
-      res.end(archive)
+      // One file at a time, straight to the reader, letting everybody else's
+      // requests in between: a class's photos take minutes to send, on nights
+      // when other students are handing in.
+      let sent = 0
+      const archive = new Zip((error, chunk, final) => {
+        if (error) { res.destroy(error); return }
+        res.write(chunk)
+        if (final) res.end()
+      })
+      const emit = async (name, bytes) => {
+        if (res.destroyed) throw new Error('The download was stopped.')
+        sent += bytes.length
+        // The ZIP format this writes cannot say where a file past 4 GB is.
+        if (sent > 4_000_000_000) throw new Error('This is too much for one ZIP. Export one homework at a time.')
+        if (!res.headersSent) {
+          res.setHeader('Cache-Control', 'private, no-store')
+          res.setHeader('Content-Type', 'application/zip')
+          res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+        }
+        const entry = new ZipPassThrough(name)
+        archive.add(entry)
+        entry.push(bytes, true)
+        await new Promise(resolve => {
+          if (!res.writableNeedDrain) return setImmediate(resolve)
+          const go = () => { res.off('drain', go); res.off('close', go); resolve() }
+          res.on('drain', go); res.on('close', go)
+        })
+      }
+      await buildClassroomExport({ store, principal: req.classroomPrincipal, course, students, assignments,
+        sourceDir, projectDir, submissionFiles, readRoomRecords, listFeedbackRooms, resolveSubmissionBuild, emit })
+      archive.end()
     } catch (error) {
       console.error(`[classroom] export failed for ${course.id}:`, error)
+      // Part of it is already on its way: cut it off, so the browser reports a
+      // failed download rather than keeping a ZIP with work missing.
+      if (res.headersSent) return res.destroy(error)
       res.status(500).json({ error: `The export could not be built: ${error.message}` })
     }
   }
@@ -989,7 +1050,10 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   router.get('/courses/:courseId/export', instructor, async (req, res) => {
     const course = store.getCourse(req.params.courseId)
     if (!course) return res.status(404).json({ error: 'Course not found' })
-    return sendExport(req, res, course, store.listStudents(course.id), store.listWorkAssignments(course.id), `${course.id}-submissions.zip`)
+    const all = store.listWorkAssignments(course.id)
+    const only = typeof req.query.assignment === 'string' ? all.filter(assignment => assignment.id === req.query.assignment) : all
+    if (req.query.assignment && !only.length) return res.status(404).json({ error: 'Assignment not found' })
+    return sendExport(req, res, course, store.listStudents(course.id), only, `${req.query.assignment ? only[0].id : course.id}-submissions.zip`)
   })
 
   // The recipient is resolved from their identity, never a caller-supplied

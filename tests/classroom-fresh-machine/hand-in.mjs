@@ -75,7 +75,11 @@ await page.waitForSelector('.quick-input-widget input')
 await page.keyboard.type('Homework: Submit', { delay: 20 }); await sleep(1500)
 await page.screenshot({ path: path.join(evidence, `${name}-command.png`) })
 await page.keyboard.press('Enter')
-await until(/Handed in|Not handed in|didn’t build|Connect to your class/, 150_000)
+if (await until(/Handed in|Not handed in|didn’t build|Connect to your class/, 150_000) && said.some(line => /didn’t build/.test(line))) {
+  await page.screenshot({ path: path.join(evidence, `${name}-not-built.png`) })
+  await page.locator('.monaco-dialog-box').getByRole('button', { name: 'Submit anyway' }).click()
+  await until(/Handed in|Not handed in/, 90_000)
+}
 await page.screenshot({ path: path.join(evidence, `${name}-end.png`) })
 const mine = await fetch(`${API}/assignments/${assignment}/mine`, { headers: { 'x-tlda-student-token': enrollmentToken } })
 console.log(mine.ok ? `HANDED IN at ${(await mine.json()).submittedAt}` : 'NOT HANDED IN')
