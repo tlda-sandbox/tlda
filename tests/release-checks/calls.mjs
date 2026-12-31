@@ -52,7 +52,9 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     page.on('load', () => person.loads++)
     const press = locator => touch ? locator.tap() : locator.click()
     const button = page.locator('.call-button')
-    const front = () => page.waitForFunction(() => document.querySelector('.PickerScreen') && document.querySelector('.fleet-chat-shape'), null, { timeout: 60_000 })
+    /** Waits for something on the page, and says where it was if it never comes. */
+    const see = (what, check, value) => page.waitForFunction(check, value, { timeout: 30_000 }).catch(async () => { throw new Error(`${name} never saw ${what}; the page at ${page.url().replace(origin, '')} says “${(await page.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').slice(0, 250)}”`) })
+    const front = () => see('the front page', () => document.querySelector('.PickerScreen') && document.querySelector('.fleet-chat-shape'))
     /** In the call, and the speech service is getting this page's sound. */
     const talking = async () => {
       await button.locator('.call-button-transcript').waitFor()
@@ -70,7 +72,9 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
       say: async (count = 3) => { const said = words(count); person.said.push(...said); await page.evaluate(([tones]) => window.__checksSay(tones, 200, 80), [said.map(word => 400 + VOCABULARY.indexOf(word) * 110)]) },
       open: async title => {
         await press(page.locator('.PickerScreen').getByText(title, { exact: true }).first())
-        await page.waitForFunction(title => window.__tldraw_editor__ && !document.querySelector('.PickerScreen') && document.body.innerText.includes(title), title, { timeout: 60_000 })
+// Not by its title: a phone may open a project at the chat, with the page off screen.
+        const project = PROJECTS.find(item => item[1] === title)[0]
+        await see(title, project => window.__tldraw_editor__ && !document.querySelector('.PickerScreen') && new URL(location.href).searchParams.get('project') === project && document.querySelector('.fleet-chat-shape'), project)
       },
       index: async () => {
         const link = page.getByRole('link', { name: '← Index' }).first()
@@ -90,7 +94,7 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
       outcome.places.push({ where: 'on both screens', problems, ok: !problems.length })
     } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
     outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
-    if (!outcome.ok) for (const person of people) await report.evidence(`${name} ${person.name}`, person, await person.shows().catch(() => null))
+    if (!outcome.ok) for (const person of people) await report.evidence(`${person.name} ${name}`, person, await person.shows().catch(() => null))
     report.step(outcome)
     for (const person of people) await person.context.close()
   }
@@ -131,7 +135,7 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     const together = await Promise.all([robin, wren].map(person => person.page.evaluate(() => window.__tldaLiveSession.room()?.remoteParticipants.size)))
     if (together.some(others => others !== 1)) problems.push('they weren’t both still in the call at the end')
     await robin.leave(); await wren.leave()
-    await until(async () => /wren left/.test(await read((await meetings())[0].id)), 'the transcript never said wren left')
+    await until(async () => { const text = await read((await meetings())[0].id); return text.includes('robin left') && text.includes('wren left') }, 'the transcript never said they both left')
 
     const all = await meetings()
     if (all.length !== 1) problems.push(`there were ${all.length} transcripts of one meeting`)

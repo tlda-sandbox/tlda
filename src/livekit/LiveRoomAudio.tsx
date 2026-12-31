@@ -822,6 +822,6 @@ export function LiveRoomAudio() {
   }, [cameraOn, session.cameraIntent])
 
   // Headless: the controls set intents, mic status lives in the speech HUD, and
-  // `LiveVideoPanel` draws the video tiles.
+  // `CallVideo` draws the video tiles.
   return null
 }

@@ -1,5 +1,6 @@
 /* Beside the corner button every page has: the menu in a project, Settings on
-   the index. Under the panel that button opens. */
+   the index. The panel that button opens takes this corner while it is open; it
+   sits inside the canvas, where no z-index here can go under it. */
 .call-button {
   position: fixed;
   top: calc(16px + env(safe-area-inset-top) + var(--tlda-vv-top, 0px));
@@ -19,8 +20,7 @@
   pointer-events: all;
 }
 html[data-theme="dark"] .call-button { color: #e6e6e6; }
-/* The index keeps its controls lower, and its settings open over this. */
-body:has(.PickerScreen) .call-button { z-index: 899; }
+body:has(.doc-panel-open) .call-button { visibility: hidden; }
 .call-button--live,
 .call-button:hover,
 .call-button:focus-within { opacity: 1; }
@@ -91,15 +91,20 @@ body:has(.PickerScreen) .call-button { z-index: 899; }
 .call-button-menu h2 { margin: 8px 8px 2px; font: inherit; opacity: 0.6; }
 .call-button-menu p { margin: 6px 8px; opacity: 0.7; }
 
-/* Video on the index, which has no canvas to put it on. */
-.call-video {
+/* Kept on the screen when that is smaller than where it was left. */
+.call-video.fleet-video-shape {
+  --w: min(260px, 45vw);
   position: fixed;
-  top: calc(56px + env(safe-area-inset-top));
-  right: calc(16px + env(safe-area-inset-right));
-  z-index: 898;
-  width: 260px;
-  height: 172px;
+  left: min(var(--x), calc(100vw - var(--w)));
+  top: min(var(--y), calc(100dvh - var(--w) * 0.66));
+  z-index: calc(var(--tlda-z-managed-surface) - 2);
+  width: var(--w);
+  height: calc(var(--w) * 0.66);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
 }
+.call-video:active { cursor: grabbing; }
 
 @media (pointer: coarse) {
   .call-button { height: 40px; top: calc(12px + env(safe-area-inset-top) + var(--tlda-vv-top, 0px)); }

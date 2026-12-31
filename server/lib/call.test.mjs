@@ -130,6 +130,16 @@ test('a quick pause and resume are written in order, around what was said', asyn
   assert.deepEqual(paragraphs(await has('go on.')).slice(2), ['*Robin paused the transcript*', '*Robin resumed the transcript*', '**Wren** · the index', 'go on.'])
 })
 
+test('two people leaving together both leave, and nobody else is said to', async t => {
+  const { open, has, transcript, call } = setup(t, { bridgeUrl: (await speechService(t)).url })
+  const before = open('Robin'), wren = open('Wren'); before.join(); wren.join(); before.say('bye now.'); await has('bye now.')
+  before.vanish(); const robin = open('Robin'); robin.join(); await sleep(20)
+  for (const person of [robin, wren]) { person.tell({ type: 'muted' }); person.tell({ type: 'leave' }) }
+  await has('Wren left'); await has('Robin left')
+  assert.equal((await transcript()).match(/left/g).length, 2)
+  assert.deepEqual(call.state().people, [])
+})
+
 test('one document per meeting: it goes on after a server restart, and ends when the call stays empty', async t => {
   const { url } = await speechService(t)
   const first = setup(t, { bridgeUrl: url }); const robin = first.open('Robin'); robin.join(); robin.say('before.'); await first.has('before.')

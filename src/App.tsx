@@ -952,7 +952,6 @@ function DocumentApp() {
       return (
         <div className="App">
           <IdentityPicker />
-          <CallVideo />
           <DocumentPicker
             isDark={isDark}
             manifest={state.manifest}
@@ -2654,6 +2653,7 @@ function App() {
       {/* Beside the page and not in it, so a call outlives the project it began in. */}
       <LiveRoomController />
       {!shouldSuppressFleetGuide() && <CallButton />}
+      <CallVideo />
     </ClassroomInstructorHandoff>
   )
 }
