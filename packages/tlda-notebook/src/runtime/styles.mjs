@@ -83,6 +83,8 @@ table.nb-piece::before { content: none; }
 .nb-insert-here { position: relative; }
 .nb-insert-here::after { content: ''; position: absolute; left: 0; right: 0; bottom: -.55rem; height: 2px; border-radius: 1px; background: var(--nb-accent); opacity: .8; }
 
+.nb-answer .nb-insert-here::after { bottom: -.2rem; }
+
 /* Answers */
 .nb-answer .callout-header { align-items: center; }
 .nb-answer-tools { display: flex; margin-left: auto; }

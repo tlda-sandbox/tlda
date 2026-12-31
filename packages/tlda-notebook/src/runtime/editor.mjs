@@ -24,7 +24,7 @@ export function setVim(enabled) {
 
 const leaveByView = new WeakMap()
 for (const [name, short] of [['write', 'w'], ['quit', 'q'], ['wq', 'wq'], ['xit', 'x']]) {
-  Vim.defineEx(name, short, cm => leaveByView.get(cm.cm6)?.())
+  Vim.defineEx(name, short, cm => setTimeout(() => leaveByView.get(cm.cm6)?.()))
 }
 
 const proseMarks = HighlightStyle.define([

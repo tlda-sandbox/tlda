@@ -617,7 +617,14 @@ export async function mountNotebook({
   }
 
   function drawResults(scope, results) {
-    return results.map(result => {
+    // R sends printed text a line at a time; a run of it is one thing to read.
+    const joined = []
+    for (const result of results) {
+      const before = joined.at(-1)
+      if (result.text && before?.lines) before.lines.push(result)
+      else joined.push(result.text ? { lines: [result] } : result)
+    }
+    return joined.map(result => {
       const table = result.data?.['text/markdown']
       const svg = result.data?.['image/svg+xml']
       const png = result.data?.['image/png']
@@ -631,8 +638,13 @@ export async function mountNotebook({
         const src = svg ? `data:image/svg+xml;base64,${toBase64(trimSvg(svg))}` : `data:image/png;base64,${png}`
         return element('div', { className: 'nb-result nb-result-plot' }, element('img', { src, alt: 'R plot' }), library.saveButtons(scope, 'plot', src))
       }
-      if (!result.text) return null
-      return scrollWindow(element('pre', { className: `nb-text${result.name === 'stderr' ? ' nb-stderr' : ''}` }, result.text))
+      if (!result.lines) return null
+      const text = element('pre', { className: 'nb-text' })
+      result.lines.forEach((line, index) => {
+        if (index) text.append('\n')
+        text.append(line.name === 'stderr' ? element('span', { className: 'nb-stderr' }, line.text) : line.text)
+      })
+      return scrollWindow(text)
     }).filter(Boolean)
   }
 

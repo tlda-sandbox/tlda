@@ -34,6 +34,8 @@ const captureTables = `local({
 const captureTablesAndSvg = `local({
   svg_dir <- tempfile("tlda_svg_")
   dir.create(svg_dir, recursive = TRUE)
+  # A device an earlier run left open would take this chunk's plots.
+  while (length(dev.list()) > 0L) try(dev.off(), silent = TRUE)
   old_dev <- getOption("device")
   options(device = function(...) grDevices::svg(filename = file.path(svg_dir, "plot-%03d.svg"), width = 7, height = 5, onefile = FALSE, bg = "transparent"))
   on.exit({
