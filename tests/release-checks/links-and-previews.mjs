@@ -335,7 +335,8 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
     const chat = typeof link === 'string' ? inChat(link) : link
     await chat.waitFor({ state: 'attached' })
     for (let i = 0; i < 8; i++) {
-      const box = await chat.boundingBox()
+      // Its first line: a link that wraps is as wide as the chat.
+      const box = await chat.evaluate(item => { const [line] = item.getClientRects(); return line && { x: line.x, width: line.width } })
       // Clear of the tools down the left side.
       if (box && box.x > 80 && box.x + box.width < contextOptions.viewport.width) return
       await page.evaluate(by => { const editor = window.__tldraw_editor__; const { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + by / z, y, z }) }, box ? Math.min(120, 100 - box.x) : 120)
