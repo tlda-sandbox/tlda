@@ -1,10 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { Editor, TLShapeId, TLViewportId } from 'tldraw'
-import { frameFromHudPresence } from '../wm/fleet-interaction-frame'
-import { getHudEditor } from '../wm/editor-host-bridge'
-import { FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
-import { LocalAudioTrack, Room, RoomEvent, Track, TrackEvent } from 'livekit-client'
-import { getLiveSession, subscribeLiveSession, setLiveRuntime, leaveLiveSession } from './liveSession'
+import { DisconnectReason, LocalAudioTrack, Room, RoomEvent, Track, TrackEvent } from 'livekit-client'
+import { getLiveSession, subscribeLiveSession, setLiveRuntime, leaveLiveSession, mayRejoinCall, rememberCall } from './liveSession'
 import { setCallMicState, subscribeVoiceInput } from '../voice.mjs'
 import type {
   AudioCaptureOptions,
@@ -19,7 +15,7 @@ import type {
 } from 'livekit-client'
 import { log } from '../logger'
 import { getDeviceId, getHumanId, getHumanName } from '../fleet/fleet-data.mjs'
-import { isMyFleetShape, placeFleetShapeAtScreenPoint } from '../shapes/fleet-utils'
+import { useFleetIdentity } from '../fleet-data-adapter'
 import { getLiveVideoTiles, removeLiveVideoTile, setLiveVideoTile } from './liveVideoRegistry'
 import {
   acquireMicStreamWithPolicy,
@@ -52,11 +48,6 @@ import './LiveRoomAudio.css'
 
 type Status = 'idle' | 'connecting' | 'connected' | 'error'
 type SpatialStatus = 'off' | 'enabled' | 'unsupported' | 'error'
-
-interface LiveRoomAudioProps {
-  projectName: string
-  editor: Editor
-}
 
 interface TokenResponse {
   url: string
@@ -99,29 +90,10 @@ interface LiveKitMediaStreamTrackHolder {
   mediaStreamTrack?: MediaStreamTrack
 }
 
-interface FleetVideoShapeRecord {
-  id: string
-  type: 'fleet-video'
-  props: { title?: string; tileKeys?: string }
-  isLocked?: boolean
-}
-
-function isFleetVideoShapeRecord(shape: unknown): shape is FleetVideoShapeRecord {
-  return (
-    !!shape &&
-    typeof shape === 'object' &&
-    (shape as { type?: unknown }).type === 'fleet-video' &&
-    typeof (shape as { id?: unknown }).id === 'string'
-  )
-}
-
-function asShapeId(id: string): TLShapeId {
-  return id as TLShapeId
-}
-
-function sessionId(projectName: string) {
-  return `doc-${projectName}-live`
-}
+// Nothing in the call depends on being quick to notice, so a dropped call is
+// tried again gently, for as long as `mayRejoinCall` allows.
+const REJOIN_EVERY_MS = 2000
+const REMEMBER_EVERY_MS = 5000
 
 function participantIdentity() {
   return [getHumanId() || 'anon', getDeviceId() || 'device']
@@ -134,13 +106,11 @@ function participantName() {
   return getHumanName() || getHumanId() || 'viewer'
 }
 
-async function requestToken(projectName: string): Promise<TokenResponse> {
+async function requestToken(): Promise<TokenResponse> {
   const resp = await fetch('/api/livekit/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      doc: projectName,
-      session: sessionId(projectName),
       identity: participantIdentity(),
       name: participantName(),
     }),
@@ -219,12 +189,14 @@ function spatialPositionForTrack(info: RemoteAudioTrackInfo, slot: number): Spat
   }
 }
 
-export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
-  const [status, setStatus] = useState<Status>('idle')
+export function LiveRoomAudio() {
+  // A page that is rejoining starts out connecting, so the controls never say
+  // the person has left.
+  const [status, setStatus] = useState<Status>(() => getLiveSession().status === 'connecting' ? 'connecting' : 'idle')
+  const { id: humanId } = useFleetIdentity()
   const [micOn, setMicOn] = useState(false)
   const [cameraOn, setCameraOn] = useState(false)
   const [participantCount, setParticipantCount] = useState(0)
-  const [videoKeys, setVideoKeys] = useState<string[]>([])
   const [spatialEnabled, setSpatialEnabled] = useState(false)
   const [spatialStatus, setSpatialStatus] = useState<SpatialStatus>('off')
   const [error, setError] = useState<string | null>(null)
@@ -232,6 +204,7 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
   const audioElsRef = useRef(new Map<string, HTMLMediaElement>())
   const audioTracksRef = useRef(new Map<string, RemoteAudioTrackInfo>())
   const spatialAudioContextRef = useRef<AudioContext | null>(null)
+  const applySpatialToAllTracksRef = useRef<() => Promise<boolean>>(async () => false)
   const spatialNodesRef = useRef(new Map<string, SpatialTrackState>())
   const disconnectSeqRef = useRef(0)
   const micOpSeqRef = useRef(0)
@@ -240,8 +213,9 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
   const localAppliedSuppressRef = useRef(false)
   const localAppliedDeviceIdRef = useRef('')
   const localTrackRestartCleanupRef = useRef<(() => void) | null>(null)
-  const videoShapeIdRef = useRef<string | null>(null)
-  const autoVideoShapeRef = useRef(false)
+  const joiningRef = useRef(false)
+  const pageGoneRef = useRef(false)
+  const rejoinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const localVideoKeyRef = useRef<string | null>(null)
 
   const session = useSyncExternalStore(subscribeLiveSession, getLiveSession)
@@ -286,9 +260,20 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
     }
 
     try {
-      const context = spatialAudioContextRef.current ?? new AudioContextCtor()
-      spatialAudioContextRef.current = context
-      if (context.state === 'suspended') await context.resume()
+      let context = spatialAudioContextRef.current
+      if (!context) {
+        const created: AudioContext = new AudioContextCtor()
+        context = spatialAudioContextRef.current = created
+        // After a reload the browser may hold this back until the page is
+        // touched. Until it runs, the plain element carries the voice.
+        created.addEventListener('statechange', () => {
+          if (created.state === 'running' && spatialAudioContextRef.current === created) void applySpatialToAllTracksRef.current()
+        })
+      }
+      if (context.state !== 'running') {
+        void context.resume().catch(() => {})
+        return false
+      }
 
       const slot = Array.from(audioTracksRef.current.keys()).indexOf(info.key)
       const position = spatialPositionForTrack(info, Math.max(0, slot))
@@ -309,7 +294,7 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
           panner.positionY.value = position.y
           panner.positionZ.value = position.z
         } else {
-          panner.setPosition(position.x, position.y, position.z)
+          ;(panner as unknown as PannerNode).setPosition(position.x, position.y, position.z)
         }
         source.connect(panner)
         panner.connect(context.destination)
@@ -359,6 +344,7 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
     if (spatialEnabled && audioTracksRef.current.size === 0) setSpatialStatus('enabled')
     return applied
   }, [applySpatialTrack, spatialEnabled])
+  useEffect(() => { applySpatialToAllTracksRef.current = applySpatialToAllTracks }, [applySpatialToAllTracks])
 
   const collaboratorTrackFromRemote = useCallback((
     key: string,
@@ -469,7 +455,7 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
         const desiredSuppress = preferredSuppressPlayback()
         const blocked = getPlaybackSuppressionBlock()
         if (desiredSuppress && !blocked.reason && !inspection.appliedAll) {
-          log.info('livekit', 'reapplying playback suppression after track restart', { projectName })
+          log.info('livekit', 'reapplying playback suppression after track restart')
           void applyLocalMicPolicy(room, true, { forceReplace: true })
           return
         }
@@ -497,7 +483,7 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
           localTrack.mediaStreamTrack,
           (reason) => {
             if (roomRef.current !== room) return
-            log.warn('livekit', 'playback suppression track degraded; falling back to standard', { projectName, reason })
+            log.warn('livekit', 'playback suppression track degraded; falling back to standard', { reason })
             void applyLocalMicPolicy(room, true, { forceReplace: true, suppressPlaybackOverride: false })
           },
           { probeWithAnalyser: true },
@@ -586,14 +572,13 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
     localAppliedDeviceIdRef.current = acquired.resolvedDeviceId
     attachLocalTrackWatchers(publishedTrack, acquired.appliedSuppressPlayback)
     log.info('livekit', 'local mic policy applied', {
-      projectName,
       requestedSuppressPlayback: acquired.requestedSuppressPlayback,
       appliedSuppressPlayback: acquired.appliedSuppressPlayback,
       status: acquired.status,
       echoCancellation: acquired.inspection.reportedEchoCancellation ?? null,
     })
     return true
-  }, [cleanupLocalMicWatchers, projectName])
+  }, [cleanupLocalMicWatchers])
 
   const detachTrack = useCallback((track: RemoteTrack, key?: string) => {
     if (isRemoteAudio(track)) {
@@ -610,14 +595,8 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
       audioTracksRef.current.delete(key)
       audioElsRef.current.delete(key)
       removeLiveVideoTile(key)
-      setVideoKeys(prev => prev.filter(tileKey => tileKey !== key))
     }
   }, [cleanupSpatialTrack])
-
-  const removeVideoKey = useCallback((key: string) => {
-    removeLiveVideoTile(key)
-    setVideoKeys(prev => prev.filter(tileKey => tileKey !== key))
-  }, [])
 
   const videoKeyForPublication = useCallback((publication: TrackPublication, participant: Participant) => {
     return `${participant.identity}:${publication.trackSid || publication.track?.sid || publication.source || Track.Kind.Video}`
@@ -625,8 +604,8 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
 
   const removePublicationVideo = useCallback((publication: TrackPublication, participant: Participant) => {
     if (publication.kind !== Track.Kind.Video) return
-    removeVideoKey(videoKeyForPublication(publication, participant))
-  }, [removeVideoKey, videoKeyForPublication])
+    removeLiveVideoTile(videoKeyForPublication(publication, participant))
+  }, [videoKeyForPublication])
 
   const setLocalVideoTile = useCallback((publication?: LocalTrackPublication) => {
     const room = roomRef.current
@@ -639,7 +618,7 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
 
     const nextKey = videoKeyForPublication(pub, room.localParticipant)
     const prevKey = localVideoKeyRef.current
-    if (prevKey && prevKey !== nextKey) removeVideoKey(prevKey)
+    if (prevKey && prevKey !== nextKey) removeLiveVideoTile(prevKey)
     localVideoKeyRef.current = nextKey
 
     setLiveVideoTile({
@@ -650,16 +629,15 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
       local: true,
       stream: new MediaStream([mediaStreamTrack]),
     })
-    setVideoKeys(prev => [nextKey, ...prev.filter(tileKey => tileKey !== nextKey)])
     return true
-  }, [removeVideoKey, videoKeyForPublication])
+  }, [videoKeyForPublication])
 
   const removeLocalVideoTile = useCallback(() => {
     const key = localVideoKeyRef.current
     if (!key) return
     localVideoKeyRef.current = null
-    removeVideoKey(key)
-  }, [removeVideoKey])
+    removeLiveVideoTile(key)
+  }, [])
 
   const attachTrack = useCallback((track: RemoteTrack, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
     const key = `${participant.identity}:${publication.trackSid || track.sid || track.kind}`
@@ -701,13 +679,12 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
         trackSid: publication.trackSid || track.sid,
         stream: new MediaStream([mediaStreamTrack]),
       })
-      setVideoKeys(prev => [...prev.filter(tileKey => tileKey !== key), key])
     } else {
       return
     }
   }, [applySpatialTrack, collaboratorTrackFromRemote, detachTrack])
 
-  const disconnect = useCallback(async (nextStatus: Status = 'idle') => {
+  const disconnect = useCallback(async (nextStatus: Status = 'idle', { stayInCall = false } = {}) => {
     const seq = ++disconnectSeqRef.current
     micOpSeqRef.current++
     const room = roomRef.current
@@ -726,46 +703,42 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
     spatialAudioContextRef.current = null
     for (const tile of getLiveVideoTiles()) removeLiveVideoTile(tile.key)
     localVideoKeyRef.current = null
-    setVideoKeys([])
-    if (autoVideoShapeRef.current && videoShapeIdRef.current && editor.getShape(asShapeId(videoShapeIdRef.current))) {
-      const id = videoShapeIdRef.current
-      editor.run(() => {
-        const shape = editor.getShape(asShapeId(id))
-        if (shape?.isLocked) editor.updateShape({ id: shape.id, type: shape.type, isLocked: false })
-        if (editor.getShape(asShapeId(id))) editor.deleteShape(asShapeId(id))
-      }, { history: 'ignore' })
-    }
-    videoShapeIdRef.current = null
-    autoVideoShapeRef.current = false
     setSpatialEnabled(false)
     setSpatialStatus('off')
     setMicOn(false)
     setCameraOn(false)
     setParticipantCount(0)
+    if (rejoinTimerRef.current) clearTimeout(rejoinTimerRef.current)
+    rejoinTimerRef.current = null
+    if (!stayInCall) leaveLiveSession()
     if (room) await room.disconnect()
-    // Clear join intent so a server-initiated drop doesn't immediately
-    // re-trigger connect() via the intent effect.
-    leaveLiveSession()
     if (seq === disconnectSeqRef.current) setStatus(nextStatus)
-  }, [cleanupAllSpatialTracks, cleanupLocalMicWatchers, editor])
+  }, [cleanupAllSpatialTracks, cleanupLocalMicWatchers])
 
-  const deleteVideoShape = useCallback((id: string) => {
-    const shape = editor.getShape(asShapeId(id))
-    if (!shape) return
-    editor.run(() => {
-      const current = editor.getShape(asShapeId(id))
-      if (current?.isLocked) editor.updateShape({ id: current.id, type: current.type, isLocked: false })
-      if (editor.getShape(asShapeId(id))) editor.deleteShape(asShapeId(id))
-    }, { history: 'ignore' })
-  }, [editor])
+  // The call ended without this person leaving it: the network went, or joining
+  // again after a page load failed. Stay in it and try again shortly.
+  const connectRef = useRef<() => Promise<void>>(async () => {})
+  const rejoinSoon = useCallback(async (reason: string) => {
+    if (!getLiveSession().intent || pageGoneRef.current) return
+    if (!mayRejoinCall()) {
+      setError(reason)
+      await disconnect('error')
+      return
+    }
+    await disconnect('connecting', { stayInCall: true })
+    if (!getLiveSession().intent) return
+    rejoinTimerRef.current = setTimeout(() => { rejoinTimerRef.current = null; void connectRef.current() }, REJOIN_EVERY_MS)
+  }, [disconnect])
 
   const connect = useCallback(async () => {
-    if (roomRef.current || status === 'connecting') return
+    if (roomRef.current || joiningRef.current) return
+    joiningRef.current = true
     setStatus('connecting')
     setError(null)
 
     try {
-      const info = await requestToken(projectName)
+      const info = await requestToken()
+      if (!getLiveSession().intent) { setStatus('idle'); return }
       const room = new Room({
         adaptiveStream: false,
         dynacast: true,
@@ -779,10 +752,11 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
       room
         .on(RoomEvent.Connected, () => {
           setStatus('connected')
+          rememberCall()
           setLiveCollaboratorRoom(true, info.room)
           syncCollaboratorTracksFromRoom(room)
           refreshParticipants()
-          log.info('livekit', 'connected', { projectName, room: info.room })
+          log.info('livekit', 'connected', { room: info.room })
         })
         .on(RoomEvent.Reconnected, () => {
           setLiveCollaboratorRoom(true, info.room)
@@ -794,8 +768,16 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
             })
           }
         })
-        .on(RoomEvent.Disconnected, () => {
-          if (roomRef.current === room) void disconnect()
+        .on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
+          if (roomRef.current !== room) return
+          // Joining from another tab takes the call there, and somebody the
+          // server removed stays removed. Anything else was not asked for.
+          const ended = reason === DisconnectReason.DUPLICATE_IDENTITY
+            || reason === DisconnectReason.PARTICIPANT_REMOVED
+            || reason === DisconnectReason.ROOM_DELETED
+          log.info('livekit', 'disconnected', { reason: reason === undefined ? null : DisconnectReason[reason], ended })
+          if (ended) void disconnect()
+          else void rejoinSoon('The call was dropped and could not be rejoined')
         })
         .on(RoomEvent.ParticipantConnected, () => {
           refreshParticipants()
@@ -809,14 +791,9 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
             audioElsRef.current.get(key)?.remove()
             audioElsRef.current.delete(key)
           }
-          setVideoKeys(prev => {
-            const next = prev.filter(key => {
-              if (!key.startsWith(`${participant.identity}:`)) return true
-              removeLiveVideoTile(key)
-              return false
-            })
-            return next
-          })
+          for (const tile of getLiveVideoTiles()) {
+            if (tile.identity === participant.identity) removeLiveVideoTile(tile.key)
+          }
           refreshParticipants()
         })
         .on(RoomEvent.TrackSubscribed, (track: RemoteTrack, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
@@ -890,8 +867,10 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
     } catch (e) {
       // Recover into visible TOC error state and tear down any partially connected room.
       log.warn('livekit', 'connect failed', { error: String(e) })
-      setError(e instanceof Error ? e.message : String(e))
-      await disconnect('error')
+      if (!getLiveSession().intent) await disconnect()
+      else await rejoinSoon(e instanceof Error ? e.message : String(e))
+    } finally {
+      joiningRef.current = false
     }
   }, [
     applyLocalMicPolicy,
@@ -900,29 +879,58 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
     cleanupSpatialTrack,
     detachTrack,
     disconnect,
-    projectName,
     refreshParticipants,
+    rejoinSoon,
     removeLocalVideoTile,
     removePublicationVideo,
     setLocalVideoTile,
-    status,
     syncCollaboratorTracksFromRoom,
   ])
 
-  // --- Entry point: react to the "Join voice/video" intent from the store ---
-  // The document is the room; joining is driven by the TOC option (next to
-  // "Link cameras"), never by always-on corner chrome.
+  useEffect(() => { connectRef.current = connect }, [connect])
+
+  // --- React to the intent from the store ---
+  // The name others see comes from the fleet identity, which a fresh page knows
+  // a moment after it loads.
   useEffect(() => {
-    // A failed join leaves status at 'error', and the TOC's error face offers a
-    // retry tap — which sets a fresh intent against that same 'error'. Connecting
-    // from 'idle' alone strands it: the tap lands, no attempt starts, and the
-    // next tap toggles mute against a room that was never joined.
-    if (session.intent && (status === 'idle' || status === 'error') && !roomRef.current) {
-      void connect()
-    } else if (!session.intent && roomRef.current) {
+    if (session.intent) {
+      if (humanId && !roomRef.current && !rejoinTimerRef.current) void connect()
+    } else if (roomRef.current || (status === 'connecting' && !joiningRef.current)) {
       void disconnect()
     }
-  }, [session.intent, status, connect, disconnect])
+  }, [session.intent, status, humanId, connect, disconnect])
+
+  // Keep the note that lets the next page rejoin, for as long as we are in.
+  useEffect(() => {
+    if (status !== 'connected') return
+    rememberCall()
+    const timer = setInterval(rememberCall, REMEMBER_EVERY_MS)
+    // The next page rejoins; this one must not try to, as its connection closes.
+    const leavingPage = () => { rememberCall(); pageGoneRef.current = true }
+    const backOnPage = () => { pageGoneRef.current = false }
+    window.addEventListener('pagehide', leavingPage)
+    window.addEventListener('pageshow', backOnPage)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('pagehide', leavingPage)
+      window.removeEventListener('pageshow', backOnPage)
+    }
+  }, [status, session.muteIntent, session.cameraIntent])
+
+  // A page nobody has touched yet may not play sound. After a rejoin, the first
+  // touch or key starts whatever the browser held back.
+  useEffect(() => {
+    if (status !== 'connected') return
+    const start = () => {
+      const room = roomRef.current
+      if (room && !room.canPlaybackAudio) void room.startAudio().catch(e => log.debug('livekit', 'startAudio after a touch failed', { error: String(e) }))
+      const context = spatialAudioContextRef.current
+      if (context && context.state !== 'running') void context.resume().catch(() => {})
+    }
+    const touches = ['pointerup', 'touchend', 'keydown'] as const
+    for (const type of touches) window.addEventListener(type, start, true)
+    return () => { for (const type of touches) window.removeEventListener(type, start, true) }
+  }, [status])
 
   // Mic mute intent → room mic state. Joining unmutes by default, so this also
   // enables the mic once the room reaches 'connected'.
@@ -1044,6 +1052,7 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
       spatial: () => ({
         enabled: spatialEnabled,
         status: spatialStatus,
+        context: spatialAudioContextRef.current?.state ?? null,
         trackCount: audioTracksRef.current.size,
         appliedCount: spatialNodesRef.current.size,
         tracks: Array.from(audioTracksRef.current.values()).map(info => ({
@@ -1098,75 +1107,7 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
     }
   }, [cameraOn, session.cameraIntent, spatialEnabled, spatialStatus])
 
-  useEffect(() => {
-    const existingId = videoShapeIdRef.current
-    if (videoKeys.length === 0) {
-      if (autoVideoShapeRef.current && existingId && editor.getShape(asShapeId(existingId))) {
-        deleteVideoShape(existingId)
-      }
-      videoShapeIdRef.current = null
-      autoVideoShapeRef.current = false
-      return
-    }
-
-    const tileKeys = JSON.stringify(videoKeys)
-    if (existingId && editor.getShape(asShapeId(existingId))) {
-      editor.run(() => {
-        editor.updateShape({
-          id: asShapeId(existingId),
-          type: 'fleet-video' as any,
-          props: { tileKeys },
-        })
-      }, { history: 'ignore' })
-      return
-    }
-
-    const fleetVideoShapes = (editor.getCurrentPageShapes() as readonly unknown[])
-      .filter(isFleetVideoShapeRecord)
-    const ownedVideoShapes = fleetVideoShapes
-      .filter(shape => isMyFleetShape(shape))
-    const reusable = ownedVideoShapes[0]
-    if (reusable && editor.getShape(asShapeId(reusable.id))) {
-      editor.run(() => {
-        const shape = editor.getShape(asShapeId(reusable.id))
-        if (shape?.isLocked) editor.updateShape({ id: shape.id, type: shape.type, isLocked: false })
-        editor.updateShape({
-          id: asShapeId(reusable.id),
-          type: 'fleet-video' as any,
-          props: { tileKeys },
-        })
-        for (const duplicate of ownedVideoShapes.slice(1)) {
-          const current = editor.getShape(duplicate.id as Parameters<Editor['getShape']>[0])
-          if (!current) continue
-          if (current.isLocked) editor.updateShape({ id: current.id, type: current.type, isLocked: false })
-          editor.deleteShape(current)
-        }
-      }, { history: 'ignore' })
-      videoShapeIdRef.current = reusable.id
-      autoVideoShapeRef.current = false
-      return
-    }
-
-    let cancelled = false
-    const w = 260
-    const h = 172
-    void placeFleetShapeAtScreenPoint(editor, 'fleet-video', 24 + w / 2, 72 + h / 2, w, h, {
-      tileKeys,
-    }, {
-      select: false,
-      // A fixed corner placement, not a gesture: 24,72 are screen coordinates
-      // this code chose, so there is no projecting viewport to inherit.
-      frame: frameFromHudPresence(editor, FLEET_HUD_VIEWPORT_ID as TLViewportId, !!getHudEditor()),
-    }).then((id) => {
-      if (!id || cancelled) return
-      videoShapeIdRef.current = id
-      autoVideoShapeRef.current = true
-    })
-    return () => { cancelled = true }
-  }, [deleteVideoShape, editor, videoKeys])
-
-  // Headless controller: the entry point is the "Join voice/video" TOC option,
-  // mic status lives in the speech HUD, and optional video tiles are TLDraw
-  // shapes. A plain doc open shows no extra chrome.
+  // Headless: the controls set intents, mic status lives in the speech HUD, and
+  // `LiveVideoPanel` draws the video tiles.
   return null
 }

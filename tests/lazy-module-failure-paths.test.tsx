@@ -107,7 +107,7 @@ test('mounted voice controller: a failed download, then a rejoin that succeeds l
   const tick = () => act(async () => { await new Promise(r => setTimeout(r, 0)) })
 
   const root = createRoot(dom.window.document.getElementById('root')!)
-  await act(async () => { root.render(createElement(LiveRoomController, { module, projectName: 'p', editor: {} as never })) })
+  await act(async () => { root.render(createElement(LiveRoomController, { module })) })
 
   await act(async () => { live.joinLiveSession() })
   await tick(); await tick()

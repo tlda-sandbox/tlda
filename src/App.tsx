@@ -8,6 +8,7 @@ import { fetchDocumentManifest, loadDocumentByFormat } from './loaders/documentF
 import { clearDocumentStores } from './stores'
 import { initToken, fetchAuthLevel, canPublishRecording, isPresentPermissionKnown, subscribeCanPresent } from './authToken'
 import { listenToProjectEvents } from './projectEvents'
+import { LiveRoomController } from './livekit/LiveRoomController'
 import { attachAppRecordingEditor, isAppRecordingOn, recordsByDefault, setAppRecording } from './recording/recorder'
 import { openPendingRoutedDocument, setPendingRoutedDocument } from './routedProjectDocument'
 import { isClassroomSurface } from './classroom/classroomSurface'
@@ -2624,7 +2625,13 @@ function App() {
   // never mounted. Redeeming here makes a handoff link open the document as
   // instructor. With no `handoff` param this wrapper is inert -- `ready`
   // starts true and children render immediately.
-  return <ClassroomInstructorHandoff><DocumentApp /></ClassroomInstructorHandoff>
+  return (
+    <ClassroomInstructorHandoff>
+      <DocumentApp />
+      {/* Beside the page and not in it, so a call outlives the project it began in. */}
+      <LiveRoomController />
+    </ClassroomInstructorHandoff>
+  )
 }
 
 export default App

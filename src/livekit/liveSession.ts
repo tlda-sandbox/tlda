@@ -1,17 +1,16 @@
 /**
  * Live voice/video session store.
  *
- * The *document* is the shared room: joining voice/video is a facet of
- * co-presence on the paper, mirroring the "link cameras" affordance. This
- * module is the single source of truth that connects the entry-point UI
- * (the "Join voice/video" option in the TOC, next to "Link cameras") with the
- * headless `LiveRoomAudio` controller that owns the actual LiveKit room.
+ * The call is between people, not inside a project: one call for the whole
+ * tlda, which stays up while each person moves between projects and the index.
+ * This module connects the controls that join and leave with the headless
+ * `LiveRoomAudio` controller, mounted above every page, that owns the room.
  *
  * - The UI sets *intents* (join/leave, mute, camera).
  * - The controller publishes *runtime* (status, micOn, participant count).
  *
- * There is deliberately no always-on corner chrome: nothing is rendered until
- * the user joins, and mic status folds into the dictation speech HUD.
+ * Some moves load a new page, and so does a reload. The call this tab is in is
+ * kept in sessionStorage, and the next page rejoins it.
  */
 
 import { DATABASE_HTTP } from '../activeConfig'
@@ -40,13 +39,53 @@ export interface LiveSessionState {
   error: string | null
 }
 
+// --- The call this tab is in, across page loads ---
+
+const CALL_KEY = 'tlda:call'
+/**
+ * How long after it was last connected a tab may rejoin by itself. A reload or a
+ * network drop is over well within it. A tab the browser restores the next day,
+ * or a laptop opened hours later, must not turn a microphone on unasked.
+ */
+export const REJOIN_WITHIN_MS = 2 * 60_000
+
+type SavedCall = { muted: boolean, camera: boolean, connectedAt: number }
+
+function savedCall(): SavedCall | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(CALL_KEY) || 'null')
+    return Number.isFinite(saved?.connectedAt) ? saved : null
+  } catch {
+    return null
+  }
+}
+
+/** Whether this tab was connected so recently that it may rejoin unasked. */
+export function mayRejoinCall(): boolean {
+  const saved = savedCall()
+  return !!saved && Date.now() - saved.connectedAt < REJOIN_WITHIN_MS
+}
+
+/** The controller calls this while connected, and as the page goes away. */
+export function rememberCall() {
+  try {
+    sessionStorage.setItem(CALL_KEY, JSON.stringify({ muted: state.muteIntent, camera: state.cameraIntent, connectedAt: Date.now() }))
+  } catch { /* without storage a reload leaves the call, as it always did */ }
+}
+
+function forgetCall() {
+  try { sessionStorage.removeItem(CALL_KEY) } catch { /* nothing was stored */ }
+}
+
+const rejoining = mayRejoinCall() ? savedCall() : null
+
 let state: LiveSessionState = {
   configured: null,
-  intent: false,
-  muteIntent: false,
+  intent: !!rejoining,
+  muteIntent: !!rejoining?.muted,
   spatialIntent: true,
-  cameraIntent: false,
-  status: 'idle',
+  cameraIntent: !!rejoining?.camera,
+  status: rejoining ? 'connecting' : 'idle',
   micOn: false,
   cameraOn: false,
   spatialEnabled: false,
@@ -83,6 +122,7 @@ export function joinLiveSession() {
 }
 
 export function leaveLiveSession() {
+  forgetCall()
   set({ intent: false })
 }
 
