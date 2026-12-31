@@ -176,14 +176,31 @@ const minutes = 12 + Math.max(turns * 5, Math.ceil(markRuns / together) * 30)
 const timeLimit = timeOverride || `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:00`
 const cpus = together * 6
 const mem = `${8 + together * 4}G`
-const remote = `${root}/incoming/${commit.slice(0, 12)}-${process.pid}`
+const remote = remoteResults ? `${root}/incoming` : `${root}/incoming/${commit.slice(0, 12)}-${process.pid}`
 
 const given = tryout
   ? ['--script', 'your-script.mjs', '--screens', option('screens', 'laptop,ipad,iphone'), '--together', String(together), ...(folder ? ['--project', 'your-project', '--root', option('root')] : [])]
   : args
 
+// qtm-run forwards stdin to srun. Unpack only on the allocated node, and
+// reserve stdout for the completed JSON even when a check fails.
+const streamedJob = `
+  set -eu
+  umask 077
+  stage=$(mktemp -d "$PWD/check.XXXXXXXX")
+  trap 'rm -r -- "$stage"' EXIT
+  cd "$stage"
+  cat > app.tar.gz
+  tar -xzf app.tar.gz --strip-components=2 tests/release-checks
+  status=0
+  bash run.sh "$@" >&2 || status=$?
+  if [ "$status" -gt 1 ]; then exit "$status"; fi
+  cat results/results.json
+  exit "$status"
+`
 const request = ['--remote-dir', remote, '--partition', partition, '--cpus', String(cpus), '--mem', mem, '--time', timeLimit,
-    '--job-name', 'tlda-release-checks', '--', 'bash', 'run.sh', root, commit, ...given]
+    '--job-name', 'tlda-release-checks', '--', 'bash', ...(remoteResults ? ['-c', streamedJob, 'release-checks'] : ['run.sh']),
+    root, commit, ...given]
 const log = remoteResults && !dryRun ? console.error : console.log
 log(`Checking ${commit.slice(0, 9)} ${git('log', '-1', '--format=%s', commit)}`)
 log(`Slurm request: partition=${partition}, cpus=${cpus}, mem=${mem}, time=${timeLimit} (${plannedRuns} planned run(s), ${turns} turn(s), together=${together})`)
@@ -197,14 +214,12 @@ if (dryRun) {
 if (remoteResults) {
   if (mode || tryout || folder || option('only')) throw new Error('Remote results require complete, unfiltered steps')
   try {
-    execFileSync('bash', ['-o', 'pipefail', '-c',
-      'git archive --format=tar.gz "$1" | "$2" --direct --remote-dir "$3" -- bash -ec ' +
-        "'umask 077; cat > app.tar.gz; tar -xzf app.tar.gz --strip-components=2 tests/release-checks'",
-      'release-checks', commit, run, remote], { cwd: repo, stdio: ['ignore', 2, 2] })
-    const job = spawnSync(run, request, { stdio: ['ignore', 2, 2] })
+    const job = spawnSync('bash', ['-o', 'pipefail', '-c',
+      'commit=$1; shift; git archive --format=tar.gz "$commit" | "$@"',
+      'release-checks', commit, run, ...request],
+    { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 * 1024 * 1024 })
     if (![0, 1].includes(job.status)) throw job.error || new Error('Job exited ' + job.status + ' at ' + commit)
-    const rows = JSON.parse(execFileSync(run, ['--direct', '--remote-dir', remote, '--', 'cat', 'results/results.json'],
-      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }))
+    const rows = JSON.parse(job.stdout)
     const missing = incompleteCases(expected, rows)
     if (!expected.length || missing.length) throw new Error('Incomplete results at ' + commit + ' ' + missing.join(', '))
     if (job.status && !rows.some(row => row.steps.some(step => !step.ok && !step.knownFault))) {
@@ -215,8 +230,6 @@ if (remoteResults) {
   } catch (error) {
     console.error(error.message)
     process.exitCode = 2
-  } finally {
-    spawnSync(run, ['--direct', '--', 'rm', '-rf', remote], { stdio: 'ignore' })
   }
 } else {
   runWithRecordings()
