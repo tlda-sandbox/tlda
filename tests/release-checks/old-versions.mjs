@@ -635,7 +635,10 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
       return { map: !!map, dots: dots.map(([x, y]) => ({ x: field.x + x, y: field.y + y })) }
     })
     if ((await shown()).map) problems.push('it shows before the slider is pointed at')
-    const track = await page.locator('.shadow-track').boundingBox()
+    const track = await page.locator('.shadow-track').boundingBox(), handle = () => page.locator('.shadow-track-dot.selected').boundingBox()
+    // On the way to a button beside it.
+    await page.mouse.move(track.x + 20, track.y - 60); await page.mouse.move(track.x + 40, track.y + track.height / 2); await page.mouse.move(track.x + 40, track.y + 60); await sleep(600)
+    if ((await shown()).map) problems.push('it shows when the pointer only crosses the slider')
     await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2)
     const now = await until(async () => { const now = await shown(); return now.dots.length && now })
     // The second draft changed all four pages, and what was used from Edits after it, one at a time.
@@ -644,8 +647,11 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     const third = second.sort((a, b) => a.y - b.y)[2]
     await page.mouse.move(third.x, third.y, { steps: 8 }); await page.mouse.down(); await page.mouse.up()
     if (!await until(async () => { const { version, page } = await look(); return version === newest && page === 3 })) problems.push('pressing the change on page 3 didn’t go to that version there')
+    const put = await handle()
     await page.mouse.move(track.x, 80)
     if (await until(async () => !(await shown()).map, 3000) === false) problems.push('it stayed when the pointer had left')
+    const kept = await handle()
+    if (Math.abs(kept.x - put.x) > 1) problems.push(`the handle moved ${Math.round(kept.x - put.x)} px after it was let go of`)
     return problems
   })
   const canvas = where => where.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })

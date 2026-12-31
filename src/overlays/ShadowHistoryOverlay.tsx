@@ -26,6 +26,7 @@ import { namedVersions, placeAmong, stepFrom, tagsOf, type VersionHistory } from
 import { VersionLabel } from './VersionLabel'
 import { VersionOpening } from './VersionOpening'
 import type { ChangelogCommit } from './SpaceTimeDots'
+import { SETTLE_MS } from '../tapShowsControls'
 import { timeShort } from '../../shared/time-short.mjs'
 import './ShadowHistoryOverlay.css'
 
@@ -50,6 +51,12 @@ export interface HistoryColumnMarker {
 
 /** How near a name the handle comes to rest on it. */
 const CATCH = 4
+/** A mouse on its way across the slider doesn't open what is over it. */
+const PAUSE_MS = 200
+/** Long enough for a mouse to cross from the slider to a name. */
+const CROSSING_MS = 250
+/** How long it stays for a finger, which has to come off the slider to press something. */
+const STAYS_MS = 5000
 
 interface Props {
   /** Open Version columns represented as dots on the timeline track. */
@@ -139,14 +146,12 @@ export function ShadowHistoryOverlay({
   } else if (isCurrent) {
     labelText = <span className="shadow-current-badge">Current</span>
   } else if (activeVersion) {
-    const time = formatTime(activeVersion.timestamp)
-    const shortHash = activeVersion.hash.slice(0, 7)
+    const name = activeVersion.calledAs ?? tags[0]?.name, time = formatTime(activeVersion.timestamp)
     labelText = (
       <>
-        {tags.length
-          ? <span className="shadow-tag" title={tags.map(({ name }) => name).join(', ')}>{tags[0].name}</span>
-          : <span className="shadow-time">{time}</span>}
-        <span style={{ opacity: 0.45, marginLeft: 4, fontFamily: 'monospace', fontSize: 10 }}>{shortHash}</span>
+        {/* With a name after it, the day is enough. */}
+        <span className="shadow-time">{name && !/ago$|now$/.test(time) ? new Date(activeVersion.timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : time}</span>
+        {name && <span className="shadow-tag" title={tags.map(({ name }) => name).join(', ') || name}>{name}</span>}
       </>
     )
   }
@@ -165,37 +170,51 @@ export function ShadowHistoryOverlay({
   const maxStop = Math.max(stops.length - 1, 0)
 
   // What the slider passes shows while it is pointed at: under a mouse, or a
-  // finger that is on it. Meanwhile the versions are spread around the handle.
-  // Let go of somewhere else, it stays there, and they spread around it there. The names nearest that place are written out, and stay
-  // as they are while the pointer goes up to one.
+  // finger that is on it or just was. From then on the versions are spread
+  // around the handle, and wherever it is let go of, it stays, and they spread
+  // around it there. The names nearest that place are written out, and stay as
+  // they are while the pointer goes up to one.
   const containerRef = useRef<HTMLDivElement>(null)
   const [pointing, setPointing] = useState<{ near: number; track: { left: number; width: number; within: number } } | null>(null)
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(leaving.current), [])
-  const [spread, setSpread] = useState<Stretch | null>(null)
+  const opening = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(opening.current), [])
+  // When a finger last came off the slider: that doesn't press what it is over.
+  const lifted = useRef(-Infinity), refused = useRef(false)
+  const [spread, setSpread] = useState<Stretch & { width: number } | null>(null)
   const evenly = useCallback((at: number) => (history && maxStop > 0 ? Math.max(0, Math.min(maxStop, at)) / maxStop : 1), [history, maxStop])
   const { across: spreadAcross, version: spreadVersion } = useMemo(
-    () => spread ? stretched(spread, maxStop, pointing?.track.width ?? 0) : { across: evenly, version: (across: number) => across * maxStop },
-    [spread, maxStop, pointing?.track.width, evenly],
+    () => spread ? stretched(spread, maxStop, spread.width) : { across: evenly, version: (across: number) => across * maxStop },
+    [spread, maxStop, evenly],
   )
   const across = useCallback((at: number) => spreadAcross(Math.max(0, Math.min(maxStop, at))), [spreadAcross, maxStop])
   const pointAt = useCallback((clientX: number) => {
     clearTimeout(leaving.current)
-    if (history) setSpread(now => now ?? { at: Math.max(0, Math.min(maxStop, place.at)), where: evenly(place.at) })
+    clearTimeout(opening.current)
     const box = containerRef.current?.getBoundingClientRect(), track = trackRef.current?.getBoundingClientRect()
-    if (box && track) setPointing({ near: clientX - box.left, track: { left: track.left - box.left, width: track.width, within: box.width } })
-  }, [history, maxStop, place.at, evenly])
+    if (!box || !track) return
+    // It can have been stepped along since it was last let go of.
+    if (history && !pointing) setSpread({ at: Math.max(0, Math.min(maxStop, place.at)), where: across(place.at), width: track.width })
+    setPointing({ near: clientX - box.left, track: { left: track.left - box.left, width: track.width, within: box.width } })
+  }, [history, maxStop, place.at, across, pointing])
   /** A press or a drag is over, on a version whose handle stays where it is. */
   const spreadAround = useCallback((version: ShadowVersion) => {
     if (!history) return
     const at = Math.max(0, Math.min(maxStop, placeAmong(stops, version, history).at))
-    setSpread({ at, where: across(at) })
+    setSpread({ at, where: across(at), width: trackRef.current?.getBoundingClientRect().width ?? 0 })
   }, [history, stops, maxStop, across])
-  const stopPointing = useCallback(() => {
+  const stopPointing = useCallback((pointerType: string) => {
     clearTimeout(leaving.current)
-    // Long enough to cross from the slider to a name.
-    if (draggingPointerRef.current === null) leaving.current = setTimeout(() => { setPointing(null); setSpread(null) }, 250)
+    clearTimeout(opening.current)
+    if (draggingPointerRef.current === null) leaving.current = setTimeout(() => setPointing(null), pointerType === 'mouse' ? CROSSING_MS : STAYS_MS)
   }, [])
+  /** A mouse is over the slider: what is over it opens after a moment, and then follows. */
+  const hover = (clientX: number) => {
+    clearTimeout(opening.current)
+    if (pointing) pointAt(clientX)
+    else opening.current = setTimeout(() => drag.current.pointAt(clientX), PAUSE_MS)
+  }
   const names = useMemo(() => (history ? namedVersions(history) : []), [history])
 
   const pickAtClientX = useCallback((clientX: number) => {
@@ -254,7 +273,8 @@ export function ShadowHistoryOverlay({
       draggingPointerRef.current = null
       if (picked) drag.current.spreadAround(picked)
       // A mouse can still be over it.
-      if (ev.pointerType !== 'mouse' || !trackRef.current?.contains(document.elementFromPoint(ev.clientX, ev.clientY))) stopPointing()
+      if (ev.pointerType !== 'mouse' || !trackRef.current?.contains(document.elementFromPoint(ev.clientX, ev.clientY))) stopPointing(ev.pointerType)
+      if (ev.pointerType !== 'mouse') lifted.current = performance.now()
       window.removeEventListener('pointermove', onMove, true)
       window.removeEventListener('pointerup', onEnd, true)
       window.removeEventListener('pointercancel', onEnd, true)
@@ -297,7 +317,7 @@ export function ShadowHistoryOverlay({
       const loc = history ? placeAmong(stops, version, history) : { at: maxStop, exact: true }
       const fraction = across(loc.at)
       const colTags = tagsOf(history, version.hash)
-      const name = colTags[0]?.name ?? formatTime(version.timestamp)
+      const name = version.calledAs ?? colTags[0]?.name ?? formatTime(version.timestamp)
       return {
         id: col.id,
         isSelected,
@@ -317,7 +337,7 @@ export function ShadowHistoryOverlay({
     fraction: across(place.at),
     renderFraction: across(place.at),
     version: activeVersion,
-    label: activeVersion ? `${tags[0]?.name ?? formatTime(activeVersion.timestamp)}, ${activeVersion.hash.slice(0, 7)}` : 'Current',
+    label: activeVersion ? `${activeVersion.calledAs ?? tags[0]?.name ?? formatTime(activeVersion.timestamp)}, ${activeVersion.hash.slice(0, 7)}` : 'Current',
     dx: 0,
   }
   const peerMarkers = markers.filter(m => !m.isSelected)
@@ -349,7 +369,10 @@ export function ShadowHistoryOverlay({
   return (
     <div ref={containerRef} className="shadow-scrubber-container active">
       {pointing && history && (
-        <div onPointerEnter={() => clearTimeout(leaving.current)} onPointerLeave={stopPointing}>
+        <div onPointerEnter={() => clearTimeout(leaving.current)} onPointerLeave={event => stopPointing(event.pointerType)}
+          onPointerDownCapture={event => { if (event.pointerType !== 'mouse' && performance.now() - lifted.current < SETTLE_MS) refused.current = true; else refused.current = false }}
+          onPointerUpCapture={event => { if (refused.current) event.stopPropagation() }}
+          onClickCapture={event => { if (refused.current) event.stopPropagation() }}>
           <HistoryMap names={names} builds={stops} track={pointing.track} near={pointing.near} active={activeVersion?.hash ?? null} across={across} onPick={pickFromMap.current} changelog={changelog} pageOnScreen={pageOnScreen} onGoToChange={goToChange} />
         </div>
       )}
@@ -404,9 +427,9 @@ export function ShadowHistoryOverlay({
           ref={trackRef}
           className={`shadow-track${!stops.length ? ' disabled' : ''}`}
           onPointerDown={event => beginTrackScrub(event)}
-          onPointerEnter={event => { if (event.pointerType === 'mouse') pointAt(event.clientX) }}
-          onPointerMove={event => { if (event.pointerType === 'mouse') pointAt(event.clientX) }}
-          onPointerLeave={stopPointing}
+          onPointerEnter={event => { if (event.pointerType === 'mouse') hover(event.clientX) }}
+          onPointerMove={event => { if (event.pointerType === 'mouse' && draggingPointerRef.current === null) hover(event.clientX) }}
+          onPointerLeave={event => { if (event.pointerType === 'mouse') stopPointing(event.pointerType) }}
         >
           <div className="shadow-track-rail" />
           {peerMarkers.map(marker => (

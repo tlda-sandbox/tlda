@@ -15,7 +15,7 @@ import './HistoryMap.css'
 
 const ROWS = 3
 /** The dots' own height, and how near one the pointer has to be. */
-const DEEP = 130, REACH = 8
+const DEEP = 130, REACH = 8, FINGERTIP = 24
 const FONT = '11px system-ui, sans-serif'
 let pen: CanvasRenderingContext2D | null | undefined
 const widths = new Map<string, number>()
@@ -96,7 +96,7 @@ function Dots({ changelog, builds, x, within, track, pageOnScreen, onGo }: {
   const dots = useMemo(() => changes.map(({ at, page }) => ({ x: x(at), y: ((page - 0.5) / changelog.totalPages) * DEEP })), [changes, x, changelog.totalPages])
   const nearest = (event: ReactPointerEvent) => {
     const box = event.currentTarget.getBoundingClientRect(), px = event.clientX - box.left, py = event.clientY - box.top
-    let found: number | null = null, away = REACH
+    let found: number | null = null, away = event.pointerType === 'mouse' ? REACH : FINGERTIP
     dots.forEach((dot, i) => { const far = Math.hypot(dot.x - px, dot.y - py); if (far < away) { away = far; found = i } })
     return found
   }
@@ -104,7 +104,7 @@ function Dots({ changelog, builds, x, within, track, pageOnScreen, onGo }: {
   const go = (event: ReactPointerEvent) => { const i = nearest(event); if (i !== null) onGo(builds[changes[i].at], changes[i].page) }
   return (
     <div className="history-map__dots" style={{ height: DEEP, cursor: dot ? 'pointer' : undefined }}
-      onPointerMove={event => setAimed(nearest(event))} onPointerLeave={() => setAimed(null)} onPointerUp={go}>
+      onPointerDown={event => setAimed(nearest(event))} onPointerMove={event => setAimed(nearest(event))} onPointerLeave={event => { if (event.pointerType === 'mouse') setAimed(null) }} onPointerUp={go}>
       <svg width={within} height={DEEP}>
         {page && <rect x={track.left} width={track.width} y={(page - 0.5) * tall - Math.max(tall, 6) / 2} height={Math.max(tall, 6)} />}
         <path d={path(dots.filter((_, i) => changes[i].page !== page))} />
