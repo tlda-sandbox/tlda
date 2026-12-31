@@ -7016,6 +7016,7 @@ if (serveCourseContent) app.get('/static/:project{/*sourcePath}', requireRead, a
 function configForRequest(req) {
   const cfg = resolveConfig()
   if (!serveCourseContent) cfg.classroomCourseUrl = serverRuntimeConfig.classroomCourseUrl
+  if (serverRuntimeConfig.historyClock) cfg.historyClock = serverRuntimeConfig.historyClock
   try {
     const first = v => String(v || '').split(',')[0].trim()
     const host = first(req.get('x-forwarded-host')) || first(req.get('host'))
@@ -7510,7 +7511,10 @@ app.use('/docs', async (req, res, next) => {
     // `hasSourceMapping` is the same question the annotation anchor and the
     // source-map loader ask — is this a LaTeX render — so the three agree by
     // construction instead of each testing for a set of formats.
-    if (!hasSourceMapping(project)) {
+    //
+    // A history copy's pages are a past version's, saved as they were, so its
+    // LaTeX pages are served the same way.
+    if (serverRuntimeConfig.historyClock || !hasSourceMapping(project)) {
       const rendered = join(PROJECTS_DIR, name, 'output', `${texBase}-page-${pageNum}.svg`)
       const contained = resolveContainedPath(join(PROJECTS_DIR, name, 'output'), `${texBase}-page-${pageNum}.svg`)
       if (contained && existsSync(rendered)) {

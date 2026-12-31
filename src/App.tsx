@@ -26,6 +26,7 @@ import { projectPickerRows, duplicateProjectTitles } from '../shared/project-pic
 import { projectLinkHref } from '../shared/project-link.mjs'
 import { useIndexTags } from './IndexTags'
 import type { IndexTags } from './paperIndexModel'
+import { HistoryClockBar } from './HistoryClockBar'
 import { subscribeChatArrivals } from './fleet/chat-subscription.mjs'
 import { convertChatEvent } from './fleet/convert-chat-event.mjs'
 import { getHumanId, sendViewingContext, subscribe as subscribeFleet } from './fleet/fleet-data.mjs'
@@ -2624,7 +2625,7 @@ function App() {
   // never mounted. Redeeming here makes a handoff link open the document as
   // instructor. With no `handoff` param this wrapper is inert -- `ready`
   // starts true and children render immediately.
-  return <ClassroomInstructorHandoff><DocumentApp /></ClassroomInstructorHandoff>
+  return <ClassroomInstructorHandoff><DocumentApp /><HistoryClockBar /></ClassroomInstructorHandoff>
 }
 
 export default App

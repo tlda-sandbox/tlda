@@ -1,0 +1,45 @@
+// @ts-expect-error node types are not in the app's tsconfig
+import test from 'node:test'
+// @ts-expect-error node types are not in the app's tsconfig
+import assert from 'node:assert/strict'
+import { isHeldBack, positionOf, recordedWork, recordTimeAt, timeline } from './historyClock.ts'
+
+const at = (time: string) => `2026-01-02T03:${time}Z`
+const ms = (time: string) => Date.parse(at(time))
+const stretches = timeline([
+  { from: at('00:00'), to: at('01:00'), speed: 10 },
+  { from: at('05:00'), to: at('05:30') },
+])
+
+test('record time runs at each stretch\'s speed and jumps the gap between', () => {
+  assert.equal(recordTimeAt(stretches, 3000), ms('00:30'))
+  assert.equal(recordTimeAt(stretches, 6000), ms('05:00'))
+  assert.equal(recordTimeAt(stretches, 7000), ms('05:01'))
+  assert.equal(recordTimeAt(stretches, 1e9), ms('05:30'))
+  assert.equal(positionOf(stretches, ms('00:30')), 3000)
+  assert.equal(positionOf(stretches, ms('03:00')), 6000)
+})
+
+test('a row is held back until its time, and one written after the record never is', () => {
+  const end = ms('05:30')
+  assert.equal(isHeldBack(at('00:31'), ms('00:30'), end), true)
+  assert.equal(isHeldBack(at('00:30'), ms('00:30'), end), false)
+  assert.equal(isHeldBack('2027-01-01T00:00:00Z', ms('00:30'), end), false)
+})
+
+test('an agent works from a message until its last words about it', () => {
+  const chat = (time: string, from: string, to: string) => ({ type: 'chat', from, recipients: [to], timestamp: at(time) })
+  const did = (time: string, text = false) => ({ type: 'activity', _activity: true, _isText: text, from: 'a', timestamp: at(time) })
+  const rows = [
+    chat('00:10', 'p', 'a'), did('00:15', true), did('00:20'), chat('00:25', 'p', 'a'), chat('00:30', 'a', 'p'), did('00:32', true),
+    chat('00:50', 'p', 'a'), did('00:55'),
+  ]
+  const since = (time: string) => recordedWork(rows, ms(time)).get('a')
+  assert.equal(since('00:05'), undefined)
+  assert.equal(since('00:12'), ms('00:10'))
+  assert.equal(since('00:22'), ms('00:10'), 'still working when the next row is another message to it')
+  assert.equal(since('00:27'), ms('00:10'), 'a message mid-work does not restart the run')
+  assert.equal(since('00:40'), undefined, 'idle after its closing words')
+  assert.equal(since('00:52'), ms('00:50'))
+  assert.equal(since('00:56'), undefined, 'nothing after its last row')
+})
