@@ -28,7 +28,7 @@ export const SETTINGS = { standard: { label: 'standard settings' } }
 
 const PROJECT = 'paper-with-history', FILE = 'main.tex'
 const TEXT = 'The north bed dried out faster than the south one, so I moved the hose and checked it again after lunch. '
-const paper = draft => `\\documentclass{article}\\usepackage[letterpaper,margin=1in]{geometry}\\begin{document}\n${['Tomatoes', 'Beans', 'Squash', 'Soil'].map(name => `\\section{${name}}\\label{sec:${name.toLowerCase()}}\n${draft} draft. ${TEXT.repeat(12)}\n`).join('\\newpage\n')}\\end{document}\n`
+const paper = draft => `\\documentclass{article}\\usepackage[letterpaper,margin=1in]{geometry}\\usepackage{hyperref}\\begin{document}\n${['Tomatoes', 'Beans', 'Squash', 'Soil'].map(name => `\\section{${name}}\\label{sec:${name.toLowerCase()}}\n${draft} draft. ${TEXT.repeat(12)}${name === 'Tomatoes' ? 'See Section~\\ref{sec:soil}.' : ''}\n`).join('\\newpage\n')}\\end{document}\n`
 
 // Between these two the paragraph by the gate moved to a file of its own, one
 // word changed above the figure and one below it, and so did the figure.
@@ -358,6 +358,29 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     const after = await look()
     return Math.abs(after.paper.x - before.paper.x) > 4 || Math.abs(after.paper.y - before.paper.y) > 4 ? [`the view went ${Math.round(after.paper.x - before.paper.x)} across and ${Math.round(after.paper.y - before.paper.y)} down`] : []
   })
+  await step('the paper reopens at the place and the zoom it was left at', async () => {
+    const camera = () => page.evaluate(() => { const { x, y, z } = window.__tldraw_editor__.getCamera(); return { x, y, z } })
+    const problems = []
+    // Read closely, then left at once: with an old version just opened beside it, and without.
+    for (const place of ['', `&history=${hash}`]) {
+      await open()
+      await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x: x - 40, y: -1700, z: z * 1.3 }) })
+      if (place) {
+        await page.evaluate(at => window.__shadowScrubVersion({ hash: at, timestamp: 1 }), hash)
+        await until(async () => (await look()).bar, 30_000)
+      }
+      const left = await camera()
+      await page.goto('about:blank')
+      await open()
+      for (const [when, wait] of [['as it opened', 0], ['five seconds later', 5000]]) {
+        await sleep(wait)
+        const now = await camera()
+        const off = [(now.x - left.x) * left.z, (now.y - left.y) * left.z].map(Math.round), zoom = now.z / left.z
+        if (off.some(by => Math.abs(by) > 4) || Math.abs(zoom - 1) > 0.01) problems.push(`left ${place ? 'with an old version beside it' : 'by itself'}, ${when}: ${off[0]} across, ${off[1]} down, and ${zoom.toFixed(2)} times the zoom`)
+      }
+    }
+    return problems
+  })
   await step('a link to a version and a page opens that version here, at that page', async () => {
     const problems = await inTab('the link', page.locator('.fleet-chat-log a', { hasText: 'the first draft' }).first())
     if (problems.length) return problems
@@ -591,7 +614,11 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     const middle = where => where.evaluate(() => window.__tldraw_editor__.getViewportPageBounds().center.y)
     /** The other one led last, so this one was following when it presses. */
     const takesAlong = async (what, thing, start = 0) => {
-      await other.evaluate(y => { dispatchEvent(new WheelEvent('wheel')); const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: -y, z }) }, start)
+      // From somewhere else: a view that is there already has nothing to say.
+      for (const y of [start + 400, start]) {
+        await other.evaluate(y => { dispatchEvent(new WheelEvent('wheel')); const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: -y, z }) }, y)
+        await sleep(300)
+      }
       const there = await until(async () => { const [a, b] = [await middle(page), await middle(other)]; return Math.abs(a - b) < 3 && a })
       if (!there) return [`before ${what}: the other one led and this one didn’t follow`]
       await sleep(600)
@@ -614,12 +641,26 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
       const back = page.getByRole('button', { name: 'Back', exact: true }).first()
       // A phone's contents don't always leave something to go back to.
       if (screen !== 'iphone' || await until(() => back.isEnabled(), 3000)) problems.push(...await takesAlong('Back', back, 1500))
+      problems.push(...await takesAlong('a reference in the paper', async () => {
+        const reference = page.locator('.tl-canvas .svg-page-content a[data-anchor], .tl-canvas .svg-page-content a[data-href]').first()
+        await bringIn(reference)
+        return reference
+      }))
+      await link(project, screen === 'iphone' ? '' : '&fleetLayout=both-margins')
+      problems.push(...await takesAlong('a link in the chat', async () => {
+        const inChat = page.locator('.fleet-chat-log a', { hasText: 'the first draft' }).first()
+        await bringIn(inChat)
+        return inChat
+      }))
       await link(project, `&history=${hash}`)
       problems.push(...await beside())
       await press(page.locator('.shadow-scrubber-action', { hasText: 'Show diff' }))
-      const below = page.locator('.away-marker--below')
-      if (await until(() => below.count(), 30_000)) problems.push(...await takesAlong('what says there are changes below', below))
-      else problems.push('nothing said there was a change below')
+      problems.push(...await takesAlong('what says there are changes below', async () => {
+        await showMargin('shape:shadow-col-handle-')
+        const below = page.locator('.away-marker--below')
+        await below.waitFor({ timeout: 30_000 })
+        return below
+      }))
       if (!touch) problems.push(...await takesAlong('a change on the slider', async () => {
         const track = await page.locator('.shadow-track').boundingBox()
         await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2)
