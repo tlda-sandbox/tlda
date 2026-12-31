@@ -2,13 +2,16 @@
  * The preview window on the project index, which has no canvas: a place that
  * comes in a frame opens here, and Go opens its page in a new browser tab.
  */
+import { lazy } from 'react'
 import { appendToken } from '../authToken'
 import { documentPreviewTarget, slidePreviewTarget } from '../fleet/reference-preview.mjs'
 import type { AnnotationViewerFrame } from '../wm/annotation-viewer-surface'
 import { PreviewWindow, type ViewerData } from './PreviewWindow'
 
+const SourceFrame = lazy(() => import('./SourceFrame'))
+
 /** A Markdown file shared from disk has no page of its own to open. */
-const hasPage = (frame: AnnotationViewerFrame) => frame.mode === 'paper'
+const hasPage = (frame: AnnotationViewerFrame) => frame.mode === 'paper' || frame.mode === 'source'
   || !!(slidePreviewTarget(frame.href, window.location.href) || documentPreviewTarget(frame.href, window.location.href))
 
 async function openInTab({ frame }: ViewerData): Promise<'closed'> {
@@ -18,6 +21,6 @@ async function openInTab({ frame }: ViewerData): Promise<'closed'> {
 
 export function IndexPreviewWindow() {
   return <div className="managed-surface-overlay-owner">
-    <PreviewWindow goToFrame={openInTab} canGoToFrame={hasPage} />
+    <PreviewWindow SourceFrame={SourceFrame} goToFrame={openInTab} canGoToFrame={hasPage} />
   </div>
 }

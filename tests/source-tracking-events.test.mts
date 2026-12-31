@@ -102,7 +102,7 @@ test('classifyCanvasPointerForSourceTrack skips drags, pan mode, wheel scroll, a
   const editorNode = { contains: (node: unknown) => node === insideEditor }
   const insideEditor = { closest: () => null }
   const hudTarget = { closest: (sel: string) => (sel.includes('.fleet-hud-wrap') ? {} : null) }
-  const outlineTarget = { closest: (sel: string) => (sel.includes('.tex-outline-panel') ? {} : null) }
+  const outlineTarget = { closest: (sel: string) => (sel.includes('.edits-col') ? {} : null) }
   const editsTarget = { closest: (sel: string) => (sel.includes('[data-edits-column]') ? {} : null) }
   const canvasTarget = { closest: () => null }
   const idleDoc = {

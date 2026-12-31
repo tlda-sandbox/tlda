@@ -40,7 +40,12 @@ import { vim, getCM, Vim, CodeMirror as CM5 } from '@replit/codemirror-vim'
 import { latex } from 'codemirror-lang-latex'
 import { foldRChunks, quartoEditing } from './source-editor-quarto'
 import { anchorLineForOutlineDepth, foldStillness, foldToDepth, unfoldOutlineToRaw, unfoldToFull } from './source-editor-fold'
-import { foldPaper, type PaperSection } from './source-editor-paper-outline'
+import { foldPaper, texInputs, type PaperSection } from './source-editor-paper-outline'
+import { acceptedSourcePaths, inputFile, outlineFile, readSource } from './source-editor-outline-file'
+import { cutWholeRows } from './source-editor-outline-cut'
+import { outlineOpened, outlineRowsChanged, paperOutlineRows, type OutlineInput } from './source-editor-outline-rows'
+import { outlineSections, parseTexOutline, selectTexOutline } from '../../shared/tex-outline-parser.mjs'
+import { parseMarkdownOutline } from '../../shared/md-outline-parser.mjs'
 import { defaultOutlineDepth } from '../../shared/tex-outline-file.mjs'
 import { quartoLockExtension, toggleHeadingLockInView } from './source-editor-lock'
 import { DeckOutlinePreviewFace, type PreviewOutlineDepth } from './DeckOutlinePreviewFace'
@@ -50,6 +55,7 @@ import { cursorLaserPoints } from './source-cursor-laser'
 import { hasConflictMarkers, conflictMarkersAfterChanges } from './source-editor-conflict-markers'
 import { useProjectPreambleMacros } from '../fleet/useProjectPreambleMacros'
 import { getActiveMacros } from '../katexMacros'
+import { FALLBACK_TIP_MACROS } from '../deckOutlineRichText'
 import { parseDeckOutline } from '../../shared/deck-outline.mjs'
 import { deckSlideHref } from '../deckOutlineSources'
 import { codeFolding, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
@@ -292,7 +298,6 @@ import {
   SYNCTEX_MAX_Y,
   SYNCTEX_VIEWBOX_OFFSET,
   isUsableLookupEntry,
-  lookupSourceLine,
   parseLookupLineKey,
   sourceLineToEditorCanvas,
 } from '../synctexAnchor'
@@ -329,6 +334,31 @@ export type OutlineFoldDepth = 1 | 2 | 3 | 4
 
 function isPaperSource(file: string) {
   return /\.(?:tex|md|markdown)$/i.test(file)
+}
+
+/** Where the editor is: Back returns to one, and an outline link names one. */
+interface EditorPlace {
+  file: string
+  line: number
+  face: QmdEditorFace
+  depth: OutlineFoldDepth
+  scope: string
+  section?: string
+  reading?: { file: string; line: number } | null
+  head?: number
+  cursor?: Y.RelativePosition
+  /** How far below the top of the text the cursor was, when it was in view. */
+  fromTop?: number
+  inserting?: boolean
+}
+
+function outlinePlace({ file, line, outline }: SourceJump): EditorPlace {
+  const section = outline?.section || ''
+  return {
+    file: normalizeFile(file), line, face: 'outline', section, reading: outline?.reading,
+    depth: Math.min(4, outline?.depth ?? (isPaperSource(file) ? defaultOutlineDepth(file, section) : DEFAULT_QMD_FACE_STATE.outlineDepth)) as OutlineFoldDepth,
+    scope: isPaperSource(file) ? section : '',
+  }
 }
 
 const paperDepths = [
@@ -528,17 +558,6 @@ function sourceSyncPath(projectName: string, sourceFile: string) {
   base.pathname = `/source-sync/${encodeURIComponent(projectName)}/${encodeURIComponent(sourceFile)}`
   base.search = ''
   return appendToken(base.toString())
-}
-
-/** The paths in the project's accepted source. */
-async function acceptedSourcePaths(projectName: string): Promise<string[]> {
-  try {
-    const res = await fetch(projectApiPath(projectName, '/source-files'))
-    const { files } = res.ok ? await res.json() : { files: null }
-    return Array.isArray(files) ? files.map(normalizeFile) : []
-  } catch {
-    return []
-  }
 }
 
 async function loadProjectLookup(projectName: string): Promise<LookupData | null> {
@@ -1031,7 +1050,6 @@ function centerDocumentOnHtmlSourceLine(
   return positioned
 }
 
-const outlineFlashSessions = new WeakMap<object, string>()
 
 function pdfSpansToCanvasMarkForEditor(
   mainEditor: SourceCursorEditor | null | undefined,
@@ -1089,40 +1107,6 @@ async function fetchPdfCursorSpans(
   if (!res.ok) return null
   const payload = await res.json()
   return Array.isArray(payload?.pdfSpans) ? payload.pdfSpans : null
-}
-
-function flashOutlineCursorMark(mainEditor: SourceCursorEditor | null | undefined, mark: SourceCursorLaserMark | null) {
-  if (!mainEditor?.scribbles) return
-  const prev = outlineFlashSessions.get(mainEditor as object)
-  if (prev) {
-    outlineFlashSessions.delete(mainEditor as object)
-    try {
-      mainEditor.scribbles.clearSession?.(prev)
-      mainEditor.scribbles.tick?.(16)
-    } catch { /* ignore stale session */ }
-  }
-  if (!mark) return
-  const alpha = Math.min(readLaserAlpha() || 0.45, 0.55)
-  try {
-    const sessionId = mainEditor.scribbles.startSession({
-      selfConsume: true,
-      idleTimeoutMs: 1200,
-      fadeMode: 'grouped',
-      fadeEasing: 'ease-in',
-      fadeDurationMs: 900,
-    })
-    for (const points of cursorLaserPoints(mark.strokes)) {
-      const scribble = mainEditor.scribbles.addScribbleToSession(sessionId, {
-        color: 'laser', opacity: alpha, size: 6, taper: false, points,
-      })
-      mainEditor.scribbles.complete?.(scribble.id)
-    }
-    mainEditor.scribbles.tick?.(16)
-    mainEditor.scribbles.extendSession?.(sessionId)
-    outlineFlashSessions.set(mainEditor as object, sessionId)
-  } catch {
-    outlineFlashSessions.delete(mainEditor as object)
-  }
 }
 
 export type CanvasSourceJumpResult = {
@@ -1185,127 +1169,14 @@ export function jumpCanvasToSourceLineWithLookup(
   return null
 }
 
-export async function canJumpCanvasToSourceLine(
-  mainEditor: HtmlCenteringEditor | null | undefined,
-  projectName: string | null | undefined,
-  file: string,
-): Promise<boolean> {
-  if (!mainEditor || !file) return false
-  const shapes = mainEditor.getCurrentPageShapes?.() || []
-  if (htmlShapeForSourceFile(shapes, file) || htmlPagesShowingFile(file).length > 0) return true
-  if (!projectName || !shapes.some(shape => shape?.type === 'svg-page')) return false
-  const lookup = await loadProjectLookup(projectName)
-  return lookupSourceLine(lookup, file, 1) !== null
-}
-
-export async function jumpCanvasToSourceLine(
-  mainEditor: (HtmlCenteringEditor & SourceCursorEditor) | null | undefined,
-  projectName: string | null | undefined,
-  file: string,
-  line: number,
-  options: {
-    lookup?: LookupData | null
-    preferredShapeId?: string
-    direction?: number
-    followedSlide?: { current: string | null }
-    recordDeparture?: boolean
-    flash?: boolean
-  } = {},
-): Promise<CanvasSourceJumpResult | null> {
-  if (!mainEditor || !file || !Number.isFinite(line) || line < 1) return null
-  const preferredShapeId = options.preferredShapeId ?? htmlSourceAnchorForViewport(mainEditor)?.shapeId
-  let hit = jumpCanvasToSourceLineWithLookup(mainEditor, file, line, {
-    lookup: options.lookup ?? null,
-    preferredShapeId,
-    direction: options.direction,
-    followedSlide: options.followedSlide,
-    recordDeparture: options.recordDeparture,
-  })
-  if (!hit && options.lookup === undefined) {
-    const shapes = mainEditor.getCurrentPageShapes?.() || []
-    const unmountedHtml = htmlShapeForSourceFile(shapes, file, preferredShapeId)
-    if (unmountedHtml && !htmlIframeElements.get(unmountedHtml.id)?.contentDocument && !mainEditor.getCameraOptions?.().isLocked) {
-      // Off-screen html-page columns have no mounted iframe until panned into
-      // view. Bring the column onscreen (recording Back once), wait briefly for
-      // its iframe to mount, then refine to the exact source line.
-      const bounds = mainEditor.getShapePageBounds?.(unmountedHtml.id)
-      const bx = boundsValue(bounds, 'x')
-      const by = boundsValue(bounds, 'y')
-      const bw = boundsValue(bounds, 'w')
-      if (bw > 0) {
-        const camera = mainEditor.getCamera?.() || { x: 0, y: 0, z: 1 }
-        const viewport = mainEditor.getViewportScreenBounds?.()
-        const viewportW = Number(viewport?.w ?? viewport?.width ?? window.innerWidth)
-        const targetCamera = {
-          x: -(bx + bw / 2) + viewportW / (2 * (camera.z || 1)),
-          y: -by + 40 / (camera.z || 1),
-          z: camera.z,
-        }
-        if (options.recordDeparture) {
-          const canvasEditor = mainEditor as unknown as Editor
-          recordPlaceDeparture(canvasEditor)
-          beginJump(canvasEditor).setCamera(targetCamera, { animation: { duration: 0 } })
-        } else {
-          mainEditor.setCamera?.(targetCamera, { animation: { duration: 0 } })
-        }
-        const deadline = Date.now() + 3000
-        while (Date.now() < deadline) {
-          const doc = htmlIframeElements.get(unmountedHtml.id)?.contentDocument
-          if (doc?.readyState === 'complete' && doc.body) break
-          await new Promise(resolve => window.setTimeout(resolve, 100))
-        }
-        hit = jumpCanvasToSourceLineWithLookup(mainEditor, file, line, {
-          lookup: null,
-          preferredShapeId: unmountedHtml.id,
-          direction: options.direction,
-          followedSlide: options.followedSlide,
-          recordDeparture: false,
-        })
-      }
-    } else if (projectName && shapes.some(shape => shape?.type === 'svg-page')) {
-      const lookup = await loadProjectLookup(projectName)
-      if (lookup) {
-        hit = jumpCanvasToSourceLineWithLookup(mainEditor, file, line, {
-          lookup,
-          preferredShapeId,
-          direction: options.direction,
-          followedSlide: options.followedSlide,
-          recordDeparture: options.recordDeparture,
-        })
-      }
-    }
-  }
-  if (hit && options.flash) {
-    if (hit.kind === 'html') {
-      flashOutlineCursorMark(mainEditor, htmlElementsToCanvasMarkForFile(file, hit.line))
-    } else if (projectName) {
-      void fetchPdfCursorSpans(projectName, file, hit.line, 0)
-        .then(spans => {
-          if (spans) flashOutlineCursorMark(mainEditor, pdfSpansToCanvasMarkForEditor(mainEditor, spans, hit.line))
-        })
-        .catch(() => { /* ignore transient cursor span fetch */ })
-    }
-  }
-  return hit
-}
-
-export async function activeSourceLineForCanvas(
-  mainEditor: HtmlCenteringEditor | null | undefined,
-  projectName: string | null | undefined,
-  file: string,
-): Promise<number | null> {
-  if (!mainEditor || !file) return null
-  const wanted = normalizeFile(file)
-  const htmlAnchor = htmlSourceAnchorForViewport(mainEditor)
-  if (htmlAnchor?.anchored && htmlAnchor.line != null && normalizeFile(htmlAnchor.file) === wanted) {
-    return htmlAnchor.line
-  }
-  const shapes = mainEditor.getCurrentPageShapes?.() || []
-  if (!projectName || !shapes.some(shape => shape?.type === 'svg-page')) return null
-  const lookup = await loadProjectLookup(projectName)
-  const texAnchor = sourceAnchorForViewport(mainEditor, lookup)
-  if (texAnchor?.anchored && normalizeFile(texAnchor.file) === wanted) return texAnchor.line
-  return null
+/** The source file and line at the middle of what the reader has on screen. */
+export async function sourcePlaceForCanvas(canvas: unknown, projectName: string) {
+  const mainEditor = canvas as HtmlCenteringEditor
+  const html = htmlSourceAnchorForViewport(mainEditor)
+  if (html?.anchored && html.line != null) return { file: normalizeFile(html.file), line: html.line }
+  if (!mainEditor.getCurrentPageShapes?.().some(shape => shape?.type === 'svg-page')) return null
+  const anchor = sourceAnchorForViewport(mainEditor, await loadProjectLookup(projectName))
+  return anchor?.anchored && anchor.line != null ? { file: normalizeFile(anchor.file), line: anchor.line } : null
 }
 
 type SourceCursorLaserMark = {
@@ -1371,6 +1242,11 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   const [offscreenRight, setOffscreenRight] = useState(0)
   // A Cmd-click that names another file waits here for that file to load.
   const pendingJumpRef = useRef<SourceJump | null>(null)
+  // So does an outline opened on another file, or the place Back returns to.
+  const pendingPlaceRef = useRef<EditorPlace | null>(shape.meta?.opensAt ? outlinePlace(shape.meta.opensAt) : null)
+  const roomTextRef = useRef<Y.Text | null>(null)
+  // Follow is going on to another file of the paper, in the outline it was in.
+  const outlineGoesOnRef = useRef(false)
   const linkedReview = useRef<ReturnType<typeof followReview> | null>(null)
   const [review, setReview] = useState(false)
   const [prose, setProse] = useState(false)
@@ -1451,8 +1327,10 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     const hydrated = readPersistedQmdFaceState(doc?.projectName, file)
     setPaperScope('')
     setPaperSections([])
-    setQmdFace(hydrated.face)
-    setOutlineDepth(hydrated.outlineDepth)
+    const goesOn = outlineGoesOnRef.current && isPaper
+    outlineGoesOnRef.current = false
+    setQmdFace(goesOn ? 'outline' : hydrated.face)
+    setOutlineDepth(goesOn ? outlineDepthRef.current : hydrated.outlineDepth)
     setPreviewDepth(hydrated.previewDepth)
     setPreviewNotes(hydrated.previewNotes)
     setPreviewPictures(hydrated.previewPictures)
@@ -1912,6 +1790,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   }, [doc?.projectName, shape.id, activeDocumentVersion, isCurrentBufferDirtyOrBusy])
 
   const jumpToSource = useCallback((target: SourceJump) => {
+    if (target.outline) return goToPlaceRef.current(outlinePlace(target))
     const targetFile = normalizeFile(target.file)
     const view = cmViewRef.current
     if (target.highlightId && !reviewRef.current && (!activeDocumentVersion || activeDocumentVersion.writable)) toggleReview(true)
@@ -1963,10 +1842,15 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         pendingBuild: buildQueuedRef.current,
       }
     },
+    outline: !activeDocumentVersion || activeDocumentVersion.writable ? target => openOutlineRef.current(target) : undefined,
+    here: () => {
+      const place = placeHereRef.current()
+      return { file: place.file, line: place.line, ...(place.face === 'outline' ? { outline: { section: place.scope, depth: place.depth } } : {}) }
+    },
     follow: followMarks ? (id, location) => linkedReview.current?.local(id, location) : undefined,
     paper: followMarks ? () => paper.get() : undefined,
     pendingPaper: followMarks && prose ? () => pendingPaper.get() : undefined,
-  }), [doc?.projectName, jumpToSource, shape.id, followMarks, paper, pendingPaper, prose])
+  }), [doc?.projectName, jumpToSource, shape.id, followMarks, paper, pendingPaper, prose, activeDocumentVersion])
 
   useEffect(() => {
     if (!followMarks) return
@@ -2581,6 +2465,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         const ydoc = new Y.Doc()
         const ytext = ydoc.getText('source')
         roomDoc = ydoc
+        roomTextRef.current = ytext
         let synced = false
         let initialized = false
         let initialBlocked = false
@@ -3019,10 +2904,13 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         })
         const view = new EditorView({ state: startState, parent: cmHostRef.current })
         const main = (window as Window & { __tldraw_editor__?: typeof editor }).__tldraw_editor__ || editor
-        const highlighter = main.getShapeUtil<HighlightShapeUtil>('highlight')
-        stopReview = trackReviewMarks(main, view, doc!.projectName, sourcePath,
-          shape => getDisplayValues(highlighter, shape).strokeColor,
-          currentDocumentInfo?.name === doc!.projectName ? currentDocumentInfo.formerNames : undefined)
+        // The front page has no canvas, so no highlights to show.
+        if (typeof main.getShapeUtil === 'function') {
+          const highlighter = main.getShapeUtil<HighlightShapeUtil>('highlight')
+          stopReview = trackReviewMarks(main, view, doc!.projectName, sourcePath,
+            shape => getDisplayValues(highlighter, shape).strokeColor,
+            currentDocumentInfo?.name === doc!.projectName ? currentDocumentInfo.formerNames : undefined)
+        }
         if (reviewRef.current) view.dispatch({ effects: reviewing.of(true) })
         foldChunksOnOpen(view, file)
         restoreOutline(view, file)
@@ -3089,6 +2977,13 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           // Words that never reached the server are sent like words just typed.
           if (restored) queueWrite()
         }
+	        const pendingPlace = pendingPlaceRef.current
+	        if (pendingPlace && pendingPlace.file === normalizeFile(file)) {
+	          pendingPlaceRef.current = null
+	          showPlace(view, pendingPlace)
+	          publishCursorToColumnSync(view)
+	          return
+	        }
 	        const pendingJump = pendingJumpRef.current
 	        if (pendingJump && normalizeFile(pendingJump.file) === normalizeFile(file)) {
 	          pendingJumpRef.current = null
@@ -3195,11 +3090,14 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   }
 
   function showPaperOutline(view: EditorView, depth: OutlineFoldDepth, scope: string, focus = true) {
+    let shown = false
     try {
-      setPaperSections(foldPaper(view, file, depth, scope))
-      setPaperScope(scope)
+      const outline = foldPaper(view, file, depth, scope)
+      setPaperSections(outline.sections)
+      setPaperScope(outline.scope)
       setOutlineDepth(depth)
       setQmdFace('outline')
+      shown = true
     } catch (error) {
       // The writer may still be typing a command or environment.
       // In Raw the scope picker is hidden. A deleted section must not
@@ -3208,7 +3106,105 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       showLockNotice(error instanceof Error ? error.message : String(error))
     }
     if (focus) view.focus()
+    return shown
   }
+
+  function placeHere(): EditorPlace {
+    const view = cmViewRef.current
+    const here = { file: normalizeFile(fileRef.current), line: 1, face: qmdFaceRef.current, depth: outlineDepthRef.current, scope: paperScopeRef.current }
+    if (!view) return here
+    const { head } = view.state.selection.main
+    const caret = view.coordsAtPos(head)
+    const scroller = view.scrollDOM.getBoundingClientRect()
+    return {
+      ...here,
+      line: view.state.doc.lineAt(head).number,
+      head,
+      cursor: roomTextRef.current?.toString() === view.state.doc.toString()
+        ? Y.createRelativePositionFromTypeIndex(roomTextRef.current, head) : undefined,
+      fromTop: caret && caret.top >= scroller.top && caret.bottom <= scroller.bottom ? caret.top - scroller.top : undefined,
+      inserting: vimModeRef.current === 'insert',
+    }
+  }
+
+  function showPlace(view: EditorView, place: EditorPlace) {
+    const { doc: text } = view.state
+    let head = place.head ?? text.line(Math.max(1, Math.min(place.line, text.lines))).from
+    const room = roomTextRef.current
+    // Words other people added above it meanwhile move the cursor with its sentence.
+    const kept = place.cursor && room?.doc && Y.createAbsolutePositionFromRelativePosition(place.cursor, room.doc)
+    if (kept && kept.type === room) head = kept.index
+    if (place.section && place.face === 'outline') {
+      try {
+        const source = text.toString()
+        head = selectTexOutline(/\.tex$/i.test(place.file) ? parseTexOutline(source) : parseMarkdownOutline(source), place.section).start
+      } catch (error) { showLockNotice(error instanceof Error ? error.message : String(error)) }
+    }
+    if (place.reading) {
+      const { file: reading, line } = place.reading
+      // In a file this one brings in, that is the row it is brought in on.
+      const input = reading === place.file ? undefined : texInputs(text.toString())
+        .find(({ path }) => ('/' + reading.replace(/\.tex$/i, '')).endsWith('/' + normalizeFile(path).replace(/\.tex$/i, '')))
+      if (reading === place.file) head = text.line(Math.max(1, Math.min(line, text.lines))).from
+      else if (input) head = input.from
+    }
+    const cm = place.inserting && useVim ? getCM(view) : null
+    if (cm) Vim.handleKey(cm, 'i', 'mapping')
+    const anchor = Math.max(0, Math.min(head, text.length))
+    view.dispatch({ selection: { anchor } })
+    if (place.face === 'outline' && isPaperSource(place.file)) {
+      if (!showPaperOutline(view, place.depth, place.scope) && place.scope) showPaperOutline(view, place.depth, '')
+    } else if (place.face === 'outline') {
+      setOutlineDepth(place.depth)
+      setPrevEditFace('outline')
+      setQmdFace('outline')
+      foldToDepth(view, place.depth, { separateNotes: true, showNotes: outlineNotesRef.current })
+    } else {
+      if (qmdFaceRef.current === 'outline') {
+        if (isPaperSource(place.file)) unfoldToFull(view)
+        else unfoldOutlineToRaw(view)
+      }
+      setQmdFace(place.face)
+    }
+    view.dispatch({ effects: [outlineOpened.of(null), place.fromTop === undefined
+      ? EditorView.scrollIntoView(anchor, { y: place.section ? 'start' : 'center' })
+      : EditorView.scrollIntoView(anchor, { y: 'start', yMargin: place.fromTop })] })
+    view.focus()
+  }
+
+  function goToPlace(place: EditorPlace) {
+    const view = cmViewRef.current
+    pendingJumpRef.current = null
+    if (view && place.file === normalizeFile(fileRef.current)) {
+      pendingPlaceRef.current = null
+      showPlace(view, place)
+      publishCursorToColumnSync(view)
+      return
+    }
+    pendingPlaceRef.current = place
+    // Follow goes on from here when the reader next moves the paper.
+    setTrackedAnchor(prev => ({ ...prev, file: place.file, line: place.line, anchored: false }))
+    setFile(place.file)
+  }
+
+  // Leaving a file sends what was typed in it, as leaving it any other way does.
+  function openOutline(target: SourceJump) {
+    const main = (window as Window & { __tldraw_editor__?: typeof editor }).__tldraw_editor__ || editor
+    const returnTo = (place: EditorPlace) => () => {
+      if (!containerRef.current) return undefined
+      const here = placeHereRef.current()
+      goToPlaceRef.current(place)
+      return returnTo(here)
+    }
+    beginJump(main, { cameraOnly: true, restore: returnTo(placeHere()) }).arrive()
+    goToPlace(outlinePlace(target))
+  }
+  const placeHereRef = useRef(placeHere)
+  placeHereRef.current = placeHere
+  const goToPlaceRef = useRef(goToPlace)
+  goToPlaceRef.current = goToPlace
+  const openOutlineRef = useRef(openOutline)
+  openOutlineRef.current = openOutline
 
   const switchQmdFace = (
     nextFace: QmdEditorFace,
@@ -3406,6 +3402,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     // a transcript beside the deck, stays open.
     if (nextFile && nextFile !== file && motionRef.current === 'follow' && fileBelongsToAnchorDocument(file, trackedAnchor, lookupRef.current)
       && statusRef.current !== 'dirty' && statusRef.current !== 'syncing' && statusRef.current !== 'error' && !sourceConnectionNotice) {
+      outlineGoesOnRef.current = isPaper && qmdFaceRef.current === 'outline'
       setFile(nextFile)
     }
   }, [file, trackedAnchor.file])
@@ -3436,15 +3433,41 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     })
   }, [file])
 
+  // The files a paper brings in, by the path its `\input` gives.
+  const inputsRef = useRef(new Map<string, OutlineInput | null>())
+  const inputPathsRef = useRef<Promise<string[]> | null>(null)
+  useEffect(() => { inputsRef.current.clear(); inputPathsRef.current = null }, [doc?.projectName, file])
+  const outlineInput = useCallback((path: string): OutlineInput | null => {
+    const project = doc?.projectName
+    const known = inputsRef.current.get(path)
+    if (known !== undefined || !project) return known ?? null
+    inputsRef.current.set(path, null)
+    void (async () => {
+      const found = inputFile(await (inputPathsRef.current ??= acceptedSourcePaths(project)), fileRef.current, path)
+      if (!found) return
+      const title = outlineSections(parseTexOutline(await readSource(project, found)))[0]?.title || basename(found)
+      inputsRef.current.set(path, { file: found, title })
+      cmViewRef.current?.dispatch({ effects: outlineRowsChanged.of(null) })
+    })().catch(() => {})
+    return null
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc?.projectName, file])
+  const openInputOutline = useCallback((path: string) => {
+    void outlineFile(doc?.projectName || '', path).catch(() => path)
+      .then(file => openOutlineRef.current({ file, line: 1, outline: {} }))
+  }, [doc?.projectName])
+
   useEffect(() => {
-    const extension = isQmd && qmdFace === 'outline'
+    const extension = isPaper && qmdFace === 'outline'
+      ? paperOutlineRows({ file, macros: { ...FALLBACK_TIP_MACROS, ...getActiveMacros(), ...projectMacros }, input: outlineInput, open: openInputOutline })
+      : isQmd && qmdFace === 'outline'
       ? outlineReading({ project: doc?.projectName || '', file, pictures: previewPictures, notes: previewNotes,
         macros: { ...getActiveMacros(), ...projectMacros }, jump: showLineInDocument, onTrackFocus: setTrackFocus })
       : []
-    readingExtensionRef.current = extension
+    readingExtensionRef.current = qmdFace === 'outline' ? [extension, cutWholeRows()] : extension
     const view = cmViewRef.current
-    if (view) view.dispatch({ effects: readingCompartment.current.reconfigure(extension) })
-  }, [isQmd, qmdFace, doc?.projectName, file, previewPictures, previewNotes, projectMacros, showLineInDocument])
+    if (view) view.dispatch({ effects: readingCompartment.current.reconfigure(readingExtensionRef.current) })
+  }, [isQmd, isPaper, qmdFace, doc?.projectName, file, previewPictures, previewNotes, projectMacros, showLineInDocument, outlineInput, openInputOutline])
   useEffect(() => {
     const view = cmViewRef.current
     if (view) view.dispatch({ effects: readingCompartment.current.reconfigure(readingExtensionRef.current) })
@@ -3955,7 +3978,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       onWheel={handleWheel}
       onScrollCapture={handleSourceScroll}
     >
-      <FleetPanelButtonGroup editor={editor} shape={shape}>
+      {!shape.meta?.inViewer && <FleetPanelButtonGroup editor={editor} shape={shape}>
         {isWritablePane && !currentFileConflicted && <>
           <button type="button" className={`fleet-layout-btn${review ? ' active' : ''}`}
             title="Review highlights" aria-label="Review highlights" aria-pressed={review}
@@ -3991,7 +4014,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           onClick={() => setSettingsOpen(open => !open)}
           title={settingsOpen ? 'Back to the editor' : 'Editor settings'}
         >{settingsOpen ? '▢' : '⊛'}</button>
-      </FleetPanelButtonGroup>
+      </FleetPanelButtonGroup>}
       {settingsOpen && (
         <div className="fleet-source-editor-settings" onPointerDown={stopEventPropagation} onTouchStart={stopEventPropagation} onTouchEnd={stopEventPropagation}>
           <fieldset>
@@ -4177,7 +4200,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             {qmdFace === 'outline' && (
               <>
                 {isPaper && (paperSections.length > 0 || paperScope) && <select
-                  aria-label="Scope" value={paperScope} style={{ maxWidth: '12em' }}
+                  aria-label="Scope" value={paperScope} style={{ maxWidth: 'min(12em, 35%)' }}
                   onChange={event => {
                     const scope = event.target.value
                     if (cmViewRef.current) showPaperOutline(cmViewRef.current, defaultOutlineDepth(file, scope), scope)

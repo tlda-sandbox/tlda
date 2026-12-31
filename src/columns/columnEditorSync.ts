@@ -494,58 +494,6 @@ export function settledCursorForColumnFile(
   return candidates[0]
 }
 
-/**
- * Map a settled editor cursor to a 1-based file line matching `snapshotSource`
- * (which starts at 1-based file line `sourceStartLine`, e.g. after a `.tex`
- * preamble or section `Scope`). When the editor holds unsaved dirty lines above
- * the cursor, matches the cursor's non-trivial line text in `snapshotSource`
- * closest to `cursor.line`, falling back cleanly to the in-range cursor line.
- */
-export function resolveOutlineSourceLineForCursor(
-  snapshotSource: string,
-  cursor: Pick<SettledEditorCursor, 'line' | 'lineText' | 'dirty'> | null | undefined,
-  sourceStartLine = 1,
-): number | null {
-  if (!cursor || !Number.isFinite(cursor.line) || cursor.line < 1) return null
-  const baseLineOffset = Number.isFinite(sourceStartLine) && sourceStartLine >= 1
-    ? Math.floor(sourceStartLine) - 1
-    : 0
-  const sourceLines = String(snapshotSource || '').split(/\r?\n/)
-  const total = Math.max(1, sourceLines.length)
-  const minFileLine = 1 + baseLineOffset
-  const maxFileLine = total + baseLineOffset
-  const targetLine = Math.floor(cursor.line)
-  if (!cursor.dirty) {
-    if (targetLine < minFileLine || targetLine > maxFileLine) return null
-    return targetLine
-  }
-
-  const trimmed = String(cursor.lineText || '').trim()
-  if (trimmed.length >= 8) {
-    const relIdx = targetLine - 1 - baseLineOffset
-    if (relIdx >= 0 && relIdx < sourceLines.length && (sourceLines[relIdx] || '').trim() === trimmed) {
-      return targetLine
-    }
-    let bestLine: number | null = null
-    let bestDist = Infinity
-    for (let i = 0; i < sourceLines.length; i++) {
-      const candidate = sourceLines[i].trim()
-      if (!candidate) continue
-      if (candidate === trimmed || (trimmed.length >= 16 && candidate.includes(trimmed))) {
-        const fileLineNum = i + 1 + baseLineOffset
-        const dist = Math.abs(fileLineNum - cursor.line)
-        if (dist < bestDist) {
-          bestDist = dist
-          bestLine = fileLineNum
-        }
-      }
-    }
-    if (bestLine !== null) return bestLine
-  }
-  if (targetLine < minFileLine || targetLine > maxFileLine) return null
-  return targetLine
-}
-
 function lineSpanCount(text: string | null | undefined): number {
   const raw = String(text || '').replace(/\r\n/g, '\n').replace(/\n$/, '')
   if (!raw) return 1

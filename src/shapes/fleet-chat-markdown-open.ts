@@ -484,7 +484,7 @@ export async function openChatDocument(editor: Editor, clientPoint: { x: number;
 }
 
 /** Go uses the same document/card and live Markdown actions as primary clicks. */
-export async function openAnnotationFrame(editor: Editor, point: { x: number; y: number }, frame: AnnotationViewerFrame, title: string, beforeCreate?: () => void): Promise<OpenedDocument> {
+export async function openAnnotationFrame(editor: Editor, point: { x: number; y: number }, frame: Exclude<AnnotationViewerFrame, { mode: 'source' }>, title: string, beforeCreate?: () => void): Promise<OpenedDocument> {
   let opened: OpenedDocument
   if (frame.mode === 'paper') {
     if (frame.offset == null || !Number.isFinite(frame.offset)) throw new Error('The paper has no visible passage to embed.')

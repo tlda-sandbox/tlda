@@ -6236,6 +6236,16 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   position: absolute;
   inset: 0;
 }
+/* A formula too wide for the panel must not widen the text around it. */
+.fleet-source-editor .cm-content.cm-lineWrapping { min-width: 0; }
+.fleet-source-editor .cm-outline-math-display { display: block; overflow-x: auto; }
+.fleet-source-editor .cm-outline-math-display .katex-display { margin: .25em 0; }
+.fleet-source-editor .cm-outline-name { color: var(--text-bright); font-weight: 600; }
+.fleet-source-editor .cm-outline-title-1 { font-size: 1.2em; }
+.fleet-source-editor .cm-outline-title-2 { font-size: 1.08em; }
+.fleet-source-editor .cm-outline-face .cm-foldPlaceholder { background: transparent; border: none; color: var(--text-dim, #8888a0); }
+.fleet-source-editor .cm-outline-face .cm-lintRange { background-image: none; }
+.fleet-source-editor .cm-outline-input { color: #6aa0e0; font-weight: bold; cursor: pointer; }
 .fleet-source-editor-split {
   position: absolute;
   inset: 0;

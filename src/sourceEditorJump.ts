@@ -6,7 +6,11 @@
 import { openInEditor } from './texsync'
 import { atom } from '@tldraw/state'
 
-export type SourceJump = { file: string; line: number; column?: number; highlightId?: string; linked?: boolean }
+export type SourceJump = {
+  file: string; line: number; column?: number; highlightId?: string; linked?: boolean
+  /** Show the file's Outline: the whole of it, or one section. `reading` is where in the paper the reader is. */
+  outline?: { section?: string; depth?: number; reading?: { file: string; line: number } | null }
+}
 export type PaperRow = { filename: string; sha256: string; xStart: number; xEnd: number; y: number }
 export type PaperSuggestion = PaperRow & { color: string; gutter: boolean }
 export type PendingPaperReview = {
@@ -28,10 +32,17 @@ type BrowserEditor = {
   onScreen: () => boolean
   jump: (target: SourceJump) => void
   draftState?: () => OpenEditorDraftGuard | null
+  /** Go to a file's outline. The canvas's Back returns to the file, place and view left behind. */
+  outline?: (target: SourceJump) => void
+  /** The file, line and view the reader is at. */
+  here?: () => SourceJump
   follow?: (id: string, location: string) => void
   paper?: () => PaperSuggestion[]
   pendingPaper?: () => PendingPaperReview | null
 }
+
+/** The editor the annotation viewer holds. */
+export const VIEWER_SOURCE_EDITOR = 'shape:annotation-viewer-source'
 
 const editors = atom<BrowserEditor[]>('mounted source editors', [])
 
@@ -96,6 +107,11 @@ function browserEditorFor(projectName: string, requireOnScreen: boolean) {
 // Only an explicit source command should start placing a new editor.
 export function visibleSourceEditor(projectName: string) {
   return browserEditorFor(projectName, true)
+}
+
+/** The editor drawn for one panel, wherever that panel is. */
+export function sourceEditorIn(shapeId: string) {
+  return editors.get().find(e => e.shapeId === shapeId)
 }
 
 // A stroke is not a command to open an editor or turn on Review.

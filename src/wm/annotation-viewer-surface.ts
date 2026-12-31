@@ -1,4 +1,5 @@
 import type { PaperLink } from '../leanReading'
+import type { SourceJump } from '../sourceEditorJump'
 import {
 	clampChipAnchoredPlacement,
 	dismissManagedSurface,
@@ -48,8 +49,17 @@ export interface AnnotationViewerSlideFrame {
 	place: { kind: 'slide'; slideId: string; frame?: number } | { kind: 'line'; line: number; endLine?: number; file?: string }
 }
 
+/** A source file in the editor. Go puts that editor on the canvas. */
+export interface AnnotationViewerSourceFrame {
+	mode: 'source'
+	/** The same outline as a page of its own, for a page with no canvas to put an editor on. */
+	href: string
+	project: string
+	target: SourceJump
+}
+
 /** Go carries the distance from the cited passage in page widths. */
-export type AnnotationViewerFrame = AnnotationViewerSlideFrame | {
+export type AnnotationViewerFrame = AnnotationViewerSlideFrame | AnnotationViewerSourceFrame | {
 	mode: 'paper'
 	href: string
 	offset?: number | null
