@@ -8817,22 +8817,6 @@ function FleetChatInner({
             (people kept triggering it by accident); the composer's terminal
             button is the only way to open the pane. */}
         {maximize?.maximized && <div ref={terminalTopRef} className="index-chat-top-edge" />}
-        {trialEnabled && !isConversational && surface === 'canvas' && (
-          <button
-            type="button"
-            className="conv-working-switch-btn"
-            onPointerUp={(e) => {
-              stopEventPropagation(e)
-              switchConversationalPresentation('conversational')
-            }}
-            onClick={(e) => {
-              if (e.detail === 0) switchConversationalPresentation('conversational')
-            }}
-            title="Switch to Conversational view (keeps agent & transcript)"
-          >
-            Conversational
-          </button>
-        )}
         <FleetPanelButtonGroup editor={editor} shape={shape} maximize={maximize}>
           {homeMessage && (
             <button
