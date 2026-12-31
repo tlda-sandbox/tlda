@@ -112,7 +112,7 @@ import { sourcePartOutputFile, sourcePartsIndex } from '../lib/source-parts-inde
 import { CopyLiveRoomError, copyLiveRoomSnapshot } from '../lib/copy-live-room.mjs'
 import { CopySubmissionTreeError, copySubmissionTree } from '../lib/copy-submission-tree.mjs'
 import { existingProjectsFor, projectCreationTerms } from '../lib/project-creation.mjs'
-import { STRAY_DAYS, clearStrays, listStrays } from '../lib/project-strays.mjs'
+import { STRAY_DAYS, clearStrays, listStrays, recordMaker } from '../lib/project-strays.mjs'
 import { readDocumentSummaries, readOriginManifestFrom } from '../lib/root-manifests.mjs'
 
 const router = Router()
@@ -619,13 +619,15 @@ router.get('/strays', requireRead, async (req, res) => {
   }
 })
 
-// Archive the named strays, or move them to the Trash.
+// Archive the named strays, move them to the Trash, or record the agent that
+// made projects from before that was recorded.
 router.post('/strays', requireOperatorWrite, async (req, res) => {
   try {
-    const { action, names, days } = req.body || {}
-    if (!['archive', 'remove'].includes(action)) return res.status(400).json({ error: 'action must be archive or remove' })
+    const { action, names, days, agent } = req.body || {}
+    if (!['archive', 'remove', 'record-maker'].includes(action)) return res.status(400).json({ error: 'action must be archive, remove or record-maker' })
     if (!Array.isArray(names) || !names.length || names.some(name => !/^[a-z0-9][a-z0-9-]*$/.test(name))) return res.status(400).json({ error: 'names must list the projects' })
     const { fleetStore, sendProjectSourceDaemon, sourceRoomDaemon } = req.app.locals
+    if (action === 'record-maker') return res.json(await recordMaker({ names, agent, fleetStore }))
     const results = await clearStrays({ action, names, days: strayDays(days), fleetStore, sendProjectSourceDaemon, sourceRoomDaemon })
     for (const { name, ok } of results) if (ok) emitGlobalEvent('project-changed', { name })
     res.json({ results })

@@ -299,7 +299,7 @@ tlda project remote preflight <overleaf-remote> [--project <name>]
   errors:  'tlda project errors [name] [--wait] [--revision <sha>] [--timeout <seconds>]\n\n  Report the last build of the project (LaTeX, Quarto or Markdown): its revision,\n  status, errors and warnings.\n  With --wait (-w), blocks until the current build finishes.\n  With --revision <sha>, waits for a finished build of that source revision (or of a\n  later one that contains it, when the bound checkout can tell), so an edit you just\n  saved is not answered with the previous build. --timeout bounds the wait (default 900 s).',
   'clear-cache': 'tlda project clear-cache <name> [--dry-run]\n\n  Delete the compiler caches carried into the project\'s builds (knitr chunk\n  caches, _freeze, .quarto state, LaTeX build-cache and biber PAR cache).\n  The build executor\'s copy is discarded at the project\'s next build, so\n  that build starts cold. Output and source are never touched.\n  With --dry-run, lists what would be deleted without deleting.',
   build:   'tlda build [name]\n\n  Submit the bound checkout and trigger its build.\n\ntlda build cancel <project>\n\n  Cancel the project\'s pending and running builds. Reports each submission,\n  revision and queue state. Running builds settle when the worker exits.\n\ntlda build <name> --accepted-revision <full SHA>\n\n  Retry the exact server-held accepted revision only when its recorded build failed or was killed.\n  Waits for this replacement attempt and returns its terminal outcome without submitting local edits.',
-  strays:  'tlda project strays [--days <n>]\ntlda project strays [--days <n>] --archive <project> ...\ntlda project strays [--days <n>] --remove <project> ...\n\n  List the projects agents made that no person has opened, and nobody has\n  changed, in 14 days (or --days), with who made each and when.\n\n  --archive  Take the named ones off the index. They still open from their links.\n  --remove   Move the named ones to the Trash: tlda\'s copy, and the folder when it\n             was made for that project and nothing else uses it.\n\n  A project a person made, brought out, named, marked or edited is never listed\n  or touched, nor is a course or book item.',
+  strays:  'tlda project strays [--days <n>]\ntlda project strays [--days <n>] --archive <project> ...\ntlda project strays [--days <n>] --remove <project> ...\ntlda project strays --made-by <agent> <project> ...\n\n  List the projects agents made that no person has opened, and nobody has\n  changed, in 14 days (or --days), with who made each and when.\n\n  --archive  Take the named ones off the index. They still open from their links.\n  --remove   Move the named ones to the Trash: tlda\'s copy, and the folder when it\n             was made for that project and nothing else uses it.\n  --made-by  Record which agent made projects from before tlda recorded it, so\n             they are judged like any other an agent made. Clears nothing.\n\n  A project a person made, brought out, named, marked or edited is never listed\n  or touched, nor is a course or book item.',
   delete:  'tlda project delete <name>\n\n  Delete a project and all its data.',
   rename:  'tlda project rename [project] [--title "Title"] [--dir <name-or-path>]\n  tlda project rename <project> --outer-dir <name>\n  tlda project rename <project> --name <new-name>\n\n  Update a project\'s display title, its linked checkout directory, or both.\n  Pass a single directory name to rename in place, or a path to move it.\n\n  --outer-dir renames the directory the checkout sits in, when that directory\n  is a Git repository of its own and no other project is linked inside it.\n\n  --name renames the project itself: on the server, and in every linked\n  checkout (refs, branch, binding; a course item\'s directory and file). The\n  old name stays reserved and its links lead to the new one. A rename that\n  stops partway is finished by running the same command again.',
   server:  'tlda server [start|restart|stop|status|log|install|uninstall]\n\n  launchd supervises an installed server. Start and stop refuse rather than overriding that supervision; restart terminates the process and KeepAlive returns it. Config apply reconciles the service declaration.',
@@ -343,7 +343,7 @@ const VALUE_FLAGS = new Set([
   'homework-root', 'homework', 'project-prefix', 'quarto-bin',
   'handout-generator', 'support-file', 'extension', 'work-dir',
   'to', 'subdir', 'url', 'accepted-revision', 'tree', 'onto', 'approval',
-  'evidence-dir', 'days',
+  'evidence-dir', 'days', 'made-by',
   // The preview destination's. A flag that is not here returns `true` rather
   // than its value, silently -- `--to-preview tlda-pic` gave `previewApp ===
   // true` and the first thing to actually USE the value threw
@@ -5353,8 +5353,17 @@ async function fetchAgentsByExactCwd(cwd, { apiImpl = api } = {}) {
 // in a while, and archiving or removing the chosen ones together.
 async function cmdProjectStrays() {
   const names = getPositionals()
-  const actions = ['archive', 'remove'].filter(action => hasFlag(action))
-  if (actions.length > 1 || !!actions.length !== !!names.length) throw new Error('Usage: tlda project strays [--days <n>] [--archive|--remove <project> ...]')
+  const actions = ['archive', 'remove', 'made-by'].filter(action => hasFlag(action))
+  if (actions.length > 1 || !!actions.length !== !!names.length) throw new Error('Usage: tlda project strays [--days <n>] [--archive|--remove|--made-by <agent> <project> ...]')
+  if (hasFlag('made-by')) {
+    const { maker, results } = await api('POST', '/api/projects/strays', { action: 'record-maker', names, agent: getFlag('made-by') }, { timeoutMs: 180_000 })
+    for (const { name, ok, error } of results) {
+      if (ok) console.log(green(`${name} is recorded as made by ${maker}.`))
+      else console.error(red(`${name} was not changed: ${error}.`))
+    }
+    if (results.some(result => !result.ok)) process.exitCode = 1
+    return
+  }
   const days = getFlag('days')
   const day = iso => String(iso || '').slice(0, 10)
   if (!actions.length) {
@@ -5363,7 +5372,7 @@ async function cmdProjectStrays() {
       ? `${strays.length} made by agents, not opened by a person or changed in ${idle} days:`
       : `No project an agent made has gone ${idle} days without being opened or changed.`)
     for (const p of strays) {
-      console.log(`  ${bold(p.name)}  made ${day(p.createdAt)} by ${p.agentName}, changed ${day(p.changedAt)}, ${p.openedAt ? `opened ${day(p.openedAt)}` : 'never opened by a person'}${p.archived ? '' : ', on the index'}`)
+      console.log(`  ${bold(p.name)}  made ${day(p.createdAt)} by ${p.agentName}, changed ${day(p.changedAt)}, ${p.openedAt ? `opened ${day(p.openedAt)}` : p.openingsUnknownBefore ? `openings not recorded before ${day(p.openingsUnknownBefore)}` : 'never opened by a person'}${p.archived ? '' : ', on the index'}`)
     }
     if (kept.length) console.log(dim(`\nNot strays (${kept.length}):`))
     for (const p of kept) console.log(dim(`  ${p.name}  made ${day(p.createdAt)} by ${p.agentName}: ${p.reason}`))
