@@ -4,7 +4,7 @@
 # cache keeps files, never processes. Installed by setup.sh; a no-op anywhere
 # the worker secrets are absent. See docs/claude-cloud-workers.md.
 #
-# Its stdout reaches the session as context, so it ends with one status line.
+# Its stdout reaches the session as context, so it says only what the session needs.
 set -uo pipefail
 
 # The image's headless shell under the revision this checkout's Playwright
@@ -16,6 +16,12 @@ node "$(dirname "$0")/headless-shell-link.mjs" >/dev/null || true
 # and TLDA_FLEET_SERVER, when set, overrides that. A session that deploys the
 # server runs this script again afterwards.
 [ "${CLAUDE_CODE_REMOTE:-}" = true ] && [ -n "${TS_AUTHKEY:-}" ] || exit 0
+
+# Where work that must not be public goes (TLDA_PRIVATE_REPO, owner/name). Said
+# before the tailnet comes up: pushing there does not need it.
+if [[ "${TLDA_PRIVATE_REPO:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+  echo "tlda private repository: $TLDA_PRIVATE_REPO. Push there, never to the public repository, anything that should not be public, such as a security fix before it is live or work on a private paper, and tell whoever gave you the work which branch. Ordinary tlda code goes to the public repository. If the push is refused, say so and stop; do not push it anywhere else."
+fi
 
 PROXY=localhost:1055
 LOG=/tmp/tlda-tailnet.log
