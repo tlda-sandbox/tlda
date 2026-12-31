@@ -387,6 +387,14 @@ body.power-light-mode .fleet-chat-shape--roomy .chat-line:not(.semantic-operatio
   }
 }
 
+/* Where the time always shows, it belongs to the message under it: the usual
+   gap stands above the time. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .fleet-chat-shape--roomy.fleet-chat-shape--two-people :is(.chat-line, .chat-activity-inline-wrap):not(.semantic-operation-body *) {
+    margin-bottom: 34px !important;
+  }
+}
+
 .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) .message-body > p:first-child {
   margin-top: 0;
 }
