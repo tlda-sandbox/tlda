@@ -9,6 +9,8 @@
 // as fast as playing time; between two, it jumps.
 
 export type HistoryStretch = { from: string; to: string; speed?: number }
+/** The paper on screen from a time on: its project, and which saved version. */
+export type HistoryPaper = { from: string; project: string; version?: string }
 type Stretch = { from: number; to: number; speed: number; start: number; end: number }
 
 export function timeline(list: readonly HistoryStretch[]): Stretch[] {
@@ -49,7 +51,7 @@ export function isHeldBack(timestamp: unknown, now: number, recordEnd: number): 
 }
 
 export const historyConfig = typeof window === 'undefined' ? undefined
-  : (window as { __TLDA_CONFIG__?: { historyClock?: { stretches: HistoryStretch[]; tour?: unknown[]; viewer?: string; corrections?: Record<string, string> } } }).__TLDA_CONFIG__?.historyClock
+  : (window as { __TLDA_CONFIG__?: { historyClock?: { stretches: HistoryStretch[]; tour?: unknown[]; viewer?: string; corrections?: Record<string, string>; papers?: HistoryPaper[] } } }).__TLDA_CONFIG__?.historyClock
 const stretches = historyConfig ? timeline(historyConfig.stretches) : null
 const total = stretches ? stretches[stretches.length - 1].end : 0
 const recordEnd = stretches ? stretches[stretches.length - 1].to : 0
@@ -73,6 +75,26 @@ function publish(): void {
 }
 
 export const hasHistoryClock = stretches !== null
+
+/** The paper that was open at a time. Before the first one listed, that one. */
+export function paperAt(papers: readonly HistoryPaper[], time: number): HistoryPaper | null {
+  let current = papers[0] ?? null
+  for (const paper of papers) if (Date.parse(paper.from) <= time) current = paper
+  return current
+}
+
+/** The paper the clock is at, or null where the copy lists none. */
+export function getHistoryPaper(): HistoryPaper | null {
+  return snapshot ? paperAt(historyConfig?.papers ?? [], snapshot.time) : null
+}
+
+/** A project's own file as the clock's version of it had it (`at-<version>/` in its output). */
+export function atHistoryVersion(url: string): string {
+  const paper = getHistoryPaper()
+  const base = paper?.version && `/docs/${encodeURIComponent(paper.project)}/`
+  const at = base ? url.indexOf(base) : -1
+  return base && at >= 0 ? `${url.slice(0, at + base.length)}at-${paper.version}/${url.slice(at + base.length)}` : url
+}
 
 export function getHistoryClock(): HistoryClock | null { return snapshot }
 

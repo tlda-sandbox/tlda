@@ -2,7 +2,7 @@
 import test from 'node:test'
 // @ts-expect-error node types are not in the app's tsconfig
 import assert from 'node:assert/strict'
-import { isHeldBack, positionOf, recordedWork, recordTimeAt, timeline, withText } from './historyClock.ts'
+import { isHeldBack, paperAt, positionOf, recordedWork, recordTimeAt, timeline, withText } from './historyClock.ts'
 
 const at = (time: string) => `2026-01-02T03:${time}Z`
 const ms = (time: string) => Date.parse(at(time))
@@ -51,4 +51,12 @@ test('a corrected row changes only its text, and is one object each time', () =>
   assert.deepEqual([copy.text, copy.from, copy._dbId, copy.id], ['as said', 'p', 7, 'db:7'])
   assert.equal(row.text, 'as heard')
   assert.equal(withText(row, 'as said'), copy)
+})
+
+test('the paper is the last one opened by the time, and the first before that', () => {
+  const papers = [{ from: at('01:00'), project: 'a' }, { from: at('02:00'), project: 'b', version: '1111111' }, { from: at('03:00'), project: 'b', version: '2222222' }]
+  assert.equal(paperAt(papers, ms('00:10'))?.project, 'a')
+  assert.equal(paperAt(papers, ms('02:59'))?.version, '1111111')
+  assert.equal(paperAt(papers, ms('03:00'))?.version, '2222222')
+  assert.equal(paperAt([], ms('03:00')), null)
 })

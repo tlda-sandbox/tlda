@@ -30,6 +30,7 @@ import { projectLinkHref } from '../shared/project-link.mjs'
 import { useIndexTags } from './IndexTags'
 import type { IndexTags } from './paperIndexModel'
 import { HistoryClockBar } from './HistoryClockBar'
+import { getHistoryPaper, subscribeHistoryClock } from './historyClock'
 import { subscribeChatArrivals } from './fleet/chat-subscription.mjs'
 import { convertChatEvent } from './fleet/convert-chat-event.mjs'
 import { getHumanId, sendViewingContext, subscribe as subscribeFleet } from './fleet/fleet-data.mjs'
@@ -506,6 +507,26 @@ function DocumentApp() {
 
   useEffect(() => () => {
     if (isAppRecordingOn()) setAppRecording(false, null)
+  }, [])
+
+  // A history copy opens the paper its clock is at. It changes papers only when
+  // the clock crosses from one to another, so a viewer can open something else.
+  useEffect(() => {
+    if (!getHistoryPaper()) return
+    let project = new URLSearchParams(window.location.search).get('project')
+    const follow = () => {
+      const next = getHistoryPaper()?.project
+      if (!next || next === project) return
+      project = next
+      const url = new URL(window.location.href)
+      url.searchParams.set('project', next)
+      window.history.replaceState({}, '', url.toString())
+      const roomId = `doc-${next}`
+      flushSync(() => setState({ phase: 'loading', message: 'Loading...', roomId }))
+      loadDocument(next, roomId, undefined, true)
+    }
+    return subscribeHistoryClock(follow)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one subscription for the page's life, like the first load below
   }, [])
 
   // The browser's back button does not drive this app — see AGENTS.md

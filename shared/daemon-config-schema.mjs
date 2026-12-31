@@ -100,7 +100,8 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // `{ at, page, down, paper, chats, traffic, card }` (src/historyTour.ts).
   // `viewer` is the name a browser opens as when it has none. `corrections` is
   // `{ '<event id>': text }`, wording a viewer can read in place of a dictated
-  // message's own. Absent = no clock.
+  // message's own. `papers` is `[{ from, project, version }]`, in order: the paper
+  // on screen from each time on. Absent = no clock.
   'historyClock',
   'requireFleetAuthentication',
   // The project the index pins first and opens by default as the deployment's book.
@@ -444,6 +445,18 @@ function validateHistoryClock(value, label) {
   })
   if (value.viewer !== undefined && (typeof value.viewer !== 'string' || !value.viewer.trim())) {
     throw new Error(`${label}: historyClock.viewer must be a nonempty name`)
+  }
+  if (value.papers !== undefined) {
+    if (!Array.isArray(value.papers) || !value.papers.length) throw new Error(`${label}: historyClock.papers must be a nonempty list`)
+    let from = -Infinity
+    value.papers.forEach((paper, index) => {
+      const at = Date.parse(paper?.from)
+      if (!(at >= from) || typeof paper.project !== 'string' || !paper.project.trim()
+        || (paper.version !== undefined && !/^[0-9a-f]{7,40}$/.test(paper.version))) {
+        throw new Error(`${label}: historyClock.papers[${index}] must have a from time at or after the one before it, a project, and a version hash if any; got ${JSON.stringify(paper)}`)
+      }
+      from = at
+    })
   }
   if (value.corrections !== undefined && (!isRecord(value.corrections)
     || Object.entries(value.corrections).some(([id, text]) => !/^\d+$/.test(id) || typeof text !== 'string' || !text.trim()))) {
