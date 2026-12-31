@@ -24,7 +24,7 @@ export interface ApplicationDocumentEditorProps extends Omit<SvgDocumentEditorPr
 }
 
 /** Route policy is resolved above the shared editor; credential and layer mechanics are unchanged. */
-export function ApplicationDocumentEditor({ onEditorMount, studentWorkAssignment, ...props }: ApplicationDocumentEditorProps) {
+export function ApplicationDocumentEditor({ onEditorMount, studentWorkAssignment, handoutPreview = false, ...props }: ApplicationDocumentEditorProps) {
   const { document } = props
   const classroomControls = USES_DOCUMENT_ROUTE_CONTROLS || !!studentWorkAssignment
   const editorRef = useRef<Editor | null>(null)
@@ -37,11 +37,11 @@ export function ApplicationDocumentEditor({ onEditorMount, studentWorkAssignment
 
   // These hooks previously ran for every editor, including standalone marking
   // and returned work without a course parameter. Keep their own activation rules.
-  useMarkedExerciseHtmlAlignment(editorRef, document, editorMounted)
+  useMarkedExerciseHtmlAlignment(editorRef, document, handoutPreview ? 0 : editorMounted)
   // The solution chapter's own marking affordance: arrows for an instructor,
   // nothing at all for anybody else.
   const { pairs: activeMarkingPairs, context: markingContext, error: markingError, waiting: markingWaiting, retry: retryMarking } =
-    useSolutionChapterMarking(document, editorMounted)
+    useSolutionChapterMarking(document, handoutPreview ? 0 : editorMounted)
 
   const panel = <DocumentPanel
     documentTab={query => <ClassroomTocTab query={query} studentWorkAssignment={studentWorkAssignment} />}
@@ -58,7 +58,7 @@ export function ApplicationDocumentEditor({ onEditorMount, studentWorkAssignment
     canvas: classroomControls
       ? <ClassroomDocumentControls document={document} panel={panel} />
       : <WorkspaceDocumentControls document={document} panel={panel} />,
-    beforePanels: ({ editor }) => <>
+    beforePanels: handoutPreview ? undefined : ({ editor }) => <>
       {new URLSearchParams(window.location.search).get('marking') === '1' && <>
         {markingWaiting && <div role="status">Checking the instructor session and assignment…</div>}
         {markingError && <div role="alert">{markingError} <button type="button" onClick={retryMarking}>Retry loading marking</button></div>}
@@ -69,15 +69,18 @@ export function ApplicationDocumentEditor({ onEditorMount, studentWorkAssignment
         <MarkingSticky pairs={activeMarkingPairs} editor={editor} context={markingContext} />
       )}
     </>,
-    pills: state => classroomControls
+    pills: state => handoutPreview
+      ? <span role="status">Canvas marking is off in this handout preview.</span>
+      : classroomControls
       ? <ClassroomDocumentPills {...state} routeScoped={IS_APP_DOCUMENT_ROUTE} />
       : <WorkspaceDocumentPills {...state} />,
-    afterPills: state => classroomControls
+    afterPills: state => handoutPreview ? null : classroomControls
       ? <ClassroomDocumentOverlays {...state} />
       : <WorkspaceDocumentOverlays {...state} />,
   }
   return <SvgDocumentEditor {...props}
     appDocumentRoute={IS_APP_DOCUMENT_ROUTE ? presentationRoute(window.location.pathname, window.location.search) : null}
+    handoutPreview={handoutPreview}
     controls={controls}
     onEditorMount={handleEditorMount}
   />

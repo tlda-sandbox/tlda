@@ -2,9 +2,36 @@ import { useCallback, useState } from 'react'
 import type { Editor } from 'tldraw'
 import { ApplicationDocumentEditor } from '../ApplicationDocumentEditor'
 import type { SvgDocument } from '../loaders/types'
+import { PAGES_FROM } from '../activeConfig'
+import { IS_APP_DOCUMENT_ROUTE } from '../documentControlRoute'
+import { presentationPageIndex, presentationRoute, routedHomeworkHandoutUrl } from '../presentationRoute'
+import { WorkshopEffectsContext } from '../workshopEffects'
 import { LayersContext } from './layersContext'
 import { useDocumentLayers } from './useDocumentLayers'
 import './DocumentWithLayers.css'
+
+type DocumentWithLayersProps = {
+  document: SvgDocument
+  roomId: string
+  initialCamera?: { x: number; y: number; z: number }
+  onEditorMount?: (editor: Editor | null) => void
+}
+
+export function DocumentWithLayers(props: DocumentWithLayersProps) {
+  const { document, roomId, initialCamera } = props
+  const route = IS_APP_DOCUMENT_ROUTE && PAGES_FROM !== 'files'
+    ? presentationRoute(window.location.pathname, window.location.search)
+    : null
+  const page = route ? document.pages[presentationPageIndex(route, document.pages)] : undefined
+  if (routedHomeworkHandoutUrl(route, document.name, page, window.location.origin)) {
+    return <WorkshopEffectsContext.Provider value={false}>
+      <div className="documentWithLayers">
+        <ApplicationDocumentEditor document={document} roomId={roomId} initialCamera={initialCamera} handoutPreview />
+      </div>
+    </WorkshopEffectsContext.Provider>
+  }
+  return <SyncedDocumentWithLayers {...props} />
+}
 
 /**
  * An ordinary document or deck, with the reader's layers over it.
@@ -18,17 +45,12 @@ import './DocumentWithLayers.css'
  *
  * A book already had this. Everything here is the same call a book makes.
  */
-export function DocumentWithLayers({
+function SyncedDocumentWithLayers({
   document,
   roomId,
   initialCamera,
   onEditorMount,
-}: {
-  document: SvgDocument
-  roomId: string
-  initialCamera?: { x: number; y: number; z: number }
-  onEditorMount?: (editor: Editor | null) => void
-}) {
+}: DocumentWithLayersProps) {
   // The editor comes from the thing we are rendering, and the layers need it to
   // know which canvas holds the common layer — so it is held here and passed on
   // to the original caller unchanged.
