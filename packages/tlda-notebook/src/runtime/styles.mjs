@@ -70,8 +70,9 @@ table.nb-piece::before { content: none; }
 .nb-tex-preview { flex: 1; min-width: 0; min-height: 1.9em; display: flex; align-items: center; overflow: auto hidden; }
 .nb-tex-preview.nb-blank { visibility: hidden; }
 .nb-tex-preview .katex-display { margin: 0; }
-.nb-page .nb-foot-phone { min-height: max(var(--nb-tall, 0px), var(--nb-finger) + 4px); }
-.nb-foot > .nb-plus { order: 1; flex: none; width: var(--nb-finger); min-width: 0; height: var(--nb-finger); margin-left: auto; box-shadow: none; }
+.nb-tex-preview > img { display: block; height: 7rem; max-width: 100%; object-fit: contain; object-position: left; border-radius: 4px; }
+.nb-page .nb-foot-phone { position: relative; min-height: max(var(--nb-tall, 0px), var(--nb-finger) + 4px); }
+.nb-foot > .nb-plus { order: 1; align-self: flex-start; flex: none; width: var(--nb-finger); min-width: 0; height: var(--nb-finger); margin-left: auto; box-shadow: none; }
 .nb-foot > .nb-plus .nb-icon svg { width: 50%; height: 50%; margin: auto; }
 .nb-foot > .nb-plus .nb-icon { width: 100%; }
 .nb-tex-error { color: var(--nb-red); font-family: ui-monospace, monospace; font-size: .88em; }
@@ -182,6 +183,9 @@ table.nb-piece, .nb-piece .nb-table, .nb-table.nb-piece { margin-bottom: 1rem; }
 @media (max-width: 600px) { .nb-insert > .nb-plus { display: none; } }
 .nb-plus[aria-expanded="true"] .nb-icon { transform: rotate(45deg); }
 .nb-drawer { position: absolute; right: 0; bottom: calc(100% + 8px); width: max-content; max-width: min(22rem, calc(100vw - 32px)); max-height: 65vh; overflow: auto; padding: 6px; }
+.nb-foot > .nb-drawer { z-index: 1005; top: calc(var(--nb-finger) + 6px); bottom: auto; max-height: var(--nb-room); font: 12px/1.35 system-ui, sans-serif; color: var(--nb-ink); cursor: default; transform: scale(var(--nb-drawer-scale)); transform-origin: top right; }
+.nb-foot > .nb-drawer .nb-tray { width: min(17rem, calc(100vw - 96px)); }
+.nb-foot > .nb-drawer.nb-above { top: auto; bottom: calc(100% + 6px); transform-origin: bottom right; }
 .nb-insert-actions { display: flex; gap: 2px; }
 .nb-insert-actions .nb-button { min-width: 40px; height: 40px; opacity: .7; }
 .nb-insert-actions .nb-icon svg { width: 20px; height: 20px; }

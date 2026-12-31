@@ -749,6 +749,14 @@ export async function mountNotebook({
   const onPhone = () => screenWindow.innerWidth <= 600
   const drawnAt = () => (screenWindow !== window && window.frameElement?.getBoundingClientRect().width / window.innerWidth) || 1
 
+  /** The part of this page on screen and above the keyboard, in the page's own pixels. */
+  function visiblePart() {
+    const view = screenWindow.visualViewport
+    const [top, height] = view ? [view.offsetTop, view.height] : [0, screenWindow.innerHeight]
+    const start = screenWindow === window ? 0 : window.frameElement.getBoundingClientRect().top
+    return { top: (top - start) / drawnAt(), bottom: (top + height - start) / drawnAt() }
+  }
+
   /**
    * The open piece's own line at the bottom, there from the moment it opens:
    * the typeset math at its left and, on a phone, + at its right.
@@ -759,7 +767,7 @@ export async function mountNotebook({
     if (onPhone()) {
       foot.classList.add('nb-foot-phone')
       foot.style.setProperty('--nb-finger', `${Math.round(36 / between(0.4, drawnAt(), 1))}px`)
-      library.dock(foot)
+      library.dock(foot, { visible: visiblePart, scale: drawnAt() })
     }
     // It may grow for a taller formula, but never shrinks back under the reader.
     new ResizeObserver(() => { foot.style.setProperty('--nb-tall', `${Math.max(foot.offsetHeight, parseFloat(foot.style.getPropertyValue('--nb-tall')) || 0)}px`) }).observe(foot)

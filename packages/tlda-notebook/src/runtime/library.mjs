@@ -56,13 +56,31 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
   panel.open = false
   function sync() {
     drawer.hidden = !panel.open
+    if (panel.open) placeDrawer()
     toggle.setAttribute('aria-expanded', String(panel.open))
     onOpen(panel.open)
     if (panel.open) draw()
   }
   const close = () => { if (panel.open) { panel.open = false; sync() } }
-  panel.addEventListener('wheel', event => event.stopPropagation())
-  panel.addEventListener('keydown', event => { if (event.key === 'Escape') { close(); toggle.focus() } })
+  for (const part of [panel, drawer]) {
+    part.addEventListener('wheel', event => event.stopPropagation())
+    part.addEventListener('keydown', event => { if (panel.open && event.key === 'Escape') { event.stopPropagation(); close(); toggle.focus() } })
+  }
+  // In a piece's own line the drawer opens at the button: under it, or over it
+  // where the screen or its keyboard leaves more room above.
+  let docked = null
+  function placeDrawer() {
+    if (!docked) return
+    const { line, visible, scale } = docked
+    const button = toggle.getBoundingClientRect()
+    const { top, bottom } = visible()
+    const [above, below] = [(button.top - top) * scale - 16, (bottom - button.bottom) * scale - 16]
+    const up = below < 220 && above > below
+    drawer.classList.toggle('nb-above', up)
+    drawer.style.setProperty('--nb-room', `${Math.round(Math.max(60, up ? above : below))}px`)
+    drawer.style.setProperty('--nb-drawer-scale', String(1 / scale))
+    line.append(drawer)
+  }
   host.append(panel)
   // On a touch screen the keyboard covers the bottom of the page; stay above it.
   const view = doc.defaultView.visualViewport
@@ -210,7 +228,11 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
     refresh, close, copy, addFile,
     redraw: draw,
     /** On a phone the button sits in the open piece's spare line, not over the text. */
-    dock: line => (line || panel).prepend(toggle),
+    dock(line, screen = null) {
+      docked = line && { line, ...screen }
+      ;(line || panel).prepend(toggle)
+      if (!line) panel.append(drawer)
+    },
     find(path) {
       for (const { photos: list = [] } of scopes.values()) {
         const item = list.find(photo => photo.path === path)

@@ -13,6 +13,7 @@ import { python } from '@codemirror/legacy-modes/mode/python'
 import { getCM, vim, Vim } from '@replit/codemirror-vim'
 import { highlightRanges } from '../core/highlight.mjs'
 import { texRanges } from '../core/tex.mjs'
+import { icon } from './icons.mjs'
 
 const vimSlots = new Map()
 let vimOn = false
@@ -43,8 +44,22 @@ const texMarks = ViewPlugin.fromClass(class {
   }
 }, { decorations: plugin => plugin.decorations })
 
-/** While the caret is inside TeX, show it typeset in the spare line under the piece. */
-const texPreview = (drawTex, slot) => ViewPlugin.fromClass(class {
+/** The photo or PDF written on the caret's line: the one it is in or just after. */
+function attachmentAt(state, head, findImage) {
+  const line = state.doc.lineAt(head)
+  let near = null
+  for (const match of line.text.matchAll(/!\[(?:\\.|[^\]\\])*\]\(<?([^)>\s]+)>?\)|<embed\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi)) {
+    if (near && line.from + match.index > head) break
+    near = match
+  }
+  return near && findImage(near[1] || near[2])
+}
+
+/**
+ * What the caret is on, shown in the spare line under the piece: math typeset,
+ * else the photo on that line, which its Markdown alone would leave in doubt.
+ */
+const preview = (drawTex, findImage, slot) => ViewPlugin.fromClass(class {
   constructor(view) {
     this.shown = ''
     this.show(view.state)
@@ -55,10 +70,15 @@ const texPreview = (drawTex, slot) => ViewPlugin.fromClass(class {
   show(state) {
     const { head, empty } = state.selection.main
     const at = empty && texRanges(state.doc.toString()).find(range => head > range.from && head < range.to)
-    slot.classList.toggle('nb-blank', !at)
-    if (!at) return
-    const source = state.sliceDoc(at.from, at.to)
-    if (source !== this.shown) { slot.innerHTML = drawTex(source); this.shown = source }
+    const file = !at && attachmentAt(state, head, findImage)
+    slot.classList.toggle('nb-blank', !at && !file)
+    if (!at && !file) return
+    const source = at ? state.sliceDoc(at.from, at.to) : file.url
+    if (source === this.shown) return
+    this.shown = source
+    if (at) slot.innerHTML = drawTex(source)
+    else if (file.kind === 'pdf') slot.replaceChildren(icon('pdf'), ` ${file.name}`)
+    else slot.replaceChildren(Object.assign(document.createElement('img'), { src: file.url, alt: file.name || '' }))
   }
 })
 
@@ -187,7 +207,7 @@ export function createProseEditor(parent, text, { drawTex, previewSlot, findImag
     ...options,
     keys: [{ key: 'Mod-Enter', run: () => { options.onLeave?.(); return true } }],
     extensions: [
-      markdown(), syntaxHighlighting(proseMarks), texMarks, texPreview(drawTex, previewSlot), imagePreview(findImage),
+      markdown(), syntaxHighlighting(proseMarks), texMarks, preview(drawTex, findImage, previewSlot), imagePreview(findImage),
       EditorView.contentAttributes.of({ 'aria-label': label, spellcheck: 'true', autocapitalize: 'sentences', ...(placeholder ? { 'data-placeholder': placeholder } : {}) }),
     ],
   })
