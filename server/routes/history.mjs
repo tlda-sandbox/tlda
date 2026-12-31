@@ -36,7 +36,7 @@ import { loadSynctex } from '../lib/synctex-query.mjs'
 import { readPublishedAcceptSeq } from '../lib/build-runner.mjs'
 import { builtSavesOf } from '../lib/build-dispatch.mjs'
 import { comparePrinted, locatePrintedPassages } from '../lib/printed-diff.mjs'
-import { markFromAgent, ribbonAt, ribbonReport, ribbonSentences } from '../lib/ribbon.mjs'
+import { markFromAgent, ribbonReport, ribbonRows, ribbonSentences } from '../lib/ribbon.mjs'
 import { retainedBuildFile } from '../lib/retained-build-file.mjs'
 import { tellAppLaneSafely } from '../lib/build-card-recipients.mjs'
 import { isTemporaryIdentityName } from '../../src/fleet/identity-persistence.mjs'
@@ -1294,8 +1294,7 @@ router.post('/ribbon', requireRead, answerRibbon(async req => {
   const isPerson = async id => { const who = await fleet?.getAgent(id); return !!who?.human && !isTemporaryIdentityName(who.friendly_name) }
   const reader = { ref: version, person, marks, automated: automated === true, isPerson }
   if (sentences) return ribbonSentences(req.params.name, { ...reader, file })
-  const at = await ribbonAt(req.params.name, { ...reader, rows: true })
-  return { version: at.paper.commit, rows: at.rows, missing: at.missing, sentences: at.sentences, marks: at.marks.map(({ id }) => id), others: at.others, versions: at.versions }
+  return ribbonRows(req.params.name, reader)
 }))
 
 /**

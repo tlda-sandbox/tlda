@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, readdirSync, statSync } from 'fs'
-import { dirname, join, relative } from 'path'
+import { basename, dirname, join, relative } from 'path'
 
 const TEX_BUILD_JUNK = /\.(aux|log|toc|bbl|blg|fls|fdb_latexmk|out|synctex\.gz|nav|snm|vrb|dvi|pdf|fmt)$/i
 const UNSAFE_ENVS = new Set([
@@ -142,4 +142,13 @@ export function generateWordSynctexSourceTree(srcDir, mainFile, destDir) {
     generatedAt: new Date().toISOString(),
     lineMap,
   }
+}
+
+/** The source file a file the word index was made from stands for. */
+export function wordInputRelFile(filePath) {
+  const marker = `${join('word-synctex-source')}/`
+  const normalized = filePath.replaceAll('\\', '/')
+  const idx = normalized.lastIndexOf(marker)
+  if (idx >= 0) return normalized.slice(idx + marker.length)
+  return basename(filePath)
 }

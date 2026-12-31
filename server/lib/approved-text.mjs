@@ -12,6 +12,7 @@
  * approved that wasn't is the worst this can do.
  */
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
 import { promisify } from 'node:util'
 import { readBlobs } from './doc-history-index.mjs'
@@ -38,9 +39,24 @@ async function tree(repoDir, commit) {
  * own words: the paper's own commands, the figures it shows, and the
  * conditions it is printed under.
  */
+// Only whether two of these are equal is ever asked, and they can be long.
+const digest = text => createHash('sha1').update(text).digest('base64')
+
+/** What is kept of a file once it is read: its words as places only, `[from, to, from, to, …]`. */
+function readFileOf(text) {
+  const { sentences, definitions, reads } = texSentences(text)
+  return { definitions, reads, sentences: sentences.map(({ key, tokens, ...sentence }) => ({ ...sentence, key: digest(key), words: Uint32Array.from(tokens.flatMap(({ from, to }) => [from, to])) })) }
+}
+
+/** Whether any of a sentence's words passes. */
+export function someWord({ words }, test) {
+  for (let i = 0; i < words.length; i += 2) if (test(words[i], words[i + 1])) return true
+  return false
+}
+
 export function paperVersion({ commit, files, texts, roots, parsed = new Map() }) {
   const parse = path => {
-    if (!parsed.has(path)) parsed.set(path, texSentences(texts.get(path)))
+    if (!parsed.has(path)) parsed.set(path, readFileOf(texts.get(path)))
     return parsed.get(path)
   }
   const find = (from, root, name, extensions) => {
@@ -127,9 +143,10 @@ export function paperVersion({ commit, files, texts, roots, parsed = new Map() }
       const prints = readers.filter(({ sentences }) => sentences.has(sentence)).map(({ sentences, meaning }) => {
         const around = sentences.get(sentence)
         const commands = [...new Set([...sentence.uses, ...around.map(condition => condition.replace(/~else$/, ''))])].sort()
-        return [around.join(), commands.map(meaning).filter(Boolean).join('\u001d'), pictures].join('\u001c')
+        return digest([around.join(), commands.map(meaning).filter(Boolean).join('\u001d'), pictures].join('\u001c'))
       })
-      return { ...sentence, file: path, at, prints }
+      const { key, from, to, words } = sentence
+      return { key, from, to, words, file: path, at, prints }
     })
     byFile.set(path, own)
     for (const sentence of own) { sentence.index = sentences.length; sentences.push(sentence) }
@@ -137,29 +154,41 @@ export function paperVersion({ commit, files, texts, roots, parsed = new Map() }
   return { commit, roots: present, texts, byFile, sentences }
 }
 
-const versions = new Map()
-/**
- * The version of a paper at a commit of `repoDir`, once for each of its
- * documents that it has. Two documents can share a file and print it
- * differently, so each is its own answer. Kept, because a commit never changes.
- */
+/** The last `most` of what `make` gave, by key. What failed is not kept. */
+export function keeping(most) {
+  const kept = new Map()
+  return (key, make) => {
+    const value = kept.get(key) ?? make()
+    kept.delete(key)
+    kept.set(key, value)
+    Promise.resolve(value).catch(() => { if (kept.get(key) === value) kept.delete(key) })
+    if (kept.size > most) kept.delete(kept.keys().next().value)
+    return value
+  }
+}
+
+// A commit never changes, so a version is read once. One takes a tenth of a
+// second for a long paper and about a megabyte to keep, without its text; every
+// approval somebody types is made on a version of its own. Most versions of a
+// paper in many files share nearly all of them.
+const versions = keeping(200), texted = keeping(4), readFiles = keeping(1000)
+
+/** A version of a paper with its text, as it is asked about. */
 export function readPaperVersion(repoDir, commit, roots) {
   const key = [repoDir, commit, ...roots].join('\0')
-  const kept = versions.get(key)
-  if (kept) { versions.delete(key); versions.set(key, kept); return kept }
-  const reading = (async () => {
+  return texted(key, async () => {
     const files = await tree(repoDir, commit)
     const source = [...files].filter(([path]) => /\.(tex|sty|cls)$/i.test(path))
     const blobs = await readBlobs(repoDir, source.map(([, blob]) => blob))
     const texts = new Map(source.map(([path, blob]) => [path, blobs.get(blob)?.toString('utf8') ?? '']))
-    const parsed = new Map()
+    const parsed = { has: () => true, get: path => readFiles(files.get(path), () => readFileOf(texts.get(path))) }
     return { commit, texts, documents: roots.filter(root => texts.has(root)).map(root => paperVersion({ commit, files, texts, roots: [root], parsed })) }
-  })()
-  versions.set(key, reading)
-  reading.catch(() => versions.delete(key))
-  if (versions.size > 12) versions.delete(versions.keys().next().value)
-  return reading
+  })
 }
+
+/** Its documents without their text, which is all a mark made on it needs. Two documents can share a file and print it differently, so each is its own. */
+export const readMarkedVersion = (repoDir, commit, roots) => versions([repoDir, commit, ...roots].join('\0'), async () =>
+  (await readPaperVersion(repoDir, commit, roots)).documents.map(({ texts: _, ...version }) => version))
 
 const group = sentences => {
   const groups = new Map()
@@ -179,6 +208,14 @@ const group = sentences => {
  * claiming the same old sentence leave neither with it.
  */
 export function sameSentences(old, current) {
+  if (!same.has(current)) same.set(current, new WeakMap())
+  if (!same.get(current).has(old)) same.get(current).set(old, findSame(old, current))
+  return same.get(current).get(old)
+}
+
+const same = new WeakMap()
+
+function findSame(old, current) {
   const before = group(old.sentences), now = group(current.sentences)
   const origin = Array(current.sentences.length).fill(null)
   const taken = new Map()
@@ -232,9 +269,9 @@ function covered(mark, version) {
   for (const [file, from, to] of mark.spans ?? []) byFile.set(file, [...byFile.get(file) ?? [], [from, to]])
   for (const [file, spans] of byFile) {
     for (const sentence of version.byFile.get(file) ?? []) {
-      const inside = ({ from, to }) => spans.some(([start, end]) => from >= start && to <= end)
-      if (sentence.tokens.some(({ from, to }) => spans.some(([start, end]) => from < end && to > start))) touched.add(sentence.index)
-      if (sentence.tokens.every(inside)) whole.add(sentence.index)
+      if (!spans.some(([start, end]) => sentence.from < end && sentence.to > start)) continue
+      if (someWord(sentence, (from, to) => spans.some(([start, end]) => from < end && to > start))) touched.add(sentence.index)
+      if (!someWord(sentence, (from, to) => !spans.some(([start, end]) => from >= start && to <= end))) whole.add(sentence.index)
     }
   }
   return { whole, touched }
