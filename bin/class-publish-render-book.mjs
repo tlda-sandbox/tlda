@@ -6,8 +6,10 @@
 // Usage: node class-publish-render-book.mjs <render-copy> <plan.json> <root> -- <command...>
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { bookRenderMetadata, withBookRenderMetadata } from '../server/lib/book-render-metadata.mjs'
+import { outputPathFromStderr } from '../server/lib/build-quarto-root.mjs'
+import { assertQuartoNotebookScript, prepareQuartoNotebookFormat } from '../server/lib/quarto-notebook-runtime.mjs'
 import { bookRootsFrom, findQuartoProjectConfigSync, isAnyProjectConfig } from '../shared/quarto-project-config.mjs'
 
 const [dir, planFile, root, separator, ...command] = process.argv.slice(2)
@@ -68,7 +70,10 @@ function removeStoppedIntermediate() {
 }
 const started = new Date()
 try {
-  await withBookRenderMetadata(dir, [root], inputs, () => new Promise((resolve, reject) => {
+  const quartoRoot = basename(command[0]) === 'quarto' && command[1] === 'render' ? command[2] : null
+  const notebookFormat = quartoRoot && prepareQuartoNotebookFormat(dir, quartoRoot)
+  if (notebookFormat) command.push('--to', notebookFormat)
+  const rendered = await withBookRenderMetadata(dir, [root], inputs, () => new Promise((resolve, reject) => {
     const out = tail(), err = tail()
     const child = spawn(command[0], command.slice(1), { cwd: dir, stdio: ['inherit', 'pipe', 'pipe'], detached: true })
     render = child
@@ -77,7 +82,7 @@ try {
     child.stderr.on('data', chunk => { process.stderr.write(chunk); err.add(chunk.toString()) })
     child.on('error', reject)
     child.on('close', (code, signal) => {
-      if (code === 0) return resolve()
+      if (code === 0) return resolve({ stderr: err.text, stdout: out.text })
       const ended = new Date()
       const section = (name, text) => `--- last ${name} ---\n${text || '(none)'}`
       reject(new Error(`${command.join(' ')} ${signal ? `was killed by ${signal}` : `exited ${code}`} in ${dir} `
@@ -85,6 +90,10 @@ try {
         + `${section('stderr', err.text)}\n${section('stdout', out.text)}`))
     })
   }))
+  if (notebookFormat) {
+    const output = outputPathFromStderr(rendered.stderr, { projectDir: dir, root: quartoRoot, stdout: rendered.stdout, status: 0 })
+    assertQuartoNotebookScript(output, quartoRoot)
+  }
 } catch (error) {
   console.error(`class-publish-render-book: ${error?.message || error}`)
   if (stoppedBy) {

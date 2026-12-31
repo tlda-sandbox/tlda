@@ -17,6 +17,7 @@ import { prepareWalkthroughRender, finishDeckWorkflowOutput } from './deck-workf
 import { prepareRenvEnvironment } from './build-renv.mjs'
 import { isMissingCommandError, missingToolchainError } from '../../shared/toolchain-errors.mjs'
 import { BASELINE_STANDALONE_QUARTO_YML } from './standalone-qmd.mjs'
+import { assertQuartoNotebookScript, prepareQuartoNotebookFormat } from './quarto-notebook-runtime.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -177,6 +178,7 @@ export async function compileQuartoRoot({
   if (withholdSolutions !== null && typeof withholdSolutions !== 'boolean') {
     throw new Error(`[quarto] ${root}: withholdSolutions must be boolean when supplied`)
   }
+  const notebookFormat = reader ? null : prepareQuartoNotebookFormat(projectDir, root)
   const quarto = execQuarto ? 'quarto' : await quartoBinary()
   const env = execQuarto ? process.env : await prepareRenvEnvironment({ projectDir, name, log })
   // NO --log-level debug HERE, and the reason is worth keeping. It was added on
@@ -215,6 +217,8 @@ export async function compileQuartoRoot({
       }
     }
   }
+  // The book's default format can otherwise win over the homework's declaration.
+  if (notebookFormat) args.push('--to', notebookFormat)
   if (outputFile !== null) args.push('--metadata', `output-file:${outputFile}`)
   if (withholdSolutions !== null) args.push('--metadata', `withhold-solutions:${withholdSolutions}`)
   log(`[quarto] ${args.join(' ')}`)
@@ -270,6 +274,7 @@ export async function compileQuartoRoot({
   // exited cleanly, and the status rides along so a count mismatch says that.
   const outputPath = outputPathFromStderr(output.stderr, { projectDir, root, stdout: output.stdout, status: 0 })
   assertQuartoOutputHasBody(outputPath, root)
+  if (notebookFormat) assertQuartoNotebookScript(outputPath, root)
   finishDeckWorkflowOutput(outputPath, walkthrough.payloads)
   return { root, ms: Date.now() - startedAt, outputPath }
 }
