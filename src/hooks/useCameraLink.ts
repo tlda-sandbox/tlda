@@ -33,9 +33,13 @@ export function useCameraLink(editorRef: React.MutableRefObject<Editor | null>, 
     for (const type of types) window.addEventListener(type, lead, { capture: true, passive: true })
     // A wheel or a pinch over a page in a frame of its own comes only through the editor.
     const onEvent = (event: TLEventInfo) => { if (event.type === 'wheel' || event.type === 'pinch') lead() }
+    // A press in one comes as a message (server/lib/html-injector.mjs).
+    const onMessage = ({ data }: MessageEvent) => { if (data?.type === 'tlda-pointerdown') lead() }
+    window.addEventListener('message', onMessage)
     editor?.on('event', onEvent)
     return () => {
       for (const type of types) window.removeEventListener(type, lead, { capture: true })
+      window.removeEventListener('message', onMessage)
       editor?.off('event', onEvent)
     }
   }, [lead, editorRef, editorMounted])
