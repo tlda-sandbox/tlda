@@ -50,6 +50,56 @@ class PublicationChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(name, value)
 
+    def test_no_assignment_solutions_in_the_pinned_release(self):
+        page = "static/book/homework/question.html"
+        worked = b'<div hidden class="example callout-solution">worked answer</div>'
+        check("static/book/decks/example.html", worked, withhold=True)
+        check(page, worked)  # unrelated publishers keep their current policy
+        suffix = b'path.endsWith("-solutions.html")'
+        check("assets/app-a.js", suffix, withhold=True)
+        with self.assertRaisesRegex(ValueError, "withheld"):
+            check("assets/app-a.js", suffix + b' && open("x-solutions.html")', withhold=True)
+        source = br'file.replace(/\.qmd$/i,".solutions.qmd")'
+        check("tlda/assets/tldraw-b.js", source, withhold=True)
+        with self.assertRaisesRegex(ValueError, "withheld"):
+            check("tlda/assets/tldraw-b.js", source + b' || "x.solutions.qmd"', withhold=True)
+        check(page, b'<div class="callout-answer">Your solution goes here.</div>', withhold=True)
+        check("a.zip", zipped("x.qmd.support/baseline.txt", b'output-file: "a-solutions.html"\n::: {.callout-answer}'),
+              withhold=True)
+        for name, data in [
+            (page, worked),
+            (page, br'\u003cdiv class=\"solution\"\u003e'),
+            ("static/book/exams/x.html", b'&lt;div class=&quot;solution&quot;&gt;'),
+            ("app/book/exams/x-solutions.html", b"redirect"),
+            ("static/book/homework/x-solutions_files/fig.png", b"figure"),
+            ("index.html", b'<a href="a%2Dsolutions.html">answers</a>'),
+            ("static/book/search.json", br'[{"href":"homework/a.html","text":"::: {#x .solution}"}]'),
+            ("static/book/search.json", br'[{"href":"homework/homework-markov-chebyshev.html"}]'),
+            ("a.zip", zipped("x.qmd.support/baseline.txt", b"::: {.callout-solution}")),
+            ("a.zip", zipped("x.ipynb", br'{"source":["::: {.\u0073olution}"]}')),
+            (page, b'<script type="webr-data">' + b64encode(b'{"code":"::: {.solution}"}') + b'</script>'),
+        ]:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "withheld"):
+                check(name, data, withhold=True)
+
+    def test_exam_download_withholds_hidden_preface_in_both_copies(self):
+        heading = b"withhold-solutions: true\n:::\n\n"
+        preface = b'::: {.content-hidden when-meta="withhold-solutions"}\nA hint\n:::\n'
+        problem = b"# Problem 1\n::: {.callout-answer}\n:::\n"
+        files = ["example.qmd", "example.qmd.support/baseline.txt"]
+        buf = BytesIO()
+        with ZipFile(buf, "w") as archive:
+            for name in files:
+                archive.writestr(name, heading + preface + problem)
+            archive.writestr("data.txt", b"unchanged")
+        omit = publisher["withhold_exam_preface"]
+        with ZipFile(BytesIO(omit(buf.getvalue()))) as archive:
+            for name in files:
+                self.assertEqual(archive.read(name), heading + problem)
+            self.assertEqual(archive.read("data.txt"), b"unchanged")
+        with self.assertRaisesRegex(ValueError, "Unexpected hidden exam preface"):
+            omit(zipped("example.qmd", heading + preface[:-4] + problem))
+
     def test_only_filter_help_changes(self):
         original = b"or its canonical form (e.g. id:chat#1)."
         for path in ("assets/app-a.js", "tlda/assets/app-b.js"):
