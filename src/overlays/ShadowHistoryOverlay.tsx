@@ -124,7 +124,6 @@ export function ShadowHistoryOverlay({
   // Closing the notes closes these ones: a comparison that finds others says so.
   const [closedNotes, setClosedNotes] = useState<string | null>(null)
   const notesKey = JSON.stringify([activeVersion?.hash, wholeDocumentDiffNotes])
-  useEffect(() => { if (!wholeDocumentDiffVisible) setClosedNotes(null) }, [wholeDocumentDiffVisible])
 
   const isCurrent = activeVersion === null
   const isAtOldest = place.at < (place.exact ? 1 : 0)
@@ -437,7 +436,7 @@ export function ShadowHistoryOverlay({
           <button
             type="button"
             className={`shadow-scrubber-action${comparing ? ' active' : ''}`}
-            onClick={onToggleWholeDocumentDiff}
+            onClick={() => { setClosedNotes(null); onToggleWholeDocumentDiff() }}
             aria-pressed={wholeDocumentDiffError ? undefined : comparing}
             title={wholeDocumentDiffError ? 'Dismiss comparison error' : comparing ? 'Stop comparing changes' : 'Highlight changes between the current and historical document'}
           >

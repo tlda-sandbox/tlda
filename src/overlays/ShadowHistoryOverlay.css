@@ -25,7 +25,7 @@
 .shadow-scrubber-container.active {
   opacity: 1;
 }
-.shadow-scrubber-container.active:not(:hover) .shadow-scrubber-bar {
+.shadow-scrubber-container.active:not(:hover, :has(.shadow-diff-notes)) .shadow-scrubber-bar {
   opacity: 0.85;
 }
 
@@ -558,7 +558,7 @@ body.phone-mode .shadow-scrubber-container {
   border: 1px solid rgba(148, 163, 184, 0.25);
   border-radius: 10px;
   /* What the bar comes to over the canvas, and solid. */
-  background: color-mix(in srgb, rgb(15, 23, 42) 75%, var(--tlda-canvas-background));
+  background: color-mix(in srgb, rgb(15, 23, 42) 88%, var(--tlda-canvas-background));
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
   color: rgb(226, 232, 240);
   font: 12px/1.5 var(--tl-font-sans, system-ui, sans-serif);
