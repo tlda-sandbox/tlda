@@ -65,7 +65,7 @@ test('the copy carries the build, the app, and this destination’s config', asy
   // Current builds no longer compress maps. Exercise both older formats
   // with a real emitted map, without changing the shared build.
   const distDir = join(root, 'dist')
-  cpSync(join(TLDA, 'dist'), distDir, { recursive: true })
+  cpSync(join(TLDA, 'dist'), distDir, { recursive: true, dereference: true })
   const map = readdirSync(distDir, { recursive: true }).find(file => file.endsWith('.map'))
   assert.ok(map, 'the client emitted a source map')
   const bytes = readFileSync(join(distDir, map))
