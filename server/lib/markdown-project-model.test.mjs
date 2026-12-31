@@ -6,7 +6,7 @@ import test from 'node:test'
 
 import { scanMarkdownDependencyClosure } from '../../shared/markdown-deps.mjs'
 import { extractMacros, renderMarkdownColumnHtml } from './build-markdown.mjs'
-import { listDocumentColumns, listMarkdownProjectDocuments, markdownProjectRootColumn } from './document-columns.mjs'
+import { listDocumentColumns, listLazyMarkdownColumns, listMarkdownProjectDocuments, markdownProjectRootColumn } from './document-columns.mjs'
 import { closeProjectStore, initProjectStore } from './project-store.mjs'
 
 test('A markdown project document is its main file; the closure is its file scope', async t => {
@@ -28,6 +28,7 @@ test('A markdown project document is its main file; the closure is its file scop
     '[Data](../assets/data.json)',
     '[Generated PDF](../assets/generated.pdf)',
     '[Positron extension](../assets/classroom.vsix)',
+    '[Proof](../assets/Proof.lean#L1)',
     '[Unsupported](../assets/unsupported.bin)',
   ].join('\n'))
   writeFileSync(join(source, 'chapters', 'appendix.markdown'), '# Appendix\n[Cycle](one.md)\n')
@@ -35,6 +36,8 @@ test('A markdown project document is its main file; the closure is its file scop
   writeFileSync(join(source, 'assets', 'data.json'), '{"ok":true}\n')
   writeFileSync(join(source, 'assets', 'generated.pdf'), Buffer.from([3, 4, 5]))
   writeFileSync(join(source, 'assets', 'classroom.vsix'), Buffer.from([9, 10, 11]))
+  writeFileSync(join(source, 'assets', 'Proof.lean'), 'import Other\n')
+  writeFileSync(join(source, 'assets', 'Other.lean'), '')
   writeFileSync(join(source, 'assets', 'unsupported.bin'), Buffer.from([6, 7, 8]))
 
   await initProjectStore(projects)
@@ -45,12 +48,17 @@ test('A markdown project document is its main file; the closure is its file scop
 
   const closure = scanMarkdownDependencyClosure('README.md', source)
   assert.deepEqual(closure.markdown, ['README.md', 'chapters/appendix.markdown', 'chapters/one.md'])
-  assert.deepEqual(closure.assets, ['assets/classroom.vsix', 'assets/data.json', 'assets/plot.png'])
+  assert.deepEqual(closure.assets, ['assets/Proof.lean', 'assets/classroom.vsix', 'assets/data.json', 'assets/generated.pdf', 'assets/plot.png'])
 
-  const columns = await listDocumentColumns('notes', {
-    project: { name: 'notes', format: 'markdown', mainFile: 'README.md' },
-    srcDir: source,
-  })
+  const project = { name: 'notes', documentRoots: [{ path: 'README.md', format: 'markdown' }] }
+  const options = { project, srcDir: source }
+  const columns = await listDocumentColumns('notes', options)
+  const lazy = outputFile => listLazyMarkdownColumns('notes', { ...options, outputFile })
+  assert.deepEqual(await lazy(null), columns)
+  assert.deepEqual(await lazy('assets/Other.lean.html'), [])
+  const [proof] = await lazy('assets/Proof.lean.html')
+  assert.equal(proof.format, 'lean')
+  assert.equal(proof.sourceFile, 'assets/Proof.lean')
   // The closure is the project's asset and file scope. It is NOT this document's
   // page list: a linked document is another document, and being reachable from
   // the main file is not how something becomes a page of it. Chapters come from
@@ -60,10 +68,7 @@ test('A markdown project document is its main file; the closure is its file scop
     [{ sourceFile: 'README.md', outputFile: 'index.html' }],
   )
 
-  const documents = await listMarkdownProjectDocuments('notes', {
-    project: { name: 'notes', format: 'markdown', mainFile: 'README.md' },
-    srcDir: source,
-  })
+  const documents = await listMarkdownProjectDocuments('notes', options)
   assert.deepEqual(
     documents.map(({ sourceFile, outputFile }) => ({ sourceFile, outputFile })),
     [
@@ -112,6 +117,9 @@ test('Markdown member links target project routes while external URLs stay exter
     source: [
       '[Main](../README.md#main)',
       '[Sibling](appendix.markdown?view=full#appendix)',
+      '[Proof](../assets/Proof.lean?view=full#L1)',
+      '[Details](<../assets/Proof details.lean>)',
+      '[External Lean](https://example.com/Proof.lean)',
       '[External](https://example.com/outside.md)',
     ].join('\n'),
     title: 'Chapter',
@@ -122,6 +130,9 @@ test('Markdown member links target project routes while external URLs stay exter
 
   assert.match(html, /href="\/docs\/my%20notes\/index\.html#main"/)
   assert.match(html, /href="\/docs\/my%20notes\/chapters\/appendix\.html\?view=full#appendix"/)
+  assert.match(html, /href="\/docs\/my%20notes\/assets\/Proof\.lean\.html\?view=full#L1"/)
+  assert.match(html, /href="\/docs\/my%20notes\/assets\/Proof%20details\.lean\.html"/)
+  assert.match(html, /href="https:\/\/example\.com\/Proof\.lean"/)
   assert.match(html, /href="https:\/\/example\.com\/outside\.md"/)
 })
 

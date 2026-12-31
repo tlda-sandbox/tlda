@@ -20,7 +20,7 @@ import { normalizeChatDisplayMathDelimiters } from '../../shared/chat-math-norma
 import { readFileSync, writeFileSync, mkdirSync, cpSync, existsSync, readdirSync } from 'fs'
 import { join, basename, dirname, posix } from 'path'
 import { readProject, sourceDir as getSourceDir, outputDir as getOutputDir } from './project-store.mjs'
-import { listDocumentColumns, pageInfoFromDocumentColumns } from './document-columns.mjs'
+import { listDocumentColumns, markdownColumnFileForSource, pageInfoFromDocumentColumns } from './document-columns.mjs'
 import { getBuildReporter } from './build-runner.mjs'
 import { createDocumentManifest } from './document-manifest.mjs'
 import { scanMarkdownDependencyClosure } from '../../shared/markdown-deps.mjs'
@@ -819,26 +819,27 @@ function installMarkdownFileLinkify(md) {
   })
 }
 
-function markdownPathToHtmlPath(file) {
-  const clean = String(file || '').replace(/\\/g, '/').replace(/^\/+/, '')
-  return clean.replace(/\.(md|markdown)$/i, '.html')
-}
-
 function rewriteMarkdownHrefTargets(html, { projectName = null, sourceFile = null, mainFile = null } = {}) {
-  return html.replace(/\bhref="([^"]+\.(?:md|markdown)(?:[?#][^"]*)?)"/gi, (_m, href) => {
+  return html.replace(/\bhref="([^"]+\.(?:md|markdown|lean)(?:[?#][^"]*)?)"/gi, (_m, href) => {
     if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href)) return `href="${escAttr(href)}"`
     const match = String(href).match(/^([^?#]+)(\?[^#]*)?(#.*)?$/)
     if (!match) return `href="${escAttr(href)}"`
-    const [, path, query = '', hash = ''] = match
+    const [, hrefPath, query = '', hash = ''] = match
+    let path = hrefPath
+    if (/\.lean$/i.test(path)) {
+      if (!projectName || !sourceFile || path.startsWith('/')) return _m
+      // markdown-it already escaped spaces and Unicode in the authored path.
+      try { path = decodeURIComponent(path) } catch { return _m }
+    }
     const targetSource = sourceFile
       ? posix.normalize(posix.join(posix.dirname(sourceFile.replace(/\\/g, '/')), path))
       : path
     if (targetSource.startsWith('../') || targetSource.startsWith('/')) return `href="${escAttr(href)}"`
     const normalizedMain = String(mainFile || '').replace(/\\/g, '/').replace(/^\/+/, '')
-    const targetHtml = targetSource === normalizedMain ? 'index.html' : markdownPathToHtmlPath(targetSource)
+    const targetHtml = markdownColumnFileForSource(targetSource, { defaultColumn: targetSource === normalizedMain })
     const next = projectName
       ? `/docs/${encodeURIComponent(projectName)}/${targetHtml.split('/').map(encodeURIComponent).join('/')}`
-      : markdownPathToHtmlPath(path)
+      : markdownColumnFileForSource(path)
     return `href="${escAttr(`${next}${query}${hash}`)}"`
   })
 }
@@ -999,6 +1000,9 @@ export async function buildMarkdownDocument(name, addLog = console.log, { view =
   const toc = markdownTocForSource(source, 1)
 
   for (const rel of assets) {
+    // Linked Lean opens through the source reader. Keep it in the version
+    // above without publishing a second, raw copy under output/.
+    if (/\.lean$/i.test(rel)) continue
     const from = join(srcDir, rel)
     const to = join(outDir, rel)
     mkdirSync(dirname(to), { recursive: true })
