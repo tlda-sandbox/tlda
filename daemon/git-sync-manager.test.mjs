@@ -4,7 +4,7 @@ import { execFile as execFileCb } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import { createGitSyncManager } from './git-sync-manager.mjs'
 
@@ -21,6 +21,43 @@ function testWatcher() {
 
 const execFile = promisify(execFileCb)
 const git = (cwd, args) => execFile('git', args, { cwd, encoding: 'utf8', timeout: 30000 })
+
+test('startup gives the first watcher slots to an open and a recently edited checkout', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'source-startup-priority-'))
+  const names = ['cold', 'stale', 'recent', 'open']
+  const started = []
+  const manager = createGitSyncManager({
+    bindingsFile: join(root, 'bindings.json'), daemonId: 'test', server: 'http://example.test',
+    watch: (directory, onChange) => testWatcher().watch(directory, onChange),
+    execFile: (file, args, options) => {
+      if (args[0] === 'rev-parse' && args.includes('--git-common-dir')) started.push(basename(options.cwd))
+      return execFile(file, args, options)
+    },
+    log: { info() {}, warn() {}, error() {} },
+  })
+  t.after(async () => {
+    await manager.closeAll()
+    rmSync(root, { recursive: true, force: true })
+  })
+  for (const name of names) {
+    const checkout = join(root, name)
+    await git(root, ['init', '-b', 'main', checkout])
+    writeFileSync(join(checkout, 'main.md'), '# Source\n')
+    await git(checkout, ['add', 'main.md'])
+    await git(checkout, ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'source'])
+    manager.bindSource(name, checkout, { documentRoots: ['main.md'] })
+  }
+  const now = Date.now()
+  await manager.sync([
+    { name: 'cold' }, { name: 'stale', lastEditedByAt: now - 2 * 60 * 60 * 1000 },
+    { name: 'recent', lastEditedByAt: now - 1000 }, { name: 'open' },
+  ], { prepareOnly: true, viewing: {
+    reader: { doc: 'open', updatedAt: now },
+    disconnected: { doc: 'stale', updatedAt: now - 30_000 },
+  } })
+  assert.deepEqual(new Set(started.slice(0, 2)), new Set(['open', 'recent']))
+  assert.deepEqual(new Set(started), new Set(names))
+})
 
 test('link refuses a standalone repository in _projects and accepts an item worktree', async t => {
   const course = mkdtempSync(join(tmpdir(), 'book-link-'))

@@ -14006,10 +14006,12 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     } finally {
       projectListTimer?.({ project_count: projectRows?.length ?? null })
     }
+    const viewing = viewingPresence.connectionContexts()
     await sendDaemonHelloProjectHeads({
       ws, daemonKey, daemonConnections, projectRows,
       sourceBindings: source_bindings,
       projectsDir: getProjectsDir(),
+      isViewed: project => isViewedFromViewing(viewing, project),
       startTiming: (project, projectIndex) => startHelloOperationTiming(projectHeadTrace, 'git.head', {
         phase: 'project-heads',
         project,
