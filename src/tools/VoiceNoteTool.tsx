@@ -126,18 +126,19 @@ export class VoiceNoteTool extends StateNode {
     editor.setSelectedShapes([])
   }
 
-  override onKeyDown = (info: any) => {
-    if (info.key === 'Escape') {
-      this._stopWriting()
-      if (_stopRecording) { _stopRecording(); _stopRecording = null }
-      _finishPlacement = null
-      // ESC cancels — delete the shape (nothing was committed)
-      if (this._shapeId) {
-        this.editor.deleteShape(this._shapeId)
-        this._shapeId = null
-      }
-      this.editor.setCurrentTool('select')
+  // The canvas is told of Escape as a cancel, never as a key. Pencil gestures and
+  // panels cancel too, and those must not throw away what was said.
+  override onCancel = () => {
+    if (!this.editor.inputs.keys.has('Escape')) return
+    this._stopWriting()
+    if (_stopRecording) { _stopRecording(); _stopRecording = null }
+    _finishPlacement = null
+    // ESC cancels — delete the shape (nothing was committed)
+    if (this._shapeId) {
+      this.editor.deleteShape(this._shapeId)
+      this._shapeId = null
     }
+    this.editor.setCurrentTool('select')
   }
 
   override onExit = () => {
