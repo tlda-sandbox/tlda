@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createSourceRoomDaemon } from './source-room-daemon.mjs'
+import { createSourceRoomDaemon, WRITE_WAIT_MS } from './source-room-daemon.mjs'
 
 const sha = text => createHash('sha1').update(text).digest('hex')
 const START = 'one\n\ntwo\n\nthree\n'
@@ -116,3 +116,17 @@ test('a write another save got in ahead of is put on that save and sent again', 
   publish(rows[1].sourceRevision)
   assert.equal(text(), 'one, edited\n\ntwo\n\nthree, by an agent\n')
 })
+
+test('nothing is written for a caller that has stopped listening', async t => {
+  const { rows, write, publish } = paper(t)
+  const first = await write(START.replace('one', 'one, edited'))
+  let listening = true
+  const second = write(START.replace('three', 'three, edited'), undefined, { gone: () => !listening })
+  listening = false
+  publish(first.body.revision)
+  const answer = await second
+  assert.equal(answer.body.ok, false)
+  assert.equal(rows.length, 1)
+})
+
+test('the wait ends before the command line gives up on a request', () => assert.ok(WRITE_WAIT_MS <= 20_000))

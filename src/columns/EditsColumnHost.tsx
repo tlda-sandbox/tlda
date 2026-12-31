@@ -157,6 +157,7 @@ interface AppliedConfirmation {
   source: string
   submittedRevision: string | null
   renderedRevisionAtApply: string | null
+  madeOnRevision: string | null
   reverted: boolean
   settled: boolean
 }
@@ -176,6 +177,8 @@ function useUseThis(
   const [applied, setApplied] = useState<AppliedConfirmation | null>(null)
   const appliedRef = useRef(applied)
   appliedRef.current = applied
+  const renderedRef = useRef(renderedRevision)
+  renderedRef.current = renderedRevision
 
   const liveSource = slot.options.find(o => o.is_live)?.source?.trim() ?? ''
   useEffect(() => {
@@ -186,6 +189,7 @@ function useUseThis(
         submittedRevision: cur.submittedRevision,
         renderedRevision,
         renderedRevisionAtApply: cur.renderedRevisionAtApply,
+        madeOnRevision: cur.madeOnRevision,
         optionsRevision,
         appliedSource: cur.source,
         liveSource,
@@ -224,18 +228,22 @@ function useUseThis(
     setApplied(null)
     setStates(now => ({ ...now, [option.option_id]: { busy: true } }))
     try {
-      const response = await fetch(api(projectName, '/passage'), {
+      const put = () => fetch(api(projectName, '/passage'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ file: slot.file, passage: option.passage ?? slot.anchor_source, next: option.source, slot_id: slot.slot_id, option_id: option.option_id }),
       })
-      const body = await readJson<{ written?: boolean; revision?: string | null; status?: string; error?: string }>(response, 'Putting this version in the paper')
+      let response = await put()
+      // An edit before this one is still building and nothing is written yet.
+      while (response.status === 409 && (await response.clone().json().catch(() => null))?.status === 'busy') response = await put()
+      const body = await readJson<{ written?: boolean; revision?: string | null; made_on?: string; status?: string; error?: string }>(response, 'Putting this version in the paper')
       if (body.written === false) throw new Error(body.error || 'Nothing was written.')
       const submittedRevision = typeof body.revision === 'string' && body.revision.trim() ? body.revision.trim() : null
       setApplied({
         optionId: option.option_id,
         source: option.source,
         submittedRevision,
-        renderedRevisionAtApply: renderedRevision,
+        renderedRevisionAtApply: renderedRef.current,
+        madeOnRevision: body.made_on ?? null,
         reverted: option.kind === 'previous',
         settled: false,
       })
@@ -254,7 +262,7 @@ function useUseThis(
       })
       setStates(now => ({ ...now, [option.option_id]: { error: message } }))
     }
-  }, [projectName, slot, renderedRevision, onApplied])
+  }, [projectName, slot, onApplied])
   return { states, applied, apply }
 }
 
