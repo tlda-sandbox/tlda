@@ -256,8 +256,8 @@ import { resolveFreshSpawnAvailabilityModels } from './lib/spawn-availability-mo
 import { appendTaskLifecycle, completeTaskLifecycle, transferTaskLifecycle } from './lib/task-lifecycle.mjs'
 import { writeCandidateClip } from './lib/recording-publication.mjs'
 import { livenessFromCheckAliveResult, runMoveAccountLifecycle, runWakeRouteLifecycle } from './lib/wake-route-lifecycle.mjs'
-import { limitEvidenceAgents, limitedAccounts, usageLimitMoveTarget } from './lib/usage-limit-move.mjs'
-import { isActualFleetActivity, isUsageLimitRefusal } from './lib/fleet-event-activity.mjs'
+import { limitEvidenceAgents, limitedAccounts, recordAccountMove, recordLocalAccountMove, usageLimitMoves, usageLimitMoveTarget } from './lib/usage-limit-move.mjs'
+import { isActualFleetActivity, isUsageLimitRefusal } from '../shared/fleet-event-activity.mjs'
 import { createActivityBroadcast } from './lib/agent-activity-broadcast.mjs'
 import { rejectMatchingWsRequests } from '../shared/fleet-transport.mjs'
 import {
@@ -2083,6 +2083,9 @@ function broadcastEvent(type, data, options = {}) {
   if (type === 'fleet-event') {
     if (isChatHistoryEventType(data?.type)) void pushFilteredEvent(data, { updateOnly: !!options.updateOnly })
     if (!options.updateOnly) {
+      // Direct chat publishes here after delivery metadata is set, without
+      // firing the store listener. It clears a refusal just like a tool call.
+      rebroadcastOnUsageLimitChange(data)
       if (isActualFleetActivity(data?.type, data?.metadata, data?.text)) noteAgentActivity(data?.from_id || data?.from)
       presenceContext.observe(data).catch(error => console.error(`[presence] observe failed for event ${data?.id}: ${error?.message || error}`))
     }
@@ -3855,7 +3858,6 @@ async function performSpawnRelay(caller, msg) {
 if (fleetStore) {
   fleetStore.onEvent?.((event) => {
     broadcastEvent('fleet-event', event)
-    rebroadcastOnUsageLimitChange(event)
   })
 }
 
@@ -3863,7 +3865,7 @@ if (fleetStore) {
 // that sets it, and the first real activity after it, change the row. Only
 // those two are rebroadcast; every other event leaves the field as it was.
 function rebroadcastOnUsageLimitChange(event) {
-  const from = event?.from_id
+  const from = event?.from_id || event?.from
   if (!from) return
   if (isUsageLimitRefusal(event.type, event.metadata, event.text)
     || (isActualFleetActivity(event.type, event.metadata, event.text) && _lastAgentJson.get(from)?.includes('"usage_limit":{'))) {
@@ -4330,15 +4332,30 @@ function agentDaemonAddress(agent) {
   return agent?.route_daemon_key || null
 }
 
-async function usageLimitMoveFor(agent, choices) {
-  if (!agent?.usage_limit) return null
-  const evidence = limitEvidenceAgents(await fleetStore.getAliveAgents(), agent.id)
+async function usageLimitMoveFor(agent, choices, daemonKey) {
+  if (!agent?.usage_limit || !choices?.current) return { usage_limit_moves: [], usage_limit_move: null }
+  const evidence = choices.accounts?.some(row => !('limited' in row))
+    ? limitEvidenceAgents(await fleetStore.getAliveAgents(), agent.id)
+    : []
   const limited = await limitedAccounts(evidence, async other => {
     const { seat } = await agentRouteOrError(other)
-    if (!seat || daemonConnections.get(seat.daemon_key)?.readyState !== 1) return null
-    return sendDaemonDurable(seat.daemon_key, 'agent-accounts', { fleet_id: other.id })
+    if (!seat || seat.daemon_key !== daemonKey || daemonConnections.get(seat.daemon_key)?.readyState !== 1) return null
+    const account = await sendDaemonDurable(seat.daemon_key, 'agent-accounts', { fleet_id: other.id })
+    // A completed move writes a lifecycle event that clears the old refusal.
+    // The roster snapshot above may precede that event and the RPC follow it.
+    const current = await fleetStore.getAgent(other.id)
+    return current?.usage_limit?.at === other.usage_limit.at ? account : null
   })
-  return usageLimitMoveTarget({ agent, choices, limited })
+  const options = { agent, choices, limited }
+  const moves = await Promise.all(usageLimitMoves(options).map(async row => {
+    if (!row.ownerIds?.length) return row
+    const names = await Promise.all(row.ownerIds.map(async id => {
+      const owner = await fleetStore.getAgent(id)
+      return owner?.pretty_name || owner?.friendly_name || id.replace(/^fleet:/, '')
+    }))
+    return { ...row, owner: names.join(', ') }
+  }))
+  return { usage_limit_moves: moves, usage_limit_move: usageLimitMoveTarget(options) }
 }
 
 // Liveness is checked here, explicitly, rather than inferred from the absence of
@@ -12623,9 +12640,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         throw rpcErr
       }
       if (type === 'agent-accounts') {
-        // The chat composer asks this for a usage-limited agent: the account it
-        // may be moved to, or null (server/lib/usage-limit-move.mjs).
-        const extra = msg.usage_limit_move ? { usage_limit_move: await usageLimitMoveFor(agent, choices) } : {}
+        const extra = msg.usage_limit_move ? await usageLimitMoveFor(agent, choices, seat.daemon_key) : {}
         reply({ agent: agent.friendly_name || agent.id, ...choices, ...extra })
         return
       }
@@ -12641,16 +12656,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         rpcOptions: wakeRpcOptions(),
         appendControlTrace: (event) => controlPlaneTraces.append(event),
         getAgentDaemonRoute: (id) => fleetStore.getAgentDaemonRoute(id),
-        insertWakeLifecycleEvent: async () => {
-          await fleetStore.insertEventRecord({
-            type: 'lifecycle',
-            timestamp: new Date().toISOString(),
-            from: agent.id,
-            to: agent.id,
-            text: `Moved to account ${account}`,
-            unread: false,
-          }, { notify: false })
-        },
+        insertWakeLifecycleEvent: ({ startedAt }) => recordAccountMove(fleetStore, agent.id, account, startedAt),
         broadcastState,
       })
       reply(moved)
@@ -14199,6 +14205,11 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
       await reportDaemonEventFailure(msg, 'never-joined-write', e)
       throw e
     }
+    return
+  }
+
+  if (type === 'wake-account-moved') {
+    if (fleetStore && await recordLocalAccountMove(fleetStore, ws._daemonKey, msg)) broadcastState(msg.agent_id)
     return
   }
 

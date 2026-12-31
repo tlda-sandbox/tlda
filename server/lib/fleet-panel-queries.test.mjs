@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { FleetStore } from './fleet-store.mjs'
 import { FleetStoreClient } from './fleet-store-client.mjs'
 import { chatCounterpartsForCandidates, agentActivityPage } from './fleet-panel-queries.mjs'
-import { isActualFleetActivity } from './fleet-event-activity.mjs'
+import { isActualFleetActivity } from '../../shared/fleet-event-activity.mjs'
 
 const timestamp = '2026-11-15T10:00:00.000Z'
 const earlier = '2026-11-14T10:00:00.000Z'

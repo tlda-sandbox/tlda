@@ -53,6 +53,17 @@ test('Claude preflight matches the launch account and current credential source'
   } })
 
   const opts = { now: NOW, fresh: true, env: {} }
+  const { agentAccountChoices } = await import('./wake-center.mjs')
+  const accountList = now => agentAccountChoices({
+    facts: { sessionId: 'session', sessionPath: '/example/session.jsonl', processState: { harness: 'claude' },
+      launchRecipe: { kind: 'claude', claudeCenter: 'max' } },
+    accounts: { claude: { ...accounts.claude, people: { 'fleet:reader': 'team' } } },
+    held: { seats, fresh: true }, now,
+  }).accounts
+  assert.deepEqual(accountList(NOW).map(row => [row.name, row.limited, row.ownerIds]), [
+    ['max', false, undefined], ['team', true, ['fleet:reader']],
+  ])
+  assert.equal(accountList(NOW + 2000)[1].limited, null, 'past a reset is unknown')
   const noLane = { ...plan('claude', 'opus'), spawnConfig: { accounts } }
   const max = mintSeatVerdictFrom(noLane, seats, opts)
   assert.equal(max.seat.account, 'max')

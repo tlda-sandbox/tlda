@@ -7148,6 +7148,23 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   display: block;
   line-height: 1.45;
 }
+.fleet-chat-shape .chat-thinking .fleet-usage-limit-notice {
+  padding: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.fleet-chat-shape .fleet-usage-limit-notice :is(select, .fleet-dead-reanimate) {
+  pointer-events: auto;
+}
+.fleet-chat-shape .fleet-usage-limit-notice select {
+  max-width: 100%;
+  font: inherit;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
 .fleet-chat-shape .fleet-dead-agent-notice-error {
   color: #d56a6a;
 }

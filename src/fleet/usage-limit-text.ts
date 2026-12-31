@@ -25,6 +25,10 @@ export function usageLimitPeriod(text: string | null | undefined): string | null
 export function usageLimitReset(text: string | null | undefined, observedAt: string): UsageLimitReset {
   const stated = RESET_RE.exec(String(text || '').trim())?.[1]
   if (!stated) {
+    if (/^out of credits:/i.test(text || '')) {
+      const clock = /\b(?:resets|continue automatically at)\s+(\d{1,2}(?::\d\d)?\s*[ap]m)\b/i.exec(text || '')
+      if (clock) return { kind: 'stated', text: 'at ' + clock[1] }
+    }
     const retry = CODEX_RETRY_RE.exec(String(text || ''))?.[1]
     return retry ? { kind: 'retry', text: retry } : null
   }

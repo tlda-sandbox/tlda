@@ -45,15 +45,18 @@ test('an already-alive race refuses the account change and does not save it', ()
   for (const result of [{ ok: true, alreadyAlive: true }, { ok: false, resumed: true }, null]) {
     assert.throws(() => recordWakeClaudeCenter({ store, mintId: 'example', center: 'team', result }), /Account selection did not occur/)
   }
-  recordWakeClaudeCenter({ store, mintId: 'example', result: { ok: true, alreadyAlive: true } })
+  assert.equal(recordWakeClaudeCenter({ store, mintId: 'example', result: { ok: true, alreadyAlive: true } }), false)
 })
 
 test('a successful resume saves only the selected account in the current recipe', () => {
   let recorded
   const recipe = { model: 'example', cwd: '/example', unrelated: 'retained' }
   const store = { get: () => ({ launchRecipe: recipe }), updateLaunchRecipe: (id, value) => { recorded = { id, value } } }
-  recordWakeClaudeCenter({ store, mintId: 'example', center: 'team', result: { ok: true, resumed: true } })
+  const resume = () => recordWakeClaudeCenter({ store, mintId: 'example', center: 'team', result: { ok: true, resumed: true } })
+  assert.equal(resume(), true)
   assert.deepEqual(recorded, { id: 'example', value: { ...recipe, claudeCenter: 'team' } })
+  recipe.claudeCenter = 'team'
+  assert.equal(resume(), false, 'resuming the same account must not retire its refusal')
 })
 
 test('account selection refuses other harnesses and missing native sessions', () => {

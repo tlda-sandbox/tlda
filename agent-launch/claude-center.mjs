@@ -176,12 +176,15 @@ function accountToken(account, onToken) {
 // OAuth token is readable. An account without its token is listed with the
 // reason, so a chooser can say why it cannot be picked instead of omitting it.
 export function claudeCenterChoices(home = os.homedir(), accounts) {
-  return claudeAccounts({ accounts, home }).values.map(account => {
+  const { values, people } = claudeAccounts({ accounts, home })
+  return values.map(account => {
+    const ownerIds = Object.keys(people).filter(id => people[id] === account.name)
+    const choice = { name: account.name, ...(ownerIds.length ? { ownerIds } : {}) }
     try {
       accountToken(account)
-      return { name: account.name, available: true }
+      return { ...choice, available: true }
     } catch (error) {
-      return { name: account.name, available: false, reason: error.message }
+      return { ...choice, available: false, reason: error.message }
     }
   })
 }
