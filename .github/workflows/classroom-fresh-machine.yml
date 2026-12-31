@@ -34,9 +34,8 @@ jobs:
         run: for tool in quarto R Rscript; do command -v $tool || echo "no $tool"; done
       - name: Server and driver
         run: |
-          npm install -g pnpm@10
-          pnpm install --frozen-lockfile --ignore-scripts
-          pnpm rebuild better-sqlite3
+          npm ci --ignore-scripts
+          npm rebuild better-sqlite3
       - name: Package the plugin from this commit
         run: |
           cd extensions/tlda-classroom-positron
