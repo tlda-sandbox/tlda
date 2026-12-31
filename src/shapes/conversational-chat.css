@@ -140,10 +140,17 @@
   cursor: pointer;
 }
 
-.conv-circle-btn:hover,
 .conv-circle-btn.is-open {
   background: var(--conv-surface);
   border-color: var(--conv-border);
+}
+
+/* Hover is a mouse's: a phone leaves the last thing tapped hovered. */
+@media (hover: hover) {
+  .conv-circle-btn:hover {
+    background: var(--conv-surface);
+    border-color: var(--conv-border);
+  }
 }
 
 /* At most ONE small static dot for unread messages addressed to the user
@@ -220,8 +227,10 @@
   font-weight: 500;
 }
 
-.conv-popover-item:hover:not(:disabled) {
-  background: var(--conv-surface-2);
+@media (hover: hover) {
+  .conv-popover-item:hover:not(:disabled) {
+    background: var(--conv-surface-2);
+  }
 }
 
 .conv-popover-item.is-active {
@@ -441,10 +450,16 @@ body.conv-chat-active #voice-hud {
   cursor: pointer;
 }
 
-.conv-details-disclosure:hover,
 .conv-details-disclosure:focus-visible {
   color: var(--conv-text);
   outline: none;
+}
+
+@media (hover: hover) {
+  .conv-details-disclosure:hover {
+    color: var(--conv-text);
+    outline: none;
+  }
 }
 
 .conv-details-chevron {
@@ -475,8 +490,10 @@ body.conv-chat-active #voice-hud {
   cursor: pointer;
 }
 
-.conv-stop-link:hover {
-  color: var(--conv-danger);
+@media (hover: hover) {
+  .conv-stop-link:hover {
+    color: var(--conv-danger);
+  }
 }
 
 .conv-details-drawer {
@@ -631,9 +648,11 @@ body.conv-chat-active #voice-hud {
   transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 
-.conv-slot-btn:hover:not(:disabled) {
-  background: var(--conv-surface-2);
-  color: var(--conv-text);
+@media (hover: hover) {
+  .conv-slot-btn:hover:not(:disabled) {
+    background: var(--conv-surface-2);
+    color: var(--conv-text);
+  }
 }
 
 .conv-send-btn {
@@ -641,10 +660,12 @@ body.conv-chat-active #voice-hud {
   color: var(--conv-send-fg);
 }
 
-.conv-send-btn:hover:not(.is-empty, :disabled) {
-  background: var(--conv-send-bg);
-  color: var(--conv-send-fg);
-  opacity: 0.88;
+@media (hover: hover) {
+  .conv-send-btn:hover:not(.is-empty, :disabled) {
+    background: var(--conv-send-bg);
+    color: var(--conv-send-fg);
+    opacity: 0.88;
+  }
 }
 
 .conv-send-btn.is-empty,
@@ -673,9 +694,14 @@ body.conv-chat-active #voice-hud {
   pointer-events: none;
 }
 
-.conv-mic-btn.is-listening,
-.conv-mic-btn.is-listening:hover:not(:disabled) {
+.conv-mic-btn.is-listening {
   color: var(--conv-accent);
+}
+
+@media (hover: hover) {
+  .conv-mic-btn.is-listening:hover:not(:disabled) {
+    color: var(--conv-accent);
+  }
 }
 
 .conv-mic-btn.is-listening::before {
@@ -778,8 +804,10 @@ body.conv-chat-active #voice-hud {
   font-size: 14px;
 }
 
-.conv-move-project-row:hover {
-  background: var(--conv-surface-2);
+@media (hover: hover) {
+  .conv-move-project-row:hover {
+    background: var(--conv-surface-2);
+  }
 }
 
 .conv-move-project-key {
