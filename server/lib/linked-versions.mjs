@@ -13,6 +13,7 @@ import { ensure, historicalCtx } from './ensure.mjs'
 import { readProject } from './project-store.mjs'
 import { buildShadowPage, versionTimestamp } from './shadow-repo.mjs'
 import { versionsOfTags } from './checkout-tags.mjs'
+import { dropSideVersions, keepSideVersion } from './side-versions.mjs'
 
 const IN_ONE_MESSAGE = 5
 const WAITING = 40
@@ -29,21 +30,54 @@ export function versionsLinkedIn(text) {
   return [...found.values()]
 }
 
-/** `readTags(project)` lists the tags in the project's checkout, which is on another machine. */
-export function createLinkedVersions({ readTags, log = console, makeTarget = makeTargetQuietly, makePage = buildShadowPage }) {
+/**
+ * `readTags(project)` lists the tags in the project's checkout, which is on
+ * another machine, and `sendTag(project, tag)` has that machine send one the
+ * project was never like (lib/side-versions.mjs).
+ */
+export function createLinkedVersions({ readTags, sendTag = null, log = console, makeTarget = makeTargetQuietly, makePage = buildShadowPage }) {
   // The version each tag was of when it was last looked up here.
   const called = new Map()
+  // The commit each of those tags was on.
+  const taggedAt = new Map()
+  const finding = new Map()
   const waiting = []
   let working = null
 
   /** The version a link names: `{ hash, timestamp }`, or null when no build or tag is called that. */
-  async function find(project, name) {
+  const find = (project, name) => {
+    // A click while a sent link is looked up waits for the same answer.
+    const key = `${project} ${name}`
+    if (!finding.has(key)) finding.set(key, look(project, name).finally(() => finding.delete(key)))
+    return finding.get(key)
+  }
+
+  /** What the checkout's tags are now. A version kept for a tag that has gone goes too, and one that has moved is asked for again. */
+  async function listed(project, answer) {
+    const forget = key => { called.delete(key); taggedAt.delete(key) }
+    for (const tag of await dropSideVersions(project, answer)) forget(`${project} ${tag}`)
+    for (const { name, commit } of answer.tags) {
+      const key = `${project} ${name}`
+      if (taggedAt.has(key) && taggedAt.get(key) !== commit) forget(key)
+    }
+  }
+
+  async function look(project, name) {
     if (isHash(name)) {
       const timestamp = await versionTimestamp(project, name)
       if (timestamp !== null) return { hash: name.toLowerCase(), timestamp }
     }
-    const { tags } = await readTags(project)
-    for (const { name: tag, hash, at } of await versionsOfTags(project, tags)) if (hash) called.set(`${project} ${tag}`, { hash, timestamp: await versionTimestamp(project, hash) ?? at })
+    const answer = await readTags(project), { tags } = answer
+    await listed(project, answer)
+    for (const { name: tag, hash, at } of await versionsOfTags(project, tags)) {
+      if (hash) called.set(`${project} ${tag}`, { hash, timestamp: await versionTimestamp(project, hash) ?? at })
+      else if (tag === name && sendTag) {
+        const sent = await sendTag(project, tag)
+        await keepSideVersion(project, tag, sent)
+        called.set(`${project} ${tag}`, { hash: sent.commit, timestamp: sent.at * 1000 })
+      }
+    }
+    for (const { name: tag, commit } of tags) if (called.has(`${project} ${tag}`)) taggedAt.set(`${project} ${tag}`, commit)
     return called.get(`${project} ${name}`) ?? null
   }
 
@@ -79,8 +113,13 @@ export function createLinkedVersions({ readTags, log = console, makeTarget = mak
 
   return {
     find,
-    /** What a tag was of when a message naming it was sent, without asking the other machine. */
-    known: (project, name) => called.get(`${project} ${name}`) ?? null,
+    listed,
+    /**
+     * What a tag was of when it was last looked up, without asking the other
+     * machine. Null while a message naming it waits to be looked up: the tag
+     * may have been moved for it.
+     */
+    known: (project, name) => finding.has(`${project} ${name}`) || waiting.some(link => link.project === project && link.history === name) ? null : called.get(`${project} ${name}`) ?? null,
     /** Start on the versions a message links to. Returns at once; the promise is for tests. */
     prepare(text) {
       for (const link of versionsLinkedIn(text)) {

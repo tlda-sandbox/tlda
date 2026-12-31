@@ -648,8 +648,9 @@ router.get('/checkout-tags', requireRead, async (req, res) => {
   if (!await readProject(name)) return res.status(404).json({ error: 'Project not found' })
   res.set('Cache-Control', 'no-store')
   try {
-    const { tags } = await req.app.locals.sendProjectSourceDaemon(name, 'project-git-remote', { operation: 'checkout-tags' })
-    res.json({ tags: await versionsOfTags(name, tags) })
+    const answer = await req.app.locals.sendProjectSourceDaemon(name, 'project-git-remote', { operation: 'checkout-tags' })
+    await req.app.locals.linkedVersions?.listed(name, answer)
+    res.json({ tags: await versionsOfTags(name, answer.tags) })
   } catch (e) {
     // A project written in the browser has no checkout, so no tags of its own.
     if (e.code === 'NO_CHECKOUT') return res.json({ tags: [] })
@@ -658,17 +659,24 @@ router.get('/checkout-tags', requireRead, async (req, res) => {
 })
 
 /**
- * GET /version-called?name=<tag> — the version a Git tag was of when a message
- * linking it was sent (lib/linked-versions.mjs), without asking the machine
- * with the checkout. 404 when no message has been: ask /checkout-tags.
+ * GET /version-called?name=<tag> — the version a Git tag in the project's
+ * checkout is of (lib/linked-versions.mjs). One that a message linked to was
+ * looked up when it was sent; otherwise the machine with the checkout is asked.
  */
 router.get('/version-called', requireRead, async (req, res) => {
   const { name } = req.params
   if (!await readProject(name)) return res.status(404).json({ error: 'Project not found' })
-  const version = req.app.locals.linkedVersions?.known(name, String(req.query.name || ''))
+  const tag = String(req.query.name || ''), linked = req.app.locals.linkedVersions
   res.set('Cache-Control', 'no-store')
-  if (!version) return res.status(404).json({ error: 'Not looked up yet' })
-  res.json({ version })
+  const none = why => res.status(404).json({ error: `${name} has no version “${tag}”: ${why}` })
+  try {
+    const version = linked.known(name, tag) ?? await linked.find(name, tag)
+    if (!version) return none('its checkout has no Git tag called that.')
+    res.json({ version })
+  } catch (e) {
+    if (e.code === 'NO_CHECKOUT') return none('it has no linked checkout, so no Git tags.')
+    res.status(503).json({ error: `The version “${tag}” couldn't be had from the checkout: ${e.message}` })
+  }
 })
 
 /**

@@ -1,5 +1,5 @@
 import { useWorkshopEffects } from '../workshopEffects'
-import { type ReactNode, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useContext, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
+import { type MouseEvent as ReactMouseEvent, type ReactNode, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useContext, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { DocumentDownloadButton, type PdfDownloadTarget } from '../shapes/DocumentDownloadButton'
 import { openOutline } from '../outlineLink'
@@ -93,6 +93,13 @@ type TocMarks = { byPage: ReadonlyMap<number, TocMarkRow>; bySource: ReadonlyMap
 const EMPTY_MARKS: TocMarks = { byPage: new Map<number, TocMarkRow>(), bySource: new Map<string, TocMarkRow>() }
 
 const EMPTY_PAGE_FILES: readonly string[] = []
+
+/** The whole row goes where its words do for a finger, whose press lands beside them. */
+function tapOnRow(nav: () => void) {
+  return (event: ReactMouseEvent) => {
+    if (event.target === event.currentTarget && window.matchMedia?.('(pointer: coarse)').matches) nav()
+  }
+}
 
 // React 19 compares `dangerouslySetInnerHTML` by object, so a fresh
 // `{ __html }` on each render rewrites the row's DOM even when its HTML is
@@ -1327,6 +1334,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
         key={i}
         aria-current={current ? 'page' : undefined}
         className={`toc-item ${h.level}${h.unbuilt ? ' toc-item-unbuilt' : ''}`}
+        onClick={h.unbuilt ? undefined : tapOnRow(h.nav)}
       >
         {hasChildren ? (
           <span
@@ -1397,6 +1405,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
       <div
         key={i}
         className="toc-item subsubsection"
+        onClick={tapOnRow(h.nav)}
       >
         <span className="toc-fold-spacer" />
         {renderCenterButton(h)}
