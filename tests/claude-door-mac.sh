@@ -9,8 +9,10 @@ R=/Library/tlda-claude-door O=$R/app/claude-door/office N=$R/app/bin/node T=$(mk
 TLDA=5176 FRONT=5199 HOSTIP=$(ipconfig getifaddr en0) SERVER=100.100.0.2 OTHER=100.99.1.1 SERVER6=fd7a:115c:a1e0::2 NAME=door.example.org LOGIN=owner@example.org
 EDGE=198.41.192.167
 chmod 755 "$T"
+# Says where it is stuck, and ends, if it takes far too long.
+(sleep 420; echo 'not ok - still running after 7 minutes:'; ps -axo pid,ppid,etime,command | tail -40 | cut -c1-200; sudo tail -5 $R/log/*.log; kill -KILL $$) & watchdog=$!
 no() { echo "not ok - $1"; fails=$((fails + 1)); }
-check() { local want=$1 name=$2 got; shift 2; got=$("$@" 2>&1); if [[ "$got" == $want ]]; then echo "ok - $name"; else no "$name"; echo "    wanted: $want"; echo "    got: ${got:0:600}"; fi; }
+check() { local want=$1 name=$2 got; shift 2; "$@" > "$T/said" 2>&1; got=$(cat "$T/said"); if [[ "$got" == $want ]]; then echo "ok - $name"; else no "$name"; echo "    wanted: $want"; echo "    got: ${got:0:600}"; fi; }
 within() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 # Can this caller open a connection? Prints open or shut.
 plain() { if nc -z -G 2 -w 2 "$1" "$2" >/dev/null 2>&1; then echo open; else echo shut; fi; }
@@ -216,4 +218,4 @@ gone() { ls -d $R /Library/LaunchDaemons/com.tlda.claude-door.*; dscl . -list /U
 gone 2>/dev/null > "$T/left"; check '' 'nothing of it is left' cat "$T/left"
 sudo $SRC/claude-door/office/install.sh >/dev/null 2>&1; check 'Removed from this computer.*' 'remove works on an install that was never finished' sudo $R/door remove
 gone 2>/dev/null > "$T/left"; check '' 'and leaves nothing' cat "$T/left"
-echo "# failed: $fails"; exit $((fails > 0))
+kill $watchdog; echo "# failed: $fails"; exit $((fails > 0))
