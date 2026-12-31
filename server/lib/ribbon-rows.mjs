@@ -177,4 +177,3 @@ export function rowStates(rows, version, { state, breaks }) {
   }
   return shown
 }
-
