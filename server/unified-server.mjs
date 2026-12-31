@@ -1719,9 +1719,9 @@ function logSpawnDaemonMiss(machineId, context, detail = {}) {
   console.error(`[spawn-route] no routable daemon at spawn after welcome: machine_id=${machineId} age_ms=${ageMs} has_ws=${detail.hasWs ?? 'unknown'} ready_state=${detail.readyState ?? 'unknown'} route=${detail.route || 'unknown'} context=${context}`)
 }
 
-// When a daemon WS drops, fail any in-flight RPCs that targeted it. The
-// HTTP caller decides whether to retry. A short grace prevents one heartbeat
-// flap from synchronously rejecting every in-flight request for that daemon.
+// When a daemon WS drops, give most in-flight RPCs a short reconnect grace.
+// AGY keeps its original deadline so a late durable receipt can resolve the
+// same request after the daemon reconnects.
 function failPendingRpcsForDaemon(machineId, envName, reason = 'daemon disconnected') {
   const key = daemonAddress(machineId, envName)
   if (pendingRpcFailureTimers.has(key)) return
@@ -1731,7 +1731,7 @@ function failPendingRpcsForDaemon(machineId, envName, reason = 'daemon disconnec
     if (dws && dws.readyState === 1) return
     rejectMatchingWsRequests(
       pendingRpcs,
-      entry => entry.machine_id === machineId && entry.env_name === envName,
+      entry => entry.machine_id === machineId && entry.env_name === envName && entry.type !== 'rpc:agy-cloud-start',
       // The transport disappeared; no handler returned a failure verdict.
       // Keep the reason, but classify by the known condition so the durable
       // sender retries after reconnect regardless of the broker's wording.
