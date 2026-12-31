@@ -149,7 +149,8 @@ export function createCell({ block, existing = null, locked, actions }) {
       if (!run) return
       run.disabled = Boolean(state)
       run.setAttribute('aria-label', state === 'running' ? 'Running' : state === 'queued' ? 'Waiting to run' : 'Run')
-      stop.hidden = !(state === 'running' && actions.canStop())
+      stop.hidden = state !== 'running'
+      run.hidden = state === 'running'
       for (const button of [split, up, down, remove]) button.disabled = Boolean(state)
     },
     showResults(nodes, from, { needsAbove = false } = {}) {

@@ -119,6 +119,8 @@ export function createNotebookR(setupByQuestion, {
   const initialized = new Set()
   const mountedSavedFiles = new Set()
   let lastProvenanceR = ''
+  let restarted = false
+  let abandon = null
 
   const workerPool = new NotebookWebRWorkerPool({
     baseUrl: WEBR_CDN_BASE_URL,
@@ -192,7 +194,10 @@ export function createNotebookR(setupByQuestion, {
     const hasWebRData = Boolean(document.querySelector('script[type="webr-data"]'))
     const hasLiveRuntime = Boolean(document.querySelector('script[src$="/live-runtime.js"]'))
     const module = window._ojs?.ojsConnector?.mainModule
-    if (module) {
+    // Quarto Live hands out one session per page; after a restart it is gone.
+    if (restarted) {
+      // fall through to a session of our own
+    } else if (module) {
       try {
         const prelude = await module.value('webROjs')
         return prelude.ensureWebR()
@@ -262,10 +267,36 @@ export function createNotebookR(setupByQuestion, {
       workerPool.cancelAll()
       try { activeWebR?.interrupt?.() } catch { /* main WebR may already be idle or closed */ }
     },
+    /**
+     * Stop code that cannot be interrupted, by ending R itself. Pages without
+     * cross-origin isolation (GitHub Pages) have no other way to stop.
+     */
+    restart() {
+      restarted = true
+      workerPool.close()
+      try { activeWebR?.close?.() } catch { /* already gone */ }
+      activeWebR = null
+      session = undefined
+      preambleInitialized = false
+      hasCairo = null
+      futureBackendRegistered = false
+      defaultParallelActivated = false
+      lastProvenanceR = ''
+      installedPackages.clear()
+      initialized.clear()
+      mountedSavedFiles.clear()
+      abandon?.(Object.assign(new Error('Stopped. R was restarted, so run the earlier chunks again before this one.'), { stopped: true }))
+    },
     closeWorkers() {
       workerPool.close()
     },
-    async run(question, source, audio) {
+    run(question, source, audio) {
+      return Promise.race([
+        this.execute(question, source, audio),
+        new Promise((_resolve, reject) => { abandon = reject }),
+      ])
+    },
+    async execute(question, source, audio) {
       runCount += 1
       session ??= getSession().catch(error => {
         session = undefined

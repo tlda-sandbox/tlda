@@ -269,8 +269,13 @@ export async function mountNotebook({
     if (block) open(pieces.get(block), caret)
   }
   const cellActions = {
-    canStop: () => engine.canInterrupt(),
-    stop() { stopped = true; engine.interrupt() },
+    stop() {
+      stopped = true
+      if (engine.canInterrupt()) { engine.interrupt(); return }
+      engine.restart()
+      started = false
+      ran = new WeakSet()
+    },
     run: cell => {
       const piece = pieceForCell(cell)
       last = piece
@@ -458,7 +463,7 @@ export async function mountNotebook({
   })
   const runs = openClassroomRunCache(adapter.cacheKey || location.pathname)
   const runKey = piece => piece.block.label || `code-${piece.cell.text.trim().length}-${hash(piece.cell.text.trim())}`
-  const ran = new WeakSet()
+  let ran = new WeakSet()
   let line = Promise.resolve()
   let started = false
   let runningText = ''
@@ -479,11 +484,13 @@ export async function mountNotebook({
     runningText = started ? 'Running…' : 'Starting R…'
     showWorking()
     let results
+    let halted = false
     try {
       results = await engine.run(scope, code, audio ? (rate, samples) => { sound = waveformFile(samples, rate) } : null)
       started = true
       ran.add(piece)
     } catch (error) {
+      halted = Boolean(error.stopped)
       results = [{ name: 'stderr', text: error.message }]
     }
     runningText = ''
@@ -491,6 +498,12 @@ export async function mountNotebook({
     piece.cell?.setRunning(null)
     const problem = results.find(result => result.name === 'stderr')?.text || ''
     if (!piece.cell) return problem
+    if (halted) {
+      // What was there before is still the best answer to show.
+      if (!piece.cell.hasOutput) piece.cell.showResults(drawResults(scope, results), code)
+      notices.error(problem)
+      return problem
+    }
     const missing = /object '.+' not found|could not find function|there is no package called/.test(problem)
       && cells().some(other => other !== piece && other.block.start < piece.block.start && !ran.has(other))
     const nodes = drawResults(scope, results)
