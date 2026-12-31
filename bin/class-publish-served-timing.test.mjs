@@ -59,6 +59,12 @@ test(`one-deck dry-run refresh of ${DECK_FILES} served files at ${ROUND_TRIP_MS}
   const bare = join(scratch, 'remote.git')
   const site = join(scratch, 'site')
   const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
+  // The real dry run reads chapter order from the bound project's main.
+  const source = join(scratch, 'project')
+  execFileSync('git', ['init', '--quiet', '--initial-branch', 'main', source])
+  writeFileSync(join(source, '_quarto.yml'), `book:\n  chapters:\n    - decks/${project}.qmd\n`)
+  git(source, 'add', '_quarto.yml')
+  git(source, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '-m', 'book order')
   execFileSync('git', ['init', '--quiet', '--bare', '--initial-branch', 'main', bare])
   execFileSync('git', ['init', '--quiet', '--initial-branch', 'main', site])
   mkdirSync(join(site, 'static/book'), { recursive: true })
