@@ -136,6 +136,8 @@ export function ClassroomApp() {
   const [identity, setIdentity] = useState<ClassroomIdentity | null>(null)
   const [status, setStatus] = useState<CourseStatus | null>(null)
   const [error, setError] = useState('')
+  // Signed in, but to another class than the one this address names.
+  const [otherClass, setOtherClass] = useState('')
   const [revision, refresh] = useState(0)
   const [assignmentId, setAssignmentId] = useState(params().get('assignment') || '')
   const [studentId, setStudentId] = useState(params().get('student') || '')
@@ -196,10 +198,17 @@ export function ClassroomApp() {
         if (!cancelled) { setIdentity(null); setStatus(null); setError((failure as Error).message) }
         return
       }
-      if (!cancelled) { setIdentity(actor); setStatus(next) }
+      if (cancelled) return
+      // Somebody who took an earlier term is still signed in there. An address
+      // that names this class must not open that one as if it were this one.
+      if (params().has('course') && actor.courseId !== courseId) {
+        setIdentity(null); setStatus(null); setOtherClass(next.course.title)
+        return
+      }
+      setOtherClass(''); setIdentity(actor); setStatus(next)
     }).catch(failure => {
       if (cancelled) return
-      setIdentity(null); setStatus(null)
+      setIdentity(null); setStatus(null); setOtherClass('')
       if (failure.status !== 401 || !requestToken) {
         // No token was offered: cleanly signed out, and nothing to say.
         if (failure.status !== 401) setError(failure.message)
@@ -393,6 +402,7 @@ export function ClassroomApp() {
       <ClassroomAccountChip identity={identity} registerHref={registrationHref()} onSignedIn={reload} />
     </div>
     {error && <div role="alert" className="classroom-message">{error}<button type="button" onClick={routeReady ? reload : () => window.location.reload()}>Retry connection</button></div>}
+    {otherClass && <div role="status" className="classroom-message">You’re signed in to {otherClass}. This is a different class. <a href={registrationHref()}>Register for this class</a></div>}
     {!page && status && <section className="classroom-gradebook">{courseBookHref && <p className="classroom-gradebook-nav"><a href={courseBookHref} onClick={onCourseBookClick}>Open course book</a></p>}<table><thead><tr><th>Student</th>{status.assignments.map(row => <th key={row.id}>{row.title}{identity?.role === 'instructor' && <>{' '}<a className="classroom-gradebook-notebook" href={classroomDraftHref(row.id)}>Notebook</a></>}</th>)}</tr></thead>
       <tbody>{status.rows.map(row => <tr key={row.id}><th>{row.displayName}</th>{status.assignments.map(assignment => {
         const cell = row.assignments.find(cell => cell.assignmentId === assignment.id)

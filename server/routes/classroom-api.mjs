@@ -977,6 +977,29 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     return sendExport(req, res, store.getCourse(assignment.courseId), [student], [assignment], `${assignment.id}-my-work.zip`)
   })
 
+  /**
+   * A homework set up in one class, asked for by a student of another: what the
+   * student is told, or null. Somebody who took an earlier term is still signed
+   * in there, and their work would otherwise be filed in that term unnoticed.
+   * A homework nobody has set up names no class, so nothing is claimed about it.
+   */
+  const otherClass = (req, assignmentId, principal) => {
+    const homework = principal?.role === 'student' ? store.getAssignment(assignmentId) : null
+    if (!homework || homework.courseId === principal.courseId) return null
+    const named = id => ({ id, title: store.getCourse(id)?.title || id })
+    const homeworkCourse = named(homework.courseId), signedInCourse = named(principal.courseId)
+    const readers = req.app?.locals?.classroomReaderUrls || []
+    let registerUrl = null
+    if (readers.length === 1) {
+      const url = new URL('app.html', readers[0])
+      url.searchParams.set('course', homework.courseId)
+      url.searchParams.set('workspace', 'classroom-register')
+      registerUrl = url.href
+    }
+    return { reason: 'other-class', homeworkCourse, signedInCourse, registerUrl,
+      error: `This homework is for ${homeworkCourse.title}, and you are signed in to ${signedInCourse.title}. Nothing was handed in.` }
+  }
+
   // The assignment as he marks it: each problem, and every student's answer to
   // that problem, so he can hold one exercise still and flick through the class.
   // Stored membership supplies the course for received work; registered
@@ -1012,7 +1035,10 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   router.get('/assignments/:assignmentId', (req, res) => {
     const p = req.classroomPrincipal
     const assignment = store.workAssignment(req.params.assignmentId, p.courseId, p.role === 'student' ? { studentId: p.studentId } : {})
-    if (!assignment) return res.status(404).json({ error: 'Assignment not found' })
+    if (!assignment) {
+      const refusal = otherClass(req, req.params.assignmentId, p)
+      return refusal ? res.status(409).json(refusal) : res.status(404).json({ error: 'Assignment not found' })
+    }
     if (p.role === 'student' && p.courseId !== assignment.courseId) return res.status(403).json({ error: 'Forbidden' })
     res.json(forStudent(assignment, p, store))
   })
@@ -1153,6 +1179,13 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     }
     const student = store.getStudent(studentId)
     if (!student || !student.active || !ownsStudent(req.classroomPrincipal, studentId, store, student.courseId)) return res.status(403).json({ error: 'Forbidden' })
+    const refusal = otherClass(req, assignmentId, req.classroomPrincipal)
+    if (refusal) {
+      // Read to the end first: an answer sent while the ZIP is still arriving
+      // can reach the sender as a dropped connection instead of as this.
+      req.on('end', () => res.status(409).json(refusal))
+      return req.resume()
+    }
 
     const chunks = []
     let settled = false
