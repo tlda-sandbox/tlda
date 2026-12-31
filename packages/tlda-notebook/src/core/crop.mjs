@@ -3,7 +3,7 @@
 import {
   clipSvgMarkup,
   validateSafeSvgMarkup as validateSharedSafeSvgMarkup,
-} from '../../../../shared/library-capture.mjs'
+} from '../../../../shared/svg-markup.mjs'
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/
 const ALLOWED_META_KEYS = new Set([
@@ -240,7 +240,7 @@ export function validateSafeSvgMarkup(svgText) {
 
 /**
  * Strictly clipped lossless vector crop (and optional 90-degree rotation) of an
- * SVG document. Delegates to `shared/library-capture.mjs` so off-selection and
+ * SVG document. Delegates to `shared/svg-markup.mjs` so off-selection and
  * hidden elements are pruned and wrapped in a `<clipPath>` (zero leakage).
  */
 export function cropSvgMarkup(svgText, { rect, rotate = 0 }) {

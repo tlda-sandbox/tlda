@@ -179,6 +179,9 @@ export function createRenderer({ body, html = true, macros = () => ({}), resolve
   }
 
   const markdown = text => {
+    // Notes for `#<1>` markers in the chunk above are written the same way.
+    const lines = text.split('\n')
+    if (lines.every(line => /^\s*#\s*<\d+>\s+\S/.test(line))) text = lines.map(line => line.replace(/^\s*#\s*<(\d+)>\s+/, '$1. ')).join('\n')
     const pdf = /^<embed\b[^>]*\bsrc\s*=\s*["'](photos\/[\w-]+\.pdf)["'][^>]*>\s*$/i.exec(text.trim())
     if (pdf) {
       const url = md.utils.escapeHtml(resolveImage(pdf[1]) || pdf[1])

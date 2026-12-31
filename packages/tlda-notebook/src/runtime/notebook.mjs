@@ -242,6 +242,7 @@ export async function mountNotebook({
 
   function refresh() {
     for (const piece of pieces.values()) piece.cell?.redraw()
+    connectNotes()
     for (const [block, entry] of containers) {
       if (!entry.answer) continue
       const visible = block.children.some(child => { const node = nodeOf(child); return node && !pieces.get(child)?.hidden })
@@ -249,7 +250,7 @@ export async function mountNotebook({
       if (!entry.empty.isConnected) entry.body.append(entry.empty)
     }
     undoButton.disabled = !doc.canUndo
-    more.root.hidden = doc.text === published
+    more.root.hidden = !draft.publishedDocument || doc.text === published
   }
 
   // ---- Chunk controls.
@@ -319,6 +320,29 @@ export async function mountNotebook({
       apply(doc.splice(piece.block.start, piece.block.end, ''))
       notices.offer('Chunk deleted.', 'Undo', undo)
     },
+  }
+
+  /** Number the notes under a chunk so each one can light up its line. */
+  function connectNotes() {
+    for (const piece of pieces.values()) {
+      if (!piece.cell || !/#\s*<\d+>\s*$/m.test(piece.block.code)) continue
+      const [, below] = siblings(piece)
+      const list = below && nodeOf(below)
+      if (list?.tagName !== 'OL') continue
+      let number = Number(list.getAttribute('start') || 1)
+      list.classList.add('nb-notes')
+      for (const item of list.children) {
+        const own = String(number++)
+        if (item.querySelector(':scope > .nb-note') || !piece.cell.code.querySelector(`[data-code-note="${own}"]`)) continue
+        const mark = element('button', { type: 'button', className: 'nb-note', 'aria-pressed': 'false', 'aria-label': `Highlight the line for note ${own}` }, own)
+        mark.addEventListener('click', () => {
+          const lit = mark.getAttribute('aria-pressed') !== 'true'
+          list.querySelectorAll('.nb-note').forEach(other => other.setAttribute('aria-pressed', String(lit && other === mark)))
+          piece.cell.code.querySelectorAll('[data-code-note]').forEach(row => row.classList.toggle('nb-noted', lit && row.dataset.codeNote === own))
+        })
+        item.prepend(mark)
+      }
+    }
   }
 
   // ---- Match the page.

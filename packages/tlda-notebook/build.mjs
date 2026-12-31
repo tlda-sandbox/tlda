@@ -10,17 +10,23 @@ import { gzipSync } from 'node:zlib'
 const here = dirname(fileURLToPath(import.meta.url))
 export const EXTENSION_ASSETS = resolve(here, '../../extensions/tlda-notebook/_extensions/tlda-notebook/assets')
 
-export async function buildNotebook({ outDir = EXTENSION_ASSETS, name = 'tlda-notebook', minify = true, sourcemap = false } = {}) {
+const ENTRIES = {
+  extension: [
+    ['tlda-notebook.js', 'boot.mjs', 'TldaNotebook'],
+    ['tlda-notebook-editor.js', 'editor.mjs', 'TldaNotebookEditor'],
+  ],
+  classroom: [['classroom-notebook.js', 'homework.mjs', 'TldaNotebook']],
+}
+
+export async function buildNotebook({ outDir = EXTENSION_ASSETS, target = 'extension', minify = true, sourcemap = false } = {}) {
   mkdirSync(outDir, { recursive: true })
-  const entries = [
-    [`${name}.js`, 'boot.mjs', 'TldaNotebook'],
-    [`${name}-editor.js`, 'editor.mjs', 'TldaNotebookEditor'],
-  ]
+  const entries = ENTRIES[target]
   return Promise.all(entries.map(async ([file, entry, globalName]) => {
     const outfile = join(outDir, file)
     await build({
       entryPoints: [join(here, 'src/runtime', entry)], outfile, globalName, bundle: true, format: 'iife', platform: 'browser',
       target: ['es2022', 'safari16.4'], minify, sourcemap, logLevel: 'warning', loader: { '.svg': 'dataurl', '.png': 'dataurl' }, charset: 'utf8',
+      alias: { '@codemirror/lang-html': join(here, 'src/runtime/plain-html.mjs') },
       footer: { js: `globalThis.${globalName}=${globalName};` },
     })
     const bytes = readFileSync(outfile)

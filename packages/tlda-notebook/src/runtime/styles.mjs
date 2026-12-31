@@ -99,6 +99,7 @@ table.nb-piece::before { content: none; }
 .nb-page .nb-code .cm-activeLineGutter { background: transparent; }
 .nb-note, .nb-tok-note { flex: none; color: inherit; }
 .nb-note { display: inline-grid; place-items: center; align-self: center; min-width: 1.5em; height: 1.5em; margin-left: .8em; padding: 0; border: 1px solid var(--nb-line); border-radius: 999px; background: transparent; color: inherit; font: 11px/1 system-ui, sans-serif; }
+.nb-notes > li:has(> .nb-note) { list-style: none; }
 button.nb-note { margin: 0 .45em 0 0; cursor: pointer; vertical-align: middle; }
 .nb-note[aria-pressed="true"], .nb-line.nb-noted { background: color-mix(in srgb, var(--yellow, #c9a227) 24%, transparent); }
 .nb-tok-note { float: right; padding: 0 .3em; border-radius: 3px; background: color-mix(in srgb, var(--yellow, #c9a227) 24%, transparent); }
@@ -158,6 +159,7 @@ button.nb-note { margin: 0 .45em 0 0; cursor: pointer; vertical-align: middle; }
 .nb-insert-actions .nb-button { min-width: 40px; height: 40px; opacity: .7; }
 .nb-insert-actions .nb-icon svg { width: 20px; height: 20px; }
 .nb-r-logo { width: 24px; height: 20px; object-fit: contain; filter: grayscale(1); }
+html[data-theme="dark"] .nb-r-logo { filter: grayscale(1) invert(1); }
 .nb-tray { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 6px; width: min(20rem, calc(100vw - 48px)); padding-top: 6px; }
 .nb-tile { position: relative; min-width: 0; margin: 0; }
 .nb-tile-face { display: grid; place-items: center; height: 5rem; overflow: hidden; border-radius: 6px; background: var(--nb-wash); }

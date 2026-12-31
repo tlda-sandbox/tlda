@@ -141,18 +141,19 @@ async function checkPage(page, kind, route, problems) {
     if (problem) problems.push(problem)
   }
   if (kind === 'homework') {
-    const answers = content.locator('[id^="ans-"] .classroom-nb-draft:visible')
+    const answers = content.locator('.nb-answer:visible')
     const run = content.getByRole('button', { name: 'Run', exact: true }).first()
     await run.waitFor({ timeout: 6000 }).catch(() => {})
     const count = await answers.count()
-    if (count !== 2) problems.push(`found ${count} of the two answer editors`)
+    if (count !== 2) problems.push(`found ${count} of the two answers`)
     if (!await run.isVisible() || !await run.isEnabled()) problems.push('no usable Run button')
     else if (plain) {
-      await content.getByLabel('R code', { exact: true }).first().click()
+      await content.locator('.nb-answer .nb-code').first().click()
+      await content.getByLabel('R code', { exact: true }).waitFor()
       await page.keyboard.press('Control+a')
       await page.keyboard.insertText('print(6 * 7)')
       await run.click()
-      await content.locator('.classroom-nb-r-output').getByText('[1] 42').first().waitFor({ timeout: 30000 })
+      await content.locator('.nb-output').getByText('[1] 42').first().waitFor({ timeout: 30000 })
     }
   }
   if (kind === 'deck') await slides(page, content, plain)

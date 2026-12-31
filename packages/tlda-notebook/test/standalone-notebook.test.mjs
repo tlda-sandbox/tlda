@@ -46,7 +46,7 @@ test('packages/tlda-notebook has zero imports from tlda app src/ or server/', ()
   assert.ok(srcFiles.length >= 15, 'expected core + runtime modules in packages/tlda-notebook/src')
   for (const file of srcFiles) {
     const text = readFileSync(file, 'utf8')
-    assert.doesNotMatch(text, /from\s+['"][^'"]*(?:server\/|src\/classroom\/|deckRSession|renderMarkdownMath|katexMacros|tlda-classroom-adapter)/, `unexpected app/server import in ${file}`)
+    assert.doesNotMatch(text, /from\s+['"][^'"]*(?:\/server\/|\/src\/classroom\/|deckRSession|renderMarkdownMath|katexMacros|library-capture|tldraw)/, `unexpected app/server import in ${file}`)
   }
 })
 

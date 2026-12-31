@@ -32,6 +32,7 @@ export function scrollWindow(content) {
 export function createCell({ block, existing = null, locked, actions }) {
   const root = existing || element('div', { className: 'cell' })
   root.classList.add('nb-cell')
+  root.toggleAttribute('data-locked', locked)
   const code = element('div', { className: 'nb-code' })
   const output = element('div', { className: 'nb-output' })
   const bar = element('div', { className: 'nb-cell-bar nb-ui', role: 'toolbar', 'aria-label': 'Chunk' })
