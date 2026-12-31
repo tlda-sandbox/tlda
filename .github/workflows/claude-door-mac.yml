@@ -3,6 +3,7 @@ name: Claude door on a Mac
 on:
   push:
     branches: ['claude/admiring-planck-c8ekfg']
+    paths: ['claude-door/**', 'tests/claude-door-mac.sh', 'tests/claude-door-tailnet.py', 'server/lib/classroom-webauthn.mjs']
 concurrency: { group: claude-door-mac, cancel-in-progress: true }
 permissions:
   contents: read
@@ -14,24 +15,3 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - run: tests/claude-door-mac.sh
-  # The firewall question alone, on Intel, which has its own queue.
-  firewall:
-    strategy: { fail-fast: false, matrix: { os: [macos-26-intel, macos-15-intel] } }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - run: |
-          set -u; T=$(mktemp -d); touch $T/net; sw_vers -productVersion; uname -m
-          id=450; for u in _claudedoor _claudetunnel; do sudo dscl . -create /Groups/$u PrimaryGroupID $id; for kv in "UniqueID $id" "PrimaryGroupID $id" "UserShell /usr/bin/false" "NFSHomeDirectory /var/empty"; do sudo dscl . -create /Users/$u $kv; done; id=$((id+1)); done
-          sudo python3 tests/claude-door-tailnet.py $T/net > $T/tun & sleep 2; cat $T/tun; route -n get 100.100.0.2 | grep interface
-          FRONT_DOOR_ADDRESS=100.100.0.2 FRONT_DOOR_PORT=5199 PRIVATE_PORT=8452; . claude-door/office/settings.sh
-          rules | sudo pfctl -o none -a $ANCHOR -f - ; sudo pfctl -E; sudo pfctl -a $ANCHOR -s rules
-          fails=0
-          try() { local want=$1 user=$2 b a got; shift 2; b=$(wc -l < $T/net); if sudo -u $user nc "$@" -G 2 -w 2 </dev/null >/dev/null 2>&1; then got=open; else got=shut; fi; sleep 0.3; a=$(wc -l < $T/net); [ $a -gt $b ] && got="$got+seen"; if [ "$got" = "$want" ]; then echo "ok - $user $* $got"; else echo "NOT OK - $user $* $got, wanted $want"; fails=$((fails+1)); fi; }
-          for place in "100.100.0.2 5199" "100.100.0.2 443" "100.100.0.2 22" "100.99.1.1 443" "100.99.1.1 5199"; do try open+seen $USER -z $place; done; try shut+seen $USER -z fd7a:115c:a1e0::2 443
-          try open+seen _claudedoor -z 100.100.0.2 5199
-          for place in "100.100.0.2 443" "100.100.0.2 5176" "100.100.0.2 22" "100.99.1.1 443" "100.99.1.1 5199" "fd7a:115c:a1e0::2 443" "fd7a:115c:a1e0::2 5199"; do try shut _claudedoor -z $place; done
-          for place in "100.100.0.2 5199" "100.100.0.2 443" "100.99.1.1 443" "fd7a:115c:a1e0::2 443"; do try shut _claudetunnel -z $place; done
-          sudo pfctl -a $ANCHOR -F rules; try open+seen _claudedoor -z 100.100.0.2 443; echo "failed: $fails"; exit $((fails > 0))
