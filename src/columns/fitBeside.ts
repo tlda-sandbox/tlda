@@ -39,11 +39,32 @@ function toolsWidth(editor: Editor) {
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
+/**
+ * Once two frames in a row have left the camera where it was. A move that has
+ * been asked for starts on the next frame, and until then, or between two slow
+ * frames, the editor calls the camera idle. A page that draws no frames is not
+ * waited for past two seconds.
+ */
+function atRest(editor: Editor) {
+  return new Promise<void>(resolve => {
+    let last = '', still = 0
+    const finish = () => { editor.off('tick', look); clearTimeout(limit); resolve() }
+    const look = () => {
+      const { x, y, z } = editor.getCamera(), now = `${x},${y},${z}`
+      still = now === last ? still + 1 : 0
+      last = now
+      if (still >= 2 && editor.getCameraState() !== 'moving') finish()
+    }
+    const limit = setTimeout(finish, 2000)
+    editor.on('tick', look)
+  })
+}
+
 /** Once the view is where it was left, or a link has taken it to its page: moving before that would stop it short. */
 export async function viewSettled(editor: Editor) {
   const view = window as AppWindow
   for (let i = 0; i < 200 && !(view.__tldaCameraRestoredAt && (!view.__tldaPhoneCameraSettlingUntil || view.__tldaPhoneCameraReadyAt)); i++) await wait(50)
-  for (let i = 0; i < 40 && editor.getCameraState() === 'moving'; i++) await wait(50)
+  await atRest(editor)
 }
 
 let before: { editor: Editor; camera: { x: number; z: number }; fitted: { x: number; z: number } } | null = null

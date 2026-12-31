@@ -491,7 +491,9 @@ export function FleetAgentDirectoryRow({
               <button
                 className="fleet-agents-detail-hibernate"
                 style={{ color: row.color }}
-                onPointerDown={(e) => { e.stopPropagation(); e.preventDefault() }}
+                // Cancelled on the pointer, WebKit makes no click of a finger's tap.
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={requestHibernate}
                 disabled={hibernatePending}
                 aria-busy={hibernatePending}
