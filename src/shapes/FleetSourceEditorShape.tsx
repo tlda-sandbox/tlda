@@ -2773,15 +2773,22 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             selectionAnchor: cmViewRef.current?.state.selection.main.head ?? null,
           })
         }
+        // Write boundary: closing, reloading or hiding the page commits, as
+        // clicking out does. No blur comes first, so the last words stayed out
+        // of the paper until somebody typed in the file again.
+        const leavePage = () => {
+          persistEditorDraftNow()
+          if (sourceRoomSocketRef.current === socket && saveTriggerRef.current !== 'manual') flushWriteRef.current?.()
+        }
         const onDraftVisibility = () => {
-          if (document.visibilityState === 'hidden') persistEditorDraftNow()
+          if (document.visibilityState === 'hidden') leavePage()
         }
         document.addEventListener('visibilitychange', onDraftVisibility)
-        window.addEventListener('pagehide', persistEditorDraftNow)
+        window.addEventListener('pagehide', leavePage)
         cleanupDraftListeners = () => {
           unsubscribeRecovery()
           document.removeEventListener('visibilitychange', onDraftVisibility)
-          window.removeEventListener('pagehide', persistEditorDraftNow)
+          window.removeEventListener('pagehide', leavePage)
         }
         roomSocket = socket
         sourceRoomSocketRef.current?.close()
