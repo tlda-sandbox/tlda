@@ -565,8 +565,12 @@ export function createSourceRoomDaemon({
       if (!room.baseVerified) {
         const settled = await workingGuard(room)
         const settledValue = await workingRevisionValue(room, settled.revision)
+        const older = sameValue(roomValue(room), settledValue) || room.submission || !sameValue(disk, roomValue(room))
+          ? null : await acceptedWithText(room, currentRevision, disk)
         if (sameValue(roomValue(room), settledValue)) {
           setWorkingBase(room, settled.revision, settledValue)
+        } else if (older) {
+          setWorkingBase(room, older, disk)
         } else if (!room.hasRecord) {
           throw new Error(`${project}:${filePath}: unrecorded local text has no verified settled base; room and disk values are retained`)
         }
@@ -652,6 +656,24 @@ export function createSourceRoomDaemon({
       rooms.set(key, room)
       return room
     })
+  }
+
+  /**
+   * The accepted version this text is from, or null. A save of one file moves
+   * the checkout's branch and leaves the other files on disk as they were, so
+   * a file nobody has opened can hold an older version than the branch does.
+   */
+  async function acceptedWithText(room, revision, value) {
+    if (!revision || !value.present || !await hasCommit(room, revision)) return null
+    const options = { cwd: join(room.paths.root, 'working'), encoding: 'utf8' }
+    const blob = (await execFileAsync('git', ['hash-object', '--no-filters', room.paths.working], options)).stdout.trim()
+    const changed = (await execFileAsync('git', [
+      'log', '--full-history', '-m', '--format=%H', `--find-object=${blob}`, revision, '--', room.filePath,
+    ], options)).stdout.split('\n').filter(line => /^[0-9a-f]{40,64}$/.test(line))
+    for (const commit of new Set(changed)) {
+      if (sameValue(await workingRevisionValue(room, commit), value)) return commit
+    }
+    return null
   }
 
   /** The room's newest accepted save, when it is newer than the text it stands on. */
