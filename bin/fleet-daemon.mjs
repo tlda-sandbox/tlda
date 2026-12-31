@@ -739,6 +739,7 @@ const droppedDocumentsNotice = createDroppedDocumentsNoticeGate({
   statePath: path.join(CONFIG_DIR, `dropped-documents-notified.${ACTIVE_ENV}.json`),
   log: message => log.warn(message),
 })
+const fetchSourceViewing = (signal = null) => daemonApi('GET', '/api/fleet/viewing', null, { signal })
 
 const sourceSync = createGitSyncManager({
   bindingsFile: SOURCE_BINDINGS_FILE,
@@ -759,7 +760,7 @@ const sourceSync = createGitSyncManager({
   // Missed-watch recovery scoping: the live viewing map, read over the
   // existing authenticated daemon API, so the sweep only stats trees someone
   // is looking at instead of polling every binding.
-  fetchViewing: () => daemonApi('GET', '/api/fleet/viewing'),
+  fetchViewing: fetchSourceViewing,
   // Commit-time actor stamp, answered from the ingester's edit records: the
   // newest unconsumed record whose content this commit carries
   // (`resolveCommittedEditor`). This also selects what to consume on admission.
@@ -902,11 +903,11 @@ function reportInvalidProjectSourceOwners(ownerMap) {
   })
 }
 
-function applyProjectWorldOwnership(reason) {
+function applyProjectWorldOwnership(reason, viewing = null) {
   const projectSourceOwners = readProjectSourceEnvironmentOwners(PROJECT_WORLDS_FILE)
   reportInvalidProjectSourceOwners(projectSourceOwners)
   projects = serverProjects.filter(project => projectBelongsToEnvironment(project, ACTIVE_ENV, projectSourceOwners))
-  sourceSync.sync(projects).catch(error => log.error(`project Git sync failed (${reason}): ${error.message}`))
+  sourceSync.sync(projects, { viewing }).catch(error => log.error(`project Git sync failed (${reason}): ${error.message}`))
   log.info(`project ownership applied (${reason}): ${projects.length}/${serverProjects.length} projects in ${ACTIVE_ENV}`)
 }
 
@@ -3551,9 +3552,13 @@ async function handleServerMessage(msg) {
     })
     if (msg.connection_attempt_id && msg.connection_attempt_id !== currentAttemptId) return
     _serverReady = true
-    serverProjects = await loadLocallyBoundProjects()
+    const [metadata, viewing] = await Promise.all([
+      loadLocallyBoundProjects(),
+      fetchSourceViewing(AbortSignal.timeout(750)).catch(() => null),
+    ])
     if (shutdownStarted) return
-    applyProjectWorldOwnership('daemon-welcome')
+    serverProjects = metadata
+    applyProjectWorldOwnership('daemon-welcome', viewing)
     for (const project of msg.projects || msg.project_heads || []) {
       const name = project.name || project.project
       const revision = project.sourceRevision || project.revision || project.head || null

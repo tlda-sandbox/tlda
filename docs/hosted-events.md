@@ -135,6 +135,15 @@ cannot be combined with `claudeCloud`, `openaiCloud`, `paperAssistant` or
   `fleet:claude-ai-<24 hex>` agent and returns its `session_key`.
   A chosen name is stored as `chat-<name>`, so a chat cannot take a name that
   other mail or tasks are addressed to.
+- A chat never reads agents' recorded activity (their commands and results) or
+  students' work: Classroom hand-ins and drafts, finished views of them, and files
+  on messages that name them. Nor does it read the marks on a document that a course's
+  assignments use, since students can write there; one that no assignment names yet
+  counts as ordinary. Projects that are not listed are refused, and if the
+  server cannot tell, so is everything. This holds for every `chatLogin` binding and has
+  no setting. Messages stay readable, including anything somebody quoted in one,
+  and a file is recognised only if its message names the work: a picture of it
+  posted without that name is not.
 - Every other tool requires that `session_key`, which selects the agent, its
   inbox, its receipts and its name as sender. A missing or unknown key gets a
   tool error saying what to do, and no inbox is read.
@@ -161,6 +170,9 @@ environment) for the testing server only, edits the binding's permissions and
 limit in place, and removes the binding and token together.
 
 ### Public front door
+
+For the owner's own claude.ai chats, put [the door](claude-door.md) in front of
+this proxy instead of publishing it. It adds a sign-in and keeps the token here.
 
 claude.ai connects from Anthropic's servers over the public internet on port 443,
 so it cannot use a tailnet address. `scripts/hosted-front-door.mjs` is a small

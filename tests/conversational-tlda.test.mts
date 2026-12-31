@@ -13,7 +13,7 @@ import {
   getSimulatedAgentMove,
   isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
-  mergeDictationIntoDraft,
+  dictationBetween,
   partitionConversationalEvents,
   recordSimulatedAgentMove,
   resolveChatPresentation,
@@ -113,15 +113,16 @@ test('detectDirectMoveRequest, isHostedNonDaemonSeat, buildNewChatAgentName, and
   assert.deepEqual(SIMULATED_MOVE_STEPS.map(s => s.id), ['finishing_turn', 'moving_workspace', 'waking', 'verifying'])
 })
 
-test('deferred dictation hides partial words in memory and merges cleanly into existing editable draft', () => {
+test('deferred dictation hides partial words in memory and goes in at the cursor, spaced from what is there', () => {
   let buf = ''
   buf = applyDeferredDictationEdit(buf, 0, 0, 'We should check')
   buf = applyDeferredDictationEdit(buf, 0, 15, 'We should check the overlap bound')
   buf = applyDeferredDictationEdit(buf, buf.length, buf.length, ' when $h$ shrinks.')
   assert.equal(buf, 'We should check the overlap bound when $h$ shrinks.')
-  assert.equal(mergeDictationIntoDraft('Note:', buf), 'Note: We should check the overlap bound when $h$ shrinks.')
-  assert.equal(mergeDictationIntoDraft('', buf), 'We should check the overlap bound when $h$ shrinks.')
-  assert.equal(mergeDictationIntoDraft('Existing draft', ''), 'Existing draft')
+  assert.equal(dictationBetween('Note:', buf, ''), ' We should check the overlap bound when $h$ shrinks.')
+  assert.equal(dictationBetween('', ' the bound ', 'holds'), 'the bound ')
+  assert.equal(dictationBetween('Check ', 'the bound', '.'), 'the bound')
+  assert.equal(dictationBetween('Existing draft', '', ''), '')
 })
 
 test('resolveDefaultIndexLayout defaults phone/narrow split to Single and 11-inch iPad+ to Browse (#12620165)', () => {

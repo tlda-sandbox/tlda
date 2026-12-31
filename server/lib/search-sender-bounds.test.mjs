@@ -133,3 +133,46 @@ test('mail from a name many agents carry, to one agent, is read from what that a
   const held = read(lit('fleet:x', null, half))
   assert.ok(held.length > 0 && held.length < wanted.length && held.every(row => row.timestamp < half))
 }))
+
+test('one sender and one recipient use the quieter mailbox without changing the page or the name intervals', () => withStore(store => {
+  const send = store.db.prepare("INSERT INTO events (type, timestamp, from_id, text) VALUES ('chat', ?, ?, 'mail')")
+  const receive = store.db.prepare('INSERT INTO recipients VALUES (?, ?, ?, 0)')
+  const wanted = []
+  for (let n = 1; n <= 9; n++) {
+    const ts = new Date(Date.parse(MID) + Math.floor(n / 2) * 1000).toISOString()
+    const id = Number(send.run(ts, n === 5 ? 'fleet:b' : 'fleet:a').lastInsertRowid)
+    receive.run(id, 'fleet:x', ts)
+    receive.run(id, 'fleet:y', ts)
+    if (n !== 5) wanted.push(id)
+  }
+  const reads = []
+  const prepare = store.db.prepare.bind(store.db)
+  store.db.prepare = sql => {
+    if (sql.includes('events.id as id')) reads.push(sql)
+    return prepare(sql)
+  }
+  const page = (sender, recipient, extra = {}) => store.searchAll('', {
+    eventOnly: true, historyOnly: true, agent: [sender.v, recipient.v], limit: 3,
+    messageFilterAst: { t: 'and', l: from(sender), r: { t: 'to', x: recipient } },
+    ...extra,
+  })
+  // Only the recipient has a start date. It must not turn a newest page into
+  // an oldest one, or exclude a message sent at that date.
+  const a = lit('fleet:a'), x = lit('fleet:x', MID)
+  const newest = page(a, x)
+  assert.deepEqual(newest.map(r => r.id), wanted.slice(-3).reverse())
+  assert.deepEqual(newest[0].recipients, ['fleet:x', 'fleet:y'])
+  assert.deepEqual(page(a, x, { limit: 20 }).map(r => r.id), wanted.slice().reverse())
+  // A bounded walk takes the oldest three, preserving its ascending id order
+  // at an equal timestamp when the page is displayed newest first.
+  const oldest = [wanted[1], wanted[2], wanted[0]]
+  assert.deepEqual(page(lit('fleet:a', SINCE), lit('fleet:x')).map(r => r.id), oldest)
+  assert.deepEqual(page(a, x, { since: SINCE, before: BEFORE, type: 'chat' }).map(r => r.id), oldest)
+  assert.equal(reads.length, 4)
+  for (const sql of reads) {
+    assert.match(sql, /FROM recipients r INDEXED BY idx_recipients_agent_ts/)
+    assert.doesNotMatch(sql, /FROM events INDEXED BY idx_events_from/)
+  }
+  assert.deepEqual(page(x, a), [])
+  assert.match(reads.at(-1), /FROM events INDEXED BY idx_events_from/)
+}))
