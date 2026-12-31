@@ -660,7 +660,6 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     shadowTimeBounds, shadowActiveVersion, shadowLoading, shadowComing, shadowVisible,
     shadowColumnX, shadowLayoutError, shadowChangelog,
     diffActiveVersion, diffLoading, diffColumnX, diffYOffset, diffColumnId, diffColumnActive,
-    shadowSourceRevisions, shadowSourceRevisionsError,
     shadowHistory, shadowHistoryError, shadowTagsError, shadowStops,
     hideShadowOverlay, handleShadowScrubVersion, realignShadow,
     lanes, columns, versionColumns, selectedVersionColumnId,
@@ -1388,9 +1387,6 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           onGoToPage={goToDiffPage}
           wholeDocumentDiffProgress={wholeDocumentDiffProgress}
           changelog={shadowChangelog.commits.length > 0 ? shadowChangelog : undefined}
-          sourceRevisions={shadowSourceRevisions}
-          sourceRevisionsError={shadowSourceRevisionsError}
-          onSelectSourceRevision={handleShadowScrubVersion}
         />
       )}
       <ReaderPills
