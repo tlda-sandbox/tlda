@@ -9,13 +9,13 @@
 // so it also runs on a bare Mac or Windows machine:
 //
 //   node cli/lib/classroom-try.mjs <file or address of the ZIP> --instructor-token-file <path> [--hand-in-to <class server>]
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { deflateSync } from 'node:zlib'
 import { unzipSync, zipSync } from 'fflate'
 
@@ -155,6 +155,20 @@ export async function tryHomework({ zip: from, instructorToken, handInTo = null,
     unpack(zip, second)
     const moved = path.join(second, path.relative(first, file))
     inPlace(moved, 'moved to another folder')
+
+    // Pressing a chunk's Run button is not Preview: R is wherever the editor
+    // started it, and nothing from an included file has run.
+    const rscript = env.QUARTO_R || process.env.QUARTO_R ? path.join(env.QUARTO_R || process.env.QUARTO_R, 'Rscript') : 'Rscript'
+    const inConsole = (cwd, where) => {
+      const ran = spawnSync(rscript, [fileURLToPath(new URL('./classroom-try-console.R', import.meta.url)), moved], { cwd, env: { ...process.env, ...env }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+      const lines = `${ran.stdout || ''}`.split(/\r?\n/), stopped = lines.filter(line => line.startsWith('STOPPED ')).map(line => line.slice(8))
+      if (!lines.some(line => line.startsWith('RAN '))) stopped.push((ran.stderr || ran.error?.message || 'R stopped.').trim().slice(-600))
+      const what = `Every chunk runs with its own Run button, ${where}`
+      if (stopped.length) fail(what, [...stopped.slice(0, 3), ...(stopped.length > 3 ? [`and ${stopped.length - 3} more after that`] : [])])
+      else pass(what)
+    }
+    inConsole(path.dirname(moved), 'with the homework’s folder open')
+    inConsole(home, 'with only its file open, and R in another folder')
 
     const source = fs.readFileSync(moved, 'utf8')
     const boxes = answerBoxes(source)

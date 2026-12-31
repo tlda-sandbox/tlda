@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['claude/admiring-planck-4l24rz']
-    paths: ['extensions/tlda-classroom-positron/**', 'tests/classroom-fresh-machine/**', '.github/workflows/classroom-fresh-machine.yml']
+    paths: ['extensions/tlda-classroom-positron/**', 'tests/classroom-fresh-machine/**', 'cli/lib/classroom-try*', '.github/workflows/classroom-fresh-machine.yml']
 
 permissions:
   contents: read
@@ -96,10 +96,13 @@ jobs:
         if: ${{ !cancelled() }}
       - name: R packages
         if: ${{ !cancelled() }}
-        run: Rscript -e 'install.packages(c("knitr", "rmarkdown"), repos = "https://cloud.r-project.org")'
+        run: Rscript -e 'install.packages(c("knitr", "rmarkdown", "rstudioapi"), repos = "https://cloud.r-project.org")'
       - name: Editor, Quarto and R, homework with R
         if: ${{ !cancelled() }}
         run: node tests/classroom-fresh-machine/hand-in.mjs "$APP" tests/classroom-fresh-machine/homework-with-r/homework-with-r.qmd "$RUNNER_TEMP/evidence"
+      - name: Try a homework's ZIP as a student meets it
+        if: ${{ !cancelled() }}
+        run: node tests/classroom-fresh-machine/try-a-homework.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

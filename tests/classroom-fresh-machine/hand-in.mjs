@@ -14,10 +14,15 @@ const API = 'http://127.0.0.1:7001/api/classroom', COURSE = 'gardening'
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const post = async (route, body, headers = {}) => (await fetch(API + route, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })).json()
 
-await post('/courses', { id: COURSE, title: 'Gardening', preferredName: 'Fern', instructorDisplayName: 'Fern', instructorUniversityLogin: 'fern' }, { authorization: 'Bearer made-up-operator' })
+const { token: instructor } = await post('/courses', { id: COURSE, title: 'Gardening', preferredName: 'Fern', instructorDisplayName: 'Fern', instructorUniversityLogin: 'fern' }, { authorization: 'Bearer made-up-operator' })
 const name = `${path.basename(app).replace(/\W/g, '')}-${path.basename(sourceQmd, '.qmd')}-${Date.now().toString(36)}`.toLowerCase()
 const { enrollmentToken } = await post(`/courses/${COURSE}/register`, { preferredName: 'Bea', universityLogin: name })
-const assignment = fs.readFileSync(sourceQmd, 'utf8').match(/tlda-classroom-assignment: "([^"]+)"/)[1]
+const homeworkIn = qmd => fs.readFileSync(qmd, 'utf8').match(/tlda-classroom-assignment: "([^"]+)"/)[1]
+const assignment = homeworkIn(sourceQmd)
+// The first run opens the class, and gives both homeworks their places in it.
+for (const id of instructor ? ['homework-plain', 'homework-with-r'].map(folder => homeworkIn(path.join(import.meta.dirname, folder, `${folder}.qmd`))) : []) {
+  await post(`/courses/${COURSE}/assignments`, { id, title: id, dueAt: '2027-01-21T23:59:00-05:00' }, { 'x-tlda-student-token': instructor })
+}
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hand-in-'))
 const folder = path.join(home, path.basename(path.dirname(sourceQmd)))
