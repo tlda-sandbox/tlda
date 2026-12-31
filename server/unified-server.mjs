@@ -3402,6 +3402,15 @@ async function wakeCloudMachineAgent(agent) {
   return { ok: true, agent: label, agent_id: agent.id, ...result }
 }
 
+// Who is asking a daemon to start or move an agent, for it to work out what they may grant.
+const spawnRequester = caller => ({
+  id: caller.id,
+  name: caller.friendly_name || caller.name || undefined,
+  human: !!caller.human,
+  permissionGrant: caller.metadata?.permissionGrant || undefined,
+  daemonId: caller.route_daemon_key || undefined,
+})
+
 async function performSpawnRelay(caller, msg) {
   if (!caller?.id) throw new Error('mint caller identity is required')
   const {
@@ -3658,13 +3667,7 @@ async function performSpawnRelay(caller, msg) {
     ...(force ? { force: true } : {}),
     // The Claude account the person chose; the daemon refuses an undeclared one.
     ...(claudeCenter ? { claudeCenter } : {}),
-    requester: {
-      id: caller.id,
-      name: caller.friendly_name || caller.name || undefined,
-      human: !!caller.human,
-      permissionGrant: caller.metadata?.permissionGrant || undefined,
-      daemonId: caller.route_daemon_key || undefined,
-    },
+    requester: spawnRequester(caller),
     // Whose agent this is (server/lib/mint-person.mjs); the daemon bills a new
     // Claude agent to that person's account when one is configured.
     for: forPerson,
@@ -12883,6 +12886,54 @@ async function dispatchFleetWsMessage(ws, msg) {
         broadcastState,
       })
       reply(moved)
+    } catch (e) { error(e.message) }
+    return
+  }
+
+  // ---- agent-move-options / move-agent-project ----
+  // Moving an agent to another project on its own machine. The machine does the
+  // move and says how it went; while the agent is busy it answers `held`, with
+  // nothing changed, and the page asks again.
+  if (type === 'agent-move-options' || type === 'move-agent-project') {
+    const asking = type === 'agent-move-options'
+    const agent = await fleetStore.findAgent(msg.agent)
+    if (!agent) { error('agent not found'); return }
+    const { seat, error: seatError } = await agentRouteOrError(agent)
+    const online = seat && !agent.human && daemonConnections.get(seat.daemon_key)?.readyState === 1
+    try {
+      if (asking) {
+        const options = online ? await sendDaemonDurable(seat.daemon_key, 'agent-move-options', { fleet_id: agent.id }).catch(rpcErr => {
+          if (/^unknown op:/i.test(String(rpcErr?.message || ''))) return null
+          throw rpcErr
+        }) : null
+        const projects = []
+        for (const name of options?.projects || []) {
+          const record = await readProject(name)
+          if (record && !record.archived) projects.push({ name, title: record.title || name })
+        }
+        reply({ ok: true, agent: agent.id, ...(options || {}), projects })
+        return
+      }
+      const caller = await fleetStore.getAgent?.(ws._tldaHumanId || ws._tldaAgentId)
+      if (!caller?.human) { error('only a person can move an agent'); return }
+      if (!online) { error(agent.human ? 'a person cannot be moved' : seatError || `No fleet-daemon connected for ${seat.daemon_key}`); return }
+      const result = await sendDaemonDurable(seat.daemon_key, 'move-agent-project', {
+        fleet_id: agent.id, project: msg.project, requester: spawnRequester(caller),
+      }, launchRpcOptions())
+      if (result?.ok && !result.held) {
+        const others = (agent.labels || []).filter(label => String(label).startsWith(PROJECT_LABEL_PREFIX))
+        if (others.length) await fleetStore.mutateAgentLabels(agent.id, 'remove', others, { actorId: caller.id })
+        await fleetStore.mutateAgentLabels(agent.id, 'add', `${PROJECT_LABEL_PREFIX}${msg.project}`, { actorId: caller.id })
+        await fleetStore.insertEventRecord({
+          type: 'lifecycle', timestamp: new Date().toISOString(), from: agent.id, to: agent.id,
+          text: `Moved to ${msg.project}`, unread: false, metadata: { requested_by: caller.id },
+        }, { notify: false })
+        const told = await publishAgentNotification(agent,
+          `${caller.friendly_name || caller.name || caller.id} moved you to the project ${msg.project}. You now work in ${result.to}. You were in ${result.from}, and anything you left there is still there.`, null, {})
+        if (!told.ok) result.untold = told.error || told.reason
+        broadcastState(agent.id)
+      }
+      reply({ agent: agent.friendly_name || agent.id, ...result })
     } catch (e) { error(e.message) }
     return
   }
