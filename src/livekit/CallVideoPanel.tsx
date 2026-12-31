@@ -39,7 +39,8 @@ export function CallVideoPanel({ editor }: { editor: Editor }) {
         })
       }
       if (video && deleted) batch.closed = true
-      else if (video) setVideoPlace({ closed: false })
+      // One its owner put here stays here, wherever the last one was.
+      else if (video) setVideoPlace(byItself(shape) ? { closed: false } : { closed: false, place: null })
       else batch.others = true
     }
     const stop = [

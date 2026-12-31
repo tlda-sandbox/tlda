@@ -294,6 +294,8 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
       const item = await page.getByRole('dialog', { name: 'Shapes' }).getByRole('button', { name: 'Video' }).boundingBox()
       await page.mouse.move(item.x + 20, item.y + 8); await page.mouse.down(); await page.mouse.move(item.x + 200, item.y + 60, { steps: 5 }); await page.mouse.move(700, 400, { steps: 5 }); await page.mouse.up()
       await sees(robin, 'You+wren')
+      await sleep(1500); const put = await panel.boundingBox()
+      if (Math.hypot(put.x + put.width / 2 - 700, put.y + put.height / 2 - 400) > 40) problems.push(`Video was dropped at 700 400, and is centred at ${Math.round(put.x + put.width / 2)} ${Math.round(put.y + put.height / 2)}`)
       await button('fleet-close-btn'); await sees(robin, '')
       await robin.contents(/^Turn camera off/); await robin.contents(/^Turn camera on/); await sees(robin, 'You+wren'); await shine('after closing the video and getting it back')
     }
