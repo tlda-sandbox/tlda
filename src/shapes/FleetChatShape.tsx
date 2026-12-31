@@ -4031,7 +4031,7 @@ function FleetChatInner({
       const lowerLabel = rawLabel.toLowerCase()
       const label = lowerLabel === '_reasoning' ? 'thinking'
         : lowerLabel === '_text' ? 'note'
-        : lowerLabel === 'delegate' ? 'task'
+        : (lowerLabel === 'delegate' || lowerLabel === 'task_done') ? 'task'
         : (lowerLabel === 'bash' || lowerLabel === 'shell' || lowerLabel === 'run_command') ? 'command'
         : (lowerLabel === 'read' || lowerLabel === 'read_file') ? 'read'
         : (lowerLabel === 'edit' || lowerLabel === 'edit_file' || lowerLabel === 'write' || lowerLabel === 'write_file') ? 'edit'
@@ -7294,11 +7294,21 @@ function FleetChatInner({
   }, [])
 
   // --- Conversational actions: New Chat, Switch Presentation ---
+  // Proactively resolve any raw `fleet:<id>` target or unread sender that is
+  // not in the current paged roster so placeholders and the picker show real
+  // agent names instead of hex IDs like "b0fe2483" (#12671117).
+  useEffect(() => {
+    if (!isConversational) return
+    const missing: string[] = []
+    if (primaryAgentId && !primaryAgent) missing.push(primaryAgentId)
+    if (primaryTargetRaw && primaryTargetRaw.startsWith('fleet:') && !primaryAgent) missing.push(primaryTargetRaw)
+    if (missing.length > 0) ensureFleetAgentsHeld(missing)
+  }, [isConversational, primaryAgentId, primaryTargetRaw, primaryAgent])
+
   const primaryAgentLabel = (
-    primaryAgent?.friendly_name
-    || primaryAgent?.name
-    || composerAgentLabel
-    || (primaryTargetRaw ? formatReadableAgentTitle(primaryTargetRaw, primaryAgentId) : '')
+    formatReadableAgentTitle(primaryAgent?.friendly_name || primaryAgent?.name)
+    || formatReadableAgentTitle(composerAgentLabel, primaryAgentId)
+    || formatReadableAgentTitle(primaryTargetRaw, primaryAgentId)
   ).trim()
 
   // Unread senders for David in OTHER threads (excludes currently open thread

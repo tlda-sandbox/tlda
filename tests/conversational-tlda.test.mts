@@ -99,10 +99,11 @@ test('classifyConversationalEvent keeps only human<->agent conversation plus inp
     { id: 14, type: 'kill-session', from: 'fleet:agent1', recipients: ['fleet:agent1'] },
     { id: 15, type: 'report', from: 'fleet:agent1', to: 'fleet:human', text: 'Completed the variance proof: the dual objective stays bounded under the quadratic penalty.' },
     { id: 16, type: 'report', from: 'fleet:agent1', to: 'fleet:peer2', text: 'Handing off the updated table rows to peer2 for formatting.' },
+    { id: 17, type: 'task_done', from: 'fleet:agent1', to: 'fleet:human', text: 'Own immediate-feedback bandit inference in the hard regime, continuously on Mini' },
   ]
   const { primary, details, unrelatedCount } = partitionConversationalEvents(events, active, 'fleet:human')
   assert.deepEqual(primary.map(e => e.id), [1, 5, 7, 13, 14, 15])
-  assert.deepEqual(details.map(e => e.id), [2, 3, 6, 10, 11])
+  assert.deepEqual(details.map(e => e.id), [2, 3, 6, 10, 11, 17])
   assert.equal(unrelatedCount, 5) // 4 (other agent), 8 & 9 (ambient peer chatter), 12 (build_result not targeting active agent), 16 (peer-addressed report)
   assert.equal(classifyConversationalEvent({ type: 'terminal_attention', from: 'fleet:agent1' }, active, 'fleet:human'), 'primary')
   assert.equal(resolveConversationalSurfaceBg(null, false), '#ffffff')
@@ -201,7 +202,10 @@ test('resolveDefaultIndexLayout defaults phone/narrow split to Single and 11-inc
   assert.equal(resolveDefaultIndexLayout(1440), 'browse')
 
   assert.equal(formatReadableAgentTitle('gardener', 'fleet:0c4ec4e1'), 'gardener')
-  assert.equal(formatReadableAgentTitle('', 'fleet:0c4ec4e1'), '0c4ec4e1')
+  assert.equal(formatReadableAgentTitle('fleet:gardener'), 'gardener')
+  assert.equal(formatReadableAgentTitle('', 'fleet:0c4ec4e1'), '')
+  assert.equal(formatReadableAgentTitle('b0fe2483', 'fleet:b0fe2483'), '')
+  assert.equal(formatReadableAgentTitle('fleet:b0fe2483', 'fleet:b0fe2483'), '')
 })
 
 test('shouldSuppressTransientMintImpossibleFilter hides only transient fresh-mint lag while preserving real errors', () => {

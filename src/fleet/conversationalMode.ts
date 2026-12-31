@@ -363,19 +363,20 @@ export function classifyConversationalEvent(
   if (eventIsInputRequest(event, meta)) return 'primary'
   if (eventIsBlockingFailure(event, meta)) return 'primary'
 
-  // Task delegation is bookkeeping; keep it under Details.
-  if (type === 'delegate' || evType === 'delegate') {
+  // Task delegations and task completions carry task titles/bookkeeping rather
+  // than agent prose — keep them folded under Details so a finished task's
+  // title never renders as if the agent had spoken it (#12671117).
+  if (
+    type === 'delegate' || evType === 'delegate'
+    || type === 'task_done' || evType === 'task_done'
+  ) {
     return 'detail'
   }
 
-  // Reports and task completions: when an agent's actual answer to the human
-  // arrives as a report/task_done with substantive prose, keep it in the main
-  // conversation as plain prose. Fold bookkeeping receipts or peer-addressed
-  // reports into Details (or unrelated when between other agents).
-  if (
-    type === 'report' || evType === 'report'
-    || type === 'task_done' || evType === 'task_done'
-  ) {
+  // Reports: when an agent's actual answer to the human arrives as a report
+  // with substantive prose, keep it in the main conversation as plain prose.
+  // Fold short receipts or peer-addressed reports into Details (or unrelated).
+  if (type === 'report' || evType === 'report') {
     const hasExplicitTargets = targets.length > 0
     const addressedToHuman = !humanId
       ? true
@@ -756,12 +757,23 @@ export function resolveDefaultIndexLayout(viewportWidth: number): Conversational
  * introducing a new conversation object or exposing raw `fleet:` hash prefixes
  * when a readable name exists.
  */
+const OPAQUE_FLEET_HEX_ID_RE = /^(?:fleet:)?[0-9a-f]{8,}$/i
+
+export function isOpaqueFleetHexId(value: string | null | undefined): boolean {
+  const s = String(value || '').trim()
+  return Boolean(s && OPAQUE_FLEET_HEX_ID_RE.test(s))
+}
+
 export function formatReadableAgentTitle(name: string | null | undefined, id?: string | null): string {
   const raw = String(name || '').trim()
-  if (raw && !raw.startsWith('fleet:')) return raw
-  const fallback = String(id || raw || '').trim()
-  if (fallback.startsWith('fleet:')) return fallback.slice('fleet:'.length)
-  return fallback || 'Conversation'
+  if (raw && !isOpaqueFleetHexId(raw)) {
+    return raw.startsWith('fleet:') ? raw.slice('fleet:'.length) : raw
+  }
+  const fallback = String(id || '').trim()
+  if (fallback && !isOpaqueFleetHexId(fallback)) {
+    return fallback.startsWith('fleet:') ? fallback.slice('fleet:'.length) : fallback
+  }
+  return ''
 }
 
 export const FRESH_MINT_GRACE_MS = 15_000
