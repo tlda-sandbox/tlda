@@ -132,7 +132,7 @@ import { chatFilterAgentRows, fleetAgentExactName, fleetAgentListed, formatFleet
 import { clickColumn, normalizeAgentsView, type AgentPanelView } from './fleet-agent-panel-order'
 import { choiceTaskChips } from './fleet-task-inbox.mjs'
 import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetConnection, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, findFleetAgents, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
-import { resolveRecentConversationAgents, type RecentConversationAgent } from '../initialChatAgent'
+import { resolveRecentConversationAgents, type ContactRow, type RecentConversationAgent } from '../initialChatAgent'
 import { rankSearchResults } from '../fleet/search-query'
 import { semanticSearchRequest, threadSearchRequests } from '../fleet/thread-search-request.mjs'
 // @ts-ignore — vanilla JS module
@@ -7333,13 +7333,16 @@ function FleetChatInner({
       setConvAddMenuOpen(false)
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setConvAddMenuOpen(false)
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      setConvAddMenuOpen(false)
     }
     document.addEventListener('pointerdown', onPointerDown, true)
-    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true)
-      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keydown', onKeyDown, true)
     }
   }, [convAddMenuOpen])
 
@@ -7354,11 +7357,12 @@ function FleetChatInner({
     return () => { convMountedRef.current = false }
   }, [])
   const convRecentReqRef = useRef(0)
+  const convContactsRef = useRef<ContactRow[]>([])
   const refreshConvRecentAgents = useCallback(() => {
     const me = railIdentity.id || getHumanId()
     if (!isConversational || !me || !fleetConnected) return
     const reqId = ++convRecentReqRef.current
-    void resolveRecentConversationAgents(me, 30)
+    void resolveRecentConversationAgents(me, 30, convContactsRef.current)
       .then(list => {
         if (convRecentReqRef.current !== reqId) return
         setConvRecentAgents(list)
@@ -7378,6 +7382,24 @@ function FleetChatInner({
     if (!isConversational || !fleetConnected) return
     refreshConvRecentAgents()
   }, [isConversational, fleetConnected, railIdentity.id, refreshConvRecentAgents])
+
+  // Everybody else from the last month. The server takes a second or two over
+  // this and does nothing else meanwhile, so it waits until the chat is up.
+  const convChatShown = chatMessages.length > 0
+  const convContactsAskedRef = useRef(false)
+  useEffect(() => {
+    if (!isConversational || !fleetConnected || !convChatShown || convContactsAskedRef.current) return
+    const timer = setTimeout(() => {
+      convContactsAskedRef.current = true
+      fleetEphemeral('agent-contacts', {})
+        .then((reply: { contacts?: ContactRow[] }) => {
+          convContactsRef.current = reply?.contacts || []
+          if (convMountedRef.current) refreshConvRecentAgents()
+        })
+        .catch(() => { convContactsAskedRef.current = false })
+    }, 1500)
+    return () => clearTimeout(timer)
+  }, [isConversational, fleetConnected, convChatShown, refreshConvRecentAgents])
 
   // Look up unread senders (and active thread target) via store-agents-by-ids
   // the same way recents do so the picker shows real names rather than raw IDs

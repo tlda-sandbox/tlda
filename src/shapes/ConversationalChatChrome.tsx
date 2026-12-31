@@ -96,17 +96,19 @@ export function ConversationalHeader({
       setFrozenPickerSnapshot(null)
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setMenuOpen(false)
-        setPickerOpen(false)
-        setFrozenPickerSnapshot(null)
-      }
+      if (e.key !== 'Escape' || e.isComposing) return
+      // Otherwise the chat takes it, and interrupts the agent.
+      e.preventDefault()
+      e.stopPropagation()
+      setMenuOpen(false)
+      setPickerOpen(false)
+      setFrozenPickerSnapshot(null)
     }
     document.addEventListener('pointerdown', onPointerDown, true)
-    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true)
-      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keydown', onKeyDown, true)
     }
   }, [menuOpen, pickerOpen])
 
@@ -232,6 +234,9 @@ export function ConversationalHeader({
             <div className="conv-agent-list">
               {!finding && displayedOptions.length === 0 && !optionsLoading && (
                 <div className="conv-popover-empty">No conversations yet.</div>
+              )}
+              {finding && !findSettled && shownOptions.length === 0 && (
+                <div className="conv-popover-empty">Looking…</div>
               )}
               {finding && findSettled && !found?.agents && (
                 <div className="conv-popover-empty">Couldn’t search just now.</div>

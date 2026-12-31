@@ -16,7 +16,8 @@ const RECENT = 20
 
 type ChatRow = { from?: unknown; recipients?: unknown }
 type Sources = { search: typeof searchFleet; describe: (ids: string[]) => Promise<Array<{ id: string }>> }
-type RecentSources = Sources & { contacts: () => Promise<Array<{ agentId?: string }>> }
+/** Somebody who has written to this person, from `agent-contacts`, newest first. */
+export type ContactRow = { agentId?: string }
 
 /** Everyone in a chat but the viewer: who wrote it, then who it was to. */
 function others(row: ChatRow, me: string): string[] {
@@ -69,27 +70,24 @@ export interface RecentConversationAgent {
  *
  * The newest messages come first, because they include agents who haven't
  * answered yet. On a busy day those can all be from the same few agents, so
- * everybody else who has written in the last month follows, newest first.
+ * everybody else who has written in the last month (`contacts`) follows.
  */
 export async function resolveRecentConversationAgents(
   me: string,
   limit = 40,
-  { search, describe, contacts }: RecentSources = {
+  contacts: ContactRow[] = [],
+  { search, describe }: Sources = {
     search: searchFleet,
     describe: ids => fleetEphemeral('store-agents-by-ids', { ids }),
-    contacts: async () => (await fleetEphemeral('agent-contacts', {}))?.contacts || [],
   },
 ): Promise<RecentConversationAgent[]> {
   if (!me) return []
-  const [mine, wroteToMe]: [ChatRow[], Array<{ agentId?: string }>] = await Promise.all([
-    search('', Math.max(limit * 3, 60), {
-      ...INITIAL_CHAT_QUERY,
-      me,
-      agent: me,
-      filterExpression: NOT_A_NOTICE,
-    }),
-    contacts(),
-  ])
+  const mine: ChatRow[] = await search('', Math.max(limit * 3, 60), {
+    ...INITIAL_CHAT_QUERY,
+    me,
+    agent: me,
+    filterExpression: NOT_A_NOTICE,
+  })
   const orderedIds: string[] = []
   const seen = new Set<string>()
   for (const row of mine) {
@@ -102,7 +100,7 @@ export async function resolveRecentConversationAgents(
     }
     if (orderedIds.length >= limit) break
   }
-  for (const { agentId } of wroteToMe) {
+  for (const { agentId } of contacts) {
     if (orderedIds.length >= limit) break
     if (!agentId || agentId === me || agentId === 'fleet:tlda' || seen.has(agentId)) continue
     seen.add(agentId)

@@ -1301,13 +1301,17 @@ function DocumentPicker({
       setSettingsOpen(false)
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSettingsOpen(false)
+      if (e.key !== 'Escape' || e.isComposing) return
+      // Otherwise the chat takes it, and interrupts the agent.
+      e.preventDefault()
+      e.stopPropagation()
+      setSettingsOpen(false)
     }
     document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true)
-      document.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keydown', onKeyDown, true)
     }
   }, [settingsOpen])
   const [archived, setArchived] = useState<ArchivedProject[]>([])
