@@ -3205,7 +3205,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   const reportedActivityIdsRef = useRef<Set<string>>(new Set())
   // Replacing a row's HTML must not briefly empty an unchanged nested card.
   // The list measures that transient height and moves the reader mid-fold.
-  type CardMount = { body: HTMLElement; root: ReturnType<typeof createRoot>; descriptor: any }
+  type CardMount = { body: HTMLElement; root: ReturnType<typeof createRoot>; descriptor: any; sentHtml: string }
   const cardMounts = useRef<Map<string, CardMount[]>>(new Map())
   useLayoutEffect(() => () => {
     for (const mounts of cardMounts.current.values()) {
@@ -3305,7 +3305,9 @@ export const ChatMessageRow = memo(function ChatMessageRow({
       // Identical operations in separate slots still own separate React roots.
       const retained = previousCards.get(identity)?.shift()
       const body = retained?.body ?? slot
-      const sentHtml = descriptor.kind === 'task' ? slot.innerHTML : ''
+      // The text the row was drawn with. A slot already mounted holds the view
+      // drawn over that text, so it is read once and kept.
+      const sentHtml = retained && body === slot ? retained.sentHtml : slot.innerHTML
       if (body !== slot) {
         body.dataset.semanticOperation = rawOp
         if (slot.dataset.semanticKey) body.dataset.semanticKey = slot.dataset.semanticKey
@@ -3316,7 +3318,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
       }
       const root = retained?.root ?? createRoot(body)
       const mounts = nextCards.get(identity) ?? []
-      mounts.push({ body, root, descriptor })
+      mounts.push({ body, root, descriptor, sentHtml })
       nextCards.set(identity, mounts)
       // createRoot mounts a React tree with no ancestors of its own, so it does
       // not inherit context from the surrounding app -- EditorContext included.

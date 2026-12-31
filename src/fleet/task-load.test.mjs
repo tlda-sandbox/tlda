@@ -17,6 +17,7 @@ test('tasks load behind the page', async t => {
   globalThis.addEventListener ??= () => {}
   globalThis.removeEventListener ??= () => {}
   globalThis.document ??= { visibilityState: 'visible', addEventListener() {}, removeEventListener() {}, hasFocus: () => true }
+  globalThis.__TLDA_CONFIG__ = { name: 'test', database: { http: 'https://example.test', ws: 'wss://example.test' }, store: { http: 'https://example.test', ws: 'wss://example.test' } }
   let socket
   const sent = []
   const previous = globalThis.WebSocket

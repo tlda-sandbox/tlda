@@ -53,8 +53,8 @@ test('the full message and criteria hide behind the expand toggle by default', (
   assert.match(more, /no placeholder sections/)
 })
 
-test('a delegate card with no message and no criteria has no toggle and no body', () => {
-  const html = renderChatLine(delegate({ _message: '', _criteria: [] }), ctx)
+test('a delegate card with no message, no criteria and no task to read has no toggle and no body', () => {
+  const html = renderChatLine(delegate({ _taskId: '', _message: '', _criteria: [] }), ctx)
   assert.doesNotMatch(html, /lc-expand-btn/)
   assert.doesNotMatch(html, /lc-more/)
   assert.match(html, /Review the q3 outline/)
@@ -116,7 +116,7 @@ test('a delegate card with a body carries the edge-collapse mount shell', () => 
 })
 
 test('a delegate card with no body has no mount shell and no collapsible class', () => {
-  const html = renderChatLine(delegate({ _message: '', _criteria: [] }), ctx)
+  const html = renderChatLine(delegate({ _taskId: '', _message: '', _criteria: [] }), ctx)
   assert.doesNotMatch(html, /lc-collapse-shell/)
   assert.doesNotMatch(html, /lc-collapsible/)
 })
