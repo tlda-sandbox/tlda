@@ -195,17 +195,24 @@ async function readProjectTextFile({ project, relPath, readAcceptedFile, readDis
 }
 
 const RECENT_CAPTURES_MAX = 200
-const recentCapturesByKey = new Map()
+const capturesByKey = new Map()
 
-function rememberCaptureByKey(cacheKey, result) {
-  if (!cacheKey) return
-  if (recentCapturesByKey.has(cacheKey)) recentCapturesByKey.delete(cacheKey)
-  recentCapturesByKey.set(cacheKey, result)
-  while (recentCapturesByKey.size > RECENT_CAPTURES_MAX) {
-    const oldest = recentCapturesByKey.keys().next().value
-    if (oldest === undefined) break
-    recentCapturesByKey.delete(oldest)
-  }
+/**
+ * One capture for each key, however often it is asked for. The promise is kept
+ * from the start, because a browser that gave up waiting asks again while the
+ * first is still being saved.
+ */
+export function saveProjectLibraryCapture(options) {
+  const { project, idempotencyKey } = options
+  const key = typeof idempotencyKey === 'string' && idempotencyKey.trim()
+    ? `${project}\0${idempotencyKey.trim().slice(0, 128)}` : ''
+  if (!key) return captureToLibrary(options)
+  if (capturesByKey.has(key)) return capturesByKey.get(key)
+  const saving = captureToLibrary(options)
+  capturesByKey.set(key, saving)
+  saving.catch(() => capturesByKey.delete(key))
+  if (capturesByKey.size > RECENT_CAPTURES_MAX) capturesByKey.delete(capturesByKey.keys().next().value)
+  return saving
 }
 
 /**
@@ -213,7 +220,7 @@ function rememberCaptureByKey(cacheKey, result) {
  * document/PDF page with overlaid ink) into an immutable versioned Library
  * entry in `project`.
  */
-export async function saveProjectLibraryCapture({
+async function captureToLibrary({
   project,
   title = '',
   libraryFile = '',
@@ -229,7 +236,6 @@ export async function saveProjectLibraryCapture({
   padding = 8,
   records: explicitRecords = null,
   editedBy = null,
-  idempotencyKey = '',
   readProject,
   listSourceFiles,
   getHeadRevision,
@@ -240,13 +246,6 @@ export async function saveProjectLibraryCapture({
   getSourceDir,
   submitFiles,
 }) {
-  const cleanIdempotencyKey = typeof idempotencyKey === 'string' && idempotencyKey.trim()
-    ? `${project}\0${idempotencyKey.trim().slice(0, 128)}`
-    : ''
-  if (cleanIdempotencyKey && recentCapturesByKey.has(cleanIdempotencyKey)) {
-    return recentCapturesByKey.get(cleanIdempotencyKey)
-  }
-
   const projectRecord = await readProject(project)
   if (!projectRecord) {
     throw Object.assign(new Error(`Project "${project}" not found.`), { status: 404 })
@@ -457,9 +456,7 @@ export async function saveProjectLibraryCapture({
     }
   }
 
-  const result = await attemptCommit(0)
-  rememberCaptureByKey(cleanIdempotencyKey, result)
-  return result
+  return attemptCommit(0)
 }
 
 async function writeFilesToLocalSourceDir(sourceDir, files) {

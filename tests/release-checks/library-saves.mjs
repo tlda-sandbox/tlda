@@ -68,9 +68,9 @@ async function savingRecoversFromDroppedConnection({ browser, origin, project, s
         await page.waitForFunction(() => {
           const b = document.querySelector('.tlda-lib-cap-btn--primary')
           return b && !b.disabled && !b.textContent?.includes('Saving')
-        }, { timeout: 30_000 })
+        }, { timeout: 75_000 })
       } catch {
-        problems.push('button stayed stuck on Saving… for 30s when the connection stalled')
+        problems.push('button stayed stuck on Saving… for 75s when the connection stalled')
       }
       const toast = await page.locator('.tlda-lib-cap-toast-text').textContent().catch(() => '')
       if (!/not saved/i.test(toast || '')) {

@@ -321,7 +321,8 @@ export interface CanvasCaptureSaveOptions {
   libraryFile?: string
 }
 
-const LIBRARY_CAPTURE_ATTEMPT_TIMEOUT_MS = 12_000
+// A save on the live server has taken 14 seconds.
+const LIBRARY_CAPTURE_ATTEMPT_TIMEOUT_MS = 30_000
 const LIBRARY_CAPTURE_MAX_ATTEMPTS = 2
 
 function createCaptureIdempotencyKey(): string {
@@ -398,7 +399,11 @@ export async function saveCanvasCaptureToLibrary(
         body,
         signal: controller.signal,
       })
-      const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` })) as Record<string, unknown>
+      const data = await res.json().catch(() => {
+        // The answer broke off halfway, so ask again: the same key gives the same capture.
+        if (res.ok) throw new TypeError('the answer broke off')
+        return { ok: false, error: `HTTP ${res.status}` }
+      }) as Record<string, unknown>
       if (!res.ok || !data?.ok) {
         const msg = String(data?.error || `Library capture failed (HTTP ${res.status})`)
         if (res.status >= 500 && attempt < LIBRARY_CAPTURE_MAX_ATTEMPTS) {
