@@ -219,9 +219,10 @@ async function ribbonRequest(project, path, body) {
 async function ribbonVersion(project, version) {
   if (version == null || /^[0-9a-f]{7,40}$/i.test(version)) return version ?? undefined;
   const { tags = [] } = await serverFetch(`/api/projects/${encodeURIComponent(project)}/history/checkout-tags`);
-  const hash = tags.find(tag => tag.name === version)?.hash;
+  const { hash, commit } = tags.find(tag => tag.name === version) ?? {};
   if (!hash) throw new Error(`${project} has no version called ${version}. Name it by its commit, or by a Git tag of its checkout whose text the paper has had.`);
-  return hash;
+  // What was tagged, where the server has it: the build with its text can have other pictures.
+  return commit && commit !== hash ? [commit, hash] : hash;
 }
 
 const RIBBON_TEXT_BYTES = 20_000;

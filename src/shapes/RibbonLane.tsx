@@ -15,6 +15,9 @@ import {
   ribbonStripesWidth,
 } from './ribbon-geometry'
 
+/** The day a named version is from; its name says the rest. */
+const dayOf = (at: number) => new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(new Date(at).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) })
+
 export function RibbonLane({ document }: { document: SvgDocument }) {
   const editor = useEditor()
   const mode = useProvenanceMode()
@@ -82,7 +85,7 @@ export function RibbonLane({ document }: { document: SvgDocument }) {
     setPointed(band?.mark ? { x: e.clientX, y: e.clientY, band } : null)
     if (band?.mark && !asked.current) {
       asked.current = true
-      fetchCheckoutTags(document.name).then(tags => setNames(Object.fromEntries(tags.filter(tag => tag.hash).map(tag => [tag.hash, tag.name]))), () => setNames({}))
+      fetchCheckoutTags(document.name).then(tags => setNames(Object.fromEntries(tags.flatMap(tag => [tag.hash, tag.commit].filter(Boolean).map(hash => [hash, tag.name])))), () => setNames({}))
     }
     if (isOverUnderstandingLine(e.clientY)) {
       setTooltipY(null)
@@ -99,7 +102,8 @@ export function RibbonLane({ document }: { document: SvgDocument }) {
   const showTooltip = tooltipY !== null && targetStatus && targetStatus !== 'unchecked'
   const hitWidth = Math.max(ribbonHitWidthScreen(style.width), style.width + stripes)
   const mark = !isDrawingTool && (mode === 'off' || mode === 'hover') ? pointed?.band.mark : undefined
-  const version = mark && (names?.[mark.approvedAtCommit] ?? (pointed!.band.versionAt ? timeShort(pointed!.band.versionAt) : undefined))
+  const at = pointed?.band.versionAt, name = mark && names?.[mark.approvedAtCommit]
+  const version = mark && (name ? [name, at && dayOf(at)].filter(Boolean).join(', ') : at ? timeShort(at) : undefined)
 
   return (
     <>

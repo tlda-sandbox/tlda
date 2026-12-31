@@ -79,12 +79,12 @@ async function rows(job) {
   return { version: paper.commit, rows, missing, sentences, marks: marks.map(({ id }) => id), others: theirs, versions: await versionTimes(job.at, [...known.keys()]) }
 }
 
-/** When each version was made. */
+/** When each version was written: a commit that was copied since keeps that date. */
 async function versionTimes(at, commits) {
   const versions = {}, wanted = new Map()
   for (const commit of commits) wanted.set(at[commit], [...wanted.get(at[commit]) ?? [], commit])
   for (const [cwd, own] of wanted) {
-    const { stdout } = await git('git', ['show', '-s', '--format=%H %ct', ...own], { cwd, timeout: 5000 })
+    const { stdout } = await git('git', ['show', '-s', '--format=%H %at', ...own], { cwd, timeout: 5000 })
     for (const line of stdout.trim().split('\n')) { const [commit, at] = line.split(' '); versions[commit] = Number(at) * 1000 }
   }
   return versions

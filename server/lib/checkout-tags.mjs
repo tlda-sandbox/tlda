@@ -125,7 +125,7 @@ async function acceptedCommits(name, run) {
   return commits
 }
 
-/** [{ name, named, hash, at, source? }]: `hash` is null for a tag that is of nothing here. */
+/** [{ name, named, hash, at, commit, source? }]: `commit` is the one it is on in the checkout, and `hash` is null for a tag that is of nothing here. */
 export async function versionsOfTags(name, listed, run = execFile) {
   if (!listed.length) return []
   const tags = filesOfTags(listed)
@@ -133,7 +133,7 @@ export async function versionsOfTags(name, listed, run = execFile) {
   const builds = existsSync(join(repoDir, '.git')) ? await buildsWithText(repoDir, tags, run) : tags.map(() => null)
   const accepted = builds.every(Boolean) ? new Set() : await acceptedCommits(name, run)
   return tags.map((tag, t) => {
-    const found = { name: tag.name, named: tag.named, at: tag.at * 1000 }
+    const found = { name: tag.name, named: tag.named, at: tag.at * 1000, commit: tag.commit }
     if (builds[t]) return { ...found, hash: builds[t] }
     return accepted.has(tag.commit) ? { ...found, hash: tag.commit, source: true } : { ...found, hash: null }
   })
