@@ -1,10 +1,10 @@
-import { useSyncExternalStore, type SyntheticEvent } from 'react'
+import { useLayoutEffect, useRef, useSyncExternalStore, type SyntheticEvent } from 'react'
 import { CameraIcon, MicrophoneIcon, MoreIcon, MutedMark } from './CallIcons'
 import { CameraMenu } from './CameraMenu'
 import { getCallMics, subscribeCallMics } from './callMics'
 import { getCameraState, showOwnPicture, subscribeCamera } from './cameraChoice'
 import { getLiveSession, subscribeLiveSession, toggleMute } from './liveSession'
-import { getLiveVideoTiles, subscribeLiveVideoTiles, type LiveVideoTile } from './liveVideoRegistry'
+import { getLiveVideoTiles, isWaiting, letWait, makeVideo, resume, subscribeLiveVideoTiles, type LiveVideoTile, type ShownVideoTile } from './liveVideoRegistry'
 import { useMenu } from './useMenu'
 import './CallPictures.css'
 
@@ -64,14 +64,26 @@ function isMirror(tile: LiveVideoTile) {
   return !!tile.local && tile.stream.getVideoTracks()[0]?.getSettings().facingMode !== 'environment'
 }
 
-function Picture({ tile }: { tile: LiveVideoTile }) {
-  return (
-    <video className={isMirror(tile) ? 'is-mirror' : undefined} autoPlay muted playsInline
-      ref={element => {
-        if (!element) return
-        if (element.srcObject !== tile.stream) element.srcObject = tile.stream
-        // Asked again as it starts, WebKit can leave it black.
-        if (element.paused) void element.play().catch(() => {})
-      }} />
-  )
+function Picture({ tile }: { tile: ShownVideoTile }) {
+  const host = useRef<HTMLDivElement>(null)
+  const { stream, element } = tile, mirror = isMirror(tile)
+  useLayoutEffect(() => {
+    let video: HTMLVideoElement | null = null
+    const show = () => {
+      // A second Video panel needs one of its own.
+      video = isWaiting(element) ? element : makeVideo(stream)
+      video.classList.toggle('is-mirror', mirror)
+      host.current!.append(video)
+      resume(video)
+    }
+    // Moved before its first frame, a picture can stay black in WebKit.
+    if (element.videoWidth) show()
+    else element.addEventListener('resize', show, { once: true })
+    return () => {
+      element.removeEventListener('resize', show)
+      if (video === element && element.srcObject) letWait(element)
+      else video?.remove()
+    }
+  }, [stream, element, mirror])
+  return <div ref={host} className="call-picture-video" />
 }

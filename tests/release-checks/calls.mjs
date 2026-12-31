@@ -221,7 +221,7 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     for (const person of [robin, wren]) { await person.open('North bed'); await person.call(); await person.contents(/^Turn camera on/) }
     const video = robin.page.locator('.fleet-video-shape'), you = video.getByRole('button', { name: 'You' })
     /** The pictures on a screen: whose, and whether turned. */
-    const pictures = person => person.page.evaluate(() => [...document.querySelectorAll('.fleet-video-shape video')].map(item => `${item.parentElement.innerText.trim()}${getComputedStyle(item).transform.startsWith('matrix(-1') ? ' mirrored' : ''}`).sort().join(', '))
+    const pictures = person => person.page.evaluate(() => [...document.querySelectorAll('.fleet-video-shape video')].map(item => `${item.closest('.call-picture').innerText.trim()}${getComputedStyle(item).transform.startsWith('matrix(-1') ? ' mirrored' : ''}`).sort().join(', '))
     const shows = (person, wanted) => until(async () => await pictures(person) === wanted, `${person.name} should see ${wanted}`).catch(async error => { throw new Error(`${error.message}, and sees ${await pictures(person)}`) })
     await shows(robin, 'You mirrored, wren'); await shows(wren, 'You mirrored, robin')
     const sent = () => robin.page.evaluate(() => [...window.__tldaLiveSession.room().localParticipant.videoTrackPublications.values()][0]?.videoTrack?.mediaStreamTrack.label)
@@ -242,6 +242,13 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     const [robin, wren] = [await arrives('robin'), await arrives('wren')]
     const { page } = robin, panel = page.locator('.fleet-video-shape:not(.fleet-hud-chrome-context)'), phone = screen === 'iphone'
     const seen = person => person.page.evaluate(() => [...document.querySelectorAll('.fleet-video-shape:not(.fleet-hud-chrome-context)')].map(item => [...item.querySelectorAll('.call-picture')].map(one => one.innerText.trim()).sort().join('+') || item.innerText.trim()).join(' and '))
+    /** Whose picture is on the screen but black. */
+    const black = person => person.page.evaluate(() => [...document.querySelectorAll('.call-picture video')].filter(video => {
+      const at = Object.assign(document.createElement('canvas'), { width: 8, height: 8 }).getContext('2d')
+      at.drawImage(video, 0, 0, 8, 8)
+      return !video.videoWidth || at.getImageData(0, 0, 8, 8).data.every((value, i) => i % 4 === 3 || value < 5)
+    }).map(video => video.closest('.call-picture').innerText.trim()).join(' and '))
+    const shine = async where => { for (const person of [robin, wren]) await until(async () => !await black(person), '', 12_000).catch(async () => problems.push(`${where}, ${person.name} saw black for ${await black(person)}`)) }
     const sees = (person, wanted) => until(async () => await seen(person) === wanted, `${person.name} should see “${wanted}”`).catch(async error => { throw new Error(`${error.message}, and sees “${await seen(person)}”`) })
     // Its place once it has stopped moving, and whether it moved in front of them.
     const place = async () => {
@@ -262,6 +269,7 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     for (const person of [robin, wren]) { await person.open('North bed'); await person.call(); await person.contents(/^Turn camera on/) }
     await sees(robin, 'You+wren'); await sees(wren, 'You+robin')
     let was = await place()
+    await shine('after joining')
     if (!phone) {
       // Moved as any panel is: its layout button, then a drag.
       await button('fleet-layout-btn'); await sleep(400)
@@ -273,6 +281,7 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     }
     for (const [title, how] of [['South bed', 'the next project'], ['East bed', 'the one after'], ['North bed', 'the first one again']]) {
       await robin.index(); await robin.open(title); await sees(robin, 'You+wren')
+      await shine(`in ${how}`)
       const now = await place(); if (now !== was) problems.push(`the video was at ${was}, and in ${how} it was at ${now}`)
     }
     await robin.reload(); await sees(robin, 'You+wren')
@@ -286,7 +295,7 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
       await page.mouse.move(item.x + 20, item.y + 8); await page.mouse.down(); await page.mouse.move(item.x + 200, item.y + 60, { steps: 5 }); await page.mouse.move(700, 400, { steps: 5 }); await page.mouse.up()
       await sees(robin, 'You+wren')
       await button('fleet-close-btn'); await sees(robin, '')
-      await robin.contents(/^Turn camera off/); await robin.contents(/^Turn camera on/); await sees(robin, 'You+wren')
+      await robin.contents(/^Turn camera off/); await robin.contents(/^Turn camera on/); await sees(robin, 'You+wren'); await shine('after closing the video and getting it back')
     }
     if (await seen(wren) !== 'You+robin') problems.push(`wren sees “${await seen(wren)}”`)
     await robin.leave(); await sees(wren, 'You'); await wren.leave()

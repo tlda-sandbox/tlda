@@ -17,6 +17,7 @@
 }
 .call-pictures-grid[data-count="1"] { grid-template-columns: minmax(0, 1fr); }
 .call-picture { position: relative; min-width: 0; min-height: 0; background: rgb(28, 36, 50); }
+.call-picture-video { height: 100%; }
 .call-picture video { display: block; width: 100%; height: 100%; object-fit: cover; }
 .call-picture video.is-mirror { transform: scaleX(-1); }
 /* Drawn over the picture, so it takes no room as it comes and goes. */
