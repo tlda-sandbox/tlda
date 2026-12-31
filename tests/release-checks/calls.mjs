@@ -202,7 +202,9 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
       await robin.index()
       const box = robin.page.locator('.fleet-chat-shape textarea').last(), said = robin.said.length
       await robin.press(box); await sleep(300)
-      if (!await robin.page.locator('.fleet-composer-mic-toggle[aria-label="Stop dictation"]:visible').count()) await robin.press(robin.page.locator('.fleet-composer-mic-toggle:visible').first())
+      // Phones draw Roomy, whose microphone is another button with another name.
+      const mic = ':is(.fleet-composer-mic-toggle, .conv-mic-btn)'
+      if (!await robin.page.locator(`${mic}[aria-label^="Stop"]:visible`).count()) await robin.press(robin.page.locator(`${mic}:visible`).first())
       await until(() => robin.dictation.connected(), 'dictation never started', 10_000)
       await sleep(1500); await robin.say(); await sleep(2500)
       const boxed = saidIn(await box.inputValue()), wanted = robin.said.slice(said).join(' ')
