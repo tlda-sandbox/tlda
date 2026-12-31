@@ -222,7 +222,7 @@ test('paper citations use the column and existing pinned cards still read and re
     '../wm/page-column-surface': { createPageColumnSurfaceRequest: p => p, pageColumnShapeMeta: () => ({}),
       createPageColumnHandleSurfaceRequest: p => p, pageColumnHandleShapeMeta: () => ({}) },
     '../wm/managed-surfaces': { requestManagedSurface: (_window, request) => request },
-    './columnHandle': { RAIL_GAP: 10, ColumnHandle: class {
+    './columnHandle': { RAIL_GAP: 10, inThisTab: (_editor, write) => write(), ColumnHandle: class {
       constructor(_, options) { this.id = options.id }
       create(x) { columnShapes.set(this.id, { id: this.id, x, props: {} }) }
       moveTo(x) { this.create(x) }
@@ -241,6 +241,9 @@ test('paper citations use the column and existing pinned cards still read and re
     '../paperLeanVisibility': leanVisibility,
     '../columns/useSideColumns': useSideColumns,
     '../columns/sideColumnsModel': sideColumnsModel,
+    // These two move the camera, which isn't what is tested here.
+    '../columns/fitBeside': { fitBeside: async () => {}, unfit() {}, OUTER_MARGIN: 90 },
+    '../openHistoryVersion': { bringIntoView() {}, slideBack() {} },
     '../../shared/project-link.mjs': { readProjectLink },
     tldraw, './usePageColumn': { usePageColumn }, '../layoutConstants': dimensions,
     '../fleet/fleet-data.mjs': { getHumanId: () => 'fixture', getDeviceId: () => 'fixture', isDeviceReady: () => true },
