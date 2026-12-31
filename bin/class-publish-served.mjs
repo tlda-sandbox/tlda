@@ -398,7 +398,7 @@ export async function runServedPublish(argv) {
       if (staged().some(file => !allowed.has(file)) || git(target, 'diff', '--name-only')) {
         throw new Error('Publication checkout changed outside the selected item and reader metadata; nothing committed or pushed')
       }
-      const tree = checkPublication(target, 'served')
+      const tree = checkPublication(target, 'served', undefined, placedPages)
       const changed = staged()
       if (guarded) {
         const bindingIdentity = rows => rows.map(({ sourceDir, documentRoots }) => ({ sourceDir, documentRoots }))

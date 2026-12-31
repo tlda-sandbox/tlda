@@ -372,7 +372,7 @@ async function assemble(stage, course, result, plan, settings, issued = false, p
   helper('check-deck-export', ...plan.pages.filter(page => page.startsWith('decks/')).map(page => join(book, page)))
   helper('check-homework-downloads', stage, ...plan.outputs.map(row => row.file.slice(0, -5)))
   strip('--check-site', stage)
-  const tree = checkPublication(stage, 'inventory', course)
+  const tree = checkPublication(stage, 'inventory', course, decorateFiles)
   const { paths, missing } = bookLinks(stage, plan)
   if (missing.length) throw new Error('Missing local book targets:\n' + missing.join('\n'))
   console.log('Verified ' + paths.length + ' local files reachable from the book and landing page')

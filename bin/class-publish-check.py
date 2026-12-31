@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 from types import ModuleType
@@ -207,7 +208,7 @@ def legacy_deck_data(site):
     return added
 
 
-def checked_tree(site, mode, course=None):
+def checked_tree(site, mode, course=None, prepare=()):
     require(git(site, "rev-parse", "--show-toplevel").decode().strip() == str(site),
             "Publication checkout is not the Git root")
     tracked = git(site, "ls-tree", "-z", "--name-only", "HEAD", "--", WORKFLOW)
@@ -269,6 +270,19 @@ def checked_tree(site, mode, course=None):
     for name, data in updates.items():
         regular(site, name).write_bytes(data)
     try:
+        # Only newly rendered homework pages are eligible for assembly. Use
+        # the student archives after cleaning. Verify the finished files in
+        # every mode, including link-only updates and existing notebooks.
+        notebooks = runpy.run_path(str(Path(__file__).with_name("class-homework-notebooks.py")))["notebooks"]
+        if prepare:
+            require(mode != "links" and set(prepare) <= hashes.keys(), "Unexpected homework page selection")
+            for page in notebooks(site, course, prepare):
+                name = page.relative_to(site).as_posix()
+                data = regular(site, name).read_bytes()
+                release.check_member(name, data, stats)
+                hashes[name] = sha256(data).digest()
+                updates[name] = data
+        notebooks(site, course)
         check_deck_pages(course, site)
         gate.policy(controls, site)
         digest = release.fingerprint(hashes)
@@ -295,9 +309,11 @@ def checked_tree(site, mode, course=None):
 
 if __name__ == "__main__":
     try:
-        root, mode, *course = sys.argv[1:]
+        root, mode, *args = sys.argv[1:]
+        course = args[0] or None if args else None
+        prepare = args[1:]
         require(mode in {"served", "links", "inventory"}, "Unknown publication path")
-        print(checked_tree(Path(root).resolve(strict=True), mode, *course))
+        print(checked_tree(Path(root).resolve(strict=True), mode, course, prepare))
     except Exception as error:
         print(f"Course release stopped before push. {error}", file=sys.stderr)
         sys.exit(1)
