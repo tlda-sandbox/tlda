@@ -25,7 +25,7 @@ export async function activateClassroomCredential(courseId: string, token: strin
  * The ONE Classroom account menu: context-sensitive, in one place.
  *
  * Passkey-only browser UX: signed out it offers only Sign in with passkey
- * and Register for this class. Signed in it shows who is signed in, their
+ * and Join this class. Signed in it shows who is signed in, their
  * passkeys, the student Positron link, and Sign out. There is no credential
  * box, no device-transfer creation, and no account switcher — switching
  * accounts is Sign out followed by Sign in with passkey, picking the other
@@ -90,7 +90,7 @@ export function ClassroomAccountMenu({ identity: knownIdentity, registerHref, on
     return <div className="classroom-account">
       {passkeysSupported() && <button type="button" className="classroom-account-primary" disabled={busy}
         onClick={() => void signIn()}>Sign in with passkey</button>}
-      {registerHref && <a className="classroom-account-register" href={registerHref}>Register for this class</a>}
+      {registerHref && <a className="classroom-account-register" href={registerHref}>Join this class</a>}
       {error && <p role="alert" className="classroomError">{error}</p>}
     </div>
   }

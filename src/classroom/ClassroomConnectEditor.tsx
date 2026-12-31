@@ -75,7 +75,7 @@ export function ClassroomConnectEditor() {
         {passkeysSupported() && <button type="button" disabled={busy} onClick={() => void act(async () => {
           await signInWithClassroomPasskey(classroomCourseId()); setAttempt(value => value + 1)
         })}>Sign in with passkey</button>}
-        <a className="classroomContinueLink" href={register.href}>Register for this class</a>
+        <a className="classroomContinueLink" href={register.href}>Join this class</a>
       </>}
       {identity && !code && <>
         <p>{editor} will hand in homework for {title} as {identity.displayName || identity.preferredName}.</p>

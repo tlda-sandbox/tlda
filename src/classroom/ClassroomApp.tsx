@@ -404,7 +404,7 @@ export function ClassroomApp() {
       <ClassroomAccountChip identity={identity} registerHref={registrationHref()} onSignedIn={reload} />
     </div>
     {error && <div role="alert" className="classroom-message">{error}<button type="button" onClick={routeReady ? reload : () => window.location.reload()}>Retry connection</button></div>}
-    {otherClass && <div role="status" className="classroom-message">You’re signed in to {otherClass}. This is a different class. <a href={registrationHref()}>Register for this class</a></div>}
+    {otherClass && <div role="status" className="classroom-message">You’re signed in to {otherClass}. This is a different class. <a href={registrationHref()}>Join this class</a></div>}
     {!page && status && <section className="classroom-gradebook">{courseBookHref && <p className="classroom-gradebook-nav"><a href={courseBookHref} onClick={onCourseBookClick}>Open course book</a></p>}<table><thead><tr><th>Student</th>{status.assignments.map(row => <th key={row.id}>{row.title}{identity?.role === 'instructor' && <>{' '}<a className="classroom-gradebook-notebook" href={classroomDraftHref(row.id)}>Notebook</a></>}</th>)}</tr></thead>
       <tbody>{status.rows.map(row => <tr key={row.id}><th>{row.displayName}</th>{status.assignments.map(assignment => {
         const cell = row.assignments.find(cell => cell.assignmentId === assignment.id)

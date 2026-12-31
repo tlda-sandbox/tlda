@@ -143,7 +143,7 @@ export const classroomApi = {
     request<PasskeyAuthenticateOptions>(`/courses/${encodeURIComponent(courseId)}/passkeys/authenticate/options`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
     }),
-  passkeyAuthenticateVerify: (courseId: string, body: { challenge: string; credential: unknown }) =>
+  passkeyAuthenticateVerify: (courseId: string, body: { challenge: string; credential: unknown; join?: boolean }) =>
     request<PasskeyAuthResult>(`/courses/${encodeURIComponent(courseId)}/passkeys/authenticate/verify`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }),
@@ -154,6 +154,7 @@ export const classroomApi = {
     const course = new URLSearchParams(window.location.search).get('course')
     return request<ClassroomIdentity>(`/me${course ? `?course=${encodeURIComponent(course)}` : ''}`)
   },
+  openCourses: () => request<{ courses: { id: string; title: string }[] }>('/courses/open'),
   register: (courseId: string, body: { preferredName: string; pronouns?: string; universityLogin: string }) => request<RegisteredStudent>(`/courses/${encodeURIComponent(courseId)}/register`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }),

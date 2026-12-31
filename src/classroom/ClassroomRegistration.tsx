@@ -1,111 +1,120 @@
 import { useEffect, useState } from 'react'
-import { classroomApi, type RegisteredStudent } from './api'
+import { classroomApi, type ClassroomIdentity } from './api'
 import { classroomCourseId, readClassroomToken, rememberClassroomToken } from './classroomToken'
 import { ACTIVE_CONFIG } from '../activeConfig'
 import { classroomRegistrationHref } from './classroomRegistrationLink'
-import { passkeysSupported, signInWithClassroomPasskey } from './classroomPasskeys'
-import { SavePasskeyButton } from './ClassroomPasskeysSection'
+import { passkeysSupported, saveClassroomPasskey, signInWithClassroomPasskey } from './classroomPasskeys'
 import { ConnectPositron } from './ClassroomConnectEditor'
 import './ClassroomWorkspace.css'
 
-/** The class itself: the registration workspace dropped. */
-function classUrl(project: string): string {
-  return classroomRegistrationHref(window.location.href, project, ACTIVE_CONFIG.classroomCourseUrl)
-}
+type Course = { id: string; title: string }
 
+/**
+ * Join a class: pick it, say who you are, make a passkey. The one page every
+ * student starts from, whether from a page's own link, which names the class,
+ * or from the class site's, which does not.
+ */
 export function ClassroomRegistration() {
   const params = new URLSearchParams(window.location.search)
-  const courseId = classroomCourseId()
   const project = params.get('project')
-  const [preferredName, setPreferredName] = useState('')
-  const [pronouns, setPronouns] = useState('')
-  const [universityLogin, setUniversityLogin] = useState('')
-  const [registration, setRegistration] = useState<RegisteredStudent | null>(null)
-  const [error, setError] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-
-  // Somebody who registered already is not a somebody to register again. The
-  // class link is shared, so this is the same URL for everyone: a student
-  // opening it a second time went to a form that answered "that university
-  // login is already registered" and stopped there. Their token is remembered
-  // now, so the link means "go to class" from the second visit onward.
-  const remembered = readClassroomToken(courseId)
-  const returning = Boolean(remembered && project && !registration)
-  useEffect(() => {
-    if (!returning || !project || !remembered) return
-    window.location.replace(classUrl(project))
-  }, [returning, project, remembered])
-
-  // Arriving from a page's Register link, the way back is that page: the same
-  // address without the registration workspace. The browser now holds the
-  // credential, so the page opens signed in.
   const connecting = params.has('challenge')
-  const pageUrl = (() => {
-    if (!params.get('location') && !connecting) return null
+  const [courses, setCourses] = useState<Course[] | null>(null)
+  const [named] = useState(() => params.has('course'))
+  const [courseId, setCourseId] = useState(params.get('course') || '')
+  // The class goes in the address too: every request signs in to the class the
+  // address names, and a reload stays on it.
+  const choose = (id: string) => {
+    const url = new URL(window.location.href)
+    if (id) url.searchParams.set('course', id)
+    else url.searchParams.delete('course')
+    window.history.replaceState(null, '', url)
+    setError(''); setCourseId(id)
+  }
+  const [preferredName, setPreferredName] = useState('')
+  const [email, setEmail] = useState('')
+  const [member, setMember] = useState<ClassroomIdentity | null>(null)
+  const [step, setStep] = useState<'who' | 'passkey' | 'done'>('who')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const course = courses?.find(candidate => candidate.id === courseId)
+  const title = course?.title || courseId
+
+  useEffect(() => {
+    let live = true
+    classroomApi.openCourses().then(({ courses: open }) => {
+      if (!live) return
+      setCourses(open)
+      if (open.length === 1 && !new URLSearchParams(window.location.search).has('course')) choose(open[0].id)
+    }).catch(failure => { if (live) setError((failure as Error).message) })
+    return () => { live = false }
+  }, [])
+
+  // Somebody already in this class is not somebody to join it again: the link is
+  // the same for everyone, and it takes them in.
+  useEffect(() => {
+    if (step !== 'who' || !courseId || !readClassroomToken(courseId)) return
+    let live = true
+    classroomApi.me().then(actor => { if (live && actor.role === 'student' && actor.courseId === courseId) { setMember(actor); setStep('done') } }).catch(() => {})
+    return () => { live = false }
+  }, [courseId, step])
+
+  /** Back to the page this was opened from, the editor that asked, or the class. */
+  const next = (() => {
+    if (project && !connecting) return classroomRegistrationHref(window.location.href, project, ACTIVE_CONFIG.classroomCourseUrl)
     const url = new URL(window.location.href)
     if (connecting) url.searchParams.set('workspace', 'classroom-connect')
     else url.searchParams.delete('workspace')
+    url.searchParams.set('course', courseId || classroomCourseId())
     return url.href
   })()
-  const continueUrl = registration ? (project ? classUrl(project) : pageUrl) : null
 
-  const register = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (submitting) return
-    try {
-      setSubmitting(true)
-      setError('')
-      const registered = await classroomApi.register(courseId, { preferredName: preferredName.trim(), pronouns: pronouns.trim(), universityLogin: universityLogin.trim() })
-      // Remembered before it is shown, so a student who closes the tab on the
-      // token screen is still enrolled on this browser rather than locked out
-      // of a value the server will not print again.
-      rememberClassroomToken(courseId, registered.enrollmentToken, { id: `student:${registered.student.id}`, displayName: registered.student.displayName })
-      setRegistration(registered)
-    } catch (nextError) {
-      setError((nextError as Error).message)
-    } finally {
-      setSubmitting(false)
-    }
+  const act = async (work: () => Promise<void>) => {
+    if (busy) return
+    setBusy(true); setError('')
+    try { await work() } catch (failure) { setError((failure as Error).message) } finally { setBusy(false) }
   }
-
-  const signInWithPasskey = async () => {
-    if (submitting) return
-    try {
-      setSubmitting(true)
-      setError('')
-      await signInWithClassroomPasskey(courseId)
-      const destination = project ? classUrl(project) : pageUrl
-      if (destination) window.location.replace(destination)
-      else window.location.reload()
-    } catch (nextError) {
-      setError((nextError as Error).message)
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  if (returning) return <main className="classroomWorkspace classroomRegistration">
-    <header><div><h1>Register for {courseId}</h1></div></header>
-    <section className="classroomTokenResult"><p>Taking you to class…</p></section>
-  </main>
+  const join = () => act(async () => {
+    const registered = await classroomApi.register(courseId, { preferredName: preferredName.trim(), universityLogin: email.trim() })
+    // Kept before anything else is shown, so closing the tab here loses nothing.
+    rememberClassroomToken(courseId, registered.enrollmentToken, { id: `student:${registered.student.id}`, displayName: registered.student.displayName })
+    setMember({ role: 'student', studentId: registered.student.id, courseId, displayName: registered.student.displayName, preferredName: registered.student.displayName })
+    setStep(passkeysSupported() ? 'passkey' : 'done')
+  })
+  const joinWithPasskey = () => act(async () => {
+    await signInWithClassroomPasskey(courseId, classroomApi, { join: true })
+    setMember(await classroomApi.me())
+    setStep('done')
+  })
 
   return <main className="classroomWorkspace classroomRegistration">
-    <header><div><h1>Register for {courseId}</h1><div>Enter the preferred name and university login you use for class.</div></div></header>
-    {!registration ? <form onSubmit={register}>
-      <label>Preferred name<input required value={preferredName} onChange={event => setPreferredName(event.target.value)} autoComplete="name" /></label>
-      <label>Pronouns <span>(optional)</span><input value={pronouns} onChange={event => setPronouns(event.target.value)} /></label>
-      <label>University login<input required value={universityLogin} onChange={event => setUniversityLogin(event.target.value)} autoCapitalize="none" autoCorrect="off" /></label>
-      <button type="submit" disabled={submitting}>{submitting ? 'Registering…' : 'Register'}</button>
-      {passkeysSupported() && <div className="classroomPasskeyFallback">
-        <button type="button" disabled={submitting} onClick={() => void signInWithPasskey()}>Sign in with passkey</button>
-      </div>}
-      {error && <p className="classroomError">{error}</p>}
-    </form> : <section className="classroomTokenResult">
-      <h2>Registration complete</h2>
-      <p>This browser will remember you. The class link takes you straight in from now on.</p>
-      <SavePasskeyButton courseId={courseId} />
-      {!connecting && <ConnectPositron courseId={courseId} className="classroomContinueLink" />}
-      {continueUrl && <a className="classroomContinueLink" href={continueUrl}>{project ? 'Continue to class' : connecting ? 'Connect your editor' : 'Back to the page'}</a>}
+    <header><div><h1>{title ? `Join ${title}` : 'Join your class'}</h1></div></header>
+    {!courseId && <section className="classroomTokenResult">
+      {courses === null && !error && <p>Loading…</p>}
+      {courses?.length === 0 && <p>No class is open to join right now.</p>}
+      {courses?.map(open => <button key={open.id} type="button" onClick={() => choose(open.id)}>{open.title}</button>)}
     </section>}
+    {courseId && step === 'who' && <form onSubmit={event => { event.preventDefault(); void join() }}>
+      <label>Name<input required value={preferredName} onChange={event => setPreferredName(event.target.value)} autoComplete="name" /></label>
+      <label>University email<input required type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" /></label>
+      <button type="submit" disabled={busy}>{busy ? 'Joining…' : 'Join'}</button>
+      {passkeysSupported() && <div className="classroomPasskeyFallback">
+        <p>Been here before? Your passkey works for every class.</p>
+        <button type="button" disabled={busy} onClick={() => void joinWithPasskey()}>Join with my passkey</button>
+      </div>}
+      {!named && (courses?.length ?? 0) > 1 && <button type="button" disabled={busy} onClick={() => choose('')}>Choose another class</button>}
+    </form>}
+    {courseId && step === 'passkey' && <section className="classroomTokenResult">
+      <h2>Make a passkey</h2>
+      <p>It’s how you sign in from now on, with your fingerprint, face or screen lock. There’s no password.</p>
+      <button type="button" disabled={busy} onClick={() => void act(async () => { await saveClassroomPasskey(courseId); setStep('done') })}>Make a passkey</button>
+      <button type="button" disabled={busy} onClick={() => setStep('done')}>Not now</button>
+    </section>}
+    {courseId && step === 'done' && <section className="classroomTokenResult">
+      <h2>You’re in {title}</h2>
+      <p>Signed in as {member?.displayName || member?.preferredName}.</p>
+      <a className="classroomContinueLink" href={next}>{connecting ? 'Connect your editor' : params.get('location') ? 'Back to the page' : 'Go to class'}</a>
+      {!connecting && <ConnectPositron courseId={courseId} className="classroomContinueLink" />}
+    </section>}
+    {error && <p role="alert" className="classroomError">{error}</p>}
   </main>
 }
