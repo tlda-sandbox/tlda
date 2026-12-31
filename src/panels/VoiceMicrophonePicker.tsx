@@ -127,11 +127,12 @@ export function VoiceMicrophonePicker({ browserManaged }: { browserManaged: bool
             checked={collaborators.includeCollaborators}
             onChange={e => setIncludeCollaborators(e.target.checked)}
           />
-          <span>Include collaborators</span>
+          <span>Include collaborators in this call</span>
         </label>
         <div className="prefs-hint prefs-microphone-helper">
-          With Deepgram and voice on, include each LiveKit speaker in the project transcript.
-          This also includes their audio in recordings without muting the call.
+          Until you leave this call, what the others say goes into the project’s voice transcript
+          while you dictate with Deepgram, where everyone who can read the project can read it.
+          Their audio goes into your recordings too.
         </div>
         <div role="status" className="prefs-section-summary prefs-microphone-substatus prefs-microphone-collaborators-status">
           {collaborators.includeCollaborators ? (
@@ -141,7 +142,6 @@ export function VoiceMicrophonePicker({ browserManaged }: { browserManaged: bool
           ) : (
             <div>Recording input · Microphone only</div>
           )}
-          {collaborators.savedForTabOnly && <div>Collaborator selection saved for this tab only.</div>}
         </div>
       </div>
     )}
