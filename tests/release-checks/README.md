@@ -44,6 +44,24 @@ Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,histo
 `--together N`.
 Recordings and screenshots of failures go to `.scratch/release-checks/`.
 
+## Compare the shorter run with a full release
+
+```sh
+node bin/release-checks.mjs <candidate> --compare <last-verified-release>
+node bin/release-checks.mjs <candidate> --affected <last-verified-release> --dry-run
+```
+
+The comparison runs the full suite once and lists failures the selection
+would have missed. Only the full run can clear a release during evaluation.
+The second command prints a plan. Omit `--dry-run` for a diagnostic run of
+that selection. Both use the checks and app from the candidate commit.
+
+The plan always includes chat, staying at the end and concurrent writing.
+It covers the changed paths and direct importers on both revisions. An
+unrecognized path or missing baseline selects the whole suite. Each decision
+appears before submission. Manual screen, step or check filters are separate
+from this comparison.
+
 ## Run your own browser script
 
 ```sh

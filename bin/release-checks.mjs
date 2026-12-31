@@ -16,7 +16,8 @@
 // release; anything else means don't release. It never releases anything.
 // tests/release-checks/README.md describes the checks and the machine.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { affectedChecks, compareSelection, incompleteCases } from './release-selection.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -53,9 +54,17 @@ if (partition === 'day' || partition === 'short') {
 // 12 + turns * 5 min keeps ~1.35x worst observed walltime (6x cold-build margin),
 // and 8 + together * 4 GB keeps >2.6x observed peak RSS headroom.
 const args = []
+let comparison
+let mode
 let dryRun = false
 let timeOverride = null
 for (let i = 0; i < rest.length; i++) {
+  if (['--compare', '--affected'].includes(rest[i])) {
+    if (mode) { console.error('Only one release comparison can be requested.'); process.exit(2) }
+    mode = rest[i]
+    if (rest[i + 1] && !rest[i + 1].startsWith('-')) comparison = rest[++i]
+    continue
+  }
   if (rest[i] === '--dry-run') { dryRun = true; continue }
   if (rest[i] === '--time' && i + 1 < rest.length) { timeOverride = rest[++i]; continue }
   args.push(rest[i])
@@ -111,11 +120,11 @@ function parseSettingKeys(text) {
 }
 
 function readCheckMetadata() {
-  const dir = join(repo, 'tests', 'release-checks')
   const meta = new Map()
-  for (const file of readdirSync(dir)) {
+  const suite = commit + ':tests/release-checks'
+  for (const file of git('ls-tree', '--name-only', suite).split('\n')) {
     if (!file.endsWith('.mjs')) continue
-    const text = readFileSync(join(dir, file), 'utf8')
+    const text = git('show', suite + '/' + file)
     const idMatch = text.match(/export const id = '([^']+)'/)
     const screensMatch = text.match(/export const screens = \[([^\]]+)\]/)
     if (!idMatch || !screensMatch) continue
@@ -124,26 +133,39 @@ function readCheckMetadata() {
   }
   return meta
 }
-const allChecks = 'chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,front,notebook,classroom,writing'
+const runner = git('show', commit + ':tests/release-checks/check.mjs')
+const allChecks = runner.match(/checks: \{ type: 'string', default: '([^']+)'/)?.[1]
+if (!allChecks) { console.error('The candidate has no readable list of release checks.'); process.exit(2) }
 const checkMeta = readCheckMetadata()
+let plan
+if (mode) {
+  if (args.some(arg => /^--(checks|screens|settings|try|only)(=|$)/.test(arg))) {
+    console.error('A release comparison needs the complete screen and settings matrix. Remove manual filters.')
+    process.exit(2)
+  }
+  const all = allChecks.split(',')
+  plan = affectedChecks(repo, comparison, commit, all)
+  for (const reason of plan.reasons) console.log('  ' + reason)
+  console.log('Selected ' + plan.checks.join(', '))
+  if (mode === '--compare') console.log('Comparison only. The full suite decides this release.')
+  else args.push('--checks', plan.checks.join(','))
+}
 const requestedChecks = String(option('checks', allChecks)).split(',')
 const requestedScreens = String(option('screens', 'laptop,ipad,iphone')).split(',')
 const requestedSettings = String(option('settings', 'changed')).split(',')
-let plannedRuns
-if (tryout) {
-  plannedRuns = requestedScreens.length
-} else {
-  plannedRuns = 0
-  for (const id of requestedChecks) {
-    const entry = checkMeta.get(id)
-    if (!entry) { plannedRuns += requestedScreens.length; continue }
-    const matchedSettings = requestedSettings.filter(name => entry.settings.includes(name))
-    const settingCount = matchedSettings.length ? matchedSettings.length : entry.settings.length
-    const screenCount = requestedScreens.filter(screen => entry.screens.includes(screen)).length
-    plannedRuns += settingCount * screenCount
+const expected = []
+for (const id of requestedChecks) {
+  const entry = checkMeta.get(id)
+  if (!entry && mode) { console.error('Cannot determine screens and settings for ' + id); process.exit(2) }
+  const matched = requestedSettings.filter(name => entry?.settings.includes(name))
+  for (const settings of matched.length ? matched : entry?.settings || ['standard']) {
+    for (const screen of requestedScreens) {
+      if (entry && !entry.screens.includes(screen)) continue
+      for (let run = 1; run <= runs; run++) expected.push({ check: id, settings, screen, run })
+    }
   }
-  plannedRuns *= runs
 }
+const plannedRuns = tryout ? requestedScreens.length : expected.length
 const turns = tryout ? Math.ceil(plannedRuns / together) * 2 : Math.ceil(Math.max(1, plannedRuns) / together)
 const minutes = 12 + turns * 5
 const timeLimit = timeOverride || `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:00`
@@ -166,7 +188,9 @@ const stage = mkdtempSync(join(tmpdir(), 'tlda-release-checks-'))
 let status = 2
 const startedAt = Date.now()
 try {
-  cpSync(join(repo, 'tests', 'release-checks'), stage, { recursive: true })
+  // Run the same revision of the checks and the app, even in a dirty checkout.
+  const suite = execFileSync('git', ['-C', repo, 'archive', '--format=tar', commit + ':tests/release-checks'], { maxBuffer: 32 * 1024 * 1024 })
+  execFileSync('tar', ['-xf', '-', '-C', stage], { input: suite })
   if (tryout) cpSync(tryout, join(stage, 'your-script.mjs'))
   // The folder's files, without its history or anything Git ignores in it.
   if (folder) {
@@ -185,6 +209,22 @@ try {
   const kept = join(repo, '.scratch', 'release-checks', `${new Date().toISOString().replace(/[:.]/g, '-')}-${commit.slice(0, 9)}`)
   const fetched = spawnSync(run, ['--direct', '--remote-dir', remote, '--pull', `results/:${kept}/`, '--', 'test', '-d', 'results'], { stdio: ['ignore', 'ignore', 'inherit'] })
   if (fetched.status === 0) console.log(`Recordings and screenshots: ${kept}`)
+  if (mode) {
+    const file = join(kept, 'results.json')
+    const rows = fetched.status === 0 && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []
+    const missing = incompleteCases(expected, rows)
+    if (!expected.length || missing.length) {
+      console.error('Incomplete comparison. Received ' + rows.length + ' of ' + plannedRuns + ' expected results.')
+      for (const reason of missing) console.error(reason)
+      status ||= 2
+    }
+    if (mode === '--compare') {
+      const missed = compareSelection(rows, plan.checks)
+      console.log('Full run compared with ' + rows.filter(row => plan.checks.includes(row.check)).length + ' selected cases.')
+      for (const name of missed) console.error('The selection missed ' + name)
+      if (missed.length) status ||= 1
+    } else console.log('Selected cases only. The full run is still required for release.')
+  }
   spawnSync(run, ['--direct', '--', 'rm', '-rf', remote], { stdio: 'ignore' })
 } finally {
   rmSync(stage, { recursive: true, force: true })
