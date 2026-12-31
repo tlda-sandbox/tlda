@@ -399,10 +399,13 @@ test('Chromium E2E: 3-state feathered rail (single+multi, press and drag, 0px st
   // every part of the toggle in the same place throughout.
   const controlBoxes = () => rail1.locator('.fleet-unread-rail-header button, .fleet-unread-rail-chip > span')
     .evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] }))
+  // Folded, only "• 3" shows until somebody points at it.
+  const chip = await rail1.locator('.fleet-unread-rail-chip').boundingBox()
+  assert.equal(await rail1.locator('.fleet-unread-rail-btn:visible').count(), 0)
+  await page.mouse.move(chip.x + chip.width / 2, chip.y + chip.height / 2)
   const foldedBoxes = await controlBoxes()
-  assert.equal(foldedBoxes.length, 6)
-  const [px, py, pw, ph] = foldedBoxes[0]
-  await page.mouse.move(px + pw / 2, py + ph / 2)
+  assert.equal(await rail1.locator('.fleet-unread-rail-btn:visible').count(), 3)
+  assert.deepEqual(foldedBoxes[0], [chip.x, chip.y, chip.width, chip.height], '"• 3" stays put as the sizes come in')
   for (const size of ['compact', 'enlarged', 'folded']) {
     await page.mouse.down()
     await page.mouse.up()
@@ -411,6 +414,7 @@ test('Chromium E2E: 3-state feathered rail (single+multi, press and drag, 0px st
   }
 
   // 2. Click folded chip -> Compact; assert 0px scroller shift.
+  await rail1.locator('.fleet-unread-rail-chip').hover()
   await rail1.locator('[data-rail-action="compact"]').click()
   assert.equal(await rail1.getAttribute('data-rail-mode'), 'compact')
   assert.equal(await rail1.locator('.fleet-agents-col-name').count(), 2)
@@ -447,8 +451,8 @@ test('Chromium E2E: 3-state feathered rail (single+multi, press and drag, 0px st
   // 3. Click Enlarge -> Enlarged, assert 0px scroller shift.
   await rail1.locator('[data-rail-action="enlarged"]').click()
   assert.equal(await rail1.getAttribute('data-rail-mode'), 'enlarged')
-  const enlargedRowH = await rail1.locator('[data-agent-name="beta-agent"]').evaluate((el) => el.getBoundingClientRect().height)
-  assert.ok(enlargedRowH >= 26, `enlarged rows are easy to press with a mouse, got ${enlargedRowH}`)
+  const enlargedRowH = await rail1.locator('.fleet-unread-rail-row').first().evaluate((el) => el.getBoundingClientRect().height)
+  assert.equal(enlargedRowH, 26, 'a mouse gets short rows, so more of them fit')
   const scrollerEnlarged = await chat1.locator('.fleet-chat-log').evaluate((el) => {
     const r = el.getBoundingClientRect()
     return { top: r.top, height: r.height, scrollTop: el.scrollTop }

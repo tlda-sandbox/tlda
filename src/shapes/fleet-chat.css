@@ -109,7 +109,6 @@
   -webkit-backdrop-filter: blur(16px);
   border-right: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  border-bottom-right-radius: 10px;
 }
 
 .fleet-chat-shape .fleet-unread-rail-chip {
@@ -117,10 +116,9 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 5px;
+  padding: 2px 7px 2px 5px;
   margin: 0;
   border: none;
-  border-radius: 6px;
   background: transparent;
   color: var(--text);
   font-family: inherit;
@@ -175,12 +173,23 @@
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 2px;
   pointer-events: none;
 }
 
 .fleet-chat-shape .fleet-unread-rail-sizes {
   display: flex;
+}
+
+/* Folded, there's only the count, until somebody points at it or tabs to it.
+   The buttons touch it, so a pointer on its way to them doesn't lose them. */
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="folded"] .fleet-unread-rail-header:not(:has(:focus-visible)) .fleet-unread-rail-sizes {
+  display: none;
+}
+
+@media (hover: hover) {
+  .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="folded"] .fleet-unread-rail-header:hover .fleet-unread-rail-sizes.fleet-unread-rail-sizes {
+    display: flex;
+  }
 }
 
 .fleet-chat-shape .fleet-unread-rail-btn {
@@ -192,7 +201,6 @@
   height: 20px;
   padding: 0;
   border: none;
-  border-radius: 4px;
   background: transparent;
   color: var(--text);
   cursor: pointer;
@@ -233,7 +241,6 @@
   margin-left: 4px;
   padding: 0 6px;
   border: none;
-  border-radius: 4px;
   outline: none;
   appearance: none;
   -webkit-appearance: none;
@@ -261,9 +268,25 @@
 .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row {
   display: flex;
   align-items: center;
+  position: relative;
   flex-shrink: 0;
-  gap: 4px;
-  cursor: pointer;
+  min-height: 26px;
+}
+
+/* Behind the name, which fills the row so that it answers wherever it's pressed. */
+.fleet-chat-shape .fleet-unread-rail-row > .fleet-unread-rail-dot {
+  position: absolute;
+  left: 0;
+}
+
+@media (hover: hover) {
+  .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row:hover {
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+  }
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row:active {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 .fleet-chat-shape .fleet-unread-rail-failed {
@@ -291,7 +314,6 @@
 }
 
 .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-rows {
-  gap: 2px;
   overflow-y: auto;
   pointer-events: auto;
   /* A finger scrolls from anywhere in it; a sideways one takes a name out. */
@@ -306,16 +328,17 @@
 }
 
 .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-agents-col-name {
-  min-height: 26px;
-  padding: 0 8px;
-  border-radius: 6px;
+  flex: 1;
+  align-self: stretch;
+  left: 0;
+  padding-left: 5px;
+  cursor: pointer;
   font-size: calc(var(--fleet-font-body, var(--fleet-base-font, 11px)) * 1.15);
   text-shadow: none;
-  background: color-mix(in srgb, var(--text) 5%, transparent);
 }
 
 @media (any-pointer: coarse) {
-  .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-agents-col-name { min-height: 38px; }
+  .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row { min-height: 44px; }
 }
 
 /* Lift fleet shapes above doc/canvas content (notes, pages, drawings) — but

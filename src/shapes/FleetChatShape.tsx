@@ -10311,12 +10311,7 @@ export function FleetUnreadAgentRailView({
       {mode !== 'folded' && (
         <div className="fleet-unread-rail-rows" onPointerDown={stopEventPropagation} onTouchStart={stopEventPropagation} onTouchEnd={stopEventPropagation}>
           {shownRows.map((row) => (
-            <div
-              key={unreadRailRowId(row)}
-              className="fleet-unread-rail-row"
-              // The name itself answers a press below; this is the space beside it.
-              onClick={(e) => { if (e.target === e.currentTarget) pick(row) }}
-            >
+            <div key={unreadRailRowId(row)} className="fleet-unread-rail-row">
               {enlarged && <span className="fleet-unread-rail-dot" data-unread={unreadIds.has(unreadRailRowId(row)) || undefined} />}
               <FleetAgentDirectoryNameColumn
                 row={row}

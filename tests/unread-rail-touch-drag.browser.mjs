@@ -150,7 +150,11 @@ async function touchMoveSteps(cdp, page, x0, y0, x1, y1, steps = 6) {
 
 async function touchDragHold(cdp, page, x0, y0, x1, y1, steps = 10, sideways = false) {
   // The enlarged list scrolls up and down, so a name leaves it sideways first.
-  const heightAt = (i) => Math.round(y0 + (y1 - y0) * (sideways ? Math.max(0, (i - 4) / (steps - 4)) : i / steps))
+  const out = sideways ? 4 : 0
+  const side = x0 + (x1 < x0 ? -60 : 60)
+  const at = (i) => i <= out
+    ? { x: Math.round(x0 + ((side - x0) * i) / out), y: Math.round(y0) }
+    : { x: Math.round((out ? side : x0) + ((x1 - (out ? side : x0)) * (i - out)) / (steps - out)), y: Math.round(y0 + ((y1 - y0) * (i - out)) / (steps - out)) }
   // Pipeline touch-down plus the first moves with no awaits between them:
   // serial awaited CDP sends idle 140-600ms each under load, which would push
   // the first move past the 220ms the probe races. Pipelined, the first move
@@ -162,14 +166,14 @@ async function touchDragHold(cdp, page, x0, y0, x1, y1, steps = 10, sideways = f
       const i = k + 1
       return cdp.send('Input.dispatchTouchEvent', {
         type: 'touchMove',
-        touchPoints: [{ x: Math.round(x0 + ((x1 - x0) * i) / steps), y: heightAt(i), id: 1 }],
+        touchPoints: [{ ...at(i), id: 1 }],
       })
     }),
   ])
   for (let i = burst + 1; i <= steps; i++) {
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchMove',
-      touchPoints: [{ x: Math.round(x0 + ((x1 - x0) * i) / steps), y: heightAt(i), id: 1 }],
+      touchPoints: [{ ...at(i), id: 1 }],
     })
     await page.waitForTimeout(12)
   }
@@ -309,6 +313,7 @@ test('Chromium touch: unread-rail names drag from left, center, and right in com
   page.on('pageerror', (err) => console.log('[pageerror]', String((err && err.message) || err).slice(0, 300)))
   await page.goto(origin + '/?project=control&pw=1&name=control', { timeout: 60000 })
   await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 45000 })
+  await page.waitForFunction(() => { try { return !!window.__tldraw_editor__.getViewport('wm:fleet-hud') } catch { return false } })
   const chatId = await page.evaluate(() => {
     const editor = window.__tldraw_editor__
     const existing = editor.getCurrentPageShapes().filter((s) => String(s.type).startsWith('fleet-')).map((s) => s.id)
@@ -353,7 +358,9 @@ test('Chromium touch: unread-rail names drag from left, center, and right in com
     return { x: s.x, y: s.y }
   }, chatId)
 
-  await showAt(page, rail, 'compact')
+  assert.equal(await rail.locator('.fleet-unread-rail-btn:visible').count(), 0, 'folded shows only the count')
+  await rail.locator('[data-rail-action="next"]').tap()
+  await page.waitForFunction(() => document.querySelector('.fleet-unread-agent-rail')?.dataset.railMode === 'compact')
 
   const pillStyle = await rail.locator('.fleet-agents-col-name').first().evaluate((el) => {
     const cs = getComputedStyle(el)
@@ -392,8 +399,8 @@ test('Chromium touch: unread-rail names drag from left, center, and right in com
 
   for (const where of ['left', 'center', 'right']) {
     await showAt(page, rail, 'enlarged')
-    const enlargedRowH = await rail.locator('.fleet-agents-col-name').first().evaluate((el) => el.getBoundingClientRect().height)
-    assert.ok(enlargedRowH >= 38, `enlarged row height stays >= 38px for touch dragging, got ${enlargedRowH}`)
+    const enlargedRowH = await rail.locator('.fleet-unread-rail-row').first().evaluate((el) => el.getBoundingClientRect().height)
+    assert.equal(enlargedRowH, 44, 'a finger gets tall rows')
     assert.equal(
       await rail.locator('.fleet-unread-rail-rows').evaluate((el) => getComputedStyle(el).touchAction),
       'pan-y',
@@ -480,7 +487,9 @@ test('Chromium touch: unread-rail names drag from left, center, and right in com
     'touch context trips the coarse-pointer gate for immediate drags',
   )
 
-  await showAt(page, rail, 'compact')
+  assert.equal(await rail.locator('.fleet-unread-rail-btn:visible').count(), 0, 'folded shows only the count')
+  await rail.locator('[data-rail-action="next"]').tap()
+  await page.waitForFunction(() => document.querySelector('.fleet-unread-agent-rail')?.dataset.railMode === 'compact')
 
   // The index panel lives outside .tl-container, so this is where the rail's
   // own selection suppression has to hold.

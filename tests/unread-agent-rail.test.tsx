@@ -529,9 +529,9 @@ test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup,
       })
       if (hasBlur && hasMask) foundFeatheredBefore = true
     }
-    if (rule.selector === '.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-agents-col-name') {
+    if (rule.selector === '.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row') {
       rule.walkDecls('min-height', (decl) => {
-        if (decl.value === '38px') foundEnlargedRowHeight = true
+        if (decl.value === '44px') foundEnlargedRowHeight = true
       })
     }
     if (rule.selector === '.fleet-chat-shape .fleet-unread-rail-chip') {
@@ -555,7 +555,7 @@ test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup,
     }
   })
   assert.equal(foundFeatheredBefore, true, 'folded and compact modes use feathered soft-edge blur mask on ::before')
-  assert.equal(foundEnlargedRowHeight, true, 'enlarged mode gives agent names 38px touch-friendly height')
+  assert.equal(foundEnlargedRowHeight, true, 'enlarged mode gives a finger 44px rows')
   assert.equal(foundTonedDownChip, true, 'folded chip rests at --ui-tone-rest so it stays quiet and respects Quiet chrome')
   assert.equal(foundChipKeyboardFocus, true, 'folded chip retains its keyboard focus cue')
   assert.equal(foundQuietDot, true, 'folded chip dot is 5px and softened at rest')
