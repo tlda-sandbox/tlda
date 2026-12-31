@@ -7344,7 +7344,8 @@ function FleetChatInner({
   }, [convAddMenuOpen])
 
   const fleetConnected = useFleetConnection()
-  const [convRecentAgents, setConvRecentAgents] = useState<RecentConversationAgent[] | null>(null)
+  const [convRecentState, setConvRecentState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [convRecentAgents, setConvRecentAgents] = useState<RecentConversationAgent[]>([])
   const convRecentReqRef = useRef(0)
   const refreshConvRecentAgents = useCallback(() => {
     const me = railIdentity.id || getHumanId()
@@ -7354,11 +7355,15 @@ function FleetChatInner({
       .then(list => {
         if (convRecentReqRef.current !== reqId) return
         setConvRecentAgents(list)
+        setConvRecentState('ready')
         const missingIds = list.map(item => item.id).filter(Boolean)
         if (missingIds.length > 0) ensureFleetAgentsHeld(missingIds)
       })
       .catch(() => {
-        // Keep the previous list if a transient search fails.
+        if (convRecentReqRef.current !== reqId) return
+        // Fall back to loaded agents only if the initial lookup fails; keep
+        // previously loaded recents if a later background refresh fails.
+        setConvRecentState(prev => (prev === 'ready' ? 'ready' : 'failed'))
       })
   }, [isConversational, railIdentity.id, fleetConnected])
 
@@ -7395,18 +7400,24 @@ function FleetChatInner({
       out.push(buildChoice(id, fallbackName))
     }
 
-    // Include any unread senders even if they have not appeared in the recent
-    // conversation query yet.
+    // Always include unread conversations immediately (even while recents load).
     for (const unreadId of otherUnreadSenderIds) {
       const a = byId.get(unreadId)
       add(unreadId, String(a?.friendly_name || a?.name || unreadId))
     }
 
-    if (convRecentAgents && convRecentAgents.length > 0) {
+    // While recents are still loading, show only New Chat and unread
+    // conversations — never fall back to whichever agents happen to be paged
+    // in (#12673236).
+    if (convRecentState === 'loading') {
+      return out
+    }
+
+    if (convRecentState === 'ready' && convRecentAgents.length > 0) {
       for (const recent of convRecentAgents) {
         add(recent.id, recent.name)
       }
-    } else {
+    } else if (convRecentState === 'failed' || (convRecentState === 'ready' && convRecentAgents.length === 0)) {
       for (const a of agents) {
         if (!a?.id || a.human || a.dead || a.id === 'fleet:tlda') continue
         add(String(a.id), String(a.friendly_name || a.name || a.id))
@@ -7423,7 +7434,7 @@ function FleetChatInner({
     }
 
     return out
-  }, [agents, convRecentAgents, otherUnreadSenderIds, primaryAgentId, primaryAgentLabel])
+  }, [agents, convRecentState, convRecentAgents, otherUnreadSenderIds, primaryAgentId, primaryAgentLabel])
 
   const switchConversationalPresentation = useCallback((next: ChatPresentation) => {
     setChatPresentationOverride({
@@ -8767,6 +8778,7 @@ function FleetChatInner({
             surface={surface}
             agentId={primaryAgentId}
             agentOptions={conversationalAgentOptions}
+            optionsLoading={convRecentState === 'loading'}
             hasOtherUnread={otherUnreadSenderIds.size > 0}
             presentation={presentation}
             isCreatingChat={convCreatingChat}

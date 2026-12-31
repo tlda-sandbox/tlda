@@ -38,6 +38,7 @@ export function ConversationalHeader({
   surface,
   agentId,
   agentOptions,
+  optionsLoading = false,
   hasOtherUnread = false,
   presentation,
   isCreatingChat,
@@ -50,6 +51,7 @@ export function ConversationalHeader({
   surface: ChatSurface
   agentId: string | null
   agentOptions: readonly ConversationalAgentChoice[]
+  optionsLoading?: boolean
   hasOtherUnread?: boolean
   presentation: ChatPresentation
   isCreatingChat: boolean
@@ -62,6 +64,7 @@ export function ConversationalHeader({
   const [menuOpen, setMenuOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [frozenPickerSnapshot, setFrozenPickerSnapshot] = useState<readonly ConversationalAgentChoice[] | null>(null)
+  const loadingPrefixRef = useRef<readonly ConversationalAgentChoice[]>([])
   const headerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -98,19 +101,24 @@ export function ConversationalHeader({
     return [...unread, ...rest]
   }, [agentOptions, agentId])
 
-  // If the picker was opened before the initial list finished loading, freeze
-  // the first non-empty list that arrives so rows still cannot jump afterward.
+  // If the picker was opened while recents were still loading, keep any unread
+  // rows already shown in place at the top, append the recents below once when
+  // they arrive, and freeze that order until close (#12673236).
   useEffect(() => {
-    if (!pickerOpen) return
-    if ((!frozenPickerSnapshot || frozenPickerSnapshot.length === 0) && orderedOptions.length > 0) {
-      setFrozenPickerSnapshot(orderedOptions)
-    }
-  }, [pickerOpen, frozenPickerSnapshot, orderedOptions])
+    if (!pickerOpen || optionsLoading || frozenPickerSnapshot !== null) return
+    const prefix = loadingPrefixRef.current
+    const seen = new Set(prefix.map(o => o.id))
+    const merged = [...prefix, ...orderedOptions.filter(o => !seen.has(o.id))]
+    setFrozenPickerSnapshot(merged)
+  }, [pickerOpen, optionsLoading, frozenPickerSnapshot, orderedOptions])
 
-  const displayedOptions = useMemo(
-    () => (pickerOpen ? projectFrozenPickerOptions(frozenPickerSnapshot, agentOptions) : orderedOptions),
-    [pickerOpen, frozenPickerSnapshot, agentOptions, orderedOptions],
-  )
+  const displayedOptions = useMemo(() => {
+    if (!pickerOpen) return orderedOptions
+    if (frozenPickerSnapshot !== null) {
+      return projectFrozenPickerOptions(frozenPickerSnapshot, agentOptions)
+    }
+    return projectFrozenPickerOptions(loadingPrefixRef.current, agentOptions)
+  }, [pickerOpen, frozenPickerSnapshot, agentOptions, orderedOptions])
 
   return (
     <div ref={headerRef} className="conv-top-overlay" data-conv-surface={surface}>
@@ -126,9 +134,16 @@ export function ConversationalHeader({
             setPickerOpen(next)
             setMenuOpen(false)
             if (next) {
-              setFrozenPickerSnapshot(orderedOptions.length > 0 ? orderedOptions : null)
+              if (optionsLoading) {
+                loadingPrefixRef.current = orderedOptions
+                setFrozenPickerSnapshot(null)
+              } else {
+                loadingPrefixRef.current = []
+                setFrozenPickerSnapshot(orderedOptions)
+              }
               onOpenPicker?.()
             } else {
+              loadingPrefixRef.current = []
               setFrozenPickerSnapshot(null)
             }
           }}
@@ -165,7 +180,7 @@ export function ConversationalHeader({
             )}
             <div className="conv-popover-divider" />
             <div className="conv-agent-list">
-              {displayedOptions.length === 0 && (
+              {displayedOptions.length === 0 && !optionsLoading && (
                 <div className="conv-popover-empty">No conversations yet.</div>
               )}
               {displayedOptions.slice(0, 20).map(opt => (
