@@ -37,16 +37,17 @@ case "$part" in
   tunnel)
     id=$(plutil -extract TunnelID raw -o - "$ROOT/etc/tunnel.json" 2>/dev/null) || fail "there is no tunnel yet: run 'door address'"
     # Kept here and not at Cloudflare, so nobody there or in the account can
-    # point it at anything else. Only what Claude calls is passed on.
-    cat > "$ROOT/etc/tunnel.yml" <<YML
-tunnel: $id
-credentials-file: $ROOT/etc/tunnel.json
-ingress:
-  - hostname: $DOOR_NAME
-    path: ^/(mcp|token|\.well-known/(oauth-protected-resource(/mcp)?|oauth-authorization-server|openid-configuration))$
-    service: http://127.0.0.1:$PUBLIC_PORT
-  - service: http_status:404
-YML
+    # point it at anything else. Only what Claude (and Gemini if configured)
+    # calls is passed on.
+    path_regex='^/(mcp|token|\.well-known/(oauth-protected-resource(/mcp)?|oauth-authorization-server|openid-configuration))$'
+    {
+      printf 'tunnel: %s\ncredentials-file: %s/etc/tunnel.json\ningress:\n' "$id" "$ROOT"
+      printf '  - hostname: %s\n    path: %s\n    service: http://127.0.0.1:%s\n' "$DOOR_NAME" "$path_regex" "$PUBLIC_PORT"
+      if [ -n "$GEMINI_NAME" ]; then
+        printf '  - hostname: %s\n    path: %s\n    service: http://127.0.0.1:%s\n' "$GEMINI_NAME" "$path_regex" "$PUBLIC_PORT"
+      fi
+      printf '  - service: http_status:404\n'
+    } > "$ROOT/etc/tunnel.yml"
     chmod 644 "$ROOT/etc/tunnel.yml"
     set -- "$ROOT/app/bin/cloudflared" tunnel --config "$ROOT/etc/tunnel.yml" --no-autoupdate --no-prechecks --management-diagnostics=false \
       --metrics 127.0.0.1:0 --protocol http2 --edge-ip-version 4 run ;;

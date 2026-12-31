@@ -4,20 +4,23 @@
 //
 // Usage: node tests/claude-door.browser.mjs
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { chromium } from 'playwright'
-import { CLAUDE_CLIENT, createDoor, createPrivateServer, createPublicServer } from '../claude-door/door.mjs'
+import { CLAUDE_CLIENT, CLAUDE_REDIRECT, createDoor, createPrivateServer, createPublicServer, GEMINI_ADDRESSES, isValidGeminiRedirect, NOT_CLAUDE, NOT_GEMINI } from '../claude-door/door.mjs'
 import { openDoorStore } from '../claude-door/store.mjs'
 import { createFrontDoor } from '../scripts/hosted-front-door.mjs'
 import { createKnock, createSignIn } from './claude-door-sign-in.mjs'
 
-const PUBLIC = 'https://door.example.org', PRIVATE = 'https://signin.example-tailnet.ts.net', RESOURCE = `${PUBLIC}/mcp`, LOGIN = 'owner@example.org'
+const PUBLIC = 'https://door.example.org', GEMINI_PUBLIC = 'https://gemini.example.org', PRIVATE = 'https://signin.example-tailnet.ts.net', RESOURCE = `${PUBLIC}/mcp`, GEMINI_RESOURCE = `${GEMINI_PUBLIC}/mcp`, LOGIN = 'owner@example.org'
+const GEMINI_CLIENT = 'tlda-gemini'
+const GEMINI_REDIRECT = 'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-abc_123-XYZ'
 const listen = (server, host = '127.0.0.1') => new Promise(done => server.listen(0, host, () => done(server.address().port)))
+const s256 = verifier => createHash('sha256').update(verifier).digest('base64url')
 
 test('Claude signs in through the door, uses tlda, and is cut off', { timeout: 60_000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'claude-door-'))
@@ -34,7 +37,7 @@ test('Claude signs in through the door, uses tlda, and is cut off', { timeout: 6
   const browser = await chromium.launch()
   t.after(async () => { await browser.close(); for (const s of [publicServer, privateServer, front, tlda]) { s.closeAllConnections?.(); s.close() } store.close() })
 
-  const knock = createKnock(publicPort)
+  const knock = createKnock(publicPort, new URL(PUBLIC).host)
   const { page, seen: sight, claude, begin, approve, renew, press, save, setVerified } = await createSignIn({ expect: () => store.expectConnection(), browser, knock, publicOrigin: PUBLIC, privateOrigin: PRIVATE, privatePort, login: LOGIN })
   const call = token => knock('POST', '/mcp', { headers: { 'content-type': 'application/json', cookie: 'a=b', 'x-tlda-hosted-thread': 'x', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: '{"jsonrpc":"2.0","id":1,"method":"ping"}' })
 
@@ -119,12 +122,13 @@ test('Claude signs in through the door, uses tlda, and is cut off', { timeout: 6
       if (sight.returned) assert.ok(sight.returned.searchParams.get('error') && !sight.returned.searchParams.get('code'))
     }
   })
-  await t.test('each side serves only its own addresses', async () => {
+  await t.test('each side serves only its own addresses, and unknown Host gets 404', async () => {
     for (const path of ['/', '/auth', '/save-passkey', '/connect/x', '/jwks', '/me', '/mcp/hosted', '/mcp?x=1', '/reg', '/token/revocation', '/token/introspection', '/session/end']) assert.equal((await knock('GET', path)).status, 404, path)
+    for (const badHost of ['other.example.org', '127.0.0.1:8453', 'door.example.org:8453', '']) assert.equal((await knock('GET', '/.well-known/oauth-authorization-server', { host: badHost })).status, 404, `host=${badHost}`)
     const privately = (method, path, extra = {}) => new Promise(done => http.request({ port: privatePort, method, path, headers: { host: 'x', 'tailscale-user-login': LOGIN, ...extra } }, res => { res.resume(); done(res.statusCode) }).end())
-    for (const [method, path] of [['POST', '/token'], ['POST', '/mcp'], ['GET', '/'], ['POST', '/auth']]) assert.equal(await privately(method, path), 404, path)
+    for (const [method, path] of [['POST', '/token'], ['POST', '/mcp'], ['GET', '/'], ['POST', '/auth'], ['GET', '/gemini/auth']]) assert.equal(await privately(method, path), 404, path)
     assert.equal(await privately('POST', '/save-passkey/options'), 403, 'another site or program without the page\'s origin')
- })
+  })
   await t.test('only Claude\'s addresses, as Cloudflare names them, are answered', async () => {
     for (const from of ['203.0.113.9', '', '160.79.104.10, 203.0.113.9', '::ffff:160.79.104.10', 'x']) assert.equal((await knock('GET', '/.well-known/oauth-authorization-server', { from })).status, 403, from)
     assert.equal((await knock('GET', '/.well-known/oauth-authorization-server', { from: '', headers: { 'x-forwarded-for': '160.79.104.10' } })).status, 403)
@@ -149,5 +153,304 @@ test('Claude signs in through the door, uses tlda, and is cut off', { timeout: 6
     for (const secret of [provider.saved.tokens.access_token, provider.saved.tokens.refresh_token, sight.returned.searchParams.get('code'), upstreamToken]) {
       assert.equal(raw.includes(secret), false); assert.equal(logs.join('\n').includes(secret), false)
     }
+  })
+})
+
+test('Claude and Gemini share one door and passkey while staying isolated across hosts, ranges, tokens, windows, and refresh rules', { timeout: 60_000 }, async t => {
+  // Redirect URI validation rejects wildcards, wrong hosts, extra paths, and query strings.
+  assert.equal(isValidGeminiRedirect(GEMINI_REDIRECT), true)
+  for (const bad of [
+    '',
+    'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-*',
+    'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-',
+    'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-abc/extra',
+    'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-abc?x=1',
+    'https://oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-abc',
+    'http://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-abc',
+    CLAUDE_REDIRECT,
+  ]) assert.equal(isValidGeminiRedirect(bad), false, `rejects redirect ${bad}`)
+
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-door-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const seen = [], logs = [], log = line => logs.push(line)
+  const tlda = http.createServer((req, res) => { let body = ''; req.on('data', c => { body += c }).on('end', () => { seen.push({ url: req.url, headers: req.headers, body }); res.writeHead(200, { 'content-type': 'application/json' }).end('{"jsonrpc":"2.0","id":1,"result":{}}') }) })
+  const claudeToken = randomBytes(32).toString('hex'), geminiToken = randomBytes(32).toString('hex')
+  const geminiSecret = randomBytes(32).toString('hex')
+  const front = createFrontDoor({ tokens: [claudeToken, geminiToken], upstream: `http://127.0.0.1:${await listen(tlda)}`, log })
+  const file = join(dir, 'door.db'), store = openDoorStore(file)
+  const baseOpts = { publicUrl: PUBLIC, privateUrl: PRIVATE, upstream: `http://127.0.0.1:${await listen(front)}`, upstreamToken: claudeToken, ownerLogin: LOGIN, cookieKeys: ['test-key'], store, log }
+
+  // Config validation fails closed on bad or duplicate Gemini settings.
+  assert.throws(() => createDoor({ ...baseOpts, gemini: { publicUrl: PUBLIC, upstreamToken: geminiToken, clientId: GEMINI_CLIENT, clientSecret: geminiSecret, redirectUri: GEMINI_REDIRECT } }), /must differ/)
+  assert.throws(() => createDoor({ ...baseOpts, gemini: { publicUrl: GEMINI_PUBLIC, upstreamToken: claudeToken, clientId: GEMINI_CLIENT, clientSecret: geminiSecret, redirectUri: GEMINI_REDIRECT } }), /must differ/)
+  assert.throws(() => createDoor({ ...baseOpts, gemini: { publicUrl: GEMINI_PUBLIC, upstreamToken: geminiToken, clientId: GEMINI_CLIENT, clientSecret: 'short', redirectUri: GEMINI_REDIRECT } }), /clientSecret/)
+  assert.throws(() => createDoor({ ...baseOpts, gemini: { publicUrl: GEMINI_PUBLIC, upstreamToken: geminiToken, clientId: GEMINI_CLIENT, clientSecret: geminiSecret, redirectUri: 'https://evil.example/cb' } }), /redirectUri/)
+
+  const door = createDoor({ ...baseOpts, gemini: { publicUrl: GEMINI_PUBLIC, upstreamToken: geminiToken, clientId: GEMINI_CLIENT, clientSecret: geminiSecret, redirectUri: GEMINI_REDIRECT } })
+  const publicServer = createPublicServer(door), privateServer = createPrivateServer(door)
+  const publicPort = await listen(publicServer), privatePort = await listen(privateServer)
+  const browser = await chromium.launch()
+  t.after(async () => { await browser.close(); for (const s of [publicServer, privateServer, front, tlda]) { s.closeAllConnections?.(); s.close() } store.close() })
+
+  const claudeHost = new URL(PUBLIC).host, geminiHost = new URL(GEMINI_PUBLIC).host
+  const knockClaude = createKnock(publicPort, claudeHost)
+  const knockGemini = (method, path, opts = {}) => knockClaude(method, path, { from: '108.177.64.10', host: geminiHost, ...opts })
+  const { page, seen: sight, claude, begin, approve, press, save } = await createSignIn({
+    expect: () => store.expectConnection(10 * 60_000, 'claude'),
+    browser, knock: knockClaude, publicOrigin: PUBLIC, privateOrigin: PRIVATE, privatePort, login: LOGIN,
+    redirectUrls: [CLAUDE_REDIRECT, GEMINI_REDIRECT],
+  })
+  assert.match(await save(store.newCode()), /Saved/)
+
+  await t.test('Claude discovery documents are byte-for-byte unchanged from bec8e6434, and Gemini omits registration & client metadata', async () => {
+    const expectedClaudeMeta = JSON.stringify({
+      issuer: PUBLIC, authorization_endpoint: `${PRIVATE}/auth`, token_endpoint: `${PUBLIC}/token`,
+      response_types_supported: ['code'], response_modes_supported: ['query'], grant_types_supported: ['authorization_code', 'refresh_token'],
+      token_endpoint_auth_methods_supported: ['none'], code_challenge_methods_supported: ['S256'],
+      scopes_supported: ['tlda', 'offline_access'], client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true,
+    })
+    const expectedClaudeRes = JSON.stringify({
+      resource: RESOURCE, authorization_servers: [PUBLIC], scopes_supported: ['tlda'], bearer_methods_supported: ['header'], resource_name: 'tlda',
+    })
+    for (const path of ['/.well-known/oauth-authorization-server', '/.well-known/openid-configuration']) {
+      const r = await knockClaude('GET', path)
+      assert.equal(r.status, 200)
+      assert.equal(r.text, expectedClaudeMeta, `Claude ${path} byte-for-byte`)
+    }
+    for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {
+      const r = await knockClaude('GET', path)
+      assert.equal(r.status, 200)
+      assert.equal(r.text, expectedClaudeRes, `Claude ${path} byte-for-byte`)
+    }
+    const gMeta = JSON.parse((await knockGemini('GET', '/.well-known/oauth-authorization-server')).text)
+    assert.deepEqual(gMeta, {
+      issuer: GEMINI_PUBLIC, authorization_endpoint: `${PRIVATE}/gemini/auth`, token_endpoint: `${GEMINI_PUBLIC}/token`,
+      response_types_supported: ['code'], response_modes_supported: ['query'], grant_types_supported: ['authorization_code', 'refresh_token'],
+      token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic'], code_challenge_methods_supported: ['S256'],
+      scopes_supported: ['tlda', 'offline_access'], authorization_response_iss_parameter_supported: true,
+    })
+    assert.equal('registration_endpoint' in gMeta, false)
+    assert.equal('client_id_metadata_document_supported' in gMeta, false)
+    const gRes = JSON.parse((await knockGemini('GET', '/.well-known/oauth-protected-resource/mcp')).text)
+    assert.deepEqual(gRes, { resource: GEMINI_RESOURCE, authorization_servers: [GEMINI_PUBLIC], scopes_supported: ['tlda'], bearer_methods_supported: ['header'], resource_name: 'tlda' })
+  })
+
+  await t.test('network ranges are enforced per visitor and refusals log caller, visitor, and path without secrets', async () => {
+    for (const range of GEMINI_ADDRESSES) {
+      const ip = range.split('/')[0].replace(/\.0$/, '.1')
+      assert.equal((await knockGemini('GET', '/.well-known/oauth-protected-resource/mcp', { from: ip })).status, 200, `Gemini allows ${ip}`)
+      assert.equal((await knockClaude('GET', '/.well-known/oauth-protected-resource/mcp', { from: ip })).status, 403, `Claude refuses Google ${ip}`)
+    }
+    const before = logs.length
+    const refGem = await knockGemini('POST', '/token?code=secret-code-123', { from: '160.79.104.10', headers: { authorization: 'Bearer super-secret-token' } })
+    assert.equal(refGem.status, 403)
+    assert.equal(JSON.parse(refGem.text).error, NOT_GEMINI)
+    const refClaude = await knockClaude('GET', '/.well-known/oauth-protected-resource/mcp', { from: '108.177.64.10' })
+    assert.equal(refClaude.status, 403)
+    assert.equal(JSON.parse(refClaude.text).error, NOT_CLAUDE)
+    const refOutside = await knockGemini('GET', '/mcp', { from: '203.0.113.9' })
+    assert.equal(refOutside.status, 403)
+    const addedLogs = logs.slice(before).join('\n')
+    assert.match(addedLogs, /refused gemini request from 160\.79\.104\.10 for \/token/)
+    assert.match(addedLogs, /refused claude request from 108\.177\.64\.10 for \/\.well-known\/oauth-protected-resource\/mcp/)
+    assert.match(addedLogs, /refused gemini request from 203\.0\.113\.9 for \/mcp/)
+    assert.equal(addedLogs.includes('secret-code-123'), false)
+    assert.equal(addedLogs.includes('super-secret-token'), false)
+  })
+
+  // Helper to drive Gemini browser approval and return { code, verifier }.
+  const geminiAuthUrl = (overrides = {}) => {
+    const verifier = randomBytes(32).toString('base64url')
+    const url = new URL('/gemini/auth', PRIVATE)
+    const params = {
+      response_type: 'code', client_id: GEMINI_CLIENT, redirect_uri: GEMINI_REDIRECT,
+      scope: 'tlda offline_access', resource: GEMINI_RESOURCE, state: 'gem-state',
+      code_challenge: s256(verifier), code_challenge_method: 'S256',
+      ...overrides,
+    }
+    for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined) url.searchParams.set(k, v)
+    return { url: url.href, verifier }
+  }
+  const approveGemini = async () => {
+    sight.returned = null
+    store.expectConnection(10 * 60_000, 'gemini')
+    const { url, verifier } = geminiAuthUrl()
+    await page.goto(url); await page.waitForSelector('#go')
+    const heading = await page.textContent('h1')
+    assert.equal(heading, 'Connect Gemini to tlda')
+    assert.match(await page.textContent('body'), /gemini\.google\.com/)
+    await page.click('#go')
+    for (let i = 0; i < 100 && !sight.returned; i++) await page.waitForTimeout(100)
+    assert.ok(sight.returned, `never returned to Gemini; page says: ${await page.textContent('body')}`)
+    assert.equal(sight.returned.searchParams.get('state'), 'gem-state')
+    assert.equal(sight.returned.searchParams.get('iss'), GEMINI_PUBLIC)
+    return { code: sight.returned.searchParams.get('code'), verifier }
+  }
+
+  await t.test('one visitor\'s connect window does not open the other\'s', async () => {
+    // Claude window open -> Gemini refused.
+    store.cancelSignIns()
+    store.expectConnection(10 * 60_000, 'claude')
+    await page.goto(geminiAuthUrl().url); await page.waitForSelector('#go')
+    assert.match(await press(), /not expecting a connection.*door gemini/)
+    // Gemini window open -> Claude refused.
+    store.cancelSignIns()
+    store.expectConnection(10 * 60_000, 'gemini')
+    await page.goto(await begin(claude())); await page.waitForSelector('#go')
+    assert.match(await press(), /not expecting a connection.*door connect/)
+    store.cancelSignIns()
+  })
+
+  await t.test('Gemini rejects no PKCE, plain PKCE, 1-char-off redirect, and cross-visitor client/redirect', async () => {
+    const oneCharOff = GEMINI_REDIRECT.slice(0, -1) + (GEMINI_REDIRECT.endsWith('Z') ? 'Y' : 'Z')
+    for (const overrides of [
+      { code_challenge: null, code_challenge_method: null },
+      { code_challenge_method: 'plain' },
+      { redirect_uri: oneCharOff },
+      { client_id: CLAUDE_CLIENT },
+      { redirect_uri: CLAUDE_REDIRECT },
+      { resource: RESOURCE },
+    ]) {
+      sight.returned = null
+      await page.goto(geminiAuthUrl(overrides).url); await page.waitForTimeout(250)
+      assert.equal(await page.locator('#go').count(), 0, `Gemini rejected ${JSON.stringify(overrides)}`)
+      if (sight.returned) assert.ok(sight.returned.searchParams.get('error') && !sight.returned.searchParams.get('code'))
+    }
+    // Claude rejects Gemini's client_id & redirect_uri too.
+    for (const [k, v] of [['client_id', GEMINI_CLIENT], ['redirect_uri', GEMINI_REDIRECT]]) {
+      const provider = claude(); await begin(provider)
+      const url = new URL(provider.saved.url); url.searchParams.set(k, v)
+      sight.returned = null
+      await page.goto(url.href); await page.waitForTimeout(250)
+      assert.equal(await page.locator('#go').count(), 0, `Claude rejected ${k}=${v}`)
+    }
+  })
+
+  const claudeProv = claude()
+  let geminiTokensPost, geminiTokensBasic, geminiCodeForIsolation
+
+  await t.test('Gemini signs in with client_secret_post and client_secret_basic, rejects wrong/missing secret, and reuses refresh token twice', async () => {
+    await approve(claudeProv)
+
+    // 1. client_secret_post (plus wrong secret & missing secret checks first on same code? No, test wrong secret on a fresh code since failed client auth runs before code consumption).
+    const first = await approveGemini()
+    geminiCodeForIsolation = first.code
+    // Cross-visitor: Gemini's code refused at Claude's /token!
+    const crossCode = await knockClaude('POST', '/token', {
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code: first.code, redirect_uri: GEMINI_REDIRECT, client_id: CLAUDE_CLIENT, code_verifier: first.verifier, resource: RESOURCE }).toString(),
+    })
+    assert.equal(crossCode.status, 400)
+    // Wrong secret (post) -> 401 invalid_client.
+    const wrongPost = await knockGemini('POST', '/token', {
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code: first.code, redirect_uri: GEMINI_REDIRECT, client_id: GEMINI_CLIENT, client_secret: 'wrong-' + geminiSecret.slice(6), code_verifier: first.verifier, resource: GEMINI_RESOURCE }).toString(),
+    })
+    assert.equal(wrongPost.status, 401)
+    assert.equal(JSON.parse(wrongPost.text).error, 'invalid_client')
+    // Wrong secret (basic) -> 401 invalid_client.
+    const wrongBasic = await knockGemini('POST', '/token', {
+      headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: 'Basic ' + Buffer.from(`${GEMINI_CLIENT}:wrong-secret`).toString('base64') },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code: first.code, redirect_uri: GEMINI_REDIRECT, code_verifier: first.verifier, resource: GEMINI_RESOURCE }).toString(),
+    })
+    assert.equal(wrongBasic.status, 401)
+    // Missing secret -> 401 invalid_client.
+    const noSecret = await knockGemini('POST', '/token', {
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code: first.code, redirect_uri: GEMINI_REDIRECT, client_id: GEMINI_CLIENT, code_verifier: first.verifier, resource: GEMINI_RESOURCE }).toString(),
+    })
+    assert.equal(noSecret.status, 401)
+    // Valid client_secret_post -> 200!
+    const okPost = await knockGemini('POST', '/token', {
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code: first.code, redirect_uri: GEMINI_REDIRECT, client_id: GEMINI_CLIENT, client_secret: geminiSecret, code_verifier: first.verifier, resource: GEMINI_RESOURCE }).toString(),
+    })
+    assert.equal(okPost.status, 200, okPost.text)
+    geminiTokensPost = JSON.parse(okPost.text)
+    assert.ok(geminiTokensPost.access_token && geminiTokensPost.refresh_token)
+
+    // 2. client_secret_basic -> 200!
+    const second = await approveGemini()
+    const basicHeader = 'Basic ' + Buffer.from(`${encodeURIComponent(GEMINI_CLIENT)}:${encodeURIComponent(geminiSecret)}`).toString('base64')
+    const okBasic = await knockGemini('POST', '/token', {
+      headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: basicHeader },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code: second.code, redirect_uri: GEMINI_REDIRECT, code_verifier: second.verifier, resource: GEMINI_RESOURCE }).toString(),
+    })
+    assert.equal(okBasic.status, 200, okBasic.text)
+    geminiTokensBasic = JSON.parse(okBasic.text)
+    assert.ok(geminiTokensBasic.access_token && geminiTokensBasic.refresh_token)
+
+    // 3. Refresh token is NOT rotated and works twice in a row!
+    const refreshOnce = await knockGemini('POST', '/token', {
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: geminiTokensPost.refresh_token, client_id: GEMINI_CLIENT, client_secret: geminiSecret, resource: GEMINI_RESOURCE }).toString(),
+    })
+    assert.equal(refreshOnce.status, 200, refreshOnce.text)
+    const r1 = JSON.parse(refreshOnce.text)
+    assert.equal(r1.refresh_token, geminiTokensPost.refresh_token, 'Gemini refresh token is not rotated')
+    const refreshTwice = await knockGemini('POST', '/token', {
+      headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: basicHeader },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: geminiTokensPost.refresh_token, resource: GEMINI_RESOURCE }).toString(),
+    })
+    assert.equal(refreshTwice.status, 200, refreshTwice.text)
+    const r2 = JSON.parse(refreshTwice.text)
+    assert.equal(r2.refresh_token, geminiTokensPost.refresh_token, 'same refresh token still works a second time')
+    geminiTokensPost.access_token = r2.access_token
+  })
+
+  await t.test('tokens and refresh tokens never cross between Claude and Gemini, and each forwards only its own upstream token', async () => {
+    seen.length = 0
+    const body = '{"jsonrpc":"2.0","id":1,"method":"ping"}'
+    const headers = tok => ({ 'content-type': 'application/json', authorization: `Bearer ${tok}` })
+
+    // Own tokens succeed and carry the right upstream token to the front door.
+    assert.equal((await knockClaude('POST', '/mcp', { headers: headers(claudeProv.saved.tokens.access_token), body })).status, 200)
+    assert.equal(seen.at(-1).headers.authorization, `Bearer ${claudeToken}`)
+    assert.equal((await knockGemini('POST', '/mcp', { headers: headers(geminiTokensPost.access_token), body })).status, 200)
+    assert.equal(seen.at(-1).headers.authorization, `Bearer ${geminiToken}`)
+    assert.equal((await knockGemini('POST', '/mcp', { headers: headers(geminiTokensBasic.access_token), body })).status, 200)
+    assert.equal(seen.at(-1).headers.authorization, `Bearer ${geminiToken}`)
+
+    // Cross-visitor access tokens are refused (401).
+    assert.equal((await knockClaude('POST', '/mcp', { headers: headers(geminiTokensPost.access_token), body })).status, 401)
+    assert.equal((await knockGemini('POST', '/mcp', { headers: headers(claudeProv.saved.tokens.access_token), body })).status, 401)
+
+    // Cross-visitor refresh tokens are refused (400 invalid_grant).
+    const gemRefAtClaude = await knockClaude('POST', '/token', {
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: geminiTokensPost.refresh_token, client_id: CLAUDE_CLIENT, resource: RESOURCE }).toString(),
+    })
+    assert.equal(gemRefAtClaude.status, 400)
+    assert.equal(JSON.parse(gemRefAtClaude.text).error, 'invalid_grant')
+    const claudeRefAtGem = await knockGemini('POST', '/token', {
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: claudeProv.saved.tokens.refresh_token, client_id: GEMINI_CLIENT, client_secret: geminiSecret, resource: GEMINI_RESOURCE }).toString(),
+    })
+    assert.equal(claudeRefAtGem.status, 400)
+    assert.equal(JSON.parse(claudeRefAtGem.text).error, 'invalid_grant')
+
+    assert.equal(store.signIns('claude'), 1)
+    assert.equal(store.signIns('gemini'), 2)
+    assert.equal(store.signIns(), 3)
+  })
+
+  await t.test('cut ends both Claude and Gemini sign-ins, and no secrets appear in DB or logs', async () => {
+    const raw = Buffer.concat(['', '-wal'].map(end => { try { return readFileSync(file + end) } catch { return Buffer.alloc(0) } })).toString('latin1')
+    for (const secret of [claudeProv.saved.tokens.access_token, claudeProv.saved.tokens.refresh_token, geminiTokensPost.access_token, geminiTokensPost.refresh_token, geminiTokensBasic.access_token, geminiCodeForIsolation, geminiSecret, claudeToken, geminiToken]) {
+      assert.equal(raw.includes(secret), false, 'secret absent from door.db')
+      assert.equal(logs.join('\n').includes(secret), false, 'secret absent from logs')
+    }
+    assert.ok(store.cancelSignIns() > 0)
+    assert.equal(store.signIns(), 0)
+    assert.equal(store.signIns('claude'), 0)
+    assert.equal(store.signIns('gemini'), 0)
+    assert.equal((await knockClaude('POST', '/mcp', { headers: { 'content-type': 'application/json', authorization: `Bearer ${claudeProv.saved.tokens.access_token}` }, body: '{}' })).status, 401)
+    assert.equal((await knockGemini('POST', '/mcp', { headers: { 'content-type': 'application/json', authorization: `Bearer ${geminiTokensPost.access_token}` }, body: '{}' })).status, 401)
+    const afterCut = await knockGemini('POST', '/token', {
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: geminiTokensPost.refresh_token, client_id: GEMINI_CLIENT, client_secret: geminiSecret, resource: GEMINI_RESOURCE }).toString(),
+    })
+    assert.equal(afterCut.status, 400)
+    assert.equal(JSON.parse(afterCut.text).error, 'invalid_grant')
   })
 })

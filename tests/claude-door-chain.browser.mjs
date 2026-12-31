@@ -64,7 +64,7 @@ test('the whole way in', { timeout: 110_000 }, async t => {
   await waitForSandboxServer(startup, base, join(dir, 'server.log'), { timeoutMs: 40_000 })
 
   const browser = await chromium.launch(); undo.push(() => browser.close())
-  const knock = createKnock(publicPort)
+  const knock = createKnock(publicPort, NAME)
   const signIn = await createSignIn({ expect: () => door('connect'), browser, knock, publicOrigin: `https://${NAME}`, privateOrigin: PRIVATE, privatePort, login: LOGIN })
   const { claude, approve, renew, save } = signIn
   const answered = async () => { for (let i = 0; i < 50; i++) { const reply = await knock('GET', '/.well-known/oauth-protected-resource/mcp').catch(() => null); if (reply) return reply.status; await sleep(250) } return 'no answer' }

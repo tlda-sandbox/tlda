@@ -9,13 +9,13 @@ ANCHOR=com.apple/tlda-claude-door
 settings() { # <file>
   bad() { echo "claude-door: in $file: $1" >&2; exit 1; }
   file=$1; [ -f "$file" ] || bad 'there is no such file'
-  PUBLIC_PORT=8453 SERVER_PORT=443 DOOR_NAME= PRIVATE_URL= PRIVATE_PORT= OWNER_LOGIN= FRONT_DOOR_ADDRESS= FRONT_DOOR_PORT=
+  PUBLIC_PORT=8453 SERVER_PORT=443 DOOR_NAME= GEMINI_NAME= PRIVATE_URL= PRIVATE_PORT= OWNER_LOGIN= FRONT_DOOR_ADDRESS= FRONT_DOOR_PORT=
   port='[1-9][0-9]{0,4}' octet='(25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})' label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
   while IFS= read -r line || [ -n "$line" ]; do
     name=${line%%=*} value=${line#*=}
     case "$line" in '' | '#'*) continue ;; esac
     case "$name" in
-      DOOR_NAME) form="$label(\\.$label)+" ;;
+      DOOR_NAME | GEMINI_NAME) form="$label(\\.$label)+" ;;
       PRIVATE_URL) form="https://$label(\\.$label)+(:$port)?" ;;
       OWNER_LOGIN) form='[A-Za-z0-9._+@-]+' ;;
       FRONT_DOOR_ADDRESS) form="127\\.0\\.0\\.1|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])(\\.$octet){2}" ;; # this computer, or Tailscale's range, in numbers: a name would let whoever answers for it choose
@@ -24,11 +24,12 @@ settings() { # <file>
     esac
     printf '%s\n' "$value" | LC_ALL=C grep -Eqx "$form" || bad "$name does not have the right form"
     case "$name" in
-      DOOR_NAME) DOOR_NAME=$value ;; PRIVATE_URL) PRIVATE_URL=$value ;; OWNER_LOGIN) OWNER_LOGIN=$value ;; FRONT_DOOR_ADDRESS) FRONT_DOOR_ADDRESS=$value ;;
+      DOOR_NAME) DOOR_NAME=$value ;; GEMINI_NAME) GEMINI_NAME=$value ;; PRIVATE_URL) PRIVATE_URL=$value ;; OWNER_LOGIN) OWNER_LOGIN=$value ;; FRONT_DOOR_ADDRESS) FRONT_DOOR_ADDRESS=$value ;;
       PRIVATE_PORT) PRIVATE_PORT=$value ;; PUBLIC_PORT) PUBLIC_PORT=$value ;; FRONT_DOOR_PORT) FRONT_DOOR_PORT=$value ;; SERVER_PORT) SERVER_PORT=$value ;;
     esac
   done < "$file"
   for value in "$DOOR_NAME" "$PRIVATE_URL" "$PRIVATE_PORT" "$OWNER_LOGIN" "$FRONT_DOOR_ADDRESS" "$FRONT_DOOR_PORT"; do [ -n "$value" ] || bad 'a setting is missing'; done
+  [ -z "$GEMINI_NAME" ] || [ "$GEMINI_NAME" != "$DOOR_NAME" ] || bad 'GEMINI_NAME and DOOR_NAME are the same'
   for value in "$PUBLIC_PORT" "$PRIVATE_PORT" "$FRONT_DOOR_PORT" "$SERVER_PORT"; do [ "$value" -le 65535 ] || bad "$value is not a port"; done
   [ "$PUBLIC_PORT" != "$PRIVATE_PORT" ] || bad 'PUBLIC_PORT and PRIVATE_PORT are the same'
   [ "$FRONT_DOOR_ADDRESS" != 127.0.0.1 ] || case "$FRONT_DOOR_PORT" in "$PUBLIC_PORT" | "$PRIVATE_PORT") bad "FRONT_DOOR_PORT is one of the door's own" ;; esac
