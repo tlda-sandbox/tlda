@@ -125,6 +125,7 @@ chatLogin:
   maxAgents: 50
 documentRead: true
 chatProjects: [my-paper, my-other-paper]
+chatMessages: all
 ```
 
 `recipientId` identifies the connector in this file only. No agent needs to exist
@@ -152,6 +153,21 @@ cannot be combined with `claudeCloud`, `openaiCloud`, `paperAssistant` or
   project with no TeX document is what it declares. Nothing comes from a folder of
   working files (`scratch/`, `history/`, `notes/`, `drafts/`, `reviews/`, `audit/`,
   handovers), and no letter, referee report or file uploaded into the project does.
+- `chatMessages` sets which fleet messages a chat can read and send:
+  - Omitted: refuses every message tool (`inbox`, `ack_inbox`, `attachment`,
+    `reply`, `chat`, `roster`, `thread`, `search`, `tasks`) and omits them from
+    the tool list so a forgotten setting never opens anything.
+  - `"all"`: preserves full fleet-message access (still excluding activity and
+    withheld views/attachments).
+  - `"own"`: limits reads to this connector's own conversations (`thread` only
+    for this connector's own chat agents or messages, no `search`, no `tasks`,
+    no `task_id`), hides private fields on `roster`, and requires
+    `chatExcludedAgentsFile` (an owner-only mode `0600` regular file of
+    canonical `fleet:…` IDs, one per line). Sending (`chat` / `reply`) refuses
+    any agent in that file, any class/student-project agent, and any non-own
+    agent whose `registered_at` is missing or newer than the file's mtime
+    (reloaded live when the file is renewed; missing, empty, symlinked,
+    group/world-accessible, or malformed files fail closed).
 - Every other tool requires that `session_key`, which selects the agent, its
   inbox, its receipts and its name as sender. A missing or unknown key gets a
   tool error saying what to do, and no inbox is read.

@@ -44,7 +44,7 @@ export function validateHostedEventsConfig(config) {
   if (!Array.isArray(config.bindings) || !config.bindings.length) throw new Error('hostedEvents.bindings must contain at least one explicit route')
   const recipients = new Set(), tokens = new Map(), threads = new Set(), conversations = new Set()
   for (const binding of config.bindings) {
-    exact(binding, ['recipientId', 'hostedThreadId', 'tokenEnv', 'documentRead', 'leanBuildProjects', 'fleetRead', 'fleetChat', 'chatProjects', 'claudeCloud', 'openaiCloud', 'paperAssistant', 'initializeClient', 'chatLogin'], 'binding')
+    exact(binding, ['recipientId', 'hostedThreadId', 'tokenEnv', 'documentRead', 'leanBuildProjects', 'fleetRead', 'fleetChat', 'chatProjects', 'chatMessages', 'chatExcludedAgentsFile', 'claudeCloud', 'openaiCloud', 'paperAssistant', 'initializeClient', 'chatLogin'], 'binding')
     if ((binding.tokenEnv === PAPER_ASSISTANT_TOKEN) !== (binding.paperAssistant !== undefined)) {
       throw new Error(`hostedEvents paperAssistant and its dedicated ${PAPER_ASSISTANT_TOKEN} tokenEnv must be configured together`)
     }
@@ -77,6 +77,21 @@ export function validateHostedEventsConfig(config) {
       if (binding.chatLogin === undefined) throw new Error('hostedEvents chatProjects belongs to a chatLogin binding')
       if (!Array.isArray(binding.chatProjects) || binding.chatProjects.some(name => typeof name !== 'string' || !name || name.trim() !== name || name.includes('*'))
         || new Set(binding.chatProjects).size !== binding.chatProjects.length) throw new Error('hostedEvents chatProjects must list exact project names, each once')
+    }
+    if (binding.chatMessages !== undefined) {
+      if (binding.chatLogin === undefined) throw new Error('hostedEvents chatMessages belongs to a chatLogin binding')
+      if (binding.chatMessages !== 'all' && binding.chatMessages !== 'own') {
+        throw new Error('hostedEvents chatMessages must be "all" or "own"')
+      }
+    }
+    if (binding.chatExcludedAgentsFile !== undefined) {
+      if (binding.chatLogin === undefined) throw new Error('hostedEvents chatExcludedAgentsFile belongs to a chatLogin binding')
+      if (typeof binding.chatExcludedAgentsFile !== 'string' || !binding.chatExcludedAgentsFile.startsWith('/') || binding.chatExcludedAgentsFile.trim() !== binding.chatExcludedAgentsFile || binding.chatExcludedAgentsFile.includes('\0')) {
+        throw new Error('hostedEvents chatExcludedAgentsFile must be an absolute file path')
+      }
+    }
+    if (binding.chatMessages === 'own' && binding.chatExcludedAgentsFile === undefined) {
+      throw new Error('hostedEvents chatMessages "own" requires chatExcludedAgentsFile')
     }
     if (binding.chatLogin !== undefined) {
       exact(binding.chatLogin, ['maxAgents'], 'chatLogin policy')

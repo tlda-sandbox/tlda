@@ -3757,6 +3757,15 @@ export class FleetStore {
       .filter(row => { const agent = this.getAgent(row.recipientId); return !!agent && !agent.dead; });
   }
 
+  // Every recipient ID ever enrolled under one connector's owner, including
+  // retired chats, so `chatMessages: "own"` can read that connector's own
+  // historical conversations without crossing into another connector's chats.
+  listHostedOwnerLabelRecipientIds(namespace, owner) {
+    return this.db.prepare('SELECT recipient_id FROM hosted_owner_labels WHERE namespace = ? AND owner = ? ORDER BY created_at')
+      .all(namespace, owner)
+      .map(row => row.recipient_id);
+  }
+
   // Every stored callback, for the re-verification sweep. It reads rows the
   // sweep must consider, including ones already past expires_at, because the
   // sweep decides what to do with them.

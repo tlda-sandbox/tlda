@@ -11,7 +11,7 @@ import { withOutputOption, withToolOutput } from '../../mcp-server/lib/tool-outp
 import { leanBuildTool } from '../../shared/lean-build.mjs'
 import { isMaterializableAttachment, sha256Buffer } from '../../shared/inbox-reference-materialization.mjs'
 import { IMAGE_DELIVERY_MAX_BYTES } from '../../shared/image-attachments.mjs'
-import { attachmentWithheld, isOutsideChat } from './hosted-chat-limits.mjs'
+import { createChatMessagePolicy, isOutsideChat } from './hosted-chat-limits.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -68,8 +68,17 @@ export function subscriptionSetupNotice(recipientId) {
 
 export function createHostedEvents(config, { fleetStore, fleetSearchStore, environment = process.env, post = postWebhook, now = Date.now, wait = delay, onRead = () => {}, onClaim = () => {}, onTurn, onWorkers, sendChat, documents, attachmentFiles = null, queueCli, projectAgent, requestLeanBuild, studentProject, log = null }) {
   validateHostedEventsConfig(config)
-  const fleetReader = createHostedFleetReader({ fleetStore, fleetSearchStore, studentProject, now })
   const bindings = new Map(), tokens = new Map(), inflight = new Map(), mutations = new Map()
+  const ownAgents = async binding => {
+    const loginEntry = binding?.chatLogin ? binding : bindings.get(binding?.loginRecipientId)
+    if (!loginEntry?.chatLogin) return new Set()
+    const ids = await fleetStore.listHostedOwnerLabelRecipientIds(config.namespace, chatLoginOwner(loginEntry))
+    const set = new Set(ids)
+    if (binding.chatSession && binding.recipientId) set.add(binding.recipientId)
+    return set
+  }
+  const chatPolicy = createChatMessagePolicy({ fleetStore, studentProject, ownAgents })
+  const fleetReader = createHostedFleetReader({ fleetStore, fleetSearchStore, studentProject, chatPolicy, now })
   const enrollment = config.ownerLabelEnrollment
   const labelTemplate = enrollment?.enabled ? config.bindings.find(row => row.recipientId === enrollment.templateRecipientId) : null
   // One construction for an owner label's binding, used both when a
@@ -147,7 +156,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     if (!callbackOrigins(binding).length || !await allowed(binding)) return []
     return (await fleetStore.listHostedEventSubscriptions(binding.recipientId, binding.key)).filter(row => row.expires_at > now())
   }
-  const messaging = createHostedMessaging({ fleetStore, sendChat, active: allowed, projectAgent })
+  const messaging = createHostedMessaging({ fleetStore, sendChat, active: allowed, projectAgent, chatPolicy })
   async function authenticateOwner(header) {
     const token = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : ''
     // A chat's agent is reached by its session key, never by the bearer alone.
@@ -421,17 +430,20 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     }
     if (name === 'inbox') {
       exact(args, ['limit', 'view'])
+      if (chatPolicy.mode(binding) === 'none') throw rpcError(-32602, 'Messages are not enabled for this chat binding')
       const limit = args.limit ?? 50
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw rpcError(-32602, 'limit must be between 1 and 100')
       const view = args.view === undefined ? 'default' : args.view
       if (!['default', 'recent'].includes(view)) throw rpcError(-32602, 'view must be default or recent')
       const { messages, unreadCount } = binding.paperAssistant ? await messaging.paperReplies(binding, view, limit)
+        : isOutsideChat(binding) ? await chatPolicy.readInbox(binding, { limit, view })
         : { messages: await fleetStore.getInboxDeliveriesLimited(binding.recipientId, limit, undefined, { view }),
           unreadCount: await fleetStore.getInboxDeliveryCount(binding.recipientId) }
       return { ...publicBinding(binding), messages, view, unread_count: unreadCount, has_more: unreadCount > messages.length, fetched_receipt: receipt(binding, messages.map(row => row.id)) }
     }
     if (name === 'ack_inbox') {
       exact(args, ['fetched_receipt', 'event_ids'])
+      if (chatPolicy.mode(binding) === 'none') throw rpcError(-32602, 'Messages are not enabled for this chat binding')
       if (typeof args.fetched_receipt !== 'string' || args.fetched_receipt.length > 8192) throw rpcError(-32602, 'Invalid fetched receipt')
       const parts = args.fetched_receipt.split('.')
       const [encoded, signature] = parts
@@ -448,14 +460,25 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     }
     if (name === 'attachment') {
       exact(args, ['event_id', 'attachment_id'])
+      if (chatPolicy.mode(binding) === 'none') throw rpcError(-32602, 'Messages are not enabled for this chat binding')
       if (!Number.isSafeInteger(args.event_id) || args.event_id < 1 || !Number.isSafeInteger(args.attachment_id) || args.attachment_id < 0) throw rpcError(-32602, 'attachment requires an event_id and an attachment_id')
       return await readAttachment(binding, args.event_id, args.attachment_id)
     }
     if (name === 'reply') {
       exact(args, ['event_id', 'message', 'request_id'])
+      if (chatPolicy.mode(binding) === 'none') throw rpcError(-32602, 'Messages are not enabled for this chat binding')
       if (!Number.isSafeInteger(args.event_id) || args.event_id < 1 || typeof args.message !== 'string' || !args.message.trim() || args.message.length > 64000 || Buffer.byteLength(args.message) > 64000 || typeof args.request_id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(args.request_id)) throw rpcError(-32602, 'Reply requires an event_id, bounded message, and stable request_id')
       const original = await fleetStore.getEventById(args.event_id)
       if (!original || !Array.isArray(original.recipients) || !original.recipients.includes(binding.recipientId) || typeof original.from !== 'string' || !/^fleet:[\w-]+$/.test(original.from) || original.from === binding.recipientId) throw rpcError(-32602, 'Reply requires a canonical message addressed to this worker by another fleet identity')
+      if (isOutsideChat(binding)) {
+        if (!await chatPolicy.mayReadEvent(binding, original)) throw rpcError(-32602, 'Referenced message is not readable by this binding')
+        const verdict = await chatPolicy.checkMessageAgent(binding, original.from)
+        if (!verdict.allowed) {
+          throw rpcError(-32602, verdict.reason === 'newer'
+            ? 'Destination is not reachable from this chat: this agent is newer than the list; ask for it to be renewed'
+            : 'Destination is not reachable from this chat')
+        }
+      }
       if (typeof sendChat !== 'function') throw rpcError(-32603, 'Canonical fleet chat dispatcher is unavailable', undefined, 503)
       // The ordinary chat dispatcher owns storage, subscriptions, delivery and
       // durable _tempId deduplication. No second chat store or fake login.
@@ -473,9 +496,10 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
   // bytes match the sender's sha256 and size, is returned. Everything else
   // is refused with the reason and no bytes.
   async function readAttachment(binding, eventId, attachmentId) {
+    if (chatPolicy.mode(binding) === 'none') throw rpcError(-32602, 'Messages are not enabled for this chat binding')
     const event = await fleetStore.getEventById(eventId)
     if (!event || !(hostedFleetReadAllowed(binding) || await fleetStore.inboxShowsEvent(eventId, binding.recipientId))) throw rpcError(-32602, 'attachment requires a message this binding can read')
-    if (isOutsideChat(binding) && (typeof studentProject !== 'function' || attachmentWithheld(event, studentProject, binding))) throw rpcError(-32602, `attachments of message ${eventId} are not readable from a chat: they hold what an agent ran, or a student's work`)
+    if (isOutsideChat(binding) && !await chatPolicy.mayReadAttachment(binding, event)) throw rpcError(-32602, `attachments of message ${eventId} are not readable from a chat: they hold what an agent ran, or a student's work`)
     const attachment = (event.metadata?.inline_attachments || []).find(att => att?.id === attachmentId)
     if (!isMaterializableAttachment(attachment)) throw rpcError(-32602, `message ${eventId} has no file attachment ${attachmentId}`)
     const refuse = reason => { throw rpcError(-32602, `attachment ${attachment.name || attachmentId} on message ${eventId} not delivered: ${reason}`) }
@@ -687,7 +711,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
   async function withSubscriptionNotice(binding, name, result) {
     // Nothing can wake a chat, so any call it makes tells it about waiting mail.
     if (binding.chatSession && name !== 'inbox' && Array.isArray(result?.content)) {
-      const unread = await fleetStore.getInboxDeliveryCount(binding.recipientId)
+      const unread = await chatPolicy.countReadableUnread(binding)
       return unread ? { ...result, content: [...result.content, { type: 'text', text: `TLDA notice: this chat has ${unread} unread message${unread === 1 ? '' : 's'}. Call inbox to read ${unread === 1 ? 'it' : 'them'}.` }] } : result
     }
     if (!binding.openaiCloud || !Array.isArray(result?.content) || (await active(binding)).length) return result
@@ -737,7 +761,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
   async function loggedIn(chat, sessionKey, resumed) {
     const agent = await fleetStore.getAgent(chat.recipientId)
     const value = { recipient_id: chat.recipientId, name: agent?.friendly_name ?? null, session_key: sessionKey, resumed,
-      unread_count: await fleetStore.getInboxDeliveryCount(chat.recipientId) }
+      unread_count: await chatPolicy.countReadableUnread(chat) }
     return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: false }
   }
   async function toolResultBody(binding, name, args, { fingerprint, chatRefused } = {}) {
@@ -768,8 +792,9 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
   const outputHandler = withToolOutput(request => toolResultWithoutOutput(request.binding,
     request.params.name, request.params.arguments, request.context), { hosted: true })
   const toolResult = (binding, name, args, context) => outputHandler({ binding, context, params: { name, arguments: args } })
+  const messageHostedTools = new Set(['inbox', 'ack_inbox', 'attachment', 'reply'])
   return { authenticate, authenticateOwner, resolveRequest, configured: id => bindings.has(id), hasRoute: async id => bindings.has(id) && (bindings.get(id).claudeCloud ? await allowed(bindings.get(id)) : (await active(bindings.get(id))).length > 0), subscribe, unsubscribe, tool, toolResult, rehydrate, reproveExpiringCallbacks, startRenewalSweep, stopRenewalSweep,
-    tools: binding => [...(binding.chatLogin ? CHAT_TOOLS : []), ...HOSTED_TOOLS.filter(tool => tool.name !== 'reply' || !binding.fleetChat), ...(binding.claudeCloud ? [TURN_TOOL] : []), ...(reportsWorkers(binding) && onWorkers ? [WORKERS_TOOL] : []), ...messaging.tools(binding), ...fleetReader.tools(binding), ...(documents?.tools(binding) || []), ...(leanProjects(binding).length ? [leanBuildTool] : [])]
+    tools: binding => [...(binding.chatLogin ? CHAT_TOOLS : []), ...HOSTED_TOOLS.filter(tool => (tool.name !== 'reply' || !binding.fleetChat) && (chatPolicy.mode(binding) !== 'none' || !messageHostedTools.has(tool.name))), ...(binding.claudeCloud ? [TURN_TOOL] : []), ...(reportsWorkers(binding) && onWorkers ? [WORKERS_TOOL] : []), ...messaging.tools(binding), ...fleetReader.tools(binding), ...(documents?.tools(binding) || []), ...(leanProjects(binding).length ? [leanBuildTool] : [])]
       .filter(tool => !binding.paperAssistant || paperAssistantTools.has(tool.name))
       .map(tool => {
         if (tool.name === 'inbox' && binding.paperAssistant) return withOutputOption({ ...tool,

@@ -18,7 +18,7 @@ writeFileSync(join(root, 'server.yaml'), '{}\n')
 const { FleetStoreClient } = await import('./fleet-store-client.mjs')
 after(() => rmSync(root, { recursive: true, force: true }))
 const connector = 'fleet:claude-ai-connector', token = randomBytes(32).toString('hex')
-const binding = { recipientId: connector, hostedThreadId: 'claude-ai', tokenEnv: 'TEST_HOSTED_TOKEN', initializeClient: true, chatLogin: {}, fleetRead: true, fleetChat: { mode: 'local' } }
+const binding = { recipientId: connector, hostedThreadId: 'claude-ai', tokenEnv: 'TEST_HOSTED_TOKEN', initializeClient: true, chatLogin: {}, chatMessages: 'all', fleetRead: true, fleetChat: { mode: 'local' } }
 const config = extra => ({ namespace: 'local-test', callbackOrigins: ['https://callback.example'], bindings: [{ ...binding, ...extra }] })
 
 // The real worker-backed store, router and MCP client. `restart` is a second
@@ -156,6 +156,14 @@ test('chatLogin is validated and its recipient ids are reserved', () => {
   assert.doesNotThrow(() => check({ chatProjects: ['a', 'b'] }))
   for (const chatProjects of ['a', ['*'], ['a', 'a'], [''], [' a'], [1]]) assert.throws(() => check({ chatProjects }), /exact project names/)
   assert.throws(() => check({ chatLogin: undefined, chatProjects: ['a'] }), /belongs to a chatLogin/)
+  assert.doesNotThrow(() => check({ chatMessages: undefined }))
+  assert.doesNotThrow(() => check({ chatMessages: 'all' }))
+  assert.doesNotThrow(() => check({ chatMessages: 'own', chatExcludedAgentsFile: '/etc/tlda/excluded.txt' }))
+  for (const chatMessages of ['none', 'some', true, {}]) assert.throws(() => check({ chatMessages }), /"all" or "own"/)
+  assert.throws(() => check({ chatMessages: 'own' }), /requires chatExcludedAgentsFile/)
+  for (const chatExcludedAgentsFile of ['', 'relative/path', '/tmp/a\0b', ' /tmp/a', 123]) assert.throws(() => check({ chatMessages: 'own', chatExcludedAgentsFile }), /absolute file path/)
+  assert.throws(() => check({ chatLogin: undefined, chatMessages: 'all' }), /belongs to a chatLogin/)
+  assert.throws(() => check({ chatLogin: undefined, chatExcludedAgentsFile: '/tmp/x' }), /belongs to a chatLogin/)
   assert.throws(() => check({ recipientId: 'fleet:claude-ai-' + 'a'.repeat(24) }), /reserved chat-login/)
 })
 

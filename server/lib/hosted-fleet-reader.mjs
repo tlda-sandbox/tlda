@@ -1,12 +1,13 @@
 import { eventBodyMarkdown } from '../../src/fleet/thread-markdown.mjs'
 import { createHash } from 'node:crypto'
-import { isOutsideChat, withheldFromOutsideChat } from './hosted-chat-limits.mjs'
+import { createChatMessagePolicy, isOutsideChat, withheldFromOutsideChat } from './hosted-chat-limits.mjs'
 
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
 const integer = (minimum, maximum) => ({ type: 'integer', minimum, maximum })
 const schema = properties => ({ type: 'object', properties, additionalProperties: false })
 const revision = { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Use the preceding record window’s revision for continuation. Required when offset is greater than zero; refuses if the record changed.' }
 const eventTypes = ['chat', 'amend', 'delegate', 'report', 'task_update', 'task_done', 'activity', 'login', 'register', 'lifecycle']
+const ownEventTypes = eventTypes.filter(type => type !== 'activity')
 export const HOSTED_FLEET_READ_TOOLS = [
   { name: 'search', description: 'Search canonical fleet events involving one canonical agent within existing fleetRead access. Uses the local search engine’s default chat/delegation/report/task event types; excludes session files and document corpora. Read full matches with thread(message_id).',
     inputSchema: { ...schema({ query: { type: 'string', minLength: 2, maxLength: 500 }, agent_id: { type: 'string', pattern: '^fleet:[\\w-]+$' }, limit: integer(1, 50) }), required: ['query', 'agent_id'] }, annotations },
@@ -15,6 +16,12 @@ export const HOSTED_FLEET_READ_TOOLS = [
   { name: 'thread', description: 'Read canonical history and recorded tool activity. Select exactly one canonical agent_id (all traffic involving that agent, not a two-party conversation), task_id (events attached to that task), or message_id. Pages select newest event IDs and display in ascending ID order; continue older history with next_before_id. This is insertion order; backfilled timestamps may differ. Message reads return complete JSON text in windows, including recorded tool input/result. Missing recorded results are not proof that a tool succeeded.',
     inputSchema: schema({ agent_id: { type: 'string', pattern: '^fleet:[\\w-]+$' }, task_id: { type: 'string', maxLength: 200 }, message_id: integer(1, Number.MAX_SAFE_INTEGER), before_id: integer(1, Number.MAX_SAFE_INTEGER), limit: integer(1, 50), types: { type: 'array', minItems: 1, maxItems: eventTypes.length, uniqueItems: true, items: { type: 'string', enum: eventTypes } }, offset: integer(0, Number.MAX_SAFE_INTEGER), revision }), annotations },
 ]
+const OWN_THREAD_TOOL = {
+  name: 'thread',
+  description: 'Read canonical history for one of this connector\'s own chat agents, or one message from those conversations. Select exactly one canonical agent_id (an agent enrolled by this connector) or message_id. Pages select newest event IDs and display in ascending ID order; continue older history with next_before_id.',
+  inputSchema: schema({ agent_id: { type: 'string', pattern: '^fleet:[\\w-]+$' }, message_id: integer(1, Number.MAX_SAFE_INTEGER), before_id: integer(1, Number.MAX_SAFE_INTEGER), limit: integer(1, 50), types: { type: 'array', minItems: 1, maxItems: ownEventTypes.length, uniqueItems: true, items: { type: 'string', enum: ownEventTypes } }, offset: integer(0, Number.MAX_SAFE_INTEGER), revision }),
+  annotations,
+}
 const keys = new Map(HOSTED_FLEET_READ_TOOLS.map(tool => [tool.name, Object.keys(tool.inputSchema.properties)]))
 const WINDOW = 24000, PREVIEW = 1600
 function invalid(message) { throw Object.assign(new Error(message), { code: -32602, status: 400 }) }
@@ -37,7 +44,8 @@ function preview(text) {
 // through thread or search. The hosted attachment tool asks the same question.
 export const hostedFleetReadAllowed = binding => binding?.fleetRead === true
 
-export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentProject, now = Date.now }) {
+export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentProject, chatPolicy, now = Date.now }) {
+  const policy = chatPolicy || createChatMessagePolicy({ fleetStore, studentProject })
   function historyWorker() {
     if (!fleetSearchStore) throw new Error('Hosted history/search unavailable: the isolated search worker was not configured')
     return fleetSearchStore
@@ -52,10 +60,13 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
     if (args.task_id !== undefined && (typeof args.task_id !== 'string' || !args.task_id || args.task_id.length > 200)) invalid('Invalid task_id')
     const observed_at = new Date(now()).toISOString()
     const outside = isOutsideChat(binding)
+    const mode = policy.mode(binding)
+    if (mode === 'none') invalid('Messages are not enabled for this chat binding')
     if (outside && typeof studentProject !== 'function') invalid('This server cannot tell which records are students\' work, so a chat may read none')
     const withheld = event => outside && withheldFromOutsideChat(event, studentProject, binding)
-    const readableTypes = outside ? eventTypes.filter(type => type !== 'activity') : eventTypes
+    const readableTypes = outside ? ownEventTypes : eventTypes
     if (name === 'search') {
+      if (mode === 'own') invalid('Search is not readable from a chat: only this connector\'s own conversations are readable')
       if (typeof args.query !== 'string' || args.query.length < 2 || args.query.length > 500 || typeof args.agent_id !== 'string' || !/^fleet:[\w-]+$/.test(args.agent_id)) invalid('Search requires query and canonical agent_id')
       const rows = await historyWorker().searchAll(args.query, { agent: args.agent_id, eventOnly: true, limit,
         _requestContext: { source: 'hosted-fleet', tool: name, agent: args.agent_id, queryLength: args.query.length, limit } })
@@ -71,6 +82,7 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
         .map(row => ({ id: row.id, type: row.type, timestamp: row.timestamp, ...preview(row.text), detail: { message_id: row.id } })) }
     }
     if (name === 'tasks') {
+      if (mode === 'own') invalid('Tasks are not readable from a chat: only this connector\'s own conversations are readable')
       if (args.task_id !== undefined) {
         if (args.cursor !== undefined || args.limit !== undefined) invalid('Task detail accepts only task_id and offset')
         const task = await fleetStore.getTask(args.task_id)
@@ -91,8 +103,12 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
     if (args.message_id !== undefined) {
       if (!Number.isSafeInteger(args.message_id) || args.message_id < 1 || args.before_id !== undefined || args.limit !== undefined || args.types !== undefined) invalid('Message detail accepts only message_id and offset')
       const event = await fleetStore.getEventById(args.message_id)
-      if (!event) invalid('Message not found')
-      if (withheld(event)) invalid('This record is not readable from a chat: it holds what an agent ran, or a student\'s work')
+      if (mode === 'own') {
+        if (!event || !await policy.mayReadEvent(binding, event)) invalid('This record is not readable from a chat: only this connector\'s own conversations are readable')
+      } else {
+        if (!event) invalid('Message not found')
+        if (withheld(event)) invalid('This record is not readable from a chat: it holds what an agent ran, or a student\'s work')
+      }
       return { observed_at, event: window(event, args.offset, args.revision) }
     }
     if (args.offset !== undefined || args.revision !== undefined) invalid('offset/revision require message_id')
@@ -100,6 +116,9 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
     if (args.before_id !== undefined && (!Number.isSafeInteger(args.before_id) || args.before_id < 1)) invalid('Invalid before_id')
     if (args.types !== undefined && (!Array.isArray(args.types) || !args.types.length || args.types.length > eventTypes.length || new Set(args.types).size !== args.types.length || args.types.some(type => !eventTypes.includes(type)))) invalid('Invalid event types')
     if (args.types?.some(type => !readableTypes.includes(type))) invalid('A chat cannot read activity: it holds what agents ran')
+    if (mode === 'own' && !await policy.mayReadThreadTarget(binding, { agentId: args.agent_id, taskId: args.task_id })) {
+      invalid('This thread is not readable from a chat: only this connector\'s own conversations are readable')
+    }
     if (args.agent_id !== undefined && !await fleetStore.getAgent(args.agent_id)) invalid('Agent not found')
     if (args.task_id !== undefined && !await fleetStore.getTask(args.task_id)) invalid('Task not found')
     // History scans belong with search, not on the worker that persists and
@@ -107,12 +126,22 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
     const rows = await historyWorker().getFleetEventsPage({ agent: args.agent_id, taskId: args.task_id, beforeId: args.before_id, limit: limit + 1, types: args.types || readableTypes,
       _requestContext: { source: 'hosted-fleet', tool: name, agent: args.agent_id, taskId: args.task_id, beforeId: args.before_id, limit, types: args.types || readableTypes } })
     const selected = rows.slice(0, limit)
+    const ordered = selected.reverse()
+    const visible = mode === 'own'
+      ? (await Promise.all(ordered.map(async event => (await policy.mayReadEvent(binding, event)) ? event : null))).filter(Boolean)
+      : ordered.filter(event => !withheld(event))
     return { observed_at, order: 'newest IDs selected, ascending ID display', has_more: rows.length > limit,
       next_before_id: rows.length > limit ? selected.at(-1).id : null,
-      messages: selected.reverse().filter(event => !withheld(event)).map(event => ({ id: event.id, type: event.type, timestamp: event.timestamp, from: event.from,
+      messages: visible.map(event => ({ id: event.id, type: event.type, timestamp: event.timestamp, from: event.from,
         recipients: event.recipients.slice(0, 20), recipient_count: event.recipients.length, recipients_truncated: event.recipients.length > 20,
         agent_id: event.agent_id, task_id: event.task_id, ...preview(eventBodyMarkdown({ ...event, metadata: metadata(event.metadata) }, { limits: { arg: 600, result: 600 }, full: false })),
         detail: { message_id: event.id } })) }
   }
-  return { tool, tools: binding => hostedFleetReadAllowed(binding) ? HOSTED_FLEET_READ_TOOLS : [] }
+  return { tool, tools: binding => {
+    if (!hostedFleetReadAllowed(binding)) return []
+    const mode = policy.mode(binding)
+    if (mode === 'none') return []
+    if (mode === 'own') return [OWN_THREAD_TOOL]
+    return HOSTED_FLEET_READ_TOOLS
+  } }
 }
