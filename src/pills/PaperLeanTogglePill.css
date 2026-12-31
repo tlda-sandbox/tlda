@@ -28,6 +28,14 @@
   transition: color 0.3s, opacity 0.3s;
 }
 
+/* Taller to press for a finger, up to its neighbours above and below. */
+@media (pointer: coarse) {
+  .paper-lean-toggle,
+  .column-toggle-btn { position: relative; }
+  .paper-lean-toggle::after,
+  .column-toggle-btn::after { content: ""; position: absolute; inset: -5px -4px; }
+}
+
 .paper-lean-toggle:hover,
 .column-toggle-btn:hover {
   color: var(--pill-icon-color-hover, rgba(0, 0, 0, 1));

@@ -1328,6 +1328,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
                 regardless of selection. A movement guard preserves drag-to-move:
                 a no-move tap expands; a drag passes through to TLDraw. */}
             <div
+              className="note-dot"
               onPointerDown={(e) => { dotDownRef.current = { x: e.clientX, y: e.clientY } }}
               onPointerUp={(e) => {
                 const d = dotDownRef.current
@@ -1411,6 +1412,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
               not over the first line of text and a press meant for the
               text cannot collapse the note. */}
           <div
+            className="note-dot note-dot--open"
             onPointerDown={(e) => {
               stopEventPropagation(e)
               // A collapsed note cannot be edited (canEdit), so collapsing one
