@@ -1,6 +1,9 @@
 #!/bin/sh
-# Installs or updates the office end on a Mac: sudo claude-door/office/install.sh
-# Starts nothing. Settings and keys go in /Library/tlda-claude-door/etc.
+# Installs or updates the office end on a Mac. Starts nothing.
+#   sudo claude-door/office/install.sh [folder]
+# The folder holds what can be prepared beforehand: door.env, box_host_key.pub
+# and upstream_token. The two that nobody else should have seen are made or
+# asked for here: the key for the line, and the token that edits the address.
 set -eu
 [ "$(uname)" = Darwin ] && [ "$(id -u)" = 0 ] || { echo "install: run this on a Mac, with sudo" >&2; exit 1; }
 [ "$(uname -m)" = arm64 ] || { echo "install: only Apple silicon is supported" >&2; exit 1; }
@@ -56,6 +59,16 @@ mkdir -p "$ROOT/etc" "$ROOT/data" "$ROOT/line" "$ROOT/certificates" "$ROOT/log"
 chown root:wheel "$ROOT" "$ROOT/etc" "$ROOT/log"; chmod 755 "$ROOT" "$ROOT/etc"; chmod 700 "$ROOT/log"
 chown _claudedoor:_claudedoor "$ROOT/data"; chown _claudeline:_claudeline "$ROOT/line"; chmod 700 "$ROOT/data" "$ROOT/line"
 chown _claudecert:_claudedoor "$ROOT/certificates"; chmod 750 "$ROOT/certificates"
+for file in door.env box_host_key.pub upstream_token; do
+  [ -z "${1:-}" ] || [ ! -s "$1/$file" ] || cp "$1/$file" "$ROOT/etc/$file"
+done
+[ -s "$ROOT/etc/line_key" ] || ssh-keygen -q -t ed25519 -N '' -C '' -f "$ROOT/etc/line_key"
+if [ ! -s "$ROOT/etc/dns_token" ] && [ -t 0 ]; then
+  printf 'Paste the Cloudflare token and press Return (it will not be shown): '
+  trap 'stty echo; rm -rf "${build:?}"' EXIT
+  stty -echo; IFS= read -r token; stty echo; echo
+  (umask 077; printf '%s' "$token" > "$ROOT/etc/dns_token")
+fi
 own() { [ ! -e "$ROOT/etc/$1" ] || { chown "$2" "$ROOT/etc/$1"; chmod "$3" "$ROOT/etc/$1"; }; }
 own door.env root:wheel 644; own upstream_token root:_claudedoor 640; own line_key _claudeline:_claudeline 400; own box_host_key.pub root:wheel 644; own dns_token root:_claudecert 640
 
@@ -77,4 +90,5 @@ PLIST
 done
 missing=; for file in door.env upstream_token line_key box_host_key.pub dns_token; do [ -s "$ROOT/etc/$file" ] || missing="$missing $file"; done
 echo "Installed.${missing:+ Still needed in $ROOT/etc, then run this again:$missing}"
+[ ! -s "$ROOT/etc/line_key.pub" ] || echo "For the box, LINE_PUBLIC_KEY: $(cat "$ROOT/etc/line_key.pub")"
 echo "Next: sudo $ROOT/door start"

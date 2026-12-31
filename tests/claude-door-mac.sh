@@ -37,6 +37,8 @@ cert_all() { # <what a blocked one may say> <place...>
 
 echo "# $(sw_vers -productVersion) $(uname -m)"
 sudo claude-door/office/install.sh || exit 1
+check '*PRIVATE KEY*' 'it made its own key for the line' sudo cat $R/etc/line_key
+check '*ermission denied*' 'which the everyday user cannot read' cat $R/etc/line_key
 
 # --- what the parts talk to: tlda, the front door, a box, and a tailnet address
 for address in $TAILNET $TAILNET2; do sudo ifconfig lo0 alias $address 255.255.255.255; done
@@ -66,10 +68,13 @@ ACME_EMAIL=a@example.org
 ACME_SERVER=https://acme.invalid/directory
 ENV
 echo unused > "$T/dns_token"
-for file in door.env upstream_token line_key box_host_key.pub dns_token; do sudo cp "$T/$file" $R/etc/; done
+mkdir "$T/prepared"; cp "$T/door.env" "$T/box_host_key.pub" "$T/upstream_token" "$T/prepared/"
+for file in line_key dns_token; do sudo cp "$T/$file" $R/etc/; done
 sudo mkdir -p $R/certificates/certificates $R/certificates/accounts; echo account | sudo tee $R/certificates/accounts/key >/dev/null; sudo cp "$T/$NAME.crt" "$T/$NAME.key" $R/certificates/certificates/
 sudo chown -R _claudecert:_claudedoor $R/certificates; sudo chmod 750 $R/certificates/certificates; sudo chmod 640 $R/certificates/certificates/$NAME.crt $R/certificates/certificates/$NAME.key; sudo chmod 700 $R/certificates/accounts
+check 'Installed.*' 'installing with the prepared folder' sudo claude-door/office/install.sh "$T/prepared"
 check 'Installed.*' 'installing again keeps the settings' sudo claude-door/office/install.sh
+check "DOOR_NAME=$NAME*" 'they are still there' cat $R/etc/door.env
 sudo sed -i '' "s|line@|$USER@|" $O/line.sh # the box here logs in as this user
 
 sudo pfctl -d 2>/dev/null
@@ -146,6 +151,9 @@ sudo mv $R/certificates/held.crt $R/certificates/certificates/$NAME.crt
 sudo $R/door start >/dev/null
 
 echo '# the commands'
+sudo mkdir -p $R/certificates/accounts/acme.invalid/a@example.org
+echo '{"email":"a@example.org","registration":{"body":{},"uri": "https://acme.invalid/acct/42"}}' | sudo tee $R/certificates/accounts/acme.invalid/a@example.org/account.json >/dev/null
+check '*accounturi=https://acme.invalid/acct/42*address: NOT THERE YET*lock: NOT IN PLACE*' 'address says what is missing' sudo $R/door address
 check '*Code: ?????-?????*' 'add-passkey prints a code' sudo $R/door add-passkey
 check 'Press Connect*' 'connect' sudo $R/door connect
 check '*Closed.*Ended 0 sign-in*' 'cut' sudo $R/door cut

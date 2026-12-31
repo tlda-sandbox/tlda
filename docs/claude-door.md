@@ -55,37 +55,30 @@ own shell: they could change what `sudo` runs there.
 1. **Connector.** In the testing role's `server.yaml`, add the `chatLogin`
    binding with `documentRead: true`, `fleetRead: true` and
    `fleetChat: {mode: local}`, and turn on the front door.
-2. **Web address.** Buy a domain for this alone: a Cloudflare token can edit a
-   whole domain, not one name in it. Point an A record at the box's IPv4
-   address. Turn on DNSSEC. Then allow certificates only from the office's own
-   account, proved through DNS. Without these records, whoever controls the box
-   can get a certificate for the address and read the traffic.
-
-   ```
-   door.example.org. CAA 0 issue "letsencrypt.org; validationmethods=dns-01; accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/<number>"
-   door.example.org. CAA 0 issuewild ";"
-   ```
-
-   The account number is in `certificates/accounts` after the first certificate.
-   Keep the DNS login off the box.
-3. **Box.** Copy `claude-door/box/fly.example.toml`, set the two values, give the
-   app a dedicated IPv4 address, set `BOX_HOST_KEY` and `LINE_PUBLIC_KEY` with
-   `fly secrets`, and deploy from `claude-door/box`.
-4. **Office.** Run `sudo claude-door/office/install.sh`. It creates the users and
-   downloads Node and lego, checked against fixed sums. Put these in
-   `/Library/tlda-claude-door/etc` and run it again:
-
-   - `door.env`: `DOOR_NAME`, `PRIVATE_URL`, `PRIVATE_PORT`, `FRONT_DOOR_PORT`,
-     `BOX_ADDRESS`, `ACME_EMAIL`, one `NAME=value` on each line.
-   - `upstream_token` (the chat login token), `line_key`, `box_host_key.pub`,
-     and `dns_token`.
-
-   Publish `127.0.0.1:<PRIVATE_PORT>` as `PRIVATE_URL` with `tailscale serve`,
-   never Funnel. Then `sudo /Library/tlda-claude-door/door start`.
-5. **Owner.** Run `sudo /Library/tlda-claude-door/door add-passkey` and follow
-   what it prints. In claude.ai, add a custom connector with the address
-   `https://<DOOR_NAME>/mcp`. Run `door connect`, then press Connect in Claude,
-   on a device that is on the tailnet.
+2. **Web address.** Buy a domain at Cloudflare for this alone: a token can edit
+   a whole domain, not one name in it. Turn on DNSSEC. Make a token that may
+   edit DNS in that zone only.
+3. **Box.** Copy `claude-door/box/fly.example.toml`, set the two values and give
+   the app a dedicated IPv4 address. Make a host key for it, and set it as
+   `BOX_HOST_KEY` with `fly secrets`.
+4. **Prepared folder.** Put in one folder: `box_host_key.pub`; `upstream_token`,
+   the chat login token; and `door.env`, one `NAME=value` on each line, with
+   `DOOR_NAME`, `PRIVATE_URL`, `PRIVATE_PORT`, `FRONT_DOOR_PORT`, `BOX_ADDRESS`
+   and `ACME_EMAIL`.
+5. **Office.** Run `sudo claude-door/office/install.sh <folder>`. It creates the
+   users, downloads Node and lego checked against fixed sums, makes the key for
+   the line, asks for the Cloudflare token, and prints `LINE_PUBLIC_KEY`. Set
+   that with `fly secrets` and deploy the box from `claude-door/box`. Publish
+   `127.0.0.1:<PRIVATE_PORT>` as `PRIVATE_URL` with `tailscale serve`, never
+   Funnel. Then `sudo /Library/tlda-claude-door/door start`.
+6. **Lock.** Run `door address` and add the records it prints. They allow
+   certificates only from the office's own account, proved through DNS. Without
+   them, whoever controls the box can get a certificate for the address and read
+   the traffic. Run it again until it says `lock: right`, before connecting
+   Claude.
+7. **Owner.** Run `door add-passkey` and follow what it prints. In claude.ai, add
+   a custom connector with the address `https://<DOOR_NAME>/mcp`. Run `door
+   connect`, then press Connect in Claude, on a device that is on the tailnet.
 
 ## Commands
 
@@ -99,6 +92,7 @@ followed by one of these.
 | `connect` | Accepts one new connection from Claude within ten minutes. Needed again only if Claude loses its sign-in, which happens after 30 days unused. |
 | `add-passkey` | Prints a code that saves one passkey. |
 | `lost-passkey` | Forgets every passkey and ends every sign-in. |
+| `address` | The DNS records it needs, and whether they are in place. |
 | `status` | What is running, and how many sign-ins and passkeys there are. |
 
 ## Checks
