@@ -255,6 +255,7 @@ import { admitWakeBaseResolved } from './lib/wake-base-admission.mjs'
 import { loginReturnNoticeHandover } from './lib/login-return-notice.mjs'
 import { emitAgentDiedEvent } from './lib/agent-died-event.mjs'
 import { buildSpawnMailboxStatus } from './lib/spawn-mailbox-status.mjs'
+import { createGuestPeople } from './lib/guest-people.mjs'
 import { mintPerson } from './lib/mint-person.mjs'
 import { inheritedMintPlace, normalizeSpawnRelayInput } from './lib/spawn-relay-input.mjs'
 import { spawnCallerId } from './lib/spawn-caller.mjs'
@@ -1080,6 +1081,20 @@ const humanPresence = createHumanPresenceTracker({
       { kind: RUNTIME_KIND.HUMAN, status },
       new Date(atMs).toISOString(),
     ).catch(e => console.error(`[human-presence] durable state write failed for ${humanId}: ${e?.message || e}`))
+  },
+})
+
+// People who are only looking (lib/guest-people.mjs).
+const guestPeople = createGuestPeople({
+  sockets: () => wsFleetClients,
+  isStored: async id => !!await fleetStore.getAgent(id),
+  store: async (ws, guest) => {
+    await dispatchFleetWsMessage(ws, {
+      type: 'register', agent_id: guest.id, name: guest.friendly_name, pretty_name: guest.pretty_name, human: true,
+      [FLEET_FRAME_ACCESS_EPOCH]: ws._fleetAccess?.epoch,
+    })
+    // They were here before there was a row to say so on.
+    await fleetStore.recordRuntimeState(guest.id, { kind: RUNTIME_KIND.HUMAN, status: RUNTIME_STATUS.HERE })
   },
 })
 
@@ -5707,6 +5722,7 @@ app.get('/api/fleet/seat-usage', requireRead, async (req, res) => {
   try {
     result = await resolveFreshSpawnAvailabilityModels({
       userId: req.query.user,
+      guest: guestPeople.find,
       project: context.project,
       cwd: context.cwd,
       operation: 'seat-usage',
@@ -5749,6 +5765,7 @@ app.get('/api/fleet/spawn-availability', requireRead, async (req, res) => {
   if (req.query.target === 'fresh-spawn-current') {
     const result = await resolveFreshSpawnAvailabilityModels({
       userId: req.query.user,
+      guest: guestPeople.find,
       project: context.project,
       cwd: context.cwd,
       // Each seat's remaining allowance, for the surfaces where a seat is chosen.
@@ -8006,7 +8023,7 @@ app.locals.projectsSyncHealth = names => computeProjectsSyncHealth(names, {
 })
 // `machine`: a connected daemon the reader chose in the Mint panel; omitted, their usual route.
 app.locals.mintableProjectNames = async (userId, machine = null) => {
-  const caller = userId && await fleetStore.getAgent(userId)
+  const caller = userId && (await fleetStore.getAgent(userId) || guestPeople.find(userId))
   if (!caller) throw new Error('Mint project choices require a registered reader')
   // A cloud box holds no project files; there a project is only the agent's label.
   if (machine === 'cloud') return new Set((await listProjects()).filter(project => !project.archived).map(project => project.name))
@@ -9497,6 +9514,7 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   if (!fleetStore) { error('fleet store unavailable'); return }
+  try { await guestPeople.beforeMessage(ws, type) } catch (e) { error(e); return }
   if (type === 'ribbon-section-lock' && (!ws._tldaHumanId || ws._tldaAgentId)) {
     if (id) sendFleetResponseFrame(ws, { id, error: 'Only a human browser session can change section locks' })
     return
@@ -9562,6 +9580,11 @@ async function dispatchFleetWsMessage(ws, msg) {
           ws._tldaAgentId = msg.agent_id
           ws._tldaLaunchPrincipal = msg.agent_id
           if (daemonless(replayRoute.daemon_key)) daemonlessSeatPresence.attach(ws, msg.agent_id)
+        }
+        // The same for a guest: the new socket holds them until they do something.
+        if (type === 'register' && previous.payload?.guest) {
+          if (!await fleetStore.getAgent(previous.payload.agent.id)) guestPeople.bind(ws, previous.payload.agent)
+          humanPresence.attach(ws, previous.payload.agent.id)
         }
         acceptBinding()
         sendFleetResponseFrame(ws, { id, result: previous.payload })
@@ -9991,6 +10014,7 @@ async function dispatchFleetWsMessage(ws, msg) {
     ws._tldaLaunchPrincipal = null
     const now = new Date().toISOString()
     const existing = await fleetStore.getAgent?.(agentId)
+    if (type === 'register') guestPeople.release(ws)
     // The friendly name is set once (first identity creation) and is thereafter owned
     // by rename/rotation. Re-login must NOT clobber it with the spawn name
     // — that would undo a lineage rotation. So only the *first* name is taken
@@ -10074,6 +10098,14 @@ async function dispatchFleetWsMessage(ws, msg) {
       // json_patch, which DELETES a key only when the patch sets it to null —
       // omitting it would leave the old shell:true intact through the merge.
       agent.metadata = { ...agent.metadata, shell: null }
+    }
+    // Only looking: no row, no event and no roster change until they act.
+    if (agent.human && msg.guest === true && !existing) {
+      guestPeople.bind(ws, agent)
+      ws._tldaAgentId = null
+      humanPresence.attach(ws, agent.id)
+      reply({ ok: true, guest: true, agent, server_agent_id: agent.id, assigned_name: agent.friendly_name, requested_name: requestedName, name_changed: agent.friendly_name !== requestedName })
+      return
     }
     try {
       await fleetStore.upsertAgent(agent)
@@ -10314,6 +10346,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       return
     }
     await fleetStore.upsertAgent({ ...agent, last_seen: new Date().toISOString() })
+    guestPeople.release(ws)
     ws._tldaAgentId = null
     humanPresence.attach(ws, agent.id)
     // A name login names a fleet person; it authenticates no account.
@@ -10335,6 +10368,10 @@ async function dispatchFleetWsMessage(ws, msg) {
     }
     return
   }
+
+  // A mark is saved with the page, not sent here, so the browser says it made
+  // one. A guest was stored on the way in (guestPeople.beforeMessage).
+  if (type === 'save-person') { reply({ ok: true }); return }
 
   if (type === 'resolve-chat-recipients') {
     let filterAst

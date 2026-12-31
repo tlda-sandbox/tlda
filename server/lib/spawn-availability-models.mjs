@@ -28,6 +28,8 @@ export async function resolveFreshSpawnAvailabilityModels({
   forPerson: requestedPerson = null,
   // A connected daemon the caller chose; omitted, the caller's usual route.
   machine = null,
+  // A person who has only looked so far has no row (guest-people.mjs).
+  guest = () => null,
   fleetStore,
   daemonConnections,
   sendDaemonEphemeral,
@@ -40,7 +42,7 @@ export async function resolveFreshSpawnAvailabilityModels({
   if (!fleetStore) {
     return { ok: false, error: 'fleet store unavailable', aliases: [], defaultAlias: '' }
   }
-  const caller = await fleetStore.getAgent(userId)
+  const caller = await fleetStore.getAgent(userId) || guest(userId)
   if (!caller) {
     return { ok: false, error: `mint caller ${userId} is not registered`, aliases: [], defaultAlias: '' }
   }

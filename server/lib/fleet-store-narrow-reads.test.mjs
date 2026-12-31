@@ -104,8 +104,10 @@ test('an agents list with no filter counts the never-logged-in agents without se
   store.getFleetTableSnapshot = options => { const result = snapshot(options); sent.push(result.pendingShells.length); return result }
   const plain = await readFleetRoster(store, {})
   assert.deepEqual([plain.totals.pending, plain.agents.map(a => a.id)], [2, ['fleet:a']])
+  const menu = await readFleetRoster(store, { options: '1' })
+  assert.deepEqual([menu.filterOptions.names, menu.totals.pending], [['a'], 2], 'nobody filters to an agent that never logged in')
   const found = await readFleetRoster(store, { filter: 's2' })
-  assert.deepEqual(sent, [0, 2])
+  assert.deepEqual(sent, [0, 0, 2])
   assert.deepEqual([found.agents.map(a => a.id), found.totals.pending], [['fleet:s2'], 2])
 })
 
