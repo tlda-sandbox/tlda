@@ -348,3 +348,26 @@ test('strays: only what agents made and nobody uses is listed, archived or remov
   assert.ok(trashed.startsWith(root + sep), `test Trash ${trashed} is outside ${root}`)
   assert.equal(JSON.parse(readFileSync(join(trashed, 'project.json'), 'utf8')).name, 'stray-one')
 })
+
+test('strays: a project from before makers were recorded is one once its maker is said', async () => {
+  const strays = (...args) => run(root, ['project', 'strays', ...args], { agent: true })
+  for (const name of ['old-by-agent', 'old-marked']) {
+    await fetch(`${base}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, documentRoots: [{ path: 'main.md', format: 'markdown' }] }) })
+    edit(name, { createdAt: OLD })
+  }
+  mark('old-marked', { authorId: 'viewer-3', createdAt: Date.parse(OLD) })
+  assert.doesNotMatch((await strays()).out, /old-/)
+
+  assert.match((await strays('--made-by', 'dana', 'old-by-agent')).out, /dana is a person/)
+  assert.match((await strays('--made-by', 'nobody-here', 'old-by-agent')).out, /this server has no agent nobody-here/)
+  assert.equal((await record('old-by-agent')).createdByAgent, undefined)
+
+  const said = await strays('--made-by', 'some-agent', 'old-by-agent', 'old-marked', 'no-such-project')
+  assert.equal(said.code, 1)
+  assert.match(said.out, /old-by-agent is recorded as made by some-agent/)
+  assert.match(said.out, /no-such-project was not changed: there is no such project/)
+  assert.ok((await indexNames()).includes('old-by-agent'), 'saying who made it leaves it where it was')
+  const listed = (await strays()).out
+  assert.match(listed, /old-by-agent +made 2026-01-02 by some-agent, changed 2026-01-02, openings not recorded before \d{4}-/)
+  assert.match(listed, /old-marked +made 2026-01-02 by some-agent: a person marked it/)
+})

@@ -53,6 +53,8 @@ export async function strayFacts(project, { fleetStore, now = Date.now(), days =
     name, title: project.title || name, archived: project.archived === true,
     agent: project.createdByAgent, createdAt: project.createdAt,
     changedAt: new Date(changedAt).toISOString(), openedAt: project.lastOpenedAt || null,
+    // A project from before openings were recorded: silence says nothing.
+    ...(project.makerRecordedAt ? { openingsUnknownBefore: project.makerRecordedAt } : {}),
   }
   const kept = reason => ({ ...facts, stray: false, reason })
 
@@ -82,6 +84,32 @@ export async function listStrays({ fleetStore, days = STRAY_DAYS, now = Date.now
   }
   const oldestFirst = (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)
   return { days, strays: strays.sort(oldestFirst), kept: kept.sort(oldestFirst) }
+}
+
+/**
+ * Record which agent made projects from before the server recorded it. That
+ * alone clears nothing: each is still judged as any other agent's project.
+ */
+export async function recordMaker({ names, agent, fleetStore, now = Date.now() }) {
+  const maker = await fleetStore?.findAgent(agent)
+  if (!maker) throw Object.assign(new Error(`this server has no agent ${agent}`), { status: 400 })
+  if (maker.human) throw Object.assign(new Error(`${maker.friendly_name || agent} is a person`), { status: 400 })
+  const results = []
+  for (const name of new Set(names)) {
+    try {
+      await serializeProjectStoreOperation(name, async () => {
+        const project = await readProject(name)
+        if (!project) throw new Error('there is no such project')
+        if (project.createdByAgent === maker.id) return
+        if (project.createdByAgent) throw new Error(`it is already recorded as made by ${(await fleetStore.getAgent(project.createdByAgent))?.friendly_name || project.createdByAgent}`)
+        await updateProject(name, { createdByAgent: maker.id, makerRecordedAt: new Date(now).toISOString() })
+      })
+      results.push({ name, ok: true })
+    } catch (error) {
+      results.push({ name, ok: false, error: error.message })
+    }
+  }
+  return { maker: maker.friendly_name || maker.id, results }
 }
 
 /**

@@ -150,8 +150,17 @@ project. If its machine is not connected, that project is not removed.
 
 A project is never listed, archived or removed this way if a person made it,
 brought it out, named, tagged, marked or edited it, or if it has an edit that
-nobody is recorded as making. Projects made before the server recorded their
-makers count as a person's. Course and book items are left out too.
+nobody is recorded as making. Course and book items are left out too.
+
+Projects made before the server recorded their makers count as a person's. When
+you know that an agent made one, say so:
+
+```sh
+tlda project strays --made-by <agent> <project> ...
+```
+
+That clears nothing. The project is then judged like any other an agent made, and
+the list says from when its openings were recorded.
 
 The local path belongs only to this machine's daemon binding. The daemon watches
 the checkout and sends revision-checked source transactions to the server. The
