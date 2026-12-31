@@ -147,6 +147,9 @@ function resolveSingleSlotStatus(entry, slot) {
     if (optionIds.every(id => supersededIds.has(id))) {
       return { kind: 'superseded', label: 'Superseded' }
     }
+    if (Array.isArray(slot.left_option_ids) && optionIds.every(id => slot.left_option_ids.includes(id))) {
+      return { kind: 'superseded', label: 'Left as is' }
+    }
     if (entry.edited) {
       return { kind: 'reverted', label: 'Reverted' }
     }
