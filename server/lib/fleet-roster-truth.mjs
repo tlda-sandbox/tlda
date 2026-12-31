@@ -27,7 +27,7 @@ export function fleetRosterStatus(agent) {
     // mid-command. Its saved conversation tells us how to send the next
     // message, but nothing about whether the current turn has finished.
     if (metadata?.cloud_session_provider === 'agy') {
-      if (runtime?.evidence?.liveness_source === 'cloud-mcp-disconnected') return 'unknown'
+      if (['cloud-mcp-disconnected', 'agy-observation-expired'].includes(runtime?.evidence?.liveness_source)) return 'unknown'
     } else if (metadata?.cloud_machine && metadata.cloud_session_id) return 'hibernating'
     if (!runtime || runtime.status === 'hibernating'
       && !['alive', 'dead', 'wedged'].includes(runtime.evidence?.liveness)) return 'unknown'

@@ -106,9 +106,10 @@ a launcher is connected. `delegate(help: true)` and the app's start form list
 them beside Claude's. The form also offers the Google account, as the seat. The
 task waits in the inbox through the login-only first turn, and is retracted if
 the launcher refuses the start. Each `tlda-fleet` call closes its connection
-when it finishes. A remote command can keep running between calls, so the
-roster shows `unknown` once the connection has closed and the reconnect
-grace period has passed. A message still goes to the saved conversation.
+when it finishes. A remote command can keep running between calls. The roster
+shows `awake` while connected and for one minute after a disconnect or a
+verified report of ongoing work. With no fresh evidence it shows `unknown`.
+A message still goes to the saved conversation.
 
 The lower-level `cloud_launch(machine="agy-example", name="proof-reader")` starts
 one without a task and without a
@@ -198,9 +199,12 @@ The first wake for a message is one attempt. While that message stays unread,
 Fleet asks for another turn after 1, 2, 4 and 8 minutes and then every 15, one
 turn for everything waiting (`server/lib/agy-follow-up.mjs`). These retries carry
 `onlyIfIdle`: the launcher must type nothing unless it sees the conversation
-idle. It answers `refused` with `conversation-busy` when it saw the conversation
-busy or blocked before any input and then detached cleanly, and `unknown` when it
-cannot show both; either is checked again later. A launcher
+idle. If a resume finds the conversation busy or blocked before input or after
+only `/help`, a clean exit with the matching conversation ID confirms
+`conversation-busy`. No inbox prompt was submitted. Only `working` or `tool_use`
+on that conversation counts as evidence of ongoing work. An unverified exit or
+a busy signal after pasting the prompt leaves the outcome `unknown`. Fleet
+checks again in either case. A launcher
 without that field refuses the retry, so nothing is typed. After an hour unread,
 or at once when the refusal needs a person, the sender is told. A read stops the
 retries and says nothing about whether the provider's turn has ended.

@@ -66,6 +66,7 @@ function recordLaunch(t, {
   exitAfterRedraw,
   beforePrompt,
   resumeStatus = 'idle',
+  afterHelpStatus,
   afterPasteStatus,
   statusDelay = 0,
   onHangup = finish => finish(),
@@ -105,6 +106,7 @@ function recordLaunch(t, {
         observed.writes.push(input)
         if (input === '/help\r') {
           redraw('help', help(thread))
+          if (afterHelpStatus) recordStatus(thread, afterHelpStatus)
         } else if (input === '\x1b') {
           redraw('composer', [composerRedraw])
         } else if (input === '\r') {
@@ -525,7 +527,7 @@ test('same-workspace overlap refuses a second turn during and after the first re
   assert.deepEqual(stillWorking.observed.writes, [])
   assert.equal(warnings.length, 0)
   finish()
-  assert.deepEqual(await refused, { state: 'refused', reason: 'conversation-busy' })
+  assert.deepEqual(await refused, { state: 'refused', reason: 'conversation-busy', conversationId, providerState: 'working' })
   assert.equal(warnings.length, 1)
   const evidence = JSON.parse(warnings[0].slice('[agy-cloud-start] '.length))
   assert.equal(evidence.cause, 'busy-status')
@@ -539,6 +541,29 @@ test('same-workspace overlap refuses a second turn during and after the first re
   assert.deepEqual(await start(retry), { state: 'started', projectId, conversationId, verified: true })
   assert.equal(nowIdle.observed.writes.filter(input => input === '\r').length, 1)
   assert.equal(attachments.length, 0)
+})
+
+test('busy after /help has submitted no prompt and only verified work is a presence signal', async t => {
+  const busy = { state: 'refused', reason: 'conversation-busy' }
+  const unverified = { state: 'unknown', reason: 'provider-release-unverified' }
+  for (const [input, expected] of [
+    [{ afterHelpStatus: 'working' }, { ...busy, conversationId, providerState: 'working' }],
+    [{ afterHelpStatus: 'tool_use' }, { ...busy, conversationId, providerState: 'tool_use' }],
+    [{ afterHelpStatus: 'waiting' }, busy],
+    [{ afterHelpStatus: 'working', footer: resumeFooter(otherId) }, unverified],
+    [{ afterHelpStatus: 'working', exitCode: 1 }, unverified],
+  ]) {
+    const { options, observed } = recordLaunch(t, { resumeStatus: null, ...input })
+    const warnings = []
+    const start = agyCloudStartHandlers({ ...options, log: { warn: line => warnings.push(line) } })['agy-cloud-start']
+    assert.deepEqual(await start({ projectId, workspaceId, conversationId }), expected)
+    assert.deepEqual(observed.writes, ['/help\r'])
+    const evidence = JSON.parse(warnings[0].slice('[agy-cloud-start] '.length))
+    assert.equal(evidence.reason, expected.reason)
+    assert.equal(evidence.stage, 'help')
+    assert.equal(evidence.inputWrites, 1)
+    assert.ok(!warnings[0].includes(conversationId))
+  }
 })
 
 test('a resume cannot send without a matching idle status or after a newer blocked status', async t => {
