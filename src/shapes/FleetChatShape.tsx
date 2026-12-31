@@ -442,8 +442,8 @@ function addTap(el: Element | null | undefined, fn: (e: Event) => void) {
 }
 
 /** What can be open over a chat and closes on Escape: a picture, an agent's
- *  mode menu, a link's preview, an agent's card. */
-const ESCAPE_CLOSES = '.chat-lightbox, .agent-mode-picker, .annotation-viewer--hovering, .chip-hover-popover, .fleet-skill-hover-pane, .fleet-agent-task-hover-popover'
+ *  mode menu, a link's preview, a Conversational menu, an agent's card. */
+const ESCAPE_CLOSES = '.chat-lightbox, .agent-mode-picker, .annotation-viewer--hovering, .chip-hover-popover, .conv-popover, .fleet-skill-hover-pane, .fleet-agent-task-hover-popover'
 
 // On touch devices, the shared ChatComposer suppresses the iOS keyboard while an
 // app voice backend is selected (Browser/Deepgram/Whisper). With Voice Off, the
