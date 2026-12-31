@@ -97,3 +97,8 @@ test('delegate mint of a non-astra model at medium does not warn', async () => {
   const { text } = await mint({ name: 'sol-seat', model: 'sol', effort: 'medium' })
   assert.doesNotMatch(text, WARNING)
 })
+
+test('a mint can name both its model and the person it is for', async () => {
+  const { spawn } = await mint({ name: 'sol-seat', model: 'sol', effort: 'medium', for: 'person' })
+  assert.deepEqual([spawn.model, spawn.for, spawn.modelOptions.for], ['sol', 'person', undefined])
+})

@@ -821,16 +821,8 @@ async function validateSpawnRequest(opts = {}) {
   if (!result.ok) return { error: result.error, warnings: [] };
   const daemonConfig = readDaemonConfig();
   const config = withDaemonModelAliases({}, daemonConfig);
-  const reserved = new Set([
-    'agent', 'fresh', 'refresh', 'respawn', 'name', 'model', 'cwd', 'permission',
-    'permissions', 'policy', 'permissionRequest', 'iLikeToLiveDangerously', 'mode', 'kind', 'force', 'machine',
-  ]);
-  const kwargs = { ...(opts.modelOptions && typeof opts.modelOptions === 'object' && !Array.isArray(opts.modelOptions) ? opts.modelOptions : {}) };
-  for (const [key, value] of Object.entries(opts)) {
-    if (!reserved.has(key) && value != null && value !== '') kwargs[key] = value;
-  }
   try {
-    const normalized = normalizeSpawnModelKwargs({ model, ...kwargs }, { config });
+    const normalized = normalizeSpawnModelKwargs({ model, ...spawnModelOptionsFromArgs(opts) }, { config });
     // A warned value is still a legal choice. It launches, and it says so.
     return { error: null, warnings: normalized.warnings };
   } catch (e) {
