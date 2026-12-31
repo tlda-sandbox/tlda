@@ -619,7 +619,10 @@ export function mountHomeworkNotebook({
   if (typeof adapter.downloadZip === 'function') {
     const dlZip = element('button', 'Download .zip', { type: 'button', className: 'btn btn-sm btn-outline-secondary' })
     dlZip.addEventListener('click', () => {
-      void inlineDraft.then(draft => adapter.downloadZip(draft.document)).catch(error => {
+      void inlineDraft.then(async draft => {
+        await draft.settle?.()
+        return adapter.downloadZip(draft.document)
+      }).catch(error => {
         status.value = `Download failed. ${error.message}`
       })
     })

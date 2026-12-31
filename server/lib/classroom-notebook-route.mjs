@@ -26,6 +26,7 @@ import {
   readClassroomDraftFile,
   readClassroomDraftSource,
   saveClassroomDraftSource,
+  zipClassroomDraft,
 } from './classroom-draft-source.mjs'
 import { classroomRunContext } from './classroom-run-context.mjs'
 import { findSharedImageInDir } from './deck-r-context.mjs'
@@ -42,6 +43,7 @@ const DEVICE_TRANSFER_TTL_MS = 10 * 60 * 1000
 const UUID_OR_SHA = /^[a-f0-9-]{36,64}$/
 const SAFE_QUESTION_ID = /^[A-Za-z0-9_-]{1,128}$/
 const SOLUTIONS_PATH_RE = /(?:^|\/)[^/]*(?:-|\.)solutions(?:\.html|_files\/|\.handout_files\/|-handout\.(?:zip|pdf))/i
+const DRAFT_PICTURE = /\.(?:png|jpe?g|gif|webp|svg|heic|heif|bmp|tiff?|pdf)$/i
 const RUN_FILE = /\.(?:csv|tsv|wav|rds|rdata|json|txt|r)$/i
 const JUNK_ZIP_ENTRY = /(^|\/)(?:__MACOSX\/|\.DS_Store$|Thumbs\.db$)/
 
@@ -483,6 +485,19 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     next()
   }
 
+  // A cell written in an editor has no name yet, and the page finds cells by name.
+  const readPreparedSource = async (repoPath, qmdFile) => {
+    const current = await readClassroomDraftSource(repoPath, qmdFile)
+    let prepared
+    try { prepared = prepareClassroomQmdDraft(current.source) }
+    catch (error) {
+      throw Object.assign(new Error(`This homework cannot be shown here until it is fixed in your editor. ${error.message} Fix it there, then sync again.`), { status: 409 })
+    }
+    if (prepared === current.source) return current
+    const saved = await saveClassroomDraftSource(repoPath, qmdFile, { expectedRevision: current.revision, source: prepared })
+    return { revision: saved.revision, source: saved.source ?? prepared }
+  }
+
   const basePathFor = assignmentId => `/api/classroom/assignments/${encodeURIComponent(assignmentId)}/draft`
 
   router.get('/assignments/:assignmentId/draft/source', resolveStudentAssignment, async (req, res, next) => {
@@ -493,7 +508,7 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
       res.set('Cache-Control', 'private, no-store')
       // An open page asks every few seconds whether anything changed.
       if (req.query?.since && req.query.since === await classroomDraftRevision(repoPath)) return res.sendStatus(204)
-      const { revision, source } = await readClassroomDraftSource(repoPath, qmdFile)
+      const { revision, source } = await readPreparedSource(repoPath, qmdFile)
       const files = await listClassroomDraftFiles(repoPath, revision)
       const runContext = await classroomRunContext(qmdFile, async path =>
         files.includes(path) ? (await readClassroomDraftFile(repoPath, path, revision)).toString('utf8') : null)
@@ -560,6 +575,18 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
       if (!bytes) return res.sendStatus(404)
       res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'attachment' })
       return res.type('application/octet-stream').send(bytes)
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: error.message })
+      next(error)
+    }
+  })
+
+  router.get('/assignments/:assignmentId/draft/homework.zip', resolveStudentAssignment, async (req, res, next) => {
+    try {
+      const { repoPath, qmdFile } = await draftManager.ensureStudentDraft(req.classroomDraftAssignment, req.classroomPrincipal.studentId)
+      const folder = basename(qmdFile, '.qmd')
+      res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' })
+      return res.attachment(`${folder}.zip`).type('application/zip').send(await zipClassroomDraft(repoPath, folder))
     } catch (error) {
       if (error.status) return res.status(error.status).json({ error: error.message })
       next(error)
@@ -882,6 +909,18 @@ export function createClassroomDraftPageRouter({
             }
             return res.type(record.mimeType || 'application/octet-stream').send(bytes)
           }
+        }
+      }
+
+      // A picture the student put in the folder with their editor
+      if (req.classroomPrincipal.role === 'student' && DRAFT_PICTURE.test(relativeDraftAsset)
+        && !relativeDraftAsset.split('/').some(part => !part || part.startsWith('.'))) {
+        const { repoPath } = await draftManager.ensureStudentDraft(assignment, req.classroomPrincipal.studentId)
+        const bytes = await readClassroomDraftFile(repoPath, relativeDraftAsset)
+        if (bytes) {
+          res.set('X-Content-Type-Options', 'nosniff')
+          if (/\.svg$/i.test(relativeDraftAsset)) res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+          return res.type(extname(relativeDraftAsset)).send(bytes)
         }
       }
 

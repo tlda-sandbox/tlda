@@ -157,4 +157,7 @@ function mergeHomework({ base, ours, theirs }) {
   return { document: lines.join('\n'), keptBoth }
 }
 
-module.exports = { mergeHomework }
+/** Whether two versions differ by nothing a person wrote. */
+const sameWork = (one, other) => typed(one) === typed(other)
+
+module.exports = { mergeHomework, sameWork }

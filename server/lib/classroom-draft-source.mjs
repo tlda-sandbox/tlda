@@ -123,6 +123,12 @@ export async function readClassroomDraftFile(repository, path, revision = branch
   return git(repository, ['show', `${revision}:${path}`], { binary: true })
 }
 
+/** The whole homework as an ordinary ZIP: one folder with the document, its photos, its data and everything it renders with. */
+export async function zipClassroomDraft(repository, folder) {
+  if (!/^[A-Za-z0-9._-]+$/.test(folder)) throw new Error('Expected a plain folder name for the homework ZIP.')
+  return git(repository, ['archive', '--format=zip', `--prefix=${folder}/`, branch], { binary: true })
+}
+
 export async function classroomDraftRevision(repository) {
   return (await git(repository, ['rev-parse', '--verify', branch])).trim()
 }

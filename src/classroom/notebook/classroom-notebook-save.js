@@ -202,5 +202,14 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
     },
     save,
     refresh,
+    /** Wait until everything typed so far is on the server, or say that it is not. */
+    async settle() {
+      const deadline = Date.now() + 15_000
+      while (state.pending) {
+        if (Date.now() > deadline) throw new Error('Your latest typing is not on the server yet. It is saved on this device; try again when you are online.')
+        await save()
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+    },
   }
 }

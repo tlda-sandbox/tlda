@@ -61,6 +61,17 @@ export function createTldaClassroomAdapter({
       })
     },
 
+    // The server makes the ZIP, from what it has saved: the same files the student's editor gets.
+    async downloadZip() {
+      const response = await fetch(apiUrl('homework.zip'), { credentials: 'same-origin' })
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `The server answered HTTP ${response.status}.`)
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(await response.blob())
+      link.download = /filename="?([^";]+)/.exec(response.headers.get('content-disposition') || '')?.[1] || 'homework.zip'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+    },
+
     getSubmitLink() {
       if (!submitUrl) return null
       return { href: submitUrl, label: 'Submission & hand-in' }

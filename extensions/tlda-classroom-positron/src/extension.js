@@ -13,6 +13,7 @@ const { classroomTokenFromUri } = require('./classroom-token')
 const { renderSubmission, collectFolder } = require('./render-submission')
 const { inRightClass, offerRightClass } = require('./right-class')
 const { returnToClassroom } = require('./return-to-classroom')
+const { syncHomework } = require('./sync-command')
 
 // Positron has no zip command of its own — the only one in the whole app is a
 // Copilot chat-log export. So "zip the folder" is Finder or Explorer, which is
@@ -26,7 +27,7 @@ const { returnToClassroom } = require('./return-to-classroom')
 // Saving first is not a convenience. Both commands read the document back off
 // disk, so an unsaved edit is silently absent from what the student hands in —
 // they see their answer on screen and submit the version without it.
-async function activeQmd() {
+async function activeQmd(saveFailed = 'Your .qmd could not be saved, so nothing was handed in.') {
   const editor = vscode.window.activeTextEditor
   const activeTabUri = vscode.window.tabGroups?.activeTabGroup?.activeTab?.input?.uri
   const document = editor?.document
@@ -39,7 +40,7 @@ async function activeQmd() {
     return null
   }
   if (document.isDirty && !(await document.save())) {
-    vscode.window.showErrorMessage('Your .qmd could not be saved, so nothing was handed in.')
+    vscode.window.showErrorMessage(saveFailed)
     return null
   }
   return file
@@ -131,7 +132,7 @@ async function receiveClassroomToken(context, uri) {
     return
   }
   await context.secrets.store(classroomTokenSecretKey(registration.server), registration.classroomToken)
-  await vscode.window.showInformationMessage('Positron is connected to the class. You can hand in homework from here.')
+  await vscode.window.showInformationMessage(`${vscode.env.appName || 'Your editor'} is connected to the class. You can sync and hand in homework from here.`)
 }
 
 // Hand in without leaving the editor. The ZIP command stays: it is the way to
@@ -205,6 +206,7 @@ function activate(context) {
     vscode.commands.registerCommand('tldaClassroom.checkSubmission', checkSubmission),
     vscode.commands.registerCommand('tldaClassroom.attachPdf', attachPdf),
     vscode.commands.registerCommand('tldaClassroom.zipForSubmission', zipForSubmission),
+    vscode.commands.registerCommand('tldaClassroom.sync', () => syncHomework(context, { activeQmd, secretKey: classroomTokenSecretKey })),
     vscode.commands.registerCommand('tldaClassroom.submit', () => submitHomework(context)),
     vscode.commands.registerCommand('tldaClassroom.returnToClassroom', async () => {
       try {
