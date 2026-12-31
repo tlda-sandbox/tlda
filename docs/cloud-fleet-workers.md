@@ -105,9 +105,10 @@ On `cloud` the model says whose cloud it is. `neon`, `helium`, `hydrogen` and
 a launcher is connected. `delegate(help: true)` and the app's start form list
 them beside Claude's. The form also offers the Google account, as the seat. The
 task waits in the inbox through the login-only first turn, and is retracted if
-the launcher refuses the start. Between turns the roster shows the agent as
-hibernating: its conversation is saved and a message starts a turn. That does
-not say the provider has finished its last turn.
+the launcher refuses the start. Each `tlda-fleet` call closes its connection
+when it finishes. A remote command can keep running between calls, so the
+roster shows `unknown` once the connection has closed and the reconnect
+grace period has passed. A message still goes to the saved conversation.
 
 The lower-level `cloud_launch(machine="agy-example", name="proof-reader")` starts
 one without a task and without a

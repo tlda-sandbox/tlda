@@ -14,6 +14,7 @@ import { agyCloudAvailability, agyProcessStart, createAgyCloudLaunch } from './a
 import { createCloudJoin } from './cloud-join.mjs'
 import { createCloudLaunch } from './cloud-launch.mjs'
 import { createCloudMachineWake, dispatchOffBrokerWakes } from './cloud-machine-wake.mjs'
+import { fleetRosterStatus } from './fleet-roster-truth.mjs'
 import { buildSpawnMailboxStatus } from './spawn-mailbox-status.mjs'
 import { createDaemonRpcSender } from './spawn-launch-rpc.mjs'
 
@@ -663,6 +664,20 @@ test('a Gemini mint refuses an unknown effort, and Claude and Gemini models each
   assert.deepEqual(offer.models.find(model => model.alias === 'neon').efforts, ['low', 'medium', 'high', 'xhigh'])
   assert.equal(offer.models.length, 4)
   assert.doesNotMatch(JSON.stringify(geminiCloudOffer(machinesFor(named), () => true)), /author/, 'account names stay out of it')
+})
+
+test('a Gemini agent with unknown turn status still gets mail through its saved conversation', async t => {
+  const { launch, login, mail, wake, store, calls } = setup(t)
+  const { agent_id: id } = await launch(args)
+  login(id)
+  await tick()
+  store.refreshAgentLiveness(id, { kind: 'ai', status: 'hibernating',
+    evidence: { liveness: 'dead', liveness_source: 'cloud-mcp-disconnected' } })
+  assert.equal(fleetRosterStatus(store.getAgent(id)), 'unknown')
+  const result = await wake.notify(id, { sourceEventId: await mail(id) })
+  assert.equal(result.status, 'started')
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1][2].conversationId, conversationId)
 })
 
 test('an unread message gets a further turn on the same conversation, asked for only if it is idle, also after a restart', async t => {

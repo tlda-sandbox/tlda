@@ -18,20 +18,20 @@ function agentName(agent) {
   return agent.friendly_name || agent.name || agent.id
 }
 
-// A cloud agent has no process of its own to report on. While nothing is
-// connected as it, its session is kept and a message starts a turn in it, which
-// is what hibernating means. It does not say the provider's last turn is over.
-const wakesInTheCloud = agent => !!(agent.metadata?.cloud_session_provider === 'agy'
-  ? agent.metadata.agy_launch?.conversationId
-  : agent.metadata?.cloud_machine && agent.metadata.cloud_session_id)
-
 export function fleetRosterStatus(agent) {
   if (agent.dead) return 'dead'
   const runtime = agent.runtime_status
-  if (!agent.human && !agent.metadata?.shell && runtime?.status !== 'awake' && wakesInTheCloud(agent)) return 'hibernating'
-  if (!agent.human && !agent.metadata?.shell
-    && (!runtime || runtime.status === 'hibernating'
-      && !['alive', 'dead', 'wedged'].includes(runtime.evidence?.liveness))) return 'unknown'
+  const metadata = agent.metadata
+  if (!agent.human && !metadata?.shell && runtime?.status !== 'awake') {
+    // Gemini's tlda-fleet closes its MCP process after each call, even
+    // mid-command. Its saved conversation tells us how to send the next
+    // message, but nothing about whether the current turn has finished.
+    if (metadata?.cloud_session_provider === 'agy') {
+      if (runtime?.evidence?.liveness_source === 'cloud-mcp-disconnected') return 'unknown'
+    } else if (metadata?.cloud_machine && metadata.cloud_session_id) return 'hibernating'
+    if (!runtime || runtime.status === 'hibernating'
+      && !['alive', 'dead', 'wedged'].includes(runtime.evidence?.liveness)) return 'unknown'
+  }
   return runtimeStatusName(agent)
 }
 

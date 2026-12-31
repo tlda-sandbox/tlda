@@ -17,8 +17,6 @@ export function fleetTableRow(agent) {
   for (const key of ROW_FIELDS) if (agent[key] != null) row[key] = agent[key]
   const metadata = {}
   for (const key of ROW_METADATA) if (agent.metadata?.[key] != null) metadata[key] = agent.metadata[key]
-  const conversationId = agent.metadata?.agy_launch?.conversationId
-  if (conversationId) metadata.agy_launch = { conversationId }
   row.metadata = metadata
   return row
 }

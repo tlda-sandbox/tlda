@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { fleetRosterStatus, observeRosterChannelHealth, summarizeFleetRosterTruth } from './fleet-roster-truth.mjs'
-import { fleetTableLabelsForAgent } from './fleet-roster-page.mjs'
+import { fleetTableLabelsForAgent, fleetTableRow, readFleetRoster } from './fleet-roster-page.mjs'
+import { createAgentRuntimeStatusStore } from './agent-runtime-status.mjs'
 
 test('a 500-row roster observes only awake agents, with at most eight reads in flight', async () => {
   const rows = Array.from({ length: 500 }, (_, id) => ({ id, status: id < 32 ? 'awake' : 'hibernating' }))
@@ -107,13 +108,40 @@ test('fleet table resolves a retired model alias to the current name in rows and
   assert.deepEqual(result.summary.models, [{ value: 'muse', count: 2 }])
 })
 
-test('a cloud agent that is not connected is hibernating, because a message wakes it', () => {
+test('a saved Gemini conversation is a wake route, not evidence that the last turn stopped', () => {
   const quiet = { kind: 'ai', status: 'hibernating', evidence: { liveness: 'unknown' } }
   const status = (metadata, runtime_status = quiet) => fleetRosterStatus({ id: 'fleet:c', metadata, runtime_status })
   const gemini = { cloud_session_provider: 'agy', cloud_session_id: 'w', cloud_machine: 'agy' }
-  assert.equal(status({ ...gemini, agy_launch: { conversationId: 'c' } }), 'hibernating')
+  assert.equal(status({ ...gemini, agy_launch: { conversationId: 'c' } }), 'unknown')
   assert.equal(status({ ...gemini, agy_launch: { conversationId: 'c' } }, { kind: 'ai', status: 'awake', evidence: { liveness: 'alive' } }), 'awake')
-  assert.equal(status(gemini), 'unknown', 'one started on the web cannot be woken')
+  assert.equal(status(gemini), 'unknown')
   assert.equal(status({ cloud_session_id: 'session_a', cloud_machine: 'claude-cloud-a' }), 'hibernating')
   assert.equal(status({}), 'unknown')
+})
+
+test('after a one-shot Gemini call, roster rows, counts and filters agree on unknown', async () => {
+  const runtime = createAgentRuntimeStatusStore()
+  const gemini = { id: 'fleet:g', metadata: { cloud_session_provider: 'agy', cloud_machine: 'gemini',
+    cloud_session_id: 'workspace', agy_launch: { conversationId: 'saved' } } }
+  const claude = { id: 'fleet:c', metadata: { cloud_machine: 'claude-cloud', cloud_session_id: 'session_a' } }
+  const store = { getFleetTableSnapshot: () => ({
+    roster: [gemini, claude].map(agent => ({ ...fleetTableRow(agent), runtime_status: runtime.project(agent) })),
+  }) }
+  const ids = async filter => (await readFleetRoster(store, { filter })).agents.map(row => row.id).sort()
+  for (const agent of [gemini, claude]) runtime.markAlive(agent.id, 'cloud-mcp-connected')
+  assert.deepEqual(await ids('awake'), [claude.id, gemini.id])
+  for (const agent of [gemini, claude]) {
+    runtime.markNotAlive(agent.id, 'cloud-mcp-disconnected', { reason: 'cloud-mcp-socket-closed' })
+  }
+  const page = await readFleetRoster(store, { filter: gemini.id })
+  assert.equal(page.agents[0].status, 'unknown')
+  assert.equal(page.totals.unknown, 1)
+  assert.equal(page.totals.hibernating, 1)
+  assert.deepEqual(await ids('unknown'), [gemini.id])
+  assert.deepEqual(await ids('hibernating'), [claude.id])
+  runtime.markAlive(gemini.id, 'cloud-mcp-connected')
+  assert.deepEqual(await ids('awake'), [gemini.id])
+  runtime.markNotAlive(gemini.id, 'confirmed-process-exit')
+  assert.deepEqual(await ids('hibernating'), [claude.id, gemini.id])
+  assert.equal(fleetRosterStatus({ ...gemini, dead: true }), 'dead')
 })
