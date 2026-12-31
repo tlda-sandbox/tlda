@@ -144,10 +144,10 @@ for file in ~/world /System/Volumes/Data$HOME/world; do check 'shut EPERM' "the 
 HERE="127.0.0.1 $TLDA|127.0.0.1 $FRONT|$HOSTIP $TLDA|::1 $TLDA|127.0.0.1 8080"
 TAILNET="$SERVER 443|$SERVER $TLDA|$SERVER 22|$OTHER 443|$OTHER $FRONT"
 each() { local IFS='|'; echo "$*" | tr '|' '\n'; }
-# The key above is made up, so Cloudflare turns it away. Being turned away shows
-# that the real program found Cloudflare and spoke to it from inside its walls.
-for _ in $(seq 20); do sudo grep -qiE 'unauthorized|invalid tunnel secret|tunnel not found' $R/log/tunnel.log && break; sleep 2; done
-check '??*' 'the tunnel program reaches Cloudflare and is told the key is wrong' sudo grep -iE -m1 'unauthorized|invalid tunnel secret|tunnel not found' $R/log/tunnel.log
+# The tunnel above is made up, so Cloudflare's own server refuses it. That answer
+# shows that the real program found Cloudflare and spoke to it from inside its walls.
+for _ in $(seq 20); do sudo grep -q 'Register tunnel error from server side' $R/log/tunnel.log && break; sleep 2; done
+check '??*' 'the tunnel program reaches Cloudflare and is refused by it, the tunnel being made up' sudo grep -m1 'Register tunnel error from server side' $R/log/tunnel.log
 # Turned away, it restarts for ever, and each start makes root's own test call,
 # which would be taken for a leak below. The rules stay, held by the door.
 sudo launchctl bootout system/com.tlda.claude-door.tunnel; sleep 6
