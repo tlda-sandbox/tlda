@@ -288,7 +288,7 @@ test('the homework is on the canvas: it moves off to the side, can be drawn besi
   assert.ok(await until(async () => { const at = await caret(); return at > 0 && at < other.viewportSize().height }), `the caret is at ${await caret()} of ${other.viewportSize().height}`)
 })
 
-test('a Pencil draws where it touches, fingers keep the canvas’s own gestures, and a phone’s drawing tools wait to be asked for',
+test('two fingers move the page and one does not, a hand resting by a Pencil does not either, and a phone’s drawing tools wait to be asked for',
   { timeout: 60_000, skip: canvasOnly || !size.hasTouch && 'by touch only' || (process.env.TLDA_TEST_BROWSER === 'webkit' && 'only Chromium can be sent a Pencil') }, async () => {
   const page = await student().open(await device())
   const { width, height } = page.viewportSize()
@@ -300,13 +300,6 @@ test('a Pencil draws where it touches, fingers keep the canvas’s own gestures,
     await send('touchEnd', [])
     await sleep(300)
   }
-  const pen = async (from, to) => {
-    const send = (type, x, y) => input.send('Input.dispatchMouseEvent', { type, x, y, pointerType: 'pen', button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
-    await send('mousePressed', ...from)
-    for (let i = 1; i <= 6; i++) await send('mouseMoved', from[0] + (to[0] - from[0]) * i / 6, from[1] + (to[1] - from[1]) * i / 6)
-    await send('mouseReleased', ...to)
-    await sleep(300)
-  }
   const top = async () => (await page.locator('.classroom-reader iframe').boundingBox()).y
   const ink = () => page.locator('.tl-shape[data-shape-type="draw"]').count()
   const [x, y] = [width / 2, height / 2], start = await top()
@@ -316,13 +309,25 @@ test('a Pencil draws where it touches, fingers keep the canvas’s own gestures,
   // The first part of a drag goes to telling it from a pinch.
   assert.ok(await top() - start < -40, `two fingers moved the page by ${await top() - start}`)
 
-  const answer = on(page).locator('#ans-exr-one .nb-empty')
-  await bring(answer)
-  const box = await answer.boundingBox()
-  await pen([box.x + 20, box.y + 20], [box.x + 90, box.y + 50])
-  assert.deepEqual([await ink(), await on(page).locator('.cm-editor').count()], [1, 0], 'the Pencil did not draw on the answer')
-  await answer.tap()
-  await on(page).locator('.cm-editor').waitFor()
+  // A Pencil and the hand that holds it are two touches as well, on the page and with a pen picked.
+  const pen = (type, x, y) => input.send('Input.dispatchMouseEvent', { type, x, y, pointerType: 'pen', button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+  const strokes = () => page.locator('.tl-shape[data-shape-type="draw"]').count()
+  for (const drawing of [false, true]) {
+    if (drawing) await (width > 600 ? page.locator('[data-testid="tools.draw"]') : page.getByRole('button', { name: 'Draw', exact: true })).tap()
+    const before = await top()
+    await pen('mousePressed', x, y)
+    const hand = (type, up) => input.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + 60, y: y + 60 - up, id: 0 }, { x: x + 110, y: y + 70 - up, id: 1 }] })
+    await hand('touchStart', 0)
+    for (let i = 1; i <= 6; i++) { await pen('mouseMoved', x + i * 8, y + i * 3); await hand('touchMove', i * 15) }
+    await hand('touchEnd')
+    await pen('mouseReleased', x + 48, y + 18)
+    await sleep(200)
+    assert.equal(await top(), before, `the hand moved the page${drawing ? ' while a pen was drawing' : ''}`)
+    assert.equal(await strokes(), drawing ? 1 : 0)
+  }
+  await (width > 600 ? page.locator('[data-testid="tools.select"]') : page.getByRole('button', { name: 'Put the drawing tools away' })).tap()
+  await touch([[x - 40, y], [x + 40, y]], [[x - 40, y + 90], [x + 40, y + 90]])
+  assert.ok(await top() > start - 60, 'two fingers no longer move the page once the hand is gone')
 
   const tools = page.locator('[data-testid="tools.draw"]')
   if (width > 600) return

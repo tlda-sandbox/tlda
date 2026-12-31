@@ -15,7 +15,7 @@ import { VisibilityViewportProvider } from '../shapes/useIsInViewport'
 import { CLASSROOM_BINDING_UTILS, CLASSROOM_SHAPE_UTILS, CLASSROOM_TOOLS } from './classroomShapeUtils'
 import { AnnotationLayerCanvas } from './AnnotationLayerCanvas'
 import { homeworkNotebookPage, pageRoomId, studentOverlayRoomId } from './studentOverlayRoom'
-import { createHomeworkPencil } from './homeworkPencil'
+import { createRestingHand } from './restingHand'
 import { DrawToolsButton } from './DrawToolsButton'
 import { StickyBar } from '../sticky/StickyBar'
 import { ClassroomStickyInbox } from './ClassroomStickyInbox'
@@ -523,16 +523,14 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   const phoneHomework = !!page.notebook && window.innerWidth <= 600
   const [toolsOut, setToolsOut] = useState(false)
   const toolsAway = phoneHomework && !toolsOut
-  const inkLayer = useRef<Editor | null>(null)
-  inkLayer.current = mine
-  const pencil = useMemo(() => page.notebook && editor ? createHomeworkPencil(editor, () => inkLayer.current) : null, [page.notebook, editor])
+  const restingHand = useMemo(() => page.notebook && editor ? createRestingHand() : null, [page.notebook, editor])
   useEffect(() => {
-    // A page that was there before the Pencil was.
+    // A page that had already loaded.
     const frame = htmlIframeElements.get(shapeId)
-    const detach = pencil && frame?.contentDocument?.readyState === 'complete' ? pencil.attachFrame(frame) : null
-    return () => { detach?.(); pencil?.destroy() }
-  }, [pencil, shapeId])
-  const navigation = useMemo(() => ({ anchor: page.anchor, attachFrame: pencil?.attachFrame, addressShape: shapeId,
+    const detach = restingHand && frame?.contentDocument?.readyState === 'complete' ? restingHand.attachFrame(frame) : null
+    return () => { detach?.(); restingHand?.destroy() }
+  }, [restingHand, shapeId])
+  const navigation = useMemo(() => ({ anchor: page.anchor, attachFrame: restingHand?.attachFrame, addressShape: shapeId,
     chapterKey: chapter ? readerKey : undefined,
     initializeChapterCamera: chapter ? (reader: Editor, left: number, width: number, top: number, placed = false) => {
       const fitted = chapterFit.current?.editor === reader ? chapterFit.current.camera : null
@@ -566,7 +564,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
         onPage(await projectPage({ documentKey: page.documentKey, file: nextFile, title: title || undefined, anchor: anchor || undefined }))
       }
     })().catch(failure => setMediaError(failure.message))
-  } }), [page, onPage, shapeId, chapter, readerKey, pencil])
+  } }), [page, onPage, shapeId, chapter, readerKey, restingHand])
   const openTocPage = async (file: string, anchor?: string) => {
     if (!await saveSticky()) return
     if (file === page.file) {

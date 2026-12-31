@@ -12,7 +12,6 @@
     "./core/library-links": "./src/core/library-links.mjs",
     "./core/result-table": "./src/core/result-table.mjs",
     "./core/webr-parallel": "./src/core/webr-parallel.mjs",
-    "./runtime": "./src/runtime/notebook-core.mjs",
-    "./standalone": "./src/runtime/tlda-notebook-standalone.mjs"
+    "./runtime": "./src/runtime/boot.mjs"
   }
 }
