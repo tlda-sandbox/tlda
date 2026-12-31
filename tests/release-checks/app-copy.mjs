@@ -69,7 +69,7 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server', withD
   const env = {
     PATH: process.env.PATH, ...(process.env.TEXMFHOME ? { TEXMFHOME: process.env.TEXMFHOME } : {}), LANG: 'C.UTF-8', HOME: join(dir, 'home'), TMPDIR: temporary,
     TLDA_CONFIG_DIR: configDir, TLDA_FLEET_DB: join(configDir, 'fleet.db'),
-    PROJECTS_DIR: join(dir, 'projects'), TLDA_UPLOAD_DIR: join(dir, 'uploads'),
+    PROJECTS_DIR: join(dir, 'projects'), TLDA_STATIC_DIR: join(dir, 'static-site'), TLDA_UPLOAD_DIR: join(dir, 'uploads'),
     HOST: '127.0.0.1', PORT: String(port),
     GIT_AUTHOR_NAME: 'release-checks', GIT_AUTHOR_EMAIL: 'checks@example.test',
     GIT_COMMITTER_NAME: 'release-checks', GIT_COMMITTER_EMAIL: 'checks@example.test',
