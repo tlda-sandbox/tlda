@@ -45,7 +45,7 @@ import { openEditorDraftForFile } from '../sourceEditorJump'
 import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from '../wm/page-column-surface'
 import { requestManagedSurface } from '../wm/managed-surfaces'
 import { ribbonForTyping } from '../ribbonInteraction'
-import { approvedAfter, type Known } from '../typedApproval'
+import { approvedAfter, replacing, type Known } from '../typedApproval'
 import { boxesOnCanvas, SlotHighlight, type CanvasRect, type CanvasTarget } from './editsHighlight'
 import { htmlPageLayoutSignature, isHtmlEditsDocument, locateHtmlSlotsOnCanvas, primaryHtmlPageShapes } from './editsHtmlPlacement'
 import { draftGuardMessage, evaluateAppliedRenderReceipt, isAppliedSlot, isLeftSlot, isPendingSlot, editsAndOlder, isSimple, nextEditsSlotIndex, rankedBy, rankNotes, replacedBy, selectEditsNavSlots, stackRows, updatesBetween, withVersions } from './editsSlots'
@@ -313,10 +313,9 @@ function useApprove(projectName: string, slot: PassageSlot, open: boolean, optio
       const revision = await saving.current
       // It wasn't saved, and the edit says so itself.
       if (!revision) { setApproved(null); return }
-      const now = await ribbon.read(revision), length = was.known.text.length - (place.to - place.from)
-      const insert = now ? now.text.length - length : -1
-      const same = !!now && insert >= 0 && now.text.startsWith(was.known.text.slice(0, place.from)) && now.text.slice(place.from + insert) === was.known.text.slice(place.to)
-      const sentences = same ? approvedAfter(was.known, now, [{ mine: true, edits: [{ ...place, insert }] }]) : []
+      const now = await ribbon.read(revision)
+      const steps = now && replacing(was.known.text, place, option.source.trim(), now.text)
+      const sentences = now && steps ? approvedAfter(was.known, now, steps) : []
       if (!sentences.length) throw new Error('Not approved — the paper changed here while this was being saved.')
       ribbon.approve(revision, sentences, `${slot.slot_id}/${option.option_id}`)
     } catch (failure) {

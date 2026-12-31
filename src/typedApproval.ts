@@ -73,6 +73,34 @@ export function approvedAfter(before: Known, after: Known, steps: Step[]): Range
     ((theirs.has(all[n - 1]?.[0]) && together(n)) || (theirs.has(all[n + 1]?.[0]) && together(n + 1)))))
 }
 
+/** As much of the text beside a passage as says which place it is. */
+const BESIDE = 40
+
+/**
+ * What was done to `before` to give `after`, where the passage at `place` was
+ * replaced by `put`. Something else may have been saved in the same file first;
+ * that isn't this person's. Null where it can't be told which place is which.
+ */
+export function replacing(before: string, place: { from: number; to: number }, put: string, after: string): Step[] | null {
+  const [head, tail] = [before.slice(0, place.from), before.slice(place.to)]
+  const found: number[] = []
+  for (let at = after.indexOf(put); at >= 0; at = after.indexOf(put, at + 1)) {
+    if (after.slice(0, at).endsWith(head.slice(-BESIDE)) && after.slice(at + put.length).startsWith(tail.slice(0, BESIDE))) found.push(at)
+  }
+  if (found.length !== 1) return null
+  const steps: Step[] = [{ mine: true, edits: [{ ...place, insert: put.length }] }]
+  // Last first, so that the place of the earlier one still holds.
+  for (const [was, is, offset] of [[tail, after.slice(found[0] + put.length), place.from + put.length], [head, after.slice(0, found[0]), 0]] as const) {
+    if (was === is) continue
+    const least = Math.min(was.length, is.length)
+    let from = 0, back = 0
+    while (from < least && was[from] === is[from]) from++
+    while (back < least - from && was[was.length - 1 - back] === is[is.length - 1 - back]) back++
+    steps.push({ mine: false, edits: [{ from: offset + from, to: offset + was.length - back, insert: is.length - back - from }] })
+  }
+  return steps
+}
+
 /** The sentences of the saved text that are wholly this person's or approved, and that they changed or cut beside. */
 export function typedSentences(text: string, sentences: Range[], followed: ReturnType<typeof followTyping>): Range[] {
   const blank = (from: number, to: number) => !text.slice(from, to).trim()
