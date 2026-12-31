@@ -7428,11 +7428,12 @@ function FleetChatInner({
 
   const switchConversationalPresentation = useCallback((next: ChatPresentation) => {
     setChatPresentationOverride({
+      surface,
       presentation: next,
       agentId: primaryAgentId,
       panelKey: String(shape.id),
     })
-  }, [primaryAgentId, shape.id])
+  }, [primaryAgentId, shape.id, surface])
 
   useEffect(() => {
     if (!isConversational || convDictating) {
@@ -7508,7 +7509,7 @@ function FleetChatInner({
       )
       if (!result.ok) throw new Error(result.error)
       setConvPendingMint({ id: result.id, name: result.name, mintedAt: Date.now() })
-      setChatPresentationOverride({ presentation: 'conversational', agentId: result.id, panelKey: String(shape.id) })
+      setChatPresentationOverride({ surface, presentation: 'conversational', agentId: result.id, panelKey: String(shape.id) })
       pendingFilterVoiceClaimRef.current = true
       editor.updateShape({
         id: shape.id,
@@ -7526,7 +7527,7 @@ function FleetChatInner({
     } finally {
       setConvCreatingChat(false)
     }
-  }, [agents, convCreatingChat, editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type])
+  }, [agents, convCreatingChat, editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type, surface])
 
   const executeSimulatedMove = useCallback((target: ProjectMoveChoice, shouldFailThisAttempt: boolean, attempt = 1) => {
     if (convMoveTimerRef.current !== null) {

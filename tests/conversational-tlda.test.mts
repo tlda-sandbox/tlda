@@ -52,13 +52,17 @@ test('resolveChatPresentation defaults index=conversational, canvas=working in t
   assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: true, agentId: 'fleet:a1', storage }), 'conversational')
   assert.equal(resolveChatPresentation({ surface: 'canvas', trialEnabled: true, agentId: 'fleet:a1', storage }), 'working')
 
-  // Explicit override on canvas sticks to the agent across moves & index return
-  setChatPresentationOverride({ presentation: 'conversational', agentId: 'fleet:a1', storage })
+  // Explicit override on canvas sticks to the agent
+  setChatPresentationOverride({ surface: 'canvas', presentation: 'conversational', agentId: 'fleet:a1', storage })
   assert.equal(resolveChatPresentation({ surface: 'canvas', trialEnabled: true, agentId: 'fleet:a1', storage }), 'conversational')
 
   // Switching to working on index sticks for that agent
-  setChatPresentationOverride({ presentation: 'working', agentId: 'fleet:a2', storage })
+  setChatPresentationOverride({ surface: 'index', presentation: 'working', agentId: 'fleet:a2', storage })
   assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: true, agentId: 'fleet:a2', storage }), 'working')
+
+  // A choice made on the front page is not made in papers
+  setChatPresentationOverride({ surface: 'index', presentation: 'conversational', agentId: 'fleet:a4', storage })
+  assert.equal(resolveChatPresentation({ surface: 'canvas', trialEnabled: true, agentId: 'fleet:a4', storage }), 'working')
 
   // Simulated move preserves chosen presentation on canonical agentId
   recordSimulatedAgentMove({
@@ -215,7 +219,7 @@ test('applyConversationalModeSetting cleanly switches Working -> Conversational 
   const existingStorage = memoryStorage()
   let existingPref = true
   let existingUrl = 'https://example.test/?conversational=1&foo=bar'
-  setChatPresentationOverride({ presentation: 'working', agentId: 'fleet:gardener', panelKey: 'shape:standalone-chat:index', storage: existingStorage })
+  setChatPresentationOverride({ surface: 'index', presentation: 'working', agentId: 'fleet:gardener', panelKey: 'shape:standalone-chat:index', storage: existingStorage })
   assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: true, agentId: 'fleet:gardener', panelKey: 'shape:standalone-chat:index', storage: existingStorage }), 'working')
 
   applyConversationalModeSetting(false, {
