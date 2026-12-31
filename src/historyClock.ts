@@ -49,7 +49,7 @@ export function isHeldBack(timestamp: unknown, now: number, recordEnd: number): 
 }
 
 export const historyConfig = typeof window === 'undefined' ? undefined
-  : (window as { __TLDA_CONFIG__?: { historyClock?: { stretches: HistoryStretch[]; tour?: unknown[] } } }).__TLDA_CONFIG__?.historyClock
+  : (window as { __TLDA_CONFIG__?: { historyClock?: { stretches: HistoryStretch[]; tour?: unknown[]; viewer?: string } } }).__TLDA_CONFIG__?.historyClock
 const stretches = historyConfig ? timeline(historyConfig.stretches) : null
 const total = stretches ? stretches[stretches.length - 1].end : 0
 const recordEnd = stretches ? stretches[stretches.length - 1].to : 0
@@ -120,9 +120,8 @@ type RecordedRow = { type?: unknown; from?: unknown; to?: unknown; recipients?: 
 
 /**
  * Who was working at a time, and since when. The record has no status rows, so
- * it is read off what each agent did. A run of work starts with a message that
- * arrives after the agent's closing words, and lasts until the last thing the
- * agent did before the next such message.
+ * it is read off what each agent did. Work on a message starts when it arrives
+ * and lasts until the agent's last words before the next one.
  */
 export function recordedWork(rows: readonly object[], now: number): Map<string, number> {
   const agents = new Map<string, { since: number; closed: boolean; next: boolean }>()
@@ -145,9 +144,8 @@ export function recordedWork(rows: readonly object[], now: number): Map<string, 
     const to = Array.isArray(row.recipients) ? row.recipients : [row.to]
     for (const id of to) {
       if (typeof id !== 'string' || id === row.from || decided.has(id)) continue
-      const state = agents.get(id)
-      if (at > now) { if (state?.closed) decided.add(id); continue }
-      if (!state || state.closed) agents.set(id, { since: at, closed: false, next: false })
+      if (at > now) { if (agents.get(id)?.closed) decided.add(id); continue }
+      agents.set(id, { since: at, closed: false, next: false })
     }
   }
   return new Map([...agents].filter(([, state]) => state.next).map(([id, state]) => [id, state.since]))

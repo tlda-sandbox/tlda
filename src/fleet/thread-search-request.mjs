@@ -11,6 +11,7 @@
 // which are removed here because this is a .mjs. The comments below are the
 // originals and describe the same behaviour they described there.
 import { threadAgentRequest } from './thread-agent-request.mjs'
+import { hasHistoryClock } from '../historyClock.ts'
 import { decodeFilterEntities, parseMessageFilter } from '../../shared/fleet-labels.mjs'
 import { buildFleetSearchFilters, parseSearchQuery } from './search-query.ts'
 import { MAX_THREAD_PAGE_SIZE } from '../../shared/fleet-search-limits.mjs'
@@ -86,7 +87,8 @@ export function threadSearchRequest(descriptor, agent, currentProject, anchorMs 
   else if (requestedTypes.length > 1) filters.eventTypes = requestedTypes
   const { since, until, pageSize } = threadWindow(descriptor)
   if (since) filters.since = since
-  if (until) filters.before = until
+  // A history copy shows what the call could have read, not rows from after it.
+  if (until || hasHistoryClock) filters.before = until || descriptor?.generatedAt
   if (messageId) {
     filters.filterExpression = `id:${messageId}`
   } else if (!agentRequest) {
@@ -183,6 +185,6 @@ export function semanticSearchRequest(descriptor, limit, currentProject, before,
   if (view.role) filters.role = view.role
   filters.throwOnError = true
   if (currentProject) filters.currentProject = currentProject
-  if (before) filters.before = before
+  if (before || hasHistoryClock) filters.before = before || descriptor?.generatedAt
   return { query, limit, filters }
 }

@@ -23,6 +23,7 @@ import { newestBufferedEventTimestamp } from './fleet-data.ts'
 export { noteRenameFilterRewrite } from './fleet-data.ts'
 import { matchesFleetFilter, resolveFleetFilter } from '../../shared/filter-semantics.mjs'
 import { makeEventStore } from './event-store.mjs'
+import { historyConfig } from '../historyClock.ts'
 import { shouldForceReconnectForSilence } from './ws-liveness.mjs'
 import { bumpIdentityEpoch } from './identity-epoch.mjs'
 import {
@@ -1513,7 +1514,12 @@ export function connect() {
     // Log in if we have a requested or stored identity. The URL is explicit for
     // this tab and must beat stale browser storage.
     const urlName = readUrlIdentity()
-    const boot = bootIdentity({ urlName, storedName: readStoredIdentity(), temporaryName: readTemporaryIdentity() })
+    const boot = bootIdentity({
+      urlName,
+      // A history copy shows one person's screen, and opens as that person.
+      storedName: readStoredIdentity() || historyConfig?.viewer || null,
+      temporaryName: readTemporaryIdentity(),
+    })
     const storedName = boot?.name ?? null
     const temporary = !!boot?.temporary
     _identityResolved = true
