@@ -46,6 +46,7 @@ import {
   upsertLiveCollaboratorTrack,
   type LiveCollaboratorTrack,
 } from './liveCollaboratorAudio'
+import { findCamera, getCameraState, listCameras, reportCamera, subscribeCamera } from './cameraChoice'
 import './LiveRoomAudio.css'
 
 type Status = 'idle' | 'connecting' | 'connected' | 'error'
@@ -371,6 +372,8 @@ export function LiveRoomAudio() {
     if (key) {
       removeLiveCollaboratorTrack(key)
       audioTracksRef.current.delete(key)
+      // LiveKit may have let go of the element already, so it isn't among those above.
+      audioElsRef.current.get(key)?.remove()
       audioElsRef.current.delete(key)
       removeLiveVideoTile(key)
     }
@@ -742,7 +745,53 @@ export function LiveRoomAudio() {
     }
   }, [applyLocalMicPolicy, micOn, status])
 
-  // Camera intent mirrors the mic control: the TOC owns the intent, this
+  /** Points the call at the chosen camera, whether it is on yet or not. */
+  const pointCamera = useCallback(async (room: Room) => {
+    const { chosen } = getCameraState()
+    const camera = findCamera(chosen, await listCameras().catch(() => []))
+    const before = room.getActiveDevice('videoinput')
+    let problem = chosen && !camera ? `${chosen.label || 'The camera you chose'} isn’t here, so this is the browser’s choice.` : null
+    try {
+      await room.switchActiveDevice('videoinput', camera?.id ?? 'default', !!camera)
+    } catch (e) {
+      // Switching lets go of the old camera first, so take that one up again.
+      log.warn('livekit', 'camera switch failed', { error: String(e) })
+      problem = `${camera?.label || 'That camera'} wouldn’t start${e instanceof Error && e.name === 'NotReadableError' ? '; another app may be using it' : ''}.`
+      await room.switchActiveDevice('videoinput', before || 'default', false).catch(() => {})
+    }
+    return problem
+  }, [])
+
+  const reportCameraInUse = useCallback((problem: string | null) => {
+    const track = roomRef.current?.localParticipant.getTrackPublication(Track.Source.Camera)?.videoTrack?.mediaStreamTrack
+    reportCamera({ using: track ? { id: track.getSettings().deviceId ?? '', label: track.label } : null, problem })
+  }, [])
+
+  // Another choice, or a camera plugged in or out, takes effect in the call.
+  useEffect(() => {
+    if (status !== 'connected' || !cameraOn) return
+    let turn = 0
+    let chosen = getCameraState().chosen
+    const change = async () => {
+      const mine = ++turn
+      const room = roomRef.current
+      if (!room) return
+      const problem = await pointCamera(room)
+      if (mine !== turn || roomRef.current !== room) return
+      setLocalVideoTile()
+      reportCameraInUse(problem)
+    }
+    const unsubscribe = subscribeCamera(() => {
+      if (getCameraState().chosen === chosen) return
+      chosen = getCameraState().chosen
+      void change()
+    })
+    const plugged = () => { void change() }
+    navigator.mediaDevices?.addEventListener?.('devicechange', plugged)
+    return () => { turn++; unsubscribe(); navigator.mediaDevices?.removeEventListener?.('devicechange', plugged) }
+  }, [status, cameraOn, pointCamera, reportCameraInUse, setLocalVideoTile])
+
+  // Camera intent mirrors the mic control: the call button owns the intent, this
   // controller owns the LiveKit local publication and self-view tile.
   useEffect(() => {
     if (status !== 'connected') return
@@ -751,7 +800,13 @@ export function LiveRoomAudio() {
     const wantCamera = session.cameraIntent
     if (wantCamera === cameraOn) return
     let cancelled = false
-    room.localParticipant.setCameraEnabled(wantCamera)
+    const turnCamera = async () => {
+      const problem = wantCamera ? await pointCamera(room) : null
+      const publication = await room.localParticipant.setCameraEnabled(wantCamera)
+      reportCameraInUse(problem)
+      return publication
+    }
+    turnCamera()
       .then((publication) => {
         if (cancelled) return
         if (wantCamera) {
@@ -765,7 +820,7 @@ export function LiveRoomAudio() {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e))
       })
     return () => { cancelled = true }
-  }, [session.cameraIntent, status, cameraOn, removeLocalVideoTile, setLocalVideoTile])
+  }, [session.cameraIntent, status, cameraOn, removeLocalVideoTile, reportCameraInUse, setLocalVideoTile, pointCamera])
 
   // Publish runtime back to the store, which drives the call button.
   useEffect(() => {

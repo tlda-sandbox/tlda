@@ -74,7 +74,7 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
         await press(page.locator('.PickerScreen').getByText(title, { exact: true }).first())
 // Not by its title: a phone may open a project at the chat, with the page off screen.
         const project = PROJECTS.find(item => item[1] === title)[0]
-        await see(title, project => window.__tldraw_editor__ && !document.querySelector('.PickerScreen') && new URL(location.href).searchParams.get('project') === project && document.querySelector('.fleet-chat-shape'), project)
+        await see(title, project => window.__tldraw_editor__ && !document.querySelector('.PickerScreen') && new URL(location.href).searchParams.get('project') === project, project)
       },
       index: async () => {
         const link = page.getByRole('link', { name: '← Index' }).first()

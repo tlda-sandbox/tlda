@@ -12,9 +12,20 @@ One call button sits at the top right of the index and of every project.
 - With nobody in the call it reads **Call**. When somebody is in it, it names
   them and offers **Join**.
 - In the call it names the others and has mute, camera, the transcript and
-  **Leave**. It gives up its corner while the contents or settings panel is open.
-- Video appears in one panel over every page, with at most four tiles. It can be
-  dragged, and stays where it is put as its owner moves about.
+  **Leave**. It moves beside the contents panel while that is open; on a phone
+  only the microphone fits there.
+- Video appears in one panel over every page, with at most four tiles. It starts
+  under the button, can be dragged, and stays where it is put as its owner moves
+  about.
+- **You ▾** on your own picture, and the ▾ beside the camera button, open the same
+  menu: the cameras, with a check by the one in use, and **Hide my picture**. A
+  camera chosen there takes effect in the call. If it isn't there next time, the
+  browser's choice is used and the panel says so.
+- Hiding your picture takes it out of your way and not off the call: a small
+  camera mark says so, and pressing it brings the picture back. Alone, you always
+  see yourself. Both choices are remembered on that device.
+- You see yourself as in a mirror, except with a camera that faces away from you.
+  What is sent isn't turned.
 
 Going from the index into a project keeps the same connection. During a call
 **← Index** opens the index in the same page, so it does too. A move that loads
@@ -66,7 +77,8 @@ the button says there is no transcript.
   microphone.
 - `server/lib/call.mjs` holds who is in the call and writes the transcripts;
   `server/routes/call.mjs` serves them.
-- `src/livekit/CallVideo.tsx` is the video panel.
+- `src/livekit/CallVideo.tsx` is the video panel, and `CameraMenu.tsx` the menu
+  it shares with the button.
 
 ## Configuration
 

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 import {
   BaseBoxShapeUtil,
   HTMLContainer,
@@ -100,7 +100,8 @@ function FleetVideoComponent({ shape }: { shape: any }) {
   )
 }
 
-export function LiveVideoTiles({ tiles }: { tiles: LiveVideoTile[] }) {
+/** `own` stands in for the name on your own picture. */
+export function LiveVideoTiles({ tiles, own }: { tiles: LiveVideoTile[], own?: ReactNode }) {
   return (
     <div className="fleet-video-shape__grid">
       {tiles.length === 0 ? (
@@ -108,17 +109,23 @@ export function LiveVideoTiles({ tiles }: { tiles: LiveVideoTile[] }) {
       ) : tiles.slice(0, 4).map(tile => (
         <div key={tile.key} className="fleet-video-shape__tile">
           <LiveVideoElement tile={tile} />
-          <div className="fleet-video-shape__label">{tile.name || tile.identity}</div>
+          {(tile.local && own) || <div className="fleet-video-shape__label">{tile.name || tile.identity}</div>}
         </div>
       ))}
     </div>
   )
 }
 
-function LiveVideoElement({ tile }: { tile: { stream: MediaStream } }) {
+// You see yourself as in a mirror; what is sent isn't turned. A camera that faces
+// away from you isn't a mirror either.
+function isMirror(tile: LiveVideoTile) {
+  return !!tile.local && tile.stream.getVideoTracks()[0]?.getSettings().facingMode !== 'environment'
+}
+
+function LiveVideoElement({ tile }: { tile: LiveVideoTile }) {
   return (
     <video
-      className="fleet-video-shape__media"
+      className={`fleet-video-shape__media${isMirror(tile) ? ' fleet-video-shape__media--mirror' : ''}`}
       autoPlay
       muted
       playsInline
