@@ -2131,6 +2131,7 @@ export class FleetStore {
       ORDER BY delegated_at DESC, id DESC
       LIMIT @limit
     `);
+    this._getHumanIds = this.db.prepare('SELECT id FROM agents WHERE human = 1');
     this._getAllTasks = this.db.prepare('SELECT * FROM tasks ORDER BY delegated_at DESC');
     this._hasSessionEntries = this.db.prepare('SELECT 1 FROM session_entries WHERE session_id = ? LIMIT 1');
     this._getDelegateEventForTask = this.db.prepare(`
@@ -6438,7 +6439,7 @@ export class FleetStore {
     return this._getActiveTaskCount.get().c;
   }
 
-  getActiveTasksPage({ limit = 100, cursor = null } = {}) {
+  getActiveTasksPage({ limit = 100, cursor = null, withoutAgentBriefs = false } = {}) {
     const size = Math.max(1, Math.min(Number(limit) || 100, 200));
     let boundary = { delegatedAt: '9999-12-31T23:59:59.999Z', id: '\uffff' };
     if (cursor) {
@@ -6455,6 +6456,10 @@ export class FleetStore {
     const rows = this._getActiveTasksPage.all({ ...boundary, limit: size + 1 });
     const hasMore = rows.length > size;
     const tasks = rows.slice(0, size).map(r => this._hydrateTask(r));
+    if (withoutAgentBriefs) {
+      const humans = new Set(this._getHumanIds.all().map(r => r.id));
+      for (const task of tasks) if (!humans.has(task.agent)) delete task.message;
+    }
     const tail = tasks[tasks.length - 1];
     const nextCursor = hasMore && tail
       ? Buffer.from(JSON.stringify({ delegatedAt: tail.delegated_at || '', id: tail.id })).toString('base64url')

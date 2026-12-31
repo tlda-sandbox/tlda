@@ -9650,6 +9650,7 @@ async function dispatchFleetWsMessage(ws, msg) {
     const page = await fleetStore.getActiveTasksPage({
       limit: msg.limit,
       cursor: msg.cursor || null,
+      withoutAgentBriefs: msg.withoutAgentBriefs === true,
     })
     reply({ ...page, total: await fleetStore.getActiveTaskCount() })
     return
