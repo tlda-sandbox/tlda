@@ -686,15 +686,16 @@ export function createBuildQueue({
   const runningPriorities = () => [...running].map(([id, job]) => ({
     id, name: job.name, sourceRevision: job.sourceRevision, viewed: job.viewed, osPriority: job.osPriority,
   }))
-  const isBuilding = project => store.list().some(row => row.project === project && ['pending', 'running'].includes(row.state))
-  const isBuildKindPending = (project, kind = 'build') => store.list().some(row => (
+  const isBuilding = project => store.list(null, project).some(row => (
+    row.project === project && ['pending', 'running'].includes(row.state)
+  ))
+  const isBuildKindPending = (project, kind = 'build') => store.list(null, project).some(row => (
     row.project === project && row.kind === kind && ['pending', 'running'].includes(row.state)
   ))
   const inspect = () => ({
     pending: store.list('pending').map(jobFromRow),
     running: store.list('running').map(jobFromRow),
     ring: store.ring(),
-    all: store.list().map(jobFromRow),
   })
 
   return {
