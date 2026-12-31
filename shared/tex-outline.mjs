@@ -12,7 +12,7 @@ function options({ section = null, depth = section ? 4 : 3, lock = 'moves', soft
   return { section, depth, lock, softBreaks }
 }
 
-function visible(node, depth) {
+export function outlineNodeVisible(node, depth) {
   return node.kind === 'paragraph' ? depth >= 3 : node.rank <= 3 || depth >= 2
 }
 
@@ -39,7 +39,7 @@ function projection(source, opts, preparedRoot) {
     return opts.softBreaks && unit.kind !== 'display' && !unit.opaque ? text.replace(/[ \t]*\r?\n[ \t]*/g, ' ') : text
   }
   function walk(parent) {
-    for (const node of parent.children.filter(n => visible(n, opts.depth))) {
+    for (const node of parent.children.filter(n => outlineNodeVisible(n, opts.depth))) {
       if (node.kind !== 'paragraph') {
         const text = node.title?.text ?? source.slice(node.start, node.openEnd)
         row(node, 'heading', text, parent, node.rank)
@@ -376,7 +376,7 @@ function renderTree(source, tree, notes, clauseNoteHosts, opts, used, eol) {
     // At depth 3, deleting just the annotation restores the folded prose.
     for (const [i, n] of originals.entries()) {
       const keepHandleBody = opts.depth === 3 && n.handle && !used.has(n.id)
-      if (!visible(n, opts.depth) || keepHandleBody) {
+      if (!outlineNodeVisible(n, opts.depth) || keepHandleBody) {
         const start = keepHandleBody ? afterHandleLine(n) : n.start
         children.splice(Math.min(i, children.length), 0, { base: n, raw: source.slice(start, n.end) })
       }

@@ -639,7 +639,7 @@ function keepCursorLine(view: EditorView) {
     : EditorView.scrollIntoView(head, { y: 'center' })
 }
 
-function replaceFolds(view: EditorView, ranges: Array<{ from: number; to: number }>) {
+export function replaceFolds(view: EditorView, ranges: Array<{ from: number; to: number }>) {
   const effects: StateEffect<unknown>[] = []
   foldedRanges(view.state).between(0, view.state.doc.length, (from, to) => { effects.push(unfoldEffect.of({ from, to })) })
   const head = view.state.selection.main.head

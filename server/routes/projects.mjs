@@ -72,7 +72,7 @@ import { outlineForRegion, regionFromSpan, regionOffsetsFromSpan, structuralLeav
 import { buildModel, assertRoundTrip, emitModelMarkdown, parseEditedOutline, check as checkOutlineEdit, render as renderOutline, openedEdit, checkOpenedEdit } from '../lib/outline/model.mjs'
 import { checkLabelInsert } from '../lib/outline/label-insert.mjs'
 import { formatEditableTexOutline, previewTexOutlineEdits, texOutlineEditorData } from '../../shared/tex-outline.mjs'
-import { outlineHeadings, parseTexOutline, selectTexOutline } from '../../shared/tex-outline-parser.mjs'
+import { outlineSections, parseTexOutline, selectTexOutline } from '../../shared/tex-outline-parser.mjs'
 import { addTexOutlineClauses } from '../lib/outline/tex-outline-clauses.mjs'
 import { defaultOutlineDepth, formatTexOutlineFile, isScratchOutline, outlineSourceFormat, readTexOutlineFile } from '../../shared/tex-outline-file.mjs'
 import { parseMarkdownOutline } from '../../shared/md-outline-parser.mjs'
@@ -3391,13 +3391,7 @@ router.get('/:name/tex-outline', requireRead, async (req, res) => {
     const root = selectTexOutline(fileRoot, section)
     if (depth === 5) await addTexOutlineClauses(text, root)
     if (req.query.editor === '1') {
-      const headings = outlineHeadings(fileRoot)
-      const names = new Set(headings.flatMap(n => [n.title.text, n.label]))
-      const sections = headings.filter(n => n.rank <= 2).map(n => {
-        let value = '@' + n.id
-        while (names.has(value)) value = '@' + value
-        return { value, title: n.title.text, rank: n.rank }
-      })
+      const sections = outlineSections(fileRoot)
       return res.set('Cache-Control', 'no-store').json({ ...texOutlineEditorData(text, settings, root), meta, sections, readOnly })
     }
     const markdown = formatTexOutlineFile(meta, formatEditableTexOutline(text, settings, root))
