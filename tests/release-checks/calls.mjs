@@ -207,6 +207,9 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
       if (!await robin.page.locator(`${mic}[aria-label^="Stop"]:visible`).count()) await robin.press(robin.page.locator(`${mic}:visible`).first())
       await until(() => robin.dictation.connected(), 'dictation never started', 10_000)
       await sleep(1500); await robin.say(); await sleep(2500)
+      // Roomy puts the words in the box when you press its microphone again.
+      const done = robin.page.locator('.conv-mic-btn[aria-pressed="true"]:visible')
+      if (await done.count()) { await robin.press(done.first()); await sleep(2000) }
       const boxed = saidIn(await box.inputValue()), wanted = robin.said.slice(said).join(' ')
       if (!boxed.endsWith(wanted)) problems.push(`robin dictated “${wanted}” and the box has “${boxed}”`)
       await box.fill(''); await robin.open(PROJECTS[0][1])
