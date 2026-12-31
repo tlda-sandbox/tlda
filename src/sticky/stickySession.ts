@@ -92,6 +92,8 @@ export interface StickyMarks {
   studentId: string
   problemId: string
   studentName: string
+  /** The page of the hand-in it marks, since a student can hand in again. */
+  handIn?: string | null
 }
 
 const IDLE: StickySession = { status: 'idle', doc: null, token: null, error: null, seed: [], inMine: false, marks: null, thread: null, seedFrom: null, replaces: null, anchorFrom: null, interruption: null, prelude: null, saveAttempt: 0, saveFailed: false, discardInk: null }
