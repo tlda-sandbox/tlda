@@ -339,7 +339,8 @@ test('a chat link to a page of the open project moves this reader there and open
     const newer = 'a'.repeat(40), older = 'b'.repeat(40), scrubbed: Array<string | undefined> = [], priorFetch = globalThis.fetch
     ;(win as unknown as { __shadowScrubVersion: unknown }).__shadowScrubVersion = (version: { hash: string; timestamp: number }) => scrubbed.push(`${version.hash.slice(0, 7)} ${version.timestamp}`)
     globalThis.fetch = (async (url: string | URL) => String(url).endsWith('/version-index') ? Response.json({ hashes: newer + older, times: [300, -100] })
-      : String(url).endsWith('/checkout-tags') ? Response.json({ tags: [{ name: 'submitted', named: false, hash: older, at: 1 }] }) : Response.json({ versions: [], revisions: [] })) as typeof fetch
+      : String(url).endsWith('/checkout-tags') ? Response.json({ tags: [{ name: 'submitted', named: false, hash: older, at: 1 }] })
+        : String(url).endsWith('/version-called?name=submitted') ? Response.json({ version: { hash: older, timestamp: 200_000 } }) : Response.json({ versions: [], revisions: [] })) as typeof fetch
     const settled = () => new Promise(resolve => setTimeout(resolve, 50)), go = async (act: () => boolean) => { assert.equal(act(), true); await settled(); return scrubbed.pop() }
     try {
       centered.length = 0
