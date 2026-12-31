@@ -536,11 +536,13 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
   await step('using an edit doesn’t say the paper has changed, and somebody else’s change does', async () => {
     // Until a save is in, the server finds the edit's place gone. Here that lasts as long as on a slow machine.
     // It answers from the version before, in which what was used isn't printed.
-    let slowUntil = 0, before = null
+    let slowUntil = 0
+    const last = new Map()
     const late = async route => {
-      const response = await route.fetch(), body = await response.json()
-      if (Date.now() >= slowUntil) before = body
-      await route.fulfill({ response, json: Date.now() < slowUntil ? { ...before, slots: before.slots.map(slot => ({ ...slot, stale: true, options: slot.options.filter(option => !option.is_live) })) } : body })
+      const response = await route.fetch(), body = await response.json(), asked = route.request().url()
+      if (Date.now() >= slowUntil) last.set(asked, body)
+      const before = last.get(asked)
+      await route.fulfill({ response, json: Date.now() < slowUntil && before ? { ...before, slots: before.slots.map(slot => ({ ...slot, stale: true, ...(slot.options && { options: slot.options.filter(option => !option.is_live) }) })) } : body })
     }
     const url = /\/passage-options\?/
     await page.route(url, late)
