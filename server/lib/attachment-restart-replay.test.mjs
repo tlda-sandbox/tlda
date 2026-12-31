@@ -13,6 +13,7 @@ import { daemonAddress } from '../../shared/agent-move-target.mjs'
 import { rejectMatchingWsRequests } from '../../shared/ws-request-policy.mjs'
 import { initializeRecipientRefs, sha256Buffer } from '../../shared/inbox-reference-materialization.mjs'
 import { FleetStore } from './fleet-store.mjs'
+import { readerFetchRefRecord } from './reader-fetch-ref.mjs'
 import { createDaemonRpcSender } from './spawn-launch-rpc.mjs'
 
 const source = fs.readFileSync(new URL('../unified-server.mjs', import.meta.url), 'utf8')
@@ -60,7 +61,7 @@ for (const [crashAt, legacy] of [['download', false], ['written', false], ['writ
   const classified = deferred()
   let sender
   const server = runInNewContext(`${declarations}\n({ ${names.join(', ')} })`, {
-    Error, Promise, setTimeout, clearTimeout, daemonAddress, rejectMatchingWsRequests,
+    Error, Promise, setTimeout, clearTimeout, daemonAddress, rejectMatchingWsRequests, readerFetchRefRecord,
     daemonConnections, pendingRpcs, pendingRpcFailureTimers, daemonReadyWaiters,
     DAEMON_RPC_RECONNECT_GRACE_MS: 1,
     fleetStore: { getAgent: async () => ({ id: recipient }), updateRecipientAttachment: (...args) => store.updateRecipientAttachment(...args) },
@@ -153,7 +154,7 @@ for (const [crashAt, legacy] of [['download', false], ['written', false], ['writ
   }
   assert.equal(ref.state, 'available', ref.error)
   assert.deepEqual(replayLogs, [`[rpc] replay after restart op=materialize-attachment request_id=${frames[0].id} outcome=success`])
-  assert.equal(ref.localPath, join(refs, 'fleet:sender', '2026-09-01', `event-${event.id}`, 'proof.txt'))
+  assert.equal(ref.localPath, join(refs, 'fleet:sender', '2026-09-01', `event-${event.id}`, '@0', 'proof.txt'))
   assert.deepEqual(fs.readFileSync(ref.localPath), bytes)
   assert.equal(ref.sha256, attachment.sha256)
   assert.equal(ref.size, bytes.length)
