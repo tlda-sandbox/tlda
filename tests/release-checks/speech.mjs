@@ -170,3 +170,36 @@ export function listener({ onWord, onQuiet }) {
     },
   }
 }
+
+/**
+ * Two cameras, whose pictures are drawn here: "Front camera" and "Back camera",
+ * which faces away. It adds to the devices `addMicrophone` makes, so call that first.
+ */
+export async function addCameras(context) {
+  await context.addInitScript(() => {
+    const cameras = [['front', 'Front camera', 'user'], ['back', 'Back camera', 'environment']]
+    const picture = ([id, label, facingMode]) => {
+      const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240
+      const draw = canvas.getContext('2d'); let turn = 0
+      const timer = setInterval(() => { draw.fillStyle = id === 'front' ? '#345' : '#543'; draw.fillRect(0, 0, 320, 240); draw.fillStyle = '#fff'; draw.fillRect(turn++ * 7 % 320, 40, 30, 30) }, 60)
+      const [track] = canvas.captureStream(15).getVideoTracks(), stop = track.stop.bind(track)
+      track.stop = () => { clearInterval(timer); stop() }
+      Object.defineProperty(track, 'label', { value: label })
+      track.getSettings = () => ({ deviceId: id, facingMode, width: 320, height: 240, frameRate: 15 })
+      track.getConstraints = () => ({ deviceId: { exact: id } }); track.applyConstraints = async () => {}
+      return track
+    }
+    const { mediaDevices } = navigator, sound = mediaDevices.getUserMedia, listed = mediaDevices.enumerateDevices
+    mediaDevices.getUserMedia = async wanted => {
+      const stream = wanted.audio ? await sound(wanted) : new MediaStream()
+      if (wanted.video) {
+        const id = wanted.video.deviceId?.exact
+        const camera = id ? cameras.find(([known]) => known === id) : cameras[0]
+        if (!camera) throw new DOMException('no such camera', 'OverconstrainedError')
+        stream.addTrack(picture(camera))
+      }
+      return stream
+    }
+    mediaDevices.enumerateDevices = async () => [...await listed(), ...cameras.map(([deviceId, label]) => ({ kind: 'videoinput', deviceId, label, groupId: deviceId, toJSON() { return this } }))]
+  })
+}

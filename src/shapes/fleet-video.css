@@ -34,6 +34,15 @@
   object-fit: cover;
 }
 
+/* Drawn over the picture, so it takes no room as it comes and goes. */
+.fleet-video-shape__tile--speaking::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid #5fae92;
+  pointer-events: none;
+}
+
 .fleet-video-shape__media--mirror { transform: scaleX(-1); }
 
 .fleet-video-shape__label {

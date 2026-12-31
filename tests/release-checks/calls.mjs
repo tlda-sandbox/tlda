@@ -5,7 +5,7 @@ import { createProject } from './app-copy.mjs'
 import { startCallServices } from './call-services.mjs'
 import { registerReader } from './people.mjs'
 import { SCREENS } from './reader.mjs'
-import { VOCABULARY, addMicrophone } from './speech.mjs'
+import { VOCABULARY, addCameras, addMicrophone, addSpeechService } from './speech.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, what, ms = 20_000) => {
@@ -45,7 +45,9 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     const context = await browser.newContext(contextOptions)
     await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
     await addMicrophone(context)
+    await addCameras(context)
     const page = await context.newPage()
+    const dictation = await addSpeechService(page)
     page.setDefaultTimeout(15_000)
     page.on('pageerror', error => pageErrors.push(String(error?.message || error).slice(0, 300)))
     const person = { name, page, said: [], loads: 0 }
@@ -65,7 +67,7 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     await front()
     await button.waitFor()
     return Object.assign(person, {
-      context, button, talking,
+      context, button, talking, press, dictation,
       shows: () => button.innerText().then(text => text.replace(/\s+/g, ' ').trim()),
       call: async label => { await press(button.getByRole('button', { name: label, exact: true })); await talking() },
       leave: () => press(button.getByRole('button', { name: 'Leave' })),
@@ -162,6 +164,56 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     const { by } = spoken(await read((await meetings())[0].id))
     for (const person of [robin, finch]) if ((by.get(person.name) ?? []).slice(-3).join() !== person.said.join()) problems.push(`the transcript didn’t have what ${person.name} said`)
     await robin.leave(); await wren.leave()
+    return problems
+  })
+  const saidIn = text => (text.toLowerCase().match(/[a-z]+/g) ?? []).filter(word => VOCABULARY.includes(word)).join(' ')
+
+  await step('dictating during a call says who hears it, and muting keeps it from them', async arrives => {
+    const problems = []
+    const [robin, wren] = [await arrives('robin'), await arrives('wren')]
+    await robin.call('Call'); await wren.call('Join')
+    const box = robin.page.locator('.fleet-chat-shape textarea').last(), note = robin.page.locator('.call-hears-you')
+    if (await note.count()) problems.push('the box said somebody could hear before robin was dictating')
+    await robin.press(box); await sleep(300); await robin.press(robin.page.locator('.fleet-composer-mic-toggle:visible').first())
+    await until(async () => robin.dictation.connected() && await note.count(), 'the message box never said wren could hear', 10_000)
+    if (await note.innerText() !== 'wren can hear this') problems.push(`the box said “${await note.innerText()}”`)
+    const before = await box.boundingBox()
+    await sleep(1500); await robin.say(); await sleep(1800)
+    const heard = [...robin.said]
+    await robin.press(note)
+    await until(async () => !await note.count(), 'pressing the note didn’t mute the call')
+    await until(async () => await wren.button.locator('.call-muted-mark').count(), 'wren was never shown robin was muted')
+    const after = await box.boundingBox()
+    if (before.x !== after.x || before.width !== after.width) problems.push('the message box moved')
+    await sleep(500); await robin.say(); await sleep(2500)
+    const boxed = saidIn(await box.inputValue())
+    if (boxed !== robin.said.join(' ')) problems.push(`robin dictated “${robin.said.join(' ')}” and the box has “${boxed}”`)
+    const { by } = spoken(await read((await meetings())[0].id)), written = (by.get('robin') ?? []).slice(-heard.length).join(' ')
+    if (written !== heard.join(' ')) problems.push(`the call heard “${heard.join(' ')}” and its transcript ends “${written}”`)
+    await box.fill(''); await robin.leave(); await wren.leave()
+    return problems
+  })
+
+  await step('you can choose your camera, hide your own picture, and see yourself as in a mirror', async arrives => {
+    const problems = []
+    const [robin, wren] = [await arrives('robin'), await arrives('wren')]
+    await robin.call('Call'); await wren.call('Join')
+    for (const person of [robin, wren]) await person.press(person.button.getByRole('button', { name: 'Turn camera on' }))
+    const video = robin.page.locator('.call-video'), you = video.getByRole('button', { name: 'You' })
+    /** The pictures on a screen: whose, and whether turned. */
+    const pictures = person => person.page.evaluate(() => [...document.querySelectorAll('.call-video video')].map(item => `${item.parentElement.innerText.trim()}${getComputedStyle(item).transform.startsWith('matrix(-1') ? ' mirrored' : ''}`).sort().join(', '))
+    const shows = (person, wanted) => until(async () => await pictures(person) === wanted, `${person.name} should see ${wanted}`).catch(async error => { throw new Error(`${error.message}, and sees ${await pictures(person)}`) })
+    await shows(robin, 'You mirrored, wren'); await shows(wren, 'You mirrored, robin')
+    const sent = () => robin.page.evaluate(() => [...window.__tldaLiveSession.room().localParticipant.videoTrackPublications.values()][0]?.videoTrack?.mediaStreamTrack.label)
+    await robin.press(you); await robin.press(video.getByText('Back camera'))
+    await until(async () => await sent() === 'Back camera', 'the call never changed cameras')
+    await shows(robin, 'You, wren'); await shows(wren, 'You mirrored, robin')
+    await robin.press(you); await robin.press(video.getByText('Hide my picture'))
+    await shows(robin, 'wren'); await shows(wren, 'You mirrored, robin')
+    await robin.reload(); await shows(robin, 'wren')
+    await until(async () => await sent() === 'Back camera', 'after a reload the call had another camera')
+    await robin.press(video.getByRole('button', { name: 'Show my picture' })); await shows(robin, 'You, wren')
+    await wren.leave(); await shows(robin, 'You'); await robin.leave()
     return problems
   })
   report.page([{ pageErrors, notes: [] }])

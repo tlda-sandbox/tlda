@@ -7,6 +7,8 @@ import {
   type TLPropsMigrations,
 } from 'tldraw'
 import { getLiveVideoTiles, subscribeLiveVideoTiles, type LiveVideoTile } from '../livekit/liveVideoRegistry'
+import { getCallMics, subscribeCallMics } from '../livekit/callMics'
+import { MutedMark } from '../livekit/CallIcons'
 import { isMyFleetShape, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
 import { FleetPanelButtonGroup } from './FleetPanelChrome'
 import { FleetHudRenderGate } from './useIsInViewport'
@@ -102,14 +104,17 @@ function FleetVideoComponent({ shape }: { shape: any }) {
 
 /** `own` stands in for the name on your own picture. */
 export function LiveVideoTiles({ tiles, own }: { tiles: LiveVideoTile[], own?: ReactNode }) {
+  const mics = useSyncExternalStore(subscribeCallMics, getCallMics)
   return (
     <div className="fleet-video-shape__grid">
       {tiles.length === 0 ? (
         <div className="fleet-video-shape__empty">waiting for video</div>
       ) : tiles.slice(0, 4).map(tile => (
-        <div key={tile.key} className="fleet-video-shape__tile">
+        <div key={tile.key} className={`fleet-video-shape__tile${mics.get(tile.identity)?.speaking ? ' fleet-video-shape__tile--speaking' : ''}`}>
           <LiveVideoElement tile={tile} />
-          {(tile.local && own) || <div className="fleet-video-shape__label">{tile.name || tile.identity}</div>}
+          {(tile.local && own) || (
+            <div className="fleet-video-shape__label">{tile.name || tile.identity}{mics.get(tile.identity)?.muted && <MutedMark />}</div>
+          )}
         </div>
       ))}
     </div>

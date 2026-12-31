@@ -3,3 +3,4 @@ export const MicrophoneIcon = ({ off }: { off: boolean }) => <svg {...icon}><rec
 export const CameraIcon = ({ off = false }: { off?: boolean }) => <svg {...icon}><rect x="3.5" y="7" width="11.5" height="10" rx="2.2" /><path d="m15 10.5 5-2.7v8.4l-5-2.7" />{off && <path d="M4.5 4.5l15 15" />}</svg>
 export const PageIcon = () => <svg {...icon}><path d="M6.5 3.5h7.5l4 4v13H6.5z" /><path d="M9.5 11h5.5M9.5 14h5.5M9.5 17h3.5" /></svg>
 export const MoreIcon = () => <svg {...icon} width="10" height="10" viewBox="0 0 10 10"><path d="m2.5 4 2.5 2.5L7.5 4" strokeWidth={1.4} /></svg>
+export const MutedMark = () => <span role="img" aria-label="muted" title="Muted" className="call-muted-mark"><MicrophoneIcon off /></span>
