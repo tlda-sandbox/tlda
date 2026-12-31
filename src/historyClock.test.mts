@@ -38,7 +38,7 @@ test('an agent works from a message until its last words about it', () => {
   assert.equal(since('00:05'), undefined)
   assert.equal(since('00:12'), ms('00:10'))
   assert.equal(since('00:22'), ms('00:10'), 'still working when the next row is another message to it')
-  assert.equal(since('00:27'), ms('00:10'), 'a message mid-work does not restart the run')
+  assert.equal(since('00:27'), ms('00:25'), 'each message starts the count over')
   assert.equal(since('00:40'), undefined, 'idle after its closing words')
   assert.equal(since('00:52'), ms('00:50'))
   assert.equal(since('00:56'), undefined, 'nothing after its last row')

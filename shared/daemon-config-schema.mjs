@@ -97,7 +97,8 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // a clock: `{ stretches: [{ from, to, speed }] }`, in order, with ISO times.
   // `speed` is record time over playing time (absent = 1), and the clock jumps
   // over the time between two stretches. `tour` is the guide's stops, in order:
-  // `{ at, page, down, paper, chats, card }` (src/historyTour.ts). Absent = no clock.
+  // `{ at, page, down, paper, chats, traffic, card }` (src/historyTour.ts).
+  // `viewer` is the name a browser opens as when it has none. Absent = no clock.
   'historyClock',
   'requireFleetAuthentication',
   // The project the index pins first and opens by default as the deployment's book.
@@ -439,6 +440,9 @@ function validateHistoryClock(value, label) {
     }
     previous = to
   })
+  if (value.viewer !== undefined && (typeof value.viewer !== 'string' || !value.viewer.trim())) {
+    throw new Error(`${label}: historyClock.viewer must be a nonempty name`)
+  }
   if (value.tour === undefined) return
   if (!Array.isArray(value.tour)) throw new Error(`${label}: historyClock.tour must be a list of stops`)
   previous = -Infinity

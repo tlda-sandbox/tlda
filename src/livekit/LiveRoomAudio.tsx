@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DisconnectReason, LocalAudioTrack, Room, RoomEvent, Track, TrackEvent } from 'livekit-client'
 import { getLiveSession, subscribeLiveSession, setLiveRuntime, leaveLiveSession, mayRejoinCall, rememberCall } from './liveSession'
-import { setCallMicState, subscribeVoiceInput } from '../voice.mjs'
+import { subscribeVoiceInput } from '../voice.mjs'
 import type {
   AudioCaptureOptions,
   LocalTrackPublication,
@@ -17,7 +17,7 @@ import { log } from '../logger'
 import { callIdentity, callName } from './callIdentity'
 import { useFleetIdentity } from '../fleet-data-adapter'
 import { enterCall, exitCall } from './callConnection'
-import { getCallMics, setCallMics, subscribeCallMics } from './callMics'
+import { setCallMics } from './callMics'
 import { captureForTranscript, stopTranscriptCapture } from './callCapture'
 import { getLiveVideoTiles, removeLiveVideoTile, setLiveVideoTile } from './liveVideoRegistry'
 import {
@@ -839,14 +839,11 @@ export function LiveRoomAudio() {
     return () => { cancelled = true }
   }, [session.cameraIntent, status, cameraOn, removeLocalVideoTile, reportCameraInUse, setLocalVideoTile, pointCamera])
 
-  // Publish runtime back to the store (drives the TOC label) and fold mic
-  // status into the dictation speech HUD — never a standalone floating chip.
-  const participantCount = useSyncExternalStore(subscribeCallMics, () => getCallMics().size)
+  // Publish runtime back to the store, which drives the contents' Voice and
+  // Video. Nothing else on the page says that there is a call but its panel.
   useEffect(() => {
     setLiveRuntime({ status, micOn, cameraOn, error })
-    setCallMicState(status === 'connected' ? { inCall: true, micOn, participantCount } : null)
-  }, [status, micOn, cameraOn, participantCount, error])
-  useEffect(() => () => setCallMicState(null), [])
+  }, [status, micOn, cameraOn, error])
 
   // What echo cancelling the call's microphone really got, whenever that changes.
   // At a level the log keeps: an echo is only ever reported afterwards.
@@ -914,7 +911,7 @@ export function LiveRoomAudio() {
     }
   }, [cameraOn, session.cameraIntent])
 
-  // Headless: the controls set intents, mic status lives in the speech HUD, and
-  // `CallVideo` draws the video tiles.
+  // Headless: the contents' controls set intents, and the Video panel draws the
+  // pictures.
   return null
 }

@@ -2524,6 +2524,10 @@ html[data-theme="dark"] .history-compare-btn.active {
   padding: 2px 8px 6px;
 }
 
+/* The front page has Voice and Video in its Settings, among other rows. */
+.prefs-section > .toc-bottom-controls { padding: 0 0 6px; }
+.prefs-section > .toc-bottom-controls:empty { display: none; }
+
 .toc-bottom-controls .toc-diff-hint {
   margin: 0;
   padding: 4px 0;

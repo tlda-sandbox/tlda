@@ -2,7 +2,6 @@
 .call-pictures-none {
   position: relative;
   height: 100%;
-  border-radius: 6px;
   background: rgb(12, 18, 28);
   color: #fff;
   font: 11px/1.2 system-ui, sans-serif;
@@ -34,11 +33,24 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 4px 6px;
-  border-radius: 5px;
+  border-radius: 4px;
   background: rgba(12, 18, 28, 0.6);
 }
 .call-picture-you { display: flex; padding: 0; overflow: visible; z-index: 1; pointer-events: all; }
-.call-picture-you--alone { left: auto; right: 24px; }
+.call-picture-you--alone, .call-picture-muted--alone { left: auto; right: 24px; }
+/* Your own controls show while you point at the video, or for a while after a
+   tap (src/tapShowsControls.ts), and while they are being used. Until then, only
+   that you are muted does, in the same place. */
+.call-picture-you, .call-picture-muted { transition: opacity 0.15s; }
+.call-picture-you { opacity: 0; }
+.call-picture-muted .call-muted-mark { margin-left: 0; }
+:is(.fleet-video-shape[data-tapped], .call-pictures:has([aria-expanded="true"], .call-picture-you :focus-visible)) .call-picture-you { opacity: 1; }
+:is(.fleet-video-shape[data-tapped], .call-pictures:has([aria-expanded="true"], .call-picture-you :focus-visible)) .call-picture-muted { opacity: 0; }
+/* A finger's press leaves the pointer behind it on what it pressed. */
+@media (hover: hover) {
+  .fleet-video-shape:hover .call-picture-you { opacity: 1; }
+  .fleet-video-shape:hover .call-picture-muted { opacity: 0; }
+}
 .call-picture-you > button {
   position: relative;
   display: inline-flex;
@@ -47,7 +59,7 @@
   gap: 3px;
   padding: 0 5px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 4px;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -61,7 +73,7 @@
   .call-picture-you > button { padding: 0 8px; }
   .call-picture-you > button::after { content: ""; position: absolute; inset: -12px 0 -6px; }
 }
-.call-pictures-problem { position: absolute; top: 5px; left: 5px; right: 24px; margin: 0; padding: 5px 8px; border-radius: 5px; line-height: 1.35; background: rgba(12, 18, 28, 0.82); }
+.call-pictures-problem { position: absolute; top: 5px; left: 5px; right: 24px; margin: 0; padding: 5px 8px; border-radius: 4px; line-height: 1.35; background: rgba(12, 18, 28, 0.82); }
 
 .call-menu {
   position: fixed;
@@ -71,7 +83,7 @@
   max-height: min(420px, calc(100dvh - 80px));
   overflow-y: auto;
   padding: 6px;
-  border-radius: 7px;
+  border-radius: 4px;
   font: 12px/1.3 system-ui, sans-serif;
   color: #222;
   background: var(--tlda-canvas-background, #fff);
@@ -89,7 +101,7 @@ html[data-theme="dark"] .call-menu { color: #e6e6e6; }
   align-items: center;
   padding: 4px 8px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 3px;
   background: transparent;
   color: inherit;
   font: inherit;

@@ -5618,7 +5618,7 @@ function FleetChatInner({
     const logEl = chatLogEl
     if (!logEl) return
     const tick = () => {
-      const nowMs = Date.now()
+      const nowMs = historyNow()
       const bodyFocus = typeof document !== 'undefined' ? document.body.dataset.focus : undefined
       const isQuiet = silenceTickers || bodyFocus === 'discussion-thinking' || bodyFocus === 'discussion'
       const nodes = logEl.querySelectorAll<HTMLElement>('.chat-timer-countdown[data-timer-until], .lc-task-schedule[data-timer-until]')

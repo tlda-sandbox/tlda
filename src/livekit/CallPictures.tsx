@@ -37,6 +37,7 @@ export function CallPictures() {
           <div key={person.identity} className={`call-picture${person.speaking ? ' is-speaking' : ''}`}>
             {person.tile && <Picture key={person.tile.key} tile={person.tile} />}
             {!person.local && <span className="call-picture-name">{person.name}{person.muted && <MutedMark />}</span>}
+            {person.local && muted && <span className="call-picture-name call-picture-muted"><MutedMark /></span>}
             {person.local && (
               <div ref={root} className="call-picture-name call-picture-you" {...ownPresses}>
                 {mute}
@@ -47,6 +48,7 @@ export function CallPictures() {
           </div>
         ))}
       </div>
+      {away && muted && <span className="call-picture-name call-picture-muted call-picture-muted--alone"><MutedMark /></span>}
       {away && (
         <div className="call-picture-name call-picture-you call-picture-you--alone" {...ownPresses}>
           {mute}

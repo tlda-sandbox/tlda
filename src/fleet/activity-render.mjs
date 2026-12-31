@@ -25,6 +25,7 @@ import { delegateHelpMarkdown } from '../../shared/spawn-model-validation.mjs'
 import { normalizeChatDisplayMathDelimiters } from '../../shared/chat-math-normalize.mjs'
 import { formatShellCommand } from './format-shell-command.mjs'
 import { foldsPast, foldsPastText } from '../../shared/chat-fold.mjs'
+import { historyNow } from '../historyClock.ts'
 import { isFullyMarked } from '../../shared/terminal-system-markers.mjs'
 import { log } from '../logger.ts'
 
@@ -2217,7 +2218,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
           + `<span class="drag-handle" title="Drag tool call"></span>`
           + `<span class="tool-linenum">${num}</span>`
           + `<span class="waiting-subject" title="${esc(subject)}">${esc(subject)}</span>`
-          + `<span class="tool-waiting-badge" data-waiting-since="${since}">waiting · <span class="waiting-elapsed">${esc(waitingElapsedLabel(since))}</span></span>`
+          + `<span class="tool-waiting-badge" data-waiting-since="${since}">waiting · <span class="waiting-elapsed">${esc(waitingElapsedLabel(since, historyNow()))}</span></span>`
           + `</div>`
       }
       const countHtml = t._count > 1 ? `<span class="tool-count">×${t._count}</span>` : ''
@@ -2300,7 +2301,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       const waitingBadgeHtml = isInFlightWait
         ? (() => {
             const since = Date.parse(t._waitFirstTs || t.timestamp || '') || Date.now()
-            return `<span class="tool-waiting-badge" data-waiting-since="${since}">waiting · <span class="waiting-elapsed">${esc(waitingElapsedLabel(since))}</span></span>`
+            return `<span class="tool-waiting-badge" data-waiting-since="${since}">waiting · <span class="waiting-elapsed">${esc(waitingElapsedLabel(since, historyNow()))}</span></span>`
           })()
         : ''
       const failed = toolFailed(t)

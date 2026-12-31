@@ -5,7 +5,7 @@ import { DocumentDownloadButton, type PdfDownloadTarget } from '../shapes/Docume
 import { openOutline } from '../outlineLink'
 import { htmlIframeElements } from '../htmlIframeRegistry'
 import { useBook } from '../BookContext'
-import { useEditor, useValue } from 'tldraw'
+import { useEditor, useMaybeEditor, useValue } from 'tldraw'
 import type { TLShapeId, TLViewportId } from 'tldraw'
 import { CanvasClipPanel, type ClipBounds } from '../CanvasClipPanel'
 import { getHtmlHeadingY } from '../document-pages/htmlPageRegistries'
@@ -1652,13 +1652,15 @@ export function CameraLinkToggle() {
 }
 
 export function JoinVoiceVideoToggle() {
-  const editor = useEditor()
+  // The front page has none, so nowhere to drag the video to.
+  const editor = useMaybeEditor()
   const s = useSyncExternalStore(subscribeLiveSession, getLiveSession)
   const dragStartRef = useRef<{ x: number; y: number; summoned: boolean } | null>(null)
   const suppressVideoClickRef = useRef(false)
   useEffect(() => { void probeLiveSessionConfig() }, [])
 
   const summonVideoContainer = useCallback(async (clientX: number, clientY: number) => {
+    if (!editor) return
     const dims = FLEET_TOOL_DIMS['fleet-video']
     await placeFleetShapeAtScreenPoint(editor, 'fleet-video', clientX, clientY, dims.w, dims.h, {
       tileKeys: '[]',
@@ -1719,6 +1721,7 @@ export function JoinVoiceVideoToggle() {
   // Label and title share one derivation, so they cannot disagree, and a failed
   // join renders the error state the controller promises instead of a quiet off.
   const voice = voiceControlStrings(s)
+  const videoTitle = `Turn camera ${s.cameraIntent || s.cameraOn ? 'off' : 'on'}${editor ? '; drag to place video' : ''}`
 
   return (
     <>
@@ -1747,8 +1750,8 @@ export function JoinVoiceVideoToggle() {
         onPointerMove={onVideoPointerMove}
         onPointerUp={clearVideoDrag}
         onPointerCancel={clearVideoDrag}
-        title={s.cameraIntent || s.cameraOn ? 'Turn camera off; drag to place video' : 'Turn camera on; drag to place video'}
-        aria-label={s.cameraIntent || s.cameraOn ? 'Turn camera off; drag to place video' : 'Turn camera on; drag to place video'}
+        title={videoTitle}
+        aria-label={videoTitle}
         aria-pressed={s.cameraIntent || s.cameraOn}
       >
         <VideoCameraIcon />

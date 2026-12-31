@@ -1,4 +1,4 @@
-.fleet-video-shape { position: relative; border-radius: 6px; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.18); }
+.fleet-video-shape { position: relative; }
 /* The ordinary panel buttons, with a dark behind them: there is a picture under
    these, and it can be any colour. */
 .fleet-video-shape .fleet-btn-group,
