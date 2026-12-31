@@ -322,7 +322,7 @@ export async function readFleetRoster(fleetStore, query = {}, { allowIds = null,
   // each separate await was a turn in the queue rather than a query — and
   // one of the three (getAliveAgents) reads an in-memory view and does no
   // query at all. See getFleetTableSnapshot for the measurement.
-  const wantsPending = Boolean(query.filter || query.project || historyFilter || allowIds || String(query.options) === '1')
+  const wantsPending = Boolean(query.filter || query.project || historyFilter || allowIds)
   const snapshot = await fleetStore.getFleetTableSnapshot?.({ pendingRows: wantsPending }) || {}
   checkCancelled()
   // projectAgent puts each daemon's current transport into its agents' health.
@@ -420,8 +420,9 @@ export async function readFleetRoster(fleetStore, query = {}, { allowIds = null,
   const summary = summarizeFleetRosterTruth({ roster: servedRoster, matched: page.rows, limit, now, wholeFleet })
   return {
     ...(String(query.options) === '1' ? { filterOptions: {
-      names: [...new Set([...servedRoster, ...pendingShells].map(a => a.friendly_name || a.id).filter(Boolean))].sort(),
-      models: [...new Set([...servedRoster, ...pendingShells].map(a => a.metadata?.model).filter(Boolean))].sort(),
+      // Nobody filters to an agent that never logged in.
+      names: [...new Set(servedRoster.map(a => a.friendly_name || a.id).filter(Boolean))].sort(),
+      models: [...new Set(servedRoster.map(a => a.metadata?.model).filter(Boolean))].sort(),
       projects: [...new Set([...knownProjects, ...servedRoster.map(a => fleetAgentProject(a, knownProjects))].filter(Boolean))].sort(),
     } } : {}),
     resolved_elsewhere: resolvedElsewhere,
