@@ -1,12 +1,12 @@
 /**
  * The exact span a slot in the Edits column would replace, marked on the
- * paper: a warm band over its printed words, from the first to the last, and
- * a bracket in the margin beside it. The words its edit takes out stand out in
- * the band; for an edit that only adds some, a stroke in the
- * green of new words stands where they go. While it shows, Show diff's highlights
- * elsewhere on the page fade so the slot's span is the one that stands out.
+ * paper: a bracket in the margin beside it, and for an edit that only adds
+ * words, a stroke in the green of new words where they go. The words an edit
+ * takes out light up while it is pointed at, and no others do. While a span is
+ * marked, Show diff's highlights elsewhere on the page fade so that it is the
+ * one that stands out.
  *
- * Everything here is this tab's alone. The band and bracket are written as
+ * Everything here is this tab's alone. They are written as
  * remote changes, as the column handle is (src/hooks/columnHandle.ts), so sync
  * never sends them; Show diff's highlights are faded the same way and put back
  * to the opacity they had.
@@ -23,10 +23,6 @@ const SHOW_DIFF_TRIGGER = 'whole-doc:'
 const ASCENT = 0.78
 const DESCENT = 0.26
 const BRACKET_GAP = 9
-// The band by itself, and with an edit's words standing out in it.
-const BAND = 0.4
-const FAINT = 0.1
-const STRONG = 0.4
 const BRACKET_ARM = 5
 
 export interface CanvasRect { page: number; x: number; y: number; w: number; h: number }
@@ -61,26 +57,39 @@ function local(editor: Editor, write: () => void) {
   editor.store.mergeRemoteChanges(() => editor.run(write, { history: 'ignore', ignoreShapeLock: true }))
 }
 
-/** The band over each line of the span, and a bracket beside each page's part of it. */
-function markShapes(key: string, rects: readonly CanvasRect[], cut: readonly CanvasRect[], spots: readonly CanvasRect[]) {
-  const band = (name: string, opacity: number) => (rect: CanvasRect, i: number) => ({
-    id: createShapeId(`edits-slot-${name}-${key}-${i}`),
+/** What is marked for one edit: its span, the words it takes out, and where it adds some when it takes out none. */
+export interface SlotMarks { rects: readonly CanvasRect[]; cut?: readonly CanvasRect[]; spots?: readonly CanvasRect[] }
+
+/** Whether a point is on the bracket beside a span, or near enough to mean it. */
+export function nearBracket(rects: readonly CanvasRect[], { x, y }: { x: number; y: number }, zoom: number) {
+  const pages = new Set(rects.map(rect => rect.page)), near = 8 / zoom
+  return [...pages].some(page => {
+    const part = rects.filter(rect => rect.page === page), left = Math.min(...part.map(rect => rect.x)) - BRACKET_GAP
+    return x > left - near && x < left + BRACKET_ARM + near && y > Math.min(...part.map(rect => rect.y)) - near && y < Math.max(...part.map(rect => rect.y + rect.h)) + near
+  })
+}
+
+/** The bracket and strokes of the edit in hand, and the words of the one pointed at. */
+function markShapes(key: string, { rects, spots = [] }: SlotMarks, lit?: SlotMarks) {
+  // Without knowing which words, all of the span.
+  const words = !lit ? [] : lit.cut?.length ? lit.cut : lit.spots?.length ? [] : lit.rects
+  const shapes: any[] = words.map((rect, i) => ({
+    id: createShapeId(`edits-slot-words-${key}-${i}`),
     type: 'highlight' as const,
     x: rect.x,
     y: rect.y + rect.h / 2,
-    opacity,
+    opacity: 0.4,
     isLocked: true,
     props: {
       segments: [{ type: 'free' as const, path: b64Vecs.encodePoints([{ x: 0, y: 0, z: 0.5 }, { x: rect.w, y: 0, z: 0.5 }]) }],
-      color: 'yellow' as const, size: 'm' as const, isComplete: true, isPen: false, scale: 1, scaleX: 1, scaleY: 1,
+      color: 'yellow' as const, size: 's' as const, isComplete: true, isPen: false, scale: 1, scaleX: 1, scaleY: 1,
     },
     meta: { editsSlotMark: key },
-  })
-  const shapes: any[] = [...rects.map(band('band', cut.length || spots.length ? FAINT : BAND)), ...cut.map(band('cut', STRONG))]
+  }))
   const byPage = new Map<number, CanvasRect[]>()
   for (const rect of rects) byPage.set(rect.page, [...(byPage.get(rect.page) ?? []), rect])
   const point = (k: number, px: number, py: number) => ({ id: `a${k}`, index: `a${k}` as IndexKey, x: px, y: py })
-  spots.forEach((spot, i) => shapes.push({
+  ;[...new Set([...spots, ...(lit?.spots ?? [])])].forEach((spot, i) => shapes.push({
     id: createShapeId(`edits-slot-spot-${key}-${i}`),
     type: 'line' as const,
     x: spot.x + 2, y: spot.y,
@@ -127,10 +136,10 @@ export class SlotHighlight {
     if (stale.length) local(editor, () => editor.deleteShapes(stale))
   }
 
-  /** Mark `rects` (from boxesOnCanvas), with what the edit cuts and where it adds, fading Show diff while it is on the paper. */
-  show(rects: readonly CanvasRect[], wholeDocDiffVisible: boolean, { cut = [], spots = [] }: { cut?: readonly CanvasRect[]; spots?: readonly CanvasRect[] } = {}) {
+  /** Mark `marks`, and light up the words of `lit`, fading Show diff while anything is marked. */
+  show(marks: SlotMarks | undefined, wholeDocDiffVisible: boolean, lit?: SlotMarks) {
     const { editor } = this
-    const shapes = markShapes(this.key, rects, cut, spots)
+    const shapes = markShapes(this.key, marks ?? { rects: [] }, lit)
     const ids = new Set<TLShapeId>(shapes.map(shape => shape.id))
     const gone = [...this.marks].filter(id => !ids.has(id) && editor.getShape(id))
     local(editor, () => {

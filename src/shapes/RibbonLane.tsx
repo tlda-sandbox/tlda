@@ -1,5 +1,5 @@
-import { useEditor, useValue } from 'tldraw'
-import { useRef, useState, useCallback } from 'react'
+import { react, useEditor, useValue } from 'tldraw'
+import { useEffect, useRef, useState, useCallback } from 'react'
 import type { SvgDocument } from '../loaders/types'
 import { useProvenanceMode } from '../useProvenanceMode'
 import { RibbonHistory } from './RibbonHistory'
@@ -96,6 +96,17 @@ export function RibbonLane({ document }: { document: SvgDocument }) {
   }, [isOverUnderstandingLine, editor, document.name])
 
   const onMouseLeave = useCallback(() => { setTooltipY(null); setPointed(null) }, [])
+  // The card is about what is beside it: it goes when the page moves, and at a finger's next touch, which leaves nothing the way a mouse does.
+  const open = pointed !== null
+  useEffect(() => {
+    if (!open) return
+    const close = () => setPointed(null)
+    const from = editor.getCamera()
+    const stop = react('ribbon card', () => { const { x, y, z } = editor.getCamera(); if (x !== from.x || y !== from.y || z !== from.z) close() })
+    const touch = (event: PointerEvent) => { if (event.pointerType !== 'mouse') close() }
+    window.addEventListener('pointerdown', touch, true)
+    return () => { stop(); window.removeEventListener('pointerdown', touch, true) }
+  }, [editor, open])
   const stripes = useValue('ribbon-stripes-width', () => ribbonStripesWidth(ribbonOthers()) * editor.getZoomLevel(), [editor])
 
   if (!style) return null

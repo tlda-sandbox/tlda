@@ -1,5 +1,5 @@
-/** Whose microphone is on in the call, and who is speaking, by identity. */
-export interface CallMic { muted: boolean, speaking: boolean }
+/** Who is in the call, by identity, whose microphone is on, and who is speaking. */
+export interface CallMic { name: string, local: boolean, muted: boolean, speaking: boolean }
 
 let mics: ReadonlyMap<string, CallMic> = new Map()
 const listeners = new Set<() => void>()
@@ -13,7 +13,7 @@ export function subscribeCallMics(listener: () => void) {
 export function setCallMics(next: ReadonlyMap<string, CallMic>) {
   const same = next.size === mics.size && [...next].every(([identity, mic]) => {
     const was = mics.get(identity)
-    return was?.muted === mic.muted && was.speaking === mic.speaking
+    return was?.name === mic.name && was.muted === mic.muted && was.speaking === mic.speaking
   })
   if (same) return
   mics = next

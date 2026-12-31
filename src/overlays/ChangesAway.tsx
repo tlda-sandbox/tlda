@@ -17,7 +17,7 @@ export function ChangesAway({ editor, pages, changes, columnX, onGo }: {
 }) {
   const away = useValue('changes-away', () => {
     if (!changes.length) return null
-    const view = editor.getViewportPageBounds(), zoom = editor.getZoomLevel(), screen = editor.getViewportScreenBounds()
+    const view = editor.getViewportPageBounds(), zoom = editor.getZoomLevel()
     const placed = changes.flatMap(({ texBase, page, y }) => {
       const shape = editor.getShape(pages[page - 1]?.shapeId)
       return shape ? [{ texBase, y: shape.y + y * PAGE_HEIGHT }] : []
@@ -29,15 +29,15 @@ export function ChangesAway({ editor, pages, changes, columnX, onGo }: {
       const same = those.filter(({ texBase }) => texBase === those[0].texBase)
       return { y: same[0].y, count: same.length, elsewhere: same[0].texBase === reading?.texBase ? '' : same[0].texBase }
     }
-    return { place: markerPlace(editor, columnX, TARGET_WIDTH) ?? { x: Math.round(screen.x + screen.w / 2), between: false }, above: beyond(-1, view.y + 48 / zoom), below: beyond(1, view.maxY - 100 / zoom) }
+    const place = markerPlace(editor, columnX, TARGET_WIDTH)
+    return place && { place, above: beyond(-1, view.y + 48 / zoom), below: beyond(1, view.maxY - 100 / zoom) }
   }, [editor, pages, changes, columnX])
   if (!away) return null
   return (['above', 'below'] as const).map(way => {
     const next = away[way]
     return next && (
-      <AwayMarker key={way} way={way} place={away.place} onClick={() => onGo(next.y)}>
-        {next.count} change{next.count === 1 ? '' : 's'} {way}{next.elsewhere && `, in ${next.elsewhere}`}
-      </AwayMarker>
+      <AwayMarker key={way} way={way} place={away.place} count={next.count} onClick={() => onGo(next.y)}
+        says={`${next.count} change${next.count === 1 ? '' : 's'} ${way}${next.elsewhere && `, in ${next.elsewhere}`}`} />
     )
   })
 }

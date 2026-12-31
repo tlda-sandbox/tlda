@@ -33,7 +33,7 @@ const chatSize = () => {
 }
 
 export async function run({ browser, browserOrigin: origin, project, people, network, screen, report, only = '', place = 'a document', skip = [] }) {
-  const front = place === 'the front page' // where Settings is a drawer of its own
+  const front = place === 'the front page' // where the panel is Settings alone
   const { context: contextOptions, engine } = SCREENS[screen]
   const touch = engine === 'webkit'
   const pageErrors = []
@@ -66,21 +66,19 @@ export async function run({ browser, browserOrigin: origin, project, people, net
 
   const openSettings = async (page, section) => {
     const tab = page.locator('.doc-panel-tab[aria-label="Settings"]')
-    if (front) { if (!await page.locator('.index-settings-drawer:visible').count()) { await press(page.locator('button[aria-label="Settings"]:visible').first()); await sleep(600) } }
-    else {
     // The closed drawer stays in the page out of sight; its button shows only while it is closed.
     const opener = page.locator('.phone-toc-btn:visible')
     if (await opener.count()) { await press(opener.first()); await sleep(600) }
     await press(tab); await sleep(300)
-    }
     const toggle = page.locator(`.prefs-section-toggle[aria-controls="prefs-section-${section}"]`)
     if (await toggle.getAttribute('aria-expanded') !== 'true') { await press(toggle); await sleep(300) }
   }
   const closeSettings = async page => {
-    if (front) { if (await page.locator('.index-settings-drawer:visible').count()) { await press(page.locator('button[aria-label="Settings"]:visible').first()); await sleep(500) } return }
     if (await page.locator('.phone-toc-btn:visible').count()) return
     const { width, height } = page.viewportSize()
-    if (touch) await page.touchscreen.tap(width * 0.05, height * 0.6); else await page.mouse.click(width * 0.35, height * 0.97)
+    // On the front page the left edge is clear of the projects, which a press opens.
+    if (front) await (touch ? page.touchscreen.tap(6, height * 0.5) : page.mouse.click(6, height * 0.5))
+    else if (touch) await page.touchscreen.tap(width * 0.05, height * 0.6); else await page.mouse.click(width * 0.35, height * 0.97)
     await sleep(500)
   }
   const chooseSize = async (page, size) => {

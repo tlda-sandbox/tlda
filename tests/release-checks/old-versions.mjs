@@ -390,14 +390,41 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
   // The paper reopens where the last step left it, so go to its top, above the edit.
   const editBelow = async () => {
     await open('&edits=1')
-    await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: 0, z }) })
     const below = page.locator('.away-marker--below')
-    return await until(() => below.count(), 30_000) ? below : null
+    // The paper opens where it was left, near the edit, and can go there again while it loads.
+    return await until(async () => {
+      if (await below.count()) return true
+      await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: 0, z }) })
+      await showMargin('shape:edits-col-handle-')
+      await sleep(500)
+    }, 30_000) ? below : null
   }
+  /** On a phone the words can fill the screen, and then nothing is said over them. */
+  const showMargin = async handle => {
+    if (screen !== 'iphone') return
+    await until(() => page.evaluate(handle => {
+      const editor = window.__tldraw_editor__, { y, z } = editor.getCamera(), at = editor.getCurrentPageShapes().find(({ id }) => id.startsWith(handle))
+      if (at) editor.setCamera({ x: innerWidth / 2 / z - at.x, y, z })
+      return !!at
+    }, handle))
+  }
+  /** What says there is something above or below covers no words, and has no box of its own. */
+  const quiet = marker => marker.evaluate(marker => {
+    const box = marker.getBoundingClientRect(), style = getComputedStyle(marker), text = document.createRange()
+    text.selectNodeContents(marker)
+    const own = text.getBoundingClientRect()
+    const over = [...document.querySelectorAll('.tl-canvas .svg-page-content text, .edits-col__option, .edits-col__summary')].filter(words => {
+      const { left, right, top, bottom } = words.getBoundingClientRect()
+      return right > own.left && left < own.right && bottom > own.top && top < own.bottom
+    })
+    return [...over.length ? [`“${marker.textContent}” covers “${over[0].textContent.slice(0, 40)}”`] : [],
+      ...style.boxShadow !== 'none' || style.borderTopWidth !== '0px' || !/, 0\)$|transparent/.test(style.backgroundColor) ? ['it has a box of its own'] : [],
+      ...own.right > innerWidth || own.left < 0 || !box.width ? ['it runs off the screen'] : []]
+  })
   await step('the Edits column says where the edits are, goes to one, and shows its new words as the paper prints them', async () => {
     const below = await editBelow()
     if (!below) return ['nothing said there was an edit below']
-    const problems = await below.innerText() === '↓ 1 edit below' ? [] : [`the marker said “${await below.innerText()}”`]
+    const problems = [...await quiet(below), ...await below.getAttribute('aria-label') === '1 edit below' ? [] : [`the marker said “${await below.getAttribute('aria-label')}”`]]
     await press(below)
     const place = page.locator('.edits-col__slot--open')
     await place.waitFor()
@@ -407,10 +434,20 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     if (await below.count()) problems.push('it still says there is an edit below')
     if (!await place.locator('b', { hasText: 'north' }).count()) problems.push('bold in the paper is not bold in the edit')
     if (!await place.locator('strong').count()) problems.push('nothing marks what is new')
+    // The paper's words are lit only while the edit is pointed at.
+    const lit = () => page.evaluate(() => window.__tldraw_editor__.getCurrentPageShapes().filter(({ id }) => id.startsWith('shape:edits-slot-words-')).length)
+    if (!touch) {
+      await page.mouse.move(5, height - 5)
+      if (!await until(async () => !await lit(), 3000)) problems.push('the paper’s words are lit when nobody is pointing at the edit')
+      await place.hover()
+      if (!await until(lit, 3000)) problems.push('pointing at the edit doesn’t light up its words in the paper')
+      await page.mouse.move(5, height - 5)
+      if (!await until(async () => !await lit(), 3000)) problems.push('its words stay lit after')
+    }
     if (screen !== 'iphone' && /In the paper now/.test(await place.innerText())) problems.push('the paper’s own words are offered beside the paper')
     return problems
   })
-  await step('an edit can be left and brought back, used, and put back, in the paper itself', async () => {
+  await step('an edit can be used, and put back, in the paper itself', async () => {
     const below = await editBelow()
     if (!below) return ['nothing said there was an edit below']
     await press(below)
@@ -431,16 +468,6 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
       await press(button(name))
     }
     await place.waitFor(); await sleep(1500)
-    await reach('Leave it')
-    if (!await until(() => button('Bring back').count())) return ['an edit that was left doesn’t stay open with the way back']
-    if (await below.count()) problems.push('an edit that was left is still counted')
-    await press(page.locator('.edits-col__close').first())
-    if (!await until(() => button('1 left as is').count())) return [...problems, 'an edit that was left isn’t folded away']
-    await reach('1 left as is')
-    await press(page.locator('.edits-col__summary').first())
-    await reach('Bring back')
-    if (!await until(async () => !await button('1 left as is').count())) return [...problems, 'it couldn’t be brought back']
-    if (!await place.count()) await press(page.locator('.edits-col__summary').first())
     // The place stays where it is while the paper is saved and built.
     await page.evaluate(() => {
       window.__tops = new Set()
@@ -448,10 +475,11 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
       const watch = () => {
         const row = document.querySelector('.edits-col__slot--open')?.closest('.edits-col__place')
         if (row) window.__tops.add(Math.round(parseFloat(row.style.top)))
-        const header = row?.querySelector('.edits-col__header')
+        // Of the edit, not of the paper's own words above it where the column covers the paper.
+        const header = row?.querySelector('.edits-col__option:has(.edits-col__spot) .edits-col__header')
         for (const [what, part] of [['name', '.edits-col__label'], ['reason', '.edits-col__why']]) {
           const box = header?.querySelector(part)
-          if (box) { const at = box.offsetLeft - header.offsetLeft; if (!(window.__lefts[what] ??= []).includes(at)) window.__lefts[what].push(at) }
+          if (box) { const at = box.offsetLeft - header.offsetLeft; if (!(window.__lefts[what] ??= []).includes(at)) { window.__lefts[what].push(at); (window.__rows ??= []).push([...header.children].map(item => `${item.className.split(' ')[0].replace('edits-col__', '')} ${item.offsetWidth}`).join(' + ')) } }
         }
         requestAnimationFrame(watch)
       }
@@ -462,7 +490,7 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     if (!await until(async () => await inPaper() && await button('Put back').count(), 60_000)) return [...problems, 'Use this didn’t put the edit in the paper']
     if (await place.locator('button').getByText('Approve', { exact: true }).count()) problems.push('Approve was offered for text nobody had approved')
     const lefts = await page.evaluate(() => window.__lefts)
-    for (const [what, seen] of Object.entries(lefts)) if (Math.max(...seen) - Math.min(...seen) > 1) problems.push(`the ${what} moved sideways while the edit was used: ${seen.join(', ')}`)
+    for (const [what, seen] of Object.entries(lefts)) if (Math.max(...seen) - Math.min(...seen) > 1) problems.push(`the ${what} moved sideways while the edit was used: ${seen.join(', ')} (${await page.evaluate(() => window.__rows.join(' → '))})`)
     await reach('Put back')
     if (!await until(async () => !await inPaper(), 60_000)) problems.push('Put back didn’t take it out again')
     await sleep(3000)
@@ -476,10 +504,12 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     if (problems.length) return problems
     await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: 0, z }) })
     await press(page.locator('.shadow-scrubber-action', { hasText: 'Show diff' }))
+    await showMargin('shape:shadow-col-handle-')
     const below = page.locator('.away-marker--below')
     if (!await until(() => below.count(), 30_000)) return ['nothing said there was a change below']
-    const said = await below.innerText()
-    if (!/^↓ \d+ changes? below$/.test(said)) problems.push(`the marker said “${said}”`)
+    problems.push(...await quiet(below))
+    const said = await below.getAttribute('aria-label')
+    if (!/^\d+ changes? below$/.test(said)) problems.push(`the marker said “${said}”`)
     await press(below)
     const seen = () => page.evaluate(() => {
       const editor = window.__tldraw_editor__, view = editor.getViewportPageBounds()

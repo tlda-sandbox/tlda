@@ -206,6 +206,11 @@ test('when voice is off, #voice-hud stays hidden even with no composer target (b
     assert.equal(hudDisplay(), 'flex', `recording without composer shows HUD in ${mode} mode`)
     voice.stopRecording()
     assert.equal(hudDisplay(), 'none', `stopping voice hides #voice-hud in ${mode} mode instead of painting "off"`)
+    // An active call still shows the HUD while dictation is off, and hides it when the call ends.
+    voice.setCallMicState({ inCall: true, micOn: true, participantCount: 1 })
+    assert.equal(hudDisplay(), 'flex', `active call still forces HUD while voice is off in ${mode} mode`)
+    voice.setCallMicState(null)
+    assert.equal(hudDisplay(), 'none', `ending call while voice is off hides HUD in ${mode} mode`)
   }
   useComposerMode()
   __test.resetForVoiceTest()
@@ -430,6 +435,28 @@ test('fallback: removed, zero-size, off-screen, and non-composer targets show th
       bare.remove()
     }
   } finally {
+    useHudMode()
+    __test.resetForVoiceTest()
+  }
+})
+
+test('fallback: an active call forces the HUD until it ends', () => {
+  useComposerMode()
+  const { area, textarea } = recordingWithComposer()
+  try {
+    __test.tick()
+    assert.equal(hudDisplay(), 'none')
+    voice.setCallMicState({ inCall: true, micOn: true, participantCount: 1 })
+    assert.equal(__test.composerTarget(), null)
+    assert.equal(hudDisplay(), 'flex')
+    assert.equal(__test.indicatorState().target, null)
+    assert.equal(textarea.style.backgroundImage, '')
+    voice.setCallMicState(null)
+    assert.equal(hudDisplay(), 'none')
+    assert.equal(__test.indicatorState().target !== null, true)
+  } finally {
+    voice.setCallMicState(null)
+    area.remove()
     useHudMode()
     __test.resetForVoiceTest()
   }

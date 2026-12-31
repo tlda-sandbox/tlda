@@ -96,7 +96,7 @@ const PREFS_SEARCH_TEXT: Record<PrefsSectionId, string> = {
   'chat-activity': 'chat activity workspace agents project all default dm quiet tools only conversational working index unread sender rail badge single chat off activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
   'document-editor': 'document editor link previews eye hover click panel toc button table of contents compact vim follow build save cmd click local texsync',
   voice: 'voice microphone audio input system default bluetooth backend off browser deepgram suppress computer audio playback tv tts echo cancellation collaborators livekit recording toggle shortcut right shift f18 submit phrases dictation destination editor note color',
-  'devices-system': 'devices system rename per device overrides global panel layout height rail column preferred minimum margin aspect snap strength nudge touch resize stickiness single axis elastic breakout relock re-lock edge zone response curve bots self check countdown tailscale vpn on demand magicdns automatic shortcut android ios iphone ipad macos server connection recovery',
+  'devices-system': 'devices system rename per device overrides global zoom out fit column beside paper history edits panel layout height rail column preferred minimum margin aspect snap strength nudge touch resize stickiness single axis elastic breakout relock re-lock edge zone response curve bots self check countdown tailscale vpn on demand magicdns automatic shortcut android ios iphone ipad macos server connection recovery',
 }
 const ADVANCED_SEARCH_TEXT = {
   appearance: 'advanced typography panel tone line height opacity chrome touch target',
@@ -416,11 +416,14 @@ export function PrefsTab({
   identityContent,
   accountAdditions,
   showEmergencyDump = true,
+  first,
 }: {
   query?: string
   identityContent: () => ReactNode
   accountAdditions?: ReactNode
   showEmergencyDump?: boolean
+  /** The page's own rows, above everybody's sections. */
+  first?: ReactNode
 }) {
   const editor = useContext(EditorContext)
   const identity = useFleetIdentity()
@@ -579,6 +582,8 @@ export function PrefsTab({
           Preferences could not load; defaults are in use until preferences reconnect: {prefs.loadError}
         </div>
       )}
+
+      {first && <div className="prefs-section">{first}</div>}
 
       {sectionVisible('account') && <CollapsiblePrefsSection
         id="account"
@@ -1120,8 +1125,24 @@ export function PrefsTab({
           </div>
           <div className="prefs-hint">
             {isEditingDeviceOverride
-              ? 'Panel layout and Appearance → Advanced use this device’s override.'
+              ? 'This, Panel layout and Appearance → Advanced use this device’s override.'
               : 'Global applies to every device without its own override.'}
+          </div>
+          <div className="prefs-focus-group">
+            <span className="prefs-focus-label">Zoom out to fit a column beside the paper</span>
+            <div className="prefs-segment-row" role="group" aria-label="Zoom out to fit a column beside the paper">
+              {[true, false].map(fits => (
+                <button
+                  key={String(fits)}
+                  type="button"
+                  className={`prefs-segment${scopedReadability.fitBeside === fits ? ' active' : ''}`}
+                  aria-pressed={scopedReadability.fitBeside === fits}
+                  onClick={() => setScopedReadability('fitBeside', fits)}
+                >
+                  {fits ? 'On' : 'Off'}
+                </button>
+              ))}
+            </div>
           </div>
           {isEditingDeviceOverride && (
             <div className="prefs-focus-group">

@@ -6,7 +6,7 @@ export function useMenu<Name extends string>() {
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
-    const away = (event: Event) => { if (!root.current?.contains(event.target as Node)) setOpen(null) }
+    const away = (event: Event) => { if (!root.current?.contains(event.target as Node) && !(event.target as Element).closest?.('.call-menu')) setOpen(null) }
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(null) }
     window.addEventListener('pointerdown', away, true)
     window.addEventListener('keydown', escape)
