@@ -3,14 +3,14 @@
 // init` and self-host setup. Everything listens on this machine only, and
 // stop() ends every process it started.
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-async function unusedPorts(count) {
+export async function unusedPorts(count) {
   const servers = await Promise.all(Array.from({ length: count }, () => new Promise((resolve, reject) => {
     const server = createServer()
     server.once('error', reject)
@@ -54,7 +54,7 @@ async function openNetwork(port, target) {
   return { cut: () => { down = true; drop() }, restore: () => { down = false }, close: () => { down = true; drop(); relay.close() } }
 }
 
-export async function startCopy({ appDir, dir, natsServer = 'nats-server', withDaemon = false }) {
+export async function startCopy({ appDir, dir, natsServer = 'nats-server', withDaemon = false, services = {} }) {
   const configDir = join(dir, 'config')
   for (const sub of ['config', 'projects', 'uploads', 'home']) mkdirSync(join(dir, sub), { recursive: true })
   const [port, brokerPort, brokerWsPort, browserPort] = await unusedPorts(4)
@@ -73,6 +73,7 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server', withD
     HOST: '127.0.0.1', PORT: String(port),
     GIT_AUTHOR_NAME: 'release-checks', GIT_AUTHOR_EMAIL: 'checks@example.test',
     GIT_COMMITTER_NAME: 'release-checks', GIT_COMMITTER_EMAIL: 'checks@example.test',
+    ...services.env,
   }
   const setup = args => execFileSync(process.execPath, args, {
     cwd: appDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
@@ -80,6 +81,7 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server', withD
   })
   setup(['cli/tlda.mjs', 'config', 'init'])
   setup(['scripts/configure-selfhost-fly.mjs'])
+  for (const [name, value] of Object.entries(services.serverSettings ?? {})) appendFileSync(join(configDir, 'server.yaml'), `\n${name}: ${JSON.stringify(value)}\n`)
 
   const network = await openNetwork(browserPort, port)
   const groups = []

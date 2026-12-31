@@ -8,9 +8,14 @@ import { fetchDocumentManifest, loadDocumentByFormat } from './loaders/documentF
 import { clearDocumentStores } from './stores'
 import { initToken, fetchAuthLevel, canPublishRecording, isPresentPermissionKnown, subscribeCanPresent } from './authToken'
 import { listenToProjectEvents } from './projectEvents'
+import { LiveRoomController } from './livekit/LiveRoomController'
+import { CallButton } from './livekit/CallButton'
+import { CallVideo } from './livekit/CallVideo'
+import { setCallPlace } from './livekit/callConnection'
+import { getLiveSession } from './livekit/liveSession'
 import { attachAppRecordingEditor, isAppRecordingOn, recordsByDefault, setAppRecording } from './recording/recorder'
 import { openPendingRoutedDocument, setPendingRoutedDocument } from './routedProjectDocument'
-import { isClassroomSurface } from './classroom/classroomSurface'
+import { isClassroomSurface, shouldSuppressFleetGuide } from './classroom/classroomSurface'
 import { WorkshopEffectsContext } from './workshopEffects'
 import { buildFailureReason, emptyDocumentNotice } from './documentBuildNotice'
 import ClearCacheButton from './ClearCacheButton'
@@ -430,6 +435,10 @@ function DocumentApp() {
     document.addEventListener('visibilitychange', remember)
     return () => document.removeEventListener('visibilitychange', remember)
   }, [readerProject])
+  // The transcript says which project was open as each person spoke.
+  const placeInCall = state?.phase === 'book' ? state.bookName : readerProject
+  const placeKnown = !!state && state.phase !== 'loading'
+  useEffect(() => { if (placeKnown) setCallPlace(placeInCall) }, [placeKnown, placeInCall])
   const loadingProject = state?.phase === 'loading' && state.roomId.startsWith('doc-')
     ? state.roomId.slice(4)
     : null
@@ -523,6 +532,86 @@ function DocumentApp() {
       void recoveryController.probeNow('startup')
     }
 
+    const tryManifest = async (attempts = 4) => {
+      const entry = new URL(window.location.href)
+      const launcher = isReaderLaunch(entry) && !isClassroomSurface() && PAGES_FROM === 'store'
+      const last = launcher ? lastReaderProject() : null
+      setState({ phase: 'loading', message: 'Loading...', roomId: '' })
+      // Retry manifest fetch a few times — server may still be initializing projects
+      for (let i = 0; i < attempts && !cancelled; i++) {
+        let manifest: Record<string, DocConfig>
+        try {
+          manifest = await fetchManifest()
+        } catch (e) {
+          if (cancelled) return
+          const msg = (e as Error).message
+          setState({ phase: 'error', message: msg, errorType: msg.includes('Authentication') ? 'auth' : 'generic' })
+          return
+        }
+        if (cancelled) return
+        // Only resume a project the current manifest still lists. Keep
+        // credentials, shared links and camera coordinates out of the saved
+        // launch target. With no projects at all, the index opens empty.
+        const launch = manifestLaunch(Object.keys(manifest), last, i === attempts - 1)
+        if ('retry' in launch) {
+          await new Promise(r => setTimeout(r, 1000))
+          continue
+        }
+        if (launcher) entry.searchParams.delete('resume')
+        const name = 'open' in launch ? launch.open : null
+        if (name) {
+          entry.searchParams.set('project', name)
+          window.history.replaceState(window.history.state, '', entry)
+          const roomId = `doc-${name}`
+          setState({ phase: 'loading', message: `Loading ${name}...`, roomId })
+          loadDocument(name, roomId, undefined, true)
+        } else {
+          const rawMessage = entry.searchParams.get('message')
+          const [collectionsResult, archivedKeys, initialMessageLink] = await Promise.all([
+            fetchBookCollections().then(
+              data => ({ collections: data.collections, errors: data.errors, error: null as string | null }),
+              e => ({ collections: [] as BookCollection[], errors: [] as BookCollectionError[], error: e instanceof Error ? e.message : String(e) }),
+            ),
+            fetch(`${ASSET_BASE}/api/projects/archived`)
+              .then(r => r.ok ? r.json() : { projects: [] })
+              .then(data => (data.projects || []).map((p: ArchivedProject) => p.name))
+              .catch(() => [] as string[]),
+            rawMessage
+              ? resolveMessageDeepLink(rawMessage, ASSET_BASE, getHeldFleetAgents(), getHumanId())
+              : Promise.resolve(null),
+          ])
+          if (cancelled) return
+          if (launcher) window.history.replaceState(window.history.state, '', entry)
+          if (entry.pathname === '/' && !entry.search && !entry.hash && document.visibilityState === 'visible') {
+            rememberReaderProject(null)
+          }
+          setState({
+            phase: 'picker',
+            manifest,
+            initialBookCollections: collectionsResult.collections,
+            initialBookCollectionErrors: collectionsResult.errors,
+            initialBookCollectionsError: collectionsResult.error,
+            initialArchivedKeys: archivedKeys,
+            initialMessageLink,
+          })
+        }
+        return
+      }
+    }
+    // During a call the index opens in this page. A new page would take the
+    // microphone away for a moment, and Safari may ask for it again each time.
+    const openIndex = (event: Event) => {
+      if (!getLiveSession().intent) return
+      event.preventDefault()
+      loadGeneration++
+      loadAbort?.abort()
+      window.history.replaceState({}, '', import.meta.env.BASE_URL)
+      startupLoaderRef.current = () => { void tryManifest() }
+      void tryManifest()
+    }
+    window.addEventListener('tlda:open-index', openIndex)
+    const stop = () => { cancelled = true; window.removeEventListener('tlda:open-index', openIndex) }
+
     if (projectName && params.get('project')) {
       const startProject = () => {
         // A ?project= naming a renamed project's former name: the record the
@@ -543,7 +632,7 @@ function DocumentApp() {
       }
       startupLoaderRef.current = startProject
       startProject()
-      return () => { cancelled = true }
+      return stop
     } else if (projectName) {
       const startRoutedProject = () => {
         const roomId = `doc-${projectName}`
@@ -552,77 +641,11 @@ function DocumentApp() {
       }
       startupLoaderRef.current = startRoutedProject
       startRoutedProject()
-      return () => { cancelled = true }
+      return stop
     } else {
-      const tryManifest = async (attempts = 4) => {
-        const entry = new URL(window.location.href)
-        const launcher = isReaderLaunch(entry) && !isClassroomSurface() && PAGES_FROM === 'store'
-        const last = launcher ? lastReaderProject() : null
-        setState({ phase: 'loading', message: 'Loading...', roomId: '' })
-        // Retry manifest fetch a few times — server may still be initializing projects
-        for (let i = 0; i < attempts && !cancelled; i++) {
-          let manifest: Record<string, DocConfig>
-          try {
-            manifest = await fetchManifest()
-          } catch (e) {
-            if (cancelled) return
-            const msg = (e as Error).message
-            setState({ phase: 'error', message: msg, errorType: msg.includes('Authentication') ? 'auth' : 'generic' })
-            return
-          }
-          if (cancelled) return
-          // Only resume a project the current manifest still lists. Keep
-          // credentials, shared links and camera coordinates out of the saved
-          // launch target. With no projects at all, the index opens empty.
-          const launch = manifestLaunch(Object.keys(manifest), last, i === attempts - 1)
-          if ('retry' in launch) {
-            await new Promise(r => setTimeout(r, 1000))
-            continue
-          }
-          if (launcher) entry.searchParams.delete('resume')
-          const name = 'open' in launch ? launch.open : null
-          if (name) {
-            entry.searchParams.set('project', name)
-            window.history.replaceState(window.history.state, '', entry)
-            const roomId = `doc-${name}`
-            setState({ phase: 'loading', message: `Loading ${name}...`, roomId })
-            loadDocument(name, roomId, undefined, true)
-          } else {
-            const rawMessage = entry.searchParams.get('message')
-            const [collectionsResult, archivedKeys, initialMessageLink] = await Promise.all([
-              fetchBookCollections().then(
-                data => ({ collections: data.collections, errors: data.errors, error: null as string | null }),
-                e => ({ collections: [] as BookCollection[], errors: [] as BookCollectionError[], error: e instanceof Error ? e.message : String(e) }),
-              ),
-              fetch(`${ASSET_BASE}/api/projects/archived`)
-                .then(r => r.ok ? r.json() : { projects: [] })
-                .then(data => (data.projects || []).map((p: ArchivedProject) => p.name))
-                .catch(() => [] as string[]),
-              rawMessage
-                ? resolveMessageDeepLink(rawMessage, ASSET_BASE, getHeldFleetAgents(), getHumanId())
-                : Promise.resolve(null),
-            ])
-            if (cancelled) return
-            if (launcher) window.history.replaceState(window.history.state, '', entry)
-            if (entry.pathname === '/' && !entry.search && !entry.hash && document.visibilityState === 'visible') {
-              rememberReaderProject(null)
-            }
-            setState({
-              phase: 'picker',
-              manifest,
-              initialBookCollections: collectionsResult.collections,
-              initialBookCollectionErrors: collectionsResult.errors,
-              initialBookCollectionsError: collectionsResult.error,
-              initialArchivedKeys: archivedKeys,
-              initialMessageLink,
-            })
-          }
-          return
-        }
-      }
       startupLoaderRef.current = () => { void tryManifest() }
       void tryManifest()
-      return () => { cancelled = true }
+      return stop
     }
   }, [])
 
@@ -2625,7 +2648,16 @@ function App() {
   // never mounted. Redeeming here makes a handoff link open the document as
   // instructor. With no `handoff` param this wrapper is inert -- `ready`
   // starts true and children render immediately.
-  return <ClassroomInstructorHandoff><DocumentApp /><HistoryClockBar /></ClassroomInstructorHandoff>
+  return (
+    <ClassroomInstructorHandoff>
+      <DocumentApp />
+      <HistoryClockBar />
+      {/* Beside the page and not in it, so a call outlives the project it began in. */}
+      <LiveRoomController />
+      {!shouldSuppressFleetGuide() && <CallButton />}
+      <CallVideo />
+    </ClassroomInstructorHandoff>
+  )
 }
 
 export default App

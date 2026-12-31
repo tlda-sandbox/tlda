@@ -34,6 +34,8 @@
   object-fit: cover;
 }
 
+.fleet-video-shape__media--mirror { transform: scaleX(-1); }
+
 .fleet-video-shape__label {
   position: absolute;
   left: 6px;

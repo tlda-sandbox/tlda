@@ -2,7 +2,7 @@
 // Tries the real app before a release and says what passed and what failed.
 //
 //   node bin/release-checks.mjs <commit> [--screens laptop,ipad,iphone]
-//     [--checks chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing] [--settings changed,standard] [--runs N] [--together N]
+//     [--checks chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing,calls] [--settings changed,standard] [--runs N] [--together N]
 //
 //   node bin/release-checks.mjs <commit> --try <script.mjs>
 //     [--project <folder> --root <file>] [--screens laptop,ipad,iphone]
@@ -23,7 +23,7 @@ import { join, resolve } from 'node:path'
 const repo = resolve(import.meta.dirname, '..')
 const [commitish, ...rest] = process.argv.slice(2)
 if (!commitish || commitish.startsWith('-')) {
-  console.error('Usage: node bin/release-checks.mjs <commit> [--checks chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing] [--screens laptop,ipad,iphone] [--settings changed,standard] [--runs N] [--together N]')
+  console.error('Usage: node bin/release-checks.mjs <commit> [--checks chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing,calls] [--screens laptop,ipad,iphone] [--settings changed,standard] [--runs N] [--together N]')
   process.exit(2)
 }
 const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim()
@@ -124,7 +124,7 @@ function readCheckMetadata() {
   }
   return meta
 }
-const allChecks = 'chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing'
+const allChecks = 'chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing,calls'
 const checkMeta = readCheckMetadata()
 const requestedChecks = String(option('checks', allChecks)).split(',')
 const requestedScreens = String(option('screens', 'laptop,ipad,iphone')).split(',')

@@ -1,4 +1,4 @@
-import { type ReactNode, useState, useEffect, useId, useRef, useCallback, useContext, useMemo, useSyncExternalStore } from 'react'
+import { type MouseEvent as ReactMouseEvent, type ReactNode, useState, useEffect, useId, useRef, useCallback, useContext, useMemo, useSyncExternalStore } from 'react'
 import { setStopRecordingCallback, setFinishPlacementCallback } from './tools/VoiceNoteTool'
 import { setVoiceTarget, clearVoiceTarget, setVoiceAccumulator, stopRecording, isRecording, onRecordingChange, toggleRecording, voiceTap } from './voice.mjs'
 import { composerMicAppearance } from './composerMicAppearance'
@@ -102,6 +102,13 @@ function PanelSearch({
       />
     </div>
   )
+}
+
+// Opens the index without loading a new page when the app takes it on, as it
+// does during a call. Otherwise, and for a new tab, it is an ordinary link.
+function openIndexInPage(event: ReactMouseEvent) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  if (!window.dispatchEvent(new CustomEvent('tlda:open-index', { cancelable: true }))) event.preventDefault()
 }
 
 export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, header, coursePost, resetOnClose }: {
@@ -258,7 +265,7 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, he
         onTouchEnd={stopEventPropagation}
       >
         {(indexHref || header || coursePost) && <div className="doc-panel-header">
-          {indexHref && <a className="doc-panel-header-link doc-panel-index" href={indexHref} title="All projects">
+          {indexHref && <a className="doc-panel-header-link doc-panel-index" href={indexHref} title="All projects" onClick={openIndexInPage}>
             ← Index
           </a>}
           {header}

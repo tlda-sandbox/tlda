@@ -8,6 +8,7 @@ ROOT="${1:?usage: setup.sh <folder>}"
 NODE_VERSION=26.3.1
 NATS_VERSION=2.15.2
 PNPM_VERSION=10
+LIVEKIT_VERSION=1.14.1
 PLAYWRIGHT_VERSION=1.62.0
 # Debian packages holding the libraries WebKit reports missing on Ubuntu 24.04.
 WEBKIT_PACKAGES="libaom3 libavif16 libdav1d7 libdrm2 libgav1-1 libglib2.0-0t64
@@ -36,6 +37,16 @@ if [ ! -x tools/bin/nats-server ]; then
   curl -fsSL "$base/SHA256SUMS" | grep " $nats_dir.tar.gz\$" | (cd tmp && sha256sum -c - >/dev/null)
   mkdir -p tools/bin && tar xzf "tmp/$nats_dir.tar.gz" -C tmp
   mv "tmp/$nats_dir/nats-server" tools/bin/ && rm -rf "tmp/$nats_dir" "tmp/$nats_dir.tar.gz"
+fi
+
+livekit_file="livekit_${LIVEKIT_VERSION}_linux_amd64.tar.gz"
+if [ ! -x tools/bin/livekit-server ]; then
+  base="https://github.com/livekit/livekit/releases/download/v$LIVEKIT_VERSION"
+  mkdir -p tmp/livekit
+  curl -fsSL -o "tmp/$livekit_file" "$base/$livekit_file"
+  curl -fsSL "$base/checksums.txt" | grep " $livekit_file\$" | (cd tmp && sha256sum -c - >/dev/null)
+  tar xzf "tmp/$livekit_file" -C tmp/livekit
+  mv tmp/livekit/livekit-server tools/bin/ && rm -rf "tmp/$livekit_file" tmp/livekit
 fi
 
 if [ ! -e "tools/browsers/.ready-$PLAYWRIGHT_VERSION" ]; then

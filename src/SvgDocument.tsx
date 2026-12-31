@@ -92,7 +92,6 @@ import { FleetSourceEditorTool } from './tools/FleetSourceEditorTool'
 import { TerminalTool } from './tools/TerminalTool'
 import { PlaybackTool } from './tools/PlaybackTool'
 import { FleetVideoShapeUtil } from './shapes/FleetVideoShape'
-import { LiveRoomController } from './livekit/LiveRoomController'
 import { RibbonEraserTool } from './tools/RibbonEraserTool'
 import { RibbonHighlightTool } from './tools/RibbonHighlightTool'
 import { initSignalConnection, teardownSignalConnection, dispatchSignalDirect, broadcastCamera, broadcastPresenter, onBuildStatusSignal, onCompareSignal, type BuildError, type BuildWarning } from './useYjsSync'
@@ -1419,12 +1418,6 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
          * and no longer does. */}
         <FollowingBadge />
         <PlaybackPill state={playbackState} />
-        {editorRef.current && (
-          <LiveRoomController
-            projectName={document.name}
-            editor={editorRef.current}
-          />
-        )}
         <SyncErrorPill />
         <RecorderErrorPill />
         <BuildErrorPill />

@@ -12,7 +12,7 @@ export async function readVoiceTranscript(file) {
 
 // Speech, names and quoted passages are literal text, even in the Markdown
 // renderer that permits embedded HTML, math, links and document directives.
-function literal(value) {
+export function literal(value) {
   return value.trim().replace(/\s+/g, ' ')
     .replace(/[&<>\\*_~$\x60[\]{}#|]/g, ch => '&#' + ch.charCodeAt(0) + ';')
     .replace(/^(\d*)([-+.)]) /, (_, digits, mark) => digits + '\\' + mark + ' ')

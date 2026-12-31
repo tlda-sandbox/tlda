@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { AccessToken } from 'livekit-server-sdk'
 import { requireRead } from '../lib/auth.mjs'
+import { refuseStudents } from './call.mjs'
 
 const router = Router()
 
@@ -16,9 +17,8 @@ function cleanPart(value, fallback) {
   return s.replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || fallback
 }
 
-function roomName(doc, session) {
-  return `tlda-${cleanPart(doc, 'doc')}-${cleanPart(session, 'live')}`
-}
+// One call for the whole tlda: people meet in it from any project, or the index.
+const CALL_ROOM = 'tlda-call'
 
 router.get('/config', requireRead, (req, res) => {
   const cfg = livekitConfig()
@@ -28,7 +28,7 @@ router.get('/config', requireRead, (req, res) => {
   })
 })
 
-router.post('/token', requireRead, async (req, res) => {
+router.post('/token', requireRead, refuseStudents, async (req, res) => {
   const cfg = livekitConfig()
   if (!cfg.configured) {
     return res.status(503).json({
@@ -37,11 +37,8 @@ router.post('/token', requireRead, async (req, res) => {
     })
   }
 
-  const doc = cleanPart(req.body?.doc, 'doc')
-  const session = cleanPart(req.body?.session, 'live')
   const identity = cleanPart(req.body?.identity, `viewer-${Date.now().toString(36)}`)
   const name = String(req.body?.name || identity).slice(0, 80)
-  const room = roomName(doc, session)
 
   try {
     const token = new AccessToken(cfg.apiKey, cfg.apiSecret, {
@@ -51,17 +48,13 @@ router.post('/token', requireRead, async (req, res) => {
       metadata: JSON.stringify({
         app: 'tlda',
         role: 'collaborator',
-        doc,
-        session,
       }),
       attributes: {
-        'tlda.doc': doc,
-        'tlda.session': session,
         'tlda.role': 'collaborator',
       },
     })
     token.addGrant({
-      room,
+      room: CALL_ROOM,
       roomJoin: true,
       canPublish: true,
       canSubscribe: true,
@@ -71,7 +64,7 @@ router.post('/token', requireRead, async (req, res) => {
 
     res.json({
       url: cfg.url,
-      room,
+      room: CALL_ROOM,
       token: await token.toJwt(),
     })
   } catch (e) {
