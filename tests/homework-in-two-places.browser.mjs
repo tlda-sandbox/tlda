@@ -1,5 +1,6 @@
 // One homework open in two places, on the server students use. Run it after
 // `npm run build`: node --import tsx --test tests/homework-in-two-places.browser.mjs
+// TLDA_TEST_BROWSER=webkit runs it in Safari's engine.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -9,7 +10,7 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { strToU8, zipSync } from 'fflate'
-import { chromium } from 'playwright'
+import * as playwright from 'playwright'
 import { createClassroomBackend } from '../server/classroom-app.mjs'
 
 process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
@@ -43,7 +44,7 @@ before(async () => {
   backend.store.upsertAssignment({ id: 'hw', courseId: 'gardening', title: 'Homework', dueAt: '2027-01-21', bookPageFile: 'homework/hw.html' })
   await new Promise(resolve => backend.server.listen(0, '127.0.0.1', resolve))
   origin = `http://127.0.0.1:${backend.server.address().port}`
-  browser = await chromium.launch()
+  browser = await playwright[process.env.TLDA_TEST_BROWSER || 'chromium'].launch()
 })
 after(async () => {
   await browser?.close()
