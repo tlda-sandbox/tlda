@@ -8,7 +8,7 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  width: min(710px, calc(100vw - 24px));
+  width: min(820px, calc(100vw - 24px));
   pointer-events: none;
   user-select: none;
 }
@@ -56,6 +56,8 @@
   color: rgba(226, 232, 240, 0.95);
   font: 15px/1.4 var(--tl-font-sans, system-ui, sans-serif);
 }
+/* Wide enough for either wording, so the track stays where it is. */
+.history-wording { width: 118px; font-size: 12px; }
 /* One width for both sets of buttons, so the track stays where it is. */
 .history-tour-buttons {
   display: flex;

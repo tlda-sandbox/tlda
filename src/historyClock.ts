@@ -9,6 +9,8 @@
 // as fast as playing time; between two, it jumps.
 
 export type HistoryStretch = { from: string; to: string; speed?: number }
+/** The paper on screen from a time on: its project, and which saved version. */
+export type HistoryPaper = { from: string; project: string; version?: string }
 type Stretch = { from: number; to: number; speed: number; start: number; end: number }
 
 export function timeline(list: readonly HistoryStretch[]): Stretch[] {
@@ -49,7 +51,7 @@ export function isHeldBack(timestamp: unknown, now: number, recordEnd: number): 
 }
 
 export const historyConfig = typeof window === 'undefined' ? undefined
-  : (window as { __TLDA_CONFIG__?: { historyClock?: { stretches: HistoryStretch[]; tour?: unknown[]; viewer?: string } } }).__TLDA_CONFIG__?.historyClock
+  : (window as { __TLDA_CONFIG__?: { historyClock?: { stretches: HistoryStretch[]; tour?: unknown[]; viewer?: string; corrections?: Record<string, string>; papers?: HistoryPaper[] } } }).__TLDA_CONFIG__?.historyClock
 const stretches = historyConfig ? timeline(historyConfig.stretches) : null
 const total = stretches ? stretches[stretches.length - 1].end : 0
 const recordEnd = stretches ? stretches[stretches.length - 1].to : 0
@@ -73,6 +75,26 @@ function publish(): void {
 }
 
 export const hasHistoryClock = stretches !== null
+
+/** The paper that was open at a time. Before the first one listed, that one. */
+export function paperAt(papers: readonly HistoryPaper[], time: number): HistoryPaper | null {
+  let current = papers[0] ?? null
+  for (const paper of papers) if (Date.parse(paper.from) <= time) current = paper
+  return current
+}
+
+/** The paper the clock is at, or null where the copy lists none. */
+export function getHistoryPaper(): HistoryPaper | null {
+  return snapshot ? paperAt(historyConfig?.papers ?? [], snapshot.time) : null
+}
+
+/** A project's own file as the clock's version of it had it (`at-<version>/` in its output). */
+export function atHistoryVersion(url: string): string {
+  const paper = getHistoryPaper()
+  const base = paper?.version && `/docs/${encodeURIComponent(paper.project)}/`
+  const at = base ? url.indexOf(base) : -1
+  return base && at >= 0 ? `${url.slice(0, at + base.length)}at-${paper.version}/${url.slice(at + base.length)}` : url
+}
 
 export function getHistoryClock(): HistoryClock | null { return snapshot }
 
@@ -151,9 +173,47 @@ export function recordedWork(rows: readonly object[], now: number): Map<string, 
   return new Map([...agents].filter(([, state]) => state.next).map(([id, state]) => [id, state.since]))
 }
 
+// Corrected wording for dictated messages, by event id. The rows keep what was
+// recorded; a viewer reads one wording or the other.
+const corrections = historyConfig?.corrections ?? {}
+export const hasCorrections = Object.keys(corrections).length > 0
+const WORDING_KEY = 'tlda:history-wording'
+let corrected = hasCorrections
+try { if (localStorage.getItem(WORDING_KEY) === 'recorded') corrected = false } catch { /* the default */ }
+
+export function getShowsCorrections(): boolean { return corrected }
+
+export function setShowsCorrections(next: boolean): void {
+  try { localStorage.setItem(WORDING_KEY, next ? 'corrected' : 'recorded') } catch { /* this visit only */ }
+  corrected = next
+  publish()
+}
+
+const correctedRows = new WeakMap<object, object>()
+
+/** The row with other text, and everything else the row's own; the same object each time. */
+export function withText<T extends object>(row: T, text: string): T {
+  let copy = correctedRows.get(row) as T | undefined
+  if (!copy) {
+    copy = Object.create(Object.getPrototypeOf(row), {
+      ...Object.getOwnPropertyDescriptors(row),
+      text: { value: text, enumerable: true, configurable: true, writable: true },
+    }) as T
+    correctedRows.set(row, copy)
+  }
+  return copy
+}
+
+function inChosenWording<T extends object>(row: T): T {
+  if (!corrected) return row
+  const { _dbId, id } = row as { _dbId?: unknown; id?: unknown }
+  const text = corrections[String(_dbId ?? id)]
+  return text === undefined ? row : withText(row, text)
+}
+
 /** The rows the clock has reached; the same array when there is no clock. */
 export function throughHistoryClock<T extends object>(rows: readonly T[]): readonly T[] {
   if (!snapshot) return rows
   const now = snapshot.time
-  return rows.filter(row => !isHeldBack((row as { timestamp?: unknown }).timestamp, now, recordEnd))
+  return rows.filter(row => !isHeldBack((row as { timestamp?: unknown }).timestamp, now, recordEnd)).map(inChosenWording)
 }

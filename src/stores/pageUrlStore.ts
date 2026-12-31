@@ -5,6 +5,8 @@
  * construct history/shadow URLs from a global page index.
  */
 
+import { atHistoryVersion } from '../historyClock'
+
 const pageUrls = new Map<number, string>()
 
 export function setPageUrl(pageIndex: number, url: string) {
@@ -12,7 +14,8 @@ export function setPageUrl(pageIndex: number, url: string) {
 }
 
 export function getPageUrl(pageIndex: number): string | undefined {
-  return pageUrls.get(pageIndex)
+  const url = pageUrls.get(pageIndex)
+  return url && atHistoryVersion(url)
 }
 
 /** Return just the SVG filename (e.g. 'arXiv_v2-page-1.svg') for a 0-based page index. */
