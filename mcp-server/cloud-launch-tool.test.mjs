@@ -241,7 +241,7 @@ test('AGY mailbox keeps immediate jobs, uncertain starts and actual refusals dis
     ['pending', /Fleet can store work now/],
     ['expired', /may still finish/],
     ['failed', /could not start .*project-not-approved/],
-    ['indeterminate', /reservation remains/],
+    ['indeterminate', /Fleet kept the reservation when the launch went unconfirmed\.$/],
     ['completed', /joined/],
   ]) {
     const id = 'mailbox:trial'

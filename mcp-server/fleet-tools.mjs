@@ -8098,7 +8098,7 @@ export function formatSpawnMailboxStatus(data) {
     if (data.status === 'pending') return `AGY startup for ${label} is pending. Fleet can store work now. Poll mint-mailbox ${data.mailbox_id} for the join result.`;
     if (data.status === 'expired') return `AGY startup for ${label} had no verdict by ${data.deadline_at}. The launch may still finish. Poll mint-mailbox ${data.mailbox_id} again.`;
     if (data.status === 'failed') return `AGY could not start ${label}. ${data.error || data.reason}`;
-    if (data.status === 'indeterminate') return `AGY startup for ${label} is indeterminate. ${data.error || data.reason} The reservation remains in Fleet.`;
+    if (data.status === 'indeterminate') return `AGY startup for ${label} is indeterminate. ${data.error || data.reason} Fleet kept the reservation when the launch went unconfirmed.`;
   }
   switch (data.status) {
     case 'pending': {
