@@ -21,6 +21,7 @@ import { setMarkingLayerEditor } from './markingSelection'
 import { ClassroomMarking } from './ClassroomMarking'
 import { fetchManifest, FILES_BASE } from '../pageSource'
 import { saveSticky } from '../sticky/stickySession'
+import { htmlIframeElements } from '../htmlIframeRegistry'
 import { useClassroomAnchors } from './useClassroomAnchors'
 import { ClassroomConnectEditor } from './ClassroomConnectEditor'
 import { ClassroomRoster, SignInLink } from './ClassroomRoster'
@@ -50,6 +51,8 @@ import { ensureEditorPenWheel } from '../tools/penToolWheel'
 const PublishedBookPanel = lazy(() => import('./PublishedBookPanel'))
 
 export interface ClassroomPage { documentKey: string; file: string; width?: number; height?: number; fixedSize?: boolean; title?: string; sourceUrl?: string; anchor?: string;
+  /** The reader's own notebook for this assignment, which the class server keeps. */
+  notebook?: string;
   /** The page's published declaration, as page-info records it: a posted solution says `variant: 'solutions'` and names its source. */
   variant?: string; source?: { file?: string } }
 const params = () => new URLSearchParams(window.location.search)
@@ -59,7 +62,9 @@ const registrationHref = () => {
   url.searchParams.set('workspace', 'classroom-register')
   return url.href
 }
-const documentUrl = (page: ClassroomPage) => page.sourceUrl || `${STORE_HTTP}/docs/${encodeURIComponent(page.documentKey)}/${page.file.split('/').map(encodeURIComponent).join('/')}`
+const documentUrl = (page: ClassroomPage) => page.notebook
+  ? `/classroom/assignments/${encodeURIComponent(page.notebook)}/draft/page${params().has('phone') ? '?phone=1' : ''}`
+  : page.sourceUrl || `${STORE_HTTP}/docs/${encodeURIComponent(page.documentKey)}/${page.file.split('/').map(encodeURIComponent).join('/')}`
 const annotationVisibility = (shape: TLShape) => ['html-page', 'svg-page', 'doc-version', 'doc-clip', 'inline-doc'].includes(shape.type as string) || (shape.type as string).startsWith('fleet-') ? 'hidden' as const : 'inherit' as const
 // Testing's presentation chrome (SvgDocument): no page, main or share menus, no
 // cursor chat, and the compact layout that folds the style panel into the toolbar.
@@ -122,6 +127,13 @@ export async function openClassroomPage(): Promise<ClassroomPage | null> {
   const file = params().get('file')
   const anchor = window.location.hash.slice(1)
   if (documentKey && file && !params().get('location') && !file.startsWith('/') && !file.split('/').includes('..')) return projectPage({ documentKey, file, anchor })
+  // The class server opens this reader at a notebook's own address.
+  const notebook = /^\/classroom\/assignments\/([^/]+)\/draft\/?$/.exec(window.location.pathname)
+  if (notebook) {
+    const id = decodeURIComponent(notebook[1])
+    // A phone gets the page at its own width, so that it can be read and typed in as it opens.
+    return { documentKey: 'homework-notebook', file: `${id}.html`, notebook: id, width: window.innerWidth <= 600 ? window.innerWidth - 32 : 1041, anchor }
+  }
   const location = params().get('location')
   const privateProject = params().get('privateProject')
   if (!location || location.startsWith('/') || location.split('/').includes('..')) return null
@@ -232,17 +244,17 @@ export function ClassroomApp() {
       .then(value => {
         if (!cancelled) {
           setSubmission(value)
-          setPage(current => (current?.sourceUrl || current?.documentKey === assignment?.solutionsDocKey) ? current : receivedPage(value))
+          setPage(current => (current?.sourceUrl || current?.notebook || current?.documentKey === assignment?.solutionsDocKey) ? current : receivedPage(value))
         }
       })
       .catch(failure => {
         if (cancelled) return
         setSubmission(null)
         // Opening a published homework chapter before handing anything in is normal.
-        if (!(page?.sourceUrl && failure.status === 404)) setError(failure.message)
+        if (!((page?.sourceUrl || page?.notebook) && failure.status === 404)) setError(failure.message)
       })
     return () => { cancelled = true }
-  }, [identity, assignmentId, studentId, revision, assignment?.solutionsDocKey, page?.sourceUrl])
+  }, [identity, assignmentId, studentId, revision, assignment?.solutionsDocKey, page?.sourceUrl, page?.notebook])
   useEffect(() => {
     let cancelled = false
     void openClassroomPage().then(page => { if (!cancelled) { setPage(page); setRouteReady(true) } })
@@ -282,7 +294,7 @@ export function ClassroomApp() {
     })
   }, [])
   useEffect(() => {
-    if (!routeReady) return
+    if (!routeReady || page?.notebook) return
     const url = new URL(window.location.href)
     for (const [key, value] of Object.entries({ assignment: assignmentId, student: identity?.role === 'instructor' ? studentId : '',
       document: page?.sourceUrl ? '' : page?.documentKey || '', file: page?.sourceUrl ? '' : page?.file || '', location: page?.sourceUrl ? page.file : '', privateProject: '' })) {
@@ -294,6 +306,7 @@ export function ClassroomApp() {
   }, [assignmentId, studentId, identity, page, routeReady])
   useEffect(() => {
     if (!status || !page) return
+    if (page.notebook) { setAssignmentId(page.notebook); return }
     const matched = matchAssignmentForClassroomPage(status.assignments, page)
     if (page.sourceUrl) {
       const nextId = matched?.id || ''
@@ -377,7 +390,7 @@ export function ClassroomApp() {
         <option value="">Choose homework</option>{status.assignments.map(row => <option key={row.id} value={row.id}>{row.title}</option>)}
       </select></label>}
       {identity && homeworkInView && <label>Hand-in <input aria-label="Built hand-in ZIP" type="file" accept=".zip" disabled={busy || (identity.role === 'instructor' && !studentId)} onChange={event => { const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = '' }} /></label>}
-      {identity && assignment && <a href={classroomDraftHref(assignment.id)}>{identity.role === 'instructor' ? 'Preview homework notebook' : 'Open homework notebook'}</a>}
+      {identity && assignment && !page?.notebook && <a href={classroomDraftHref(assignment.id)}>{identity.role === 'instructor' ? 'Preview homework notebook' : 'Open homework notebook'}</a>}
       {submission?.contentRef && <button type="button" onClick={() => setPage(receivedPage(submission))}>{identity?.role === 'instructor' ? 'Open handed-in work' : 'Open your handed-in work'}</button>}
       {submission?.handIns?.filter(handIn => handIn.archiveFile !== submission.archiveFile && handIn.pagePath).map(handIn =>
         <button key={handIn.archiveFile} type="button" onClick={() => setPage(receivedPage({ ...submission, pagePath: handIn.pagePath }))}>Earlier hand-in, {new Date(handIn.submittedAt).toLocaleString()}</button>)}
@@ -389,7 +402,7 @@ export function ClassroomApp() {
           onClick={event => { event.currentTarget.hash = location.hash }}>Static</a>}
     </ClassroomCourseButton>
     <div className="classroom-top-right">
-      {identity && page && assignment && !page.file.startsWith('received/') && !page.documentKey.startsWith('submission-') && page.variant !== 'solutions'
+      {identity && page && !page.notebook && assignment && !page.file.startsWith('received/') && !page.documentKey.startsWith('submission-') && page.variant !== 'solutions'
         && <a className="classroom-account-chip classroom-notebook-chip" href={classroomDraftHref(assignment.id)}>
           {identity.role === 'instructor' ? 'Notebook preview' : 'Open notebook'}
         </a>}
@@ -453,7 +466,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   // origin, so its layers are the page's own: without the page part, ink drawn
   // on one deck shows on every other. A posted solution keeps the book's
   // layers, where marking pairs it with the reader's hand-in.
-  const layerRoomId = page.sourceUrl && page.variant !== 'solutions' ? pageRoomId(roomId, page.file) : roomId
+  const layerRoomId = page.notebook || (page.sourceUrl && page.variant !== 'solutions') ? pageRoomId(roomId, page.file) : roomId
   const mineRoom = owner ? studentOverlayRoomId(layerRoomId, owner) : null
   const currentCaps = roomCaps?.identity === identity ? roomCaps : null
   // The Class layer's verdict, from the one capabilities endpoint every layer
@@ -484,7 +497,8 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   useEffect(() => {
     if (!identity) return
     let cancelled = false
-    const rooms = [roomId, layerRoomId, ...(mineRoom ? [mineRoom] : [])]
+    // A notebook is one student's: it has their layer and no Class layer.
+    const rooms = [...(page.notebook ? [] : [roomId, layerRoomId]), ...(mineRoom ? [mineRoom] : [])]
     void fetchRoomCapabilities(rooms).then(found => {
       if (cancelled) return
       setRoomCaps(current => current?.identity === identity && !current.error
@@ -494,11 +508,11 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
       if (!cancelled) setRoomCaps({ identity, capabilities: {}, error: failure.message })
     })
     return () => { cancelled = true }
-  }, [identity, roomId, layerRoomId, mineRoom])
+  }, [identity, roomId, layerRoomId, mineRoom, page.notebook])
   const freshChapterEditor = useRef<Editor | null>(null)
   // The camera this visit's fit set (chapterCameraFit.ts): the fit is made again while the reader has not moved it.
   const chapterFit = useRef<{ editor: Editor; camera: ChapterCamera } | null>(null)
-  const chapter = !!page.sourceUrl && !page.fixedSize && !media && !beside
+  const chapter = !!(page.sourceUrl || page.notebook) && !page.fixedSize && !media && !beside
   const readerKey = classroomReaderKey(page.documentKey, page.file)
   const navigation = useMemo(() => ({ anchor: page.anchor, addressShape: shapeId,
     chapterKey: chapter ? readerKey : undefined,
@@ -511,6 +525,14 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
     } : undefined,
     fixedSize: page.fixedSize && page.width && page.height ? { w: page.width, h: page.height } : undefined, open: (source: string, path: string, anchor: string | null, title: string | null) => {
     void (async () => {
+      if (page.notebook) {
+        // A notebook stays open while the reader looks something up in the course.
+        const here = htmlIframeElements.get(shapeId)?.contentWindow?.location.href || source
+        const link = new URL(path, here)
+        link.hash = anchor || ''
+        window.open(link.href, '_blank', 'noopener')
+        return
+      }
       const target = new URL(path, source)
       const base = page.sourceUrl ? new URL(FILES_BASE, window.location.href)
         : new URL(`${STORE_HTTP}/docs/${encodeURIComponent(page.documentKey)}/`)
@@ -651,7 +673,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
     />
     </div>}
     {capsError && <div className="classroom-message" role="alert">{capsError}</div>}
-    {editor && !media && identity?.role === 'instructor' && assignment && status && mine && <ClassroomMarking editor={editor} pageShapeId={shapeId} page={page} assignment={assignment}
+    {editor && !media && !page.notebook && identity?.role === 'instructor' && assignment && status && mine && <ClassroomMarking editor={editor} pageShapeId={shapeId} page={page} assignment={assignment}
       submission={submission} status={status} onStudent={onStudent} onOpenSolution={onOpenSolution} />}
     {editor && identity && (!media || mediaReady) && <ClassroomLecture doc={page.documentKey} documentEditor={editor} mine={writeTarget === 'common' && common ? common : mine} mineRoom={writeTarget === 'common' && common ? layerRoomId : mineRoom} instructor={identity.role === 'instructor'} />}
     {identity && editor && mine && mineRoom && mineAccess !== 'deny' && (

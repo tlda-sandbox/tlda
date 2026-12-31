@@ -359,6 +359,7 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       store,
       draftManager,
       resolvePrincipal: classroomPrincipal,
+      readerShell: () => 'the reader',
     }))
     app.use(createClassroomDraftGit({
       resolveDraft: (token, assignmentId) => draftManager.resolveGitDraftForToken(token, assignmentId),
@@ -386,10 +387,14 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       }
       assert.equal((await visit('/page/homework/style.css', 'cy-secret-token-123456')).status, 403)
       assert.equal((await visit('/page/homework/style.css')).status, 401)
-      assert.match((await visit('', aliceToken)).headers.get('location'), /^\/classroom\/assignments\/hw-boot\/draft\/page\//)
+      // Its own student gets the reader, which puts the page on its canvas.
+      assert.equal((await visit('?phone=1', aliceToken)).headers.get('location'), '/classroom/assignments/hw-boot/draft?phone=1&course=qtm285')
+      const opened = await visit('?course=qtm285', aliceToken)
+      assert.deepEqual([opened.status, await opened.text(), opened.headers.get('cross-origin-opener-policy')], [200, 'the reader', 'same-origin'])
+      assert.equal((await visit('/page?phone=1', aliceToken)).headers.get('location'), '/classroom/assignments/hw-boot/draft/page/homework/homework-bootstrap.html?phone=1')
 
       // Solution-leaking page is refused by assertCleanStudentPage
-      const leakedRes = await fetch(`${base}/classroom/assignments/hw-leaked/draft`, {
+      const leakedRes = await fetch(`${base}/classroom/assignments/hw-leaked/draft?course=qtm285`, {
         headers: { 'x-tlda-student-token': aliceToken },
         redirect: 'manual',
       })
@@ -684,7 +689,7 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       assert.equal(replay.status, 409)
 
       // Draft page redirect + script injection works with redeemed cookie
-      const pageRedirect = await fetch(`${base}/classroom/assignments/hw-boot/draft?phone=1`, {
+      const pageRedirect = await fetch(`${base}/classroom/assignments/hw-boot/draft/page?phone=1`, {
         headers: { cookie: cookie.split(';')[0] },
         redirect: 'manual',
       })

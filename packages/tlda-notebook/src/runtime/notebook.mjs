@@ -19,6 +19,7 @@ import { classroomNotebookR } from './notebook-r.mjs'
 import { openClassroomRunCache } from './server-draft.mjs'
 import { waveformFile } from './waveform.mjs'
 import { NOTEBOOK_STYLES } from './styles.mjs'
+import { joinCanvas, onCanvas, scrollPage } from './canvas.mjs'
 import { openPhotoView } from './photo-view.mjs'
 import { trimSvg } from './trim-svg.mjs'
 
@@ -294,7 +295,7 @@ export async function mountNotebook({
     if (!block) return
     const piece = pieces.get(block)
     open(piece, caret)
-    piece.element.scrollIntoView({ block: 'nearest' })
+    show(piece.element)
   }
   const cellActions = {
     stop() {
@@ -418,6 +419,7 @@ export async function mountNotebook({
   }
 
   // ---- Bar tools.
+  joinCanvas(body)
   function vimButton() {
     const state = element('span', { className: 'nb-vim-state' })
     const button = element('button', { type: 'button', className: 'nb-button nb-vim', title: 'Vim keys', 'aria-label': 'Vim keys' },
@@ -734,7 +736,7 @@ export async function mountNotebook({
       void restore(piece)
     }
     const now = anchor?.isConnected ? anchor.getBoundingClientRect().top : top
-    if (top !== undefined && Math.abs(now - top) > 1) window.scrollBy(0, now - top)
+    if (top !== undefined && Math.abs(now - top) > 1) scrollPage(now - top)
   }
 
   /** The same with something open: its editor, caret and keyboard stay as they are. */
@@ -919,7 +921,8 @@ export async function mountNotebook({
   }
 
   const options = piece => ({
-    onChange(text) { liveUpdate(text); piece?.cell?.changed(text) },
+    onChange(text) { liveUpdate(text); piece?.cell?.changed(text); showCaret() },
+    onCaret: showCaret,
     onLeave: () => close(),
     onExit: direction => step(direction),
     onUndo: () => undo(),
@@ -996,6 +999,53 @@ export async function mountNotebook({
     return { top: (top - start) / drawnAt(), bottom: (top + height - start) / drawnAt() }
   }
 
+  /** Bring a stretch of the page on screen, moving it no further than that takes. */
+  function reveal(top, bottom, { start = false } = {}) {
+    const seen = visiblePart()
+    const room = 24 / drawnAt()
+    const by = start || top < seen.top + room ? top - seen.top - room
+      : bottom > seen.bottom - room ? Math.min(bottom - seen.bottom + room, top - seen.top - room) : 0
+    if (Math.abs(by) < 1) return false
+    scrollPage(by)
+    return true
+  }
+  function show(node, options) {
+    if (!onCanvas) { node.scrollIntoView({ block: options?.start ? 'start' : 'nearest' }); return }
+    const box = node.getBoundingClientRect()
+    reveal(box.top, box.bottom, options)
+  }
+  // The canvas does not know about the caret, so what is being typed keeps
+  // itself on screen. The canvas moves a moment after it is asked to, so the
+  // next look waits for that.
+  let looking = false
+  let lookAgain = false
+  function showCaret() {
+    if (!onCanvas || !active) return
+    lookAgain = true
+    if (looking) return
+    looking = true
+    const placed = () => window.frameElement.getBoundingClientRect().top
+    const look = () => {
+      lookAgain = false
+      const view = active?.editor.view
+      const at = view?.hasFocus && view.coordsAtPos(view.state.selection.main.head)
+      const before = placed()
+      const asked = at && reveal(at.top, at.bottom)
+      const since = performance.now()
+      const wait = () => {
+        if (asked && placed() === before && performance.now() - since < 2000) requestAnimationFrame(wait)
+        else if (lookAgain || asked) requestAnimationFrame(look)
+        else looking = false
+      }
+      requestAnimationFrame(wait)
+    }
+    requestAnimationFrame(look)
+  }
+  if (onCanvas) {
+    screenWindow.visualViewport?.addEventListener('resize', showCaret)
+    window.addEventListener('pagehide', () => screenWindow.visualViewport?.removeEventListener('resize', showCaret), { once: true })
+  }
+
   /**
    * The open piece's own line at the bottom, there from the moment it opens:
    * the typeset math at its left and, on a phone, + at its right.
@@ -1023,7 +1073,7 @@ export async function mountNotebook({
       openWith(module, piece, caret)
       // Closing the piece above may have changed its height; hold still what was clicked.
       const now = (piece.cell ? piece.cell.code : active.editor.view.dom).getBoundingClientRect().top
-      if (top !== undefined && Math.abs(now - top) > 1) window.scrollBy(0, now - top)
+      if (top !== undefined && Math.abs(now - top) > 1) scrollPage(now - top)
     }
     if (editorModule) go(editorModule)
     else void editor().then(go)
@@ -1381,12 +1431,12 @@ export async function mountNotebook({
   // ---- Questions one at a time on a phone; a code to get there otherwise.
   if (phone && questions.length) {
     const position = element('span')
-    const previous = element('button', { type: 'button', className: 'nb-button nb-text-button', onclick: () => show(index - 1) }, 'Previous')
-    const next = element('button', { type: 'button', className: 'nb-button nb-text-button', onclick: () => show(index + 1) }, 'Next')
+    const previous = element('button', { type: 'button', className: 'nb-button nb-text-button', onclick: () => turn(index - 1) }, 'Previous')
+    const next = element('button', { type: 'button', className: 'nb-button nb-text-button', onclick: () => turn(index + 1) }, 'Next')
     const nav = element('nav', { className: 'nb-questions nb-ui', 'aria-label': 'Homework questions' }, previous, position, next)
     bar.before(nav)
     let index = 0
-    const show = to => {
+    const turn = to => {
       close()
       index = to
       questions.forEach(({ question, entry }, at) => {
@@ -1397,9 +1447,9 @@ export async function mountNotebook({
       previous.disabled = index === 0
       next.disabled = index === questions.length - 1
       position.textContent = `Question ${index + 1} of ${questions.length}`
-      nav.scrollIntoView({ block: 'start' })
+      show(nav, { start: true })
     }
-    show(0)
+    turn(0)
   } else {
     const transfer = adapter.getTransferInfo?.()
     if (transfer?.qrUrl) {

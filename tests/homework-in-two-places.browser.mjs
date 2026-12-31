@@ -16,7 +16,7 @@ import { createClassroomBackend } from '../server/classroom-app.mjs'
 process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
 // Never the synchronous kind: Git is talking to the server in this process.
 const run = promisify(execFile)
-const script = fileURLToPath(new URL('../dist/classroom-notebook.js', import.meta.url))
+const built = name => fileURLToPath(new URL(`../dist/${name}`, import.meta.url))
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const qmd = '---\ntitle: Homework\n---\n\n{{< include shared/setup.qmd >}}\n\n::: {#exr-one .callout-exercise}\nExplain.\n:::\n\n::: {#ans-exr-one .callout-answer}\n\n:::\n\n'
   + '```{r}\nbeds <- read.csv("data/beds.csv")\n```\n\n::: {#exr-two .callout-exercise}\nCompute.\n:::\n\n'
@@ -30,7 +30,7 @@ const html = '<!doctype html><html><head><title>Homework</title></head><body><di
 let dir, backend, browser, origin, students = 0
 
 before(async () => {
-  assert.ok(existsSync(script), `${script} is missing; npm run build makes it`)
+  for (const name of ['classroom-notebook.js', 'classroom.html']) assert.ok(existsSync(built(name)), `${built(name)} is missing; npm run build makes it`)
   dir = mkdtempSync(join(tmpdir(), 'homework-two-places-'))
   const book = join(dir, 'pub/static/book/homework')
   mkdirSync(join(book, 'handouts'), { recursive: true })
@@ -52,13 +52,15 @@ after(async () => {
   if (dir) rmSync(dir, { recursive: true, force: true })
 })
 
+// The homework, on tlda's canvas.
+const on = page => page.frameLocator('.classroom-reader iframe')
 function student() {
   const name = `student-${++students}`, token = String(students).padStart(64, '0')
   backend.store.upsertStudent({ id: `gardening:${name}`, courseId: 'gardening', displayName: name, enrollmentToken: token })
   const open = async context => {
     const page = await context.newPage()
     await page.goto(`${origin}/classroom/assignments/hw/draft?classroomToken=${token}`)
-    await page.locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 15_000 })
+    await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
     return page
   }
   const saved = async () => (await (await fetch(`${origin}/api/classroom/assignments/hw/draft/source`, { headers: { 'x-tlda-student-token': token } })).json()).document
@@ -74,7 +76,7 @@ function student() {
   return { open, saved, handIns, editor }
 }
 async function write(page, text, delay = 0) {
-  const answer = page.locator('#ans-exr-one')
+  const answer = on(page).locator('#ans-exr-one')
   await answer.locator('.nb-empty:visible, .cm-content, .nb-piece').last().click()
   await answer.locator('.cm-content').waitFor()
   await page.keyboard.press('Control+End')
@@ -82,10 +84,10 @@ async function write(page, text, delay = 0) {
 }
 // A chunk's controls are there once it is pointed at.
 async function runCode(page) {
-  await page.locator('#ans-exr-two .nb-cell').hover()
-  await page.locator('#ans-exr-two button[aria-label="Run"]').click()
+  await on(page).locator('#ans-exr-two .nb-cell').hover()
+  await on(page).locator('#ans-exr-two button[aria-label="Run"]').click()
 }
-const shown = async page => (await page.locator('#ans-exr-one .callout-body').innerText()).trim().replace(/\s*\n\s*/g, '\n')
+const shown = async page => (await on(page).locator('#ans-exr-one .callout-body').innerText()).trim().replace(/\s*\n\s*/g, '\n')
 const until = async (check, ms = 12_000) => {
   const deadline = Date.now() + ms
   while (!await check()) { if (Date.now() > deadline) return false; await sleep(100) }
@@ -147,7 +149,7 @@ test('what somebody else left behind in a shared browser is not added to this ho
 
 test('code in an answer finds what the homework defined above it, and its data', { timeout: 60_000 }, async () => {
   const page = await student().open(await browser.newContext())
-  const answer = page.locator('#ans-exr-two')
+  const answer = on(page).locator('#ans-exr-two')
   await runCode(page)
   const output = answer.locator('.nb-output')
   assert.ok(await until(async () => /\S/.test(await output.innerText()), 45_000), 'the code printed nothing')
@@ -159,9 +161,9 @@ test('handing in from the website sends the answers as they read, and what was h
   const page = await one.open(await browser.newContext())
   await write(page, 'The spread is $\\hat\\sigma$ <b>bold</b>.')
   await runCode(page)
-  assert.ok(await until(async () => /10/.test(await page.locator('#ans-exr-two .nb-output').innerText()), 45_000))
-  await page.getByRole('button', { name: 'Hand in' }).click()
-  const receipt = page.locator('.nb-receipt')
+  assert.ok(await until(async () => /10/.test(await on(page).locator('#ans-exr-two .nb-output').innerText()), 45_000))
+  await on(page).getByRole('button', { name: 'Hand in' }).click()
+  const receipt = on(page).locator('.nb-receipt')
   assert.ok(await until(async () => /^Handed in .*See what you handed in$/.test(await receipt.innerText())), await receipt.innerText())
   await write(page, ' Typed afterwards.')
   assert.ok(await until(async () => (await one.saved()).includes('Typed afterwards')))
@@ -183,7 +185,7 @@ test('handing in from the website sends the answers as they read, and what was h
 test('handing in says first what is missing, and a lost answer is not a second hand-in', { timeout: 60_000 }, async () => {
   const one = student()
   const page = await one.open(await browser.newContext())
-  const button = page.getByRole('button', { name: 'Hand in', exact: true })
+  const button = on(page).getByRole('button', { name: 'Hand in', exact: true })
   await button.click()
   const dialog = page.locator('dialog')
   await dialog.waitFor()
@@ -199,13 +201,13 @@ test('handing in says first what is missing, and a lost answer is not a second h
   })
   await button.click()
   await dialog.getByRole('button', { name: 'Hand in anyway' }).click()
-  assert.ok(await until(async () => /^Handed in/.test(await page.locator('.nb-receipt').innerText())), await page.locator('.nb-receipt').innerText())
+  assert.ok(await until(async () => /^Handed in/.test(await on(page).locator('.nb-receipt').innerText())), await on(page).locator('.nb-receipt').innerText())
   assert.deepEqual([uploads, await one.handIns()], [2, 1])
 })
 
 test('a result shows on the student’s other device, open already or opened later, and changed code says to run it again', { timeout: 60_000 }, async () => {
   const one = student()
-  const output = page => page.locator('#ans-exr-two .nb-output')
+  const output = page => on(page).locator('#ans-exr-two .nb-output')
   const says = async (page, text, ms) => assert.ok(await until(async () => (await output(page).innerText()).trim() === text, ms), await output(page).innerText())
   const laptop = await one.open(await browser.newContext())
   const tablet = await one.open(await browser.newContext())

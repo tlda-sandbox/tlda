@@ -32,6 +32,7 @@ import { classroomRunContext } from './classroom-run-context.mjs'
 import { findSharedImageInDir } from './deck-r-context.mjs'
 import { CLASSROOM_TABLE_LIMIT } from '../../packages/tlda-notebook/src/core/result-table.mjs'
 import { validateCropMeta, validateSafeSvgMarkup } from '../../packages/tlda-notebook/src/core/crop.mjs'
+import { injectBridge } from './html-injector.mjs'
 import { FIRST_PARTY_CLASSROOM_COOKIE, setClassroomCookie } from './classroom-reader-session.mjs'
 
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024
@@ -818,6 +819,7 @@ export function createClassroomDraftPageRouter({
   bundleScriptUrl = '/classroom-notebook.js',
   bundleFilePath = null,
   pdfjsDir = null,
+  readerShell = () => null,
 }) {
   const router = express.Router()
   const resolvedPdfjsDir = pdfjsDir || (bundleFilePath ? join(dirname(bundleFilePath), 'assets', 'pdfjs') : DEFAULT_PDFJS_DIR)
@@ -912,21 +914,43 @@ export function createClassroomDraftPageRouter({
     })
   }
 
-  // Entry URL redirects to `/page/<relPage>` so all Quarto relative links
+  // Enable SharedArrayBuffer for parallel WebR browser workers while keeping
+  // third-party CDN assets loadable without CORP headers. The canvas has to
+  // allow it as well as the page on it.
+  const isolated = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' }
+
+  // The homework's address opens tlda's reader, with the homework on its canvas.
+  router.get('/assignments/:assignmentId/draft', async (req, res, next) => {
+    try {
+      const assignment = req.classroomDraftAssignment
+      if (req.query?.course !== assignment.courseId) {
+        const url = new URL(req.originalUrl, 'http://localhost')
+        url.searchParams.set('course', assignment.courseId)
+        return res.redirect(302, `${url.pathname}${url.search}`)
+      }
+      if (!await draftManager.resolvePage(assignment)) {
+        return res.status(404).type('text/plain').send(`The checked student handout page for "${assignment.id}" is not ready yet.`)
+      }
+      const shell = readerShell()
+      if (!shell) return res.status(503).type('text/plain').send('This server has no built front end to open the homework in: dist/classroom.html is missing.')
+      res.set(isolated)
+      return res.type('html').send(shell)
+    } catch (error) { next(error) }
+  })
+
+  // The page itself is at `/page/<relPage>` so all Quarto relative links
   // (`../_assets/...`, `*_files/...`, `signals-pilot-tones.wav`, `images/...`)
   // resolve cleanly without rewriting the rendered HTML.
-  router.get('/assignments/:assignmentId/draft', async (req, res, next) => {
+  router.get('/assignments/:assignmentId/draft/page', async (req, res, next) => {
     try {
       const assignment = req.classroomDraftAssignment
       const resolved = await draftManager.resolvePage(assignment)
       if (!resolved) {
         return res.status(404).type('text/plain').send(`The checked student handout page for "${assignment.id}" is not ready yet.`)
       }
-      const url = new URL(req.originalUrl, 'http://localhost')
-      url.searchParams.delete('classroomToken')
-      const query = url.search
+      const { search } = new URL(req.originalUrl, 'http://localhost')
       const pagePath = resolved.relPage.split('/').map(encodeURIComponent).join('/')
-      return res.redirect(302, `/classroom/assignments/${encodeURIComponent(assignment.id)}/draft/page/${pagePath}${query}`)
+      return res.redirect(302, `/classroom/assignments/${encodeURIComponent(assignment.id)}/draft/page/${pagePath}${search}`)
     } catch (error) { next(error) }
   })
 
@@ -961,13 +985,10 @@ export function createClassroomDraftPageRouter({
         const pdfjsBase = '/classroom/notebook-assets/pdfjs/'
         const controls = `<script src="${escapeAttr(scriptSrc)}" data-assignment="${escapeAttr(assignment.id)}" data-api-base="${escapeAttr(apiBase)}" data-pdfjs-base="${escapeAttr(pdfjsBase)}" data-role="${escapeAttr(req.classroomPrincipal.role)}"></script>`
         const body = lastBodyCloseIndex(studentHtml)
-        const html = body < 0 ? studentHtml + controls : studentHtml.slice(0, body) + controls + studentHtml.slice(body)
-        // Enable SharedArrayBuffer for parallel WebR browser workers while
-        // keeping third-party CDN assets loadable without CORP headers.
-        res.set({
-          'Cross-Origin-Opener-Policy': 'same-origin',
-          'Cross-Origin-Embedder-Policy': 'credentialless',
-        })
+        const withControls = body < 0 ? studentHtml + controls : studentHtml.slice(0, body) + controls + studentHtml.slice(body)
+        // A page posted without the canvas's own script could not say how tall it is.
+        const html = withControls.includes("'tlda-resize'") ? withControls : injectBridge(withControls, '')
+        res.set(isolated)
         return res.type('html').send(html)
       }
 

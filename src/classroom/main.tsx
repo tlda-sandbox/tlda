@@ -23,7 +23,8 @@ keepPrefsInBrowser(CLASSROOM_PREF_KEYS, CLASSROOM_PREFS_STORAGE_KEY)
 if (ACTIVE_CONFIG.publication === 'paper') createRoot(document.getElementById('root')!).render(<PaperReader />)
 else {
   const url = new URL(window.location.href)
-  if (url.searchParams.get('classroomSession') === '1') {
+  // A notebook's page is read with the class server's cookie, so the canvas around it is too.
+  if (url.searchParams.get('classroomSession') === '1' || url.pathname.startsWith('/classroom/assignments/')) {
     url.searchParams.delete('classroomSession')
     window.history.replaceState(null, '', url)
     try { selectClassroomAccount(classroomCourseId(), null, null) } catch {

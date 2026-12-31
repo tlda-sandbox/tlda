@@ -139,7 +139,7 @@ const codeColours = language => ViewPlugin.fromClass(class {
 
 const fromElsewhere = Annotation.define()
 
-function mount(parent, text, { caret, extensions, onChange, onLeave, onExit, onUndo, onRedo, onJoin, keys = [] }) {
+function mount(parent, text, { caret, extensions, onChange, onCaret, onLeave, onExit, onUndo, onRedo, onJoin, keys = [] }) {
   const slot = new Compartment()
   const inNormalMode = view => vimOn && getCM(view)?.state.vim
   const edge = direction => view => {
@@ -174,7 +174,10 @@ function mount(parent, text, { caret, extensions, onChange, onLeave, onExit, onU
       ]),
       EditorView.lineWrapping,
       ...extensions,
-      EditorView.updateListener.of(update => { if (update.docChanged && !update.transactions.some(transaction => transaction.annotation(fromElsewhere))) onChange(update.state.doc.toString()) }),
+      EditorView.updateListener.of(update => {
+        if (update.docChanged && !update.transactions.some(transaction => transaction.annotation(fromElsewhere))) onChange(update.state.doc.toString())
+        else if (update.selectionSet && !update.transactions.some(transaction => transaction.isUserEvent('select.pointer'))) onCaret?.()
+      }),
     ],
   })
   vimSlots.set(view, slot)
