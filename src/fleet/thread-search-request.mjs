@@ -6,10 +6,6 @@
 // these functions turn that descriptor back into the `fleet-search` request the
 // call originally made. The Markdown export needs exactly this, and a second
 // copy of it would be a second answer to "what did that call return".
-//
-// Moved from the component unchanged except for the TypeScript annotations,
-// which are removed here because this is a .mjs. The comments below are the
-// originals and describe the same behaviour they described there.
 import { threadAgentRequest } from './thread-agent-request.mjs'
 import { decodeFilterEntities, parseMessageFilter } from '../../shared/fleet-labels.mjs'
 import { buildFleetSearchFilters, parseSearchQuery } from './search-query.ts'
@@ -32,6 +28,13 @@ function threadWindowTimestamp(value, generatedAt) {
   }
   const d = new Date(String(value))
   return Number.isNaN(d.getTime()) ? null : d.toISOString()
+}
+
+// A card reissues the read when it opens. Even an open-ended read ends at
+// the card's place in history. A page cursor can only move that bound back.
+function cardBefore(...bounds) {
+  const earliest = Math.min(...bounds.filter(Boolean).map(value => Date.parse(value)).filter(Number.isFinite))
+  return Number.isFinite(earliest) ? new Date(earliest).toISOString() : null
 }
 
 // The window a thread card covers. One card can stand for several paged thread
@@ -60,7 +63,7 @@ export function threadWindow(descriptor) {
 // named them.
 // `anchorMs` reaches the query parser for the same reason it does in
 // `semanticSearchRequest`: a recorded filter can carry `since:30m`, and that
-// span meant thirty minutes before the call that wrote it. Omitted, unchanged.
+// span meant thirty minutes before the call that wrote it.
 // The id a `thread({message_id})` call read, parsed the way `thread` parses it
 // (mcp-server/fleet-tools.mjs): the bare number or its canonical `chat#<id>`.
 function recordedMessageId(value) {
@@ -71,7 +74,7 @@ function recordedMessageId(value) {
   return Number.isSafeInteger(id) && id > 0 ? id : null
 }
 
-export function threadSearchRequest(descriptor, agent, currentProject, anchorMs = undefined) {
+export function threadSearchRequest(descriptor, agent, currentProject, anchorMs = Date.parse(descriptor?.generatedAt)) {
   const view = descriptor?.view || {}
   // `thread` reads a named message before it looks at anything else, so the
   // card replays that read: the one row `id:` names.
@@ -86,7 +89,8 @@ export function threadSearchRequest(descriptor, agent, currentProject, anchorMs 
   else if (requestedTypes.length > 1) filters.eventTypes = requestedTypes
   const { since, until, pageSize } = threadWindow(descriptor)
   if (since) filters.since = since
-  if (until) filters.before = until
+  const before = cardBefore(descriptor?.generatedAt, descriptor?.inspected?.generatedAt, until)
+  if (before) filters.before = before
   if (messageId) {
     filters.filterExpression = `id:${messageId}`
   } else if (!agentRequest) {
@@ -143,8 +147,9 @@ export function threadSearchRequests(descriptor, agent, currentProject) {
   const { _semanticInspectedPages: merged = [], ...view } = descriptor?.view || {}
   const requests = [descriptor?.inspected || {}, ...merged].map(page => {
     const generatedAt = page.generatedAt || descriptor?.generatedAt
-    return threadSearchRequest({ ...descriptor, view, inspected: page, generatedAt }, agent, currentProject,
-      generatedAt ? Date.parse(generatedAt) : undefined)
+    // Each page resolves relative times at its own call, but a later page
+    // folded into an earlier card cannot bring newer messages up with it.
+    return threadSearchRequest({ ...descriptor, view, inspected: page }, agent, currentProject, Date.parse(generatedAt))
   })
   const seen = new Set()
   return requests.filter(request => {
@@ -155,11 +160,8 @@ export function threadSearchRequests(descriptor, agent, currentProject) {
   })
 }
 
-// `anchorMs` is handed to the query parser so a recorded query's relative time
-// terms count back from the moment that query ran rather than from now. Omitted,
-// the parser resolves against the current time and every existing caller is
-// unchanged. The terms stay inside the filter expression; nothing is lifted out.
-export function semanticSearchRequest(descriptor, limit, currentProject, before, anchorMs = undefined) {
+// Relative terms stay inside the expression and count back from the read.
+export function semanticSearchRequest(descriptor, limit, currentProject, before, anchorMs = Date.parse(descriptor?.generatedAt)) {
   const view = descriptor?.view || {}
   const rawQuery = String(descriptor?.query || descriptor?.arg || view.query || '')
   let query = rawQuery
@@ -183,6 +185,9 @@ export function semanticSearchRequest(descriptor, limit, currentProject, before,
   if (view.role) filters.role = view.role
   filters.throwOnError = true
   if (currentProject) filters.currentProject = currentProject
-  if (before) filters.before = before
+  const inspected = descriptor?.inspected
+  const until = threadWindowTimestamp(inspected?.until ?? inspected?.before, descriptor?.generatedAt)
+  const cutoff = cardBefore(descriptor?.generatedAt, until, before)
+  if (cutoff) filters.before = cutoff
   return { query, limit, filters }
 }
