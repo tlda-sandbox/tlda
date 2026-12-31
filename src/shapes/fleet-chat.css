@@ -467,6 +467,16 @@ html.mousemove .fleet-shape:not(.fleet-chat-shape):not(.fleet-search-shape):hove
   opacity: var(--ui-tone-full);
   transition: opacity 2s;
 }
+/* By touch, a tap on the panel instead (tapShowsControls.ts). */
+.fleet-shape[data-tapped] .fleet-btn-group,
+.fleet-source-editor[data-tapped] .fleet-btn-group {
+  opacity: var(--ui-tone-full);
+  transition: opacity 0.2s;
+}
+@media (pointer: coarse) {
+  .fleet-btn-group button { position: relative; }
+  .fleet-btn-group button::after { content: ""; position: absolute; inset: 0 0 0 -22px; }
+}
 /* Filter mode replaces the chat body, so the :has(:hover) selector above won't fire — show buttons explicitly */
 .fleet-shape:has(.fleet-filter-mode) .fleet-btn-group {
   opacity: var(--ui-tone-full);

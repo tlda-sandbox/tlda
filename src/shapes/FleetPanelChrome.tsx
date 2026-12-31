@@ -309,7 +309,7 @@ function useHudPanelChrome(editor: Editor) {
         const attr = record.attributeName!
         const nextValue = (record.target as Element).getAttribute(attr)
         if (record.oldValue === nextValue) continue
-        if (attr === 'data-fleet-chrome-hover' || attr === 'hidden' || attr === 'inert') {
+        if (attr === 'data-fleet-chrome-hover' || attr === 'data-tapped' || attr === 'hidden' || attr === 'inert') {
           needsMeasure = true
           continue
         }
@@ -329,7 +329,7 @@ function useHudPanelChrome(editor: Editor) {
       else if (needsMeasure) schedule()
     })
     for (const el of [...ancestors, host]) {
-      observer.observe(el, { attributes: true, attributeOldValue: true, attributeFilter: ['class', 'style', 'data-fleet-layout', 'hidden', 'inert'] })
+      observer.observe(el, { attributes: true, attributeOldValue: true, attributeFilter: ['class', 'style', 'data-fleet-layout', 'data-tapped', 'hidden', 'inert'] })
     }
     // The document root and body only by class and theme, which is what the
     // chrome's CSS reads there (html.mousemove, body.phone-mode, the theme). Their
