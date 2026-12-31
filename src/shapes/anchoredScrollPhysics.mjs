@@ -337,12 +337,17 @@ function textPositionIn(root, index) {
  */
 function messagePassageBox(row, { node, offset, line }) {
   if (row.contains(node)) return offset < node.length ? textBox(node, offset, offset + 1) : null
-  const next = row.querySelector('.chat-line')
-  if (!next || !line.contains(node)) return null
+  const nextLine = row.querySelector('.chat-line')
+  if (!nextLine || !line.contains(node)) return null
+  // An edit adds its version after the words, so compare only the words.
+  const body = line.querySelector('.message-body')
+  const nextBody = body?.contains(node) ? nextLine.querySelector('.message-body') : null
+  const from = nextBody ? body : line
+  const next = nextBody ?? nextLine
   let index = offset
-  const walker = line.ownerDocument.createTreeWalker(line, 4 /* NodeFilter.SHOW_TEXT */)
+  const walker = from.ownerDocument.createTreeWalker(from, 4 /* NodeFilter.SHOW_TEXT */)
   while (walker.nextNode() && walker.currentNode !== node) index += walker.currentNode.length
-  const before = line.textContent
+  const before = from.textContent
   const after = next.textContent
   const words = before.slice(index, index + PASSAGE_CHARS)
   let at = -1
