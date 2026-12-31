@@ -84,6 +84,68 @@ test('a launch requested under raised memory pressure waits, states why, and pro
   assert.ok(logs.some(line => line.includes('resumed after 4000ms')))
 })
 
+test('pressure holds explicit starts past a minute in order and reports every waiter', async () => {
+  let clock = 0
+  let clear
+  const paused = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const events = []
+  const order = []
+  const throttle = createLaunchPressureThrottle({
+    probePressure: async () => parseHostMemoryPressure(clear ? '1' : '4'),
+    now: () => clock,
+    sleep: async ms => {
+      clock += ms
+      if (clock > 60_000 && !clear) {
+        paused.resolve()
+        await release.promise
+      }
+    },
+  })
+  const gate = createAgentCapGate({
+    readCap: () => NO_CAP,
+    probe: () => assert.fail('an uncapped launch must not run an agent census'),
+    launchThrottle: throttle,
+  })
+  const start = (operation, name) => gate.run(operation, {
+    name, onLifecycleEvent: (event, data) => events.push([name, event, data.reason]),
+  }, () => order.push([name, clock]))
+  const first = start('wake', 'one')
+  const second = start('mint', 'two')
+  await paused.promise
+  const third = start('spawn', 'three')
+  assert.deepEqual(order, [])
+  assert.deepEqual(events.map(([name, event]) => [name, event]), [
+    ['one', 'launch-waiting'], ['two', 'launch-waiting'], ['three', 'launch-waiting'],
+  ])
+  for (const [name, , reason] of events) {
+    assert.ok(reason.includes(name))
+    assert.match(reason, /memory pressure.*level=4/)
+  }
+  await assert.rejects(gate.reserve('wake', { name: 'notification', pressureMaxWaitMs: 0 }),
+    { code: 'memory-pressure-held' })
+  assert.equal((await throttle.admit('wake', { kind: 'bot' })).bypassed, 'bot')
+  clear = true
+  release.resolve()
+  await Promise.all([first, second, third])
+  assert.deepEqual(order, [['one', 62_000], ['two', 67_000], ['three', 72_000]])
+  assert.deepEqual(events.slice(3).map(([name, event]) => [name, event]), [
+    ['one', 'launch-resumed'], ['two', 'launch-resumed'], ['three', 'launch-resumed'],
+  ])
+})
+
+test('a retired waiter never launches or strands the next request', async () => {
+  let level = '2'
+  const throttle = createLaunchPressureThrottle({
+    probePressure: async () => parseHostMemoryPressure(level),
+    sleep: async () => { level = '1' },
+  })
+  const retired = throttle.admit('wake', { name: 'retired', checkWaiting: () => { throw new Error('retired') } })
+  const next = throttle.admit('mint', { name: 'next' })
+  await assert.rejects(retired, /retired/)
+  assert.equal((await next).pressureReading.level, 1)
+})
+
 test('a launch held past maxWaitMs throws memory-pressure-held naming the pressure reading', async () => {
   let clock = Date.parse('2026-12-28T05:11:00.000Z')
   const throttle = createLaunchPressureThrottle({
