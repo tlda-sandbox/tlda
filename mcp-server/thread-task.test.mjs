@@ -34,7 +34,7 @@ after(() => rmSync(dir, { recursive: true, force: true }))
 // the dispatch itself in the path catches a task ID lost between MCP and SQL.
 const source = readFileSync(new URL('../server/unified-server.mjs', import.meta.url), 'utf8')
 const start = source.indexOf("  if (type === 'fleet-search') {")
-const end = source.indexOf('  const previewForWake = ', start)
+const end = source.indexOf('  // Reads the agent, so async', start)
 assert.ok(start > 0 && end > start)
 const dispatchSearch = new (Object.getPrototypeOf(async function () {}).constructor)(
   'type', 'msg', 'fleetSearchStore', 'reply', 'error', 'stampNames', 'randomUUID', 'normalizeTaskThreadCursor', 'fleetSearchLimit',

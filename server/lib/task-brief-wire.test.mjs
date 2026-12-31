@@ -1,4 +1,5 @@
 import './test-support/wire-env.mjs'
+import { markLines } from '../../shared/quoted-message.mjs'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -78,12 +79,12 @@ test('HTTP and MCP inbox and task thread share the latest handoff and open the i
   const inbox = await read('inbox', { peek: true })
   const thread = await read('thread', { task_id: task.id })
   for (const text of [inbox, thread]) {
-    assert.ok(text.includes(visible))
+    assert.ok(text.includes(text === inbox ? markLines(visible) : visible))
     assert.doesNotMatch(text, /Original instructions|Assignment [1-7]/)
     assert.equal(text.match(/Assignment 8/g).length, 1)
     assert.equal(text.match(/"brief_offset":0/g).length, 1)
   }
-  assert.ok(inbox.includes(plain.message))
+  assert.ok(inbox.includes(markLines(plain.message)))
   assert.ok((await read('thread', { task_id: plain.id })).includes(plain.message))
   assert.match(thread.split('## Recorded task events')[1], /Later ordinary transfer/)
 

@@ -1,4 +1,5 @@
 import './test-support/wire-env.mjs'
+import { markLines } from '../../shared/quoted-message.mjs'
 import assert from 'node:assert/strict'
 import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -176,7 +177,7 @@ test('my-task shares guidance across HTTP and the running MCP inbox without edit
     assert.ok(!result.isError, JSON.stringify(result.content))
     return result.content.map(block => block.text).join('\n')
   }
-  assert.ok((await inbox()).includes(`${chat.text}\n⚠️ ${note}`))
+  assert.ok((await inbox()).includes(`${markLines(chat.text)}\n${markLines(note, '⚠️')}`))
   assert.equal(reminder(await http(false)), note)
   const repeat = await inbox()
   assert.ok(repeat.includes(chat.text))

@@ -33,6 +33,7 @@ import { announcePageTop, announcePageBottom } from '../shared/pagination-announ
 import { compactPrettyResult, indentPrettyResult } from '../shared/activity-pretty-result.mjs';
 import { observedTerminalReport } from '../shared/observed-terminal.mjs';
 import { canonicalEventReference, parseCanonicalEventReference } from '../shared/canonical-references.mjs';
+import { markLines, oneLine } from '../shared/quoted-message.mjs';
 import { chatCardMarkdown } from '../src/fleet/chat-card-markdown.mjs';
 import { eventBodyMarkdown } from '../src/fleet/thread-markdown.mjs';
 import { formatTaskThreadPage, normalizeTaskThreadCursor } from '../shared/task-thread-page.mjs';
@@ -2942,7 +2943,7 @@ function inboxTaskSummary(task) {
   const nativeLabel = nativeSystem === 'claude' ? 'Claude Code' : nativeSystem;
   const notify = formatTaskNotify(task.metadata?.at);
   const lines = [
-    `[${task.id}] ${task.description || '(untitled task)'}`,
+    `[${task.id}] ${oneLine(task.description) || '(untitled task)'}`,
     `State: ${task.status || 'active'}${Number.isFinite(age) ? ` | delegated ${age}m ago` : ''}${notify ? ` | ${notify}` : ''}`,
   ];
   if (task.metadata?.native) lines.push(`Native task in ${nativeLabel || 'native harness'}`);
@@ -2980,12 +2981,12 @@ function inboxTaskBlocks(tasks, briefSeen, reminders) {
     const due = reminders.has(t.id);
     const summary = due ? `Resume [${t.id}] according to its current brief.\n${inboxTaskSummary(t)}` : inboxTaskSummary(t);
     if (!t?.message) return summary;
-    if (!briefSeen || !t.id) return `${summary}\n\n${t.message}`;
+    if (!briefSeen || !t.id) return `${summary}\n\n${markLines(t.message)}`;
     if (!due && briefSeen.get(t.id) === t.message) {
       return `${summary}\nBrief unchanged since this session read it — full text: thread({ task_id: "${t.id}" })`;
     }
     briefSeen.set(t.id, t.message);
-    return `${summary}\n\n${t.message}`;
+    return `${summary}\n\n${markLines(t.message)}`;
   }).filter(Boolean);
 }
 
@@ -3135,7 +3136,7 @@ export async function resolveInboxMessage(message, resolvers) {
     .filter(r => !describedImageIds.has(String(r.att.id)))
     .map(r => imageDescribeById.get(String(r.att.id)));
   const imageBlock = unreferencedDescribes.length ? `\n${unreferencedDescribes.join('\n')}` : '';
-  const reminder = message.metadata?.chatReminder ? `\n⚠️ ${message.metadata.chatReminder}` : '';
+  const reminder = message.metadata?.chatReminder ? `\n${markLines(message.metadata.chatReminder, '⚠️')}` : '';
   const pendingFootnote = renderedPendingPlaceholder || hasPendingAttachmentPlaceholders(message.metadata, readerId)
     ? `\n\n${PENDING_ATTACHMENT_FOOTNOTE}`
     : '';
@@ -3189,7 +3190,9 @@ export async function resolveInboxMessage(message, resolvers) {
     // Every field is preserved (sender, id, viewing/machine, reply target) —
     // this is a formatter, not a filter. `\n` renders as a line break (marked
     // `breaks:true`).
-    line: `${headerLine}\n${viewSummary}${imgResolvedText}${imageBlock}${pendingFootnote}${reminder}`,
+    // The sender's text is quoted line by line, so nothing in it can read as
+    // another message's header. The stored message is unchanged.
+    line: `${oneLine(headerLine)}\n${viewSummary}${markLines(`${imgResolvedText}${imageBlock}`)}${pendingFootnote}${reminder}`,
   };
 }
 
@@ -3232,8 +3235,15 @@ function inboxPolicyHint(message) {
   return message.notificationPolicy ? ` [policy:${message.notificationPolicy}]` : '';
 }
 
+// tlda's own notes go on the header line, which tlda writes. At the end they would
+// sit on the last line of the sender's text, which could imitate them.
+function withHeaderHints(line, hints) {
+  const [header, ...rest] = line.split('\n');
+  return [`${header}${hints}`, ...rest].join('\n');
+}
+
 function inboxDefaultLine(message, now = Date.now()) {
-  return `${message.line}${inboxPriorityHint(message)}${inboxTimingHint(message, now)}${inboxPolicyHint(message)}${inboxStatusHint(message)}`;
+  return withHeaderHints(message.line, `${inboxPriorityHint(message)}${inboxTimingHint(message, now)}${inboxPolicyHint(message)}${inboxStatusHint(message)}`);
 }
 
 function groupedInboxLines(messages) {
@@ -3331,7 +3341,7 @@ export function formatRaisedUnreadText(rows = [], data = null, now = Date.now())
   lines.push(`## RAISED, NOBODY HAS READ IT (${rows.length})`);
   pushInboxEntries(lines, rows, m => {
     const age = inboxRelativeAge(now - Date.parse(m?.timestamp));
-    return `${m.line}${inboxPriorityHint(m)}${age ? ` [raised ${age}]` : ''}`;
+    return withHeaderHints(m.line, `${inboxPriorityHint(m)}${age ? ` [raised ${age}]` : ''}`);
   });
   return lines.join('\n');
 }
@@ -3515,7 +3525,7 @@ function formatInboxBody({ mode, task, tasks, messages, counts = null, now = Dat
         if (i > 0) lines.push('');
         const blockedBy = Array.isArray(t.blockedBy) && t.blockedBy.length ? ` blocked by ${t.blockedBy.join(', ')}` : '';
         const approval = t.metadata?.requires_approval ? ' [requires approval before close]' : '';
-        lines.push(`- [${t.id}] ${t.description || '(untitled task)'} — ${t.status || 'active'}${blockedBy}${approval}`);
+        lines.push(`- [${t.id}] ${oneLine(t.description) || '(untitled task)'} — ${t.status || 'active'}${blockedBy}${approval}`);
       });
     }
     return lines.join('\n').trimEnd();

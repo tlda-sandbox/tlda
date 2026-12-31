@@ -61,6 +61,7 @@ import { adoptClickedSourceDocument, clickedSourceOwner } from './lib/clicked-so
 import { companionViewFormat } from './lib/reader-companion.mjs'
 import { spaFallbackRefusal } from '../shared/spa-fallback-refusal.mjs'
 import { coalesceInflight } from '../shared/inflight-coalesce.mjs'
+import { quotedPreview } from '../shared/quoted-message.mjs'
 import { formatObserverBatchWakeText, formatObserverChatWakeText } from '../shared/observer-wake-text.mjs'
 import { addChatMark, removeChatMark, restatusChatMark } from '../shared/chat-marks.mjs'
 import { observedTerminalReport } from '../shared/observed-terminal.mjs'
@@ -1634,17 +1635,9 @@ async function taskInboxStatusFor(agentId) {
   return normalizeInboxStatus(status)
 }
 
-// A notification is one line, so the message it previews cannot bring its own
-// line breaks along: a quoted second line arrives unmarked and reads back as
-// something a person typed at the terminal.
-function taskWakePreview(raw, max = 120) {
-  const s = String(raw || '').replace(/\s+/g, ' ').trim()
-  return s.length > max ? `${s.slice(0, max)}… (${s.length - max} more characters)` : s
-}
-
 async function taskDelegateWakeText(description, agentId, from) {
   const name = from ? (await fleetStore.getAgent?.(from))?.friendly_name || from : 'someone'
-  return `${NOTIFICATION_MARKER} Check your inbox(). You have a task from ${name}: ${taskWakePreview(description)}`
+  return `${NOTIFICATION_MARKER} Check your inbox(). You have a task from ${name}: ${quotedPreview(description)}`
 }
 
 // detectPlanApproval removed — plan detection is handled by the daemon
@@ -2130,7 +2123,7 @@ serverTimerScheduler = new ServerTimerScheduler({
     to,
     event?.metadata?.task_id
       ? `${NOTIFICATION_MARKER} Check your inbox(). Task reminder [${event.metadata.task_id}]. Read the current brief and continue if still assigned.`
-      : `${NOTIFICATION_MARKER} Check your inbox(). You have a timer: ${taskWakePreview(message || event?.metadata?.message || event?.text || 'Timer fired')}`,
+      : `${NOTIFICATION_MARKER} Check your inbox(). You have a timer: ${quotedPreview(message || event?.metadata?.message || event?.text || 'Timer fired')}`,
     event?.from || null,
     event?.metadata?.trace_id || null,
     { sourceEventId: event?.id || null, sourceTaskId: event?.metadata?.task_id || null,
@@ -11023,12 +11016,6 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
 
-  const previewForWake = (raw, max = 120) => {
-    // Collapsed for the same reason as taskWakePreview: the notification is one
-    // line, and a preview that carries newlines spills unmarked lines.
-    const s = String(raw || '').replace(/\s+/g, ' ').trim()
-    return s.length > max ? `${s.slice(0, max)}… (${s.length - max} more characters)` : s
-  }
   // Reads the agent, so async — and the read is immediately property-accessed,
   // which is the `(await …)?.x` shape that must not be written as
   // `await …?.x`: that reads .metadata off a Promise and normalises undefined.
@@ -11039,13 +11026,13 @@ async function dispatchFleetWsMessage(ws, msg) {
   const unreadPendingFor = (eventId, agentId) => fleetStore.isUnreadPending(eventId, agentId)
   const agentDisplayName = async (id) => (id ? (await fleetStore.getAgent?.(id))?.friendly_name || id : 'someone')
   const wakeText = ({ what, preview }) => `${NOTIFICATION_MARKER} Check your inbox(). You have ${what}${preview ? `: ${preview}` : '.'}`
-  const chatWakeText = async (text, agentId, from) => wakeText({ what: `a message from ${await agentDisplayName(from)}`, preview: previewForWake(text) })
+  const chatWakeText = async (text, agentId, from) => wakeText({ what: `a message from ${await agentDisplayName(from)}`, preview: quotedPreview(text) })
   const observerChatWakeText = async (text, from, toIds, eventId) => formatObserverChatWakeText({
     marker: NOTIFICATION_MARKER,
     fromName: await agentDisplayName(from),
     toNames: await Promise.all((toIds || []).map(agentDisplayName)),
     eventId,
-    preview: previewForWake(text),
+    preview: quotedPreview(text),
   })
   const subscriptionBatchKey = (delivery, addressed = true) => `${delivery.recipient}\u0000${delivery.subscription_id}\u0000${delivery.notification_policy}\u0000${addressed ? 'direct' : 'observer'}`
   const reserveSubscriptionBatch = (delivery, { addressed = true } = {}) => {
@@ -11117,7 +11104,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       const textToSend = state.addressed
         ? wakeText({
             what: `messages from ${await agentDisplayName(state.from)}`,
-            preview: previewForWake(state.preview),
+            preview: quotedPreview(state.preview),
           })
         : formatObserverBatchWakeText({
             marker: NOTIFICATION_MARKER,
@@ -11125,7 +11112,7 @@ async function dispatchFleetWsMessage(ws, msg) {
             toNames: await Promise.all((state.recipients || []).map(agentDisplayName)),
             count: state.eventIds.size,
             latestEventId: state.latestEventId,
-            preview: previewForWake(state.preview),
+            preview: quotedPreview(state.preview),
           })
       await requestWake(state.recipient, textToSend, state.from, state.traceId, {
         sourceEventIds: [...state.eventIds],
