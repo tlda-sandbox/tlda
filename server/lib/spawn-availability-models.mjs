@@ -1,4 +1,17 @@
 import { flattenAvailableSpawnModels } from '../../shared/spawn-model-options.mjs'
+import { mintPerson } from './mint-person.mjs'
+
+// The daemon knows owners by fleet id; a chooser shows their names.
+async function nameAccountOwners(capabilities, fleetStore) {
+  const claude = capabilities?.harnesses?.claude
+  if (!claude?.accounts?.some(account => account.ownerIds?.length)) return capabilities
+  const accounts = await Promise.all(claude.accounts.map(async account => {
+    if (!account.ownerIds?.length) return account
+    const people = await Promise.all(account.ownerIds.map(id => fleetStore.getAgent(id)))
+    return { ...account, owners: people.map((person, i) => person?.friendly_name || person?.name || account.ownerIds[i]) }
+  }))
+  return { ...capabilities, harnesses: { ...capabilities.harnesses, claude: { ...claude, accounts } } }
+}
 
 export async function resolveFreshSpawnAvailabilityModels({
   userId,
@@ -11,6 +24,8 @@ export async function resolveFreshSpawnAvailabilityModels({
   // With operation 'seat-usage': the mint to judge (model, kind, account), so
   // the reply carries the verdict the daemon's mint will enforce.
   mint = null,
+  // The person a mint is for, when the caller names one (mint-person.mjs).
+  forPerson: requestedPerson = null,
   // A connected daemon the caller chose; omitted, the caller's usual route.
   machine = null,
   fleetStore,
@@ -31,7 +46,9 @@ export async function resolveFreshSpawnAvailabilityModels({
   }
 
   let route
+  let forPerson
   try {
+    forPerson = await mintPerson({ requested: requestedPerson, caller, fleetStore })
     route = await resolveSpawnMachine({
       caller,
       fresh: true,
@@ -55,7 +72,7 @@ export async function resolveFreshSpawnAvailabilityModels({
       const reading = await sendDaemonEphemeral(route.machine_id, 'seat-usage', {
         daemon_env_name: route.env_name,
         ...(cwd ? { cwd } : {}),
-        ...(mint ? { mint: { ...mint, ...(cwd ? { cwd } : {}), requester: { id: caller.id, human: !!caller.human }, ...(caller.human ? { for: caller.id } : {}) } } : {}),
+        ...(mint ? { mint: { ...mint, ...(cwd ? { cwd } : {}), requester: { id: caller.id, human: !!caller.human }, ...(forPerson ? { for: forPerson } : {}) } } : {}),
       })
       return {
         ok: reading?.ok !== false,
@@ -68,7 +85,7 @@ export async function resolveFreshSpawnAvailabilityModels({
         ...(reading?.error ? { error: reading.error } : {}),
       }
     }
-    const capabilities = await sendDaemonEphemeral(route.machine_id, 'spawn-availability', {
+    const capabilities = await nameAccountOwners(await sendDaemonEphemeral(route.machine_id, 'spawn-availability', {
       daemon_env_name: route.env_name,
       ...(cwd ? { cwd } : {}),
       // The server keeps no checkout directories; the daemon finds the
@@ -76,7 +93,8 @@ export async function resolveFreshSpawnAvailabilityModels({
       // Claude accounts). An older daemon ignores it.
       ...(!cwd && project ? { project } : {}),
       ...(usage ? { usage: true } : {}),
-    })
+      ...(forPerson ? { for: forPerson } : {}),
+    }), fleetStore)
     const flattened = flattenAvailableSpawnModels(capabilities)
     return {
       ok: true,

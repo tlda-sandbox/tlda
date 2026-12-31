@@ -7564,8 +7564,9 @@ Claude-native model for that launch, preserving the session and durable grant. H
 the old runtime first. Without an override, wake replays the saved model recipe.
 For an existing Claude session, wake --center selects and saves that agent's account
 after a successful resume; the accounts are daemon.yaml's accounts.claude. Hibernate the
-old runtime first. Without --center, wake uses the saved account selection, or the
-configured default if none was saved.
+old runtime first. Without --center, wake keeps an account somebody selected; otherwise
+it uses the owner's account whose weekly limit resets first and that still has usage
+for the agent's model.
 
 message is BREAK-GLASS and does two things, one of which does not work yet:
   It DOES reach an agent on this machine when the server is unreachable, because it

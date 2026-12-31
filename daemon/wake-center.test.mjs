@@ -53,7 +53,7 @@ test('a successful resume saves only the selected account in the current recipe'
   const recipe = { model: 'example', cwd: '/example', unrelated: 'retained' }
   const store = { get: () => ({ launchRecipe: recipe }), updateLaunchRecipe: (id, value) => { recorded = { id, value } } }
   recordWakeClaudeCenter({ store, mintId: 'example', center: 'team', result: { ok: true, resumed: true } })
-  assert.deepEqual(recorded, { id: 'example', value: { ...recipe, claudeCenter: 'team' } })
+  assert.deepEqual(recorded, { id: 'example', value: { ...recipe, claudeCenter: 'team', claudeCenterSource: 'explicit' } })
 })
 
 test('account selection refuses other harnesses and missing native sessions', () => {

@@ -6,7 +6,9 @@ import { promisify } from 'node:util'
 import { listModels } from './models.mjs'
 import { readDaemonConfig, readDaemonConfigForCwd, withDaemonModelAliases } from './permission-ledger.mjs'
 import { claudeAccountTokens, codexHomeFor } from './launch-credentials.mjs'
+import { chooseClaudeAccount, claudeAccountOwners, claudeWaitWarning, personDefaultModel } from './claude-account-choice.mjs'
 import { readClaudeCenter } from './claude-center.mjs'
+import { claudeUsageForModel } from '../shared/spawn-model-options.mjs'
 import { collectSeatUsage, createSeatUsageCache } from './provider-usage.mjs'
 
 // Seat usage is asked of each provider, so it is cached in this daemon's
@@ -196,7 +198,7 @@ export function cachedSeatUsage({ cwd = null, cache = seatUsage, probe = probeSp
   return held ? { ok: true, seats: held.seats, observedAt: held.observedAt, fresh: held.fresh } : { ok: true, seats: null }
 }
 
-export async function probeSpawnAvailability({ cwd = null, env = process.env, now = new Date(), usage = false, usageWaitMs = SEAT_USAGE_WAIT_MS, deps = {} } = {}) {
+export async function probeSpawnAvailability({ cwd = null, env = process.env, now = new Date(), forPerson = null, usage = false, usageWaitMs = SEAT_USAGE_WAIT_MS, deps = {} } = {}) {
   const contextCwd = resolveContextCwd({ cwd })
   const daemonConfig = contextCwd ? readDaemonConfigForCwd(contextCwd) : readDaemonConfig()
   const config = deps.config ?? withDaemonModelAliases({}, daemonConfig)
@@ -236,6 +238,15 @@ export async function probeSpawnAvailability({ cwd = null, env = process.env, no
     : failResult('binary-missing')
   const cursor = await cursorStatus(cursorPath, runner)
   const cursorAvailable = !!(cursor.binary?.ok && cursor.authenticated?.ok)
+  // Whose each account is, for a chooser: the asker's own first, then those that
+  // are nobody else's, then other people's. The default is the asker's own.
+  const accountRows = claudeAccountsAuth.accounts.map(account => {
+    const ownerIds = claudeAccountOwners({ center: account.name, accounts: config.accounts })
+    return ownerIds.length ? { ...account, ownerIds } : account
+  })
+  const rank = account => (account.ownerIds?.includes(forPerson) ? 0 : account.ownerIds && account.name !== claudeAccountsAuth.defaultAccount ? 2 : 1)
+  accountRows.sort((a, b) => rank(a) - rank(b))
+  const personAccount = accountRows.find(account => account.ownerIds?.includes(forPerson))?.name || null
   const harnesses = {
     agy: {
       kind: 'agy',
@@ -257,8 +268,8 @@ export async function probeSpawnAvailability({ cwd = null, env = process.env, no
       authenticated: claudeAuth,
       // The declared accounts a launch can select. The login above is the one
       // a launch uses when it selects none.
-      accounts: claudeAccountsAuth.accounts,
-      ...(claudeAccountsAuth.defaultAccount ? { defaultAccount: claudeAccountsAuth.defaultAccount } : {}),
+      accounts: accountRows,
+      ...(personAccount || claudeAccountsAuth.defaultAccount ? { defaultAccount: personAccount || claudeAccountsAuth.defaultAccount } : {}),
       ...(claudeAccountsAuth.error ? { accountsError: claudeAccountsAuth.error } : {}),
       available: !!(claudePath && claudeAuth.ok),
       models: modelRows('claude', config),
@@ -299,13 +310,22 @@ export async function probeSpawnAvailability({ cwd = null, env = process.env, no
     // mint bills to that account rather than the Keychain login in place.
     const defaultClaudeUsage = of('claude', harnesses.claude.defaultAccount)
     if (defaultClaudeUsage) harnesses.claude.usage = defaultClaudeUsage
+    // A mint that names no account gets one per model, so each model shows its own.
+    if (harnesses.claude.defaultAccount) {
+      harnesses.claude.models = harnesses.claude.models.map(model => {
+        const choice = personAccount ? { center: personAccount } : chooseClaudeAccount({ accounts: config.accounts, agentConfigDir: config.agentConfigDir, model, seats, fresh: true })
+        const { center } = choice
+        const reading = claudeUsageForModel(of('claude', center), model)
+        return { ...model, account: center, ...(choice.waits ? { waits: claudeWaitWarning(choice) } : {}), ...(reading ? { usage: reading } : {}) }
+      })
+    }
     harnesses.claude.accounts = harnesses.claude.accounts.map(account => (of('claude', account.name) ? { ...account, usage: of('claude', account.name) } : account))
   }
   return {
     schema: 1,
     machine: os.hostname().split('.')[0],
     generated_at: now.toISOString(),
-    default: config.defaultAlias ? { alias: config.defaultAlias } : (config.modelCatalog?.default ? { alias: config.modelCatalog.default } : null),
+    default: personAccount && personDefaultModel({ config, forPerson }) ? { alias: personDefaultModel({ config, forPerson }) } : config.defaultAlias ? { alias: config.defaultAlias } : (config.modelCatalog?.default ? { alias: config.modelCatalog.default } : null),
     context: {
       cwd: contextCwd,
     },
