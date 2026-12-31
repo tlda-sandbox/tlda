@@ -92,7 +92,6 @@ import {
   type ConversationalDetailItem,
 } from './ConversationalChatChrome'
 // @ts-ignore — vanilla JS module
-import { CallHearsYou } from '../livekit/CallHearsYou'
 import { getAgents, getHumanId, getHumanName, getDeviceId, getLastViewingContext, isDeviceReady, updateEventById, sendViewingContext, setViewingEnrichFn, setFleetEventsLiveTailPinned, clearFleetEventsLiveTailPinned, oldestBufferedEventCursor, requestEarlierBufferedChatHistory, chatTailWindowHandler, emptyChatOnlyState, recordBrowserActivityRendered, fleetDurable, fleetEphemeral, sendKey, getLastEventId, convertChatEvent, noteRenameFilterRewrite } from '../fleet/fleet-data.mjs'
 import { openOutlineLink } from '../outlineLink'
 import { outlineLinkTarget } from '../../shared/outline-link.mjs'
@@ -166,7 +165,7 @@ import {
   sendZoneNames,
   type FleetFilterDropRole,
 } from './fleet-filter-drop-preview'
-import { agentDisplayLabel, agentExactName, consumePendingVoiceClaim, createFleetShape, isFleetShapeForOwnerKey, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
+import { agentDisplayLabel, agentExactName, consumePendingVoiceClaim, createFleetShape, searchResultHomeMessage, isFleetShapeForOwnerKey, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
 import { useAgentDirectoryFamilies, useAgentDirectoryOrder, usePillDrag, type FleetPillDropData } from './FleetAgentsShape'
 import { useHeldOrder } from './held-order'
 
@@ -3138,7 +3137,7 @@ function SemanticChatOperationView({
       w: rec.props.w,
       h: rec.props.h,
       filter,
-    })
+    }, searchResultHomeMessage(result))
     if (newId) editor.bringToFront([newId as TLShapeId])
   }, [editor, hostShapeId, renderCtx])
 
@@ -9043,7 +9042,6 @@ function FleetChatInner({
             visibility: filterOpen ? 'hidden' : 'visible',
           }}
         >
-          <CallHearsYou inputRef={inputRef} />
           {/* Terminal hover pane — floats below the input area when the terminal icon is hovered or pinned */}
           {(termHoverVisible || termHoverPinned) && activeTerminalHoverId && (
             <TerminalHoverPane

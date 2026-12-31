@@ -757,12 +757,42 @@ export async function adjacentVersion(name, hash, dir) {
 }
 
 /**
- * Every build, small enough to send whole: 40 characters and a time for each,
- * newest first, in the order the history list has them. `times` holds seconds,
- * each as the difference from the one before it.
+ * The revisions of the source from before the project's first build, newest
+ * first: what its authors committed before it was in tlda. Only those that have
+ * one of its documents, under today's name or a former one. The app's own
+ * commits are not versions anybody made.
+ */
+async function revisionsBefore(name, firstBuild) {
+  if (!hasSourceHistory(name)) return []
+  const targets = ((await readProject(name))?.targets ?? []).filter(target => target?.mainFile)
+  const git = await (await sourceLifecycleStore(name)).gitRepository(), head = await git.head(name)
+  if (!head || !targets.length) return []
+  const { stdout } = await execFileAsync('git', ['--git-dir', git.gitDir, 'log', '--format=%H %at %s', head], { timeout: 15000, maxBuffer: 50 * 1024 * 1024 })
+  const revisions = stdout.split('\n').filter(Boolean).map(line => {
+    const [hash, seconds, ...subject] = line.split(' ')
+    return { hash, timestamp: Number(seconds) * 1000, message: subject.join(' ') }
+  }).filter(({ timestamp, message }) => timestamp < firstBuild && !/^tlda /.test(message))
+  if (!revisions.length) return []
+  const mainFiles = [...new Set(targets.map(target => target.mainFile))]
+  const paths = [...new Set([...mainFiles, ...await formerRootNames(name, mainFiles)])].filter(path => !path.includes('\n'))
+  const types = (await gitBatch(git.gitDir, ['cat-file', '--batch-check=%(objecttype)'], revisions.flatMap(({ hash }) => paths.map(path => `${hash}:${path}\n`)).join(''))).split('\n')
+  return revisions.filter((_, i) => paths.some((_, j) => types[i * paths.length + j] === 'blob'))
+}
+
+/**
+ * Every version, small enough to send whole: 40 characters and a time for each,
+ * newest first, in the order the history list has them. The builds, and then
+ * what there was before the first. `times` holds seconds, each as the
+ * difference from the one before it.
  */
 export async function versionIndex(name) {
-  const versions = await listRenderableVersions(name)
+  const builds = await listRenderableVersions(name)
+  // A history that can't be read takes nothing away from the builds.
+  const earlier = !builds.length ? [] : await revisionsBefore(name, Math.min(...builds.map(build => build.timestamp))).catch(error => {
+    console.warn(`[history] What ${name} was before its first build could not be read: ${error.message}`)
+    return []
+  })
+  const versions = [...builds, ...earlier]
   let last = 0
   const times = versions.map(({ timestamp }) => { const seconds = timestamp / 1000, step = seconds - last; last = seconds; return step })
   // Tabs opened before 28 December 2026 expect `names` here, and break without

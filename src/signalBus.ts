@@ -14,11 +14,17 @@ export interface SignalDef<T> {
   initBehavior?: 'discard' | 'fire-if-recent'
   /** For 'fire-if-recent': max age in ms to still fire during init. Default 10000. */
   recentMs?: number
+  /**
+   * Order each viewer's signals by themselves: they are sent one by one and can
+   * overtake each other, but one person's clock says nothing about another's.
+   */
+  bySender?: boolean
 }
 
 interface HandlerState<T> {
   def: SignalDef<T>
   lastTimestamp: number
+  lastBySender: Map<unknown, number>
   callbacks: Set<(signal: T) => void>
 }
 
@@ -29,6 +35,7 @@ export class SignalBus {
     const state: HandlerState<T> = {
       def,
       lastTimestamp: 0,
+      lastBySender: new Map(),
       callbacks: new Set(),
     }
     this.handlers.set(def.key, state)
@@ -50,9 +57,12 @@ export class SignalBus {
     if (!state) return
     const signal = data as { timestamp: number }
     if (!signal?.timestamp) return
-    if (signal.timestamp <= state.lastTimestamp) return
+    const sender = state.def.bySender ? data.viewerId : undefined
+    const last = state.def.bySender ? state.lastBySender.get(sender) ?? 0 : state.lastTimestamp
+    if (signal.timestamp <= last) return
     if (state.def.accept && !state.def.accept(signal)) return
-    state.lastTimestamp = signal.timestamp
+    if (state.def.bySender) state.lastBySender.set(sender, signal.timestamp)
+    else state.lastTimestamp = signal.timestamp
     for (const cb of state.callbacks) cb(signal)
   }
 

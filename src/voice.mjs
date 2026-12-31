@@ -533,8 +533,6 @@ const _recordingListeners = new Set()
 function emitRecordingChange() { for (const cb of _recordingListeners) { try { cb(_recording) } catch {} } }
 export function onRecordingChange(cb) { _recordingListeners.add(cb); return () => { _recordingListeners.delete(cb) } }
 const _targetListeners = new Set()
-/** Whether what is dictated goes into this text field. */
-export function isVoiceTextarea(textarea) { return !!textarea && _activeTextarea === textarea }
 function emitVoiceTargetChange() {
   ensureCollaboratorTranscriptCapture()
   for (const cb of _targetListeners) {
@@ -1852,7 +1850,7 @@ function showHud(text, stateColor) {
   hud.style.color = activeAgentColor() || stateColor || 'rgba(255,255,255,0.7)'
   paintMicLevel()
   requestAnimationFrame(() => { hud.style.opacity = '1' })
-  // Composer mode rendering the HUD (fallback, radio, a call, idle): sync
+  // Composer mode rendering the HUD (fallback, radio, idle): sync
   // React so composer chrome clears. Skipped in hud mode — nothing new runs.
   if (normalizeVoiceIndicatorMode(getPref('voice-indicator-mode')) === VOICE_INDICATOR_COMPOSER) renderVoiceIndicator()
 }

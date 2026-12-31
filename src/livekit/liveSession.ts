@@ -15,15 +15,18 @@
  */
 
 import { DATABASE_HTTP } from '../activeConfig'
+import { setVideoPlace } from './callVideoPlace.ts'
 
 export type LiveStatus = 'idle' | 'connecting' | 'connected' | 'error'
 
 export interface LiveSessionState {
   /** null = not yet probed; false = server has no LiveKit creds (503). */
   configured: boolean | null
-  /** User wants to be in the call. */
+  /** User wants to be in the call: Voice or Video is on. */
   intent: boolean
-  /** User wants their mic muted. */
+  /** Voice is on in the contents. Muted on the Video panel, it still is. */
+  voiceIntent: boolean
+  /** User wants their mic silent: muted, or Voice is off. */
   muteIntent: boolean
   /** User wants their camera enabled. */
   cameraIntent: boolean
@@ -45,7 +48,7 @@ const CALL_KEY = 'tlda:call'
  */
 export const REJOIN_WITHIN_MS = 2 * 60_000
 
-type SavedCall = { muted: boolean, camera: boolean, connectedAt: number }
+type SavedCall = { voice: boolean, muted: boolean, camera: boolean, connectedAt: number }
 
 function savedCall(): SavedCall | null {
   try {
@@ -65,7 +68,7 @@ export function mayRejoinCall(): boolean {
 /** The controller calls this while connected, and as the page goes away. */
 export function rememberCall() {
   try {
-    sessionStorage.setItem(CALL_KEY, JSON.stringify({ muted: state.muteIntent, camera: state.cameraIntent, connectedAt: Date.now() }))
+    sessionStorage.setItem(CALL_KEY, JSON.stringify({ voice: state.voiceIntent, muted: state.muteIntent, camera: state.cameraIntent, connectedAt: Date.now() }))
   } catch { /* without storage a reload leaves the call, as it always did */ }
 }
 
@@ -74,10 +77,12 @@ function forgetCall() {
 }
 
 const rejoining = mayRejoinCall() ? savedCall() : null
+if (!rejoining) setVideoPlace({ closed: false })
 
 let state: LiveSessionState = {
   configured: null,
   intent: !!rejoining,
+  voiceIntent: !!rejoining?.voice,
   muteIntent: !!rejoining?.muted,
   cameraIntent: !!rejoining?.camera,
   status: rejoining ? 'connecting' : 'idle',
@@ -111,20 +116,39 @@ export function subscribeLiveSession(fn: () => void): () => void {
 
 export function joinLiveSession() {
   if (state.configured === false) return
-  set({ intent: true, muteIntent: false, error: null })
+  set({ intent: true, voiceIntent: true, muteIntent: false, error: null })
 }
 
 export function leaveLiveSession() {
   forgetCall()
-  set({ intent: false })
+  setVideoPlace({ closed: false })
+  set({ intent: false, voiceIntent: false, muteIntent: false, cameraIntent: false })
 }
 
+/** Voice in the contents. With Voice and Video both off, you have left. */
+export function toggleVoice() {
+  if (!state.intent) joinLiveSession()
+  else if (!state.voiceIntent) set({ voiceIntent: true, muteIntent: false })
+  else if (state.cameraIntent) set({ voiceIntent: false, muteIntent: true })
+  else leaveLiveSession()
+}
+
+/** Mute on the Video panel, which stays in the call. */
 export function toggleMute() {
-  set({ muteIntent: !state.muteIntent })
+  set(state.muteIntent ? { voiceIntent: true, muteIntent: false } : { muteIntent: true })
 }
 
+/** Video in the contents. Joining with it turns Voice on too. */
 export function toggleCamera() {
-  set({ cameraIntent: !state.cameraIntent })
+  if (state.cameraIntent) {
+    if (state.voiceIntent) set({ cameraIntent: false })
+    else leaveLiveSession()
+    return
+  }
+  // This is also how to get back a video panel that was closed.
+  setVideoPlace({ closed: false })
+  if (!state.intent) joinLiveSession()
+  if (state.intent) set({ cameraIntent: true })
 }
 
 // --- Runtime (controller → store) ---

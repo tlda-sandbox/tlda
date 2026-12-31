@@ -423,7 +423,8 @@ export function LiveRoomAudio() {
 
   const attachTrack = useCallback((track: RemoteTrack, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
     const key = `${participant.identity}:${publication.trackSid || track.sid || track.kind}`
-    detachTrack(track, key)
+    // A picture already showing stays as it is.
+    if (!isRemoteVideo(track)) detachTrack(track, key)
 
     if (isRemoteAudio(track)) {
       const el = track.attach()
@@ -636,7 +637,7 @@ export function LiveRoomAudio() {
         setCallMics(new Map([room.localParticipant, ...room.remoteParticipants.values()].map(participant => {
           const mic = participant.getTrackPublication(Track.Source.Microphone)
           const muted = !mic || mic.isMuted
-          return [participant.identity, { muted, speaking: !muted && participant.isSpeaking }]
+          return [participant.identity, { name: participant.name || participant.identity, local: participant.isLocal, muted, speaking: !muted && participant.isSpeaking }]
         })))
       }
       for (const event of [
@@ -807,7 +808,7 @@ export function LiveRoomAudio() {
     return () => { turn++; unsubscribe(); navigator.mediaDevices?.removeEventListener?.('devicechange', plugged) }
   }, [status, cameraOn, pointCamera, reportCameraInUse, setLocalVideoTile])
 
-  // Camera intent mirrors the mic control: the call button owns the intent, this
+  // Camera intent mirrors the mic control: the contents owns the intent, this
   // controller owns the LiveKit local publication and self-view tile.
   useEffect(() => {
     if (status !== 'connected') return
@@ -838,10 +839,28 @@ export function LiveRoomAudio() {
     return () => { cancelled = true }
   }, [session.cameraIntent, status, cameraOn, removeLocalVideoTile, reportCameraInUse, setLocalVideoTile, pointCamera])
 
-  // Publish runtime back to the store, which drives the call button.
+  // Publish runtime back to the store, which drives the contents' Voice and
+  // Video. Nothing else on the page says that there is a call but its panel.
   useEffect(() => {
     setLiveRuntime({ status, micOn, cameraOn, error })
   }, [status, micOn, cameraOn, error])
+
+  // What echo cancelling the call's microphone really got, whenever that changes.
+  // At a level the log keeps: an echo is only ever reported afterwards.
+  useEffect(() => {
+    let was = ''
+    const note = () => {
+      const mic = playbackSuppressionObservation().consumers.livekit
+      if (!mic) return
+      const { reportedEchoCancellation: echoCancellation, capabilities, requested, applied, status } = mic
+      const now = { echoCancellation: echoCancellation ?? null, capabilities, requested, applied, status }
+      if (JSON.stringify(now) === was) return
+      log.warn('livekit', was ? 'the call’s microphone changed' : 'the call’s microphone started', now)
+      was = JSON.stringify(now)
+    }
+    note()
+    return subscribeMicAudioPolicy(note)
+  }, [])
 
   useEffect(() => {
     return () => { void disconnect() }
@@ -892,7 +911,7 @@ export function LiveRoomAudio() {
     }
   }, [cameraOn, session.cameraIntent])
 
-  // Headless: the controls set intents, mic status lives in the speech HUD, and
-  // `CallVideo` draws the video tiles.
+  // Headless: the contents' controls set intents, and the Video panel draws the
+  // pictures.
   return null
 }

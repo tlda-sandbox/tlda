@@ -1,0 +1,119 @@
+.call-pictures,
+.call-pictures-none {
+  position: relative;
+  height: 100%;
+  background: rgb(12, 18, 28);
+  color: #fff;
+  font: 11px/1.2 system-ui, sans-serif;
+}
+.call-pictures-none { display: flex; align-items: center; justify-content: center; padding: 0 24px; text-align: center; color: rgba(255, 255, 255, 0.7); }
+.call-pictures-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 1px;
+  height: 100%;
+}
+.call-pictures-grid[data-count="1"] { grid-template-columns: minmax(0, 1fr); }
+.call-picture { position: relative; min-width: 0; min-height: 0; background: rgb(28, 36, 50); }
+.call-picture-video { height: 100%; }
+.call-picture video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.call-picture video.is-mirror { transform: scaleX(-1); }
+/* Drawn over the picture, so it takes no room as it comes and goes. */
+.call-picture.is-speaking::after { content: ""; position: absolute; inset: 0; border: 2px solid #5fae92; pointer-events: none; }
+
+/* Each has its own dark behind it, whatever the picture is. */
+.call-picture-name {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  box-sizing: border-box;
+  max-width: calc(100% - 10px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(12, 18, 28, 0.6);
+}
+.call-picture-you { display: flex; padding: 0; overflow: visible; z-index: 1; pointer-events: all; }
+.call-picture-you--alone, .call-picture-muted--alone { left: auto; right: 24px; }
+/* Your own controls show while you point at the video, or for a while after a
+   tap (src/tapShowsControls.ts), and while they are being used. Until then, only
+   that you are muted does, in the same place. */
+.call-picture-you, .call-picture-muted { transition: opacity 0.15s; }
+.call-picture-you { opacity: 0; }
+.call-picture-muted .call-muted-mark { margin-left: 0; }
+:is(.fleet-video-shape[data-tapped], .call-pictures:has([aria-expanded="true"], .call-picture-you :focus-visible)) .call-picture-you { opacity: 1; }
+:is(.fleet-video-shape[data-tapped], .call-pictures:has([aria-expanded="true"], .call-picture-you :focus-visible)) .call-picture-muted { opacity: 0; }
+/* A finger's press leaves the pointer behind it on what it pressed. */
+@media (hover: hover) {
+  .fleet-video-shape:hover .call-picture-you { opacity: 1; }
+  .fleet-video-shape:hover .call-picture-muted { opacity: 0; }
+}
+.call-picture-you > button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  gap: 3px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.call-picture-you > button:hover { background: rgba(12, 18, 28, 0.9); }
+.call-picture-you > button svg { width: 14px; height: 14px; }
+.call-picture-you > button svg[viewBox="0 0 10 10"] { width: 9px; height: 9px; }
+/* Room for a finger around the small controls, and none shared by two. */
+@media (pointer: coarse) {
+  .call-picture-you > button { padding: 0 8px; }
+  .call-picture-you > button::after { content: ""; position: absolute; inset: -12px 0 -6px; }
+}
+.call-pictures-problem { position: absolute; top: 5px; left: 5px; right: 24px; margin: 0; padding: 5px 8px; border-radius: 4px; line-height: 1.35; background: rgba(12, 18, 28, 0.82); }
+
+.call-menu {
+  position: fixed;
+  z-index: var(--tlda-z-popover);
+  box-sizing: border-box;
+  width: 230px;
+  max-height: min(420px, calc(100dvh - 80px));
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 4px;
+  font: 12px/1.3 system-ui, sans-serif;
+  color: #222;
+  background: var(--tlda-canvas-background, #fff);
+  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent), 0 4px 14px rgb(0 0 0 / 10%);
+}
+html[data-theme="dark"] .call-menu { color: #e6e6e6; }
+.call-menu > button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  height: auto;
+  min-height: 28px;
+  box-sizing: border-box;
+  align-items: center;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.call-menu > button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+.call-menu > button[role="menuitemradio"] { position: relative; justify-content: flex-start; padding-left: 24px; }
+.call-menu > button[role="menuitemradio"][aria-checked="true"]::before { content: "✓"; position: absolute; left: 8px; }
+.call-menu h2 { margin: 8px 8px 2px; font: inherit; opacity: 0.6; }
+.call-menu hr { margin: 4px 0; border: 0; border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+.call-menu p { margin: 6px 8px; opacity: 0.7; }
+@media (pointer: coarse) { .call-menu > button { min-height: 40px; } }
+.call-muted-mark { display: inline-block; vertical-align: -2px; margin-left: 3px; opacity: 0.7; }
+.call-muted-mark svg { display: block; width: 12px; height: 12px; }

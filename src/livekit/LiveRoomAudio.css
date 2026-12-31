@@ -217,3 +217,15 @@ html[data-theme="dark"] .live-room-audio--error {
 html[data-theme="dark"] .live-room-audio--error .live-room-audio__dot {
   background: rgba(248, 113, 113, 0.8);
 }
+
+/* In the page, or they may not play, and out of sight. */
+.call-pictures-waiting {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}

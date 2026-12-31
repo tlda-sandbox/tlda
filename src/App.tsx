@@ -9,13 +9,11 @@ import { clearDocumentStores } from './stores'
 import { initToken, fetchAuthLevel, canPublishRecording, isPresentPermissionKnown, subscribeCanPresent } from './authToken'
 import { listenToProjectEvents } from './projectEvents'
 import { LiveRoomController } from './livekit/LiveRoomController'
-import { CallButton } from './livekit/CallButton'
-import { CallVideo } from './livekit/CallVideo'
 import { setCallPlace } from './livekit/callConnection'
 import { getLiveSession } from './livekit/liveSession'
 import { attachAppRecordingEditor, isAppRecordingOn, recordsByDefault, setAppRecording } from './recording/recorder'
 import { openPendingRoutedDocument, setPendingRoutedDocument } from './routedProjectDocument'
-import { isClassroomSurface, shouldSuppressFleetGuide } from './classroom/classroomSurface'
+import { isClassroomSurface } from './classroom/classroomSurface'
 import { WorkshopEffectsContext } from './workshopEffects'
 import { buildFailureReason, emptyDocumentNotice } from './documentBuildNotice'
 import ClearCacheButton from './ClearCacheButton'
@@ -73,7 +71,9 @@ import {
   resolveMessageDeepLink,
   type MessageDeepLinkState,
 } from './fleet/StandaloneChatPanel'
+import { DocumentPanel, PhoneOverlay } from './DocumentPanel'
 import { PrefsTab } from './panels/PrefsTab'
+import { JoinVoiceVideoToggle } from './panels/TocTab'
 import { WorkspaceIdentitySettings } from './workspace/WorkspaceIdentitySettings'
 import { getPref, setPref, subscribePref } from './preferences'
 import {
@@ -1240,6 +1240,9 @@ export function ProjectAgentCell({
   )
 }
 
+/** Whether Settings' search finds one of the front page's own rows. */
+const found = (query: string, words: string) => query.trim().toLowerCase().split(/\s+/).every(term => words.includes(term))
+
 function DocumentPicker({
   isDark,
   manifest,
@@ -1304,32 +1307,9 @@ function DocumentPicker({
       vv?.removeEventListener('resize', update)
     }
   }, [conversationalTrial])
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsQuery, setSettingsQuery] = useState('')
-  const settingsDrawerRef = useRef<HTMLDivElement>(null)
-  const settingsButtonRef = useRef<HTMLButtonElement>(null)
   // Whether the page itself is zoomed: see src/index-viewport-scale.ts.
   useEffect(() => watchViewportScale(window.visualViewport, (msg, reading) => log.metric('index-viewport', msg, reading)), [])
   useEffect(() => pickerRootRef.current ? guardDoubleTapZoom(pickerRootRef.current) : undefined, [])
-  useEffect(() => {
-    if (!settingsOpen) return
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null
-      if (!target) return
-      if (settingsDrawerRef.current?.contains(target)) return
-      if (settingsButtonRef.current?.contains(target)) return
-      setSettingsOpen(false)
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSettingsOpen(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true)
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  }, [settingsOpen])
   const [archived, setArchived] = useState<ArchivedProject[]>([])
   const [restoredKeys, setRestoredKeys] = useState<Set<string>>(new Set())
   const [restoredProjects, setRestoredProjects] = useState<Record<string, DocConfig>>({})
@@ -2148,7 +2128,6 @@ function DocumentPicker({
               changelog={changelog}
               timeRange={timeRange}
               timeScale="log-age"
-              showPageLabels={false}
               className="project-index-spacetime"
               onSelect={(commit, page) => openHistoryPoint(key, commit, page)}
             />
@@ -2483,80 +2462,45 @@ function DocumentPicker({
       className={`PickerScreen${isDark ? ' tl-theme__dark' : ''}${conversationalActive ? ' PickerScreen--conversational' : ''}`}
       style={pickerStyle}
     >
-      <button
-        ref={settingsButtonRef}
-        type="button"
-        className={`index-settings-btn${settingsOpen ? ' is-open' : ''}`}
-        aria-label="Settings"
-        aria-expanded={settingsOpen}
-        title="Settings"
-        onClick={() => setSettingsOpen(open => !open)}
-      >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" aria-hidden="true">
-          <path d="M2.5 4.25H13.5M2.5 8H13.5M2.5 11.75H13.5" />
-          <circle cx="5.5" cy="4.25" r="1.4" fill="currentColor" stroke="none" />
-          <circle cx="10.5" cy="8" r="1.4" fill="currentColor" stroke="none" />
-          <circle cx="6.5" cy="11.75" r="1.4" fill="currentColor" stroke="none" />
-        </svg>
-      </button>
-      {settingsOpen && (
-        // The workspace's own settings panel, open: its surface, type and
-        // contrast come from the same `.doc-panel-open` rules, and PrefsTab's
-        // content (a `.doc-panel-content`) is at full strength only inside it.
-        <aside ref={settingsDrawerRef} className="doc-panel doc-panel-open index-settings-drawer" aria-label="Settings">
-          <div className="conv-settings-chat-section" role="region" aria-label="Index chat">
-            <div className="conv-settings-chat-row">
-              <span className="conv-settings-chat-label">Index chat</span>
-              <div className="conv-segmented" role="group" aria-label="Chat view">
-                <button
+      {/* The paper's own panel and button, with Settings and no document. */}
+      <DocumentPanel prefsTab={query => <PrefsTab
+        query={query}
+        identityContent={() => <WorkspaceIdentitySettings />}
+        showEmergencyDump={false}
+        first={<>
+          {found(query, 'voice video call camera') && <div className="toc-bottom-controls"><JoinVoiceVideoToggle /></div>}
+          {found(query, 'index chat view working conversational move to project') && <>
+          <div className="prefs-choice-row">
+            <span>Index chat</span>
+            <div className="prefs-segment-row" role="group" aria-label="Chat view">
+              {(['working', 'conversational'] as const).map(view => {
+                const active = conversationalActive === (view === 'conversational')
+                return <button
+                  key={view}
                   type="button"
-                  className={!conversationalActive ? 'is-active' : ''}
-                  aria-pressed={!conversationalActive}
-                  onClick={() => switchIndexChatPresentation('working')}
+                  className={`prefs-segment${active ? ' active' : ''}`}
+                  aria-pressed={active}
+                  onClick={() => switchIndexChatPresentation(view)}
                 >
-                  Working
+                  {view === 'working' ? 'Working' : 'Conversational'}
                 </button>
-                <button
-                  type="button"
-                  className={conversationalActive ? 'is-active' : ''}
-                  aria-pressed={conversationalActive}
-                  onClick={() => switchIndexChatPresentation('conversational')}
-                >
-                  Conversational
-                </button>
-              </div>
+              })}
             </div>
-            {conversationalActive && (
-              <div className="conv-settings-chat-actions">
-                <button
-                  type="button"
-                  className="conv-settings-action-btn"
-                  onClick={() => {
-                    setSettingsOpen(false)
-                    window.dispatchEvent(new CustomEvent('tlda:conv-open-move'))
-                  }}
-                >
-                  Move to project…
-                </button>
-              </div>
-            )}
           </div>
-          <div className="search-input-wrap">
-            <input
-              type="search"
-              className="search-input"
-              placeholder="Search settings..."
-              value={settingsQuery}
-              onChange={e => setSettingsQuery(e.target.value)}
-            />
-          </div>
-          <PrefsTab
-            query={settingsQuery}
-            identityContent={() => <WorkspaceIdentitySettings />}
-            showEmergencyDump={false}
-          />
-        </aside>
-      )}
+          {conversationalActive && <button
+            type="button"
+            className="prefs-inline-btn"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('toc-toggle', { detail: { open: false } }))
+              window.dispatchEvent(new CustomEvent('tlda:conv-open-move'))
+            }}
+          >
+            Move to project…
+          </button>}
+          </>}
+        </>}
+      />} />
+      <PhoneOverlay opens="Settings" />
       {conversationalActive ? (
         <>
           <section
@@ -2660,8 +2604,6 @@ function App() {
       <HistoryClockBar />
       {/* Beside the page and not in it, so a call outlives the project it began in. */}
       <LiveRoomController />
-      {!shouldSuppressFleetGuide() && <CallButton />}
-      <CallVideo />
     </ClassroomInstructorHandoff>
   )
 }

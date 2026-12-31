@@ -18,13 +18,14 @@ import {
 } from 'tldraw'
 import { useToasts } from './shapeToasts'
 import * as autocompleteCore from '@algolia/autocomplete-core'
-import { createFleetShape, agentDisplayLabel, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
+import { createFleetShape, searchResultHomeMessage, agentDisplayLabel, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
 import { FleetPanelButtonGroup } from './FleetPanelChrome'
 import { fleetSearchProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 import { useState, useCallback, useRef, useMemo, useEffect, useContext, memo } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { getFleetSearchContinuation, searchFleet, useFleetChatAgents, useFleetProjects, useFleetTasks, type FleetSearchFilters } from '../fleet-data-adapter'
-import { fleetSearchResultTargetAgentLabel } from '../../shared/filter-semantics.mjs'
+import { getHumanId } from '../fleet/fleet-data.mjs'
+import { fleetSearchResultAgentChatFilter, fleetSearchResultTargetAgentLabel } from '../../shared/filter-semantics.mjs'
 import katex from 'katex'
 import { getActiveMacros } from '../katexMacros'
 import MarkdownIt from 'markdown-it'
@@ -623,11 +624,15 @@ function FleetSearchInner({ shape, expandedRows }: { shape: any; expandedRows: S
     if (!agent) return
     const rec = editor.getShape(shape.id) as any
     if (!rec) return
+    const between = [result.from, result.to, ...(result.recipients || [])].filter(Boolean)
+    const betweenAgents = between.length > 1 && !between.includes(getHumanId())
     const newId = await createFleetShape(editor, 'fleet-chat', rec.x, rec.y + CHAT_HEADER_H, {
       w: rec.props.w,
       h: rec.props.h - CHAT_HEADER_H,
       ...defaultAgentChatTarget(agent),
-    })
+      // What two agents said to each other is not in the reader's own chat with either.
+      ...(betweenAgents ? { filter: fleetSearchResultAgentChatFilter(result, { agents }) } : {}),
+    }, searchResultHomeMessage(result))
     if (!newId) return
     editor.bringToFront([newId as any])
     setChatShapeId(newId)

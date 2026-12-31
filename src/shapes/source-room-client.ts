@@ -11,6 +11,40 @@ import { onBackendRecovered } from '../tailscale/connectionRecovery'
 
 const FROM_ROOM = 'source-room'
 
+/** Counts an update the room sent, echoes of this editor's own included, as held by the server. */
+export function withDelivered(server: Y.Snapshot, update: Uint8Array): Y.Snapshot {
+  const { structs, ds } = Y.decodeUpdate(update)
+  for (const struct of structs) {
+    if (struct instanceof Y.Skip) continue
+    const { client, clock } = struct.id
+    server.sv.set(client, Math.max(server.sv.get(client) ?? 0, clock + struct.length))
+  }
+  return ds.clients.size ? Y.createSnapshot(Y.mergeDeleteSets([server.ds, ds]), server.sv) : server
+}
+
+/** What `ydoc` holds that the server does not, to keep in the browser; null when it has everything. */
+export function undeliveredEdits(ydoc: Y.Doc, server: Y.Snapshot): string | null {
+  if (Y.equalSnapshots(server, Y.snapshot(ydoc))) return null
+  return encode(Y.encodeStateAsUpdate(ydoc, Y.encodeStateVector(server.sv)))
+}
+
+/**
+ * Puts kept edits back into the room's text, where they were made, whatever else
+ * has changed since. Edits that arrived after all change nothing. False when
+ * nothing was put back, or the room no longer has the text they were made in.
+ */
+export function restoreUndelivered(ydoc: Y.Doc, undelivered: string): boolean {
+  const update = decode(undelivered)
+  const trial = new Y.Doc()
+  Y.applyUpdate(trial, Y.encodeStateAsUpdate(ydoc))
+  const before = trial.getText('source').toString()
+  Y.applyUpdate(trial, update)
+  const fits = !trial.store.pendingStructs && !trial.store.pendingDs && trial.getText('source').toString() !== before
+  trial.destroy()
+  if (fits) Y.applyUpdate(ydoc, update, 'recovery-draft')
+  return fits
+}
+
 const encode = (update: Uint8Array) => {
   let binary = ''
   for (const byte of update) binary += String.fromCharCode(byte)
@@ -22,6 +56,9 @@ export interface SourceRoomClient {
   ytext: Y.Text
   /** Resolves with the accepted revision once the room's text is here. */
   ready: Promise<string | null>
+  /** The edits the server has not received; see `undeliveredEdits`. */
+  undelivered: () => string | null
+  restore: (undelivered: string) => boolean
   /** Asks the room to send its text for a build. */
   flush: () => void
   /** Leaves the room once everything typed has been handed to it. */
@@ -37,6 +74,7 @@ export function joinSourceRoom({ url, editedBy, onStatus, onRemote }: {
 }): SourceRoomClient {
   const ydoc = new Y.Doc()
   const ytext = ydoc.getText('source')
+  let server = Y.createSnapshot(Y.createDeleteSet(), new Map())
   let synced = false
   let opened = false
   let closing = false
@@ -87,6 +125,7 @@ export function joinSourceRoom({ url, editedBy, onStatus, onRemote }: {
           else { rejectReady(new Error(text)); end() }
         } else if (message?.type === 'sync' || message?.type === 'update') {
           const update = decode(message.update)
+          server = withDelivered(server, update)
           onRemote(() => Y.applyUpdate(ydoc, update, FROM_ROOM))
           if (message.type === 'update') return
           synced = true
@@ -115,6 +154,8 @@ export function joinSourceRoom({ url, editedBy, onStatus, onRemote }: {
   return {
     ytext,
     ready,
+    undelivered: () => undeliveredEdits(ydoc, server),
+    restore: undelivered => restoreUndelivered(ydoc, undelivered),
     flush,
     close() {
       closing = true
