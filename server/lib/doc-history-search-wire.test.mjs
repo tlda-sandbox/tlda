@@ -81,7 +81,7 @@ function request(ws, id, type, payload) {
 // A server with the project, its shadow history, and (when `index`) that
 // history in the document index. Everything lives in one temp directory
 // outside the checkout, its config included.
-async function withServer({ index, projectAgent = false, competition = false, staleDiskFile = false }, fn) {
+async function withServer({ archived = false, index, projectAgent = false, competition = false, staleDiskFile = false }, fn) {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-doc-history-wire-'))
   const configDir = join(dir, 'config')
   mkdirSync(configDir)
@@ -92,7 +92,7 @@ async function withServer({ index, projectAgent = false, competition = false, st
   const projectDir = join(dir, 'projects', PROJECT)
   mkdirSync(join(projectDir, '.source-lifecycle'), { recursive: true })
   mkdirSync(join(projectDir, 'source', 'decks'), { recursive: true })
-  writeFileSync(join(projectDir, 'project.json'), JSON.stringify({ name: PROJECT, title: PROJECT, format: 'quarto', mainFile: DECK, createdAt: '2026-11-10T16:00:00.000Z' }))
+  writeFileSync(join(projectDir, 'project.json'), JSON.stringify({ name: PROJECT, title: PROJECT, format: 'quarto', mainFile: DECK, createdAt: '2026-11-10T16:00:00.000Z', ...(archived && { archived }) }))
   writeFileSync(join(projectDir, 'source', DECK), DECK_V2)
   // A file left in the live source tree that no build committed: on testing
   // (2026-11-29) such files are served from the disk fallback with no source
@@ -175,10 +175,10 @@ async function withServer({ index, projectAgent = false, competition = false, st
 }
 
 let seq = 0
-async function search(ws, text) {
+async function search(ws, text, fields = {}) {
   const parsed = parseSearchQuery(text, { autoConjoin: true })
   const result = await request(ws, `q${++seq}`, 'fleet-search', {
-    me: 'fleet:skip', limit: 50, ...buildFleetSearchFilters(parsed.filters), query: parsed.query,
+    me: 'fleet:skip', limit: 50, ...buildFleetSearchFilters(parsed.filters), query: parsed.query, ...fields,
   })
   return result.results
 }
@@ -213,6 +213,15 @@ test('`type:document` answers NOW and REMOVED places, each with its pinned versi
       assert.match(row.label, /NOW/)
     }
     assert.ok(rows.every(row => row.type === 'document_content'))
+  })
+})
+
+test('an archived project is found by a search that asks for archived ones, as agents\' searches do', { timeout: 180_000 }, async () => {
+  await withServer({ index: true, archived: true }, async ws => {
+    const places = rows => rows.filter(row => row.type === 'document_content')
+    assert.deepEqual(places(await search(ws, 'potential outcome distributions')), [])
+    const found = places(await search(ws, 'potential outcome distributions', { includeArchived: true }))
+    assert.ok(found.length && found.every(row => row.project === PROJECT && row.archived === true), JSON.stringify(found))
   })
 })
 

@@ -60,6 +60,7 @@ import { createRestart } from '../daemon/restart-core.mjs'
 import { readAppSurface } from '../daemon/app-surface.mjs'
 import { WebSocket } from 'ws'
 import { createDroppedDocumentsNoticeGate } from '../daemon/dropped-documents-notice.mjs'
+import { trashProjectFolder } from '../daemon/trash-project-folder.mjs'
 import { courseItemLinkRefusal } from '../shared/course-book-spec.mjs'
 import { createDaemonBrokerTransport } from '../daemon/broker-transport.mjs'
 import { createTransportProgress } from '../daemon/transport-progress.mjs'
@@ -3066,6 +3067,8 @@ machineRpc.register({
   'project-book-edit': ({ itemProject, completedBook, projectMetadata }) =>
     sourceSync.runInteractive([itemProject], () =>
       editCompletedBookItem({ project: itemProject, completedBook, projectMetadata, sourceSync, linkSource: rpcLinkProjectSource })),
+  'project-source-trash': ({ project, createdAt }) => sourceSync.runInteractive([project], () =>
+    trashProjectFolder({ project, createdAt, sourceSync, unlinkSource: rpcUnlinkProjectSource })),
   'project-source-rename-directory': ({ outer: _, ...params }) => rpcRenameProjectDirectory(params),
   // Its own operation, so that a daemon without it cannot rename the checkout
   // itself instead of the directory it sits in.
