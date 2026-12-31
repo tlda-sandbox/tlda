@@ -444,6 +444,7 @@ publishing machine.
 ```json
 {
   "tools": "/path/to/private/checks",
+  "course": "/path/to/course",
   "policy": "/path/to/private/reviewed-workflow",
   "headers": "/path/to/private/header-cleaner.py"
 }
@@ -457,6 +458,12 @@ course's TeX and JavaScript macros. Keep these files outside the site.
 For a private rehearsal, `CLASS_PUBLISH_CONFIG` selects an alternate settings
 file.
 
+For a checked course the publisher runs `python3 -B bin/check-deck-pages.py`
+from the course directory with the final `static/book` directory as its
+argument. The check compares the deck sources with the student pages after
+cleaning. A missing script or nonzero exit stops publication. A whole-book
+run uses the checker and deck sources from the selected course commit.
+
 For a private whole-book check, add a `rehearsal` object to that file.
 Set `course` and `issued` to the local repositories for the course and
 the issued site. Set `nodeDir` to the directory containing Node on the
@@ -464,6 +471,11 @@ compute node and `rRoot` to the course runtime with `lib/` for R packages
 and `native/` for their shared libraries. Set `appDir` to a built app
 revision on the same node. Its book renderer provides and verifies the
 notebook runtime. Use absolute paths.
+
+When preparing a different destination, set `rehearsal.destinationConfig`
+to its publication configuration directory. The publisher applies that
+destination's app settings and asset paths to the issued shell and keeps
+the landing page and its app link within the site.
 
 ```sh
 node bin/class-check-book.mjs <course-commit> --plan
@@ -486,6 +498,14 @@ after its companion files, reader and handout, where applicable, are
 complete. Changing the course revision, schedule, plan, renderer or
 configured runtime paths starts a fresh set. All publication checks still
 run on the whole assembled site.
+
+To replace the inventory in a private whole-book build, set
+`rehearsal.chapters` to the complete list of standalone chapter source
+paths, such as `chapters/appendix.qmd`. These readings join the generated
+schedule. Unscheduled pages and downloads stay only where linked. A link
+to a retired chapter or unreleased solution stops the build. Review the
+printed omissions and link check. The verified `pages.yml` stays beside
+the private `student/` directory, outside the student files.
 
 Use `class-publish <remote> --refresh <project> --stage-only` to review a
 served item without committing or pushing. The publisher checks the entire

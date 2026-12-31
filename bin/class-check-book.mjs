@@ -8,10 +8,13 @@ import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFi
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { collectHtmlArtifactPaths } from '../cli/lib/html-artifact-files.mjs'
+import { BOOK_MANIFEST_FILES } from '../server/lib/tlda-manifest.mjs'
 import { deriveCourseBookSpec } from '../shared/course-book-spec.mjs'
+import { ROOT_REDIRECT, staticDocumentLinks } from '../shared/publication-redirects.mjs'
 import { wantsReaderCompanion } from '../shared/qmd-deck-roots.mjs'
 import { checkPublication } from './class-publish-check.mjs'
-import { copyHomeworkCompanions, placeMissingImages } from './class-publish-images.mjs'
+import { copyHomeworkCompanions, homeworkAsset, placeMissingImages } from './class-publish-images.mjs'
 
 const bin = import.meta.dirname
 const read = path => readFileSync(path, 'utf8')
@@ -37,8 +40,18 @@ function snapshot(repo, commit, dir) {
     .map(name => [name, read(join(dir, name))]))
 }
 
-export async function bookPlan(dir, sourceFiles) {
+export async function bookPlan(dir, sourceFiles, chapters = []) {
   const spec = await deriveCourseBookSpec(dir, { sourceFiles })
+  // Standalone readings can be required even when they have no schedule row.
+  // Only the generator selects assignment and solution releases.
+  for (const source of chapters) {
+    if (!/^chapters\/[\w-]+\.qmd$/.test(source) || !Object.hasOwn(sourceFiles, source)) {
+      throw new Error('Missing or invalid standalone chapter ' + source)
+    }
+    if (!spec.outputs.some(row => row.source === source)) {
+      spec.outputs.push({ source, file: source.replace(/\.qmd$/, '.html') })
+    }
+  }
   const outputs = spec.outputs.map(({ source, file }) => {
     if (!/^(?:(?:decks|homework|exams|chapters)\/)?[\w.-]+\.html$/.test(file)
         || !Object.hasOwn(sourceFiles, source) || source.startsWith('_library/')) {
@@ -142,9 +155,76 @@ export function checkFreshOutputs(result, plan) {
   }
 }
 
-async function assemble(stage, course, result, plan) {
+function bookLinks(stage, plan) {
+  return collectHtmlArtifactPaths(stage, {
+    mainFiles: ['static/index.html', ...plan.pages.map(name => 'static/book/' + name)],
+  })
+}
+
+// Only the private whole-book build replaces the issued inventory. Keep
+// linked material, but never resurrect a retired chapter or an old key.
+export function omittedBookFiles(plan, issued, linked) {
+  const selected = new Set([...plan.pages, ...plan.assets, ...plan.handouts])
+  const linkedFiles = new Set(linked.map(file => file.replace(/^app\//, 'static/')))
+  const omitted = []
+  for (const file of issued) {
+    if (!file.startsWith('static/book/')) continue
+    const name = file.slice('static/book/'.length)
+    if (selected.has(name)) continue
+    const page = /^(?:(?:chapters|decks|readers\/decks|homework|exams)\/)?[\w.-]+\.html$/.test(name)
+    const download = /^(?:(?:homework|exams)\/handouts|supplemental)\/[^/]+$/.test(name)
+    if (!page && !download && !homeworkAsset(name)) continue
+    if (linkedFiles.has(file)) {
+      if (name.startsWith('chapters/') || /-solutions\./.test(name)) {
+        throw new Error('A published page still links to the withheld file ' + file)
+      }
+      continue
+    }
+    omitted.push(file)
+  }
+  return omitted
+}
+
+function trimIssuedBook(stage, plan) {
+  const book = join(stage, 'static/book')
+  // Resolve app routes before tracing links, just as the reader does when
+  // decorating the pages below. Its redirects are not in the new tree yet.
+  for (const file of ['index.html', ...plan.pages.map(page => 'book/' + page)]) {
+    const path = join(stage, 'static', file)
+    const html = read(path)
+    const linked = staticDocumentLinks(html, file, join(stage, 'static'))
+    if (linked !== html) writeFileSync(path, linked)
+  }
+  const { paths } = bookLinks(stage, plan)
+  const issued = git(stage, 'ls-tree', '-rz', '--name-only', 'HEAD', '--', 'static/book').split('\0')
+  const omitted = omittedBookFiles(plan, issued, paths)
+  for (const file of omitted) {
+    remove(join(stage, file))
+    if (file.endsWith('.html')) {
+      remove(join(stage, file.replace(/^static\//, 'app/')))
+      const support = file.slice(0, -5) + '_files/'
+      if (!paths.some(path => path.startsWith(support))) remove(join(stage, support))
+    }
+    console.log('Omitted from book: ' + file)
+  }
+  const kept = file => !omitted.includes('static/book/' + file)
+  for (const name of BOOK_MANIFEST_FILES) {
+    const path = join(book, name)
+    if (!existsSync(path)) continue
+    const manifest = JSON.parse(read(path))
+    manifest.pages = manifest.pages.filter(page => kept(page.file))
+    writeFileSync(path, JSON.stringify(manifest, null, 2) + '\n')
+  }
+  const search = join(book, 'search.json')
+  if (existsSync(search)) {
+    const entries = JSON.parse(read(search)).filter(row => kept(row.href.split(/[?#]/)[0]))
+    writeFileSync(search, JSON.stringify(entries) + '\n')
+  }
+}
+
+async function assemble(stage, course, result, plan, settings) {
   const { declaredEntriesOfRevision } = await import('../server/lib/build-quarto-project.mjs')
-  const { refreshPublishedSiteReader } = await import('../server/lib/publish-copy.mjs')
+  const { patchPublishedShellForDestination, refreshPublishedSiteReader } = await import('../server/lib/publish-copy.mjs')
   const helper = (name, ...args) => run('python3', '-B', join(course, 'bin', name + '.py'), ...args)
   const strip = (...args) => helper('strip-discussion', ...args)
   const target = join(stage, 'static'), book = join(target, 'book')
@@ -164,9 +244,19 @@ async function assemble(stage, course, result, plan) {
     }
   }
   cpSync(result, target, { recursive: true })
+  if (settings.destinationConfig) {
+    const config = await patchPublishedShellForDestination({ staging: stage, configDir: settings.destinationConfig })
+    writeFileSync(join(stage, 'index.html'), ROOT_REDIRECT)
+    // A root-relative app link would leave a project site for the host's
+    // main site. The reader generates the local app/index.html redirect.
+    const landing = join(target, 'index.html')
+    writeFileSync(landing, read(landing).replace(/(<a\b[^>]*?\bhref=)(["'])\/app\/?\2/gi, '$1$2../app/index.html$2'))
+    console.log('Prepared reader and landing page for ' + config.publicationUrl)
+  }
   const add = () => git(stage, 'add', '-A')
   add()
   strip('--strip-site', stage)
+  if (Array.isArray(settings.chapters)) trimIssuedBook(stage, plan)
   add()
   const decorateFiles = ['static/index.html', ...plan.outputs.map(row => 'static/book/' + row.file)]
   await refreshPublishedSiteReader(stage, { decorateFiles, bookEntries: declaredEntriesOfRevision(course) })
@@ -175,7 +265,11 @@ async function assemble(stage, course, result, plan) {
   helper('check-deck-export', ...plan.pages.filter(page => page.startsWith('decks/')).map(page => join(book, page)))
   helper('check-homework-downloads', stage, ...plan.outputs.map(row => row.file.slice(0, -5)))
   strip('--check-site', stage)
-  return checkPublication(stage, 'inventory')
+  const tree = checkPublication(stage, 'inventory', course)
+  const { paths, missing } = bookLinks(stage, plan)
+  if (missing.length) throw new Error('Missing local book targets:\n' + missing.join('\n'))
+  console.log('Verified ' + paths.length + ' local files reachable from the book and landing page')
+  return tree
 }
 
 async function main(args) {
@@ -207,7 +301,7 @@ async function main(args) {
   const work = mkdtempSync(join(parent, 'book-'))
   const course = join(work, 'course'), stage = join(work, 'site')
   try {
-    const plan = await bookPlan(course, snapshot(repo, commit, course))
+    const plan = await bookPlan(course, snapshot(repo, commit, course), settings.chapters)
     console.log('Course ' + commit + ', issued site ' + base)
     console.log(plan.pages.length + ' book pages including ' + plan.outputs.filter(row => row.reader).length
       + ' reader pairs, ' + plan.handouts.length + ' handout ZIPs and the landing page')
@@ -215,14 +309,23 @@ async function main(args) {
       console.log([...new Set([...plan.pages, ...plan.handouts, ...plan.assets])].join('\n'))
       return
     }
+    if (Array.isArray(settings.chapters)) {
+      const retired = plan.outputs.filter(row => row.source.startsWith('chapters/')
+        && !settings.chapters.includes(row.source))
+      if (retired.length) throw new Error('Schedule still selects unlisted chapters ' + retired.map(row => row.source).join(', '))
+    }
+    if (!existsSync(join(course, 'bin/check-deck-pages.py'))) {
+      throw new Error('Course ' + commit + ' lacks bin/check-deck-pages.py. No render started.')
+    }
     writeFileSync(join(work, 'plan.json'), JSON.stringify(plan))
     const result = render(work, commit, settings, allocation)
     checkFreshOutputs(result, plan)
     prepareSite(stage, site, base)
     process.env.TLDA_POSITRON_UPLOAD_JS = join(bin, '../extensions/tlda-classroom-positron/src/classroom-upload.js')
-    const tree = await assemble(stage, course, result, plan)
+    const tree = await assemble(stage, course, result, plan, settings)
     const out = mkdtempSync(join(parent, 'checked-' + commit.slice(0, 9) + '-'))
     remove(join(stage, '.git'))
+    renameSync(join(stage, '.github/workflows/pages.yml'), join(out, 'pages.yml'))
     remove(join(stage, '.github'))
     renameSync(stage, join(out, 'student'))
     console.log('Private check passed for tree ' + tree + '. Student files at ' + join(out, 'student') + '. Nothing published.')

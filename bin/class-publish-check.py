@@ -29,13 +29,14 @@ def regular(site, name):
     return path
 
 
-def load_policy(site):
+def load_policy(site, course=None):
     # The private checker, allowlist and approved workflow do not travel
     # with the student files. Never import Python from the publication.
     config = Path(os.environ.get("TLDA_CONFIG_DIR", Path.home() / ".config/tlda"))
     settings = json.loads(Path(os.environ.get("CLASS_PUBLISH_CONFIG", config / "class-publish.json")).read_text())
     tools, policy, headers = (Path(settings[key]).resolve(strict=True) for key in ("tools", "policy", "headers"))
-    require(all(site != p and site not in p.parents for p in (tools, policy, headers)),
+    course = Path(course or settings["course"]).resolve(strict=True)
+    require(all(site != p and site not in p.parents for p in (tools, policy, headers, course)),
             "Private course checks must be outside the publication")
     for name, path in (("course_release", regular(tools, "course_release.py")),
                        ("private_gate", regular(tools, "private_gate.py")),
@@ -44,7 +45,16 @@ def load_policy(site):
         module.__file__ = str(path)
         exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
     return (sys.modules["course_release"], sys.modules["private_gate"], policy,
-            tools / "controls", sys.modules["course_headers"].reviewed_headers)
+            tools / "controls", sys.modules["course_headers"].reviewed_headers, course)
+
+
+def check_deck_pages(course, site):
+    # Read expectations from the same course snapshot that supplied the decks.
+    # Never execute a checker from inside the student tree.
+    checker = regular(course, "bin/check-deck-pages.py")
+    book = site / "static/book"
+    result = subprocess.run([sys.executable, "-B", checker, book], cwd=course, stdout=sys.stderr)
+    require(result.returncode == 0, f"{checker} exited {result.returncode} checking {book}")
 
 
 def clean_member(release, headers, name, data, stats):
@@ -64,7 +74,7 @@ def clean_member(release, headers, name, data, stats):
         return release.sanitize(name, cleaned, stats)
 
 
-def checked_tree(site, mode):
+def checked_tree(site, mode, course=None):
     require(git(site, "rev-parse", "--show-toplevel").decode().strip() == str(site),
             "Publication checkout is not the Git root")
     tracked = git(site, "ls-tree", "-z", "--name-only", "HEAD", "--", WORKFLOW)
@@ -76,7 +86,7 @@ def checked_tree(site, mode):
                            check=True, cwd=site, stdout=sys.stderr)
         return git(site, "write-tree").decode().strip()
 
-    release, gate, policy, controls, headers = load_policy(site)
+    release, gate, policy, controls, headers, course = load_policy(site, course)
     workflow = regular(site, WORKFLOW)
     template = regular(policy, "standard.yml").read_bytes()
     require(len(PIN.findall(template)) == 1 and len(PIN.findall(original)) == 1
@@ -116,6 +126,7 @@ def checked_tree(site, mode):
     for name, data in updates.items():
         regular(site, name).write_bytes(data)
     try:
+        check_deck_pages(course, site)
         gate.policy(controls, site)
         digest = release.fingerprint(hashes)
         objects = gate.inventory(((n, regular(site, n).read_bytes()) for n in names), digest)
@@ -140,9 +151,9 @@ def checked_tree(site, mode):
 
 if __name__ == "__main__":
     try:
-        root, mode = sys.argv[1:]
+        root, mode, *course = sys.argv[1:]
         require(mode in {"served", "links", "inventory"}, "Unknown publication path")
-        print(checked_tree(Path(root).resolve(strict=True), mode))
+        print(checked_tree(Path(root).resolve(strict=True), mode, *course))
     except Exception as error:
         print(f"Course release stopped before push. {error}", file=sys.stderr)
         sys.exit(1)

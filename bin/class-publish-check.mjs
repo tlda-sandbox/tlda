@@ -3,8 +3,9 @@ import { join } from 'node:path'
 
 const git = (root, ...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim()
 
-export function checkPublication(root, scope) {
-  const tree = execFileSync('python3', ['-I', '-B', join(import.meta.dirname, 'class-publish-check.py'), root, scope],
+export function checkPublication(root, scope, course) {
+  const tree = execFileSync('python3', ['-I', '-B', join(import.meta.dirname, 'class-publish-check.py'), root, scope,
+    ...(course ? [course] : [])],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
   if (!/^[0-9a-f]{40}$/.test(tree) || git(root, 'write-tree') !== tree) {
     throw new Error('The staged tree differs from the checked publication')
