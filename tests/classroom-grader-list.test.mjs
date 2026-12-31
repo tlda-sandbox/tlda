@@ -1,0 +1,57 @@
+// What an instructor sees: who was late, who handed in before, who was
+// expected, and every file, one homework at a time.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { unzipSync, zipSync, strToU8, strFromU8 } from 'fflate'
+import { createClassroomBackend } from '../server/classroom-app.mjs'
+
+process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
+
+test('late work, earlier hand-ins, the class list and the files of one homework', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grader-'))
+  const backend = createClassroomBackend({ database: path.join(dir, 'c.db'), filesRoot: dir, roomsRoot: dir, clientLogFile: path.join(dir, 'log') })
+  await new Promise(resolve => backend.server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => { await backend.close(); fs.rmSync(dir, { recursive: true, force: true }) })
+  const { store } = backend
+  for (const id of ['garden', 'pond']) {
+    store.upsertCourse({ id, title: id, preferredName: 'Fern' })
+    store.registerInstructor({ courseId: id, displayName: 'Fern', universityLogin: 'fern', token: `fern-${id}` })
+  }
+  for (const name of ['ana', 'bo']) store.registerStudent({ courseId: 'garden', preferredName: name, universityLogin: `${name}@school.example`, enrollmentToken: name })
+  const ask = (method, route, token, body) => fetch(`http://127.0.0.1:${backend.server.address().port}/api/classroom${route}`, { method,
+    headers: { 'x-tlda-student-token': token, 'content-type': body instanceof Uint8Array ? 'application/zip' : 'application/json' }, body: body instanceof Uint8Array ? body : body && JSON.stringify(body) })
+  const homework = (course, id, dueAt) => ask('POST', `/courses/${course}/assignments`, `fern-${course}`, { id, title: id, dueAt })
+
+  for (const dueAt of ['2027-01-21', '2027-01-21T23:59', '2027-13-41T23:59:00Z', 'Thursday']) assert.equal((await homework('garden', 'beds', dueAt)).status, 400, dueAt)
+  assert.equal((await homework('garden', 'beds', '2020-01-21T23:59:00-05:00')).status, 201)
+  assert.equal((await homework('garden', 'rows', '2999-01-21T23:59:00-05:00')).status, 201)
+  assert.equal((await homework('pond', 'beds', '2999-01-21T23:59:00-05:00')).status, 409)
+  assert.equal(store.getAssignment('beds').courseId, 'garden')
+
+  const page = text => zipSync({ 'hw.html': strToU8(`<div id="ans-beds">${text}</div>`) })
+  for (const [id, text] of [['beds', 'six'], ['beds', 'seven'], ['rows', 'eight']]) assert.equal((await ask('POST', `/assignments/${id}/mine/upload`, 'ana', page(text))).status, 200)
+  const list = await (await ask('PUT', '/courses/garden/class-list', 'fern-garden', { text: 'Ana Alder\tANA@school.example\n"Cole, Cy" <cy@school.example>;\nno email here' })).json()
+  assert.deepEqual(list, { people: [{ email: 'ana@school.example', name: 'Ana Alder' }, { email: 'cy@school.example', name: 'Cole, Cy' }], unread: ['no email here'] })
+  assert.equal((await ask('PUT', '/courses/garden/class-list', 'ana', { text: '' })).status, 403)
+
+  const status = await (await ask('GET', '/courses/garden/status', 'fern-garden')).json()
+  const [ana, bo] = status.rows
+  assert.deepEqual(ana.assignments.map(cell => [cell.assignmentId, cell.late]), [['beds', true], ['rows', false]])
+  assert.deepEqual([ana.onClassList, bo.onClassList], [true, false])
+  assert.deepEqual(status.notJoined, [{ email: 'cy@school.example', name: 'Cole, Cy' }])
+  const own = await (await ask('GET', '/courses/garden/status', 'ana')).json()
+  assert.equal(own.rows.length, 1)
+  assert.equal(own.notJoined, undefined, 'a student is not told who else is expected')
+
+  const exported = unzipSync(new Uint8Array(await (await ask('GET', '/courses/garden/export?assignment=beds', 'fern-garden')).arrayBuffer()))
+  const names = Object.keys(exported)
+  assert.ok(names.every(name => !/[:<>"|?*\\]/.test(name)), 'Windows can unpack every name')
+  assert.match(strFromU8(exported['beds/garden_ana@school.example/hw.html']), /seven/)
+  const earlier = names.filter(name => name.includes('/earlier/'))
+  assert.equal(earlier.length, 1)
+  assert.match(strFromU8(unzipSync(exported[earlier[0]])['hw.html']), /six/)
+  assert.ok(!names.some(name => name.startsWith('rows/')))
+})

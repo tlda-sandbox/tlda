@@ -19,6 +19,9 @@ const PASSKEYS_OF_ONE = `principal_type=@principalType AND (
   (principal_id=@principalId AND course_id=@courseId)
   OR (principal_type='student' AND principal_id IN (SELECT id FROM students WHERE COALESCE(person_id,id)=(SELECT COALESCE(person_id,id) FROM students WHERE id=@principalId))))`
 
+/** Handed in after the homework was due. A homework with no recorded deadline has nothing to be late for. */
+const isLate = (assignment, submittedAt) => Boolean(assignment.dueAt) && Date.parse(submittedAt) > Date.parse(assignment.dueAt)
+
 export class ClassroomStore {
   constructor(dbPath = DEFAULT_DB) {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true })
@@ -1113,7 +1116,7 @@ export class ClassroomStore {
 
   /** Every hand-in of one student's for one homework, newest first. */
   handIns(assignmentId, studentId) {
-    return this.db.prepare(`SELECT archive_file AS archiveFile,submitted_at AS submittedAt,title,sha256,build_failed AS buildFailed
+    return this.db.prepare(`SELECT archive_file AS archiveFile,submitted_at AS submittedAt,page_path AS pagePath,title,sha256,build_failed AS buildFailed
       FROM hand_ins WHERE assignment_id=? AND student_id=? ORDER BY submitted_at DESC, rowid DESC`)
       .all(assignmentId, studentId).map(row => ({ ...row, buildFailed: !!row.buildFailed }))
   }
@@ -1138,7 +1141,7 @@ export class ClassroomStore {
       ...student,
       assignments: assignments.map(assignment => {
         const submission = byKey.get(`${assignment.id}\0${student.id}`)
-        return submission ? { assignmentId: assignment.id, state: submission.gradingStatus, ...submission, received: !!submission.received, buildFailed: !!submission.buildFailed } : { assignmentId: assignment.id, state: 'not-submitted' }
+        return submission ? { assignmentId: assignment.id, state: submission.gradingStatus, ...submission, received: !!submission.received, buildFailed: !!submission.buildFailed, late: isLate(assignment, submission.submittedAt) } : { assignmentId: assignment.id, state: 'not-submitted' }
       }),
     }))
     const cells = rows.flatMap(row => row.assignments)

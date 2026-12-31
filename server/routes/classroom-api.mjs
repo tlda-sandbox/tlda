@@ -6,7 +6,7 @@ import { injectBridge } from '../lib/html-injector.mjs'
 import { carryClassroomTokenInStylesheet, carryClassroomTokenOnRelativeImports, carryClassroomTokenOnRelativeLinks } from '../lib/classroom-token-links.mjs'
 import { privatePageCapturePolicy, privatePageIdentityHeaders } from '../lib/private-page-policy.mjs'
 import { join, extname } from 'node:path'
-import { zipSync, unzipSync, strFromU8 } from 'fflate'
+import { Zip, ZipPassThrough, unzipSync, strFromU8 } from 'fflate'
 import { buildClassroomExport } from '../lib/classroom-export.mjs'
 import { inspectBuiltSubmissionArchive } from '../lib/classroom-submission.mjs'
 import { isSupportedRenderDependency } from '../../cli/lib/html-artifact-files.mjs'
@@ -955,6 +955,17 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   router.post('/courses/:courseId/assignments', instructor, (req, res) => {
     const { id, title, dueAt, solutionsDocKey, solutionsVersion, sourceDocKey, handoutDocKey, handoutFilter, solutionFilter, bookPageFile } = req.body || {}
     if (!id || !title || !dueAt) return res.status(400).json({ error: 'id, title, and dueAt are required' })
+    // The due date says what is late and when solutions open, so it has to be
+    // one moment, not a day that starts at a different time in every zone.
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(String(dueAt)) || Number.isNaN(Date.parse(dueAt))) {
+      return res.status(400).json({ error: `The due date ${JSON.stringify(dueAt)} needs a time and a time zone, such as 2027-01-21T23:59:00-05:00.` })
+    }
+    // A homework's name is its key for every class on this server: taking one
+    // from another class would leave that class's homework without its due date.
+    const taken = store.getAssignment(String(id))
+    if (taken && taken.courseId !== req.params.courseId) {
+      return res.status(409).json({ error: `Another class already has a homework named ${id}. Choose another name.` })
+    }
     if (bookPageFile && (String(bookPageFile).startsWith('/') || String(bookPageFile).split('/').includes('..') || !String(bookPageFile).endsWith('.html'))) {
       return res.status(400).json({ error: 'bookPageFile must be a relative HTML path' })
     }
@@ -999,16 +1010,42 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   const sendExport = async (req, res, course, students, assignments, filename) => {
     try {
       if (typeof readRoomRecords !== 'function' || typeof listFeedbackRooms !== 'function') throw new Error('Feedback layer reads are not configured; no export was produced.')
-      const { files } = await buildClassroomExport({ store, principal: req.classroomPrincipal, course, students, assignments,
-        sourceDir, projectDir, submissionFiles, readRoomRecords, listFeedbackRooms, resolveSubmissionBuild })
-      const archive = Buffer.from(zipSync(files))
-      res.setHeader('Cache-Control', 'private, no-store')
-      res.setHeader('Content-Type', 'application/zip')
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
-      res.setHeader('Content-Length', archive.length)
-      res.end(archive)
+      // One file at a time, straight to the reader, letting everybody else's
+      // requests in between: a class's photos take minutes to send, on nights
+      // when other students are handing in.
+      let sent = 0
+      const archive = new Zip((error, chunk, final) => {
+        if (error) { res.destroy(error); return }
+        res.write(chunk)
+        if (final) res.end()
+      })
+      const emit = async (name, bytes) => {
+        if (res.destroyed) throw new Error('The download was stopped.')
+        sent += bytes.length
+        // The ZIP format this writes cannot say where a file past 4 GB is.
+        if (sent > 4_000_000_000) throw new Error('This is too much for one ZIP. Export one homework at a time.')
+        if (!res.headersSent) {
+          res.setHeader('Cache-Control', 'private, no-store')
+          res.setHeader('Content-Type', 'application/zip')
+          res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+        }
+        const entry = new ZipPassThrough(name)
+        archive.add(entry)
+        entry.push(bytes, true)
+        await new Promise(resolve => {
+          if (!res.writableNeedDrain) return setImmediate(resolve)
+          const go = () => { res.off('drain', go); res.off('close', go); resolve() }
+          res.on('drain', go); res.on('close', go)
+        })
+      }
+      await buildClassroomExport({ store, principal: req.classroomPrincipal, course, students, assignments,
+        sourceDir, projectDir, submissionFiles, readRoomRecords, listFeedbackRooms, resolveSubmissionBuild, emit })
+      archive.end()
     } catch (error) {
       console.error(`[classroom] export failed for ${course.id}:`, error)
+      // Part of it is already on its way: cut it off, so the browser reports a
+      // failed download rather than keeping a ZIP with work missing.
+      if (res.headersSent) return res.destroy(error)
       res.status(500).json({ error: `The export could not be built: ${error.message}` })
     }
   }
@@ -1016,7 +1053,10 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   router.get('/courses/:courseId/export', instructor, async (req, res) => {
     const course = store.getCourse(req.params.courseId)
     if (!course) return res.status(404).json({ error: 'Course not found' })
-    return sendExport(req, res, course, store.listStudents(course.id), store.listWorkAssignments(course.id), `${course.id}-submissions.zip`)
+    const all = store.listWorkAssignments(course.id)
+    const only = typeof req.query.assignment === 'string' ? all.filter(assignment => assignment.id === req.query.assignment) : all
+    if (req.query.assignment && !only.length) return res.status(404).json({ error: 'Assignment not found' })
+    return sendExport(req, res, course, store.listStudents(course.id), only, `${req.query.assignment ? only[0].id : course.id}-submissions.zip`)
   })
 
   // The recipient is resolved from their identity, never a caller-supplied

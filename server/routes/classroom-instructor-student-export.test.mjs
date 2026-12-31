@@ -158,7 +158,7 @@ test('the instructor gets exactly the named student, and nothing of anyone else'
     assert.deepEqual(ada.manifest.submissions.map(row => row.studentId), [ADA])
     assert.equal(ada.manifest.scope, 'instructor (includes draft feedback)')
     const paths = Object.keys(ada.files)
-    assert.ok(paths.some(path => path === `${ASSIGNMENT}/${ADA}/main.qmd`), 'her source is there')
+    assert.ok(paths.some(path => path === `${ASSIGNMENT}/${ADA.replace(':', '_')}/main.qmd`), 'her source is there')
     assert.ok(paths.every(path => !path.includes('biko')), `no path names her classmate: ${paths.join(', ')}`)
     assert.ok(Object.values(ada.files).every(bytes => !strFromU8(bytes).includes('biko source')), 'no byte of her classmate\'s work')
     // And the other student's own request returns the other student: the route
@@ -211,7 +211,7 @@ test('what the PDF is built from is the same as in the student\'s own export', a
     const returned = root => root.stickyRoots.find(item => item.shapeId === 'shape:returned')
     assert.deepEqual(returned(a), returned(b))
     const dir = a.feedbackDirectory
-    for (const path of [`${dir}/stickies/${encodeURIComponent('shape:returned')}.json`, `${dir}/recordings/rec-returned.json`, `${ASSIGNMENT}/${ADA}/main.qmd`]) {
+    for (const path of [`${dir}/stickies/${encodeURIComponent('shape:returned')}.json`, `${dir}/recordings/rec-returned.json`, `${ASSIGNMENT}/${ADA.replace(':', '_')}/main.qmd`]) {
       assert.ok(instructor.files[path] && own.files[path], `${path} is in both`)
       assert.deepEqual(Buffer.from(instructor.files[path]), Buffer.from(own.files[path]), `${path} is byte-identical`)
     }
