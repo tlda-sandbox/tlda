@@ -9,7 +9,7 @@ import { createCall } from './call.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, what) => { for (let i = 0; i < 300; i++) { const got = await check(); if (got) return got; await sleep(10) } throw new Error(`never happened: ${what}`) }
-const TIMES = { returnWithin: 150, meetingEndsAfter: 400, lastWords: 200, troubleAfter: 100 }
+const TIMES = { returnWithin: 150, meetingEndsAfter: 400, lastWords: 200, troubleAfter: 100, gap: 1000 }
 
 /**
  * A speech service whose "sound" is the words themselves. It settles on them
@@ -25,7 +25,7 @@ async function speechService(t, port = 0) {
       const words = said.get(id) || []
       if (!words.length) return
       if (final) said.set(id, [])
-      socket.send(JSON.stringify({ type: 'participant_transcript', participantId: id, text: words.map(word => word.text).join(' '), is_final: final, words: words.map(({ endMs }) => ({ startMs: endMs - 1, endMs })) }))
+      socket.send(JSON.stringify({ type: 'participant_transcript', participantId: id, text: words.map(word => word.text).join(' '), is_final: final, words: words.map(({ endMs }) => ({ startMs: endMs, endMs })) }))
     }
     socket.on('message', raw => {
       const message = JSON.parse(String(raw))
@@ -140,6 +140,53 @@ test('two people leaving together both leave, and nobody else is said to', async
   assert.deepEqual(call.state().people, [])
 })
 
+const wav = text => Buffer.from(text).toString('base64')
+/** Says one word at a time by the speaker's own clock, in ms. */
+const at = (person, when, word) => person.tell({ type: 'sound', pcm: wav(word), when })
+const spokenAndMarked = text => paragraphs(text).filter(line => !line.startsWith('**')).slice(1)
+
+test('sound that never arrives is marked where it is missing', async t => {
+  const { open, has } = setup(t, { bridgeUrl: (await speechService(t)).url })
+  const robin = open('Robin'); robin.join()
+  at(robin, 1000, 'before'); await sleep(20); robin.vanish()
+  const back = open('Robin'); back.join(); await sleep(5); at(back, 5000, 'after.')
+  assert.deepEqual(spokenAndMarked(await has('after.')), ['before', '*Robin’s sound was cut off for 4 seconds*', 'after.'])
+})
+
+test('being quiet, muted, paused or on a slow network is no gap', async t => {
+  const { open, has, transcript } = setup(t, { bridgeUrl: (await speechService(t)).url })
+  const robin = open('Robin'); robin.join()
+  at(robin, 1000, 'one.'); at(robin, 1900, 'two.'); await has('two.')
+  robin.tell({ type: 'muted' }); await sleep(20); at(robin, 60_000, 'three.'); await has('three.')
+  robin.tell({ type: 'pause' }); robin.tell({ type: 'resume' }); await has('resumed'); at(robin, 90_000, 'four.'); await has('four.')
+  await sleep(1100); at(robin, 90_500, 'five.'); await has('five.')
+  assert.doesNotMatch(await transcript(), /cut off/)
+})
+
+test('somebody who never comes back was cut off, and didn’t leave', async t => {
+  const { open, has, transcript } = setup(t, { bridgeUrl: (await speechService(t)).url })
+  const robin = open('Robin'), wren = open('Wren'); robin.join(); wren.join()
+  at(robin, 1000, 'hello.'); await has('hello.'); robin.vanish(); wren.vanish()
+  await has('Robin was cut off, so their last words may be missing'); await has('Wren was disconnected')
+  assert.doesNotMatch(await transcript(), /left/)
+})
+
+test('what the speech service never got is marked when it was down to the end', async t => {
+  const service = await speechService(t)
+  const { open, has } = setup(t, { bridgeUrl: service.url })
+  const robin = open('Robin'); robin.join(); robin.say('one.'); await has('one.'); void service.stop(); await sleep(30)
+  robin.say('two'); await sleep(20); robin.tell({ type: 'leave' })
+  await has('some of what Robin said is missing')
+})
+
+test('a guess that was written early is not written again when the service settles', async t => {
+  const service = await speechService(t); service.neverSettles = true
+  const { open, has } = setup(t, { bridgeUrl: service.url })
+  const robin = open('Robin'); robin.join(); robin.say('see you'); await sleep(20); robin.tell({ type: 'muted' }); await has('see you')
+  service.neverSettles = false; robin.say('tomorrow.'); await has('tomorrow.')
+  assert.deepEqual(spokenAndMarked(await has('tomorrow.')), ['see you', 'tomorrow.'])
+})
+
 test('one document per meeting: it goes on after a server restart, and ends when the call stays empty', async t => {
   const { url } = await speechService(t)
   const first = setup(t, { bridgeUrl: url }); const robin = first.open('Robin'); robin.join(); robin.say('before.'); await first.has('before.')
@@ -147,6 +194,7 @@ test('one document per meeting: it goes on after a server restart, and ends when
   const second = setup(t, { bridgeUrl: url, dir: first.dir }); const back = second.open('Robin'); back.join(); back.say('after.'); await second.has('after.')
   assert.equal((await second.call.list()).length, 1)
   assert.equal(((await second.transcript()).match(/joined/g)).length, 1)
+  assert.match(await second.transcript(), /tlda restarted/)
   back.tell({ type: 'leave' }); await until(async () => (await second.call.list())[0].endedAt, 'the meeting ends')
   const next = second.open('Robin'); next.join(); await until(async () => (await second.call.list()).length === 2, 'a new meeting starts')
 })

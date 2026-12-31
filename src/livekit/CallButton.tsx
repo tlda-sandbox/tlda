@@ -1,9 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { DATABASE_HTTP } from '../activeConfig'
 import { useFleetIdentity } from '../fleet-data-adapter'
-import { connectCall, getCall, pauseTranscript, resumeTranscript, subscribeCall, type CallState } from './callConnection'
+import { connectCall, getCall, myCallIdentity, pauseTranscript, resumeTranscript, subscribeCall, type CallState } from './callConnection'
 import { getLiveSession, joinLiveSession, leaveLiveSession, probeLiveSessionConfig, subscribeLiveSession, toggleCamera, toggleMute } from './liveSession'
-import { callIdentity } from './callIdentity'
 import { CameraIcon, MicrophoneIcon, MoreIcon, MutedMark, PageIcon } from './CallIcons'
 import { CameraMenu } from './CameraMenu'
 import { getCallMics, subscribeCallMics } from './callMics'
@@ -30,7 +29,7 @@ export function CallButton() {
   useEffect(() => { if (session.configured) connectCall() }, [session.configured])
   if (!session.configured) return null
 
-  const identity = humanId ? callIdentity() : null
+  const identity = humanId ? myCallIdentity() : null
   const elsewhere = !session.intent && call.people.some(person => person.identity === identity)
   const there = call.people.filter(person => person.identity !== identity)
   const others = there.map(person => person.name)

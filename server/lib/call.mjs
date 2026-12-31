@@ -5,7 +5,9 @@
 // in the call also sends its own microphone, and only that, so each person's
 // words come once and under their name. The server passes the sound to the
 // speech service and writes the words down itself, so a page that reloads or
-// closes doesn't take its last sentence with it.
+// closes doesn't take its last sentence with it. Sound can still be lost, when a
+// phone dies or a page is thrown away with some of it unsent. The document then
+// says so: a missing piece nobody can see is worse than one that is marked.
 import { appendFile, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ResilientWS } from '../../shared/resilient-ws.mjs'
@@ -21,12 +23,17 @@ const TIMES = {
   lastWords: 3_000,
   /** Sound kept in case the speech service drops before answering for it. */
   keepSound: 20_000,
+  /** The most kept while the speech service is down. */
+  keepSoundInTrouble: 10 * 60_000,
+  /** Silence is sent like any sound, so this long with nothing at all is a gap. */
+  gap: 1_000,
   troubleAfter: 4_000,
   stillHere: 30_000,
 }
 
 const minute = at => new Date(at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
 const plain = text => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+const forHowLong = ms => ms < 90_000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60_000)} minutes`
 const isText = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max
 
 export function createCall({ dir, bridgeUrl, titleOf = async name => name, log = console, times: given = {} }) {
@@ -143,6 +150,7 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
     const last = (await meetings())[0]
     if (!last || last.endedAt) return
     meeting = last
+    if (last.present.length) note('tlda restarted, so a few words may be missing')
     if (Date.now() - last.lastHereAt >= times.meetingEndsAfter) endMeeting()
     else endTimer = setTimeout(endMeeting, times.meetingEndsAfter).unref()
   })().catch(error => {
@@ -229,27 +237,45 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
     const saved = person.savedEarly
     person.savedEarly = null
     const at = starts ?? Date.now()
-    const save = () => { if (meeting) writeSpeech(person, text.trim(), at) }
-    if (saved?.includes(plain(text))) { /* its guess is already written */ }
-    else if (at >= resumedAt) void pauses.then(save)
+    // Its guess may already be written, in whole or up to where it had got to.
+    let fresh = text.trim()
+    if (saved?.includes(plain(text))) fresh = ''
+    else if (saved && plain(text).startsWith(saved + ' ')) fresh = fresh.split(/\s+/).slice(saved.split(' ').length).join(' ')
+    const save = () => { if (meeting && fresh) { confess(person); writeSpeech(person, fresh, at) } }
+    if (at >= notedAt) void notes.then(save)
     else save()
     person.finishing?.heard()
+  }
+
+  const speechIsWell = () => !!bridge?.connected && !bridgeTrouble && !bridgeTroubleTimer
+
+  /** Sound the speech service never answered for, and never will. */
+  function lose(person, sound) {
+    if (sound) person.lostFrom ??= sound.endMs
+  }
+  function confess(person) {
+    if (!person.lostFrom || !meeting) return
+    note(`The speech service was down, and some of what ${literal(person.name)} said is missing`, person.lostFrom)
+    person.lostFrom = null
   }
 
   /** Has the service finish what this person was saying. Resolves once it is written. */
   function finish(person) {
     if (person.finishing) return person.finishing.done
+    const asked = Date.now()
     let heard
     const done = new Promise(resolve => {
       const over = () => { clearTimeout(quiet); clearTimeout(limit); person.finishing = null; resolve() }
       const limit = setTimeout(() => {
         // Never settled on: better the service's best guess than nothing.
-        if (person.interim) {
+        if (person.interim && person.interim.at < asked) {
           person.savedEarly = plain(person.interim.text)
           writeSpeech(person, person.interim.text.trim(), person.interim.at)
           person.interim = null
         }
-        person.unanswered = []
+        const old = person.unanswered.filter(sound => sound.endMs <= asked)
+        if (!speechIsWell()) { lose(person, old[0]); confess(person) }
+        person.unanswered = person.unanswered.filter(sound => sound.endMs > asked)
         over()
       }, times.lastWords)
       // Words may come in several pieces, so wait for a quiet moment after one.
@@ -272,7 +298,7 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
       if (person.page && person.page !== page) person.page.person = null
       Object.assign(person, { page, name, trouble: null })
     } else {
-      person = { identity, name, page, trouble: null, unanswered: [], interim: null, savedEarly: null, finishing: null, goneTimer: null, places: [{ at: 0, project: null, title: '' }] }
+      person = { identity, name, page, trouble: null, unanswered: [], interim: null, savedEarly: null, finishing: null, goneTimer: null, heard: null, lostFrom: null, places: [{ at: 0, project: null, title: '' }] }
       people.set(identity, person)
     }
     page.person = person
@@ -288,8 +314,10 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
     tellAll()
   }
 
-  function gone(person) {
+  function gone(person, cutOff = false) {
     clearTimeout(person.goneTimer)
+    const words = !cutOff ? 'left' : person.heard ? 'was cut off, so their last words may be missing' : 'was disconnected'
+    const at = cutOff && person.heard ? person.heard.at : Date.now()
     if (person.page) person.page.person = null
     person.page = null
     const finished = finish(person)
@@ -300,7 +328,7 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
       if (meeting) {
         meeting.present = meeting.present.filter(identity => identity !== person.identity)
         meeting.lastHereAt = Date.now()
-        note(`${literal(person.name)} left`)
+        note(`${literal(person.name)} ${words}`, at)
         saveMeeting()
       }
       if (!people.size) {
@@ -311,22 +339,37 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
     })
   }
 
-  // What was said before a pause belongs above it, so noting one waits for that.
-  // Whatever follows waits in turn.
-  let pauses = Promise.resolve()
-  let resumedAt = Infinity
+  // What was said before a pause or a gap belongs above the note of it, so the
+  // note waits for that. Whatever was said after `notedAt` waits in turn.
+  let notes = Promise.resolve()
+  let notedAt = Infinity
+  let noting = 0
+
+  function noteAfter(said, text, at, after = at) {
+    notedAt = noting++ ? Math.min(notedAt, after) : after
+    notes = notes.then(() => said).then(() => { noting--; if (meeting) note(text, at) })
+  }
 
   function setPaused(person, wanted) {
     if (!!meeting.paused === wanted) return
     const at = Date.now()
     meeting.paused = wanted ? { by: person.name, at } : null
-    if (!wanted) resumedAt = at
     saveMeeting()
     tellAll()
+    // What isn't sent on purpose is no gap.
+    for (const everybody of people.values()) everybody.heard = null
     const said = wanted ? Promise.all([...people.values()].map(finish)) : null
-    pauses = pauses.then(() => said).then(() => {
-      if (meeting) note(`${literal(person.name)} ${wanted ? 'paused' : 'resumed'} the transcript`, at)
-    })
+    noteAfter(said, `${literal(person.name)} ${wanted ? 'paused' : 'resumed'} the transcript`, at)
+  }
+
+  /** Marks a stretch in which this person's page sent nothing, not even silence. */
+  function noticeGap(person, at, when, ms) {
+    const { heard } = person
+    person.heard = { at, when }
+    if (!heard) return
+    const missing = when - ms - heard.when
+    if (missing < times.gap) return
+    noteAfter(finish(person), `${literal(person.name)}’s sound was cut off for ${forHowLong(missing)}`, heard.at, at - ms)
   }
 
   async function receive(page, message) {
@@ -340,19 +383,30 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
     if (message.type === 'sound') {
       if (!isText(message.pcm, 1_000_000) || !bridgeUrl) return
       if (meeting?.paused && at >= meeting.paused.at) return
+      // By the speaker's own clock, which a slow network doesn't stretch.
+      noticeGap(person, at, Number.isFinite(message.when) ? message.when : at, message.pcm.length * 3 / 4 / 32)
       const sound = { pcm: message.pcm, endMs: at }
       person.unanswered.push(sound)
-      if (bridge?.connected) {
-        sendSound(person, sound)
-        while (person.unanswered[0].endMs < at - times.keepSound) person.unanswered.shift()
+      if (bridge?.connected) sendSound(person, sound)
+      const well = speechIsWell()
+      while (person.unanswered[0].endMs < at - (well ? times.keepSound : times.keepSoundInTrouble)) {
+        const old = person.unanswered.shift()
+        if (!well) lose(person, old)
       }
     } else if (message.type === 'place') {
       const project = isText(message.project, 300) ? message.project : null
       const place = { at, project, title: project ?? '' }
       person.places = [...person.places.slice(-20), place]
       if (project) place.title = await titleOf(project).catch(() => project) || project
-    } else if (message.type === 'muted') void finish(person)
-    else if (message.type === 'trouble') { person.trouble = isText(message.trouble, 300) ? message.trouble : null; tellAll() }
+    } else if (message.type === 'muted') { person.heard = null; void finish(person) }
+    else if (message.type === 'trouble') {
+      const trouble = isText(message.trouble, 300) ? message.trouble : null
+      if (trouble && !person.trouble) note(`${literal(person.name)} can’t be heard by the transcript`)
+      // The first sound after this ends a gap, even if none came before it.
+      if (trouble) person.heard ??= { at, when: Number.isFinite(message.when) ? message.when : at }
+      person.trouble = trouble
+      tellAll()
+    }
     else if (message.type === 'pause' || message.type === 'resume') setPaused(person, message.type === 'pause')
     else if (message.type === 'leave') gone(person)
   }
@@ -377,7 +431,7 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
           if (!person || person.page !== page) return
           person.page = null
           void finish(person)
-          person.goneTimer = setTimeout(gone, times.returnWithin, person)
+          person.goneTimer = setTimeout(gone, times.returnWithin, person, true)
         })
       })
       page.on('error', () => {})

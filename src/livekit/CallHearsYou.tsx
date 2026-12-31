@@ -1,7 +1,6 @@
 import { useCallback, useSyncExternalStore, type RefObject } from 'react'
 import { isRecording, isVoiceTextarea, onRecordingChange, onVoiceTargetChange } from '../voice.mjs'
-import { getCall, subscribeCall } from './callConnection'
-import { callIdentity } from './callIdentity'
+import { getCall, myCallIdentity, subscribeCall } from './callConnection'
 import { whoHears } from './callWords'
 import { getLiveSession, subscribeLiveSession, toggleMute } from './liveSession'
 import './CallButton.css'
@@ -21,7 +20,7 @@ export function CallHearsYou({ inputRef }: { inputRef: RefObject<HTMLTextAreaEle
   const call = useSyncExternalStore(subscribeCall, getCall)
   const dictatingHere = useSyncExternalStore(subscribeDictation, useCallback(() => isRecording() && isVoiceTextarea(inputRef.current), [inputRef]))
   if (!dictatingHere || session.status !== 'connected' || session.muteIntent || !session.micOn) return null
-  const me = callIdentity()
+  const me = myCallIdentity()
   const others = call.people.filter(person => person.identity !== me).map(person => person.name)
   if (!others.length) return null
   return (

@@ -66,7 +66,12 @@ export async function captureForTranscript(track: MediaStreamTrack | null | unde
     const source = context.createMediaStreamSource(new MediaStream([copy]))
     const worklet = new AudioWorkletNode(context, 'deepgram-capture')
     worklet.port.postMessage({ type: 'capture-clock', chunkMs: CHUNK_MS })
-    worklet.port.onmessage = event => { if (event.data?.pcm?.byteLength) sendCallSound(base64(event.data.pcm)) }
+    worklet.port.onmessage = event => {
+      const { pcm, endTime } = event.data ?? {}
+      if (!pcm?.byteLength || !context) return
+      const late = Number.isFinite(endTime) ? Math.max(0, context.currentTime - endTime) * 1000 : 0
+      sendCallSound(base64(pcm), Date.now() - late)
+    }
     source.connect(worklet)
     tap = { track, copy, source, worklet }
     if (context.state === 'running') trouble(null)

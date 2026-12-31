@@ -534,7 +534,7 @@ export function LiveRoomAudio() {
         .on(RoomEvent.Connected, () => {
           setStatus('connected')
           rememberCall()
-          enterCall(callIdentity(), callName())
+          enterCall(callIdentity(), callName(), getLiveSession().muteIntent)
           setLiveCollaboratorRoom(true, info.room)
           syncCollaboratorTracksFromRoom(room)
           log.info('livekit', 'connected', { room: info.room })

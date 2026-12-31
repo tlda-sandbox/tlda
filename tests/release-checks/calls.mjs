@@ -129,11 +129,12 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     await until(async () => (await robin.shows()).startsWith('wren'), 'robin was never shown wren had joined')
     for (const person of [robin, wren]) if (!(await person.button.locator('.call-button-transcript').getAttribute('title')).includes('Transcript on')) problems.push(`${person.name} couldn’t see that the transcript was on`)
 
+    let beforeReload = 0
     await robin.say(); await wren.say()
     for (const [index, [, title]] of PROJECTS.entries()) {
       for (const person of [robin, wren]) { if (index) await person.index(); await person.open(title) }
       await robin.say(); await wren.say()
-      if (index === 1) { await robin.say(4); await robin.reload(); await robin.say(); await wren.say() }
+      if (index === 1) { await robin.say(4); beforeReload = robin.said.length; await robin.reload(); await robin.say(); await wren.say() }
     }
     if (robin.loads !== 2 || wren.loads !== 1) problems.push(`going around loaded new pages: robin had ${robin.loads - 2} too many and wren ${wren.loads - 1}`)
     const together = await Promise.all([robin, wren].map(person => person.page.evaluate(() => window.__tldaLiveSession.room()?.remoteParticipants.size)))
@@ -143,11 +144,18 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
 
     const all = await meetings()
     if (all.length !== 1) problems.push(`there were ${all.length} transcripts of one meeting`)
-    const { by, where } = spoken(await read(all[0].id))
+    const text = await read(all[0].id), { by, where } = spoken(text)
+    // A busy page can be thrown away with its last sound unsent. That may cost the
+    // words just before the reload, and only if the transcript says so there.
+    const marked = /\*robin’s sound was cut off for \d+ seconds/.test(text)
+    const lost = (got, said) => marked && got.length < said.length && got.length >= said.length - 4 && [...said.slice(0, got.length - (said.length - beforeReload)), ...said.slice(beforeReload)].join(' ') === got.join(' ')
     if ([...by.keys()].sort().join() !== 'robin,wren') problems.push(`the names in the transcript were ${[...by.keys()].join(', ') || 'missing'}`)
+    const marks = text.match(/^\*.*(cut off|missing|heard by).*$/gm) ?? []
+    report.note(`gaps marked: ${marks.map(mark => mark.replace(/^\*| · .*$/g, '')).join('; ') || 'none'}`)
     for (const person of [robin, wren]) {
       const got = (by.get(person.name) ?? []).join(' ')
-      if (got !== person.said.join(' ')) problems.push(`${person.name} said “${person.said.join(' ')}” and the transcript has “${got}”${doubled().length ? ` (the speech service was sent twice: ${doubled().join('; ')})` : ''}`)
+      if (person === robin && lost(got.split(' '), person.said)) report.note(`the reload cost ${person.said.length - got.split(' ').length} word(s), and the transcript says where`)
+      else if (got !== person.said.join(' ')) problems.push(`${person.name} said “${person.said.join(' ')}” and the transcript has “${got}”${doubled().length ? ` (the speech service was sent twice: ${doubled().join('; ')})` : ''}`)
       const places = (where.get(person.name) ?? []).join(', ')
       if (places !== ['the index', ...PROJECTS.map(([, title]) => title)].join(', ')) problems.push(`it says ${person.name} spoke in ${places}`)
     }
