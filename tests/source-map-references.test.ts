@@ -30,6 +30,10 @@ test('paper links resolve compiled destinations in their target after a rebuild'
       assert.equal(sourceMap.resolveReference('theorem.3.1', 'main.pdf#theorem.3.1', 'main')?.page, 21)
       assert.equal(sourceMap.resolveReference('theorem.3.1', 'theorem.3.1', 'supplement'), null)
       assert.equal(sourceMap.resolveReference('S7.3', 'S7.3', 'supplement'), null)
+      // A link written in the paper to a destination only the supplement has.
+      assert.equal(sourceMap.targetHolding('lemma.S7.3', 'main'), 'supplement')
+      assert.equal(sourceMap.targetHolding('theorem.3.1', 'main'), undefined)
+      assert.equal(sourceMap.targetHolding('section.9', 'main'), undefined)
       assert.deepEqual(sourceMap.resolveSourcePlace('/docs/paper/sections/estimator.html#L136'), {
         page: 21, y: 352.9, file: 'sections/estimator.tex', line: 136,
       })
@@ -102,6 +106,30 @@ test('a link inside one target resolves to that target even when another target 
     assert.equal(sourceMap.resolveReference('loc4', 'lemma.S6.5', 'supplementary_appendix')?.page, 54 + 74)
     // A same-page reference resolves where it stands.
     assert.equal(sourceMap.resolveReference('loc5', 'lemma.S6.5', 'reading-through-s7'), null)
+  } finally {
+    globalThis.fetch = originalFetch
+    sourceMap.clear()
+    dom.window.close()
+  }
+})
+
+test('a citation goes to its item in the bibliography of its own document', async () => {
+  const dom = new JSDOM('', { url: 'https://app.example.test' })
+  Object.assign(globalThis, { window: dom.window, location: dom.window.location, localStorage: dom.window.localStorage })
+  Object.assign(dom.window, { __TLDA_CONFIG__: { database: { http: 'https://app.example.test' }, store: { http: 'https://app.example.test' } } })
+  const sourceMap = await import('../src/sourceMap.ts')
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (async (url: string) => new Response(JSON.stringify(url.includes('main-source')
+    ? { labels: [], pages: {}, references: { birch2021: { page: 8, yTop: 240, yBottom: 274 } } }
+    : { labels: [], pages: {}, references: { birch2021: { page: 36, yTop: 550, yBottom: 582 } } }))) as typeof fetch
+  try {
+    sourceMap.clear()
+    await sourceMap.load('paper', [{ name: 'main', pages: 8 }, { name: 'supplement', pages: 37 }])
+    const place = (target?: string) => { const at = sourceMap.resolveReference('loc4', 'cite.birch2021', target); return at && [at.page, at.yTop] }
+    assert.deepEqual([place('main'), place('supplement')], [[8, 240], [44, 550]])
+    assert.equal(place(), null, 'with no document named, two that have it leave it unknown')
+    assert.equal(sourceMap.resolveReference('loc9', 'cite.ash2020', 'main'), null)
+    assert.deepEqual(sourceMap.searchLabels('birch'), [], 'a reference is not one of the paper’s labels')
   } finally {
     globalThis.fetch = originalFetch
     sourceMap.clear()

@@ -25,6 +25,7 @@ import {
   getArrowBBox,
   getArrowEndpoints,
   getDrawShapeBBox,
+  markedWords,
   getFrameBBox,
   getGeoBBox,
   getLineBBox,
@@ -272,7 +273,7 @@ function buildAnnotation(shape, described = null) {
     ? (typeof shape.props?.name === 'string' ? shape.props.name : '')
     : (sType === 'arrow' || sType === 'geo' ? shapePlainText(shape.props) : '')
   const text = sType === 'text' ? shapePlainText(shape.props).trim() : null
-  const gesture = sType === 'draw' && bbox ? classifyGesture(bbox) : null
+  const gesture = sType === 'draw' && bbox ? classifyGesture(bbox, shape) : null
   const transcription = shape.meta?.transcription || null
   const sourceLine = described?.sourceLine ?? (Number.isFinite(Number(anchor?.line)) ? Number(anchor.line) : null)
   const sourceFile = described?.sourceFile ?? (anchor?.file || null)
@@ -288,6 +289,7 @@ function buildAnnotation(shape, described = null) {
     label: label || null,
     text,
     gesture,
+    words: markedWords(shape),
     transcription,
     rendered: described?.rendered ?? (typeof shape.meta?.rendered === 'string' ? shape.meta.rendered : ''),
     lines: described?.lines ?? null,
@@ -308,6 +310,7 @@ function buildAnnotation(shape, described = null) {
     label: ann.label,
     text: ann.text,
     gesture: ann.gesture,
+    words: ann.words,
     transcription: ann.transcription,
     rendered: ann.rendered,
     startLines: ann.startLines,

@@ -106,3 +106,23 @@ A paragraph under the heading.
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('a label is found in a file read by a file the paper reads', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proof-nested-input-'))
+  try {
+    const [source, body, beds, lookup, output, aux] = ['paper.tex', 'body.tex', 'beds.tex', 'lookup.json', 'proof-info.json', 'paper.aux'].map(name => join(dir, name))
+    writeFileSync(source, '\\input{body}\n')
+    writeFileSync(body, '% \\input{beds}\nThe first paragraph.\n\\input{beds}\n')
+    writeFileSync(beds, '\\begin{equation}\\label{eq:beds}\nx = y\n\\end{equation}\n')
+    writeFileSync(lookup, JSON.stringify({ lines: { 'body.tex:2': { page: 1, y: 50 }, 'beds.tex:1': { page: 1, y: 400 }, 'beds.tex:2': { page: 1, y: 410 } } }))
+    writeFileSync(aux, '\\newlabel{eq:beds}{{{1}}{1}{}{equation.{0}.{1}}{}}\n')
+    const run = spawnSync(process.execPath, [
+      new URL('../scripts/compute-proof-pairing.mjs', import.meta.url).pathname, source, lookup, output, aux,
+    ], { encoding: 'utf8' })
+    assert.equal(run.status, 0, run.stderr)
+    const region = JSON.parse(readFileSync(output, 'utf8')).labelRegions['eq:beds']
+    assert.deepEqual([region?.page, region?.yTop, region?.displayLabel], [1, 390, '(1)'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

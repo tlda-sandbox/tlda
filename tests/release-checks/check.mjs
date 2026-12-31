@@ -2,7 +2,7 @@
 // and says in plain words what passed and what failed. Started by run.sh.
 //
 //   node check.mjs --app <built checkout> --work <folder> --out <folder>
-//     [--checks chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing,documents,ribbon,calls] [--screens laptop,ipad,iphone]
+//     [--checks chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,microphone,agents,scroll,pages,front,notebook,classroom,writing,documents,ribbon,calls] [--screens laptop,ipad,iphone]
 //     [--settings changed,standard] [--only <words in a step's name>]
 //     [--runs N] [--together N]
 import { createRequire } from 'node:module'
@@ -24,6 +24,7 @@ import * as oldVersions from './old-versions.mjs'
 import * as marksStayOnText from './marks-stay-on-text.mjs'
 import * as settingsStayPut from './settings-stay-put.mjs'
 import * as dictation from './dictation.mjs'
+import * as microphone from './microphone.mjs'
 import * as agentsPanel from './agents-panel.mjs'
 import * as scrollUnderPointer from './scroll-under-pointer.mjs'
 import * as pageOpenings from './page-openings.mjs'
@@ -37,14 +38,14 @@ import * as sideBySide from './side-by-side.mjs'
 
 const { values: options } = parseArgs({ options: {
   app: { type: 'string' }, work: { type: 'string' }, out: { type: 'string' }, playwright: { type: 'string' },
-  checks: { type: 'string', default: 'chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing,documents,ribbon,calls' }, screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
+  checks: { type: 'string', default: 'chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,microphone,agents,scroll,pages,front,notebook,classroom,writing,documents,ribbon,calls' }, screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
   only: { type: 'string', default: '' }, runs: { type: 'string', default: '1' }, together: { type: 'string', default: '3' },
 } })
 const appDir = resolve(options.app)
 const out = resolve(options.out)
 mkdirSync(out, { recursive: true })
 const playwright = createRequire(join(resolve(options.playwright), 'package.json'))('playwright')
-const known = [chatHoldsStill, chatDoesWhatYouAsk, chatStaysAtTheEnd, chatCardsFold, panelsStayUp, panelsComeAlong, linksAndPreviews, readingHoldsStill, paperAndLean, oldVersions, marksStayOnText, settingsStayPut, dictation, agentsPanel, scrollUnderPointer, pageOpenings, frontPage, notebook, classroom, noWritingLost, paperDocuments, sideBySide, calls]
+const known = [chatHoldsStill, chatDoesWhatYouAsk, chatStaysAtTheEnd, chatCardsFold, panelsStayUp, panelsComeAlong, linksAndPreviews, readingHoldsStill, paperAndLean, oldVersions, marksStayOnText, settingsStayPut, dictation, microphone, agentsPanel, scrollUnderPointer, pageOpenings, frontPage, notebook, classroom, noWritingLost, paperDocuments, sideBySide, calls]
 const checks = options.checks.split(',').map(id => {
   const check = known.find(item => item.id === id)
   if (!check) { console.error(`There is no check called ${id}. The checks are: ${known.map(item => item.id).join(', ')}`); process.exit(2) }
@@ -130,7 +131,7 @@ const waiting = jobs.flatMap(job => {
   job.results = []
   return job.check.parts.map((part, index) => ({ job, part, index }))
 })
-// Start the 15-step paper and notes edits for all screens first. Results
+// Start the 16-step paper and notes edits for all screens first. Results
 // still use the original indexes, independent of start or completion order.
 waiting.sort((a, b) => (b.part?.steps ?? 0) - (a.part?.steps ?? 0))
 await Promise.all(Array.from({ length: Math.min(Number(options.together), waiting.length) }, async () => {

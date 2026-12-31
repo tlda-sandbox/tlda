@@ -980,7 +980,11 @@ export async function getSourceFromPath(projectName, page, points, highlightText
   candidates.sort((a, b) => Number(b.matches) - Number(a.matches) || b.valid.length - a.valid.length)
   const [best, next] = candidates
   if (next && best.matches === next.matches && best.valid.length === next.valid.length) return null
-  const { file: hitFile, allLines, valid: hitRecords } = best
+  const { file: hitFile, allLines } = best
+  // The line after a paragraph, such as the \begin{equation} below it, can own a
+  // box at the paragraph's end. When one line has all the words, it is that one.
+  const whole = query && best.valid.filter(r => normalizeRenderedText(stripTex(allLines[r.line - 1])).includes(query))
+  const hitRecords = whole?.length ? whole : best.valid
   const pageRecords = records.filter(r => data.inputMap.get(r.inputId) === hitFile && r.line <= allLines.length)
   const hitLines = new Map()
   for (const r of hitRecords) {

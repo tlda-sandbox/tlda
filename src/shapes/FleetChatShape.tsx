@@ -54,7 +54,7 @@ import { bindChatProposal, highlightSyntax, langFromFilePath, renderMarkdown as 
 import { ANCHORED_SENSOR_MID, MessageList, type MessageListHandle, type MessageListPaint } from '../MessageList'
 import { fitKatexDisplayEquations } from '../../shared/katex-shrink-to-fit.mjs'
 // @ts-ignore — vanilla JS module
-import { initVoice, setVoiceTarget, resetTranscript, restartRecording, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, onMicLevelChange, getVoiceStatusSnapshot } from '../voice.mjs'
+import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, onMicLevelChange, getVoiceStatusSnapshot } from '../voice.mjs'
 import './conversational-chat.css'
 import {
   applyDeferredDictationEdit,
@@ -65,7 +65,7 @@ import {
   getSimulatedAgentMove,
   isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
-  mergeDictationIntoDraft,
+  insertDictation,
   mintConversationalChatAgent,
   partitionConversationalEvents,
   recordSimulatedAgentMove,
@@ -84,7 +84,6 @@ import {
 } from '../fleet/conversationalMode'
 import {
   ConversationalActivityBar,
-  ConversationalDictationBar,
   ConversationalDirectMoveCard,
   ConversationalHeader,
   ConversationalMoveSheet,
@@ -139,7 +138,7 @@ import { ACTIVITY_DELIVERY_STAGES } from '../../shared/activity-delivery-counter
 import { chatFilterAgentRows, fleetAgentExactName, fleetAgentListed, formatFleetAgentSpawnOptions, getFleetAgentNickColor } from './FleetAgentDirectoryModel'
 import { clickColumn, normalizeAgentsView, type AgentPanelView } from './fleet-agent-panel-order'
 import { choiceTaskChips } from './fleet-task-inbox.mjs'
-import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, findFleetAgents, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
+import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, fetchRecentCorrespondents, findAgentsByName, findFleetAgents, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
 import { rankSearchResults } from '../fleet/search-query'
 import { semanticSearchRequest, threadSearchRequests } from '../fleet/thread-search-request.mjs'
 // @ts-ignore — vanilla JS module
@@ -153,6 +152,7 @@ import { useUsageLimitStatus } from './FleetUsageLimitNotice'
 import { usageLimitedTarget } from '../fleet/usage-limited-target'
 import { dropPillOnTarget, commitRegisteredChatFilterDrop, chatInsertBus, filterDropPreview, chipContentStore, focusExistingAgentChat, defaultAgentChatTarget } from './FleetPillShape'
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter'
+import { applyFilterPreviewWithIntent, type FleetChatShapeRecord, type FleetFilterIntentEditor } from './fleet-filter-intent-telemetry'
 import {
   addedPreviewTerms,
   buildFilterPreview,
@@ -167,7 +167,7 @@ import {
 } from './fleet-filter-drop-preview'
 import { agentDisplayLabel, agentExactName, consumePendingVoiceClaim, createFleetShape, searchResultHomeMessage, isFleetShapeForOwnerKey, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
 import { useAgentDirectoryFamilies, useAgentDirectoryOrder, usePillDrag, type FleetPillDropData } from './FleetAgentsShape'
-import { useHeldOrder } from './held-order'
+import { useHeldRows } from './held-order'
 
 import { FleetPanelButtonGroup, type PanelMaximizeControl } from './FleetPanelChrome'
 import { ChatToFile } from './ChatToFile'
@@ -233,22 +233,24 @@ import {
   FleetAgentDirectoryList,
   FleetAgentDirectoryNameColumn,
   getFleetAgentDirectoryRows,
+  toFleetAgentDirectoryRow,
   fleetAgentLabelColor,
 } from './FleetAgentDirectoryRow'
 import {
   clearChatDisplayedUnreadSenders,
-  enlargeUnreadRail,
-  expandUnreadRailToCompact,
   finishUnreadRailDrag,
-  foldUnreadRail,
   getSharedDisplayedUnreadSenders,
   getUnreadAgentRailRows,
   INITIAL_UNREAD_RAIL_STATE,
   normalizeUnreadRailVisibilityMode,
+  nextUnreadRailMode,
   resetUnreadRailIfEmpty,
+  sizeUnreadRail,
+  UNREAD_RAIL_MODES,
   setChatDisplayedUnreadSenders,
   shouldShowUnreadRail,
   subscribeDisplayedUnreadSenders,
+  type UnreadRailMode,
   type UnreadRailState,
 } from './fleet-unread-agent-rail'
 import { isUnreadForMe } from '../fleet/inbox-threads'
@@ -440,6 +442,10 @@ function addTap(el: Element | null | undefined, fn: (e: Event) => void) {
     fn(e)
   })
 }
+
+/** What can be open over a chat and closes on Escape: a picture, an agent's
+ *  mode menu, a link's preview, a Conversational menu, an agent's card. */
+const ESCAPE_CLOSES = '.chat-lightbox, .agent-mode-picker, .annotation-viewer--hovering, .chip-hover-popover, .conv-popover, .fleet-skill-hover-pane, .fleet-agent-task-hover-popover'
 
 // On touch devices, the shared ChatComposer suppresses the iOS keyboard while an
 // app voice backend is selected (Browser/Deepgram/Whisper). With Voice Off, the
@@ -3481,6 +3487,8 @@ function FleetChatInner({
   const [claimVoiceOnMount] = useState(() => consumePendingVoiceClaim(String(shape.id)))
   const pendingFilterVoiceClaimRef = useRef(false)
   const [filterOpen, setFilterOpen] = useState(false)
+  const filterOpenRef = useRef(filterOpen)
+  filterOpenRef.current = filterOpen
   const [filterOpenByPill, setFilterOpenByPill] = useState(false)
   const { startDrag: startUnreadRailDrag, grabbing: unreadRailGrabbing } = usePillDrag()
 
@@ -6368,15 +6376,31 @@ function FleetChatInner({
 	      overlay.addEventListener('pointermove', catchModalEvent)
 	      overlay.addEventListener('pointerup', catchModalEvent)
 	      overlay.addEventListener('wheel', catchModalEvent)
-	      addTap(overlay, () => {
+	      const closePicture = () => {
+	        window.removeEventListener('keydown', onPictureKey, true)
 	        dismissManagedSurface(window, activeRequest.kind)
 	        overlay.remove()
+	      }
+	      const onPictureKey = (event: KeyboardEvent) => {
+	        if (event.key !== 'Escape') return
+	        event.preventDefault()
+	        event.stopPropagation()
+	        closePicture()
+	      }
+	      // Closing it on a tap leaves the browser's click for that tap to fall on
+	      // whatever is behind, which can be the picture itself.
+	      overlay.addEventListener('touchend', event => event.preventDefault(), { passive: false })
+	      addTap(overlay, event => {
+	        // The browser's own click for the tap that opened the picture lands here.
+	        if (event.type === 'click' && Date.now() < redispatchedTapUntil) return
+	        closePicture()
 	      })
+	      window.addEventListener('keydown', onPictureKey, true)
 	      document.body.appendChild(overlay)
     }
     // Touch/stylus: the toggles handled above are text <div>/<span> elements
     // (code-block fold, build-result header, pretty-expand, lifecycle/terminal
-    // cards, plan-mode badge, delegation-message collapse) — a tap synthesizes
+    // cards, plan-mode badge, delegation-message collapse) or pictures — a tap synthesizes
     // no `click`, so the delegated handler is dead on iPad/pen. On a deliberate
     // tap, re-dispatch a real .click() on the nearest such element: that fires
     // the inline onclick (code-block fold) AND this delegated handler, exactly
@@ -6440,7 +6464,7 @@ function FleetChatInner({
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
       if (t.closest('button')) return
       const hit = t.closest(
-        'mark.chat-mark, .code-block-toggle, .build-result-header, .pretty-expand-btn, .lc-message, .lc-terminal-card, .bullet-card-go, .plan-badge-click',
+        'mark.chat-mark, .code-block-toggle, .build-result-header, .pretty-expand-btn, .lc-message, .lc-terminal-card, .bullet-card-go, .plan-badge-click, img:not(a img)',
       ) as HTMLElement | null
       const expandableToolLine = !hit && !t.closest('.fold-collapse-shell, .ref-chip')
         ? t.closest('.tool-line-expandable') as HTMLElement | null
@@ -6667,6 +6691,13 @@ function FleetChatInner({
     function onEscKey(e: KeyboardEvent) {
       if (e.key !== 'Escape') return
       if (!chatActiveRef.current) return
+      // Escape closes what is open over the chat, and only that.
+      if (filterOpenRef.current || [...document.querySelectorAll(ESCAPE_CLOSES)].some(el => el.getClientRects().length)) {
+        e.preventDefault()
+        setFilterOpen(false)
+        setFilterOpenByPill(false)
+        return
+      }
       const ta = inputRef.current as HTMLTextAreaElement | null
       if (ta && ta.value !== '') return
       const targets = sendTargetsRef.current
@@ -6692,11 +6723,12 @@ function FleetChatInner({
       if (!chatActiveRef.current) return
       resetEscState()
     }
-    document.addEventListener('keydown', onEscKey, true)
+    // On the window: ahead of whatever is open, which goes on this same key.
+    window.addEventListener('keydown', onEscKey, true)
     document.addEventListener('keydown', onNonEscKey, true)
     document.addEventListener('pointerdown', onPointerDownReset, true)
     return () => {
-      document.removeEventListener('keydown', onEscKey, true)
+      window.removeEventListener('keydown', onEscKey, true)
       document.removeEventListener('keydown', onNonEscKey, true)
       document.removeEventListener('pointerdown', onPointerDownReset, true)
     }
@@ -6805,6 +6837,18 @@ function FleetChatInner({
       },
     })
   }, [composerAgentLabel, editor, humanFilterLabel, shape.id, shape.type])
+  // Takes this chat to somebody else, showing as much as it shows now.
+  const moveChatToAgent = useCallback((name: string) => {
+    const chat = editor.getShape(shape.id) as unknown as FleetChatShapeRecord | undefined
+    if (!chat) return
+    pendingFilterVoiceClaimRef.current = true
+    editor.markHistoryStoppingPoint?.()
+    applyFilterPreviewWithIntent(
+      editor as unknown as FleetFilterIntentEditor, chat,
+      filterForFleetComposerTrafficMode(composerTrafficMode === 'agent' ? 'agent' : 'dm', humanFilterLabel, name) as [string, string][][],
+      null, undefined, { clearSendTargets: true },
+    )
+  }, [composerTrafficMode, editor, humanFilterLabel, shape.id])
   const cycleComposerTrafficMode = useCallback(() => {
     if (!composerAgentLabel) return
     selectComposerTrafficMode(nextFleetComposerTrafficMode(composerTrafficMode))
@@ -7173,6 +7217,9 @@ function FleetChatInner({
   useEffect(() => onRecordingChange(setComposerRecording), [])
   const voiceIndicator = useVoiceComposerIndicator(inputRef)
 
+  // Dictation begun by the shortcut: its words appear in the box as you speak.
+  const convLiveVoice = composerRecording && voiceIndicator.isTarget
+
   const toggleComposerVoice = () => {
     const ta = inputRef.current as HTMLTextAreaElement | null
     if (ta && !isRecording()) {
@@ -7182,64 +7229,56 @@ function FleetChatInner({
     toggleRecording()
   }
 
-  // --- Conversational deferred dictation (same audio stream & recognizer, hidden partial words) ---
-  const CONV_TRACE_BARS = 24
+  // --- Conversational dictation: the words stay hidden until you stop ---
+  // Only the microphone changes meanwhile. The row, and what is written in it,
+  // stay as they are, so nothing jumps when it starts, hears you, or stops.
   const [convDictating, setConvDictating] = useState(false)
-  const [convDictLevels, setConvDictLevels] = useState<number[]>(() => Array(CONV_TRACE_BARS).fill(0.06))
-  const [convDictElapsed, setConvDictElapsed] = useState(0)
-  const [convDictStatus, setConvDictStatus] = useState<{ kind: 'listening' | 'silence' | 'reconnecting' | 'error'; message: string }>({
-    kind: 'listening',
-    message: 'Listening…',
-  })
+  const [convDictFailure, setConvDictFailure] = useState<string | null>(null)
+  const convMicRef = useRef<HTMLButtonElement | null>(null)
   const convDictatingRef = useRef(false)
-  const convPreDictDraftRef = useRef('')
+  const convDictStoppingRef = useRef(false)
   const convDictBufferRef = useRef('')
-  const convDictStartedAtRef = useRef(0)
-  const convDictLastAudibleAtRef = useRef(0)
+  const convDictHeardAtRef = useRef(0)
   const convDictApplyRef = useRef<((from: number, to: number, insert: string) => void) | null>(null)
 
-  const finishConversationalDictation = useCallback((mode: 'commit' | 'cancel') => {
+  const finishConversationalDictation = useCallback((then?: () => void) => {
     if (!convDictatingRef.current) return
     convDictatingRef.current = false
+    convDictStoppingRef.current = true
     setConvDictating(false)
-    // Always stop/flush so any buffered trickle words land in convDictBufferRef
-    // before we release the accumulator and reveal the editable draft.
-    stopRecording()
-    if (convDictApplyRef.current) {
-      clearVoiceAccumulator(convDictApplyRef.current)
-      convDictApplyRef.current = null
+    const putIn = () => {
+      convDictStoppingRef.current = false
+      // Always stop/flush so any buffered trickle words land in convDictBufferRef
+      // before we release the accumulator.
+      stopRecording()
+      if (convDictApplyRef.current) {
+        clearVoiceAccumulator(convDictApplyRef.current)
+        convDictApplyRef.current = null
+      }
+      const ta = inputRef.current as HTMLTextAreaElement | null
+      const words = convDictBufferRef.current
+      convDictBufferRef.current = ''
+      if (ta) {
+        insertDictation(ta, words)
+        setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
+      }
+      then?.()
     }
-    const ta = inputRef.current as HTMLTextAreaElement | null
-    if (ta) {
-      const nextText = mode === 'commit'
-        ? mergeDictationIntoDraft(convPreDictDraftRef.current, convDictBufferRef.current)
-        : convPreDictDraftRef.current
-      ta.value = nextText
-      resizeComposerTextarea(ta)
-      ta.dispatchEvent(new Event('input', { bubbles: true }))
-      setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
-      ta.focus()
-      ta.setSelectionRange(ta.value.length, ta.value.length)
-    }
-    convDictBufferRef.current = ''
+    // The last words may still be on their way back from the recognizer. It is
+    // waited for by itself once it has answered at all; a first word only just
+    // said has no answer yet, so give the last sound half a second.
+    const stop = () => { if (!submitWhenVoiceFinal(putIn)) putIn() }
+    const wait = convDictHeardAtRef.current + 500 - Date.now()
+    if (wait > 0) window.setTimeout(stop, wait)
+    else stop()
   }, [])
 
   const startConversationalDictation = useCallback(() => {
-    const ta = inputRef.current as HTMLTextAreaElement | null
-    convPreDictDraftRef.current = ta?.value ?? ''
+    if (convDictStoppingRef.current) return
     convDictBufferRef.current = ''
-    const now = Date.now()
-    convDictStartedAtRef.current = now
-    convDictLastAudibleAtRef.current = now
-    setConvDictElapsed(0)
-    setConvDictLevels(Array(CONV_TRACE_BARS).fill(0.06))
-    setConvDictStatus({ kind: 'listening', message: 'Listening… partial words stay hidden until you stop' })
-
+    setConvDictFailure(null)
     const applyEdit = (from: number, to: number, insert: string) => {
       convDictBufferRef.current = applyDeferredDictationEdit(convDictBufferRef.current, from, to, insert)
-      if (String(insert || '').trim()) {
-        convDictLastAudibleAtRef.current = Date.now()
-      }
     }
     convDictApplyRef.current = applyEdit
     setVoiceAccumulator({
@@ -7247,71 +7286,73 @@ function FleetChatInner({
       getCursor: () => convDictBufferRef.current.length,
       label: 'conversational-dictation',
       disableMagicCommands: true,
+      field: inputRef.current,
+      // Another box took the microphone: what was said here stays here.
+      onTaken: () => {
+        convDictatingRef.current = false
+        convDictApplyRef.current = null
+        setConvDictating(false)
+        const words = convDictBufferRef.current
+        convDictBufferRef.current = ''
+        if (inputRef.current) insertDictation(inputRef.current, words, false)
+      },
     })
     convDictatingRef.current = true
     setConvDictating(true)
     if (!isRecording()) toggleRecording()
   }, [])
 
-  const retryConversationalDictation = useCallback(() => {
-    const now = Date.now()
-    convDictLastAudibleAtRef.current = now
-    setConvDictStatus({ kind: 'listening', message: 'Retrying microphone…' })
-    if (isRecording()) restartRecording()
-    else toggleRecording()
-  }, [])
-
   useEffect(() => {
     if (!convDictating) return
-    let lastSampleAt = 0
-    const unsubLevel = onMicLevelChange((level: number) => {
-      const now = performance.now()
-      if (level >= 0.03) convDictLastAudibleAtRef.current = Date.now()
-      if (now - lastSampleAt < 65) return
-      lastSampleAt = now
-      setConvDictLevels(prev => [...prev.slice(1), Math.max(0.06, Math.min(1, level))])
+    const mic = convMicRef.current
+    let level = 0
+    const unsubLevel = onMicLevelChange((heard: number) => {
+      level = Math.max(level, heard)
+      if (heard >= 0.035) convDictHeardAtRef.current = Date.now()
     })
-    const interval = window.setInterval(() => {
-      const now = Date.now()
-      setConvDictElapsed(Math.max(0, Math.floor((now - convDictStartedAtRef.current) / 1000)))
-      const snap = getVoiceStatusSnapshot()
-      if (snap.audible || snap.level >= 0.03) convDictLastAudibleAtRef.current = now
-      if (snap.statusWord === 'mic dead' || snap.backend === 'none') {
-        setConvDictStatus({
-          kind: 'error',
-          message: snap.reason || 'Microphone unavailable — check permission or retry',
-        })
-      } else if (snap.statusWord === 'reconnecting' || snap.statusWord === 'buffered') {
-        setConvDictStatus({
-          kind: 'reconnecting',
-          message: snap.reason || 'Reconnecting recognizer… your speech is held',
-        })
-      } else if (snap.micWarning || (now - convDictLastAudibleAtRef.current >= 4500 && !convDictBufferRef.current.trim())) {
-        setConvDictStatus({
-          kind: 'silence',
-          message: snap.micWarning?.detail
-            ? `No audio detected (${snap.micWarning.detail})`
-            : 'No speech detected yet — keep speaking, or check your mic',
-        })
-      } else {
-        setConvDictStatus({
-          kind: 'listening',
-          message: 'Listening… tap Stop to review and edit before sending',
-        })
-      }
+    // Four times a second, and eased in between by the stylesheet: a hint that
+    // it hears you, not a picture of the sound.
+    const paint = window.setInterval(() => {
+      mic?.style.setProperty('--mic-level', String(Math.min(1, level).toFixed(2)))
+      level = 0
+    }, 250)
+    let failingSince = 0
+    const watch = window.setInterval(() => {
+      const voice = getVoiceStatusSnapshot()
+      const failing = voice.statusWord === 'mic dead' || voice.backend === 'none'
+      if (!failing) { failingSince = 0; return }
+      if (!failingSince) failingSince = Date.now()
+      // Starting up is not failing.
+      if (voice.backend !== 'none' && Date.now() - failingSince < 3000) return
+      setConvDictFailure(voice.backend === 'none' ? 'Voice is off in Settings' : voice.reason || 'The microphone isn’t working')
+      finishConversationalDictation()
     }, 400)
     return () => {
       unsubLevel()
-      window.clearInterval(interval)
+      window.clearInterval(paint)
+      window.clearInterval(watch)
+      mic?.style.removeProperty('--mic-level')
     }
-  }, [convDictating])
+  }, [convDictating, finishConversationalDictation])
+
+  // Enter sends what you have said along with what is written.
+  useEffect(() => {
+    const ta = inputRef.current as HTMLTextAreaElement | null
+    if (!convDictating || !ta || _isTouchDevice) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+      e.preventDefault()
+      e.stopPropagation()
+      finishConversationalDictation(() => composerVoiceTargetSnapshotRef.current?.()?.submitCurrent())
+    }
+    ta.addEventListener('keydown', onKey, true)
+    return () => ta.removeEventListener('keydown', onKey, true)
+  }, [convDictating, finishConversationalDictation])
 
   // If user switches to Working presentation while dictating, commit cleanly so
   // live word-by-word transcription resumes without losing buffered words.
   useEffect(() => {
-    if (!isConversational && convDictatingRef.current) {
-      finishConversationalDictation('commit')
-    }
+    if (!isConversational && convDictatingRef.current) finishConversationalDictation()
   }, [isConversational, finishConversationalDictation])
 
   useEffect(() => () => {
@@ -7398,14 +7439,15 @@ function FleetChatInner({
 
   const switchConversationalPresentation = useCallback((next: ChatPresentation) => {
     setChatPresentationOverride({
+      surface,
       presentation: next,
       agentId: primaryAgentId,
       panelKey: String(shape.id),
     })
-  }, [primaryAgentId, shape.id])
+  }, [primaryAgentId, shape.id, surface])
 
   useEffect(() => {
-    if (!isConversational || convDictating) {
+    if (!isConversational) {
       setConvComposerMultiline(false)
       return
     }
@@ -7432,7 +7474,7 @@ function FleetChatInner({
       ta.removeEventListener('input', syncMultiline)
       ro?.disconnect()
     }
-  }, [isConversational, convDictating, composerHasText, primaryAgentId])
+  }, [isConversational, composerHasText, primaryAgentId])
 
   useEffect(() => {
     if (!convPendingMint) return
@@ -7478,7 +7520,7 @@ function FleetChatInner({
       )
       if (!result.ok) throw new Error(result.error)
       setConvPendingMint({ id: result.id, name: result.name, mintedAt: Date.now() })
-      setChatPresentationOverride({ presentation: 'conversational', agentId: result.id, panelKey: String(shape.id) })
+      setChatPresentationOverride({ surface, presentation: 'conversational', agentId: result.id, panelKey: String(shape.id) })
       pendingFilterVoiceClaimRef.current = true
       editor.updateShape({
         id: shape.id,
@@ -7496,7 +7538,7 @@ function FleetChatInner({
     } finally {
       setConvCreatingChat(false)
     }
-  }, [agents, convCreatingChat, editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type])
+  }, [agents, convCreatingChat, editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type, surface])
 
   const executeSimulatedMove = useCallback((target: ProjectMoveChoice, shouldFailThisAttempt: boolean, attempt = 1) => {
     if (convMoveTimerRef.current !== null) {
@@ -8786,22 +8828,6 @@ function FleetChatInner({
             (people kept triggering it by accident); the composer's terminal
             button is the only way to open the pane. */}
         {maximize?.maximized && <div ref={terminalTopRef} className="index-chat-top-edge" />}
-        {trialEnabled && !isConversational && surface === 'canvas' && (
-          <button
-            type="button"
-            className="conv-working-switch-btn"
-            onPointerUp={(e) => {
-              stopEventPropagation(e)
-              switchConversationalPresentation('conversational')
-            }}
-            onClick={(e) => {
-              if (e.detail === 0) switchConversationalPresentation('conversational')
-            }}
-            title="Switch to Conversational view (keeps agent & transcript)"
-          >
-            Conversational
-          </button>
-        )}
         <FleetPanelButtonGroup editor={editor} shape={shape} maximize={maximize}>
           {homeMessage && (
             <button
@@ -8872,6 +8898,7 @@ function FleetChatInner({
                   unreadCounts={unreadRailCounts}
                   displayedUnreadSenderIds={effectiveDisplayedUnreadSenderIds}
                   startDrag={startUnreadRailDrag}
+                  onSelectAgent={moveChatToAgent}
                   grabbing={unreadRailGrabbing}
                 />
               )}
@@ -9119,18 +9146,8 @@ function FleetChatInner({
             }}
           />
           {isConversational ? (
-            <div className={`conv-composer-capsule${convDictating ? ' is-dictating' : ''}`}>
-              {convDictating && (
-                <ConversationalDictationBar
-                  levels={convDictLevels}
-                  elapsedSec={convDictElapsed}
-                  statusKind={convDictStatus.kind}
-                  statusMessage={convDictStatus.message}
-                  onStop={() => finishConversationalDictation('commit')}
-                  onCancel={() => finishConversationalDictation('cancel')}
-                  onRetry={retryConversationalDictation}
-                />
-              )}
+            <div className="conv-composer-capsule">
+              {convDictFailure && <span className="conv-mic-failure" role="status">{convDictFailure}</span>}
               <div className={`conv-composer-row${convComposerMultiline ? ' is-multiline' : ''}`}>
                 <div ref={convAddMenuRef} className="conv-composer-left-slot">
                   <button
@@ -9216,25 +9233,30 @@ function FleetChatInner({
                 <div className="conv-composer-right-slot">
                   <button
                     type="button"
-                    className="conv-slot-btn conv-mic-btn"
+                    ref={convMicRef}
+                    className={`conv-slot-btn conv-mic-btn${convDictating || convLiveVoice ? ' is-listening' : ''}`}
                     onClick={() => {
                       setConvAddMenuOpen(false)
-                      startConversationalDictation()
+                      if (convDictating) finishConversationalDictation()
+                      else if (convLiveVoice) toggleComposerVoice()
+                      else startConversationalDictation()
                     }}
-                    aria-label="Record"
-                    title="Record"
+                    aria-pressed={convDictating || convLiveVoice}
+                    aria-label={convDictating || convLiveVoice ? 'Stop recording' : 'Record'}
+                    title={convDictating || convLiveVoice ? 'Stop recording' : 'Record'}
                   >
                     <VoiceMicGlyph glyph={null} slashed={false} size={17} />
                   </button>
                   <button
                     type="button"
-                    className="conv-slot-btn conv-send-btn"
-                    disabled={!composerHasText || sendTargets.length === 0}
+                    className={`conv-slot-btn conv-send-btn${composerHasText && sendTargets.length ? '' : ' is-empty'}`}
+                    disabled={sendTargets.length === 0 || !(composerHasText || convDictating)}
                     aria-label="Send"
                     title="Send"
                     onClick={() => {
-                      const target = composerVoiceTargetSnapshotRef.current?.()
-                      target?.submitCurrent()
+                      const submit = () => composerVoiceTargetSnapshotRef.current?.()?.submitCurrent()
+                      if (convDictating) finishConversationalDictation(submit)
+                      else submit()
                     }}
                   >
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -10119,137 +10141,202 @@ type UnreadRailStartDrag = (
   onDragComplete?: () => void,
 ) => void
 
+const UNREAD_RAIL_SIZES: Record<UnreadRailMode, { label: string; lines: string }> = {
+  folded: { label: 'Folded', lines: 'M3 6h6' },
+  compact: { label: 'Compact', lines: 'M3 3.5h6M3 6h6M3 8.5h6' },
+  enlarged: { label: 'Enlarged', lines: 'M1.5 1.5h9v9h-9zM3.5 4h5M3.5 6h5M3.5 8h5' },
+}
+
+type UnreadRailRow = ReturnType<typeof getUnreadAgentRailRows>[number]
+const unreadRailRowId = (row: UnreadRailRow) => row.id || row.exactName
+const NO_RAIL_ROWS: readonly UnreadRailRow[] = []
+
 export function FleetUnreadAgentRailView({
   rows,
   startDrag,
+  onSelectAgent,
+  loadPeople,
+  findPeople,
   grabbing = false,
 }: {
-  rows: ReturnType<typeof getUnreadAgentRailRows>
+  rows: UnreadRailRow[]
   startDrag: UnreadRailStartDrag
+  onSelectAgent: (name: string) => void
+  /** Everybody from the last month, newest first. Asked for only when the list is enlarged. */
+  loadPeople: () => Promise<any[]>
+  /** Anybody whose name contains this text. */
+  findPeople: (text: string) => Promise<any[]>
   grabbing?: boolean
 }) {
   const [railState, setRailState] = useState<UnreadRailState>(INITIAL_UNREAD_RAIL_STATE)
   const [hovering, setHovering] = useState(false)
+  const [people, setPeople] = useState<{ rows: readonly UnreadRailRow[]; failed?: boolean }>({ rows: NO_RAIL_ROWS })
+  const [findText, setFindText] = useState('')
+  const [found, setFound] = useState<{ text: string; rows: readonly UnreadRailRow[]; failed?: boolean }>({ text: '', rows: NO_RAIL_ROWS })
+  const railRef = useRef<HTMLDivElement>(null)
+  const findRef = useRef<HTMLInputElement>(null)
+  const { mode } = railState
+  const enlarged = mode === 'enlarged'
+  const finding = enlarged ? findText.trim().toLowerCase() : ''
+
+  // Who was here last time shows at once, and the answer updates it.
+  useEffect(() => {
+    if (!enlarged) { setFindText(''); return }
+    let open = true
+    loadPeople().then(
+      agents => { if (open) setPeople({ rows: getFleetAgentDirectoryRows(agents) }) },
+      () => { if (open) setPeople(last => ({ ...last, failed: true })) },
+    )
+    return () => { open = false }
+  }, [enlarged, loadPeople])
 
   useEffect(() => {
-    if (rows.length === 0) {
-      setHovering(false)
-      setRailState((prev) => resetUnreadRailIfEmpty(prev, 0))
+    if (!finding) return
+    let live = true
+    const timer = setTimeout(() => {
+      findPeople(finding).then(
+        agents => { if (live) setFound({ text: finding, rows: agents.map(agent => toFleetAgentDirectoryRow(agent)) }) },
+        () => { if (live) setFound({ text: finding, rows: NO_RAIL_ROWS, failed: true }) },
+      )
+    }, 150)
+    return () => { live = false; clearTimeout(timer) }
+  }, [finding, findPeople])
+
+  // Escape closes the list. Without this the chat takes it as an interrupt.
+  useEffect(() => {
+    if (!enlarged) return
+    if (!_isTouchDevice) findRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      const focus = document.activeElement
+      if (focus && focus !== document.body && !railRef.current?.closest('.fleet-chat-shape')?.contains(focus)) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      setRailState(finishUnreadRailDrag)
     }
-  }, [rows.length])
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [enlarged])
 
-  // Hold list order while hovering, dragging, or in enlarged touch-drag mode so
-  // unread sender targets never shift under the pointer or finger.
-  const heldRows = useHeldOrder(
-    rows,
-    railState.mode === 'enlarged' || (railState.mode === 'compact' && (hovering || grabbing)),
-    'unread-rail',
-    (row) => row.id || row.exactName,
-  )
+  // Unread first, then everybody else. While a pointer is on the list, or it's
+  // enlarged, names keep their places: one that's read stays, and new ones go
+  // at the end.
+  const everybody = useMemo(() => {
+    if (!enlarged) return rows
+    const unread = new Set(rows.map(unreadRailRowId))
+    return [...rows, ...people.rows.filter(row => !unread.has(unreadRailRowId(row)))]
+  }, [enlarged, rows, people.rows])
+  const held = enlarged || (mode === 'compact' && (hovering || grabbing))
+  const heldRows = useHeldRows(everybody, held, '', unreadRailRowId)
+  // Names in the list match as you type; the rest follow from the server.
+  const matches = useMemo(() => {
+    if (!finding) return heldRows
+    const near = heldRows.filter(row => row.exactName.toLowerCase().includes(finding) || row.displayName.toLowerCase().includes(finding))
+    const ids = new Set(near.map(unreadRailRowId))
+    return [...near, ...(found.text === finding ? found.rows.filter(row => !ids.has(unreadRailRowId(row))) : [])]
+  }, [finding, found, heldRows])
+  const shownRows = useHeldRows(matches, held, finding, unreadRailRowId)
+  const unreadIds = useMemo(() => new Set(rows.map(unreadRailRowId)), [rows])
+  const failed = finding ? found.text === finding && found.failed : enlarged && people.failed
 
-  if (rows.length === 0) return null
+  // With nobody unread there's no compact list: only a faint dot, which opens the full one.
+  const nobody = !enlarged && heldRows.length === 0
+  useEffect(() => {
+    if (!nobody) return
+    setHovering(false)
+    setRailState((prev) => resetUnreadRailIfEmpty(prev, 0))
+  }, [nobody])
 
-  if (railState.mode === 'folded') {
-    return (
-      <div
-        className="fleet-unread-agent-rail"
-        data-rail-mode="folded"
-        aria-label="Unread conversations"
-      >
+  const showAt = (next: UnreadRailMode) => (e: React.MouseEvent) => {
+    stopEventPropagation(e)
+    setRailState((prev) => sizeUnreadRail(prev, next))
+  }
+  const pick = (row: UnreadRailRow) => {
+    onSelectAgent(row.exactName)
+    // Found who they wanted: the full list goes. The compact one stays for the next unread.
+    setRailState((prev) => prev.mode === 'enlarged' ? sizeUnreadRail(prev, 'folded') : prev)
+  }
+  return (
+    <div
+      ref={railRef}
+      className="fleet-unread-agent-rail"
+      data-rail-mode={mode}
+      aria-label="Unread conversations"
+      // A finger rests on nothing: only a mouse or pen can be over the list.
+      onPointerEnter={(e) => setHovering(e.pointerType !== 'touch')}
+      onPointerLeave={() => setHovering(false)}
+    >
+      {/* The same at every size, so nothing in it moves from under a pointer. */}
+      <div className="fleet-unread-rail-header" onPointerDown={stopEventPropagation}>
         <button
           type="button"
           className="fleet-unread-rail-chip"
-          data-rail-action="expand"
-          aria-expanded={false}
+          data-rail-action="next"
+          data-nobody={rows.length === 0 || undefined}
+          aria-expanded={mode !== 'folded'}
           aria-label={`${rows.length} unread ${rows.length === 1 ? 'sender' : 'senders'}`}
-          title="Show unread senders"
-          onPointerDown={(e) => stopEventPropagation(e)}
-          onClick={(e) => {
-            stopEventPropagation(e)
-            setRailState(expandUnreadRailToCompact)
-          }}
+          onClick={showAt(nobody ? 'enlarged' : nextUnreadRailMode(mode))}
         >
           <span className="fleet-unread-rail-dot" aria-hidden="true" />
-          <span className="fleet-unread-rail-count">{rows.length}</span>
+          <span className="fleet-unread-rail-count">{rows.length || '\u00a0'}</span>
         </button>
-      </div>
-    )
-  }
-
-  const enlarged = railState.mode === 'enlarged'
-  return (
-    <div
-      className="fleet-unread-agent-rail"
-      data-rail-mode={railState.mode}
-      aria-label="Unread conversations"
-      onPointerEnter={() => setHovering(true)}
-      onPointerLeave={() => setHovering(false)}
-    >
-      <div className="fleet-unread-rail-header">
-        {enlarged ? (
-          <button
-            type="button"
-            className="fleet-unread-rail-btn"
-            data-rail-action="compact"
-            aria-label="Compact unread list"
-            title="Compact unread list"
-            onPointerDown={(e) => stopEventPropagation(e)}
-            onClick={(e) => {
-              stopEventPropagation(e)
-              setRailState(expandUnreadRailToCompact)
+        {!nobody && <span className="fleet-unread-rail-sizes" role="group" aria-label="List size">
+          {UNREAD_RAIL_MODES.map((size) => (
+            <button
+              key={size}
+              type="button"
+              className="fleet-unread-rail-btn"
+              data-rail-action={size}
+              aria-label={UNREAD_RAIL_SIZES[size].label}
+              aria-pressed={mode === size}
+              disabled={size === 'compact' && mode !== size && rows.length === 0}
+              onClick={showAt(size)}
+            >
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path d={UNREAD_RAIL_SIZES[size].lines} /></svg>
+            </button>
+          ))}
+        </span>}
+        {enlarged && (
+          <input
+            ref={findRef}
+            type="search"
+            className="fleet-unread-rail-find"
+            placeholder="Find"
+            aria-label="Find by name"
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            value={findText}
+            onChange={(e) => setFindText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && finding && shownRows[0]) pick(shownRows[0])
             }}
-          >
-            ⤡
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="fleet-unread-rail-btn"
-            data-rail-action="enlarge"
-            aria-label="Enlarge unread list for dragging"
-            title="Enlarge for precision dragging"
-            onPointerDown={(e) => stopEventPropagation(e)}
-            onClick={(e) => {
-              stopEventPropagation(e)
-              setRailState(enlargeUnreadRail)
-            }}
-          >
-            ⤢
-          </button>
-        )}
-        <button
-          type="button"
-          className="fleet-unread-rail-btn"
-          data-rail-action="fold"
-          aria-label="Fold unread list"
-          title="Fold unread list"
-          onPointerDown={(e) => stopEventPropagation(e)}
-          onClick={(e) => {
-            stopEventPropagation(e)
-            setHovering(false)
-            setRailState(foldUnreadRail)
-          }}
-        >
-          −
-        </button>
-      </div>
-      <div className="fleet-unread-rail-rows">
-        {heldRows.map((row) => (
-          <FleetAgentDirectoryNameColumn
-            key={row.id || row.exactName}
-            row={row}
-            onAgentPointerDown={(event, agentRow) => startDrag(
-              event,
-              'agent',
-              agentRow.exactName,
-              agentRow.displayName,
-              agentRow.color,
-              undefined,
-              () => setRailState(finishUnreadRailDrag),
-            )}
           />
-        ))}
+        )}
       </div>
+      {mode !== 'folded' && (
+        <div className="fleet-unread-rail-rows" onPointerDown={stopEventPropagation} onTouchStart={stopEventPropagation} onTouchEnd={stopEventPropagation}>
+          {shownRows.map((row) => (
+            <div key={unreadRailRowId(row)} className="fleet-unread-rail-row">
+              {enlarged && <span className="fleet-unread-rail-dot" data-unread={unreadIds.has(unreadRailRowId(row)) || undefined} />}
+              <FleetAgentDirectoryNameColumn
+                row={row}
+                onAgentPointerDown={(event, agentRow) => startDrag(
+                  event,
+                  'agent',
+                  agentRow.exactName,
+                  agentRow.displayName,
+                  agentRow.color,
+                  () => pick(agentRow),
+                  () => setRailState(finishUnreadRailDrag),
+                )}
+              />
+            </div>
+          ))}
+          {failed && <div className="fleet-unread-rail-failed" role="alert">Couldn’t load</div>}
+        </div>
+      )}
     </div>
   )
 }
@@ -10258,11 +10345,13 @@ function FleetUnreadAgentRail({
   unreadCounts,
   displayedUnreadSenderIds,
   startDrag,
+  onSelectAgent,
   grabbing = false,
 }: {
   unreadCounts: Record<string, number>
   displayedUnreadSenderIds: ReadonlySet<string>
   startDrag: UnreadRailStartDrag
+  onSelectAgent: (name: string) => void
   grabbing?: boolean
 }) {
   // Only agents with unread messages become rows, so only they are watched.
@@ -10279,6 +10368,9 @@ function FleetUnreadAgentRail({
     <FleetUnreadAgentRailView
       rows={unreadRows}
       startDrag={startDrag}
+      onSelectAgent={onSelectAgent}
+      loadPeople={fetchRecentCorrespondents}
+      findPeople={findAgentsByName}
       grabbing={grabbing}
     />
   )

@@ -202,9 +202,20 @@ export interface TocEntry {
 }
 
 
+/** What is written up to the brace that closes the one before `start`, or to the end of a line cut short. */
+function bracedText(text: string, start: number): string {
+  let depth = 1
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === '\\') i++
+    else if (text[i] === '{') depth++
+    else if (text[i] === '}' && --depth === 0) return text.slice(start, i)
+  }
+  return text.slice(start)
+}
+
 export function parseHeadings(lines: Record<string, LookupEntry>, meta?: { appendixLine?: { line: number; file?: string } }, opts?: { skipAppendixDivider?: boolean }): TocEntry[] {
   const headings: TocEntry[] = []
-  const sectionRe = /\\((?:sub)+)?section\*?\{([^}]*)\}/
+  const sectionRe = /\\((?:sub)+)?section\*?\{/
 
   // Find appendix boundary — use metadata from synctex extraction (scans source files)
   // The \appendix and \begin{appendix} commands produce no typeset output, so they
@@ -264,7 +275,7 @@ export function parseHeadings(lines: Record<string, LookupEntry>, meta?: { appen
     let level: TocLevel = subDepth >= 2 ? 'subsubsection' : subDepth === 1 ? 'subsection' : 'section'
     // No demotion — appendix \sections stay at section level
     // Clean title: preserve $...$ math, strip other TeX
-    let title = m[2]
+    let title = bracedText(entry.content, m.index! + m[0].length)
       .replace(/~}/g, '}')                         // trailing ~ before }
       .replace(/\\ref\{[^}]*\}/g, '')              // drop \ref{...}
       .replace(/~\\ref\{[^}]*\}/g, '')             // drop ~\ref{...}

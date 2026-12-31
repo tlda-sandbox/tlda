@@ -7,6 +7,7 @@
  * back what they had, unless they have changed it.
  */
 import type { Editor } from 'tldraw'
+import { getReadabilityProfile } from '../readabilityProfile'
 
 type AppWindow = Window & { __tldaCameraRestoredAt?: number; __tldaPhoneCameraSettlingUntil?: number; __tldaPhoneCameraReadyAt?: number }
 type Span = { left: number; right: number }
@@ -86,6 +87,21 @@ export function fitBeside(editor: Editor, span: () => Span | null) {
 
 /** Resolves when a fit under way is done, so what else brings the column into view starts from there. */
 export const fitted = () => fitting
+
+/** What of the Edits column has something in it, with a little either side: 584 of its 800 (EditsColumnHost.css). */
+export const CARD_WIDTH = 608
+
+/**
+ * The camera with a point in the middle, zoomed out as far as `width` needs to
+ * be all on the screen. Closing the column goes back to the zoom there was.
+ */
+export function cameraShowing(editor: Editor, { x, y }: { x: number; y: number }, width: number) {
+  const camera = editor.getCamera(), { w, h } = editor.getViewportScreenBounds()
+  const z = getReadabilityProfile().fitBeside ? Math.min(camera.z, w / width) : camera.z
+  const next = { x: w / 2 / z - x, y: h / 2 / z - y, z }
+  if (z < camera.z) before = { editor, camera: before?.editor === editor ? before.camera : { x: camera.x, z: camera.z }, fitted: next }
+  return next
+}
 
 /** The last column closed: back to the zoom there was, on the lines being read now. */
 export function unfit(editor: Editor) {

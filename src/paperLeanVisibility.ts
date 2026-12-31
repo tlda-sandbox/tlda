@@ -160,8 +160,8 @@ export function registerPaperLeanEditor(editor: Editor, project: string, section
     if (next <= 0) {
       activeCounts.delete(project)
       returnTargets.delete(project)
-      stackedHidden.delete(project)
-      laneXOverrides.delete(project)
+      // Where its tab is stays: a rebuild takes the column off and puts it back
+      // at once, and the side columns, which set that, see no change.
     } else {
       activeCounts.set(project, next)
     }

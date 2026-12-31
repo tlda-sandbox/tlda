@@ -7,7 +7,7 @@ import { findPassage, passageSpan, placeInVersions, printedNames } from '../../s
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
 import { versionsOfTags } from '../lib/checkout-tags.mjs'
 import { sectionAround } from '../lib/passage-section.mjs'
-import { leaveOption, presentSlot, problem, readSlots, recordRanking, registerOption, requireSlot, saveSlots, summarizeSlot } from '../lib/passage-options-store.mjs'
+import { presentSlot, problem, readSlots, recordRanking, registerOption, requireSlot, saveSlots, summarizeSlot } from '../lib/passage-options-store.mjs'
 import { outputDir, readRequestProject, serializeProjectStoreOperation, sourceLifecycleStore, validateSourceFilePath } from '../lib/project-store.mjs'
 import { historicalRenderInput } from '../lib/shadow-repo.mjs'
 import { emitGlobalEvent } from '../lib/sync-rooms.mjs'
@@ -242,16 +242,6 @@ async function rank(req, res) {
   res.json({ slot_id: slot.slot_id, rankings, ordered_option_ids, top_attribution })
 }
 
-async function leave(req, res) {
-  const { option_id, left } = req.body || {}
-  if (!nonempty(option_id) || typeof left !== 'boolean') throw problem(400, 'Expected option_id and left')
-  const { name, slots } = await snapshot(req)
-  const slot = requireSlot(slots, req.params.slotId)
-  leaveOption(slot, option_id, left)
-  await persistOptions(name, slots, slot, left ? 'leave' : 'take-up')
-  res.json({ slot_id: slot.slot_id, left_option_ids: slot.left_option_ids })
-}
-
 async function critique(req, res) {
   const { message, from = 'fleet:tlda', to } = req.body || {}
   if (!nonempty(message) || !nonempty(from) || (to !== undefined && !nonempty(to))) throw problem(400, 'Expected a critique message and valid sender and recipient')
@@ -307,7 +297,6 @@ export function passageOptionsRouter({ requireRead, requireOperatorWrite }) {
   router.post(root, requireOperatorWrite, handle(register, true))
   router.post('/:name/passage-section', requireRead, handle(section))
   router.post(root + '/:slotId/rank', requireOperatorWrite, handle(rank, true))
-  router.post(root + '/:slotId/leave', requireOperatorWrite, handle(leave, true))
   router.post(root + '/:slotId/critique', requireOperatorWrite, handle(critique))
   return router
 }

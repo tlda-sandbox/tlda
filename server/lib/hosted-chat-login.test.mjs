@@ -30,7 +30,7 @@ async function setup(t, extra) {
   for (const id of ['fleet:peer']) await store.upsertAgent({ id, friendly_name: id.slice(6), dead: false, human: false })
   const observed = [], sends = []
   async function start(extra) {
-    const service = createHostedEvents(config(extra), { fleetStore: store, environment: { TEST_HOSTED_TOKEN: token },
+    const service = createHostedEvents(config(extra), { fleetStore: store, studentProject: () => false, environment: { TEST_HOSTED_TOKEN: token },
       sendChat: async payload => { sends.push(payload); return { ok: true } } })
     const app = express(); app.use(createHostedEventsRouter(service, { ready: service.rehydrate(), observe: value => observed.push(value) }))
     const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve)); t.after(() => server.close())

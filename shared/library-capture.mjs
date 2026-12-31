@@ -55,6 +55,9 @@ const METADATA_SVG_TAGS = new Set([
 
 const SAFE_RASTER_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i
 
+// A typeset page carries its own fonts, and its letters are placed for them.
+const EMBEDDED_FONT_URL_RE = /^data:(?:application\/(?:x-)?font-woff2?|font\/(?:woff2?|ttf|otf));base64,[A-Za-z0-9+/=\s]+$/i
+
 const SOLID_COLORS = Object.freeze({
   black: '#1f2328',
   grey: '#8c959f',
@@ -208,7 +211,7 @@ function hasUnsafeStyleText(cssText) {
   if (hasDangerousScheme(compact)) return 'Active script URLs are not allowed in SVG styles.'
   for (const match of compact.matchAll(/url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi)) {
     const target = (match[1] ?? match[2] ?? match[3] ?? '').trim()
-    if (!target.startsWith('#')) {
+    if (!target.startsWith('#') && !EMBEDDED_FONT_URL_RE.test(target)) {
       return `External or non-fragment CSS url(${target.slice(0, 40)}) is not allowed in SVG.`
     }
   }
@@ -1080,9 +1083,9 @@ function decodeDrawSegmentPoints(seg) {
       .filter(pt => pt && Number.isFinite(Number(pt.x)) && Number.isFinite(Number(pt.y)))
       .map(pt => ({ x: Number(pt.x), y: Number(pt.y), z: Number(pt.z ?? 0.5) }))
   }
-  if (typeof seg?.path === 'string' && seg.path.length >= 16) {
+  if (typeof seg?.path === 'string' && seg.path.length >= (seg.dim === 2 ? 12 : 16)) {
     try {
-      return b64Vecs.decodePoints(seg.path) || []
+      return b64Vecs.decodePoints(seg.path, seg.dim) || []
     } catch {
       return []
     }
@@ -1571,7 +1574,8 @@ export function captureTldrawToSvg({
   const titleEl = title ? `<title>${escXml(title)}</title>` : ''
 
   const svg = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${num(outW)} ${num(outH)}" width="${num(outW)}" height="${num(outH)}">`,
+    // A page's links write xlink:href, which is an error in a picture that doesn't declare it.
+    `<svg xmlns="http://www.w3.org/2000/svg"${bodyMarkup.includes('xlink:') ? ' xmlns:xlink="http://www.w3.org/1999/xlink"' : ''} viewBox="0 0 ${num(outW)} ${num(outH)}" width="${num(outW)}" height="${num(outH)}">`,
     titleEl,
     `<defs><clipPath id="${clipId}"><rect x="0" y="0" width="${num(outW)}" height="${num(outH)}"/></clipPath>${markerDefs}</defs>`,
     `<g clip-path="url(#${clipId})">${bgRect}${bodyMarkup}</g>`,

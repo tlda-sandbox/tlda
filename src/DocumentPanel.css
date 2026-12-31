@@ -2574,6 +2574,8 @@ html[data-theme="dark"] .history-compare-btn.active {
 }
 
 .toc-state-control {
+  position: relative;
+  align-items: center;
   gap: 4px;
   min-height: 24px;
   padding: 3px 7px !important;
@@ -2581,6 +2583,13 @@ html[data-theme="dark"] .history-compare-btn.active {
   border-radius: 5px;
   opacity: var(--ui-tone-rest) !important;
   width: 100%;
+}
+
+.toc-state-control > .toc-live-glyph-icon { margin-block: 1px; }
+
+/* A finger can press half the space between two of them. */
+@media (pointer: coarse) {
+  .toc-state-control::after { content: ""; position: absolute; inset: -4px; }
 }
 
 .toc-bottom-controls--compact .toc-state-control {

@@ -968,6 +968,19 @@ export function writeSourceFile(name, filePath, content) {
 }
 
 /**
+ * The path in the project of a file a mark names. A page's line index knows a
+ * file by its name alone, so `./beds.tex` can be `sections/beds.tex`; when no
+ * one file has that name, what was written is all there is.
+ */
+export async function projectSourcePath(name, file) {
+  const written = String(file || '').replace(/^\.\//, '')
+  if (!written || await pathExists(sourceFilePath(name, written))) return written || null
+  const dir = sourceDir(name)
+  const named = (await walkDirAsync(dir)).map(full => relative(dir, full).replace(/\\/g, '/')).filter(path => path.endsWith(`/${written}`))
+  return named.length === 1 ? named[0] : written
+}
+
+/**
  * Read a source file. Returns the file content as a string, or null if not found.
  */
 export function readSourceFile(name, filePath) {

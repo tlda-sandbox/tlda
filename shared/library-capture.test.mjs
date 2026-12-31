@@ -246,6 +246,21 @@ test('captureTldrawToSvg composites document/PDF backdrop with overlaid ink hone
   assert.equal(prepareEnvelopeShapesForReopen(cap.envelope).ok, false)
 })
 
+test('a saved piece of a typeset page keeps its fonts, and is a whole SVG when it has a link in it', () => {
+  const page = `<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='200pt' height='100pt' viewBox='0 0 200 100'>
+<style type='text/css'><![CDATA[@font-face{font-family:cmr10;src:url(data:application/x-font-woff2;base64,d09GMgABAAAA) format('woff2');}
+text.f1 {font-family:cmr10;font-size:10px}]]></style>
+<a xlink:href='#loc3'><text class='f1' x='20' y='40'>12</text></a></svg>`
+  const { ok, svg, error } = captureTldrawToSvg({
+    records: [], region: { x: 0, y: 0, w: 200, h: 100 },
+    backdrop: { kind: 'svg', svgMarkup: page, bounds: { x: 0, y: 0, w: 200, h: 100 } },
+  })
+  assert.ok(ok, error)
+  assert.match(svg, /@font-face\{font-family:cmr10;src:url\(data:application\/x-font-woff2;base64,d09GMgABAAAA\)/)
+  assert.match(svg, /^<svg [^>]*xmlns:xlink=/)
+  assert.equal(validateSafeSvgMarkup("<svg xmlns='http://www.w3.org/2000/svg'><style>@font-face{font-family:x;src:url(https://example.test/x.woff2)}</style></svg>").ok, false)
+})
+
 test('saveProjectLibraryCapture creates immutable v1 and v2 versions without mutating earlier assets or references', async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'tlda-lib-cap-'))
   try {

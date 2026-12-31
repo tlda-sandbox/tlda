@@ -72,23 +72,28 @@ export function subscribeConversationalTrial(listener: () => void): () => void {
   return () => { trialListeners.delete(listener) }
 }
 
+/** An agent's choice is kept apart for the front page (`byAgent`) and for
+ *  papers (`byAgentOnCanvas`): one made in one place is not made in the other. */
 interface PresentationMap {
+  byAgentOnCanvas: Record<string, ChatPresentation>
   byAgent: Record<string, ChatPresentation>
   byPanel: Record<string, ChatPresentation>
 }
 
 function readPresentationMap(storage: Pick<Storage, 'getItem'> | null = safeLocalStorage()): PresentationMap {
-  if (!storage) return { byAgent: {}, byPanel: {} }
+  const empty = { byAgent: {}, byAgentOnCanvas: {}, byPanel: {} }
+  if (!storage) return empty
   try {
     const raw = storage.getItem(PRESENTATION_STORE_KEY)
-    if (!raw) return { byAgent: {}, byPanel: {} }
+    if (!raw) return empty
     const parsed = JSON.parse(raw)
     return {
       byAgent: parsed?.byAgent && typeof parsed.byAgent === 'object' ? { ...parsed.byAgent } : {},
+      byAgentOnCanvas: parsed?.byAgentOnCanvas && typeof parsed.byAgentOnCanvas === 'object' ? { ...parsed.byAgentOnCanvas } : {},
       byPanel: parsed?.byPanel && typeof parsed.byPanel === 'object' ? { ...parsed.byPanel } : {},
     }
   } catch { /* corrupted local preference falls back cleanly */
-    return { byAgent: {}, byPanel: {} }
+    return empty
   }
 }
 
@@ -97,6 +102,10 @@ function writePresentationMap(map: PresentationMap, storage: Pick<Storage, 'setI
   try {
     storage.setItem(PRESENTATION_STORE_KEY, JSON.stringify(map))
   } catch { /* storage quota exceeded or private mode */ }
+}
+
+function agentChoices(map: PresentationMap, surface: ChatSurface): Record<string, ChatPresentation> {
+  return surface === 'canvas' ? map.byAgentOnCanvas : map.byAgent
 }
 
 export function resolveChatPresentation(options: {
@@ -109,8 +118,9 @@ export function resolveChatPresentation(options: {
   if (!options.trialEnabled) return 'working'
   const map = readPresentationMap(options.storage)
   const agentKey = String(options.agentId || '').trim()
-  if (agentKey && (map.byAgent[agentKey] === 'conversational' || map.byAgent[agentKey] === 'working')) {
-    return map.byAgent[agentKey]
+  const byAgent = agentChoices(map, options.surface)
+  if (agentKey && (byAgent[agentKey] === 'conversational' || byAgent[agentKey] === 'working')) {
+    return byAgent[agentKey]
   }
   const panelKey = String(options.panelKey || '').trim()
   if (panelKey && (map.byPanel[panelKey] === 'conversational' || map.byPanel[panelKey] === 'working')) {
@@ -120,6 +130,7 @@ export function resolveChatPresentation(options: {
 }
 
 export function setChatPresentationOverride(options: {
+  surface: ChatSurface
   presentation: ChatPresentation
   agentId?: string | null
   panelKey?: string | null
@@ -129,7 +140,7 @@ export function setChatPresentationOverride(options: {
   const map = readPresentationMap(storage)
   const agentKey = String(options.agentId || '').trim()
   const panelKey = String(options.panelKey || '').trim()
-  if (agentKey) map.byAgent[agentKey] = options.presentation
+  if (agentKey) agentChoices(map, options.surface)[agentKey] = options.presentation
   if (panelKey) map.byPanel[panelKey] = options.presentation
   writePresentationMap(map, storage)
   for (const listener of presentationListeners) listener()
@@ -251,12 +262,16 @@ export function recordSimulatedAgentMove(
     const map = raw ? JSON.parse(raw) : {}
     map[record.agentId] = record
     storage.setItem(MOVED_AGENT_STORE_KEY, JSON.stringify(map))
-    // Preserve chosen presentation across the move on the canonical agent id.
-    setChatPresentationOverride({
-      presentation: record.presentation,
-      agentId: record.agentId,
-      storage,
-    })
+    // Preserve chosen presentation across the move on the canonical agent id,
+    // in the paper it moves to as well as where it was.
+    for (const surface of ['index', 'canvas'] as const) {
+      setChatPresentationOverride({
+        surface,
+        presentation: record.presentation,
+        agentId: record.agentId,
+        storage,
+      })
+    }
   } catch { /* storage unavailable in sandbox */ }
 }
 
@@ -457,13 +472,26 @@ export function applyDeferredDictationEdit(buffer: string, from: number, to: num
   return buffer.slice(0, safeFrom) + String(insert ?? '') + buffer.slice(safeTo)
 }
 
-export function mergeDictationIntoDraft(existingDraft: string, spokenBuffer: string): string {
-  const base = String(existingDraft || '')
-  const spoken = String(spokenBuffer || '').trim()
-  if (!spoken) return base
-  if (!base.trim()) return spoken
-  const sep = /[\s\n]$/.test(base) ? '' : ' '
-  return `${base}${sep}${spoken}`
+/** The spoken words as they go in between `before` and `after`, spaced from both. */
+export function dictationBetween(before: string, spoken: string, after: string): string {
+  const words = String(spoken || '').trim()
+  if (!words) return ''
+  return (before && !/\s$/.test(before) ? ' ' : '') + words + (after && !/^[\s.,;:!?)\]]/.test(after) ? ' ' : '')
+}
+
+/** Puts spoken words in at the cursor, as one step that Undo takes back out.
+ *  Without `focus`, for when you have gone on to write somewhere else. */
+export function insertDictation(field: HTMLTextAreaElement, spoken: string, focus = true): void {
+  const { value, selectionStart: from, selectionEnd: to } = field
+  const words = dictationBetween(value.slice(0, from), spoken, value.slice(to))
+  if (!words) return
+  if (focus) {
+    field.focus({ preventScroll: true })
+    // Deprecated, and still the only edit a page can make that Undo knows about.
+    if (document.execCommand('insertText', false, words)) return
+  }
+  field.setRangeText(words, from, to, 'end')
+  field.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
 export type MoveStepId = 'finishing_turn' | 'moving_workspace' | 'waking' | 'verifying'

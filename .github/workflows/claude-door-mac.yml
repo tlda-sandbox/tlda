@@ -1,0 +1,43 @@
+# Test only: the Claude door on a disposable Mac. GitHub is often short of Apple
+# silicon ones, so it runs on Intel as well.
+name: Claude door on a Mac
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['claude-door/**', 'server/lib/classroom-webauthn.mjs', 'scripts/hosted-front-door.mjs', 'tests/claude-door-*', '.github/workflows/claude-door-mac.yml']
+concurrency: { group: 'claude-door-mac-${{ github.sha }}' }
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy: { fail-fast: false, matrix: { os: [macos-26-intel, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: tests/claude-door-mac.sh
+  # tests/claude-door-firewall-check.sh, for a Mac on a real tailnet, against a stand-in.
+  firewall:
+    runs-on: macos-26-intel
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, sparse-checkout: tests }
+      - run: |
+          set +e -u; T=$(mktemp -d); fails=0; S=tests/claude-door-firewall-check.sh
+          sudo python3 tests/claude-door-tailnet.py $T/net > $T/tun & for _ in $(seq 40); do [ -s $T/tun ] && break; sleep 0.5; done
+          state() { dscl . -list /Users | sort; dscl . -list /Groups | sort; sudo pfctl -s info 2>/dev/null | head -1 | cut -d' ' -f1,2; sudo pfctl -s Anchors -v 2>/dev/null | grep -v tlda-firewall-check; sudo pfctl -a com.apple/tlda-firewall-check -s rules 2>/dev/null; }
+          expect() { echo "--- $1"; cat $T/out; if grep -q "$2" $T/out && grep -q 'The temporary user and the rule are gone' $T/out && state | diff $T/before -; then echo "ok - $1"; else echo "NOT OK - $1"; fails=$((fails + 1)); fi; }
+          sudo pfctl -d 2>/dev/null; state > $T/before; head -1000 $T/before | grep Status
+          sudo sh -s -- 100.100.0.2 5199 443 < $S > $T/out 2>&1; expect 'firewall off beforehand, script on standard input' '^YES'
+          sudo pfctl -e 2>/dev/null; state > $T/before
+          sudo sh $S 100.100.0.2 5199 443 > $T/out 2>&1; expect 'firewall on beforehand' '^YES'
+          for wait in 1 2 rule; do
+            sudo sh $S 100.100.0.2 5199 443 > $T/out 2>&1 & if [ $wait = rule ]; then until sudo pfctl -a com.apple/tlda-firewall-check -s rules 2>/dev/null | grep block; do sleep 0.1; done; sleep 0.5; else sleep $wait; fi; sudo pkill -INT -f "^sh $S" ; sudo pkill -TERM -f "^sh $S"; wait $!; expect "stopped after $wait s" 'Interrupted'
+          done
+          echo 'pass out quick proto tcp from any to 100.100.0.2 port 443 keep state' | sudo pfctl -a com.apple/000-other -f - 2>/dev/null; state > $T/before
+          sudo sh $S 100.100.0.2 5199 443 > $T/out 2>&1; expect 'a rule that does not hold is a no' '^NO'
+          sudo pfctl -a com.apple/000-other -F rules 2>/dev/null
+          sudo sh $S 100.100.0.2 5199 443x; sudo sh $S 192.168.1.1 1 2
+          echo "failed: $fails"; exit $((fails > 0))

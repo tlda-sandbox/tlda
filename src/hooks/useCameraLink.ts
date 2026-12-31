@@ -1,40 +1,56 @@
-import { useEffect, useRef } from 'react'
-import { onCameraLink } from '../useYjsSync'
+import { useCallback, useEffect, useRef } from 'react'
+import { broadcastCamera, onCameraLink, saidSince } from '../useYjsSync'
 import { getRole } from '../viewerRole'
 import { getCameraLinked } from '../cameraLink'
-import type { Editor } from 'tldraw'
+import type { Editor, TLEventInfo } from 'tldraw'
 
-/** Longer than a move takes to be drawn, and than the next one takes to come. */
-const FOLLOWING_MS = 400
-
-export function useCameraLink(editorRef: React.MutableRefObject<Editor | null>, isPresentation: boolean) {
-  const suppressBroadcastRef = useRef(false)
+/**
+ * Linked cameras go where one reader takes them. A view that is following, or
+ * that the app has just fitted to the screen, says nothing, however long that
+ * takes on a slow device: it would take whoever is moving back to where they
+ * were. It leads (`lead`) once its own reader touches it or opens something. A
+ * presentation has a presenter, whose view leads from the start.
+ */
+export function useCameraLink(editorRef: React.MutableRefObject<Editor | null>, editorMounted: number, isPresentation: boolean) {
+  const suppressBroadcastRef = useRef(!isPresentation)
   const broadcastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lead = useCallback(() => { suppressBroadcastRef.current = false }, [])
+
+  useEffect(() => onCameraLink((signal) => {
+    const editor = editorRef.current
+    if (!editor) return
+    if (!getCameraLinked()) return
+    // Presentation: only viewers follow by default
+    if (isPresentation && getRole() !== 'viewer') return
+    // Two who move at once would each take the other's place, and stay apart. The
+    // later move stands for both: here it was this one, which they may not take
+    // for the later if their clock is ahead, so it is said again.
+    if (!suppressBroadcastRef.current && saidSince(signal)) {
+      const { x, y, z } = editor.getCamera()
+      broadcastCamera(x, y, z)
+      return
+    }
+    suppressBroadcastRef.current = true
+    if (broadcastTimerRef.current) clearTimeout(broadcastTimerRef.current)
+    editor.setCamera({ x: signal.x, y: signal.y, z: signal.z }, { animation: { duration: 80 } })
+  }), [isPresentation])
 
   useEffect(() => {
-    let following: ReturnType<typeof setTimeout> | undefined
-    const stop = onCameraLink((signal) => {
-      const editor = editorRef.current
-      if (!editor) return
-      if (!getCameraLinked()) return
-      // Presentation: only viewers follow by default
-      if (isPresentation && getRole() !== 'viewer') return
-      // On its way there this one says nothing: it would take whoever is still
-      // moving back to where they were. A reader who moves it leads at once.
-      suppressBroadcastRef.current = true
-      if (broadcastTimerRef.current) clearTimeout(broadcastTimerRef.current)
-      editor.setCamera({ x: signal.x, y: signal.y, z: signal.z }, { animation: { duration: 80 } })
-      clearTimeout(following)
-      following = setTimeout(() => { suppressBroadcastRef.current = false }, FOLLOWING_MS)
-    })
-    const lead = () => { suppressBroadcastRef.current = false }
-    for (const type of ['wheel', 'pointerdown', 'keydown']) window.addEventListener(type, lead, { capture: true, passive: true })
+    const editor = editorRef.current
+    const types = ['wheel', 'pointerdown', 'touchstart', 'keydown']
+    for (const type of types) window.addEventListener(type, lead, { capture: true, passive: true })
+    // A wheel or a pinch over a page in a frame of its own comes only through the editor.
+    const onEvent = (event: TLEventInfo) => { if (event.type === 'wheel' || event.type === 'pinch') lead() }
+    // A press in one comes as a message (server/lib/html-injector.mjs).
+    const onMessage = ({ data }: MessageEvent) => { if (data?.type === 'tlda-pointerdown') lead() }
+    window.addEventListener('message', onMessage)
+    editor?.on('event', onEvent)
     return () => {
-      stop()
-      clearTimeout(following)
-      for (const type of ['wheel', 'pointerdown', 'keydown']) window.removeEventListener(type, lead, { capture: true })
+      for (const type of types) window.removeEventListener(type, lead, { capture: true })
+      window.removeEventListener('message', onMessage)
+      editor?.off('event', onEvent)
     }
-  }, [isPresentation])
+  }, [lead, editorRef, editorMounted])
 
-  return { suppressBroadcastRef, broadcastTimerRef }
+  return { suppressBroadcastRef, broadcastTimerRef, lead }
 }

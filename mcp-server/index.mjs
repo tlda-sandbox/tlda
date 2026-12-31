@@ -56,6 +56,7 @@ import {
   getLineBBox,
   getTextBBox,
   isHiddenSystemShape,
+  markedWords,
   resolveHighlightMeta,
   shapePlainText,
 } from './format-annotation.mjs';
@@ -603,7 +604,7 @@ async function collectDrawnShapes(projectName) {
       const bbox = getDrawShapeBBox(record);
       if (!bbox) continue;
       const tool = shapeType === 'highlight' ? 'highlighter' : 'pen';
-      const gesture = classifyGesture(bbox);
+      const gesture = classifyGesture(bbox, record);
       const nearbyLines = findNearbyLines(projectName, bbox);
       const pos = describePagePosition(projectName, bbox);
       const rendered = getRenderedText(projectName, bbox);
@@ -622,7 +623,7 @@ async function collectDrawnShapes(projectName) {
       // Handwriting recognition metadata
       const transcription = record.meta?.transcription || null;
       const transcriptionVerified = record.meta?.transcriptionVerified || false;
-      pushShape({ id, shapeType: tool, color, gesture, page: pos.page, position: pos.description,
+      pushShape({ id, shapeType: tool, color, gesture, words: markedWords(record), page: pos.page, position: pos.description,
         bbox, crop: formatCropBounds(bbox), lines: nearbyLines, rendered, createdAt, highlightText, highlightedText, highlightLines,
         sourceLine, sourceFile, addressed, sourceDetached,
         voiceComments: record.meta?.voiceComments,
@@ -2231,7 +2232,7 @@ function formatStrokeResult(r, projectName, prefix, entry, agent) {
   }
 
   const sentiment = tool === 'highlighter' ? 'attention' : 'correction';
-  const gesture = bbox ? classifyGesture(bbox) : 'unknown';
+  const gesture = bbox ? classifyGesture(bbox, r) : 'unknown';
   const nearbyLines = bbox ? findNearbyLines(projectName, bbox) : [];
   const pos = bbox ? describePagePosition(projectName, bbox) : null;
 
@@ -2719,7 +2720,7 @@ const handleToolWithOutput = withToolOutput(async (request) => {
             label: s.label || null,
             text: s.text || null,
             geo: s.geo || null,
-            gesture: s.gesture || null,
+            gesture: s.gesture || null, words: s.words || null,
             rendered: s.rendered || null,
             transcription: s.transcription || null,
             transcriptionVerified: s.transcriptionVerified === true,

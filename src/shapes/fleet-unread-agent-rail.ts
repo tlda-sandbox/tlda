@@ -96,19 +96,17 @@ export const INITIAL_UNREAD_RAIL_STATE: UnreadRailState = {
   restingMode: 'folded',
 }
 
-export function expandUnreadRailToCompact(_state?: UnreadRailState): UnreadRailState {
-  return { mode: 'compact', restingMode: 'compact' }
+export const UNREAD_RAIL_MODES: readonly UnreadRailMode[] = ['folded', 'compact', 'enlarged']
+
+/** Shows the list at one of its three sizes. Enlarged remembers the size it came from. */
+export function sizeUnreadRail(state: UnreadRailState, mode: UnreadRailMode): UnreadRailState {
+  if (mode !== 'enlarged') return { mode, restingMode: mode }
+  return { mode, restingMode: state.mode === 'enlarged' ? state.restingMode : state.mode }
 }
 
-export function enlargeUnreadRail(state: UnreadRailState): UnreadRailState {
-  return {
-    mode: 'enlarged',
-    restingMode: state.mode === 'enlarged' ? state.restingMode : state.mode,
-  }
-}
-
-export function foldUnreadRail(): UnreadRailState {
-  return { mode: 'folded', restingMode: 'folded' }
+/** The size after this one, so presses in one spot go through all three and back. */
+export function nextUnreadRailMode(mode: UnreadRailMode): UnreadRailMode {
+  return UNREAD_RAIL_MODES[(UNREAD_RAIL_MODES.indexOf(mode) + 1) % UNREAD_RAIL_MODES.length]
 }
 
 export function finishUnreadRailDrag(state: UnreadRailState): UnreadRailState {

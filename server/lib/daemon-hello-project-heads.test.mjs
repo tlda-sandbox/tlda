@@ -83,6 +83,18 @@ test('four reads run at once and a completed head is sent while its peers remain
   assert.equal(f.timings.length, 12)
 })
 
+test('reconnect starts reading open and recently edited project heads first', async () => {
+  const f = setup(6)
+  const now = Date.now()
+  f.options.isViewed = name => name === 'project-4'
+  f.options.projectRows[1].lastEditedByAt = now - 2 * 60 * 60 * 1000
+  f.options.projectRows[3].lastEditedByAt = now - 2000
+  f.options.projectRows[5].lastEditedByAt = now - 1000
+  f.releaseAll()
+  await sendDaemonHelloProjectHeads(f.options)
+  assert.deepEqual(f.started, ['project-4', 'project-5', 'project-3', 'project-0', 'project-1', 'project-2'])
+})
+
 test('only bound server projects are read once, retaining their original trace indices', async () => {
   const f = setup(4)
   f.releaseAll()

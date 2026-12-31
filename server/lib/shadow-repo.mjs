@@ -1359,6 +1359,21 @@ export function getShadowRepoDir(name) {
 // ── On-demand shadow page generation ─────────────────────────────────────────
 
 /**
+ * What stopped a LaTeX run, from its log: the first errors and the source line
+ * each was on. The rest of a log is the memory TeX used and what it was run
+ * with, and it filled the page of whoever opened the version. LaTeX breaks a
+ * log line at 79 characters.
+ */
+export function texErrors(log) {
+  const lines = log.replace(/^(.{79})\n/gm, '$1').split('\n')
+  return lines.flatMap((line, i) => {
+    if (!line.startsWith('! ') || /^! (?:Emergency stop|==> Fatal error)/.test(line)) return []
+    const at = lines.slice(i + 1, i + 12).find(next => /^l\.\d+ /.test(next))
+    return [at ? `${line} (${at.trim()})` : line]
+  }).slice(0, 3).join('\n')
+}
+
+/**
  * The numbers of the documents this one refers to, such as a paper's
  * supplement, put where `\externaldocument` reads them. Without them every
  * such reference is printed as "??".
@@ -1466,7 +1481,8 @@ export async function compileHistoricalDvi({ srcDir, mainFile, quiet = false }) 
     if (isMissingCommandError(execErr, 'latexmk')) throw missingToolchainError('latex', 'latexmk', execErr)
     let detail
     if (existsSync(logPath)) {
-      detail = readFileSync(logPath, 'utf8').split('\n').slice(-40).join('\n')
+      const log = readFileSync(logPath, 'utf8')
+      detail = texErrors(log) || log.split('\n').slice(-40).join('\n')
     } else {
       detail = execErr?.message || 'latexmk produced no log and no DVI'
     }

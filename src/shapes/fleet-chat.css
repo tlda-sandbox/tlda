@@ -54,7 +54,7 @@
   max-width: calc(100% - 8px);
   max-height: 100%;
   gap: 0;
-  padding: 2px 6px 4px 5px;
+  padding: 2px 6px 4px 4px;
   overflow: visible;
   pointer-events: none;
   background: transparent;
@@ -99,13 +99,9 @@
   -webkit-mask-composite: source-in;
 }
 
-.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="folded"] {
-  padding: 2px 4px;
-}
-
 .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] {
-  padding: 6px 10px 8px 8px;
-  gap: 4px;
+  /* One width, whoever is in it, so the box doesn't change size while you type. */
+  width: 280px;
   overflow: hidden;
   pointer-events: auto;
   background: color-mix(in srgb, var(--bg, var(--surface)) 88%, transparent);
@@ -113,7 +109,6 @@
   -webkit-backdrop-filter: blur(16px);
   border-right: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  border-bottom-right-radius: 10px;
 }
 
 .fleet-chat-shape .fleet-unread-rail-chip {
@@ -121,10 +116,9 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 5px;
+  padding: 2px 7px 2px 5px;
   margin: 0;
   border: none;
-  border-radius: 6px;
   background: transparent;
   color: var(--text);
   font-family: inherit;
@@ -158,13 +152,44 @@
   opacity: 1;
 }
 
+/* Room for two figures, so the ninth and tenth sender leave the sizes where they are. */
+.fleet-chat-shape .fleet-unread-rail-count {
+  min-width: 2ch;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Nobody unread: a dot alone, with the chat's own words clear behind it. */
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="folded"]:has(.fleet-unread-rail-chip[data-nobody])::before {
+  content: none;
+}
+
+.fleet-chat-shape .fleet-unread-rail-chip[data-nobody] .fleet-unread-rail-dot {
+  background: var(--text);
+  opacity: 0.45;
+}
+
 .fleet-chat-shape .fleet-unread-rail-header {
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 2px;
-  padding: 0 0 2px 0;
   pointer-events: none;
+}
+
+.fleet-chat-shape .fleet-unread-rail-sizes {
+  display: flex;
+}
+
+/* Folded, there's only the count, until somebody points at it or tabs to it.
+   The buttons touch it, so a pointer on its way to them doesn't lose them. */
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="folded"] .fleet-unread-rail-header:not(:has(:focus-visible)) .fleet-unread-rail-sizes {
+  display: none;
+}
+
+@media (hover: hover) {
+  .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="folded"] .fleet-unread-rail-header:hover .fleet-unread-rail-sizes.fleet-unread-rail-sizes {
+    display: flex;
+  }
 }
 
 .fleet-chat-shape .fleet-unread-rail-btn {
@@ -172,34 +197,110 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 16px;
-  padding: 0 3px;
+  width: 22px;
+  height: 20px;
+  padding: 0;
   border: none;
-  border-radius: 4px;
   background: transparent;
   color: var(--text);
-  font-family: inherit;
-  font-size: var(--fleet-font-micro);
-  line-height: 1;
   cursor: pointer;
-  opacity: var(--ui-tone-active, 0.72);
-  text-shadow:
-    0 0 6px var(--bg, var(--surface)),
-    0 0 2px var(--bg, var(--surface));
+  opacity: var(--ui-tone-rest, 0.55);
   transition: opacity 0.12s, background 0.12s;
 }
 
-.fleet-chat-shape .fleet-unread-rail-btn:hover {
-  opacity: 1;
-  background: color-mix(in srgb, var(--text) 10%, transparent);
+.fleet-chat-shape .fleet-unread-rail-btn:disabled {
+  opacity: 0.25;
+  background: transparent;
+  cursor: default;
 }
 
-.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-btn {
-  min-width: 28px;
-  height: 24px;
+.fleet-chat-shape .fleet-unread-rail-btn svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+}
+
+.fleet-chat-shape .fleet-unread-rail-btn[aria-pressed="true"] {
+  opacity: 1;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+@media (hover: hover) {
+  .fleet-chat-shape .fleet-unread-rail-btn:hover {
+    opacity: 1;
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+  }
+}
+
+.fleet-chat-shape .fleet-unread-rail-find {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  margin-left: 4px;
+  padding: 0 6px;
+  border: none;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+  font: inherit;
   font-size: var(--fleet-font-secondary);
-  opacity: var(--ui-tone-active, 0.8);
+  pointer-events: all;
+}
+
+/* A list a person types into has to let them select what they typed. */
+.fleet-chat-shape .fleet-unread-agent-rail .fleet-unread-rail-find {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.fleet-chat-shape .fleet-unread-rail-row > .fleet-unread-rail-dot {
+  visibility: hidden;
+}
+
+.fleet-chat-shape .fleet-unread-rail-row > .fleet-unread-rail-dot[data-unread] {
+  visibility: visible;
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row {
+  display: flex;
+  align-items: center;
+  position: relative;
+  flex-shrink: 0;
+  min-height: 26px;
+}
+
+/* Behind the name, which fills the row so that it answers wherever it's pressed. */
+.fleet-chat-shape .fleet-unread-rail-row > .fleet-unread-rail-dot {
+  position: absolute;
+  left: 0;
+}
+
+@media (hover: hover) {
+  .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row:hover {
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+  }
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row:active {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.fleet-chat-shape .fleet-unread-rail-failed {
+  padding: 4px 13px;
+  color: var(--text);
+  font-size: var(--fleet-font-secondary);
+  opacity: var(--ui-tone-rest, 0.55);
+}
+
+@media (pointer: coarse) {
+  /* 16px, or iOS zooms the page when it takes focus. */
+  .fleet-chat-shape .fleet-unread-rail-find { height: 32px; font-size: 16px; }
+  .fleet-chat-shape .fleet-unread-rail-chip { min-height: 32px; }
+  .fleet-chat-shape .fleet-unread-rail-btn { width: 34px; height: 32px; }
 }
 
 .fleet-chat-shape .fleet-unread-rail-rows {
@@ -207,17 +308,15 @@
   flex-direction: column;
   gap: 0;
   min-height: 0;
+  padding: 2px 0 0 4px;
   overflow: hidden;
   pointer-events: none;
 }
 
 .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-rows {
-  gap: 4px;
-  min-height: 0;
   overflow-y: auto;
   pointer-events: auto;
-  /* Pills drag immediately with touch-action: none; touches starting on the
-     gaps and padding between them still pan this list. */
+  /* A finger scrolls from anywhere in it; a sideways one takes a name out. */
   touch-action: pan-y;
 }
 
@@ -229,12 +328,17 @@
 }
 
 .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-agents-col-name {
-  min-height: 38px;
-  padding: 0 8px;
-  border-radius: 6px;
+  flex: 1;
+  align-self: stretch;
+  left: 0;
+  padding-left: 5px;
+  cursor: pointer;
   font-size: calc(var(--fleet-font-body, var(--fleet-base-font, 11px)) * 1.15);
   text-shadow: none;
-  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+@media (any-pointer: coarse) {
+  .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row { min-height: 44px; }
 }
 
 /* Lift fleet shapes above doc/canvas content (notes, pages, drawings) — but
@@ -258,6 +362,10 @@
 
 [data-shape-type="doc-clip"]:not(.fleet-hud-wrap *) {
   z-index: var(--tlda-z-managed-surface) !important;
+}
+/* What is new on the canvas is given the ink's opacity. The paper would show through. */
+[data-shape-type="doc-clip"] {
+  opacity: 1 !important;
 }
 [data-shape-type="fleet-chat"] {
   isolation: isolate;
@@ -1249,6 +1357,10 @@ body.power-light-mode .fleet-chat-shape .fleet-unread-rail-chip {
   color: #000000;
   border: 1px solid #111111;
   font-weight: 700;
+}
+body.power-light-mode .fleet-chat-shape .fleet-unread-rail-chip[data-nobody] {
+  background: transparent;
+  border-color: transparent;
 }
 body.power-light-mode .fleet-chat-shape .fleet-unread-rail-dot {
   background: #ff0099;
@@ -3547,6 +3659,10 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 .fleet-agents-shape .fleet-agents-pill,
 .fleet-chat-shape .fleet-unread-agent-rail .fleet-agents-pill {
   touch-action: none;
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-agents-pill {
+  touch-action: pan-y;
 }
 
 .fleet-agents-shape .fleet-agents-label-chip {
@@ -7090,7 +7206,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   overflow: hidden;
   border: 1px solid rgba(128, 128, 128, 0.15);
   border-radius: 2px;
-  background: var(--surface);
+  background: var(--tlda-canvas-background);
 }
 
 .doc-clip-bar {

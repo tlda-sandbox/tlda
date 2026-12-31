@@ -1182,6 +1182,7 @@ async function computeProofPairing(ctx) {
  * Combines synctex positions + label data into one file:
  * - labels: all \label{} items with page, position, type, number
  * - pages: per-page line index (y → file:line) for forward/reverse lookup
+ * - references: where each item of the bibliography is printed
  */
 async function generateSourceMap(ctx) {
   const { name, texBase, buildDir, outDir, srcDir, addLog } = ctx
@@ -1235,11 +1236,14 @@ async function generateSourceMap(ctx) {
       })
     }
 
+    const lookupPath = join(buildDir, 'lookup.json')
+    const references = existsSync(lookupPath) ? JSON.parse(readFileSync(lookupPath, 'utf8')).references || {} : {}
+
     let leanReading
     try {
       leanReading = currentReadingIndex(ctx, labels, pageIndex, synctex.synctexPath)
     } catch (error) { addLog(`Lean reading unavailable for ${texBase}: ${error.message}`) }
-    const sourceMap = { ...(leanReading && { leanReading }), labels, pages: pageIndex, ...(ctx.mapPublication && { publication: ctx.mapPublication }) }
+    const sourceMap = { ...(leanReading && { leanReading }), labels, pages: pageIndex, references, ...(ctx.mapPublication && { publication: ctx.mapPublication }) }
     const outPath = join(outDir, `${texBase}-source-map.json`)
     writeFileSync(outPath, JSON.stringify(sourceMap))
     const sizeKB = Math.round(statSync(outPath).size / 1024)

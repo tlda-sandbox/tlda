@@ -9,7 +9,7 @@ import { chromium } from 'playwright'
 import { TLSocketRoom } from '@tldraw/sync-core'
 import { syncSchema } from '../server/lib/sync-rooms.mjs'
 
-test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillness, light+dark), 14d badge window, and Inbox Mark all read', async (t) => {
+test('Chromium E2E: 3-state feathered rail (single+multi, press and drag, 0px stillness, light+dark), 14d badge window, and Inbox Mark all read', async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   })
@@ -395,8 +395,27 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
 
   if (shotDir) await page.screenshot({ path: `${shotDir}/rail-dark-folded.png` })
 
+  // Three presses at one point go through the sizes and back, with "• 3" and
+  // every part of the toggle in the same place throughout.
+  const controlBoxes = () => rail1.locator('.fleet-unread-rail-header button, .fleet-unread-rail-chip > span')
+    .evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] }))
+  // Folded, only "• 3" shows until somebody points at it.
+  const chip = await rail1.locator('.fleet-unread-rail-chip').boundingBox()
+  assert.equal(await rail1.locator('.fleet-unread-rail-btn:visible').count(), 0)
+  await page.mouse.move(chip.x + chip.width / 2, chip.y + chip.height / 2)
+  const foldedBoxes = await controlBoxes()
+  assert.equal(await rail1.locator('.fleet-unread-rail-btn:visible').count(), 3)
+  assert.deepEqual(foldedBoxes[0], [chip.x, chip.y, chip.width, chip.height], '"• 3" stays put as the sizes come in')
+  for (const size of ['compact', 'enlarged', 'folded']) {
+    await page.mouse.down()
+    await page.mouse.up()
+    await chat1.locator(`.fleet-unread-agent-rail[data-rail-mode="${size}"]`).waitFor()
+    assert.deepEqual(await controlBoxes(), foldedBoxes, `controls stay put when ${size}`)
+  }
+
   // 2. Click folded chip -> Compact; assert 0px scroller shift.
-  await rail1.locator('[data-rail-action="expand"]').click()
+  await rail1.locator('.fleet-unread-rail-chip').hover()
+  await rail1.locator('[data-rail-action="compact"]').click()
   assert.equal(await rail1.getAttribute('data-rail-mode'), 'compact')
   assert.equal(await rail1.locator('.fleet-agents-col-name').count(), 2)
   const scrollerCompact = await chat1.locator('.fleet-chat-log').evaluate((el) => {
@@ -406,20 +425,34 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
   assert.equal(scrollerCompact.top, scrollerBefore.top, '0px scroller top shift on folded -> compact')
   assert.equal(scrollerCompact.scrollTop, scrollerBefore.scrollTop, '0px scrollTop shift on folded -> compact')
 
-  // Tap-transparent / drag-only check: clicking beta-agent in compact does NOT change chat-1's filter.
-  const filterBeforeTap = await page.evaluate((id) => JSON.stringify(window.__tldraw_editor__.getShape(id).props.filter), panelIds.chat1Id)
+  // A press on a name takes this chat to that person, makes no second chat, and
+  // moves nothing under the pointer. Half-written words stay with whom they were for.
+  const chat1Filter = () => page.evaluate((id) => JSON.stringify(window.__tldraw_editor__.getShape(id).props.filter), panelIds.chat1Id)
+  const chatCount = () => page.evaluate(() => window.__tldraw_editor__.getCurrentPageShapes().filter((s) => s.type === 'fleet-chat').length)
+  const railNames = () => rail1.locator('.fleet-agents-col-name').evaluateAll((els) => els.map((el) => [el.dataset.agentName, el.getBoundingClientRect().y]))
+  const composer = chat1.locator('textarea').first()
+  const gammaFilter = await chat1Filter()
+  const chatsBefore = await chatCount()
+  await composer.fill('half a note for gamma')
+  const namesBefore = await railNames()
   await rail1.locator('[data-agent-name="beta-agent"]').click()
-  await page.waitForTimeout(100)
-  const filterAfterTap = await page.evaluate((id) => JSON.stringify(window.__tldraw_editor__.getShape(id).props.filter), panelIds.chat1Id)
-  assert.equal(filterAfterTap, filterBeforeTap, 'tapping agent name in compact mode must NOT change filter (drag-only)')
+  await page.waitForFunction((id) => JSON.stringify(window.__tldraw_editor__.getShape(id).props.filter).includes('beta-agent'), panelIds.chat1Id)
+  assert.ok(!(await chat1Filter()).includes('gamma-agent'), 'the chat is with beta alone')
+  await page.waitForFunction((el) => el.value === '', await composer.elementHandle())
+  assert.equal(await chatCount(), chatsBefore, 'a press makes no chat')
+  assert.deepEqual(await railNames(), namesBefore, 'names stay where they are under the pointer')
+  await page.evaluate(([id, filter]) => { window.__tldraw_editor__.updateShape({ id, type: 'fleet-chat', props: { filter: JSON.parse(filter) } }) }, [panelIds.chat1Id, gammaFilter])
+  await page.waitForFunction((el) => el.value === 'half a note for gamma', await composer.elementHandle())
+  await composer.fill('')
+  await page.waitForFunction(() => document.querySelectorAll('.fleet-unread-rail-count')[0]?.textContent === '2')
 
   if (shotDir) await page.screenshot({ path: `${shotDir}/rail-dark-compact.png` })
 
-  // 3. Click Enlarge -> Enlarged (38px touch rows), assert 0px scroller shift.
-  await rail1.locator('[data-rail-action="enlarge"]').click()
+  // 3. Click Enlarge -> Enlarged, assert 0px scroller shift.
+  await rail1.locator('[data-rail-action="enlarged"]').click()
   assert.equal(await rail1.getAttribute('data-rail-mode'), 'enlarged')
-  const enlargedRowH = await rail1.locator('[data-agent-name="beta-agent"]').evaluate((el) => el.getBoundingClientRect().height)
-  assert.ok(enlargedRowH >= 38, `enlarged row height should be >= 38px for touch dragging, got ${enlargedRowH}`)
+  const enlargedRowH = await rail1.locator('.fleet-unread-rail-row').first().evaluate((el) => el.getBoundingClientRect().height)
+  assert.equal(enlargedRowH, 26, 'a mouse gets short rows, so more of them fit')
   const scrollerEnlarged = await chat1.locator('.fleet-chat-log').evaluate((el) => {
     const r = el.getBoundingClientRect()
     return { top: r.top, height: r.height, scrollTop: el.scrollTop }
@@ -445,13 +478,13 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
   await rail1.waitFor()
   await rail2.waitFor()
 
-  // 6. Inbox `Mark all read` clears Inbox unread total, hides both unread rails, and drops app badge to 0.
+  // 6. Inbox `Mark all read` clears Inbox unread total, leaves both rails a faint dot, and drops app badge to 0.
   const markAllBtn = inbox1.locator('.fleet-inbox-mark-all-read')
   await markAllBtn.waitFor()
   assert.equal(await inbox1.locator('.fleet-inbox-unread-total').textContent(), '3')
   await markAllBtn.click()
 
-  await page.waitForFunction(() => document.querySelectorAll('.fleet-unread-agent-rail').length === 0, null, { timeout: 5000 })
+  await page.waitForFunction(() => document.querySelectorAll('.fleet-unread-rail-chip[data-nobody]').length === 2, null, { timeout: 5000 })
   assert.equal(await inbox1.locator('.fleet-inbox-unread-total').count(), 0, 'Inbox unread badge clears to 0')
   assert.equal(await inbox1.locator('.fleet-inbox-mark-all-read').count(), 0, 'Mark all read button hides once all read')
   assert.ok(requests.some((r) => r.type === 'mark-all-read' && r.agent === 'fleet:control'), 'mark-all-read WS RPC sent')

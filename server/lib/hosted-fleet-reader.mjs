@@ -1,5 +1,6 @@
 import { eventBodyMarkdown } from '../../src/fleet/thread-markdown.mjs'
 import { createHash } from 'node:crypto'
+import { isOutsideChat, withheldFromOutsideChat } from './hosted-chat-limits.mjs'
 
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
 const integer = (minimum, maximum) => ({ type: 'integer', minimum, maximum })
@@ -36,7 +37,7 @@ function preview(text) {
 // through thread or search. The hosted attachment tool asks the same question.
 export const hostedFleetReadAllowed = binding => binding?.fleetRead === true
 
-export function createHostedFleetReader({ fleetStore, fleetSearchStore, now = Date.now }) {
+export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentProject, now = Date.now }) {
   function historyWorker() {
     if (!fleetSearchStore) throw new Error('Hosted history/search unavailable: the isolated search worker was not configured')
     return fleetSearchStore
@@ -50,6 +51,10 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, now = Da
     if (args.revision !== undefined && (typeof args.revision !== 'string' || !/^[a-f0-9]{64}$/.test(args.revision))) invalid('Invalid revision')
     if (args.task_id !== undefined && (typeof args.task_id !== 'string' || !args.task_id || args.task_id.length > 200)) invalid('Invalid task_id')
     const observed_at = new Date(now()).toISOString()
+    const outside = isOutsideChat(binding)
+    if (outside && typeof studentProject !== 'function') invalid('This server cannot tell which records are students\' work, so a chat may read none')
+    const withheld = event => outside && withheldFromOutsideChat(event, studentProject)
+    const readableTypes = outside ? eventTypes.filter(type => type !== 'activity') : eventTypes
     if (name === 'search') {
       if (typeof args.query !== 'string' || args.query.length < 2 || args.query.length > 500 || typeof args.agent_id !== 'string' || !/^fleet:[\w-]+$/.test(args.agent_id)) invalid('Search requires query and canonical agent_id')
       const rows = await historyWorker().searchAll(args.query, { agent: args.agent_id, eventOnly: true, limit,
@@ -57,7 +62,12 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, now = Da
         .catch(error => { if (/filter parse error|fts5/i.test(error?.message)) invalid('Search query could not be parsed; use plain words'); throw error })
       // Recheck the returned identity boundary before releasing snippets; no
       // local session corpus or search-derived reference can expand this scope.
-      return { observed_at, results: rows.filter(row => row.source === 'fleet' && (row.from === args.agent_id || row.agentId === args.agent_id || row.recipients?.includes(args.agent_id)))
+      // Search rows carry no metadata, so each is judged by its own record.
+      const kept = outside ? (await Promise.all(rows.map(async row => {
+        const event = row.source === 'fleet' && await fleetStore.getEventById(row.id)
+        return event && !withheld(event) ? row : null
+      }))).filter(Boolean) : rows
+      return { observed_at, results: kept.filter(row => row.source === 'fleet' && (row.from === args.agent_id || row.agentId === args.agent_id || row.recipients?.includes(args.agent_id)))
         .map(row => ({ id: row.id, type: row.type, timestamp: row.timestamp, ...preview(row.text), detail: { message_id: row.id } })) }
     }
     if (name === 'tasks') {
@@ -82,22 +92,24 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, now = Da
       if (!Number.isSafeInteger(args.message_id) || args.message_id < 1 || args.before_id !== undefined || args.limit !== undefined || args.types !== undefined) invalid('Message detail accepts only message_id and offset')
       const event = await fleetStore.getEventById(args.message_id)
       if (!event) invalid('Message not found')
+      if (withheld(event)) invalid('This record is not readable from a chat: it holds what an agent ran, or a student\'s work')
       return { observed_at, event: window(event, args.offset, args.revision) }
     }
     if (args.offset !== undefined || args.revision !== undefined) invalid('offset/revision require message_id')
     if (args.agent_id !== undefined && (typeof args.agent_id !== 'string' || !/^fleet:[\w-]+$/.test(args.agent_id))) invalid('agent_id must be a canonical fleet ID')
     if (args.before_id !== undefined && (!Number.isSafeInteger(args.before_id) || args.before_id < 1)) invalid('Invalid before_id')
     if (args.types !== undefined && (!Array.isArray(args.types) || !args.types.length || args.types.length > eventTypes.length || new Set(args.types).size !== args.types.length || args.types.some(type => !eventTypes.includes(type)))) invalid('Invalid event types')
+    if (args.types?.some(type => !readableTypes.includes(type))) invalid('A chat cannot read activity: it holds what agents ran')
     if (args.agent_id !== undefined && !await fleetStore.getAgent(args.agent_id)) invalid('Agent not found')
     if (args.task_id !== undefined && !await fleetStore.getTask(args.task_id)) invalid('Task not found')
     // History scans belong with search, not on the worker that persists and
     // delivers messages. A slow history page must not hold every inbox behind it.
-    const rows = await historyWorker().getFleetEventsPage({ agent: args.agent_id, taskId: args.task_id, beforeId: args.before_id, limit: limit + 1, types: args.types || eventTypes,
-      _requestContext: { source: 'hosted-fleet', tool: name, agent: args.agent_id, taskId: args.task_id, beforeId: args.before_id, limit, types: args.types || eventTypes } })
+    const rows = await historyWorker().getFleetEventsPage({ agent: args.agent_id, taskId: args.task_id, beforeId: args.before_id, limit: limit + 1, types: args.types || readableTypes,
+      _requestContext: { source: 'hosted-fleet', tool: name, agent: args.agent_id, taskId: args.task_id, beforeId: args.before_id, limit, types: args.types || readableTypes } })
     const selected = rows.slice(0, limit)
     return { observed_at, order: 'newest IDs selected, ascending ID display', has_more: rows.length > limit,
       next_before_id: rows.length > limit ? selected.at(-1).id : null,
-      messages: selected.reverse().map(event => ({ id: event.id, type: event.type, timestamp: event.timestamp, from: event.from,
+      messages: selected.reverse().filter(event => !withheld(event)).map(event => ({ id: event.id, type: event.type, timestamp: event.timestamp, from: event.from,
         recipients: event.recipients.slice(0, 20), recipient_count: event.recipients.length, recipients_truncated: event.recipients.length > 20,
         agent_id: event.agent_id, task_id: event.task_id, ...preview(eventBodyMarkdown({ ...event, metadata: metadata(event.metadata) }, { limits: { arg: 600, result: 600 }, full: false })),
         detail: { message_id: event.id } })) }

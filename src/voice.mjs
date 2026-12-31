@@ -792,6 +792,9 @@ function beginVoiceSpan() {
   // span starts wherever the caret is in a document voice does not own.
   const anchor = _accumulator ? (_accumulator.getCursor?.() ?? 0) : 0
   _span = { anchor, committed: _left || '', interimLen: 0 }
+  // `_left` is empty in an accumulator, so nothing else sees the word already
+  // there, and the first new word would be written against it.
+  if (!_left && /\S/.test(_accumulator?.getCharBefore?.() ?? '')) _left = ' '
 }
 
 // Deepgram's interim is a separate word run from the committed text: every display
@@ -2203,13 +2206,23 @@ function voiceComposerTarget() {
   return { ta, area }
 }
 
+// Every start spends a moment connecting. Saying so put a word in the chat's
+// status line and took it out again, and in a narrow chat that moved the whole
+// conversation. A start that has really failed is still said, and so is one
+// that takes longer than this.
+const VOICE_START_MS = 3000
+
+function voiceStillStarting() {
+  return Date.now() - _recordStartTime < VOICE_START_MS && voiceStatusLabel() !== 'mic dead'
+}
+
 function voiceGlyphState() {
   if (!_recording) return null
   const word = voiceStatusLabel()
   if (word === 'paused') return 'paused'
   if (word === 'mic live') return _micAudible ? 'waves' : 'mic'
   if (word === 'speaking') return 'waves'
-  return 'alert'
+  return voiceStillStarting() ? 'mic' : 'alert'
 }
 
 // Transient one-line status routed from a direct showHud call while the
@@ -2232,6 +2245,7 @@ function voiceComposerStatus() {
   if (_composerTransientText != null) return { text: _composerTransientText, title: null, action: null }
   if (!_recording) return { text: null, title: null, action: null }
   if (_micPausedForBackground) return { text: MIC_PAUSED_LABEL, title: MIC_PAUSED_LABEL, action: 'resume' }
+  if (voiceStillStarting()) return { text: null, title: null, action: null }
   const micWarning = voiceMicWarningState()
   const reason = voiceReasonShort()
   if (!micWarning?.detail && !reason) return { text: null, title: null, action: null }
@@ -2672,6 +2686,9 @@ function deliverWordsLeftBehind(msg) {
 }
 
 export function setVoiceTarget(textarea, targetHandle) {
+  // Already dictating for this box, with the words held back until it stops.
+  // Pressing or typing in it meanwhile must not end that and drop them.
+  if (textarea && _accumulator?.field === textarea) return
   const nextTargetsKey = targetHandleTargetsKey(targetHandle)
   const nextHasTargetsKey = typeof targetHandle?.getSendTargets === 'function'
   const sameTextareaTargetSwitch = Boolean(
@@ -2697,7 +2714,9 @@ export function setVoiceTarget(textarea, targetHandle) {
     keepTranscriptTail()
   }
   _voiceDumping = false
+  const taken = _accumulator?.onTaken
   _accumulator = null
+  taken?.()
   if (!_documentRecording && (textarea !== _activeTextarea || sameTextareaTargetSwitch || _state !== 'speech')) {
     _lastVoiceRetargetTextarea = textarea || null
     _lastVoiceRetargetAt = Date.now()
@@ -2832,6 +2851,8 @@ export function clearVoiceTarget(textarea) {
 //     the sink's job: voice.mjs computes the edit (see voiceSpanEdit) so that
 //     finalized text is only ever appended.
 // sink.getCursor()  where in the sink's document dictation should start.
+// sink.getCharBefore() the character before that place, '' at the start (optional).
+//     When it isn't a space, dictation starts with one.
 // sink.onSend(text) the "send" voice keyword was heard (optional).
 // sink.onStop()     recording stopped (optional).
 // sink.label        shown in the HUD, e.g. 'note'.
@@ -2873,9 +2894,12 @@ export function setVoiceAccumulator(sink) {
   _accumulator = {
     applyEdit,
     getCursor: sink.getCursor || null,
+    getCharBefore: sink.getCharBefore || null,
     onSend: sink.onSend || null,
     onStop: sink.onStop || null,
     label: label || 'note',
+    field: sink.field || null,
+    onTaken: sink.onTaken || null,
     highlight: sink.highlight,
     disableMagicCommands: Boolean(sink.disableMagicCommands),
   }
@@ -6566,10 +6590,6 @@ export function getActiveVoiceTextarea() { return _activeTextarea }
 export function isVoiceAccumulatorActive() { return Boolean(_accumulator) }
 export function hasActiveVoiceTarget() {
   return Boolean(_documentRecording || (_activeTextarea && _activeTextarea.isConnected !== false) || _accumulator || _voiceDumping)
-}
-export function getTranscript() {
-  if (_accumulator) return _left + _interim
-  return _activeTextarea ? _activeTextarea.value : ''
 }
 export function addVocabReplacement(pattern, replacement) {
   VOCAB_REPLACEMENTS.push([pattern, replacement])

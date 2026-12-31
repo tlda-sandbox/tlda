@@ -1,6 +1,6 @@
 import { ReaderLoadingScreen } from './ReaderLoadingScreen'
 import { ReaderPills, readerComponents } from './document-pages/ReaderControls'
-import { PAGE_SVG, pageTextColumn } from './pageSvg'
+import { pageTextColumn } from './pageSvg'
 import { useMemo, useEffect, useRef, useState, useCallback, useContext, createContext, useSyncExternalStore, Component } from 'react'
 import type { ReactNode, ErrorInfo } from 'react'
 import { createPortal } from 'react-dom'
@@ -77,7 +77,7 @@ import { DocViewerStateShapeUtil } from './shapes/DocViewerStateShape'
 import { PlaybackFrameShapeUtil } from './shapes/PlaybackFrameShape'
 import { AvStickyShapeUtil } from './shapes/AvStickyShape'
 import { HtmlSnapshotShapeUtil } from './shapes/HtmlSnapshotShape'
-import { getSvgViewBox, setNavigateToAnchor, setIndexDeferredAnchors, setOnSourceClick, anchorIndex, dismissAllChanges, changedPages } from './stores'
+import { getSvgViewBox, setNavigateToAnchor, setIndexDeferredAnchors, setOnSourceClick, anchorIndex, anchorKey, dismissAllChanges, changedPages } from './stores'
 import { fetchSvgPagesAsync, indexUnloadedPageAnchors } from './editorSetup'
 import { BrowseTool } from './tools/BrowseTool/BrowseTool'
 import { PenTool } from './tools/PenTool/PenTool'
@@ -602,7 +602,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     return document
   }, [appDocumentRoute, document, routedAppPage, routedDeckFile])
   const isPresentation = document.format === 'slides' || Boolean(routedDeckFile)
-  const { suppressBroadcastRef, broadcastTimerRef } = useCameraLink(editorRef, isPresentation)
+  const { suppressBroadcastRef, broadcastTimerRef, lead: leadCameras } = useCameraLink(editorRef, editorMounted, isPresentation)
 
   // Role only meaningful in presentation (slides) format
   useMemo(() => {
@@ -759,7 +759,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
 
   useLinkedBeside({
     editorRef, editorMounted, own: ownVersion, mirrored: versionMirrored, mirror: mirrorVersion,
-    diffVisible: wholeDocumentDiffVisible, toggleDiff: toggleWholeDocumentDiff,
+    diffVisible: wholeDocumentDiffVisible, toggleDiff: toggleWholeDocumentDiff, lead: leadCameras,
     mayLead: () => !isPresentation || getRole() === 'presenter',
     mayFollow: () => !isPresentation || getRole() === 'viewer',
   })
@@ -1594,7 +1594,18 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             sourceMap.load(document.name, document.targets?.map(t => ({ name: t.name, pages: t.pages })))
           }
 
-          setIndexDeferredAnchors(() => indexUnloadedPageAnchors(editor, document))
+          setIndexDeferredAnchors(async () => {
+            // Whoever has gone on reading meanwhile is not taken away from it.
+            // The view also moves by itself, as when it follows somebody else's,
+            // and that is no reason to drop what the reader pressed.
+            let readOn = false
+            const reading = () => { readOn = true }
+            const ways = ['pointerdown', 'wheel', 'keydown'] as const
+            for (const way of ways) window.addEventListener(way, reading, { capture: true, passive: true })
+            try { await indexUnloadedPageAnchors(editor, document) }
+            finally { for (const way of ways) window.removeEventListener(way, reading, true) }
+            return !readOn
+          })
           setNavigateToAnchor((anchorId: string, title: string, targetName?: string) => {
             // Every paper-link resolution reports which lookup answered and
             // where it sent the reader, so a report of "it took me somewhere
@@ -1644,8 +1655,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             // its top is hyperref's rendered destination. SyncTeX can record the
             // passage's first line in the paragraph before it or the one after,
             // so start at that destination without adopting the page-sized height.
-            const candidateEntry = anchorIndex.get(anchorId)
-            const entry = candidateEntry && (!targetName || document.pages.some(p => p.shapeId === candidateEntry.pageShapeId && p.targetName === targetName)) ? candidateEntry : undefined
+            const holder = document.pages.find(p => (!targetName || p.targetName === targetName) && anchorIndex.has(anchorKey(p.shapeId, anchorId)))
+            const entry = holder && anchorIndex.get(anchorKey(holder.shapeId, anchorId))
             if (entry) {
               const svgPageIdx = document.pages.findIndex(p => p.shapeId === entry.pageShapeId)
               const svgVB = getSvgViewBox(entry.pageShapeId)
@@ -1944,42 +1955,39 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
                 })
               }
               if (isPhone) {
-                // Phone: fit text column width on load (unless URL camera was specified)
-                // Defer slightly so SVG content is injected and we can measure text bounds
+                // A phone's first visit fits the words across the screen. A page is
+                // drawn only once it is near and large enough, so the page is fitted
+                // first, and its words as soon as it is drawn and says where they are.
                 if (!initialCamera && !session?.camera) {
+                  const started = Date.now()
+                  let fitted = '', measured = ''
+                  readinessWindow.__tldaPhoneCameraSettlingUntil = started + 15_000
+                  const camera = () => { const { x, y, z } = editor.getCamera(); return `${x},${y},${z}` }
                   const fitToContent = () => {
-                    const pageShapes = editor.getCurrentPageShapes().filter(s => (s.type as string) === 'svg-page')
-                    if (pageShapes.length === 0) return
-                    const first = pageShapes.sort((a, b) => (a as any).y - (b as any).y)[0]
-                    const b = editor.getShapePageBounds(first.id)
-                    if (!b) return
-                    // Try to find text column bounds from DOM
-                    const el = window.document.querySelector(`[data-shape-id="${first.id}"]:not(.tl-shape-background)`)
-                    const svg = el?.querySelector<SVGSVGElement>(PAGE_SVG)
-                    const vp = editor.getViewportScreenBounds()
-                    const column = svg && pageTextColumn(svg)
-                    if (column) {
-                      const z = vp.width / ((column.right - column.left) * b.width)
-                      editor.setCamera({ x: -(b.minX + column.left * b.width), y: -b.minY, z })
-                      return
+                    if (editor.isDisposed) return
+                    const first = editor.getCurrentPageShapes().filter(s => (s.type as string) === 'svg-page').sort((a, b) => a.y - b.y)[0]
+                    const b = first && editor.getShapePageBounds(first.id)
+                    const across = (left: number, right: number) => {
+                      if (b) editor.setCamera({ x: -(b.minX + left * b.width), y: -b.minY, z: editor.getViewportScreenBounds().width / ((right - left) * b.width) })
+                      fitted = camera()
                     }
-                    // Fallback: full page width
-                    const z = vp.width / b.width
-                    editor.setCamera({ x: -b.minX, y: -b.minY, z })
-                  }
-                  const markPhoneCameraReady = () => {
+                    if (!fitted && b) across(0, 1)
+                    const content = first && window.document.querySelector(`[data-shape-id="${first.id}"]:not(.tl-shape-background) .svg-page-content`)
+                    const svg = content?.querySelector('svg')
+                    const words = svg && pageTextColumn(svg), last = measured
+                    // Until its fonts are in, the words are set in others, and wider.
+                    measured = words ? `${words.left},${words.right}` : ''
+                    const settled = !!words && measured === last && window.document.fonts.status === 'loaded'
+                    // Whoever has moved it already, or landed on another document, is left there.
+                    const theirs = landedOnColumn || (!!fitted && camera() !== fitted)
+                    // Some documents have no such pages, and some pages are a picture.
+                    const coming = Date.now() < started + (first && (words || !content?.childElementCount) ? 15_000 : 500)
+                    if (!theirs && !settled && coming) { setTimeout(fitToContent, 50); return }
+                    if (!theirs && words) across(words.left, words.right)
                     readinessWindow.__tldaPhoneCameraReadyAt = Date.now()
                     window.dispatchEvent(new Event('phone-camera-ready'))
                   }
-                  // Try immediately, retry after SVG injection
-                  readinessWindow.__tldaPhoneCameraSettlingUntil = Date.now() + 500
                   fitToContent()
-                  setTimeout(() => {
-                    // The visit may have landed on another document by now, and
-                    // this fit would take it back to the built one.
-                    if (!landedOnColumn) fitToContent()
-                    markPhoneCameraReady()
-                  }, 500)
                 }
               }
               if (session?.tool) {

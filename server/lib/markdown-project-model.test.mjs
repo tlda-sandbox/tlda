@@ -198,3 +198,9 @@ test('extractMacros include resolution nests, guards cycles, and tolerates missi
   const missing = extractMacros('{{< include nope.md >}}\n\n$$\\newcommand{\\localOp}{\\operatorname{Local}}$$\n', { baseDir: root })
   assert.deepEqual(missing, { '\\localOp': '\\operatorname{Local}' })
 })
+
+test('a heading can be linked by its name, and is still found by its line', () => {
+  const html = renderMarkdownColumnHtml({ title: 'Garden', source: '# Garden\n\n[Down](#whats-left)\n\n## What’s left\n\n## What’s left\n\n## Frost {#cold}\n' })
+  const headings = [...html.matchAll(/((?:<span id="[^"]*"><\/span>)*)<h[12][^>]* id="([^"]*)"/g)].map(([, names, id]) => [...names.matchAll(/id="([^"]*)"/g)].map(([, name]) => name).concat(id))
+  assert.deepEqual(headings, [['garden', 'line-1'], ['whats-left', 'line-5'], ['whats-left-1', 'line-7'], ['line-9', 'cold']])
+})
