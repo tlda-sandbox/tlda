@@ -1,13 +1,8 @@
 /**
- * RibbonEraserTool — custom eraser that handles locked understanding-line shapes.
+ * RibbonEraserTool — the eraser, with the Pencil's wheel and temporary use.
  *
- * TLDraw's built-in eraser excludes locked shapes from hit testing entirely.
- * Understanding-line shapes are locked (to prevent selection/move interference),
- * but the eraser should delete them (bare lane = unchecked).
- *
- * Approach: extend TLDraw's Erasing/Pointing child states to additionally track
- * understanding-line shapes the scribble passes over. On complete, those shapes
- * are deleted via store.remove() (deleteShapes silently skips locked shapes).
+ * The understanding ribbon is one locked shape that this never deletes; what
+ * the eraser clears on it is worked out in ribbonInteraction.ts.
  */
 import {
   StateNode,
@@ -19,7 +14,7 @@ import type {
   TLShapeId,
   TLViewportId,
 } from '@tldraw/editor'
-import { getHumanId } from '../fleet/fleet-data.mjs'
+import { isErasingRibbon } from '../ribbonInteraction'
 import { distance, hasInternalPointerCapture, isPlainPencil, PENCIL_HOLD_DRIFT_PX, togglePencilBrowse } from './pencilGestures'
 import { beginPenToolWheel, ensureEditorPenWheel } from './penToolWheel'
 
@@ -82,22 +77,6 @@ class RibbonEraserPointing extends StateNode {
     }
 
     this.editor.setErasingShapes([...erasing])
-
-    // Point-erase understanding-line shapes (locked, so invisible to normal eraser)
-    const userId = getHumanId()
-    if (userId) {
-      for (const shape of this.editor.getCurrentPageShapes()) {
-        if ((shape.type as string) !== 'understanding-line') continue
-        const p = shape.props as Record<string, unknown>
-        if (p.userId !== userId || p.status === 'unchecked') continue
-        const bounds = this.editor.getShapePageBounds(shape.id)
-        if (!bounds) continue
-        if (currentPagePoint.x <= bounds.maxX + 10 &&
-            currentPagePoint.y >= bounds.minY && currentPagePoint.y <= bounds.maxY) {
-          ;(this.parent as RibbonEraserTool)._ribbonShapesToReset.add(shape.id)
-        }
-      }
-    }
   }
 
   override onKeyUp() { this._isHoldingAccelKey = isAccelKey(this.editor.inputs) }
@@ -142,17 +121,10 @@ class RibbonEraserPointing extends StateNode {
       erased = tool.deleteHits(erasingShapeIds)
     }
 
-    // Delete ribbon shapes (locked, so use store.remove directly)
-    if (tool._ribbonShapesToReset.size > 0) {
-      erased = tool.deleteHits([...tool._ribbonShapesToReset], true) || erased
-      tool._ribbonShapesToReset.clear()
-    }
-
-    tool.finish(released ? erased : undefined)
+    tool.finish(released ? erased || isErasingRibbon() : undefined)
   }
 
   cancel() {
-    (this.parent as RibbonEraserTool)._ribbonShapesToReset.clear()
     this.editor.setErasingShapes([])
     ;(this.parent as RibbonEraserTool).finish()
   }
@@ -273,44 +245,20 @@ class RibbonErasing extends StateNode {
     }
 
     this.editor.setErasingShapes(this._erasingShapeIds.filter((id) => !excludedShapeIds.has(id)))
-
-    // Track understanding-line shapes the scribble passes over (locked, invisible to normal eraser)
-    const userId = getHumanId()
-    if (userId) {
-      const tool = this.parent as RibbonEraserTool
-      for (const shape of this.editor.getCurrentPageShapes()) {
-        if ((shape.type as string) !== 'understanding-line') continue
-        const p = shape.props as Record<string, unknown>
-        if (p.userId !== userId || p.status === 'unchecked') continue
-        const bounds = this.editor.getShapePageBounds(shape.id)
-        if (!bounds) continue
-        if (currentPagePoint.x <= bounds.maxX + 10 &&
-            currentPagePoint.y >= bounds.minY && currentPagePoint.y <= bounds.maxY) {
-          tool._ribbonShapesToReset.add(shape.id)
-        }
-      }
-    }
   }
 
   complete(released = false) {
     const { editor } = this
     const tool = this.parent as RibbonEraserTool
-    let erased = tool.deleteHits(editor.getCurrentPageState().erasingShapeIds)
+    const erased = tool.deleteHits(editor.getCurrentPageState().erasingShapeIds)
 
-    // Delete ribbon shapes (bare lane = unchecked)
-    if (tool._ribbonShapesToReset.size > 0) {
-      erased = tool.deleteHits([...tool._ribbonShapesToReset], true) || erased
-      tool._ribbonShapesToReset.clear()
-    }
-
-    tool.finish(released ? erased : undefined)
+    tool.finish(released ? erased || isErasingRibbon() : undefined)
     this._erasingShapeIds = []
     this._firstErasingShapeId = null
   }
 
   cancel() {
     this.editor.bailToMark(this.markId)
-    ;(this.parent as RibbonEraserTool)._ribbonShapesToReset.clear()
     ;(this.parent as RibbonEraserTool).finish()
   }
 }
@@ -323,7 +271,6 @@ export class RibbonEraserTool extends StateNode {
     return [RibbonEraserIdle, RibbonEraserPointing, RibbonErasing]
   }
 
-  _ribbonShapesToReset = new Set<TLShapeId>()
   viewportId?: TLViewportId
   private returnToTool?: string
   private pointerId?: number
@@ -351,10 +298,9 @@ export class RibbonEraserTool extends StateNode {
     return this.editor.getCurrentPageShapesSorted().filter(shape => !culled.has(shape.id) && !this.editor.isShapeHidden(shape.id))
   }
 
-  deleteHits(ids: TLShapeId[], locked = false) {
+  deleteHits(ids: TLShapeId[]) {
     const existing = ids.filter(id => this.editor.getShape(id))
-    if (locked) this.editor.store.remove(existing)
-    else this.editor.deleteShapes(existing)
+    this.editor.deleteShapes(existing)
     return existing.some(id => !this.editor.getShape(id))
   }
 
@@ -384,7 +330,6 @@ export class RibbonEraserTool extends StateNode {
     this.viewportId = undefined
     this.returnToTool = undefined
     this.pointerId = undefined
-    this._ribbonShapesToReset.clear()
     this.editor.setErasingShapes([])
     window.removeEventListener('blur', this.onBlur)
     document.removeEventListener('visibilitychange', this.onVisibility)
