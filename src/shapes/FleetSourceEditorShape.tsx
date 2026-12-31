@@ -297,7 +297,6 @@ import {
   SYNCTEX_MAX_Y,
   SYNCTEX_VIEWBOX_OFFSET,
   isUsableLookupEntry,
-  lookupSourceLine,
   parseLookupLineKey,
   sourceLineToEditorCanvas,
 } from '../synctexAnchor'
@@ -1061,7 +1060,6 @@ function centerDocumentOnHtmlSourceLine(
   return positioned
 }
 
-const outlineFlashSessions = new WeakMap<object, string>()
 
 function pdfSpansToCanvasMarkForEditor(
   mainEditor: SourceCursorEditor | null | undefined,
@@ -1119,40 +1117,6 @@ async function fetchPdfCursorSpans(
   if (!res.ok) return null
   const payload = await res.json()
   return Array.isArray(payload?.pdfSpans) ? payload.pdfSpans : null
-}
-
-function flashOutlineCursorMark(mainEditor: SourceCursorEditor | null | undefined, mark: SourceCursorLaserMark | null) {
-  if (!mainEditor?.scribbles) return
-  const prev = outlineFlashSessions.get(mainEditor as object)
-  if (prev) {
-    outlineFlashSessions.delete(mainEditor as object)
-    try {
-      mainEditor.scribbles.clearSession?.(prev)
-      mainEditor.scribbles.tick?.(16)
-    } catch { /* ignore stale session */ }
-  }
-  if (!mark) return
-  const alpha = Math.min(readLaserAlpha() || 0.45, 0.55)
-  try {
-    const sessionId = mainEditor.scribbles.startSession({
-      selfConsume: true,
-      idleTimeoutMs: 1200,
-      fadeMode: 'grouped',
-      fadeEasing: 'ease-in',
-      fadeDurationMs: 900,
-    })
-    for (const points of cursorLaserPoints(mark.strokes)) {
-      const scribble = mainEditor.scribbles.addScribbleToSession(sessionId, {
-        color: 'laser', opacity: alpha, size: 6, taper: false, points,
-      })
-      mainEditor.scribbles.complete?.(scribble.id)
-    }
-    mainEditor.scribbles.tick?.(16)
-    mainEditor.scribbles.extendSession?.(sessionId)
-    outlineFlashSessions.set(mainEditor as object, sessionId)
-  } catch {
-    outlineFlashSessions.delete(mainEditor as object)
-  }
 }
 
 export type CanvasSourceJumpResult = {
@@ -1215,110 +1179,6 @@ export function jumpCanvasToSourceLineWithLookup(
   return null
 }
 
-export async function canJumpCanvasToSourceLine(
-  mainEditor: HtmlCenteringEditor | null | undefined,
-  projectName: string | null | undefined,
-  file: string,
-): Promise<boolean> {
-  if (!mainEditor || !file) return false
-  const shapes = mainEditor.getCurrentPageShapes?.() || []
-  if (htmlShapeForSourceFile(shapes, file) || htmlPagesShowingFile(file).length > 0) return true
-  if (!projectName || !shapes.some(shape => shape?.type === 'svg-page')) return false
-  const lookup = await loadProjectLookup(projectName)
-  return lookupSourceLine(lookup, file, 1) !== null
-}
-
-export async function jumpCanvasToSourceLine(
-  mainEditor: (HtmlCenteringEditor & SourceCursorEditor) | null | undefined,
-  projectName: string | null | undefined,
-  file: string,
-  line: number,
-  options: {
-    lookup?: LookupData | null
-    preferredShapeId?: string
-    direction?: number
-    followedSlide?: { current: string | null }
-    recordDeparture?: boolean
-    flash?: boolean
-  } = {},
-): Promise<CanvasSourceJumpResult | null> {
-  if (!mainEditor || !file || !Number.isFinite(line) || line < 1) return null
-  const preferredShapeId = options.preferredShapeId ?? htmlSourceAnchorForViewport(mainEditor)?.shapeId
-  let hit = jumpCanvasToSourceLineWithLookup(mainEditor, file, line, {
-    lookup: options.lookup ?? null,
-    preferredShapeId,
-    direction: options.direction,
-    followedSlide: options.followedSlide,
-    recordDeparture: options.recordDeparture,
-  })
-  if (!hit && options.lookup === undefined) {
-    const shapes = mainEditor.getCurrentPageShapes?.() || []
-    const unmountedHtml = htmlShapeForSourceFile(shapes, file, preferredShapeId)
-    if (unmountedHtml && !htmlIframeElements.get(unmountedHtml.id)?.contentDocument && !mainEditor.getCameraOptions?.().isLocked) {
-      // Off-screen html-page columns have no mounted iframe until panned into
-      // view. Bring the column onscreen (recording Back once), wait briefly for
-      // its iframe to mount, then refine to the exact source line.
-      const bounds = mainEditor.getShapePageBounds?.(unmountedHtml.id)
-      const bx = boundsValue(bounds, 'x')
-      const by = boundsValue(bounds, 'y')
-      const bw = boundsValue(bounds, 'w')
-      if (bw > 0) {
-        const camera = mainEditor.getCamera?.() || { x: 0, y: 0, z: 1 }
-        const viewport = mainEditor.getViewportScreenBounds?.()
-        const viewportW = Number(viewport?.w ?? viewport?.width ?? window.innerWidth)
-        const targetCamera = {
-          x: -(bx + bw / 2) + viewportW / (2 * (camera.z || 1)),
-          y: -by + 40 / (camera.z || 1),
-          z: camera.z,
-        }
-        if (options.recordDeparture) {
-          const canvasEditor = mainEditor as unknown as Editor
-          recordPlaceDeparture(canvasEditor)
-          beginJump(canvasEditor).setCamera(targetCamera, { animation: { duration: 0 } })
-        } else {
-          mainEditor.setCamera?.(targetCamera, { animation: { duration: 0 } })
-        }
-        const deadline = Date.now() + 3000
-        while (Date.now() < deadline) {
-          const doc = htmlIframeElements.get(unmountedHtml.id)?.contentDocument
-          if (doc?.readyState === 'complete' && doc.body) break
-          await new Promise(resolve => window.setTimeout(resolve, 100))
-        }
-        hit = jumpCanvasToSourceLineWithLookup(mainEditor, file, line, {
-          lookup: null,
-          preferredShapeId: unmountedHtml.id,
-          direction: options.direction,
-          followedSlide: options.followedSlide,
-          recordDeparture: false,
-        })
-      }
-    } else if (projectName && shapes.some(shape => shape?.type === 'svg-page')) {
-      const lookup = await loadProjectLookup(projectName)
-      if (lookup) {
-        hit = jumpCanvasToSourceLineWithLookup(mainEditor, file, line, {
-          lookup,
-          preferredShapeId,
-          direction: options.direction,
-          followedSlide: options.followedSlide,
-          recordDeparture: options.recordDeparture,
-        })
-      }
-    }
-  }
-  if (hit && options.flash) {
-    if (hit.kind === 'html') {
-      flashOutlineCursorMark(mainEditor, htmlElementsToCanvasMarkForFile(file, hit.line))
-    } else if (projectName) {
-      void fetchPdfCursorSpans(projectName, file, hit.line, 0)
-        .then(spans => {
-          if (spans) flashOutlineCursorMark(mainEditor, pdfSpansToCanvasMarkForEditor(mainEditor, spans, hit.line))
-        })
-        .catch(() => { /* ignore transient cursor span fetch */ })
-    }
-  }
-  return hit
-}
-
 /** The source file and line at the middle of what the reader has on screen. */
 export async function sourcePlaceForCanvas(canvas: unknown, projectName: string) {
   const mainEditor = canvas as HtmlCenteringEditor
@@ -1327,25 +1187,6 @@ export async function sourcePlaceForCanvas(canvas: unknown, projectName: string)
   if (!mainEditor.getCurrentPageShapes?.().some(shape => shape?.type === 'svg-page')) return null
   const anchor = sourceAnchorForViewport(mainEditor, await loadProjectLookup(projectName))
   return anchor?.anchored && anchor.line != null ? { file: normalizeFile(anchor.file), line: anchor.line } : null
-}
-
-export async function activeSourceLineForCanvas(
-  mainEditor: HtmlCenteringEditor | null | undefined,
-  projectName: string | null | undefined,
-  file: string,
-): Promise<number | null> {
-  if (!mainEditor || !file) return null
-  const wanted = normalizeFile(file)
-  const htmlAnchor = htmlSourceAnchorForViewport(mainEditor)
-  if (htmlAnchor?.anchored && htmlAnchor.line != null && normalizeFile(htmlAnchor.file) === wanted) {
-    return htmlAnchor.line
-  }
-  const shapes = mainEditor.getCurrentPageShapes?.() || []
-  if (!projectName || !shapes.some(shape => shape?.type === 'svg-page')) return null
-  const lookup = await loadProjectLookup(projectName)
-  const texAnchor = sourceAnchorForViewport(mainEditor, lookup)
-  if (texAnchor?.anchored && normalizeFile(texAnchor.file) === wanted) return texAnchor.line
-  return null
 }
 
 type SourceCursorLaserMark = {
@@ -3068,10 +2909,13 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         })
         const view = new EditorView({ state: startState, parent: cmHostRef.current })
         const main = (window as Window & { __tldraw_editor__?: typeof editor }).__tldraw_editor__ || editor
-        const highlighter = main.getShapeUtil<HighlightShapeUtil>('highlight')
-        stopReview = trackReviewMarks(main, view, doc!.projectName, sourcePath,
-          shape => getDisplayValues(highlighter, shape).strokeColor,
-          currentDocumentInfo?.name === doc!.projectName ? currentDocumentInfo.formerNames : undefined)
+        // The front page has no canvas, so no highlights to show.
+        if (typeof main.getShapeUtil === 'function') {
+          const highlighter = main.getShapeUtil<HighlightShapeUtil>('highlight')
+          stopReview = trackReviewMarks(main, view, doc!.projectName, sourcePath,
+            shape => getDisplayValues(highlighter, shape).strokeColor,
+            currentDocumentInfo?.name === doc!.projectName ? currentDocumentInfo.formerNames : undefined)
+        }
         if (reviewRef.current) view.dispatch({ effects: reviewing.of(true) })
         foldChunksOnOpen(view, file)
         restoreOutline(view, file)
