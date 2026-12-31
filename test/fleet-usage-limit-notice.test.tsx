@@ -10,9 +10,13 @@ import { createRoot } from 'react-dom/client'
 const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' })
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, React, IS_REACT_ACT_ENVIRONMENT: true })
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator })
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: dom.window.localStorage })
 
-const { FleetUsageLimitNotice } = await import('../src/shapes/FleetUsageLimitNotice.tsx')
+const { useUsageLimitStatus } = await import('../src/shapes/FleetUsageLimitNotice.tsx')
 type Props = import('../src/shapes/FleetUsageLimitNotice.tsx').FleetUsageLimitNoticeProps
+function FleetUsageLimitNotice(props: Props) {
+  return useUsageLimitStatus(props)?.notice ?? null
+}
 type Reply = Awaited<ReturnType<Props['move']>>
 const { usageLimitedTarget } = await import('../src/fleet/usage-limited-target.ts')
 
@@ -189,7 +193,96 @@ test('an agent with no recorded account gets no move offer, and the notice says 
 const REFUSAL = "You've hit your 5-hour limit · resets 5:10am (America/New_York)"
 const OBSERVED = '2026-12-01T07:55:00.000Z' // 2:55 AM in New York
 
-test('the card reads the reset from the refusal itself, in one paragraph', async () => {
+test('the chat sees a refusal-only roster update and keeps the recorded refusal out of scrollback', async () => {
+  const { createChatAgentsSnapshotStore } = await import('../src/fleet/chat-agent-signature.ts')
+  const { convertChatEvent } = await import('../src/fleet/convert-chat-event.mjs')
+  const { visibleChatEvents } = await import('../src/fleet/fleet-chat-visibility.mjs')
+  const store = createChatAgentsSnapshotStore()
+  const agent = { id: LIMITED.id, usage_limit: null }
+  store.update([agent])
+  assert.equal(store.update([{ ...agent, usage_limit: { at: LIMITED.at, text: REFUSAL } }]).changed, true)
+  assert.equal(store.update([agent]).changed, true)
+  const refusal = { from_id: agent.id, event_type: 'activity', text: REFUSAL, timestamp: LIMITED.at, metadata: { tool: '_text', arg: REFUSAL } }
+  const chat = convertChatEvent({ ...refusal, event_type: 'chat', metadata: {} })
+  const tool = convertChatEvent({ ...refusal, metadata: { tool: 'Read' } })
+  const terminal = { ...refusal, event_type: 'terminal_attention', text: 'out of credits: ∷ Usage limit reached' }
+  const permission = convertChatEvent({ ...terminal, text: 'permission prompt: allow?' })
+  assert.deepEqual(visibleChatEvents([refusal, chat, convertChatEvent(refusal), tool, terminal, convertChatEvent(terminal), permission]), [chat, tool, permission])
+})
+
+test('a terminal-only limit keeps the stated clock when no time zone was supplied', async () => {
+  const view = await mount({
+    target: { ...LIMITED, text: 'out of credits: ∷ Usage limit reached · set to continue automatically at 11:10pm' },
+    loadOffer: async () => null, move: assert.fail,
+  })
+  try {
+    assert.match(view.host.textContent!, /resets at 11:10pm/)
+  } finally { await view.unmount() }
+})
+
+test('repeat refusals and incoming messages preserve the move until the agent acts', async () => {
+  const later = { ...LIMITED, at: OBSERVED, text: REFUSAL }
+  for (const early of [false, true]) {
+    const reply = deferred<Reply>()
+    const moves: string[] = []
+    const view = await mount({
+      target: LIMITED,
+      loadOffer: async () => ({ usage_limit_moves: [
+        { name: 'alternate', available: true, limited: true },
+        { name: 'offline', available: false },
+        { name: 'personal', available: true, owner: 'Reader' },
+      ] }),
+      move: (id, name) => { moves.push(id, name); return reply.promise },
+    })
+    try {
+      const choices = view.host.querySelector('select')!
+      assert.equal(choices.value, '')
+      assert.match(choices.options[1].text, /appears full/)
+      assert.ok(choices.options[2].disabled)
+      assert.match(choices.options[3].text, /personal \(Reader\)/)
+      assert.deepEqual(moves, [])
+      await act(async () => {
+        choices.value = 'alternate'
+        choices.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+      })
+      const events = [
+        { type: 'activity', from: LIMITED.id, timestamp: OBSERVED, _isText: true, text: REFUSAL },
+        { type: 'chat', from: 'fleet:reader', timestamp: OBSERVED },
+      ]
+      await view.rerender({ target: later, events })
+      assert.deepEqual(moves, [LIMITED.id, 'alternate'])
+      assert.match(view.host.textContent!, /Moving limited to alternate/)
+      assert.equal(view.host.querySelector('select'), null)
+      const answer = { type: early ? 'activity' : 'chat', from: LIMITED.id, timestamp: '2026-12-01T07:56:00.000Z', text: 'back' }
+      await view.rerender({ target: null, events: early ? [...events, answer] : events })
+      await act(async () => reply.resolve({ ok: true }))
+      if (!early) {
+        assert.match(view.host.textContent!, /restarted on alternate/)
+        await view.rerender({ target: null, events: [...events, answer] })
+      }
+      assert.equal(view.host.innerHTML, '')
+    } finally { await view.unmount() }
+  }
+})
+
+test('a limit on the new account can reach chat before the move reply', async () => {
+  const reply = deferred<Reply>()
+  const view = await mount({
+    target: LIMITED,
+    loadOffer: async () => ({ usage_limit_move: 'alternate' }),
+    move: () => reply.promise,
+  })
+  try {
+    await click(view.host.querySelector('[role="button"]')!)
+    await view.rerender({ target: { ...LIMITED, at: OBSERVED, text: REFUSAL } })
+    assert.match(view.host.textContent!, /Moving limited/)
+    await act(async () => reply.resolve({ ok: true, startedAt: '2026-11-30T00:00:00.000Z' }))
+    assert.match(view.host.textContent!, /hit its 5-hour usage limit/)
+    assert.doesNotMatch(view.host.textContent!, /restarted/)
+  } finally { await view.unmount() }
+})
+
+test('the footer reads the reset from the refusal itself, in one paragraph', async () => {
   const view = await mount({
     target: { id: 'fleet:jr', name: 'tuesday-deck-writer-jr', at: OBSERVED, text: REFUSAL },
     loadOffer: async () => ({ ok: true, usage_limit_move: 'max' }),

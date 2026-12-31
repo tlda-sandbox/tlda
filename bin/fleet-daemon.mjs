@@ -2751,7 +2751,7 @@ async function wakeOnAccount(params) {
   return out
 }
 
-async function rpcWake(params = {}, { cause = 'unstated' } = {}) {
+async function rpcWake(params = {}, { cause = 'unstated', local = false } = {}) {
   const identifier = params.mint_id || params.mintId || params.fleet_id || params.fleetId || params.name
   const facts = mintStore.resolve(identifier)
   // Every wake says who asked. A wake the log cannot explain is a loop nobody
@@ -2818,8 +2818,24 @@ async function rpcWake(params = {}, { cause = 'unstated' } = {}) {
       })
     }
   }
+  const previous = facts?.launchRecipe?.claudeCenter
+  const started = new Date().toISOString()
   const out = await wakeOnAccount(params)
   recordWakeClaudeCenter({ store: mintStore, mintId: facts?.mintId, center: claudeCenter, result: out })
+  // Local wakes bypass the server move route. Only announce a confirmed
+  // change, dated before the resume so a fresh refusal survives the reply.
+  const account = local && out?.ok && out.resumed && facts?.fleetId
+    ? mintStore.get(facts.mintId)?.launchRecipe?.claudeCenter : null
+  if (account && previous && account !== previous) {
+    try {
+      const sent = await sendMsg({ type: 'wake-account-moved', agent_id: facts.fleetId, account, ts: started })
+      if (!sent) throw new Error('the daemon transport did not accept the account change')
+    } catch (error) {
+      out.lifecycle_errors = [...(out.lifecycle_errors || []), {
+        event: 'wake-account-moved', error: `${facts.fleetId} resumed on ${account} at ${started}, but the previous limit may still show. ${error.message}`,
+      }]
+    }
+  }
   await announceWakeBaseResolution(out)
   await recordWakeProvisionalSession(facts?.mintId, out)
   const wokenAgentId = out?.fleet_id || out?.fleetId || facts?.fleetId || null
@@ -3082,7 +3098,8 @@ machineRpc.register({
     const identifier = params.fleet_id || params.fleetId
     const facts = mintStore.resolve(identifier)
     if (!facts) return { ok: false, error: `no mint row for ${identifier} on ${MACHINE_ID}:${ACTIVE_ENV}` }
-    return agentAccountChoices({ facts, accounts: loadDaemonLaunchConfig().accounts })
+    return agentAccountChoices({ facts, accounts: loadDaemonLaunchConfig().accounts,
+      held: facts.launchRecipe?.kind === 'claude' ? cachedSeatUsage({ cwd: facts.launchRecipe.cwd }) : null })
   },
   ...localArtifacts.handlers,
   'mirror-shadow-ref': shadowMirror.mirrorShadowRef,
@@ -3143,7 +3160,7 @@ function startLocalLifecycleRpc() {
         const op = String(request.op || '').trim()
         const handlers = {
           mint: rpcMint,
-          wake: params => rpcWake(params, { cause: 'local lifecycle socket (tlda agent wake on this machine)' }),
+          wake: params => rpcWake(params, { cause: 'local lifecycle socket (tlda agent wake on this machine)', local: true }),
           restart: rpcRestart,
           spawn: agentLauncher.handlers.spawn,
           'project-source-link': params => params?.project && !params?.preflightOnly

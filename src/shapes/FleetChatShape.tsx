@@ -147,7 +147,7 @@ import { loadPaperItemPreview } from '../fleet/paper-item-preview'
 import { paperItemHref } from '../../shared/paper-item-link.mjs'
 import { isTerminalAvailableForAgent, visibleChatEvents } from '../fleet/fleet-chat-visibility.mjs'
 import type { Suggestion } from '../fleet-data-adapter'
-import { FleetUsageLimitNotice } from './FleetUsageLimitNotice'
+import { useUsageLimitStatus } from './FleetUsageLimitNotice'
 import { usageLimitedTarget } from '../fleet/usage-limited-target'
 import { dropPillOnTarget, commitRegisteredChatFilterDrop, chatInsertBus, filterDropPreview, chipContentStore, focusExistingAgentChat, defaultAgentChatTarget } from './FleetPillShape'
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter'
@@ -1672,7 +1672,8 @@ function ContextBadge({ percent }: { percent?: number }) {
  * fought the virtualized chat layout — flashed on every message — and was
  * reverted; see scratch/status-line-spec.md.)
  */
-function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibernatingAgents, statusTargetIds, ctx, itemCount: _itemCount, escalationState, suggestions, voiceStatus }: {
+function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibernatingAgents, statusTargetIds, ctx, itemCount: _itemCount, escalationState, suggestions, voiceStatus, usage }: {
+  usage: ReturnType<typeof useUsageLimitStatus>
   thinkingAgents: Map<string, number>
   compactingAgents: Map<string, number>
   contextPercent: Map<string, number>
@@ -1726,6 +1727,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
   }, [suggestions, ctx])
   const rowAgentIds = useMemo(() => {
     const ids = new Set<string>(statusAgents.keys())
+    if (usage) ids.add(usage.id)
     for (const k of suggestionsByAgent.keys()) ids.add(k)
     // A row with suggestions but no status and no context% is a bot (e.g. todd) —
     // float it above the working agents. Order within each group is preserved.
@@ -1735,7 +1737,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
       contextPercent.get(id) === undefined
     const all = [...ids]
     return [...all.filter(isBot), ...all.filter((id) => !isBot(id))]
-  }, [statusAgents, suggestionsByAgent, contextPercent])
+  }, [statusAgents, suggestionsByAgent, contextPercent, usage?.id])
 
   const statusKeysStr = [...statusAgents.keys()].join(',')
   useEffect(() => {
@@ -1809,7 +1811,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
         return [
           <div key={agentId} className="chat-line chat-thinking" style={{ padding: '2px 0', lineHeight: 1.5, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'baseline', gap: 6 }}>
             {/* left: agent + status */}
-            <span style={{ justifySelf: 'start', minWidth: 0 }}>
+            {usage?.id === agentId ? usage.notice : <span style={{ justifySelf: 'start', minWidth: 0 }}>
               <span className="thinking-text">
                 <PrettyName prettyName={ctx.agentPrettyName(agentId) ?? ctx.agentFullName(agentId)} />
               </span>
@@ -1822,7 +1824,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
                   <span style={{ opacity: tierOpacity(3), transition: 'opacity 0.15s' }}>💀</span>
                 </span>
               )}
-            </span>
+            </span>}
             {/* right: voice status (composer mode) + context info */}
             <span style={{ justifySelf: 'end', display: 'inline-flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
               {showVoiceOnRow && voiceStatusEl}
@@ -7651,6 +7653,13 @@ function FleetChatInner({
   )
   const loadUsageLimitOffer = useCallback((agentId: string) => fleetEphemeral('agent-accounts', { agent: agentId, usage_limit_move: true }), [])
   const moveUsageLimitedAgent = useCallback((agentId: string, account: string) => fleetDurable('move-account', { agent: agentId, account }), [])
+  const usage = useUsageLimitStatus({
+    target: deadTargetAgent ? null : usageLimitTarget,
+    scope: sendTargetsKey,
+    events,
+    loadOffer: loadUsageLimitOffer,
+    move: moveUsageLimitedAgent,
+  })
 
   const triggerReanimate = useCallback((agent: { id: string; name: string }) => {
     setReanimateStatus({ agentId: agent.id, state: 'pending' })
@@ -8897,6 +8906,7 @@ function FleetChatInner({
                 ) : item?._status ? (
                   isConversational ? null : (
                   <ThinkingStatus
+                    usage={deadTargetAgent ? null : usage}
                     thinkingAgents={thinkingAgents}
                     compactingAgents={compactingAgents}
                     contextPercent={contextPercent}
@@ -9073,9 +9083,7 @@ function FleetChatInner({
               {reanimateStatus?.message && <span className="fleet-dead-reanimate-status">{reanimateStatus.message}</span>}
             </div>
           )}
-          {!deadTargetAgent && (
-            <FleetUsageLimitNotice key={sendTargetsKey} target={usageLimitTarget} loadOffer={loadUsageLimitOffer} move={moveUsageLimitedAgent} />
-          )}
+          {!deadTargetAgent && isConversational && usage?.notice}
           <input
             ref={imageFileInputRef}
             type="file"
