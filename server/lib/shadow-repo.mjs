@@ -50,6 +50,7 @@ import { markdownVersionTriggerProjection } from '../../shared/markdown-volatile
 import { parseBuildTreeTrailer } from '../../shared/build-tree-trailers.mjs'
 import { isOsMetadataPath } from '../../shared/source-manifest.mjs'
 import { PRETEX, sizeTexFigures } from './tex-figures.mjs'
+import { planCompanionXrTargets } from './tex-xr-deps.mjs'
 import { DEFAULT_SHADOW_CACHE_MAX_BYTES, pruneProjectShadowCache } from './recording-protected-renders.mjs'
 
 const GITIGNORE_CONTENT = `# Build artifacts
@@ -1328,6 +1329,39 @@ export function getShadowRepoDir(name) {
 // ── On-demand shadow page generation ─────────────────────────────────────────
 
 /**
+ * The numbers of the documents this one refers to, such as a paper's
+ * supplement, put where `\externaldocument` reads them. Without them every
+ * such reference is printed as "??".
+ *
+ * One pass of LaTeX numbers everything that has a label. Only page numbers
+ * need the whole of it: the references and the bibliography fill in later, and
+ * move the pages. A document that doesn't compile leaves its references "??".
+ */
+async function numberCompanions({ srcDir, mainFile, texBase, compileDir, run }) {
+  const companions = planCompanionXrTargets({ srcDir, rootTexBase: texBase, rootMainFile: mainFile })
+  if (!companions.length) return
+  const refersToPages = readdirSync(srcDir, { recursive: true, withFileTypes: true })
+    .some(file => file.isFile() && file.name.endsWith('.tex') && /\\(?:[cC]|auto)?pageref|\\[vV]ref/.test(readFileSync(join(file.parentPath, file.name), 'latin1')))
+  for (const companion of companions) {
+    const base = basename(companion.mainFile, '.tex'), dir = join(srcDir, dirname(companion.mainFile))
+    const aux = join(dir, `${base}.aux`)
+    try {
+      if (refersToPages) await run('latexmk', ['-dvi', '-f', '-interaction=nonstopmode', `-usepretex=${PRETEX}`, `${base}.tex`], dir)
+      else await run('latex', ['-interaction=nonstopmode', `-jobname=${base}`, `${PRETEX}\\input{${base}.tex}`], dir)
+    } catch (e) {
+      // LaTeX exits with an error for the least complaint, and has usually written the numbers.
+      if (!existsSync(aux)) console.warn(`[shadow] ${companion.mainFile} wrote no numbers, so ${mainFile} prints "??" for references to it: ${String(e.stdout || e.message).trim().split('\n').slice(-3).join(' / ')}`)
+    }
+    if (!existsSync(aux)) continue
+    for (const read of companion.auxRelPaths.map(path => join(compileDir, path))) {
+      if (read === aux) continue
+      mkdirSync(dirname(read), { recursive: true })
+      copyFileSync(aux, read)
+    }
+  }
+}
+
+/**
  * Compile a checked-out historical source tree to a DVI — the ONE place that
  * runs latexmk for a shadow/historical version. Directory-aware: latexmk runs
  * in the directory that actually contains the main tex, because `mainFile` may
@@ -1383,15 +1417,17 @@ export async function compileHistoricalDvi({ srcDir, mainFile, quiet = false }) 
   // The figures, prepared as a current build prepares them.
   sizeTexFigures([compileDir, srcDir], line => console.log(`[shadow] ${line}`))
 
-  let execErr = null
-  try {
-    const running = execFileAsync(
-      'latexmk', ['-dvi', '-recorder', '-synctex=1', '-f', '-interaction=nonstopmode', `-usepretex=${PRETEX}`, `${texBase}.tex`],
-      { cwd: compileDir, timeout: 180000, maxBuffer: 50 * 1024 * 1024 },
-    )
+  const run = async (command, args, cwd) => {
+    const running = execFileAsync(command, args, { cwd, timeout: 180000, maxBuffer: 50 * 1024 * 1024 })
     // What latexmk starts after this inherits it.
     if (quiet && running.child?.pid) try { setPriority(running.child.pid, constants.priority.PRIORITY_BELOW_NORMAL) } catch { /* it has already ended */ }
     await running
+  }
+  await numberCompanions({ srcDir, mainFile, texBase, compileDir, run })
+
+  let execErr = null
+  try {
+    await run('latexmk', ['-dvi', '-recorder', '-synctex=1', '-f', '-interaction=nonstopmode', `-usepretex=${PRETEX}`, `${texBase}.tex`], compileDir)
   } catch (e) { execErr = e }
 
   const dviPath = join(compileDir, `${texBase}.dvi`)

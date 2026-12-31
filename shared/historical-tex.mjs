@@ -4,7 +4,7 @@
  * when next opened, and the number in a page's address keeps a browser from
  * showing the copy it has.
  */
-export const HISTORICAL_TEX_RECIPE = 2
+export const HISTORICAL_TEX_RECIPE = 3
 
 /** The address of one typeset page of an old version. */
 export const historicalPagePath = (project, hash, filename) =>
