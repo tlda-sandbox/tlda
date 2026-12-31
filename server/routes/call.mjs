@@ -1,4 +1,6 @@
+import { randomBytes } from 'node:crypto'
 import { Router } from 'express'
+import { readerOf } from '../lib/call.mjs'
 import { requireRead } from '../lib/auth.mjs'
 import { classroomPrincipal } from './classroom-api.mjs'
 
@@ -17,16 +19,34 @@ export function refuseStudents(req, res, next) {
   next()
 }
 
+const COOKIE = 'tlda_call_reader'
+const secretOf = req => new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]{32,})`).exec(req.headers?.cookie || '')?.[1] ?? null
+export const callReader = req => readerOf(secretOf(req))
+
+/** Gives this browser the secret it is known by in calls, or keeps the one it has. The page can't see it. */
+export function rememberCallReader(req, res, next) {
+  const secret = secretOf(req) ?? randomBytes(24).toString('base64url')
+  const secure = req.protocol === 'https' || req.headers['x-forwarded-proto'] === 'https'
+  res.append('Set-Cookie', `${COOKIE}=${secret}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${400 * 86400}${secure ? '; Secure' : ''}`)
+  next()
+}
+
+/**
+ * The transcripts. A call is a private conversation: this answers the browsers
+ * that were in it, and whoever one of them gave its link, which is how an agent
+ * or their own other device gets to read it.
+ */
 export function createCallRouter(call) {
   const router = Router()
   router.use(requireRead, refuseStudents)
 
-  router.get('/', async (req, res) => { res.json({ meetings: await call.list() }) })
+  router.get('/', async (req, res) => { res.set('Cache-Control', 'private, no-store').json({ meetings: await call.list(callReader(req)) }) })
 
   router.get('/:id/transcript.md', async (req, res) => {
-    const source = await call.read(req.params.id)
+    const source = await call.read(req.params.id, { reader: callReader(req), key: req.query.key })
+    // The links in it must not pass its own address, key and all, to where they go.
+    res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' })
     if (source === null) return res.status(404).json({ error: 'There is no transcript of that call' })
-    res.set('Cache-Control', 'private, no-store')
     if (req.query.render !== '1') return res.type('text/markdown').send(source)
     const { renderMarkdownColumnHtml } = await import('../lib/build-markdown.mjs')
     const title = source.slice(2, source.indexOf('\n'))
@@ -50,7 +70,7 @@ function followTranscript() {
   let last = Math.max(0, ...[...document.querySelectorAll('[data-source-end-line]')].map(lineOf))
   const look = async () => {
     try {
-      const response = await fetch(location.pathname + '?render=1&after=' + last)
+      const response = await fetch(location.pathname + location.search.replace(/&after=\d+/, '') + '&after=' + last)
       if (response.status === 200) {
         const added = new DOMParser().parseFromString(await response.text(), 'text/html')
         for (const element of added.querySelectorAll('body > [data-source-end-line]')) {

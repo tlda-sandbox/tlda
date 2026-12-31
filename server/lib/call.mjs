@@ -8,10 +8,16 @@
 // closes doesn't take its last sentence with it. Sound can still be lost, when a
 // phone dies or a page is thrown away with some of it unsent. The document then
 // says so: a missing piece nobody can see is worse than one that is marked.
-import { appendFile, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { join } from 'node:path'
 import { ResilientWS } from '../../shared/resilient-ws.mjs'
 import { literal } from './voice-transcript.mjs'
+
+/** What is kept of a browser's secret: enough to know it again, and no use to anybody who reads the file. */
+export const readerOf = secret => typeof secret === 'string' && secret.length >= 32 ? createHash('sha256').update(secret).digest('hex') : null
+const newKey = () => randomBytes(24).toString('base64url')
+const sameKey = (given, key) => typeof given === 'string' && typeof key === 'string' && given.length === key.length && timingSafeEqual(Buffer.from(given), Buffer.from(key))
 
 const MEETING_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}(-\d+)?$/
 const TIMES = {
@@ -80,7 +86,7 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
       if (!unwritten) return
       const saving = unwritten
       try {
-        await appendFile(fileOf(id, 'md'), saving)
+        await appendFile(fileOf(id, 'md'), saving, { mode: 0o600 })
         unwritten = unwritten.slice(saving.length)
         if (writeTrouble) { writeTrouble = null; tellAll() }
         for (const page of pages) if (page.readyState === 1) page.send(JSON.stringify({ type: 'transcript', meeting: id }))
@@ -98,7 +104,7 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
     const record = meeting
     writing = writing.then(async () => {
       // Moved into place whole, so nobody reads half a record.
-      await writeFile(fileOf(record.id, 'saving'), JSON.stringify(record) + '\n')
+      await writeFile(fileOf(record.id, 'saving'), JSON.stringify(record) + '\n', { mode: 0o600 })
       await rename(fileOf(record.id, 'saving'), fileOf(record.id, 'json'))
     })
       .catch(error => log.error('[call] meeting record not saved:', error.message))
@@ -125,7 +131,7 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
     const taken = new Set((await readdir(dir).catch(() => [])).map(name => name.replace(/\.\w+$/, '')))
     let id = base
     for (let n = 2; taken.has(id); n++) id = `${base}-${n}`
-    meeting = { id, startedAt: now, lastHereAt: now, endedAt: null, names: [], present: [], paused: null, heading: null }
+    meeting = { id, startedAt: now, lastHereAt: now, endedAt: null, names: [], present: [], paused: null, heading: null, readers: [], key: newKey() }
     write(`# Meeting, ${minute(now)}\n`)
   }
 
@@ -146,10 +152,12 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
 
   // A server that restarts in the middle of a meeting goes on with it.
   const ready = (async () => {
-    await mkdir(dir, { recursive: true })
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    await chmod(dir, 0o700)
     const last = (await meetings())[0]
     if (!last || last.endedAt) return
-    meeting = last
+    // One begun before anybody was kept as its reader opens for those who are in it from here on.
+    meeting = { ...last, readers: last.readers ?? [], key: last.key ?? newKey() }
     if (last.present.length) note('tlda restarted, so a few words may be missing')
     if (Date.now() - last.lastHereAt >= times.meetingEndsAfter) endMeeting()
     else endTimer = setTimeout(endMeeting, times.meetingEndsAfter).unref()
@@ -304,6 +312,9 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
     page.person = person
     // Two people can join in the same moment, and it is one meeting.
     if (!meeting) await (starting ??= startMeeting().finally(() => { starting = null }))
+    // A conversation is read by those who were in it. Names here are only what
+    // people call themselves, so it goes by the browser that joined.
+    if (page.reader && !meeting.readers.includes(page.reader)) meeting.readers.push(page.reader)
     if (!meeting.present.includes(identity)) {
       meeting.present.push(identity)
       if (!meeting.names.includes(name)) meeting.names.push(name)
@@ -413,9 +424,10 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
 
   return {
     ready,
-    /** One open page. */
-    connect(page) {
+    /** One open page, and `readerOf` its browser. */
+    connect(page, reader = null) {
       pages.add(page)
+      page.reader = reader
       page.person = null
       // One message at a time: a page's sound must not overtake its joining.
       let turn = ready
@@ -438,12 +450,18 @@ export function createCall({ dir, bridgeUrl, titleOf = async name => name, log =
       void ready.then(() => tell(page))
     },
     state,
-    async list() {
+    /** The meetings this browser was in, each with the key that lets somebody else read it. */
+    async list(reader) {
       await ready
-      return (await meetings()).map(({ id, startedAt, endedAt, names }) => ({ id, startedAt, endedAt, names }))
+      return (await meetings()).filter(record => reader && record.readers?.includes(reader))
+        .map(({ id, startedAt, endedAt, names, key }) => ({ id, startedAt, endedAt, names, key }))
     },
-    async read(id) {
+    /** A transcript, for a browser that was there or whoever one of them gave the key. Otherwise null, as if there were none. */
+    async read(id, { reader = null, key = null } = {}) {
       if (!MEETING_ID.test(id)) return null
+      const record = meeting?.id === id ? meeting
+        : await readFile(fileOf(id, 'json'), 'utf8').then(JSON.parse).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+      if (!record || !((reader && record.readers?.includes(reader)) || sameKey(key, record.key))) return null
       return readFile(fileOf(id, 'md'), 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error })
     },
     async close() {

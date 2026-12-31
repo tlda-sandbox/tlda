@@ -58,10 +58,29 @@ dictation, and none of it reaches a message box. The server passes the sound to
 the speech service and writes the answers down itself. It keeps the sound the
 service has not answered for, and sends it again if the service drops.
 
-Everybody who can open this tlda can read the transcripts, and the button says
-so. They are kept in `calls/` in the configuration directory, outside every
-project. `GET /api/calls` lists them and `GET /api/calls/<id>/transcript.md`
-returns one, as Markdown or, with `?render=1`, as a page.
+A call is a private conversation, and only those who were in it can list or open
+its transcript. To everybody else it doesn't exist. Names in tlda are whatever
+people call themselves, so this goes by browser: each is given a secret of its
+own, in a cookie pages can't see, and a transcript opens for the browsers that
+joined the call. **Copy link**, in the transcript menu, gives an address with a
+key in it, for an agent or one's own other device.
+
+What this doesn't stop:
+
+- Anyone with a link can read that call, so a link sent in a chat can be used by
+  every agent that reads the chat. A link can't be taken back.
+- Whoever uses the browser that was in the call can read it, whatever name they use.
+- Whoever can read the server's files can read them all.
+- Anybody who can open this tlda can join a call, and sees who is in it.
+
+Clearing a browser's cookies loses its transcripts. So does moving to another
+browser. The files stay on the server: they are in `calls/` in the configuration
+directory, outside every project, open only to the account the server runs as.
+Calls from before this rule have no browser to match, and open for nobody.
+
+`GET /api/calls` lists the calls the asking browser was in, and
+`GET /api/calls/<id>/transcript.md` returns one, as Markdown or, with
+`?render=1`, as a page.
 
 Transcripts need `deepgramBridgeUrl` in `server.yaml`. Without it calls work and
 the button says there is no transcript.

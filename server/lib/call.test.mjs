@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { WebSocketServer } from 'ws'
-import { createCall } from './call.mjs'
+import { createCall, readerOf } from './call.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, what) => { for (let i = 0; i < 300; i++) { const got = await check(); if (got) return got; await sleep(10) } throw new Error(`never happened: ${what}`) }
@@ -46,10 +46,11 @@ function setup(t, { bridgeUrl, dir, times } = {}) {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const call = createCall({ dir, bridgeUrl, times: { ...TIMES, ...times }, titleOf: async name => `The ${name}`, log: { error() {} } })
   t.after(() => call.close())
-  const open = name => {
+  const browser = readerOf('a-browser-that-is-in-every-call-here')
+  const open = (name, reader = browser) => {
     const page = Object.assign(new EventEmitter(), { readyState: 1, seen: null, send(text) { const message = JSON.parse(text); if (message.type === 'call') page.seen = message } })
     const tell = message => page.emit('message', JSON.stringify(message))
-    call.connect(page)
+    call.connect(page, reader)
     return {
       page, tell,
       join: (project = null) => { tell({ type: 'join', identity: name, name }); tell({ type: 'place', project }) },
@@ -57,8 +58,8 @@ function setup(t, { bridgeUrl, dir, times } = {}) {
       vanish: () => { page.readyState = 3; page.emit('close') },
     }
   }
-  const transcript = async () => { const [latest] = await call.list(); return latest ? await call.read(latest.id) : '' }
-  return { call, dir, open, transcript, has: text => until(async () => (await transcript()).includes(text) && transcript(), text) }
+  const transcript = async () => { const [latest] = await call.list(browser); return latest ? await call.read(latest.id, { reader: browser }) : '' }
+  return { call, dir, open, browser, transcript, has: text => until(async () => (await transcript()).includes(text) && transcript(), text) }
 }
 /** The document without times, and without repeated headings, as one string per paragraph. */
 const paragraphs = text => text.split('\n').filter(Boolean).map(line => line.replace(/ · \d{4}-\d\d-\d\d \d\d:\d\d UTC/, '')).slice(1)
@@ -82,7 +83,7 @@ test('who said what, and in which project', async t => {
 })
 
 test('a reload in the middle of a sentence loses none of it, and is not leaving', async t => {
-  const { open, has, call } = setup(t, { bridgeUrl: (await speechService(t)).url })
+  const { open, has, call, browser } = setup(t, { bridgeUrl: (await speechService(t)).url })
   const before = open('Robin'); before.join('north-bed'); before.say('I was just saying'); await sleep(30)
   before.vanish()
   const after = open('Robin'); after.join('north-bed'); after.say('that it reloaded.')
@@ -90,7 +91,7 @@ test('a reload in the middle of a sentence loses none of it, and is not leaving'
   await sleep(TIMES.returnWithin + TIMES.lastWords + 50)
   assert.deepEqual(paragraphs(text).filter(line => !line.startsWith('**')), ['*Robin joined*', 'I was just saying', 'that it reloaded.'])
   assert.equal(call.state().people.length, 1)
-  assert.equal((await call.list()).length, 1)
+  assert.equal((await call.list(browser)).length, 1)
 })
 
 test('last words are written even if the service never settles on them', async t => {
@@ -192,11 +193,11 @@ test('one document per meeting: it goes on after a server restart, and ends when
   const first = setup(t, { bridgeUrl: url }); const robin = first.open('Robin'); robin.join(); robin.say('before.'); await first.has('before.')
   await first.call.close()
   const second = setup(t, { bridgeUrl: url, dir: first.dir }); const back = second.open('Robin'); back.join(); back.say('after.'); await second.has('after.')
-  assert.equal((await second.call.list()).length, 1)
+  assert.equal((await second.call.list(second.browser)).length, 1)
   assert.equal(((await second.transcript()).match(/joined/g)).length, 1)
   assert.match(await second.transcript(), /tlda restarted/)
-  back.tell({ type: 'leave' }); await until(async () => (await second.call.list())[0].endedAt, 'the meeting ends')
-  const next = second.open('Robin'); next.join(); await until(async () => (await second.call.list()).length === 2, 'a new meeting starts')
+  back.tell({ type: 'leave' }); await until(async () => (await second.call.list(second.browser))[0].endedAt, 'the meeting ends')
+  const next = second.open('Robin'); next.join(); await until(async () => (await second.call.list(second.browser)).length === 2, 'a new meeting starts')
 })
 
 test('speech is text, whatever it looks like, and only a meeting can be read', async t => {
@@ -204,4 +205,37 @@ test('speech is text, whatever it looks like, and only a meeting can be read', a
   const robin = open('Ro*bin'); robin.join(); robin.say('<img src=x> [a](b).')
   assert.ok(!(await has('src=x')).includes('<img'))
   assert.equal(await call.read('../../etc/passwd'), null)
+})
+
+test('a call is read by the browsers that were in it, and whoever has its link', async t => {
+  const { open, has, call, browser } = setup(t, { bridgeUrl: (await speechService(t)).url })
+  const outsider = readerOf('somebody-who-was-never-in-this-call')
+  const robin = open('Robin'); robin.join(); robin.say('just between us.'); await has('just between us.')
+  // Watching isn't being in it, nor is having the same name.
+  open('Robin', outsider)
+  const [meeting] = await call.list(browser)
+  for (const reader of [outsider, null, undefined, '']) {
+    assert.deepEqual(await call.list(reader), [])
+    assert.equal(await call.read(meeting.id, { reader }), null)
+  }
+  for (const key of ['', 'x', undefined, [meeting.key], meeting.key.slice(1), meeting.key.slice(0, -1) + '~']) assert.equal(await call.read(meeting.id, { reader: outsider, key }), null)
+  assert.match(await call.read(meeting.id, { key: meeting.key }), /just between us/)
+  const wren = open('Wren', outsider); wren.join(); await has('Wren joined')
+  assert.equal((await call.list(outsider)).length, 1)
+})
+
+test('a call from before the rule opens for nobody, and one still going then opens for those in it from then on', async t => {
+  const { url } = await speechService(t)
+  const first = setup(t, { bridgeUrl: url }); const robin = first.open('Robin'); robin.join(); robin.say('long ago.'); await first.has('long ago.')
+  const [{ id }] = await first.call.list(first.browser)
+  await first.call.close()
+  const file = join(first.dir, `${id}.json`)
+  const { readers, key, ...old } = JSON.parse(readFileSync(file, 'utf8'))
+  assert.ok(readers.length && key)
+  writeFileSync(file, JSON.stringify(old))
+  const second = setup(t, { bridgeUrl: url, dir: first.dir })
+  for (const as of [{ reader: second.browser }, { key: undefined }, { key: 'undefined' }, { key }]) assert.equal(await second.call.read(id, as), null)
+  assert.deepEqual(await second.call.list(second.browser), [])
+  second.open('Robin').join()
+  await second.has('long ago.')
 })
