@@ -133,8 +133,9 @@ deployment. Names and addresses are examples.
    which anyone on the Mac can read. Whoever prepared the box runs
    `fly secrets set --app example-claude-box LINE_PUBLIC_KEY="..."`, which
    restarts it. The line tries every five seconds, so nothing waits for this.
-4. **Test it** before Claude is connected: from outside, and by stopping and
-   starting its services with the firewall off. A restart of the Mac tests the
+4. **Test it** before Claude is connected: from outside, and by stopping
+   its services, removing its own firewall rules
+   (`pfctl -a com.apple/tlda-claude-door -F rules`) and starting it again. A restart of the Mac tests the
    same thing, but with FileVault on somebody then has to unlock it in person.
 5. **Owner.** Run `door add-passkey` and follow what it prints. In claude.ai, add
    a custom connector with the address `https://<DOOR_NAME>/mcp`. Run `door
