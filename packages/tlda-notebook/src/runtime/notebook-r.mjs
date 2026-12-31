@@ -1,13 +1,14 @@
-import { imageBitmapToDataUrl, mountSharedPackageImage, WEBR_CDN_BASE_URL } from '../../deckRSession'
-import { classroomTableMarkdown } from '../../../server/lib/classroom-result-table.mjs'
+import { imageBitmapToDataUrl, mountSharedPackageImage, WEBR_CDN_BASE_URL } from './webr-helpers.mjs'
+import { classroomTableMarkdown } from '../core/result-table.mjs'
+import { isNotebookResource } from '../core/standalone-notebook.mjs'
 import {
   explicitParallelPlan,
   explicitSequentialPlan,
   needsFurrrPackage,
   needsFutureParallel,
   TLDA_WEBR_FUTURE_BACKEND_R,
-} from '../../../server/lib/classroom-webr-parallel.mjs'
-import { ClassroomWebRWorkerPool, mountResourcesInWebR } from './classroom-webr-workers'
+} from '../core/webr-parallel.mjs'
+import { NotebookWebRWorkerPool, mountResourcesInWebR } from './webr-workers.mjs'
 
 const captureTables = `local({
   tables <- list()
@@ -33,8 +34,10 @@ const captureTables = `local({
 const captureTablesAndSvg = `local({
   svg_dir <- tempfile("tlda_svg_")
   dir.create(svg_dir, recursive = TRUE)
+  # A device an earlier run left open would take this chunk's plots.
+  while (length(dev.list()) > 0L) try(dev.off(), silent = TRUE)
   old_dev <- getOption("device")
-  options(device = function(...) grDevices::svg(filename = file.path(svg_dir, "plot-%03d.svg"), width = 7, height = 5, onefile = FALSE))
+  options(device = function(...) grDevices::svg(filename = file.path(svg_dir, "plot-%03d.svg"), width = 7, height = 5, onefile = FALSE, bg = "transparent"))
   on.exit({
     while (length(dev.list()) > 0L) try(dev.off(), silent = TRUE)
     options(device = old_dev)
@@ -72,16 +75,40 @@ async function resultTable(table) {
   return classroomTableMarkdown({ headings, rows, numeric, dimensions })
 }
 
-export function classroomNotebookR(setupByQuestion, {
+function rQuote(value) {
+  return JSON.stringify(String(value ?? ''))
+}
+
+function buildSavedProvenanceR(provenanceMap) {
+  const entries = Object.entries(provenanceMap || {})
+  if (!entries.length) {
+    return 'options(tlda.saved_outputs = list())'
+  }
+  const items = entries.map(([id, info]) => {
+    const files = Array.isArray(info?.dataFiles) && info.dataFiles.length
+      ? `c(${info.dataFiles.map(rQuote).join(', ')})`
+      : 'character(0)'
+    const stale = info?.stale ? 'TRUE' : 'FALSE'
+    const restored = info?.restored ? 'TRUE' : 'FALSE'
+    const status = rQuote(info?.status || (info?.restored ? (info?.stale ? 'stale' : 'fresh') : 'cleared'))
+    const engine = rQuote(info?.engine || 'unknown')
+    const provenance = rQuote(info?.provenance || '')
+    return `${rQuote(id)} = list(id = ${rQuote(id)}, engine = ${engine}, status = ${status}, stale = ${stale}, restored = ${restored}, provenance = ${provenance}, data_files = ${files})`
+  })
+  return `options(tlda.saved_outputs = list(${items.join(', ')}))`
+}
+
+export function createNotebookR(setupByQuestion, {
   showTables = true,
   isPhone = false,
   getPreamble = () => [],
-  getPackages = () => [],
   noteFiles = () => {},
   getSharedImage = () => null,
   standalone = false,
   getResources = () => [],
+  getSavedDataState = () => ({ files: [], provenance: {} }),
   onWorkerChange = null,
+  onInstall = null,
 } = {}) {
   let session
   let activeWebR = null
@@ -91,10 +118,16 @@ export function classroomNotebookR(setupByQuestion, {
   let hasCairo = null
   let futureBackendRegistered = false
   let defaultParallelActivated = false
+  let sessionInitCount = 0
+  let runCount = 0
   const installedPackages = new Set()
   const initialized = new Set()
+  const mountedSavedFiles = new Set()
+  let lastProvenanceR = ''
+  let restarted = false
+  let abandon = null
 
-  const workerPool = new ClassroomWebRWorkerPool({
+  const workerPool = new NotebookWebRWorkerPool({
     baseUrl: WEBR_CDN_BASE_URL,
     isPhone,
     getResources,
@@ -155,18 +188,40 @@ export function classroomNotebookR(setupByQuestion, {
     }
   }
 
+  /** Packages the code names, installed the first time they are named. */
+  async function installNamedPackages(webR, source) {
+    const code = String(source || '').replace(/#[^\n]*/g, '')
+    const named = [
+      ...code.matchAll(/\b(?:library|require|requireNamespace|loadNamespace)\(\s*["']?([A-Za-z][\w.]*)/g),
+      ...code.matchAll(/\b([A-Za-z][\w.]*):::?[A-Za-z._]/g),
+    ].map(match => match[1])
+    const missing = []
+    for (const name of new Set(named)) {
+      if (installedPackages.has(name)) continue
+      installedPackages.add(name)
+      if (!await webR.evalRBoolean(`nzchar(system.file(package = ${JSON.stringify(name)}))`).catch(() => true)) missing.push(name)
+    }
+    if (!missing.length) return
+    onInstall?.(missing)
+    // A name the package repository does not have fails in R, in R's own words.
+    try { await webR.installPackages(missing, { quiet: true }) } catch { /* library() reports it */ }
+    finally { onInstall?.([]) }
+  }
+
   async function getSession() {
+    sessionInitCount += 1
     const hasWebRData = Boolean(document.querySelector('script[type="webr-data"]'))
     const hasLiveRuntime = Boolean(document.querySelector('script[src$="/live-runtime.js"]'))
     const module = window._ojs?.ojsConnector?.mainModule
-    if (module) {
+    // Quarto Live hands out one session per page; after a restart it is gone.
+    if (restarted) {
+      // fall through to a session of our own
+    } else if (module) {
       try {
         const prelude = await module.value('webROjs')
-        return prelude.ensureWebR()
+        // The release of Quarto Live starts R itself; later builds start it when asked.
+        return await (prelude.ensureWebR ? prelude.ensureWebR() : prelude.webRPromise)
       } catch (error) {
-        // A book built with the Quarto Live extension can ship `live-runtime.js`
-        // on `{r}`-only pages that have no `webr-data` block; only fall back to
-        // standalone WebR when `webROjs` is genuinely absent.
         if (error?.message !== 'webROjs is not defined' || hasWebRData) throw error
       }
     } else if (hasWebRData || (hasLiveRuntime && document.querySelector('script[type^="webr-"][type$="-contents"]'))) {
@@ -184,8 +239,47 @@ export function classroomNotebookR(setupByQuestion, {
     }
   }
 
+  function extractInlineDataRefs(source) {
+    const refs = []
+    const text = String(source || '')
+    for (const m of text.matchAll(/["']([^"'\r\n]+?\.(?:csv|tsv|json|rds|rdata|wav|txt))["']/gi)) {
+      const clean = m[1].replace(/^\.\//, '')
+      if (isNotebookResource(clean) && !mountedSavedFiles.has(clean)) refs.push(clean)
+    }
+    return refs
+  }
+
+  async function syncSavedOutputsToWebR(webR, extraSource = '') {
+    const savedState = (await getSavedDataState?.()) || { files: [], provenance: {} }
+    const savedFiles = Array.isArray(savedState.files) ? savedState.files : []
+    const inlineRefs = extractInlineDataRefs(extraSource)
+    const toMount = [...savedFiles, ...inlineRefs].filter(item => {
+      const key = typeof item === 'string' ? item : item?.path
+      return key && !mountedSavedFiles.has(key)
+    })
+    if (toMount.length) {
+      const fetched = await workerPool.fetchResources(toMount)
+      await mountResourcesInWebR(webR, fetched)
+      for (const [relPath] of fetched) mountedSavedFiles.add(relPath)
+    }
+    const provenanceR = buildSavedProvenanceR(savedState.provenance)
+    if (provenanceR !== lastProvenanceR) {
+      await webR.evalRVoid(provenanceR).catch(() => {})
+      lastProvenanceR = provenanceR
+    }
+  }
+
   return {
     workerPool,
+    stats() {
+      return {
+        initialized: Boolean(activeWebR),
+        sessionInitCount,
+        runCount,
+        workerStarts: workerPool.workerStarts,
+        activeWorkers: workerPool.workers.length,
+      }
+    },
     canInterrupt() {
       return Boolean(globalThis.crossOriginIsolated && typeof SharedArrayBuffer === 'function')
     },
@@ -193,10 +287,39 @@ export function classroomNotebookR(setupByQuestion, {
       workerPool.cancelAll()
       try { activeWebR?.interrupt?.() } catch { /* main WebR may already be idle or closed */ }
     },
+    /**
+     * Stop code that cannot be interrupted, by ending R itself. Pages without
+     * cross-origin isolation (GitHub Pages) have no other way to stop.
+     */
+    restart() {
+      restarted = true
+      workerPool.close()
+      try { activeWebR?.close?.() } catch { /* already gone */ }
+      activeWebR = null
+      session = undefined
+      packagesReady = false
+      preambleRun = 0
+      mounted.clear()
+      hasCairo = null
+      futureBackendRegistered = false
+      defaultParallelActivated = false
+      lastProvenanceR = ''
+      installedPackages.clear()
+      initialized.clear()
+      mountedSavedFiles.clear()
+      abandon?.(Object.assign(new Error('Stopped. R was restarted, so run the earlier chunks again before this one.'), { stopped: true }))
+    },
     closeWorkers() {
       workerPool.close()
     },
-    async run(question, source, audio) {
+    run(question, source, audio) {
+      return Promise.race([
+        this.execute(question, source, audio),
+        new Promise((_resolve, reject) => { abandon = reject }),
+      ])
+    },
+    async execute(question, source, audio) {
+      runCount += 1
       session ??= getSession().catch(error => {
         session = undefined
         throw error
@@ -211,19 +334,9 @@ export function classroomNotebookR(setupByQuestion, {
           const runtime = document.querySelector('script[src$="/live-runtime.js"]')
           await mountSharedPackageImage(webR, runtime?.src, image, true)
         }
-        // A course that posts its R packages has chosen them; otherwise get what the homework attaches.
-        if (!image) {
-          const missing = []
-          for (const name of getPackages()) {
-            if (!await webR.evalRBoolean(`requireNamespace(${JSON.stringify(name)}, quietly = TRUE)`)) missing.push(name)
-          }
-          if (missing.length) {
-            await webR.installPackages(missing, { quiet: true })
-              .catch(error => warnings.push(`Setup note: could not install ${missing.join(', ')}. ${error.message}`))
-          }
-        }
         packagesReady = true
       }
+      await syncSavedOutputsToWebR(webR, source)
       // The document's own code, down to this question.
       const preamble = getPreamble(question)
       for (; preambleRun < preamble.length; preambleRun++) {
@@ -231,6 +344,7 @@ export function classroomNotebookR(setupByQuestion, {
         if (!chunk?.trim()) continue
         await mountFilesFor(webR, chunk)
         try {
+          await installNamedPackages(webR, chunk)
           await webR.evalRVoid(chunk)
         } catch (error) {
           if (standalone) throw new Error(`Notebook setup failed. ${error.message}`)
@@ -249,6 +363,7 @@ export function classroomNotebookR(setupByQuestion, {
         hasCairo = await webR.evalRBoolean('isTRUE(capabilities("cairo"))').catch(() => false)
       }
 
+      await installNamedPackages(webR, source)
       await ensureFutureSupport(webR, source)
 
       const shelter = await new webR.Shelter()
@@ -316,3 +431,5 @@ export function classroomNotebookR(setupByQuestion, {
     },
   }
 }
+
+export const classroomNotebookR = createNotebookR

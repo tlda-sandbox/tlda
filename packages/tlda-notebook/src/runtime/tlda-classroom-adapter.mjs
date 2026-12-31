@@ -1,4 +1,4 @@
-import { openClassroomNotebookDraft } from './classroom-notebook-save'
+import { openClassroomNotebookDraft } from './server-draft.mjs'
 
 /**
  * Storage adapter connecting `notebook-core` to tlda's Classroom server API
@@ -77,6 +77,10 @@ export function createTldaClassroomAdapter({
     readRun(question, cell) {
       return request(`runs/${encodeURIComponent(question)}/${encodeURIComponent(cell)}`)
     },
+    /** When each cell was last run, by `question.cell`. */
+    listRuns() {
+      return request('runs')
+    },
     async saveRun(question, cell, run) {
       const response = await fetch(apiUrl(`runs/${encodeURIComponent(question)}/${encodeURIComponent(cell)}`), {
         method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(run),
@@ -89,6 +93,11 @@ export function createTldaClassroomAdapter({
       const response = await fetch(apiUrl(`homework.zip?own=${encodeURIComponent(revision)}`), { credentials: 'same-origin' })
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `The server answered HTTP ${response.status}.`)
       return new Uint8Array(await response.arrayBuffer())
+    },
+
+    /** Whether the student has drawn on this homework, on tlda's canvas. */
+    async hasDrawing() {
+      return (await request('drawing')).drawn
     },
 
     /** The newest hand-in, or null. */

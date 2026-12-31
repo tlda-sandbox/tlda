@@ -8,6 +8,7 @@ import { CLASSROOM_SHAPE_UTILS } from './classroomShapeUtils'
 import { classroomCourseId, selectClassroomAccount, watchClassroomAccountChange } from './classroomToken'
 import { PaperReader } from './PaperReader'
 import { ACTIVE_CONFIG } from '../activeConfig'
+import { canvasIsLicensed, isHomeworkNotebook } from './homeworkNotebook'
 import { keepPrefsInBrowser } from '../preferences'
 import { CLASSROOM_PREF_KEYS, CLASSROOM_PREFS_STORAGE_KEY } from './classroomPrefs'
 import 'tldraw/tldraw.css'
@@ -23,7 +24,8 @@ keepPrefsInBrowser(CLASSROOM_PREF_KEYS, CLASSROOM_PREFS_STORAGE_KEY)
 if (ACTIVE_CONFIG.publication === 'paper') createRoot(document.getElementById('root')!).render(<PaperReader />)
 else {
   const url = new URL(window.location.href)
-  if (url.searchParams.get('classroomSession') === '1') {
+  // A notebook's page is read with the class server's cookie, so the canvas around it is too.
+  if (url.searchParams.get('classroomSession') === '1' || isHomeworkNotebook(url)) {
     url.searchParams.delete('classroomSession')
     window.history.replaceState(null, '', url)
     try { selectClassroomAccount(classroomCourseId(), null, null) } catch {
@@ -35,5 +37,13 @@ else {
   // A returning reader's synced overlay can open a player before the
   // persisted document editor mounts. Both use these same shape utilities.
   ;(window as Window & { __tldraw_shape_utils__?: typeof CLASSROOM_SHAPE_UTILS }).__tldraw_shape_utils__ = CLASSROOM_SHAPE_UTILS
-  createRoot(document.getElementById('root')!).render(<ClassroomApp />)
+  const open = () => createRoot(document.getElementById('root')!).render(<ClassroomApp />)
+  // Homework never depends on tldraw's license: where the key does not cover
+  // this address, tldraw would take the canvas away after a few seconds, so the
+  // homework opens as a plain page instead.
+  if (!isHomeworkNotebook(url)) open()
+  else void canvasIsLicensed().then(licensed => {
+    if (licensed) open()
+    else window.location.replace(`${url.pathname.replace(/\/$/, '')}/page${url.search}`)
+  })
 }

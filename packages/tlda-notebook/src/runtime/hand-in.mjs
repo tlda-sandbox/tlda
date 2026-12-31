@@ -4,15 +4,15 @@ import { strToU8, unzipSync, zipSync } from 'fflate'
 const NOT_HANDED_IN = 'script[data-api-base], script[src$="live-runtime.js"], script[src*="quarto-ojs"], link[href*="quarto-ojs"], script[type^="webr"], script[type="ojs-module-contents"], script[type^="exercise-"], .exercise-cell'
 const STYLE = `
   .tlda-hand-in pre { white-space: pre-wrap; }
-  .tlda-hand-in .classroom-nb-r-preview-line { display: block; }
-  .tlda-hand-in .classroom-nb-r-preview-number { display: none; }
+  .tlda-hand-in .nb-line { display: block; }
+  .tlda-hand-in .nb-line-number { display: none; }
   .tlda-hand-in img { max-inline-size: 100%; height: auto; }
-  .tlda-hand-in .classroom-nb-table { overflow-x: auto; }
+  .tlda-hand-in .nb-table { overflow-x: auto; }
   .tlda-hand-in table { border-collapse: collapse; margin-block: .5rem; }
   .tlda-hand-in :is(th, td) { padding: .15rem .6rem; border-block-end: 1px solid #ccc; }
-  .tlda-hand-in .tok-comment { color: #5e6b73; font-style: italic; }
-  .tlda-hand-in .tok-string { color: #20794d; }
-  .tlda-hand-in .tok-keyword { color: #003b4f; font-weight: 600; }
+  .tlda-hand-in .nb-tok-comment { color: #5e6b73; font-style: italic; }
+  .tlda-hand-in .nb-tok-string { color: #20794d; }
+  .tlda-hand-in .nb-tok-keyword { color: #003b4f; font-weight: 600; }
   .tlda-hand-in-note { font-style: italic; }
 `
 
@@ -49,18 +49,20 @@ async function pageFiles(page, address, root, have) {
   return files
 }
 
+const plainPath = path => { try { return decodeURI(path) } catch { return path } }
+
 /** An answer as it reads on the page, without what is there only to edit it. */
 function settle(answer) {
-  answer.querySelectorAll('button, .classroom-nb-media-actions').forEach(node => node.remove())
+  answer.querySelectorAll('button, .nb-ui').forEach(node => node.remove())
   // The browser draws MathML by itself; the other copy KaTeX makes needs its fonts and styles.
   for (const formula of answer.querySelectorAll('.katex')) {
     const math = formula.querySelector('math')
     if (math) (formula.closest('.katex-display') || formula).replaceWith(math)
   }
-  for (const image of answer.querySelectorAll('img[data-classroom-image]')) image.setAttribute('src', encodeURI(image.dataset.classroomImage))
-  for (const card of answer.querySelectorAll('[data-classroom-pdf]')) {
+  for (const image of answer.querySelectorAll('img[data-nb-image]')) image.setAttribute('src', image.dataset.nbImage)
+  for (const card of answer.querySelectorAll('[data-nb-pdf]')) {
     const embed = document.createElement('embed')
-    Object.entries({ src: encodeURI(card.dataset.classroomPdf), type: 'application/pdf', width: '100%', height: '600' })
+    Object.entries({ src: encodeURI(plainPath(card.dataset.nbPdf)), type: 'application/pdf', width: '100%', height: '600' })
       .forEach(([name, value]) => embed.setAttribute(name, value))
     card.replaceWith(embed)
   }

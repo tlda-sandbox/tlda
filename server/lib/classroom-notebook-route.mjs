@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import express from 'express'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { unzipSync, strFromU8 } from 'fflate'
@@ -12,13 +12,13 @@ import {
   classroomAttachmentLinked,
   classroomLinkedAttachmentMessage,
   classroomLinkedPaths,
-} from './classroom-library-links.mjs'
+} from '../../packages/tlda-notebook/src/core/library-links.mjs'
 import {
   defaultClassroomChunkInfo,
   prepareClassroomQmdDraft,
   readClassroomQmdAnswerIds,
   stripClassroomAnswerPlaceholders,
-} from './classroom-qmd-chunks.mjs'
+} from '../../packages/tlda-notebook/src/core/qmd-chunks.mjs'
 import {
   classroomDraftRevision,
   initClassroomDraftRepo,
@@ -30,8 +30,10 @@ import {
 } from './classroom-draft-source.mjs'
 import { classroomRunContext } from './classroom-run-context.mjs'
 import { findSharedImageInDir } from './deck-r-context.mjs'
-import { CLASSROOM_TABLE_LIMIT } from './classroom-result-table.mjs'
-import { validateCropMeta, validateSafeSvgMarkup } from './classroom-crop.mjs'
+import { CLASSROOM_TABLE_LIMIT } from '../../packages/tlda-notebook/src/core/result-table.mjs'
+import { validateCropMeta, validateSafeSvgMarkup } from '../../packages/tlda-notebook/src/core/crop.mjs'
+import { injectBridge } from './html-injector.mjs'
+import { homeworkNotebookPage, pageRoomId, studentOverlayRoomId } from '../../shared/classroom-rooms.mjs'
 import { FIRST_PARTY_CLASSROOM_COOKIE, setClassroomCookie } from './classroom-reader-session.mjs'
 
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024
@@ -474,7 +476,7 @@ export function createClassroomDraftManager({
  * Mount the student draft API under `/assignments/:assignmentId/draft/...`
  * inside `createClassroomRouter` (already gated by `classroomPrincipal`).
  */
-export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrSvg }) {
+export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrSvg, readRoomRecords = null }) {
   const resolveStudentAssignment = (req, res, next) => {
     const principal = req.classroomPrincipal
     if (principal?.role !== 'student') {
@@ -567,6 +569,17 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     }
   })
 
+  // Whether the student has drawn on the homework, for a page that cannot show it.
+  router.get('/assignments/:assignmentId/draft/drawing', resolveStudentAssignment, async (req, res, next) => {
+    const { documentKey, file } = homeworkNotebookPage(req.classroomDraftAssignment.id)
+    try {
+      const records = !readRoomRecords ? [] : await readRoomRecords(studentOverlayRoomId(pageRoomId(`doc-${documentKey}`, file), req.classroomPrincipal.studentId))
+        .catch(error => { if (error.code === 'ENOENT') return []; throw error })
+      res.set('Cache-Control', 'private, no-store')
+      return res.json({ drawn: records.some(record => record.typeName === 'shape') })
+    } catch (error) { next(error) }
+  })
+
   // The homework's data and R files, for code run on the page.
   router.get('/assignments/:assignmentId/draft/files/{*filePath}', resolveStudentAssignment, async (req, res, next) => {
     const path = [req.params.filePath].flat().join('/')
@@ -592,6 +605,17 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     const { dir } = draftManager.draftPaths(req.classroomDraftAssignment.id, req.classroomPrincipal.studentId)
     return join(dir, 'runs', `${questionId}.${cellId}.json`)
   }
+  // When each cell was last run, for a page that is waiting for a result.
+  router.get('/assignments/:assignmentId/draft/runs', resolveStudentAssignment, async (req, res, next) => {
+    const directory = join(draftManager.draftPaths(req.classroomDraftAssignment.id, req.classroomPrincipal.studentId).dir, 'runs')
+    try {
+      const names = (await readdir(directory).catch(error => { if (error.code === 'ENOENT') return []; throw error }))
+        .filter(name => name.endsWith('.json'))
+      const runs = await Promise.all(names.map(async name => [name.slice(0, -'.json'.length), (await stat(join(directory, name))).mtimeMs]))
+      res.set('Cache-Control', 'private, no-store')
+      return res.json(Object.fromEntries(runs))
+    } catch (error) { next(error) }
+  })
   router.get('/assignments/:assignmentId/draft/runs/:questionId/:cellId', resolveStudentAssignment, async (req, res, next) => {
     const file = runFile(req, res)
     if (!file) return
@@ -785,6 +809,17 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
   })
 }
 
+/** The class website's page for joining this homework's class, which leads back to the homework as posted. */
+function joinClassUrl(reader, assignment) {
+  if (!reader) return null
+  const url = new URL('app.html', reader)
+  url.searchParams.set('workspace', 'classroom-register')
+  url.searchParams.set('course', assignment.courseId)
+  const page = normalizeBookPage(assignment.bookPageFile)
+  if (page) url.searchParams.set('location', `static/book/${page}`)
+  return url.href
+}
+
 /**
  * Create the student homework draft page router mounted at
  * `/classroom/assignments/:assignmentId/draft`.
@@ -796,6 +831,7 @@ export function createClassroomDraftPageRouter({
   bundleScriptUrl = '/classroom-notebook.js',
   bundleFilePath = null,
   pdfjsDir = null,
+  readerShell = () => null,
 }) {
   const router = express.Router()
   const resolvedPdfjsDir = pdfjsDir || (bundleFilePath ? join(dirname(bundleFilePath), 'assets', 'pdfjs') : DEFAULT_PDFJS_DIR)
@@ -841,6 +877,16 @@ export function createClassroomDraftPageRouter({
     }
 
     const principal = resolvePrincipal(req, store)
+    const wanted = store.getAssignment(req.params.assignmentId)
+    // Somebody opening the page who is not in its class, or is signed in to an
+    // earlier one, is sent to join it. What the page itself loads is refused.
+    const opening = req.method === 'GET' && (req.path === '/' || /\.html$/i.test(req.path))
+    const joining = opening && wanted && (!principal || (principal.role === 'student' && principal.courseId !== wanted.courseId))
+      ? joinClassUrl(req.app?.locals?.classroomReaderUrls?.[0], wanted) : null
+    if (joining) {
+      res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' })
+      return res.redirect(302, joining)
+    }
     if (!principal) {
       return res.status(401).type('text/plain').send('Classroom sign-in is required to open this homework draft.')
     }
@@ -880,21 +926,43 @@ export function createClassroomDraftPageRouter({
     })
   }
 
-  // Entry URL redirects to `/page/<relPage>` so all Quarto relative links
+  // Enable SharedArrayBuffer for parallel WebR browser workers while keeping
+  // third-party CDN assets loadable without CORP headers. The canvas has to
+  // allow it as well as the page on it.
+  const isolated = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' }
+
+  // The homework's address opens tlda's reader, with the homework on its canvas.
+  router.get('/assignments/:assignmentId/draft', async (req, res, next) => {
+    try {
+      const assignment = req.classroomDraftAssignment
+      if (req.query?.course !== assignment.courseId) {
+        const url = new URL(req.originalUrl, 'http://localhost')
+        url.searchParams.set('course', assignment.courseId)
+        return res.redirect(302, `${url.pathname}${url.search}`)
+      }
+      if (!await draftManager.resolvePage(assignment)) {
+        return res.status(404).type('text/plain').send(`The checked student handout page for "${assignment.id}" is not ready yet.`)
+      }
+      const shell = readerShell()
+      if (!shell) return res.status(503).type('text/plain').send('This server has no built front end to open the homework in: dist/classroom.html is missing.')
+      res.set(isolated)
+      return res.type('html').send(shell)
+    } catch (error) { next(error) }
+  })
+
+  // The page itself is at `/page/<relPage>` so all Quarto relative links
   // (`../_assets/...`, `*_files/...`, `signals-pilot-tones.wav`, `images/...`)
   // resolve cleanly without rewriting the rendered HTML.
-  router.get('/assignments/:assignmentId/draft', async (req, res, next) => {
+  router.get('/assignments/:assignmentId/draft/page', async (req, res, next) => {
     try {
       const assignment = req.classroomDraftAssignment
       const resolved = await draftManager.resolvePage(assignment)
       if (!resolved) {
         return res.status(404).type('text/plain').send(`The checked student handout page for "${assignment.id}" is not ready yet.`)
       }
-      const url = new URL(req.originalUrl, 'http://localhost')
-      url.searchParams.delete('classroomToken')
-      const query = url.search
+      const { search } = new URL(req.originalUrl, 'http://localhost')
       const pagePath = resolved.relPage.split('/').map(encodeURIComponent).join('/')
-      return res.redirect(302, `/classroom/assignments/${encodeURIComponent(assignment.id)}/draft/page/${pagePath}${query}`)
+      return res.redirect(302, `/classroom/assignments/${encodeURIComponent(assignment.id)}/draft/page/${pagePath}${search}`)
     } catch (error) { next(error) }
   })
 
@@ -929,13 +997,10 @@ export function createClassroomDraftPageRouter({
         const pdfjsBase = '/classroom/notebook-assets/pdfjs/'
         const controls = `<script src="${escapeAttr(scriptSrc)}" data-assignment="${escapeAttr(assignment.id)}" data-api-base="${escapeAttr(apiBase)}" data-pdfjs-base="${escapeAttr(pdfjsBase)}" data-role="${escapeAttr(req.classroomPrincipal.role)}"></script>`
         const body = lastBodyCloseIndex(studentHtml)
-        const html = body < 0 ? studentHtml + controls : studentHtml.slice(0, body) + controls + studentHtml.slice(body)
-        // Enable SharedArrayBuffer for parallel WebR browser workers while
-        // keeping third-party CDN assets loadable without CORP headers.
-        res.set({
-          'Cross-Origin-Opener-Policy': 'same-origin',
-          'Cross-Origin-Embedder-Policy': 'credentialless',
-        })
+        const withControls = body < 0 ? studentHtml + controls : studentHtml.slice(0, body) + controls + studentHtml.slice(body)
+        // A page posted without the canvas's own script could not say how tall it is.
+        const html = withControls.includes("'tlda-resize'") ? withControls : injectBridge(withControls, '')
+        res.set(isolated)
         return res.type('html').send(html)
       }
 

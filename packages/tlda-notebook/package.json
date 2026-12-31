@@ -1,0 +1,18 @@
+{
+  "name": "@tlda/notebook",
+  "version": "0.1.0",
+  "description": "Standalone interactive Quarto notebook core and browser runtime (lazy WebR, inline QMD editing, saved-output restoration, and local browser storage).",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    "./core/qmd-chunks": "./src/core/qmd-chunks.mjs",
+    "./core/standalone-notebook": "./src/core/standalone-notebook.mjs",
+    "./core/crop": "./src/core/crop.mjs",
+    "./core/image-width": "./src/core/image-width.mjs",
+    "./core/library-links": "./src/core/library-links.mjs",
+    "./core/result-table": "./src/core/result-table.mjs",
+    "./core/webr-parallel": "./src/core/webr-parallel.mjs",
+    "./runtime": "./src/runtime/notebook-core.mjs",
+    "./standalone": "./src/runtime/tlda-notebook-standalone.mjs"
+  }
+}

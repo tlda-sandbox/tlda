@@ -12,6 +12,7 @@ import { classroomFiles } from './lib/classroom-files.mjs'
 import { createClassroomSubmissionFiles } from './lib/classroom-submission-files.mjs'
 import { classroomPasskeyDeployment, classroomReaderCors, classroomReaderUrls, classroomSocketOriginAllowed, requestOrigin, approvedReaderOrigins } from './lib/classroom-reader-session.mjs'
 import { classroomPrincipal, createClassroomRouter, requireClassroomDocumentAccess, serveReceivedClassroomSubmission } from './routes/classroom-api.mjs'
+import { classroomReaderShell } from './lib/classroom-reader-shell.mjs'
 import { createClassroomDraftManager, createClassroomDraftPageRouter } from './lib/classroom-notebook-route.mjs'
 import { createClassroomDraftGit } from './lib/classroom-draft-git.mjs'
 import { canonicalizeDocsRequest } from './lib/classroom-doc-assets.mjs'
@@ -34,8 +35,10 @@ import { retainedRecordingSvg } from './lib/classroom-recorded-svg.mjs'
 import { classroomCommonRoomCourse } from './lib/classroom-publication-course.mjs'
 import { paperFeedbackRouter } from './routes/paper-feedback.mjs'
 
+const distDir = join(dirname(fileURLToPath(import.meta.url)), '../dist')
+
 /** A Classroom-only process: explicit storage, existing persons and room schema. */
-export function createClassroomBackend({ database, filesRoot, roomsRoot, clientLogFile, readerUrls = [], passkeyDeployment, passkeyDomain = null, buildInfoPath, publicationManifestPath = null, papers }) {
+export function createClassroomBackend({ database, filesRoot, roomsRoot, clientLogFile, readerUrls = [], passkeyDeployment, passkeyDomain = null, buildInfoPath, publicationManifestPath = null, papers, licenseKey = '' }) {
   // Notebook deployments have their own accounts and no operator or course routes.
   if (papers !== undefined) {
     if (!isAbsolute(database) || !isAbsolute(filesRoot)) throw new Error('Notebook needs absolute database and filesRoot paths')
@@ -206,9 +209,11 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
     store,
     draftManager: classroomDraftManager,
     resolvePrincipal: req => principalFor(req),
-    // This process has no static files of its own, so the page's script is served with the page.
-    bundleFilePath: join(dirname(fileURLToPath(import.meta.url)), '../dist/classroom-notebook.js'),
+    bundleFilePath: join(distDir, 'classroom-notebook.js'),
+    readerShell: () => classroomReaderShell(distDir, licenseKey),
   }))
+  // The only static files of this process: what the homework's canvas is made of.
+  app.use('/assets', express.static(join(distDir, 'assets'), { immutable: true, maxAge: '1y' }))
   app.use(createClassroomDraftGit({
     resolveDraft: (token, assignmentId) => classroomDraftManager.resolveGitDraftForToken(token, assignmentId),
   }))

@@ -22,12 +22,12 @@ export function needsFurrrPackage(source) {
   return FURRR_USAGE_RE.test(stripRComments(source))
 }
 
-/** True when the student explicitly requests `plan(sequential)` in this chunk. */
+/** True when the author explicitly requests `plan(sequential)` in this chunk. */
 export function explicitSequentialPlan(source) {
   return EXPLICIT_SEQUENTIAL_RE.test(stripRComments(source))
 }
 
-/** True when the student explicitly requests a parallel `plan(multisession)` / `plan(multicore)` in this chunk. */
+/** True when the author explicitly requests a parallel `plan(multisession)` / `plan(multicore)` in this chunk. */
 export function explicitParallelPlan(source) {
   return EXPLICIT_PARALLEL_PLAN_RE.test(stripRComments(source))
 }
@@ -292,7 +292,7 @@ local({
   registerS3method("stopWorkers", "TldaWebrWorkersFutureBackend", stop_workers, envir = ns_future)
 
   # Map ordinary portable plan(multisession) / plan(multicore) calls onto browser
-  # WebR workers (or sequential fallback) so student .qmd files need zero
+  # WebR workers (or sequential fallback) so .qmd files need zero
   # browser-only boilerplate and work identically in Positron.
   install_plan_shim <- function() {
     shim_name <- "tlda:webr-parallel"

@@ -7,7 +7,7 @@ import {
   MIN_CROP_FRACTION,
   normalizeRotation,
   rotateCropRectCW,
-} from '../../../server/lib/classroom-crop.mjs'
+} from '../core/crop.mjs'
 
 let pdfjsModulePromise = null
 
@@ -22,14 +22,17 @@ function utf8ToBase64(text) {
 }
 
 async function loadPdfjs(pdfjsBase) {
+  if (!pdfjsBase) {
+    throw new Error('PDF cropping requires PDF.js assets (configure tlda-notebook-pdfjs-base or enable pdfjs). Image and SVG cropping work without PDF.js.')
+  }
   if (!pdfjsModulePromise) {
-    const base = new URL(pdfjsBase || '/classroom/notebook-assets/pdfjs/', window.location.origin).href
+    const base = new URL(pdfjsBase, window.location.href).href
     pdfjsModulePromise = import(/* @vite-ignore */ `${base}pdf.min.mjs`).then(mod => {
       mod.GlobalWorkerOptions.workerSrc = `${base}pdf.worker.min.mjs`
       return { mod, base }
     }).catch(error => {
       pdfjsModulePromise = null
-      throw error
+      throw new Error(`Could not load PDF.js from ${base} (${error?.message || error}). Image and SVG cropping work without PDF.js.`)
     })
   }
   return pdfjsModulePromise
@@ -266,16 +269,13 @@ export const CROP_MODAL_STYLES = `
 
 /**
  * Open the full-viewport crop modal for a library photo, plot (PNG or SVG), or PDF.
- *
- * `item` is the parent source library entry (`{ id, kind, mimeType, name, url }`).
- * Optional `initialMeta` pre-populates `{ rect, rotate, page }` for `Adjust crop`.
- * `onSave(payload, { insert })` persists the new cropped library item.
+ * PDF.js is strictly lazy-loaded only when cropping a PDF.
  */
 export function openClassroomCropModal({
   item,
   title = null,
   initialMeta = null,
-  pdfjsBase = '/classroom/notebook-assets/pdfjs/',
+  pdfjsBase = '',
   host = document.body,
   onSave,
 }) {
@@ -418,7 +418,6 @@ export function openClassroomCropModal({
     updateCropBoxStyle()
   }
 
-  // Pointer drag/resize interaction on the crop box and its 8 handles
   let drag = null
   frame.addEventListener('pointerdown', event => {
     if (busy || !sourceDrawable) return
@@ -514,7 +513,6 @@ export function openClassroomCropModal({
       const pdfPage = await pdfDoc.getPage(targetPage)
       const baseViewport = pdfPage.getViewport({ scale: 1 })
       const longest = Math.max(baseViewport.width, baseViewport.height, 1)
-      // Render at high resolution (targeting 2400px long edge) for crisp scanned handwriting crops.
       const scale = Math.min(4, Math.max(1.5, DEFAULT_CROP_MAX_EDGE / longest))
       const viewport = pdfPage.getViewport({ scale })
       const offscreen = document.createElement('canvas')
@@ -580,7 +578,6 @@ export function openClassroomCropModal({
       maxEdge: DEFAULT_CROP_MAX_EDGE,
     })
 
-    // First draw full rotated source, then extract the cropped region cleanly.
     const rotatedCanvas = document.createElement('canvas')
     rotatedCanvas.width = geom.rotatedWidth
     rotatedCanvas.height = geom.rotatedHeight
@@ -667,7 +664,6 @@ export function openClassroomCropModal({
   closeBtn.addEventListener('click', () => { if (!busy) close() })
   cancelBtn.addEventListener('click', () => { if (!busy) close() })
 
-  // Load source media
   void (async () => {
     setBusy(true)
     try {

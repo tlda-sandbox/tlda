@@ -91,6 +91,7 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/server ./server
 COPY --from=builder /app/shared ./shared
+COPY --from=builder /app/packages/tlda-notebook ./packages/tlda-notebook
 COPY --from=builder /app/cli ./cli
 COPY --from=builder /app/bin ./bin
 COPY --from=builder /app/daemon ./daemon

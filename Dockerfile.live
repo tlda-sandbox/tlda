@@ -259,6 +259,8 @@ COPY server/classroom-server.mjs server/classroom-app.mjs ./server/
 COPY server/build-info.json ./server/build-info.json
 COPY shared/ ./shared/
 COPY packages/paper-export/ ./packages/paper-export/
+# The notebook's source, crop, and library rules are shared by server and page.
+COPY packages/tlda-notebook/ ./packages/tlda-notebook/
 # Hosted readers reuse these document and history modules at server boot, and
 # hosted messaging normalizes thread filters with thread-filter-normalize.
 COPY mcp-server/lib/whole-source.mjs ./mcp-server/lib/

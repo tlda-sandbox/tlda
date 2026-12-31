@@ -1,28 +1,128 @@
 import { unzipSync, zipSync, strToU8 } from 'fflate'
-import { classroomAttachmentLinked, classroomLinkedAttachmentMessage, classroomLinkedPaths } from './classroom-library-links.mjs'
-import { validateCropMeta, validateSafeSvgMarkup } from './classroom-crop.mjs'
-import { CLASSROOM_TABLE_LIMIT } from './classroom-result-table.mjs'
-import { fillClassroomHandout } from './classroom-qmd-chunks.mjs'
+import { classroomAttachmentLinked, classroomLinkedAttachmentMessage, classroomLinkedPaths } from './library-links.mjs'
+import { validateCropMeta, validateSafeSvgMarkup } from './crop.mjs'
+import { CLASSROOM_TABLE_LIMIT } from './result-table.mjs'
+import { fillClassroomHandout } from './qmd-chunks.mjs'
 
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024
 const MAX_SVG_BYTES = 4 * 1024 * 1024
 const MAX_PDF_BYTES = 16 * 1024 * 1024
+const DISALLOWED_ARCHIVE_BINARIES = /(?:^|\/)(?:pdfjs\/|webr\/|.*\.wasm(?:\.gz)?$|tlda-notebook\.js$|classroom-notebook\.js$)/i
 
 function safeSlug(questionId) {
   return String(questionId || '')
     .replace(/^exr-/, '')
     .replace(/[^a-z0-9_-]+/gi, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 48) || 'q'
+    .slice(0, 48) || 'nb'
 }
 
-export function safeDownloadStem(name) {
+export function safeDownloadStem(name, fallback = 'notebook-draft') {
   return String(name || '')
     .replace(/\.html?$/i, '')
     .replace(/\.qmd$/i, '')
     .replace(/[^a-z0-9_-]+/gi, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 64) || 'homework-draft'
+    .slice(0, 64) || fallback
+}
+
+/**
+ * Preserve an original `.qmd` source filename (e.g. `index.qmd`, `analysis.qmd`)
+ * safely for downloads and ZIP archives, rejecting traversal or path separators.
+ */
+export function safeQmdFilename(filename, fallbackStem = 'notebook-draft') {
+  const raw = String(filename || '').trim()
+  if (raw && !raw.includes('/') && !raw.includes('\\') && !raw.includes('..') && !raw.includes('\0')) {
+    const cleaned = raw.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
+    if (cleaned && /\.qmd$/i.test(cleaned)) return cleaned
+    if (cleaned) return `${cleaned}.qmd`
+  }
+  return `${safeDownloadStem(fallbackStem, 'notebook-draft')}.qmd`
+}
+
+/**
+ * Normalize a page URL or pathname into its base directory pathname (trailing `/`)
+ * so sibling forks hosted on the same origin (e.g. `<user>.github.io/fork-a/`
+ * vs `<user>.github.io/fork-b/`) never share local storage keys.
+ */
+export function normalizeStorageScopePath(hrefOrPath = '') {
+  const raw = String(hrefOrPath || '').trim()
+  if (!raw) return '/'
+  try {
+    const parsed = /^https?:\/\//i.test(raw)
+      ? new URL('./', raw)
+      : new URL('./', `https://notebook.invalid${raw.startsWith('/') ? raw : `/${raw}`}`)
+    const decoded = decodeURIComponent(parsed.pathname || '/')
+    return decoded.endsWith('/') ? decoded : `${decoded}/`
+  } catch {
+    const bare = raw.split(/[?#]/, 1)[0]
+    const slash = bare.lastIndexOf('/')
+    return slash >= 0 ? bare.slice(0, slash + 1) || '/' : '/'
+  }
+}
+
+/**
+ * Derive a fork-isolated IndexedDB/localStorage key that ALWAYS incorporates
+ * the normalized base directory pathname (and canonical page name so `/dir/`
+ * and `/dir/index.html` match while `/dir/a.html` and `/dir/b.html` stay distinct).
+ * An optional `notebookId` is appended rather than overriding path isolation.
+ */
+export function resolveStandaloneStorageKey({ pathname = '', href = '', notebookId = '' } = {}) {
+  const raw = String(href || pathname || '').trim()
+  let dir = '/'
+  let page = 'index.html'
+  if (raw) {
+    try {
+      const parsed = /^https?:\/\//i.test(raw)
+        ? new URL(raw)
+        : new URL(raw.startsWith('/') ? raw : `/${raw}`, 'https://notebook.invalid')
+      const cleanPath = decodeURIComponent(parsed.pathname || '/')
+      if (cleanPath.endsWith('/')) {
+        dir = cleanPath
+        page = 'index.html'
+      } else {
+        const lastSlash = cleanPath.lastIndexOf('/')
+        dir = lastSlash >= 0 ? cleanPath.slice(0, lastSlash + 1) || '/' : '/'
+        page = cleanPath.slice(lastSlash + 1) || 'index.html'
+      }
+    } catch {
+      dir = normalizeStorageScopePath(raw)
+    }
+  }
+  const scopedPath = `${dir}${page}`
+  const cleanId = String(notebookId || '').trim()
+  return cleanId ? `${scopedPath}::${cleanId}` : scopedPath
+}
+
+/**
+ * Detect when a rendered `tlda-notebook-html` page is hosted inside a TLDA
+ * authoring workspace `HtmlPageShape` iframe (as opposed to a standalone static
+ * page or Classroom's in-canvas student view with `#classroom-notebook-overlay-host`).
+ *
+ * Inside the TLDA authoring workspace, `FleetSourceEditorShape`'s Yjs source room
+ * is the single authoritative draft for `.qmd` editing; standalone IndexedDB
+ * shadowing MUST be suppressed so reopening an edited fork never splits drafts.
+ */
+export function isTldaWorkspaceIframe(win = typeof window !== 'undefined' ? window : null) {
+  if (!win) return false
+  let inTldaShape = false
+  try {
+    inTldaShape = new URLSearchParams(win.location?.search || '').has('_tldaShape')
+  } catch {
+    inTldaShape = false
+  }
+  let hasClassroomOverlay = false
+  let hasTldrawEditor = false
+  try {
+    if (win.parent && win.parent !== win) {
+      hasClassroomOverlay = Boolean(win.parent.document?.getElementById('classroom-notebook-overlay-host'))
+      hasTldrawEditor = Boolean(win.parent.__tldraw_editor__)
+    }
+  } catch {
+    // Cross-origin parent: cannot inspect parent globals; rely on `_tldaShape` query flag.
+  }
+  if (hasClassroomOverlay) return false
+  return inTldaShape || hasTldrawEditor
 }
 
 export function decodeDataUrlBytes(dataUrl) {
@@ -44,12 +144,62 @@ function utf8FromBytes(bytes) {
 }
 
 /**
+ * Unescape `<\/script` inside `<script type="application/x-quarto-qmd">` blocks
+ * and strip at most one legacy leading/trailing wrapper newline without altering
+ * YAML frontmatter (`---`) at line 1.
+ */
+export function decodeEmbeddedQmdText(rawText) {
+  let text = String(rawText || '').replace(/<\\\/(script)/gi, '</$1')
+  // Legacy hw-notebook.lua wrapped body in `\n...\n`; strip only if a single
+  // leading newline directly precedes YAML frontmatter `---` or content.
+  if (text.startsWith('\n---') || text.startsWith('\r\n---')) {
+    text = text.replace(/^\r?\n/, '')
+  }
+  return text
+}
+
+/**
+ * Compute staleness and provenance state for a saved output belonging to an
+ * unsupported-engine cell (e.g. `{julia}`), comparing current cell source and
+ * upstream cell hashes against the published build snapshot.
+ */
+export function evaluateSavedOutputProvenance({
+  savedSource = '',
+  currentSource = '',
+  savedUpstreamHash = '',
+  currentUpstreamHash = '',
+  provenance = '',
+  engine = 'julia',
+  dataFiles = [],
+} = {}) {
+  const norm = value => String(value || '').replace(/\r\n/g, '\n').trim()
+  const sourceChanged = norm(savedSource) !== norm(currentSource)
+  const upstreamChanged = Boolean(savedUpstreamHash && currentUpstreamHash && savedUpstreamHash !== currentUpstreamHash)
+  const stale = sourceChanged || upstreamChanged
+  const reasons = []
+  if (sourceChanged) reasons.push(`this ${engine} cell's code changed`)
+  if (upstreamChanged) reasons.push('upstream code changed')
+  const baseLabel = provenance || `Published build (${engine})`
+  return {
+    stale,
+    sourceChanged,
+    upstreamChanged,
+    engine,
+    provenance: baseLabel,
+    dataFiles: Array.isArray(dataFiles) ? [...dataFiles] : [],
+    summary: stale
+      ? `Stale saved output (${reasons.join(' and ')} since ${baseLabel}; browser cannot re-run ${engine}; your edits are preserved)`
+      : `Saved output from ${baseLabel}`,
+  }
+}
+
+/**
  * Synthesize a canonical editable `.qmd` document from a rendered Quarto HTML
  * page's `#ans-<id>` callouts when no server or embedded `.qmd` template is
  * provided (standalone static HTML / GitHub Pages fallback).
  */
-export function synthesizeStandaloneQmd({ title = 'Homework', questions = [] } = {}) {
-  const safeTitle = String(title || 'Homework').replace(/["\r\n]+/g, ' ').trim() || 'Homework'
+export function synthesizeStandaloneQmd({ title = 'Notebook', questions = [] } = {}) {
+  const safeTitle = String(title || 'Notebook').replace(/["\r\n]+/g, ' ').trim() || 'Notebook'
   const blocks = [
     '---',
     `title: "${safeTitle}"`,
@@ -82,7 +232,7 @@ export function synthesizeStandaloneQmd({ title = 'Homework', questions = [] } =
 }
 
 /**
- * Validate and normalize an attachment added to a standalone question library
+ * Validate and normalize an attachment added to a standalone library
  * using the exact same format, size, and SVG safety rules as the server route.
  */
 export function validateStandaloneMedia({ questionId, kind, data, name }) {
@@ -153,8 +303,8 @@ export function validateStandaloneMedia({ questionId, kind, data, name }) {
 }
 
 /**
- * Format raw stored library items for one question into the notebook-core
- * `{ photos, tables }` shape, resolving `parentName` and `parentRemoved`.
+ * Format raw stored library items for one section/question into the
+ * notebook-core `{ photos, tables }` shape, resolving `parentName` and `parentRemoved`.
  */
 export function formatStandaloneQuestionLibrary(items = []) {
   let photoCount = 0
@@ -235,7 +385,7 @@ export function createStandaloneLibraryState(initialRows = []) {
     const normalizedMeta = checkedMeta.value
     if (normalizedMeta?.parentId) {
       const parent = rowsFor(questionId).find(r => r.id === normalizedMeta.parentId && r.kind !== 'table')
-      if (!parent) throw new Error('Crop parent item was not found in this question’s library.')
+      if (!parent) throw new Error('Crop parent item was not found in this section’s library.')
       if (parent.kind === 'pdf' && !normalizedMeta.page) throw new Error('Cropping a PDF requires a positive page number.')
       if (parent.kind !== 'pdf' && normalizedMeta.page !== undefined) throw new Error('Crop page number applies only to PDF sources.')
     }
@@ -297,6 +447,16 @@ export function isNotebookResource(path) {
     !path.includes(':') && /\.(?:csv|tsv|wav|rds|rdata|json|txt)$/i.test(path)
 }
 
+/**
+ * Relative files safe to mount into WebR's virtual filesystem for standalone
+ * notebooks (data files plus explicitly declared helper `.R` source files).
+ */
+export function isStandaloneMountableAsset(path) {
+  if (isNotebookResource(path)) return true
+  return typeof path === 'string' && normalizeArchiveRelativePath(path) === path &&
+    !path.includes(':') && /\.r$/i.test(path)
+}
+
 // The checked handout is also the base for a portable download. Only its
 // data directory is mounted in WebR. Render support stays inside the ZIP.
 export function readStandaloneHandout(bytes, stem) {
@@ -310,38 +470,45 @@ export function readStandaloneHandout(bytes, stem) {
 const solutionPath = /(?:^|[/. _-])solutions?(?:[/. _-]|$)/i
 
 /**
- * Package a standalone student draft `.qmd`, any staged solution-free
- * assignment dependencies (`baseFiles`, preserving relative paths), and every
- * linked `photos/*` upload/crop into a self-contained ZIP archive (`Uint8Array`)
- * via `fflate`. The edited `.qmd` and linked uploads overlay `baseFiles`.
+ * Package a standalone `.qmd` draft, any relative document dependencies
+ * (`baseFiles`, preserving relative paths and excluding WASM/engine payloads),
+ * and every linked `photos/*` upload/crop into a self-contained ZIP archive
+ * (`Uint8Array`) via `fflate`.
  */
 export function buildStandaloneZipBytes({
-  stem = 'homework-draft',
+  stem = 'notebook-draft',
+  qmdFilename = '',
   documentText = '',
   libraryRows = [],
   baseFiles = [],
   handout = [],
+  excludeSolutions = true,
 } = {}) {
-  const folder = safeDownloadStem(stem)
+  const folder = safeDownloadStem(stem, 'notebook-draft')
+  const targetQmdName = qmdFilename ? safeQmdFilename(qmdFilename, folder) : `${folder}.qmd`
   const files = {}
   if (handout.length) {
-    const source = handout.find(file => file.path === `${folder}.qmd`)
-    if (!source) throw new Error(`The downloaded handout is missing ${folder}/${folder}.qmd.`)
+    const source = handout.find(file => file.path === targetQmdName) || handout.find(file => file.path === `${folder}.qmd`)
+    if (!source) throw new Error(`The downloaded handout is missing ${folder}/${targetQmdName}.`)
     documentText = fillClassroomHandout(new TextDecoder().decode(source.bytes), documentText)
-    for (const file of handout) files[`${folder}/${file.path}`] = file.bytes
+    for (const file of handout) {
+      if (DISALLOWED_ARCHIVE_BINARIES.test(file.path)) continue
+      files[`${folder}/${file.path}`] = file.bytes
+    }
   }
   if (Array.isArray(baseFiles)) {
     for (const entry of baseFiles) {
       const rel = normalizeArchiveRelativePath(entry?.path)
       if (!rel) continue
-      if (solutionPath.test(rel)) continue
+      if (DISALLOWED_ARCHIVE_BINARIES.test(rel)) continue
+      if (excludeSolutions && solutionPath.test(rel)) continue
       const bytes = entry?.bytes instanceof Uint8Array
         ? entry.bytes
         : (typeof entry?.text === 'string' ? strToU8(entry.text) : null)
       if (bytes) files[`${folder}/${rel}`] = bytes
     }
   }
-  files[`${folder}/${folder}.qmd`] = strToU8(String(documentText || ''))
+  files[`${folder}/${targetQmdName}`] = strToU8(String(documentText || ''))
   const linked = classroomLinkedPaths(documentText)
   for (const row of libraryRows) {
     if (!row?.path || !linked.has(row.path)) continue

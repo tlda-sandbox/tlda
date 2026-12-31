@@ -17,5 +17,7 @@ export const ClassroomNavigation = createContext<{
   // Fit the camera to a chapter's text column (chapterCameraFit.ts). `placed`:
   // the camera is where the page put it for the heading it was opened at.
   initializeChapterCamera?: (editor: Editor, left: number, width: number, top: number, placed?: boolean) => void
+  // What this page adds to its own frame once it has loaded; answers how to take it away.
+  attachFrame?: (frame: HTMLIFrameElement) => () => void
   open: (source: string, path: string, anchor: string | null, title: string | null) => void
 } | null>(null)

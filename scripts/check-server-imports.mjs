@@ -45,7 +45,7 @@ const SHIPPED_PATHS = [
   'server/lib', 'server/routes', 'server/unified-server.mjs',
   'server/classroom-server.mjs', 'server/classroom-app.mjs',
   'server/build-info.json',
-  'shared', 'packages/paper-export', 'scripts', 'config/deployments',
+  'shared', 'packages/paper-export', 'packages/tlda-notebook', 'scripts', 'config/deployments',
   'agent-launch', 'agent-runtime', 'daemon', 'migrations', 'cli/lib',
   'bin/build-worker.mjs', 'bin/reclaim-build-caches.mjs', 'dist',
   'mcp-server/lib/document-reader.mjs',

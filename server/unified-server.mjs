@@ -175,6 +175,7 @@ import { attachProjectInfoObservation } from './lib/http-project-info-observatio
 import { markdownResponseTiming } from './lib/markdown-response-timing.mjs'
 import { classroomPrincipal, createClassroomRouter, logClassroomRefusal, requireClassroomDocumentAccess, requireClassroomDocumentReader, serveReceivedClassroomSubmission } from './routes/classroom.mjs'
 import { createClassroomSubmissionFiles } from './lib/classroom-submission-files.mjs'
+import { classroomReaderShell } from './lib/classroom-reader-shell.mjs'
 import { createClassroomDraftManager, createClassroomDraftPageRouter } from './lib/classroom-notebook-route.mjs'
 import { createClassroomDraftGit } from './lib/classroom-draft-git.mjs'
 import { resolveHandoutDerivative } from './lib/handout-archive.mjs'
@@ -8186,6 +8187,7 @@ app.use('/classroom', createClassroomDraftPageRouter({
   store: classroomStore,
   draftManager: classroomDraftManager,
   resolvePrincipal: classroomPrincipal,
+  readerShell: () => classroomReaderShell(join(__dirname, '..', 'dist'), resolveConfig().licenseKey),
 }))
 app.use(createClassroomDraftGit({
   resolveDraft: (token, assignmentId) => classroomDraftManager.resolveGitDraftForToken(token, assignmentId),
