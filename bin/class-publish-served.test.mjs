@@ -89,6 +89,7 @@ test('class-publish-served end-to-end: auxiliary .md roots, --stage-only on dirt
     + '<div class="reveal"><div class="slides">'
     + '<section id="california" class="slide level2"><h2>Causality in California?</h2>'
     + '<p><span class="agent-new">Draft prose</span></p>'
+    + '<a href="../docs/lesson/app/decks/lesson.html#summary">Review lesson</a>'
     + '<img src="plot.png" class="r-stretch quarto-figure-center">'
     + '<aside class="notes"><p>Speaker secret</p></aside>'
     + '<div class="discussion"><p>Internal discussion</p></div>'
@@ -226,6 +227,7 @@ test('class-publish-served end-to-end: auxiliary .md roots, --stage-only on dirt
   const stagedDeck = readFileSync(join(reviewDir, 'static/book/decks/ordinary-sampling-ii-nov17.html'), 'utf8')
   assert.doesNotMatch(stagedDeck, /agent-new|Speaker secret|Internal discussion|private author note|\br-stretch\b/)
   assert.match(stagedDeck, /Draft prose/)
+  assert.ok(stagedDeck.includes('href="lesson.html#summary"'))
   assert.match(stagedDeck, /id="spare"[^>]*data-visibility="hidden"/)
   const stagedRedirect = readFileSync(join(reviewDir, 'app/book/decks/ordinary-sampling-ii-nov17.html'), 'utf8')
   assert.match(stagedRedirect, /location=static%2Fbook%2Fdecks%2Fordinary-sampling-ii-nov17\.html&amp;course=qtm285/)

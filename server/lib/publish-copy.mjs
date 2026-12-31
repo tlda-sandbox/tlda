@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 import { BOOK_MANIFEST_FILES, BOOK_MANIFEST_KIND_BY_FILE } from './tlda-manifest.mjs'
 import { createCourseDocumentManifest } from './course-document-manifest.mjs'
-import { publishedAppRedirects } from '../../shared/publication-redirects.mjs'
+import { publishedAppRedirects, staticDocumentLinks } from '../../shared/publication-redirects.mjs'
 import { writeDocumentManifest } from './document-manifest.mjs'
 import { decodeHtmlEntities, extractHtmlToc } from './html-toc-extractor.mjs'
 import { injectPublicationBridge } from './html-injector.mjs'
@@ -406,7 +406,8 @@ async function decoratePublishedSitePages(root, pages, courseId) {
   for (const page of pages) {
     const file = join(root, page.file)
     const html = await readFile(file, 'utf8')
-    const bridged = injectFileAppSwitch(injectPublicationBridge(html), page.file, courseId)
+    const linked = staticDocumentLinks(html, page.file.slice('static/'.length), join(root, 'static'))
+    const bridged = injectFileAppSwitch(injectPublicationBridge(linked), page.file, courseId)
     const { html: updated } = stripTeachingNotes(bridged)
     assertNoWalkthrough(updated)
     assertNoTeachingNotes(updated, page.file)
