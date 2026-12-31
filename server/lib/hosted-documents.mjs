@@ -9,7 +9,7 @@ import { createOperationMailbox, operationMailboxStartedResult, operationMailbox
 import { resolveEventImages, extractImageRefAlts, THREAD_HYDRATE_MAX_IMAGES, IMAGE_DELIVERY_MAX_BYTES } from '../../shared/image-attachments.mjs'
 import { uploadBufferToServer } from '../../shared/chat-file-processing.mjs'
 import { tldaFetch } from '../../shared/http-client.mjs'
-import { isOutsideChat, listedForChat, paperFileForChat } from './hosted-chat-limits.mjs'
+import { isOutsideChat, listedForChat, paperFileForChat, paperPageForChat } from './hosted-chat-limits.mjs'
 import { formatNote, formatHighlight, resolveHighlightMeta } from '../../mcp-server/format-annotation.mjs'
 
 const readOnly = { readOnlyHint: true, openWorldHint: false, destructiveHint: false }
@@ -111,7 +111,7 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
           ...(accepted.files || []).map(file => ({ kind: 'source', file })),
           ...(info.pageInfo || []).map(page => ({ kind: 'rendered', file: page.file, source: page.source, build: page.build, variant: page.variant })),
         ]
-        if (isOutsideChat(binding)) rows = rows.filter(row => paperFileForChat(row.source || row.file, info.documentRoots))
+        if (isOutsideChat(binding)) rows = rows.filter(row => paperPageForChat(row, info.documentRoots))
         rows = rows.filter(row => !args.query || row.file.toLowerCase().includes(args.query.toLowerCase()))
         return { project: args.project, sourceRevision: accepted.sourceRevision, buildStatus: info.buildStatus, documents: rows.slice(offset, offset + limit), total: rows.length, nextOffset: offset + limit < rows.length ? offset + limit : null }
       }
@@ -177,9 +177,19 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
       const api = `/api/projects/${encodeURIComponent(args.project)}`
       const docs = `/docs/${encodeURIComponent(args.project)}/`
       if (parsed.origin !== new URL(serverUrl).origin || !(parsed.pathname === api || parsed.pathname.startsWith(api + '/') || parsed.pathname.startsWith(docs))) invalid('Document reference leaves the requested project')
+      // However a tool came by a file, a chat is not handed one that is not the paper's.
+      if (isOutsideChat(binding)) {
+        const under = prefix => decoded.startsWith(decodeURIComponent(prefix)) ? decoded.slice(decodeURIComponent(prefix).length) : null
+        const page = under(docs)?.replace(/^history\/shadow-[a-f0-9]+\/(?:quarto\/)?/i, '')
+        const asked = [under(api + '/source/'), /\/source$/.test(decoded) ? parsed.searchParams.get('file') : null, /\.(?:html?|qmd|md)$/i.test(page || '') ? page : null]
+        for (const file of asked) if (file && !paperFileForChat(file, documentRoots)) invalid(`A chat reads the paper itself, and ${file} is not part of it`)
+      }
       const result = await serverFetch(url, options)
-      if (isOutsideChat(binding) && Array.isArray(result?.files) && parsed.pathname === api + '/source-files') {
-        return { ...result, files: result.files.filter(file => paperFileForChat(file, documentRoots)) }
+      if (isOutsideChat(binding) && result && typeof result === 'object') {
+        if (Array.isArray(result.files)) result.files = result.files.filter(file => paperFileForChat(typeof file === 'string' ? file : file?.path, documentRoots))
+        if (Array.isArray(result.documentRoots)) result.documentRoots = result.documentRoots.filter(root => paperFileForChat(typeof root === 'string' ? root : root?.path, documentRoots))
+        if (Array.isArray(result.pageInfo)) result.pageInfo = result.pageInfo.filter(page => paperPageForChat(page, documentRoots))
+        if (Array.isArray(result.documents)) result.documents = result.documents.filter(document => paperFileForChat(typeof document === 'string' ? document : document?.path || document?.file, documentRoots))
       }
       if (url === `/api/projects/${encodeURIComponent(args.project)}?include=page-info`) {
         currentSourceRevision = result.sourceRevision

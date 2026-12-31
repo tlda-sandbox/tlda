@@ -60,24 +60,36 @@ test('a chat reads only the projects on its list, and none without one', async (
 })
 
 test('inside a project a chat gets the paper and not the working notes', async () => {
-  const roots = [{ path: 'main.tex' }, { path: 'talk.qmd' }]
-  for (const file of ['main.tex', './main.tex', 'talk.qmd', 'talk.html', 'sections/one.tex', 'refs.bib', 'figures/a.svg', 'main.pdf', 'checks/Main.lean']) assert.equal(paperFileForChat(file, roots), true, file)
-  for (const file of ['INTENTION.md', 'AGENTS.md', 'plan.qmd', 'plan.html', 'data.csv', 'scratch/old.tex', 'a/Scratch/b.pdf', 'history/v1.tex', 'handover/x.tex', 'notes/x.tex', '.private/x.tex', 'scratch\\old.tex']) assert.equal(paperFileForChat(file, roots), false, file)
-  assert.equal(paperFileForChat('scratch/main.tex', [{ path: 'scratch/main.tex' }]), false)
-  const files = ['main.tex', 'one.tex', 'NOTES.md', 'scratch/old.tex'], asked = []
-  const serverFetch = async url => { asked.push(url)
-    if (url === '/api/projects') return { projects: [{ name: 'book' }] }
-    if (url.endsWith('/source-files')) return { sourceRevision: 'a'.repeat(40), files }
-    return { name: 'book', documentRoots: roots, pageInfo: [{ file: 'main-page-1.svg', source: 'main.tex' }, { file: 'NOTES.html', source: 'NOTES.md' }] } }
-  const documents = createHostedDocuments({ serverUrl: 'https://app.example', configDir: '/nowhere', environment: 'unit', uploadsDir: '/nowhere', serverFetch, sendChat: async () => {}, studentProject, courseProject: () => false })
+  const roots = [{ path: 'NOTES.md' }, { path: 'main.tex' }, { path: 'reviews/one.md' }, { path: 'talk.qmd' }], plain = ['README.md', { path: 'talk.qmd' }, '1795495166057-aside.md']
+  for (const file of ['main.tex', './main.tex', 'sections/one.tex', 'refs.bib', 'figures/a.svg', 'main.pdf', 'checks/Main.lean']) assert.equal(paperFileForChat(file, roots), true, file)
+  // A note declared as a document beside a TeX paper is still a note.
+  for (const file of ['NOTES.md', 'NOTES.html', 'talk.qmd', 'reviews/one.md', 'INTENTION.md', 'plan.html', 'data.csv', 'scratch/old.tex', 'a/Scratch/b.pdf', 'history/v1.tex', 'handover/x.tex', 'notes/x.tex', 'drafts/x.tex', 'audit/x.tex', '.private/x.tex', 'scratch\\old.tex', '1795495166057-x.pdf', '', undefined]) assert.equal(paperFileForChat(file, roots), false, String(file))
+  for (const file of ['README.md', 'README.html', 'talk.qmd', 'talk.html']) assert.equal(paperFileForChat(file, plain), true, file)
+  for (const file of ['1795495166057-aside.md', 'other.md', 'other.html']) assert.equal(paperFileForChat(file, plain), false, file)
+
+  const asked = [], accepted = { sourceRevision: 'a'.repeat(40), files: ['main.tex', 'one.tex', 'NOTES.md', 'scratch/old.tex'] }
+  const project = { name: 'book', sourceRevision: 'a'.repeat(40), documentRoots: roots, pageInfo: [{ file: 'main-page-1.svg', source: 'main.tex' }, { file: 'NOTES.html', source: { file: 'NOTES.md' } }] }
+  const make = info => createHostedDocuments({ serverUrl: 'https://app.example', configDir: '/nowhere', environment: 'unit', uploadsDir: '/nowhere', sendChat: async () => {}, studentProject, courseProject: () => false,
+    serverFetch: async url => { asked.push(url); return structuredClone(url === '/api/projects' ? { projects: [{ name: 'book' }] } : url.endsWith('/source-files') ? accepted : url.startsWith('/docs/') ? '<h1>Private</h1>' : info) } })
+  const documents = make(project)
   assert.deepEqual((await documents.tool(chat, 'documents', { project: 'book' }, active)).documents.map(row => row.file), ['main.tex', 'one.tex', 'main-page-1.svg'])
   assert.equal((await documents.tool(other, 'documents', { project: 'book' }, active)).total, 6)
   for (const file of ['NOTES.md', 'scratch/old.tex', 'tlda-file:NOTES.md', 'tlda-paper:scratch/old.tex']) {
-    for (const [name, args] of [['ref', {}], ['ref', { version: 'abcdef0' }], ['document_search', { query: 'xx' }], ['view', {}]]) {
+    for (const [name, args] of [['ref', {}], ['ref', { version: 'abcdef0' }], ['document_search', { query: 'xx' }], ['view', {}], ['view', { outline: true }]]) {
       asked.length = 0
       await assert.rejects(documents.tool(chat, name, { project: 'book', file, ...args }, active), /not part of it/, `${name} ${file}`)
-      assert.equal(asked.some(url => /source|file/i.test(url)), false)
+      assert.equal(asked.some(url => /source|file|docs/i.test(url)), false)
     }
+  }
+  // Nobody named a file, and the only page there is is the note. The page list
+  // leaves it out, and a request for it is refused even when one doesn't.
+  const page = { file: 'NOTES.html', source: { file: 'NOTES.md' }, headings: [] }
+  const onlyNote = make({ ...project, pages: 1, buildStatus: 'success', pageInfo: [page] })
+  for (const [binding, reaches] of [[chat, false], [other, true]]) {
+    asked.length = 0
+    const said = await onlyNote.tool({ ...binding, key: `k${reaches}` }, 'view', { project: 'book', lines: '1-5' }, active).catch(error => ({ error: error.message }))
+    for (let i = 0; i < 40 && !asked.some(url => /NOTES/.test(url)); i++) await new Promise(done => setTimeout(done, 25))
+    assert.equal(asked.some(url => /NOTES/.test(url)), reaches, JSON.stringify(said).slice(0, 300))
   }
 })
 

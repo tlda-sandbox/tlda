@@ -11,17 +11,28 @@ export const isOutsideChat = binding => !!(binding?.chatSession || binding?.chat
 export const listedForChat = (binding, project) => Array.isArray(binding?.chatProjects) && binding.chatProjects.includes(project)
 
 // A project's folder holds more than the paper: working notes, what was tried,
-// handovers. A chat gets the paper: what the project declares as its documents,
-// and TeX, bibliographies, styles, figures, built PDFs and Lean beside them.
+// reviews, handovers. Notes are often declared as documents of a paper's project
+// too, so in a project with a TeX document only that is the paper. A project
+// without one is what it declares, uploads aside. Beside those, a chat gets TeX,
+// bibliographies, styles, figures, built PDFs and Lean.
 const PAPER_FILE = /\.(?:tex|bib|bst|bbl|cls|sty|lean|svg|pdf|png|jpe?g)$/i
-const WORKING_FOLDER = /(?:^|\/)(?:\.[^/]*|scratch|history|hand-?overs?|notes)(?:\/|$)/i
+const WORKING_FOLDER = /(?:^|\/)(?:\.[^/]*|scratch|history|hand-?overs?|notes|drafts|audits?|reviews?)(?:\/|$)/i
+const UPLOADED = /(?:^|\/)\d{13}-[^/]*$/
 const stem = file => file.replace(/\.[^./]+$/, '')
 export function paperFileForChat(file, documentRoots) {
-  const name = String(file).replaceAll('\\', '/').replace(/^(?:\.\/)+/, '')
+  if (typeof file !== 'string' || !file) return false
+  const name = file.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '')
+  if (WORKING_FOLDER.test(name) || UPLOADED.test(name)) return false
+  if (PAPER_FILE.test(name)) return true
   const roots = (Array.isArray(documentRoots) ? documentRoots : []).map(root => typeof root === 'string' ? root : root?.path).filter(Boolean)
+  if (roots.some(root => /\.tex$/i.test(root))) return false
   // A page is named after the document it was rendered from.
-  if (WORKING_FOLDER.test(name)) return false
-  return PAPER_FILE.test(name) || roots.some(root => root === name || (/\.html$/i.test(name) && stem(root) === stem(name)))
+  return roots.some(root => root === name || (/\.html$/i.test(name) && stem(root) === stem(name)))
+}
+/** A source file, or a rendered page by the document it came from. */
+export const paperPageForChat = (page, documentRoots) => {
+  const source = typeof page?.source === 'string' ? page.source : page?.source?.file
+  return paperFileForChat(source || page?.file, documentRoots)
 }
 
 /** Is this project a hand-in, or the folder that holds Classroom's drafts? Every

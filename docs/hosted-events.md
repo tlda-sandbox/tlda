@@ -147,9 +147,11 @@ cannot be combined with `claudeCloud`, `openaiCloud`, `paperAssistant` or
   the work or the project: a picture posted without either is not.
 - `chatProjects` lists, by exact name, the projects a chat can read. A project that
   is not on the list is refused, a new one included, and without a list a chat reads
-  none. Within a project it gets the declared documents, and the TeX, bibliographies,
-  styles, figures, PDFs and Lean beside them, but no working notes, and nothing in
-  `scratch/`, `history/`, `notes/` or a handover folder.
+  none. Within a project it gets the paper: the TeX, bibliographies, styles, figures,
+  PDFs and Lean. Notes declared as documents beside a TeX paper are not part of it; a
+  project with no TeX document is what it declares. Nothing comes from a folder of
+  working files (`scratch/`, `history/`, `notes/`, `drafts/`, `reviews/`, `audit/`,
+  handovers) or from a file uploaded into the project.
 - Every other tool requires that `session_key`, which selects the agent, its
   inbox, its receipts and its name as sender. A missing or unknown key gets a
   tool error saying what to do, and no inbox is read.
