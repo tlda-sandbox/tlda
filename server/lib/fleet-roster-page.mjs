@@ -303,7 +303,8 @@ export async function readFleetRoster(fleetStore, query = {}, { allowIds = null,
   // each separate await was a turn in the queue rather than a query — and
   // one of the three (getAliveAgents) reads an in-memory view and does no
   // query at all. See getFleetTableSnapshot for the measurement.
-  const snapshot = await fleetStore.getFleetTableSnapshot?.() || {}
+  const wantsPending = Boolean(query.filter || query.project || historyFilter || allowIds || String(query.options) === '1')
+  const snapshot = await fleetStore.getFleetTableSnapshot?.({ pendingRows: wantsPending }) || {}
   checkCancelled()
   // projectAgent puts each daemon's current transport into its agents' health.
   const withinScope = rows => (allowIds ? rows.filter(row => allowIds.has(row.id)) : rows).map(projectAgent)
@@ -405,7 +406,7 @@ export async function readFleetRoster(fleetStore, query = {}, { allowIds = null,
       projects: [...new Set([...knownProjects, ...servedRoster.map(a => fleetAgentProject(a, knownProjects))].filter(Boolean))].sort(),
     } } : {}),
     resolved_elsewhere: resolvedElsewhere,
-    totals: { ...summary.totals, pending: pendingShells.length },
+    totals: { ...summary.totals, pending: wantsPending ? pendingShells.length : snapshot.pendingCount ?? pendingShells.length },
     wholeFleet: wholeFleet || null,
     ...(allowIds ? { scope: 'approved messaging destinations', totals_scope: 'approved messaging destinations' } : {}),
     summary: summary.summary,
