@@ -1,5 +1,5 @@
 /**
- * Regression & behavior tests for the 3-state, drag-only, soft-feathered
+ * Regression & behavior tests for the 3-state, soft-feathered
  * top-left unread-sender rail (`FleetUnreadAgentRailView` + state machine + CSS).
  */
 import assert from 'node:assert/strict'
@@ -22,25 +22,24 @@ registerHooks({
 test('unread rail state machine transitions cleanly across folded, compact, enlarged, drag-complete, and empty', async () => {
   const {
     INITIAL_UNREAD_RAIL_STATE,
-    expandUnreadRailToCompact,
-    enlargeUnreadRail,
-    foldUnreadRail,
+    nextUnreadRailMode,
+    sizeUnreadRail,
     finishUnreadRailDrag,
     resetUnreadRailIfEmpty,
   } = await import('../src/shapes/fleet-unread-agent-rail.ts')
 
   assert.deepEqual(INITIAL_UNREAD_RAIL_STATE, { mode: 'folded', restingMode: 'folded' })
 
-  const compact = expandUnreadRailToCompact(INITIAL_UNREAD_RAIL_STATE)
+  const compact = sizeUnreadRail(INITIAL_UNREAD_RAIL_STATE, 'compact')
   assert.deepEqual(compact, { mode: 'compact', restingMode: 'compact' })
 
   // Enlarging from compact remembers compact as restingMode and returns there after drag.
-  const enlargedFromCompact = enlargeUnreadRail(compact)
+  const enlargedFromCompact = sizeUnreadRail(compact, 'enlarged')
   assert.deepEqual(enlargedFromCompact, { mode: 'enlarged', restingMode: 'compact' })
   assert.deepEqual(finishUnreadRailDrag(enlargedFromCompact), { mode: 'compact', restingMode: 'compact' })
 
   // Enlarging from folded remembers folded as restingMode and returns there after drag.
-  const enlargedFromFolded = enlargeUnreadRail(INITIAL_UNREAD_RAIL_STATE)
+  const enlargedFromFolded = sizeUnreadRail(INITIAL_UNREAD_RAIL_STATE, 'enlarged')
   assert.deepEqual(enlargedFromFolded, { mode: 'enlarged', restingMode: 'folded' })
   assert.deepEqual(finishUnreadRailDrag(enlargedFromFolded), { mode: 'folded', restingMode: 'folded' })
 
@@ -48,7 +47,13 @@ test('unread rail state machine transitions cleanly across folded, compact, enla
   assert.deepEqual(finishUnreadRailDrag(compact), compact)
 
   // Folding resets restingMode to folded.
-  assert.deepEqual(foldUnreadRail(), { mode: 'folded', restingMode: 'folded' })
+  assert.deepEqual(sizeUnreadRail(enlargedFromCompact, 'folded'), { mode: 'folded', restingMode: 'folded' })
+
+  // Pressing Enlarged again keeps the size a drag goes back to.
+  assert.deepEqual(sizeUnreadRail(enlargedFromCompact, 'enlarged'), enlargedFromCompact)
+
+  // One spot pressed three times goes through all three sizes and back.
+  assert.deepEqual((['folded', 'compact', 'enlarged'] as const).map(nextUnreadRailMode), ['compact', 'enlarged', 'folded'])
 
   // Emptying rows resets to folded default; non-empty leaves state intact.
   assert.deepEqual(resetUnreadRailIfEmpty(enlargedFromCompact, 2), enlargedFromCompact)
@@ -132,7 +137,7 @@ test('unread rail visibility mode (single/all/off) and cross-panel displayed-sen
   unsub()
 })
 
-test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-only names, holds order while interacting, and hides when empty', async () => {
+test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat on a press, holds order while interacting, and leaves a faint dot when empty', async () => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
   Object.assign(dom.window, {
@@ -151,6 +156,7 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-on
     MouseEvent: dom.window.MouseEvent,
     PointerEvent: dom.window.MouseEvent,
     Blob: dom.window.Blob,
+    HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
     MutationObserver: dom.window.MutationObserver,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
@@ -197,10 +203,17 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-on
   type DragCall = {
     pillType: string
     value: string
-    onTap: unknown
+    onTap: (() => void) | undefined
     onDragComplete: (() => void) | undefined
   }
   const dragCalls: DragCall[] = []
+  const selected: string[] = []
+  // What the server answers, held back until the test lets it go.
+  let answerPeople = (_agents: unknown[]) => {}
+  let failPeople = () => {}
+  const asked: string[] = []
+  const loadPeople = () => { asked.push('people'); return new Promise<unknown[]>((resolve, reject) => { answerPeople = resolve; failPeople = () => reject(new Error('down')) }) }
+  const findPeople = async (text: string) => { asked.push(`find ${text}`); return [{ id: 'fleet:zeta', friendly_name: 'zeta-alphabet' }, { id: 'fleet:alpha', friendly_name: 'alpha-agent' }] }
   const startDrag = (
     _e: React.PointerEvent,
     pillType: 'agent' | 'label',
@@ -210,14 +223,14 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-on
     onTap?: (e: PointerEvent) => void,
     onDragComplete?: () => void,
   ) => {
-    dragCalls.push({ pillType, value, onTap, onDragComplete })
+    dragCalls.push({ pillType, value, onTap: onTap as (() => void) | undefined, onDragComplete })
   }
 
   const root = createRoot(document.getElementById('root')!)
   const Rail = FleetUnreadAgentRailView as unknown as React.ComponentType<Record<string, unknown>>
   const render = (nextRows = rows, grabbing = false) => root.render(
     createElement('div', { className: 'fleet-chat-shape' },
-      createElement(Rail, { rows: nextRows, startDrag, grabbing }),
+      createElement(Rail, { rows: nextRows, startDrag, grabbing, onSelectAgent: (name: string) => selected.push(name), loadPeople, findPeople }),
     ),
   )
 
@@ -229,19 +242,31 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-on
   assert.equal(document.querySelector('.fleet-unread-rail-count')?.textContent, '2')
   assert.equal(document.querySelectorAll('.fleet-agents-col-name').length, 0, 'folded state hides name rows')
 
-  // 2. Click folded chip -> compact list with Enlarge and Fold controls.
+  // Three presses on "• 3" go through the sizes and back, and every size has the
+  // same controls, none of them with a tooltip to cover the names.
+  const press = async (action: string) => {
+    await act(async () => { (document.querySelector(`[data-rail-action="${action}"]`) as HTMLButtonElement).click() })
+  }
+  const controls = () => Array.from(document.querySelectorAll('.fleet-unread-rail-header button')).map(el => (el as HTMLElement).dataset.railAction)
+  for (const size of ['compact', 'enlarged', 'folded']) {
+    await press('next')
+    assert.equal(railEl()!.dataset.railMode, size)
+    assert.deepEqual(controls(), ['next', 'folded', 'compact', 'enlarged'])
+    assert.equal(document.querySelector('[aria-pressed="true"]')?.getAttribute('data-rail-action'), size)
+    assert.equal(document.querySelector('.fleet-unread-agent-rail [title]'), null)
+  }
+
+  // 2. The compact list.
   await act(async () => {
-    ;(document.querySelector('[data-rail-action="expand"]') as HTMLButtonElement).click()
+    ;(document.querySelector('[data-rail-action="compact"]') as HTMLButtonElement).click()
   })
   assert.equal(railEl()!.dataset.railMode, 'compact')
   assert.deepEqual(
     Array.from(document.querySelectorAll('.fleet-agents-col-name')).map(el => el.getAttribute('data-agent-name')),
     ['alpha-agent', 'beta-agent'],
   )
-  assert.ok(document.querySelector('[data-rail-action="enlarge"]'), 'compact state shows Enlarge control')
-  assert.ok(document.querySelector('[data-rail-action="fold"]'), 'compact state shows Fold control')
 
-  // 3. Drag-only on agent names: pointerdown starts drag with NO onTap handler (tap is transparent).
+  // 3. A press on a name takes the chat there and leaves the compact list open.
   const firstNameEl = document.querySelector('[data-agent-name="alpha-agent"]') as HTMLElement
   await act(async () => {
     firstNameEl.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }))
@@ -249,15 +274,15 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-on
   assert.equal(dragCalls.length, 1)
   assert.equal(dragCalls[0].pillType, 'agent')
   assert.equal(dragCalls[0].value, 'alpha-agent')
-  assert.equal(dragCalls[0].onTap, undefined, 'agent names must be drag-only (no tap handler)')
+  await act(async () => { dragCalls[0].onTap?.() })
+  assert.deepEqual(selected, ['alpha-agent'])
+  assert.equal(railEl()!.dataset.railMode, 'compact')
 
   // 4. Click Enlarge -> enlarged precision-drag state; names hold order while enlarged even if recency flips.
   await act(async () => {
-    ;(document.querySelector('[data-rail-action="enlarge"]') as HTMLButtonElement).click()
+    ;(document.querySelector('[data-rail-action="enlarged"]') as HTMLButtonElement).click()
   })
   assert.equal(railEl()!.dataset.railMode, 'enlarged')
-  assert.ok(document.querySelector('[data-rail-action="compact"]'), 'enlarged state shows Compact control')
-  assert.ok(document.querySelector('[data-rail-action="fold"]'), 'enlarged state shows Fold control')
 
   // Flip recency order while enlarged: rendered order must hold steady (UI stillness).
   rows = getUnreadAgentRailRows(makeAgents(1000, 3000), unreadCounts)
@@ -275,30 +300,118 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-on
     enlargedNameEl.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }))
   })
   assert.equal(dragCalls.length, 2)
-  assert.equal(dragCalls[1].onTap, undefined, 'enlarged agent names remain drag-only')
   await act(async () => { dragCalls[1].onDragComplete?.() })
   assert.equal(railEl()!.dataset.railMode, 'compact', 'completing drag from enlarged returns to compact resting state')
 
+  // While the pointer is on the list, a name that's been read keeps its place.
+  await act(async () => { railEl()!.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true })) })
+  const names = () => Array.from(document.querySelectorAll('.fleet-agents-col-name')).map(el => el.getAttribute('data-agent-name'))
+  const before = names()
+  await act(async () => render(rows.filter(row => row.exactName !== before[0])))
+  assert.deepEqual(names(), before)
+  await act(async () => { railEl()!.dispatchEvent(new dom.window.MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })) })
+  assert.deepEqual(names(), before.slice(1))
+  await act(async () => render(rows))
+
   // 6. Click Fold -> returns to folded chip.
   await act(async () => {
-    ;(document.querySelector('[data-rail-action="fold"]') as HTMLButtonElement).click()
+    ;(document.querySelector('[data-rail-action="folded"]') as HTMLButtonElement).click()
   })
   assert.equal(railEl()!.dataset.railMode, 'folded')
 
-  // 7. Re-open to compact, then clear all unread senders -> rail hides completely and resets to folded.
+  // The full list: unread at once, everybody else when the server answers, and
+  // no question asked until it opens.
+  assert.equal(asked.filter(what => what === 'people').length, 2, 'asked only on the two openings so far')
+  await press('enlarged')
+  assert.equal(asked.filter(what => what === 'people').length, 3)
+  const unreadFirst = names()
+  assert.equal(unreadFirst.length, 2)
+  await act(async () => answerPeople([
+    { id: 'fleet:omega', friendly_name: 'omega-agent' }, { id: 'fleet:beta', friendly_name: 'beta-agent' }, { id: 'fleet:kappa', friendly_name: 'kappa-agent' },
+  ]))
+  assert.deepEqual(names(), [...unreadFirst, 'omega-agent', 'kappa-agent'])
+  const marked = () => Array.from(document.querySelectorAll('.fleet-unread-rail-row')).map(el => !!el.querySelector('.fleet-unread-rail-dot[data-unread]'))
+  assert.deepEqual(marked(), [true, true, false, false])
+
+  // A message arriving marks its sender and moves nobody; a stranger goes last.
+  const opened = names()
+  const later = getUnreadAgentRailRows([
+    { id: 'fleet:kappa', friendly_name: 'kappa-agent', _ts: 9000 }, { id: 'fleet:nu', friendly_name: 'nu-agent', _ts: 9500 },
+  ], { 'fleet:kappa': 1, 'fleet:nu': 1 })
+  await act(async () => render(later))
+  assert.deepEqual(names(), [...opened, 'nu-agent'])
+  assert.deepEqual(marked(), [false, false, false, true, true])
+
+  // Typing keeps the names that match, then anybody else the server knows.
+  const find = document.querySelector('.fleet-unread-rail-find') as HTMLInputElement
+  const type = async (text: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(find, text)
+      find.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+  }
+  await type('Alph')
+  assert.deepEqual(names(), ['alpha-agent'])
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)) })
+  assert.ok(asked.includes('find alph'))
+  assert.deepEqual(names(), ['alpha-agent', 'zeta-alphabet'])
+  await type('')
+  assert.deepEqual(names(), [...opened, 'nu-agent'], 'the list is as it was')
+
+  // Escape closes the list, and the chat, which takes Escape as an interrupt, never hears it.
+  let heard = 0
+  const chatListener = (e: Event) => { if ((e as KeyboardEvent).key === 'Escape') heard += 1 }
+  document.addEventListener('keydown', chatListener, true)
+  const escape = async () => { await act(async () => { document.body.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) }) }
+  await escape()
+  assert.equal(railEl()!.dataset.railMode, 'folded')
+  assert.equal(heard, 0)
+  await escape()
+  assert.equal(heard, 1, 'with the list closed, Escape is the chat’s again')
+  document.removeEventListener('keydown', chatListener, true)
+
+  // A press in the full list folds it, even when it was opened from the compact one.
+  await press('compact')
+  await press('enlarged')
+  await act(async () => { document.querySelector('[data-agent-name="omega-agent"]')!.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true })) })
+  await act(async () => { dragCalls.at(-1)!.onTap?.() })
+  assert.equal(selected.at(-1), 'omega-agent')
+  assert.equal(railEl()!.dataset.railMode, 'folded')
+
+  // The last answer shows at once next time, and a failure says so.
+  await press('enlarged')
+  assert.ok(names().includes('omega-agent'))
+  await act(async () => failPeople())
+  assert.ok(document.querySelector('.fleet-unread-rail-failed'))
+  await press('folded')
+  await act(async () => render(rows))
+
+  // 7. Re-open to compact, then clear all unread senders -> only a faint dot is left, in the same spot.
   await act(async () => {
-    ;(document.querySelector('[data-rail-action="expand"]') as HTMLButtonElement).click()
+    ;(document.querySelector('[data-rail-action="compact"]') as HTMLButtonElement).click()
   })
   assert.equal(railEl()!.dataset.railMode, 'compact')
   await act(async () => render([]))
-  assert.equal(railEl(), null, 'rail hides completely when 0 unread senders remain')
+  const chip = () => document.querySelector('.fleet-unread-rail-chip') as HTMLElement
+  assert.equal(railEl()!.dataset.railMode, 'folded')
+  assert.ok('nobody' in chip().dataset)
+  assert.equal(chip().textContent!.trim(), '')
+  assert.deepEqual(controls(), ['next'])
+  // It opens the full list, there being no compact one, and closes it again.
+  await press('next')
+  assert.equal(railEl()!.dataset.railMode, 'enlarged')
+  assert.ok(names().includes('omega-agent'))
+  assert.equal((document.querySelector('[data-rail-action="compact"]') as HTMLButtonElement).disabled, true)
+  await press('next')
+  assert.equal(railEl()!.dataset.railMode, 'folded')
 
   // When a new unread arrives later, it starts folded again (reset cleanly).
   await act(async () => render(rows))
   assert.equal(railEl()!.dataset.railMode, 'folded', 'rail resets to folded after emptying')
+  assert.ok(!('nobody' in chip().dataset))
 
   await act(async () => { root.unmount() })
-  dom.window.close()
+  // The window stays open: the app's modules still have timers that read its address.
 })
 
 test('unread rail names drag immediately on touch without native text selection, and enlarged keeps a pan lane', () => {
@@ -390,21 +503,21 @@ test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup,
   assert.match(chatSource, /sharedUnreadRailSubs/, 'multi-chat panels share one ref-counted to-me rail subscription')
   assert.match(chatSource, /setChatDisplayedUnreadSenders\(shape\.id,\s*displayedUnreadSenderIds\)/)
 
-  // Mount site gates on showUnreadRail and passes no onSelectAgent (drag-only)
-  const mountStart = chatSource.indexOf('{showUnreadRail && (')
+  // Mount site gates on showUnreadRail and says what a press does
+  const mountStart = chatSource.indexOf('{showUnreadRail && !isConversational && (')
   assert.ok(mountStart > 0, 'mount site gates FleetUnreadAgentRail on showUnreadRail')
   const listStart = chatSource.indexOf('<MessageList', mountStart)
   assert.ok(listStart > mountStart)
   const mountBlock = chatSource.slice(mountStart, listStart)
   assert.match(mountBlock, /<FleetUnreadAgentRail/)
-  assert.doesNotMatch(mountBlock, /onSelectAgent/, 'unread rail mount site must not pass a tap-to-filter handler')
+  assert.match(mountBlock, /onSelectAgent=\{moveChatToAgent\}/)
 
   // displayedUnreadSenderIds checks recipients array + isUnreadForMe
   const displayedBlock = chatSource.slice(chatSource.indexOf('const displayedUnreadSenderIds'), chatSource.indexOf('const mountedChatLogRef'))
   assert.match(displayedBlock, /message\.recipients\.includes\(humanId\)/)
   assert.match(displayedBlock, /isUnreadForMe\(message,\s*humanId\)/)
 
-  // CSS contract: toned-down folded chip (--ui-tone-rest, 5px dot), feathered ::before backdrop, 38px enlarged rows
+  // CSS contract: toned-down folded chip (--ui-tone-rest, 5px dot), feathered ::before backdrop, tall enlarged rows for a finger
   const root = postcss.parse(css)
   let foundFeatheredBefore = false
   let foundEnlargedRowHeight = false
@@ -424,9 +537,9 @@ test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup,
       })
       if (hasBlur && hasMask) foundFeatheredBefore = true
     }
-    if (rule.selector === '.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-agents-col-name') {
+    if (rule.selector === '.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row') {
       rule.walkDecls('min-height', (decl) => {
-        if (decl.value === '38px') foundEnlargedRowHeight = true
+        if (decl.value === '44px') foundEnlargedRowHeight = true
       })
     }
     if (rule.selector === '.fleet-chat-shape .fleet-unread-rail-chip') {
@@ -450,7 +563,7 @@ test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup,
     }
   })
   assert.equal(foundFeatheredBefore, true, 'folded and compact modes use feathered soft-edge blur mask on ::before')
-  assert.equal(foundEnlargedRowHeight, true, 'enlarged mode gives agent names 38px touch-friendly height')
+  assert.equal(foundEnlargedRowHeight, true, 'enlarged mode gives a finger 44px rows')
   assert.equal(foundTonedDownChip, true, 'folded chip rests at --ui-tone-rest so it stays quiet and respects Quiet chrome')
   assert.equal(foundChipKeyboardFocus, true, 'folded chip retains its keyboard focus cue')
   assert.equal(foundQuietDot, true, 'folded chip dot is 5px and softened at rest')
