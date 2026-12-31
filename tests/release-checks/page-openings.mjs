@@ -13,7 +13,7 @@ import { Reader, SCREENS } from './reader.mjs'
 
 export const id = 'pages'
 export const title = 'A document works however you open it'
-export const screens = ['laptop']
+export const screens = ['laptop', 'iphone']
 export const SETTINGS = { standard: { label: 'standard settings' } }
 
 // Use the extension's example and its own student source generator. No built
@@ -116,7 +116,7 @@ async function slides(page, deck, plain) {
   }, 'Swipe back', 'In the garden')
 }
 
-async function checkPage(page, kind, route, problems) {
+async function checkPage(page, kind, route, problems, phone) {
   const plain = route === 'plain'
   const paper = kind === 'paper'
   const sheet = plain ? page.locator('body') : paper ? page.locator('[data-shape-id$="body-page-0"] .svg-page-content').first()
@@ -127,7 +127,10 @@ async function checkPage(page, kind, route, problems) {
   else await content.locator('body').waitFor()
   if (!plain) {
     if (route !== 'Classroom') await page.waitForFunction(() => !!window.__tldaCameraRestoredAt)
-    for (const button of route === 'Classroom' ? ['phone-hl-btn'] : ['phone-hl-btn', 'voice-note-btn']) {
+  }
+  if (!plain && !phone) {
+    const buttons = route === 'Classroom' ? ['phone-hl-btn'] : ['phone-hl-btn', 'voice-note-btn']
+    for (const button of buttons) {
       const count = await page.locator(`.${button}:visible`).count()
       if (count !== 1) problems.push(`found ${count} visible ${button} controls`)
     }
@@ -136,6 +139,15 @@ async function checkPage(page, kind, route, problems) {
   if (kind === 'Markdown') await content.getByText('Answer both exercises.', { exact: true }).first().waitFor()
   if (kind === 'chapter') await content.getByText('Words about the garden.', { exact: true }).first().waitFor()
   await page.waitForTimeout(850)
+  if (phone) {
+    const box = await sheet.boundingBox()
+    const { width, height } = page.viewportSize()
+    const visibleWidth = box ? Math.min(width, box.x + box.width) - Math.max(0, box.x) : 0
+    if (!box || visibleWidth < width / 2 || box.y >= height || box.y + box.height <= 0) {
+      problems.push(`the opened page does not fill the reading area (${Math.max(0, Math.round(visibleWidth))} px visible)`)
+    }
+    return
+  }
   if (kind !== 'deck' || !plain) {
     const problem = await wheel(page, sheet)
     if (problem) problems.push(problem)
@@ -176,9 +188,12 @@ async function checkPage(page, kind, route, problems) {
 const asReader = context => context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
 
 export async function run({ browser, browserOrigin: origin, screen, people, report, only = '' }) {
+  const phone = screen === 'iphone'
   const cases = documents.flatMap(([kind, project, file, routes]) => routes.map(route => ({
     kind, project, file, route, name: `open ${kind} from ${route}`,
-  }))).filter(item => item.name.includes(only))
+  }))).filter(({ name, kind, route }) => name.includes(only) && (
+    !phone || (route === '?project' && ['chapter', 'deck', 'paper'].includes(kind))
+  ))
   const viaChat = cases.filter(({ route }) => route === 'chat' || route === 'plain')
   let reader
   if (viaChat.length) {
@@ -199,7 +214,9 @@ export async function run({ browser, browserOrigin: origin, screen, people, repo
           ;[page] = await Promise.all([reader.context.waitForEvent('page', { timeout: 8000 }), link.click()])
           await page.waitForLoadState('domcontentloaded')
         } else {
-          const options = SCREENS[screen].context
+          const options = phone
+            ? { ...SCREENS[screen].context, viewport: { width: 375, height: 740 } }
+            : SCREENS[screen].context
           context = route === 'Classroom' ? await studentContext(browser, options, origin) : await browser.newContext(options)
           if (route !== 'Classroom') await asReader(context)
           page = await context.newPage()
@@ -207,7 +224,7 @@ export async function run({ browser, browserOrigin: origin, screen, people, repo
           await openPage(page, origin, project, file, route)
         }
         page.setDefaultTimeout(10000)
-        await checkPage(page, kind, route, problems)
+        await checkPage(page, kind, route, problems, phone)
       } catch (error) { problems.push(error.message.replace(/\s+/g, ' ').slice(0, 450)) }
       if (problems.length && page) await report.evidence(name, { page }, { url: page.url(), problems })
       report.step({ name, ok: !problems.length, places: [{ where: route, problems, ok: !problems.length }] })
