@@ -533,8 +533,6 @@ const _recordingListeners = new Set()
 function emitRecordingChange() { for (const cb of _recordingListeners) { try { cb(_recording) } catch {} } }
 export function onRecordingChange(cb) { _recordingListeners.add(cb); return () => { _recordingListeners.delete(cb) } }
 const _targetListeners = new Set()
-/** Whether what is dictated goes into this text field. */
-export function isVoiceTextarea(textarea) { return !!textarea && _activeTextarea === textarea }
 function emitVoiceTargetChange() {
   ensureCollaboratorTranscriptCapture()
   for (const cb of _targetListeners) {
@@ -983,6 +981,7 @@ function collapseRadioSubtitle() {
   _radioExpanded = false
   _radioReaderExpanded = false
   if (_recording) showRecordingHud()
+  else if (_callState) showHud('', '#7ab8a0')
   else hideHud()
 }
 
@@ -1704,6 +1703,7 @@ function showHud(text, stateColor) {
     })
     statusRow.appendChild(target)
   }
+  appendCallSegment(statusRow)
   if (_radioExpanded && _radioSubtitle) {
     const transcript = document.createElement('div')
     transcript.dataset.radioTranscript = 'true'
@@ -1899,6 +1899,52 @@ async function logSpeechContext(stage, extra = {}) {
   }
   log.metric('voice', stage, data)
   return data
+}
+
+// --- Live voice/video call status (folded into the speech HUD) ---
+// The LiveKit live-room controller reports call mic state here so it shows in
+// the same HUD as dictation, rather than as a separate floating indicator.
+// `_callState` = { inCall, micOn, participantCount } | null.
+let _callState = null
+const CALL_MIC_LIVE = '#7ab8a0'   // mic open in the call (matches DOT_GREEN)
+const CALL_MIC_MUTED = '#c8956a'  // muted (matches DOT_AMBER)
+
+function appendCallSegment(hud) {
+  if (!_callState || !_callState.inCall) return
+  const sep = document.createElement('span')
+  sep.textContent = '·'
+  Object.assign(sep.style, { margin: '0 6px', opacity: '0.4' })
+  hud.appendChild(sep)
+  const dot = document.createElement('span')
+  Object.assign(dot.style, {
+    display: 'inline-block',
+    width: '6px',
+    height: '6px',
+    borderRadius: '50%',
+    marginRight: '5px',
+    backgroundColor: _callState.micOn ? CALL_MIC_LIVE : CALL_MIC_MUTED,
+    opacity: '0.7',
+  })
+  hud.appendChild(dot)
+  const label = document.createElement('span')
+  const count = _callState.participantCount > 1 ? ` (${_callState.participantCount})` : ''
+  label.textContent = `${_callState.micOn ? 'call' : 'call muted'}${count}`
+  label.style.opacity = '0.7'
+  hud.appendChild(label)
+}
+
+// Called by the live-room controller. Pass null when leaving the call.
+export function setCallMicState(state) {
+  _callState = state && state.inCall ? state : null
+  if (_recording) {
+    // Dictation HUD is already visible; re-render it to include the call segment.
+    showRecordingHud()
+  } else if (_callState) {
+    // Not dictating but in a call — show the HUD with just the call segment.
+    showHud('', '#7ab8a0')
+  } else {
+    hideHud()
+  }
 }
 
 // Is a transcript actually coming back right now? This is the honest "receiving"
@@ -2173,16 +2219,17 @@ function fadeHud(delayMs = 2000) {
 
 // --- Composer voice indicator (default; the floating HUD is opt-in) ---
 // When voice-indicator-mode is 'composer' and the voice target is a chat
-// composer textarea on screen — and no radio subtitle needs the HUD — recording state renders in the composer itself: the glow ring
+// composer textarea on screen — and no radio subtitle or call segment needs
+// the HUD — recording state renders in the composer itself: the glow ring
 // (existing), a 2px bottom-edge meter, a mic glyph beside the send target,
 // and ghost/strip status for non-live states. The floating HUD stays off
-// screen. Anything else — hud mode, no visible composer, radio —
+// screen. Anything else — hud mode, no visible composer, radio, a call —
 // renders the HUD exactly as before. React subscribes through
 // onVoiceIndicatorChange; the meter paints imperatively every mic frame so
 // 60 Hz levels never re-render components.
 
 function voiceHudForced() {
-  return Boolean(_radioExpanded && _radioSubtitle)
+  return Boolean((_radioExpanded && _radioSubtitle) || (_callState && _callState.inCall))
 }
 
 // The chat composer currently owning the voice indicator, or null. DOM-
@@ -6479,7 +6526,7 @@ export async function initVoice() {
       window.__tldaVoiceTest = __test
     }
   }
-  if (!_recording) showHud('off', '#9370db')
+  if (!_recording && !_callState) showHud('off', '#9370db')
   if (shouldAutoStartOnInit(_isTouchDevice, _backend)) startRecording()
   return _backend !== 'none'
 }

@@ -1,15 +1,18 @@
 import { useWorkshopEffects } from '../workshopEffects'
-import { type ReactNode, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useContext, useSyncExternalStore } from 'react'
+import { type ReactNode, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useContext, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { DocumentDownloadButton, type PdfDownloadTarget } from '../shapes/DocumentDownloadButton'
 import { openOutline } from '../outlineLink'
 import { htmlIframeElements } from '../htmlIframeRegistry'
 import { useBook } from '../BookContext'
 import { useEditor, useValue } from 'tldraw'
-import type { TLShapeId } from 'tldraw'
+import type { TLShapeId, TLViewportId } from 'tldraw'
 import { CanvasClipPanel, type ClipBounds } from '../CanvasClipPanel'
 import { getHtmlHeadingY } from '../document-pages/htmlPageRegistries'
 import { nearestMarkedLine } from '../htmlSourceAnchors'
+import { frameFromHudPresence } from '../wm/fleet-interaction-frame'
+import { getHudEditor } from '../wm/editor-host-bridge'
+import { FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
 import { loadLookup, clearLookupCache, loadHtmlToc, loadPageInfo, type LookupEntry, type HtmlTocEntry } from '../synctexLookup'
 import { deckNavIndex, enrichTocWithPageInfo, orderedBookOutline } from '../routedAppPageNumber'
 import { homeworkKeyForTocRow } from '../homeworkTocKey'
@@ -31,6 +34,12 @@ import {
 import { getCameraLinked, toggleCameraLinked, subscribeCameraLinked } from '../cameraLink'
 import { getPlaceStackDepth, subscribePlaceStack, goBackPlace, goForwardPlace, recordPlaceDeparture } from '../placeStack'
 import { beginJump } from '../canvasJump'
+import {
+  getLiveSession, subscribeLiveSession, toggleVoice, toggleCamera,
+  probeLiveSessionConfig,
+} from '../livekit/liveSession'
+import { voiceControlStrings } from './tocVoiceState'
+import { FLEET_TOOL_DIMS, placeFleetShapeAtScreenPoint } from '../shapes/fleet-utils'
 import { getPref, setPref, subscribePref } from '../preferences'
 import { deckWritingShapeId, isDeckWritingShape } from '../loaders/deckWriting'
 import { navigateToPage, navigateToAnchor, parseHeadings, renderTocTitle, stripTex, type TocLevel, type TocEntry } from './helpers'
@@ -1527,6 +1536,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
       {!onOpenPublishedPage && !paperHeadings && <div className={`toc-bottom-controls${compactControls ? ' toc-bottom-controls--compact' : ''}`}>
         <PlaceStackNav />
         <CameraLinkToggle />
+        {workshopEffects && <JoinVoiceVideoToggle />}
         {/* Which interval is on screen, and whether its far end will move.
             An unpinned bridge grows as builds arrive, which is wanted while
             somebody is working and misleading if it is not said out loud. */}
@@ -1632,6 +1642,113 @@ export function CameraLinkToggle() {
   )
 }
 
+export function JoinVoiceVideoToggle() {
+  const editor = useEditor()
+  const s = useSyncExternalStore(subscribeLiveSession, getLiveSession)
+  const dragStartRef = useRef<{ x: number; y: number; summoned: boolean } | null>(null)
+  const suppressVideoClickRef = useRef(false)
+  useEffect(() => { void probeLiveSessionConfig() }, [])
+
+  const summonVideoContainer = useCallback(async (clientX: number, clientY: number) => {
+    const dims = FLEET_TOOL_DIMS['fleet-video']
+    await placeFleetShapeAtScreenPoint(editor, 'fleet-video', clientX, clientY, dims.w, dims.h, {
+      tileKeys: '[]',
+    }, {
+      // A press on the TOC's video button. The panel is chrome, not a projected
+      // canvas viewport, so the point is in the main editor's screen space.
+      frame: frameFromHudPresence(editor, FLEET_HUD_VIEWPORT_ID as TLViewportId, !!getHudEditor()),
+    })
+  }, [editor])
+
+  const onVideoPointerDown = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
+    const start = { x: e.clientX, y: e.clientY, summoned: false }
+    dragStartRef.current = start
+    const pointerId = e.pointerId
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId || start.summoned) return
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < 10) return
+      start.summoned = true
+      suppressVideoClickRef.current = true
+      window.setTimeout(() => { suppressVideoClickRef.current = false }, 500)
+      void summonVideoContainer(event.clientX, event.clientY)
+    }
+    const onEnd = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return
+      window.removeEventListener('pointermove', onMove, true)
+      window.removeEventListener('pointerup', onEnd, true)
+      window.removeEventListener('pointercancel', onEnd, true)
+      dragStartRef.current = null
+    }
+    window.addEventListener('pointermove', onMove, true)
+    window.addEventListener('pointerup', onEnd, true)
+    window.addEventListener('pointercancel', onEnd, true)
+  }, [summonVideoContainer])
+
+  const onVideoPointerMove = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
+    const start = dragStartRef.current
+    if (!start || start.summoned) return
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < 10) return
+    start.summoned = true
+    suppressVideoClickRef.current = true
+    window.setTimeout(() => { suppressVideoClickRef.current = false }, 500)
+    void summonVideoContainer(e.clientX, e.clientY)
+  }, [summonVideoContainer])
+
+  const clearVideoDrag = useCallback((e?: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e?.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    dragStartRef.current = null
+  }, [])
+
+  // Server has no LiveKit creds: omit the controls rather than rendering inert
+  // "Voice unavailable" / "Video unavailable" buttons in the TOC bar.
+  if (s.configured === false) {
+    return null
+  }
+
+  // Label and title share one derivation, so they cannot disagree, and a failed
+  // join renders the error state the controller promises instead of a quiet off.
+  const voice = voiceControlStrings(s)
+
+  return (
+    <>
+      <button
+        className={`toc-diff-hint toc-state-control${voice.active ? ' toc-state-control--active' : ''}${voice.failed ? ' toc-state-control--error' : ''}`}
+        type="button"
+        onClick={toggleVoice}
+        title={voice.title}
+        aria-label={voice.title}
+        aria-pressed={voice.active}
+      >
+        <WhisperIcon />
+        <span className="toc-state-control-label">{voice.label}</span>
+      </button>
+      <button
+        className={`toc-diff-hint toc-state-control${s.cameraIntent || s.cameraOn ? ' toc-state-control--active' : ''}`}
+        type="button"
+        onClick={() => {
+          if (suppressVideoClickRef.current) {
+            suppressVideoClickRef.current = false
+            return
+          }
+          toggleCamera()
+        }}
+        onPointerDown={onVideoPointerDown}
+        onPointerMove={onVideoPointerMove}
+        onPointerUp={clearVideoDrag}
+        onPointerCancel={clearVideoDrag}
+        title={s.cameraIntent || s.cameraOn ? 'Turn camera off; drag to place video' : 'Turn camera on; drag to place video'}
+        aria-label={s.cameraIntent || s.cameraOn ? 'Turn camera off; drag to place video' : 'Turn camera on; drag to place video'}
+        aria-pressed={s.cameraIntent || s.cameraOn}
+      >
+        <VideoCameraIcon />
+        <span className="toc-state-control-label">{s.cameraIntent || s.cameraOn ? 'Video on' : 'Video off'}</span>
+      </button>
+    </>
+  )
+}
+
 /**
  * One path in `currentColor` throughout, so the status colour falls out of
  * CSS `color` — no variants, no recolouring. The frame is the art's own
@@ -1657,6 +1774,33 @@ function GlassesIcon() {
         <path d="M12 14h0" />
         <path d="M4.2 13.1 3 9.5" />
         <path d="m19.8 13.1 1.2-3.6" />
+      </svg>
+    </span>
+  )
+}
+
+function WhisperIcon() {
+  return (
+    <span className="toc-live-glyph-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M8.4 15.5c1.8 0 3.1-1.4 3.1-3.2V8.8a3.1 3.1 0 0 0-6.2 0v3.5" />
+        <path d="M5.3 12.3c0 3 2.1 5.2 5 5.2" />
+        <path d="M10.3 17.5v2.4" />
+        <path d="M7.8 20h5" />
+        <path d="M15.2 8.4c1.2.8 1.9 2 1.9 3.6s-.7 2.8-1.9 3.6" />
+        <path d="M18 6.2c1.8 1.4 2.8 3.4 2.8 5.8s-1 4.4-2.8 5.8" />
+      </svg>
+    </span>
+  )
+}
+
+function VideoCameraIcon() {
+  return (
+    <span className="toc-live-glyph-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="4" y="7" width="11" height="10" rx="2.2" />
+        <path d="m15 10 5-2.7v9.4L15 14" />
+        <circle cx="9.5" cy="12" r="1.8" />
       </svg>
     </span>
   )

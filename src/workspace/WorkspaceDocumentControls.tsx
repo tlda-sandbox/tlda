@@ -1,3 +1,4 @@
+import { CallVideoPanel } from '../livekit/CallVideoPanel'
 import { useState, useEffect, useRef, useCallback, useContext, type ReactNode } from 'react'
 import { PanelContext } from '../PanelContext'
 import { useEditor, type TLShapeId } from 'tldraw'
@@ -215,5 +216,5 @@ export function WorkspaceDocumentPills({ editor }: DocumentControlState) {
 }
 
 export function WorkspaceDocumentOverlays({ editor }: DocumentControlState) {
-  return editor && <><FleetHUD mainEditor={editor} /><FleetMaximizedPanel editor={editor} /></>
+  return editor && <><FleetHUD mainEditor={editor} /><FleetMaximizedPanel editor={editor} /><CallVideoPanel editor={editor} /></>
 }

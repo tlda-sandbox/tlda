@@ -101,7 +101,7 @@ test('classroom boundaries supply role-based activation; classroom recording con
   assert.match(student, /useState<ClassroomIdentity\['role'\] \| null>\(null\)/)
   assert.match(student, /WorkshopEffectsContext.Provider value=\{classroomRole === 'instructor'\}/)
   assert.match(student, /<WorkshopEffectsContext.Provider[^>]*>[\s\S]*?<ApplicationDocumentEditor[\s\S]*?<\/WorkshopEffectsContext.Provider>/)
-  assert.match(read('App.tsx'), /\{!shouldSuppressFleetGuide\(\) && <CallButton \/>\}/, 'the call is not offered in the classroom')
+  assert.match(read('panels/TocTab.tsx'), /\{workshopEffects && <JoinVoiceVideoToggle \/>\}/)
   for (const file of new Set(effects.map(([file]) => file))) assert.match(read(file), /const workshopEffects = useWorkshopEffects\(\)/, file)
   const classroom = read('classroom/ClassroomDocumentControls.tsx')
   assert.match(classroom, /<ClassroomPlaybackPill/)

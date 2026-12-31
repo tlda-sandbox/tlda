@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DisconnectReason, LocalAudioTrack, Room, RoomEvent, Track, TrackEvent } from 'livekit-client'
 import { getLiveSession, subscribeLiveSession, setLiveRuntime, leaveLiveSession, mayRejoinCall, rememberCall } from './liveSession'
-import { subscribeVoiceInput } from '../voice.mjs'
+import { setCallMicState, subscribeVoiceInput } from '../voice.mjs'
 import type {
   AudioCaptureOptions,
   LocalTrackPublication,
@@ -17,7 +17,7 @@ import { log } from '../logger'
 import { callIdentity, callName } from './callIdentity'
 import { useFleetIdentity } from '../fleet-data-adapter'
 import { enterCall, exitCall } from './callConnection'
-import { setCallMics } from './callMics'
+import { getCallMics, setCallMics, subscribeCallMics } from './callMics'
 import { captureForTranscript, stopTranscriptCapture } from './callCapture'
 import { getLiveVideoTiles, removeLiveVideoTile, setLiveVideoTile } from './liveVideoRegistry'
 import {
@@ -423,7 +423,8 @@ export function LiveRoomAudio() {
 
   const attachTrack = useCallback((track: RemoteTrack, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
     const key = `${participant.identity}:${publication.trackSid || track.sid || track.kind}`
-    detachTrack(track, key)
+    // A picture already showing stays as it is.
+    if (!isRemoteVideo(track)) detachTrack(track, key)
 
     if (isRemoteAudio(track)) {
       const el = track.attach()
@@ -636,7 +637,7 @@ export function LiveRoomAudio() {
         setCallMics(new Map([room.localParticipant, ...room.remoteParticipants.values()].map(participant => {
           const mic = participant.getTrackPublication(Track.Source.Microphone)
           const muted = !mic || mic.isMuted
-          return [participant.identity, { muted, speaking: !muted && participant.isSpeaking }]
+          return [participant.identity, { name: participant.name || participant.identity, local: participant.isLocal, muted, speaking: !muted && participant.isSpeaking }]
         })))
       }
       for (const event of [
@@ -807,7 +808,7 @@ export function LiveRoomAudio() {
     return () => { turn++; unsubscribe(); navigator.mediaDevices?.removeEventListener?.('devicechange', plugged) }
   }, [status, cameraOn, pointCamera, reportCameraInUse, setLocalVideoTile])
 
-  // Camera intent mirrors the mic control: the call button owns the intent, this
+  // Camera intent mirrors the mic control: the contents owns the intent, this
   // controller owns the LiveKit local publication and self-view tile.
   useEffect(() => {
     if (status !== 'connected') return
@@ -838,10 +839,14 @@ export function LiveRoomAudio() {
     return () => { cancelled = true }
   }, [session.cameraIntent, status, cameraOn, removeLocalVideoTile, reportCameraInUse, setLocalVideoTile, pointCamera])
 
-  // Publish runtime back to the store, which drives the call button.
+  // Publish runtime back to the store (drives the TOC label) and fold mic
+  // status into the dictation speech HUD — never a standalone floating chip.
+  const participantCount = useSyncExternalStore(subscribeCallMics, () => getCallMics().size)
   useEffect(() => {
     setLiveRuntime({ status, micOn, cameraOn, error })
-  }, [status, micOn, cameraOn, error])
+    setCallMicState(status === 'connected' ? { inCall: true, micOn, participantCount } : null)
+  }, [status, micOn, cameraOn, participantCount, error])
+  useEffect(() => () => setCallMicState(null), [])
 
   useEffect(() => {
     return () => { void disconnect() }

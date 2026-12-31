@@ -16,8 +16,11 @@ function emit() {
   for (const listener of listeners) listener()
 }
 
+/** The same picture keeps the stream it is playing from: a picture that is taken
+ *  off and put back can stay black until the camera sends a whole frame again. */
 export function setLiveVideoTile(tile: LiveVideoTile) {
-  tiles.set(tile.key, tile)
+  const was = tiles.get(tile.key), [track] = tile.stream.getVideoTracks()
+  tiles.set(tile.key, was?.stream.getVideoTracks()[0] === track ? { ...tile, stream: was.stream } : tile)
   emit()
 }
 

@@ -7,32 +7,35 @@ document does not join it.
 
 ## What is wired
 
-One call button sits at the top right of the index and of every project.
+**Voice** and **Video** at the foot of the contents, in a project, join and leave.
+Turning either on joins the call. Video turns Voice on too when it joins. With both
+off you have left: you hear nothing, nobody sees you there, and the browser lets
+go of the microphone and camera.
 
-- With nobody in the call it reads **Call**. When somebody is in it, it names
-  them and offers **Join**.
-- In the call it names the others and has mute, camera, the transcript and
-  **Leave**. It moves beside the contents panel while that is open; on a phone
-  only the microphone fits there.
-- Video appears in one panel over every page, with at most four tiles. It starts
-  under the button, can be dragged, and stays where it is put as its owner moves
-  about.
-- **You ▾** on your own picture, and the ▾ beside the camera button, open the same
-  menu: the cameras, with a check by the one in use, and **Hide my picture**. A
-  camera chosen there takes effect in the call. If it isn't there next time, the
-  browser's choice is used and the panel says so.
+**Video**, in the Shapes menu, is a panel like any other. It moves, resizes,
+enlarges and closes with the same controls as a chat, and those have a dark
+behind them because there is a picture under them.
+
+- It shows everybody in the call, up to four, with their name, and their picture
+  if their camera is on. A crossed-out microphone marks whoever is muted, and a
+  thin edge whoever is speaking.
+- When a camera comes on and your project has no Video panel, one opens by itself.
+  In the next project one opens at the same place and size. If you close it, it
+  stays closed for that call until you turn your camera on or take another from
+  the menu. The one that opened by itself goes when you leave.
+- The microphone on your own tile mutes. Muting is not leaving, so the contents
+  still say Voice is on.
+- **You ▾** beside it has the cameras, with a check by the one in use, and **Hide my
+  picture**. A camera chosen there takes effect in the call. If it isn't there
+  next time, the browser's choice is used and the panel says so.
 - Hiding your picture takes it out of your way and not off the call: a small
   camera mark says so, and pressing it brings the picture back. Alone, you always
   see yourself. Both choices are remembered on that device.
 - You see yourself as in a mirror, except with a camera that faces away from you.
   What is sent isn't turned.
 
-- Everybody's name has a crossed-out microphone while they are muted. While they
-  speak, their name darkens and their picture has a thin edge.
-- Dictating never changes what the call hears. While you dictate into a message
-  box with the call's microphone on, the box says who **can hear this**; pressing
-  that mutes the call and dictation goes on. What the call hears is also what its
-  transcript gets.
+The index has no canvas, so it shows no video and has no Voice or Video. A call
+goes on there with its sound. A phone has no Shapes menu and doesn't close panels.
 
 Going from the index into a project keeps the same connection. During a call
 **← Index** opens the index in the same page, so it does too. A move that loads
@@ -43,12 +46,12 @@ unasked. Joining from another tab of the same browser moves the call there.
 
 Classroom students are refused the call and its transcripts. If the server has
 no LiveKit credentials, the configuration probe reports `configured: false`,
-there is no call button, and the token route returns HTTP 503.
+there is no Voice or Video in the contents, and the token route returns HTTP 503.
 
 ## Transcripts
 
-Every call is written down unless somebody pauses it, which anybody in the call
-can do for everybody. There is one document per meeting, saying who spoke, which
+Every call is written down. Nothing on screen says so yet, or offers the
+transcripts. There is one document per meeting, saying who spoke, which
 project they had open and when. A meeting ends when the call has been empty for
 five minutes; joining sooner continues it, also after a server restart.
 
@@ -58,13 +61,12 @@ dictation, and none of it reaches a message box. The server passes the sound to
 the speech service and writes the answers down itself. It keeps the sound the
 service has not answered for, and sends it again if the service drops.
 
-Everybody who can open this tlda can read the transcripts, and the button says
-so. They are kept in `calls/` in the configuration directory, outside every
+Everybody who can open this tlda can read the transcripts. They are kept in `calls/` in the configuration directory, outside every
 project. `GET /api/calls` lists them and `GET /api/calls/<id>/transcript.md`
 returns one, as Markdown or, with `?render=1`, as a page.
 
 Transcripts need `deepgramBridgeUrl` in `server.yaml`. Without it calls work and
-the button says there is no transcript.
+are not written down.
 
 ## Architecture
 
@@ -73,19 +75,19 @@ the button says there is no transcript.
   subscribe, data-publish, and own-metadata permissions in the one call room.
 - `src/livekit/liveSession.ts` owns join, mute, camera, and
   runtime state, and keeps the call this tab is in across page loads. The
-  button sets intent; the room controller reports runtime state.
+  contents and the Video panel set intent; the room controller reports runtime state.
 - `src/livekit/LiveRoomAudio.tsx` is the headless LiveKit controller, mounted
   beside the page in `src/App.tsx` so it outlives the project a call began in. It
   connects to the room, publishes local media, attaches remote media, and
   cleans up on disconnect.
-- `src/livekit/CallButton.tsx` is the button, and its transcript menu.
-- `src/livekit/callConnection.ts` is a page's connection to `/ws/call`: who is in
-  the call, and this person's own sound, which `callCapture.ts` takes from the
+- `src/livekit/callConnection.ts` is a page's connection to `/ws/call` during a
+  call. It sends this person's own sound, which `callCapture.ts` takes from the
   microphone.
 - `server/lib/call.mjs` holds who is in the call and writes the transcripts;
   `server/routes/call.mjs` serves them.
-- `src/livekit/CallVideo.tsx` is the video panel, and `CameraMenu.tsx` the menu
-  it shares with the button.
+- `src/shapes/FleetVideoShape.tsx` is the Video panel and
+  `src/livekit/CallPictures.tsx` what it shows. `CallVideoPanel.tsx` opens one
+  during a call, and `callVideoPlace.ts` remembers where it was.
 
 ## Configuration
 
