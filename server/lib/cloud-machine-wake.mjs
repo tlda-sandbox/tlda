@@ -1,3 +1,4 @@
+import { createAgyFollowUp, FOLLOW_UP_LIMIT_MS } from './agy-follow-up.mjs'
 import { createClaudeCloudDispatcher, newestUnreadEvent } from './claude-cloud-dispatch.mjs'
 import { agyAccountProblem, isAgyCloudSessionId, isCloudSessionId, matchesAgyLaunchRoute } from '../../shared/cloud-session-identity.mjs'
 
@@ -36,7 +37,10 @@ function agyResumeRoute(configured, launch) {
 // No daemon process exists to start one, so waking it queues a turn into that
 // session under the account's own login — the same supported call a hosted
 // Claude binding uses — rather than reporting a symptom nobody will act on.
-export function createCloudMachineWake({ machines = {}, fleetStore, queueCli, startAgy }) {
+export function createCloudMachineWake({ machines = {}, fleetStore, queueCli, startAgy, tell, setTimer }) {
+  // Without someone to tell, a wake is one attempt.
+  const follow = startAgy && tell ? createAgyFollowUp({ route, fleetStore, startAgy, tell, setTimer }) : null
+
   // Null when the agent's route is not a configured Claude cloud machine. A
   // Claude cloud route without a joined session still answers, so its wake
   // fails by name. Muse cloud workers receive notices over /nats via their
@@ -90,6 +94,7 @@ export function createCloudMachineWake({ machines = {}, fleetStore, queueCli, st
           const result = await startAgy(target.resume, claim.dispatch.id)
           dispatch = await fleetStore.finishHostedDispatch({ ...key, dispatchId: claim.dispatch.id,
             result: result.state === 'started' ? { state: 'started' } : result })
+          follow?.(agentId, eventId)
         }
       } else {
         dispatch = await createClaudeCloudDispatcher({ fleetStore, queueCli,
@@ -99,5 +104,17 @@ export function createCloudMachineWake({ machines = {}, fleetStore, queueCli, st
     return { ok: dispatch.state === (target.launch ? 'started' : 'queued'), delivered: false, channel, status: dispatch.state, reason: dispatch.reason || null, dispatch }
   }
 
-  return { route, notify }
+  // Following is in memory. After a restart, take up mail first tried recently.
+  async function resumeFollowing() {
+    if (!follow) return
+    for (const agent of await fleetStore.getAliveAgents()) {
+      if (!agent.metadata?.agy_launch?.conversationId) continue
+      const [pending] = await fleetStore.getInboxDeliveriesLimited(agent.id, 1, 1, { view: 'recent' })
+      const tried = pending && (await fleetStore.getEventById(pending.id))?.metadata?.hosted_dispatch?.[agent.id]
+      const at = Date.parse(tried?.createdAt)
+      if (Date.now() - at < FOLLOW_UP_LIMIT_MS) follow(agent.id, pending.id, at)
+    }
+  }
+
+  return { route, notify, resumeFollowing }
 }

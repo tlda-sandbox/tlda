@@ -193,6 +193,16 @@ on resume, the saved conversation ID in that same CLI session.
 A new worker's first turn only logs in. Fleet needs that turn to end before it
 can save the conversation ID, so it allows ten minutes for the workspace to
 start and log in, then wakes the worker for any work already sent.
+The first wake for a message is one attempt. While that message stays unread,
+Fleet asks for another turn after 1, 2, 4 and 8 minutes and then every 15, one
+turn for everything waiting (`server/lib/agy-follow-up.mjs`). These retries carry
+`onlyIfIdle`: the launcher must type nothing unless it sees the conversation
+idle. It answers `refused` with `conversation-busy` when it saw the conversation
+busy or blocked before any input and then detached cleanly, and `unknown` when it
+cannot show both; either is checked again later. A launcher
+without that field refuses the retry, so nothing is typed. After an hour unread,
+or at once when the refusal needs a person, the sender is told. A read stops the
+retries and says nothing about whether the provider's turn has ended.
 Fleet keeps each agent on its original launcher and project. Re-enable a
 paused route with the original sign-in and project to resume those agents.
 Changing the default only affects new launches. When converting

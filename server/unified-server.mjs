@@ -4694,7 +4694,8 @@ const requestLeanBuild = createLeanBuildRequest({
   send: (key, op, params) => sendDaemonEphemeral(key, op, params, { timeoutMs: 30000 }),
 })
 const startAgy = agyProcessStart(sendDaemonEphemeral)
-const cloudMachineWake = serverRuntimeConfig.cloudMachines ? createCloudMachineWake({ machines: serverRuntimeConfig.cloudMachines, fleetStore, queueCli: cloudCliQueue, startAgy }) : null
+const cloudMachineWake = serverRuntimeConfig.cloudMachines ? createCloudMachineWake({ machines: serverRuntimeConfig.cloudMachines, fleetStore, queueCli: cloudCliQueue, startAgy,
+  tell: (to, text, metadata) => fleetStore.chat('fleet:tlda', to, text, metadata) }) : null
 const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serverRuntimeConfig.hostedEvents, {
   environment: hostedEnvironment,
   requestLeanBuild,
@@ -14771,6 +14772,7 @@ server.listen(PORT, HOST, () => {
   app.locals.selfBaseUrl = localServerBaseUrl()
   const proto = useTls ? 'https' : 'http'
   console.log(`Unified server running on ${proto}://${HOST}:${PORT}`)
+  void cloudMachineWake?.resumeFollowing().catch(error => console.error(`[agy-follow-up] not resumed after start: ${error?.message || error}`))
   // Fill old versions even when no build occurs after boot. Each commit runs
   // on the existing search child and gives the queue a turn before the next.
   // The same per-project chain keeps live build feeds behind its backfill.
