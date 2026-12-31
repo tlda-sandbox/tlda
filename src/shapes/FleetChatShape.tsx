@@ -225,7 +225,7 @@ import { CHAT_DOC_LINK_SELECTOR, chatPlaceLink, chatRecordReference, followLink,
 import { openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchChatDocument, forgetPrefetchedChatDocument, noteSharedChatMessages, preopenSharedChatDocuments, openChatMarkdownColumn, openMarkdownChipFromTarget as openMarkdownChipFromTargetElement, openProjectPageLink, openVersionReference, paperItemViewerContent, openSourceLineChip, openSourcePlaceChip } from './fleet-chat-markdown-open'
 import { MINI_CHAT_TYPE, miniChatClassName } from './miniChatType'
 import { consumeBulletContexts, subscribeBulletContext, getBulletContexts } from '../stores/bulletContextStore'
-import { clearComposerDraft, getComposerDraft, peekClearedComposerDraft, stashClearedComposerDraft, takeClearedComposerDraft, dropClearedComposerDraft } from '../stores/composerDraftStore'
+import { chatDraftKey, clearComposerDraft, getComposerDraft, saveComposerDraft, peekClearedComposerDraft, stashClearedComposerDraft, takeClearedComposerDraft, dropClearedComposerDraft } from '../stores/composerDraftStore'
 import { getPref, subscribePref } from '../preferences'
 import { beginUiIntent, hashUiIntentState } from '../uiIntentTelemetry'
 import { DATABASE_HTTP } from '../activeConfig'
@@ -4955,13 +4955,18 @@ function FleetChatInner({
     label: string,
   ) => {
     const id = ++composerUploadId.current
+    const uploadDraftKey = chatDraftKey(shape.id, sendTargetsRef.current)
     setComposerUploads(current => [...current, { id, label }])
     try {
       const { entries, isFlat } = await source
       if (!entries.length) throw new Error('No readable files were provided')
       const links = await uploadEntriesAsChatLinks(entries, isFlat)
       const ta = inputRef.current as HTMLTextAreaElement | null
-      if (links.length && ta) insertAttachmentIntoTextarea(ta, links.join('\n'))
+      if (links.length && JSON.stringify(filterRef.current) !== filterKey) {
+        // The panel has moved on to somebody else; the picture was for this one.
+        const draft = getComposerDraft(uploadDraftKey)
+        saveComposerDraft(uploadDraftKey, `${draft}${draft ? '\n' : ''}${links.join('\n')}`)
+      } else if (links.length && ta) insertAttachmentIntoTextarea(ta, links.join('\n'))
       setComposerUploads(current => current.filter(upload => upload.id !== id))
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
@@ -4971,7 +4976,7 @@ function FleetChatInner({
       }
       setComposerUploads(current => current.filter(upload => !upload.error).map(upload => upload.id === id ? { ...upload, error: reason } : upload))
     }
-  }, [filterKey])
+  }, [filterKey, shape.id])
   const [shapeDropActive, setShapeDropActive] = useState(false)
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -5828,8 +5833,17 @@ function FleetChatInner({
   }, [chatLogEl, flushDeferredGeometry])
 
   const termHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // This panel's composer text survives any shape recreation. See composerDraftStore.
-  const composerDraftKey = `chat:${shape.id}`
+  // This panel's composer text survives any shape recreation, and stays with
+  // whom it was written to. See composerDraftStore.
+  const composerDraftKey = chatDraftKey(shape.id, sendTargets)
+  // Who the box sends to can also change within one conversation: the agent was
+  // renamed, the agents list arrived, or the send target was picked by hand.
+  const composerDraftHeldRef = useRef({ filterKey, untargeted: sendTargets.length === 0 })
+  const composerDraftFollows = composerDraftHeldRef.current.untargeted
+    || composerDraftHeldRef.current.filterKey === filterKey || renameRewriteKeyRef.current === filterKey
+  useEffect(() => { composerDraftHeldRef.current = { filterKey, untargeted: sendTargets.length === 0 } }, [filterKey, sendTargets])
+  // What was cleared can be put back in this panel, whomever it points at.
+  const composerClearedKey = `chat:${shape.id}`
   const composerVoiceTargetSnapshotRef = useRef<(() => VoiceTargetHandle) | null>(null)
   const imageFileInputRef = useRef<HTMLInputElement | null>(null)
   const termAutoPinnedRef = useRef(false)
@@ -7139,10 +7153,10 @@ function FleetChatInner({
 
   void composerDraftVersion
   const composerHasText = !!((inputRef.current as HTMLTextAreaElement | null)?.value ?? getComposerDraft(composerDraftKey))
-  const canUnclearComposer = !composerHasText && !!peekClearedComposerDraft(composerDraftKey)
+  const canUnclearComposer = !composerHasText && !!peekClearedComposerDraft(composerClearedKey)
 
   const expireClearedComposerDraft = () => {
-    dropClearedComposerDraft(composerDraftKey)
+    dropClearedComposerDraft(composerClearedKey)
   }
 
   const resizeComposerTextarea = (ta: HTMLTextAreaElement) => {
@@ -7572,7 +7586,7 @@ function FleetChatInner({
     const ta = inputRef.current as HTMLTextAreaElement | null
     if (!ta) return
     if (ta.value !== '') {
-      stashClearedComposerDraft(composerDraftKey, {
+      stashClearedComposerDraft(composerClearedKey, {
         text: ta.value,
         voiceTarget: composerVoiceTargetSnapshotRef.current?.() ?? null,
       })
@@ -7582,7 +7596,7 @@ function FleetChatInner({
       dumpVoiceTarget()
       return
     }
-    const draft = takeClearedComposerDraft(composerDraftKey)
+    const draft = takeClearedComposerDraft(composerClearedKey)
     if (!draft?.text) return
     ta.value = draft.text
     resizeComposerTextarea(ta)
@@ -9181,6 +9195,7 @@ function FleetChatInner({
                     placeholder={primaryAgentLabel ? `Message ${primaryAgentLabel}` : 'Message'}
                     isTouchDevice={_isTouchDevice}
                     draftKey={composerDraftKey}
+                draftFollows={composerDraftFollows}
                     voiceTargetSnapshotRef={composerVoiceTargetSnapshotRef}
                     claimVoiceOnMount={claimVoiceOnMount}
                     style={{
@@ -9452,6 +9467,7 @@ function FleetChatInner({
                 inputRef={inputRef}
                 isTouchDevice={_isTouchDevice}
                 draftKey={composerDraftKey}
+                draftFollows={composerDraftFollows}
                 voiceTargetSnapshotRef={composerVoiceTargetSnapshotRef}
                 claimVoiceOnMount={claimVoiceOnMount}
                 style={{

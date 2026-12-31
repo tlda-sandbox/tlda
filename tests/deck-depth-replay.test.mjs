@@ -16,7 +16,7 @@ registerHooks({ load(url, context, next) {
     'oldestBufferedEventCursor', 'requestEarlierBufferedChatHistory', 'noteRenameFilterRewrite', 'removeFleetEvent', 'removeFleetAgents',
     'replaceFleetAgents', 'replaceFleetEvents', 'setFleetEventBufferPinned', 'upsertFleetAgents',
     'upsertFleetEvent', 'upsertFleetEvents', 'upsertFleetEventsForBuffer', 'upsertLocalEventIntoBuffer',
-    'applyFilterEvents', 'patchFleetEventInStores',
+    'applyFilterEvents', 'patchFleetEventInStores', 'emptyChatOnlyState', 'chatTailWindowHandler', 'newestBufferedEventTimestamp', 'markAllHeldEventsReadForAgent',
   ].map(name => `${name} = () => {}`).join(', ')}`)
   return next(url, context)
 } })
@@ -154,7 +154,7 @@ test('an old terminal rejection is reported without blocking a later explicit ch
   assert.ok(later, 'a terminal error must not poison all later pending choices')
   assert.equal(later.operation_id, 'later-choice')
   assert.deepEqual(JSON.parse(storage.get(key)).map(row => row.operationId), ['later-choice'])
-  assert.ok(errors.some(([, message, detail]) => message === 'pending deck depth save rejected'
+  assert.ok(errors.some(([, message, detail]) => message === 'pending browser operation rejected'
     && detail.operation_id === 'rejected-choice' && detail.error.includes('only be changed by that human')))
   assert.equal(socket.sent.some(frame => frame.type === 'prefs-get-all'), false)
   socket.reply(later, { ok: true })
@@ -194,7 +194,7 @@ test('transport loss retains an unacknowledged depth choice for another connecti
   await turn()
   assert.equal(socket.sent.filter(frame => frame.type === 'prefs-set').length, 1)
   assert.deepEqual(JSON.parse(storage.get(key)).map(row => row.operationId), ['retained-human-choice'])
-  assert.equal(errors.some(([, message]) => message === 'pending deck depth save rejected'), false, 'transport loss is not a terminal server rejection')
+  assert.equal(errors.some(([, message]) => message === 'pending browser operation rejected'), false, 'transport loss is not a terminal server rejection')
 })
 
 test('an unrelated pending preference does not delay a completed human login', async t => {
@@ -239,3 +239,22 @@ for (const timing of ['during-disconnect', 'before-replacement-login-response'])
     assert.equal(replacement.sent.some(frame => frame.type === 'prefs-get-all'), true)
   })
 }
+
+test('chats written while the line was down arrive in the order they were written', async t => {
+  const chat = id => ({ operationId: id, operation: 'chat', payload: { to: 'gardener', message: id }, transmitted: false })
+  // Two whose own sends gave up, and two whose sends still wait for the line.
+  const { fleet, socket, sockets, storage } = await setup(t, { rows: [] })
+  socket.readyState = 3
+  socket.onclose({ code: 1006 })
+  storage.set(key, JSON.stringify([chat('first'), chat('second')]))
+  void fleet.sendMessage('gardener', 'third', { _tempId: 'third' })
+  void fleet.sendMessage('gardener', 'fourth', { _tempId: 'fourth' })
+  fleet.connect()
+  sockets[1].open()
+  await turn()
+  const order = [...new Set(sockets[1].sent.filter(frame => frame.type === 'chat').map(frame => frame.operation_id))]
+  assert.deepEqual(order, ['first', 'second', 'third', 'fourth'])
+  for (const frame of sockets[1].sent.filter(frame => frame.type === 'chat')) sockets[1].reply(frame, { event_id: 1 })
+  await turn()
+  assert.deepEqual(JSON.parse(storage.get(key)).filter(row => row.operation === 'chat'), [], 'an answered chat is not sent again')
+})

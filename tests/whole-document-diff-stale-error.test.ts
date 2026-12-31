@@ -28,7 +28,7 @@ import type { Editor, TLShapeId } from 'tldraw'
 
 const FAIL_ONCE = new Response('{}', { status: 500 })
 const side = (extra = {}) => ({ pages: ['f'.repeat(64)], marks: [] as unknown[], figures: [] as number[], unreadable: [] as unknown[], ...extra })
-const RECOVERED = Response.json({ current: side(), historical: side({ first: 1 }) })
+const RECOVERED = Response.json({ changes: [], current: side(), historical: side({ first: 1 }) })
 const pages = [{ shapeId: 'shape:test-page' as TLShapeId }]
 
 let projects = 0
@@ -47,9 +47,12 @@ async function setup(fetchImpl: (url: string, init?: RequestInit) => Promise<Res
   } as unknown as Editor
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://example.invalid/' })
+  const http = 'https://example.invalid', ws = 'wss://example.invalid'
+  Object.assign(dom.window, { __TLDA_CONFIG__: { name: 'test', database: { http, ws }, store: { http, ws }, licenseKey: '', pages: 'store' } })
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
+    localStorage: dom.window.localStorage,
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: fetchImpl,
   })
@@ -59,7 +62,7 @@ async function setup(fetchImpl: (url: string, init?: RequestInit) => Promise<Res
   const { createRoot } = await import('react-dom/client')
   const { useWholeDocumentDiff } = await import('../src/hooks/useWholeDocumentDiff')
 
-  let notes: string[] = []
+  let notes: { says: string; pane?: string; pages?: number[] }[] = []
   // The page keeps a comparison it has already made; each test starts without one.
   const project = `test-proj-${++projects}`
   function Harness() {
@@ -117,7 +120,7 @@ test('the document you are looking at is compared first, and moving brings anoth
     await ui.flush(8)
     assert.deepEqual(requests, ['supplement', 'combined', 'letter', 'paper'])
     assert.equal(ui.button().textContent, 'Hide diff')
-    assert.deepEqual(ui.notes(), ['Nothing printed has changed'])
+    assert.deepEqual(ui.notes(), [{ says: 'Nothing printed has changed' }])
   } finally { ui.cleanup() }
 })
 
@@ -125,17 +128,17 @@ test('one document failing, or missing from the old version, leaves the others c
   const files = ['paper-page-1.svg', 'supplement-page-1.svg', 'letter-page-1.svg']
   const ui = await setup(async url => asked(url) === 'paper' ? Response.json({ error: 'Could not compare paper with abcdef1: disk full' }, { status: 500 })
     : asked(url) === 'supplement' ? Response.json({ absent: true })
-      : Response.json({ current: side({ figures: [1] }), historical: side({ first: 2, unreadable: [{ page: 1, reason: 'invalid SVG markup' }] }) }),
+      : Response.json({ changes: [], current: side({ figures: [1] }), historical: side({ first: 2, unreadable: [{ page: 1, reason: 'invalid SVG markup' }] }) }),
   files.map((_, i) => ({ shapeId: `shape:p${i}` as TLShapeId })), () => 0, files)
   try {
     await ui.click()
     await ui.flush(8)
     assert.equal(ui.button().textContent, 'Hide diff')
     assert.deepEqual(ui.notes(), [
-      'Could not compare paper with abcdef1: disk full',
-      'This version has no supplement',
-      'A figure on page 3 is new or changed',
-      'Old page 2 couldn’t be compared: invalid SVG markup',
+      { says: 'Could not compare paper with abcdef1: disk full' },
+      { says: 'This version has no supplement' },
+      { says: 'Figures new or changed', pane: 'current', pages: [3] },
+      { says: 'Couldn’t be compared (invalid SVG markup)', pane: 'historical', pages: [2] },
     ])
   } finally { ui.cleanup() }
 })
@@ -176,7 +179,7 @@ test('Show diff marks nothing on a page other than the one compared', async () =
   const { setSvgText, clearSvgTextStore } = await import('../src/stores/svgTextStore')
   setSvgText(pages[0].shapeId, 'a different displayed publication')
   const ui = await setup(async () => Response.json({
-    current: side({ marks: [{ page: 1, x: 0.2, w: 0.1, y: 0.3, h: 0.01 }] }), historical: side({ first: 1 }),
+    changes: [{ page: 1, y: 0.3 }], current: side({ marks: [{ page: 1, x: 0.2, w: 0.1, y: 0.3, h: 0.01 }] }), historical: side({ first: 1 }),
   }))
   try {
     await ui.click()

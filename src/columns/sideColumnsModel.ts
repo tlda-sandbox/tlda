@@ -43,6 +43,8 @@ export interface ColumnSlot {
   alignCounter?: number
   returnPage?: ReturnPage
   status?: ColumnStatus
+  /** Somebody else's version, shown because the cameras are linked. */
+  mirrored?: boolean
 }
 
 export interface ColumnLane {
@@ -175,6 +177,7 @@ export function openVersionColumn(
   options: {
     returnPage?: ReturnPage
     newColumn?: boolean
+    mirrored?: boolean
     laneId?: string
     detach?: boolean
   } = {},
@@ -221,7 +224,7 @@ export function openVersionColumn(
     lanes = lanes.map(lane => lane.id === laneId ? { ...lane, activeColumnId: id } : lane)
   }
 
-  const slot: ColumnSlot = { id, mode: 'whole-version', laneId, version, returnPage: options.returnPage }
+  const slot: ColumnSlot = { id, mode: 'whole-version', laneId, version, returnPage: options.returnPage, ...(options.mirrored ? { mirrored: true } : {}) }
   state = normalize({
     ...state,
     lanes,

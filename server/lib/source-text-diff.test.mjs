@@ -81,3 +81,20 @@ test('large distant replacements complete within the budget and preserve every u
     assert.ok(changes.every(c => c.toA <= start || c.fromA >= start + line.length), `unchanged line ${i} keeps its Yjs items`)
   }
 })
+
+test('text rewritten throughout is replaced quickly within a budget, and equal lines and small edits stay exact', () => {
+  const words = (seed, n) => Array.from({ length: n }, (_, i) => `w${(i * seed) % 7919}`).join(' ')
+  const before = `KEEP the first.\n${Array.from({ length: 900 }, (_, i) => words(i + 3, 60)).join('\n')}\nKEEP the middle.\nOne word here is old.\n`
+  const after = `KEEP the first.\n${Array.from({ length: 800 }, (_, i) => words(i + 5000, 60)).join('\n')}\nKEEP the middle.\nOne word here is new.\n`
+  const began = performance.now()
+  const changes = sourceTextDiffRanges(before, after, { budget: 5_000_000 })
+  const took = performance.now() - began
+  reconstruct(before, after, changes)
+  assert.ok(took < 3000, `took ${Math.round(took)} ms`)
+  for (const line of ['KEEP the first.\n', 'KEEP the middle.\n']) {
+    const start = before.indexOf(line)
+    assert.ok(changes.every(c => c.toA <= start || c.fromA >= start + line.length))
+  }
+  const small = sourceTextDiffRanges('One word here is old.\n', 'One word here is new.\n', { budget: 5_000_000 })
+  assert.deepEqual(small, [{ fromA: 17, toA: 20, fromB: 17, toB: 20 }])
+})

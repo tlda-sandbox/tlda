@@ -28,6 +28,7 @@ import { readIdentityEpoch } from '../fleet/identity-epoch.mjs'
 import { hasSourceMapping } from '../../shared/document-formats.mjs'
 import { readProjectLink } from '../../shared/project-link.mjs'
 import { bringIntoView, openEditsColumn, openHistoryVersion, slideBack } from '../openHistoryVersion'
+import { keepVersionsWhole } from './columnHandle'
 import { isActiveColumnShape, usePageColumn } from './usePageColumn'
 import { deckAlignmentX, htmlAlignmentOffset } from '../htmlCompare'
 import type { FirstPages, PageColumnOptions } from './usePageColumn'
@@ -221,31 +222,10 @@ export function useShadowOverlay(
   const history = useMemo(() => builds && versionHistory(builds, checkoutTags), [builds, checkoutTags])
   const stops = history?.builds ?? NO_VERSIONS
 
-  // Startup cleanup: sweep orphan shadow shapes left over from previous sessions.
-  // Runs 1.5s after mount to ensure Yjs has synced and the editor is available.
   useEffect(() => {
-    const timer = setTimeout(() => {
-      const editor = editorRef.current
-      if (!editor) return
-      const shapes = editor.getCurrentPageShapes()
-      const present = new Set(shapes.map(s => s.id as string))
-      const toDelete = shapes.filter(s => {
-        const id = s.id as string
-        if (isActiveColumnShape(id)) return false
-        if (id.startsWith('shape:shadow-col-handle-')) return true
-        if (/^shape:col-\d+-shadow-/.test(id)) return true
-        const trigger = String((s.meta as { diffTrigger?: unknown })?.diffTrigger || '')
-        if (trigger.startsWith('whole-doc:')) return true
-        return !!trigger && !present.has(trigger)
-      })
-      if (toDelete.length === 0) return
-      for (const s of toDelete) {
-        if (s.isLocked) editor.updateShape({ id: s.id, type: s.type, isLocked: false })
-      }
-      editor.deleteShapes(toDelete.map(s => s.id))
-    }, 1500)
-    return () => clearTimeout(timer)
-  }, [])
+    const editor = editorRef.current
+    return editor ? keepVersionsWhole(editor, isActiveColumnShape) : undefined
+  }, [editorRef, editorMounted])
 
   const slotById = useMemo(() => new Map(side.slots.map(slot => [slot.id, slot])), [side.slots])
   const laneById = useMemo(() => new Map(side.lanes.map(lane => [lane.id, lane])), [side.lanes])
@@ -329,23 +309,22 @@ export function useShadowOverlay(
   }, [besideOpen, isDeck, editorRef, editorMounted])
 
   // Somebody else's old version, shown because the cameras are linked (useLinkedBeside.ts).
-  const [mirroredId, setMirroredId] = useState<string | null>(null)
-  const mirroredColumn = side.versionColumns.find(column => column.id === mirroredId)
+  const mirroredId = side.slots.find(slot => slot.mirrored)?.id ?? null
   const mirrorVersion = (beside: { hash: string; timestamp: number; calledAs?: string; y: number } | null) => {
-    if (mirroredColumn && mirroredColumn.version?.hash !== beside?.hash) side.closeColumn(mirroredColumn.id)
-    if (!beside) { setMirroredId(null); return }
+    // It can be told twice before this renders again.
+    const shown = side.slotsNow().find(slot => slot.mirrored)
+    if (shown && shown.version?.hash !== beside?.hash) side.closeColumn(shown.id)
+    if (!beside) return
     const { y, ...version } = beside
-    const there = side.versionColumns.find(column => column.version?.hash === beside.hash)
+    const there = side.slotsNow().find(slot => slot.version?.hash === beside.hash)
     if (there) {
-      if (there.id === mirroredId && Math.abs(there.yOffset - y) > 0.5) side.updateSlot(there.id, { manualY: y })
+      if (there.mirrored && Math.abs((there.manualY ?? 0) - y) > 0.5) side.updateSlot(there.id, { manualY: y })
       return
     }
     // The camera is theirs, so nothing is fitted here.
     if (!besideOpen) staying.current = true
-    const id = side.openVersion(version, { newColumn: true })
-    if (!id) return
-    side.updateSlot(id, { manualY: y })
-    setMirroredId(id)
+    const id = side.openVersion(version, { newColumn: true, mirrored: true })
+    if (id) side.updateSlot(id, { manualY: y })
   }
 
   useEffect(() => {

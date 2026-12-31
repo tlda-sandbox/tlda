@@ -245,9 +245,10 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
   })
 
   // Nobody new has a viewer, and a phone never does.
-  const goesThere = async which => {
+  const goesThere = async (which, ready = async () => {}) => {
     await hideLean()
     await toReferences()
+    await ready()
     const before = await view()
     await reference(which).waitFor({ state: 'visible' })
     await press(reference(which))
@@ -269,7 +270,8 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
   await step('with no viewer, a reference to a supplement goes there too', () => goesThere(REFERENCES.plain))
 
   // Somebody with a viewer beside the paper sees the section there, and the
-  // paper stays where it is.
+  // paper stays where it is. A viewer less than half on the screen can't show
+  // it, so then the paper goes there as if there were none.
   if (screen !== 'iphone') {
     await context.close()
     context = await browser.newContext(contextOptions)
@@ -287,10 +289,25 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
       const pages = shapes.filter(shape => shape.type === 'svg-page').sort((a, b) => a.props.pageIndex - b.props.pageIndex)
       return /([a-z]+)-page-(\d+)$/.exec(pages[viewer.props.page - 1]?.id || '')?.slice(1).join(' ') ?? 'something else'
     })
+    /** Slides the view across, as a reader would, until this share of the viewer is on the screen. */
+    const showViewer = async share => {
+      const seen = () => page.evaluate(() => {
+        const box = [...document.querySelectorAll('.fleet-hud-wrap .fleet-docview')].map(item => item.getBoundingClientRect()).find(({ width }) => width > 50)
+        return box && { right: box.right, width: box.width, share: (Math.min(box.right, innerWidth) - Math.max(box.left, 0)) / box.width }
+      })
+      const now = await until(seen)
+      if (!now) throw new Error('there was no viewer beside the paper')
+      if (share === 1 && now.share > 0.99) return
+      await page.evaluate(by => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + by / z, y, z }) }, now.width * share + (share === 1 ? 4 : 0) - now.right)
+      await settle()
+      const got = (await seen()).share
+      if (Math.abs(got - share) > 0.05) throw new Error(`wanted ${share} of the viewer on the screen and got ${got.toFixed(2)}`)
+    }
     const showsThere = async which => {
       if (await until(inViewer) === null) throw new Error('there was no viewer beside the paper')
       await hideLean()
       await toReferences()
+      await showViewer(1)
       const before = await view()
       const wanted = `${which.paper} ${which.at}`
       if (await inViewer() === wanted) throw new Error('the viewer was already showing that section, so a press would prove nothing')
@@ -306,6 +323,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
     ])
     await step('with a viewer, a reference to a supplement shows there too', () => showsThere(REFERENCES.plain))
     await step('with a viewer, a reference to a paper with no stated page size shows its heading', () => showsThere(REFERENCES.unsized))
+    await step('with a viewer mostly off the screen, a reference goes to its section, and Back returns', () => goesThere(REFERENCES.own, () => showViewer(0.3)))
   }
 
   // ---------------------------------------------------------------- previews
