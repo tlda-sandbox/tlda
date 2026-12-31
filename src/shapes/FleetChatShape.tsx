@@ -441,6 +441,10 @@ function addTap(el: Element | null | undefined, fn: (e: Event) => void) {
   })
 }
 
+/** What can be open over a chat and closes on Escape: a picture, an agent's
+ *  mode menu, a link's preview, an agent's card. */
+const ESCAPE_CLOSES = '.chat-lightbox, .agent-mode-picker, .annotation-viewer--hovering, .chip-hover-popover, .fleet-skill-hover-pane, .fleet-agent-task-hover-popover'
+
 // On touch devices, the shared ChatComposer suppresses the iOS keyboard while an
 // app voice backend is selected (Browser/Deepgram/Whisper). With Voice Off, the
 // keyboard stays available for ordinary typing or native dictation.
@@ -3476,6 +3480,8 @@ function FleetChatInner({
   const [claimVoiceOnMount] = useState(() => consumePendingVoiceClaim(String(shape.id)))
   const pendingFilterVoiceClaimRef = useRef(false)
   const [filterOpen, setFilterOpen] = useState(false)
+  const filterOpenRef = useRef(filterOpen)
+  filterOpenRef.current = filterOpen
   const [filterOpenByPill, setFilterOpenByPill] = useState(false)
   const { startDrag: startUnreadRailDrag, grabbing: unreadRailGrabbing } = usePillDrag()
 
@@ -6363,15 +6369,26 @@ function FleetChatInner({
 	      overlay.addEventListener('pointermove', catchModalEvent)
 	      overlay.addEventListener('pointerup', catchModalEvent)
 	      overlay.addEventListener('wheel', catchModalEvent)
+	      const closePicture = () => {
+	        window.removeEventListener('keydown', onPictureKey, true)
+	        dismissManagedSurface(window, activeRequest.kind)
+	        overlay.remove()
+	      }
+	      const onPictureKey = (event: KeyboardEvent) => {
+	        if (event.key !== 'Escape') return
+	        event.preventDefault()
+	        event.stopPropagation()
+	        closePicture()
+	      }
 	      // Closing it on a tap leaves the browser's click for that tap to fall on
 	      // whatever is behind, which can be the picture itself.
 	      overlay.addEventListener('touchend', event => event.preventDefault(), { passive: false })
 	      addTap(overlay, event => {
 	        // The browser's own click for the tap that opened the picture lands here.
 	        if (event.type === 'click' && Date.now() < redispatchedTapUntil) return
-	        dismissManagedSurface(window, activeRequest.kind)
-	        overlay.remove()
+	        closePicture()
 	      })
+	      window.addEventListener('keydown', onPictureKey, true)
 	      document.body.appendChild(overlay)
     }
     // Touch/stylus: the toggles handled above are text <div>/<span> elements
@@ -6667,6 +6684,13 @@ function FleetChatInner({
     function onEscKey(e: KeyboardEvent) {
       if (e.key !== 'Escape') return
       if (!chatActiveRef.current) return
+      // Escape closes what is open over the chat, and only that.
+      if (filterOpenRef.current || [...document.querySelectorAll(ESCAPE_CLOSES)].some(el => el.getClientRects().length)) {
+        e.preventDefault()
+        setFilterOpen(false)
+        setFilterOpenByPill(false)
+        return
+      }
       const ta = inputRef.current as HTMLTextAreaElement | null
       if (ta && ta.value !== '') return
       const targets = sendTargetsRef.current
@@ -6692,11 +6716,12 @@ function FleetChatInner({
       if (!chatActiveRef.current) return
       resetEscState()
     }
-    document.addEventListener('keydown', onEscKey, true)
+    // On the window: ahead of whatever is open, which goes on this same key.
+    window.addEventListener('keydown', onEscKey, true)
     document.addEventListener('keydown', onNonEscKey, true)
     document.addEventListener('pointerdown', onPointerDownReset, true)
     return () => {
-      document.removeEventListener('keydown', onEscKey, true)
+      window.removeEventListener('keydown', onEscKey, true)
       document.removeEventListener('keydown', onNonEscKey, true)
       document.removeEventListener('pointerdown', onPointerDownReset, true)
     }

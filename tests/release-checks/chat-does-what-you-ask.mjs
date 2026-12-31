@@ -218,6 +218,40 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     return problems
   })
 
+  // Escape in a chat interrupts its agent, but only with nothing open over the chat.
+  if (!touch) await step('Escape closes what is open over the chat, and does not interrupt the agent', async () => {
+    const problems = []
+    const message = people.passage(1)
+    await people.sendImage(message.text, { width: 640, height: 200 })
+    if (!await until(async () => await reader.position(message.mark) !== null, 15_000)) return ['the picture never arrived']
+    await sleep(1000)
+    await page.evaluate(() => {
+      const send = WebSocket.prototype.send
+      window.__checksInterrupts = 0
+      WebSocket.prototype.send = function (data) { if (/"type":"(soft-)?interrupt"/.test(data)) window.__checksInterrupts++; return send.call(this, data) }
+    })
+    const interrupts = () => page.evaluate(() => window.__checksInterrupts)
+    const things = [
+      ['a picture', page.locator('.fleet-chat-log img:visible').last(), '.chat-lightbox'],
+      ['the menu on an agent’s name', page.locator('.fleet-chat-log .agent-mode-glyph:visible').last(), '.agent-mode-picker'],
+    ]
+    for (const [what, thing, opens] of things) {
+      const before = await interrupts()
+      await thing.click()
+      const open = page.locator(opens).filter({ visible: true })
+      if (!await until(async () => await open.count(), 3000)) { problems.push(`pressing ${what} did not open it`); continue }
+      await page.keyboard.press('Escape')
+      if (!await until(async () => !await open.count(), 3000)) { problems.push(`Escape did not close ${what}`); await page.locator('.chat-lightbox:visible').click().catch(() => {}) }
+      await sleep(1000)
+      if (await interrupts() !== before) problems.push(`Escape with ${what} open interrupted the agent`)
+    }
+    // With nothing open it still does.
+    const before = await interrupts()
+    await page.keyboard.press('Escape')
+    if (!await until(async () => await interrupts() > before, 3000)) problems.push('Escape with nothing open did not interrupt the agent')
+    return problems
+  })
+
   if (screen !== 'iphone') await step('a name dropped on a chat filters that chat', async () => {
     // The agents panel is where names are dragged from.
     const before = await chat()
