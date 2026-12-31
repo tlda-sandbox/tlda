@@ -157,3 +157,55 @@ test('readShadowChangelog maps hunks in every root to global pages', async () =>
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('a change is on the page where its text is now, whatever its line and file were then', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'shadow-changelog-moved-'))
+  try {
+    await initProjectStore(join(root, 'projects'))
+    await createProject({ name: 'moved', documentRoots: [{ path: 'main.tex', format: 'svg' }] })
+    await updateProject('moved', { pages: 9 })
+    mkdirSync(outputDir('moved'), { recursive: true })
+    const repoDir = getShadowRepoDir('moved')
+    mkdirSync(join(repoDir, 'sections'), { recursive: true })
+    const git = (...args) => execFileSync('git', args, { cwd: repoDir, encoding: 'utf8' }).trim()
+    git('init', '-q'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test')
+    let text = Array.from({ length: 300 }, (_, i) => `sentence ${i}`)
+    let file = 'sections/start.tex', at = 1700000000
+    const commit = () => {
+      writeFileSync(join(repoDir, file), `${text.join('\n')}\n`)
+      git('add', '-A')
+      execFileSync('git', ['commit', '-q', '-m', 'build'], { cwd: repoDir, env: { ...process.env, GIT_AUTHOR_DATE: `${at += 60} +0000`, GIT_COMMITTER_DATE: `${at} +0000` } })
+      return git('rev-parse', 'HEAD')
+    }
+    const edit = (index, words) => { text = text.with(text.findIndex(line => line.startsWith(`sentence ${index}`)), `sentence ${index} ${words}`) }
+    commit()
+    // What looks like a header in the text is text.
+    edit(250, 'first'); text = text.toSpliced(251, 0, '++ b/other.tex', '@@ -1 +1 @@')
+    const late = commit()
+    git('mv', file, 'sections/part.tex'); file = 'sections/part.tex'; edit(10, 'as it moved')
+    const moving = commit()
+    // Everything after it goes 200 lines down.
+    text = [...text.slice(0, 100), ...Array.from({ length: 200 }, (_, i) => `new ${i}`), ...text.slice(100)]
+    const added = commit()
+    edit(120, 'changed'); edit(20, 'changed')
+    const both = commit()
+    text = text.filter(line => !line.startsWith('sentence 200'))
+    const cut = commit()
+
+    const page = line => Math.ceil(line / 60)
+    writeFileSync(join(outputDir('moved'), 'main-lookup.json'), JSON.stringify({
+      meta: { texFile: 'main.tex' },
+      // Only every tenth line has a place of its own.
+      lines: Object.fromEntries(text.map((_, i) => i + 1).filter(line => line % 10 === 0).map(line => [`part.tex:${line}`, { page: page(line) }])),
+    }))
+    const pages = Object.fromEntries((await readShadowChangelog('moved', { limit: null })).commits.map(({ hash, changedPages }) => [hash, changedPages]))
+    assert.deepEqual(pages[cut], [page(400)])
+    assert.deepEqual(pages[both], [page(20), page(320)])
+    assert.deepEqual(pages[added], [2, 3, 4, 5])
+    assert.deepEqual(pages[moving], [1])
+    assert.deepEqual(pages[late], [page(450)])
+  } finally {
+    await closeProjectStore()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
