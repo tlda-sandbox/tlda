@@ -44,6 +44,14 @@ const shown = atom<Shown | null>('ribbon rows', null)
 /** What the eraser has passed over in the stroke being made. */
 const swept = atom<Array<{ y1: number; y2: number }>>('ribbon eraser', [])
 
+/** Strokes made before the first answer came: they are marks as soon as it says which sentences they are on. */
+let early: Array<(now: Shown) => void> = []
+function whenShown(work: (now: Shown) => void) {
+  const now = shown.get()
+  if (now) work(now)
+  else early.push(work)
+}
+
 /** Whether the eraser's stroke has been over the ribbon, which counts as erasing. */
 export const isErasingRibbon = () => swept.get().length > 0
 
@@ -166,6 +174,7 @@ export async function refreshRibbon(editor: Editor, projectName: string, pages: 
     if (changing) await Promise.race([new Promise<void>(go => settled.push(go)), new Promise(go => setTimeout(go, 15_000))])
     if (ask !== asked || editor.isDisposed) return
     shown.set(layOut(answer, projectName, pages))
+    for (const work of early.splice(0)) work(shown.get()!)
   } catch (error) {
     if (ask !== asked || editor.isDisposed) return
     log.warn('ribbon', `could not work out what is approved in ${version}`, { error: (error as Error).message, tries })
@@ -179,6 +188,7 @@ export async function refreshRibbon(editor: Editor, projectName: string, pages: 
 export function setupRibbon(editor: Editor, projectName: string, pages: SvgPage[]): void {
   shown.set(null)
   swept.set([])
+  early = []
   let queued = false
   const refresh = () => {
     if (queued) return
@@ -328,8 +338,7 @@ export async function processRibbonHighlight(editor: Editor, shapeId: TLShapeId)
   const ribbon = getRibbonShape(editor)
   if (!ribbon) return
 
-  const now = shown.get()
-  if (now) {
+  whenShown(now => {
     const touched = new Set<number>(), missed = new Set<number>()
     for (const row of now.rows) {
       const covered = (row.y1 + row.y2) / 2 >= bounds.minY - (row.y2 - row.y1) / 2 && (row.y1 + row.y2) / 2 <= bounds.maxY + (row.y2 - row.y1) / 2
@@ -340,7 +349,7 @@ export async function processRibbonHighlight(editor: Editor, shapeId: TLShapeId)
       shown.set({ ...now, rows: now.rows.map(row => row.sentences.length && [...row.sentences, ...row.maybe].every(sentence => whole.has(sentence)) ? { ...row, status } : row) })
       addMark(editor, status, spansOf(now, whole), now.version)
     }
-  }
+  })
 
   if (pathD) {
     window.dispatchEvent(new CustomEvent('ribbon-suck-in', {
@@ -389,10 +398,10 @@ function setupRibbonEraser(editor: Editor): () => void {
     swept.set([{ y1: Math.min(before?.y1 ?? y1, y1), y2: Math.max(before?.y2 ?? y2, y2) }])
   }
   const finish = (keep: boolean) => {
-    const strokes = swept.get(), now = shown.get()
+    const strokes = swept.get()
     from = null
     if (!strokes.length) return
-    if (keep && now) {
+    if (keep) whenShown(now => {
       const touched = new Set<number>()
       for (const row of now.rows) if (strokes.some(({ y1, y2 }) => row.y1 < y2 && row.y2 > y1)) for (const sentence of row.sentences) touched.add(sentence)
       const lost = now.rows.map(row => row.status && [...row.sentences, ...row.maybe].some(sentence => touched.has(sentence)) ? { ...row, status: null } : row)
@@ -401,7 +410,7 @@ function setupRibbonEraser(editor: Editor): () => void {
         editor.markHistoryStoppingPoint('erase ribbon')
         addMark(editor, 'unchecked', spansOf(now, touched), now.version)
       }
-    }
+    })
     swept.set([])
   }
 
