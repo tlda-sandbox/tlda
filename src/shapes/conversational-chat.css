@@ -56,41 +56,24 @@
 
 /* --- 1. FIRST VIEWPORT: full-screen chat + bottom composer, zero project peek --- */
 
-.conv-index-stage {
+.PickerScreen--conversational > .index-top-chat {
+  width: 100%;
   height: var(--conv-vv-height, 100dvh);
   min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  box-sizing: border-box;
+  margin: 0;
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-sizing: border-box;
   background: var(--conv-bg);
   position: relative;
   flex-shrink: 0;
 }
 
-.conv-index-chat-slot {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  position: relative;
-}
-
-.PickerScreen--conversational .index-top-chat {
-  width: 100%;
-  height: 100% !important;
-  flex: 1;
-  min-height: 0;
-  margin: 0 !important;
-}
-
-.PickerScreen--conversational .index-top-chat > .standalone-chat-panel {
-  border: 0 !important;
-  box-shadow: none !important;
-  background: transparent !important;
+.PickerScreen--conversational > .index-top-chat > .standalone-chat-panel,
+.PickerScreen--conversational > .index-top-chat .fleet-chat-shape {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
 }
 
 /* Below the fold: existing TLDA project list & search live naturally here */
@@ -324,7 +307,7 @@
 
 /* An agent's work stands in the same column as what it says. */
 .fleet-chat-shape--roomy .chat-activity-inline-wrap:not(.semantic-operation-body *) {
-  width: min(700px, calc(100% - 16px));
+  width: min(700px, calc(100% - 40px));
   margin: 0 auto 20px;
 }
 
@@ -354,11 +337,37 @@
   }
 }
 
-/* Between two people it is clear who is speaking. With more, names and times stay. */
-.fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *) .chat-ts,
+/* Between two people it is clear who is speaking, so no names. The time is
+   also the handle a message is dragged by, so it stands under the message, in
+   the space between it and the next: always for a finger, and for a mouse when
+   it points at the message. With more people, both stay in the line. */
 .fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *) .chat-nick,
 .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-user .chat-nick {
   display: none !important;
+}
+
+.fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *) {
+  position: relative;
+}
+
+.fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *) > .chat-ts {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  font-size: var(--fleet-font-micro);
+  line-height: 18px;
+  color: var(--conv-text-faint);
+}
+
+.fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *).from-user > .chat-ts {
+  left: auto;
+  right: 16px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *):not(:hover) > .chat-ts {
+    opacity: 0;
+  }
 }
 
 .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) .message-body > p:first-child {
@@ -390,8 +399,10 @@
   overflow-x: auto;
 }
 
-/* The front page's Conversational layout has no use for a panel's own buttons */
-.PickerScreen--conversational .fleet-btn-group {
+/* A chat that fills the screen has nothing to maximize, and its filter is in
+   the + menu; the button comes back to close the filter it opened. */
+.PickerScreen--conversational .fleet-maximize-btn,
+.PickerScreen--conversational .fleet-chat-shape--roomy:not(:has(.fleet-filter-mode)) .fleet-btn-group {
   display: none !important;
 }
 
@@ -557,6 +568,27 @@ body.conv-chat-active #voice-hud {
   display: none;
 }
 
+/* Over the last lines, so its coming and going moves nothing. */
+.fleet-chat-shape--roomy .conv-composer-capsule .conv-to-bottom {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--conv-pill-border);
+  border-radius: 999px;
+  background: var(--conv-pill-bg);
+  color: var(--conv-text);
+  box-shadow: var(--conv-pill-shadow);
+  cursor: pointer;
+}
+
 .conv-composer-row {
   display: flex;
   align-items: flex-end;
@@ -586,6 +618,13 @@ body.conv-chat-active #voice-hud {
   display: flex;
   align-items: center;
   flex-shrink: 0;
+}
+
+/* Safari zooms the page into a smaller field when you press it. */
+@media (pointer: coarse) {
+  .fleet-chat-shape--roomy .conv-composer-capsule :is(textarea, .fleet-chat-input-underlay) {
+    font-size: max(16px, var(--fleet-font-body)) !important;
+  }
 }
 
 /* Drawn under the words, so it has to sit exactly where they do. */

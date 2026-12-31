@@ -1,11 +1,12 @@
 // tlda's front page, the list of projects, has the same chat, dictation and
 // settings as a document, so they have to pass the same steps there.
-import { createDocument } from './app-copy.mjs'
+import { createDocument, drawChats } from './app-copy.mjs'
 import * as doesWhatYouAsk from './chat-does-what-you-ask.mjs'
 import * as holdsStill from './chat-holds-still.mjs'
 import * as staysAtTheEnd from './chat-stays-at-the-end.mjs'
 import * as dictation from './dictation.mjs'
 import * as doubleTapZoom from './double-tap-zoom.mjs'
+import { READER } from './people.mjs'
 import { Reader } from './reader.mjs'
 import * as settingsStayPut from './settings-stay-put.mjs'
 
@@ -29,16 +30,21 @@ export async function prepare(options) {
 // the server and not the page.
 const skip = ['pointing a chat at someone else', 'a name dropped on a chat', 'you switch to another chat', 'another device', 'new chats start']
 
+const until = async (check, ms = 5000) => { for (const end = Date.now() + ms; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 100))) if (await check()) return true; return false }
+
 export async function run(options) {
   await doubleTapZoom.run(options)
+  await drawnEachWay(options)
   for (const check of [doesWhatYouAsk, staysAtTheEnd, holdsStill, dictation, settingsStayPut]) await check.run({ ...options, place: 'the front page', skip })
   if (options.screen === 'laptop') await scrolling(options)
   if (options.screen === 'iphone') await textFieldsKeepUnzoomedFloorOnIphone(options)
 }
 
-async function textFieldsKeepUnzoomedFloorOnIphone({ browser, browserOrigin: origin, project, screen, report, only = '' }) {
+async function textFieldsKeepUnzoomedFloorOnIphone({ browser, origin: server, browserOrigin: origin, project, screen, report, only = '' }) {
   const name = 'iPhone text fields keep an unzoomed 16px layout font size while matching chat size and preserving pinch-zoom'
   if (!name.includes(only)) return
+  // Compact scales the box down around a 16px field.
+  await drawChats(server, READER.id, 'compact')
   const reader = await Reader.open({ browser, origin, project, screen, seat: 'zoom-check', mode: 'normal', place: 'the front page' })
   const { page } = reader, outcome = { name, places: [] }
   try {
@@ -142,6 +148,7 @@ async function textFieldsKeepUnzoomedFloorOnIphone({ browser, browserOrigin: ori
   if (!outcome.ok) await report.evidence(name, reader, null)
   report.step(outcome)
   await reader.close()
+  await drawChats(server, READER.id, null)
 }
 
 async function scrolling({ browser, browserOrigin: origin, project, screen, report, only = '' }) {
@@ -167,6 +174,44 @@ async function scrolling({ browser, browserOrigin: origin, project, screen, repo
   } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
   outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
   if (!outcome.ok) await report.evidence(name, reader, await look().catch(() => null))
+  report.step(outcome)
+  await reader.close()
+}
+
+// Changing how chats are drawn, in Settings, changes nothing you were doing.
+async function drawnEachWay({ browser, browserOrigin: origin, project, screen, people, report, only = '' }) {
+  const name = 'switching between Compact and Roomy keeps your place and a half-written message'
+  if (!name.includes(only)) return
+  const reader = await Reader.open({ browser, origin, project, screen, seat: 'each-way', mode: 'normal', place: 'the front page' })
+  const { page, touch } = reader, outcome = { name, places: [] }
+  const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
+  try {
+    const problems = []
+    const field = page.locator('.fleet-chat-shape:visible textarea').last()
+    const draft = `${people.passage(1).text} half a thou`
+    await field.fill(draft)
+    await reader.scroll(-900); await reader.settle()
+    const place = (await page.evaluate(() => window.__painted.visibleMarks()))[0].mark
+    const messageShows = () => page.evaluate(mark => {
+      const log = window.__painted.panel().getBoundingClientRect()
+      const message = [...document.querySelectorAll('.fleet-chat-log .chat-line')].find(item => item.textContent.includes(mark))?.getBoundingClientRect()
+      return !!message && message.bottom > log.top + 60 && message.top < log.bottom
+    }, place)
+    const roomy = () => page.locator('.fleet-chat-shape--roomy:visible').count()
+    const segment = look => page.locator('[aria-label="Chats"] button', { hasText: look })
+    await press(page.locator('.phone-toc-btn').first()); await until(async () => await page.locator('.doc-panel-open').count())
+    if (!await segment('Roomy').isVisible().catch(() => false)) await press(page.getByText('Appearance', { exact: true }).first())
+    for (const look of ['Roomy', 'Compact', 'Roomy']) {
+      await press(segment(look))
+      if (!await until(async () => !!await roomy() === (look === 'Roomy'), 3000)) { problems.push(`pressing ${look} did not change the chat`); break }
+      await sleep(1000)
+      if (await field.inputValue() !== draft) problems.push(`in ${look} the message box holds “${(await field.inputValue()).slice(0, 60)}”`)
+      if (!await messageShows()) problems.push(`in ${look} the message you were reading went off the screen`)
+    }
+    outcome.places.push({ where: 'on the front page', problems, ok: !problems.length })
+  } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
+  outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
+  if (!outcome.ok) await report.evidence(name, reader, null)
   report.step(outcome)
   await reader.close()
 }

@@ -9163,6 +9163,19 @@ function FleetChatInner({
           />
           {roomy ? (
             <div className={`conv-composer-capsule${convDictating ? ' is-dictating' : ''}`}>
+              {!atBottom && (
+                <button
+                  type="button"
+                  className="fleet-go-bottom conv-to-bottom"
+                  title="Go to bottom"
+                  aria-label="Go to bottom"
+                  onClick={() => activateComposerRailAction('bottom', null)}
+                >
+                  <svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M6 1 L6 10 M2.5 6.5 L6 10 L9.5 6.5" />
+                  </svg>
+                </button>
+              )}
               {convDictating && (
                 <ConversationalDictationBar
                   levels={convDictLevels}
@@ -9211,9 +9224,9 @@ function FleetChatInner({
                           <span className="conv-popover-item-title">{terminalComposerControls.length > 1 ? `${control.label} terminal` : 'Terminal'}</span>
                         </button>
                       ))}
-                      {!atBottom && (
-                        <button type="button" role="menuitem" className="conv-popover-item" onClick={() => composerMenuAction('bottom')}>
-                          <span className="conv-popover-item-title">Go to bottom</span>
+                      {surface === 'index' && (
+                        <button type="button" role="menuitem" className="conv-popover-item" onClick={() => { setConvAddMenuOpen(false); setFilterOpen(true) }}>
+                          <span className="conv-popover-item-title">Edit filter</span>
                         </button>
                       )}
                       {(composerHasText || canUnclearComposer) && (

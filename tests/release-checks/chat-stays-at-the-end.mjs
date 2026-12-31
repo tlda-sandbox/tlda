@@ -23,7 +23,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
   const reader = await Reader.open({ browser, origin, project, screen, seat: 'one', mode, place })
   const { page, touch } = reader
   const field = page.locator('.fleet-chat-shape:visible textarea').last()
-  const target = page.locator('.fleet-chat-send-hint:visible').first()
+  const target = page.locator('.fleet-chat-send-hint:visible, .conv-send-btn:visible').first()
   const arrow = page.locator('.fleet-go-bottom:visible')
   const lastMark = () => page.evaluate(() => window.__painted.visibleMarks().at(-1)?.mark)
   const pointAt = agent => page.evaluate(agent => {

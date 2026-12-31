@@ -221,6 +221,8 @@ type StandaloneChatProps = {
   surface?: ChatSurface
   homeMessage?: string
   initialMaximized?: boolean
+  /** The page already gives this chat the whole screen. */
+  fillsScreen?: boolean
   maximize?: PanelMaximizeControl
   senderDragCanvas?: FleetChatDragCanvas
   /** What this page does differently with a link in the chat. */
@@ -270,9 +272,10 @@ function describeTarget(target: EventTarget | null): string | undefined {
   return (label || `${target.tagName.toLowerCase()}${typeof target.className === 'string' && target.className ? '.' + target.className.trim().split(/\s+/)[0] : ''}`).slice(0, 60)
 }
 
-export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized' | 'projects' | 'browseSidebarOpen' | 'onToggleBrowseSidebar' | 'onJumpToProjects' | 'onExitTrial' | 'onSelectConversationalAgent'>) {
+export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized' | 'fillsScreen' | 'projects' | 'browseSidebarOpen' | 'onToggleBrowseSidebar' | 'onJumpToProjects' | 'onExitTrial' | 'onSelectConversationalAgent'>) {
   const initialMaximize = Boolean(props.initialMaximized ?? (props.homeMessage && isPhoneScreen()))
-  const [maximized, setMaximized] = useState(initialMaximize)
+  const [wantsMaximized, setMaximized] = useState(initialMaximize)
+  const maximized = wantsMaximized && !props.fillsScreen
   const autoMaximizedForRef = useRef<string | undefined>(initialMaximize ? props.homeMessage : undefined)
   useEffect(() => {
     if (!props.homeMessage || autoMaximizedForRef.current === props.homeMessage) return
