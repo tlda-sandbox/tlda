@@ -20,7 +20,7 @@ import { NOTEBOOK_STYLES } from './styles.mjs'
 import { trimSvg } from './trim-svg.mjs'
 
 const CONTROLS = 'a, button, input, select, textarea, summary, label, audio, video, iframe, canvas, [role="button"], [role="tab"], '
-  + '[contenteditable="true"], .nb-ui, .cm-editor, .html-widget, .observablehq, .code-annotation-anchor, .nb-note, .pagedtable-wrapper'
+  + '[contenteditable="true"], dt, .nb-ui, .cm-editor, .html-widget, .observablehq, .code-annotation-anchor, .nb-note, .pagedtable-wrapper'
 
 const VIM_KEY = 'tlda-classroom-notebook-vim'
 const HIDDEN_KEY = 'tlda-notebook-show-hidden'
@@ -289,7 +289,10 @@ export async function mountNotebook({
   const labelFor = scope => scope === 'notebook' ? null : `cell-${crypto.randomUUID()}`
   function openAt(start, caret = 0) {
     const block = doc.all().find(other => pieces.has(other) && other.start >= start)
-    if (block) open(pieces.get(block), caret)
+    if (!block) return
+    const piece = pieces.get(block)
+    open(piece, caret)
+    piece.element.scrollIntoView({ block: 'nearest' })
   }
   const cellActions = {
     stop() {
@@ -344,6 +347,16 @@ export async function mountNotebook({
     },
   }
 
+  function lightLine(cell, note, lit) {
+    cell.code.querySelectorAll('[data-code-note]').forEach(row => row.classList.toggle('nb-noted', lit && row.dataset.codeNote === note))
+  }
+  // Quarto's own annotations: its list stays, and points at the redrawn code.
+  body.addEventListener('click', event => {
+    const term = event.target.closest?.('dt[data-target-annotation]')
+    const piece = term && [...pieces.values()].find(({ cell, element: node }) => cell && (node.contains(term) || node.nextElementSibling?.contains(term)))
+    if (piece) lightLine(piece.cell, term.dataset.targetAnnotation, !piece.cell.code.querySelector(`.nb-noted[data-code-note="${term.dataset.targetAnnotation}"]`))
+  })
+
   /** Number the notes under a chunk so each one can light up its line. */
   function connectNotes() {
     for (const piece of pieces.values()) {
@@ -360,7 +373,7 @@ export async function mountNotebook({
         mark.addEventListener('click', () => {
           const lit = mark.getAttribute('aria-pressed') !== 'true'
           list.querySelectorAll('.nb-note').forEach(other => other.setAttribute('aria-pressed', String(lit && other === mark)))
-          piece.cell.code.querySelectorAll('[data-code-note]').forEach(row => row.classList.toggle('nb-noted', lit && row.dataset.codeNote === own))
+          lightLine(piece.cell, own, lit)
         })
         item.prepend(mark)
       }
@@ -392,6 +405,14 @@ export async function mountNotebook({
   }
   for (const node of unmatched) if (!node.querySelector('script')) node.remove()
   settle(doc.blocks, body)
+  // Quarto prints `#<1> …` lines as they are typed; here they are a chunk's notes.
+  for (const [block, piece] of [...pieces]) {
+    if (block.kind !== 'paragraph' || piece.hidden || !block.raw.split('\n').every(line => /^\s*#\s*<\d+>\s+\S/.test(line))) continue
+    const node = renderer.draw(block)
+    piece.element.replaceWith(node)
+    drawn.set(block.raw, node)
+    register(block, node)
+  }
 
   // ---- Bar tools.
   function vimButton() {
@@ -448,7 +469,7 @@ export async function mountNotebook({
   if (download.items.childNodes.length) tools.append(download.root)
   tools.append(more.root)
   const submit = adapter.getSubmitLink?.()
-  if (submit?.href) tools.append(element('a', { href: submit.href, className: 'nb-button nb-text-button' }, submit.label || 'Submission & hand-in'))
+  if (submit?.href) tools.append(element('a', { href: submit.href, className: 'nb-button nb-text-button nb-hand-in' }, submit.label || 'Submission & hand-in'))
   syncHidden()
 
   const answers = [...containers].filter(([, entry]) => entry.answer)
@@ -467,6 +488,15 @@ export async function mountNotebook({
     const title = body.querySelector('#title-block-header')
     if (title) title.after(bar)
     else body.prepend(bar)
+  }
+
+  for (const [label, saved] of Object.entries(draft.metadata?.savedOutputs || {})) {
+    const piece = [...pieces.values()].find(({ cell, block }) => cell && block.label === label && !cell.hasOutput)
+    if (!piece) continue
+    const output = saved.outputImage ? element('div', { className: 'nb-result nb-result-plot' }, element('img', { src: saved.outputImage, alt: `Saved output of ${label}` }))
+      : saved.outputHtml ? element('div', { innerHTML: saved.outputHtml })
+        : saved.outputText ? scrollWindow(element('pre', { className: 'nb-text' }, saved.outputText)) : null
+    if (output) piece.cell.publish([output, ...(saved.provenance ? [element('div', { className: 'nb-output-note' }, saved.provenance)] : [])])
   }
 
   // ---- Running.
@@ -893,7 +923,7 @@ export async function mountNotebook({
   document.addEventListener('pointerdown', event => {
     if (!editorModule) void editor()
     selecting = !getSelection().isCollapsed && !event.target.closest?.('.cm-editor')
-    press = { x: event.clientX, y: event.clientY }
+    press = { x: event.clientX, y: event.clientY, at: event.timeStamp, touch: event.pointerType !== 'mouse' }
   }, true)
   if ('requestIdleCallback' in window) requestIdleCallback(() => { if (coarse) void editor() })
   document.addEventListener('pointerover', () => { if (!editorModule) void editor() }, { once: true })
@@ -906,6 +936,8 @@ export async function mountNotebook({
     if (target.closest(CONTROLS)) return
     if (selecting || !getSelection().isCollapsed) return
     if (press && event.detail && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return
+    // A held finger is asking for a selection, whether or not it got one.
+    if (press?.touch && event.detail && event.timeStamp - press.at > 400) return
     library.close()
     let node = target
     while (node && node !== body && !pieceOf.has(node)) node = node.parentElement
@@ -1048,13 +1080,13 @@ export async function mountNotebook({
 
   library.setIdle(true)
 
-  // ---- Bring back this reader's own work.
+  // ---- Bring back this reader's own work, pictures first so none is drawn missing.
+  await library.refresh()
   if (draft.document !== published) {
     const old = doc.blocks
     if (doc.set(draft.document, { undoable: false })) reconcile(old, doc.blocks, body)
   }
   refresh()
-  await library.refresh()
   const poll = Number(adapter.capabilities?.pollIntervalMs) || 0
   if (poll) {
     window.addEventListener('focus', library.refresh)

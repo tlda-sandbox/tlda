@@ -9,7 +9,7 @@ import { resolveConfig } from './shared/config.mjs'
 import { resolveLocalImage } from './shared/local-image.mjs'
 // @ts-ignore — vanilla JS module
 import { buildSwSource } from './src/tailscale/buildSwSource.mjs'
-// @ts-ignore — vanilla JS module
+// @ts-expect-error — vanilla JS module
 import { buildNotebook } from './packages/tlda-notebook/build.mjs'
 
 const tlsDir = join(homedir(), '.config/tlda')

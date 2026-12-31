@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+// Reads and edits the extension's own example in a real browser, rendered by
+// plain `quarto render`. Needs Quarto, R with knitr, and Playwright.
+//   node packages/tlda-notebook/test/notebook.browser.mjs [--with-r]
+// --with-r also runs a chunk, which downloads webR.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { extname, join, normalize, resolve } from 'node:path'
+import { buildNotebook } from '../build.mjs'
+
+const { chromium } = createRequire(import.meta.url)('playwright')
+const extension = resolve(import.meta.dirname, '../../../extensions/tlda-notebook')
+const work = mkdtempSync(join(tmpdir(), 'tlda-notebook-'))
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.csv': 'text/csv' }
+let browser, server
+const step = async (name, run) => { await run(); console.log(`ok  ${name}`) }
+
+try {
+  await buildNotebook()
+  for (const name of ['_extensions', '_quarto.yml', 'example.qmd', 'data.csv']) cpSync(join(extension, name), join(work, name), { recursive: true })
+  const source = readFileSync(join(work, 'example.qmd'), 'utf8')
+  execFileSync('quarto', ['render', 'example.qmd'], { cwd: work, stdio: 'pipe' })
+  server = createServer((request, response) => {
+    try {
+      const file = join(work, normalize(decodeURIComponent(new URL(request.url, 'http://x').pathname)))
+      const bytes = readFileSync(file)
+      response.writeHead(200, { 'content-type': types[extname(file)] || 'application/octet-stream' }).end(bytes)
+    } catch { response.writeHead(404).end() }
+  })
+  await new Promise(done => server.listen(0, '127.0.0.1', done))
+  browser = await chromium.launch(process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY, bypass: '127.0.0.1' } } : {})
+  const context = await browser.newContext({ viewport: { width: 1200, height: 900 } })
+  const page = await context.newPage()
+  page.setDefaultTimeout(5000)
+  const faults = []
+  page.on('pageerror', error => faults.push(error.message))
+  const load = async () => {
+    await page.goto(`http://127.0.0.1:${server.address().port}/example.html`)
+    await page.waitForFunction(() => document.documentElement.dataset.tldaNotebook === 'ready')
+    await page.waitForTimeout(300)
+  }
+  const text = () => page.evaluate(() => window.tldaNotebook.currentText())
+  const open = () => page.evaluate(() => window.tldaNotebook.active && { text: window.tldaNotebook.active.editor.text, caret: window.tldaNotebook.active.editor.caret })
+  const top = locator => locator.evaluate(node => node.getBoundingClientRect().top)
+  await load()
+  const prose = page.locator('main p', { hasText: 'Click any piece' })
+  const after = page.locator('main p', { hasText: 'measures spread' })
+  const locked = page.locator('main p', { hasText: 'This paragraph is locked' })
+  const cell = page.locator('.nb-cell')
+
+  await step('opening the page changes nothing', async () => assert.equal(await text(), source))
+  await step('dragging selects and opens nothing; a click then only clears it', async () => {
+    const box = await prose.boundingBox()
+    await page.mouse.move(box.x + 5, box.y + 10); await page.mouse.down(); await page.mouse.move(box.x + 200, box.y + 10, { steps: 4 }); await page.mouse.up()
+    assert.ok(await page.evaluate(() => getSelection().toString().length) > 5)
+    assert.equal(await open(), null)
+    await page.mouse.click(box.x + 60, box.y + 10)
+    assert.equal(await open(), null)
+  })
+  await step('a click opens that piece alone, where it stands, with the caret where it landed', async () => {
+    const [here, below] = [await top(after), await top(cell)]
+    const at = await after.evaluate(node => { const range = document.createRange(); range.setStart(node.firstChild, 'measures '.length + 1); range.setEnd(node.firstChild, 'measures '.length + 2); const box = range.getBoundingClientRect(); return { x: box.left, y: box.top + 8 } })
+    await page.mouse.click(at.x, at.y)
+    await page.waitForFunction(() => window.tldaNotebook.active)
+    const state = await open()
+    assert.equal(state.text, 'measures spread around it.')
+    assert.ok(Math.abs(state.caret - 'measures '.length) <= 2, String(state.caret))
+    assert.ok(Math.abs(await top(page.locator('.nb-editing')) - here) < 1.5)
+    assert.ok(Math.abs(await top(cell) - below) < 1.5)
+    assert.equal(await page.locator('.math.display .katex').count(), 1)
+  })
+  await step('an edit is drawn again and touches only its own line; undo brings Quarto\'s own back', async () => {
+    await page.keyboard.press('End'); await page.keyboard.type(' So does $s$.'); await page.keyboard.press('Escape')
+    assert.equal(await text(), source.replace('measures spread around it.', 'measures spread around it. So does $s$.'))
+    assert.equal(await page.locator('main p', { hasText: 'So does' }).locator('.katex').count(), 1)
+    await page.keyboard.press('Control+z')
+    assert.equal(await text(), source)
+  })
+  await step('a locked piece does not open', async () => { await locked.click(); assert.equal(await open(), null) })
+  await step('a code note lights its line', async () => {
+    await page.locator('.nb-notes .nb-note').nth(1).click()
+    assert.deepEqual(await cell.locator('.nb-noted').evaluateAll(rows => rows.map(row => row.dataset.codeNote)), ['2'])
+  })
+  await step('controls show only on the chunk pointed at', async () => {
+    await page.mouse.move(2, 2)
+    assert.equal(await cell.locator('.nb-cell-bar').evaluate(node => getComputedStyle(node).opacity), '0')
+    await cell.hover()
+    assert.equal(await cell.locator('.nb-cell-bar').evaluate(node => getComputedStyle(node).opacity), '1')
+  })
+  await step('split, merge, delete and undo keep the code and its output', async () => {
+    const output = await cell.locator('.nb-output').innerText()
+    assert.match(output, /value/)
+    await cell.locator('.nb-line').nth(1).click(); await page.keyboard.press('Home')
+    await cell.getByLabel('Split at the cursor').click()
+    assert.equal(await cell.count(), 2)
+    await page.keyboard.press('Escape'); await cell.nth(1).hover(); await cell.nth(1).getByLabel('Merge with the chunk above').click(); await page.keyboard.press('Escape')
+    assert.equal(await text(), source)
+    await cell.hover(); await cell.getByLabel('Delete chunk').click()
+    assert.equal(await cell.count(), 0)
+    await page.locator('.nb-notice').getByRole('button', { name: 'Undo' }).click()
+    assert.equal(await text(), source)
+    assert.equal(await cell.locator('.nb-output').innerText(), output)
+  })
+  await step('a picture goes in at the caret and its corner sets its width', async () => {
+    await page.locator('main li', { hasText: 'Download' }).click(); await page.keyboard.press('Control+End')
+    await page.getByLabel('Insert', { exact: true }).click()
+    await page.locator('.nb-insert input[type=file]').last().setInputFiles({ name: 'p.png', mimeType: 'image/png', buffer: await page.screenshot({ clip: { x: 0, y: 0, width: 400, height: 120 } }) })
+    await page.locator('.nb-tile').hover(); await page.getByLabel('Insert Photo 1').click(); await page.keyboard.press('Escape')
+    const grip = page.locator('.nb-grip'); await page.locator('.nb-image').hover()
+    const box = await grip.boundingBox()
+    await page.mouse.move(box.x + 8, box.y + 8); await page.mouse.down(); await page.mouse.move(box.x - 150, box.y, { steps: 5 }); await page.mouse.up()
+    assert.match(await text(), /!\[Photo 1\]\(photos\/[\w-]+\.png\)\{width=\d+%\}/)
+  })
+  await step('work is still there after a reload', async () => {
+    const saved = await text(); await page.waitForTimeout(500); await load()
+    assert.equal(await text(), saved)
+    assert.ok(await page.locator('.nb-image img').evaluate(image => image.naturalWidth) > 0)
+  })
+  if (process.argv.includes('--with-r')) await step('R runs, and its output is there next time without running', async () => {
+    await cell.hover(); await cell.getByLabel('Run', { exact: true }).click()
+    await page.waitForFunction(() => document.querySelector('.nb-result-table'), null, { timeout: 45000 })
+    await page.waitForTimeout(400); await load(); await page.waitForTimeout(400)
+    assert.equal(await cell.locator('.nb-result-table').count(), 1)
+    assert.equal(await page.evaluate(() => window.tldaNotebook.engine.stats().sessionInitCount), 0)
+  })
+  assert.deepEqual(faults, [])
+} finally {
+  await browser?.close()
+  server?.close()
+  rmSync(work, { recursive: true, force: true })
+}

@@ -242,6 +242,10 @@ export function validateSafeSvgMarkup(svgText) {
  * Strictly clipped lossless vector crop (and optional 90-degree rotation) of an
  * SVG document. Delegates to `shared/svg-markup.mjs` so off-selection and
  * hidden elements are pruned and wrapped in a `<clipPath>` (zero leakage).
+ *
+ * @param {string} svgText
+ * @param {{ rect: { x: number, y: number, w: number, h: number }, rotate?: number }} crop
+ * @returns {string}
  */
 export function cropSvgMarkup(svgText, { rect, rotate = 0 }) {
   const checked = validateSafeSvgMarkup(svgText)

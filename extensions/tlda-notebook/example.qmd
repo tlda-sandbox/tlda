@@ -1,17 +1,28 @@
 ---
-title: "Standalone Research Notebook"
-format:
-  tlda-notebook-html: default
+title: "A notebook"
+format: tlda-notebook-html
 ---
 
-This is an ordinary Quarto document with prose, inline math $\bar{x} = \frac{1}{n}\sum_{i=1}^n x_i$, display math
+Click any piece of this page to change it. The sample mean is $\bar{x} = \frac{1}{n}\sum_{i=1}^n x_i$, and the sample variance
+$$
+\hat{\sigma}^2 = \frac{1}{n - 1} \sum_{i=1}^n (x_i - \bar{x})^2
+$$
+measures spread around it.
 
-$$\hat{\sigma}^2 = \frac{1}{n - 1} \sum_{i=1}^n (x_i - \bar{x})^2,$$
-
-and normal executable `{r}` chunks — no homework callouts or server backend required.
+## Two groups
 
 ```{r}
 #| label: summary
-df <- read.csv("data.csv")
-aggregate(value ~ group, data = df, FUN = mean)
+df <- read.csv("data.csv") #<1>
+aggregate(value ~ group, data = df, FUN = mean) #<2>
 ```
+
+#<1> The data travel with the page.
+#<2> One mean for each group.
+
+- Edits save in this browser.
+- Download the notebook to keep them.
+
+::: {.locked}
+This paragraph is locked. A homework is a notebook where everything but the answers is.
+:::

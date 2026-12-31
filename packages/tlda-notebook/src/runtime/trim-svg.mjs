@@ -12,6 +12,12 @@ export function trimSvg(markup, { pad = 4 } = {}) {
   document.body.append(holder)
   try {
     const page = svg.viewBox.baseVal
+    // Older saved plots carry a white sheet the size of the page.
+    for (const sheet of svg.querySelectorAll('rect')) {
+      const box = sheet.getBBox()
+      const fill = getComputedStyle(sheet).fill
+      if (box.width >= page.width * .99 && box.height >= page.height * .99 && /^(?:none|transparent|rgb\(255, 255, 255\)|rgba\(.*, 0\))$/.test(fill)) sheet.remove()
+    }
     const drawn = svg.getBBox()
     if (!page?.width || !drawn.width || !drawn.height) return markup
     const x = Math.max(page.x, drawn.x - pad)

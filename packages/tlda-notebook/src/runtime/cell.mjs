@@ -160,6 +160,12 @@ export function createCell({ block, existing = null, locked, actions }) {
       if (above) above.hidden = !needsAbove
       replaceOutput(nodes, from)
     },
+    /** Output made elsewhere and shipped with the page, for code no browser runs. */
+    publish(nodes) {
+      settle()
+      publishedNodes = nodes
+      replaceOutput(nodes, current.code)
+    },
     restoreOutput() {
       replaceOutput(publishedNodes, block.code)
       actions.restored?.(api)

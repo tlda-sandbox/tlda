@@ -29,6 +29,7 @@ export const NOTEBOOK_STYLES = `
 @media (hover: hover) { .nb-button:not(:disabled):hover { opacity: 1; background: var(--nb-wash); } }
 .nb-icon, .nb-icon svg { display: block; }
 .nb-text-button { padding: 0 8px; white-space: nowrap; color: inherit; }
+.nb-hand-in { opacity: .85; border: 1px solid var(--nb-line); border-radius: 999px; padding: 0 12px; margin-left: .4rem; }
 .nb-danger { color: var(--nb-red); opacity: .9; }
 @media (pointer: coarse) { .nb-button { min-width: 36px; height: 36px; } .nb-icon svg { width: 18px; height: 18px; } }
 
@@ -72,6 +73,7 @@ table.nb-piece::before { content: none; }
 .nb-tex-error { color: var(--nb-red); font-family: ui-monospace, monospace; font-size: .88em; }
 .nb-image-preview { display: block; max-width: min(16rem, 75vw); max-height: 11rem; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / 18%); }
 .nb-inline-r, .nb-reference { opacity: .7; }
+.nb-page .katex-display { max-width: 100%; overflow: auto hidden; }
 .nb-run { margin-bottom: 1rem; }
 .nb-run > p, .nb-run > .nb-editing { margin-top: 0 !important; margin-bottom: 0 !important; }
 .nb-group > :last-child, .nb-group > p:last-child { margin-bottom: 0; }
@@ -117,7 +119,7 @@ button.nb-note { margin: 0 .45em 0 0; cursor: pointer; vertical-align: middle; }
 .nb-output { padding-top: .6rem; }
 .nb-output:empty { display: none; }
 .nb-output > :last-child { margin-bottom: 0; }
-.nb-stale > .nb-output { opacity: .5; }
+.nb-stale > .nb-output :is(img, pre, table, .nb-output-note) { opacity: .5; }
 .nb-output-note { padding-top: .5rem; color: var(--nb-muted); }
 [data-queued] > .nb-cell-bar [aria-label="Waiting to run"] { opacity: .22; }
 [data-running] > .nb-code { border-top-color: var(--nb-accent); }
