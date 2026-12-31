@@ -1,5 +1,9 @@
-const DAY = { month: 'long', day: 'numeric' }
-const day = (at, now = new Date()) => new Intl.DateTimeFormat('en-US', new Date(at).getFullYear() === now.getFullYear() ? DAY : { ...DAY, year: 'numeric' }).format(new Date(at))
+import { getDisplayTimeZone } from '../../shared/display-time.mjs'
+
+const day = at => {
+  const year = date => date.toLocaleDateString('en-US', { year: 'numeric', timeZone: getDisplayTimeZone() })
+  return new Date(at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', ...(year(new Date(at)) !== year(new Date()) && { year: 'numeric' }), timeZone: getDisplayTimeZone() })
+}
 const short = text => text.length > 90 ? `${text.slice(0, 88).replace(/\s+\S*$/, '')}…` : text
 
 /** For an agent: whether each version has the words asked about. It says nothing of who wrote or approved them. */
