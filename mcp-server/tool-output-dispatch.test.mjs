@@ -88,12 +88,12 @@ const context = vm.createContext({
   requestTexOutline, _tldaFetch: async () => ({ markdown: '# Example {#h1 .locked}\n' }), TLDA_SERVER: 'http://example.test', TLDA_TOKEN: null,
   CallToolRequestSchema: {}, server: { setRequestHandler: (_, handler) => { dispatch = handler } },
   noteClientRequest() {}, educationGate: async () => null, TOOLS_NEEDING_BUILD: new Set(),
-  documentReader: reader, handleFleetTool, pendingViewsFor, activeAgentId: () => 'fleet:reader',
+  getDocumentReader: async () => reader, handleFleetTool, pendingViewsFor, activeAgentId: () => 'fleet:reader',
   // rehearse/attend behaviour is covered in lib/deck-rehearsal.test.mjs; here only dispatch parity.
-  deckRehearsal: {
+  getDeckRehearsal: async () => ({
     rehearse: async args => ({ content: [{ type: 'text', text: `rehearse ${args.action}` }, { type: 'image', data: 'cG5n', mimeType: 'image/png' }] }),
     attend: async args => ({ content: [{ type: 'text', text: `attend ${args.action}` }] }),
-  }, getActiveEnvName: () => 'output-test',
+  }), getActiveEnvName: () => 'output-test',
   listAnnotations: async () => ({ annotations: [] }), collectDrawnShapes: async () => [],
   // Only the 'deck' project is a slide deck, as on a real server; a screenshot
   // of a deck is refused (the canvas cannot draw slides), so 'paper' is not one.

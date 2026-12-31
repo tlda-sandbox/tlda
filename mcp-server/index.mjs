@@ -91,10 +91,8 @@ import { leanBuildTool, validateLeanBuild } from '../shared/lean-build.mjs'
 import { uploadBufferToServer, uploadFileToServer } from '../shared/chat-file-processing.mjs'
 import { sha256Buffer } from '../shared/inbox-reference-materialization.mjs'
 import { pendingViewsFor, startViewPreparation } from './lib/view-result.mjs'
-import { createDocumentReader } from './lib/document-reader.mjs'
 import { ATTEND_TOOL, LIBRARY_CAPTURE_TOOL, READING_CAPTURE_TOOL, REHEARSE_TOOL, SOURCE_TOOL, TEX_OUTLINE_TOOL, VIEW_TOOL } from './lib/document-tools.mjs'
 import { requestTexOutline } from '../cli/lib/tex-outline.mjs'
-import { createDeckRehearsal } from './lib/deck-rehearsal.mjs'
 import { withOutputOption, withToolOutput } from './lib/tool-output.mjs'
 import { daemonLifecycleSocketPath } from '../shared/daemon-socket-path.mjs'
 import { callLocalDaemonRpc } from '../shared/local-daemon-rpc.mjs'
@@ -2389,15 +2387,27 @@ const TOOLS_NEEDING_BUILD = new Set([
 
 // Handle tool calls
 
-const documentReader = createDocumentReader({ serverFetch, serverUrl: TLDA_SERVER,
-  configDir: CONFIG_DIR, environment: getActiveEnvName, projectRoot: INVOKED_PROJECT_ROOT,
-  correlateMetadataRequests: true });
-const { resolveDeckForRead } = documentReader;
-// rehearse/attend: stateful podium walk and audience playback over the same
-// deck captures; state and the folded document live in ./lib/deck-rehearsal.mjs.
-const deckRehearsal = createDeckRehearsal({ reader: documentReader, serverFetch,
-  configDir: CONFIG_DIR, environment: getActiveEnvName, publicUrl: getServerUrl,
-  caller: () => ({ id: activeAgentId() || process.env.FLEET_ID || null, name: process.env.FLEET_NAME || null }) });
+// Keep rendering libraries off the messaging path. Concurrent first calls
+// must share a reader and the same stateful rehearsal.
+let readerPromise;
+function getDocumentReader() {
+  return readerPromise ??= import('./lib/document-reader.mjs').then(({ createDocumentReader }) =>
+    createDocumentReader({ serverFetch, serverUrl: TLDA_SERVER,
+      configDir: CONFIG_DIR, environment: getActiveEnvName, projectRoot: INVOKED_PROJECT_ROOT,
+      correlateMetadataRequests: true }));
+}
+
+async function resolveDeckForRead(...args) {
+  return (await getDocumentReader()).resolveDeckForRead(...args);
+}
+
+let rehearsalPromise;
+function getDeckRehearsal() {
+  return rehearsalPromise ??= Promise.all([import('./lib/deck-rehearsal.mjs'), getDocumentReader()])
+    .then(([{ createDeckRehearsal }, reader]) => createDeckRehearsal({ reader, serverFetch,
+      configDir: CONFIG_DIR, environment: getActiveEnvName, publicUrl: getServerUrl,
+      caller: () => ({ id: activeAgentId() || process.env.FLEET_ID || null, name: process.env.FLEET_NAME || null }) }));
+}
 
 server.setRequestHandler(CallToolRequestSchema, (request) => {
   // Proof the harness is running turns, which is what queued-mail announcement
@@ -2438,7 +2448,7 @@ const handleToolWithOutput = withToolOutput(async (request) => {
   }
 
 
-  if (name === 'ref') return documentReader.readSource(args);
+  if (name === 'ref') return (await getDocumentReader()).readSource(args);
   if (name === 'lean_build') {
     try {
       validateLeanBuild(args, { allowLookup: true })
@@ -3389,11 +3399,11 @@ const handleToolWithOutput = withToolOutput(async (request) => {
   }
 
   if (name === 'view' && args?.path !== undefined) {
-    return documentReader.runLocalPreview(args);
+    return (await getDocumentReader()).runLocalPreview(args);
   }
 
   if (name === 'view' && args?.outline === true) {
-    return documentReader.runDeckOutline(args);
+    return (await getDocumentReader()).runDeckOutline(args);
   }
 
   if (name === 'view' && args?.overview === true) {
@@ -3520,8 +3530,8 @@ const handleToolWithOutput = withToolOutput(async (request) => {
   // paths return bytes and provenance from the completed capture itself;
   // completion never resolves the current document a second time.
 
-  if (name === 'rehearse') return deckRehearsal.rehearse(args);
-  if (name === 'attend') return deckRehearsal.attend(args);
+  if (name === 'rehearse') return (await getDeckRehearsal()).rehearse(args);
+  if (name === 'attend') return (await getDeckRehearsal()).attend(args);
 
   if (name === 'view') {
     if (!args?.project) return { content: [{ type: 'text', text: 'view: `project` is required.' }], isError: true };
@@ -3534,7 +3544,7 @@ const handleToolWithOutput = withToolOutput(async (request) => {
       receipt: mailbox => operationMailboxStartedResult(mailbox, {
         extra: `selection: ${JSON.stringify(args)}\nThe capture is running. Wait for the completion notice, then call inbox() to read the frames for this request.`,
       }),
-      prepare: () => documentReader.runView({ ...args, agentId: callerAgentId }),
+      prepare: async () => (await getDocumentReader()).runView({ ...args, agentId: callerAgentId }),
       upload: (bytes, filename) => uploadBufferToServer(bytes, filename, getFleetServerUrl()),
       deliver: deliverOperationMailboxCompletion,
     });
