@@ -28,6 +28,7 @@ for (const key of ['window', 'document', 'navigator'] as const) {
 
 const Y = await import('yjs')
 const { ReconnectManager } = await import('@tldraw/sync-core') as unknown as { ReconnectManager: unknown }
+const { withDelivered } = await import('../src/shapes/source-room-client')
 const { createSourceRoomDaemon } = await import('../server/lib/source-room-daemon.mjs')
 
 const settle = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -43,7 +44,7 @@ function between(start: string, end: string) {
 }
 const js = (code: string) => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 const encoding = js(between('function uint8ToBase64', 'function getFleetStyleVars'))
-const handlers = js(between('  const showSourceRoomDisconnected =', '  const queueSecondaryWrite ='))
+const handlers = js(between('  const showSourceRoomDisconnected =', '  const runEditorUndoRedo ='))
 const connection = js(between('        const ydoc = new Y.Doc()', '        const sourceRevision = await initialSync'))
 
 function fixture() {
@@ -154,7 +155,7 @@ function fixture() {
       window: dom.window, document: dom.window.document,
       setStatus: (value: string) => statuses.push(value), setStatusText: (value: string) => statuses.push(value),
       setSourceConnectionNotice: (value: string) => statuses.push(value),
-      setHeldConflictFile: () => {}, setServerConflictFiles: () => {}, setCheckedRevision: () => {}, normalizeFile: (f: string) => f,
+      setHeldConflictFile: () => {}, setServerConflictFiles: () => {}, setCheckedRevision: () => {}, withDelivered, buildQueuedRef: { current: false }, normalizeFile: (f: string) => f,
       loadedSourceRevisionRef: { current: null }, savedTextRef: { current: '' },
       sourceRoomApplyingRemoteRef: { current: false }, sourceRoomRemoteUpdateRef: { current: false },
       sourceRoomDisconnectReasonRef: { current: '' },

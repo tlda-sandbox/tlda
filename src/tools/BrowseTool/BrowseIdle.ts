@@ -33,7 +33,6 @@ import {
 } from 'tldraw'
 import { exitFleetLayoutMode, fleetLayoutActiveRef } from '../../overlays/fleet-layout-mode'
 import { getOnSourceClick } from '../../stores'
-import { getHumanId } from '../../fleet/fleet-data.mjs'
 import { probe } from '../../perf-probe'
 import { clientPointToPage } from '../../wm/viewport-coordinates'
 import { canBrowseSelectFleetShape, isFleetShape } from './fleetSelectionPolicy'
@@ -218,6 +217,10 @@ export class BrowseIdle extends StateNode {
       // Uses a JS ref (not the CSS class) to avoid circular dependency.
       if (fleetLayoutActiveRef.current && target.closest('.fleet-hud-wrap .tl-canvas')) return
 
+      // The toolbar's delete, duplicate, actions and styles act on the selection,
+      // so pressing them has to leave it there.
+      if (target.closest('.tlui-main-toolbar__extras, .tlui-popover__content, [data-testid="mobile-styles.button"]')) return
+
       // If clicking on a tldraw selection/resize handle, don't interfere
       if (target.closest('.tl-corner-handle, .tl-resize-handle, .tl-selection__fg')) return
 
@@ -330,40 +333,6 @@ export class BrowseIdle extends StateNode {
     this._selectedFleetIds.clear()
   }
 
-  private _cycleRibbonAtPoint(): boolean {
-    const point = this.editor.inputs.getCurrentPagePoint()
-    const userId = getHumanId()
-    if (!userId) return false
-
-    // Find the smallest (most specific) understanding-line segment at this point.
-    // Skip bg shapes (startLine=0, endLine=999999) — only segments cycle.
-    let best: { shape: any; area: number } | null = null
-    for (const s of this.editor.getCurrentPageShapes()) {
-      if ((s.type as string) !== 'understanding-line') continue
-      const p = s.props as Record<string, unknown>
-      if (p.userId !== userId) continue
-      if ((p.startLine as number) === 0 && (p.endLine as number) >= 999999) continue
-      const bounds = this.editor.getShapePageBounds(s.id)
-      if (!bounds) continue
-      if (point.y < bounds.minY || point.y > bounds.maxY) continue
-      if (point.x < bounds.minX - 5 || point.x > bounds.maxX + 5) continue
-      const area = bounds.width * bounds.height
-      if (!best || area < best.area) {
-        best = { shape: s, area }
-      }
-    }
-
-    if (!best) return false
-    const props = best.shape.props as Record<string, unknown>
-    const cycle = ['approved', 'presentation', 'uncertain', 'rejected', 'unchecked']
-    const idx = cycle.indexOf((props.status as string) || 'unchecked')
-    this.editor.store.update(best.shape.id, (s: any) => ({
-      ...s,
-      props: { ...s.props, status: cycle[(idx + 1) % cycle.length] },
-    }))
-    return true
-  }
-
   override onPointerMove() {
     updateHoveredShapeId(this.editor)
   }
@@ -427,10 +396,6 @@ export class BrowseIdle extends StateNode {
             if (hitIsFleet) {
               this.editor.selectNone()
               return
-            }
-            // Understanding-line shapes: click cycles status (owner only)
-            if ((hitShape.type as string) === 'understanding-line') {
-              if (this._cycleRibbonAtPoint()) return
             }
             // Locked non-fleet shapes (document pages, etc.) in the HUD overlay:
             // treat as empty canvas so drag-box select works over document backgrounds.

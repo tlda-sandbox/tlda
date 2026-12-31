@@ -2606,6 +2606,19 @@ export function createGitProjectSync({
     }
   }
 
+  /**
+   * The room's last save, when it was sent on top of `pin` and has not been
+   * accepted yet. A guarded write the server refused also leaves its revision
+   * at `localRef`, and is never carried into anybody else's save.
+   */
+  async function pendingRoomSave(pin) {
+    const last = await rev(localRef)
+    if (!last || !pin || last === pin || !await isAncestor(pin, last)) return null
+    if (last === lastSubmittedRevision) return last
+    const message = (await git(['log', '-1', '--format=%B', last])).stdout
+    return parseGuardedSourcePinTrailer(message).present ? null : last
+  }
+
   async function submitRoomFiles({ files = [], deletedFiles = [], expectedRevision = undefined, hasExpectedRevision = false, canMaterialize = null, onMaterialized = null, materialize: materializeRoom = true, acceptedOnly = false, restoredProse = null, revisionActor = { unknown: 'browser-actor-unwired' } } = {}) {
     if (acceptedOnly && (!hasExpectedRevision || !/^[0-9a-f]{40}$/i.test(expectedRevision || ''))) {
       throw new Error('an accepted-only submission requires a fixed accepted revision')
@@ -2784,7 +2797,10 @@ export function createGitProjectSync({
     // An ordinary snapshot publishes only its approved paths over the fixed
     // accepted head. Other durable room drafts remain preservation history,
     // never implicit resolutions or part of this proposal's source tree.
-    if (!materialize) seed = pin
+    // A save of another file that is still building is neither: this revision
+    // descends from it, so without its text this one would undo it.
+    const pending = !materialize && !acceptedOnly ? await pendingRoomSave(pin) : null
+    if (!materialize) seed = pending || pin
     // Adopting bytes that are already accepted is a local choice, not a
     // publication or a merge of other drafts. Keep every non-requested HEAD
     // entry and index entry as it was; the baseline parent retains the replaced
@@ -2954,7 +2970,7 @@ export function createGitProjectSync({
       //
       // The baseline stays reachable through the branch commit, as before, never through a ref of
       // its own.
-      const acceptedHead = hasExpectedRevision && pin !== null ? pin : await rev(fetchedRef)
+      const acceptedHead = pending || (hasExpectedRevision && pin !== null ? pin : await rev(fetchedRef))
       const { commit: buildTreeCommit, base: buildTreeBase, tree: buildInputs } = adoptingAccepted ? { commit: null, base: null } : await overlayOnBuildTree(
         acceptedHead,
         files,
@@ -3293,21 +3309,27 @@ export function createGitProjectSync({
       return buildSyntheticClosureBase(sourceForBase, allowed)
     }
     if (local) {
-      const localMsg = (await git(['log', '-1', '--format=%B', local])).stdout
-      const localBuild = parseBuildTreeTrailer(localMsg)
-      if (localBuild && await isClosureBuildTree(localBuild)) {
-        try {
-          const common = (await git(['merge-base', localBuild, inputs])).stdout.trim()
-          if (common) return { ok: true, base: common, isStrictAdvance: await isAncestor(local, fetched) }
-        } catch {
-          /* no common closure build-tree ancestor yet; fall through to revision ancestry */
-        }
-      }
       let commonRev = null
       try {
         commonRev = (await git(['merge-base', local, fetched])).stdout.trim()
       } catch {
         /* local and fetched share no revision ancestry */
+      }
+      const localMsg = (await git(['log', '-1', '--format=%B', local])).stdout
+      const localBuild = parseBuildTreeTrailer(localMsg)
+      if (localBuild && await isClosureBuildTree(localBuild)) {
+        try {
+          const common = (await git(['merge-base', localBuild, inputs])).stdout.trim()
+          // Saves sent while an earlier one is still building get build trees
+          // that are siblings of its tree, so the trees' own ancestor can be
+          // older than the last revision both sides hold. Merged from there,
+          // edits both already hold are reported as a conflict.
+          const held = commonRev && parseBuildTreeTrailer((await git(['log', '-1', '--format=%B', commonRev])).stdout)
+          const newer = common && held && held !== common && await isClosureBuildTree(held) && await isAncestor(common, held)
+          if (common) return { ok: true, base: newer ? held : common, isStrictAdvance: await isAncestor(local, fetched) }
+        } catch {
+          /* no common closure build-tree ancestor yet; fall through to revision ancestry */
+        }
       }
       if (commonRev) {
         const commonMsg = (await git(['log', '-1', '--format=%B', commonRev])).stdout

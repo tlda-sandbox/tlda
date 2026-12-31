@@ -11,6 +11,7 @@ import { openPeople } from './people.mjs'
 import { whereWords } from './marks-stay-on-text.mjs'
 import { changer } from './reading-holds-still.mjs'
 import { SCREENS } from './reader.mjs'
+import { wholeOrNoneSteps } from './whole-or-none.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 10_000) => {
@@ -50,19 +51,22 @@ export async function prepare({ copy, appDir, dir }) {
     const [old] = await until(async () => { const all = await versions(name); return all.length && all }, 60_000)
     await changer(copy, name, { ...first })(second)
     if (!await until(async () => (await versions(name))[0] !== old, 60_000)) throw new Error(`the second draft of ${title} never became a version`)
-    return old.slice(0, 7)
+    return [old, (await versions(name))[0]].map(hash => hash.slice(0, 7))
   }
-  const hash = await twoDrafts(PROJECT, 'A paper with a history', { [FILE]: paper('First') }, { [FILE]: paper('Second') })
-  const figuredHash = await twoDrafts(FIGURED, 'A paper with a figure', THEN, NOW)
+  const [hash, newest] = await twoDrafts(PROJECT, 'A paper with a history', { [FILE]: paper('First') }, { [FILE]: paper('Second') })
+  const [figuredHash] = await twoDrafts(FIGURED, 'A paper with a figure', THEN, NOW)
   // Somebody proposes a wording for a sentence on the last page.
   const proposed = await fetch(`${copy.origin}/api/projects/${PROJECT}/passage-options`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ file: FILE, before: `\\section{Soil}\\label{sec:soil}\nSecond draft. ${TEXT.trim()}`, after: `\\section{Soil}\\label{sec:soil}\nSecond draft. The \\textbf{north} bed dried out first, so I moved the hose.`, why: 'Shorter.', author: 'fleet:gardener', author_name: 'gardener', edited: false }),
   })
   if (!proposed.ok) throw new Error(`the edit for the Edits column was refused: ${(await proposed.text()).slice(0, 200)}`)
+  const { slot_id: slot } = await proposed.json()
   const people = await openPeople({ origin: copy.origin, appDir, dir })
   await people.helperSays(`The first draft is [the first draft](/?project=${PROJECT}&history=${hash}&page=2), or ${PROJECT}@${hash}.`)
-  return { project: PROJECT, hash, figuredHash, people, close: () => people.close() }
+  // As `compare` puts it: a sentence halfway through a section, and one after it.
+  await people.helperSays(`**\`${FILE}\`, line 5.** Says why. · [Open in Edits](/?project=${PROJECT}&edits=${slot})\n\n**Option, not in the paper** (**added**)\n\n> Second draft. **It was a dry week.**`)
+  return { project: PROJECT, hash, newest, figuredHash, people, close: () => people.close() }
 }
 
 // Runs in the page: the old pages, the handle and the paper, on screen.
@@ -112,7 +116,7 @@ function comparisonMarks() {
   })
 }
 
-export async function run({ browser, browserOrigin: origin, project, hash, figuredHash, screen, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, project, hash, newest, figuredHash, screen, report, only = '' }) {
   const { context: contextOptions, engine } = SCREENS[screen]
   const touch = engine === 'webkit'
   const { width, height } = contextOptions.viewport
@@ -122,7 +126,13 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
   page.setDefaultTimeout(20_000)
   const pageErrors = []
   page.on('pageerror', error => pageErrors.push(String(error?.message || error).slice(0, 300)))
-  const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
+  const pressOn = async locator => { if (touch) await locator.tap(); else await locator.click() }
+  const press = async locator => {
+    // A newcomer is told how to set up their workspace, over the tabs on a small screen.
+    const notice = locator.page().locator('.fleet-hud-diagnostic button').first()
+    if (await notice.isVisible()) await pressOn(notice)
+    await pressOn(locator)
+  }
   const look = () => page.evaluate(whereIs)
   const open = async (place = '') => {
     await page.goto(`${origin}/?project=${project}&name=reader${place}`)
@@ -432,11 +442,25 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
     // The place stays where it is while the paper is saved and built.
     await page.evaluate(() => {
       window.__tops = new Set()
-      const watch = () => { const row = document.querySelector('.edits-col__slot--open')?.closest('.edits-col__place'); if (row) window.__tops.add(Math.round(parseFloat(row.style.top))); requestAnimationFrame(watch) }
+      window.__lefts = {}
+      const watch = () => {
+        const row = document.querySelector('.edits-col__slot--open')?.closest('.edits-col__place')
+        if (row) window.__tops.add(Math.round(parseFloat(row.style.top)))
+        const header = row?.querySelector('.edits-col__header')
+        for (const [what, part] of [['name', '.edits-col__label'], ['reason', '.edits-col__why']]) {
+          const box = header?.querySelector(part)
+          if (box) { const at = box.offsetLeft - header.offsetLeft; if (!(window.__lefts[what] ??= []).includes(at)) window.__lefts[what].push(at) }
+        }
+        requestAnimationFrame(watch)
+      }
       watch()
     })
     await reach('Use this')
-    if (!await until(async () => await inPaper() && /In the paper now/.test(await page.locator('.edits-col').innerText()), 60_000)) return [...problems, 'Use this didn’t put the edit in the paper']
+    // Every place each thing on the edit's own line has been, from before the press to after the build.
+    if (!await until(async () => await inPaper() && await button('Put back').count(), 60_000)) return [...problems, 'Use this didn’t put the edit in the paper']
+    if (await place.locator('button').getByText('Approve', { exact: true }).count()) problems.push('Approve was offered for text nobody had approved')
+    const lefts = await page.evaluate(() => window.__lefts)
+    for (const [what, seen] of Object.entries(lefts)) if (Math.max(...seen) - Math.min(...seen) > 1) problems.push(`the ${what} moved sideways while the edit was used: ${seen.join(', ')}`)
     await reach('Put back')
     if (!await until(async () => !await inPaper(), 60_000)) problems.push('Put back didn’t take it out again')
     await sleep(3000)
@@ -460,6 +484,31 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
       return editor.getCurrentPageShapes().some(({ meta, y }) => meta?.diffTrigger && y > view.y && y < view.maxY)
     })
     if (!await until(seen)) problems.push('pressing it didn’t bring a change into view')
+    return problems
+  })
+  await step('a change sent in chat can be read where it would go, in a card that stays its size', async () => {
+    await open(screen === 'iphone' ? '' : '&fleetLayout=both-margins')
+    const text = page.locator('.compare-card__scroll').first()
+    await text.waitFor({ timeout: 60_000 })
+    // On a phone the chat is wider than the clear part of the screen.
+    if (screen !== 'iphone') await bringIn(text)
+    const now = () => text.evaluate(scroll => {
+      const quote = scroll.parentElement, change = scroll.querySelector('.compare-card__change')
+      return {
+        off: Math.round(change.getBoundingClientRect().top - quote.getBoundingClientRect().top), height: quote.getBoundingClientRect().height,
+        alone: change.getBoundingClientRect().height, above: scroll.scrollTop, below: scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop, chat: scroll.closest('.fleet-chat-log').scrollTop,
+      }
+    })
+    const problems = [], first = await now()
+    if (first.off < 0 || first.off > 14) problems.push(`it opened ${first.off} px from the change`)
+    if (first.height > first.alone + 40) problems.push(`the card grew to ${first.height} px for a change of ${first.alone}`)
+    if (first.below < 40) problems.push('there is nothing to read after the change')
+    if (screen !== 'laptop') return problems
+    await text.hover()
+    await page.mouse.wheel(0, 30)
+    if (!await until(async () => (await now()).above > first.above)) problems.push('it doesn’t scroll')
+    const then = await now()
+    if (then.chat !== first.chat || then.height !== first.height) problems.push('scrolling in it moved the chat, or its size')
     return problems
   })
   await step('with cameras linked, the other person sees the old version you open, and nobody else does', async () => {
@@ -576,6 +625,39 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
       return problems
     })
   }
+  if (!touch) await step('pointing at the history slider shows what each version changed, and a press on that goes to it', async () => {
+    await open(`&history=${hash}`)
+    const problems = await beside()
+    if (problems.length) return problems
+    const shown = () => page.evaluate(() => {
+      const map = document.querySelector('.history-map'), field = map?.querySelector('.history-map__dots svg')?.getBoundingClientRect()
+      const dots = map ? [...map.querySelectorAll('.history-map__dots path')].flatMap(path => (path.getAttribute('d') ?? '').split('M').slice(1).map(dot => dot.split(/[ h]/).map(Number))) : []
+      return { map: !!map, dots: dots.map(([x, y]) => ({ x: field.x + x, y: field.y + y })) }
+    })
+    if ((await shown()).map) problems.push('it shows before the slider is pointed at')
+    const track = await page.locator('.shadow-track').boundingBox(), handle = () => page.locator('.shadow-track-dot.selected').boundingBox()
+    // On the way to a button beside it.
+    await page.mouse.move(track.x + 20, track.y - 60); await page.mouse.move(track.x + 40, track.y + track.height / 2); await page.mouse.move(track.x + 40, track.y + 60); await sleep(600)
+    if ((await shown()).map) problems.push('it shows when the pointer only crosses the slider')
+    await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2)
+    const now = await until(async () => { const now = await shown(); return now.dots.length && now })
+    // The second draft changed all four pages, and what was used from Edits after it, one at a time.
+    const second = (now?.dots ?? []).filter(({ x }, _, all) => all.filter(dot => Math.abs(dot.x - x) < 0.2).length === 4)
+    if (second.length !== 4) return [...problems, `it doesn’t show the four pages the second draft changed, one above another: ${JSON.stringify(now?.dots ?? [])}`]
+    const third = second.sort((a, b) => a.y - b.y)[2]
+    await page.mouse.move(third.x, third.y, { steps: 8 }); await page.mouse.down(); await page.mouse.up()
+    if (!await until(async () => { const { version, page } = await look(); return version === newest && page === 3 })) problems.push('pressing the change on page 3 didn’t go to that version there')
+    const put = await handle()
+    await page.mouse.move(track.x, 80)
+    if (await until(async () => !(await shown()).map, 3000) === false) problems.push('it stayed when the pointer had left')
+    const kept = await handle()
+    if (Math.abs(kept.x - put.x) > 1) problems.push(`the handle moved ${Math.round(kept.x - put.x)} px after it was let go of`)
+    return problems
+  })
+  const canvas = where => where.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+  const enter = async (where, place = '', paper = project) => { await where.goto(`${origin}/?project=${paper}&name=reader${place}`); await canvas(where) }
+  enter.reload = async where => { await where.reload(); await canvas(where) }
+  await wholeOrNoneSteps({ step, origin, page, press, enter, hash, newest, project, other: FIGURED, contextOptions })
   await step('the address of a version that isn’t there says so', async () => {
     await page.goto(`${origin}/?project=${project}&name=reader&history=0000000`)
     return await until(() => page.evaluate(() => /has no version “0000000”/.test(document.body.innerText)), 60_000) ? [] : ['nothing was said']

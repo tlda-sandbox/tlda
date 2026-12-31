@@ -96,7 +96,7 @@ async function waitForSymptom(rpcs) {
 
 // `withReader` stands in for a running MCP: something pulling and acknowledging
 // the recipient's ordinary notifications. `notified` collects what it is given.
-async function withFleet({ daemonReply, recipientShell = null, withReader = false, subscriptionQuery = 'to:me', notificationPolicy = 'immediate', extraSubscriptions = [] }, fn) {
+async function withFleet({ daemonReply, recipientShell = null, withReader = false, subscriptionQuery = 'to:me', notificationPolicy = 'immediate', extraSubscriptions = [], onCall = false }, fn) {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-notification-symptom-'))
   const configDir = join(dir, 'config')
   mkdirSync(configDir, { recursive: true })
@@ -123,7 +123,8 @@ async function withFleet({ daemonReply, recipientShell = null, withReader = fals
     last_seen: recipientShell ? new Date(Date.now() - recipientShell.agedMs).toISOString() : now,
     ...(recipientShell ? { metadata: { shell: true } } : {}),
   })
-  await store.upsertAgent({ id: 'fleet:target', friendly_name: 'target', labels: ['target'], registered_at: now, last_seen: now })
+  await store.upsertAgent({ id: 'fleet:target', friendly_name: 'target', labels: onCall ? ['target', 'on-call'] : ['target'], registered_at: now, last_seen: now })
+  if (onCall) await store.ensureSubscription({ owner: 'fleet:sender', query: 'to:me', notificationPolicy: 'immediate' })
   await store.ensureSubscription({ owner: 'fleet:recipient', query: subscriptionQuery, notificationPolicy })
   await store.ensureSubscription({ owner: 'fleet:target', query: 'to:me', notificationPolicy: 'immediate' })
   for (const subscription of extraSubscriptions) await store.ensureSubscription({ owner: 'fleet:recipient', ...subscription })
@@ -193,7 +194,7 @@ async function withFleet({ daemonReply, recipientShell = null, withReader = fals
       while (!notified.some(n => n.body.text.includes('prime'))) await sleep(25)
       rpcs.length = 0
     }
-    await fn(senderWs, rpcs, { port, held, notified })
+    await fn(senderWs, rpcs, { port, held, notified, daemon })
   } finally {
     reader?.stop()
     await nc?.close().catch(() => {})
@@ -290,6 +291,37 @@ test('an agent nobody is reading for is reported as no-channel', NEED_NATS, asyn
     // The whole point of the message: no remedy, no text to deliver.
     assert.equal(hit.params.notify_text, undefined, 'a symptom report must not carry a notification to deliver')
     assert.equal(hit.params.action, undefined, 'a symptom report must not carry a remedy')
+  })
+})
+
+test('one failed-start notice reaches sender and on-call, with the original mail still waiting', NEED_NATS, async () => {
+  await withFleet({ onCall: true }, async (ws, rpcs, { daemon }) => {
+    const sent = await sendChat(ws, 2, 'notice-trigger')
+    const deadline = Date.now() + 20_000
+    const forRecipient = r => r.op === 'notification-symptom' && r.params.agent_id === 'fleet:recipient'
+    while (!rpcs.some(forRecipient) && Date.now() < deadline) await sleep(25)
+    const { params } = rpcs.find(forRecipient)
+    assert.equal(params.sender, 'fleet:sender')
+    const report = {
+      type: 'channel-unreachable', agent_id: params.agent_id, symptom: 'exited-before-login',
+      sender: params.sender, consecutive: 3, observed_at: params.observed_at, pane_tail: 'program exited',
+    }
+    await daemon.socket.send(report)
+    const inbox = async agent => (await request(ws, agent, 'my-task', { agent })).messages
+    let sender = await inbox('fleet:sender')
+    while (!sender.length && Date.now() < deadline) {
+      await sleep(100)
+      sender = await inbox('fleet:sender')
+    }
+    assert.equal(sender.length, 1)
+    assert.match(sender[0].text, /recipient.*exited before login 3 times.*program exited/s)
+    assert.deepEqual((await inbox('fleet:target')).filter(m => m.text.includes('exited before login')).map(m => m.id), [sender[0].id])
+    assert.deepEqual((await inbox('fleet:recipient')).map(m => m.id), sent.event_ids)
+    await request(ws, 'logged-in', 'login', { agent_id: params.agent_id, daemon_key: 'mini:testing' })
+    const reset = r => r.op === 'server-activity' && r.params.login && r.params.agent_id === params.agent_id
+    const loginDeadline = Date.now() + 10_000
+    while (!rpcs.some(reset) && Date.now() < loginDeadline) await sleep(25)
+    assert.ok(rpcs.some(reset), JSON.stringify(rpcs.map(r => [r.op, r.params.agent_id, r.params.login])))
   })
 })
 

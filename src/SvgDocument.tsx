@@ -131,7 +131,7 @@ import { PDF_HEIGHT } from './layoutConstants'
 import { SYNCTEX_VIEWBOX_OFFSET } from './synctexAnchor'
 import { openSource } from './sourceEditorJump'
 import { showSourceJumpNotice } from './texsync'
-import { goToPaperReference, updateReferenceDocviews } from './docviewReference'
+import { goToPaperReference, referenceViewerOnScreen, updateReferenceDocviews } from './docviewReference'
 import { isFleetHudHidden } from './wm/fleet-hud-state'
 import { setupSvgEditor, syncDocumentShapes, anchorIdToLabel, type ReloadResult } from './editorSetup'
 import * as sourceMap from './sourceMap'
@@ -660,8 +660,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     shadowTimeBounds, shadowActiveVersion, shadowLoading, shadowComing, shadowVisible,
     shadowColumnX, shadowLayoutError, shadowChangelog,
     diffActiveVersion, diffLoading, diffColumnX, diffYOffset, diffColumnId, diffColumnActive,
-    shadowSourceRevisions, shadowSourceRevisionsError,
-    shadowHistory, shadowHistoryError, shadowTagsError, shadowStops, shadowTaggedOnly, setShadowTaggedOnly,
+    shadowHistory, shadowHistoryError, shadowTagsError, shadowStops,
     hideShadowOverlay, handleShadowScrubVersion, realignShadow,
     lanes, columns, versionColumns, selectedVersionColumnId,
     hasLean, leanVisible, editsOpen, editsActive,
@@ -729,6 +728,14 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
       window.clearInterval(heartbeat)
     }
   }, [document, editorMounted])
+
+  const pageOnScreen = useCallback(() => {
+    const y = editorRef.current?.getViewportPageBounds().center.y
+    if (y === undefined) return null
+    // Between two pages, it is the one before.
+    const next = document.pages.findIndex(({ bounds }) => bounds.y > y)
+    return (next < 0 ? document.pages.length : next) || null
+  }, [document.pages])
 
   // Divider diff: draw on the gap between columns to trigger word-level diff
   useDividerDiff(editorRef, projectName, diffColumnActive ? diffActiveVersion?.hash ?? null : null, document.pages, diffColumnX, diffYOffset, editorMounted, diffColumnId)
@@ -1371,8 +1378,6 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           onSelectColumn={selectVersionColumn}
           history={shadowHistory}
           stops={shadowStops}
-          taggedOnly={shadowTaggedOnly}
-          onTaggedOnly={setShadowTaggedOnly}
           activeVersion={shadowActiveVersion ?? null}
           loading={shadowLoading || shadowComing}
           layoutError={shadowLayoutError}
@@ -1389,10 +1394,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           wholeDocumentDiffNotes={wholeDocumentDiffNotes}
           onGoToPage={goToDiffPage}
           wholeDocumentDiffProgress={wholeDocumentDiffProgress}
-          changelog={shadowChangelog.commits.length > 0 ? shadowChangelog : undefined}
-          sourceRevisions={shadowSourceRevisions}
-          sourceRevisionsError={shadowSourceRevisionsError}
-          onSelectSourceRevision={handleShadowScrubVersion}
+          changelog={shadowChangelog}
+          pageOnScreen={pageOnScreen}
         />
       )}
       <ReaderPills
@@ -1690,7 +1693,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
               title: dvTitle,
             })
             // With no viewer on screen to show it, go there.
-            if (docviews === 0 || isFleetHudHidden()) goToPaperReference(editor, document.pages[page - 1].shapeId, yTop)
+            if (docviews === 0 || isFleetHudHidden() || !referenceViewerOnScreen()) goToPaperReference(editor, document.pages[page - 1].shapeId, yTop)
             trace(via, { page, label: labelForRegion, docviews })
             return true
           })

@@ -1684,7 +1684,7 @@ test('a relative path in its original message previews before filing and retains
   assert.equal(h.calls.filter(c => c.method === 'DELETE').length, 0, 'the currently displayed preview remains readable')
 })
 
-test('a shared Markdown upload or a link to another project\'s Markdown writes its transient part on arrival and opens nothing', async () => {
+test('a shared Markdown upload or a link to another project\'s Markdown writes nothing on arrival and opens nothing', async () => {
   const h = transientHarness({
     html: '<div class="chat-line" data-msg-id="31"><span class="md-file-card" data-url="/api/file?path=%2Fuploads%2F1795-notes.md" data-path="notes.md">notes.md</span>'
       + '<a class="chat-link" data-doc-url="/docs/notes/week-1.html" href="/docs/notes/app/week-1.html">week 1</a></div>',
@@ -1693,10 +1693,7 @@ test('a shared Markdown upload or a link to another project\'s Markdown writes i
   h.api.noteSharedChatMessages([{ _dbId: 31, from: 'fleet:writer' }], ['reader'])
   h.api.preopenSharedChatDocuments(h.dom.window.document.querySelector('main'))
   await settled(); await settled()
-  assert.deepEqual(h.calls.map(call => [call.method, call.url, call.body]), [
-    ['POST', '/api/projects/course/parts/transient', { sourceUrl: '/api/file?path=%2Fuploads%2F1795-notes.md' }],
-    ['POST', '/api/projects/course/parts/transient', { sourceProject: 'notes', sourcePath: 'week-1.md' }],
-  ], 'a share writes only the transient part: nothing is committed')
+  assert.deepEqual(h.calls, [], 'reading a message writes to no project')
   assert.equal(h.markdownPanels.length, 0, 'no column opens by itself')
 })
 
@@ -1721,10 +1718,7 @@ test('50 live shares render nothing on the canvas: no shape, column, card or ifr
     await settled()
   }
   await settled(); await settled()
-  const writes = h.calls.filter(call => call.url === '/api/projects/course/parts/transient')
-  assert.equal(writes.length, N, `every share writes its transient part (${writes.length} of ${N})`)
-  assert.ok(writes.every(call => call.method === 'POST' && call.body.clicked === undefined), 'a share is not a use')
-  assert.deepEqual(h.calls.filter(call => !call.url.endsWith('/parts/transient')), [], 'nothing else is requested: no commit, no part page')
+  assert.deepEqual(h.calls, [], 'a share is not a use: no part, no commit, no part page')
   assert.equal(h.requests.filter(url => typeof url === 'string' && /^\/docs\/[^/]+\/parts\/.+\.html/.test(url)).length, 0, 'no /docs/<p>/parts/*.html is fetched')
   assert.equal(h.markdownPanels.length, 0, 'no column or panel')
   assert.equal(h.opened.length, 0, 'no card, chat or viewer')
@@ -1760,7 +1754,7 @@ for (const via of ['click', 'Go']) {
 }
 
 for (const via of ['chat link', 'paper link']) {
-  test(`a ${via} to another project's Markdown document takes the same add-to-project path`, async () => {
+  test(`a ${via} to another project's Markdown document opens it as a live window, with no copy here`, async () => {
     const h = transientHarness({
       html: '<a class="chat-link" data-doc-url="/docs/notes/week-1.html" href="/docs/notes/app/week-1.html">week 1</a>',
       source: { owner: 'notes', file: 'week-1.md', version: null },
@@ -1768,13 +1762,14 @@ for (const via of ['chat link', 'paper link']) {
     if (via === 'chat link') h.api.openChatPlaceLink(h.editor, h.target)
     else h.api.openPaperDocumentLink(h.editor, { x: 0, y: 0 }, '/docs/notes/week-1.html')
     await settled(); await settled()
-    assert.deepEqual(h.calls.find(call => call.url.endsWith('/parts/transient')).body, { sourceProject: 'notes', sourcePath: 'week-1.md', title: via === 'chat link' ? 'week 1' : 'week-1.html', clicked: true })
-    assert.deepEqual(h.calls.find(call => call.url === '/api/projects/course/parts').body, { sourcePath: 'week-1.md', sourceProject: 'notes' })
-    assert.match(h.markdownPanels[0][5], /^\/docs\/course\/parts\/p1\.html/, 'shown in the open project, not as the other project\'s card')
-    h.served('notes/week-1.html')
+    assert.deepEqual(h.calls.map(call => [call.method, call.url, call.body]), [
+      ['POST', '/api/projects/course/parts', { sourcePath: 'week-1.md', sourceProject: 'notes' }],
+    ], 'one source part, and no transient copy')
+    assert.equal(h.markdownPanels.length, 0, 'nothing shows until the part has an address')
+    h.served('sources/p1.html')
     await settled(); await settled()
-    assert.match(h.updates[0].props.url, /^\/docs\/course\/notes\/week-1\.html/)
-    assert.ok(h.calls.some(call => call.method === 'DELETE'))
+    assert.equal(h.markdownPanels.length, 1)
+    assert.match(h.markdownPanels[0][5], /^\/docs\/course\/sources\/p1\.html/, 'shown in the open project, not as the other project\'s card')
   })
 }
 

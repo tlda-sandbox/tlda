@@ -42,6 +42,7 @@ test('Settings search and readability edits', async t => {
     document: dom.window.document,
     location: dom.window.location,
     MutationObserver: dom.window.MutationObserver,
+    HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
     requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
     cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
   })
@@ -157,6 +158,7 @@ test('Settings search and readability edits', async t => {
   } finally {
     globalThis.setInterval = interval
     globalThis.BroadcastChannel = Channel
-    dom.window.close()
+    // Settings loads the chat, whose dictation starts by itself up to two
+    // seconds later and still reads the page, so the page stays open.
   }
 })

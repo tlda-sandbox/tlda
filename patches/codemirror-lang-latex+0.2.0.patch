@@ -1,0 +1,73 @@
+diff --git a/node_modules/codemirror-lang-latex/dist/index.js b/node_modules/codemirror-lang-latex/dist/index.js
+index 62f8e1a..695e417 100644
+--- a/node_modules/codemirror-lang-latex/dist/index.js
++++ b/node_modules/codemirror-lang-latex/dist/index.js
+@@ -907,14 +907,15 @@ function createEnvironmentCompletion(envName, autoCloseEnabled) {
+                     selectionAnchorOffset += innerIndentation.length + 1; // Adjust for the newlines and indentation
+                 }
+                 view.dispatch({
+-                    changes: { from, to, insert: insertContent },
++                    // closeBrackets already put a brace after the cursor.
++                    changes: { from, to: view.state.sliceDoc(to, to + 1) === '}' ? to + 1 : to, insert: insertContent },
+                     selection: { anchor: from + envName.length + selectionAnchorOffset } // Position inside environment or after closing brace
+                 });
+             }
+             else if (/\\end\{[^}]*$/.test(beforeCursor)) {
+                 // We're inside \end{}, just add the name and closing brace
+                 view.dispatch({
+-                    changes: { from, to, insert: `${envName}}` },
++                    changes: { from, to: view.state.sliceDoc(to, to + 1) === '}' ? to + 1 : to, insert: `${envName}}` },
+                     selection: { anchor: from + envName.length + 1 }
+                 });
+             }
+@@ -1125,11 +1126,23 @@ function isAfterBeginEnvironment(view) {
+     const lineText = line.text;
+     // Look for \begin{envname} pattern at the end of the line
+     const match = /\\begin\{([^}]+)\}[ \t]*$/.exec(lineText);
+-    if (match) {
++    if (match && main.from >= line.from + match.index + match[0].trimEnd().length && !isClosed(state.sliceDoc(line.to), match[1])) {
+         return { name: match[1], pos: main.from };
+     }
+     return null;
+ }
++// Whether an environment opened just before `after` is already closed in it
++function isClosed(after, name) {
++    let depth = 1;
++    for (const [, kind, env] of after.matchAll(/\\(begin|end)\{([^}]+)\}/g)) {
++        if (env !== name)
++            continue;
++        depth += kind === 'begin' ? 1 : -1;
++        if (!depth)
++            return true;
++    }
++    return false;
++}
+ // Handle Enter key when after \begin{envname}
+ const handleEnterInEnvironment = (view) => {
+     const envInfo = isAfterBeginEnvironment(view);
+@@ -1165,10 +1178,12 @@ const handleCloseBrace = (view) => {
+         const innerIndentation = currentIndentation + "  "; // Add two spaces for content
+         // Insert the closing brace and add the matching \end{envname}
+         view.dispatch({
+-            changes: [
+-                { from: main.from, insert: "}" },
+-                { from: main.from, insert: `\n${innerIndentation}\n${currentIndentation}\\end{${envName}}` }
+-            ],
++            changes: {
++                from: main.from,
++                // closeBrackets already put a brace after the cursor.
++                to: state.sliceDoc(main.from, main.from + 1) === "}" ? main.from + 1 : main.from,
++                insert: `}\n${innerIndentation}\n${currentIndentation}\\end{${envName}}`
++            },
+             selection: { anchor: main.from + innerIndentation.length + 2 },
+             effects: [autoCloseEffect.of({ envName, pos: main.from })]
+         });
+@@ -1826,7 +1841,7 @@ const latexLanguage = LRLanguage.define({
+     }),
+     languageData: {
+         commentTokens: { line: "%" },
+-        closeBrackets: { brackets: ["(", "[", "{", "'", '"'] },
++        closeBrackets: { brackets: ["(", "[", "{", '"'] },
+         wordChars: "$\\-_"
+     }
+ });

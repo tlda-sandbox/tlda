@@ -48,6 +48,16 @@ export function setTexLayout(projectName: string, layout: TexLayout) {
   lookupCache.delete(projectName)
 }
 
+/** How many pages come before a document's own, or null when it isn't in the page column. */
+export function texPageOffset(projectName: string, texBase: string): number | null {
+  let offset = 0
+  for (const target of texLayouts.get(projectName) ?? []) {
+    if (target.texBase === texBase) return offset
+    offset += target.pages
+  }
+  return null
+}
+
 /**
  * Every TeX document's own lookup, merged on the canvas's global page numbering.
  *

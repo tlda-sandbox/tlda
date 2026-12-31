@@ -16,9 +16,6 @@ interface SpaceTimeDotsProps {
   changelog: { commits: ChangelogCommit[]; totalPages: number }
   timeRange?: TimeRange
   timeScale?: 'linear' | 'log-age'
-  /** Where a commit goes across the strip, from 0 to 1, or null to leave it out. By its time if not given. */
-  position?: (commit: ChangelogCommit) => number | null
-  showPageLabels?: boolean
   editLabel?: (page: number, time: string) => string
   className?: string
   onSelect: (commit: ChangelogCommit, page: number) => void
@@ -61,8 +58,6 @@ export function SpaceTimeDots({
   changelog,
   timeRange,
   timeScale = 'linear',
-  position,
-  showPageLabels = true,
   editLabel,
   className = '',
   onSelect,
@@ -74,9 +69,9 @@ export function SpaceTimeDots({
     page: number
   } | null>(null)
 
-  const { dots, yLabels } = useMemo(() => {
+  const dots = useMemo(() => {
     if (changelog.commits.length === 0 || changelog.totalPages === 0) {
-      return { dots: [], yLabels: [] }
+      return []
     }
 
     const commitTimes = changelog.commits.map(commit => commit.timestamp)
@@ -84,10 +79,8 @@ export function SpaceTimeDots({
       oldest: timeRange?.oldest ?? Math.min(...commitTimes),
       newest: timeRange?.newest ?? Math.max(...commitTimes),
     }
-    const dots = changelog.commits.flatMap(commit => {
-      const across = position ? position(commit) : timeAxisProgress(commit.timestamp, range, timeScale)
-      if (across === null) return []
-      const xPct = across * 100
+    return changelog.commits.flatMap(commit => {
+      const xPct = timeAxisProgress(commit.timestamp, range, timeScale) * 100
       // Formatted once per changelog, not once per dot per render.
       const time = formatTime(commit.timestamp)
       return commit.changedPages.map(page => ({
@@ -101,44 +94,13 @@ export function SpaceTimeDots({
         isMulti: commit.changedPages.length > 1,
       }))
     })
-
-    const yLabels: Array<{ page: number; yPct: number }> = []
-    if (changelog.totalPages <= 1) {
-      yLabels.push({ page: 1, yPct: 50 })
-    } else {
-      const step = Math.max(1, Math.ceil(changelog.totalPages / 5))
-      for (let page = 1; page <= changelog.totalPages; page += step) {
-        yLabels.push({
-          page,
-          yPct: ((page - 1) / (changelog.totalPages - 1)) * 100,
-        })
-      }
-      if (yLabels[yLabels.length - 1].page !== changelog.totalPages) {
-        yLabels.push({ page: changelog.totalPages, yPct: 100 })
-      }
-    }
-
-    return { dots, yLabels }
-  }, [changelog, timeRange, timeScale, position, editLabel])
+  }, [changelog, timeRange, timeScale, editLabel])
 
   if (dots.length === 0) return null
 
   return (
     <>
       <div className={`spacetime-panel ${className}`.trim()}>
-        {showPageLabels && (
-          <div className="spacetime-y-axis">
-            {yLabels.map(label => (
-              <span
-                key={label.page}
-                className="spacetime-y-label"
-                style={{ top: `${label.yPct}%` }}
-              >
-                {label.page}
-              </span>
-            ))}
-          </div>
-        )}
         <div className="spacetime-field">
           {dots.map((dot, index) => (
             <button

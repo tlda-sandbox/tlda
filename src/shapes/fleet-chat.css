@@ -467,6 +467,20 @@ html.mousemove .fleet-shape:not(.fleet-chat-shape):not(.fleet-search-shape):hove
   opacity: var(--ui-tone-full);
   transition: opacity 2s;
 }
+/* By touch, a tap on the panel instead (tapShowsControls.ts). */
+.fleet-shape[data-tapped] .fleet-btn-group,
+.fleet-source-editor[data-tapped] .fleet-btn-group {
+  opacity: var(--ui-tone-full);
+  transition: opacity 0.2s;
+}
+/* And they go as fast as they came: a button on its way out still takes a press. */
+@media (hover: none) {
+  .fleet-shape .fleet-btn-group { transition: opacity 0.2s; }
+}
+@media (pointer: coarse) {
+  .fleet-btn-group button { position: relative; }
+  .fleet-btn-group button::after { content: ""; position: absolute; inset: 0 0 0 -22px; }
+}
 /* Filter mode replaces the chat body, so the :has(:hover) selector above won't fire — show buttons explicitly */
 .fleet-shape:has(.fleet-filter-mode) .fleet-btn-group {
   opacity: var(--ui-tone-full);
@@ -6314,6 +6328,11 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   cursor: pointer;
   line-height: 1.1;
 }
+/* Taller to press for a finger; the strip stays as tall as it is. */
+@media (pointer: coarse) {
+  .fleet-source-editor-face-btn { position: relative; }
+  .fleet-source-editor-face-btn::after { content: ""; position: absolute; inset: -9px -1px; }
+}
 .fleet-source-editor-face-btn:hover,
 .fleet-source-editor-depth-btn:hover,
 .fleet-source-editor-notes-btn:hover,
@@ -7096,6 +7115,11 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   opacity: var(--ui-tone-rest);
 }
 
+/* By touch, a tap on the clipping shows it (tapShowsControls.ts). */
+.doc-clip-shape[data-tapped] .doc-clip-close {
+  opacity: var(--ui-tone-rest);
+}
+
 .doc-clip-close:hover {
   opacity: var(--ui-tone-full) !important;
   color: #e88;
@@ -7610,6 +7634,26 @@ html[data-theme="dark"] .message-body .chat-mark-cut-atom { background: rgba(230
 .compare-card__body blockquote p:last-child {
   margin-bottom: 0;
 }
+/* The rest of the section scrolls over what sets the size (compareContext.ts). */
+.compare-card__body blockquote.compare-card__passage {
+  position: relative;
+}
+.compare-card__size {
+  visibility: hidden;
+}
+.compare-card__scroll {
+  position: absolute;
+  inset: 0;
+  padding: inherit;
+  overflow-x: hidden;
+  overflow-y: auto;
+  touch-action: pan-y;
+  scrollbar-width: none;
+}
+.compare-card__scroll::-webkit-scrollbar { display: none; }
+.compare-card__around p { margin: 0 0 5px; }
+.compare-card__around[data-apart]:first-child,
+.compare-card__change:has(+ [data-apart]) { padding-bottom: 5px; }
 .compare-card__body blockquote del,
 .compare-card__body blockquote s {
   color: var(--text-muted);

@@ -68,6 +68,8 @@ export interface SourceEditorDraftSnapshot {
   file: string
   text: string
   savedText: string
+  /** The edits the server had not received, as a Yjs update in base64. */
+  undelivered?: string | null
   baseRevision: string | null
   selectionAnchor: number | null
   updatedAt: number

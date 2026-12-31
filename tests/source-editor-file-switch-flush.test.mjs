@@ -18,7 +18,7 @@ function between(start, end, after = 0) {
   assert.ok(after >= 0 && from >= 0 && to > from, `component text moved: ${start.trim()}`)
   return source.slice(from, to)
 }
-const handlers = between('  const showSourceRoomDisconnected =', '  const queueSecondaryWrite =')
+const handlers = between('  const showSourceRoomDisconnected =', '  const runEditorUndoRedo =')
   + between('        const handleWriteOnBlur =', "        view.dom.addEventListener('focusout'")
 const statusBranch = between("            if (message.status === 'synced' || message.status === 'queued') {", "            } else if (message.status === 'conflict') {") + '}'
 const changeBranch = between('              if (sourceRoomRemoteUpdateRef.current) {', '              queueWrite()\n') + 'queueWrite()'

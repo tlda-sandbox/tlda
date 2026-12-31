@@ -6,7 +6,7 @@
  * imperative (outside React render cycles) to avoid TLDraw hooks crashes.
  */
 
-import { ColumnHandle, inThisTab, RAIL_GAP } from './columnHandle'
+import { ColumnHandle, drawInThisTab, inThisTab, isDrawnHere, RAIL_GAP } from './columnHandle'
 import { useRef, useCallback, useLayoutEffect } from 'react'
 import { createShapeId } from 'tldraw'
 import type { Editor, TLShapeId } from 'tldraw'
@@ -185,7 +185,7 @@ function visiblePageRange(
 
 
 const activeColumns = new Set<PageColumn>()
-/** Whether a shape is of a column showing in this tab, so a sweep for what earlier sessions left passes it by. */
+/** Whether a shape is of a column that is open in this tab. */
 export const isActiveColumnShape = (id: string) => [...activeColumns].some(column => column.owns(id))
 /** Whether a shape belongs to a stacked-behind (locally hidden) page column tab. */
 export const isHiddenPageColumnShape = (id: string) => [...activeColumns].some(column => !column.isActive() && column.owns(id))
@@ -292,10 +292,6 @@ class PageColumn {
 
   /** Its handle comes before its pages, and with every column: without it the two can't be brought level. */
   private createHandle() {
-    // Handles left in the document by earlier sessions, when they were synced.
-    for (const s of this.editor.getCurrentPageShapes()) {
-      if ((s.id as string).startsWith('shape:shadow-col-handle-') && !isActiveColumnShape(s.id)) this.editor.deleteShapes([s.id])
-    }
     this.handle = new ColumnHandle(this.editor, {
       id: createShapeId(`shadow-col-handle-${this.columnId}`),
       meta: bounds => ({ ...this.handleMeta(bounds), sideColumnWidth: this.options.width }),
@@ -354,11 +350,11 @@ class PageColumn {
     }
     if (this.destroyed) return
     const shapeId = makeShapeId(this.columnId, pageNum)
-    if (!this.editor.getShape(shapeId)) {
+    if (!isDrawnHere(this.editor, shapeId)) {
       const x = this.columnX + (current.x - first.x)
       const y = current.y + this.yOffset
       const bounds = { x, y, w: current.props.w, h: current.props.h }
-      this.write(editor => editor.createShape({
+      drawInThisTab(this.editor, [{
         id: shapeId, type: 'html-page' as any,
         x, y,
         isLocked: true, opacity: this.options.opacity ?? 0.9,
@@ -366,7 +362,7 @@ class PageColumn {
         // so the editor, annotations and the highlighter never anchor to it.
         props: { w: current.props.w, h: current.props.h, url, source: '' },
         meta: this.pageMeta(pageNum, bounds),
-      }))
+      }])
     }
     this.loaded.add(pageNum)
   }
@@ -428,9 +424,9 @@ class PageColumn {
 
       if (this.destroyed) return  // final check before creating shape
       const pageY = this.yOffset + (pageNum - 1) * (PAGE_HEIGHT + PAGE_GAP)
-      if (!this.editor.getShape(shapeId)) {
+      if (!isDrawnHere(this.editor, shapeId)) {
         const pageBounds = { x: this.columnX, y: pageY, w: TARGET_WIDTH, h: dims.height * scale }
-        this.write(editor => editor.createShape({
+        drawInThisTab(this.editor, [{
           id: shapeId, type: 'svg-page' as any,
           x: this.columnX, y: pageY,
           isLocked: true, opacity: this.options.opacity ?? 0.9,
@@ -446,7 +442,7 @@ class PageColumn {
               : {}),
           },
           meta: this.pageMeta(pageNum, pageBounds),
-        }))
+        }])
       }
       this.loaded.add(pageNum)
       this.tellFirstPages({ coming: false, error: null })
@@ -471,7 +467,7 @@ class PageColumn {
     // loaded accrues only after successful creation, so a missing shape
     // is genuinely gone — drop it so it re-creates below.
     for (const p of this.loaded) {
-      if (!this.editor.getShape(makeShapeId(this.columnId, p))) this.loaded.delete(p)
+      if (!isDrawnHere(this.editor, makeShapeId(this.columnId, p))) this.loaded.delete(p)
     }
     // An HTML document has a page per root, not hundreds of PDF rows: the
     // column holds all of them.
@@ -525,13 +521,6 @@ class PageColumn {
     this.handle = null
     this.hiddenStyleEl?.remove()
     this.hiddenStyleEl = null
-    // Clean up orphan handles from old session-counter-based naming scheme
-    for (const s of this.editor.getCurrentPageShapes()) {
-      if (/^shape:col-\d+.*-handle$/.test(s.id as string)) {
-        if (s.isLocked) this.editor.updateShape({ id: s.id, type: s.type, isLocked: false })
-        this.editor.deleteShapes([s.id])
-      }
-    }
     // Remove tracked pages
     if (this.loaded.size > 0) this.removePages([...this.loaded])
     // Scan for orphan shapes from in-flight fetches

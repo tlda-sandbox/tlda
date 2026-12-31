@@ -8024,7 +8024,10 @@ app.locals.projectSourceFolders = async project => (await Promise.all(sourceBind
       return { sourceDir, machine: daemonKey.split(':')[0] }
     } catch { return null }
   }))).filter(Boolean)
-const linkedVersions = createLinkedVersions({ readTags: project => sendProjectSourceDaemon(project, 'project-git-remote', { operation: 'checkout-tags' }) })
+const linkedVersions = createLinkedVersions({
+  readTags: project => sendProjectSourceDaemon(project, 'project-git-remote', { operation: 'checkout-tags' }),
+  sendTag: (project, tag) => sendProjectSourceDaemon(project, 'project-git-remote', { operation: 'tag-version', tag }),
+})
 app.locals.linkedVersions = linkedVersions
 // Whether a project's checkouts hold saves that have not reached it, computed
 // when asked (lib/source-sync-state.mjs); nothing stores the answer.
@@ -9188,7 +9191,7 @@ setInterval(() => { void releaseHeldNotifications('retry') }, HELD_NOTIFICATION_
 // notifications: no process, or no MCP) and `channel-silent` (its MCP pulls
 // and does not acknowledge). See `readerSymptom` in server/lib/fleet-broker.mjs
 // and the daemon's action map in daemon/notification-symptom-action.mjs.
-async function reportNotificationSymptom(agent, symptom, traceId = null, observedAt = new Date().toISOString()) {
+async function reportNotificationSymptom(agent, symptom, traceId = null, observedAt = new Date().toISOString(), sender = null) {
   if (!symptom) return
   const route = await processRoute(agent.id)
   const daemonKey = route?.daemon_key || null
@@ -9224,15 +9227,16 @@ async function reportNotificationSymptom(agent, symptom, traceId = null, observe
   }
   // Return the request fact, not the eventual wake verdict. A daemon may wait
   // for its harness prompt; that wait must not hold the sender's receipt.
-  void recordNotificationRemedy(agent, symptom, traceId, observedAt, daemonKey)
+  void recordNotificationRemedy(agent, symptom, traceId, observedAt, daemonKey, sender)
   return report
 }
 
-async function recordNotificationRemedy(agent, symptom, traceId, observedAt, daemonKey) {
+async function recordNotificationRemedy(agent, symptom, traceId, observedAt, daemonKey, sender) {
   try {
     const remedy = await sendDaemonDurable(daemonKey, 'notification-symptom', {
       agent_id: agent.id,
       symptom,
+      sender,
       observed_at: observedAt,
       // The daemon echoes this on its `channel-unreachable` emission so the
       // sustained-gap signal lands on the trace of the wake that produced it.
@@ -9382,7 +9386,7 @@ async function requestWake(agentId, nudgeText = null, asker = null, traceId = nu
       return { ok: true, delivered: true, status: 'bot-socket-connected', channel_health: channelHealth }
     }
     const recipientRuntime = runtimeStatusStore.project(agent)
-    const report = await reportNotificationSymptom(agent, 'no-channel', traceId, channelHealth.observed_at)
+    const report = await reportNotificationSymptom(agent, 'no-channel', traceId, channelHealth.observed_at, asker)
     const wakeRequest = recipientRuntime.status === 'hibernating' && report ? report : null
     if (traceId) controlPlaneTraces.append({
       trace_id: traceId, component: 'server', operation: 'wake.request', status: 'symptom-reported',
@@ -9412,7 +9416,7 @@ async function requestWake(agentId, nudgeText = null, asker = null, traceId = nu
   }
   const symptom = channelHealth.symptom === 'unknown' ? null : channelHealth.symptom
   const recipientRuntime = runtimeStatusStore.project(agent)
-  const report = symptom ? await reportNotificationSymptom(agent, symptom, traceId, channelHealth.observed_at) : null
+  const report = symptom ? await reportNotificationSymptom(agent, symptom, traceId, channelHealth.observed_at, asker) : null
   const wakeRequest = symptom === 'no-channel' && recipientRuntime.status === 'hibernating' && report
     ? report : null
   const status = symptom ? 'symptom-reported' : 'notification-published'
@@ -10350,6 +10354,8 @@ async function dispatchFleetWsMessage(ws, msg) {
       agentFleetConnections.set(loginAgentId, ws)
       ws._tldaAgentId = loginAgentId
       if (daemonless(routeProof.daemon_key)) daemonlessSeatPresence.attach(ws, loginAgentId)
+      else void sendDaemonEphemeral(routeProof.daemon_key, 'server-activity', { agent_id: loginAgentId, login: true })
+        .catch(e => console.warn(`[login] could not report ${loginAgentId} to ${routeProof.daemon_key}: ${e.message}`))
       // The one identity this socket logged in as, which a launch is
       // attributed to. A shell reservation or register binds an identity to
       // the socket too, without a login, and clears this.
@@ -14360,7 +14366,9 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
   }
 
   // ---- channel-unreachable ----
-  // The daemon's sustained-gap signal: consecutive no-channel/channel-closed
+  // Pre-login exits go only to the sender and on-call. Keep terminal
+  // diagnostics out of the broadcast for the usual sustained-gap signal.
+  // That signal reports consecutive no-channel/channel-closed
   // symptoms for an agent whose process is alive. Same contract as
   // process-liveness — the daemon counted, the server writes down what it is
   // told — except there is no roster verdict to flip (the agent IS awake;
@@ -14387,6 +14395,21 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
         status: 'reported',
         detail,
       })
+      if (msg.symptom === 'exited-before-login') {
+        const agent = await fleetStore.getAgent(agent_id)
+        if (!agent || (await processRoute(agent_id))?.daemon_key !== ws._daemonKey) return
+        const label = agent.friendly_name || agent_id
+        const sender = typeof msg.sender === 'string' && /^fleet:[\w-]+$/.test(msg.sender) && msg.sender !== 'fleet:tlda' ? msg.sender : null
+        const tail = msg.pane_tail ? '\n\n    ' + msg.pane_tail.replaceAll('\n', '\n    ') : ' No terminal output was available.'
+        await dispatchInternalChat({
+          from: 'fleet:tlda', to: sender ? `${sender} | (${APP_LANE_ADDRESS})` : APP_LANE_ADDRESS,
+          _tempId: `wake-paused-${msg.operation_id || agent_id + '-' + msg.observed_at}`,
+          message: `**\`${label}\` exited before login ${msg.consecutive} times in a row.** `
+            + `${detail.daemon} paused automatic starts at ${msg.observed_at}. Mail is waiting. An explicit wake clears the pause.${tail}`,
+          metadata: { type: 'agent_startup_problem', agent_id },
+        })
+        return
+      }
       broadcastEvent('channel-unreachable', { ...detail, observed_at: msg.observed_at || null, trace_id: unreachableTraceId })
     } catch (e) {
       await reportDaemonEventFailure(msg, 'channel-unreachable-write', e)

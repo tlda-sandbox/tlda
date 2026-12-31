@@ -5,8 +5,6 @@ import { readFileSync } from 'node:fs'
 const liveCallers = [
   'cli/lib/dev-worktree.mjs',
   'bin/live-editor-acceptance.mjs',
-  'src/panels/TocTab.tsx',
-  'src/shapes/FleetPillShape.tsx',
   'src/shapes/FleetSourceEditorShape.tsx',
 ]
 

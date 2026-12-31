@@ -1,7 +1,7 @@
 // A TeX build error with no ref docview open: the click centers the canvas on
 // the error's place (a click on a location must arrive there).
 import assert from 'node:assert/strict'
-import { register } from 'node:module'
+import { register, registerHooks } from 'node:module'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 
@@ -11,6 +11,10 @@ register('data:text/javascript,' + encodeURIComponent(
   "  return next(url, context);" +
   "}",
 ))
+// Whose panel it is needs a signed-in browser; here the panel says so itself.
+registerHooks({ resolve: (specifier, context, next) => specifier.endsWith('/fleet-ownership')
+  ? { shortCircuit: true, url: 'data:text/javascript,export const isMyFleetShape = shape => shape.props.userId === "me"' }
+  : next(specifier, context) })
 const dom = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/' })
 dom.window.__TLDA_CONFIG__ = {
   name: 'test', database: { http: 'http://localhost', ws: 'ws://localhost' },
@@ -56,10 +60,20 @@ test('with no ref docview open, the canvas centers on the error', async () => {
 test('with a ref docview open, it is retargeted and the canvas is left where it is', async () => {
   const editor = editorWith([
     { id: 'shape:p2', type: 'svg-page', props: { pageIndex: 1 } },
-    { id: 'shape:ref', type: 'fleet-docview', props: { sources: '["ref"]' } },
+    { id: 'shape:ref', type: 'fleet-docview', props: { sources: '["ref"]', userId: 'me' } },
   ])
   const shown = await showBuildErrorInReferenceDocviews(editor, 'paper2', { file: 'main.tex', line: 20, message: 'bad' })
   assert.equal(shown, true)
   assert.equal(editor.centered.length, 0)
   assert.ok(editor.updated.some(s => s.id === 'shape:ref'))
+})
+
+test('somebody else\'s ref docview doesn\'t count: the canvas centers on the error', async () => {
+  const editor = editorWith([
+    { id: 'shape:p2', type: 'svg-page', props: { pageIndex: 1 } },
+    { id: 'shape:ref', type: 'fleet-docview', props: { sources: '["ref"]', userId: 'them' } },
+  ])
+  assert.equal(await showBuildErrorInReferenceDocviews(editor, 'paper3', { file: 'main.tex', line: 20, message: 'bad' }), true)
+  assert.equal(editor.centered.length, 1)
+  assert.deepEqual(editor.updated, [])
 })

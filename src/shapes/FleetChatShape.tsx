@@ -38,6 +38,7 @@ import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
 import { chatMessageVersion, delegationDirection, delegationPairs, renderChatLine, reconcileTaskAndReportCards, resolveInlineAttachments, esc, chatLineAttachmentRenderSignature, agentNameTitle, agentLaunchWarningIcon } from '../fleet/chat-render.mjs'
 // @ts-ignore — vanilla JS module
 import { compareCardLiveStatusKey, latestCompareProjectInMessages } from '../fleet/compare-card.mjs'
+import { addCompareContext } from '../fleet/compareContext'
 import { useEditsSummary } from '../columns/editsSummaryStore'
 // @ts-ignore — vanilla JS module
 import { sortChatMessagesChronologically } from '../fleet/chat-ordering.mjs'
@@ -3246,6 +3247,11 @@ export const ChatMessageRow = memo(function ChatMessageRow({
       .forEach(block => bindChatProposal(block, controller.signal))
     return () => controller.abort()
   }, [processed])
+
+  useLayoutEffect(() => {
+    if (!processed.includes('data-compare-passages=')) return
+    return addCompareContext(divRef.current!, itemKey, tldaRenderMarkdown)
+  }, [processed, itemKey])
 
   // Restore expand state after dangerouslySetInnerHTML replaces the DOM.
   useLayoutEffect(() => {

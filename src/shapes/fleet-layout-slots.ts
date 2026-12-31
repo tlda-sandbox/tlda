@@ -11,6 +11,8 @@ import { writePermanentGuides } from './fleet-permanent-guide-store'
 import type { FleetMarginSide } from './fleet-layout-wrap'
 import { forceDeleteShapes } from './fleet-utils'
 import { chatWithFilter, type FleetPillDropFilter } from './fleet-pill-drop-filter'
+import { setCameraForApp } from '../appCameraMoves'
+import { isPhoneViewport } from '../phoneViewport'
 
 /** `filter` names whose chat a chat panel shows; without it a reused panel keeps its own. */
 export type SlotPanel = PanelRect & { type: FleetPanelType; side: FleetMarginSide; filter?: FleetPillDropFilter }
@@ -86,6 +88,12 @@ export function showInnerColumn(editor: Editor) {
   if (!column) return true
   const viewport = editor.getViewportScreenBounds()
   const outer = view.edges.left - getLayoutReadabilityTokens(viewport).marginGap - column.w
+  if (isPhoneViewport()) {
+    // A phone has no room for both, so the column that was asked for has the screen.
+    const camera = editor.getCamera(), dx = readingLeft(editor) - outer
+    if (dx > 0) setCameraForApp(editor, { ...camera, x: camera.x + dx / camera.z })
+    return true
+  }
   const edge = readingEdge(editor, view, 'left')
   if (outer < readingLeft(editor) && edge < viewport.maxX) showBesideColumn(editor, 'left', outer, edge)
   return true
