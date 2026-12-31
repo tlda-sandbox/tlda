@@ -9,7 +9,8 @@ import test from 'node:test'
 import { automaticWakeAccount } from '../daemon/wake-center.mjs'
 import { mintSeatVerdictFrom } from '../daemon/mint-seat-verdict.mjs'
 import { seatUsageSummary } from '../shared/spawn-model-options.mjs'
-import { chooseClaudeAccount } from './claude-account-choice.mjs'
+import { chooseClaudeAccount, claudeAccountOwners, personDefaultModel } from './claude-account-choice.mjs'
+import { withDaemonModelAliases } from './permission-ledger.mjs'
 import { collectSeatUsage } from './provider-usage.mjs'
 
 const NOW = Date.parse('2026-11-29T12:00:00Z')
@@ -152,4 +153,18 @@ test('a mint from before the pick was recorded moves only off an account that is
   const out = await setup(t, { alpha: { weekIn: 100, fable: 100 }, beta: { weekIn: 200, fable: 0 } })
   assert.equal(automaticWakeAccount({ ...out, facts }).center, 'beta')
   assert.equal(automaticWakeAccount({ ...out, facts, model: OPUS }), null, 'the wake\'s model decides')
+})
+
+test('with no model named, an agent for a person with a Claude account is a Claude agent', async t => {
+  const f = await setup(t, { alpha: {}, beta: {} }, { people: { 'fleet:person': 'beta' } })
+  const row = (id, kind, level) => ({ id, harness: { kind, required: [], preferences: [], controls: true }, group: kind, level, description: id, options: {} })
+  const config = (defaultModel, more = {}) => withDaemonModelAliases({}, { accounts: f.accounts, agentConfigDir: path.join(f.home, 'alpha', 'app'), ...more,
+    models: { default: defaultModel, values: { opus: row('claude-opus-5-5', 'claude', 4), haiku: row('claude-haiku-5-5', 'claude', 1), sol: row('gpt-6', 'codex', 1) } } })
+  const pick = (cfg, forPerson = 'fleet:person') => personDefaultModel({ config: cfg, forPerson, home: f.home })
+  assert.equal(pick(config('sol')), 'opus', 'the first Claude model listed')
+  assert.equal(pick(config('haiku')), 'haiku', 'a Claude default stays')
+  assert.equal(pick(config('sol'), 'fleet:someone'), null)
+  assert.equal(pick(config('sol'), null), null)
+  assert.equal(pick(config('sol', { agentConfigDir: path.join(f.home, 'elsewhere') })), null, 'no account applies there')
+  assert.deepEqual([claudeAccountOwners({ ...f, center: 'beta' }), claudeAccountOwners({ ...f, center: 'alpha' })], [['fleet:person'], []])
 })

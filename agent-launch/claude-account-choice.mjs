@@ -11,7 +11,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { claudeAccountLaneDir, claudeAccounts, readClaudeCenter } from './claude-center.mjs'
+import { claudeAccountApplies, claudeAccountLaneDir, claudeAccounts, claudeLaneAccount, readClaudeCenter } from './claude-center.mjs'
+import { listModels } from './models.mjs'
 import { heldClaudeUsage } from './provider-usage.mjs'
 import { claudeUsageForModel } from '../shared/spawn-model-options.mjs'
 
@@ -37,6 +38,27 @@ function allowance({ name, token }, { seats, fresh, model, now }) {
 }
 
 const when = atMs => (Number.isFinite(atMs) ? `resets ${new Date(atMs).toISOString().slice(0, 16)}Z` : 'reset not dated')
+
+/**
+ * The model for an agent started for a person who has a Claude account, when
+ * nobody named one: the configured default if that is a Claude model, else the
+ * first Claude model daemon.yaml lists. Null leaves the ordinary default.
+ */
+export function personDefaultModel({ config, forPerson, home = os.homedir() } = {}) {
+  if (!forPerson || claudeAccounts({ accounts: config?.accounts, home }).people[forPerson] === undefined) return null
+  // Off a lane no account can be selected, so a Claude agent could not be theirs.
+  if (!claudeLaneAccount(config.agentConfigDir, { accounts: config.accounts, home })) return null
+  const { defaultAlias, models } = listModels(config)
+  const usable = new Set(models.filter(m => m.available !== false && m.verified !== false
+    && claudeAccountApplies({ kind: m.harness, model: m.id, harnessOptions: m.harnessOptions })).map(m => m.alias))
+  if (usable.has(defaultAlias)) return defaultAlias
+  return Object.values(config.modelSpecs || {}).find(spec => usable.has(spec.alias))?.alias || null
+}
+
+/** The people `accounts.claude.people` maps to an account, by fleet id. */
+export function claudeAccountOwners({ center, accounts, home = os.homedir() }) {
+  return Object.entries(claudeAccounts({ accounts, home }).people).filter(([, name]) => name === center).map(([id]) => id)
+}
 
 /** Whether a reading shows this account out of usage for the model now. */
 export function claudeAccountOut({ center, accounts, home = os.homedir(), model, seats, fresh = false, now = Date.now() }) {

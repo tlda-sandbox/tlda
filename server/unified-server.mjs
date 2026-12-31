@@ -253,6 +253,7 @@ import { admitWakeBaseResolved } from './lib/wake-base-admission.mjs'
 import { loginReturnNoticeHandover } from './lib/login-return-notice.mjs'
 import { emitAgentDiedEvent } from './lib/agent-died-event.mjs'
 import { buildSpawnMailboxStatus } from './lib/spawn-mailbox-status.mjs'
+import { mintPerson } from './lib/mint-person.mjs'
 import { inheritedMintPlace, normalizeSpawnRelayInput } from './lib/spawn-relay-input.mjs'
 import { spawnCallerId } from './lib/spawn-caller.mjs'
 import { choiceTaskAnswer, isChoiceDismissInput, validateChoiceTaskDismiss } from './lib/choice-task.mjs'
@@ -3371,8 +3372,9 @@ async function performSpawnRelay(caller, msg) {
     name, agent, model, project: requestedProject, cwd: requestedCwd, respawn, fresh, refresh, effort, mode,
     permissionRequest, enroll, routeAgent,
     iLikeToLiveDangerously, mailboxTarget, modelOptions, force, machine, claudeCenter,
-    pretty_name: requestedPrettyName,
+    pretty_name: requestedPrettyName, for: requestedPerson,
   } = normalizeSpawnRelayInput(msg)
+  const forPerson = await mintPerson({ requested: requestedPerson, caller, fleetStore })
   let project = requestedProject
   let cwd = requestedCwd
   if (refresh) {
@@ -3627,10 +3629,9 @@ async function performSpawnRelay(caller, msg) {
       permissionGrant: caller.metadata?.permissionGrant || undefined,
       daemonId: caller.route_daemon_key || undefined,
     },
-    // A person minting an agent mints it for themself; the daemon bills a new
-    // Claude agent to that person's account when one is configured. An agent's
-    // mint carries no person, and the daemon passes on its own.
-    for: caller.human ? caller.id : undefined,
+    // Whose agent this is (server/lib/mint-person.mjs); the daemon bills a new
+    // Claude agent to that person's account when one is configured.
+    for: forPerson,
     spawnRoute: route.source,
     daemon_env_name: route.env_name,
     respawn: refresh ? false : resolved.respawn,
@@ -5672,8 +5673,10 @@ app.get('/api/fleet/seat-usage', requireRead, async (req, res) => {
     }))
     return res.json({ ok: true, machines })
   }
+  // `defaulted` marks a model the caller did not name: the daemon picks it, as
+  // the mint itself will.
   const mint = req.query.model || req.query.kind
-    ? { ...(req.query.model ? { model: String(req.query.model) } : {}), ...(req.query.kind ? { kind: String(req.query.kind) } : {}), ...(req.query.force === '1' ? { force: true } : {}), ...(req.query.permission ? { permissionRequest: String(req.query.permission) } : {}) }
+    ? { ...(req.query.model && req.query.defaulted !== '1' ? { model: String(req.query.model) } : {}), ...(req.query.kind ? { kind: String(req.query.kind) } : {}), ...(req.query.force === '1' ? { force: true } : {}), ...(req.query.permission ? { permissionRequest: String(req.query.permission) } : {}) }
     : null
   let result
   try {
@@ -5683,6 +5686,7 @@ app.get('/api/fleet/seat-usage', requireRead, async (req, res) => {
       cwd: context.cwd,
       operation: 'seat-usage',
       mint,
+      forPerson: req.query.for,
       machine: req.query.machine ? String(req.query.machine) : null,
       fleetStore,
       daemonConnections,

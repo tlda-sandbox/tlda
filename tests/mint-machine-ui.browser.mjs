@@ -347,7 +347,7 @@ test('each Claude model shows the account it would start on, and Fable\'s own li
   const model = (alias, account) => ({ alias, id: `claude-${alias}-5`, account, usage: { ...usage(account, 0), windows: [window('5h', 10), window('weekly', 40)] }, options: {} })
   const { page, panel, launches } = await openMintPanel(t, { machines: ['mini:testing'], defaultDaemonKey: 'mini:testing', claude: {
     models: [model('opus', 'team'), model('fable', 'max')],
-    accounts: [{ name: 'max', ok: true, usage: usage('max', 20) }, { name: 'team', ok: true, usage: usage('team', 100) }],
+    accounts: [{ name: 'max', ok: true, usage: usage('max', 20) }, { name: 'team', ok: true, usage: usage('team', 100) }, { name: 'theirs', ok: true, owners: ['A Person'] }],
   } })
   await panel.getByRole('button', { name: 'Mint', exact: true }).click()
   const field = panel.locator('.fleet-agents-spawn-search')
@@ -357,6 +357,11 @@ test('each Claude model shows the account it would start on, and Fable\'s own li
   await seat.filter({ hasText: /team/ }).waitFor({ state: 'visible' })
   await field.fill('paper kitty fable')
   await seat.filter({ hasText: /max/ }).waitFor({ state: 'visible' })
+
+  await field.fill('paper kitty opus seat:')
+  const seats = panel.locator('[aria-label="option choices"] .fleet-agents-mint-choice')
+  await seats.first().waitFor({ state: 'visible' })
+  assert.match((await seats.allTextContents()).join('\n'), /^max[^\n]*\nteam[^\n]*\ntheirs · A Person’s account$/)
 
   await field.fill('seat:team paper kitty fable')
   await panel.getByText(/Seat team is exhausted.*weekly fable 0% left/).waitFor({ state: 'visible' })

@@ -1125,6 +1125,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     spawnModelInfo.claudeAccounts.find(account => account.name === name)?.usage,
     selectedModelRow,
   )
+  const accountOwners = (name: string) => spawnModelInfo.claudeAccounts.find(account => account.name === name)?.owners || []
   const projectCandidateRows = useMemo(
     () => {
       const rows = bookPickerRows(rawProjectList, projectParents, bookCollections, project => rawCandidates.includes(project))
@@ -1486,7 +1487,9 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                       return label.isUnfoldedValue
                         ? <span className="fleet-agents-mint-option-value">{label.text}</span>
                         : label.text
-                    })()}{segPos === 3 && modelByAlias.get(candidate)?.aliasOf && (
+                    })()}{segPos === 4 && (activeOptionKey === 'seat' || candidate.startsWith('seat:')) && accountOwners(candidate.replace(/^seat:/, '')).length > 0 && (
+                      <span className="fleet-agents-mint-seat"> · {accountOwners(candidate.replace(/^seat:/, '')).join(', ')}’s account</span>
+                    )}{segPos === 3 && modelByAlias.get(candidate)?.aliasOf && (
                       <span className="fleet-agents-mint-seat" title={modelByAlias.get(candidate)?.id || undefined}> → {modelByAlias.get(candidate)!.aliasOf}</span>
                     )}{segPos === 4 && (activeOptionKey === 'seat' || candidate.startsWith('seat:')) && seatUsageSummary(accountUsage(candidate.replace(/^seat:/, ''))) && (
                       <span className="fleet-agents-mint-seat"> · {seatUsageSummary(accountUsage(candidate.replace(/^seat:/, '')))!.text}</span>

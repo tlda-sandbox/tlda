@@ -56,7 +56,7 @@ export function flattenAvailableSpawnModels(capabilities) {
   const claude = harnesses.claude
   const claudeAccounts = claude?.available ? (claude.accounts || [])
     .filter(account => account?.name)
-    .map(account => ({ name: account.name, ok: account.ok !== false, usage: account.usage || null, reason: account.reason || null })) : []
+    .map(account => ({ name: account.name, ok: account.ok !== false, usage: account.usage || null, reason: account.reason || null, owners: account.owners || [] })) : []
 
   // On the machine "cloud", the Google accounts a Gemini agent can run on.
   const geminiAccounts = harnesses.agy?.available ? harnesses.agy.accounts || [] : []

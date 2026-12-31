@@ -122,3 +122,21 @@ test('each Claude model names the account a mint of it would use, with that acco
   assert.deepEqual([rows.fable.account, rows.fable.usage.account], ['max', 'max'])
   assert.deepEqual(rows.fable.usage.windows.map(w => w.name), ['weekly', 'weekly fable'])
 })
+
+test('a person with an account is offered it first and by default; anyone else sees it last, with whose it is', async t => {
+  const { root, config } = lane()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { max, team } = config.accounts.claude.values
+  const claude = { default: 'max', values: { theirs: { configRoot: join(root, 'theirs'), token: join(root, 'tokens', 'theirs') }, max, team }, people: { 'fleet:person': 'theirs' } }
+  const model = (id, kind) => ({ id, harness: { kind, required: [], preferences: [], controls: true }, group: kind, level: 1, description: id, options: {} })
+  const models = { default: 'gpt', values: { gpt: model('gpt-6', 'codex'), opus: model('claude-opus-5-5', 'claude') } }
+  const full = { ...config, ...withDaemonModelAliases({}, { ...config, accounts: { claude }, models }) }
+  const probe = async forPerson => {
+    const reply = await probeSpawnAvailability({ env: {}, forPerson, usage: true, deps: { config: full, run, usageCache: async () => [] } })
+    const { accounts, defaultAccount, models } = reply.harnesses.claude
+    return [accounts.map(a => a.name), defaultAccount, reply.default?.alias, models[0].account]
+  }
+  assert.deepEqual(await probe('fleet:person'), [['theirs', 'max', 'team'], 'theirs', 'opus', 'theirs'])
+  assert.deepEqual(await probe('fleet:owner'), [['max', 'team', 'theirs'], 'max', 'gpt', 'max'])
+  assert.deepEqual(await probe(null), [['max', 'team', 'theirs'], 'max', 'gpt', 'max'])
+})

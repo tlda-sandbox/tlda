@@ -85,7 +85,9 @@ models:
 # somebody picked is kept: the agents panel and `tlda agent wake --center
 # <account>` move an agent to one, keeping its conversation. `people` gives a
 # person's new agents that person's account: a person's own mints, and the
-# mints of agents working for them. A person whose account is undeclared or has no readable
+# mints of agents working for them or started for them. With no model named
+# such an agent runs `models.default` if that is a Claude model, else the first
+# Claude model listed. A person whose account is undeclared or has no readable
 # token cannot mint until it is fixed; their agents never fall back to `default`.
 # accounts:
 #   claude:

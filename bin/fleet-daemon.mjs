@@ -53,7 +53,7 @@
  */
 
 import { retiredRefusal } from '../daemon/retired-refusal.mjs'
-import { chooseClaudeAccount } from '../agent-launch/claude-account-choice.mjs'
+import { chooseClaudeAccount, personDefaultModel } from '../agent-launch/claude-account-choice.mjs'
 import { claudeAccountApplies, claudeLaneAccount, resolveMintClaudeCenter } from '../agent-launch/claude-center.mjs'
 import { mintLaneWarning } from '../agent-launch/paper-lane.mjs'
 import { agentAccountChoices, automaticWakeAccount, mintForPerson, recordWakeClaudeCenter, resolveWakeClaudeCenter, wakeLaunchConfig } from '../daemon/wake-center.mjs'
@@ -2430,14 +2430,19 @@ function resolveMintPlan(params = {}) {
   } = params.modelOptions && typeof params.modelOptions === 'object' && !Array.isArray(params.modelOptions)
     ? params.modelOptions
     : {}
+  const requester = params.requester || { id: 'localhost', human: true }
+  const forPerson = mintForPerson({
+    requestedFor: params.for,
+    requester,
+    recordedFor: id => mintStore.resolve(id)?.launchRecipe?.for || null,
+  })
   const modelSpec = explicitKind === 'bot'
     ? BOT_MODEL_SPEC
-    : resolveLaunchModelSpec(params.model, {
+    : resolveLaunchModelSpec(params.model || (!explicitKind || explicitKind === 'claude' ? personDefaultModel({ config: spawnConfig, forPerson }) : null), {
         config: spawnConfig,
         modelOptions: requestedModelOptions,
         effort: params.effort,
       })
-  const requester = params.requester || { id: 'localhost', human: true }
   // Whose agent this is, and so which Claude account a new Claude agent bills:
   // an explicit account, else that person's (accounts.claude.people), else the
   // default. The account is recorded whenever one applies, the default
@@ -2445,11 +2450,6 @@ function resolveMintPlan(params = {}) {
   // the default switch (which the owner flips). A default mint records it only
   // when the lane is under a declared account: there the launch picks the same
   // tree either way, and elsewhere no account applies to it.
-  const forPerson = mintForPerson({
-    requestedFor: params.for,
-    requester,
-    recordedFor: id => mintStore.resolve(id)?.launchRecipe?.for || null,
-  })
   const mintCenter = claudeAccountApplies({
     kind: explicitKind || modelSpec.harness,
     model: modelSpec.id || params.model,

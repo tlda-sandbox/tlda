@@ -16,7 +16,8 @@ export type SeatUsage = {
   observedAt?: number
 }
 
-export type ClaudeAccountChoice = { name: string; ok: boolean; usage: SeatUsage | null; reason: string | null }
+// `owners`: the people the account belongs to, by name; empty for the operator's own.
+export type ClaudeAccountChoice = { name: string; ok: boolean; usage: SeatUsage | null; reason: string | null; owners?: string[] }
 
 export type AvailableSpawnModels = {
   aliases: string[]
