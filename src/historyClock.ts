@@ -1,0 +1,122 @@
+// The clock of a history copy: a tlda server running on a frozen copy of some
+// past rows. `historyClock` in server.yaml lists the stretches of that record
+// to play and how fast; the server puts it in the page's injected config. On
+// every other server the list is absent, there is no clock, and `historyNow()`
+// is the real time.
+//
+// The clock has one state, the playing position. The record's time at that
+// position comes from the stretches: inside one, record time runs `speed` times
+// as fast as playing time; between two, it jumps.
+
+export type HistoryStretch = { from: string; to: string; speed?: number }
+type Stretch = { from: number; to: number; speed: number; start: number; end: number }
+
+export function timeline(list: readonly HistoryStretch[]): Stretch[] {
+  let start = 0
+  return list.map(item => {
+    const from = Date.parse(item.from)
+    const to = Date.parse(item.to)
+    const speed = item.speed ?? 1
+    const stretch = { from, to, speed, start, end: start + (to - from) / speed }
+    start = stretch.end
+    return stretch
+  })
+}
+
+/** Record time at a playing position. A boundary belongs to the later stretch. */
+export function recordTimeAt(stretches: readonly Stretch[], position: number): number {
+  for (const s of stretches) {
+    if (position < s.end) return s.from + Math.max(0, position - s.start) * s.speed
+  }
+  return stretches[stretches.length - 1].to
+}
+
+/** Playing position of a record time. A time in a gap is where the next stretch starts. */
+export function positionOf(stretches: readonly Stretch[], time: number): number {
+  for (const s of stretches) {
+    if (time <= s.to) return s.start + Math.max(0, time - s.from) / s.speed
+  }
+  return stretches[stretches.length - 1].end
+}
+
+/**
+ * Whether the clock has not reached a row yet. Anything after the record's end
+ * was written by whoever is using the copy, so it is never held back.
+ */
+export function isHeldBack(timestamp: unknown, now: number, recordEnd: number): boolean {
+  const at = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN
+  return at > now && at <= recordEnd
+}
+
+const injected = typeof window === 'undefined' ? undefined
+  : (window as { __TLDA_CONFIG__?: { historyClock?: { stretches: HistoryStretch[] } } }).__TLDA_CONFIG__?.historyClock
+const stretches = injected ? timeline(injected.stretches) : null
+const total = stretches ? stretches[stretches.length - 1].end : 0
+const recordEnd = stretches ? stretches[stretches.length - 1].to : 0
+
+const TICK_MS = 100
+let position = 0
+let playing = false
+let timer: ReturnType<typeof setInterval> | null = null
+let lastTick = 0
+const listeners = new Set<() => void>()
+
+type HistoryClock = { position: number; total: number; time: number; playing: boolean }
+let snapshot: HistoryClock | null = stretches
+  ? { position, total, time: recordTimeAt(stretches, 0), playing }
+  : null
+
+function publish(): void {
+  if (!stretches) return
+  snapshot = { position, total, time: recordTimeAt(stretches, position), playing }
+  for (const listener of [...listeners]) listener()
+}
+
+export const hasHistoryClock = stretches !== null
+
+export function getHistoryClock(): HistoryClock | null { return snapshot }
+
+export function historyNow(): number { return snapshot ? snapshot.time : Date.now() }
+
+export function subscribeHistoryClock(listener: () => void): () => void {
+  if (!stretches) return () => {}
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+export function seekHistoryClock(next: number): void {
+  position = Math.min(total, Math.max(0, next))
+  if (position >= total) stopTimer()
+  publish()
+}
+
+function stopTimer(): void {
+  if (timer) clearInterval(timer)
+  timer = null
+  playing = false
+}
+
+export function setHistoryClockPlaying(next: boolean): void {
+  if (!stretches || next === playing) return
+  if (!next) {
+    stopTimer()
+  } else {
+    if (position >= total) position = 0
+    playing = true
+    lastTick = performance.now()
+    timer = setInterval(() => {
+      const now = performance.now()
+      const elapsed = now - lastTick
+      lastTick = now
+      seekHistoryClock(position + elapsed)
+    }, TICK_MS)
+  }
+  publish()
+}
+
+/** The rows the clock has reached; the same array when there is no clock. */
+export function throughHistoryClock<T extends object>(rows: readonly T[]): readonly T[] {
+  if (!snapshot) return rows
+  const now = snapshot.time
+  return rows.filter(row => !isHeldBack((row as { timestamp?: unknown }).timestamp, now, recordEnd))
+}

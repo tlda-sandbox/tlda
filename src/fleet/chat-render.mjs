@@ -27,10 +27,11 @@ import { uniqueLiveAgentForLabel } from './send-target-binding.mjs'
 import { isFullyMarked } from '../../shared/terminal-system-markers.mjs'
 import { terminalGlyphHtml } from './terminal-glyph.mjs'
 import { DEFAULT_MINT_MODE, MODE_GLYPHS, MODE_LABELS, isEnforcedHarness } from '../../shared/agent-mode.mjs'
-import { timeShort } from '../../shared/time-short.mjs'
+import { timeShort as timeShortAt } from '../../shared/time-short.mjs'
+import { historyNow } from '../historyClock.ts'
 import { isChatEventVisible } from './fleet-chat-visibility.mjs'
 
-export { timeShort }
+export const timeShort = ts => timeShortAt(ts, new Date(historyNow()))
 
 const BIG_CHAT_GAP_SECONDS = 1800
 
@@ -626,7 +627,7 @@ export function renderChatLine(m, ctx) {
     let rawText = (m.text || '').trim()
     if (rawText.length > 500) rawText = rawText.substring(0, 500) + '...'
     const text = linkifyCodeUrls(renderMarkdown(esc(rawText)))
-    const msgAgo = m.timestamp ? (Date.now() - new Date(m.timestamp).getTime()) / 1000 : null
+    const msgAgo = m.timestamp ? (historyNow() - new Date(m.timestamp).getTime()) / 1000 : null
     const dimClass = msgAgo === null ? '' : msgAgo > 1800 ? 'chat-line-old' : msgAgo > 600 ? 'chat-line-mid' : 'chat-line-recent'
     const isFromUser = isHumanId(m.from)
     const fromPrettyGlyph = leadingPrettyGlyphHtml(m.from, getAgents)
@@ -900,7 +901,7 @@ export function renderChatLine(m, ctx) {
   })
   text += pendingAttachmentFootnoteHtml(renderedPendingPlaceholder)
   const sender = (getAgents()).find(a => a.id === m.from)
-  const msgAgo = m.timestamp ? (Date.now() - new Date(m.timestamp).getTime()) / 1000 : null
+  const msgAgo = m.timestamp ? (historyNow() - new Date(m.timestamp).getTime()) / 1000 : null
   const dimClass = msgAgo === null ? '' : msgAgo > 1800 ? 'chat-line-old' : msgAgo > 600 ? 'chat-line-mid' : 'chat-line-recent'
   const isFromUser = isHumanId(m.from)
   const isAmbient = !isFromUser && !recipients.some(isHumanId)
@@ -1029,7 +1030,7 @@ export function renderChatLine(m, ctx) {
     return `<div class="chat-line from-user chat-retracted"><span class="chat-ts">${ts}</span> <span class="chat-nick"><span class="agent-nick ${fromCls}" data-agent-id="${esc(m.from)}"${agentNameTitle(m.from, ctx)}>${esc(nick)}</span>${agentLaunchWarningIcon(m.from, ctx)}:</span> ${displayText}</div>`
   }
   // Retract button for recent user messages
-  const msgAge = Date.now() - new Date(m.timestamp).getTime()
+  const msgAge = historyNow() - new Date(m.timestamp).getTime()
   const retractBtn = isFromUser && msgAge < 300000
     ? `<span class="chat-retract" data-ts="${esc(m.timestamp)}" title="Retract">\u232B</span>`
     : ''
@@ -1111,7 +1112,7 @@ export function renderChatLine(m, ctx) {
     line = `<div class="${lineClass} ${dimClass}" data-msg-ts="${esc(m.timestamp || '')}" data-msg-from="${esc(m.from || '')}" data-msg-id="${esc(String(m._dbId || ''))}"><span class="chat-ts" draggable="true">${ts}</span> ${terminalMarkHtml}${nickHtml} ${bodyText}${sourceChipHtml}${amendStepper}${receipt}${attachHtml}${retractBtn}</div>`
   }
   if (m._interrupt) {
-    const age = Date.now() - new Date(m.timestamp).getTime()
+    const age = historyNow() - new Date(m.timestamp).getTime()
     const cls = age < 10000 ? 'chat-interrupt-line fresh' : 'chat-interrupt-line'
     line += `<hr class="${cls}" data-ts="${m.timestamp}">`
   }

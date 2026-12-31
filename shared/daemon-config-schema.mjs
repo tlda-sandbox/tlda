@@ -93,6 +93,11 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // accepted so a server.yaml that still names it is not refused at start.
   'deferLiveRProjects',
   'classroomCourseUrl',
+  // This server runs on a frozen copy of past rows, and pages show them through
+  // a clock: `{ stretches: [{ from, to, speed }] }`, in order, with ISO times.
+  // `speed` is record time over playing time (absent = 1), and the clock jumps
+  // over the time between two stretches. Absent = no clock.
+  'historyClock',
   'requireFleetAuthentication',
   // The project the index pins first and opens by default as the deployment's book.
   // Absent means this deployment names none, and no project is guessed to be one.
@@ -418,6 +423,23 @@ export function diskHealthConfig(value = {}) {
 
 export const isPasskeyDeployment = value => typeof value === 'string' && /^[a-z0-9-]{1,64}$/.test(value)
 
+function validateHistoryClock(value, label) {
+  const stretches = isRecord(value) ? value.stretches : null
+  if (!Array.isArray(stretches) || !stretches.length) throw new Error(`${label}: historyClock.stretches must be a nonempty list`)
+  let previous = -Infinity
+  stretches.forEach((stretch, index) => {
+    const from = Date.parse(stretch?.from)
+    const to = Date.parse(stretch?.to)
+    if (!(from >= previous && to > from)) {
+      throw new Error(`${label}: historyClock.stretches[${index}] must have from before to, at or after the end of the stretch before it; got ${JSON.stringify(stretch)}`)
+    }
+    if (stretch.speed !== undefined && !(Number.isFinite(stretch.speed) && stretch.speed > 0)) {
+      throw new Error(`${label}: historyClock.stretches[${index}].speed must be a positive number, got ${JSON.stringify(stretch.speed)}`)
+    }
+    previous = to
+  })
+}
+
 export function validateServerConfigTopLevel(root, label = 'server config') {
   const config = validateTopLevelKeys(root, SERVER_CONFIG_TOP_LEVEL_KEYS, label)
   diskHealthConfig(config.diskHealth)
@@ -451,6 +473,7 @@ export function validateServerConfigTopLevel(root, label = 'server config') {
       throw new Error(`${label}: classroomCourseUrl must be an HTTPS URL without credentials, query or fragment`)
     }
   }
+  if (config.historyClock !== undefined) validateHistoryClock(config.historyClock, label)
   validateHostedEventsConfig(config.hostedEvents)
   validateCloudMachinesConfig(config.cloudMachines, label)
   if (config.classroomReaderUrls !== undefined) {

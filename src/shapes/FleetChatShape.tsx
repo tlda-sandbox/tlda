@@ -99,6 +99,7 @@ import { previewPaperPlace } from '../paperPlacePreview'
 // of this file tears down every subscription, and a remount whose tail goes
 // BACKWARDS is exactly what that would look like.
 import { noteFollowTransition, notePanelPaint, notePanelTail } from '../fleet/chat-freeze-probe.mjs'
+import { hasHistoryClock } from '../historyClock'
 import { chatHistoryBoundary, chatHistoryContinuationVersion, chatHistoryStatus, subscribeChat, subscribeChatHistoryContinuation } from '../fleet/chat-subscription.mjs'
 // @ts-ignore — vanilla JS module
 import { installChatImageRetry } from '../fleet/chat-image-retry.mjs'
@@ -9474,6 +9475,9 @@ function FleetChatInner({
  * delivery. There is no second history access path.
  */
 const CHAT_FIRST_PAGE = 100
+// With a clock the newest rows are the ones it holds back, so a panel asks for
+// the most the server answers at once.
+const HISTORY_CLOCK_PAGE = 500
 
 function useChatFilterSubscription(shape: any) {
   const { filter } = shape.props as { filter: [string, string][][] }
@@ -9491,7 +9495,7 @@ function useChatFilterSubscription(shape: any) {
     const bufferKey = `chat:${shape.id}`
     return subscribeChat(
       dnf,
-      CHAT_FIRST_PAGE,
+      hasHistoryClock ? HISTORY_CLOCK_PAGE : CHAT_FIRST_PAGE,
       // The panel's rows land in the panel's own buffer, which is what
       // useFleetEvents already reads. Always MERGE by id — never replace.
       //

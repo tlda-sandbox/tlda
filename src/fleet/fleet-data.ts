@@ -9,6 +9,7 @@ import { noteClientVerdict } from './filter-equivalence.mjs'
 import { chatHistoryCursor, chatHistoryStatus, hasChatSubscription, requestEarlierChatHistory } from './chat-subscription.mjs'
 import { compareChatMessagesChronologically } from './chat-ordering.mjs'
 import { getLastEventId } from './fleet-data.mjs'
+import { hasHistoryClock, throughHistoryClock } from '../historyClock.ts'
 
 startFreezeCensus(getLastEventId)
 
@@ -438,6 +439,8 @@ function fanoutEventToBuffers(event: FleetEvent): void {
 }
 
 function trimEventBuffer(buffer: EventBuffer): void {
+  // Going back in time needs the rows from before the newest ones.
+  if (hasHistoryClock) return
   // Keep a contiguous suffix while looking for the first visible chat. The
   // hidden activity must still be there if the reader changes traffic mode.
   const overflow = buffer.store.size - (buffer.emptyChatSearch?.limit ?? buffer.maxEvents)
@@ -724,7 +727,16 @@ export function getFleetEvents(): readonly FleetEvent[] {
   return eventStore.all()
 }
 
+// Every chat panel reads its rows here. A history copy's clock holds back the
+// rows it has not reached; the buffers underneath keep the whole record.
 export function getFilteredFleetEvents(
+  filter: FleetEventFilter | null,
+  opts: { matchesFilter: FleetEventMatcher; bufferKey?: string | null }
+): readonly FleetEvent[] {
+  return throughHistoryClock(getHeldFleetEvents(filter, opts))
+}
+
+function getHeldFleetEvents(
   filter: FleetEventFilter | null,
   opts: { matchesFilter: FleetEventMatcher; bufferKey?: string | null }
 ): readonly FleetEvent[] {
