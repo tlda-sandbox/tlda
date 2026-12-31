@@ -395,8 +395,23 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
 
   if (shotDir) await page.screenshot({ path: `${shotDir}/rail-dark-folded.png` })
 
+  // Three presses at one point go through the sizes and back, with "• 3" and
+  // every part of the toggle in the same place throughout.
+  const controlBoxes = () => rail1.locator('.fleet-unread-rail-header button, .fleet-unread-rail-dot, .fleet-unread-rail-count')
+    .evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] }))
+  const foldedBoxes = await controlBoxes()
+  assert.equal(foldedBoxes.length, 6)
+  const [px, py, pw, ph] = foldedBoxes[0]
+  await page.mouse.move(px + pw / 2, py + ph / 2)
+  for (const size of ['compact', 'enlarged', 'folded']) {
+    await page.mouse.down()
+    await page.mouse.up()
+    assert.equal(await rail1.getAttribute('data-rail-mode'), size)
+    assert.deepEqual(await controlBoxes(), foldedBoxes, `controls stay put when ${size}`)
+  }
+
   // 2. Click folded chip -> Compact; assert 0px scroller shift.
-  await rail1.locator('[data-rail-action="expand"]').click()
+  await rail1.locator('[data-rail-action="compact"]').click()
   assert.equal(await rail1.getAttribute('data-rail-mode'), 'compact')
   assert.equal(await rail1.locator('.fleet-agents-col-name').count(), 2)
   const scrollerCompact = await chat1.locator('.fleet-chat-log').evaluate((el) => {
@@ -416,7 +431,7 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
   if (shotDir) await page.screenshot({ path: `${shotDir}/rail-dark-compact.png` })
 
   // 3. Click Enlarge -> Enlarged (38px touch rows), assert 0px scroller shift.
-  await rail1.locator('[data-rail-action="enlarge"]').click()
+  await rail1.locator('[data-rail-action="enlarged"]').click()
   assert.equal(await rail1.getAttribute('data-rail-mode'), 'enlarged')
   const enlargedRowH = await rail1.locator('[data-agent-name="beta-agent"]').evaluate((el) => el.getBoundingClientRect().height)
   assert.ok(enlargedRowH >= 38, `enlarged row height should be >= 38px for touch dragging, got ${enlargedRowH}`)

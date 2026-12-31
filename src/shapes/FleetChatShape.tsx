@@ -237,18 +237,19 @@ import {
 } from './FleetAgentDirectoryRow'
 import {
   clearChatDisplayedUnreadSenders,
-  enlargeUnreadRail,
-  expandUnreadRailToCompact,
   finishUnreadRailDrag,
-  foldUnreadRail,
   getSharedDisplayedUnreadSenders,
   getUnreadAgentRailRows,
   INITIAL_UNREAD_RAIL_STATE,
   normalizeUnreadRailVisibilityMode,
+  nextUnreadRailMode,
   resetUnreadRailIfEmpty,
+  sizeUnreadRail,
+  UNREAD_RAIL_MODES,
   setChatDisplayedUnreadSenders,
   shouldShowUnreadRail,
   subscribeDisplayedUnreadSenders,
+  type UnreadRailMode,
   type UnreadRailState,
 } from './fleet-unread-agent-rail'
 import { isUnreadForMe } from '../fleet/inbox-threads'
@@ -10119,6 +10120,12 @@ type UnreadRailStartDrag = (
   onDragComplete?: () => void,
 ) => void
 
+const UNREAD_RAIL_SIZES: Record<UnreadRailMode, { label: string; lines: string }> = {
+  folded: { label: 'Folded', lines: 'M3 6h6' },
+  compact: { label: 'Compact', lines: 'M3 3.5h6M3 6h6M3 8.5h6' },
+  enlarged: { label: 'Enlarged', lines: 'M1.5 1.5h9v9h-9zM3.5 4h5M3.5 6h5M3.5 8h5' },
+}
+
 export function FleetUnreadAgentRailView({
   rows,
   startDrag,
@@ -10149,107 +10156,67 @@ export function FleetUnreadAgentRailView({
 
   if (rows.length === 0) return null
 
-  if (railState.mode === 'folded') {
-    return (
-      <div
-        className="fleet-unread-agent-rail"
-        data-rail-mode="folded"
-        aria-label="Unread conversations"
-      >
-        <button
-          type="button"
-          className="fleet-unread-rail-chip"
-          data-rail-action="expand"
-          aria-expanded={false}
-          aria-label={`${rows.length} unread ${rows.length === 1 ? 'sender' : 'senders'}`}
-          title="Show unread senders"
-          onPointerDown={(e) => stopEventPropagation(e)}
-          onClick={(e) => {
-            stopEventPropagation(e)
-            setRailState(expandUnreadRailToCompact)
-          }}
-        >
-          <span className="fleet-unread-rail-dot" aria-hidden="true" />
-          <span className="fleet-unread-rail-count">{rows.length}</span>
-        </button>
-      </div>
-    )
+  const { mode } = railState
+  const showAt = (next: UnreadRailMode) => (e: React.MouseEvent) => {
+    stopEventPropagation(e)
+    setRailState((prev) => sizeUnreadRail(prev, next))
   }
-
-  const enlarged = railState.mode === 'enlarged'
   return (
     <div
       className="fleet-unread-agent-rail"
-      data-rail-mode={railState.mode}
+      data-rail-mode={mode}
       aria-label="Unread conversations"
       onPointerEnter={() => setHovering(true)}
       onPointerLeave={() => setHovering(false)}
     >
-      <div className="fleet-unread-rail-header">
-        {enlarged ? (
-          <button
-            type="button"
-            className="fleet-unread-rail-btn"
-            data-rail-action="compact"
-            aria-label="Compact unread list"
-            title="Compact unread list"
-            onPointerDown={(e) => stopEventPropagation(e)}
-            onClick={(e) => {
-              stopEventPropagation(e)
-              setRailState(expandUnreadRailToCompact)
-            }}
-          >
-            ⤡
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="fleet-unread-rail-btn"
-            data-rail-action="enlarge"
-            aria-label="Enlarge unread list for dragging"
-            title="Enlarge for precision dragging"
-            onPointerDown={(e) => stopEventPropagation(e)}
-            onClick={(e) => {
-              stopEventPropagation(e)
-              setRailState(enlargeUnreadRail)
-            }}
-          >
-            ⤢
-          </button>
-        )}
+      {/* The same at every size, so nothing in it moves from under a pointer. */}
+      <div className="fleet-unread-rail-header" onPointerDown={stopEventPropagation}>
         <button
           type="button"
-          className="fleet-unread-rail-btn"
-          data-rail-action="fold"
-          aria-label="Fold unread list"
-          title="Fold unread list"
-          onPointerDown={(e) => stopEventPropagation(e)}
-          onClick={(e) => {
-            stopEventPropagation(e)
-            setHovering(false)
-            setRailState(foldUnreadRail)
-          }}
+          className="fleet-unread-rail-chip"
+          data-rail-action="next"
+          aria-expanded={mode !== 'folded'}
+          aria-label={`${rows.length} unread ${rows.length === 1 ? 'sender' : 'senders'}`}
+          onClick={showAt(nextUnreadRailMode(mode))}
         >
-          −
+          <span className="fleet-unread-rail-dot" aria-hidden="true" />
+          <span className="fleet-unread-rail-count">{rows.length}</span>
         </button>
+        <span className="fleet-unread-rail-sizes" role="group" aria-label="List size">
+          {UNREAD_RAIL_MODES.map((size) => (
+            <button
+              key={size}
+              type="button"
+              className="fleet-unread-rail-btn"
+              data-rail-action={size}
+              aria-label={UNREAD_RAIL_SIZES[size].label}
+              aria-pressed={mode === size}
+              onClick={showAt(size)}
+            >
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path d={UNREAD_RAIL_SIZES[size].lines} /></svg>
+            </button>
+          ))}
+        </span>
       </div>
-      <div className="fleet-unread-rail-rows">
-        {heldRows.map((row) => (
-          <FleetAgentDirectoryNameColumn
-            key={row.id || row.exactName}
-            row={row}
-            onAgentPointerDown={(event, agentRow) => startDrag(
-              event,
-              'agent',
-              agentRow.exactName,
-              agentRow.displayName,
-              agentRow.color,
-              undefined,
-              () => setRailState(finishUnreadRailDrag),
-            )}
-          />
-        ))}
-      </div>
+      {mode !== 'folded' && (
+        <div className="fleet-unread-rail-rows">
+          {heldRows.map((row) => (
+            <FleetAgentDirectoryNameColumn
+              key={row.id || row.exactName}
+              row={row}
+              onAgentPointerDown={(event, agentRow) => startDrag(
+                event,
+                'agent',
+                agentRow.exactName,
+                agentRow.displayName,
+                agentRow.color,
+                undefined,
+                () => setRailState(finishUnreadRailDrag),
+              )}
+            />
+          ))}
+        </div>
+      )}
     </div>
   )
 }

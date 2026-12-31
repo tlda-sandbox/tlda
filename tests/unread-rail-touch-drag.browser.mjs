@@ -316,6 +316,16 @@ test('Chromium touch: unread-rail names drag from left, center, and right in com
   })
   const chat = page.locator(`.fleet-hud-wrap .tl-shape[data-shape-id="${chatId}"] .fleet-chat-shape`).first()
   await chat.waitFor()
+  // The panels' layer settles after the chat is made: bring the chat to where the screen is now.
+  await page.waitForTimeout(500)
+  const placed = await chat.boundingBox()
+  await page.evaluate(({ id, x, y }) => {
+    const editor = window.__tldraw_editor__
+    const shape = editor.getShape(id)
+    const { z } = editor.getViewport('wm:fleet-hud').camera
+    editor.updateShape({ id, type: shape.type, x: shape.x + (60 - x) / z, y: shape.y + (40 - y) / z })
+  }, { id: chatId, x: placed.x, y: placed.y })
+  await page.waitForTimeout(100)
   const rail = chat.locator('.fleet-unread-agent-rail')
   await rail.waitFor()
   assert.equal(await rail.getAttribute('data-rail-mode'), 'folded')
@@ -334,7 +344,7 @@ test('Chromium touch: unread-rail names drag from left, center, and right in com
     return { x: s.x, y: s.y }
   }, chatId)
 
-  await rail.locator('[data-rail-action="expand"]').click()
+  await rail.locator('[data-rail-action="compact"]').click()
   assert.equal(await rail.getAttribute('data-rail-mode'), 'compact')
 
   const pillStyle = await rail.locator('.fleet-agents-col-name').first().evaluate((el) => {
@@ -379,7 +389,7 @@ test('Chromium touch: unread-rail names drag from left, center, and right in com
   }
 
   for (const where of ['left', 'center', 'right']) {
-    await rail.locator('[data-rail-action="enlarge"]').click()
+    await rail.locator('[data-rail-action="enlarged"]').click()
     assert.equal(await rail.getAttribute('data-rail-mode'), 'enlarged')
     const enlargedRowH = await rail.locator('.fleet-agents-col-name').first().evaluate((el) => el.getBoundingClientRect().height)
     assert.ok(enlargedRowH >= 38, `enlarged row height stays >= 38px for touch dragging, got ${enlargedRowH}`)
@@ -468,7 +478,7 @@ test('Chromium touch: unread-rail names drag from left, center, and right in com
     'touch context trips the coarse-pointer gate for immediate drags',
   )
 
-  await rail.locator('[data-rail-action="expand"]').click()
+  await rail.locator('[data-rail-action="compact"]').click()
   assert.equal(await rail.getAttribute('data-rail-mode'), 'compact')
 
   // The index panel lives outside .tl-container, so this is where the rail's
@@ -517,7 +527,7 @@ test('Chromium touch: unread-rail names drag from left, center, and right in com
   }
 
   for (const where of ['left', 'center', 'right']) {
-    await rail.locator('[data-rail-action="enlarge"]').click()
+    await rail.locator('[data-rail-action="enlarged"]').click()
     assert.equal(await rail.getAttribute('data-rail-mode'), 'enlarged')
     await dragRailNameFrom({ page, cdp, chat, rail, where, commitCheck: indexCommitCheck('compact') })
   }
