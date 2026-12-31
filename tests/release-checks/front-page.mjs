@@ -83,6 +83,8 @@ async function textFieldsKeepUnzoomedFloorOnIphone({ browser, browserOrigin: ori
       }
       const composer = page.locator('textarea.tlda-composer-field').first()
       if (await composer.count() > 0) {
+        // Settings covers the box, as in a paper; a press beside it closes it.
+        if (await page.locator('.doc-panel-open').count()) { await page.touchscreen.tap(6, 300); await sleep(500) }
         await composer.click()
         await sleep(200)
         const vvScale = await page.evaluate(() => window.visualViewport?.scale ?? 1)
@@ -90,7 +92,7 @@ async function textFieldsKeepUnzoomedFloorOnIphone({ browser, browserOrigin: ori
       }
     }
 
-    // Check Working mode + Settings drawer open + Working composer transform visual scaling alignment
+    // Check Working mode + Settings open + Working composer transform visual scaling alignment
     await inspectFields('working')
     // Type a «ref» token so InputHighlightUnderlay mounts, then verify host, textarea, and underlay stay aligned
     const workingComposer = page.locator('.fleet-composer-scale-inner textarea.tlda-composer-field').first()
@@ -130,7 +132,7 @@ async function textFieldsKeepUnzoomedFloorOnIphone({ browser, browserOrigin: ori
       if (Math.abs(scaleCheck.taH - scaleCheck.hostH) > 3) problems.push(`Working composer host height gap: host=${scaleCheck.hostH} vs ta=${scaleCheck.taH}`)
     }
 
-    await page.click('.index-settings-btn')
+    await page.click('.phone-toc-btn')
     await sleep(300)
     await inspectFields('working-settings')
 

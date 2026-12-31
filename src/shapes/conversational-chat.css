@@ -129,28 +129,6 @@
 
 /* --- 2. SPARSE FLOATING CORNER CONTROLS (familiar TLDA single-chat slots) --- */
 
-.PickerScreen--conversational .index-settings-btn {
-  position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 12px);
-  right: 16px;
-  width: 38px;
-  height: 38px;
-  border-radius: 999px;
-  border: 1px solid var(--conv-pill-border);
-  background: var(--conv-pill-bg);
-  color: var(--conv-text);
-  box-shadow: var(--conv-pill-shadow);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-
-.PickerScreen--conversational .index-settings-btn:hover,
-.PickerScreen--conversational .index-settings-btn.is-open {
-  background: var(--conv-surface);
-  color: var(--conv-text);
-  border-color: var(--conv-border);
-}
-
 .conv-top-overlay {
   position: absolute;
   top: 0;
@@ -321,61 +299,6 @@
   height: 1px;
   background: var(--conv-border);
   margin: 5px 6px;
-}
-
-/* Quiet Settings integration for switching THIS chat to Working and back */
-.PickerScreen--conversational .doc-panel.index-settings-drawer {
-  background: var(--conv-surface) !important;
-  border: 1px solid var(--conv-border);
-  border-radius: 16px;
-}
-
-.conv-settings-chat-section {
-  padding: 12px 12px 10px;
-  border-bottom: 1px solid var(--conv-border, var(--border, rgba(15, 23, 42, 0.12)));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.conv-settings-chat-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.conv-settings-chat-label {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--conv-text-muted, var(--text-muted, #5c6078));
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.conv-settings-chat-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.conv-settings-action-btn {
-  border: 0;
-  background: transparent;
-  color: var(--conv-text, var(--text-bright, #1c1d2e));
-  font-size: 12.5px;
-  padding: 4px 2px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.conv-settings-action-btn:hover {
-  text-decoration: underline;
-}
-
-.conv-settings-action-subtle {
-  color: var(--conv-text-muted, var(--text-muted, #5c6078));
 }
 
 .conv-segmented {

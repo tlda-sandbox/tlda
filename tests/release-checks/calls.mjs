@@ -118,7 +118,7 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
   await step('two people call from the front page, go through three projects, and one of them reloads', async arrives => {
     const problems = []
     const [robin, wren] = [await arrives('robin'), await arrives('wren')]
-    const page = () => wren.page.evaluate(() => [...document.querySelectorAll('.PickerScreen, .index-settings-btn, .picker-search, .project-index-row')].map(item => { const { x, y, width, height } = item.getBoundingClientRect(); return [x, y, width, height].map(Math.round) }).join(' '))
+    const page = () => wren.page.evaluate(() => [...document.querySelectorAll('.PickerScreen, .phone-toc-btn, .picker-search, .project-index-row')].map(item => { const { x, y, width, height } = item.getBoundingClientRect(); return [x, y, width, height].map(Math.round) }).join(' '))
     // The list of projects goes on filling in for a moment after it appears.
     let still = await page()
     await until(async () => { await sleep(1200); const was = still; still = await page(); return was === still }, 'the front page never came to rest')

@@ -188,13 +188,13 @@ html[data-theme="dark"] .call-menu { color: #e6e6e6; }
 .call-video--low .call-menu { top: auto; bottom: calc(100% + 6px); }
 
 /* The panel that opens on this side of a project, and the button beside it. */
-body:has(.doc-panel-open:not(.index-settings-drawer)) .call-video { --edge: var(--panel-full-width); }
-body:has(.doc-panel-open:not(.index-settings-drawer)) .call-button {
+body:has(.doc-panel-open) .call-video { --edge: var(--panel-full-width); }
+body:has(.doc-panel-open) .call-button {
   right: calc(var(--panel-full-width) + 8px);
   max-width: calc(100vw - var(--panel-full-width) - 16px);
 }
 /* A phone has room beside it for one thing: whether your microphone is on. */
-body.phone-mode:has(.doc-panel-open:not(.index-settings-drawer)) .call-button > :not(.call-button-mic) { display: none; }
+body.phone-mode:has(.doc-panel-open) .call-button > :not(.call-button-mic) { display: none; }
 
 @media (pointer: coarse) {
   .call-button { height: 40px; top: calc(12px + env(safe-area-inset-top) + var(--tlda-vv-top, 0px)); }
