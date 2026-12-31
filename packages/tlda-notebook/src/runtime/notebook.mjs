@@ -912,6 +912,7 @@ export async function mountNotebook({
   }
   fitScreen()
   screenWindow.addEventListener('resize', fitScreen)
+  window.addEventListener('pagehide', () => screenWindow.removeEventListener('resize', fitScreen), { once: true })
 
   // ---- Images: drag the corner, and the width goes into the source.
   function addResizers(piece) {
@@ -1168,7 +1169,7 @@ export async function mountNotebook({
       }
     }
   })
-  if (host !== document.body) window.addEventListener('pagehide', () => { library.destroy(); notices.destroy(); screenWindow.removeEventListener('resize', fitScreen) }, { once: true })
+  if (host !== document.body) window.addEventListener('pagehide', () => { library.destroy(); notices.destroy() }, { once: true })
 
   return { adapter, engine, doc, pieces, items, close, undo, redo, library, get active() { return active }, currentText }
 }
