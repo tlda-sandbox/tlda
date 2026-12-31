@@ -86,7 +86,7 @@ deployment. Names and addresses are examples.
    | `PRIVATE_URL=https://mac.example-tailnet.ts.net:8447` | The sign-in page as the owner's browser opens it. Passkeys belong to this host name, so changing it means saving them again. |
    | `PRIVATE_PORT=8452` | Any free port on the Mac; the one `tailscale serve` points to. |
    | `OWNER_LOGIN=owner@example.org` | The owner's tailnet login, as `tailscale whois` shows it. The page answers nobody else. |
-   | `FRONT_DOOR_ADDRESS=100.100.0.2` | The tailnet address of tlda's server, in numbers. `127.0.0.1` if it is this Mac. |
+   | `FRONT_DOOR_ADDRESS=100.100.0.2` | The tailnet address of tlda's server, in numbers (100.64 to 100.127). `127.0.0.1` if it is this Mac. |
    | `FRONT_DOOR_PORT=5199` | The front door's port there. |
    | `SERVER_PORT=443` | Optional. A port of tlda itself at that address, which has to be open: each start checks that the door cannot reach it. |
 
@@ -138,7 +138,7 @@ followed by one of these. They work over `ssh -t` as well.
 
 | Command | What it does |
 | --- | --- |
-| `cut` | Closes the tunnel, stops the door and ends every sign-in. It stays closed through a restart of the computer. |
+| `cut` | Closes the tunnel, stops the door and ends every sign-in. It closes even if `door.env` has a mistake in it, and says if the sign-ins have to wait. It stays closed through a restart of the computer. |
 | `start` | Opens it, or restarts it to take up new settings. Claude has to connect again only after a cut. |
 | `connect` | Accepts one new connection from Claude within ten minutes. Needed again only if Claude loses its sign-in, which happens after 30 days unused. |
 | `add-passkey` | Prints a code that saves one passkey. |

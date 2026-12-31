@@ -56,6 +56,7 @@ bad() { rm -rf "$T/bad"; cp -R "$T/prepared" "$T/bad"; }
 check '*still needed*door.env upstream_token*' 'it says what is missing' sudo $SRC/claude-door/office/install.sh
 bad; echo "touch $T/ran-as-root" >> "$T/bad/door.env"; check '*not one of the settings*' 'a command among the settings is refused' sudo $SRC/claude-door/office/install.sh "$T/bad"
 bad; echo "OWNER_LOGIN=\$(touch $T/ran-as-root)" >> "$T/bad/door.env"; check '*does not have the right form*' 'and inside a value' sudo $SRC/claude-door/office/install.sh "$T/bad"
+bad; echo FRONT_DOOR_ADDRESS=100.200.0.1 >> "$T/bad/door.env"; check '*FRONT_DOOR_ADDRESS does not have the right form*' 'so is an address outside the tailnet' sudo $SRC/claude-door/office/install.sh "$T/bad"
 bad; echo FRONT_DOOR_PORT=443 >> "$T/bad/door.env"; check "*tlda's own port*" 'tlda itself is refused as the entrance' sudo $SRC/claude-door/office/install.sh "$T/bad"
 echo secret-of-root | sudo tee /private/var/root/secret >/dev/null; sudo chmod 600 /private/var/root/secret
 bad; ln -sf /private/var/root/secret "$T/bad/door.env"; check '*ermission denied*' 'a link to a file of root is not followed' sudo $SRC/claude-door/office/install.sh "$T/bad"
@@ -203,6 +204,12 @@ check open 'door -> front door, now here' door_in 127.0.0.1 $FRONT
 while read -r place; do blocked 'shut*' "door -/-> $place" door_in $place; done < <(each "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "::1 $TLDA" "$SERVER $FRONT" "$SERVER 443" "$OTHER $FRONT")
 
 echo '# 7. the commands'
+sudo cp $R/etc/door.env $R/etc/kept; sudo sed -i '' 's|^FRONT_DOOR_ADDRESS=.*|FRONT_DOOR_ADDRESS=server|' $R/etc/door.env
+check '*door: running*FRONT_DOOR_ADDRESS*' 'with a mistake in door.env, status still says what is running' sudo $R/door status
+check '*Closed.*FRONT_DOOR_ADDRESS*sign-ins could not be ended*' 'and cut still closes' sudo $R/door cut
+check '' 'nothing of it runs' pgrep -U _claudedoor,_claudetunnel
+check '*FRONT_DOOR_ADDRESS*' 'and start refuses' sudo $R/door start
+sudo mv $R/etc/kept $R/etc/door.env; check 'Open.*' 'with the file right again it opens' sudo env OUTSIDE_TRIES=1 $R/door start
 check '*Code: ?????-?????*' 'add-passkey prints a code' sudo $R/door add-passkey
 check 'Press Connect*' 'connect' sudo $R/door connect
 check '*Closed.*Ended 0 sign-in*' 'cut' sudo $R/door cut

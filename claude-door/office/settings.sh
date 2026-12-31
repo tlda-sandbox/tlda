@@ -10,7 +10,7 @@ settings() { # <file>
   bad() { echo "claude-door: in $file: $1" >&2; exit 1; }
   file=$1; [ -f "$file" ] || bad 'there is no such file'
   PUBLIC_PORT=8453 SERVER_PORT=443 DOOR_NAME= PRIVATE_URL= PRIVATE_PORT= OWNER_LOGIN= FRONT_DOOR_ADDRESS= FRONT_DOOR_PORT=
-  port='[1-9][0-9]{0,4}' label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
+  port='[1-9][0-9]{0,4}' octet='(25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})' label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
   while IFS= read -r line || [ -n "$line" ]; do
     name=${line%%=*} value=${line#*=}
     case "$line" in '' | '#'*) continue ;; esac
@@ -18,7 +18,7 @@ settings() { # <file>
       DOOR_NAME) form="$label(\\.$label)+" ;;
       PRIVATE_URL) form="https://$label(\\.$label)+(:$port)?" ;;
       OWNER_LOGIN) form='[A-Za-z0-9._+@-]+' ;;
-      FRONT_DOOR_ADDRESS) form='127\.0\.0\.1|100(\.[0-9]{1,3}){3}' ;; # in numbers: a name would let whoever answers for it choose
+      FRONT_DOOR_ADDRESS) form="127\\.0\\.0\\.1|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])(\\.$octet){2}" ;; # this computer, or Tailscale's range, in numbers: a name would let whoever answers for it choose
       PRIVATE_PORT | PUBLIC_PORT | FRONT_DOOR_PORT | SERVER_PORT) form=$port ;;
       *) bad 'a line that is not one of the settings' ;;
     esac
@@ -29,6 +29,9 @@ settings() { # <file>
     esac
   done < "$file"
   for value in "$DOOR_NAME" "$PRIVATE_URL" "$PRIVATE_PORT" "$OWNER_LOGIN" "$FRONT_DOOR_ADDRESS" "$FRONT_DOOR_PORT"; do [ -n "$value" ] || bad 'a setting is missing'; done
+  for value in "$PUBLIC_PORT" "$PRIVATE_PORT" "$FRONT_DOOR_PORT" "$SERVER_PORT"; do [ "$value" -le 65535 ] || bad "$value is not a port"; done
+  [ "$PUBLIC_PORT" != "$PRIVATE_PORT" ] || bad 'PUBLIC_PORT and PRIVATE_PORT are the same'
+  [ "$FRONT_DOOR_ADDRESS" != 127.0.0.1 ] || case "$FRONT_DOOR_PORT" in "$PUBLIC_PORT" | "$PRIVATE_PORT") bad "FRONT_DOOR_PORT is one of the door's own" ;; esac
   case "$FRONT_DOOR_PORT" in 443 | "$SERVER_PORT") bad "FRONT_DOOR_PORT is tlda's own port, which the door must never reach" ;; esac
 }
 # Where Cloudflare's tunnels end, from https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/

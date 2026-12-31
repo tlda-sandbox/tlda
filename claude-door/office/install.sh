@@ -24,11 +24,21 @@ umask 022
 NODE=24.24.0 NODE_SHA=a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14
 CLOUDFLARED=2026.12.2 CLOUDFLARED_SHA=9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3
 
+build=$(mktemp -d /private/var/root/claude-door.XXXXXX)
+trap 'rm -rf "${build:?}"' EXIT
+# The folder belongs to the everyday user, so its files are read as that user:
+# a link in it then leads to nothing that user could not read already. Neither
+# file is put in place before its contents have been checked.
+if [ -n "${1:-}" ]; then
+  owner=$(stat -f %u "$1")
+  [ "$owner" != 0 ] || { echo "install: $1 has to belong to the everyday user" >&2; exit 1; }
+  for file in door.env upstream_token; do (umask 077; sudo -n -u "#$owner" cat "$1/$file" > "$build/$file") || exit 1; done
+  (settings "$build/door.env") || exit 1
+  LC_ALL=C grep -Eqx '[a-f0-9]{64}' "$build/upstream_token" && [ "$(wc -c < "$build/upstream_token")" -le 65 ] || { echo "install: $1/upstream_token is not the connector's token" >&2; exit 1; }
+fi
 # The programs come from their makers and are checked against the sums above.
 # Nothing is taken from Homebrew or the checkout's node_modules, which the
 # everyday user can change.
-build=$(mktemp -d /private/var/root/claude-door.XXXXXX)
-trap 'rm -rf "${build:?}"' EXIT
 new=$build/app
 mkdir -p "$new/bin" "$new/claude-door/office" "$new/server/lib" "$build/get"
 fetch() {
@@ -70,17 +80,7 @@ done
 mkdir -p "$ROOT/etc" "$ROOT/data" "$ROOT/log"
 chown root:wheel "$ROOT" "$ROOT/etc" "$ROOT/log"; chmod 755 "$ROOT" "$ROOT/etc"; chmod 700 "$ROOT/log"
 chown _claudedoor:_claudedoor "$ROOT/data"; chmod 700 "$ROOT/data"
-# The folder belongs to the everyday user, so its files are read as that user:
-# a link in it then leads to nothing that user could not read already. Neither
-# file is put in place before its contents have been checked.
-if [ -n "${1:-}" ]; then
-  owner=$(stat -f %u "$1")
-  [ "$owner" != 0 ] || { echo "install: $1 has to belong to the everyday user" >&2; exit 1; }
-  for file in door.env upstream_token; do (umask 077; sudo -n -u "#$owner" cat "$1/$file" > "$build/$file") || exit 1; done
-  (settings "$build/door.env") || exit 1
-  LC_ALL=C grep -Eqx '[a-f0-9]{64}' "$build/upstream_token" && [ "$(wc -c < "$build/upstream_token")" -le 65 ] || { echo "install: $1/upstream_token is not the connector's token" >&2; exit 1; }
-  cp "$build/door.env" "$build/upstream_token" "$ROOT/etc/"
-fi
+[ -z "${1:-}" ] || cp "$build/door.env" "$build/upstream_token" "$ROOT/etc/"
 own() { [ ! -e "$ROOT/etc/$1" ] || { chown "$2" "$ROOT/etc/$1"; chmod "$3" "$ROOT/etc/$1"; }; }
 own door.env root:wheel 644; own upstream_token root:_claudedoor 640
 

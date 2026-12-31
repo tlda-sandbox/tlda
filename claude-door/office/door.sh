@@ -16,11 +16,29 @@ usage() { sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 2; }
 case "${1:-}" in start|cut|add-passkey|connect|lost-passkey|address|status|remove) ;; *) usage ;; esac
 [ "$(id -u)" = 0 ] || { echo "claude-door: this needs the administrator password: sudo /Library/tlda-claude-door/door $1" >&2; exit 1; }
 . /Library/tlda-claude-door/app/claude-door/office/settings.sh
-[ "$1" = remove ] || settings "$ROOT/etc/door.env"
 one() { "$ROOT/app/claude-door/office/confined.sh" door "$ROOT/app/bin/node" --disable-warning=ExperimentalWarning "$ROOT/app/claude-door/run.mjs" "$1"; }
 label() { echo "com.tlda.claude-door.$1"; }
 loaded() { launchctl print "system/$(label "$1")" >/dev/null 2>&1; }
 running() { pgrep -U "$(user_of "$1")" >/dev/null 2>&1; }
+# Closing never waits for anything, a mistake in door.env least of all.
+stop() {
+  # The tunnel first: whatever else goes wrong, nothing outside can call.
+  for part in tunnel door; do
+    launchctl disable "system/$(label $part)"
+    launchctl bootout "system/$(label $part)" 2>/dev/null || true
+    pkill -KILL -U "$(user_of $part)" 2>/dev/null || true
+  done
+  sleep 0.5
+  if running tunnel || running door; then echo "claude-door: STILL OPEN: it could not be stopped. Shut the computer down to close it." >&2; exit 1; fi
+}
+show() { for part in tunnel door; do if running $part; then echo "$part: running"; else echo "$part: stopped"; fi; done; }
+case "$1" in
+  cut)
+    stop; echo "Closed."
+    (settings "$ROOT/etc/door.env") || { echo "claude-door: closed, but the sign-ins could not be ended until that file is right. Then run cut again, before start." >&2; exit 1; } ;;
+  status) show ;;
+esac
+[ "$1" = remove ] || settings "$ROOT/etc/door.env"
 # Calls the web address the way a stranger would. The door turning that call
 # away is the proof that calls arrive. Asked of a public name server, since this
 # computer's own may remember that the address was not there a minute ago.
@@ -44,31 +62,15 @@ case "$1" in
     echo "Open."
     for _ in $(seq "${OUTSIDE_TRIES:-12}"); do outside >/dev/null && break; sleep 5; done
     outside || true ;;
-  cut)
-    # The tunnel first: whatever else goes wrong, nothing outside can call.
-    for part in tunnel door; do
-      launchctl disable "system/$(label $part)"
-      launchctl bootout "system/$(label $part)" 2>/dev/null || true
-      pkill -KILL -U "$(user_of $part)" 2>/dev/null || true
-    done
-    sleep 0.3
-    if running tunnel || running door; then echo "claude-door: STILL OPEN: it could not be stopped. Shut the computer down to close it." >&2; exit 1; fi
-    echo "Closed."
-    one cancel || { echo "claude-door: closed, but the sign-ins could not be ended. Do not start it again before running cut once more." >&2; exit 1; } ;;
+  cut) one cancel || { echo "claude-door: closed, but the sign-ins could not be ended. Do not start it again before running cut once more." >&2; exit 1; } ;;
   add-passkey|connect) one "$1" ;;
   status)
-    for part in tunnel door; do if running $part; then echo "$part: running"; else echo "$part: stopped"; fi; done
     outside || true
     one status ;;
   lost-passkey) one forget-passkeys ;;
   remove)
-    for part in tunnel door; do
-      launchctl bootout "system/$(label $part)" 2>/dev/null || true
-      pkill -KILL -U "$(user_of $part)" 2>/dev/null || true
-      launchctl enable "system/$(label $part)"; rm -f "/Library/LaunchDaemons/$(label $part).plist"
-    done
-    sleep 1
-    if running tunnel || running door; then echo "claude-door: STILL OPEN: it could not be stopped, so nothing was removed. Shut the computer down to close it." >&2; exit 1; fi
+    stop
+    for part in tunnel door; do launchctl enable "system/$(label $part)"; rm -f "/Library/LaunchDaemons/$(label $part).plist"; done
     pfctl -a "$ANCHOR" -F rules 2>/dev/null || true
     for part in tunnel door; do dscl . -delete "/Users/$(user_of $part)" 2>/dev/null || true; dscl . -delete "/Groups/$(user_of $part)" 2>/dev/null || true; done
     rm -rf /Library/tlda-claude-door

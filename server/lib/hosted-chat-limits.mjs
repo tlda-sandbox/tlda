@@ -11,7 +11,7 @@ export const isOutsideChat = binding => !!(binding?.chatSession || binding?.chat
  * ones too. A failed lookup throws, and the caller then refuses. */
 export const studentProjects = store => name => {
   const plain = String(name).normalize('NFC').toLowerCase()
-  return plain.startsWith('submission-') || plain === 'classroom-drafts' || !!store.submissionDocumentOwner(name)
+  return plain.startsWith('submission-') || plain === 'classroom-drafts' || plain.includes('::student::') || !!store.submissionDocumentOwner(name)
 }
 
 // Every string a record carries beside its text.
@@ -35,5 +35,11 @@ export function withheldFromOutsideChat(event, studentProject) {
   const metadata = metadataOf(event)
   return metadata.type === 'mailbox_complete' && namesStudentWork(metadata, studentProject)
 }
-/** Files on anything that names a student's work beside its text, too. */
-export const attachmentWithheld = (event, studentProject) => event.type === 'activity' || namesStudentWork(metadataOf(event), studentProject)
+/** A file says nothing about where it came from, so it is withheld when its
+ * message names a student's work anywhere, the text included. Withholding one too
+ * many is fine here. */
+export function attachmentWithheld(event, studentProject) {
+  if (event.type === 'activity') return true
+  const said = [...strings([event.text, metadataOf(event)])]
+  return said.some(text => /submission-|classroom-drafts|(?::|%3a){2}student(?::|%3a){2}/i.test(text)) || namesStudentWork(said, studentProject)
+}

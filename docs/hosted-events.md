@@ -139,7 +139,9 @@ cannot be combined with `claudeCloud`, `openaiCloud`, `paperAssistant` or
   students' work: Classroom hand-ins and drafts, finished views of them, and files
   on messages that name them. Projects that are not listed are refused, and if the
   server cannot tell, so is everything. This holds for every `chatLogin` binding and has
-  no setting. Messages stay readable, including anything somebody quoted in one.
+  no setting. Messages stay readable, including anything somebody quoted in one,
+  and a file is recognised only if its message names the work: a picture of it
+  posted without that name is not.
 - Every other tool requires that `session_key`, which selects the agent, its
   inbox, its receipts and its name as sender. A missing or unknown key gets a
   tool error saying what to do, and no inbox is read.

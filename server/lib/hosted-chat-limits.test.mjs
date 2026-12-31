@@ -64,10 +64,11 @@ test('a chat reads messages, but not what agents ran or a finished view of a stu
   await assert.rejects(createHostedFleetReader({ fleetStore, fleetSearchStore: worker }).tool(chat, 'thread', { agent_id: agent }), /cannot tell/)
 })
 
-test('files are withheld when anything beside the message\'s text names a student\'s work', () => {
+test('files are withheld when their message names a student\'s work anywhere', () => {
   const file = url => ({ type: 'chat', text: 'see this', metadata: { inline_attachments: [{ id: 0, url }] } })
   for (const url of [`/docs/${encodeURIComponent(HAND_IN)}/page.html`, `https://app.example/api/projects/${OLD}/x.png`]) assert.equal(attachmentWithheld(file(url), studentProject), true, url)
   assert.equal(attachmentWithheld({ type: 'chat', metadata: { context: { project: HAND_IN } } }, studentProject), true)
+  for (const text of [`**${HAND_IN}**`, `(${HAND_IN})`, `[${HAND_IN}]`, `\`${HAND_IN}\``, `doc-${HAND_IN}`, 'book::student::course:somebody', 'book%3A%3Astudent%3A%3Asomebody', 'Submission-1', 'classroom-drafts/x', `see ${OLD} there`]) assert.equal(attachmentWithheld({ type: 'chat', text, metadata: {} }, studentProject), true, text)
   assert.equal(attachmentWithheld({ type: 'activity', metadata: {} }, studentProject), true)
   assert.equal(attachmentWithheld(file('/api/file?path=/uploads/plan.pdf'), studentProject), false)
   assert.equal(withheldFromOutsideChat(file(`/docs/${HAND_IN}/x`), studentProject), false, 'the message itself stays readable')
