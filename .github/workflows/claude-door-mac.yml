@@ -1,0 +1,16 @@
+# Test only: the office end of the Claude door on disposable Macs.
+name: Claude door on a Mac
+on:
+  push:
+    branches: ['claude/determined-franklin-0v3ppi']
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: tests/claude-door-mac.sh

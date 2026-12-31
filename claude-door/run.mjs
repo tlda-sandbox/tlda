@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The office program, and the commands door.sh runs beside it.
+// The office program, and the commands that `claude-door` runs beside it.
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -24,7 +24,7 @@ const commands = {
       cookieKeys: [randomBytes(32).toString('hex')], store,
     })
     const publicServer = createPublicServer(door, certificate()), privateServer = createPrivateServer(door)
-    publicServer.server.listen(8443); privateServer.listen(8080)
+    publicServer.server.listen(Number(need('DOOR_PUBLIC_PORT')), '127.0.0.1'); privateServer.listen(Number(need('DOOR_PRIVATE_PORT')), '127.0.0.1')
     let installed = statSync(certFile).mtimeMs
     setInterval(() => {
       try {

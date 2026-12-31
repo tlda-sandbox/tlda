@@ -2,15 +2,15 @@
 // OAuth library's records. A record's id can be the token itself, so only its
 // SHA-256 is written; a copy of this file opens nothing.
 import { createHash, randomBytes } from 'node:crypto'
-import Database from 'better-sqlite3'
+import { DatabaseSync } from 'node:sqlite'
 
 const sha256 = value => createHash('sha256').update(value).digest('hex')
 const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
 
 export function openDoorStore(file, now = Date.now) {
-  const db = new Database(file)
-  db.pragma('journal_mode = WAL')
+  const db = new DatabaseSync(file)
   db.exec(`
+    PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS passkeys(credential_id TEXT PRIMARY KEY, record TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS codes(hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, failures INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS expected(one INTEGER PRIMARY KEY CHECK (one = 1), expires_at INTEGER NOT NULL);

@@ -1,0 +1,8 @@
+; The line: may call the box, and hand what arrives to the door's public port.
+(import "/Library/tlda-claude-door/app/claude-door/office/common.sb")
+(allow process-exec (literal "/bin/sh") (literal "/bin/bash") (literal "/usr/bin/ssh") (literal "/bin/sleep") (literal "/usr/bin/cut"))
+(allow file-read* (literal "/bin/sh") (literal "/bin/bash") (literal "/private/var/select/sh") (subpath "/usr/bin") (subpath "/bin") (subpath (string-append (param "ROOT") "/app/claude-door/office"))
+  (literal (string-append (param "ROOT") "/etc/line_key")) (literal (string-append (param "ROOT") "/etc/box_host_key.pub")) (literal "/private/etc/passwd"))
+(allow file-read* file-write* (subpath (string-append (param "ROOT") "/line")))
+(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))
+(allow network-outbound (remote ip (param "BOX")) (remote ip (param "PUBLIC")))
