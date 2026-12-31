@@ -296,6 +296,25 @@ body.power-dark-mode .tl-theme__dark .fleet-chat-shape.fleet-chat-shape--convers
   overflow-y: auto;
 }
 
+/* 16px, or iOS zooms the page when it takes focus. */
+.conv-find-agent {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--conv-text);
+  font: inherit;
+  font-size: 16px;
+  padding: 8px 12px;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.conv-find-agent::placeholder {
+  color: var(--conv-text-faint);
+  opacity: 1;
+}
+
 .conv-popover-item {
   width: 100%;
   display: flex;

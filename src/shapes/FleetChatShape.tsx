@@ -7583,6 +7583,23 @@ function FleetChatInner({
     onSelectConversationalAgent?.({ id: agentChoice.id, name: agentChoice.name })
   }, [editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type])
 
+  // Read when a search runs, so that agents coming and going doesn't repeat it.
+  const agentsForFindRef = useRef(agents)
+  agentsForFindRef.current = agents
+  const findConversationalAgents = useCallback(async (text: string): Promise<ConversationalAgentChoice[]> => {
+    const rows = await searchFleet(text, 30, { eventType: 'agent', throwOnError: true })
+    const me = railIdentity.id || getHumanId()
+    const people = new Set(agentsForFindRef.current.filter(a => a?.human).map(a => String(a.id)))
+    const alive: ConversationalAgentChoice[] = [], retired: ConversationalAgentChoice[] = []
+    for (const row of rows) {
+      const id = String(row?.agentId || '')
+      const name = formatReadableAgentTitle(row?.friendly_name)
+      if (!id || !name || id === me || id === 'fleet:tlda' || people.has(id)) continue
+      ;(row.status?.dead ? retired : alive).push({ id, name })
+    }
+    return [...alive, ...retired]
+  }, [railIdentity.id])
+
   const handleConversationalNewChat = useCallback(async (): Promise<boolean> => {
     if (convCreatingChat) return false
     setConvCreatingChat(true)
@@ -8864,6 +8881,7 @@ function FleetChatInner({
             onNewChat={() => handleConversationalNewChat()}
             onSwitchPresentation={switchConversationalPresentation}
             onOpenPicker={refreshConvRecentAgents}
+            onFindAgents={findConversationalAgents}
           />
         )}
 

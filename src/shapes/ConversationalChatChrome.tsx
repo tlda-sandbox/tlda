@@ -47,6 +47,7 @@ export function ConversationalHeader({
   onNewChat,
   onSwitchPresentation,
   onOpenPicker,
+  onFindAgents,
 }: {
   surface: ChatSurface
   agentId: string | null
@@ -60,12 +61,31 @@ export function ConversationalHeader({
   onNewChat: () => Promise<boolean> | void
   onSwitchPresentation: (next: ChatPresentation) => void
   onOpenPicker?: () => void
+  /** Agents whose name contains this text, whether or not this person has talked to them. */
+  onFindAgents: (text: string) => Promise<ConversationalAgentChoice[]>
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [frozenPickerSnapshot, setFrozenPickerSnapshot] = useState<readonly ConversationalAgentChoice[] | null>(null)
   const loadingPrefixRef = useRef<readonly ConversationalAgentChoice[]>([])
   const headerRef = useRef<HTMLDivElement>(null)
+  const [findText, setFindText] = useState('')
+  const [found, setFound] = useState<{ text: string; agents: ConversationalAgentChoice[] | null } | null>(null)
+  const finding = findText.trim()
+
+  useEffect(() => {
+    if (!pickerOpen) { setFindText(''); setFound(null) }
+  }, [pickerOpen])
+  useEffect(() => {
+    if (!finding) return
+    let live = true
+    const timer = setTimeout(() => {
+      onFindAgents(finding)
+        .then(agents => { if (live) setFound({ text: finding, agents }) })
+        .catch(() => { if (live) setFound({ text: finding, agents: null }) })
+    }, 150)
+    return () => { live = false; clearTimeout(timer) }
+  }, [finding, onFindAgents])
 
   useEffect(() => {
     if (!menuOpen && !pickerOpen) return
@@ -119,6 +139,21 @@ export function ConversationalHeader({
     }
     return projectFrozenPickerOptions(loadingPrefixRef.current, agentOptions)
   }, [pickerOpen, frozenPickerSnapshot, agentOptions, orderedOptions])
+
+  // Names in the list match as you type; the rest follow from the server.
+  const shownOptions = useMemo(() => {
+    if (!finding) return displayedOptions.slice(0, 30)
+    const near = displayedOptions.filter(opt => opt.name.toLowerCase().includes(finding.toLowerCase()))
+    const seen = new Set(near.map(opt => opt.id))
+    const others = found?.text === finding ? found.agents || [] : []
+    return [...near, ...others.filter(opt => !seen.has(opt.id))].slice(0, 30)
+  }, [displayedOptions, finding, found])
+  const findSettled = found?.text === finding
+  const pick = (opt: ConversationalAgentChoice) => {
+    onSelectAgent(opt)
+    setPickerOpen(false)
+    setFrozenPickerSnapshot(null)
+  }
 
   return (
     <div ref={headerRef} className="conv-top-overlay" data-conv-surface={surface}>
@@ -179,22 +214,39 @@ export function ConversationalHeader({
               <div className="conv-popover-error" role="alert">{newChatError}</div>
             )}
             <div className="conv-popover-divider" />
+            <input
+              type="search"
+              className="conv-find-agent"
+              placeholder="Find an agent"
+              aria-label="Find an agent"
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={findText}
+              onChange={e => setFindText(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && finding && shownOptions[0]) pick(shownOptions[0])
+              }}
+            />
             <div className="conv-agent-list">
-              {displayedOptions.length === 0 && !optionsLoading && (
+              {!finding && displayedOptions.length === 0 && !optionsLoading && (
                 <div className="conv-popover-empty">No conversations yet.</div>
               )}
-              {displayedOptions.slice(0, 20).map(opt => (
+              {finding && findSettled && !found?.agents && (
+                <div className="conv-popover-empty">Couldn’t search just now.</div>
+              )}
+              {finding && findSettled && found?.agents && shownOptions.length === 0 && (
+                <div className="conv-popover-empty">No agent by that name.</div>
+              )}
+              {shownOptions.map(opt => (
                 <button
                   key={opt.id}
                   type="button"
                   role="menuitemradio"
                   aria-checked={opt.id === agentId}
                   className={`conv-popover-item${opt.id === agentId ? ' is-active' : ''}`}
-                  onClick={() => {
-                    onSelectAgent(opt)
-                    setPickerOpen(false)
-                    setFrozenPickerSnapshot(null)
-                  }}
+                  onClick={() => pick(opt)}
                 >
                   <span className="conv-popover-item-title">{opt.name}</span>
                   {opt.hasUnread && opt.id !== agentId && (
