@@ -27,7 +27,7 @@ else {
   // A notebook's page is read with the class server's cookie, so the canvas around it is too.
   if (url.searchParams.get('classroomSession') === '1' || isHomeworkNotebook(url)) {
     url.searchParams.delete('classroomSession')
-    window.history.replaceState(null, '', url)
+    window.history.replaceState(window.history.state, '', url)
     try { selectClassroomAccount(classroomCourseId(), null, null) } catch {
       // The instructor is signed in through the HttpOnly cookie.
     }

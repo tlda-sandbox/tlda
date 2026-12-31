@@ -394,6 +394,10 @@ export async function mountNotebook({
       for (const [expression, value] of readInlineValues(block.raw, node.textContent)) renderer.state.inlineValues.set(expression, value)
       register(block, node)
     }
+  }, {
+    // The page has the answers' starting text, which resembles what the writer
+    // made of it. Without the text it was made from, answers are drawn afresh.
+    skip: block => draft.publishedDocument === undefined && block.classes?.includes('callout-answer'),
   })
   for (const [block, entry] of containers) {
     if (!block.classes?.includes('callout-answer')) continue
