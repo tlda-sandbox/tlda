@@ -200,7 +200,8 @@ async function acceptedIsBehind(room, accepted, working) {
   return isWorkingAncestor(room, accepted, working)
 }
 
-function mergeText({ base, current, incoming, project, filePath }) {
+/** `favor` ('ours' is `current`) settles lines both sides changed; without it they conflict. */
+function mergeText({ base, current, incoming, project, filePath, favor = null }) {
   const dir = join(tmpdir(), `tlda-source-room-${process.pid}-${randomUUID()}`)
   mkdirSync(dir, { recursive: true })
   try {
@@ -213,6 +214,7 @@ function mergeText({ base, current, incoming, project, filePath }) {
       [
         'merge-file',
         '-p',
+        ...(favor ? [`--${favor}`] : []),
         '-L',
         `live room for ${project}:${filePath}`,
         '-L',
@@ -728,6 +730,8 @@ export function createSourceRoomDaemon({
       const guardPending = guard.present && !(revision && await guardAccepted(room, guard.revision, revision))
       const headValue = await workingRevisionValue(room, guard.revision)
       const behind = await acceptedIsBehind(room, revision, guard.revision)
+      const baseWasAccepted = Boolean(room.blocked && revision && room.workingRevision
+        && typeof repository.isAncestor === 'function' && await repository.isAncestor(room.workingRevision, revision).catch(() => false))
       // Socket updates can run through every await above. Read their live value
       // now; a Git write to disk is not permission to replace that value.
       const current = roomValue(room)
@@ -766,6 +770,9 @@ export function createSourceRoomDaemon({
         setWorkingBase(room, revision, incoming)
         if (!sameValue(current, incoming)) room.blocked = true
       }
+      // Text that is still the accepted version it came from has nobody's words
+      // in it, so there is nothing to hold.
+      if (baseWasAccepted && !room.guardedPending && sameValue(current, base)) room.blocked = false
       // A commit for another file can change this checkout's guarded HEAD.
       // It does not choose a side for an already-held, marker-free draft.
       // Explicit resolution materialization clears the hold before returning
@@ -973,7 +980,7 @@ export function createSourceRoomDaemon({
     }
   }
 
-  function adoptMaterialized(project, { path: filePath, present, mode = null, revision, acceptedRevision = undefined, requested = false, resolveHeld = undefined }) {
+  function adoptMaterialized(project, { path: filePath, present, mode = null, revision, acceptedRevision = undefined, requested = false, resolveHeld = undefined, mergedFrom = undefined }) {
     let room = rooms.get(roomKey(project, filePath))
     const temporary = !room
     if (temporary) room = restoredRoom(project, filePath)
@@ -1015,9 +1022,10 @@ export function createSourceRoomDaemon({
       // THE PERSON'S OWN CHOICE OF THE ACCEPTED VERSION is the one requested
       // write that replaces held text: the editor's "take the accepted version"
       // says so with `resolveHeld: 'accepted'`, and the bytes are the accepted
-      // ones (`acceptedRevision` is set only when they are). Every other write
+      // ones (`acceptedRevision` is set only when they are). So does either choice
+      // while the room holds exactly the text the choice kept. Every other write
       // -- an agent's push, a CLI save -- keeps the live text below.
-      const resolving = requested && resolveHeld === 'accepted' && acceptedRevision !== undefined
+      const resolving = requested && (resolveHeld === 'accepted' && acceptedRevision !== undefined || held.present && held.text === mergedFrom)
       // Text still equal to the room's base was never edited here, so an open
       // editor nobody typed in takes the write like any other reader.
       const unsaved = !temporary && !resolving && room.clients.size > 0 && present
@@ -1783,6 +1791,31 @@ export function createSourceRoomDaemon({
     }
   }
 
+  /**
+   * What a choice about held text writes: both sides' changes, and the chosen
+   * side where they changed the same lines. Null when the room does not hold
+   * the text the choice was made on, or its accepted base is not known; the
+   * request then goes through as it was sent.
+   */
+  async function heldChoice(project, file, revision, resolveHeld) {
+    const room = rooms.get(roomKey(project, file.path))
+    if (!room?.blocked || !room.baseVerified || room.guardedPending) return null
+    const repository = await (await sourceLifecycleStore(project)).gitRepository()
+    const from = await lastSaveAccepted(room) || room.workingRevision
+    if (!from || typeof repository.isAncestor !== 'function' || !await repository.isAncestor(from, revision).catch(() => false)) return null
+    const base = await revisionValue(repository, from, file.path)
+    const incoming = await revisionValue(repository, revision, file.path)
+    const held = roomValue(room)
+    const sent = Buffer.from(file.content || '', file.encoding === 'base64' ? 'base64' : 'utf8').toString('utf8')
+    if (!base.present || !incoming.present || !held.present || hasConflictMarkers(held.text)
+        || sent !== (resolveHeld === 'held' ? held : incoming).text) return null
+    const merged = mergeText({
+      base: base.text, current: held.text, incoming: incoming.text, project, filePath: file.path,
+      favor: resolveHeld === 'held' ? 'ours' : 'theirs',
+    })
+    return merged.ok && !merged.conflicted ? { from: held.text, text: merged.text } : null
+  }
+
   async function submitFiles(project, payload = {}, { acceptedOnly = false, restoredProse = null, waitMs = WRITE_WAIT_MS, gone = () => false } = {}) {
     const projectRecord = await readProject(project)
     if (!projectRecord) return { status: 404, body: { ok: false, error: 'Project not found' } }
@@ -1797,7 +1830,7 @@ export function createSourceRoomDaemon({
     if (payload.deletedFiles !== undefined && !Array.isArray(payload.deletedFiles)) {
       throw new Error('source-room deletedFiles must be an array')
     }
-    const files = payload.files || []
+    let files = payload.files || []
     const deletedFiles = payload.deletedFiles || []
     for (const file of files) {
       if (typeof file?.path !== 'string' || !file.path || isAbsolute(file.path) || file.path.split(/[\\/]/).includes('..')) {
@@ -1829,11 +1862,11 @@ export function createSourceRoomDaemon({
       if (stat?.isDirectory()) throw new Error(`source-room path is a directory: ${filePath}`)
     }
     const hasExpectedRevision = payload.expectedRevision !== undefined
-    // The editor's "take the accepted version": the only request that may
-    // replace a live room's held text (adoptMaterialized). Absent for every
-    // other caller.
-    if (payload.resolveHeld !== undefined && (payload.resolveHeld !== 'accepted' || typeof payload.expectedRevision !== 'string')) {
-      return { status: 400, body: { ok: false, error: `resolveHeld must be 'accepted' and requires an expectedRevision; got ${JSON.stringify(payload.resolveHeld)} with expectedRevision ${JSON.stringify(payload.expectedRevision ?? null)}` } }
+    // The editor's "take the accepted version" and "keep your edit": the only
+    // requests that may replace a live room's held text (adoptMaterialized).
+    // Absent for every other caller.
+    if (payload.resolveHeld !== undefined && (!['accepted', 'held'].includes(payload.resolveHeld) || typeof payload.expectedRevision !== 'string')) {
+      return { status: 400, body: { ok: false, error: `resolveHeld must be 'accepted' or 'held' and requires an expectedRevision; got ${JSON.stringify(payload.resolveHeld)} with expectedRevision ${JSON.stringify(payload.expectedRevision ?? null)}` } }
     }
     const resolveHeld = payload.resolveHeld
     let normalizedPin = undefined
@@ -1857,8 +1890,8 @@ export function createSourceRoomDaemon({
       }
       const answer = await submitFilesNow()
       if (!answer) continue
-      if (answer.body?.ok && answer.body.revision && normalizedPin && !resolveHeld) {
-        void seeWriteIn(project, answer.body.revision, normalizedPin, payload, { acceptedOnly, restoredProse })
+      if (answer.body?.ok && answer.body.revision && normalizedPin) {
+        void seeWriteIn(project, answer.body.revision, normalizedPin, { ...payload, files, resolveHeld: undefined }, { acceptedOnly, restoredProse })
           .catch(error => log.error?.(`[source-room] ${project}: could not follow ${answer.body.revision.slice(0, 12)} into the paper: ${error?.message || error}`))
       }
       return answer
@@ -1880,6 +1913,14 @@ export function createSourceRoomDaemon({
         if (mismatched) {
           return { status: 409, body: staleBaseBody({ expectedRevision: normalizedPin, sourceRevision: observed }) }
         }
+      }
+      const choices = new Map()
+      if (resolveHeld) {
+        for (const file of files) {
+          const choice = await heldChoice(project, file, normalizedPin, resolveHeld)
+          if (choice) choices.set(file.path, choice)
+        }
+        files = files.map(file => choices.has(file.path) ? { path: file.path, content: choices.get(file.path).text, encoding: 'utf8' } : file)
       }
       // Whole-file submissions include agent tools and outline commits.
       // editedBy is attribution only. Live human rooms flush independently.
@@ -1946,7 +1987,7 @@ export function createSourceRoomDaemon({
         revisionActor: await revisionActor(payload.editedBy),
         ...(acceptedOnly ? { acceptedOnly } : {
           canMaterialize: change => canMaterialize(project, change),
-          onMaterialized: change => adoptMaterialized(project, { ...change, resolveHeld }),
+          onMaterialized: change => adoptMaterialized(project, { ...change, resolveHeld, mergedFrom: choices.get(change.path)?.from }),
         }),
       })
       // A room that kept its own text over this write waits for the write's

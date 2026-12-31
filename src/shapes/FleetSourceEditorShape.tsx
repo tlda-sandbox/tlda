@@ -2262,7 +2262,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     return matches.length === 1 ? matches[0] : normalized
   }
 
-  const writeSourceFile = async (sourceFile: string, nextFullText: string, expectedRevision: string | null, resolveHeld?: 'accepted') => {
+  const writeSourceFile = async (sourceFile: string, nextFullText: string, expectedRevision: string | null, resolveHeld?: 'accepted' | 'held') => {
     if (!doc?.projectName || !sourceFile) return null
     const sourcePath = await resolveSourceFilePath(sourceFile)
     if (!projectInfoRef.current) {
@@ -2326,7 +2326,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     return `${lineStatusText(file, sourceWindow)}${pageText}`
   }
 
-  const writeSource = async (nextFullText: string, seq: number) => {
+  const writeSource = async (nextFullText: string, seq: number, resolveHeld?: 'held') => {
     if (!doc?.projectName || !file) return
     // A reopened room initializes this ref from its retained draft, which can
     // still be held. An explicit conflict choice must reach the pinned write.
@@ -2338,8 +2338,11 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     setStatus('syncing')
     setStatusText('Syncing...')
     try {
-      const payload = await writeSourceFile(file, nextFullText, loadedSourceRevisionRef.current)
+      const payload = await writeSourceFile(file, nextFullText, loadedSourceRevisionRef.current, resolveHeld)
       if (seq !== saveSeqRef.current) return
+      // Keeping held text also brings in what changed elsewhere in the file, and
+      // the room can have shown it here already.
+      if (resolveHeld && cmViewRef.current) nextFullText = cmViewRef.current.state.doc.toString()
       // The write landed, so whatever this editor was holding is resolved.
       setHeldConflictFile((held) => (held === normalizeFile(file) ? null : held))
       conflictRawTextRef.current = ''
@@ -3837,7 +3840,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     const seq = saveSeqRef.current
     if (writeTimerRef.current) window.clearTimeout(writeTimerRef.current)
     writeTimerRef.current = null
-    void writeSource(currentText, seq)
+    void writeSource(currentText, seq, conflictMode === 'held' && loadedSourceRevisionRef.current ? 'held' : undefined)
   }
   const chooseDocumentVersion = async (value: string) => {
     if (status === 'dirty' || status === 'syncing' || versionPickerBusy) return
