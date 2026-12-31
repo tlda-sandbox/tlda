@@ -2230,6 +2230,13 @@ html[data-theme="dark"] .doc-panel-open .notes-table-section td {
   margin-left: 4px;
 }
 
+/* A note's dot, folding it or folded: more of it to press for a finger. The
+   open note's reaches outward only, clear of the note's first line. */
+@media (pointer: coarse) {
+  .note-dot::after { content: ""; position: absolute; inset: -14px; }
+  .note-dot--open::after { inset: -20px 0 0 -20px; }
+}
+
 /* Tab bar scrollbar hidden */
 .math-note-tabbar::-webkit-scrollbar {
   display: none;

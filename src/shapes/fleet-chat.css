@@ -6297,6 +6297,11 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   cursor: pointer;
   line-height: 1.1;
 }
+/* Taller to press for a finger; the strip stays as tall as it is. */
+@media (pointer: coarse) {
+  .fleet-source-editor-face-btn { position: relative; }
+  .fleet-source-editor-face-btn::after { content: ""; position: absolute; inset: -9px -1px; }
+}
 .fleet-source-editor-face-btn:hover,
 .fleet-source-editor-depth-btn:hover,
 .fleet-source-editor-notes-btn:hover,
