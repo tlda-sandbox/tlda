@@ -11,18 +11,19 @@ export const isOutsideChat = binding => !!(binding?.chatSession || binding?.chat
 export const listedForChat = (binding, project) => Array.isArray(binding?.chatProjects) && binding.chatProjects.includes(project)
 
 // A project's folder holds more than the paper: working notes, what was tried,
-// reviews, handovers. Notes are often declared as documents of a paper's project
+// reviews, letters, handovers. Notes are often declared as documents of a paper's project
 // too, so in a project with a TeX document only that is the paper. A project
 // without one is what it declares, uploads aside. Beside those, a chat gets TeX,
 // bibliographies, styles, figures, built PDFs and Lean.
 const PAPER_FILE = /\.(?:tex|bib|bst|bbl|cls|sty|lean|svg|pdf|png|jpe?g)$/i
 const WORKING_FOLDER = /(?:^|\/)(?:\.[^/]*|scratch|history|hand-?overs?|notes|drafts|audits?|reviews?)(?:\/|$)/i
+const LETTER = /(?:^|\/)(?:[^/]*[-_ ])?(?:letters?|referees?|rebuttal)(?:[-_ .][^/]*)?$/i
 const UPLOADED = /(?:^|\/)\d{13}-[^/]*$/
 const stem = file => file.replace(/\.[^./]+$/, '')
 export function paperFileForChat(file, documentRoots) {
   if (typeof file !== 'string' || !file) return false
   const name = file.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '')
-  if (WORKING_FOLDER.test(name) || UPLOADED.test(name)) return false
+  if (WORKING_FOLDER.test(name) || LETTER.test(name) || UPLOADED.test(name)) return false
   if (PAPER_FILE.test(name)) return true
   const roots = (Array.isArray(documentRoots) ? documentRoots : []).map(root => typeof root === 'string' ? root : root?.path).filter(Boolean)
   if (roots.some(root => /\.tex$/i.test(root))) return false

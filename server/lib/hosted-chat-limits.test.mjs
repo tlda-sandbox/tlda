@@ -61,9 +61,9 @@ test('a chat reads only the projects on its list, and none without one', async (
 
 test('inside a project a chat gets the paper and not the working notes', async () => {
   const roots = [{ path: 'NOTES.md' }, { path: 'main.tex' }, { path: 'reviews/one.md' }, { path: 'talk.qmd' }], plain = ['README.md', { path: 'talk.qmd' }, '1795495166057-aside.md']
-  for (const file of ['main.tex', './main.tex', 'sections/one.tex', 'refs.bib', 'figures/a.svg', 'main.pdf', 'checks/Main.lean']) assert.equal(paperFileForChat(file, roots), true, file)
+  for (const file of ['main.tex', './main.tex', 'sections/one.tex', 'refs.bib', 'figures/a.svg', 'main.pdf', 'checks/Main.lean', 'coverage.pdf', 'studentized-inference.tex', 'response-surface.tex']) assert.equal(paperFileForChat(file, roots), true, file)
   // A note declared as a document beside a TeX paper is still a note.
-  for (const file of ['NOTES.md', 'NOTES.html', 'talk.qmd', 'reviews/one.md', 'INTENTION.md', 'plan.html', 'data.csv', 'scratch/old.tex', 'a/Scratch/b.pdf', 'history/v1.tex', 'handover/x.tex', 'notes/x.tex', 'drafts/x.tex', 'audit/x.tex', '.private/x.tex', 'scratch\\old.tex', '1795495166057-x.pdf', '', undefined]) assert.equal(paperFileForChat(file, roots), false, String(file))
+  for (const file of ['NOTES.md', 'NOTES.html', 'talk.qmd', 'reviews/one.md', 'INTENTION.md', 'plan.html', 'data.csv', 'scratch/old.tex', 'a/Scratch/b.pdf', 'history/v1.tex', 'handover/x.tex', 'notes/x.tex', 'drafts/x.tex', 'audit/x.tex', 'letter.tex', 'response-letter.tex', 'referee-1.pdf', 'referees_two.tex', 'rebuttal.pdf', '.private/x.tex', 'scratch\\old.tex', '1795495166057-x.pdf', '', undefined]) assert.equal(paperFileForChat(file, roots), false, String(file))
   for (const file of ['README.md', 'README.html', 'talk.qmd', 'talk.html']) assert.equal(paperFileForChat(file, plain), true, file)
   for (const file of ['1795495166057-aside.md', 'other.md', 'other.html']) assert.equal(paperFileForChat(file, plain), false, file)
 

@@ -151,7 +151,7 @@ cannot be combined with `claudeCloud`, `openaiCloud`, `paperAssistant` or
   PDFs and Lean. Notes declared as documents beside a TeX paper are not part of it; a
   project with no TeX document is what it declares. Nothing comes from a folder of
   working files (`scratch/`, `history/`, `notes/`, `drafts/`, `reviews/`, `audit/`,
-  handovers) or from a file uploaded into the project.
+  handovers), and no letter, referee report or file uploaded into the project does.
 - Every other tool requires that `session_key`, which selects the agent, its
   inbox, its receipts and its name as sender. A missing or unknown key gets a
   tool error saying what to do, and no inbox is read.
