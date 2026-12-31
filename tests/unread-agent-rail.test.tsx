@@ -137,7 +137,7 @@ test('unread rail visibility mode (single/all/off) and cross-panel displayed-sen
   unsub()
 })
 
-test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat on a press, holds order while interacting, and hides when empty', async () => {
+test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat on a press, holds order while interacting, and leaves a faint dot when empty', async () => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
   Object.assign(dom.window, {
@@ -378,17 +378,29 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat o
   await press('folded')
   await act(async () => render(rows))
 
-  // 7. Re-open to compact, then clear all unread senders -> rail hides completely and resets to folded.
+  // 7. Re-open to compact, then clear all unread senders -> only a faint dot is left, in the same spot.
   await act(async () => {
     ;(document.querySelector('[data-rail-action="compact"]') as HTMLButtonElement).click()
   })
   assert.equal(railEl()!.dataset.railMode, 'compact')
   await act(async () => render([]))
-  assert.equal(railEl(), null, 'rail hides completely when 0 unread senders remain')
+  const chip = () => document.querySelector('.fleet-unread-rail-chip') as HTMLElement
+  assert.equal(railEl()!.dataset.railMode, 'folded')
+  assert.ok('nobody' in chip().dataset)
+  assert.equal(chip().textContent!.trim(), '')
+  assert.deepEqual(controls(), ['next'])
+  // It opens the full list, there being no compact one, and closes it again.
+  await press('next')
+  assert.equal(railEl()!.dataset.railMode, 'enlarged')
+  assert.ok(names().includes('omega-agent'))
+  assert.equal((document.querySelector('[data-rail-action="compact"]') as HTMLButtonElement).disabled, true)
+  await press('next')
+  assert.equal(railEl()!.dataset.railMode, 'folded')
 
   // When a new unread arrives later, it starts folded again (reset cleanly).
   await act(async () => render(rows))
   assert.equal(railEl()!.dataset.railMode, 'folded', 'rail resets to folded after emptying')
+  assert.ok(!('nobody' in chip().dataset))
 
   await act(async () => { root.unmount() })
   // The window stays open: the app's modules still have timers that read its address.

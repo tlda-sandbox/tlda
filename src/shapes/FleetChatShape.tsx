@@ -10233,14 +10233,13 @@ export function FleetUnreadAgentRailView({
   const unreadIds = useMemo(() => new Set(rows.map(unreadRailRowId)), [rows])
   const failed = finding ? found.text === finding && found.failed : enlarged && people.failed
 
-  const empty = !enlarged && heldRows.length === 0
+  // With nobody unread there's no compact list: only a faint dot, which opens the full one.
+  const nobody = !enlarged && heldRows.length === 0
   useEffect(() => {
-    if (!empty) return
+    if (!nobody) return
     setHovering(false)
     setRailState((prev) => resetUnreadRailIfEmpty(prev, 0))
-  }, [empty])
-
-  if (empty) return null
+  }, [nobody])
 
   const showAt = (next: UnreadRailMode) => (e: React.MouseEvent) => {
     stopEventPropagation(e)
@@ -10266,14 +10265,15 @@ export function FleetUnreadAgentRailView({
           type="button"
           className="fleet-unread-rail-chip"
           data-rail-action="next"
+          data-nobody={rows.length === 0 || undefined}
           aria-expanded={mode !== 'folded'}
           aria-label={`${rows.length} unread ${rows.length === 1 ? 'sender' : 'senders'}`}
-          onClick={showAt(nextUnreadRailMode(mode))}
+          onClick={showAt(nobody ? 'enlarged' : nextUnreadRailMode(mode))}
         >
           <span className="fleet-unread-rail-dot" aria-hidden="true" />
-          <span className="fleet-unread-rail-count">{rows.length}</span>
+          <span className="fleet-unread-rail-count">{rows.length || '\u00a0'}</span>
         </button>
-        <span className="fleet-unread-rail-sizes" role="group" aria-label="List size">
+        {!nobody && <span className="fleet-unread-rail-sizes" role="group" aria-label="List size">
           {UNREAD_RAIL_MODES.map((size) => (
             <button
               key={size}
@@ -10282,12 +10282,13 @@ export function FleetUnreadAgentRailView({
               data-rail-action={size}
               aria-label={UNREAD_RAIL_SIZES[size].label}
               aria-pressed={mode === size}
+              disabled={size === 'compact' && mode !== size && rows.length === 0}
               onClick={showAt(size)}
             >
               <svg viewBox="0 0 12 12" aria-hidden="true"><path d={UNREAD_RAIL_SIZES[size].lines} /></svg>
             </button>
           ))}
-        </span>
+        </span>}
         {enlarged && (
           <input
             ref={findRef}

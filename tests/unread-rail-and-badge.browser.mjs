@@ -474,13 +474,13 @@ test('Chromium E2E: 3-state feathered rail (single+multi, press and drag, 0px st
   await rail1.waitFor()
   await rail2.waitFor()
 
-  // 6. Inbox `Mark all read` clears Inbox unread total, hides both unread rails, and drops app badge to 0.
+  // 6. Inbox `Mark all read` clears Inbox unread total, leaves both rails a faint dot, and drops app badge to 0.
   const markAllBtn = inbox1.locator('.fleet-inbox-mark-all-read')
   await markAllBtn.waitFor()
   assert.equal(await inbox1.locator('.fleet-inbox-unread-total').textContent(), '3')
   await markAllBtn.click()
 
-  await page.waitForFunction(() => document.querySelectorAll('.fleet-unread-agent-rail').length === 0, null, { timeout: 5000 })
+  await page.waitForFunction(() => document.querySelectorAll('.fleet-unread-rail-chip[data-nobody]').length === 2, null, { timeout: 5000 })
   assert.equal(await inbox1.locator('.fleet-inbox-unread-total').count(), 0, 'Inbox unread badge clears to 0')
   assert.equal(await inbox1.locator('.fleet-inbox-mark-all-read').count(), 0, 'Mark all read button hides once all read')
   assert.ok(requests.some((r) => r.type === 'mark-all-read' && r.agent === 'fleet:control'), 'mark-all-read WS RPC sent')
