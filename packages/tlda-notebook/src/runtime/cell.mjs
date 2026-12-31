@@ -43,6 +43,7 @@ export function createCell({ block, existing = null, locked, actions }) {
   const interleaved = originals.length > 1
   let current = block
   let editor = null
+  let openFoot = null
   let codeShown = existing ? originals.length > 0 : true
   let outputCode = existing && !locked ? block.code : null
   let publishedNodes = []
@@ -127,7 +128,8 @@ export function createCell({ block, existing = null, locked, actions }) {
     locked,
     update(next) { current = next; draw() },
     redraw: draw,
-    openEditor(create) {
+    /** `foot` is a line of its own between the code and its output. */
+    openEditor(create, foot = null) {
       settle()
       codeShown = true
       code.hidden = false
@@ -136,11 +138,15 @@ export function createCell({ block, existing = null, locked, actions }) {
       code.classList.add('nb-code-open')
       root.classList.add('nb-open')
       editor = create(code)
+      openFoot = foot
+      if (foot) code.after(foot)
       return editor
     },
     closeEditor() {
       editor?.destroy()
       editor = null
+      openFoot?.remove()
+      openFoot = null
       code.classList.remove('nb-code-open')
       root.classList.remove('nb-open')
       draw()

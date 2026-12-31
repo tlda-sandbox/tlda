@@ -17,6 +17,7 @@ import { classroomNotebookR } from './notebook-r.mjs'
 import { openClassroomRunCache } from './server-draft.mjs'
 import { waveformFile } from './waveform.mjs'
 import { NOTEBOOK_STYLES } from './styles.mjs'
+import { openPhotoView } from './photo-view.mjs'
 import { trimSvg } from './trim-svg.mjs'
 
 const CONTROLS = 'a, button, input, select, textarea, summary, label, audio, video, iframe, canvas, [role="button"], [role="tab"], '
@@ -271,7 +272,6 @@ export async function mountNotebook({
       if (!entry.empty.isConnected) entry.body.append(entry.empty)
     }
     undoButton.disabled = !doc.canUndo
-    library?.setIdle(!active)
     more.root.hidden = !draft.publishedDocument || doc.text === published
   }
 
@@ -695,12 +695,13 @@ export async function mountNotebook({
     if (cell) {
       active = {
         piece, start: block.start, end: block.end, original: block.code, home: piece.element.parentElement,
-        toSource: code => cellSource(block, code), dispose: () => cell.closeEditor(),
+        toSource: code => cellSource(block, code), dispose: () => { library.dock(null); cell.closeEditor() },
       }
+      const foot = onPhone() ? spareLine() : null
       active.editor = cell.openEditor(parent => module.createCodeEditor(parent, block.code, {
         ...options(piece), caret, language: block.engine,
         onRun: () => cellActions.run(cell), onRunNext: () => { cellActions.run(cell); step(1, { wrap: false }) },
-      }))
+      }), foot)
     } else {
       const hiddenCode = piece.hidden && block.kind === 'cell'
       openProse(module, { start: block.start, end: block.end, text: hiddenCode ? block.raw : block.raw, piece, caret, after: piece.element })
@@ -721,26 +722,47 @@ export async function mountNotebook({
       holder.style.marginTop = box.marginTop
       holder.style.marginBottom = box.marginBottom
     }
+    const preview = element('div', { className: 'nb-tex-preview nb-blank', 'aria-hidden': 'true' })
+    const foot = spareLine(preview)
+    foot.style.setProperty('--nb-tall', `${Math.max(0, ...[...model?.querySelectorAll('.katex-display, .katex') || []].map(node => node.offsetHeight + 4))}px`)
     if (after) after.after(holder)
     else home.append(holder)
+    holder.append(foot)
     if (piece) piece.element.classList.add('nb-away')
     active = {
       piece, start, end, original: text, home: holder.parentElement, toSource: value => value,
-      dispose() { active = null; this.editor.destroy(); holder.remove(); piece?.element.classList.remove('nb-away') },
+      dispose() { active = null; library.dock(null); this.editor.destroy(); holder.remove(); piece?.element.classList.remove('nb-away') },
     }
     active.editor = module.createProseEditor(holder, text, {
-      ...options(piece), caret, drawTex: source => renderer.inline(source), previewRoom: roomBeside, findImage: path => library.find(path),
+      ...options(piece), caret, drawTex: source => renderer.inline(source), previewSlot: preview, findImage: path => library.find(path),
       label: piece ? 'Text' : 'New text',
     })
+    foot.before(active.editor.view.dom)
+    // The line takes the place of the space that was under the piece.
+    holder.style.marginBottom = `${Math.max(0, parseFloat(getComputedStyle(holder).marginBottom) - foot.offsetHeight)}px`
     active.editor.focus()
   }
 
-  /** Clear width to the right of an open piece, where a preview covers nothing. */
-  function roomBeside(holder) {
-    const edge = holder.getBoundingClientRect().right
-    const beside = [...document.querySelectorAll('#quarto-margin-sidebar, .column-margin, aside')]
-      .map(node => node.getBoundingClientRect()).filter(box => box.width && box.height && box.left >= edge).map(box => box.left)
-    return Math.min(window.innerWidth, ...beside) - edge - 32
+  // The screen this page is on. In the app the page is a tall frame the canvas scales.
+  const screenWindow = host.ownerDocument.defaultView
+  const onPhone = () => screenWindow.innerWidth <= 600
+  const drawnAt = () => (screenWindow !== window && window.frameElement?.getBoundingClientRect().width / window.innerWidth) || 1
+
+  /**
+   * The open piece's own line at the bottom, there from the moment it opens:
+   * the typeset math at its left and, on a phone, + at its right.
+   */
+  function spareLine(...content) {
+    const foot = element('div', { className: 'nb-foot nb-ui' }, ...content)
+    foot.addEventListener('mousedown', event => event.preventDefault())
+    if (onPhone()) {
+      foot.classList.add('nb-foot-phone')
+      foot.style.setProperty('--nb-finger', `${Math.round(36 / between(0.4, drawnAt(), 1))}px`)
+      library.dock(foot)
+    }
+    // It may grow for a taller formula, but never shrinks back under the reader.
+    new ResizeObserver(() => { foot.style.setProperty('--nb-tall', `${Math.max(foot.offsetHeight, parseFloat(foot.style.getPropertyValue('--nb-tall')) || 0)}px`) }).observe(foot)
+    return foot
   }
 
   function open(piece, caret, anchor = null) {
@@ -793,6 +815,7 @@ export async function mountNotebook({
     const { block } = previous
     const { end } = active
     active.editor.destroy()
+    library.dock(null)
     const session = active
     active = null
     session.dispose = () => {}
@@ -878,6 +901,18 @@ export async function mountNotebook({
     }
   }
 
+  // Until the writer picks a size, a photo leaves room for what is around it.
+  const fitPhotos = () => body.style.setProperty('--nb-photo-height', `${Math.round(screenWindow.innerHeight * 0.45 / drawnAt())}px`)
+  let screenWidth = 0
+  function fitScreen() {
+    // A phone's bars change its height while it scrolls; only a turn or a new window counts.
+    if (screenWindow.innerWidth === screenWidth) return
+    screenWidth = screenWindow.innerWidth
+    fitPhotos()
+  }
+  fitScreen()
+  screenWindow.addEventListener('resize', fitScreen)
+
   // ---- Images: drag the corner, and the width goes into the source.
   function addResizers(piece) {
     if (piece.locked) return
@@ -946,6 +981,7 @@ export async function mountNotebook({
     for (const { root } of [download, more]) if (!root.contains(target)) root.open = false
     if (target.closest('.nb-empty')) { openEmpty(target.closest('.nb-empty')); return }
     if (target.closest(CONTROLS)) return
+    const photo = target.closest('.nb-image > img')
     if (selecting || !getSelection().isCollapsed) return
     if (press && event.detail && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return
     // A held finger is asking for a selection, whether or not it got one.
@@ -954,6 +990,7 @@ export async function mountNotebook({
     let node = target
     while (node && node !== body && !pieceOf.has(node)) node = node.parentElement
     const piece = node && node !== body ? pieceOf.get(node) : null
+    if (piece && photo) { close(); showPhoto(piece, photo); return }
     if (piece && pieces.get(piece.block) === piece && !piece.locked) {
       if (piece.cell && !target.closest('.nb-code')) { close(); touch(piece); return }
       open(piece, caretFrom(event, piece), piece.cell ? piece.cell.code : piece.element)
@@ -970,6 +1007,19 @@ export async function mountNotebook({
     if (event.target.classList?.contains('nb-empty') && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openEmpty(event.target); return }
     if (mod && event.key.toLowerCase() === 'z' && (event.shiftKey ? redo() : undo())) event.preventDefault()
   })
+
+  /** A photo opens at full size; its Markdown is one more tap away. */
+  function showPhoto(piece, image) {
+    const index = [...piece.element.querySelectorAll('.nb-image > img')].indexOf(image)
+    const { raw } = piece.block
+    openPhotoView({
+      host, src: image.currentSrc || image.src, alt: image.alt,
+      onEdit: () => {
+        const at = [...raw.matchAll(/!\[(?:\\.|[^\]\\])*\]\([^)]*\)/g)][index]
+        open(piece, at ? at.index + at[0].length : raw.length)
+      },
+    })
+  }
 
   /** On a touch screen, tapping a figure is how its chunk's controls appear. */
   function touch(piece) {
@@ -1090,8 +1140,6 @@ export async function mountNotebook({
     }
   }
 
-  library.setIdle(true)
-
   // ---- Bring back this reader's own work, pictures first so none is drawn missing.
   await library.refresh()
   if (draft.document !== published) {
@@ -1120,10 +1168,12 @@ export async function mountNotebook({
       }
     }
   })
-  if (host !== document.body) window.addEventListener('pagehide', () => { library.destroy(); notices.destroy() }, { once: true })
+  if (host !== document.body) window.addEventListener('pagehide', () => { library.destroy(); notices.destroy(); screenWindow.removeEventListener('resize', fitScreen) }, { once: true })
 
   return { adapter, engine, doc, pieces, items, close, undo, redo, library, get active() { return active }, currentText }
 }
+
+const between = (low, value, high) => Math.max(low, Math.min(high, value))
 
 function hash(text) {
   let value = 0x811c9dc5

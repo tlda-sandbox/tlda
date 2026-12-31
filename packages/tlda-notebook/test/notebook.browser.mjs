@@ -70,7 +70,9 @@ try {
     assert.equal(state.text, 'measures spread around it.')
     assert.ok(Math.abs(state.caret - 'measures '.length) <= 2, String(state.caret))
     assert.ok(Math.abs(await top(page.locator('.nb-editing')) - here) < 1.5)
-    assert.ok(Math.abs(await top(cell) - below) < 1.5)
+    // The open piece brings one spare line of its own, and no more than that.
+    const moved = await top(cell) - below
+    assert.ok(moved >= 0 && moved < 40, String(moved))
     assert.equal(await page.locator('.math.display .katex').count(), 1)
   })
   await step('an edit is drawn again and touches only its own line; undo brings Quarto\'s own back', async () => {
@@ -78,6 +80,18 @@ try {
     assert.equal(await text(), source.replace('measures spread around it.', 'measures spread around it. So does $s$.'))
     assert.equal(await page.locator('main p', { hasText: 'So does' }).locator('.katex').count(), 1)
     await page.keyboard.press('Control+z')
+    assert.equal(await text(), source)
+  })
+  await step('typing math moves nothing and covers nothing: it is typeset in the spare line', async () => {
+    await after.click(); await page.waitForFunction(() => window.tldaNotebook.active)
+    const places = () => page.evaluate(() => ['.nb-editing', '.cm-editor', '.nb-foot', '.nb-cell'].map(name => { const box = document.querySelector(name).getBoundingClientRect(); return [box.top, box.bottom] }))
+    const before = await places()
+    await page.keyboard.press('End'); await page.keyboard.type(' $s^2$'); await page.keyboard.press('ArrowLeft')
+    assert.equal(await page.locator('.nb-tex-preview:not(.nb-blank) .katex').count(), 1)
+    assert.deepEqual(await places(), before)
+    const [editor, preview] = await page.evaluate(() => ['.cm-editor', '.nb-tex-preview'].map(name => document.querySelector(name).getBoundingClientRect().toJSON()))
+    assert.ok(preview.top >= editor.bottom - 1)
+    await page.keyboard.press('Escape'); await page.keyboard.press('Control+z')
     assert.equal(await text(), source)
   })
   await step('a locked piece does not open', async () => { await locked.click(); assert.equal(await open(), null) })
@@ -114,6 +128,18 @@ try {
     const box = await grip.boundingBox()
     await page.mouse.move(box.x + 8, box.y + 8); await page.mouse.down(); await page.mouse.move(box.x - 150, box.y, { steps: 5 }); await page.mouse.up()
     assert.match(await text(), /!\[Photo 1\]\(photos\/[\w-]+\.png\)\{width=\d+%\}/)
+  })
+  await step('a photo opens at full size, zooms, and changes nothing', async () => {
+    const saved = await text()
+    await page.locator('.nb-image img').click()
+    const image = page.locator('.nb-photo-view img')
+    const before = (await image.boundingBox()).width
+    await image.dblclick()
+    assert.ok((await image.boundingBox()).width > 2 * before)
+    await page.keyboard.press('Escape')
+    assert.equal(await page.locator('.nb-photo-view').count(), 0)
+    assert.equal(await open(), null)
+    assert.equal(await text(), saved)
   })
   await step('work is still there after a reload', async () => {
     const saved = await text(); await page.waitForTimeout(500); await load()

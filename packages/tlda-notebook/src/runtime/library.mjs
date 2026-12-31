@@ -54,6 +54,12 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
   panel.addEventListener('wheel', event => event.stopPropagation())
   panel.addEventListener('keydown', event => { if (event.key === 'Escape') { close(); toggle.focus() } })
   host.append(panel)
+  // On a touch screen the keyboard covers the bottom of the page; stay above it.
+  const view = doc.defaultView.visualViewport
+  const lift = () => panel.style.setProperty('--nb-keyboard', `${Math.max(0, Math.round(doc.defaultView.innerHeight - view.offsetTop - view.height))}px`)
+  const stopWatching = () => { view?.removeEventListener('resize', lift); view?.removeEventListener('scroll', lift) }
+  view?.addEventListener('resize', lift)
+  view?.addEventListener('scroll', lift)
 
   const chunk = button('plus', 'Insert R chunk', () => { close(); insertChunk() })
   chunk.replaceChildren(make('img', { className: 'nb-r-logo', src: rLogo, alt: '' }))
@@ -192,10 +198,9 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
   sync()
   return {
     refresh, close, copy, addFile,
-    contains: node => panel.contains(node),
     redraw: draw,
-    /** On a phone the button stays out of the text until something is open to add to. */
-    setIdle: idle => panel.classList.toggle('nb-idle', idle),
+    /** On a phone the button sits in the open piece's spare line, not over the text. */
+    dock: line => (line || panel).prepend(toggle),
     find(path) {
       for (const { photos: list = [] } of scopes.values()) {
         const item = list.find(photo => photo.path === path)
@@ -228,6 +233,6 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
           if (item) await copy(kind === 'table' ? data : classroomImageMarkdown(item), trigger, item.name)
         }))
     },
-    destroy: () => panel.remove(),
+    destroy: () => { stopWatching(); panel.remove() },
   }
 }

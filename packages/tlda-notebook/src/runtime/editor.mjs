@@ -43,41 +43,23 @@ const texMarks = ViewPlugin.fromClass(class {
   }
 }, { decorations: plugin => plugin.decorations })
 
-/**
- * While the caret is inside TeX, show it typeset where it covers none of what
- * is being written: in the margin beside its line, else above the open piece.
- */
-const texPreview = (drawTex, room) => ViewPlugin.fromClass(class {
+/** While the caret is inside TeX, show it typeset in the spare line under the piece. */
+const texPreview = (drawTex, slot) => ViewPlugin.fromClass(class {
   constructor(view) {
-    this.view = view
-    this.dom = Object.assign(document.createElement('div'), { className: 'nb-tex-preview', hidden: true })
-    this.dom.setAttribute('aria-hidden', 'true')
     this.shown = ''
-    view.dom.parentElement?.append(this.dom)
     this.show(view.state)
   }
   update(update) {
-    if (!this.dom.isConnected) this.view.dom.parentElement?.append(this.dom)
-    if (update.docChanged || update.selectionSet || update.geometryChanged) this.show(update.state)
+    if (update.docChanged || update.selectionSet) this.show(update.state)
   }
   show(state) {
     const { head, empty } = state.selection.main
     const at = empty && texRanges(state.doc.toString()).find(range => head > range.from && head < range.to)
-    this.dom.hidden = !at
+    slot.classList.toggle('nb-blank', !at)
     if (!at) return
     const source = state.sliceDoc(at.from, at.to)
-    if (source !== this.shown) { this.dom.innerHTML = drawTex(source); this.shown = source }
-    this.view.requestMeasure({
-      key: this,
-      read: view => ({ top: view.coordsAtPos(head)?.top ?? 0, home: view.dom.getBoundingClientRect(), space: room(view.dom.parentElement), width: this.dom.offsetWidth }),
-      write: ({ top, home, space, width }) => {
-        const beside = width <= space
-        this.dom.classList.toggle('nb-beside', beside)
-        this.dom.style.top = beside ? `${top - home.top - 6}px` : ''
-      },
-    })
+    if (source !== this.shown) { slot.innerHTML = drawTex(source); this.shown = source }
   }
-  destroy() { this.dom.remove() }
 })
 
 const showImage = StateEffect.define()
@@ -200,12 +182,12 @@ function mount(parent, text, { caret, extensions, onChange, onLeave, onExit, onU
   }
 }
 
-export function createProseEditor(parent, text, { drawTex, previewRoom = () => 0, findImage = () => null, label = 'Text', placeholder = '', ...options }) {
+export function createProseEditor(parent, text, { drawTex, previewSlot, findImage = () => null, label = 'Text', placeholder = '', ...options }) {
   return mount(parent, text, {
     ...options,
     keys: [{ key: 'Mod-Enter', run: () => { options.onLeave?.(); return true } }],
     extensions: [
-      markdown(), syntaxHighlighting(proseMarks), texMarks, texPreview(drawTex, previewRoom), imagePreview(findImage),
+      markdown(), syntaxHighlighting(proseMarks), texMarks, texPreview(drawTex, previewSlot), imagePreview(findImage),
       EditorView.contentAttributes.of({ 'aria-label': label, spellcheck: 'true', autocapitalize: 'sentences', ...(placeholder ? { 'data-placeholder': placeholder } : {}) }),
     ],
   })
