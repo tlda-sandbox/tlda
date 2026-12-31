@@ -36,7 +36,11 @@ cert_all() { # <what a blocked one may say> <place...>
 }
 
 echo "# $(sw_vers -productVersion) $(uname -m)"
-sudo claude-door/office/install.sh || exit 1
+check '*can be changed without the administrator password*' 'it refuses to install from a checkout' sudo claude-door/office/install.sh
+# What the line in the guide does: root unpacks a commit into a folder of its own.
+SRC=$(sudo mktemp -d /private/var/root/source.XXXXXX); git archive HEAD | sudo tar x -C "$SRC"
+sudo $SRC/claude-door/office/install.sh || exit 1
+sudo chmod g+w $SRC/claude-door/door.mjs; check '*door.mjs can be changed*' 'or from a copy with one loose file' sudo $SRC/claude-door/office/install.sh; sudo chmod g-w $SRC/claude-door/door.mjs
 check '*PRIVATE KEY*' 'it made its own key for the line' sudo cat $R/etc/line_key
 check '*ermission denied*' 'which the everyday user cannot read' cat $R/etc/line_key
 
@@ -72,7 +76,7 @@ mkdir "$T/prepared"; cp "$T/door.env" "$T/box_host_key.pub" "$T/upstream_token" 
 for file in line_key dns_token; do sudo cp "$T/$file" $R/etc/; done
 sudo mkdir -p $R/certificates/certificates $R/certificates/accounts; echo account | sudo tee $R/certificates/accounts/key >/dev/null; sudo cp "$T/$NAME.crt" "$T/$NAME.key" $R/certificates/certificates/
 sudo chown -R _claudecert:_claudedoor $R/certificates; sudo chmod 750 $R/certificates/certificates; sudo chmod 640 $R/certificates/certificates/$NAME.crt $R/certificates/certificates/$NAME.key; sudo chmod 700 $R/certificates/accounts
-check 'Installed.*' 'installing with the prepared folder' sudo claude-door/office/install.sh "$T/prepared"
+check 'Installed.*' 'installing with the prepared folder' sudo $SRC/claude-door/office/install.sh "$T/prepared"
 
 # The owner may do this from a laptop: the token is asked for over ssh, is not
 # shown, and arrives whole.
@@ -83,7 +87,7 @@ sudo /usr/sbin/sshd -D -E "$T/laptop.log" -f "$T/laptop_sshd" & sleep 1
 sudo rm "$R/etc/dns_token"
 over_ssh=$(TOKEN=$token /usr/bin/expect -c "
   set timeout 150
-  spawn ssh -tt -F none -i $T/laptop -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p 2223 $USER@127.0.0.1 {cd $PWD && sudo claude-door/office/install.sh $T/prepared}
+  spawn ssh -tt -F none -i $T/laptop -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p 2223 $USER@127.0.0.1 {sudo $SRC/claude-door/office/install.sh $T/prepared}
   expect {Paste the Cloudflare token} { send -- \"\$env(TOKEN)\r\" }
   expect eof" 2>&1)
 check '*Paste the Cloudflare token*Installed.*ssh-ed25519*' 'installing over ssh asks for the token' echo "$over_ssh"
@@ -92,7 +96,7 @@ check "$token" 'and it arrived whole' sudo cat $R/etc/dns_token
 check '*ermission denied*' 'where the everyday user cannot read it' cat $R/etc/dns_token
 echo unused | sudo tee $R/etc/dns_token >/dev/null
 sudo cp "$T/line_key" $R/etc/line_key
-check 'Installed.*' 'installing again keeps the settings' sudo claude-door/office/install.sh
+check 'Installed.*' 'installing again keeps the settings' sudo $SRC/claude-door/office/install.sh
 check "DOOR_NAME=$NAME*" 'they are still there' cat $R/etc/door.env
 sudo sed -i '' "s|line@|$USER@|" $O/line.sh # the box here logs in as this user
 

@@ -115,11 +115,11 @@ deployment. Names and addresses are examples.
    that let any Let's Encrypt account in, and its dashboard does not show them.
    Make a token with Zone Read and DNS Edit in that zone only.
 2. **Office.** The owner runs one line, on the Mac or over `ssh -t`. It takes the
-   code from the published commit, not from a checkout the everyday user can
-   change:
+   code from a reviewed commit. The installer refuses a checkout, because whatever
+   runs as the everyday user could have changed it:
 
    ```sh
-   sudo sh -c 'cd "$(mktemp -d)" && curl -fsSL https://github.com/<owner>/tlda/archive/<commit>.tar.gz | tar xz --strip-components 1 && claude-door/office/install.sh <folder> && D=/Library/tlda-claude-door/door && $D start && $D address'
+   sudo sh -c 'cd "$(mktemp -d /private/var/root/door.XXXXXX)" && curl -fsSL https://github.com/<owner>/tlda/archive/<commit>.tar.gz | tar xz --strip-components 1 && claude-door/office/install.sh <folder> && D=/Library/tlda-claude-door/door && $D start && $D address'
    ```
 
    It creates the users, downloads Node and lego checked against fixed sums,
@@ -133,7 +133,9 @@ deployment. Names and addresses are examples.
    which anyone on the Mac can read. Whoever prepared the box runs
    `fly secrets set --app example-claude-box LINE_PUBLIC_KEY="..."`, which
    restarts it. The line tries every five seconds, so nothing waits for this.
-4. **Test it**, including a restart of the Mac, before Claude is connected.
+4. **Test it** before Claude is connected: from outside, and by stopping and
+   starting its services with the firewall off. A restart of the Mac tests the
+   same thing, but with FileVault on somebody then has to unlock it in person.
 5. **Owner.** Run `door add-passkey` and follow what it prints. In claude.ai, add
    a custom connector with the address `https://<DOOR_NAME>/mcp`. Run `door
    connect`, then press Connect in Claude, on a device that is on the tailnet.

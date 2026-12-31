@@ -8,6 +8,16 @@ set -eu
 [ "$(uname)" = Darwin ] && [ "$(id -u)" = 0 ] || { echo "install: run this on a Mac, with sudo" >&2; exit 1; }
 [ "$(uname -m)" = arm64 ] || { echo "install: only Apple silicon is supported" >&2; exit 1; }
 source=$(cd "$(dirname "$0")/../.." && pwd)
+# The one step where code becomes the system's. A checkout is open to whatever
+# runs as the everyday user, so it has to come from a reviewed commit, fetched by
+# root into a folder of root's own (docs/claude-door.md has the line).
+at=$source
+while [ "$at" != / ]; do
+  [ -z "$(find "$at" -maxdepth 0 \( ! -user root -o -perm -002 \))" ] || { echo "install: not from $source: $at can be changed without the administrator password. Use the line in docs/claude-door.md, which fetches a reviewed commit." >&2; exit 1; }
+  at=$(dirname "$at")
+done
+changed=$(find "$source/claude-door" "$source/server/lib/classroom-webauthn.mjs" \( ! -user root -o -perm -020 -o -perm -002 -o -type l \) | head -1)
+[ -z "$changed" ] || { echo "install: not from $source: $changed can be changed without the administrator password" >&2; exit 1; }
 . "$source/claude-door/office/settings.sh"
 umask 022
 NODE=24.24.0 NODE_SHA=a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14
@@ -66,6 +76,7 @@ done
 if [ ! -s "$ROOT/etc/dns_token" ] && [ -t 0 ]; then
   printf 'Paste the Cloudflare token and press Return (it will not be shown): '
   trap 'stty echo; rm -rf "${build:?}"' EXIT
+  trap 'exit 130' INT TERM HUP
   stty -echo; IFS= read -r token; stty echo; echo
   (umask 077; printf '%s' "$token" > "$ROOT/etc/dns_token")
 fi

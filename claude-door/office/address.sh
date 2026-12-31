@@ -36,17 +36,19 @@ there CAA || {
 }
 
 # Asked of the address's own name server, as a certificate authority would.
+# Spacing is not part of a record's meaning; everything else has to match.
+plain() { printf '%s\n' "$1" | tr -d ' \t' | sort; }
 wanted=$(printf '0 issue "%s"\n0 issuewild ";"\n' "$lock" | sort)
 for try in 1 2 3 4 5 6 7 8 9 10; do
   server=$(dig +short +time=3 NS "$zone" 2>/dev/null | head -1)
   a=$(dig +short +time=3 A "$DOOR_NAME" "@${server:-1.1.1.1}" 2>/dev/null) || a=
   caa=$(dig +short +time=3 CAA "$DOOR_NAME" "@${server:-1.1.1.1}" 2>/dev/null) || caa=
-  [ "$a" = "$BOX_ADDRESS" ] && [ "$(printf '%s\n' "$caa" | sort)" = "$wanted" ] && { echo "address: right"; echo "lock: right"; exit 0; }
+  [ "$a" = "$BOX_ADDRESS" ] && [ "$(plain "$caa")" = "$(plain "$wanted")" ] && { echo "address: right"; echo "lock: right"; exit 0; }
   [ -n "${ONCE:-}" ] && break
   sleep 3
 done
 if [ "$a" = "$BOX_ADDRESS" ]; then echo "address: right"; else echo "address: WRONG. It should be $BOX_ADDRESS and is ${a:-not there}."; fi
-if [ "$(printf '%s\n' "$caa" | sort)" = "$wanted" ]; then echo "lock: right"; else
+if [ "$(plain "$caa")" = "$(plain "$wanted")" ]; then echo "lock: right"; else
   echo "lock: NOT IN PLACE. Only these two may be there:"; printf '%s\n' "$wanted" | sed 's/^/  /'
   echo "but outside it shows:"; printf '%s\n' "${caa:-nothing}" | sed 's/^/  /'
   echo "Cloudflare adds others, and hides them in its dashboard, while Universal SSL is on. Turn that off under SSL/TLS, Edge Certificates, then run this again."
