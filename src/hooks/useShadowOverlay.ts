@@ -15,7 +15,7 @@ import { createElement, useLayoutEffect, useState, useCallback, useRef, useEffec
 import type { TLShapeId, Editor } from 'tldraw'
 import { useValue } from 'tldraw'
 import { fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchSourceRevisions, fetchVersionHistory, versionAtTime } from '../historyStore'
-import { versionHistory, versionStops, type CheckoutTag } from '../historyVersions'
+import { versionHistory, type CheckoutTag } from '../historyVersions'
 import type { ShadowVersion, ShadowTimeBounds } from '../historyStore'
 import type { ChangelogCommit } from '../overlays/SpaceTimeDots'
 import type { SvgDocument } from '../svgDocumentLoader'
@@ -103,6 +103,8 @@ export function compareColumnX(pages: SvgDocument['pages']): number {
   return firstPage.bounds.x + firstPage.bounds.width + OLD_PAGE_GAP
 }
 
+const NO_VERSIONS: ShadowVersion[] = []
+
 export function useShadowOverlay(
   editorRef: React.MutableRefObject<Editor | null>,
   document: SvgDocument,
@@ -163,15 +165,10 @@ export function useShadowOverlay(
   const scrubberSlot = side.activeVersionSlot
   const historyVisible = side.anyVersionVisible && !!scrubberColumn
   const activeVersion = scrubberColumn?.version ?? null
-  const taggedOnly = scrubberSlot?.taggedOnly ?? false
 
   const hide = useCallback(() => {
     if (scrubberColumn) side.closeColumn(scrubberColumn.id)
   }, [scrubberColumn, side.closeColumn])
-
-  const setShadowTaggedOnly = useCallback((nextTaggedOnly: boolean) => {
-    if (scrubberColumn) side.updateSlot(scrubberColumn.id, { taggedOnly: nextTaggedOnly })
-  }, [scrubberColumn, side.updateSlot])
 
   const realignShadow = useCallback(() => {
     if (!scrubberColumn || !scrubberSlot) return
@@ -220,7 +217,7 @@ export function useShadowOverlay(
     return () => { cancelled = true }
   }, [hasAnyVersionColumn, projectName, workshopEffects])
   const history = useMemo(() => builds && versionHistory(builds, checkoutTags), [builds, checkoutTags])
-  const stops = useMemo(() => (history ? versionStops(history, taggedOnly) : []), [history, taggedOnly])
+  const stops = history?.builds ?? NO_VERSIONS
 
   // The project's accepted source revisions, for comparing against a revision
   // older than the first build. Fetched when history is actually open, because
@@ -455,8 +452,6 @@ export function useShadowOverlay(
     shadowHistoryError: historyError,
     shadowTagsError: tagsError,
     shadowStops: stops,
-    shadowTaggedOnly: taggedOnly,
-    setShadowTaggedOnly,
     handleShadowScrubVersion: handleScrubVersion,
     refreshShadowTimeBounds: fetchBounds,
     realignShadow,

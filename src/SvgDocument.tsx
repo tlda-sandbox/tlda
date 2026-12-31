@@ -661,7 +661,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     shadowColumnX, shadowLayoutError, shadowChangelog,
     diffActiveVersion, diffLoading, diffColumnX, diffYOffset, diffColumnId, diffColumnActive,
     shadowSourceRevisions, shadowSourceRevisionsError,
-    shadowHistory, shadowHistoryError, shadowTagsError, shadowStops, shadowTaggedOnly, setShadowTaggedOnly,
+    shadowHistory, shadowHistoryError, shadowTagsError, shadowStops,
     hideShadowOverlay, handleShadowScrubVersion, realignShadow,
     lanes, columns, versionColumns, selectedVersionColumnId,
     hasLean, leanVisible, editsOpen, editsActive,
@@ -1371,8 +1371,6 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           onSelectColumn={selectVersionColumn}
           history={shadowHistory}
           stops={shadowStops}
-          taggedOnly={shadowTaggedOnly}
-          onTaggedOnly={setShadowTaggedOnly}
           activeVersion={shadowActiveVersion ?? null}
           loading={shadowLoading || shadowComing}
           layoutError={shadowLayoutError}

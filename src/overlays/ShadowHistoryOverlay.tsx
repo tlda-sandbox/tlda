@@ -15,12 +15,13 @@
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { HistoryMap } from './HistoryMap'
 import { layoutHistoryTrackDots } from '../columns/sideColumnsModel'
 import { reportUiError } from '../lib/reportUiError'
 import type { PanePage } from '../historyPageProof'
 import type { DiffNote } from '../printedDiff'
 import type { ShadowVersion } from '../historyStore'
-import { placeAmong, stepFrom, tagsOf, type VersionHistory } from '../historyVersions'
+import { namedVersions, placeAmong, stepFrom, tagsOf, type VersionHistory } from '../historyVersions'
 import { VersionLabel } from './VersionLabel'
 import { VersionOpening } from './VersionOpening'
 import { SpaceTimeDots, type ChangelogCommit } from './SpaceTimeDots'
@@ -46,6 +47,9 @@ export interface HistoryColumnMarker {
   active: boolean
 }
 
+/** How near a name the handle comes to rest on it. */
+const CATCH = 4
+
 interface Props {
   /** Open Version columns represented as dots on the timeline track. */
   versionColumns: HistoryColumnMarker[]
@@ -59,8 +63,6 @@ interface Props {
   tagsError?: string | null
   /** The versions the slider stops at, oldest first. */
   stops: ShadowVersion[]
-  taggedOnly: boolean
-  onTaggedOnly: (taggedOnly: boolean) => void
   /** Currently displayed version of the selected column. null = current. */
   activeVersion: ShadowVersion | null
   loading: boolean
@@ -88,7 +90,7 @@ interface Props {
 
 export function ShadowHistoryOverlay({
   versionColumns, selectedColumnId, onSelectColumn,
-  history, historyError, tagsError, stops, taggedOnly, onTaggedOnly,
+  history, historyError, tagsError, stops,
   activeVersion: shownVersion, loading: loadingShown, layoutError: errorShown, onPick: show, onClose, onRealign, changelog,
   onToggleWholeDocumentDiff, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffNotes, onGoToPage,
   wholeDocumentDiffProgress,
@@ -118,8 +120,8 @@ export function ShadowHistoryOverlay({
     const next = stepFrom(stops, activeVersion, history, direction)
     if (next) onPick(next)
     // Newer than the newest build is the document as it is now.
-    else if (direction === 'newer' && !taggedOnly) show(null)
-  }, [history, activeVersion, stops, onPick, taggedOnly, show])
+    else if (direction === 'newer') show(null)
+  }, [history, activeVersion, stops, onPick, show])
 
   // Closing the notes closes these ones: a comparison that finds others says so.
   const [closedNotes, setClosedNotes] = useState<string | null>(null)
@@ -127,8 +129,6 @@ export function ShadowHistoryOverlay({
 
   const isCurrent = activeVersion === null
   const isAtOldest = place.at < (place.exact ? 1 : 0)
-  const isAtNewest = taggedOnly && place.at >= stops.length - 1
-  const what = taggedOnly ? 'tagged version' : 'build'
   const tags = tagsOf(history, activeVersion?.hash)
   const comparing = wholeDocumentDiffVisible && !wholeDocumentDiffError
 
@@ -174,16 +174,40 @@ export function ShadowHistoryOverlay({
   const maxStop = Math.max(stops.length - 1, 0)
   const stopFraction = (at: number) => (history ? (maxStop > 0 ? Math.max(0, Math.min(maxStop, at)) / maxStop : 1) : 1)
 
+  // What the slider passes shows while it is pointed at: under a mouse, or a
+  // finger that is on it. The names nearest that place are written out, and stay
+  // as they are while the pointer goes up to one.
+  const containerRef = useRef<HTMLDivElement>(null)
+  const [pointing, setPointing] = useState<{ near: number; track: { left: number; width: number; within: number } } | null>(null)
+  const leaving = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(leaving.current), [])
+  const pointAt = useCallback((clientX: number) => {
+    clearTimeout(leaving.current)
+    const box = containerRef.current?.getBoundingClientRect(), track = trackRef.current?.getBoundingClientRect()
+    if (box && track) setPointing({ near: clientX - box.left, track: { left: track.left - box.left, width: track.width, within: box.width } })
+  }, [])
+  const stopPointing = useCallback(() => {
+    clearTimeout(leaving.current)
+    // Long enough to cross from the slider to a name.
+    if (draggingPointerRef.current === null) leaving.current = setTimeout(() => setPointing(null), 250)
+  }, [])
+  const names = useMemo(() => (history ? namedVersions(history) : []), [history])
+  const across = useCallback((at: number) => (maxStop > 0 ? Math.max(0, Math.min(maxStop, at)) / maxStop : 1), [maxStop])
+
   const pickAtClientX = useCallback((clientX: number) => {
     const track = trackRef.current
     if (!track || !stops.length) return
     const rect = track.getBoundingClientRect()
     if (rect.width <= 0) return
     const fraction = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
-    const idx = Math.round(fraction * (stops.length - 1))
-    const stop = stops[idx]
+    // The handle catches lightly on a name. The version beside it is still there for whoever goes a little further.
+    const aimed = names.reduce<{ version: ShadowVersion; away: number } | null>((best, { version, at }) => {
+      const away = Math.abs(across(at) - fraction) * rect.width
+      return away <= CATCH && (!best || away < best.away) ? { version, away } : best
+    }, null)
+    const stop = aimed?.version ?? stops[Math.round(fraction * (stops.length - 1))]
     if (stop) onPick(stop)
-  }, [stops, onPick])
+  }, [stops, onPick, names, across])
 
   const beginTrackScrub = (event: ReactPointerEvent<HTMLElement>, selectId?: string) => {
     if (event.button !== 0 || !event.isPrimary) return
@@ -200,6 +224,7 @@ export function ShadowHistoryOverlay({
     draggingPointerRef.current = pointerId
     const captureEl = trackRef.current ?? event.currentTarget
     try { captureEl.setPointerCapture(pointerId) } catch { /* synthetic or ended pointer */ }
+    pointAt(event.clientX)
     if (movedPastSlop) {
       pickAtClientX(event.clientX)
     }
@@ -209,11 +234,13 @@ export function ShadowHistoryOverlay({
         if (Math.abs(ev.clientX - startX) < 4) return
         movedPastSlop = true
       }
+      pointAt(ev.clientX)
       pickAtClientX(ev.clientX)
     }
     const onEnd = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return
       draggingPointerRef.current = null
+      stopPointing()
       window.removeEventListener('pointermove', onMove, true)
       window.removeEventListener('pointerup', onEnd, true)
       window.removeEventListener('pointercancel', onEnd, true)
@@ -306,7 +333,12 @@ export function ShadowHistoryOverlay({
     dx === 0 ? `${fraction * 100}%` : `calc(${fraction * 100}% ${dx > 0 ? '+' : '-'} ${Math.abs(dx)}px)`
 
   return (
-    <div className="shadow-scrubber-container active">
+    <div ref={containerRef} className="shadow-scrubber-container active">
+      {pointing && history && (
+        <div onPointerEnter={() => clearTimeout(leaving.current)} onPointerLeave={stopPointing}>
+          <HistoryMap names={names} builds={stops} track={pointing.track} near={pointing.near} active={activeVersion?.hash ?? null} across={across} onPick={onPick} />
+        </div>
+      )}
       {changelog && (
         <SpaceTimeDots changelog={changelog} position={dotPosition} onSelect={handleDotClick} />
       )}
@@ -346,7 +378,7 @@ export function ShadowHistoryOverlay({
           className="shadow-scrubber-step"
           disabled={isAtOldest}
           onClick={() => stops[0] && onPick(stops[0])}
-          title={`Oldest ${what}`}
+          title="Oldest build"
         >⏮</button>
 
         <button
@@ -354,14 +386,16 @@ export function ShadowHistoryOverlay({
           className="shadow-scrubber-step"
           disabled={isAtOldest}
           onClick={() => onStep('older')}
-          title={`Older (one ${what})`}
+          title="Older (one build)"
         >‹</button>
 
         <div
           ref={trackRef}
           className={`shadow-track${!stops.length ? ' disabled' : ''}`}
-          title={`Drag to go through the ${what}s: newest at the right. Arrow keys go one at a time.`}
           onPointerDown={event => beginTrackScrub(event)}
+          onPointerEnter={event => { if (event.pointerType === 'mouse') pointAt(event.clientX) }}
+          onPointerMove={event => { if (event.pointerType === 'mouse') pointAt(event.clientX) }}
+          onPointerLeave={stopPointing}
         >
           <div className="shadow-track-rail" />
           {peerMarkers.map(marker => (
@@ -399,17 +433,15 @@ export function ShadowHistoryOverlay({
         <button
           type="button"
           className="shadow-scrubber-step"
-          disabled={isCurrent || isAtNewest}
+          disabled={isCurrent}
           onClick={() => onStep('newer')}
-          title={`Newer (one ${what})`}
+          title="Newer (one build)"
         >›</button>
 
         <VersionLabel
           history={history}
           tagsError={tagsError}
-          taggedOnly={taggedOnly}
           onPick={onPick}
-          onTaggedOnly={onTaggedOnly}
         >{labelText}</VersionLabel>
 
         {onSelectSourceRevision && (sourceRevisions?.length || sourceRevisionsError) && (
