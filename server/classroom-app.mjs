@@ -132,6 +132,14 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
   // The same decision the sync upgrade below runs, as a lookup: capabilities
   // the client can gate its controls on without opening sockets to learn
   // them. Only the access string leaves; the refusal reason stays here.
+  // Whether a layer holds one shape yet: what a page that has just saved a
+  // marking waits to hear before it goes on.
+  app.get('/api/rooms/:roomId/shapes/:shapeId', async (req, res, next) => {
+    const { roomId, shapeId } = req.params
+    const decision = roomAccess(req, roomId)
+    if (decision.access === 'deny') return res.status(403).json({ error: decision.reason })
+    try { res.set('Cache-Control', 'no-store').json({ held: (await getRoomRecords(roomId, null)).some(record => record.id === shapeId) }) } catch (error) { next(error) }
+  })
   app.use('/api/rooms', createRoomCapabilitiesRouter({ accessFor: (req, roomId) => roomAccess(req, roomId) }))
   // Moving annotations between layers, under the same membership-checked
   // decision; a refused transfer touches neither room.

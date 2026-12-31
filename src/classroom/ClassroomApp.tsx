@@ -6,7 +6,7 @@ import { unzipSync, strFromU8 } from 'fflate'
 import { STORE_HTTP, STORE_WS, LICENSE_KEY, ACTIVE_CONFIG } from '../activeConfig'
 import { INLINE_ASSETS } from '../inlineAssets'
 import { appendToken } from '../authToken'
-import { classroomApi, classroomDraftHref, fetchRoomCapabilities, type Assignment, type ClassroomIdentity, type CourseStatus, type RoomCapability, type Submission } from './api'
+import { classroomApi, classroomDraftHref, fetchRoomCapabilities, shapeArrived, type Assignment, type ClassroomIdentity, type CourseStatus, type RoomCapability, type Submission } from './api'
 import { classroomCourseId, forgetClassroomToken, readClassroomToken, rememberClassroomToken, rememberedClassroomReader } from './classroomToken'
 import { activateClassroomCredential, ClassroomAccountChip } from './ClassroomAccountMenu'
 import { CLASSROOM_SESSION_READY } from './privateTransport'
@@ -658,6 +658,6 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
       <ClassroomStickyInbox key={mineRoom} book={editor} mine={mine} roomId={roomId} reader={identity} targetMine={targetMine} />
     )}
     <StickyBar roomId={roomId} documentEditor={editor} targetEditor={writeTarget === 'mine' ? mine : common}
-      targetRoomId={writeTarget === 'mine' ? mineRoom : layerRoomId} mineEditor={mine} mineRoomId={mineRoom} targetMine={targetMine} readerRole={identity?.role || null} />
+      targetRoomId={writeTarget === 'mine' ? mineRoom : layerRoomId} mineEditor={mine} mineRoomId={mineRoom} targetMine={targetMine} readerRole={identity?.role || null} arrived={shapeArrived} />
   </section></ClassroomNavigation.Provider>
 }

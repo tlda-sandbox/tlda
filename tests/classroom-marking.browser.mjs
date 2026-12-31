@@ -10,6 +10,7 @@ import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { Transform } from 'node:stream'
 import { chromium } from 'playwright'
 import { strToU8, zipSync } from 'fflate'
 import { createClassroomBackend } from '../server/classroom-app.mjs'
@@ -42,10 +43,13 @@ const site = http.createServer((request, response) => {
   request.pipe(http.request({ port: behind, path: request.url, method: request.method, headers: request.headers }, answer => { response.writeHead(answer.statusCode, answer.headers); answer.pipe(response) })
     .on('error', () => response.destroy()))
 })
+// How long what is drawn takes to reach the server: a poor connection's.
+let lag = 0
+const slowly = () => new Transform({ transform(chunk, _encoding, done) { setTimeout(done, lag, null, chunk) } })
 site.on('upgrade', (request, socket, head) => {
   const through = net.connect(behind, '127.0.0.1', () => {
     through.write(`${request.method} ${request.url} HTTP/1.1\r\n${request.rawHeaders.reduce((text, value, i) => text + value + (i % 2 ? '\r\n' : ': '), '')}\r\n`)
-    through.write(head); socket.pipe(through).pipe(socket)
+    through.write(head); socket.pipe(slowly()).pipe(through).pipe(socket)
   })
   for (const end of [socket, through]) end.on('error', () => { socket.destroy(); through.destroy() })
 })
@@ -157,12 +161,17 @@ try {
   console.log('ok: the student sees it, and nobody else does')
 
   // The server is restarted, as for an update: nothing marked is lost.
-  await page.goto('about:blank')
+  await page.goto(`${origin}/api/health`)
   await backend.close()
   await start()
 
-  // Change a mark: opened again, it is on screen with its own buttons.
+  // Change a mark: opened again, on a browser that has not been here before,
+  // it is on screen with its own buttons.
+  await page.evaluate(() => localStorage.clear())
   await openWork('Ada')
+  await page.waitForTimeout(1500)
+  const { y } = await shape(page, 'av-sticky').boundingBox()
+  assert.ok(y >= 0 && y < 600, `the marking opens on screen, not at ${y}`)
   await panel.getByRole('button', { name: 'Unwrap' }).click()
   await panel.getByText('Writing · not recorded').waitFor()
   await count(shape(page, 'draw'), 2, 'what was written before is still there')
@@ -183,8 +192,11 @@ try {
   assert.equal(await shape(page, 'draw').count(), 0)
   await mouse(480)
   await count(shape(page, 'draw'), 1, 'it can be written on')
+  // Next goes on only once the server has the marking.
+  lag = 1500
   await panel.getByRole('button', { name: 'Next', exact: true }).click()
   await panel.getByText('Bo', { exact: true }).waitFor()
+  lag = 0
   await state('Ada', 'graded')
   await openWork('Ada')
   await panel.getByText('Saved', { exact: true }).waitFor()

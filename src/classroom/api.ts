@@ -93,6 +93,24 @@ async function requestAt<T>(url: string, init?: RequestInit): Promise<T> {
   return response.json()
 }
 
+/** Wait until the server holds this shape in this room, for up to `ms`. */
+export async function shapeArrived(roomId: string, shapeId: string, ms = 20_000): Promise<void> {
+  const url = `${DATABASE_HTTP}/api/rooms/${encodeURIComponent(roomId)}/shapes/${encodeURIComponent(shapeId)}`
+  let problem = 'it has not arrived'
+  for (const end = Date.now() + ms; ;) {
+    try {
+      if ((await requestAt<{ held: boolean }>(url)).held) return
+      problem = 'it has not arrived'
+    } catch (error) {
+      // A class server from before it could be asked.
+      if ((error as { status?: number }).status === 404) return
+      problem = (error as Error).message
+    }
+    if (Date.now() > end) throw new Error(`the class server doesn’t have it yet (${problem}). Keep this page open and save again.`)
+    await new Promise(resolve => setTimeout(resolve, 300))
+  }
+}
+
 export type ClassroomIdentity =
   // `displayName` is the name the student registered under. Optional because a
   // principal resolver is free not to carry one, and a badge with no name says
