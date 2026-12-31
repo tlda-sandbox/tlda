@@ -161,7 +161,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Nobody unread. */
+/* Nobody unread: a dot alone, with the chat's own words clear behind it. */
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="folded"]:has(.fleet-unread-rail-chip[data-nobody])::before {
+  content: none;
+}
+
 .fleet-chat-shape .fleet-unread-rail-chip[data-nobody] .fleet-unread-rail-dot {
   background: var(--text);
   opacity: 0.45;
