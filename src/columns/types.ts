@@ -121,6 +121,8 @@ export interface PassageSlot {
   live_option_ids?: string[]
   active_option_ids?: string[]
   superseded_option_ids?: string[]
+  /** Edits the reader looked at and left: the paper stays as it is there. */
+  left_option_ids?: string[]
   has_previous?: boolean
   last_action?: 'applied' | 'reverted' | null
 }
@@ -135,6 +137,7 @@ export interface PassageSlotSummary {
   live_option_ids: string[]
   active_option_ids: string[]
   superseded_option_ids: string[]
+  left_option_ids?: string[]
   has_previous: boolean
   last_action: 'applied' | 'reverted' | null
 }

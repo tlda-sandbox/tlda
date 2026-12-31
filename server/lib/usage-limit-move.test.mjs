@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { limitEvidenceAgents, limitedAccounts, usageLimitMoveTarget } from './usage-limit-move.mjs'
+import { limitEvidenceAgents, limitedAccounts, usageLimitMoves, usageLimitMoveTarget } from './usage-limit-move.mjs'
 
 const limit = { at: '2026-11-24T05:01:00.000Z', text: "You've hit your 5-hour limit · resets 11am" }
 const agent = { id: 'fleet:limited', usage_limit: limit }
@@ -14,6 +14,23 @@ const choices = {
 
 test('a limited agent with a native session and another available account is offered that account', () => {
   assert.equal(usageLimitMoveTarget({ agent, choices }), 'team')
+})
+
+test('the account reading follows its login, even if another limited agent just moved', () => {
+  const options = { agent, choices: { ...choices, accounts: [
+    { name: 'personal', available: true, ownerIds: ['fleet:reader'], limited: false },
+    { name: 'max', available: true, limited: true },
+    { name: 'team', available: true, limited: false },
+    { name: 'second', available: true, limited: true },
+    { name: 'offline', available: false, limited: null },
+  ] }, limited: new Set(['team']) }
+  assert.deepEqual(usageLimitMoves(options).map(row => [row.name, row.limited]), [
+    ['team', false], ['second', true], ['offline', null], ['personal', false],
+  ])
+  assert.equal(usageLimitMoveTarget(options), 'team')
+  options.choices.accounts[2].limited = true
+  assert.equal(usageLimitMoveTarget(options), null, 'never suggest somebody else’s account')
+  assert.equal(usageLimitMoves(options).at(-1).name, 'personal', 'still selectable explicitly')
 })
 
 test('no native session: the daemon offers no accounts, so nothing is offered', () => {

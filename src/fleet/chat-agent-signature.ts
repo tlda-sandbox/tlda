@@ -14,6 +14,8 @@ export function chatAgentRowSignature(a: any): string {
     a.name,
     !!a.human,
     !!a.dead,
+    a.usage_limit?.at,
+    a.usage_limit?.text,
     !!a.metadata?.shell,
     a.is_manager,
     a.labels || [],

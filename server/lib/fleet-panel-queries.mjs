@@ -1,4 +1,4 @@
-import { isActualFleetActivity } from './fleet-event-activity.mjs'
+import { isActualFleetActivity } from '../../shared/fleet-event-activity.mjs'
 
 const badRequest = message => Object.assign(new Error(message), { status: 400 })
 

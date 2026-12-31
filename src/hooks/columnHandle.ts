@@ -31,6 +31,46 @@ export function axisLockedDrag(dx: number, dy: number) {
   return { dx: Math.abs(dx) > Math.abs(dy) * AXIS_RATIO ? dx : 0, dy }
 }
 
+/** Changes applied as remote stay in this tab: only a user's are sent. Nor are they the reader's to undo. */
+export function inThisTab(editor: Editor, write: () => void) {
+  editor.store.mergeRemoteChanges(() => editor.run(write, { history: 'ignore', ignoreShapeLock: true }))
+}
+
+const marksHere = new WeakMap<Editor, Set<TLShapeId>>()
+const marksOf = (editor: Editor) => {
+  let marks = marksHere.get(editor)
+  if (!marks) marksHere.set(editor, marks = new Set())
+  return marks
+}
+
+/** A comparison's marks, drawn in this tab only. */
+export function drawInThisTab(editor: Editor, shapes: Parameters<Editor['createShapes']>[0]) {
+  const marks = marksOf(editor)
+  for (const { id } of shapes) if (id) marks.add(id)
+  inThisTab(editor, () => { editor.createShapes(shapes) })
+}
+
+/**
+ * Takes marks away. The server knows nothing of this tab's own and would put
+ * them back if told they were deleted; marks an earlier version of the app left
+ * in everybody's document go for everybody.
+ */
+export function eraseMarks(editor: Editor, ids: readonly TLShapeId[]) {
+  const marks = marksOf(editor), there = ids.filter(id => editor.getShape(id))
+  const own = there.filter(id => marks.has(id)), shared = there.filter(id => !marks.has(id))
+  if (own.length) inThisTab(editor, () => { editor.deleteShapes(own) })
+  if (shared.length) editor.run(() => { editor.deleteShapes(shared) }, { history: 'ignore' })
+  for (const id of own) marks.delete(id)
+}
+
+/**
+ * Whether a record is an old version's page, or a mark comparing with one:
+ * shown in one tab only (`inThisTab`). A lecture recording keeps them, since
+ * they are what the class saw.
+ */
+export const isOfOneTab = (record: { id: string; meta?: unknown }) =>
+  /^shape:col-\d+-shadow-/.test(record.id) || !!(record.meta as { diffTrigger?: unknown } | undefined)?.diffTrigger
+
 type Bounds = { x: number; y: number; w: number; h: number }
 type Point = { x: number; y: number }
 
@@ -74,10 +114,7 @@ export class ColumnHandle {
 
   get id() { return this.options.id }
 
-  /** Changes applied as remote stay in this tab: only a user's are sent. */
-  private local(write: () => void) {
-    this.editor.store.mergeRemoteChanges(() => this.editor.run(write, { history: 'ignore', ignoreShapeLock: true }))
-  }
+  private local(write: () => void) { inThisTab(this.editor, write) }
 
   private place() {
     if (this.destroyed) return

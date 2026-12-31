@@ -5,6 +5,7 @@ import { RAIL_GAP } from './hooks/columnHandle'
 import { TARGET_WIDTH } from './layoutConstants'
 import { beginJump } from './canvasJump'
 import { recordPlaceDeparture } from './placeStack'
+import { fitted, viewSettled } from './columns/fitBeside'
 
 type AppWindow = Window & {
   __tldaCameraRestoredAt?: number
@@ -31,8 +32,9 @@ async function bringHandleIntoView(handleId: TLShapeId, slotId?: string | null) 
     return handle() && restored && (!fitting || fitted)
   }
   for (let i = 0; i < 200 && !ready(); i++) await new Promise(resolve => setTimeout(resolve, 50))
-  // A link with a page is still on its way there: going across now would stop it short.
-  for (let i = 0; i < 40 && (window as AppWindow).__tldraw_editor__?.getCameraState() === 'moving'; i++) await new Promise(resolve => setTimeout(resolve, 50))
+  const there = (window as AppWindow).__tldraw_editor__
+  if (there) await viewSettled(there)
+  await fitted()
   const beside = handle(), editor = (window as AppWindow).__tldraw_editor__
   if (!editor || !beside) return
   let targetY: number | null = null

@@ -1,4 +1,5 @@
 import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
+import { isUsageLimitRefusal } from '../../shared/fleet-event-activity.mjs'
 
 // Diagnostic events remain in the agent's history. Observing that agent's
 // conversation must not turn its compiler output into the reader's problem.
@@ -27,11 +28,13 @@ export function isAgentDiagnosticEvent(event) {
 }
 
 export function isChatEventVisible(event, viewerIsHuman = true) {
+  // The refusal is retained in history and shown as a single footer status.
+  if (isUsageLimitRefusal(event.event_type || event.type, event._isText ? { tool: '_text' } : event.metadata, event.text)) return false
   return !viewerIsHuman || !isAgentDiagnosticEvent(event)
 }
 
 export function visibleChatEvents(events, viewerIsHuman = true) {
-  if (!viewerIsHuman) return events
+  if (!viewerIsHuman) return events.filter(event => isChatEventVisible(event, false))
   const callKey = event => {
     const id = event?._toolCallId || eventMetadata(event)?.correlationId
     return id ? JSON.stringify([event?.from_id || event?.from || '', id]) : null

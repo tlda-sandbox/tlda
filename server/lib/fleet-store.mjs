@@ -29,7 +29,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { taskStateDigest } from '../../shared/task-state-digest.mjs';
 import { isAgyCloudSessionId, matchesAgyLaunchRoute } from '../../shared/cloud-session-identity.mjs';
 import { firingOfTimer, timerFiringNoticeId } from '../../shared/timer-firing.mjs';
-import { isActualFleetActivity, isUsageLimitRefusal } from './fleet-event-activity.mjs';
+import { isActualFleetActivity, isUsageLimitRefusal } from '../../shared/fleet-event-activity.mjs';
 import { chatCounterpartsForCandidates, agentActivityPage } from './fleet-panel-queries.mjs';
 
 import { createLiveStore } from '../../shared/live-store.ts';
@@ -343,7 +343,7 @@ function usageLimitFromJson(json) {
   if (!json) return null
   let limit
   try { limit = JSON.parse(json) } catch { return null }
-  return isUsageLimitRefusal('activity', { tool: '_text' }, limit?.text) ? { at: limit.at, text: limit.text } : null
+  return isUsageLimitRefusal(limit?.type, { tool: '_text' }, limit?.text) ? { at: limit.at, text: limit.text } : null
 }
 
 // One agent's rows come off its index newest first and stop at LIMIT. Several
@@ -2016,11 +2016,14 @@ export class FleetStore {
       // last_active is the agent's newest word: it is limited until it acts
       // again. Only the events after last_active are read.
       `CASE WHEN agents.dead = 0 AND agents.human = 0 THEN (
-        SELECT json_object('at', e.timestamp, 'text', e.text) FROM events e INDEXED BY ${this._hasIndex('idx_events_from_type_ts') ? 'idx_events_from_type_ts' : 'idx_events_from'}
+        SELECT json_object('at', e.timestamp, 'text', e.text, 'type', e.type) FROM events e INDEXED BY ${this._hasIndex('idx_events_from_type_ts') ? 'idx_events_from_type_ts' : 'idx_events_from'}
         WHERE e.from_id = agents.id AND e.timestamp > COALESCE(agents.last_active, '')
-          AND e.type = 'activity' AND json_extract(e.metadata, '$.tool') = '_text'
-          AND e.text LIKE '%hit your%limit%'
-        ORDER BY e.timestamp DESC LIMIT 1
+          -- Named by itself so the index can use the type and the time together.
+          AND e.type IN ('activity', 'terminal_attention')
+          AND ((e.type = 'activity' AND json_extract(e.metadata, '$.tool') = '_text' AND e.text LIKE '%hit your%limit%')
+            OR (e.type = 'terminal_attention' AND e.text LIKE 'out of credits%'))
+        -- Prefer the transcript's dated reset to the terminal's shorter warning.
+        ORDER BY e.type = 'activity' DESC, e.timestamp DESC LIMIT 1
       ) END AS usage_limit_json`,
     ].join(', ');
     const AGENT_JOIN = `FROM agents
@@ -2046,13 +2049,7 @@ export class FleetStore {
     this._getLiveAgentsByFriendlyName = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} WHERE agents.dead = 0 AND agents.friendly_name = ?`);
     this._getLiveHumanByFriendlyName = this.db.prepare('SELECT * FROM agents WHERE friendly_name = ? AND dead = 0 AND human = 1');
     this._nameTakenByOther = this.db.prepare('SELECT id FROM agents WHERE friendly_name = ? AND dead = 0 AND id != ?');
-    // findAgent's name branch. Deliberately the bare row, not AGENT_SELECT: the
-    // branch this replaced also read `SELECT *`, so keeping it identical makes
-    // removing the tie-break a pure deletion. (It means a name lookup returns no
-    // lineage_name while an id lookup does — a real inconsistency, but an
-    // existing one, and not this change's to alter.)
-    this._getLiveAgentRowByFriendlyName = this.db.prepare('SELECT * FROM agents WHERE friendly_name = ? AND dead = 0');
-    this._getLastHolderOfName = this.db.prepare(`SELECT agents.* FROM name_history JOIN agents ON agents.id = name_history.fleet_id
+    this._getLastHolderOfName = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} JOIN name_history ON agents.id = name_history.fleet_id
       WHERE lower(name_history.friendly_name) = lower(?) AND name_history.friendly_name = ? ORDER BY name_history.from_ts DESC, name_history.id DESC LIMIT 1`);
     this._getAgentDaemonRoute = this.db.prepare('SELECT agent_id, daemon_key FROM agent_daemon_routes WHERE agent_id = ?');
     // When an agent most recently ENTERED a runtime status. Walks
@@ -2406,6 +2403,8 @@ export class FleetStore {
     if (event.from && isActualFleetActivity(event.type, metadata, event.text)) {
       this._wAwait(this._updateAgentLastActive, [ts, ts, JSON.stringify([event.from])]);
       this._noteLastActive(event.from, ts);
+    } else if (event.from && isUsageLimitRefusal(event.type, metadata, event.text)) {
+      this._syncAgentRegistry(event.from);
     }
 
     const inserted = {
@@ -3010,7 +3009,10 @@ export class FleetStore {
   _noteLastActive(id, ts) {
     for (const registry of [this._agentRegistry, this._aliveAgentRegistry]) {
       const agent = registry?.get(id);
-      if (agent && !(agent.last_active >= ts)) registry.upsert({ ...agent, last_active: ts });
+      if (agent && !(agent.last_active >= ts)) registry.upsert({
+        ...agent, last_active: ts,
+        usage_limit: agent.usage_limit?.at > ts ? agent.usage_limit : null,
+      });
     }
   }
 
@@ -5005,7 +5007,9 @@ export class FleetStore {
       // one unrepresentable — so there is nothing to disambiguate and liveness
       // never enters the question. Falls back to any row (incl. dead) only when
       // no living agent holds the name, so reanimate-by-name still resolves.
-      row = this._getLiveAgentRowByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
+      // A filter's name lookup replaces the browser's row for that id.
+      // It needs the same derived fields, including the current refusal.
+      row = this._getLiveAgentsByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
     }
     return row ? this.projectAgentDaemonRoute(this._hydrateAgent(row)) : null;
   }
@@ -5014,7 +5018,7 @@ export class FleetStore {
     if (!query) return null;
     let row = this._getAgent.get(query);
     if (!row) {
-      row = this._getLiveAgentRowByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
+      row = this._getLiveAgentsByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
     }
     return row ? this._hydrateAgent(row) : null;
   }

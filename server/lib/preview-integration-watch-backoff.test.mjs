@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { retainArtifact } from './build-artifacts.mjs'
+import { previewWatchFailure, runPreviewIntegration } from './preview-integration.mjs'
 import { createPreviewCopyReceiver } from '../routes/preview-copy.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -53,6 +54,37 @@ async function retainPage(storeRoot, project, root, title) {
     rmSync(from, { recursive: true, force: true })
   }
 }
+
+test('the publisher sees the failed pass until a verified refresh or a return to the delivered inputs', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'preview-notice-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const staticDir = join(root, 'served')
+  const statePath = staticDir + '.integration-state.json'
+  const env = { TLDA_STATIC_DIR: staticDir }
+  const base = { statePath, staticDir, projectsDir: root, courseDir: root, storeRoot: join(root, 'store'),
+    spec: { documents: ['index.qmd'] }, log() {} }
+  mkdirSync(join(root, 'index'))
+  await retainPage(base.storeRoot, 'index', 'index.qmd', 'Course')
+  assert.equal(await previewWatchFailure(env), null)
+  await runPreviewIntegration({ ...base, publishPrepared: async () => ({ delivered: true, root: 'a'.repeat(64) }) })
+  const { deliveredAt } = JSON.parse(readFileSync(statePath, 'utf8'))
+  const watch = { ...base, selectionChangeOnly: true, watchCarry: () => 'unchanged',
+    spec: { ...base.spec, indexText: 'changed' },
+    publishPrepared: async () => { throw Object.assign(new Error('private/path'), { code: 'ENOSPC' }) } }
+  await assert.rejects(runPreviewIntegration(watch), /private\/path/)
+  const warning = await previewWatchFailure(env)
+  assert.match(warning.failedAt, /^\d{4}-\d\d-\d\dT/)
+  assert.deepEqual(warning, { failedAt: warning.failedAt, deliveredAt, code: 'ENOSPC' })
+  assert.equal((await runPreviewIntegration(watch)).pending, true)
+  assert.deepEqual(await previewWatchFailure({ TLDA_PREVIEW_STATE: statePath }), warning)
+  const reverted = await runPreviewIntegration({ ...watch, spec: base.spec })
+  assert.equal(reverted.reason, 'inputs unchanged')
+  assert.equal(await previewWatchFailure(env), null)
+  await assert.rejects(runPreviewIntegration(watch), /private\/path/)
+  await runPreviewIntegration({ ...watch, watchCarry: null, selectionChangeOnly: false,
+    publishPrepared: async () => ({ delivered: false, reason: 'tree unchanged', root: 'a'.repeat(64) }) })
+  assert.equal(await previewWatchFailure(env), null)
+})
 
 test('a failed preview cleans its staging, waits through polls and restart, and delivers corrected reader HTML', async t => {
   const root = mkdtempSync(join(tmpdir(), 'watch-backoff-'))

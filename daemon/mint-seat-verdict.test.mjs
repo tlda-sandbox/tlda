@@ -46,6 +46,8 @@ test('Claude preflight matches the launch account and current credential source'
           five_hour: { utilization: 100, resets_at: new Date(NOW + 1000).toISOString() },
         } : {}),
         seven_day: { utilization: headers.Authorization === 'Bearer fake-team' ? 33 : headers.Authorization === 'Bearer fake-max' ? 95 : 20 },
+        limits: headers.Authorization === 'Bearer fake-max'
+          ? [{ kind: 'weekly_scoped', percent: 100, scope: { model: { display_name: 'Fable' } } }] : [],
         extra_usage: { is_enabled: headers.Authorization !== 'Bearer fake-max' },
       }),
     }),
@@ -53,6 +55,20 @@ test('Claude preflight matches the launch account and current credential source'
   } })
 
   const opts = { now: NOW, fresh: true, env: {} }
+  const { agentAccountChoices } = await import('./wake-center.mjs')
+  const accountList = (now, model = { modelSpec: { id: 'claude-opus' } }) => agentAccountChoices({
+    facts: { sessionId: 'session', sessionPath: '/example/session.jsonl', processState: { harness: 'claude' },
+      launchRecipe: { kind: 'claude', claudeCenter: 'max', ...model } },
+    accounts: { claude: { ...accounts.claude, people: { 'fleet:reader': 'team' } } },
+    held: { seats, fresh: true }, now,
+  }).accounts
+  assert.deepEqual(accountList(NOW).map(row => [row.name, row.limited, row.ownerIds]), [
+    ['max', false, undefined], ['team', true, ['fleet:reader']],
+  ])
+  assert.equal(accountList(NOW, { modelSpec: { alias: 'fable' } })[0].limited, true)
+  assert.equal(accountList(NOW, { model: 'opus' })[0].limited, false)
+  assert.equal(accountList(NOW, { model: 'fable' })[0].limited, true)
+  assert.equal(accountList(NOW + 2000)[1].limited, null, 'past a reset is unknown')
   const noLane = { ...plan('claude', 'opus'), spawnConfig: { accounts } }
   const max = mintSeatVerdictFrom(noLane, seats, opts)
   assert.equal(max.seat.account, 'max')

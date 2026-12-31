@@ -50,6 +50,38 @@ test('folding pages does not change semantic identity or relative time anchors',
   ])
 })
 
+test('reopening a thread or search never brings messages from below the card into its body', () => {
+  const at = '2026-01-03T00:00:00.000Z'
+  const older = '2026-01-02T23:00:00.000Z'
+  const newer = '2026-01-03T00:30:00.000Z'
+  const expression = 'from:writer & since:1h'
+  for (const [until, expected] of [[undefined, at], [newer, at], [older, older]]) {
+    const thread = semanticOperationDescriptor('tlda/thread', { filter: expression, until }, '', at, 'fleet:reader')
+    const search = semanticOperationDescriptor('tlda/search', { query: expression, until }, '', at, 'fleet:reader')
+    for (const request of [...threadSearchRequests(thread), semanticSearchRequest(search, 20)]) {
+      assert.equal(request.filters.before, expected)
+      assert.ok(request.filters.filterExpression.includes(`since:${older}`))
+    }
+    assert.equal(semanticSearchRequest(search, 20, null, older).filters.before, older)
+    assert.equal(semanticSearchRequest(search, 20, null, newer).filters.before, expected)
+  }
+})
+
+test('a later read folded into a thread keeps its own relative start and the original card cutoff', () => {
+  const at = '2026-01-03T00:00:00.000Z'
+  const descriptor = semanticOperationDescriptor('tlda/thread', {
+    agent: 'fleet:writer', since: '1h',
+    _semanticInspectedPages: [
+      { since: '1h', until: 'now', generatedAt: '2026-01-03T00:10:00Z' },
+      { since: '2026-01-02T23:00:00Z', generatedAt: '2026-01-03T00:15:00Z' },
+    ],
+  }, '', at, 'fleet:reader')
+  assert.deepEqual(threadSearchRequests(descriptor).map(({ filters }) => [filters.since, filters.before]), [
+    ['2026-01-02T23:00:00.000Z', at],
+    ['2026-01-02T23:10:00.000Z', at],
+  ])
+})
+
 test('semanticSearchRequest auto-conjoins space-separated filters like MCP search and the search box', () => {
   const anchorMs = Date.parse('2026-11-15T06:00:00.000Z')
   const filterOnly = semanticSearchRequest({ query: 'from:skip type:chat' }, 25, 'doc', null, anchorMs)
