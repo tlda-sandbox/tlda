@@ -392,6 +392,73 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
     if (screen !== 'iphone' && /In the paper now/.test(await place.innerText())) problems.push('the paper’s own words are offered beside the paper')
     return problems
   })
+  await step('an edit can be left and brought back, used, and put back, in the paper itself', async () => {
+    await open('&edits=1')
+    const below = page.locator('.edits-col__away--below')
+    if (!await until(() => below.count(), 30_000)) return ['nothing said there was an edit below']
+    await press(below)
+    const place = page.locator('.edits-col__slot--open'), problems = []
+    const button = name => page.locator('.edits-col').getByRole('button', { name, exact: true })
+    const inPaper = async () => {
+      const files = await (await fetch(`${origin}/api/projects/${project}/passage-options?versions=`)).json()
+      return files.slots.flatMap(slot => slot.options).find(option => option.is_live)?.source.includes('dried out first, so I moved the hose')
+    }
+    // Clear of the round buttons at the side of the screen, wherever the zoom left it.
+    const reach = async name => {
+      await button(name).waitFor()
+      const box = await button(name).boundingBox()
+      if (box.x < 60 || box.x + box.width > width - 80 || box.y < 90 || box.y + box.height > height - 120) {
+        await page.evaluate(([dx, dy]) => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + dx / z, y: y + dy / z, z }) }, [width / 2 - box.x, height / 2 - box.y])
+        await sleep(500)
+      }
+      await press(button(name))
+    }
+    await place.waitFor(); await sleep(1500)
+    await reach('Leave it')
+    if (!await until(() => button('1 left as is').count())) return ['an edit that was left isn’t folded away']
+    if (await below.count()) problems.push('an edit that was left is still counted')
+    await reach('1 left as is')
+    await press(page.locator('.edits-col__summary').first())
+    await reach('Bring back')
+    if (!await until(async () => !await button('1 left as is').count())) return [...problems, 'it couldn’t be brought back']
+    if (!await place.count()) await press(page.locator('.edits-col__summary').first())
+    // The place stays where it is while the paper is saved and built.
+    await page.evaluate(() => {
+      window.__tops = new Set()
+      const watch = () => { const row = document.querySelector('.edits-col__slot--open')?.closest('.edits-col__place'); if (row) window.__tops.add(Math.round(parseFloat(row.style.top))); requestAnimationFrame(watch) }
+      watch()
+    })
+    await reach('Use this')
+    if (!await until(async () => await inPaper() && /In the paper now/.test(await page.locator('.edits-col').innerText()), 60_000)) return [...problems, 'Use this didn’t put the edit in the paper']
+    await reach('Put back')
+    if (!await until(async () => !await inPaper(), 60_000)) problems.push('Put back didn’t take it out again')
+    await sleep(3000)
+    const tops = await page.evaluate(() => [...window.__tops])
+    if (Math.max(...tops) - Math.min(...tops) > 40) problems.push(`the edit moved about the column while it was used and put back: ${tops.join(', ')}`)
+    return problems
+  })
+  await step('with cameras linked, the other person sees the old version you open, and nobody else does', async () => {
+    const others = await Promise.all([1, 0].map(async linked => {
+      const other = await (await browser.newContext(contextOptions)).newPage()
+      await other.goto(`${origin}/?project=${project}&name=reader&cameraLink=${linked}`)
+      await other.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+      return other
+    }))
+    try {
+      await open(`&cameraLink=1&history=${hash}`)
+      const problems = await beside()
+      if (problems.length) return problems
+      const shown = other => other.evaluate(whereIs).then(({ version }) => version)
+      if (!await until(async () => await shown(others[0]) === hash, 20_000)) problems.push('the person linked to you doesn’t see it')
+      if (await shown(others[1])) problems.push('somebody who isn’t linked sees it')
+      await press(page.locator('.shadow-scrubber-bar .shadow-scrubber-close'))
+      if (!await until(async () => !await shown(others[0]), 10_000)) problems.push('it stayed open for them after you closed it')
+      return problems
+    } finally {
+      for (const other of others) await other.context().close()
+      await page.evaluate(() => localStorage.removeItem('tlda-camera-linked'))
+    }
+  })
   await step('someone else opening the paper takes nothing away', async () => {
     await open(`&history=${hash}`)
     const problems = await beside()

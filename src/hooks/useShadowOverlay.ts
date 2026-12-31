@@ -339,6 +339,26 @@ export function useShadowOverlay(
     staying.current = false
   }, [besideOpen, isDeck, editorRef, editorMounted])
 
+  // Somebody else's old version, shown because the cameras are linked (useLinkedBeside.ts).
+  const [mirroredId, setMirroredId] = useState<string | null>(null)
+  const mirroredColumn = side.versionColumns.find(column => column.id === mirroredId)
+  const mirrorVersion = (beside: { hash: string; timestamp: number; calledAs?: string; y: number } | null) => {
+    if (mirroredColumn && mirroredColumn.version?.hash !== beside?.hash) side.closeColumn(mirroredColumn.id)
+    if (!beside) { setMirroredId(null); return }
+    const { y, ...version } = beside
+    const there = side.versionColumns.find(column => column.version?.hash === beside.hash)
+    if (there) {
+      if (there.id === mirroredId && Math.abs(there.yOffset - y) > 0.5) side.updateSlot(there.id, { manualY: y })
+      return
+    }
+    // The camera is theirs, so nothing is fitted here.
+    if (!besideOpen) staying.current = true
+    const id = side.openVersion(version, { newColumn: true })
+    if (!id) return
+    side.updateSlot(id, { manualY: y })
+    setMirroredId(id)
+  }
+
   const initialHistoryHandledRef = useRef(false)
   useEffect(() => {
     if (initialHistoryHandledRef.current) return
@@ -366,7 +386,14 @@ export function useShadowOverlay(
   const diffCol = side.selectedVersionColumn
   const diffSlot = side.selectedVersionSlot
 
+  const mirrored = !!diffCol && diffCol.id === mirroredId
+
   return {
+    mirrorVersion,
+    versionMirrored: mirrored,
+    ownVersion: mirrored ? undefined : diffCol?.version
+      ? { hash: diffCol.version.hash, timestamp: diffCol.version.timestamp, calledAs: diffCol.version.calledAs, y: diffCol.yOffset }
+      : null,
     shadowTimeBounds: timeBounds,
     shadowActiveVersion: activeVersion,
     shadowLoading: !!activeVersion && (scrubberSlot?.status?.loading ?? true),

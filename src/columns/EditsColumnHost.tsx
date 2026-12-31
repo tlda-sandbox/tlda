@@ -700,7 +700,10 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
           for (const slot of found) {
             const fresh = incoming[slot.slot_id]
             const prior = prev[slot.slot_id]
-            next[slot.slot_id] = fresh && fresh.error === undefined ? fresh : (prior && prior.error === undefined ? prior : fresh)
+            const known = prior && prior.error === undefined ? prior : undefined
+            // Between a Use this and its save the words are looked for without their
+            // line, and can be found where they are also printed.
+            next[slot.slot_id] = fresh && fresh.error === undefined && !(slot.stale && known) ? fresh : known ?? fresh
           }
           return next
         })

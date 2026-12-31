@@ -12,18 +12,29 @@ type AppWindow = Window & { __tldaCameraRestoredAt?: number; __tldaPhoneCameraSe
 type Span = { left: number; right: number }
 
 /** What of a page's 800 units is margin on any paper, short of its words. */
-export const OUTER_MARGIN = 80
+export const OUTER_MARGIN = 90
 /** Below this the paper's own type is too small to read, and the reader slides across as before. */
-export const SMALLEST = 0.8
+export const SMALLEST = 0.9
 const MS = 200
 
-/** The camera that shows `span` whole with the view's middle line where it is, or null to leave it alone. */
-export function fittingCamera(camera: { x: number; y: number; z: number }, screen: { w: number; h: number }, { left, right }: Span) {
-  const z = Math.min(camera.z, screen.w / (right - left))
-  if (z < SMALLEST) return null
-  const x = screen.w / z / 2 - (left + right) / 2
-  if (z === camera.z && -camera.x <= left && -camera.x + screen.w / z >= right) return null
+/**
+ * The camera that shows `span` whole with the view's middle line where it is, or
+ * null to leave it alone. `taken` is how much of the left edge the tools cover.
+ */
+export function fittingCamera(camera: { x: number; y: number; z: number }, screen: { w: number; h: number }, { left, right }: Span, taken = 0) {
+  const free = screen.w - taken
+  const z = Math.min(camera.z, free / (right - left))
+  if (z < SMALLEST && z < camera.z) return null
+  const x = (taken + free / 2) / z - (left + right) / 2
+  if (z === camera.z && -camera.x + taken / z <= left && -camera.x + screen.w / z >= right) return null
   return { x, y: camera.y + screen.h / 2 / z - screen.h / 2 / camera.z, z }
+}
+
+/** How far the drawing tools reach in from the left edge. */
+function toolsWidth(editor: Editor) {
+  const edge = editor.getContainer().getBoundingClientRect().left
+  const rights = [...editor.getContainer().querySelectorAll('.tlui-main-toolbar--vertical .tlui-toolbar')].map(tools => tools.getBoundingClientRect()).filter(({ width }) => width).map(({ right }) => right - edge)
+  return Math.max(0, ...rights)
 }
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -43,7 +54,7 @@ export function fitBeside(editor: Editor, span: () => Span | null) {
     await viewSettled(editor)
     const wanted = span()
     if (!wanted) return
-    const { x, y, z } = editor.getCamera(), next = fittingCamera({ x, y, z }, editor.getViewportScreenBounds(), wanted)
+    const { x, y, z } = editor.getCamera(), next = fittingCamera({ x, y, z }, editor.getViewportScreenBounds(), wanted, toolsWidth(editor))
     if (!next) return
     before = { editor, camera: { x, z }, fitted: next }
     editor.setCamera(next, { animation: { duration: MS } })

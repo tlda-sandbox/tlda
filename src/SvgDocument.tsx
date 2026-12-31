@@ -138,6 +138,7 @@ import { setupSvgEditor, syncDocumentShapes, anchorIdToLabel, type ReloadResult 
 import * as sourceMap from './sourceMap'
 import { getFormatConfig, homeTool as getHomeTool } from './formatConfig'
 import { useCameraLink } from './hooks/useCameraLink'
+import { useLinkedBeside } from './hooks/useLinkedBeside'
 import { getCameraLinked } from './cameraLink'
 import { useProofToggle } from './hooks/useProofToggle'
 import { useYjsSignals } from './hooks/useYjsSignals'
@@ -655,6 +656,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   const [bridgeColumnOffsetApplied, setBridgeColumnOffsetApplied] = useState(0)
   const [bridgeDeckGapApplied, setBridgeDeckGapApplied] = useState(0)
   const {
+    mirrorVersion, versionMirrored, ownVersion,
     shadowTimeBounds, shadowActiveVersion, shadowLoading, shadowComing, shadowVisible,
     shadowColumnX, shadowLayoutError, shadowChangelog,
     diffActiveVersion, diffLoading, diffColumnX, diffYOffset, diffColumnId, diffColumnActive,
@@ -747,6 +749,13 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     diffColumnId,
     diffColumnActive,
   )
+
+  useLinkedBeside({
+    editorRef, own: ownVersion, mirrored: versionMirrored, mirror: mirrorVersion,
+    diffVisible: wholeDocumentDiffVisible, toggleDiff: toggleWholeDocumentDiff,
+    mayLead: () => !isPresentation || getRole() === 'presenter',
+    mayFollow: () => !isPresentation || getRole() === 'viewer',
+  })
 
   // Side-by-side version comparison — relay Yjs signal to window event
   useEffect(() => {

@@ -135,7 +135,10 @@ const screenshotBoundsHandle = bus.register<ScreenshotBoundsSignal>({
 })
 export const onScreenshotBounds = screenshotBoundsHandle.on
 
-export type CameraLinkSignal = { x: number; y: number; z: number; viewerId: string; timestamp: number }
+/** The old version somebody has beside the paper, where it sits, and whether Show diff is on. */
+export type LinkedBeside = { hash: string; timestamp: number; calledAs?: string; y: number; diff: boolean }
+/** `beside` is null with nothing open, and absent from somebody who is only following. */
+export type CameraLinkSignal = { x: number; y: number; z: number; beside?: LinkedBeside | null; viewerId: string; timestamp: number }
 const cameraLinkHandle = bus.register<CameraLinkSignal>({
   key: 'signal:camera-link',
   accept: (s) => s.viewerId !== localViewerId,
@@ -304,8 +307,13 @@ export function broadcastPresenter(active: boolean) {
 }
 
 
+let beside: () => LinkedBeside | null | undefined = () => undefined
+/** What goes with the camera to the people linked to it (hooks/useLinkedBeside.ts). */
+export function setLinkedBeside(read: typeof beside) { beside = read }
+
 export function broadcastCamera(x: number, y: number, z: number) {
-  writeSignal('signal:camera-link', { x, y, z, viewerId: localViewerId })
+  const open = beside()
+  writeSignal('signal:camera-link', { x, y, z, ...(open === undefined ? {} : { beside: open }), viewerId: localViewerId })
 }
 
 export function broadcastSlideFragment(shapeId: string, current: number, total: number) {
