@@ -1080,9 +1080,9 @@ function decodeDrawSegmentPoints(seg) {
       .filter(pt => pt && Number.isFinite(Number(pt.x)) && Number.isFinite(Number(pt.y)))
       .map(pt => ({ x: Number(pt.x), y: Number(pt.y), z: Number(pt.z ?? 0.5) }))
   }
-  if (typeof seg?.path === 'string' && seg.path.length >= 16) {
+  if (typeof seg?.path === 'string' && seg.path.length >= (seg.dim === 2 ? 12 : 16)) {
     try {
-      return b64Vecs.decodePoints(seg.path) || []
+      return b64Vecs.decodePoints(seg.path, seg.dim) || []
     } catch {
       return []
     }

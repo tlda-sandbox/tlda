@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { formatNote } from './format-annotation.mjs'
+import { b64Vecs } from '@tldraw/tlschema'
+import { classifyGesture, formatNote, getDrawShapeBBox, resolveHighlightMeta } from './format-annotation.mjs'
 
 test('plain note renders without choice lines', () => {
   const out = formatNote({ color: 'orange', sortLine: 5, text: 'hello' })
@@ -48,4 +49,32 @@ test('reading choices preserves author text, document links, and the note object
 
 test('empty choices leave existing page-only note output unchanged', () => {
   assert.equal(formatNote({ page: 2, text: 'unchanged', choices: [], selectedChoice: 0 }), '[note] yellow p2\n  "unchanged"')
+})
+
+const pen = (points, dim, meta = {}) => ({ type: 'draw', x: 100, y: 200, meta, props: { segments: [{ type: 'free', path: b64Vecs.encodePoints(points.map(([x, y]) => ({ x, y, z: 0.5 })), dim), ...(dim && { dim }) }] } })
+const line = [[0, 0], [60, 1], [120, 1], [250, 2]]
+
+test('a stroke drawn without pressure is where it was drawn', () => {
+  for (const dim of [undefined, 2, 3]) {
+    assert.deepEqual(getDrawShapeBBox(pen(line, dim)), { minX: 100, minY: 200, maxX: 350, maxY: 202 }, `dim ${dim}`)
+  }
+})
+
+test('a line tied to words is an underline or a strikethrough by its height beside them', () => {
+  const gesture = top => { const shape = pen(line, 2, { anchoredRects: [{ x: 100, y: top, w: 250, h: 20 }] }); return classifyGesture(getDrawShapeBBox(shape), shape) }
+  assert.equal(gesture(182), 'underline')
+  assert.equal(gesture(191), 'strikethrough')
+})
+
+test('a ring around a phrase is a circle, however wide', () => {
+  const ring = pen([[0, 10], [45, 0], [90, 12], [45, 28], [2, 14]], 2)
+  assert.equal(classifyGesture(getDrawShapeBBox(ring), ring), 'circle')
+})
+
+test('a highlight whose words are not in the source line is told as printed, not as the whole line', () => {
+  const content = 'as we show in Appendix~\\ref{sec:beds}. The beds are long.'
+  const sourceLines = [{ anchored: true, file: 'a.tex', line: 3, content, highlighted: true, approximate: true }]
+  assert.equal(resolveHighlightMeta({ highlightText: 'in Appendix F', sourceLines }).highlightedText, `⟦in Appendix F⟧ as printed, in:\n  ${content}`)
+  sourceLines[0].hlStart = 0; sourceLines[0].hlEnd = 5
+  assert.match(resolveHighlightMeta({ highlightText: 'as we', sourceLines }).highlightedText, /^⟦as we⟧ show/)
 })

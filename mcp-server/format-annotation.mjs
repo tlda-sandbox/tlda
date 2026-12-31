@@ -58,11 +58,21 @@ export function shapePlainText(props) {
   return extractRichTextPlain(props?.richText)
 }
 
-export function classifyGesture(bbox) {
+export function classifyGesture(bbox, shape) {
   const w = bbox.maxX - bbox.minX
   const h = bbox.maxY - bbox.minY
+  // A line the app has tied to words says which it is by its height beside
+  // them. These boxes reach a little below the letters' feet.
+  const words = shape?.type === 'draw' && Array.isArray(shape.meta?.anchoredRects) ? shape.meta.anchoredRects[0] : null
+  if (words) {
+    const first = getDrawShapeBBox({ ...shape, props: { ...shape.props, segments: shape.props.segments.slice(0, 1) } })
+    if (first) return (first.minY + first.maxY) / 2 > words.y + words.h * 0.72 ? 'underline' : 'strikethrough'
+  }
   const ratio = w / Math.max(h, 1)
   if (w < 20 && h < 20) return 'dot'
+  // A ring around a phrase is wide and low, as a line is, but it comes back to where it began.
+  const ink = shape?.type === 'draw' ? drawnPoints(shape) : []
+  if (ink.length > 3 && h >= 12 && Math.hypot(ink.at(-1).x - ink[0].x, ink.at(-1).y - ink[0].y) < Math.max(w * 0.25, 12)) return 'circle'
   if (ratio > 4) return 'strikethrough'
   if (ratio > 2) return 'underline'
   if (ratio < 0.3) return 'vertical-line'
@@ -84,11 +94,24 @@ export function float16(bits) {
   return sign ? -val : val
 }
 
-// Decode TLDraw v4/v5 delta-encoded base64 path into points.
-export function decodeB64Path(b64) {
+// Decode TLDraw v4/v5 delta-encoded base64 path into points. A stroke without
+// pressure, as from a mouse or a finger, is stored with `dim` 2: x and y alone.
+export function decodeB64Path(b64, dim = 3) {
   if (!b64 || b64.length === 0) return []
   const buf = Buffer.from(b64, 'base64')
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+  if (dim === 2) {
+    if (buf.length < 8) return []
+    let x = dv.getFloat32(0, true)
+    let y = dv.getFloat32(4, true)
+    const points = [{ x, y, z: 0.5 }]
+    for (let off = 8; off + 3 < buf.length; off += 4) {
+      x += float16(dv.getUint16(off, true))
+      y += float16(dv.getUint16(off + 2, true))
+      points.push({ x, y, z: 0.5 })
+    }
+    return points
+  }
   if (buf.length < 12) return []
   const points = []
   let x = dv.getFloat32(0, true)
@@ -104,20 +127,17 @@ export function decodeB64Path(b64) {
   return points
 }
 
+const drawnPoints = shape => (shape.props?.segments || []).flatMap(seg => seg.path ? decodeB64Path(seg.path, seg.dim) : (seg.points || []))
+
 export function getDrawShapeBBox(shape) {
-  const segments = shape.props?.segments
-  if (!segments || segments.length === 0) return null
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-  for (const seg of segments) {
-    const points = seg.path ? decodeB64Path(seg.path) : (seg.points || [])
-    for (const pt of points) {
-      const absX = (shape.x || 0) + pt.x
-      const absY = (shape.y || 0) + pt.y
-      if (absX < minX) minX = absX
-      if (absY < minY) minY = absY
-      if (absX > maxX) maxX = absX
-      if (absY > maxY) maxY = absY
-    }
+  for (const pt of drawnPoints(shape)) {
+    const absX = (shape.x || 0) + pt.x
+    const absY = (shape.y || 0) + pt.y
+    if (absX < minX) minX = absX
+    if (absY < minY) minY = absY
+    if (absX > maxX) maxX = absX
+    if (absY > maxY) maxY = absY
   }
   return isFinite(minX) ? { minX, minY, maxX, maxY } : null
 }
@@ -284,6 +304,12 @@ export function resolveHighlightMeta(meta) {
       return '⟦' + content + '⟧'
     }).filter(Boolean)
     if (spans.length > 0) highlightedText = spans.join('\n  ')
+  }
+  // The words were not found in the source line, as when they are part of an
+  // equation or a reference's number. The line is not what was highlighted.
+  const placed = sl => sl.hlStart != null && sl.hlEnd > sl.hlStart
+  if (highlighted.some(sl => sl.approximate === true) && !highlighted.some(placed) && m.highlightText) {
+    highlightedText = `⟦${m.highlightText}⟧ as printed, in:\n  ${highlighted.map(sl => sl.content).filter(Boolean).join('\n  ')}`
   }
   if (!highlightedText) {
     highlightedText = m.highlightedText || m.highlightText || null

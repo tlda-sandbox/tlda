@@ -603,7 +603,7 @@ async function collectDrawnShapes(projectName) {
       const bbox = getDrawShapeBBox(record);
       if (!bbox) continue;
       const tool = shapeType === 'highlight' ? 'highlighter' : 'pen';
-      const gesture = classifyGesture(bbox);
+      const gesture = classifyGesture(bbox, record);
       const nearbyLines = findNearbyLines(projectName, bbox);
       const pos = describePagePosition(projectName, bbox);
       const rendered = getRenderedText(projectName, bbox);
@@ -2231,7 +2231,7 @@ function formatStrokeResult(r, projectName, prefix, entry, agent) {
   }
 
   const sentiment = tool === 'highlighter' ? 'attention' : 'correction';
-  const gesture = bbox ? classifyGesture(bbox) : 'unknown';
+  const gesture = bbox ? classifyGesture(bbox, r) : 'unknown';
   const nearbyLines = bbox ? findNearbyLines(projectName, bbox) : [];
   const pos = bbox ? describePagePosition(projectName, bbox) : null;
 

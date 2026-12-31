@@ -272,7 +272,7 @@ function buildAnnotation(shape, described = null) {
     ? (typeof shape.props?.name === 'string' ? shape.props.name : '')
     : (sType === 'arrow' || sType === 'geo' ? shapePlainText(shape.props) : '')
   const text = sType === 'text' ? shapePlainText(shape.props).trim() : null
-  const gesture = sType === 'draw' && bbox ? classifyGesture(bbox) : null
+  const gesture = sType === 'draw' && bbox ? classifyGesture(bbox, shape) : null
   const transcription = shape.meta?.transcription || null
   const sourceLine = described?.sourceLine ?? (Number.isFinite(Number(anchor?.line)) ? Number(anchor.line) : null)
   const sourceFile = described?.sourceFile ?? (anchor?.file || null)
