@@ -360,7 +360,7 @@ function OptionCard({ slot, option, live, state, left = false, onUse, onLeave, i
   const ranked = rankedBy(option), notes = rankNotes(option)
   const whyHtml = useMemo(() => (option.why ? inline(option.why) : ''), [option.why])
   const text = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => { if (room && !isIn && text.current) room.current = text.current.offsetHeight })
+  useLayoutEffect(() => { if (room && !isIn && text.current) room.current = parseFloat(getComputedStyle(text.current).height) })
   return (
     <div className={`edits-col__option${option.superseded_by ? ' edits-col__option--superseded' : ''}${isIn ? ' edits-col__option--in' : ''}`} data-option-id={option.option_id}>
       <div className="edits-col__header">
@@ -635,7 +635,7 @@ function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, 
       {showOlder && !leftOnly && left.map(edit)}
       {showOlder && [...older, ...superseded].map(card)}
       {(edits.length > 0 || used) && <div style={done ? { visibility: 'hidden' } : undefined}><Critique projectName={projectName} slot={slot} several={edits.length > 1} /></div>}
-      {updates > 0 && <button type="button" className="edits-col__updates" onClick={onShowUpdates}>+{updates} new {updates === 1 ? 'update' : 'updates'} — Show</button>}
+      {updates > 0 && !(isIn && (state?.busy || state?.building)) && <button type="button" className="edits-col__updates" onClick={onShowUpdates}>+{updates} new {updates === 1 ? 'update' : 'updates'} — Show</button>}
     </div>
   )
 }
