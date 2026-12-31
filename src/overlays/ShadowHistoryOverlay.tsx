@@ -24,7 +24,7 @@ import type { ShadowVersion } from '../historyStore'
 import { namedVersions, placeAmong, stepFrom, tagsOf, type VersionHistory } from '../historyVersions'
 import { VersionLabel } from './VersionLabel'
 import { VersionOpening } from './VersionOpening'
-import { SpaceTimeDots, type ChangelogCommit } from './SpaceTimeDots'
+import type { ChangelogCommit } from './SpaceTimeDots'
 import { timeShort } from '../../shared/time-short.mjs'
 import './ShadowHistoryOverlay.css'
 
@@ -81,8 +81,8 @@ interface Props {
   onGoToPage?: (page: PanePage) => void
   onClose: () => void
   onRealign?: () => void
-  /** Changelog data for space-time dots overlay */
-  changelog?: { commits: ChangelogCommit[]; totalPages: number }
+  /** The pages each version changed, as they are now; null until they arrive. */
+  changelog: { commits: ChangelogCommit[]; totalPages: number } | null
 }
 
 export function ShadowHistoryOverlay({
@@ -148,13 +148,12 @@ export function ShadowHistoryOverlay({
     )
   }
 
-  const handleDotClick = useCallback((commit: ChangelogCommit) => {
-    onPick({ hash: commit.hash, timestamp: commit.timestamp })
-  }, [onPick])
-  const dotPosition = useCallback((commit: ChangelogCommit) => {
-    const at = stops.findIndex(stop => stop.hash === commit.hash)
-    return at < 0 ? null : at / Math.max(stops.length - 1, 1)
-  }, [stops])
+  /** The page first: a version that opens is put level with what is on the screen. */
+  const goToChange = useCallback((version: ShadowVersion, page: number) => {
+    onGoToPage?.({ pane: 'current', page })
+    if (version.hash === activeVersion?.hash) onRealign?.()
+    else onPick(version)
+  }, [onPick, onGoToPage, onRealign, activeVersion?.hash])
 
   // Multi-dot timeline track geometry & pointer scrubbing.
   const trackRef = useRef<HTMLDivElement>(null)
@@ -324,11 +323,8 @@ export function ShadowHistoryOverlay({
     <div ref={containerRef} className="shadow-scrubber-container active">
       {pointing && history && (
         <div onPointerEnter={() => clearTimeout(leaving.current)} onPointerLeave={stopPointing}>
-          <HistoryMap names={names} builds={stops} track={pointing.track} near={pointing.near} active={activeVersion?.hash ?? null} across={across} onPick={onPick} />
+          <HistoryMap names={names} builds={stops} track={pointing.track} near={pointing.near} active={activeVersion?.hash ?? null} across={across} onPick={onPick} changelog={changelog} onGoToChange={goToChange} />
         </div>
-      )}
-      {changelog && (
-        <SpaceTimeDots changelog={changelog} position={dotPosition} onSelect={handleDotClick} />
       )}
 
       <div className="shadow-scrubber-says">

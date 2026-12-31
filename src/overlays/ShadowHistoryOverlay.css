@@ -357,48 +357,12 @@ button.shadow-scrubber-label:not(:disabled) {
 }
 
 
-/* ─── Space-time dots panel ────────────────────────────────────── */
+/* ─── Edits as dots, in the project index ────────────────────────────────────── */
 
-/* Hidden by default, appears on hover over the container */
-.spacetime-panel {
-  display: flex;
-  height: 160px;
-  margin-bottom: 4px;
-  opacity: 0;
-  transition: opacity 0.25s ease;
-  pointer-events: none;
-}
-.shadow-scrubber-container:hover .spacetime-panel {
-  opacity: 1;
-  pointer-events: all;
-}
-
-/* Y axis labels column */
-.spacetime-y-axis {
-  position: relative;
-  width: 22px;
-  flex: none;
-}
-
-.spacetime-y-label {
-  position: absolute;
-  right: 2px;
-  transform: translateY(-50%);
-  font-size: 8px;
-  font-family: var(--tl-font-sans, system-ui, sans-serif);
-  color: rgba(148, 163, 184, 0.45);
-  line-height: 1;
-}
-
-/* Dot scatter field.
-   Aligned with the slider track: the bar has padding(10) + step(22) + gap(8)
-   before the range input, and gap(8) + step(22) + gap(8) + label(120) + buttons(~50) + padding(10)
-   after it. The field margins match to line up X positions with the slider. */
+.spacetime-panel { display: flex; }
 .spacetime-field {
   position: relative;
   flex: 1;
-  margin-left: 18px;   /* padding(10) + step(22) + gap(8) - y-axis(22) = 18 */
-  margin-right: 210px;  /* gap(8) + step(22) + gap(8) + label(120) + gap(8) + btns(~40) + padding(10) */
   border-left: 1px solid rgba(148, 163, 184, 0.1);
 }
 
@@ -459,10 +423,6 @@ button.shadow-scrubber-label:not(:disabled) {
   font-size: 9px;
 }
 
-/* Source-revision picker — the scrubber's own type and spacing, so it reads as
-   part of the control rather than a second one bolted beside it. appearance: none
-   + color-scheme: dark prevent WebKit/iOS from painting a white native pill
-   behind light slate text. */
 @media (max-width: 720px) {
   /* Stay clear of the stacked bottom-left corner pills (build status, column
      toggles, and jump controls reach ~124px above the bottom safe area). */
