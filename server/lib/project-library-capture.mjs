@@ -378,7 +378,7 @@ async function captureToLibrary({
         expectedRevision: headRevision,
         ...(editedBy ? { editedBy } : {}),
       })
-      if (submitted?.status === 409 && attempt < 1 && /expectedRevision|WrongHead|newer/i.test(String(submitted?.body?.error || ''))) {
+      if (submitted?.status === 409 && attempt < 3 && /expectedRevision|WrongHead|newer|stale base/i.test(String(submitted?.body?.error || ''))) {
         return attemptCommit(attempt + 1)
       }
       const canFallbackUnlinked = !headRevision && !projectRecord.sourceOwner && getSourceDir && submitted?.status === 409 && /is not syncing/i.test(String(submitted?.body?.error || ''))

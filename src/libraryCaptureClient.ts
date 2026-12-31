@@ -321,8 +321,9 @@ export interface CanvasCaptureSaveOptions {
   libraryFile?: string
 }
 
-// A save on the live server has taken 14 seconds.
-const LIBRARY_CAPTURE_ATTEMPT_TIMEOUT_MS = 30_000
+// A save on the live server has taken 14 seconds. The second try waits for the
+// first one's save if that is still going, so the two together give it 30.
+const LIBRARY_CAPTURE_ATTEMPT_TIMEOUT_MS = 15_000
 const LIBRARY_CAPTURE_MAX_ATTEMPTS = 2
 
 function createCaptureIdempotencyKey(): string {
