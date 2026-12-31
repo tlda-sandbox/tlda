@@ -230,7 +230,8 @@ export function ShadowHistoryOverlay({
     if (!stops.length) return
     const pointerId = event.pointerId
     const startX = event.clientX
-    let movedPastSlop = !switchingPeer
+    // Taking hold of a handle picks nothing yet.
+    let movedPastSlop = !selectId
     let picked: ShadowVersion | undefined
     draggingPointerRef.current = pointerId
     const captureEl = trackRef.current ?? event.currentTarget
