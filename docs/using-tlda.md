@@ -457,6 +457,26 @@ course's TeX and JavaScript macros. Keep these files outside the site.
 For a private rehearsal, `CLASS_PUBLISH_CONFIG` selects an alternate settings
 file.
 
+For a private whole-book check, add a `rehearsal` object to that file.
+Set `course` and `issued` to the local repositories for the course and
+the issued site. Set `nodeDir` to the directory containing Node on the
+compute node and `rRoot` to the course runtime with `lib/` for R packages
+and `native/` for their shared libraries. Set `appDir` to a built app
+revision on the same node. Its book renderer provides and verifies the
+notebook runtime. Use absolute paths.
+
+```sh
+node bin/class-check-book.mjs <course-commit> --plan
+node bin/class-check-book.mjs <course-commit>
+```
+
+The plan lists what the committed schedule selects. The second command
+renders that selection through `qtm-run` and checks for each fresh page,
+reading view and handout before staging any files against the issued
+site's local HEAD. The existing publication checks run on the assembled
+tree. Only a passing run leaves a private student directory beside the
+configuration file. Neither command contacts a publication remote.
+
 Use `class-publish <remote> --refresh <project> --stage-only` to review a
 served item without committing or pushing. The publisher checks the entire
 assembled tree, including downloads, encoded cells, both schedules and prior

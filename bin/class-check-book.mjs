@@ -1,0 +1,211 @@
+#!/usr/bin/env node
+// Private rehearsal only. No live bindings, remote, credentials, commit or push.
+// node bin/class-check-book.mjs <course-commit> [--plan]
+import { execFileSync } from 'node:child_process'
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync,
+  renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { deriveCourseBookSpec } from '../shared/course-book-spec.mjs'
+import { wantsReaderCompanion } from '../shared/qmd-deck-roots.mjs'
+import { checkPublication } from './class-publish-check.mjs'
+import { copyHomeworkCompanions, placeMissingImages } from './class-publish-images.mjs'
+
+const bin = import.meta.dirname
+const read = path => readFileSync(path, 'utf8')
+const remove = path => rmSync(path, { recursive: true, force: true })
+const git = (dir, ...args) => execFileSync('git', ['--no-replace-objects', '-C', dir, ...args],
+  { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }).trimEnd()
+const run = (command, ...args) => execFileSync(command, args, { stdio: 'inherit' })
+
+function snapshot(repo, commit, dir) {
+  // Never archive the rest of the checkout (agent settings, credentials,
+  // private notes, old renders and caches are not course inputs).
+  const inputs = git(repo, 'ls-tree', '-rz', '--name-only', commit).split('\0').filter(name =>
+    !/(^|\/)\.|\.(?:rmarkdown|md|pem)$|credential/i.test(name)
+    && (/^(bin|_extensions|chapters|decks|homework|exams|data|shared|shared-code|shared-assets|katex-assets|lectures\/figs)\//.test(name)
+      || /^(?:index|part[\w-]+|references|(?:lectures\/)?shared[\w-]*|lectures\/(?:ca-income|ga-turnout))\.qmd$/.test(name)
+      || /^(?:_quarto(?:-reader|-slides)?\.yml|class\.scss|classroom-index\.js|next-class\.js|assets|figs)$/.test(name)))
+  const archive = join(dirname(dir), 'source.tar')
+  git(repo, '--literal-pathspecs', 'archive', '--output=' + archive, commit, '--', ...inputs)
+  mkdirSync(dir)
+  run('python3', '-I', '-c', 'import tarfile,sys; tarfile.open(sys.argv[1]).extractall(sys.argv[2],filter="data")', archive, dir)
+  remove(archive)
+  return Object.fromEntries(inputs.filter(name => name.endsWith('.qmd') && existsSync(join(dir, name)))
+    .map(name => [name, read(join(dir, name))]))
+}
+
+export async function bookPlan(dir, sourceFiles) {
+  const spec = await deriveCourseBookSpec(dir, { sourceFiles })
+  const outputs = spec.outputs.map(({ source, file }) => {
+    if (!/^(?:(?:decks|homework|exams|chapters)\/)?[\w.-]+\.html$/.test(file)
+        || !Object.hasOwn(sourceFiles, source) || source.startsWith('_library/')) {
+      throw new Error('Unsupported book member ' + source + ' → ' + file)
+    }
+    const reader = file.startsWith('decks/') && wantsReaderCompanion(dir, source)
+    return { source, file, reader }
+  })
+  const assets = spec.assets
+  if (assets.some(file => !/^(homework|exams)\/handouts\/[\w.-]+\.(zip|pdf)$/.test(file))) {
+    throw new Error('Unsupported course download in ' + JSON.stringify(assets))
+  }
+  const pages = outputs.flatMap(row => row.reader ? [row.file, 'readers/' + row.file] : [row.file])
+  const handouts = outputs.filter(row => /^(homework|exams)\//.test(row.file) && !row.file.endsWith('-solutions.html'))
+    .map(row => row.source.replace('/', '/handouts/').replace(/\.qmd$/, '-handout.zip'))
+  const expected = new Set([...pages, ...handouts, ...assets])
+  const missing = spec.links.filter(link => !expected.has(link.replace(/\.qmd$/, '.html')))
+  if (!pages.includes('index.html') || new Set(pages).size !== pages.length || missing.length) {
+    throw new Error('Incomplete or duplicate course plan. Missing links ' + JSON.stringify(missing))
+  }
+  writeFileSync(join(dir, 'index.qmd'), spec.indexText)
+  return { outputs, assets, pages, handouts }
+}
+
+const job = [
+  'set -euo pipefail', 'umask 077',
+  'stage=$(mktemp -d)', 'trap \'rm -rf -- "$stage"\' EXIT', 'cd "$stage"',
+  'echo "Slurm $SLURM_JOB_ID rendering $1 on $(hostname) at $(date -u)" >&2',
+  'export PATH="$2:$PATH" R_LIBS="$3/lib" LD_LIBRARY_PATH="$3/native:${LD_LIBRARY_PATH:-}"',
+  'export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 RCPP_PARALLEL_NUM_THREADS=1',
+  'export QUARTO_DISABLE_CHECK_FOR_UPDATES=true PYTHONDONTWRITEBYTECODE=1',
+  'tar -xzf -', 'node --version >&2', 'quarto --version >&2',
+  '(cd course && python3 -B ../class-render-book.py "$4") >&2',
+  'tar -czf - -C result .',
+].join('\n')
+
+function render(work, commit, settings) {
+  const input = join(work, 'input.tar.gz'), output = join(work, 'output.tar.gz')
+  run('tar', '-czf', input, '-C', work, 'course', 'plan.json', '-C', bin, 'class-render-book.py')
+  const stdin = openSync(input, 'r'), stdout = openSync(output, 'wx')
+  try {
+    execFileSync('qtm-run', ['--cpus', '2', '--mem', '12G', '--time', '03:00:00',
+      '--job-name', 'course-book-' + commit.slice(0, 9), '--', 'bash', '-c', job, 'course-book', commit,
+      settings.nodeDir, settings.rRoot, settings.appDir], { stdio: [stdin, stdout, 'inherit'] })
+  } finally {
+    closeSync(stdin)
+    closeSync(stdout)
+  }
+  const result = join(work, 'rendered')
+  mkdirSync(result)
+  run('python3', '-I', '-c', [
+    'import tarfile,sys', 'with tarfile.open(sys.argv[1]) as archive:',
+    '    for item in archive:',
+    '        if not (item.isdir() or item.isfile()): raise ValueError(item.name)',
+    '        archive.extract(item,sys.argv[2],filter="data")',
+  ].join('\n'), output, result)
+  return result
+}
+
+// An isolated Git index and object store, with read-only access to the
+// issued blobs. The publisher checks its real staged tree and workflow.
+function prepareSite(stage, issued, base) {
+  const objects = git(issued, 'rev-parse', '--path-format=absolute', '--git-path', 'objects')
+  git(dirname(stage), 'init', '--quiet', stage)
+  writeFileSync(join(stage, '.git/objects/info/alternates'), objects + '\n')
+  git(stage, 'update-ref', '--no-deref', 'HEAD', base)
+  git(stage, 'read-tree', base)
+  git(stage, 'checkout-index', '--all')
+}
+
+export function checkFreshOutputs(result, plan) {
+  const files = new Set([...plan.pages, ...plan.assets, ...plan.handouts])
+  for (const name of ['index.html', ...Array.from(files, file => 'book/' + file)]) {
+    const file = statSync(join(result, name), { throwIfNoEntry: false })
+    if (!file?.isFile() || !file.size) throw new Error('Missing fresh render ' + name)
+  }
+}
+
+async function assemble(stage, course, result, plan) {
+  const { declaredEntriesOfRevision } = await import('../server/lib/build-quarto-project.mjs')
+  const { refreshPublishedSiteReader } = await import('../server/lib/publish-copy.mjs')
+  const helper = (name, ...args) => run('python3', '-B', join(course, 'bin', name + '.py'), ...args)
+  const strip = (...args) => helper('strip-discussion', ...args)
+  const target = join(stage, 'static'), book = join(target, 'book')
+  const generated = join(result, 'book')
+  for (const page of plan.pages) {
+    const full = join(generated, page)
+    const notes = /^(?:readers\/)?decks\//.test(page)
+    strip('--strip', full, ...(notes ? ['--strip-notes'] : []))
+    strip('--check', full, ...(notes ? ['--check-notes'] : []))
+    const reader = page.startsWith('readers/')
+    placeMissingImages(reader ? join(generated, 'readers') : generated, page.replace(/^readers\//, ''), course, course)
+    const files = page.replace(/\.html$/, '_files')
+    remove(join(book, files))
+    if (page.startsWith('homework/') && existsSync(join(generated, files))) {
+      copyHomeworkCompanions(generated, page, join(generated, files), join(book, files))
+      remove(join(generated, files))
+    }
+  }
+  cpSync(result, target, { recursive: true })
+  const add = () => git(stage, 'add', '-A')
+  add()
+  strip('--strip-site', stage)
+  add()
+  const decorateFiles = ['static/index.html', ...plan.outputs.map(row => 'static/book/' + row.file)]
+  await refreshPublishedSiteReader(stage, { decorateFiles, bookEntries: declaredEntriesOfRevision(course) })
+  strip('--strip-site', stage)
+  add()
+  helper('check-deck-export', ...plan.pages.filter(page => page.startsWith('decks/')).map(page => join(book, page)))
+  helper('check-homework-downloads', stage, ...plan.outputs.map(row => row.file.slice(0, -5)))
+  strip('--check-site', stage)
+  return checkPublication(stage, 'inventory')
+}
+
+async function main(args) {
+  if (!/^[a-f0-9]{7,40}$/.test(args[0] || '') || args.length > 2 || (args.length === 2 && args[1] !== '--plan')) {
+    throw new Error('Usage: node bin/class-check-book.mjs <course-commit> [--plan]')
+  }
+  process.umask(0o077)
+  process.env.COPYFILE_DISABLE = '1'
+  if (['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY'].some(key => process.env[key])) {
+    throw new Error('An inherited Git directory or index would redirect private staging')
+  }
+  const path = process.env.CLASS_PUBLISH_CONFIG || join(process.env.TLDA_CONFIG_DIR || join(homedir(), '.config/tlda'), 'class-publish.json')
+  const settings = JSON.parse(read(path)).rehearsal
+  if (!settings?.course || !settings.issued || !settings.nodeDir || !settings.rRoot || !settings.appDir) {
+    throw new Error('Missing rehearsal settings in ' + path + ' (course, issued, nodeDir, rRoot, appDir)')
+  }
+  const repo = realpathSync(settings.course), site = realpathSync(settings.issued)
+  const commit = git(repo, 'rev-parse', '--verify', args[0] + '^{commit}')
+  const base = git(site, 'rev-parse', '--verify', 'HEAD^{commit}')
+  if (!git(site, 'show', base + ':.github/workflows/pages.yml').includes('STUDENT_SHA256')) {
+    throw new Error('The issued site lacks a student-file pin')
+  }
+  const parent = realpathSync(dirname(path))
+  if ([repo, site].some(root => parent === root || parent.startsWith(root + '/'))) {
+    throw new Error('Private configuration must be outside the course and the issued site')
+  }
+  const work = mkdtempSync(join(parent, 'book-'))
+  const course = join(work, 'course'), stage = join(work, 'site')
+  try {
+    const plan = await bookPlan(course, snapshot(repo, commit, course))
+    console.log('Course ' + commit + ', issued site ' + base)
+    console.log(plan.pages.length + ' book pages including ' + plan.outputs.filter(row => row.reader).length
+      + ' reader pairs, ' + plan.handouts.length + ' handout ZIPs and the landing page')
+    if (args[1] === '--plan') {
+      console.log([...new Set([...plan.pages, ...plan.handouts, ...plan.assets])].join('\n'))
+      return
+    }
+    writeFileSync(join(work, 'plan.json'), JSON.stringify(plan))
+    const result = render(work, commit, settings)
+    checkFreshOutputs(result, plan)
+    prepareSite(stage, site, base)
+    process.env.TLDA_POSITRON_UPLOAD_JS = join(bin, '../extensions/tlda-classroom-positron/src/classroom-upload.js')
+    const tree = await assemble(stage, course, result, plan)
+    const out = mkdtempSync(join(parent, 'checked-' + commit.slice(0, 9) + '-'))
+    remove(join(stage, '.git'))
+    remove(join(stage, '.github'))
+    renameSync(stage, join(out, 'student'))
+    console.log('Private check passed for tree ' + tree + '. Student files at ' + join(out, 'student') + '. Nothing published.')
+  } finally {
+    remove(work)
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).catch(error => {
+    console.error('Private book check stopped. ' + error.message)
+    process.exitCode = 1
+  })
+}
