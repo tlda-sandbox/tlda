@@ -533,6 +533,8 @@ const _recordingListeners = new Set()
 function emitRecordingChange() { for (const cb of _recordingListeners) { try { cb(_recording) } catch {} } }
 export function onRecordingChange(cb) { _recordingListeners.add(cb); return () => { _recordingListeners.delete(cb) } }
 const _targetListeners = new Set()
+/** Whether what is dictated goes into this text field. */
+export function isVoiceTextarea(textarea) { return !!textarea && _activeTextarea === textarea }
 function emitVoiceTargetChange() {
   ensureCollaboratorTranscriptCapture()
   for (const cb of _targetListeners) {

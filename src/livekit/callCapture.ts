@@ -5,12 +5,12 @@
 import { log } from '../logger'
 import { reportCaptureTrouble, sayMuted, sendCallSound } from './callConnection'
 
-const CHUNK_MS = 100
+const CHUNK_MS = 50
 const HELD_BACK = 'Touch the page once, so your words can be written down'
 
 let context: AudioContext | null = null
 let loading: Promise<unknown> | null = null
-let tap: { track: MediaStreamTrack, source: MediaStreamAudioSourceNode, worklet: AudioWorkletNode } | null = null
+let tap: { track: MediaStreamTrack, copy: MediaStreamTrack, source: MediaStreamAudioSourceNode, worklet: AudioWorkletNode } | null = null
 let wanted: MediaStreamTrack | null = null
 let troubled = false
 
@@ -31,6 +31,7 @@ function untap() {
   tap.worklet.port.onmessage = null
   tap.source.disconnect()
   tap.worklet.disconnect()
+  tap.copy.stop()
   tap = null
 }
 
@@ -59,12 +60,20 @@ export async function captureForTranscript(track: MediaStreamTrack | null | unde
     await loading
     if (wanted !== track || !context) return
     untap()
-    const source = context.createMediaStreamSource(new MediaStream([track]))
+    // The call lets go of its microphone as soon as a page starts to leave, or the
+    // network drops, and people go on talking. A copy goes on hearing them.
+    const copy = track.clone()
+    const source = context.createMediaStreamSource(new MediaStream([copy]))
     const worklet = new AudioWorkletNode(context, 'deepgram-capture')
     worklet.port.postMessage({ type: 'capture-clock', chunkMs: CHUNK_MS })
-    worklet.port.onmessage = event => { if (event.data?.pcm?.byteLength) sendCallSound(base64(event.data.pcm)) }
+    worklet.port.onmessage = event => {
+      const { pcm, endTime } = event.data ?? {}
+      if (!pcm?.byteLength || !context) return
+      const late = Number.isFinite(endTime) ? Math.max(0, context.currentTime - endTime) * 1000 : 0
+      sendCallSound(base64(pcm), Date.now() - late)
+    }
     source.connect(worklet)
-    tap = { track, source, worklet }
+    tap = { track, copy, source, worklet }
     if (context.state === 'running') trouble(null)
   } catch (error) {
     // The call goes on without this person's words; trouble() below says so on everyone's button.
