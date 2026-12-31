@@ -299,8 +299,14 @@ const mark = (name, meta) => writeFileSync(join(root, 'projects', name, 'sync-sn
 test('strays: only what agents made and nobody uses is listed, archived or removed', async () => {
   for (const name of ['stray-one', 'stray-two', 'agent-marked', 'stray-visible']) await agentMade(name)
   mark('agent-marked', { createdBy: 'claude', fleet_id: AGENT, createdAt: Date.parse(OLD) })
+  // What the app itself leaves on a canvas when somebody opens it.
+  writeFileSync(join(root, 'projects', 'stray-two', 'sync-snapshot.json'), JSON.stringify({ documents: [
+    { state: { typeName: 'shape', type: 'geo', id: 'shape:wm-project-layer-model', meta: { wmLayerModel: {} } } },
+    { state: { typeName: 'shape', type: 'geo', id: 'shape:fleet-hud-anchor--dana--1', meta: { authorId: 'viewer-3', createdAt: Date.parse(OLD) } } },
+  ] }))
   edit('stray-visible', { archived: false })
   await agentMade('person-marked'); mark('person-marked', { authorId: 'viewer-3', createdAt: Date.parse(OLD) })
+  await agentMade('person-noted'); mark('person-noted', { fleet_id: 'fleet:dana', createdAt: Date.parse(OLD) })
   await agentMade('person-starred')
   for (const starred of [true, false]) await fetch(`${base}/api/projects/person-starred/star`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ starred }) })
   await fetch(`${base}/api/projects/person-starred/archive`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: '{"archived":true}' })
@@ -315,6 +321,7 @@ test('strays: only what agents made and nobody uses is listed, archived or remov
   assert.deepEqual([strays[0].agentName, strays[0].createdAt], ['some-agent', OLD])
   const why = Object.fromEntries(kept.map(p => [p.name, p.reason]))
   assert.equal(why['person-marked'], 'a person marked it')
+  assert.equal(why['person-noted'], 'a person marked it')
   assert.equal(why['person-starred'], 'a person brought it out')
   assert.equal(why['person-opened'], 'it is in use')
   assert.equal(why['in-a-course'], 'it is part of a course or a book')

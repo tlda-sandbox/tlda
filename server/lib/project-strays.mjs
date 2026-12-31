@@ -6,13 +6,16 @@ import { deleteProjectAndBuildSubmissions, revisionActor, revisionAcceptedAt } f
 import { listProjects, liveProjectDir, readProject, serializeProjectStoreOperation, sourceLifecycleStore, updateProject } from './project-store.mjs'
 
 export const STRAY_DAYS = 14
+// Shapes the app puts on a canvas by itself, some of them when it is opened.
+const APP_SHAPE = /^shape:(?:diff-|proof-|hist-|fleet-|wm-|paper-lean-handle-)/
 const DAY = 24 * 60 * 60 * 1000
 const MARKS = new Set(['math-note', 'highlight', 'draw', 'arrow', 'geo', 'text', 'line', 'frame', 'note'])
 
 const newest = times => times.map(time => typeof time === 'number' ? time : Date.parse(time)).filter(Number.isFinite).reduce((a, b) => Math.max(a, b), 0)
 
 async function canvasMarks(name) {
-  return (await canvasRecords(name)).filter(record => record?.typeName === 'shape' && MARKS.has(record.type))
+  return (await canvasRecords(name)).filter(record => record?.typeName === 'shape' && MARKS.has(record.type)
+    && !APP_SHAPE.test(record.id) && record.meta?.wmLayerModel == null && record.meta?.managedKind == null)
 }
 
 // An open canvas can hold a mark that is not saved yet.
@@ -25,7 +28,11 @@ async function canvasRecords(name) {
   return (text ? JSON.parse(text).documents || [] : []).map(row => row.state)
 }
 
-const byAgent = mark => mark.meta?.createdBy === 'claude' || !!mark.meta?.fleet_id
+// Agents' tools say who drew a mark; the app's own drawing tools do not.
+async function drawnByAgent(mark, fleetStore) {
+  const maker = mark.meta?.fleet_id || mark.meta?.createdBy
+  return !!maker && !await fleetStore?.resolveHumanByToken(maker)
+}
 
 /**
  * Whether a project an agent made is a stray, and what decided it.
@@ -52,7 +59,7 @@ export async function strayFacts(project, { fleetStore, now = Date.now(), days =
   if (project.courseItem || await isBookMember(name)) return kept('it is part of a course or a book')
   if (project.broughtOut || project.starred) return kept('a person brought it out')
   if (project.titleEdited || project.indexTags) return kept('a person named or tagged it')
-  if (marks.some(mark => !byAgent(mark))) return kept('a person marked it')
+  for (const mark of marks) if (!await drawnByAgent(mark, fleetStore)) return kept('a person marked it')
   // The first revision is the folder as the agent linked it.
   for (const row of revisions.slice(1)) {
     const actor = row.actor || (await revisionActor(lifecycle, row.sourceRevision)).actor
