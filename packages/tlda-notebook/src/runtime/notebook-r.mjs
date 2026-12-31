@@ -202,7 +202,8 @@ export function createNotebookR(setupByQuestion, {
     } else if (module) {
       try {
         const prelude = await module.value('webROjs')
-        return prelude.ensureWebR()
+        // The release of Quarto Live starts R itself; later builds start it when asked.
+        return await (prelude.ensureWebR ? prelude.ensureWebR() : prelude.webRPromise)
       } catch (error) {
         if (error?.message !== 'webROjs is not defined' || hasWebRData) throw error
       }

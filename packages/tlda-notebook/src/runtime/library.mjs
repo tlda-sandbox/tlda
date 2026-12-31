@@ -32,7 +32,17 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
   let tables = adapter.capabilities?.tableLibrary !== false
   let queue = Promise.resolve()
 
+  // Browsers refuse to open a PDF from a data: address, so give it one of its own.
+  const files = new Map()
+  const fileUrl = data => {
+    if (!files.has(data)) {
+      const bytes = Uint8Array.from(atob(data.slice(data.indexOf(',') + 1)), char => char.charCodeAt(0))
+      files.set(data, URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' })))
+    }
+    return files.get(data)
+  }
   const resolve = url => {
+    if (/^data:application\/pdf[^,]*;base64,/i.test(url || '')) return fileUrl(url)
     if (!url || /^(?:data:|blob:|https?:|\/)/i.test(url)) return url
     try { return new URL(url, document.baseURI).href } catch { return url }
   }

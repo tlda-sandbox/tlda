@@ -185,7 +185,9 @@ export function createRenderer({ body, html = true, macros = () => ({}), resolve
     const pdf = /^<embed\b[^>]*\bsrc\s*=\s*["'](photos\/[\w-]+\.pdf)["'][^>]*>\s*$/i.exec(text.trim())
     if (pdf) {
       const url = md.utils.escapeHtml(resolveImage(pdf[1]) || pdf[1])
-      return `<div class="nb-pdf"><object data="${url}" type="application/pdf"><p><a href="${url}" target="_blank" rel="noopener">Open the PDF</a></p></object></div>`
+      // A phone shows a page of it at most, and some browsers none: the link is always there.
+      const view = navigator.pdfViewerEnabled === false ? '' : `<object data="${url}" type="application/pdf" aria-label="PDF"></object>`
+      return `<div class="nb-pdf">${view}<a href="${url}" target="_blank" rel="noopener">Open the PDF</a></div>`
     }
     return md.render(text)
   }

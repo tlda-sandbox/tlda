@@ -94,6 +94,8 @@ table.nb-piece::before { content: none; }
 .nb-answer-tools { display: flex; margin-left: auto; }
 .nb-answer .callout-body { padding-left: 1.2rem; min-height: 6rem; }
 .nb-answer .callout-body > :last-child { margin-bottom: .6rem; }
+.nb-answer .callout-body > .nb-cell { margin-top: 1.9rem !important; }
+@media (pointer: coarse) { .nb-answer .callout-body > .nb-cell { margin-top: 2.3rem !important; } }
 
 /* Chunks: a rule above, a rule below, numbers at the left. The controls sit
    above the top rule, and only on the chunk being worked on or pointed at. */
@@ -141,7 +143,9 @@ button.nb-note { margin: 0 .45em 0 0; cursor: pointer; vertical-align: middle; }
 .nb-table { max-width: 100%; overflow-x: auto; }
 .nb-table table { width: auto; margin: 0; font-size: .92em; }
 .nb-table caption { caption-side: top; }
-.nb-pdf object { width: 100%; height: 26rem; border: 1px solid var(--nb-line); border-radius: 6px; }
+table.nb-piece, .nb-piece .nb-table, .nb-table.nb-piece { margin-bottom: 1rem; }
+.nb-pdf { margin-bottom: 1rem; }
+.nb-pdf object { display: block; width: 100%; height: 26rem; border: 1px solid var(--nb-line); border-radius: 6px; }
 
 /* Controls laid over a picture or a table. */
 .nb-over { position: absolute; z-index: 2; top: .3rem; right: .3rem; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; opacity: 0; }
