@@ -25,7 +25,7 @@ import { computeRelativeAssetPath } from '../../shared/library-capture.mjs'
 import { getHumanId } from '../fleet/fleet-data.mjs'
 import { selectionOutlineSpan, outlineSpanLines, type OutlineSelectionSpan } from './source-editor-extract-outline'
 import { extractToOutline } from '../highlighterSnap'
-import { remoteEditsStayOutOfHistory, undoPreservingRedoSelection as undo, viewSelectionGuard, vimEscapeBeforeCompletion, vimUndoRedoKeepingMode } from './source-editor-history'
+import { remoteEditsStayOutOfHistory, undoPreservingRedoSelection as undo, vimEscapeBeforeCompletion, vimUndoRedo } from './source-editor-history'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { ChangeSet, Compartment, EditorState, Prec, RangeSetBuilder, StateEffect, StateField, Text, type Extension, type RangeValue } from '@codemirror/state'
 import { Decoration, EditorView, GutterMarker, gutterLineClass, keymap, lineNumbers, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
@@ -2476,10 +2476,9 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   }
 
   const runEditorUndoRedo = (view: EditorView, redoRequested: boolean) => {
-    if (useVim) {
-      const cm = getCM(view)
-      if (!cm) return false
-      vimUndoRedoKeepingMode((key) => Vim.handleKey(cm, key, 'user'), vimModeRef.current === 'insert', redoRequested, viewSelectionGuard(view))
+    const cm = useVim ? getCM(view) : null
+    if (cm && !cm.state.vim?.insertMode) {
+      vimUndoRedo((key) => Vim.handleKey(cm, key, 'user'), redoRequested)
       const currentText = view.state.doc.toString()
       fullSourceRef.current = currentText
       setSourceHasConflictMarkers(hasConflictMarkers(currentText))
@@ -3640,10 +3639,9 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           if (!mod || event.altKey || (key !== 'z' && key !== 'y')) return
           event.preventDefault()
           event.stopPropagation()
-          if (useVim) {
-            const cm = getCM(view)
-            if (!cm) return
-            vimUndoRedoKeepingMode((vimKey) => Vim.handleKey(cm, vimKey, 'user'), !!cm.state.vim?.insertMode, key === 'y' || event.shiftKey, viewSelectionGuard(view))
+          const cm = useVim ? getCM(view) : null
+          if (cm && !cm.state.vim?.insertMode) {
+            vimUndoRedo((vimKey) => Vim.handleKey(cm, vimKey, 'user'), key === 'y' || event.shiftKey)
             return
           }
           if (key === 'y' || event.shiftKey) redo(view)
