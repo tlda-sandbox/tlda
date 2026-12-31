@@ -381,6 +381,17 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     }
     return problems
   })
+  await step('a version its link opened stays closed after a reload', async () => {
+    await open(`&history=${hash}`)
+    const problems = await beside()
+    if (problems.length) return problems
+    await page.locator('.shadow-scrubber-bar .shadow-scrubber-close').click()
+    await sleep(1000)
+    await page.reload()
+    await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+    await sleep(6000)
+    return await page.locator('.shadow-scrubber-bar:visible').count() ? ['the version that was closed came back'] : []
+  })
   await step('a link to a version and a page opens that version here, at that page', async () => {
     const problems = await inTab('the link', page.locator('.fleet-chat-log a', { hasText: 'the first draft' }).first())
     if (problems.length) return problems

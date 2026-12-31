@@ -339,6 +339,27 @@ export function useShadowOverlay(
     if (link.edits) openEditsColumn(projectName, link.edits, { stay })
   }, [projectName])
 
+  // An address that opened a column names what is beside the paper now, so a
+  // reload doesn't bring back a version that was closed or stepped away from.
+  const showing = side.selectedVersionColumn
+  const ownHash = showing && showing.id === mirroredId ? undefined : showing?.version?.hash.slice(0, 7) ?? null
+  const besideAddress = useRef<{ history?: string | null; edits?: string | null }>({})
+  useEffect(() => {
+    if (ownHash === undefined) return // Somebody else's, over ours.
+    const url = new URL(window.location.href), was = besideAddress.current
+    const now = { history: ownHash, edits: side.editsOpen ? '1' : null }
+    besideAddress.current = now
+    for (const name of ['history', 'edits'] as const) {
+      // Nothing yet, while the address's own version is still being found.
+      if (!url.searchParams.has(name) || !was[name] || was[name] === now[name]) continue
+      if (now[name]) url.searchParams.set(name, now[name])
+      else url.searchParams.delete(name)
+      url.searchParams.delete('historyTime')
+    }
+    if (url.href === window.location.href) return
+    try { window.history.replaceState(window.history.state, '', url.toString()) } catch { /* restricted history */ }
+  }, [ownHash, side.editsOpen])
+
   // Expose on window for VersionStamp and chat links.
   ;(window as any).__shadowScrubVersion = handleScrubVersion
   ;(window as Window & { __openEditsColumn?: typeof side.openEdits }).__openEditsColumn = side.openEdits
