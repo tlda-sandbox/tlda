@@ -6120,6 +6120,8 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   position: absolute;
   inset: 0;
 }
+/* A formula too wide for the panel must not widen the text around it. */
+.fleet-source-editor .cm-content.cm-lineWrapping { min-width: 0; }
 .fleet-source-editor .cm-outline-math-display { display: block; overflow-x: auto; }
 .fleet-source-editor .cm-outline-math-display .katex-display { margin: .25em 0; }
 .fleet-source-editor .cm-outline-input { color: #6aa0e0; font-weight: bold; cursor: pointer; }
