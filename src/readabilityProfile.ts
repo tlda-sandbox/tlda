@@ -77,6 +77,7 @@ export function cleanReadabilityProfile(
     // Not `|| base`: 0 is a meaningful value here — it turns soft snap off.
     nudgeStrength: clamp(Number.isFinite(Number(p.nudgeStrength)) ? Number(p.nudgeStrength) : base.nudgeStrength, 0, 4),
     linkPreview: p.linkPreview === 'hover' || p.linkPreview === 'click' ? p.linkPreview : base.linkPreview,
+    fitBeside: typeof p.fitBeside === 'boolean' ? p.fitBeside : base.fitBeside,
   }
 }
 
