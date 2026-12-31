@@ -21,7 +21,7 @@ import { SHAPE_RENDER_ERROR_EVENT, dispatchBuildFailureReport, errorFromShapeRen
 import { BookViewer } from './BookViewer'
 import { DocumentWithLayers } from './classroom/DocumentWithLayers'
 import { IdentityPicker } from './IdentityPicker'
-import { getHeldFleetAgents, sendMessage, useFleetAgents, useFleetIdentity, useFleetProjectChoices } from './fleet-data-adapter'
+import { ensureFleetAgentsHeld, getHeldFleetAgents, sendMessage, useFleetAgents, useFleetConnection, useFleetIdentity, useFleetProjectChoices } from './fleet-data-adapter'
 import { projectPickerRows, duplicateProjectTitles } from '../shared/project-picker.mjs'
 import { projectLinkHref } from '../shared/project-link.mjs'
 import { useIndexTags } from './IndexTags'
@@ -1238,6 +1238,7 @@ function DocumentPicker({
   onOpenBook: (collection: BookCollection) => void
 }) {
   const identity = useFleetIdentity()
+  const fleetConnected = useFleetConnection()
   const agents = useFleetAgents()
   const fontSize = useSyncExternalStore(subscribePref, () => getReadabilityProfile().fontSize)
   const agentRows = useMemo(() => sortFleetAgentDirectoryRowsByRecency(getFleetAgentDirectoryRows(agents)), [agents])
@@ -1721,15 +1722,45 @@ function DocumentPicker({
   } | null>(null)
   const messageLinkActive = Boolean(initialMessageLink)
   const messageLinkFilter = initialMessageLink?.status === 'ready' ? initialMessageLink.filter : ([] as FleetChatFilter)
-  // Resolved once, when identity lands. Suppressed when a `?message=` deep
-  // link is active so we never override it (or its error) with an arbitrary agent.
+  // Resolved once the fleet socket is connected and identity has landed.
+  // Waiting for `fleetConnected` + `throwOnError` prevents an early search
+  // before WS open from returning `[]` and locking onto a blank self-DM.
+  // Suppressed when a `?message=` deep link is active so we never override it.
   const [initialChatAgentId, setInitialChatAgentId] = useState<string | null>(null)
+  const initialChatResolvedForRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!identity.id || messageLinkActive) return
+    if (!identity.id) {
+      initialChatResolvedForRef.current = null
+      setInitialChatAgentId(null)
+      return
+    }
+    if (initialChatResolvedForRef.current && initialChatResolvedForRef.current !== identity.id) {
+      initialChatResolvedForRef.current = null
+      setInitialChatAgentId(null)
+    }
+    if (!fleetConnected || messageLinkActive) return
+    if (initialChatResolvedForRef.current === identity.id) return
     let live = true
-    void resolveInitialChatAgent(identity.id).then(id => { if (live) setInitialChatAgentId(id) })
-    return () => { live = false }
-  }, [identity.id, messageLinkActive])
+    let retryTimer = 0
+    const resolveWithRetry = (attempt: number) => {
+      void resolveInitialChatAgent(identity.id!)
+        .then(id => {
+          if (!live) return
+          initialChatResolvedForRef.current = identity.id
+          setInitialChatAgentId(id)
+          if (id && id !== identity.id) ensureFleetAgentsHeld([id])
+        })
+        .catch(() => {
+          if (!live || attempt >= 3) return
+          retryTimer = window.setTimeout(() => resolveWithRetry(attempt + 1), 1200)
+        })
+    }
+    resolveWithRetry(0)
+    return () => {
+      live = false
+      if (retryTimer) window.clearTimeout(retryTimer)
+    }
+  }, [identity.id, fleetConnected, messageLinkActive])
   // Two memos rather than one, because `agentRows` rebuilds on every roster
   // refresh: this one returns a string, so its value stops changing once the
   // roster knows the agent, and the filter below is keyed on that string instead

@@ -6,6 +6,7 @@ const INITIAL_CHAT_QUERY = {
   eventType: 'chat',
   eventOnly: true,
   historyOnly: true,
+  throwOnError: true,
 } as const
 // The app's own notices, such as the one after starting an agent, are not
 // someone the user spoke to.
@@ -110,7 +111,12 @@ export async function resolveRecentConversationAgents(
     }
   }
   if (orderedIds.length === 0) return []
-  const described = await describe(orderedIds)
+  const described: Array<{ id: string }> = []
+  for (let i = 0; i < orderedIds.length; i += RECENT) {
+    const chunk = orderedIds.slice(i, i + RECENT)
+    const rows = await describe(chunk)
+    if (Array.isArray(rows)) described.push(...rows)
+  }
   const byId = new Map<string, any>(described.map((agent: any) => [agent.id, agent]))
   const result: RecentConversationAgent[] = []
   for (const id of orderedIds) {
