@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { AccessToken } from 'livekit-server-sdk'
 import { requireRead } from '../lib/auth.mjs'
-import { refuseStudents, rememberCallReader } from './call.mjs'
+import { refuseStudents } from './call.mjs'
 
 const router = Router()
 
@@ -20,7 +20,7 @@ function cleanPart(value, fallback) {
 // One call for the whole tlda: people meet in it from any project, or the index.
 const CALL_ROOM = 'tlda-call'
 
-router.get('/config', requireRead, rememberCallReader, (req, res) => {
+router.get('/config', requireRead, (req, res) => {
   const cfg = livekitConfig()
   res.json({
     configured: cfg.configured,

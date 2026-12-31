@@ -92,7 +92,7 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     const outcome = { name, places: [] }
     const people = []
     try {
-      const problems = await body(async who => { const person = await arrive(who); people.push(person); reader = person; return person })
+      const problems = await body(async who => { const person = await arrive(who); people.push(person); return person })
       outcome.places.push({ where: 'on both screens', problems, ok: !problems.length })
     } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
     outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
@@ -101,10 +101,8 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     for (const person of people) await person.context.close()
   }
 
-  // Only the browsers in a call can read it, so these ask as the last person to arrive.
-  let reader = null
-  const meetings = async () => (await (await reader.context.request.get(`${origin}/api/calls`)).json()).meetings
-  const read = async id => (await reader.context.request.get(`${origin}/api/calls/${id}/transcript.md`)).text()
+  const meetings = async () => (await (await fetch(`${origin}/api/calls`)).json()).meetings
+  const read = async id => (await fetch(`${origin}/api/calls/${id}/transcript.md`)).text()
   /** What the document says each person said, and where. */
   const spoken = text => {
     const by = new Map(), where = new Map()
@@ -145,9 +143,6 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     await until(async () => { const text = await read((await meetings())[0].id); return text.includes('robin left') && text.includes('wren left') }, 'the transcript never said they both left')
 
     const all = await meetings()
-    const outsider = await browser.newContext()
-    if ((await (await outsider.request.get(`${origin}/api/calls`)).json()).meetings.length || (await outsider.request.get(`${origin}/api/calls/${all[0].id}/transcript.md`)).ok()) problems.push('somebody who wasn’t in the call could read it')
-    await outsider.close()
     if (all.length !== 1) problems.push(`there were ${all.length} transcripts of one meeting`)
     const text = await read(all[0].id), { by, where } = spoken(text)
     // A busy page can be thrown away with its last sound unsent. That may cost the

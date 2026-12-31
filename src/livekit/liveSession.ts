@@ -151,10 +151,7 @@ export async function probeLiveSessionConfig(): Promise<void> {
   if (probed) return
   probed = true
   try {
-    // This also gives a new browser what it is known by in calls. Tabs that open
-    // together ask in turn, so they are all given the same.
-    const ask = () => fetch(`${DATABASE_HTTP}/api/livekit/config`)
-    const resp = await (navigator.locks ? navigator.locks.request('tlda:call-reader', ask) : ask())
+    const resp = await fetch(`${DATABASE_HTTP}/api/livekit/config`)
     if (!resp.ok) { setLiveConfigured(false); return }
     const body = await resp.json().catch(() => ({}))
     setLiveConfigured(!!body.configured)
