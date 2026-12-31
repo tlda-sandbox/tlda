@@ -96,19 +96,21 @@ for (const phone of [false, true]) {
   })
 }
 
-// The index's settings menu had almost no contrast. PrefsTab's content is a
-// `.doc-panel-content`, which the workspace panel ghosts to 8% unless it is inside an
-// open panel; the index drawer was not one.
-test('the index settings menu is the workspace settings panel, at full strength', async t => {
+test('the index opens the workspace panel itself for Settings, with no document in it', async t => {
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const page = await openIndex(t, browser, { phone: false })
-  await page.locator('.index-settings-btn').click()
-  const drawer = page.locator('.index-settings-drawer')
-  await drawer.locator('.prefs-tab').waitFor()
-  assert.equal(await drawer.evaluate(el => el.classList.contains('doc-panel') && el.classList.contains('doc-panel-open')), true)
-  assert.equal(await drawer.locator('.prefs-tab').evaluate(el => getComputedStyle(el).opacity), '1', 'the settings are not ghosted')
-  assert.equal(await drawer.locator('.search-input').count(), 1, 'the workspace panel\'s own search box')
+  await page.locator('.phone-toc-btn').click()
+  const panel = page.locator('.doc-panel.doc-panel-open')
+  await panel.locator('.prefs-tab').waitFor()
+  assert.deepEqual(await panel.locator('.doc-panel-tab').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('aria-label') || tab.textContent.trim())), ['Settings'])
+  // It fades in, and stays faint if it is not taken for an open panel.
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.doc-panel-open .prefs-tab')).opacity === '1')
+  assert.equal(await panel.locator('.search-input').count(), 1, 'the workspace panel\'s own search box')
+  const box = await panel.boundingBox()
+  assert.equal(Math.round(box.x + box.width), page.viewportSize().width, 'against the right edge')
+  await page.mouse.click(6, 300)
+  await panel.waitFor({ state: 'detached' })
 })
 
 test('same-tab return to / restores expandedBooks and expandedParts while fresh tabs start folded', async t => {

@@ -15,7 +15,7 @@ const choices: [ShapeChoice, string][] = [
   ['fleet-agents', 'Agents'], ['fleet-search', 'Search'],
   ['fleet-docview', 'Documents'], ['fleet-inbox', 'Inbox'],
   ['fleet-deck-library', 'Library'], ['fleet-notifications', 'Notifications'],
-  ['cluster', 'Cluster'],
+  ['fleet-video', 'Video'],  ['cluster', 'Cluster'],
 ]
 
 export function FleetShapesPicker() {

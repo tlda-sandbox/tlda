@@ -13,7 +13,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
   const reader = await Reader.open({ browser, origin, project, screen, seat: 'double-tap', mode: 'normal', place: 'the front page' })
   const { page } = reader, outcome = { name, places: [] }
   try {
-    await page.waitForSelector('.index-settings-btn')
+    await page.waitForSelector('.phone-toc-btn')
     await page.evaluate(() => {
       window.__taps = []; window.__clicks = 0
       // Added after the page's own listener on this element, so it runs after it.
@@ -39,10 +39,11 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
       outcome.places.push({ where, problems, ok: !problems.length })
       await sleep(900)
     }
-    await expect('Settings, in Working', '.index-settings-btn')
-    await page.touchscreen.tap(...await page.locator('.index-settings-btn').boundingBox().then(b => [b.x + b.width / 2, b.y + b.height / 2]))
-    await page.locator('.conv-segmented button', { hasText: 'Conversational' }).click()
-    await page.waitForSelector('.conv-picker-trigger'); await page.click('.index-settings-btn'); await sleep(900)
+    await page.touchscreen.tap(...await page.locator('.phone-toc-btn').boundingBox().then(b => [b.x + b.width / 2, b.y + b.height / 2]))
+    await sleep(900)
+    await expect('Settings, in Working', '.doc-panel-tab--gear')
+    await page.locator('.doc-panel .prefs-segment', { hasText: 'Conversational' }).click()
+    await page.waitForSelector('.conv-picker-trigger'); await page.touchscreen.tap(8, 300); await sleep(900)
     await expect('the conversation list, in Conversational', '.conv-picker-trigger')
     await expect('the add button beside the draft, in Conversational', '.conv-add-btn')
   } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }

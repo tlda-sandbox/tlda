@@ -112,7 +112,8 @@ function openIndexInPage(event: ReactMouseEvent) {
 }
 
 export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, header, coursePost, resetOnClose }: {
-  documentTab: (query: string) => ReactNode
+  /** Absent on the front page, which has no document: its panel is Settings alone. */
+  documentTab?: (query: string) => ReactNode
   /** Reopen a published reader on the current chapter, including after a search. */
   resetOnClose?: boolean
   projectTab?: (query: string) => ReactNode
@@ -125,7 +126,9 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, he
 }) {
   const doc = useContext(ProjectContext)
   const isHtml = HTML_PAGE_FORMATS.has(doc?.format || '')
-  const [tab, setTab] = useState<Tab>('document')
+  const [chosenTab, setTab] = useState<Tab>('document')
+  const hasDocument = !!documentTab
+  const tab = hasDocument ? chosenTab : 'prefs'
   const [query, setQuery] = useState('')
   const projectContent = projectTab?.(query)
   const [open, setOpen] = useState(false)
@@ -190,6 +193,7 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, he
   // Auto-open panel when a fleet drag enters the window — close when drag stops
   const dragTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
+    if (!hasDocument) return
     function onDragOver(e: DragEvent) {
       const types = e.dataTransfer?.types
       if (!types?.includes('text/plain') && !types?.includes('application/x-chat-attachment')) return
@@ -209,7 +213,7 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, he
       window.removeEventListener('drop', onDrop, true)
       if (dragTimeout.current) clearTimeout(dragTimeout.current)
     }
-  }, [])
+  }, [hasDocument])
 
   // TLDraw-native drop target: open panel when shapes are dragged to right edge
   useEffect(() => {
@@ -272,9 +276,9 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, he
           {coursePost && doc?.projectName && <CourseSitePost project={doc.projectName} />}
         </div>}
         <div className="doc-panel-tabs">
-          <button className={`doc-panel-tab ${tab === 'document' ? 'active' : ''}`} onClick={() => setTab('document')}>
+          {hasDocument && <button className={`doc-panel-tab ${tab === 'document' ? 'active' : ''}`} onClick={() => setTab('document')}>
             Document
-          </button>
+          </button>}
           {projectContent && <button className={`doc-panel-tab ${tab === 'project' ? 'active' : ''}`} onClick={() => setTab('project')}>
             Project
           </button>}
@@ -283,7 +287,7 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, he
           </button>}
         </div>
         <PanelSearch query={query} setQuery={setQuery} />
-        {tab === 'document' && !reset && documentTab(query)}
+        {tab === 'document' && !reset && documentTab?.(query)}
         {tab === 'project' && projectContent}
         {tab === 'prefs' && prefsTab?.(query)}
       </div>
@@ -788,7 +792,8 @@ function PhonePageIndicator() {
   )
 }
 
-export function PhoneOverlay() {
+/** `opens` names what the button opens where that isn't a document's contents; such a page has no pages to count. */
+export function PhoneOverlay({ opens }: { opens?: string } = {}) {
   const doc = useContext(ProjectContext)
   const [menuOpen, setMenuOpen] = useState(false)
   const menuOpenRef = useRef(menuOpen)
@@ -853,7 +858,7 @@ export function PhoneOverlay() {
       {!menuOpen && (
         <button
           className="phone-toc-btn"
-          aria-label="Open table of contents"
+          aria-label={opens ?? 'Open table of contents'}
           onClick={() => window.dispatchEvent(new CustomEvent('toc-button-toggle'))}
           onPointerDown={stopEventPropagation}
           onPointerUp={stopEventPropagation}
@@ -886,7 +891,7 @@ export function PhoneOverlay() {
           same button, each with its own selected-mode state, stacked at the
           same fixed position. One painted, the other took the tap, and they
           stopped agreeing the moment a selection was made. */}
-      {isPhone && (
+      {isPhone && !opens && (
         <>
           {/* Page number indicator — shows during scroll, fades out */}
           <PhonePageIndicator />

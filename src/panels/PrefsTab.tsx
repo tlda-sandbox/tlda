@@ -416,11 +416,14 @@ export function PrefsTab({
   identityContent,
   accountAdditions,
   showEmergencyDump = true,
+  first,
 }: {
   query?: string
   identityContent: () => ReactNode
   accountAdditions?: ReactNode
   showEmergencyDump?: boolean
+  /** The page's own rows, above everybody's sections. */
+  first?: ReactNode
 }) {
   const editor = useContext(EditorContext)
   const identity = useFleetIdentity()
@@ -579,6 +582,8 @@ export function PrefsTab({
           Preferences could not load; defaults are in use until preferences reconnect: {prefs.loadError}
         </div>
       )}
+
+      {first && <div className="prefs-section">{first}</div>}
 
       {sectionVisible('account') && <CollapsiblePrefsSection
         id="account"
