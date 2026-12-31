@@ -217,6 +217,18 @@ export class ClassroomStore {
     if (!submissionColumns.has('title')) this.db.exec('ALTER TABLE submissions ADD COLUMN title TEXT')
     if (!submissionColumns.has('archive_file')) this.db.exec('ALTER TABLE submissions ADD COLUMN archive_file TEXT')
     this.#removeAssignmentRegistrationRequirement()
+    // Every hand-in, one row each, written once and never changed: the receipt.
+    // `submissions` holds the one being marked and is replaced by the next.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS hand_ins (
+        archive_file TEXT PRIMARY KEY,
+        assignment_id TEXT NOT NULL,
+        student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+        content_ref TEXT NOT NULL, submitted_at TEXT NOT NULL,
+        page_path TEXT, title TEXT, sha256 TEXT, build_failed INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_hand_ins_student ON hand_ins(assignment_id, student_id, submitted_at);
+      INSERT OR IGNORE INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title)
+        SELECT archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title FROM submissions WHERE archive_file IS NOT NULL`)
     const studentColumns = new Set(this.db.pragma('table_info(students)').map(column => column.name))
     if (!studentColumns.has('preferred_name')) this.db.exec('ALTER TABLE students ADD COLUMN preferred_name TEXT')
     if (!studentColumns.has('pronouns')) this.db.exec('ALTER TABLE students ADD COLUMN pronouns TEXT')
@@ -921,8 +933,16 @@ export class ClassroomStore {
     return this.getAssignment(assignmentId)
   }
 
-  submit({ assignmentId, studentId, contentRef, answerIds = null, pagePath = null, title = null, archiveFile = null, submittedAt = new Date().toISOString() }) {
+  submit({ assignmentId, studentId, contentRef, answerIds = null, pagePath = null, title = null, archiveFile = null, sha256 = null, buildFailed = false, submittedAt = new Date().toISOString() }) {
     return this.db.transaction(() => {
+      if (archiveFile) {
+        // The same bytes again are the same hand-in, sent by somebody whose
+        // first answer was lost. The first receipt stands and nothing is reset.
+        const [latest] = this.handIns(assignmentId, studentId)
+        if (sha256 && latest?.sha256 === sha256) return this.getSubmission(assignmentId, studentId)
+        this.db.prepare(`INSERT INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title,sha256,build_failed)
+          VALUES (?,?,?,?,?,?,?,?,?)`).run(archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed ? 1 : 0)
+      }
       this.db.prepare(`INSERT INTO submissions(assignment_id,student_id,content_ref,submitted_at,grading_status,answer_ids,page_path,title,archive_file)
         VALUES (?,?,?,?, 'ungraded', ?, ?, ?, ?) ON CONFLICT(assignment_id,student_id) DO UPDATE SET
         content_ref=excluded.content_ref, submitted_at=excluded.submitted_at, grading_status='ungraded', graded_at=NULL, returned_at=NULL,
@@ -1026,7 +1046,14 @@ export class ClassroomStore {
     const marks = this.db.prepare(`SELECT id,title,text,attached,visibility,created_at AS createdAt,returned_at AS returnedAt
       FROM feedback_marks WHERE assignment_id=? AND student_id=? ${includeDrafts ? '' : "AND visibility='returned'"} ORDER BY created_at`)
       .all(assignmentId, studentId).map(mark => ({ ...mark, attached: !!mark.attached }))
-    return { ...row, received: !!row.received, answerIds: row.answerIds ? JSON.parse(row.answerIds) : [], feedback: marks }
+    return { ...row, received: !!row.received, answerIds: row.answerIds ? JSON.parse(row.answerIds) : [], feedback: marks, handIns: this.handIns(assignmentId, studentId) }
+  }
+
+  /** Every hand-in of one student's for one homework, newest first. */
+  handIns(assignmentId, studentId) {
+    return this.db.prepare(`SELECT archive_file AS archiveFile,submitted_at AS submittedAt,title,sha256,build_failed AS buildFailed
+      FROM hand_ins WHERE assignment_id=? AND student_id=? ORDER BY submitted_at DESC, rowid DESC`)
+      .all(assignmentId, studentId).map(row => ({ ...row, buildFailed: !!row.buildFailed }))
   }
 
   submissionArtifact(contentRef) {
@@ -1041,14 +1068,15 @@ export class ClassroomStore {
     const students = this.listStudents(courseId).filter(student => studentId === null || student.id === studentId)
     const assignments = this.listWorkAssignments(courseId, { studentId })
     const lookup = this.db.prepare(`SELECT assignment_id AS assignmentId,student_id AS studentId,content_ref AS contentRef,
-      submitted_at AS submittedAt,grading_status AS gradingStatus,page_path AS pagePath,archive_file IS NOT NULL AS received FROM submissions
+      submitted_at AS submittedAt,grading_status AS gradingStatus,page_path AS pagePath,archive_file IS NOT NULL AS received,
+      COALESCE((SELECT build_failed FROM hand_ins WHERE hand_ins.archive_file=submissions.archive_file),0) AS buildFailed FROM submissions
       WHERE student_id IN (SELECT id FROM students WHERE course_id=?)`).all(courseId)
     const byKey = new Map(lookup.map(row => [`${row.assignmentId}\0${row.studentId}`, row]))
     const rows = students.map(student => ({
       ...student,
       assignments: assignments.map(assignment => {
         const submission = byKey.get(`${assignment.id}\0${student.id}`)
-        return submission ? { assignmentId: assignment.id, state: submission.gradingStatus, ...submission, received: !!submission.received } : { assignmentId: assignment.id, state: 'not-submitted' }
+        return submission ? { assignmentId: assignment.id, state: submission.gradingStatus, ...submission, received: !!submission.received, buildFailed: !!submission.buildFailed } : { assignmentId: assignment.id, state: 'not-submitted' }
       }),
     }))
     const cells = rows.flatMap(row => row.assignments)

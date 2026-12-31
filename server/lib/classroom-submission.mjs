@@ -188,7 +188,9 @@ export function inspectBuiltSubmissionArchive(bytes, { pagePath = null } = {}) {
       } catch { /* The submitted rendered file remains the hand-in. */ }
     }
   }
-  return { ok: true, errors: [], entries, files, pagePath: page, qmdPath, answerIds, title }
+  // The plugin's own word that the page is of work that did not build.
+  const buildFailed = /<meta name="tlda-classroom-build" content="failed">/.test(rendered)
+  return { ok: true, errors: [], entries, files, pagePath: page, qmdPath, answerIds, title, buildFailed }
 }
 
 /**

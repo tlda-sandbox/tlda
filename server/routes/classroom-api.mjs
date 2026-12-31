@@ -1218,11 +1218,14 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
         if (settled || req.aborted) { await submissionFiles.discard(contentRef, archiveFile); return }
         const storedPagePath = submissionFiles.pagePath(archiveFile, inspection.pagePath)
         const submission = store.submit({ assignmentId, studentId, contentRef, archiveFile,
-          answerIds: inspection.answerIds, pagePath: storedPagePath, title: inspection.title })
+          answerIds: inspection.answerIds, pagePath: storedPagePath, title: inspection.title,
+          sha256: crypto.createHash('sha256').update(archive).digest('hex'), buildFailed: inspection.buildFailed })
+        // Sent again after a lost answer: the first receipt and its file stand.
+        if (submission.archiveFile !== archiveFile) await submissionFiles.discard(contentRef, archiveFile)
         archiveFile = null // The committed receipt owns this immutable file now.
         settled = true
         res.json({ ...submission, qmdPath: inspection.qmdPath, answerIds: inspection.answerIds,
-          pageUrl: `/docs/${encodeURIComponent(contentRef)}/${storedPagePath.split('/').map(encodeURIComponent).join('/')}`,
+          pageUrl: `/docs/${encodeURIComponent(contentRef)}/${submission.pagePath.split('/').map(encodeURIComponent).join('/')}`,
           archiveUrl: `/api/classroom/assignments/${encodeURIComponent(assignmentId)}/submissions/${encodeURIComponent(studentId)}/archive/${submission.archiveFile}` })
       } catch (error) {
         if (archiveFile) {

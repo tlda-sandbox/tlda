@@ -8,11 +8,12 @@ const { attachPdf } = require('./attach-pdf')
 const { answerBaseline } = require('./answer-baseline')
 const images = require('./images')
 const visualModeCss = require('./visual-mode-css')
-const { ClassroomUploadError, classroomSubmissionMetadata, submitSubmissionArchive } = require('./classroom-upload')
+const { ClassroomUploadError, classroomSubmissionMetadata } = require('./classroom-upload')
 const { classroomTokenFromUri } = require('./classroom-token')
 const { homeworkFiles } = require('./homework-files')
 const { findQuarto, rEnvironment } = require('./find-tools')
 const { build, buildAsItIs, explainFailure } = require('./build-homework')
+const { handIn, askWhetherHandedIn } = require('./hand-in')
 const { inRightClass, offerRightClass } = require('./right-class')
 const { returnToClassroom } = require('./return-to-classroom')
 
@@ -190,13 +191,31 @@ async function submitHomework(context) {
     const prepared = await prepareArchive('Submit anyway', file)
     if (!prepared) return
 
-    const receipt = await vscode.window.withProgress(
+    const handing = { ...metadata, classroomToken }
+    let result = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Submitting ${metadata.assignmentId}…` },
-      () => submitSubmissionArchive({ ...metadata, classroomToken, archiveBytes: prepared.bytes, pagePath: prepared.pagePath }),
+      progress => handIn({ ...handing, archiveBytes: prepared.bytes, pagePath: prepared.pagePath,
+        onDoubt: () => progress.report({ message: 'No answer yet. Asking the class server whether it arrived.' }) }),
     )
-    const at = receipt && receipt.submittedAt ? ` at ${new Date(receipt.submittedAt).toLocaleString()}` : ''
+    while (result.state === 'unknown') {
+      const again = await vscode.window.showWarningMessage('It isn’t certain yet whether your homework was handed in.', {
+        modal: true,
+        detail: `The class server stopped answering. Your work is safe in ${prepared.file}. Check again in a minute, or submit again later: handing in twice does no harm.`,
+      }, 'Check again')
+      if (again !== 'Check again') return
+      const held = await askWhetherHandedIn({ ...handing, sha256: result.sha256 })
+      if (held) result = { state: 'handed-in', submittedAt: held.submittedAt }
+      else if (held === false) result = { state: 'not-handed-in' }
+    }
+    if (result.state === 'not-handed-in') {
+      await vscode.window.showErrorMessage('Not handed in.', {
+        modal: true,
+        detail: `The class server couldn’t be reached. Your work is safe in ${prepared.file}. Check your internet connection, then submit again.`,
+      })
+      return
+    }
     const left = prepared.notSent.length ? ` Not sent, because your homework doesn’t show ${prepared.notSent.length === 1 ? 'it' : 'them'}: ${prepared.notSent.join(', ')}.` : ''
-    await vscode.window.showInformationMessage(`Handed in ${metadata.assignmentId}${at}.${left}`)
+    await vscode.window.showInformationMessage(`Handed in ${metadata.assignmentId} at ${new Date(result.submittedAt).toLocaleString()}.${left}`)
   } catch (error) {
     // A token that the server refuses is a token worth forgetting, or the
     // student is stuck retrying with the bad one and has no way to clear it.
