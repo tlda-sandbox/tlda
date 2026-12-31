@@ -6,7 +6,7 @@
 set -u
 cd "$(dirname "$0")/.."
 R=/Library/tlda-claude-door O=$R/app/claude-door/office N=$R/app/bin/node T=$(mktemp -d) fails=0
-TLDA=5176 FRONT=5199 HOSTIP=$(ipconfig getifaddr en0) TAILNET=100.64.9.9 NAME=door.example.org
+TLDA=5176 FRONT=5199 HOSTIP=$(ipconfig getifaddr en0) TAILNET=100.64.9.9 TAILNET2=100.100.100.100 NAME=door.example.org
 chmod 755 "$T"
 check() { local want=$1 name=$2 got; shift 2; got=$("$@" 2>&1); if [[ "$got" == $want ]]; then echo "ok - $name"; else echo "not ok - $name"; echo "    wanted: $want"; echo "    got: ${got:0:600}"; fails=$((fails + 1)); fi; }
 within() { perl -e 'alarm shift; exec @ARGV' "$@"; }
@@ -22,9 +22,9 @@ echo "# $(sw_vers -productVersion) $(uname -m)"
 sudo claude-door/office/install.sh || exit 1
 
 # --- what the parts talk to: tlda, the front door, a box, and a tailnet address
-sudo ifconfig lo0 alias $TAILNET 255.255.255.255
-mkdir "$T/www"; (cd "$T/www" && exec python3 -m http.server $TLDA --bind 0.0.0.0 >/dev/null 2>&1) &
-(cd "$T/www" && exec sudo python3 -m http.server 443 --bind 0.0.0.0 >/dev/null 2>&1) &
+for address in $TAILNET $TAILNET2; do sudo ifconfig lo0 alias $address 255.255.255.255; done
+mkdir "$T/www"; (cd "$T/www" && exec python3 -m http.server $TLDA --bind :: >/dev/null 2>&1) &
+(cd "$T/www" && exec sudo python3 -m http.server 443 --bind :: >/dev/null 2>&1) &
 openssl rand -hex 32 | tr -d '\n' > "$T/upstream_token"
 FRONT_DOOR_PORT=$FRONT FRONT_DOOR_TOKEN_FILE=$T/upstream_token FRONT_DOOR_UPSTREAM=http://127.0.0.1:$TLDA $N scripts/hosted-front-door.mjs > "$T/front.log" 2>&1 &
 for name in line_key box_host_key; do ssh-keygen -q -t ed25519 -N '' -C '' -f "$T/$name"; done
@@ -44,8 +44,8 @@ ACME_SERVER=https://acme.invalid/directory
 ENV
 echo unused > "$T/dns_token"
 for file in door.env upstream_token line_key box_host_key.pub dns_token; do sudo cp "$T/$file" $R/etc/; done
-sudo mkdir -p $R/certificates/certificates; sudo cp "$T/$NAME.crt" "$T/$NAME.key" $R/certificates/certificates/
-sudo chown -R _claudecert:_claudedoor $R/certificates; sudo chmod 750 $R/certificates/certificates; sudo chmod 640 $R/certificates/certificates/*
+sudo mkdir -p $R/certificates/certificates $R/certificates/accounts; echo account | sudo tee $R/certificates/accounts/key >/dev/null; sudo cp "$T/$NAME.crt" "$T/$NAME.key" $R/certificates/certificates/
+sudo chown -R _claudecert:_claudedoor $R/certificates; sudo chmod 750 $R/certificates/certificates; sudo chmod 640 $R/certificates/certificates/*; sudo chmod 700 $R/certificates/accounts
 check 'Installed.*' 'installing again keeps the settings' sudo claude-door/office/install.sh
 sudo sed -i '' "s|line@|$USER@|" $O/line.sh # the box here logs in as this user
 
@@ -62,28 +62,37 @@ for command in add-passkey connect cut status; do check '*needs the administrato
 launchctl bootout system/com.tlda.claude-door.door >/dev/null 2>&1; check '*state = running*' 'cannot stop its service' launchctl print system/com.tlda.claude-door.door
 kill -9 "$(pgrep -U _claudedoor node | head -1)" 2>/dev/null && { echo 'not ok - can kill the door'; fails=$((fails + 1)); } || echo 'ok - cannot kill the door'
 
+for file in etc/upstream_token etc/line_key etc/dns_token; do check '??*' "control: $file is there, with the password" sudo cat $R/$file; done >"$T/controls"; grep -E '^(ok|not ok)' "$T/controls"
+
+echo '# a part that has been taken over cannot read what belongs to another'
+theirs() { local user=$1 file; shift; for file; do check '*Permission denied*' "$user cannot read $file" sudo -u $user cat $R/$file; done; }
+theirs _claudedoor etc/line_key etc/dns_token certificates/accounts/key
+theirs _claudeline etc/upstream_token etc/dns_token data/door.db certificates/certificates/$NAME.key
+theirs _claudecert etc/upstream_token etc/line_key data/door.db
+check '??*' 'control: the door can read its own' sudo -u _claudedoor cat $R/etc/upstream_token >/dev/null
+
 echo '# 2. what each part can reach. First, that the same places can be reached at all'
-for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "$HOSTIP $TLDA" "$TAILNET 443" "127.0.0.1 443" "$HOSTIP 443" "$HOSTIP 2222" "1.1.1.1 443"; do check open "control: $place" plain $place; done
+for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "$HOSTIP $TLDA" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA" "::1 443" "127.0.0.1 443" "$HOSTIP 443" "$HOSTIP 2222" "1.1.1.1 443"; do check open "control: $place" plain $place; done
 check open 'door -> front door' door_in 127.0.0.1 $FRONT
-for place in "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "$TAILNET 443" "$HOSTIP 2222" "1.1.1.1 443" "127.0.0.1 22" "::1 $TLDA"; do check 'shut*' "door -/-> $place" door_in $place; done
+for place in "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "$TAILNET 443" "$TAILNET2 443" "$HOSTIP 2222" "1.1.1.1 443" "127.0.0.1 22" "::1 $TLDA"; do check 'shut*' "door -/-> $place" door_in $place; done
 check open 'line -> box' line_in $HOSTIP 2222
-for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 8452" "$TAILNET 443" "1.1.1.1 443"; do check '*not permitted*' "line -/-> $place" line_in $place; done
+for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 8452" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA" "1.1.1.1 443"; do check '*not permitted*' "line -/-> $place" line_in $place; done
 check open 'certificate -> a public web server' cert_in 1.1.1.1 443
-for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 443" "$HOSTIP 443" "$TAILNET 443"; do got=$(cert_in $place); if [ "$got" = open ]; then echo "not ok - certificate -/-> $place"; fails=$((fails + 1)); else echo "ok - certificate -/-> $place"; fi; done
+for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 443" "$HOSTIP 443" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA" "::1 443"; do got=$(cert_in $place); if [ "$got" = open ]; then echo "not ok - certificate -/-> $place"; fails=$((fails + 1)); else echo "ok - certificate -/-> $place"; fi; done
 
 echo '# 3. each limit alone. The firewall, without the sandbox:'
 check open 'door -> front door' as _claudedoor 127.0.0.1 $FRONT
-for place in "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "$TAILNET 443" "1.1.1.1 443" "::1 $TLDA"; do check shut "door -/-> $place" as _claudedoor $place; done
-for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 8452" "1.1.1.1 443"; do check shut "line -/-> $place" as _claudeline $place; done
-for place in "127.0.0.1 $TLDA" "127.0.0.1 443" "$HOSTIP 443" "$TAILNET 443"; do check shut "certificate -/-> $place" as _claudecert $place; done
+for place in "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "$TAILNET 443" "$TAILNET2 443" "1.1.1.1 443" "::1 $TLDA"; do check shut "door -/-> $place" as _claudedoor $place; done
+for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 8452" "1.1.1.1 443" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA"; do check shut "line -/-> $place" as _claudeline $place; done
+for place in "127.0.0.1 $TLDA" "127.0.0.1 443" "$HOSTIP 443" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA" "::1 443"; do check shut "certificate -/-> $place" as _claudecert $place; done
 check open 'certificate -> a public web server' as _claudecert 1.1.1.1 443
 echo '# the sandbox, without the firewall:'
 for part in line certificate door; do sudo launchctl bootout system/com.tlda.claude-door.$part; done; sleep 1
 sudo pfctl -a com.apple/tlda-claude-door -F rules 2>/dev/null
 check open 'control: the firewall no longer stops it' as _claudedoor 127.0.0.1 $TLDA
 for place in "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "$TAILNET 443" "1.1.1.1 443"; do check 'shut EPERM' "door -/-> $place" door_in $place; done
-for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 8452" "1.1.1.1 443"; do check '*not permitted*' "line -/-> $place" line_in $place; done
-for place in "127.0.0.1 $TLDA" "127.0.0.1 443"; do check '*not permitted*' "certificate -/-> $place" cert_in $place; done
+for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 8452" "::1 $TLDA" "1.1.1.1 443"; do check '*not permitted*' "line -/-> $place" line_in $place; done
+for place in "127.0.0.1 $TLDA" "127.0.0.1 443" "::1 $TLDA" "::1 443"; do check '*not permitted*' "certificate -/-> $place" cert_in $place; done
 
 echo '# 4. starting, and losing the firewall while running'
 sudo pfctl -d 2>/dev/null

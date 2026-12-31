@@ -3,6 +3,7 @@ name: Claude door on a Mac
 on:
   push:
     branches: ['claude/determined-franklin-0v3ppi']
+concurrency: { group: claude-door-mac, cancel-in-progress: true }
 permissions:
   contents: read
 jobs:

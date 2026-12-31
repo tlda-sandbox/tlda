@@ -8,6 +8,7 @@ while :; do
   if [ -e "$CERTIFICATES/certificates/$DOOR_NAME.crt" ]; then action=renew; else action=run; fi
   if "$LEGO" --accept-tos --server "$ACME_SERVER" --email "$ACME_EMAIL" --dns cloudflare --dns.resolvers 1.1.1.1:53 --dns.propagation-disable-ans \
     --domains "$DOOR_NAME" --path "$CERTIFICATES" "$action"; then
+    chmod 700 "$CERTIFICATES/accounts"; chmod 750 "$CERTIFICATES/certificates"
     chmod 640 "$CERTIFICATES/certificates/$DOOR_NAME.key" "$CERTIFICATES/certificates/$DOOR_NAME.crt"; pause=43200
   else echo "certificate: $action failed; trying again in an hour"; pause=3600; fi
   sleep $pause & wait $! || true
