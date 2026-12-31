@@ -75,10 +75,12 @@ for file in door.env box_host_key.pub upstream_token; do
 done
 [ -s "$ROOT/etc/line_key" ] || ssh-keygen -q -t ed25519 -N '' -C '' -f "$ROOT/etc/line_key"
 if [ ! -s "$ROOT/etc/dns_token" ] && [ -t 0 ]; then
-  printf 'Paste the Cloudflare token and press Return (it will not be shown): '
   trap 'stty echo; rm -rf "${build:?}"' EXIT
   trap 'exit 130' INT TERM HUP
-  stty -echo; IFS= read -r token; stty echo; echo
+  # Hidden before it is asked for, so a quick paste is hidden too.
+  stty -echo
+  printf 'Paste the Cloudflare token and press Return (it will not be shown): '
+  IFS= read -r token; stty echo; echo
   (umask 077; printf '%s' "$token" > "$ROOT/etc/dns_token")
 fi
 own() { [ ! -e "$ROOT/etc/$1" ] || { chown "$2" "$ROOT/etc/$1"; chmod "$3" "$ROOT/etc/$1"; }; }
