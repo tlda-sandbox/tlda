@@ -1509,7 +1509,7 @@ async function exportedPdf(req, res) {
     return null
   }
   const { ensureVersionPdf } = await import('../lib/ensure.mjs')
-  const pdf = await ensureVersionPdf(name, target.texBase, revision)
+  const pdf = await ensureVersionPdf(name, target.texBase, revision, { response: res })
   return { name, target, targets, ...pdf }
 }
 
@@ -1517,13 +1517,15 @@ router.get('/:name/printed', requireRead, async (req, res) => {
   try {
     const pdf = await exportedPdf(req, res)
     if (!pdf) return
-    const { name, target, targets, path, href, revision, sourceRevision, timestamp } = pdf
-    const { printed, exportedAt } = JSON.parse(await readFile(`${path}.recipe.json`, 'utf8'))
+    const { name, target, targets, path, href, revision, sourceRevision, timestamp, savedAt } = pdf
+    const { printed, exportedAt } = savedAt
+      ? { printed: null, exportedAt: null }
+      : JSON.parse(await readFile(`${path}.recipe.json`, 'utf8'))
     const status = projectRevisionStatus((await sourceLifecycleStore(name)).listRevisionLifecycles(name))
     res.set('Cache-Control', 'no-store').json({
       project: name, target: target.texBase, targets: targets.map(t => t.texBase),
       pdf: href, revision, sourceRevision, versionTimestamp: timestamp,
-      exportedAt, buildStatus: status.status,
+      exportedAt, ...(savedAt && { savedAt }), buildStatus: status.status,
       readerPages: sourceRevision && status.sourceRevision === sourceRevision && status.status === 'success' ? target.pages ?? null : null,
       printed,
     })

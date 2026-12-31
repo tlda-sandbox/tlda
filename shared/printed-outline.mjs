@@ -1,7 +1,8 @@
 /** The printed length of a document, as `view` and `tlda project printed` report it. */
 const pages = value => `${value} page${value === 1 ? '' : 's'}`
 
-export function printedOutlineMarkdown({ project, target, targets, pdf, revision, versionTimestamp, readerPages, buildStatus, printed }) {
+export function printedOutlineMarkdown({ project, target, targets, pdf, revision, versionTimestamp, readerPages, buildStatus, printed, savedAt }) {
+  if (savedAt) return `Saved PDF for ${project} (${target}), dated ${savedAt}. Its source revision is unknown.\n\nPDF: ${pdf}`
   const lines = [`Printed length: ${project} (${target})`]
   if (revision) {
     const builtAt = Number.isFinite(versionTimestamp) ? `, built ${new Date(versionTimestamp).toISOString()}` : ''

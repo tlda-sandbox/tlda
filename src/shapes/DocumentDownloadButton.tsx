@@ -175,15 +175,30 @@ export function DocumentDownloadButton({
   }, [])
 
   const downloadCompiledPdf = useCallback(async ({ project: targetProject, texBase }: PdfDownloadTarget) => {
-    const displayed = currentTarget().pdfTargets?.find(target => target.project === targetProject && target.texBase === texBase)
-    if (!displayed?.revision) throw new Error('The paper’s displayed revision is still loading. Open its rendered page before downloading the PDF.')
-    const response = await fetch(appendToken(`/docs/${encodeURIComponent(targetProject)}/history/shadow-${encodeURIComponent(displayed.revision)}/${encodeURIComponent(texBase)}.pdf`))
+    const getDisplayed = () => currentTarget().pdfTargets?.find(target => target.project === targetProject && target.texBase === texBase)
+    const deadline = Date.now() + 5000
+    let displayed = getDisplayed()
+    while (displayed && !displayed.revision && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 125))
+      displayed = getDisplayed()
+    }
+    if (!displayed) throw new Error('The paper changed while Download was waiting. Open it to download its PDF.')
+    const base = `/docs/${encodeURIComponent(targetProject)}`
+    const file = `${encodeURIComponent(texBase)}.pdf`
+    const href = displayed.revision
+      ? `${base}/history/shadow-${encodeURIComponent(displayed.revision)}/${file}`
+      : `${base}/${file}?saved=latest`
+    const response = await fetch(appendToken(href))
     if (!response.ok) {
       const detail = await response.json().then(body => body?.detail || body?.error).catch(() => null)
       throw new Error(detail || `${response.status} ${response.statusText}`)
     }
     const blob = await response.blob()
-    downloadBlob(blob, `${texBase}.pdf`)
+    const saved = new URL(response.url).searchParams.get('saved')
+    const savedDate = saved && Number.isFinite(Number(saved))
+      ? new Date(Number(saved)).toISOString().slice(0, 10)
+      : null
+    downloadBlob(blob, savedDate ? `${texBase}-saved-${savedDate}.pdf` : `${texBase}.pdf`)
   }, [currentTarget])
 
   const exportRenderedHtml = useCallback(async (t: ReturnType<typeof currentTarget>, mode: 'download' | 'print') => {
