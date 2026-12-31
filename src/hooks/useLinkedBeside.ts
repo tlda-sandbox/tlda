@@ -19,7 +19,7 @@ import { viewSettled } from '../columns/fitBeside'
 import { onBackendRecovered } from '../tailscale/connectionRecovery'
 import { askWhatIsBeside, broadcastBeside, broadcastCamera, onAskedWhatIsBeside, onBeside, onCameraLink, setLinkedBeside, type LinkedBeside } from '../useYjsSync'
 
-export function useLinkedBeside({ editorRef, editorMounted, own, mirrored, mirror, diffVisible, toggleDiff, mayLead, mayFollow }: {
+export function useLinkedBeside({ editorRef, editorMounted, own, mirrored, mirror, diffVisible, toggleDiff, lead, mayLead, mayFollow }: {
   editorRef: React.MutableRefObject<Editor | null>
   editorMounted: number
   /** The version this reader opened: null for none, undefined while showing somebody else's. */
@@ -29,6 +29,8 @@ export function useLinkedBeside({ editorRef, editorMounted, own, mirrored, mirro
   mirror: (version: Omit<LinkedBeside, 'diff'> | null) => void
   diffVisible: boolean
   toggleDiff: () => void
+  /** What this reader opened takes the others along, wherever the app puts it. */
+  lead: () => void
   mayLead: () => boolean
   mayFollow: () => boolean
 }) {
@@ -100,6 +102,8 @@ export function useLinkedBeside({ editorRef, editorMounted, own, mirrored, mirro
     timer = setTimeout(say, 60)
     return () => { gone = true; clearTimeout(timer) }
   }, [linked, tell, editorRef, mine])
+
+  useEffect(() => { if (own) lead() }, [own?.hash, lead])
 
   useEffect(() => { if (!linked) { from.current = null; now.current.mirror(null) } }, [linked])
 

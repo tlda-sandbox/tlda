@@ -602,7 +602,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     return document
   }, [appDocumentRoute, document, routedAppPage, routedDeckFile])
   const isPresentation = document.format === 'slides' || Boolean(routedDeckFile)
-  const { suppressBroadcastRef, broadcastTimerRef } = useCameraLink(editorRef, isPresentation)
+  const { suppressBroadcastRef, broadcastTimerRef, lead: leadCameras } = useCameraLink(editorRef, editorMounted, isPresentation)
 
   // Role only meaningful in presentation (slides) format
   useMemo(() => {
@@ -759,7 +759,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
 
   useLinkedBeside({
     editorRef, editorMounted, own: ownVersion, mirrored: versionMirrored, mirror: mirrorVersion,
-    diffVisible: wholeDocumentDiffVisible, toggleDiff: toggleWholeDocumentDiff,
+    diffVisible: wholeDocumentDiffVisible, toggleDiff: toggleWholeDocumentDiff, lead: leadCameras,
     mayLead: () => !isPresentation || getRole() === 'presenter',
     mayFollow: () => !isPresentation || getRole() === 'viewer',
   })
