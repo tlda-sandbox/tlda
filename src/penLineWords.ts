@@ -13,7 +13,7 @@ import { findSourceLinesFromBounds } from './highlighterSnap'
 import { PaperLetters } from './highlightRemap'
 import { measureLetters } from './paperLetters'
 import { readPaperPageSvg } from './pageSvgCache'
-import { besideWords, couldBeLine, isRing, isTiedToWords, partOfDrawing, strokeInk, wordsMarked, wordsRinged, type Box, type Ink } from './penLines'
+import { besideWords, couldBeLine, isRing, isTiedToWords, partOfDrawing, sameInk, strokeInk, wordsMarked, wordsRinged, type Box, type Ink } from './penLines'
 import { anchoredSourceLocation, normalizeSourceFile } from './sourceLocation'
 import type { SvgDocument } from './svgDocumentLoader'
 
@@ -131,8 +131,13 @@ export async function tiePenLine(editor: Editor, id: TLShapeId, document: SvgDoc
   }
   if (editor.isDisposed || (!tags && !isTiedToWords(shape))) return
   const now = editor.getShape(id)
-  // Moved or changed while its words were looked up: that has its own turn.
-  if (now?.type !== 'draw' || now.x !== shape.x || now.y !== shape.y || now.rotation !== shape.rotation || now.props.segments !== shape.props.segments) return
+  if (now?.type !== 'draw') return
+  if (!sameInk(now, shape)) {
+    // Changed while its words were looked up, by the end of the stroke, say, or
+    // a rebuild. One that a reader is moving has its turn when they let go.
+    if (!editor.inputs.getIsPointing() || editor.getCurrentToolId() !== 'select') await tiePenLine(editor, id, document)
+    return
+  }
   // Tying is not something a reader did, so undo passes over it.
   editor.run(() => editor.store.update(id, record => {
     const meta = { ...record.meta }

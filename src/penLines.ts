@@ -214,6 +214,14 @@ export function moveLine(pieces: Ink[][], was: Box[], now: Box[]): Ink[][] {
 /** Whether a pen mark is tied to words, rather than to its place or its line. */
 export const isTiedToWords = (shape: TLShape) => shape.type === 'draw' && Array.isArray(shape.meta.anchoredRects) && shape.meta.anchoredRects.length > 0
 
+type Placed = { x: number; y: number; rotation: number; props: { segments: Array<{ path: string }> } }
+/** Whether a mark is where it was and drawn as it was. A save can hand back the same ink as new objects. */
+export function sameInk(a: Placed, b: Placed): boolean {
+  const [one, other] = [a.props.segments, b.props.segments]
+  return a.x === b.x && a.y === b.y && a.rotation === b.rotation &&
+    (one === other || (one.length === other.length && one.every((segment, i) => segment.path === other[i].path)))
+}
+
 /** A stroke's points on the canvas, one list for each of its pieces. */
 export function strokeInk(editor: Editor, { id, props }: Pick<TLDrawShape, 'id' | 'props'>): Ink[][] {
   const transform = editor.getShapePageTransform(id)

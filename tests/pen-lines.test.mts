@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { besideWords, couldBeLine, inkMeets, moveLine, moveRing, ringHolds, strokesOf, wordsMarked, wordsRinged, type Box, type Ink } from '../src/penLines'
+import { besideWords, couldBeLine, inkMeets, moveLine, moveRing, ringHolds, sameInk, strokesOf, wordsMarked, wordsRinged, type Box, type Ink } from '../src/penLines'
 
 // Three lines of 20-high text, 28 apart, words 60 wide with 6 between them.
 const words: Box[] = [0, 28, 56].flatMap(y => Array.from({ length: 6 }, (_, i) => ({ x: i * 66, y, w: 60, h: 20 })))
@@ -116,4 +116,11 @@ test('a ring opens where its words break onto another line, and closes when they
 test('a ring that was dragged off its words is known by where it is', () => {
   assert.equal(ringHolds([ring(56, 268, 20, 56)], [{ x: 66, y: 28, w: 192, h: 20 }]), true)
   assert.equal(ringHolds([ring(56, 268, 60, 96)], [{ x: 66, y: 28, w: 192, h: 20 }]), false)
+})
+
+test('the same ink handed back by a save has not changed', () => {
+  const mark = (x: number, path: string) => ({ x, y: 1, rotation: 0, props: { segments: [{ path }] } })
+  assert.equal(sameInk(mark(0, 'AAAA'), mark(0, 'AAAA')), true)
+  assert.equal(sameInk(mark(0, 'AAAA'), mark(0, 'AAAB')), false, 'the stroke went on')
+  assert.equal(sameInk(mark(0, 'AAAA'), mark(5, 'AAAA')), false, 'it moved')
 })

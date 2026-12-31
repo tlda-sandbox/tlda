@@ -32,7 +32,7 @@ import { normalizeWithMap } from './htmlHighlightSpan.mjs'
 import { anchoredSourceLocation, normalizeSourceFile, type SourceLineMeta } from './sourceLocation'
 import { currentPaperBuild, readPaperPageSvg } from './pageSvgCache'
 import { farFrom, findLetters, letterBoxes, lettersOf, measureLetters, readPaperPage, rememberLetters, roughly, type HighlightLetters, type Letter, type MeasureLetters, type PaperPage } from './paperLetters'
-import { besideWords, isTiedToWords, moveLine, moveRing, partOfDrawing, ringHolds, strokeInk } from './penLines'
+import { besideWords, isTiedToWords, moveLine, moveRing, partOfDrawing, ringHolds, sameInk, strokeInk } from './penLines'
 import type { SvgDocument } from './svgDocumentLoader'
 
 export type CanvasHighlightRect = {
@@ -959,7 +959,7 @@ async function remapNow(editor: Editor, document: SvgDocument, options?: RemapOp
         const { meta, source, on, checked } = entry
         const current = editor.getShape(entry.shape.id) as WordMark | undefined
         // Somebody moved or removed it while its letters were looked up.
-        if (!current || current.x !== entry.shape.x || current.y !== entry.shape.y || current.props.segments !== entry.shape.props.segments) continue
+        if (!current || !sameInk(current, entry.shape)) continue
         if (!on) {
           if (!checked) continue
           // Neither on the page nor known to be deleted, as when the text under
