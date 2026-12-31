@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   SIMULATED_MOVE_STEPS,
   type ChatPresentation,
-  type ChatSurface,
   type MoveLifecycleState,
   type ProjectMoveChoice,
 } from '../fleet/conversationalMode'
@@ -24,59 +23,37 @@ export interface ConversationalDetailItem {
 }
 
 /**
- * Minimal top overlay controls matching familiar TLDA single-chat positions:
- * - Top-left: soft circular TLDA chat-bubble thread-picker trigger, with at most
- *   ONE small static dot when unread messages for the user exist in OTHER threads
- *   (never counts, routine agent activity, names, labels, or motion).
- *   `New Chat` lives inside this picker.
- * - Top-right (index surface): owned exclusively by the paper's own panel button
- *   (`.phone-toc-btn`), with the Working/Conversational toggle in its Settings.
- * - Top-right (canvas surface only, where index Settings does not exist):
- *   matching unobtrusive circular options button.
+ * Roomy's button at a chat's top left: who you are talking to, with at most one
+ * small still dot when somebody else has written to you. `New Chat` is in it.
  */
 export function ConversationalHeader({
-  surface,
   agentId,
   agentOptions,
   hasOtherUnread = false,
-  presentation,
   isCreatingChat,
   newChatError,
-  canMoveProject,
-  hostedReason,
   onSelectAgent,
   onNewChat,
-  onSwitchPresentation,
-  onOpenMoveSheet,
 }: {
-  surface: ChatSurface
   agentId: string | null
   agentOptions: readonly ConversationalAgentChoice[]
   hasOtherUnread?: boolean
-  presentation: ChatPresentation
   isCreatingChat: boolean
   newChatError: string | null
-  canMoveProject: boolean
-  hostedReason: string | null
   onSelectAgent: (agent: ConversationalAgentChoice) => void
   onNewChat: () => Promise<boolean> | void
-  onSwitchPresentation: (next: ChatPresentation) => void
-  onOpenMoveSheet: () => void
 }) {
-  const [menuOpen, setMenuOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const headerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!menuOpen && !pickerOpen) return
+    if (!pickerOpen) return
     const onPointerDown = (e: PointerEvent) => {
       if (headerRef.current?.contains(e.target as Node)) return
-      setMenuOpen(false)
       setPickerOpen(false)
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setMenuOpen(false)
         setPickerOpen(false)
       }
     }
@@ -86,7 +63,7 @@ export function ConversationalHeader({
       document.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [menuOpen, pickerOpen])
+  }, [pickerOpen])
 
   const orderedOptions = useMemo(() => {
     if (agentOptions.length <= 1) return agentOptions
@@ -100,7 +77,7 @@ export function ConversationalHeader({
   }, [agentOptions, agentId])
 
   return (
-    <div ref={headerRef} className="conv-top-overlay" data-conv-surface={surface}>
+    <div ref={headerRef} className="conv-top-overlay">
       <div className="conv-top-left">
         <button
           type="button"
@@ -108,7 +85,7 @@ export function ConversationalHeader({
           aria-expanded={pickerOpen}
           aria-label="Conversations"
           title="Conversations"
-          onClick={() => { setPickerOpen(v => !v); setMenuOpen(false) }}
+          onClick={() => { setPickerOpen(v => !v) }}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M4 2.5h8.5A1.5 1.5 0 0 1 14 4v5.5A1.5 1.5 0 0 1 12.5 11H6.2L2.5 13.6V4A1.5 1.5 0 0 1 4 2.5Z" />
@@ -168,65 +145,6 @@ export function ConversationalHeader({
           </div>
         )}
       </div>
-
-      {surface === 'canvas' && (
-        <div className="conv-top-right">
-          <div className="conv-menu-wrap">
-            <button
-              type="button"
-              className={`conv-circle-btn${menuOpen ? ' is-open' : ''}`}
-              aria-label="Conversation options"
-              aria-expanded={menuOpen}
-              onClick={() => { setMenuOpen(v => !v); setPickerOpen(false) }}
-            >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <circle cx="3.5" cy="8" r="1.25" />
-                <circle cx="8" cy="8" r="1.25" />
-                <circle cx="12.5" cy="8" r="1.25" />
-              </svg>
-            </button>
-            {menuOpen && (
-              <div className="conv-popover conv-options-popover" role="menu" aria-label="Conversation options">
-                <div className="conv-segmented" role="group" aria-label="Chat view">
-                  <button
-                    type="button"
-                    className={presentation === 'conversational' ? 'is-active' : ''}
-                    aria-pressed={presentation === 'conversational'}
-                    onClick={() => { onSwitchPresentation('conversational'); setMenuOpen(false) }}
-                  >
-                    Conversational
-                  </button>
-                  <button
-                    type="button"
-                    className={presentation === 'working' ? 'is-active' : ''}
-                    aria-pressed={presentation === 'working'}
-                    onClick={() => { onSwitchPresentation('working'); setMenuOpen(false) }}
-                  >
-                    Working
-                  </button>
-                </div>
-                <div className="conv-popover-divider" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="conv-popover-item"
-                  disabled={!canMoveProject}
-                  title={hostedReason || 'Move this agent into a project'}
-                  onClick={() => {
-                    setMenuOpen(false)
-                    onOpenMoveSheet()
-                  }}
-                >
-                  <span className="conv-popover-item-title">Move to project…</span>
-                </button>
-                {hostedReason && (
-                  <div className="conv-popover-hint">{hostedReason}</div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   )
 }

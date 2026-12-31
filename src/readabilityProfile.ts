@@ -207,14 +207,16 @@ export function resetDeviceReadabilityOverrides(deviceId: string): void {
   setPref('readability-profiles', removeDeviceReadabilityOverrides(getReadabilityProfiles(), deviceId))
 }
 
-export function readabilityStyleVars(deviceId?: string): CSSProperties {
+/** `textStep` is how many px larger than Font size this surface is drawn. */
+export function readabilityStyleVars(deviceId?: string, textStep = 0): CSSProperties {
   const p = getReadabilityProfile(deviceId)
+  const fontSize = p.fontSize + textStep
   const foreground = String(p.contentOpacity)
   const background = String(p.backgroundOpacity)
   return {
-    '--fleet-base-font': `${p.fontSize}px`,
-    '--fleet-composer-scale': String(Math.min(1, p.fontSize / 16)),
-    '--fleet-activity-font': `${p.fontSize * p.activityTextScale}px`,
+    '--fleet-base-font': `${fontSize}px`,
+    '--fleet-composer-scale': String(Math.min(1, fontSize / 16)),
+    '--fleet-activity-font': `${fontSize * p.activityTextScale}px`,
     '--fleet-line-height': String(p.lineHeight),
     '--fleet-touch-target': `${p.touchTarget}px`,
     '--fleet-chrome-alpha': String(p.chromeOpacity),

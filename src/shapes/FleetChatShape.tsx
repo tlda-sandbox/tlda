@@ -30,7 +30,7 @@ import { beginJump } from '../canvasJump'
 import { allLabels } from '../sourceMap'
 import { composerMicAppearance } from '../composerMicAppearance'
 import { isPhoneViewport } from '../phoneViewport'
-import { composerFontSize, focusSilencesTickers, getReadabilityProfile, readabilityStyleVars } from '../readabilityProfile'
+import { composerFontSize, focusSilencesTickers, getChatLook, getReadabilityProfile, readabilityStyleVars } from '../readabilityProfile'
 // @ts-ignore — vanilla JS module
 import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
 
@@ -440,6 +440,9 @@ function addTap(el: Element | null | undefined, fn: (e: Event) => void) {
     fn(e)
   })
 }
+
+/** Roomy's text, in px over Font size in Settings. */
+const ROOMY_TEXT_STEP = 2
 
 /** What can be open over a chat and closes on Escape: a picture, an agent's
  *  mode menu, a link's preview, a Conversational menu, an agent's card. */
@@ -3601,9 +3604,12 @@ function FleetChatInner({
     agentId: primaryAgentId,
     panelKey: String(shape.id),
   })
-  const isConversational = trialEnabled && presentation === 'conversational'
+  // What the front page's Conversational setting still decides: hiding the
+  // agents' work. How a chat is drawn is this device's look, everywhere.
+  const isConversational = surface === 'index' && trialEnabled && presentation === 'conversational'
+  const roomy = useSyncExternalStore(subscribePref, getChatLook) === 'roomy'
   useEffect(() => {
-    if (!isConversational) return
+    if (!roomy) return
     activeConversationalChatCount += 1
     document.body.classList.add('conv-chat-active')
     return () => {
@@ -3612,7 +3618,7 @@ function FleetChatInner({
         document.body.classList.remove('conv-chat-active')
       }
     }
-  }, [isConversational])
+  }, [roomy])
   const [convDetailsOpen, setConvDetailsOpen] = useState(false)
   const [convCreatingChat, setConvCreatingChat] = useState(false)
   const [convNewChatError, setConvNewChatError] = useState<string | null>(null)
@@ -4097,7 +4103,7 @@ function FleetChatInner({
   // Unread-per-sender for the rail (and the quiet single static dot on the
   // Conversational top-left thread-picker icon), read from the shared to-me
   // buffer only when either is active.
-  const watchOtherUnread = showUnreadRail || isConversational
+  const watchOtherUnread = showUnreadRail || roomy
   const railMe = railIdentity.name || railIdentity.id || ''
   const railEvents = useFleetEvents(
     watchOtherUnread ? unreadRailFilter(railMe) : null,
@@ -6823,6 +6829,8 @@ function FleetChatInner({
     () => classifyFleetComposerTrafficMode(filter, trafficMode, humanFilterLabel, composerAgentLabel),
     [filterKey, trafficMode, humanFilterLabel, composerAgentLabel],
   )
+  // Between you and one other: Roomy can leave out who is speaking.
+  const twoPeople = sendTargets.length === 1 && /^dm(-|$)/.test(composerTrafficMode)
   const selectComposerTrafficMode = useCallback((nextMode: ComposerTrafficFilterMode) => {
     if (!composerAgentLabel) return
     pendingFilterVoiceClaimRef.current = true
@@ -7336,13 +7344,13 @@ function FleetChatInner({
     }
   }, [convDictating])
 
-  // If user switches to Working presentation while dictating, commit cleanly so
+  // If user switches to Compact while dictating, commit cleanly so
   // live word-by-word transcription resumes without losing buffered words.
   useEffect(() => {
-    if (!isConversational && convDictatingRef.current) {
+    if (!roomy && convDictatingRef.current) {
       finishConversationalDictation('commit')
     }
-  }, [isConversational, finishConversationalDictation])
+  }, [roomy, finishConversationalDictation])
 
   useEffect(() => () => {
     if (convDictatingRef.current && convDictApplyRef.current) {
@@ -7426,17 +7434,8 @@ function FleetChatInner({
     return out
   }, [agents, otherUnreadSenderIds])
 
-  const switchConversationalPresentation = useCallback((next: ChatPresentation) => {
-    setChatPresentationOverride({
-      surface,
-      presentation: next,
-      agentId: primaryAgentId,
-      panelKey: String(shape.id),
-    })
-  }, [primaryAgentId, shape.id, surface])
-
   useEffect(() => {
-    if (!isConversational || convDictating) {
+    if (!roomy || convDictating) {
       setConvComposerMultiline(false)
       return
     }
@@ -7463,7 +7462,7 @@ function FleetChatInner({
       ta.removeEventListener('input', syncMultiline)
       ro?.disconnect()
     }
-  }, [isConversational, convDictating, composerHasText, primaryAgentId])
+  }, [roomy, convDictating, composerHasText, primaryAgentId])
 
   useEffect(() => {
     if (!convPendingMint) return
@@ -8749,6 +8748,40 @@ function FleetChatInner({
     if (!isRecording()) toggleRecording()
   }, [activeBullets])
 
+  // Purple lozenges per dragged file (picture glyph for images, document glyph
+  // otherwise), shown while a file is dragged over the field.
+  const dropGhost = (dragLozenges || shapeDropActive) && (
+    <div className="fleet-drop-ghost">
+      {(dragLozenges ?? ['file']).map((kind, i) => (
+        <span key={i} className="fleet-drop-lozenge">
+          {kind === 'image' ? (
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+              <circle cx="5.5" cy="6" r="1.3" fill="currentColor" stroke="none" />
+              <path d="M2 12 L6 8 L9 11 L11 9 L14 12" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          ) : (
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <path d="M4 1.5 H9.5 L13 5 V14 a0.5 0.5 0 0 1 -0.5 0.5 H4 a0.5 0.5 0 0 1 -0.5 -0.5 V2 a0.5 0.5 0 0 1 0.5 -0.5 Z" strokeLinejoin="round" />
+              <path d="M9.5 1.5 V5 H13" strokeLinejoin="round" />
+            </svg>
+          )}
+        </span>
+      ))}
+    </div>
+  )
+  const submitComposer = () => {
+    const target = composerVoiceTargetSnapshotRef.current?.()
+    if (!target) { sendTapLog('submit without composer handle'); return }
+    if (submitWhenVoiceFinal(() => target.submitCurrent())) { sendTapLog('submit waiting on dictation'); return }
+    sendTapLog('submit', { accepted: target.submitCurrent() })
+  }
+  // Roomy's + menu does what Compact's rail does, through the same actions.
+  const composerMenuAction = (action: string, value: string | null = null) => {
+    setConvAddMenuOpen(false)
+    activateComposerRailAction(action, value)
+  }
+
   return (
     <HTMLContainer
       style={{
@@ -8793,10 +8826,11 @@ function FleetChatInner({
           }
         }}
         onContextMenu={allowNativeLinkContextMenu}
-        className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${highlighterActive ? ' fleet-highlight-mode' : ''}${isConversational ? ' fleet-chat-shape--conversational' : ''}`}
+        className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${highlighterActive ? ' fleet-highlight-mode' : ''}${roomy ? ` fleet-chat-shape--roomy${twoPeople ? ' fleet-chat-shape--two-people' : ''}` : ''}`}
         data-chat-presentation={presentation}
         style={{
           ...fleetStyleVars,
+          ...(roomy ? readabilityStyleVars(undefined, ROOMY_TEXT_STEP) : {}),
           width: '100%',
           height: '100%',
           display: 'flex',
@@ -8843,21 +8877,15 @@ function FleetChatInner({
           </button>}
         </FleetPanelButtonGroup>
 
-        {isConversational && (
+        {roomy && (
           <ConversationalHeader
-            surface={surface}
             agentId={primaryAgentId}
             agentOptions={conversationalAgentOptions}
             hasOtherUnread={otherUnreadSenderIds.size > 0}
-            presentation={presentation}
             isCreatingChat={convCreatingChat}
             newChatError={convNewChatError}
-            canMoveProject={!hostedSeatReason && availableMoveProjects.length > 0}
-            hostedReason={hostedSeatReason}
             onSelectAgent={selectConversationalAgent}
             onNewChat={() => handleConversationalNewChat()}
-            onSwitchPresentation={switchConversationalPresentation}
-            onOpenMoveSheet={() => { setConvMoveState({ status: 'idle' }); setConvMoveOpen(true) }}
           />
         )}
 
@@ -8882,7 +8910,7 @@ function FleetChatInner({
           )}
 
           <>
-              {showUnreadRail && !isConversational && (
+              {showUnreadRail && !roomy && (
                 <FleetUnreadAgentRail
                   unreadCounts={unreadRailCounts}
                   displayedUnreadSenderIds={effectiveDisplayedUnreadSenderIds}
@@ -9045,7 +9073,7 @@ function FleetChatInner({
             // Only a press on the text row itself takes the field: the rest of
             // the input area (address row, padding) is not a text field, and on
             // a tablet focusing one opens the keyboard.
-            if ((!isConversational || target.closest('.conv-composer-capsule')) && pressIsOnTextRow(e.clientY, ta.getBoundingClientRect()) && target !== ta && !target.closest('.fleet-chat-send-hint') && document.activeElement !== ta) {
+            if ((!roomy || target.closest('.conv-composer-capsule')) && pressIsOnTextRow(e.clientY, ta.getBoundingClientRect()) && target !== ta && !target.closest('.fleet-chat-send-hint') && document.activeElement !== ta) {
               ta.focus()
             }
           }}
@@ -9133,7 +9161,7 @@ function FleetChatInner({
               e.currentTarget.value = ''
             }}
           />
-          {isConversational ? (
+          {roomy ? (
             <div className={`conv-composer-capsule${convDictating ? ' is-dictating' : ''}`}>
               {convDictating && (
                 <ConversationalDictationBar
@@ -9166,14 +9194,47 @@ function FleetChatInner({
                         type="button"
                         role="menuitem"
                         className="conv-popover-item"
-                        onClick={() => {
-                          setConvAddMenuOpen(false)
-                          imageFileInputRef.current?.click()
-                        }}
+                        onClick={() => composerMenuAction('image')}
                       >
                         <span className="conv-popover-item-title">Add image</span>
                       </button>
-                      <button
+                      {terminalComposerControls.map(control => (
+                        <button
+                          key={control.id}
+                          type="button"
+                          role="menuitem"
+                          className="conv-popover-item"
+                          disabled={!!control.unavailableReason}
+                          title={control.unavailableReason || undefined}
+                          onClick={() => composerMenuAction(`terminal-${control.id}`)}
+                        >
+                          <span className="conv-popover-item-title">{terminalComposerControls.length > 1 ? `${control.label} terminal` : 'Terminal'}</span>
+                        </button>
+                      ))}
+                      {!atBottom && (
+                        <button type="button" role="menuitem" className="conv-popover-item" onClick={() => composerMenuAction('bottom')}>
+                          <span className="conv-popover-item-title">Go to bottom</span>
+                        </button>
+                      )}
+                      {(composerHasText || canUnclearComposer) && (
+                        <button type="button" role="menuitem" className="conv-popover-item" onClick={() => composerMenuAction('clear')}>
+                          <span className="conv-popover-item-title">{canUnclearComposer ? 'Restore cleared text' : 'Clear text'}</span>
+                        </button>
+                      )}
+                      {composerAgentLabel && (
+                        <div className="conv-segmented conv-traffic" role="group" aria-label="Traffic">
+                          {([['dm-chat', 'Chat only'], ['dm-quiet', 'DM'], ['dm', 'DM tools'], ['agent', 'All']] as const).map(([mode, label]) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              className={composerTrafficMode === mode ? 'is-active' : ''}
+                              aria-pressed={composerTrafficMode === mode}
+                              onClick={() => composerMenuAction('traffic', mode)}
+                            >{label}</button>
+                          ))}
+                        </div>
+                      )}
+                      {isConversational && <button
                         type="button"
                         role="menuitem"
                         className="conv-popover-item"
@@ -9186,8 +9247,8 @@ function FleetChatInner({
                         }}
                       >
                         <span className="conv-popover-item-title">Move to project…</span>
-                      </button>
-                      {hostedSeatReason && (
+                      </button>}
+                      {isConversational && hostedSeatReason && (
                         <div className="conv-popover-hint">{hostedSeatReason}</div>
                       )}
                     </div>
@@ -9195,6 +9256,8 @@ function FleetChatInner({
                 </div>
 
                 <div className="conv-composer-field-slot">
+                  {dropGhost}
+                  <InputHighlightUnderlay inputRef={inputRef} />
                   <ChatComposer
                     sendTargets={sendTargets}
                     agentNames={agentNames}
@@ -9205,7 +9268,7 @@ function FleetChatInner({
                     onDragOver={composerDragOver}
                     onPaste={composerPaste}
                     inputRef={inputRef}
-                    placeholder={primaryAgentLabel ? `Message ${primaryAgentLabel}` : 'Message'}
+                    placeholder={`Message ${sendTargets.length > 1 ? sendTargets.map(target => agentNames[target] || target).join(', ') : primaryAgentLabel}`.trim()}
                     isTouchDevice={_isTouchDevice}
                     draftKey={composerDraftKey}
                 draftFollows={composerDraftFollows}
@@ -9216,7 +9279,7 @@ function FleetChatInner({
                       backgroundColor: 'transparent',
                       border: 0,
                       padding: '6px 2px',
-                      fontSize: '16px',
+                      fontSize: composerFontSize(_isPhone),
                       color: 'inherit',
                       outline: 'none',
                       resize: 'none',
@@ -9247,10 +9310,7 @@ function FleetChatInner({
                     disabled={!composerHasText || sendTargets.length === 0}
                     aria-label="Send"
                     title="Send"
-                    onClick={() => {
-                      const target = composerVoiceTargetSnapshotRef.current?.()
-                      target?.submitCurrent()
-                    }}
+                    onClick={submitComposer}
                   >
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="M3.75 8h8.5M8.5 4.25L12.25 8L8.5 11.75" />
@@ -9261,29 +9321,7 @@ function FleetChatInner({
             </div>
           ) : (
           <div className="fleet-composer-line" style={{ position: 'relative' }}>
-            {/* Ghost drop preview — purple lozenges per dragged file (picture
-                glyph for images, document glyph otherwise) shown while a file is
-                dragged over the field. */}
-            {(dragLozenges || shapeDropActive) && (
-              <div className="fleet-drop-ghost">
-                {(dragLozenges ?? ['file']).map((kind, i) => (
-                  <span key={i} className="fleet-drop-lozenge">
-                    {kind === 'image' ? (
-                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-                        <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
-                        <circle cx="5.5" cy="6" r="1.3" fill="currentColor" stroke="none" />
-                        <path d="M2 12 L6 8 L9 11 L11 9 L14 12" strokeLinecap="round" strokeLinejoin="round" />
-                      </svg>
-                    ) : (
-                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-                        <path d="M4 1.5 H9.5 L13 5 V14 a0.5 0.5 0 0 1 -0.5 0.5 H4 a0.5 0.5 0 0 1 -0.5 -0.5 V2 a0.5 0.5 0 0 1 0.5 -0.5 Z" strokeLinejoin="round" />
-                        <path d="M9.5 1.5 V5 H13" strokeLinejoin="round" />
-                      </svg>
-                    )}
-                  </span>
-                ))}
-              </div>
-            )}
+            {dropGhost}
             {/* One row over the field: the rail, bare field to press, the send target. */}
             <div className="fleet-composer-overlay">
             <SendHint
@@ -9291,12 +9329,7 @@ function FleetChatInner({
               inputRef={inputRef}
               recording={composerRecording}
               onToggleMic={toggleComposerVoice}
-              onSubmit={() => {
-                const target = composerVoiceTargetSnapshotRef.current?.()
-                if (!target) { sendTapLog('submit without composer handle'); return }
-                if (submitWhenVoiceFinal(() => target.submitCurrent())) { sendTapLog('submit waiting on dictation'); return }
-                sendTapLog('submit', { accepted: target.submitCurrent() })
-              }}
+              onSubmit={submitComposer}
               onInterruptTier={(tier) => runInterruptTierRef.current(tier, 'rail')}
               onActivateVoice={() => {
                 const ta = inputRef.current as HTMLTextAreaElement | null
