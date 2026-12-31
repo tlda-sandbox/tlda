@@ -198,6 +198,26 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     return shown ? [] : ['the sent message never showed the image']
   })
 
+  await step('a picture opens when you press it, and closes when you press again', async () => {
+    const problems = []
+    const message = people.passage(1)
+    await people.sendImage(message.text, { width: 640, height: 200 })
+    const picture = page.locator('.fleet-chat-log img:visible').last()
+    if (!await until(async () => await reader.position(message.mark) !== null && await picture.evaluate(img => img.complete && img.naturalHeight === 200).catch(() => false), 15_000)) return ['the picture never arrived']
+    await sleep(1000)
+    const opened = page.locator('.chat-lightbox img:visible')
+    const press = async at => { if (touch) await page.touchscreen.tap(at.x, at.y); else await page.mouse.click(at.x, at.y) }
+    const at = await centre(picture)
+    await press(at)
+    if (!await until(async () => await opened.count(), 3000)) problems.push('pressing it did not open it')
+    else {
+      await sleep(1000)
+      if (!await opened.count()) problems.push('it closed by itself')
+      else { await press(at); if (!await until(async () => !await opened.count(), 3000)) problems.push('pressing again did not close it') }
+    }
+    return problems
+  })
+
   if (screen !== 'iphone') await step('a name dropped on a chat filters that chat', async () => {
     // The agents panel is where names are dragged from.
     const before = await chat()

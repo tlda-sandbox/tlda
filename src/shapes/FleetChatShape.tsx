@@ -6363,7 +6363,12 @@ function FleetChatInner({
 	      overlay.addEventListener('pointermove', catchModalEvent)
 	      overlay.addEventListener('pointerup', catchModalEvent)
 	      overlay.addEventListener('wheel', catchModalEvent)
-	      addTap(overlay, () => {
+	      // Closing it on a tap leaves the browser's click for that tap to fall on
+	      // whatever is behind, which can be the picture itself.
+	      overlay.addEventListener('touchend', event => event.preventDefault(), { passive: false })
+	      addTap(overlay, event => {
+	        // The browser's own click for the tap that opened the picture lands here.
+	        if (event.type === 'click' && Date.now() < redispatchedTapUntil) return
 	        dismissManagedSurface(window, activeRequest.kind)
 	        overlay.remove()
 	      })
@@ -6371,7 +6376,7 @@ function FleetChatInner({
     }
     // Touch/stylus: the toggles handled above are text <div>/<span> elements
     // (code-block fold, build-result header, pretty-expand, lifecycle/terminal
-    // cards, plan-mode badge, delegation-message collapse) — a tap synthesizes
+    // cards, plan-mode badge, delegation-message collapse) or pictures — a tap synthesizes
     // no `click`, so the delegated handler is dead on iPad/pen. On a deliberate
     // tap, re-dispatch a real .click() on the nearest such element: that fires
     // the inline onclick (code-block fold) AND this delegated handler, exactly
@@ -6435,7 +6440,7 @@ function FleetChatInner({
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
       if (t.closest('button')) return
       const hit = t.closest(
-        'mark.chat-mark, .code-block-toggle, .build-result-header, .pretty-expand-btn, .lc-message, .lc-terminal-card, .bullet-card-go, .plan-badge-click',
+        'mark.chat-mark, .code-block-toggle, .build-result-header, .pretty-expand-btn, .lc-message, .lc-terminal-card, .bullet-card-go, .plan-badge-click, img:not(a img)',
       ) as HTMLElement | null
       const expandableToolLine = !hit && !t.closest('.fold-collapse-shell, .ref-chip')
         ? t.closest('.tool-line-expandable') as HTMLElement | null
