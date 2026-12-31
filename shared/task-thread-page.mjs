@@ -1,4 +1,6 @@
 // Task-only continuation and text budgeting. The event store remains authoritative.
+import { markLines } from './quoted-message.mjs'
+
 export function normalizeTaskThreadCursor(cursor) {
   if (cursor === undefined) return null
   if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)
@@ -46,15 +48,17 @@ export function formatTaskThreadPage({ task, args, rows, overflow = false, env, 
     const rest = brief.subarray(from).toString('utf8')
     const title = from ? `## Current brief, from byte ${from} of ${brief.length}\n\n` : '## Current brief\n\n'
     const note = handoff ? `${handoff.note}\n\n` : ''
-    const whole = (from && !rest ? '' : `${title}${rest}\n\n`) + note
+    const whole = (from && !rest ? '' : `${title}${markLines(rest)}\n\n`) + note
     // Room left for at least the first event once the brief is shown.
     const eventRoom = 4000
     if (bytes(top + whole + eventsHeading) + eventRoom > budget) {
       const footer = end => `\n\n[Current brief: bytes ${from}–${end} of ${brief.length} shown.] `
         + `Continue with \`thread(${JSON.stringify({ ...options, [offset]: end })})\`; the task's recorded events follow the end of the brief.`
       const room = budget - bytes(top + title + footer(brief.length))
-      const chunk = utf8Prefix(rest, room)
-      return top + title + chunk + footer(from + bytes(chunk))
+      // Offsets count the stored brief; the marks added here only use up room.
+      let chunk = utf8Prefix(rest, room)
+      for (let over; (over = bytes(markLines(chunk)) - room) > 0;) chunk = utf8Prefix(chunk, bytes(chunk) - Math.ceil(over / 3))
+      return top + title + markLines(chunk) + footer(from + bytes(chunk))
     }
     heading += whole
   }

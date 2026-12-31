@@ -5119,7 +5119,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
         const ownerLabel = ownerAgent?.friendly_name || t.delegated_by;
         owner = ` | by:${ownerLabel}`;
       }
-      return `[${t.id}] ${t.agent} | ${status} | ${t.description} | ${age}m ago${owner}${healthNote ? ` | ${healthNote}` : ''}`;
+      return oneLine(`[${t.id}] ${t.agent} | ${status} | ${t.description} | ${age}m ago${owner}${healthNote ? ` | ${healthNote}` : ''}`);
     });
 
     text += lines.join('\n');
@@ -6144,7 +6144,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       const cTo = fmtRecipients(c.recipients, c.toNames, c.toNamesNow);
       const cDir = cTo ? `${cFrom} → ${cTo}` : cFrom;
       const text = (c.text || '').length > 300 ? c.text.slice(0, 300) + '...' : (c.text || '');
-      return `  [${fmtTs(c.timestamp)}] ${cDir}: ${text}`;
+      return `${oneLine(`[${fmtTs(c.timestamp)}] ${cDir}`)}\n${markLines(text)}`;
     };
 
     const parseEventMetadata = (metadata) => {
@@ -6201,7 +6201,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       if (row.latest_activity?.session_id) lines.push(`  session: ${row.latest_activity.session_id}`);
       const summary = (row.latest_activity?.summary || '').trim();
       if (summary) lines.push(`  activity: ${summary.length > 240 ? `${summary.slice(0, 240)}...` : summary}`);
-      return lines.join('\n');
+      return lines.map(line => line.replace(/^( *)([^]*)$/, (_all, indent, rest) => indent + oneLine(rest))).join('\n');
     };
 
     // The ids this query named outright, with `id:`. Those rows render WHOLE.
@@ -6230,7 +6230,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         let text;
         if (contextWindow > 0 && r.timestamp && contextMap[r.timestamp]) {
           const ctx = contextMap[r.timestamp];
-          const matchLine = `  [${fmtTs(r.timestamp)}] ${direction}: ${display.replace(/\n/g, '\n    ')}  ← MATCH`;
+          const matchLine = `${oneLine(`[${fmtTs(r.timestamp)}] ${direction}`)}  ← MATCH\n${markLines(display)}`;
           text = `=== Match ===\n${ctx.before.map(fmtCtxMsg).join('\n')}`;
           if (ctx.before.length > 0) text += '\n';
           text += matchLine;
@@ -6239,8 +6239,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
           const parts = [];
           if (r.timestamp) parts.push(new Date(r.timestamp).toLocaleString(undefined, displayZoneOptions()));
           parts.push(`[fleet] [${r.type}] ${direction}${searchFilters.eventType === 'task' && r.task_id ? ` · task ${r.task_id} — thread(task_id: "${r.task_id}")` : ''}`);
-          parts.push(display);
-          text = parts.join(' | ');
+          text = `${oneLine(parts.join(' | '))}\n${markLines(display)}`;
         }
         // Retrieval stays lazy: history names the evidence (same describe
         // line inbox and thread print) without hydrating it. The reader
@@ -6251,7 +6250,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
             const descs = md.inline_attachments
               .filter(isImageAttachment)
               .map(a => describeImageAttachment(a));
-            if (descs.length) text += `\n${descs.join('\n')}`;
+            if (descs.length) text += `\n${markLines(descs.join('\n'))}`;
           }
         }
         return { timestamp: r.timestamp, text };
@@ -6271,21 +6270,18 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
             : 'NOW';
           const pinned = r.historyUrl || (r.lastVersion?.hash ? `version ${r.lastVersion.hash.slice(0, 7)}` : 'not yet in the version index');
           parts.push(`[document · ${status}] ${where}${r.line ? `:${r.line}` : ''}`);
-          parts.push(snippet);
           parts.push(pinned);
-          return { timestamp: r.timestamp, text: parts.join(' | ') };
+          return { timestamp: r.timestamp, text: `${oneLine(parts.join(' | '))}\n${markLines(snippet)}` };
         }
         parts.push(`[document] ${where}`);
-        parts.push(snippet);
-        return { timestamp: r.timestamp, text: parts.join(' | ') };
+        return { timestamp: r.timestamp, text: `${oneLine(parts.join(' | '))}\n${markLines(snippet)}` };
       } else {
         // session source
         const agentName = tag(r.agentId, r.agentName, r.agentNameNow) || r.agentId || '';
         const parts = [];
         if (r.timestamp) parts.push(new Date(r.timestamp).toLocaleString(undefined, displayZoneOptions()));
         parts.push(`[session] [${r.role}] ${agentName}`);
-        parts.push(snippet);
-        return { timestamp: r.timestamp, text: parts.join(' | ') };
+        return { timestamp: r.timestamp, text: `${oneLine(parts.join(' | '))}\n${markLines(snippet)}` };
       }
     });
 
@@ -7082,7 +7078,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       const viewMark = (m.type === 'chat' || m.type === 'amend')
         ? formatViewingHint(m.metadata?.context)
         : '';
-      const line = `[${ts}${verStr}${refMark}] ${from} → ${to}${viewMark}${amendMark}${taskMark}\n${body}`;
+      const line = `${oneLine(`[${ts}${verStr}${refMark}] ${from} → ${to}${viewMark}${amendMark}${taskMark}`)}\n${markLines(body)}`;
       if (isTaskRead) {
         taskRows.push({ id: m.id, timestamp: m.timestamp, text: line });
         continue;
@@ -7326,7 +7322,8 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         const status = a.pending ? 'pending' : a.status;
         const channel = a.channel_health?.symptom;
         const channelText = channel ? `channel: ${channel === 'no-channel' ? 'no reader' : channel}${a.channel_health.observed_at ? ` (observed ${a.channel_health.observed_at})` : ''}` : '';
-        return { name: a.name, status, seen, inbox: a.inbox_status || '', delivery: a.delivery_channel || '', model: a.model || '', act: [health || act, channelText].filter(Boolean).join('; ') };
+        const row = { name: a.name, status, seen, inbox: a.inbox_status || '', delivery: a.delivery_channel || '', model: a.model || '', act: [health || act, channelText].filter(Boolean).join('; ') };
+        return Object.fromEntries(Object.entries(row).map(([key, value]) => [key, oneLine(value)]));
       };
       const f = rows.map(fmt);
       const w = (k) => Math.max(k.length, ...f.map(r => String(r[k]).length));
@@ -7362,7 +7359,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       });
       const rosterTail = rosterFooter ? `\n\n⚠️ ${rosterFooter}` : '';
       const unknownDetails = rows.filter(row => !row.pending && row.status === 'unknown')
-        .map(row => `${row.name}: unknown — ${row.runtime_status?.evidence?.liveness_reason || row.runtime_status?.reason || 'no runtime evidence received'}. Liveness evidence observed: ${row.runtime_status?.evidence?.liveness_at || 'never received'}; roster checked: ${new Date().toISOString()}.`);
+        .map(row => oneLine(`${row.name}: unknown — ${row.runtime_status?.evidence?.liveness_reason || row.runtime_status?.reason || 'no runtime evidence received'}. Liveness evidence observed: ${row.runtime_status?.evidence?.liveness_at || 'never received'}; roster checked: ${new Date().toISOString()}.`));
       const evidenceText = unknownDetails.length ? `\n\n${unknownDetails.join('\n')}` : '';
       return { content: [{ type: 'text', text: `${header}${scope}${summaryText}\n\n${colHead}\n${lines.join('\n')}${evidenceText}${rosterTail}` }] };
     } catch (e) {
