@@ -1214,7 +1214,7 @@ function useAppPage(page: ReaderPage): PageHost {
       if (!handoutUrl) appMermaidReported(page, diagrams)
     },
     textSelected: (selection: unknown) => recordHtmlTextSelection(selection as Parameters<typeof recordHtmlTextSelection>[0]),
-    attachFrame: (frame: HTMLIFrameElement) => appAttachFrame(page, frame),
+    attachFrame: (frame: HTMLIFrameElement) => handoutUrl ? () => {} : appAttachFrame(page, frame),
   }), [page, handoutUrl])
 
   return useMemo<PageHost>(() => ({

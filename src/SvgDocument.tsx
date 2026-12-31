@@ -97,7 +97,7 @@ import { RibbonEraserTool } from './tools/RibbonEraserTool'
 import { RibbonHighlightTool } from './tools/RibbonHighlightTool'
 import { initSignalConnection, teardownSignalConnection, dispatchSignalDirect, broadcastCamera, broadcastPresenter, onBuildStatusSignal, onCompareSignal, type BuildError, type BuildWarning } from './useYjsSync'
 import { useRuntimeErrorProbe } from './runtimeErrorProbe'
-import { useSync } from '@tldraw/sync'
+import { useSync, type RemoteTLStoreWithStatus } from '@tldraw/sync'
 import { SYNC_BLOCK_WAIT_MS } from './syncBlockState'
 import { appendToken, canPublishRecording, subscribeCanPresent } from './authToken'
 import { DarkModeSync } from './toolbar/ToolbarComponents'
@@ -296,8 +296,9 @@ const BOOK_DOCUMENT_SHAPE_TYPES = new Set(['html-page', 'svg-page', 'svg-figure'
 const SHAPE_SYNC_SERVER = SYNC_SERVER
 
 // Initialize signal connection when the document mounts (signals go via HTTP POST + @tldraw/sync custom messages)
-function useSignalInit(projectName: string) {
+function useSignalInit(projectName: string | null) {
   useEffect(() => {
+    if (!projectName) return
     initSignalConnection(projectName, SYNC_SERVER)
     return () => teardownSignalConnection()
   }, [projectName])
@@ -313,6 +314,7 @@ export interface SvgDocumentEditorProps {
   initialCamera?: { x: number; y: number; z: number; page?: string; sourcePath?: string; hasPosition?: boolean }
   /** Hide this room's annotations, leaving the document. The book's layer, switched off. */
   annotationsHidden?: boolean
+  handoutPreview?: boolean
   onEditorMount?: (editor: Editor | null) => void
   /**
    * This editor is going, named rather than implied.
@@ -548,9 +550,45 @@ function EmergencyDumpRescue({ editor, documentName }: { editor: Editor; documen
   )
 }
 
-export function SvgDocumentEditor({ document, roomId, initialCamera, controls, appDocumentRoute, annotationsHidden = false, onEditorMount, onEditorRelease }: SvgDocumentEditorProps) {
+type DocumentStoreOptions = {
+  shapeUtils: ReturnType<typeof createDocumentShapeUtils>
+  bindingUtils: typeof defaultBindingUtils
+}
+
+export function SvgDocumentEditor(props: SvgDocumentEditorProps) {
+  const shapeUtils = useMemo(() => {
+    const utils = createDocumentShapeUtils()
+    ;(window as any).__tldraw_shape_utils__ = utils
+    return utils
+  }, [])
+  return props.handoutPreview
+    ? <SvgDocumentCanvas {...props} shapeUtils={shapeUtils} bindingUtils={defaultBindingUtils} storeWithStatus={null} />
+    : <SyncedSvgDocument {...props} shapeUtils={shapeUtils} bindingUtils={defaultBindingUtils} />
+}
+
+function SyncedSvgDocument({ shapeUtils, bindingUtils, ...props }: SvgDocumentEditorProps & DocumentStoreOptions) {
+  const { roomId } = props
+  const syncUri = useMemo(() => () => appendToken(`${SHAPE_SYNC_SERVER}/sync/${roomId}`), [roomId])
+  const onCustomMessage = useCallback((data: any) => {
+    if (data?.key) dispatchSignalDirect(data.key, data)
+  }, [])
+  // Observe the usual room socket's open and close events.
+  const syncConnect = useMemo(() => observedSyncConnect(syncUri, { room: roomId }), [syncUri, roomId])
+  const storeWithStatus = useSync({
+    connect: syncConnect,
+    shapeUtils,
+    bindingUtils,
+    assets: INLINE_ASSETS,
+    onCustomMessageReceived: onCustomMessage,
+  })
+  return <SvgDocumentCanvas {...props} shapeUtils={shapeUtils} bindingUtils={bindingUtils} storeWithStatus={storeWithStatus} />
+}
+
+function SvgDocumentCanvas({ document, roomId, initialCamera, controls, appDocumentRoute, annotationsHidden = false,
+  handoutPreview = false, onEditorMount, onEditorRelease, shapeUtils, bindingUtils, storeWithStatus,
+}: SvgDocumentEditorProps & DocumentStoreOptions & { storeWithStatus: RemoteTLStoreWithStatus | null }) {
   // Initialize signal connection (signals via HTTP POST + @tldraw/sync custom messages)
-  useSignalInit(document.name)
+  useSignalInit(handoutPreview ? null : document.name)
 
   const editorRef = useRef<Editor | null>(null)
   const restoredEditorRef = useRef<Editor | null>(null)
@@ -1030,41 +1068,15 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     return undefined
   }, [annotationsHidden])
 
-  const shapeUtils = useMemo(() => {
-    const all = createDocumentShapeUtils();
-    (window as any).__tldraw_shape_utils__ = all
-    return all
-  }, [])
-  const bindingUtils = useMemo(() => [...defaultBindingUtils], [])
   const isPhone = isPhoneViewport()
   const tools = useMemo(() => DOCUMENT_TOOLS, [])
-
-  // --- @tldraw/sync: shape CRDT sync ---
-  const syncUri = useMemo(
-    () => () => appendToken(`${SHAPE_SYNC_SERVER}/sync/${roomId}`),
-    [roomId]
-  )
-  const onCustomMessage = useCallback((data: any) => {
-    // Signals from server's broadcastSignal (e.g., POST /signal endpoint)
-    if (data?.key) dispatchSignalDirect(data.key, data)
-  }, [])
-  // `connect` builds exactly the adapter and URL useSync builds for `uri`
-  // (see canvasSyncSocket.mjs), with socket open/close observation added.
-  const syncConnect = useMemo(() => observedSyncConnect(syncUri, { room: roomId }), [syncUri, roomId])
-  const storeWithStatus = useSync({
-    connect: syncConnect,
-    shapeUtils,
-    bindingUtils,
-    assets: INLINE_ASSETS,
-    onCustomMessageReceived: onCustomMessage,
-  })
   // useSync returns a NEW object on every status change, and the live-perf probe is
   // installed once from onMount — so a closure over `storeWithStatus` freezes at the
   // mount-time value and the sampler reports "online" forever. Read through a ref
   // that every render refreshes instead.
   const syncStatusRef = useRef(storeWithStatus)
   syncStatusRef.current = storeWithStatus
-  const showOfflineBadge = useSyncOfflineBadge(storeWithStatus)
+  const showOfflineBadge = useSyncOfflineBadge(storeWithStatus ?? { status: 'not-synced' })
 
   // A copy whose pages are files can show its book without the sync server: the
   // pages come from the file host, and the room carries only what people drew on
@@ -1073,15 +1085,15 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   // given up it stays local; reloading is what retries the room.
   const [syncGaveUp, setSyncGaveUp] = useState(false)
   useEffect(() => {
-    if (PAGES_FROM !== 'files' || syncGaveUp || storeWithStatus.status === 'synced-remote') return
+    if (handoutPreview || PAGES_FROM !== 'files' || syncGaveUp || storeWithStatus?.status === 'synced-remote') return
     const timer = window.setTimeout(() => setSyncGaveUp(true), SYNC_BLOCK_WAIT_MS)
     return () => window.clearTimeout(timer)
-  }, [storeWithStatus.status, syncGaveUp])
+  }, [handoutPreview, storeWithStatus?.status, syncGaveUp])
   const localStore = useMemo(
-    () => (PAGES_FROM === 'files' ? createTLStore({ shapeUtils, bindingUtils, assets: INLINE_ASSETS }) : null),
-    [shapeUtils, bindingUtils],
+    () => (handoutPreview || PAGES_FROM === 'files' ? createTLStore({ shapeUtils, bindingUtils, assets: INLINE_ASSETS }) : null),
+    [handoutPreview, shapeUtils, bindingUtils],
   )
-  const readLocally = localStore !== null && (syncGaveUp || storeWithStatus.status === 'error')
+  const readLocally = localStore !== null && (handoutPreview || syncGaveUp || storeWithStatus?.status === 'error')
 
   // Reconcile page shapes once the room snapshot has landed. The mount-time
   // sweep in setupSvgEditor runs against a pre-hydration store, so shapes the
@@ -1092,7 +1104,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   // Once per document; a room that never syncs has no remote shapes to sweep.
   const reconciledAfterSyncRef = useRef<string | null>(null)
   useEffect(() => {
-    if (storeWithStatus.status !== 'synced-remote') return
+    if (storeWithStatus?.status !== 'synced-remote') return
     const editor = editorRef.current
     if (!editor || !document) return
     const key = `${roomId}:${document.name}`
@@ -1100,7 +1112,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     reconciledAfterSyncRef.current = key
     syncDocumentShapes(editor, document)
     reconcileFigureReportsAfterHydration(document.pages.map((page) => page.shapeId))
-  }, [storeWithStatus.status, roomId, document])
+  }, [storeWithStatus?.status, roomId, document])
 
   // Override toolbar to replace note with math-note
   const overrides = useMemo(() => ({
@@ -1199,7 +1211,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   // So the one screen that means sync has failed permanently is the one screen the
   // hatch was missing from, while the unsynced shapes are still in the store in memory
   // and "Clear broken shapes" is on offer. Second call site, same function.
-  if (storeWithStatus.status === 'error' && !readLocally) {
+  if (storeWithStatus?.status === 'error' && !readLocally) {
     const err = storeWithStatus.error
     const errMsg = err?.message || String(err) || 'Unknown sync error'
     const isValidation = errMsg.includes('Validation') || errMsg.includes('validation') || errMsg.includes('INVALID_RECORD')
@@ -1416,7 +1428,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
          * and no longer does. */}
         <FollowingBadge />
         <PlaybackPill state={playbackState} />
-        {editorRef.current && (
+        {!handoutPreview && editorRef.current && (
           <LiveRoomController
             projectName={document.name}
             editor={editorRef.current}
@@ -1467,12 +1479,12 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     <CanvasControlsContext.Provider value={controls.canvas}>
     <SlideNavContext.Provider value={slideNavContent}>
     <SyncBlockedOverlay
-      key={storeWithStatus.status === 'synced-remote' ? 'synced' : 'unsynced'}
-      status={readLocally ? 'synced-remote' : storeWithStatus.status}
+      key={storeWithStatus?.status === 'synced-remote' ? 'synced' : 'unsynced'}
+      status={readLocally ? 'synced-remote' : storeWithStatus?.status ?? 'loading'}
     />
     <Tldraw
         key={readLocally ? 'local' : 'room'}
-        store={readLocally ? localStore : storeWithStatus}
+        store={readLocally ? localStore : storeWithStatus ?? undefined}
         licenseKey={LICENSE_KEY}
         shapeUtils={shapeUtils}
         tools={tools}
@@ -1532,8 +1544,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             getSyncStatus: () => {
               const current = syncStatusRef.current
               return {
-                status: current.status,
-                connectionStatus: 'connectionStatus' in current ? current.connectionStatus : null,
+                status: current?.status ?? 'not-synced',
+                connectionStatus: current && 'connectionStatus' in current ? current.connectionStatus : null,
               }
             },
           })
@@ -1687,6 +1699,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           })
 
           const editorSetup = setupSvgEditor(editor, document)
+          if (handoutPreview) editor.updateInstanceState({ isReadonly: true })
           shapeIdSetRef.current = editorSetup.shapeIdSet
           shapeIdsArrayRef.current = editorSetup.shapeIds
           updateCameraBoundsRef.current = editorSetup.updateBounds
@@ -1756,7 +1769,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           initSnapshots(document.name)
 
           // --- Session persistence ---
-          const sessionKey = `tldraw-session:${roomId}`
+          const readingRoom = handoutPreview ? `${roomId}:handout-preview` : roomId
+          const sessionKey = `tldraw-session:${readingRoom}`
 
           function saveSession() {
             try {
@@ -1771,7 +1785,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
                 panelsLocal: panelsLocalRef.current,
               }))
               recoverySnapshotStore.saveReadingPosition({
-                roomId,
+                roomId: readingRoom,
                 camera: { x: cam.x, y: cam.y, z: cam.z },
                 pageId,
                 tool,
@@ -1786,7 +1800,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
               if (raw) {
                 return JSON.parse(raw) as { camera?: { x: number; y: number; z: number }; pageId?: string; tool?: string; proofMode?: boolean; panelsLocal?: boolean }
               }
-              const fallback = recoverySnapshotStore.getReadingPosition(roomId)
+              const fallback = recoverySnapshotStore.getReadingPosition(readingRoom)
               if (fallback?.camera) {
                 return {
                   camera: fallback.camera,
@@ -1827,7 +1841,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
               // A fresh explicit link owns its landing. Reloading that same
               // history entry after reading onward should keep the newer position.
               const navigation = window.performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-              const resumeEntry = !isPresentation && session?.camera && window.history.state?.tldaReaderRoom === roomId
+              const resumeEntry = !isPresentation && session?.camera && window.history.state?.tldaReaderRoom === readingRoom
                 && (navigation?.type === 'reload' || navigation?.type === 'back_forward')
               if (initialCamera && !resumeEntry) {
                 // URL camera params override session restore
@@ -1905,7 +1919,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
                   .finally(() => endFirstLanding(editor))
               }
               if (initialCamera && !isPresentation) {
-                try { window.history.replaceState({ ...window.history.state, tldaReaderRoom: roomId }, '') } catch { /* restricted history */ }
+                try { window.history.replaceState({ ...window.history.state, tldaReaderRoom: readingRoom }, '') } catch { /* restricted history */ }
               }
               // Reader pages may start at the HTML loader's provisional height.
               // Reconcile after restoring a deep camera so the existing extent
