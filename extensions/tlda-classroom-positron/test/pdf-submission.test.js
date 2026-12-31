@@ -69,7 +69,7 @@ test('Zip for submission stops on a missing PDF image and offers the anyway over
   const runs = {}
   vscode.commands.registerCommand = (name, run) => { runs[name] = run; return { dispose() {} } }
   const stored = new Map()
-  const context = { subscriptions: [], globalState: { get: key => stored.get(key), update: async (key, value) => { stored.set(key, value) } } }
+  const context = { subscriptions: [], globalStorageUri: { fsPath: '/nonexistent' }, globalState: { get: key => stored.get(key), update: async (key, value) => { stored.set(key, value) } } }
   const { loaded: [extension], restore } = withVscode(vscode, ['extension'])
   try {
     extension.activate(context)

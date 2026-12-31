@@ -3,8 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Tldraw, AssetRecordType, createShapeId, type Editor, type TLShape, type TLShapePartial } from 'tldraw'
 import { useSync } from '@tldraw/sync'
 import { unzipSync, strFromU8 } from 'fflate'
-import { parse as parseYaml } from 'yaml'
-import { DATABASE_HTTP, STORE_HTTP, STORE_WS, LICENSE_KEY, ACTIVE_CONFIG } from '../activeConfig'
+import { STORE_HTTP, STORE_WS, LICENSE_KEY, ACTIVE_CONFIG } from '../activeConfig'
 import { INLINE_ASSETS } from '../inlineAssets'
 import { appendToken } from '../authToken'
 import { classroomApi, classroomDraftHref, fetchRoomCapabilities, type Assignment, type ClassroomIdentity, type CourseStatus, type RoomCapability, type Submission } from './api'
@@ -342,30 +341,20 @@ export function ClassroomApp() {
     setBusy(true); setError('')
     try {
       if (!await saveSticky()) return
-      let destination = assignmentId
-      const sourceFiles = unzipSync(new Uint8Array(await file.arrayBuffer()), { filter: entry => !entry.name.startsWith('__MACOSX/') && /\.qmd$/i.test(entry.name) })
-      // A handout folder carries more than its homework document (the shared
-      // code and style it includes are .qmd too), so the homework is the
-      // document whose front matter names one; the rest name nothing.
-      const named = Object.values(sourceFiles).flatMap(bytes => {
-        const header = strFromU8(bytes).match(/^---\s*\r?\n([\s\S]*?)\r?\n---/)
-        let metadata: Record<string, unknown> | null = null
-        try { metadata = header ? parseYaml(header[1]) : null } catch { metadata = null }
-        return metadata?.['tlda-classroom-assignment'] ? [metadata] : []
-      })
-      if (named.length > 1) throw new Error('The built hand-in has more than one document naming a homework. Nothing was uploaded.')
-      if (named.length === 1) {
-        const metadata = named[0]
-        if (typeof metadata['tlda-classroom-assignment'] !== 'string') throw new Error('The built hand-in does not name one homework identifier.')
-        if (metadata['tlda-classroom-server'] && new URL(String(metadata['tlda-classroom-server'])).origin !== new URL(DATABASE_HTTP).origin)
-          throw new Error('This built hand-in names a different Classroom server. Nothing was uploaded.')
-        destination = metadata['tlda-classroom-assignment']
-      }
-      if (!destination) throw new Error('The built hand-in does not name its homework. Choose the homework before uploading.')
+      // The homework its document names, or the one chosen here, or none: the
+      // server takes it whatever this finds, and an instructor sorts out the rest.
+      let destination = ''
+      try {
+        const sources = unzipSync(new Uint8Array(await file.arrayBuffer()), { filter: entry => !entry.name.startsWith('__MACOSX/') && /\.qmd$/i.test(entry.name) })
+        const named = Object.values(sources).flatMap(bytes => strFromU8(bytes).slice(0, 8000).match(/^[\s\uFEFF]*tlda-classroom-assignment[ \t]*:[ \t]*["']?([^"'\r\n]+?)["']?[ \t]*$/m)?.[1] ?? [])
+        if (new Set(named).size === 1) destination = named[0]
+      } catch { /* not a ZIP that opens here */ }
+      destination ||= assignmentId || 'unnamed'
       const next = identity?.role === 'instructor'
         ? await classroomApi.uploadForStudent(destination, studentId, file)
         : await classroomApi.uploadMine(destination, file)
-      setAssignmentId(destination); setSubmission(next); setPage(receivedPage(next)); reload()
+      if (next.contentRef) { setAssignmentId(destination); setSubmission(next); setPage(receivedPage(next)) }
+      reload()
     } catch (failure) { setError((failure as Error).message) }
     finally { setBusy(false) }
   }
@@ -389,7 +378,7 @@ export function ClassroomApp() {
       </select></label>}
       {identity && homeworkInView && <label>Hand-in <input aria-label="Built hand-in ZIP" type="file" accept=".zip" disabled={busy || (identity.role === 'instructor' && !studentId)} onChange={event => { const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = '' }} /></label>}
       {identity && assignment && <a href={classroomDraftHref(assignment.id)}>{identity.role === 'instructor' ? 'Preview homework notebook' : 'Open homework notebook'}</a>}
-      {submission && <button type="button" onClick={() => setPage(receivedPage(submission))}>{identity?.role === 'instructor' ? 'Open handed-in work' : 'Open your handed-in work'}</button>}
+      {submission?.contentRef && <button type="button" onClick={() => setPage(receivedPage(submission))}>{identity?.role === 'instructor' ? 'Open handed-in work' : 'Open your handed-in work'}</button>}
       {submission?.handIns?.filter(handIn => handIn.archiveFile !== submission.archiveFile && handIn.pagePath).map(handIn =>
         <button key={handIn.archiveFile} type="button" onClick={() => setPage(receivedPage({ ...submission, pagePath: handIn.pagePath }))}>Earlier hand-in, {new Date(handIn.submittedAt).toLocaleString()}</button>)}
       {assignment?.solutionsDocKey && <button type="button" onClick={() => void openSolutions(assignment).catch(failure => setError(failure.message))}>{identity?.role === 'instructor' ? 'Open solution page' : 'Open your returned homework'}</button>}
@@ -411,8 +400,9 @@ export function ClassroomApp() {
     {!page && status && <section className="classroom-gradebook">{courseBookHref && <p className="classroom-gradebook-nav"><a href={courseBookHref} onClick={onCourseBookClick}>Open course book</a></p>}<table><thead><tr><th>Student</th>{status.assignments.map(row => <th key={row.id}>{row.title}{identity?.role === 'instructor' && <>{' '}<a className="classroom-gradebook-notebook" href={classroomDraftHref(row.id)}>Notebook</a></>}</th>)}</tr></thead>
       <tbody>{status.rows.map(row => <tr key={row.id}><th>{row.displayName}{row.onClassList === false && <small> Not on the class list</small>}</th>{status.assignments.map(assignment => {
         const cell = row.assignments.find(cell => cell.assignmentId === assignment.id)
-        return <td key={assignment.id}><button type="button" disabled={!cell?.contentRef} onClick={() => { setStudentId(row.id); setAssignmentId(assignment.id); reload() }}>{cell?.state === 'not-submitted' || !cell ? 'Not handed in' : cell.state}</button>{cell?.submittedAt && <small> {new Date(cell.submittedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}{cell.late && <strong> Late</strong>}{cell.buildFailed && ' Didn’t build'}</small>}{identity?.role === 'student' && <>{' '}<a href={classroomDraftHref(assignment.id)}>Notebook</a></>}</td>
+        return <td key={assignment.id}><button type="button" disabled={!cell?.contentRef} onClick={() => { setStudentId(row.id); setAssignmentId(assignment.id); reload() }}>{cell?.state === 'not-submitted' || !cell ? 'Not handed in' : cell.state}</button>{cell?.submittedAt && <small> {new Date(cell.submittedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}{cell.late && <strong> Late</strong>}{cell.pressedAt && ` Pressed Submit ${new Date(cell.pressedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}, by their computer’s clock.`}{cell.buildFailed && ' Didn’t build'}</small>}{identity?.role === 'student' && <>{' '}<a href={classroomDraftHref(assignment.id)}>Notebook</a></>}</td>
       })}{identity?.role === 'instructor' && <td><SignInLink courseId={courseId} studentId={row.id} name={row.displayName} /></td>}</tr>)}</tbody></table>
+      {identity?.role === 'student' && status.needsSorting?.map(row => <p key={row.archiveFile}>Handed in {new Date(row.submittedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. Your instructor will put it with the right homework. You don’t need to do anything.</p>)}
       {identity?.role === 'instructor' && <ClassroomRoster courseId={courseId} status={status} onChange={reload} />}</section>}
     {page && <ClassroomDocument key={`${page.documentKey}/${page.file}`} page={page} beside={handedInBeside(page, identity?.role, assignment, submission)} identity={identity} assignment={assignment}
       submission={submission} status={status} onStudent={setStudentId} onPage={navigatePage}

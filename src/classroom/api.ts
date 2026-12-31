@@ -9,13 +9,15 @@ export interface Assignment {
   /** When the solution opens to the class; null when the homework has no due date. */
   solutionsOpenAt?: string | null
  id: string; courseId: string; title: string; dueAt: string | null; solutionsDocKey?: string; solutionsVersion?: string; templateDocKey?: string; templateVersion?: string; sourceDocKey?: string; handoutDocKey?: string; bookPageFile?: string; submission?: Submission | null }
-export interface StatusCell { assignmentId: string; state: 'not-submitted' | GradingStatus; studentId?: string; contentRef?: string; submittedAt?: string; gradingStatus?: GradingStatus; buildStatus?: string; buildAt?: string | null; pagePath?: string | null; received?: boolean; buildFailed?: boolean; late?: boolean }
+export interface StatusCell { assignmentId: string; state: 'not-submitted' | GradingStatus; studentId?: string; contentRef?: string; submittedAt?: string; gradingStatus?: GradingStatus; buildStatus?: string; buildAt?: string | null; pagePath?: string | null; received?: boolean; buildFailed?: boolean; late?: boolean; pressedAt?: string | null }
+/** Work that was taken although something about it was odd, until an instructor says where it belongs. */
+export interface WaitingHandIn { archiveFile: string; assignmentId: string; studentId: string; displayName: string; universityLogin?: string; submittedAt: string; pressedAt?: string | null; problem: string; likelyStudentId: string | null }
 export type StudentLayerScope = 'student' | 'common'
 export interface StatusRow { id: string; displayName: string; universityLogin?: string; layerScope: StudentLayerScope; assignments: StatusCell[]; onClassList?: boolean }
 // One shape for both sides of the asymmetry: an instructor's `rows` are the
 // whole class, a student's are their own single row. The server narrows it —
 // the page does not filter, and there is nothing here it could filter with.
-export interface CourseStatus { course: { id: string; title: string }; assignments: Assignment[]; rows: StatusRow[]; counts: Record<string, number>; notJoined?: { name: string; email: string }[]; viewer?: { role: 'instructor' | 'student' } }
+export interface CourseStatus { course: { id: string; title: string }; assignments: Assignment[]; rows: StatusRow[]; counts: Record<string, number>; notJoined?: { name: string; email: string }[]; needsSorting?: WaitingHandIn[]; viewer?: { role: 'instructor' | 'student' } }
 export interface FeedbackMark { id: string; title: string; text: string; attached: boolean; visibility: 'instructor-draft' | 'returned' }
 export interface ProblemAnswer { studentId: string; displayName: string; layerScope: StudentLayerScope; contentRef: string; gradingStatus: GradingStatus; anchor: string | null; pagePath: string | null }
 export interface ProblemsView { assignment: Assignment; problems: { problemId: string; answers: ProblemAnswer[] }[] }
@@ -184,6 +186,9 @@ export const classroomApi = {
   // instructor's URL does not carry one and without it the app opens the picker.
   createRepairLink: (courseId: string, studentId: string, project?: string, assignmentId?: string) => request<RepairLink>(`/courses/${encodeURIComponent(courseId)}/students/${encodeURIComponent(studentId)}/repair-link`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project, assignmentId }),
+  }),
+  placeHandIn: (courseId: string, archiveFile: string, where: { assignmentId: string; studentId: string }) => request<Submission>(`/courses/${encodeURIComponent(courseId)}/hand-ins/${archiveFile}/place`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(where),
   }),
   classList: (courseId: string) => request<{ people: { name: string; email: string }[] }>(`/courses/${encodeURIComponent(courseId)}/class-list`),
   saveClassList: (courseId: string, text: string) => request<{ people: { name: string; email: string }[]; unread: string[] }>(`/courses/${encodeURIComponent(courseId)}/class-list`, {

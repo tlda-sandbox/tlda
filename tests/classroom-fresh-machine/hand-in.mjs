@@ -84,5 +84,8 @@ await page.screenshot({ path: path.join(evidence, `${name}-end.png`) })
 const mine = await fetch(`${API}/assignments/${assignment}/mine`, { headers: { 'x-tlda-student-token': enrollmentToken } })
 console.log(mine.ok ? `HANDED IN at ${(await mine.json()).submittedAt}` : 'NOT HANDED IN')
 await browser.close().catch(() => {})
-if (!app.endsWith('.app')) child.kill()
+// `open` started it on a Mac, so it is not ours to kill by its process, and left
+// running it would take the next homework into the window already open.
+if (app.endsWith('.app')) { spawn('pkill', ['-f', app]); await sleep(4000) }
+else child.kill()
 process.exit(mine.ok ? 0 : 1)

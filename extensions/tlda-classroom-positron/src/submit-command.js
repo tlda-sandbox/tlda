@@ -1,0 +1,98 @@
+'use strict'
+const vscode = require('vscode')
+const { ClassroomUploadError, whoIsSignedIn } = require('./classroom-upload')
+const { explainFailure } = require('./build-homework')
+const { connect, forgetSignIn, savedSignIn } = require('./connect')
+const { handIn, askWhetherHandedIn } = require('./hand-in')
+const { inRightClass } = require('./right-class')
+
+const clock = time => new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+const sending = new Set()
+
+/**
+ * Send work that has been kept, and say for certain what became of it. It is
+ * forgotten once the class server has it, or when the student decides against
+ * it; until then it stays, and goes in when it can.
+ */
+async function sendKept(work, waiting) {
+  const { server, assignmentId } = work
+  const name = `${server} ${assignmentId}`
+  if (sending.has(name)) return
+  sending.add(name)
+  try {
+    for (;;) {
+      const classroomToken = await connect({ server, assignmentId })
+      if (!classroomToken) {
+        const choice = await vscode.window.showWarningMessage('Not handed in yet.', {
+          modal: true,
+          detail: `It’ll go in when you connect to your class. Until then your work is safe in ${work.file}.`,
+        }, 'Connect')
+        if (choice === 'Connect') continue
+        return
+      }
+      const homework = { server, assignmentId, classroomToken }
+      if (assignmentId !== 'unnamed' && !await inRightClass({ ...homework, anyway: 'Submit anyway' })) return waiting.forget(work)
+      let result
+      try {
+        result = await vscode.window.withProgress(
+          { location: vscode.ProgressLocation.Notification, title: 'Handing in your homework…' },
+          progress => handIn({ ...homework, archiveBytes: work.archiveBytes, pagePath: work.pagePath, pressedAt: work.pressedAt,
+            onDoubt: () => progress.report({ message: 'No answer yet. Asking the class server whether it arrived.' }) }),
+        )
+      } catch (error) {
+        if (!(error instanceof ClassroomUploadError) || error.status !== 401) throw error
+        // The sign-in this editor held has ended: ask for a new one, and go on.
+        await forgetSignIn(server)
+        continue
+      }
+      while (result.state === 'unknown') {
+        const again = await vscode.window.showWarningMessage('It isn’t certain yet whether your homework was handed in.', {
+          modal: true,
+          detail: `The class server stopped answering. Your work is safe in ${work.file}. Check again in a minute, or submit again later: handing in twice does no harm.`,
+        }, 'Check again')
+        if (again !== 'Check again') return
+        const held = await askWhetherHandedIn({ ...homework, sha256: result.sha256 })
+        if (held) result = { state: 'handed-in', submittedAt: held.submittedAt }
+        else if (held === false) result = { ...result, state: 'not-handed-in' }
+      }
+      if (result.state === 'not-handed-in') {
+        await vscode.window.showErrorMessage('Not handed in.', {
+          modal: true,
+          detail: result.problem
+            ? `The class server had a problem: ${result.problem} Your work is safe in ${work.file}. Submit again in a few minutes.`
+            : `The class server couldn’t be reached. Your work is safe in ${work.file}. Check your internet connection, then submit again.`,
+        })
+        return
+      }
+      waiting.forget(work)
+      const as = result.name ? `, as ${result.name}` : ''
+      const left = work.notSent?.length ? ` Not sent, because your homework doesn’t show ${work.notSent.length === 1 ? 'it' : 'them'}: ${work.notSent.join(', ')}.` : ''
+      void vscode.window.showInformationMessage(`Handed in ${assignmentId === 'unnamed' ? 'your homework' : assignmentId} at ${new Date(result.submittedAt).toLocaleString()}${as}.${left}`)
+      return
+    }
+  } catch (error) {
+    await vscode.window.showErrorMessage(`Not handed in. ${error instanceof ClassroomUploadError ? error.message : explainFailure(error)}`)
+  } finally { sending.delete(name) }
+}
+
+/**
+ * Work submitted before this editor was connected, or when the class server was
+ * out of reach. It is offered and never just sent: on a shared computer the
+ * person signed in now may not be the one who pressed Submit.
+ */
+async function offerWaiting(waiting) {
+  for (const work of waiting.all()) {
+    const classroomToken = await savedSignIn(work.server)
+    if (!classroomToken || sending.has(`${work.server} ${work.assignmentId}`)) continue
+    const who = await whoIsSignedIn({ server: work.server, classroomToken })
+    if (!who) continue
+    const choice = await vscode.window.showWarningMessage(`Hand in the homework you submitted on ${clock(work.pressedAt)}, as ${who}?`, {
+      modal: true,
+      detail: `It isn’t in yet: ${work.file}.${work.changed ? ` You’ve changed that file since. This hands in what you had on ${clock(work.pressedAt)}.` : ''}`,
+    }, 'Hand it in', 'Forget it')
+    if (choice === 'Hand it in') await sendKept(work, waiting)
+    else if (choice === 'Forget it') waiting.forget(work)
+  }
+}
+
+module.exports = { sendKept, offerWaiting }

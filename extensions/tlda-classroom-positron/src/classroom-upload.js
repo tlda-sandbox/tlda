@@ -58,6 +58,25 @@ function classroomSubmissionMetadata(source) {
   return { server: server.origin, assignmentId }
 }
 
+/**
+ * What a homework says about itself, as far as it can be read: a broken header
+ * gives null for what it lost, never an error. A handout's two lines are looked
+ * for anywhere near the top, for a header whose fences were damaged.
+ */
+function homeworkHeader(source) {
+  const top = String(source).split(/\r?\n/).slice(0, 80).join('\n')
+  const named = key => {
+    const line = top.match(new RegExp(`^[\\s\\uFEFF]*${key}[ \\t]*:[ \\t]*(.+?)[ \\t]*$`, 'm'))?.[1]
+    return line ? unquoteYamlScalar(line).trim() || null : null
+  }
+  let server = null
+  try {
+    const url = new URL(named('tlda-classroom-server'))
+    if (['http:', 'https:'].includes(url.protocol)) server = url.origin
+  } catch { /* none, or one that is not an address */ }
+  return { server, assignmentId: named('tlda-classroom-assignment') }
+}
+
 class ClassroomUploadError extends Error {
   constructor(message, status, otherClass = null) {
     super(message)
@@ -73,21 +92,23 @@ function otherClassFrom(status, result) {
 }
 
 /**
- * Whether this homework belongs to another class than the one Positron is
- * signed in to: `{ homeworkCourse, signedInCourse, registerUrl }`, or null when
- * it does not, or when the server did not say. Sends nothing of the homework.
+ * What stands between this homework and this sign-in: that it belongs to
+ * another class (`{ homeworkCourse, signedInCourse, registerUrl }`), that the
+ * class has no homework by its name (`{ noSuchHomework: true }`), or null for
+ * nothing, or when the server did not say. Sends nothing of the homework.
  */
 async function homeworkInOtherClass({ server, assignmentId, classroomToken, fetchImpl = request }) {
   const endpoint = new URL(`/api/classroom/assignments/${encodeURIComponent(assignmentId)}`, server)
   try {
     const response = await fetchImpl(endpoint, { headers: { 'x-tlda-student-token': classroomToken }, silence: 10_000 })
+    if (response.status === 404) return { noSuchHomework: true }
     return otherClassFrom(response.status, await response.json())
   } catch {
     return null // The hand-in itself asks again, and says what went wrong.
   }
 }
 
-async function submitSubmissionArchive({ server, assignmentId, classroomToken, archiveBytes, pagePath, silence, fetchImpl = request }) {
+async function submitSubmissionArchive({ server, assignmentId, classroomToken, archiveBytes, pagePath, pressedAt, silence, fetchImpl = request }) {
   const endpoint = new URL(`/api/classroom/assignments/${encodeURIComponent(assignmentId)}/mine/upload`, server)
   if (pagePath) endpoint.searchParams.set('pagePath', pagePath)
   const response = await fetchImpl(endpoint, {
@@ -95,6 +116,7 @@ async function submitSubmissionArchive({ server, assignmentId, classroomToken, a
     headers: {
       'content-type': 'application/zip',
       'x-tlda-student-token': classroomToken,
+      ...(pressedAt ? { 'x-tlda-pressed-at': pressedAt } : {}),
     },
     body: archiveBytes,
     ...(silence ? { silence } : {}),
@@ -109,19 +131,28 @@ async function submitSubmissionArchive({ server, assignmentId, classroomToken, a
     const problems = Array.isArray(result?.problems) ? ` ${result.problems.join(' ')}` : ''
     throw new ClassroomUploadError(`${result?.error || `The server refused the submission (${response.status}).`}${problems}`, response.status, otherClassFrom(response.status, result))
   }
-  if (!result || typeof result.submittedAt !== 'string' || !result.contentRef) {
+  if (!result || typeof result.submittedAt !== 'string') {
     throw new ClassroomUploadError('The server returned no durable submission receipt. No successful hand-in was confirmed.', response.status)
   }
   return result
 }
 
+/** The name this sign-in belongs to, or null when the server doesn't say. */
+async function whoIsSignedIn({ server, classroomToken, fetchImpl = request }) {
+  try {
+    const response = await fetchImpl(new URL('/api/classroom/me', server), { headers: { 'x-tlda-student-token': classroomToken }, silence: 10_000 })
+    const me = response.ok ? await response.json() : null
+    return me?.displayName || me?.preferredName || null
+  } catch { return null }
+}
+
 /** What the server holds of this student's work for a homework, newest first; null when it cannot say. */
 async function latestHandIns({ server, assignmentId, classroomToken, fetchImpl = request }) {
-  const endpoint = new URL(`/api/classroom/assignments/${encodeURIComponent(assignmentId)}/mine`, server)
+  const endpoint = new URL(`/api/classroom/assignments/${encodeURIComponent(assignmentId)}/receipts`, server)
   const response = await fetchImpl(endpoint, { headers: { 'x-tlda-student-token': classroomToken }, silence: 10_000 })
   if (response.status === 404) return []
   const result = response.ok ? await response.json() : null
   return Array.isArray(result?.handIns) ? result.handIns : null
 }
 
-module.exports = { ClassroomUploadError, classroomSubmissionMetadata, homeworkInOtherClass, latestHandIns, request, submitSubmissionArchive }
+module.exports = { ClassroomUploadError, homeworkHeader, whoIsSignedIn, classroomSubmissionMetadata, homeworkInOtherClass, latestHandIns, request, submitSubmissionArchive }
