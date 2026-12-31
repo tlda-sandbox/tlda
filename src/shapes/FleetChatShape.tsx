@@ -7346,6 +7346,13 @@ function FleetChatInner({
   const fleetConnected = useFleetConnection()
   const [convRecentState, setConvRecentState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [convRecentAgents, setConvRecentAgents] = useState<RecentConversationAgent[]>([])
+  const [convResolvedNames, setConvResolvedNames] = useState<Record<string, string>>({})
+  const convLookedUpIdsRef = useRef<Set<string>>(new Set())
+  const convMountedRef = useRef(true)
+  useEffect(() => {
+    convMountedRef.current = true
+    return () => { convMountedRef.current = false }
+  }, [])
   const convRecentReqRef = useRef(0)
   const refreshConvRecentAgents = useCallback(() => {
     const me = railIdentity.id || getHumanId()
@@ -7372,18 +7379,83 @@ function FleetChatInner({
     refreshConvRecentAgents()
   }, [isConversational, fleetConnected, railIdentity.id, refreshConvRecentAgents])
 
+  // Look up unread senders (and active thread target) via store-agents-by-ids
+  // the same way recents do so the picker shows real names rather than raw IDs
+  // (#12674482).
+  const otherUnreadKey = useMemo(
+    () => [...otherUnreadSenderIds].sort().join(','),
+    [otherUnreadSenderIds],
+  )
+  useEffect(() => {
+    if (!isConversational || !fleetConnected) return
+    const known = new Set<string>()
+    for (const a of agents) {
+      if (a?.id && formatReadableAgentTitle(a.friendly_name || a.name)) known.add(String(a.id))
+    }
+    for (const r of convRecentAgents) {
+      if (r.id && formatReadableAgentTitle(r.name)) known.add(r.id)
+    }
+    for (const [id, name] of Object.entries(convResolvedNames)) {
+      if (formatReadableAgentTitle(name)) known.add(id)
+    }
+    const candidates = [
+      ...(otherUnreadKey ? otherUnreadKey.split(',') : []),
+      ...(primaryAgentId ? [primaryAgentId] : []),
+    ]
+    const toFetch = candidates.filter(
+      id => id && id !== 'fleet:tlda' && !known.has(id) && !convLookedUpIdsRef.current.has(id),
+    )
+    if (toFetch.length === 0) return
+    for (const id of toFetch) convLookedUpIdsRef.current.add(id)
+    ensureFleetAgentsHeld(toFetch)
+    void (async () => {
+      const resolved: Record<string, string> = {}
+      try {
+        for (let i = 0; i < toFetch.length; i += 20) {
+          const chunk = toFetch.slice(i, i + 20)
+          const rows = await fleetEphemeral('store-agents-by-ids', { ids: chunk })
+          if (!Array.isArray(rows)) continue
+          for (const row of rows as Array<{ id?: string; friendly_name?: string; name?: string }>) {
+            const id = String(row?.id || '')
+            const readable = formatReadableAgentTitle(row?.friendly_name || row?.name)
+            if (id && readable) resolved[id] = readable
+          }
+        }
+        if (convMountedRef.current && Object.keys(resolved).length > 0) {
+          setConvResolvedNames(prev => ({ ...prev, ...resolved }))
+        }
+      } catch {
+        // Allow retry on the next unread/connection change if a lookup failed.
+        for (const id of toFetch) convLookedUpIdsRef.current.delete(id)
+      }
+    })()
+  }, [isConversational, fleetConnected, otherUnreadKey, primaryAgentId, agents, convRecentAgents, convResolvedNames])
+
   const conversationalAgentOptions = useMemo<ConversationalAgentChoice[]>(() => {
     const byId = new Map<string, any>()
     for (const a of agents) {
       if (a?.id) byId.set(String(a.id), a)
     }
-    const buildChoice = (id: string, fallbackName: string): ConversationalAgentChoice => {
+    const recentNameById = new Map<string, string>()
+    for (const r of convRecentAgents) {
+      if (r.id && r.name) recentNameById.set(r.id, r.name)
+    }
+    const resolveReadableName = (id: string, fallbackName: string): string => {
+      const a = byId.get(id)
+      return (
+        formatReadableAgentTitle(a?.friendly_name || a?.name)
+        || formatReadableAgentTitle(convResolvedNames[id])
+        || formatReadableAgentTitle(recentNameById.get(id))
+        || formatReadableAgentTitle(fallbackName)
+      )
+    }
+    const buildChoice = (id: string, readableName: string): ConversationalAgentChoice => {
       const a = byId.get(id)
       const labels: string[] = Array.isArray(a?.labels) ? a.labels : []
       const projLabel = labels.find(l => typeof l === 'string' && l.startsWith('project:'))
       return {
         id,
-        name: String(a?.friendly_name || a?.name || fallbackName || id),
+        name: readableName,
         project: projLabel ? projLabel.slice('project:'.length) : null,
         hosted: isHostedNonDaemonSeat(a),
         hasUnread: otherUnreadSenderIds.has(id),
@@ -7396,17 +7468,21 @@ function FleetChatInner({
       if (!id || id === 'fleet:tlda' || seen.has(id)) return
       const a = byId.get(id)
       if (a?.human) return
+      // Until a human-readable name is known, leave the row out rather than
+      // displaying a raw ID like fleet:3290de09 (#12674482).
+      const readableName = resolveReadableName(id, fallbackName)
+      if (!readableName) return
       seen.add(id)
-      out.push(buildChoice(id, fallbackName))
+      out.push(buildChoice(id, readableName))
     }
 
-    // Always include unread conversations immediately (even while recents load).
+    // Always include unread conversations immediately once their name is known.
     for (const unreadId of otherUnreadSenderIds) {
       const a = byId.get(unreadId)
-      add(unreadId, String(a?.friendly_name || a?.name || unreadId))
+      add(unreadId, String(a?.friendly_name || a?.name || ''))
     }
 
-    // While recents are still loading, show only New Chat and unread
+    // While recents are still loading, show only New Chat and named unread
     // conversations — never fall back to whichever agents happen to be paged
     // in (#12673236).
     if (convRecentState === 'loading') {
@@ -7420,21 +7496,22 @@ function FleetChatInner({
     } else if (convRecentState === 'failed' || (convRecentState === 'ready' && convRecentAgents.length === 0)) {
       for (const a of agents) {
         if (!a?.id || a.human || a.dead || a.id === 'fleet:tlda') continue
-        add(String(a.id), String(a.friendly_name || a.name || a.id))
+        add(String(a.id), String(a.friendly_name || a.name || ''))
       }
     }
 
     // Keep the currently open conversation visible in the list (e.g. from a
-    // ?message= deep link or freshly minted New Chat).
+    // ?message= deep link or freshly minted New Chat) once its name is known.
     if (primaryAgentId && !seen.has(primaryAgentId) && primaryAgentId !== 'fleet:tlda') {
       const a = byId.get(primaryAgentId)
-      if (!a?.human) {
-        out.unshift(buildChoice(primaryAgentId, primaryAgentLabel || primaryAgentId))
+      const readableName = resolveReadableName(primaryAgentId, primaryAgentLabel)
+      if (!a?.human && readableName) {
+        out.unshift(buildChoice(primaryAgentId, readableName))
       }
     }
 
     return out
-  }, [agents, convRecentState, convRecentAgents, otherUnreadSenderIds, primaryAgentId, primaryAgentLabel])
+  }, [agents, convRecentState, convRecentAgents, convResolvedNames, otherUnreadSenderIds, primaryAgentId, primaryAgentLabel])
 
   const switchConversationalPresentation = useCallback((next: ChatPresentation) => {
     setChatPresentationOverride({
