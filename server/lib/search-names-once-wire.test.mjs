@@ -27,6 +27,9 @@ test('a thread between two names looks each name up once', async t => {
     store.db.prepare('INSERT INTO recipients VALUES (?, ?, ?, 1)').run(id, `fleet:${to}`, at)
   }
   say('ada', 'bob', 'to bob'); say('bob', 'ada', 'to ada'); say('ada', 'cyd', 'to cyd')
+  // `ada` is a living agent's name and a label two others carry; `bob` is only a name.
+  for (const [id, dead] of [['old-1', true], ['old-2', false]]) store.db.prepare("INSERT INTO agents (id, friendly_name, labels, registered_at, last_seen, dead, human, metadata) VALUES (?, ?, '[\"ada\"]', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ?, 0, '{}')").run(`fleet:${id}`, id, dead ? 1 : 0)
+  say('old-1', 'bob', 'from a carrier')
   store.close()
   const port = await unusedPort()
   // Every statement is logged, by the search process too.
@@ -41,9 +44,12 @@ test('a thread between two names looks each name up once', async t => {
   })
 
   const result = await search({ id: 'thread', filterExpression: 'ada <> bob' })
-  assert.deepEqual((result.results || result).map(row => row.text).sort(), ['to ada', 'to bob'])
+  assert.deepEqual((result.results || result).map(row => row.text).sort(), ['from a carrier', 'to ada', 'to bob'])
+  assert.deepEqual(result.alsoLabels, [{ name: 'ada', id: 'fleet:ada', others: 2 }])
+  const one = await search({ id: 'one', filterExpression: 'fleet:ada <> bob' })
+  assert.deepEqual([one.results.map(row => row.text).sort(), one.alsoLabels], [['to ada', 'to bob'], []])
   await new Promise(resolve => setTimeout(resolve, 300))
   const logged = server.output().split('\n').filter(line => line.includes('[slowquery]') && line.includes('coalesce(last_seen, registered_at')).length
 
-  assert.equal(logged, 2)
+  assert.equal(logged, 3, 'ada and bob, then bob for the second request')
 })

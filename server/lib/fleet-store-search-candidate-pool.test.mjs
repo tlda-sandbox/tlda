@@ -178,3 +178,32 @@ test('the eventOnly text path attaches snippets', async () => {
       `eventOnly survivors carry snippets, got: ${rows[0].snippet}`)
   } finally { cleanup() }
 })
+
+test('the phrase top-up asks each text index for the phrase once, and keeps its ranks', async () => {
+  // Short rows holding both words apart fill the 200-row pool ahead of the long
+  // rows holding the phrase.
+  const apart = Array.from({ length: 220 }, (_, i) => `drag x chip ${i}`)
+  const phrase = Array.from({ length: 6 }, (_, i) => `a drag chip ${i} ${'and a good deal of other text '.repeat(8)}`)
+  const texts = [...apart, ...phrase]
+  const { store, cleanup } = storeWith(
+    texts.map((text, i) => [null, T(i % 60), 'fleet:a', text]),
+    texts.map((text, i) => ['fleet:a', `sess-${i}`, 'user', T(i % 60), text]))
+  const prepare = store.db.prepare.bind(store.db)
+  const asked = []
+  store.db.prepare = sql => {
+    const statement = prepare(sql)
+    const all = statement.all.bind(statement)
+    statement.all = (...params) => {
+      if (/MATCH/.test(sql) && params.includes('"drag chip"')) asked.push(/FROM (\w+)/.exec(sql)[1])
+      return all(...params)
+    }
+    return statement
+  }
+  try {
+    const rows = await store.searchAll('drag chip', { limit: 5 })
+    assert.equal(rows.length, 5)
+    assert.ok(rows.every(row => row.text.includes('drag chip')), 'the phrase rows still lead')
+    assert.deepEqual(asked.map(table => table.replace(/^events.*/, 'events')).sort(), ['events', 'session_entries_fts'],
+      'scoring one row counts every match of the phrase, so a second query pays for all of them again')
+  } finally { cleanup() }
+})

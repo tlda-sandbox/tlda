@@ -9003,11 +9003,11 @@ export class FleetStore {
     const labelNeedle = /^[ !#-\[\]-~]+$/.test(q) ? q : '';
     const rows = this.db.prepare(`
       SELECT id, coalesce(last_seen, registered_at, '') AS seen_at,
-             NULL AS from_ts, NULL AS to_ts FROM agents
+             NULL AS from_ts, NULL AS to_ts, 0 AS by_label FROM agents
         WHERE lower(id) IN (${idAliases.map(() => '?').join(',')})
       UNION ALL
       SELECT fleet_id AS id, coalesce(to_ts, from_ts, '') AS seen_at,
-             from_ts, to_ts FROM name_history
+             from_ts, to_ts, 0 FROM name_history
         WHERE lower(friendly_name) = ?
       UNION ALL
       -- A named agent normally has an open span: the name_history triggers open
@@ -9018,7 +9018,7 @@ export class FleetStore {
       -- because an unconditional current-name match is the dynamic scope this
       -- method exists to remove.
       SELECT id, coalesce(last_seen, registered_at, '') AS seen_at,
-             coalesce(registered_at, '') AS from_ts, NULL AS to_ts FROM agents
+             coalesce(registered_at, '') AS from_ts, NULL AS to_ts, 0 FROM agents
         WHERE lower(friendly_name) = ?
           AND NOT EXISTS (
             SELECT 1 FROM name_history nh
@@ -9026,7 +9026,7 @@ export class FleetStore {
           )
       UNION ALL
       SELECT agents.id, coalesce(agents.last_seen, agents.registered_at, '') AS seen_at,
-             NULL AS from_ts, NULL AS to_ts
+             NULL AS from_ts, NULL AS to_ts, 1
         FROM agents, json_each(CASE WHEN json_valid(agents.labels) THEN agents.labels ELSE '[]' END) AS label
         -- Which rows can match is read from idx_agents_labels alone.
         WHERE agents.rowid IN (SELECT rowid FROM agents WHERE instr(lower(labels), ?) > 0)
@@ -9049,7 +9049,8 @@ export class FleetStore {
     const spansById = new Map();
     for (const id of stackIds) spansById.set(id, [{ id, from_ts: null, to_ts: null }]);
     for (const row of rows) {
-      const span = { id: row.id, from_ts: row.from_ts || null, to_ts: row.to_ts || null };
+      // `byLabel`: reached because it carries the word as a label, not as its name.
+      const span = { id: row.id, from_ts: row.from_ts || null, to_ts: row.to_ts || null, ...(row.by_label ? { byLabel: true } : {}) };
       const held = spansById.get(row.id);
       if (!held) { spansById.set(row.id, [span]); continue }
       // An unconditional entry covers every instant, so it absorbs the bounded
@@ -9389,20 +9390,23 @@ export class FleetStore {
       }
     };
 
-    // Up to a page of rowids matching the whole query as a phrase, for the
-    // top-up below. No ORDER BY: ranking happens in JS over pool + top-up, so
-    // this stops at the first page of matches instead of ranking every phrase
-    // occurrence. Fails soft — a missed top-up is pool-only ranking, never an
-    // error.
-    const phraseTopUpIds = (table, rowidClauses, rowidParams) => {
-      if (!phraseTopUpQuery) return [];
+    // Up to a page of rows matching the whole query as a phrase, as id -> rank,
+    // for the top-up below. No ORDER BY: ranking happens in JS over pool +
+    // top-up, so this stops at the first page of matches instead of ranking
+    // every phrase occurrence. The rank is read here because scoring one row
+    // counts every match of the phrase in the index, once for each query that
+    // asks: read again for the page's rows by `rowid IN (...)`, FTS5 counted
+    // them once for each row, 9.6s for 50 rows of a common phrase. Fails soft —
+    // a missed top-up is pool-only ranking, never an error.
+    const phraseTopUp = (table, rowidClauses, rowidParams, have) => {
+      if (!phraseTopUpQuery) return new Map();
       try {
         const where = [`${table} MATCH ?`, ...rowidClauses].join(' AND ');
-        return this.db.prepare(
-          `SELECT rowid FROM ${table} WHERE ${where} LIMIT ?`
-        ).all(phraseTopUpQuery, ...rowidParams, limit).map(r => r.rowid);
+        return new Map(this.db.prepare(
+          `SELECT rowid AS id, rank FROM ${table} WHERE ${where} LIMIT ?`
+        ).all(phraseTopUpQuery, ...rowidParams, limit).filter(r => !have.has(r.id)).map(r => [r.id, r.rank]));
       } catch {
-        return [];
+        return new Map();
       }
     };
 
@@ -9762,21 +9766,18 @@ export class FleetStore {
         if (effectiveHistoryMode && _rawStats) _rawStats.rawCount = eventRows.length;
         if (!effectiveHistoryMode && phraseTopUpQuery && poolExactCount(eventRows) < limit) {
           const have = new Set(eventRows.map(r => r.id));
-          const ids = phraseTopUpIds(searchTable, eRowidClauses, eRowidParams).filter(id => !have.has(id));
-          if (ids.length) {
+          const ranks = phraseTopUp(searchTable, eRowidClauses, eRowidParams, have);
+          if (ranks.size) {
             // The branch prefilters apply here too: a phrase match outside the
             // window or the agent set is not a candidate. eParams' trailing
             // entry is the pool LIMIT, not a filter param.
-            const inIds = paddedInIds(ids);
-            const clauses = [...eClauses, `${searchTable}.rowid IN (${inIds.map(() => '?').join(',')})`, `${searchTable} MATCH ?`];
+            const clauses = [...eClauses, `e.id IN (${[...ranks].map(() => '?').join(',')})`];
             const topUp = this.db.prepare(`
-              SELECT DISTINCT e.id, e.type, e.timestamp, e.from_id as "from", e.text, e.metadata, e.agent_id, e.task_id,
-                     (SELECT json_group_array(agent_id) FROM recipients WHERE event_id = e.id) as "to_json",
-                     NULL as snippet, ${searchTable}.rank as fts_rank
-              FROM ${searchTable}
-              JOIN events e ON e.id = ${searchTable}.rowid
+              SELECT e.id, e.type, e.timestamp, e.from_id as "from", e.text, e.metadata, e.agent_id, e.task_id,
+                     (SELECT json_group_array(agent_id) FROM recipients WHERE event_id = e.id) as "to_json"
+              FROM events e
               WHERE ${clauses.join(' AND ')}
-            `).all(...eParams.slice(0, -1), ...inIds, phraseTopUpQuery).map(r => ({
+            `).all(...eParams.slice(0, -1), ...ranks.keys()).map(r => ({
               source: 'fleet',
               id: r.id,
               type: r.type,
@@ -9788,7 +9789,7 @@ export class FleetStore {
               task_id: r.task_id ?? null,
               metadata: r.metadata ? JSON.parse(r.metadata) : null,
               snippet: null,
-              ftsRank: r.fts_rank ?? 0,
+              ftsRank: ranks.get(r.id) ?? 0,
             })).filter(row => eventRowMatches(row) && textMatchesSearchExpression(row, textExpression));
             eventRows.push(...topUp);
           }
@@ -9901,17 +9902,14 @@ export class FleetStore {
       })).filter(row => (effectiveHistoryMode || sessionRowMatches(row)) && textMatchesSearchExpression(row, textExpression));
       if (!effectiveHistoryMode && phraseTopUpQuery && poolExactCount(sessionRows) < limit) {
         const have = new Set(sessionRows.map(r => r.id));
-        const ids = phraseTopUpIds('session_entries_fts', sRowidClauses, sRowidParams).filter(id => !have.has(id));
-        if (ids.length) {
-          const inIds = paddedInIds(ids);
-          const clauses = [...sClauses, `session_entries_fts.rowid IN (${inIds.map(() => '?').join(',')})`, 'session_entries_fts MATCH ?'];
+        const ranks = phraseTopUp('session_entries_fts', sRowidClauses, sRowidParams, have);
+        if (ranks.size) {
+          const clauses = [...sClauses, `s.id IN (${[...ranks].map(() => '?').join(',')})`];
           const topUp = this.db.prepare(`
-            SELECT DISTINCT s.id, s.agent_id, s.session_id, s.role, s.timestamp, s.text,
-                   NULL as snippet, session_entries_fts.rank as fts_rank
-            FROM session_entries_fts
-            JOIN session_entries s ON s.id = session_entries_fts.rowid
+            SELECT s.id, s.agent_id, s.session_id, s.role, s.timestamp, s.text
+            FROM session_entries s
             WHERE ${clauses.join(' AND ')}
-          `).all(...sParams.slice(0, -1), ...inIds, phraseTopUpQuery).map(r => ({
+          `).all(...sParams.slice(0, -1), ...ranks.keys()).map(r => ({
             source: 'session',
             id: r.id,
             agentId: r.agent_id,
@@ -9920,7 +9918,7 @@ export class FleetStore {
             timestamp: r.timestamp,
             text: r.text,
             snippet: null,
-            ftsRank: r.fts_rank ?? 0,
+            ftsRank: ranks.get(r.id) ?? 0,
           })).filter(row => sessionRowMatches(row) && textMatchesSearchExpression(row, textExpression));
           sessionRows.push(...topUp);
         }
