@@ -46,6 +46,15 @@ import { htmlPageLayoutSignature, isHtmlEditsDocument, locateHtmlSlotsOnCanvas, 
 import { draftGuardMessage, evaluateAppliedRenderReceipt, isAppliedSlot, isPendingSlot, isSimple, nextEditsSlotIndex, rankedBy, rankNotes, selectEditsNavSlots, splitOptions, stackRows, updatesBetween } from './editsSlots'
 import { publishEditsSummaryFromSlots, refreshEditsSummary } from './editsSummaryStore'
 import { clearPendingEditsSlot, OPEN_EDITS_SLOT_EVENT, peekPendingEditsSlot, requestOpenEditsSlot } from './openEditsSlot'
+import { useSyncExternalStore } from 'react'
+import {
+  activeEditorLinkedEditsSlotId,
+  blockingEditorDraftMessage,
+  createColumnExplicitClickGate,
+  getColumnEditorSyncVersion,
+  navigateEditorFromColumn,
+  subscribeColumnEditorSync,
+} from './columnEditorSync'
 import type { EditsColumnHostProps, PassageOption, PassageOptionsResponse, PassageSlot, SlotPlacement } from './types'
 import './EditsColumnHost.css'
 
@@ -396,10 +405,105 @@ function SlotView({ projectName, slot, renderedRevision, optionsRevision, open, 
   const settledConfirmation = applied?.settled ? { reverted: applied.reverted } : null
   const pending = isPendingSlot(slot)
   const durableApplied = isAppliedSlot(slot)
+  const [draftBlockError, setDraftBlockError] = useState<string | null>(null)
+  const syncTick = useSyncExternalStore(subscribeColumnEditorSync, getColumnEditorSyncVersion, getColumnEditorSyncVersion)
+  const activeDraftBlock = useMemo(() => {
+    void syncTick
+    return blockingEditorDraftMessage(projectName, slot.file)
+  }, [projectName, slot.file, syncTick])
+  useEffect(() => {
+    if (!activeDraftBlock && draftBlockError) setDraftBlockError(null)
+  }, [activeDraftBlock, draftBlockError])
+  const guardedApply = useCallback((option: PassageOption) => {
+    const blocked = blockingEditorDraftMessage(projectName, slot.file)
+    if (blocked) {
+      setDraftBlockError(blocked)
+      return
+    }
+    setDraftBlockError(null)
+    void apply(option)
+  }, [projectName, slot.file, apply])
   const statusClass = slot.stale
     ? ' edits-col__slot--stale'
     : (!pending && durableApplied ? ' edits-col__slot--settled' : '')
-  const events = { onPointerEnter: () => onFocus(true), onPointerLeave: () => onFocus(false) }
+  const buttonGateRef = useRef<ReturnType<typeof createColumnExplicitClickGate> | null>(null)
+  if (!buttonGateRef.current) buttonGateRef.current = createColumnExplicitClickGate()
+  const bodyGateRef = useRef<ReturnType<typeof createColumnExplicitClickGate> | null>(null)
+  if (!bodyGateRef.current) bodyGateRef.current = createColumnExplicitClickGate()
+  const hasNonCollapsedSelection = () => {
+    const sel = typeof window !== 'undefined' ? window.getSelection() : null
+    return Boolean(sel && !sel.isCollapsed)
+  }
+  const navigateSlotSource = (explicit: boolean, alternate = false) => {
+    void navigateEditorFromColumn(
+      { surface: 'side-column', projectName, file: slot.file, line: slot.line },
+      { explicit, alternate },
+    )
+  }
+  const explicitButtonEvents = {
+    onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => {
+      buttonGateRef.current!.onPointerDown(event)
+      if (event.metaKey || event.ctrlKey) {
+        event.preventDefault()
+      }
+    },
+    onPointerUp: (event: ReactPointerEvent<HTMLButtonElement>) => {
+      const verdict = buttonGateRef.current!.onPointerUp(event, hasNonCollapsedSelection())
+      if (verdict.action === 'explicit-jump') {
+        event.preventDefault()
+        navigateSlotSource(true, verdict.shiftKey)
+      }
+    },
+    onClick: (event: ReactMouseEvent<HTMLButtonElement>) => {
+      const verdict = buttonGateRef.current!.onClick(event, hasNonCollapsedSelection())
+      if (verdict.action === 'suppressed') {
+        event.preventDefault()
+        return
+      }
+      if (verdict.action === 'explicit-jump') {
+        event.preventDefault()
+        navigateSlotSource(true, verdict.shiftKey)
+        return
+      }
+      onToggle()
+    },
+  }
+  const onBodyPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    const target = event.target as Element | null
+    if (target?.closest(INTERACTIVE_TARGET)) return
+    bodyGateRef.current!.onPointerDown(event)
+  }
+  const onBodyPointerUp = (event: ReactPointerEvent<HTMLElement>) => {
+    const target = event.target as Element | null
+    if (target?.closest(INTERACTIVE_TARGET)) return
+    const verdict = bodyGateRef.current!.onPointerUp(event, hasNonCollapsedSelection())
+    if (verdict.action === 'explicit-jump') {
+      event.preventDefault()
+      navigateSlotSource(true, verdict.shiftKey)
+    }
+  }
+  const onBodyClick = (event: ReactMouseEvent<HTMLElement>) => {
+    const target = event.target as Element | null
+    if (target?.closest(INTERACTIVE_TARGET)) return
+    const verdict = bodyGateRef.current!.onClick(event, hasNonCollapsedSelection())
+    if (verdict.action === 'suppressed') {
+      event.preventDefault()
+      return
+    }
+    if (verdict.action === 'explicit-jump') {
+      event.preventDefault()
+      navigateSlotSource(true, verdict.shiftKey)
+    } else if (!open && isSimple(slot)) {
+      navigateSlotSource(false)
+    }
+  }
+  const events = {
+    onPointerEnter: () => onFocus(true),
+    onPointerLeave: () => onFocus(false),
+    onPointerDown: onBodyPointerDown,
+    onPointerUp: onBodyPointerUp,
+    onClick: onBodyClick,
+  }
 
   if (!open && isSimple(slot)) {
     const other = others[0]
@@ -409,6 +513,7 @@ function SlotView({ projectName, slot, renderedRevision, optionsRevision, open, 
         data-slot-state={slot.stale ? 'stale' : pending ? 'pending' : durableApplied ? 'applied' : 'other'}
         {...events}
       >
+        {draftBlockError && <div className="edits-col__error edits-col__draft-guard" role="alert">{draftBlockError}</div>}
         <div className="edits-col__row">
           <span className="edits-col__who">{other.label}</span>
           <MarkedText option={other} live={live} tone={other.kind === 'applied' ? 'new' : 'was'} />
@@ -417,7 +522,7 @@ function SlotView({ projectName, slot, renderedRevision, optionsRevision, open, 
             state={states[other.option_id]}
             settledConfirmation={settledConfirmation}
             durableApplied={durableApplied}
-            onUse={apply}
+            onUse={guardedApply}
             label={other.kind === 'previous' ? 'Revert' : `Use ${other.label}`}
           />
         </div>
@@ -435,7 +540,12 @@ function SlotView({ projectName, slot, renderedRevision, optionsRevision, open, 
         data-slot-state={slot.stale ? 'stale' : pending ? 'pending' : durableApplied ? 'applied' : 'other'}
         {...events}
       >
-        <button type="button" className="edits-col__summary" onClick={onToggle} aria-expanded={false}>
+        <button
+          type="button"
+          className="edits-col__summary"
+          {...explicitButtonEvents}
+          aria-expanded={false}
+        >
           <span className="edits-col__snippet" dangerouslySetInnerHTML={{ __html: inline(snippet) }} />
           {slot.stale && <span className="edits-col__stale-pill">Passage changed</span>}
           {!slot.stale && settledConfirmation && (
@@ -461,9 +571,15 @@ function SlotView({ projectName, slot, renderedRevision, optionsRevision, open, 
       data-slot-state={slot.stale ? 'stale' : pending ? 'pending' : durableApplied ? 'applied' : 'other'}
       {...events}
     >
-      <button type="button" className="edits-col__close" onClick={onToggle} aria-expanded>
+      <button
+        type="button"
+        className="edits-col__close"
+        {...explicitButtonEvents}
+        aria-expanded
+      >
         {shown.length} options{slot.top_attribution ? ` · ${slot.top_attribution}` : ''}{slot.stale ? ' · Passage changed' : ''}
       </button>
+      {draftBlockError && <div className="edits-col__error edits-col__draft-guard" role="alert">{draftBlockError}</div>}
       {shown.map(option => (
         <OptionCard
           key={option.option_id}
@@ -473,7 +589,7 @@ function SlotView({ projectName, slot, renderedRevision, optionsRevision, open, 
           state={states[option.option_id]}
           recentlyApplied={settledConfirmation}
           durableApplied={durableApplied}
-          onUse={apply}
+          onUse={guardedApply}
         />
       ))}
       {superseded.length > 0 && (
@@ -487,7 +603,7 @@ function SlotView({ projectName, slot, renderedRevision, optionsRevision, open, 
             {showEarlier ? 'Hide' : 'Show'} {superseded.length} earlier {superseded.length === 1 ? 'draft' : 'drafts'}
           </button>
           {showEarlier && superseded.map(option => (
-            <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} onUse={apply} />
+            <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} onUse={guardedApply} />
           ))}
         </div>
       )}
@@ -676,6 +792,10 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
       setOpenId(slot.slot_id)
       setHeld(slot)
       setNavFocusId(slot.slot_id)
+      void navigateEditorFromColumn(
+        { surface: 'side-column', projectName, file: slot.file, line: slot.line },
+        { explicit: false },
+      )
     }
   }
   const openRequestedSlot = useCallback((slotId: string) => {
@@ -864,7 +984,11 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     const targetX = vp.w > colWidth * 1.5 ? left - RAIL_GAP : left + colWidth / 2
     recordPlaceDeparture(editor)
     beginJump(editor).centerOnPoint({ x: targetX, y: targetY })
-  }, [editor])
+    void navigateEditorFromColumn(
+      { surface: 'side-column', projectName, file: slot.file, line: slot.line },
+      { explicit: false },
+    )
+  }, [editor, projectName])
 
   const navChangeRef = useRef(onNavigationChange)
   navChangeRef.current = onNavigationChange
@@ -885,10 +1009,15 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   }, [active, navCount, navDisplayIndex, pendingCount, totalCount, stepToSlot])
   useEffect(() => () => navChangeRef.current?.(null), [])
 
-  // The exact span on the paper while a place is focused.
+  // The exact span on the paper while a place is focused (or passively matched by the settled editor cursor when Follow ↳ is on).
   const [hoverId, setHoverId] = useState<string | null>(null)
+  const syncVersion = useSyncExternalStore(subscribeColumnEditorSync, getColumnEditorSyncVersion, getColumnEditorSyncVersion)
+  const editorLinkedSlotId = useMemo(() => {
+    void syncVersion
+    return active ? activeEditorLinkedEditsSlotId(projectName, slots) : null
+  }, [active, projectName, slots, syncVersion])
   const highlight = useMemo(() => new SlotHighlight(editor, column.id), [editor, column.id])
-  const focusedId = active ? (openId ?? navFocusId ?? hoverId) : null
+  const focusedId = active ? (openId ?? navFocusId ?? hoverId ?? editorLinkedSlotId) : null
   const focusedRects = focusedId ? places.get(focusedId)?.rects : undefined
   useEffect(() => {
     if (active && focusedRects?.length) highlight.show(focusedRects, wholeDocDiffVisible)
@@ -914,10 +1043,11 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   const slotViews = ordered.map(({ slot, top }) => {
     const open = openId === slot.slot_id
     const shown = open && held ? held : slot
+    const isEditorLinked = editorLinkedSlotId === slot.slot_id
     return (
       <div
-        key={slot.slot_id} data-slot-id={slot.slot_id} ref={rowRef(slot.slot_id)}
-        className="edits-col__place" style={{ top }} {...own}
+        key={slot.slot_id} data-slot-id={slot.slot_id} data-editor-linked={isEditorLinked ? 'true' : undefined} ref={rowRef(slot.slot_id)}
+        className={`edits-col__place${isEditorLinked ? ' edits-col__place--editor-linked' : ''}`} style={{ top }} {...own}
       >
         <SlotView
           projectName={projectName} slot={shown} renderedRevision={renderedRevision} optionsRevision={optionsRevision}

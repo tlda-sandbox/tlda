@@ -80,6 +80,13 @@ export function registerSourceEditorLauncher(projectName: string, launch: (targe
   }
 }
 
+export function launchBrowserSourceEditor(projectName: string, location: SourceJump): boolean {
+  const launch = launchers.get(projectName)
+  if (!launch) return false
+  launch(location)
+  return true
+}
+
 function browserEditorFor(projectName: string, requireOnScreen: boolean) {
   const candidates = editors.get().filter(e => e.projectName() === projectName)
   return candidates.find(e => e.onScreen()) || (requireOnScreen ? null : candidates[0] || null)

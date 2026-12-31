@@ -315,3 +315,15 @@
   padding: 0 108px;
   color: var(--text-dim);
 }
+
+.edits-col__place--editor-linked > .edits-col__slot {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 65%, transparent);
+  border-radius: 4px;
+}
+
+.edits-col__draft-guard {
+  margin: 4px 0;
+  font-size: 11.8px;
+  line-height: 1.35;
+}
