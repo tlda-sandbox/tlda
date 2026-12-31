@@ -18,7 +18,7 @@ import {
   filterAuthoringPreRenderEntries,
   isEligibleQuartoConfig,
 } from './build-quarto-project.mjs'
-import { deckProfileInvocation } from './build-quarto-root.mjs'
+import { compileQuartoRoot, deckProfileInvocation } from './build-quarto-root.mjs'
 import {
   findTldaManifest,
   findTldaManifests,
@@ -30,6 +30,23 @@ import { assertCleanHandoutArchive } from './student-companions.mjs'
 import { createClassroomDraftPageRouter } from './classroom-notebook-route.mjs'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
+
+test('Quarto rejects a declared notebook when its successful render omits the runtime', async t => {
+  const projectDir = mkdtempSync(join(tmpdir(), 'homework-notebook-output-'))
+  t.after(() => rmSync(projectDir, { recursive: true, force: true }))
+  const root = 'homework.qmd'
+  writeFileSync(join(projectDir, root), '---\nformat: hw-notebook-html\n---\n')
+
+  const compile = body => compileQuartoRoot({ projectDir, root, log: () => {}, execQuarto: async (_bin, args) => {
+    assert.deepEqual(args, ['render', root, '--to', 'hw-notebook-html'])
+    writeFileSync(join(projectDir, 'homework.html'), `<html><body>${body}</body></html>`)
+    return { stdout: '', stderr: 'Output created: homework.html\n' }
+  } })
+
+  await assert.rejects(compile('<script type="application/x-quarto-qmd" data-hw-notebook-source></script>'),
+    /homework\.qmd: declared hw-notebook-html, but .*homework\.html contains no homework notebook runtime script/)
+  await compile('<script src="site_libs/hw-notebook-runtime/classroom-notebook.js" data-hw-notebook></script>')
+})
 
 test('shared book project-type helpers recognize book, tlda, and halfass-book uniformly', () => {
   assert.deepEqual(BOOK_PROJECT_TYPES, ['book', 'tlda', 'halfass-book'])
