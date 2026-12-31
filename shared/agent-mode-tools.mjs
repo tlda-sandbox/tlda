@@ -55,6 +55,8 @@ export const TOOL_MUTATION_CLASS = Object.freeze({
   delegate: 'yes',
   chat: 'yes',                // participation-exempt, still classified
   compare: 'yes',
+  list_options: 'no',
+  rank_options: 'yes',
   chat_mark: 'yes',           // writes a highlight on a message
   chat_plan: 'no',            // reads the marks
   dismiss: 'yes',
