@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react'
-import { broadcastCamera, cameraSentAt, onCameraLink } from '../useYjsSync'
+import { broadcastCamera, onCameraLink, saidSince } from '../useYjsSync'
 import { getRole } from '../viewerRole'
 import { getCameraLinked } from '../cameraLink'
 import type { Editor, TLEventInfo } from 'tldraw'
@@ -25,7 +25,7 @@ export function useCameraLink(editorRef: React.MutableRefObject<Editor | null>, 
     // Two who move at once would each take the other's place, and stay apart. The
     // later move stands for both: here it was this one, which they may not take
     // for the later if their clock is ahead, so it is said again.
-    if (!suppressBroadcastRef.current && signal.timestamp < cameraSentAt && Date.now() - cameraSentAt < 1000) {
+    if (!suppressBroadcastRef.current && saidSince(signal)) {
       const { x, y, z } = editor.getCamera()
       broadcastCamera(x, y, z)
       return

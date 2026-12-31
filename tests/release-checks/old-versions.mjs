@@ -132,7 +132,8 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
   const press = async locator => {
     // A newcomer is told how to set up their workspace, over the tabs on a small screen.
     const notice = locator.page().locator('.fleet-hud-diagnostic button').first()
-    if (await notice.isVisible()) await pressOn(notice)
+    // It can go by itself meanwhile.
+    if (await notice.isVisible()) await (touch ? notice.tap({ timeout: 2000 }) : notice.click({ timeout: 2000 })).catch(() => {})
     await pressOn(locator)
   }
   const look = () => page.evaluate(whereIs)
@@ -710,6 +711,8 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
         page: () => page,
         ...Object.fromEntries(['click', 'tap'].map(way => [way, async () => {
           await page.frameLocator('iframe').first().locator('p').nth(2)[way]()
+          // The press comes to the app as a message.
+          await sleep(100)
           await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x, y: y - 600, z }) })
         }])),
       })))
@@ -722,11 +725,12 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
   await step('a link to a heading by its name goes to it', async () => {
     await page.goto(`${origin}/?project=${FRAMED}&name=reader`)
     await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
-    await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: 0, z }) })
+    await sleep(2000)
+    await page.evaluate(() => { const editor = window.__tldraw_editor__, { x } = editor.getCamera(); editor.setCamera({ x, y: 0, z: 1 }) })
+    await sleep(500)
     const frame = page.frameLocator('iframe').first()
-    await press(frame.locator('a', { hasText: 'the frost' }))
     const there = async () => { const box = await frame.locator('h2', { hasText: 'Frost' }).boundingBox(); return box && box.y > 0 && box.y < height }
-    return await until(there) ? [] : ['the heading isn’t on the screen']
+    return await there() ? ['the heading was on the screen before the press'] : (await press(frame.locator('a', { hasText: 'the frost' })), await until(there)) ? [] : ['the heading isn’t on the screen']
   })
   await step('a phone’s first visit fits the words, however late they come', async () => {
     if (screen !== 'iphone') return []
