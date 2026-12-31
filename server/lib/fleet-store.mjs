@@ -2052,7 +2052,9 @@ export class FleetStore {
     this._getAgent = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} WHERE agents.id = ?`);
     // A daemon's agents are the ones it most recently reported as its own.
     this._getAgentsByCloudSession = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} WHERE json_extract(agents.metadata, '$.cloud_session_id') = @session`);
-    this._getAgentsByDaemonKey = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} WHERE agents.dead = 0 AND agents.id IN (SELECT agent_id FROM agent_daemon_routes WHERE daemon_key = @daemonKey)`);
+    // Read the route already joined by agent id. Scanning all historical
+    // routes for a list of ids costs more than visiting the living agents.
+    this._getAgentsByDaemonKey = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} WHERE agents.dead = 0 AND route.daemon_key IS @daemonKey`);
     // No ORDER BY: among several dead rows sharing one friendly_name (death frees
     // the name, so repeats accumulate) `.get()` returns whichever row the query
     // plan visits first. Live names are unique, so this only bites all-dead
@@ -2994,7 +2996,7 @@ export class FleetStore {
 
   _reloadAgentRegistry() {
     if (!this._agentRegistry || !this._aliveAgentRegistry) return;
-    const rows = this._getAliveAgents.all().map(r => this.projectAgentDaemonRoute(this._hydrateAgent(r)));
+    const rows = this._getAliveAgents.all().map(r => this._hydrateAgent(r));
     const ids = new Set(rows.map(a => a.id));
     const aliveIds = new Set(rows.filter(isFleetRosterAgent).map(a => a.id));
     this._agentRegistry.bulk(s => {
@@ -3323,7 +3325,7 @@ export class FleetStore {
       runtime_status: runtimeProjection(agent.id) || agent.runtime_status || null,
     })
     const hydrateCandidates = rows => rows
-      .map(row => this.projectAgentDaemonRoute(this._hydrateAgent(row)))
+      .map(row => this._hydrateAgent(row))
       .filter(isFleetRosterAgent)
     // Self-delivery escape hatch for mailbox completions (screenshot): the
     // completion is addressed owner→owner and the sender exclusion would
@@ -4478,13 +4480,13 @@ export class FleetStore {
   getAgentsByCloudSession(session) {
     if (!session) return [];
     return this._getAgentsByCloudSession.all({ session: String(session) })
-      .map(r => this.projectAgentDaemonRoute(this._hydrateAgent(r)));
+      .map(r => this._hydrateAgent(r));
   }
 
   getAgentsByDaemonKey(daemonKey) {
     if (!daemonKey) return [];
     return this._getAgentsByDaemonKey.all({ daemonKey })
-      .map(r => this.projectAgentDaemonRoute(this._hydrateAgent(r)));
+      .map(r => this._hydrateAgent(r));
   }
 
   projectAgentDaemonRoute(agent) {
@@ -4505,7 +4507,7 @@ export class FleetStore {
 
   getAgent(id) {
     const row = this._getAgent.get(id);
-    return row ? this.projectAgentDaemonRoute(this._hydrateAgent(row)) : null;
+    return row ? this._hydrateAgent(row) : null;
   }
 
   // P1 mint linkage: the shell row whose daemon reported this mint. Mint ids
@@ -5024,20 +5026,15 @@ export class FleetStore {
       // It needs the same derived fields, including the current refusal.
       row = this._getLiveAgentsByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
     }
-    return row ? this.projectAgentDaemonRoute(this._hydrateAgent(row)) : null;
-  }
-
-  findAgentStored(query) {
-    if (!query) return null;
-    let row = this._getAgent.get(query);
-    if (!row) {
-      row = this._getLiveAgentsByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
-    }
     return row ? this._hydrateAgent(row) : null;
   }
 
+  findAgentStored(query) {
+    return this.findAgent(query);
+  }
+
   getAllAgents() {
-    return this._getAllAgents.all().map(row => this.projectAgentDaemonRoute(this._hydrateAgent(row)));
+    return this._getAllAgents.all().map(row => this._hydrateAgent(row));
   }
 
   // Alive agents whose login never completed. Not part of the live roster — they are
@@ -5312,7 +5309,7 @@ export class FleetStore {
   // query) and across requests is bounded by reanimate-then-relist, which
   // re-queries anyway.
   getDeadAgents() {
-    return this._getDeadAgents.all().map(row => this.projectAgentDaemonRoute(this._hydrateAgent(row)));
+    return this._getDeadAgents.all().map(row => this._hydrateAgent(row));
   }
 
   // The three reads `/api/fleet-table` needs, in one crossing of the worker
@@ -5391,21 +5388,17 @@ export class FleetStore {
       SELECT ${this._AGENT_SELECT} ${this._AGENT_JOIN}
       WHERE agents.id IN (${placeholders})
     `).all(...unique);
-    return rows.map(row => this.projectAgentDaemonRoute(this._hydrateAgent(row)));
+    return rows.map(row => this._hydrateAgent(row));
   }
 
   getLiveAgentsByFriendlyName(friendlyName) {
     if (!friendlyName) return [];
-    return this._getLiveAgentsByFriendlyName.all(String(friendlyName)).map(row => this.projectAgentDaemonRoute(this._hydrateAgent(row)));
+    return this._getLiveAgentsByFriendlyName.all(String(friendlyName)).map(row => this._hydrateAgent(row));
   }
 
-  // The live human holding this name, or null. Deliberately NOT
-  // getLiveAgentsByFriendlyName filtered by `human`: that one applies
-  // projectAgentDaemonRoute, which rewrites route/display fields when an agent
-  // has a daemon route, and the login path this serves writes the row straight
-  // back through upsertAgent. Hydrated but unprojected is what that write
-  // needs. At most one row can exist — idx_agents_live_name makes a second
-  // live holder of a name unrepresentable.
+  // The live human holding this name, or null. The login path writes the row
+  // straight back through upsertAgent, so it omits the joined daemon route.
+  // idx_agents_live_name permits only one live holder.
   getLiveHumanByFriendlyName(friendlyName) {
     if (!friendlyName) return null;
     const row = this._getLiveHumanByFriendlyName.get(String(friendlyName));

@@ -79,6 +79,27 @@ test('a label in a search selects its holders, living and dead, whatever charact
   assert.match(plans(() => ids('reviewers')), /SCAN agents USING COVERING INDEX idx_agents_labels/)
 })
 
+test('a daemon lookup reads the joined routes of living agents once, in roster order', t => {
+  const { store, add, planOf } = open(t)
+  for (const id of ['b', 'dead', 'elsewhere', 'a', 'no-route']) {
+    add('fleet:' + id, { dead: Number(id === 'dead') })
+    if (id !== 'no-route') store.setAgentDaemonRoute('fleet:' + id, id === 'elsewhere' ? 'other:test' : 'here:test')
+  }
+  const expected = ['fleet:b', 'fleet:a'].map(id => store.getAgent(id))
+  store.takeStatementTotals()
+  const rows = store.getAgentsByDaemonKey('here:test')
+  assert.deepEqual(rows, expected)
+  assert.equal(store.takeStatementTotals().statements, 1)
+  assert.doesNotMatch(planOf(store._getAgentsByDaemonKey.source), /SCAN (agent_daemon_routes|route)/)
+  assert.deepEqual(store.getAgentsByDaemonKey('absent:test'), [])
+  store.takeStatementTotals()
+  const batch = store.getAgentsByIds(['fleet:a', 'fleet:b', 'fleet:no-route'])
+  assert.equal(store.takeStatementTotals().statements, 1)
+  assert.deepEqual(batch.map(row => [row.id, row.route_present, row.route_daemon_key]), [
+    ['fleet:a', true, 'here:test'], ['fleet:b', true, 'here:test'], ['fleet:no-route', false, null],
+  ])
+})
+
 test('people and free names have their own indexes, and never-logged-in agents are not read again', t => {
   const { store, add, plans, planOf } = open(t)
   add('fleet:p', { human: 1 }); add('fleet:q', { human: 1, dead: 1 }); add('fleet:a'); add('fleet:s', { metadata: { shell: 1 } })
