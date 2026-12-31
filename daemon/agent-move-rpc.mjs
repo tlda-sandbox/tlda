@@ -1,0 +1,48 @@
+import { execFile } from 'node:child_process'
+import { existsSync, realpathSync } from 'node:fs'
+import { promisify } from 'node:util'
+
+const exec = promisify(execFile)
+const same = (a, b) => { try { return realpathSync(a) === realpathSync(b) } catch { return a === b } }
+
+/** The files in a folder that git has no copy of as they are now, or none where there's no git. */
+async function uncommittedFiles(folder) {
+  try {
+    const { stdout } = await exec('git', ['status', '--porcelain', '-z', '--', '.'], { cwd: folder, timeout: 10_000, maxBuffer: 4 * 1024 * 1024 })
+    const entries = stdout.split('\0').filter(Boolean)
+    const files = []
+    for (let i = 0; i < entries.length; i++) {
+      files.push(entries[i].slice(3))
+      if (/^[RC]/.test(entries[i])) i++ // the name it had before follows
+    }
+    return files
+  } catch (error) {
+    if (/not a git repository/i.test(error.stderr || '')) return []
+    throw new Error(`could not check ${folder} for uncommitted work: ${(error.stderr || error.message).trim()}`)
+  }
+}
+
+/** What the server asks this machine about moving an agent to another project here. */
+export function createAgentMoveRpc({ store, projectsHere, planFor, move, moves = ['claude'] }) {
+  const movable = fleetId => {
+    const facts = store.resolve(fleetId)
+    return facts?.sessionId && facts.launchRecipe?.cwd && !facts.processState?.retired && moves.includes(facts.launchRecipe.kind) ? facts : null
+  }
+  const elsewhere = facts => projectsHere().filter(({ sourceDir }) => sourceDir && existsSync(sourceDir) && !same(sourceDir, facts.launchRecipe.cwd))
+  return {
+    'agent-move-options': async ({ fleet_id }) => {
+      const facts = movable(fleet_id)
+      if (!facts) return { ok: true, projects: [] }
+      return { ok: true, projects: elsewhere(facts).map(({ project }) => project), folder: facts.launchRecipe.cwd, uncommitted: await uncommittedFiles(facts.launchRecipe.cwd) }
+    },
+    // Answers `held` with the reason while the agent is busy, having changed nothing.
+    'move-agent-project': async ({ fleet_id, project, requester }) => {
+      const facts = movable(fleet_id)
+      if (!facts) throw new Error('this agent cannot be moved: this machine has no conversation of its own to move')
+      const target = elsewhere(facts).find(row => row.project === project)
+      if (!target) throw new Error(`${project} has no other folder on this machine to move ${facts.friendlyName} to`)
+      const { permissionGrant } = await planFor({ facts, to: target.sourceDir, requester })
+      return move({ mint_id: facts.mintId, to: target.sourceDir, project, permissionGrant })
+    },
+  }
+}
