@@ -3617,12 +3617,24 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 .fleet-agents-shape .fleet-agents-col-model {
   width: 68px;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
   text-align: right;
   font-size: var(--fleet-font-secondary);
   margin-right: 8px;
   white-space: nowrap;
+}
+.fleet-agents-shape .fleet-agents-model-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.fleet-agents-shape .fleet-agents-machine-icon {
+  display: inline-flex;
+  flex: none;
+  opacity: 0.75;
 }
 
 /* Absence rather than a value: the row recorded no model, so the cell holds a
