@@ -1292,10 +1292,33 @@ function markOutboxRowTransmitted(operationId) {
   if (changed) writeBrowserDurableOutbox(rows)
 }
 
+/**
+ * Chats written while the line was down go out as soon as it opens, all of them
+ * and in the order they were written. Left to the flush below, which waits for
+ * each answer, they were overtaken by the newer ones whose sends were still
+ * waiting for this connection. The server drops the repeat of those by its
+ * operation id.
+ */
+function sendWaitingChats() {
+  for (const row of readBrowserDurableOutbox()) {
+    if (row.operation !== 'chat') continue
+    const settled = () => writeBrowserDurableOutbox(readBrowserDurableOutbox().filter(item => item.operationId !== row.operationId))
+    sendBrowserRequestAttempt(row.operation, { ...row.payload, operation_id: row.operationId }, {
+      envelope: row.envelope,
+      onBeforeSend: () => markOutboxRowTransmitted(row.operationId),
+    }).then(settled, error => {
+      if (!error?.fleetServerRejected) return
+      log.error('fleet-transport', 'waiting chat rejected', { operation_id: row.operationId, error: error.message })
+      settled()
+    })
+  }
+}
+
 async function flushBrowserDurableOutbox(humanId = null) {
   if (!humanId && _browserDurableFlush) return _browserDurableFlush
   const flush = (async () => {
     for (const row of readBrowserDurableOutbox()) {
+      if (row.operation === 'chat') continue // sendWaitingChats
       // Socket-open replay precedes login. Identity-bound writes wait for the
       // matching human's completed claim.
       const requiredHuman = requiredSocketHuman(row.operation, row.payload)
@@ -1482,6 +1505,7 @@ export function connect() {
         log.error('fleet-data', 'reconnect agent refresh failed', { error: cause })
       },
     )
+    sendWaitingChats()
     flushBrowserDurableOutbox().catch(error => {
       log.error('fleet-transport', 'durable outbox flush failed', { error: error.message })
     })
