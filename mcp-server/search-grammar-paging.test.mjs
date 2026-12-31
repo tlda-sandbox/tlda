@@ -57,8 +57,9 @@ test('MCP sends the request the search box sends for the same string', async () 
     const parsed = parseSearchQuery(query, { autoConjoin: true })
     // FleetSearchShape's request, less the fields only one surface has.
     const box = { ...buildFleetSearchFilters(parsed.filters), query: parsed.query || '', limit: 100, historyOnly: !parsed.query }
-    const sent = Object.fromEntries(Object.entries(calls[0]).filter(([key, value]) => value !== undefined && key !== 'me'))
+    const sent = Object.fromEntries(Object.entries(calls[0]).filter(([key, value]) => value !== undefined && !['me', 'includeArchived'].includes(key)))
     assert.deepEqual(sent, box, query)
+    assert.equal(calls[0].includeArchived, true, 'an agent finds its own archived work')
   }
 })
 
