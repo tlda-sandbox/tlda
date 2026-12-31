@@ -27,8 +27,8 @@ function open(t) {
     return id
   }
   // Every statement a call prepares, with its plan.
-  const plans = fn => {
-    const prepare = store.db.prepare, seen = []
+  const plans = (fn, seen = []) => {
+    const prepare = store.db.prepare
     store.db.prepare = sql => { seen.push(sql); return prepare(sql) }
     try { fn() } finally { store.db.prepare = prepare }
     return seen.map(sql => planOf(sql)).join('\n')
@@ -77,6 +77,26 @@ test('a label in a search selects its holders, living and dead, whatever charact
   assert.deepEqual(ids('back\\slash'), ['fleet:b'])
   assert.deepEqual(ids('naïve'), ['fleet:b'])
   assert.match(plans(() => ids('reviewers')), /SCAN agents USING COVERING INDEX idx_agents_labels/)
+})
+
+test('an ordinary name search does not lowercase every label list and retains exact, ordered spans', t => {
+  const { store, add, plans } = open(t)
+  const long = 'z'.repeat(50_000)
+  add('fleet:c', { labels: ['Team', 'a_b', 'a%b', long] })
+  add('fleet:b', { labels: ['team-2', 'axb'] })
+  add('fleet:a', { labels: ['TEAM'], dead: 1 })
+  add('fleet:d', { name: 'team' })
+  const seen = []
+  const plan = plans(() => {
+    assert.deepEqual(store.resolveAgentSpans('TEAM'), [
+      { id: 'fleet:a', from_ts: null, to_ts: null, byLabel: true },
+      { id: 'fleet:c', from_ts: null, to_ts: null, byLabel: true },
+      { id: 'fleet:d', from_ts: '2026-01-01T00:00:00Z', to_ts: null },
+    ])
+  }, seen)
+  assert.match(plan, /SCAN agents USING COVERING INDEX idx_agents_labels/)
+  assert.doesNotMatch(seen.join('\n'), /lower\(labels\)/i)
+  for (const label of ['a_b', 'a%b', long]) assert.deepEqual(store.resolveAgentSelector(label), ['fleet:c'])
 })
 
 test('a daemon lookup reads the joined routes of living agents once, in roster order', t => {

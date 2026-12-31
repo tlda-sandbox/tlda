@@ -9007,6 +9007,12 @@ export class FleetStore {
     // contains it as text. Anything else may be escaped: an empty needle is in
     // every string, and all rows are tested.
     const labelNeedle = /^[ !#-\[\]-~]+$/.test(q) ? q : '';
+    // SQLite LIKE folds ASCII as it compares, without lowercasing each
+    // entire JSON list. Keep literal matching for wildcards and patterns
+    // over SQLite's 50,000-byte limit. json_each still checks exact labels.
+    const labelFilter = labelNeedle && labelNeedle.length <= 49_998 && !/[%_]/.test(labelNeedle)
+      ? "labels LIKE '%' || ? || '%'"
+      : 'instr(lower(labels), ?) > 0';
     const rows = this.db.prepare(`
       SELECT id, coalesce(last_seen, registered_at, '') AS seen_at,
              NULL AS from_ts, NULL AS to_ts, 0 AS by_label FROM agents
@@ -9035,7 +9041,7 @@ export class FleetStore {
              NULL AS from_ts, NULL AS to_ts, 1
         FROM agents, json_each(CASE WHEN json_valid(agents.labels) THEN agents.labels ELSE '[]' END) AS label
         -- Which rows can match is read from idx_agents_labels alone.
-        WHERE agents.rowid IN (SELECT rowid FROM agents WHERE instr(lower(labels), ?) > 0)
+        WHERE agents.rowid IN (SELECT rowid FROM agents WHERE ${labelFilter})
           AND lower(label.value) = ?
     `).all(...idAliases, q, q, labelNeedle, q);
     // Lineage stack first — its order is occupancy order, which is what a
