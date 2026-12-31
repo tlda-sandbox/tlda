@@ -4,7 +4,7 @@ on:
   push:
     branches: ['claude/admiring-planck-c8ekfg']
     paths: ['claude-door/**', 'tests/claude-door-mac.sh', '.github/workflows/claude-door-intel.yml', 'tests/claude-door-tailnet.py', 'server/lib/classroom-webauthn.mjs']
-concurrency: { group: claude-door-intel, cancel-in-progress: true }
+concurrency: { group: 'claude-door-intel-${{ github.sha }}' }
 permissions:
   contents: read
 jobs:
