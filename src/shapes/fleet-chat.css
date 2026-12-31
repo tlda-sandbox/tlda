@@ -259,6 +259,10 @@
 [data-shape-type="doc-clip"]:not(.fleet-hud-wrap *) {
   z-index: var(--tlda-z-managed-surface) !important;
 }
+/* What is new on the canvas is given the ink's opacity. The paper would show through. */
+[data-shape-type="doc-clip"] {
+  opacity: 1 !important;
+}
 [data-shape-type="fleet-chat"] {
   isolation: isolate;
 }
@@ -7080,7 +7084,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   overflow: hidden;
   border: 1px solid rgba(128, 128, 128, 0.15);
   border-radius: 2px;
-  background: var(--surface);
+  background: var(--tlda-canvas-background);
 }
 
 .doc-clip-bar {
