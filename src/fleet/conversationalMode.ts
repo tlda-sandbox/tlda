@@ -1,7 +1,6 @@
 /**
  * Conversational TLDA — pure state, opt-in gating, presentation persistence,
- * signal-vs-noise event classification, deferred dictation draft merging, and
- * unified Move-to-Project state modeling.
+ * signal-vs-noise event classification, and deferred dictation.
  *
  * Strictly opt-in and reversible: production defaults stay 100% unchanged
  * unless explicitly enabled via `?conversational=1` (persisted per tab in
@@ -14,7 +13,6 @@ export type ChatSurface = 'index' | 'canvas'
 
 const SESSION_TRIAL_KEY = 'tlda:conversational-trial:v1'
 const PRESENTATION_STORE_KEY = 'tlda:conversational-presentation:v1'
-const MOVED_AGENT_STORE_KEY = 'tlda:conversational-moved-agents:v1'
 
 const trialListeners = new Set<() => void>()
 const presentationListeners = new Set<() => void>()
@@ -242,55 +240,6 @@ export function subscribeChatPresentation(listener: () => void): () => void {
   return () => { presentationListeners.delete(listener) }
 }
 
-export interface SimulatedMovedAgentRecord {
-  agentId: string
-  agentName: string
-  targetProject: string
-  targetTitle: string
-  presentation: ChatPresentation
-  movedAt: string
-  simulated: true
-}
-
-export function recordSimulatedAgentMove(
-  record: SimulatedMovedAgentRecord,
-  storage: Pick<Storage, 'getItem' | 'setItem'> | null = safeLocalStorage(),
-): void {
-  if (!storage) return
-  try {
-    const raw = storage.getItem(MOVED_AGENT_STORE_KEY)
-    const map = raw ? JSON.parse(raw) : {}
-    map[record.agentId] = record
-    storage.setItem(MOVED_AGENT_STORE_KEY, JSON.stringify(map))
-    // Preserve chosen presentation across the move on the canonical agent id,
-    // in the paper it moves to as well as where it was.
-    for (const surface of ['index', 'canvas'] as const) {
-      setChatPresentationOverride({
-        surface,
-        presentation: record.presentation,
-        agentId: record.agentId,
-        storage,
-      })
-    }
-  } catch { /* storage unavailable in sandbox */ }
-}
-
-export function getSimulatedAgentMove(
-  agentId: string | null | undefined,
-  storage: Pick<Storage, 'getItem'> | null = safeLocalStorage(),
-): SimulatedMovedAgentRecord | null {
-  if (!agentId || !storage) return null
-  try {
-    const raw = storage.getItem(MOVED_AGENT_STORE_KEY)
-    if (!raw) return null
-    const map = JSON.parse(raw)
-    const rec = map?.[agentId]
-    return rec && typeof rec === 'object' ? (rec as SimulatedMovedAgentRecord) : null
-  } catch { /* malformed move cache ignored */
-    return null
-  }
-}
-
 export type ConversationalEventBucket = 'primary' | 'detail' | 'unrelated'
 
 function parseEventMeta(event: any): Record<string, any> | null {
@@ -411,43 +360,6 @@ export function isHostedNonDaemonSeat(agent: {
   return false
 }
 
-export interface ProjectMoveChoice {
-  key: string
-  title: string
-}
-
-const DIRECT_MOVE_PATTERNS = [
-  /\b(?:please\s+)?move\s+(?:yourself|this(?:\s+chat|\s+conversation|\s+agent)?|us|over)?\s*(?:in)?to\s+(?:the\s+)?(?:project\s+)?["'`]?([a-z0-9][a-z0-9 _.-]{1,60})["'`]?/i,
-  /\b(?:please\s+)?switch\s+(?:yourself|this(?:\s+chat|\s+agent)?)?\s*to\s+(?:the\s+)?project\s+["'`]?([a-z0-9][a-z0-9 _.-]{1,60})["'`]?/i,
-  /\b(?:please\s+)?take\s+(?:this|yourself|us)\s+(?:in)?to\s+(?:the\s+)?(?:project\s+)?["'`]?([a-z0-9][a-z0-9 _.-]{1,60})["'`]?/i,
-]
-
-export function detectDirectMoveRequest(
-  rawText: string,
-  projects: readonly ProjectMoveChoice[],
-): ProjectMoveChoice | null {
-  const text = String(rawText || '').trim()
-  if (!text || projects.length === 0) return null
-  for (const re of DIRECT_MOVE_PATTERNS) {
-    const match = text.match(re)
-    if (!match?.[1]) continue
-    const candidate = match[1].trim().replace(/[?.!,;:]+$/, '').trim().toLowerCase()
-    if (!candidate) continue
-    // Exact key or title match first
-    const exact = projects.find(p => p.key.toLowerCase() === candidate || p.title.toLowerCase() === candidate)
-    if (exact) return exact
-    // Prefix or whole-word substring match (longest key/title first so specific matches win)
-    const sorted = [...projects].sort((a, b) => b.key.length - a.key.length)
-    const partial = sorted.find(p => {
-      const k = p.key.toLowerCase()
-      const t = p.title.toLowerCase()
-      return candidate.startsWith(k) || candidate.startsWith(t) || k === candidate.replace(/\s+/g, '-')
-    })
-    if (partial) return partial
-  }
-  return null
-}
-
 export function buildNewChatAgentName(existingNames: Iterable<string>): string {
   const taken = new Set<string>()
   for (const n of existingNames) {
@@ -492,69 +404,6 @@ export function insertDictation(field: HTMLTextAreaElement, spoken: string, focu
   }
   field.setRangeText(words, from, to, 'end')
   field.dispatchEvent(new Event('input', { bubbles: true }))
-}
-
-export type MoveStepId = 'finishing_turn' | 'moving_workspace' | 'waking' | 'verifying'
-
-export interface MoveStepDescriptor {
-  id: MoveStepId
-  label: string
-}
-
-export const SIMULATED_MOVE_STEPS: readonly MoveStepDescriptor[] = [
-  { id: 'finishing_turn', label: 'Finishing current turn' },
-  { id: 'moving_workspace', label: 'Updating project label, workspace cwd & human-clamped permissions' },
-  { id: 'waking', label: 'Waking agent with migrated session' },
-  { id: 'verifying', label: 'Verifying destination workspace' },
-]
-
-export type MoveLifecycleState =
-  | { status: 'idle' }
-  | {
-      status: 'running'
-      stepIndex: number
-      targetProject: string
-      targetTitle: string
-      agentId: string
-      agentName: string
-      presentation: ChatPresentation
-      draftSnapshot: string
-      attempt: number
-      simulated: true
-    }
-  | {
-      status: 'failed'
-      failedStepIndex: number
-      error: string
-      targetProject: string
-      targetTitle: string
-      agentId: string
-      agentName: string
-      presentation: ChatPresentation
-      draftSnapshot: string
-      attempt: number
-      simulated: true
-    }
-  | {
-      status: 'done'
-      targetProject: string
-      targetTitle: string
-      agentId: string
-      agentName: string
-      presentation: ChatPresentation
-      draftSnapshot: string
-      attempt: number
-      simulated: true
-      openUrl: string
-    }
-
-export function buildMovedProjectUrl(targetProject: string, agentId: string, presentation: ChatPresentation): string {
-  const params = new URLSearchParams()
-  params.set('project', targetProject)
-  params.set('conversational', '1')
-  if (agentId) params.set('chatAgent', agentId)
-  params.set('chatPresentation', presentation)
-  return `/?${params.toString()}`
 }
 
 /**
