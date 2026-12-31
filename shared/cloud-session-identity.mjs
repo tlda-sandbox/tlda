@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { isAgyAccount } from './agy-cloud-model.mjs'
+import { AGY_CLOUD_FAMILIES, agyCloudModel, isAgyAccount } from './agy-cloud-model.mjs'
 
 // A cloud session joins the fleet under an identity derived from its own
 // session id, so every join of one session — a restart, a second MCP process, a
@@ -88,10 +88,18 @@ export function cloudLaunchRoutines(launch) {
   return [[CLOUD_DEFAULT_MODEL, own], ...Object.entries(models || {})]
 }
 
-// The configured machine a mint's `machine` names: a full cloud machine name,
-// or "cloud" for the default one. Null for anything else (a daemon key).
-export function resolveCloudMachine(machines, name) {
+// The configured machine a mint's `machine` names: a full cloud machine name, or
+// "cloud", where the model says whose cloud: Gemini's machine for a Gemini
+// model, else the default Claude one. Null for anything else (a daemon key).
+export function resolveCloudMachine(machines, name, model) {
   if (name !== 'cloud') return typeof name === 'string' && Object.hasOwn(machines, name) ? name : null
+  if (agyCloudModel(model)) {
+    const gemini = agyLaunchMachines(machines)
+    if (gemini.length === 1) return gemini[0]
+    throw new Error(gemini.length
+      ? `refused: more than one Gemini cloud machine is configured; name one: ${gemini.join(', ')}`
+      : 'refused: no Gemini cloud machine in server.yaml has a launcher')
+  }
   const launchable = Object.keys(machines).filter(machine => machines[machine].provider === 'claude' && machines[machine].launch)
   const marked = launchable.find(machine => machines[machine].default === true)
   if (marked) return marked
@@ -99,6 +107,19 @@ export function resolveCloudMachine(machines, name) {
   throw new Error(launchable.length
     ? `refused: "cloud" needs one machine marked default: true in server.yaml cloudMachines (${launchable.join(', ')})`
     : 'refused: no cloud machine in server.yaml has a launch routine')
+}
+
+const agyLaunchMachines = machines => Object.keys(machines).filter(machine => machines[machine].provider === 'agy' && machines[machine].launch)
+
+// The Gemini models "cloud" offers now, or null: `connected` says whether a
+// launcher daemon is there to start one.
+export function geminiCloudOffer(machines, connected) {
+  const names = agyLaunchMachines(machines)
+  if (names.length !== 1) return null
+  const { launch } = machines[names[0]]
+  const routes = launch.accounts ? Object.values(launch.accounts).filter(route => !agyAccountProblem(route)) : [launch]
+  if (!routes.some(route => connected(route.daemonKey))) return null
+  return { machine: names[0], models: Object.entries(AGY_CLOUD_FAMILIES).map(([alias, { efforts }]) => ({ alias, efforts })) }
 }
 
 // What a mint on "cloud" can be offered now, or null: a model counts once the

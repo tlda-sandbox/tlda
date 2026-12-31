@@ -759,7 +759,7 @@ export function formatSpawnMachinesSummary(result) {
   if (result?.unknown === 'unreachable') return 'Machines: (unknown — server unreachable)'
   if (result?.unknown === 'unreported') return 'Machines: (connected daemons not reported by this server build)'
   const machines = result?.machines || []
-  const cloud = result?.cloud ? [`cloud (${result.cloud.models.join(', ')})`] : []
+  const cloud = result?.cloud ? [`cloud (${[...result.cloud.models, ...(result.cloud.gemini?.models || []).map(({ alias, efforts }) => `${alias} [effort ${efforts.join('|')}]`)].join(', ')})`] : []
   if (!machines.length && !cloud.length) return 'Machines: (none connected)'
   return `Machines: ${[...machines, ...cloud].join(', ')}`
 }
@@ -783,7 +783,7 @@ async function requestCloudLaunch(params) {
 }
 
 // Mint settings a cloud session cannot be started with, among those the caller gave.
-const cloudUnsupported = mint => Object.keys(mint).filter(key => !['machine', 'model', 'name'].includes(key) && mint[key] != null && mint[key] !== '' && mint[key] !== false);
+const cloudUnsupported = mint => Object.keys(mint).filter(key => !['machine', 'model', 'name', 'effort'].includes(key) && mint[key] != null && mint[key] !== '' && mint[key] !== false);
 
 function configuredSpawnProfileNames() {
   try {
@@ -2316,7 +2316,7 @@ export function getFleetTools() {
               name: { type: 'string', description: 'Agent name (auto-generated if omitted)' },
               cwd: { type: 'string', description: 'Working directory (inherits from caller if omitted)' },
               model: { type: 'string', description: 'Configured daemon model alias.' },
-              machine: { type: 'string', description: 'Connected daemon to launch on, e.g. "air:testing", or "cloud" for a Claude agent in its own cloud box (delegate(help: true) lists them as Machines). Anything not connected is refused with the connected list. Omit for the usual route: your own machine.' },
+              machine: { type: 'string', description: 'Connected daemon to launch on, e.g. "air:testing", or "cloud" for an agent in its own cloud box (delegate(help: true) lists them as Machines). Anything not connected is refused with the connected list. Omit for the usual route: your own machine.' },
               force: { type: 'boolean', description: 'Mint even though the seat this model launches on is exhausted. Without it, a mint onto an exhausted seat is refused with its usage and reset time; a low seat (10% or less left) mints with a warning.' },
               effort: {
                 type: 'string',
@@ -4208,7 +4208,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
             `Permission profiles: ${profiles.length ? profiles.join(', ') : '(none configured)'}`,
             formatSpawnMachinesSummary(machines),
             'Mint targets your own machine by default; mint.machine picks one of the machines above.',
-            ...(machines.cloud ? [`cloud is a Claude agent in its own box, which starts with only the tlda code. Its models are listed beside it (default ${machines.cloud.defaultModel}); it takes a name and a model, and no other mint settings.`] : []),
+            ...(machines.cloud ? [`cloud is an agent in its own box, which starts with only the tlda code. Its models are listed beside it${machines.cloud.defaultModel ? ` (default ${machines.cloud.defaultModel})` : ''}; it takes a name and a model, a Gemini one also an effort, and no other mint settings.`] : []),
             '',
             formatMintSeats(await mintSeatUsage()),
           ].join('\n'),
@@ -4337,14 +4337,14 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       const choices = spawnOpts.machine && !String(spawnOpts.machine).includes(':') ? await spawnMachineChoices() : null;
       if (choices && (spawnOpts.machine === 'cloud' || choices.cloudMachines?.includes(spawnOpts.machine))) {
         const unsupported = cloudUnsupported(spawnOpts);
-        if (unsupported.length) return { content: [{ type: 'text', text: `mint refused: a cloud agent takes only a name and a model, not ${unsupported.join(', ')}. Nothing was started.` }], isError: true };
+        if (unsupported.length) return { content: [{ type: 'text', text: `mint refused: a cloud agent takes only a name, a model and (for Gemini) an effort, not ${unsupported.join(', ')}. Nothing was started.` }], isError: true };
         const requested = spawnOpts.name || jobName(headline) || `agent-${Date.now().toString(36).slice(-4)}`;
         try {
-          const launched = await requestCloudLaunch({ machine: spawnOpts.machine, name: requested, ...(spawnOpts.model ? { model: spawnOpts.model } : {}),
+          const launched = await requestCloudLaunch({ machine: spawnOpts.machine, name: requested, ...(spawnOpts.model ? { model: spawnOpts.model } : {}), ...(spawnOpts.effort ? { effort: spawnOpts.effort } : {}),
             delegate: await buildDelegateBody(null, args.operation_id || `${activeAgentId()}:mcp-mint-delegate:${crypto.randomUUID()}`, { allowPendingAgent: true }) });
           const name = launched.assigned_name;
           if (!launched.agent_id || !launched.task_id) throw new Error(`the server started ${name || requested}${launched.agent_id ? ` (${launched.agent_id})` : ''} but returned no task id, so the task did not attach. Delegate to it by name; do not start another`);
-          return { content: [{ type: 'text', text: `${name !== requested ? `⚠️ "${requested}" was taken — this agent is "${name}". "${requested}" names someone else.\n` : ''}Minted ${name} on cloud (${launched.model}) and ${args.handoff ? 'handed off' : 'delegated'} [${launched.task_id}] to ${launched.agent_id}: ${headline}\nmint_mailbox_id: ${launched.mailbox_id}\nagent_id: ${launched.agent_id}\nfriendly_name: ${name}\nsession: ${launched.session_url}\nThe task is attached now; the agent is still starting and finds it in its inbox. A launch failure retracts the task.\nWait on the join: mint-mailbox ${launched.mailbox_id}.` }] };
+          return { content: [{ type: 'text', text: `${name !== requested ? `⚠️ "${requested}" was taken — this agent is "${name}". "${requested}" names someone else.\n` : ''}Minted ${name} on cloud (${launched.model}) and ${args.handoff ? 'handed off' : 'delegated'} [${launched.task_id}] to ${launched.agent_id}: ${headline}\nmint_mailbox_id: ${launched.mailbox_id}\nagent_id: ${launched.agent_id}\nfriendly_name: ${name}${launched.session_url ? `\nsession: ${launched.session_url}` : ''}\nThe task is attached now; the agent is still starting and finds it in its inbox. A launch failure retracts the task.\nWait on the join: mint-mailbox ${launched.mailbox_id}.` }] };
         } catch (e) {
           return { content: [{ type: 'text', text: `cloud mint failed: ${e.message}` }], isError: true };
         }

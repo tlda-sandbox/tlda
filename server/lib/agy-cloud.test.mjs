@@ -7,8 +7,9 @@ import { after, test } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
 import { MailboxLibrarian } from '../../shared/mailbox-librarian.ts'
 import { SpawnLibrarian } from '../../shared/spawn-librarian.ts'
-import { validateCloudMachinesConfig } from '../../shared/cloud-session-identity.mjs'
+import { validateCloudMachinesConfig, geminiCloudOffer, resolveCloudMachine } from '../../shared/cloud-session-identity.mjs'
 import { rejectMatchingWsRequests } from '../../shared/fleet-transport.mjs'
+import { createCloudMint } from './cloud-mint.mjs'
 import { agyCloudAvailability, agyProcessStart, createAgyCloudLaunch } from './agy-cloud.mjs'
 import { createCloudJoin } from './cloud-join.mjs'
 import { createCloudLaunch } from './cloud-launch.mjs'
@@ -60,7 +61,11 @@ function setup(t, run = () => started, machines = legacy) {
       unread: true, metadata, timestamp: new Date().toISOString() }, { notify: false })
     return Number(row.id ?? row)
   }
-  return { store, launch, login, mail, calls, reports, warnings, wake, cloudJoin, mailboxes }
+  const mint = createCloudMint({ machines, launch, fleetStore: store, performDelegate: async msg => {
+    const event = await mail(msg.agent, { task: msg.message }, 'delegate')
+    return { reply: { task_id: 'task-1', delegate_event_id: event } }
+  } })
+  return { mint, store, launch, login, mail, calls, reports, warnings, wake, cloudJoin, mailboxes }
 }
 
 test('AGY launch is opt-in, project-specific, and cannot forward instructions or choose its own daemon', async t => {
@@ -619,4 +624,41 @@ test('a later firing replaces the refusal on the same timer, including an inbox-
   assert.deepEqual(receipts['fleet:other'], { state: 'started' })
   assert.equal((await wake.notify(id, { ...firstSignal, timerFiring: { event_id: eventId, fired_at: next } })).dispatch.duplicate, true)
   assert.equal(calls.length, 3)
+})
+
+test('a mint on "cloud" with a Gemini model attaches its task before the login turn, and one later turn picks it up', async t => {
+  const { mint, store, login, calls, mailboxes } = setup(t, call => ({ ...started, ...(call > 1 && { conversationId }) }))
+  const minted = await mint({ machine: 'cloud', name: 'proof-reader', model: 'neon', effort: 'high', project: 'paper', delegate: { message: 'Read section 2' },
+    launchedBy: args.launchedBy, operationId: randomUUID() })
+  assert.equal(minted.assigned_name, 'proof-reader')
+  assert.equal(minted.model, 'gemini-4-neon-high')
+  assert.equal(minted.task_id, 'task-1')
+  assert.equal(calls[0][2].model, 'gemini-4-neon-high')
+  assert.doesNotMatch(JSON.stringify(calls[0]), /section 2/)
+  assert.ok(store.getAgent(minted.agent_id).labels.includes('project:paper'))
+  login(minted.agent_id)
+  for (let i = 0; i < 50 && calls.length < 2; i++) await new Promise(done => setTimeout(done, 5))
+  assert.equal(calls.length, 2, 'one more turn, for the waiting task')
+  assert.equal(calls[1][2].conversationId, conversationId)
+  assert.equal(mailboxes.get(minted.mailbox_id).status, 'completed')
+  assert.equal(store.getAgent(minted.agent_id).metadata.project, 'paper')
+})
+
+test('a Gemini mint refuses an unknown effort, and Claude and Gemini models each find their own machine', async t => {
+  const { mint, calls } = setup(t)
+  const request = { machine: 'cloud', name: 'x', launchedBy: args.launchedBy, operationId: randomUUID() }
+  await assert.rejects(mint({ ...request, model: 'carbon', effort: 'xhigh' }), /refused: model "carbon" has no effort "xhigh"; it has low, medium, high/)
+  await assert.rejects(mint({ ...request, model: 'gemini-4-neon-low', effort: 'high' }), /already names its effort/)
+  await assert.rejects(mint({ ...request, model: 'opus' }), /no cloud machine in server\.yaml has a launch routine/)
+  assert.equal(calls.length, 0)
+  const claude = { provider: 'claude', accountContext: '/a', launch: { routineId: 'trig_a', tokenEnv: 'TLDA_LAUNCH_TOKEN' } }
+  const both = { ...legacy, 'claude-cloud-a': claude }
+  assert.equal(resolveCloudMachine(both, 'cloud'), 'claude-cloud-a')
+  assert.equal(resolveCloudMachine(both, 'cloud', 'helium'), machine)
+  assert.equal(resolveCloudMachine(both, 'cloud', 'opus'), 'claude-cloud-a')
+  assert.equal(geminiCloudOffer(both, () => false), null)
+  const offer = geminiCloudOffer(both, key => key === daemonKey)
+  assert.deepEqual(offer.models.find(model => model.alias === 'neon').efforts, ['low', 'medium', 'high', 'xhigh'])
+  assert.equal(offer.models.length, 4)
+  assert.doesNotMatch(JSON.stringify(geminiCloudOffer(machinesFor(named), () => true)), /author/, 'account names stay out of it')
 })

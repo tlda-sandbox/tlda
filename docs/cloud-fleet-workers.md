@@ -94,7 +94,23 @@ the routine used by `cloud_launch` to start a new session is a separate path.
 
 ## Antigravity Fleet launch
 
-Use `cloud_launch(machine="agy-example", name="proof-reader")` without a
+Start one like any other agent, with its job as a tracked task:
+
+```
+delegate({ mint: { machine: "cloud", model: "neon", effort: "high", name }, message, success_criteria })
+```
+
+On `cloud` the model says whose cloud it is. `neon`, `helium`, `hydrogen` and
+`carbon` are Gemini's, each with an effort (default `low`), and are offered while
+a launcher is connected. `delegate(help: true)` and the app's start form list
+them beside Claude's. The form also offers the Google account, as the seat. The
+task waits in the inbox through the login-only first turn, and is retracted if
+the launcher refuses the start. Between turns the roster shows the agent as
+hibernating: its conversation is saved and a message starts a turn. That does
+not say the provider has finished its last turn.
+
+The lower-level `cloud_launch(machine="agy-example", name="proof-reader")` starts
+one without a task and without a
 prompt. Pass the returned mailbox ID to `mint_mailbox`. Once it reports a
 completed join, send work with ordinary `chat` or `delegate`. A new message
 starts an inbox turn in the same conversation. Verify the reply and any
@@ -109,8 +125,8 @@ The supported IDs in `agy models` have the prefix `gemini-4-neon`,
 `gemini-helium`, `gemini-4-hydrogen` or `gemini-4-carbon` followed by
 `-low`, `-medium` or `-high`. Neon, Helium and Hydrogen also support `-xhigh`.
 
-When the server offers named accounts, choose **AGY Cloud** in Mint's project
-picker, then choose a name, model and account. The agent starts in the
+When the server offers named accounts, choose the machine `cloud` in Mint, then
+a Gemini model and the account as its `seat`. The agent starts in the
 account's Antigravity project. Give it its paper or other work through Fleet.
 Local Mint still opens a local checkout. From MCP, the equivalent request is
 `cloud_launch(machine="agy-example", account="author.one", name="proof-reader")`.

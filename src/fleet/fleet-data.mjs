@@ -876,21 +876,17 @@ function requireCloudHuman(humanId) {
   }
 }
 
-export async function launchAgyCloud(humanId, { machine, name, model }) {
+// `seat` is the Google account a Gemini agent runs on. It travels inside the
+// machine, so a server that does not know it refuses instead of ignoring it.
+export async function launchCloudAgent(humanId, { name, model, effort, seat, project }) {
   requireCloudHuman(humanId)
-  return browserFleetTransport.ephemeral('cloud-launch', { machine, name, model }, { deadlineMs: WS_REQUEST_IDLE_MS })
+  return browserFleetTransport.ephemeral('cloud-launch', { machine: seat ? { name: 'cloud', account: seat } : 'cloud', name, model,
+    ...(effort ? { effort } : {}), ...(project ? { project } : {}) }, { deadlineMs: WS_REQUEST_IDLE_MS })
 }
 
-// A Claude agent on the machine "cloud", under the same one-attempt rule.
-export async function launchClaudeCloud(humanId, { name, model, project }) {
-  requireCloudHuman(humanId)
-  return browserFleetTransport.ephemeral('cloud-launch', { machine: 'cloud', name, model, ...(project ? { project } : {}) }, { deadlineMs: WS_REQUEST_IDLE_MS })
-}
-
-/** @param {string} mailboxId @param {string | null} [cloudHumanId] */
-export async function getSpawnMailbox(mailboxId, cloudHumanId = null) {
-  if (cloudHumanId !== null) requireCloudHuman(cloudHumanId)
-  return browserFleetTransport.ephemeral('spawn-mailbox', { mailbox_id: mailboxId }, cloudHumanId ? { deadlineMs: WS_REQUEST_IDLE_MS } : {})
+/** @param {string} mailboxId */
+export async function getSpawnMailbox(mailboxId) {
+  return browserFleetTransport.ephemeral('spawn-mailbox', { mailbox_id: mailboxId }, { deadlineMs: WS_REQUEST_IDLE_MS })
 }
 
 export function renameAgent(id, name) {

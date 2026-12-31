@@ -297,7 +297,7 @@ test('a cloud mint refuses settings a cloud session cannot take, and starts noth
   const calls = transport(async () => minted)
   const result = await handleFleetTool('delegate', { mint: { machine: 'cloud', name: 'x', effort: 'high', cwd: '/tmp' }, message: 'Do a job.' }, {})
   assert.ok(result.isError)
-  assert.match(result.content[0].text, /only a name and a model, not effort, cwd/)
+  assert.match(result.content[0].text, /only a name, a model and \(for Gemini\) an effort, not cwd/)
   assert.equal(calls.length, 0)
 })
 

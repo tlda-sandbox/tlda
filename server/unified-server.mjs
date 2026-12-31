@@ -196,7 +196,8 @@ import { createCloudLaunchWatch } from './lib/cloud-launch-watch.mjs'
 import { createCloudLaunch } from './lib/cloud-launch.mjs'
 import { createCloudMint } from './lib/cloud-mint.mjs'
 import { createCloudTitle } from './lib/cloud-title.mjs'
-import { cloudMintOffer, cloudLaunchRoutines, resolveCloudMachine } from '../shared/cloud-session-identity.mjs'
+import { cloudMintOffer, cloudLaunchRoutines, geminiCloudOffer, resolveCloudMachine } from '../shared/cloud-session-identity.mjs'
+import { AGY_DEFAULT_EFFORT } from '../shared/agy-cloud-model.mjs'
 import { agyCloudAvailability, agyProcessStart, createAgyCloudLaunch } from './lib/agy-cloud.mjs'
 import { createHostedDocuments } from './lib/hosted-documents.mjs'
 import { hostedCompletionOwner, needsLocalAttachmentCopy, ownMailboxCompletionOwner } from './lib/hosted-completion-delivery.mjs'
@@ -2800,7 +2801,7 @@ function cloudLaunchAlternative(reason) {
   if (!/refused: .*\bcap is \d+/.test(reason)) return ''
   const offer = cloudOffer()
   if (!offer) return ''
-  return `\n\nA cloud agent runs off this box and outside its cap: the same delegate with \`mint: { machine: "cloud" }\` (models: ${offer.models.join(', ')}).`
+  return `\n\nA cloud agent runs off this box and outside its cap: the same delegate with \`mint: { machine: "cloud" }\` (models: ${[...offer.models, ...(offer.gemini?.models || []).map(model => model.alias)].join(', ')}).`
 }
 
 const chatMintProgress = createMintProgressNotice({
@@ -4748,7 +4749,12 @@ const cloudMint = createCloudMint({ machines: serverRuntimeConfig.cloudMachines 
   mailboxes: mailboxLibrarian, spawns: spawnLibrarian, report: deliverSpawnMailboxCompletion, watch: watchCloudLaunch })
 // What the machine "cloud" offers a mint now, or null (delegate's help, the
 // start form, and a daemon's cap refusal).
-const cloudOffer = () => cloudMintOffer(serverRuntimeConfig.cloudMachines || {}, process.env)
+function cloudOffer() {
+  const machines = serverRuntimeConfig.cloudMachines || {}
+  const claude = cloudMintOffer(machines, process.env)
+  const gemini = geminiCloudOffer(machines, daemonKey => daemonConnections.get(daemonKey)?.readyState === 1)
+  return claude || gemini ? { machine: null, models: [], defaultModel: null, ...claude, gemini } : null
+}
 // A cloud session's bearer names its binding; the binding's account context
 // names the cloud machine; the machine names the daemon holding the surface.
 async function cloudAppSurface(binding) {
@@ -5690,16 +5696,19 @@ app.get('/api/fleet/seat-usage', requireRead, async (req, res) => {
   res.json(result)
 })
 
-app.get('/api/fleet/agy-cloud', requireRead, (req, res) => {
-  res.set('Cache-Control', 'no-store').json(agyCloudAvailability(serverRuntimeConfig.cloudMachines || {}, daemonConnections))
-})
-
 app.get('/api/fleet/spawn-availability', requireRead, async (req, res) => {
   if (req.query.machine === 'cloud') {
     const offer = cloudOffer()
+    const google = agyCloudAvailability(serverRuntimeConfig.cloudMachines || {}, daemonConnections)
     res.json({ schema: 1, target: 'fresh-spawn-current', ...(offer
       ? { ok: true, machine_id: 'cloud', daemon_key: 'cloud', capabilities: { default: { alias: offer.defaultModel },
-        harnesses: { claude: { kind: 'claude', available: true, models: offer.models.map(alias => ({ alias })) } } } }
+        harnesses: {
+          claude: { kind: 'claude', available: offer.models.length > 0, models: offer.models.map(alias => ({ alias })) },
+          agy: { kind: 'agy', available: !!offer.gemini, defaultAccount: google.defaultAccount,
+            accounts: google.accounts.map(({ name, available, reason }) => ({ name, ok: available, reason: reason || null })),
+            models: (offer.gemini?.models || []).map(({ alias, efforts }) => ({ alias,
+            options: { effort: { default: AGY_DEFAULT_EFFORT, values: Object.fromEntries(efforts.map(effort => [effort, {}])) } } })) },
+        } } }
       : { ok: false, error: 'No cloud machine can start an agent now' }) })
     return
   }
@@ -8109,7 +8118,7 @@ const fleetRouter = createFleetRouter({
   cloudChoices: () => ({
     cloud: cloudOffer(),
     cloudMachines: Object.entries(serverRuntimeConfig.cloudMachines || {})
-      .filter(([, machine]) => machine.provider === 'claude' && cloudLaunchRoutines(machine.launch).length).map(([name]) => name).sort(),
+      .filter(([, machine]) => machine.provider === 'agy' ? machine.launch : cloudLaunchRoutines(machine.launch).length).map(([name]) => name).sort(),
   }),
   channelHealth: async agent => {
     if (!fleetBroker || agent.human || agent.status === 'dead'
@@ -9861,12 +9870,15 @@ async function dispatchFleetWsMessage(ws, msg) {
     let launched
     try {
       const request = { machine: msg.machine, name: msg.name, prompt: msg.prompt, model: msg.model, launchedBy, operationId: clientOperationId }
+      // A mint: "cloud", or a task to attach. cloud_launch names its machine.
+      const target = typeof msg.machine === 'string' ? msg.machine : msg.machine?.name
+      const minting = target === 'cloud' || !!msg.delegate
       const machines = serverRuntimeConfig.cloudMachines || {}
-      const machine = resolveCloudMachine(machines, msg.machine)
-      const claude = machine && machines[machine].provider === 'claude'
-      if (!claude && msg.delegate) throw new Error('refused: a task can be attached only when starting an agent on a Claude cloud machine')
-      launched = await coalesceInflight(_cloudLaunchInflight, clientOperationId, () => claude
-        ? cloudMint({ ...request, project: msg.project, delegate: msg.delegate })
+      const machine = resolveCloudMachine(machines, target, msg.model)
+      const mint = machine && (machines[machine].provider === 'claude' || (minting && machines[machine].provider === 'agy'))
+      if (!mint && msg.delegate) throw new Error('refused: a task can be attached only when starting an agent on a Claude or Gemini cloud machine')
+      launched = await coalesceInflight(_cloudLaunchInflight, clientOperationId, () => mint
+        ? cloudMint({ ...request, machine: target, account: typeof msg.machine === 'string' ? undefined : msg.machine.account, effort: msg.effort, project: msg.project, delegate: msg.delegate })
         : cloudLaunch(request))
     } catch (e) { error(e.message); return }
     reply({ ok: true, ...launched })

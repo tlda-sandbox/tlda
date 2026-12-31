@@ -56,8 +56,13 @@ export function flattenAvailableSpawnModels(capabilities) {
     .filter(account => account?.name)
     .map(account => ({ name: account.name, ok: account.ok !== false, usage: account.usage || null, reason: account.reason || null })) : []
 
+  // On the machine "cloud", the Google accounts a Gemini agent can run on.
+  const geminiAccounts = harnesses.agy?.available ? harnesses.agy.accounts || [] : []
+
   return {
     aliases,
+    geminiAccounts,
+    defaultGeminiAccount: geminiAccounts.length ? (harnesses.agy.defaultAccount || null) : null,
     claudeAccounts,
     defaultClaudeAccount: claudeAccounts.length ? (claude.defaultAccount || null) : null,
     models,
@@ -71,6 +76,8 @@ export function spawnModelsFromCapabilitiesResponse(data) {
   if (!data?.ok || !data.capabilities) {
     return {
       aliases: [],
+      geminiAccounts: [],
+      defaultGeminiAccount: null,
       claudeAccounts: [],
       defaultClaudeAccount: null,
       models: [],

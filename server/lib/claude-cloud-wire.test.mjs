@@ -386,7 +386,8 @@ test('a logged-in agent launches a cloud session through cloud_launch; the sessi
   }
   const joinedRow = id => d.seed(async store => { const route = await store.getAgentDaemonRoute(id); const agent = await store.getAgent(id); return route && agent && !agent.metadata.shell ? { route, agent } : null })
   try {
-    d.configure(undefined, { tokenGating: false, cloudMachines: { [MACHINE]: { provider: 'claude', accountContext: d.account, launch: { routineId: 'trig_wirelaunch', tokenEnv: 'TLDA_LAUNCH_TOKEN' } } } })
+    d.configure(undefined, { tokenGating: false, cloudMachines: { [MACHINE]: { provider: 'claude', accountContext: d.account, launch: { routineId: 'trig_wirelaunch', tokenEnv: 'TLDA_LAUNCH_TOKEN' } },
+      'gemini-cloud-wire': { provider: 'agy', launch: { daemonKey: 'launcher:testing', projectId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' } } } })
     await d.seed(async store => {
       await store.upsertAgent({ id: 'fleet:test-sender', friendly_name: 'test-sender', human: true })
       await store.upsertAgent({ id: 'fleet:holder', friendly_name: 'taken-name', human: false, dead: false })
@@ -440,7 +441,7 @@ test('a logged-in agent launches a cloud session through cloud_launch; the sessi
 
     // Refusals fire nothing; a refused fire claims no row.
     for (const [args, pattern] of [
-      [{ ...launchArgs, name: 'other-worker', machine: 'claude-cloud-typo' }, /refused: "claude-cloud-typo" is not a configured cloud machine \(server.yaml cloudMachines: claude-cloud-wire\)/],
+      [{ ...launchArgs, name: 'other-worker', machine: 'claude-cloud-typo' }, /refused: "claude-cloud-typo" is not a configured cloud machine \(server.yaml cloudMachines: claude-cloud-wire, gemini-cloud-wire\)/],
       [{ ...launchArgs, name: 'taken-name' }, /refused: name "taken-name" is unavailable/],
     ]) {
       const refused = await launcher.tool('cloud_launch', args)
@@ -499,6 +500,18 @@ test('a logged-in agent launches a cloud session through cloud_launch; the sessi
     const fires = d.routineFires().length
     assert.match((await launcher.tool('delegate', { mint: { machine: 'cloud', model: 'sonnet', name: 'no-model' }, message: 'x job here.' })).text, /refused: model "sonnet" has no launch routine/)
     assert.equal(d.routineFires().length, fires)
+
+    // A Gemini model on "cloud" goes to Gemini's machine with its task. With no
+    // launcher connected the start is refused, and the task goes with it.
+    const gemini = await launcher.tool('delegate', { mint: { machine: 'cloud', model: 'neon', effort: 'high' }, message: 'Check the proof bounds.' })
+    assert.equal(gemini.isError, false, gemini.text)
+    assert.match(gemini.text, /Minted proof-bounds on cloud \(gemini-4-neon-high\)/)
+    assert.doesNotMatch(gemini.text, /session:/)
+    const geminiTask = gemini.text.match(/delegated \[([^\]]+)\]/)[1], geminiBox = gemini.text.match(/mint_mailbox_id: (\S+)/)[1]
+    const failedStart = await until('the refused Gemini start', async () => { const { text } = await launcher.tool('mint-mailbox', { mailbox_id: geminiBox }); return /No AGY launcher connected/.test(text) && text })
+    assert.match(failedStart, /could not start proof-bounds/)
+    await d.seed(async store => assert.equal((await store.getTask(geminiTask)).status, 'retracted'))
+    assert.equal(d.routineFires().length, fires, 'no Claude session starts for a Gemini model')
   } catch (error) {
     error.message += '\nLauncher stderr:\n' + children.map(child => child.stderrText).join('\n---\n') + '\nDisposable unified-server log:\n' + d.log()
     throw error

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { observeRosterChannelHealth, summarizeFleetRosterTruth } from './fleet-roster-truth.mjs'
+import { fleetRosterStatus, observeRosterChannelHealth, summarizeFleetRosterTruth } from './fleet-roster-truth.mjs'
 import { fleetTableLabelsForAgent } from './fleet-roster-page.mjs'
 
 test('a 500-row roster observes only awake agents, with at most eight reads in flight', async () => {
@@ -105,4 +105,15 @@ test('fleet table resolves a retired model alias to the current name in rows and
   assert.equal(result.agents[0].model, 'muse')
   assert.equal(result.agents[1].model, 'muse')
   assert.deepEqual(result.summary.models, [{ value: 'muse', count: 2 }])
+})
+
+test('a cloud agent that is not connected is hibernating, because a message wakes it', () => {
+  const quiet = { kind: 'ai', status: 'hibernating', evidence: { liveness: 'unknown' } }
+  const status = (metadata, runtime_status = quiet) => fleetRosterStatus({ id: 'fleet:c', metadata, runtime_status })
+  const gemini = { cloud_session_provider: 'agy', cloud_session_id: 'w', cloud_machine: 'agy' }
+  assert.equal(status({ ...gemini, agy_launch: { conversationId: 'c' } }), 'hibernating')
+  assert.equal(status({ ...gemini, agy_launch: { conversationId: 'c' } }, { kind: 'ai', status: 'awake', evidence: { liveness: 'alive' } }), 'awake')
+  assert.equal(status(gemini), 'unknown', 'one started on the web cannot be woken')
+  assert.equal(status({ cloud_session_id: 'session_a', cloud_machine: 'claude-cloud-a' }), 'hibernating')
+  assert.equal(status({}), 'unknown')
 })
