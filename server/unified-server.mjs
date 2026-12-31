@@ -3349,9 +3349,15 @@ async function performDelegate(msg) {
 // (cloud-machine-wake.mjs). Nothing unread is refused by name there.
 async function wakeCloudMachineAgent(agent) {
   const [newest] = await fleetStore.getInboxDeliveriesLimited(agent.id, 1, 1, { view: 'recent' })
-  const result = await cloudMachineWake.notify(agent.id, newest ? { sourceEventId: newest.id } : {})
+  const result = await cloudMachineWake.notify(agent.id, newest ? { sourceEventId: newest.id } : {}, { retryUnsent: true })
   const label = agent.friendly_name || agent.id
-  if (!result.ok) return { ok: false, agent: label, agent_id: agent.id, channel: result.channel, reason: result.reason, error: `no turn was queued into ${label}'s cloud session: ${result.reason}` }
+  if (!result.ok) {
+    const dispatch = result.dispatch
+    const previousAt = result.channel === 'agy-cloud-cli' && dispatch?.duplicate && (dispatch.updatedAt || dispatch.createdAt)
+    const recorded = previousAt ? `\nFleet recorded the ${dispatch.state === 'refused' ? 'refusal' : 'prior dispatch'} at ${previousAt}.` : ''
+    return { ok: false, agent: label, agent_id: agent.id, channel: result.channel, reason: result.reason,
+      error: `no turn was queued into ${label}'s cloud session: ${result.reason}${recorded}` }
+  }
   return { ok: true, agent: label, agent_id: agent.id, ...result }
 }
 
