@@ -34,6 +34,7 @@ import { checkoutRemoteUrl, classSiteRefusal, configuredPublicationTarget, publi
 import { surfaceServesPublishRawApp } from './lib/publish-capability.mjs'
 import { getFunnelUrl, findTailscaleIPv4, findLanIPv4, selectDevShareBase, selectDocShareBase, viewerLoginUrl, detectAuthMode, shareLinkFor } from './lib/share-url.mjs'
 import { scanMarkdownDependencyClosure } from '../shared/markdown-deps.mjs'
+import { isTexDocument, scanTexDependencyClosure } from '../shared/tex-deps.mjs'
 import { bookItemProjectName, bookItemTitle, bookRootsFrom, findQuartoProjectConfigSync, isAnyProjectConfig } from '../shared/quarto-project-config.mjs'
 import { existingBookItemWorktree } from '../shared/course-book-spec.mjs'
 import { planLaunchdApply } from './lib/config-apply-plan.mjs'
@@ -118,7 +119,7 @@ import { buildExecutorUpUsage, runBuildExecutorUp } from './lib/build-executor-u
 // own top-level command.)
 const PROJECT_SUBS = new Set([
   'open', 'push', 'promote', 'publish', 'list', 'ls', 'status', 'errors', 'printed',
-  'delete', 'rm', 'move', 'rename', 'share', 'scratch', 'link', 'unlink', 'add', 'merge', 'remote', 'reline',
+  'delete', 'rm', 'move', 'rename', 'share', 'scratch', 'link', 'unlink', 'add', 'remove-document', 'merge', 'remote', 'reline',
   'repo-doctor', 'init-shadow', 'clear-cache', 'strays', 'reconcile-lifecycle', 'merge-main',
 ])
 const REMOVED_PROJECT_SUBS = new Set(['create', 'preview', 'init', 'book'])
@@ -145,7 +146,8 @@ const TOP_LEVEL_COMMANDS = [
 ]
 const PROJECT_COMMANDS = [
   ['link', 'Link an existing project, push files, build'],
-  ['add', 'Add a file to the project as a document root'],
+  ['add', 'Make a file a separate document of the project, with its own pages'],
+  ['remove-document', 'Undo add: take a document off the project, leaving its file'],
   ['merge', 'Land the project\'s version history on a real branch'],
   ['reline', 'Move the project\'s branch onto a chosen commit'],
   ['merge-main', 'Merge a book item into course main, keeping its project open'],
@@ -277,7 +279,7 @@ const COMMAND_HELP = {
   book:    'tlda book link [dir]\n\n  Reads the Quarto book manifest in [dir] and creates one project per manifest item,\n  each on its own Git worktree under [dir]/_projects, with that item as its live root.\n  Append-only: an item whose project exists is left alone, an item whose branch exists\n  attaches to it, and a project is never removed when its item leaves the manifest.\n\n  The primary book checkout stays on main. Each item uses tlda/<project>.\n\ntlda book path <project>\n\n  Print only the directory containing the project\'s main QMD, using its existing\n  source binding and any already-mounted NFS export. Exact names or unique prefixes\n  are accepted; ambiguous names or checkouts fail. --list lists bound QMD projects\n  for shell completion. To enable bookcd in zsh, source cli/bookcd.zsh from the\n  installed tlda checkout in ~/.zshrc.\n\ntlda book complete <project>\n\n  Check that the item can close and merge its accepted branch into course main.\n  Completion keeps the compiled page readable, unbinds the watcher, and removes\n  the item worktree and branch.\n\ntlda book edit <project>\n\n  Recreate the _projects/<project> worktree and tlda/<project> branch for a completed\n  item. Reconnect its watcher, then bring in changes from course main. A conflict\n  leaves the item open on its retained branch and reports the affected files.',
   link:    'tlda project link <name> <root> [root ...] [--restore] [--source-owner <project>] [--version <branch>@<commit>] [--github] [--title "Title"] [--format slides|html|markdown|qmd]\n\n  Create a project from the current existing Git repository. Positional paths are document roots (.tex, .qmd, .md, .html or .pdf); each root and its include graph seed project history. To read an existing PDF, commit it to a Git repository first (git init; git add paper.pdf; git commit), then run tlda project link <name> paper.pdf from that repository. --source-owner creates a declared-root projection of an existing project bound to this checkout; the owner remains the only branch and watcher. --version selects the branch and endpoint (default: the checked-out branch at HEAD). --github creates a private repository with the authenticated gh account and adds it through the ordinary Git remote path.\n  --restore registers this checkout and explicit roots for an EXISTING project only. It preserves the branch, files, index and history; it does not seed history or submit source. Synchronization uses main for the primary book checkout and tlda/<project> otherwise. Cannot combine with history, source-owner, title, format or main-file options.\n  An existing different binding is refused until it is explicitly unlinked.',
   unlink:  'tlda project unlink <name> <source>\n\n  Detach exactly the local checkout currently linked to the project. The source must match the existing binding.',
-  add:     'tlda project add <file> [file ...] [--project <name>] [--from <branch>]\n\n  Put files into the project this checkout is linked to, by putting them on its\n  tlda branch. The existing branch and history are preserved: this never\n  unlinks or reseeds. Running it twice adds nothing the second time.\n\n  A file that is present but untracked is staged with `git add` first, so the\n  settle includes it in the project branch.\n  --from  Take a file that is not in this working tree from another branch\n          (`git checkout <branch> -- <file>`), which is how you pull a file\n          that only exists on main into the project.',
+  add:     'tlda project add <file> [file ...] [--project <name>] [--from <branch>]\n\n  Make each file a separate document of the project this checkout is linked to,\n  built by itself with its own pages, like a supplement beside a paper.\n\n  A file a document already includes (\\input, \\include, a link in Markdown)\n  needs nothing: it comes along with that document.\n\n  Undo it with `tlda project remove-document <file>`.\n\n  The existing branch and history are preserved: this never unlinks or reseeds.\n  Running it twice adds nothing the second time.\n\n  A file that is present but untracked is staged with `git add` first, so the\n  settle includes it in the project branch.\n  --from  Take a file that is not in this working tree from another branch\n          (`git checkout <branch> -- <file>`), which is how you pull a file\n          that only exists on main into the project.',
   merge:   'tlda project merge [project] [--into <branch>] [--repo <path>] [--ff-only] [--from <repo>]\ntlda project merge --continue | --abort | --status [--repo <path>]\n\n  Land the version history tlda accumulated for a project on a real branch —\n  your own repository, or a linked remote such as Overleaf.\n\n  The app\'s copy shares no commit identity with your repository, so this is a\n  replay rather than a merge: every change is re-applied as its own commit,\n  keeping its author, date and message. Commits already present are recognised\n  by content, so running it twice lands nothing the second time.\n\n  --ff-only  Play the whole sequence or move nothing. This is the mode the\n             server runs unattended; it never resolves a conflict.\n  (default)  Play patches until one needs a decision, then stop with that\n             conflict in a scratch working tree for you to resolve.\n\n  --into     Branch to land on (default: the checked-out branch).\n  --repo     Repository to land in (default: the current directory).\n  --from     Replay from a repository already on this box instead of fetching.',
   remote:  `tlda project remote add <remote> <url> [--project <name>]
 tlda project remote delete <remote> [--project <name>]
@@ -301,6 +303,7 @@ tlda project remote preflight <overleaf-remote> [--project <name>]
   errors:  'tlda project errors [name] [--wait] [--revision <sha>] [--timeout <seconds>]\n\n  Report the last build of the project (LaTeX, Quarto or Markdown): its revision,\n  status, errors and warnings.\n  With --wait (-w), blocks until the current build finishes.\n  With --revision <sha>, waits for a finished build of that source revision (or of a\n  later one that contains it, when the bound checkout can tell), so an edit you just\n  saved is not answered with the previous build. --timeout bounds the wait (default 900 s).',
   'clear-cache': 'tlda project clear-cache <name> [--dry-run]\n\n  Delete the compiler caches carried into the project\'s builds (knitr chunk\n  caches, _freeze, .quarto state, LaTeX build-cache and biber PAR cache).\n  The build executor\'s copy is discarded at the project\'s next build, so\n  that build starts cold. Output and source are never touched.\n  With --dry-run, lists what would be deleted without deleting.',
   build:   'tlda build [name]\n\n  Submit the bound checkout and trigger its build.\n\ntlda build cancel <project>\n\n  Cancel the project\'s pending and running builds. Reports each submission,\n  revision and queue state. Running builds settle when the worker exits.\n\ntlda build <name> --accepted-revision <full SHA>\n\n  Retry the exact server-held accepted revision only when its recorded build failed or was killed.\n  Waits for this replacement attempt and returns its terminal outcome without submitting local edits.',
+  'remove-document': 'tlda project remove-document <file> [file ...] [--project <name>]\n\n  Take files off the project\'s list of documents, which undoes `tlda project add`.\n  They stop having pages of their own. The files stay where they are, on disk and\n  in Git, and a document that includes one still does. The project\'s other\n  documents are rebuilt and keep their pages. The last document cannot be removed.',
   strays:  'tlda project strays [--days <n>]\ntlda project strays [--days <n>] --archive <project> ...\ntlda project strays [--days <n>] --remove <project> ...\ntlda project strays --made-by <agent> <project> ...\n\n  List the projects agents made that no person has opened, and nobody has\n  changed, in 14 days (or --days), with who made each and when.\n\n  --archive  Take the named ones off the index. They still open from their links.\n  --remove   Move the named ones to the Trash: tlda\'s copy, and the folder when it\n             was made for that project and nothing else uses it.\n  --made-by  Record which agent made projects from before tlda recorded it, so\n             they are judged like any other an agent made. Clears nothing.\n\n  A project a person made, brought out, named, marked or edited is never listed\n  or touched, nor is a course or book item.',
   delete:  'tlda project delete <name>\n\n  Delete a project and all its data.',
   rename:  'tlda project rename [project] [--title "Title"] [--dir <name-or-path>]\n  tlda project rename <project> --outer-dir <name>\n  tlda project rename <project> --name <new-name>\n\n  Update a project\'s display title, its linked checkout directory, or both.\n  Pass a single directory name to rename in place, or a path to move it.\n\n  --outer-dir renames the directory the checkout sits in, when that directory\n  is a Git repository of its own and no other project is linked inside it.\n\n  --name renames the project itself: on the server, and in every linked\n  checkout (refs, branch, binding; a course item\'s directory and file). The\n  old name stays reserved and its links lead to the new one. A rename that\n  stops partway is finished by running the same command again.',
@@ -1991,16 +1994,16 @@ async function cmdUnlink() {
 
 /**
  * `tlda project add <file...>` — put a file into a project this checkout is
- * already linked to, by putting it on the project's branch.
+ * already linked to, as a separate document.
  *
  * Pulling a new file from main into a tlda project needs an add.
  *
- * IT DOES NOT UNLINK AND IT DOES NOT RE-DECLARE. The project's documents ARE
- * the documents on its tlda branch — roots are a computed property of that
- * branch, not a stored list — so getting a file in is putting it on the branch.
- * Relinking would re-run the history seed, and the thing that must survive is
- * the project's existing tlda branch and history, so there is nothing for a
- * reseed to buy.
+ * Each file becomes a document of its own: it joins the project's declared
+ * roots on the server, and is built by itself with its own pages. A file that a
+ * document already includes needs nothing. `cmdProjectRemoveDocument` undoes it.
+ *
+ * IT DOES NOT UNLINK. Relinking would re-run the history seed, and the thing
+ * that must survive is the project's existing tlda branch and history.
  *
  * TWO STEPS, AND THE ORDER IS LOAD-BEARING.
  *
@@ -2015,6 +2018,48 @@ async function cmdUnlink() {
  * IDEMPOTENT. A file that is already tracked is not re-staged, and a submit
  * whose tree already equals the branch's submits nothing.
  */
+// Why a file about to become a document of its own probably should not, or null.
+function documentDoubt(path, repoRoot, roots) {
+  const others = roots.map(root => root?.path || root).filter(root => root !== path && existsSync(join(repoRoot, root)))
+  for (const root of others) {
+    const scan = /\.tex$/i.test(root) ? scanTexDependencyClosure : /\.(?:md|markdown|qmd)$/i.test(root) ? scanMarkdownDependencyClosure : null
+    let files = []
+    try { files = scan ? scan(root, repoRoot).files : [] } catch { /* the build reports a document it cannot read */ }
+    if (files.includes(path)) return `${root} already includes ${path}, so it was already in the project and needed nothing.`
+  }
+  if (/\.tex$/i.test(path) && !isTexDocument(path, repoRoot)) {
+    return `${path} has no \\documentclass, so it cannot be built by itself. If it is part of a paper, \\input it there instead: it then comes along with the paper.`
+  }
+  return null
+}
+
+/** `tlda project remove-document <file...>` -- the undo of `tlda project add`. */
+async function cmdProjectRemoveDocument() {
+  await cliQuietWindowPrecheck('relink', 'tlda project remove-document')
+  const files = getPositionals()
+  if (!files.length) throw new Error('Usage: tlda project remove-document <file> [file ...] [--project <name>]')
+  const name = getFlag('project') || getFlag('name') || await inferProjectName()
+  if (!name) exitNotLinkedHere('tlda project remove-document <file> --project <name>')
+  const dir = resolve(getFlag('dir') || '.')
+  let repoRoot = dir
+  try { repoRoot = execFileSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { /* run from elsewhere: the names are the project's own */ }
+  const { documentRoots } = await api('GET', `/api/projects/${encodeURIComponent(name)}`)
+  const listed = new Set((documentRoots || []).map(root => root?.path || root))
+  for (const file of files) {
+    // Named from here, or as the project names it.
+    const here = relative(repoRoot, resolve(dir, file)).replace(/\\/g, '/')
+    const path = listed.has(here) ? here : file
+    const result = await api('DELETE', `/api/projects/${encodeURIComponent(name)}/document-roots`, { path }, { timeoutMs: 180_000 })
+    console.log(green(`${path} is no longer a document of "${name}". The file itself is unchanged.`))
+    console.log(`  Its documents are now: ${result.documentRoots.map(root => root?.path || root).join(', ')}`)
+    const { checkout = {} } = result
+    if (checkout.error) {
+      console.error(red(`  The list is changed, but ${checkout.error}. It follows when that machine's daemon next connects.`))
+      process.exitCode = 1
+    } else if (checkout.submission) printSubmittedRevision(checkout.submission)
+  }
+}
+
 async function cmdProjectAdd() {
   await cliQuietWindowPrecheck('relink', 'tlda project add')
   const files = getPositionals()
@@ -2045,6 +2090,7 @@ async function cmdProjectAdd() {
 
   const fromBranch = getFlag('from')
   const addedRoots = []
+  const doubts = new Map()
   const git = (...gitArgs) => execFileSync('git', ['-C', repoRoot, ...gitArgs], { encoding: 'utf8' }).trim()
   const isTracked = path => {
     try {
@@ -2101,6 +2147,8 @@ async function cmdProjectAdd() {
     }
 
     addedRoots.push(path)
+    const doubt = documentDoubt(path, repoRoot, project.documentRoots || [])
+    if (doubt) doubts.set(path, doubt)
 
     if (!isTracked(path)) {
       git('add', '--', path)
@@ -2138,6 +2186,13 @@ async function cmdProjectAdd() {
       ...(documentRoots ? { documentRoots } : {}),
     })
   })
+  for (const path of addedRoots) {
+    console.log(/\.tex$/i.test(path) && !isTexDocument(path, repoRoot)
+      ? `${path} is now listed as a separate document of "${name}", but it has no pages of its own.`
+      : `${path} is now a separate document of "${name}", built by itself with its own pages.`)
+    if (doubts.has(path)) console.warn(yellow(`  This is probably not what you want: ${doubts.get(path)}`))
+    console.log(dim(`  To undo: tlda project remove-document ${path}${getFlag('project') ? ` --project ${name}` : ''}`))
+  }
   printSubmittedRevision(linked.submission)
 }
 
@@ -9660,6 +9715,7 @@ async function main() {
       // unbounded loop that printed `Fetching the version history…` eleven times and
       // never stopped. The retry that helps a push hides the failure here.
       case 'add':    await cmdProjectAdd(); break
+      case 'remove-document': await cmdProjectRemoveDocument(); break
       case 'merge':  await cmdProjectMerge(); break
       case 'merge-main': await cmdProjectMergeMain(); break
       case 'reline': await cmdProjectReline(); break
