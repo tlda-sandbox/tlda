@@ -58,13 +58,17 @@ export type PressedIn = { shapeId: string; rect: { left: number; right: number }
  * room on neither side, as on a phone.
  */
 function chatBesidePress(editor: Editor, y: number, from: PressedIn) {
-  const again = editor.getCurrentPageShapes().find(shape => shape.meta.openedByPress && String(shape.id) !== from.shapeId
-    && isMyFleetShape(shape) && !chatDraftTargets(String(shape.id), 0).length)
+  const opened = editor.getCurrentPageShapes().filter(shape => shape.meta.openedByPress && String(shape.id) !== from.shapeId && isMyFleetShape(shape))
+  const again = opened.find(shape => !chatDraftTargets(String(shape.id), 0).length)
   const { w, h } = FLEET_TOOL_DIMS['fleet-chat']
   const screen = currentVisibleViewportSize() ?? editor.getViewportScreenBounds()
   const right = from.rect.right + 16, left = from.rect.left - 16 - w
   const x = right + w <= screen.w ? right : left >= 0 ? left : null
-  return { again, rect: x === null ? null : fitPanelOnScreen({ x, y: y - h / 2, w, h }, screen) }
+  if (x === null) return { again, rect: null }
+  // Those left open are half-written; step down from them so none is covered.
+  const step = 40 * opened.length
+  const spot = fitPanelOnScreen({ x, y: y - h / 2, w, h }, screen)
+  return { again, rect: fitPanelOnScreen({ ...spot, x: spot.x + step, y: spot.y + step }, screen) }
 }
 
 /** Keep the opening point in client coordinates until we know the destination layer. */

@@ -1212,7 +1212,7 @@ test('a pressed task opens beside the chat it was pressed in, and the next one i
   assert.deepEqual([removed, made[3].x, made[3].y], [['shape:opened'], 5, 6])
   drafts = ['gardener']
   await press(100, 600)
-  assert.equal(made[4].rect.x, 616, 'a chat with something half-written is left alone')
+  assert.deepEqual([made[4].rect.x, made[4].rect.y], [656, 140], 'a chat with something half-written is left alone, and in sight')
   assert.deepEqual(removed, ['shape:opened'])
 })
 
