@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // The office program, and the commands that `claude-door` runs beside it.
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { setTimeout as delay } from 'node:timers/promises'
+import { readFileSync } from 'node:fs'
 import { createDoor, createPrivateServer, createPublicServer } from './door.mjs'
 import { openDoorStore } from './store.mjs'
 
@@ -13,25 +12,14 @@ const saved = () => store.passkeys().map(passkey => `  ${passkey.label}, saved $
 const commands = {
   async serve() {
     for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => process.exit(0))
-    const certFile = need('DOOR_CERT'), keyFile = need('DOOR_KEY')
-    if (!existsSync(certFile)) console.log(`[claude-door] closed until there is a certificate at ${certFile}`)
-    while (!existsSync(certFile) || !existsSync(keyFile)) await delay(2_000)
-    const certificate = () => ({ cert: readFileSync(certFile), key: readFileSync(keyFile) })
     const door = createDoor({
       publicUrl: need('DOOR_PUBLIC_URL'), privateUrl: need('DOOR_PRIVATE_URL'), upstream: need('DOOR_UPSTREAM'),
-      upstreamToken: readFileSync(need('DOOR_UPSTREAM_TOKEN_FILE'), 'utf8').trim(),
+      upstreamToken: readFileSync(need('DOOR_UPSTREAM_TOKEN_FILE'), 'utf8').trim(), ownerLogin: need('DOOR_OWNER_LOGIN'),
       // Only a connection being approved right now uses these.
       cookieKeys: [randomBytes(32).toString('hex')], store,
     })
-    const publicServer = createPublicServer(door, certificate()), privateServer = createPrivateServer(door)
-    publicServer.server.listen(Number(need('DOOR_PUBLIC_PORT')), '127.0.0.1'); privateServer.listen(Number(need('DOOR_PRIVATE_PORT')), '127.0.0.1')
-    let installed = statSync(certFile).mtimeMs
-    setInterval(() => {
-      try {
-        const at = statSync(certFile).mtimeMs
-        if (at !== installed) { publicServer.setCertificate(certificate()); installed = at; console.log('[claude-door] took up a renewed certificate') }
-      } catch (error) { console.log(`[claude-door] kept the current certificate; the new one could not be read: ${error.message}`) }
-    }, 60_000).unref()
+    createPublicServer(door).listen(Number(need('DOOR_PUBLIC_PORT')), '127.0.0.1')
+    createPrivateServer(door).listen(Number(need('DOOR_PRIVATE_PORT')), '127.0.0.1')
     console.log(`[claude-door] ${door.resource} for Claude, ${need('DOOR_PRIVATE_URL')} for the owner; passkeys saved:\n${saved()}`)
   },
   'add-passkey'() {

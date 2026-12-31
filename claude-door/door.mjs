@@ -1,8 +1,8 @@
 // Lets the owner's claude.ai chats use the hosted connector (docs/claude-door.md).
 //
 // Two listeners, and nothing is on both:
-// - public: what Claude's servers call. TLS ends here, behind a box that only
-//   passes bytes. Discovery, the token endpoint and the MCP endpoint.
+// - public: what Claude's servers call, through Cloudflare and the tunnel that
+//   ends on this computer. Discovery, the token endpoint and the MCP endpoint.
 // - private: what the owner's browser opens, on the tailnet. Approving a
 //   connection and saving a passkey.
 // It talks to one address, the front door (scripts/hosted-front-door.mjs), and
@@ -10,7 +10,6 @@
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import http from 'node:http'
 import net from 'node:net'
-import tls from 'node:tls'
 import Provider, { errors } from 'oidc-provider'
 import { base64urlEncode, verifyAuthenticationResponse, verifyRegistrationResponse, WebAuthnValidationError, WEBAUTHN_ALGORITHMS } from '../server/lib/classroom-webauthn.mjs'
 import { connectPage, PAGE_HEADERS, savePage } from './page.mjs'
@@ -25,6 +24,8 @@ export const CLAUDE_ADDRESSES = ['160.79.104.0/21', '153.61.216.0/21']
 
 const OWNER = 'owner', SCOPE = 'tlda', DAY = 86400
 const MAX_BODY = 256 * 1024
+// `door status` looks for these words to know that a call from outside arrived.
+export const NOT_CLAUDE = 'this door answers Claude\'s servers only'
 const FORWARDED = ['content-type', 'accept', 'mcp-protocol-version', 'mcp-method', 'mcp-name']
 
 const readBody = (req, limit) => new Promise((resolve, reject) => {
@@ -37,12 +38,13 @@ const readBody = (req, limit) => new Promise((resolve, reject) => {
 })
 const json = (res, status, value, headers = {}) => res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers }).end(JSON.stringify(value))
 
-export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, cookieKeys, store, log = console.log }) {
+export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, ownerLogin, cookieKeys, store, addresses = CLAUDE_ADDRESSES, log = console.log }) {
   const pub = new URL(publicUrl), priv = new URL(privateUrl), front = new URL(upstream)
   for (const [name, url] of [['publicUrl', pub], ['privateUrl', priv]]) {
     if (url.protocol !== 'https:' || url.href !== `${url.origin}/`) throw new Error(`claude-door: ${name} must be an https origin, without a path`)
   }
   if (!/^[a-f0-9]{64}$/.test(upstreamToken || '')) throw new Error('claude-door: the upstream token must be 64 lowercase hex digits')
+  if (!ownerLogin) throw new Error('claude-door: the owner\'s tailnet login must be set')
   const issuer = pub.origin, resource = `${issuer}/mcp`, rpId = priv.hostname
 
   const provider = new Provider(issuer, {
@@ -139,7 +141,13 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, coo
     if (res.headersSent) return res.destroy()
     json(res, error.status || 500, { error: error.status ? error.message : 'Something went wrong at the office. Nothing was changed.' })
   })
+  const allowed = new net.BlockList()
+  for (const range of addresses) { const [address, bits] = range.split('/'); allowed.addSubnet(address, Number(bits), 'ipv4') }
   const onPublic = guarded((req, res) => {
+    // Cloudflare writes this header itself and discards one the caller sent.
+    // Without it, or with two, the call did not come through Cloudflare.
+    const caller = req.headers['cf-connecting-ip'] || ''
+    if (!net.isIPv4(caller) || !allowed.check(caller, 'ipv4')) return json(res, 403, { error: NOT_CLAUDE })
     asOrigin(req, pub)
     if (req.url === '/mcp') return mcp(req, res)
     if (req.url === '/token' && req.method === 'POST') return oauth(req, res)
@@ -202,7 +210,12 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, coo
     return json(res, 200, { said: 'Saved.' })
   }
 
+  // `tailscale serve` names the caller in these headers and discards any the
+  // caller sent. Whoever runs as the everyday user can turn on Funnel, which
+  // makes the page public; those calls carry no login, so they get nothing.
+  const isOwner = req => req.headers['tailscale-user-login']?.toLowerCase() === ownerLogin.toLowerCase() && req.headers['tailscale-funnel-request'] === undefined
   const onPrivate = guarded((req, res) => {
+    if (!isOwner(req)) return json(res, 403, { error: 'This page opens only on the owner\'s own devices, on the tailnet.' })
     asOrigin(req, priv)
     const path = req.url.split('?', 1)[0]
     if (path === '/auth' && new URL(req.url, priv).searchParams.getAll('response_mode').some(mode => mode !== 'query')) return json(res, 400, { error: 'unsupported response_mode' })
@@ -217,40 +230,6 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, coo
 }
 
 const LIMITS = { headersTimeout: 10_000, requestTimeout: 30_000, maxHeaderSize: 16 * 1024 }
-export const createPrivateServer = door => http.createServer(LIMITS, door.onPrivate)
-
-/**
- * The public listener. The box prepends one line naming the caller (PROXY
- * protocol v1); the encrypted connection follows. The box enforces the address
- * list first. This check covers a box that was set up wrong, not one that lies.
- */
-export function createPublicServer(door, { cert, key, addresses = CLAUDE_ADDRESSES, log = console.log }) {
-  const allowed = new net.BlockList()
-  for (const range of addresses) { const [address, bits] = range.split('/'); allowed.addSubnet(address, Number(bits), 'ipv4') }
-  const web = http.createServer(LIMITS, door.onPublic)
-  const secure = tls.createServer({ cert, key, minVersion: 'TLSv1.2', handshakeTimeout: 5_000, ALPNProtocols: ['http/1.1'] }, socket => web.emit('connection', socket))
-  secure.on('tlsClientError', () => {})
-  const outer = net.createServer(socket => {
-    const give = setTimeout(() => socket.destroy(), 5_000)
-    let head = Buffer.alloc(0)
-    socket.on('error', () => socket.destroy())
-    socket.once('close', () => clearTimeout(give))
-    const onReadable = () => {
-      const chunk = socket.read()
-      if (!chunk) return
-      head = Buffer.concat([head, chunk])
-      const end = head.indexOf('\r\n')
-      if (end < 0) { if (head.length > 107) socket.destroy(); return }
-      clearTimeout(give)
-      socket.off('readable', onReadable)
-      const caller = /^PROXY TCP4 (\d{1,3}(?:\.\d{1,3}){3}) /.exec(head.subarray(0, end).toString('latin1'))?.[1]
-      if (!caller || !net.isIPv4(caller) || !allowed.check(caller, 'ipv4')) { log('[claude-door] refused a connection from outside Claude\'s addresses'); return socket.destroy() }
-      const rest = head.subarray(end + 2)
-      if (rest.length) socket.unshift(rest)
-      secure.emit('connection', socket)
-    }
-    socket.on('readable', onReadable)
-  })
-  outer.maxConnections = 256
-  return { server: outer, setCertificate: next => secure.setSecureContext({ ...next, minVersion: 'TLSv1.2' }), closeAll: () => web.closeAllConnections() }
-}
+const serve = handler => { const server = http.createServer(LIMITS, handler); server.maxConnections = 256; return server }
+export const createPrivateServer = door => serve(door.onPrivate)
+export const createPublicServer = door => serve(door.onPublic)

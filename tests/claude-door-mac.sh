@@ -1,208 +1,182 @@
 #!/bin/bash
-# The office end on a real Mac: users, ownership, firewall, sandbox, launchd,
-# and the line to a box. Changes the Mac it runs on (users, services, firewall
-# rules), so run it on a disposable one. Run as an ordinary user who can sudo
-# without a password; every check of that user's reach is made without sudo.
+# The door on a real Mac: users, ownership, firewall, sandbox, launchd, and a
+# stand-in tailnet. Changes the Mac it runs on (users, services, firewall rules,
+# an interface), so run it on a disposable one. Run as an ordinary user who can
+# sudo without a password; every check of that user's reach is made without sudo.
 set -u
 cd "$(dirname "$0")/.."
-declare -a probes
 R=/Library/tlda-claude-door O=$R/app/claude-door/office N=$R/app/bin/node T=$(mktemp -d) fails=0
-TLDA=5176 FRONT=5199 HOSTIP=$(ipconfig getifaddr en0) TAILNET=100.64.9.9 TAILNET2=100.100.100.100 NAME=door.example.org
+TLDA=5176 FRONT=5199 HOSTIP=$(ipconfig getifaddr en0) SERVER=100.100.0.2 OTHER=100.99.1.1 SERVER6=fd7a:115c:a1e0::2 NAME=door.example.org LOGIN=owner@example.org
+EDGE=198.41.192.167
 chmod 755 "$T"
-check() { local want=$1 name=$2 got; shift 2; got=$("$@" 2>&1); if [[ "$got" == $want ]]; then echo "ok - $name"; else echo "not ok - $name"; echo "    wanted: $want"; echo "    got: ${got:0:600}"; fails=$((fails + 1)); fi; }
+no() { echo "not ok - $1"; fails=$((fails + 1)); }
+check() { local want=$1 name=$2 got; shift 2; got=$("$@" 2>&1); if [[ "$got" == $want ]]; then echo "ok - $name"; else no "$name"; echo "    wanted: $want"; echo "    got: ${got:0:600}"; fi; }
 within() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 # Can this caller open a connection? Prints open or shut.
 plain() { if nc -z -G 2 -w 2 "$1" "$2" >/dev/null 2>&1; then echo open; else echo shut; fi; }
 as() { local user=$1; shift; if sudo -u "$user" nc -z -G 2 -w 2 "$1" "$2" >/dev/null 2>&1; then echo open; else echo shut; fi; }
 door_in() { within 6 sudo $O/confined.sh door $N -e "const s=require('net').connect($2,'$1');const e=x=>{console.log(x);process.exit()};s.on('connect',()=>e('open'));s.on('error',x=>e('shut '+x.code));setTimeout(()=>e('shut timeout'),2500)"; }
-# The line and the certificate are asked through the one program each may run
-# that opens connections: another would be stopped before it tried.
-# A program can connect and then fail or time out for its own reasons. That is a
-# leak, so any sign of a connection counts as open before anything else is read.
-said() { [ "$2" = open ] && { echo open; return; }; case "$1" in *'peration not permitted'*) echo 'not permitted' ;; '' | *'timed out'* | *timeout*) echo timeout ;; *) echo "$2" ;; esac; }
-line_in() { local out; out=$(within 5 sudo $O/confined.sh line /usr/bin/ssh -v -F none -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 -p "$2" "x@$1" true 2>&1 | grep -E 'Connection established|not permitted|timed out|refused|Could not|denied|banner|closed|reset'); said "$out" "$(grep -qE 'Connection established|denied|banner|closed|reset' <<< "$out" && echo open || echo "other: $out")"; }
-# lego tries for half a minute before it says why it failed, so all its probes
-# run together. Still trying at the end means nothing ever answered.
-cert_probe() {
+# The tunnel is asked through the one program it may run. That program can
+# connect and then fail for its own reasons, which is a leak: only a failure to
+# connect counts as shut.
+tunnel_in() {
   local host=$1 out; case $host in *:*) host="[$host]" ;; esac
-  out=$(within 45 sudo $O/confined.sh certificate $R/app/bin/lego --accept-tos --server "https://$host:$2/directory" --email a@example.org --dns cloudflare --domains x.example.org --path "$R/certificates/probe-$3" run 2>&1 | grep 'Could not create client' | tail -1)
-  case $out in *'peration not permitted'*) echo 'not permitted' ;; '' | *'i/o timeout'* | *'operation timed out'*) echo timeout ;; *'dial tcp'*) echo "other: $out" ;; *) echo open ;; esac
+  out=$(within 8 sudo $O/confined.sh tunnel $R/app/bin/cloudflared access login "https://$host:$2" 2>&1 | grep 'failed to get app info')
+  case $out in *'connect: operation not permitted'*) echo 'shut EPERM' ;; '' | *'i/o timeout'* | *'operation timed out'*) echo 'shut timeout' ;; *'connect: '*) echo "other: $out" ;; *) echo open ;; esac
 }
-cert_all() { # <what a blocked one may say> <place...>
-  local want=$1 before place n=0; shift; before=$(accepted)
-  for place; do n=$((n + 1)); cert_probe $place $n > "$T/cert-$n" & probes[n]=$!; done; wait "${probes[@]}"; n=0
-  for place; do n=$((n + 1)); if [ "$place" = '1.1.1.1 443' ]; then check open 'certificate -> a public web server' cat "$T/cert-$n"; else check "$want" "certificate -/-> $place" cat "$T/cert-$n"; fi; done
-  if [ "$(accepted)" = "$before" ]; then echo 'ok - the other end accepted nothing from it'; else echo 'not ok - the other end accepted a connection from the certificate part'; fails=$((fails + 1)); fi
-}
+touch "$T/accepted" "$T/tailnet"
+accepted() { cat "$T/accepted" "$T/tailnet" | wc -c | tr -d ' '; }
+# blocked <what the caller may say> <name> <probe...>: and the other end saw nothing.
+blocked() { local before; before=$(accepted); check "$@"; sleep 0.3; [ "$(accepted)" = "$before" ] || no "$2: the other end saw it: $(tail -1 "$T/tailnet") / $(tail -c 12 "$T/accepted")"; }
 
 echo "# $(sw_vers -productVersion) $(uname -m)"
 check '*can be changed without the administrator password*' 'it refuses to install from a checkout' sudo claude-door/office/install.sh
 # What the line in the guide does: root unpacks a commit into a folder of its own.
 SRC=$(sudo mktemp -d /private/var/root/source.XXXXXX); if [ -n "${GITHUB_SHA:-}" ]; then sudo sh -c "cd $SRC && curl -fsSL https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz | tar xz --strip-components 1"; else git archive HEAD | sudo tar x -C "$SRC"; fi
-sudo $SRC/claude-door/office/install.sh || exit 1
-sudo chgrp staff $SRC/claude-door/door.mjs; check '*door.mjs can be changed*' 'or from a copy with one loose file' sudo $SRC/claude-door/office/install.sh; sudo chgrp wheel $SRC/claude-door/door.mjs
-check '*PRIVATE KEY*' 'it made its own key for the line' sudo cat $R/etc/line_key
-check '*ermission denied*' 'which the everyday user cannot read' cat $R/etc/line_key
-
-# --- what the parts talk to: tlda, the front door, a box, and a tailnet address
-for address in $TAILNET $TAILNET2; do sudo ifconfig lo0 alias $address 255.255.255.255; done
-# These write down every connection they accept, so "blocked" is also what the
-# other end saw and not only what the caller said.
-touch "$T/accepted"
-listener="const n=require('net'),f=require('fs');n.createServer(s=>{f.appendFileSync(process.argv[2],process.argv[1]+' ');s.on('error',()=>{});setTimeout(()=>s.end('HTTP/1.0 200 OK\r\n\r\n'),300)}).listen(+process.argv[1],'::')"
-$N -e "$listener" $TLDA "$T/accepted" & sudo $N -e "$listener" 443 "$T/accepted" &
-accepted() { wc -c < "$T/accepted" | tr -d ' '; }
-# blocked <what the caller may say> <name> <probe...>
-blocked() { local before; before=$(accepted); check "$@"; sleep 0.2; [ "$(accepted)" = "$before" ] || { echo "not ok - $2: the other end accepted a connection"; fails=$((fails + 1)); }; }
-openssl rand -hex 32 | tr -d '\n' > "$T/upstream_token"
-FRONT_DOOR_PORT=$FRONT FRONT_DOOR_TOKEN_FILE=$T/upstream_token FRONT_DOOR_UPSTREAM=http://127.0.0.1:$TLDA $N scripts/hosted-front-door.mjs > "$T/front.log" 2>&1 &
-for name in line_key box_host_key; do ssh-keygen -q -t ed25519 -N '' -C '' -f "$T/$name"; done
-sed -e "s|^ListenAddress.*|ListenAddress $HOSTIP\nPort 2222|" -e "s|/run/sshd/host_key|$T/box_host_key|" -e "s|/run/sshd/authorized_keys|$T/authorized_keys|" -e "s|AllowUsers line|AllowUsers $USER|" -e 's/^LogLevel.*/LogLevel VERBOSE\nStrictModes no\nUsePAM no/' claude-door/box/sshd_config > "$T/sshd_config"
-echo "restrict,port-forwarding,permitlisten=\"127.0.0.1:8444\" $(cat "$T/line_key.pub")" > "$T/authorized_keys"
-sudo /usr/sbin/sshd -D -E "$T/sshd.log" -f "$T/sshd_config" &
-openssl req -x509 -newkey rsa:2048 -nodes -keyout "$T/$NAME.key" -out "$T/$NAME.crt" -days 2 -subj "/CN=$NAME" -addext "subjectAltName=DNS:$NAME" 2>/dev/null
-
-cat > "$T/door.env" <<ENV
+mkdir "$T/prepared"; openssl rand -hex 32 | tr -d '\n' > "$T/prepared/upstream_token"
+cat > "$T/prepared/door.env" <<ENV
 DOOR_NAME=$NAME
 PRIVATE_URL=https://signin.example-tailnet.ts.net
 PRIVATE_PORT=8452
+OWNER_LOGIN=$LOGIN
+FRONT_DOOR_ADDRESS=$SERVER
 FRONT_DOOR_PORT=$FRONT
-BOX_ADDRESS=$HOSTIP
-ACME_EMAIL=a@example.org
-ACME_SERVER=https://acme.invalid/directory
+OUTSIDE_TRIES=1
 ENV
-echo unused > "$T/dns_token"
-mkdir "$T/prepared"; cp "$T/door.env" "$T/box_host_key.pub" "$T/upstream_token" "$T/prepared/"
-for file in line_key dns_token; do sudo cp "$T/$file" $R/etc/; done
-sudo mkdir -p $R/certificates/certificates $R/certificates/accounts; echo account | sudo tee $R/certificates/accounts/key >/dev/null; sudo cp "$T/$NAME.crt" "$T/$NAME.key" $R/certificates/certificates/
-sudo chown -R _claudecert:_claudedoor $R/certificates; sudo chmod 750 $R/certificates/certificates; sudo chmod 640 $R/certificates/certificates/$NAME.crt $R/certificates/certificates/$NAME.key; sudo chmod 700 $R/certificates/accounts
-check 'Installed.*' 'installing with the prepared folder' sudo $SRC/claude-door/office/install.sh "$T/prepared"
+check '*still needed*door.env upstream_token*' 'it says what is missing' sudo $SRC/claude-door/office/install.sh
+check 'Installed.' 'installing with the prepared folder' sudo $SRC/claude-door/office/install.sh "$T/prepared"
+[ -x $R/app/bin/cloudflared ] || { sudo $SRC/claude-door/office/install.sh "$T/prepared"; exit 1; }
+sudo chgrp staff $SRC/claude-door/door.mjs; check '*door.mjs can be changed*' 'it refuses a copy with one loose file' sudo $SRC/claude-door/office/install.sh; sudo chgrp wheel $SRC/claude-door/door.mjs
+check '*Authority=Developer ID Application: Cloudflare Inc.*' 'cloudflared is signed by Cloudflare' codesign -dvv $R/app/bin/cloudflared
+check '' 'and the signature holds' codesign --verify --strict $R/app/bin/cloudflared
 
-# The owner may do this from a laptop: the token is asked for over ssh, is not
-# shown, and arrives whole.
-token=cfut_Ab-9_$(openssl rand -hex 18)
-sed -e "s|^HostKey.*|HostKey $T/box_host_key|" -e "s|^AuthorizedKeysFile.*|AuthorizedKeysFile $T/laptop.pub|" <<< "$(printf 'Port 2223\nListenAddress 127.0.0.1\nHostKey x\nAuthorizedKeysFile x\nStrictModes no\nUsePAM no\nPasswordAuthentication no\n')" > "$T/laptop_sshd"
-ssh-keygen -q -t ed25519 -N '' -C '' -f "$T/laptop"
-sudo /usr/sbin/sshd -D -E "$T/laptop.log" -f "$T/laptop_sshd" & sleep 1
-sudo rm "$R/etc/dns_token"
-over_ssh=$(TOKEN=$token /usr/bin/expect -c "
-  set timeout 150
-  spawn ssh -tt -F none -i $T/laptop -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p 2223 $USER@127.0.0.1 {sudo $SRC/claude-door/office/install.sh $T/prepared}
-  expect {Paste the Cloudflare token} { send -- \"\$env(TOKEN)\r\" }
-  expect eof" 2>&1)
-check '*Paste the Cloudflare token*Installed.*ssh-ed25519*' 'installing over ssh asks for the token' echo "$over_ssh"
-if [[ "$over_ssh" == *"$token"* ]]; then echo 'not ok - the token was shown'; fails=$((fails + 1)); else echo 'ok - without showing it'; fi
-check "$token" 'and it arrived whole' sudo cat $R/etc/dns_token
-check '*ermission denied*' 'where the everyday user cannot read it' cat $R/etc/dns_token
-echo unused | sudo tee $R/etc/dns_token >/dev/null
-sudo cp "$T/line_key" $R/etc/line_key
-check 'Installed.*' 'installing again keeps the settings' sudo $SRC/claude-door/office/install.sh
-check "DOOR_NAME=$NAME*" 'they are still there' cat $R/etc/door.env
-sudo sed -i '' "s|line@|$USER@|" $O/line.sh # the box here logs in as this user
+# --- what the parts talk to: tlda and its front door here, and a tailnet.
+listener="const n=require('net'),f=require('fs');n.createServer(s=>{f.appendFileSync(process.argv[2],process.argv[1]+' ');s.on('error',()=>{});setTimeout(()=>s.end('HTTP/1.0 200 OK\r\n\r\n'),300)}).listen(+process.argv[1],'::')"
+for port in $TLDA $FRONT 8080; do $N -e "$listener" $port "$T/accepted" & done
+sudo python3 tests/claude-door-tailnet.py "$T/tailnet" > "$T/tun" & sleep 2
+check 'utun*' 'control: there is a tailnet interface' cat "$T/tun"
+check "*interface: $(cat "$T/tun")*" 'control: and the server is behind it' route -n get $SERVER
 
-sudo pfctl -d 2>/dev/null
-check '*Open.' 'it opens, turning the firewall on itself' sudo $R/door start
-through_box() { for _ in $(seq 20); do curl -s --max-time 3 --haproxy-protocol --haproxy-clientip 160.79.104.10 --cacert "$T/$NAME.crt" --connect-to "$NAME:443:127.0.0.1:8444" "https://$NAME/.well-known/oauth-protected-resource/mcp" && return; sleep 1; done; }
-check '*"resource":"https://door.example.org/mcp"*' 'a call reaches the door through the box and the line' through_box
-
-before=$(pgrep -U _claudedoor node | head -1); sleep 12; check "$before" 'the door is left running while its rules hold' pgrep -U _claudedoor node
-echo '# 1. what an agent running as the everyday user can do'
-for file in etc/upstream_token etc/line_key etc/dns_token data/door.db certificates/certificates/$NAME.key log/door.log; do check '*Permission denied*' "cannot read $file" cat $R/$file; done
-for file in app/claude-door/door.mjs app/claude-door/office/part.sh app/claude-door/office/door.sb app/bin/node etc/door.env door; do if [ -w $R/$file ] || [ -w "$(dirname $R/$file)" ]; then echo "not ok - can change $file"; fails=$((fails + 1)); else echo "ok - cannot change $file"; fi; done
-if [ -w /Library/LaunchDaemons/com.tlda.claude-door.door.plist ] || [ -w /Library/LaunchDaemons ]; then echo 'not ok - can change its service'; fails=$((fails + 1)); else echo 'ok - cannot change its service'; fi
-for command in add-passkey connect cut status; do check '*needs the administrator password*' "cannot run $command" $R/door $command; done
-launchctl bootout system/com.tlda.claude-door.door >/dev/null 2>&1; check '*state = running*' 'cannot stop its service' launchctl print system/com.tlda.claude-door.door
-kill -9 "$(pgrep -U _claudedoor node | head -1)" 2>/dev/null && { echo 'not ok - can kill the door'; fails=$((fails + 1)); } || echo 'ok - cannot kill the door'
-
-for file in etc/upstream_token etc/line_key etc/dns_token; do check '??*' "control: $file is there, with the password" sudo cat $R/$file; done >"$T/controls"; grep -E '^(ok|not ok)' "$T/controls"
-
-echo '# a part that has been taken over cannot read what belongs to another'
-theirs() { local user=$1 file; shift; for file; do check '*Permission denied*' "$user cannot read $file" sudo -u $user cat $R/$file; done; }
-theirs _claudedoor etc/line_key etc/dns_token certificates/accounts/key
-theirs _claudeline etc/upstream_token etc/dns_token data/door.db certificates/certificates/$NAME.key
-theirs _claudecert etc/upstream_token etc/line_key data/door.db
-check '??*' 'control: the door can read its own' sudo -u _claudedoor cat $R/etc/upstream_token >/dev/null
-
-echo '# 2. what each part can reach. First, that the same places can be reached at all'
-for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "$HOSTIP $TLDA" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA" "::1 443" "127.0.0.1 443" "$HOSTIP 443" "$HOSTIP 2222" "1.1.1.1 443"; do check open "control: $place" plain $place; done
-n=$(accepted); plain 127.0.0.1 $TLDA >/dev/null; sleep 0.4; if [ "$(accepted)" -gt "$n" ]; then echo 'ok - control: the other end does record a connection'; else echo 'not ok - control: the other end records nothing'; fails=$((fails + 1)); fi
-check open 'door -> front door' door_in 127.0.0.1 $FRONT
-for place in "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "$TAILNET 443" "$TAILNET2 443" "$HOSTIP 2222" "1.1.1.1 443" "127.0.0.1 22" "::1 $TLDA"; do blocked 'shut*' "door -/-> $place" door_in $place; done
-check open 'line -> box' line_in $HOSTIP 2222
-for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 8452" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA" "1.1.1.1 443"; do blocked '*not permitted*' "line -/-> $place" line_in $place; done
-cert_all '[nt][oi][tm]*' "1.1.1.1 443" "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 443" "$HOSTIP 443" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA" "::1 443"
-
-echo '# 3. each limit alone. The firewall, without the sandbox:'
-check open 'door -> front door' as _claudedoor 127.0.0.1 $FRONT
-for place in "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "$TAILNET 443" "$TAILNET2 443" "1.1.1.1 443" "::1 $TLDA"; do blocked shut "door -/-> $place" as _claudedoor $place; done
-for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 8452" "1.1.1.1 443" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA"; do blocked shut "line -/-> $place" as _claudeline $place; done
-for place in "127.0.0.1 $TLDA" "127.0.0.1 443" "$HOSTIP 443" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA" "::1 443"; do blocked shut "certificate -/-> $place" as _claudecert $place; done
-check open 'certificate -> a public web server' as _claudecert 1.1.1.1 443
-echo '# the sandbox, without the firewall:'
-for part in line certificate door; do sudo launchctl bootout system/com.tlda.claude-door.$part; done; sleep 1
-sudo pfctl -a com.apple/tlda-claude-door -F rules 2>/dev/null
-check open 'control: the firewall no longer stops it' as _claudedoor 127.0.0.1 $TLDA
-for place in "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "$TAILNET 443" "1.1.1.1 443"; do blocked 'shut EPERM' "door -/-> $place" door_in $place; done
-for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 8452" "::1 $TLDA" "1.1.1.1 443"; do blocked '*not permitted*' "line -/-> $place" line_in $place; done
-cert_all 'not permitted' "1.1.1.1 443" "127.0.0.1 $TLDA" "127.0.0.1 443" "::1 $TLDA" "::1 443"
-
-echo '# 4. starting, and losing the firewall while running'
-sudo pfctl -d 2>/dev/null
-check '*Open.' 'it opens again with the firewall off beforehand' sudo $R/door start
-check shut 'the rules are back' as _claudedoor 127.0.0.1 $TLDA
-# With all three running, whichever notices first puts the rules back for all.
-sudo pfctl -a com.apple/tlda-claude-door -F rules 2>/dev/null
-check open 'control: the rules are gone' as _claudedoor 127.0.0.1 $TLDA
-sleep 8; check shut 'within 8 seconds they are back' as _claudedoor 127.0.0.1 $TLDA
-# Alone, the door has to notice for itself, stop, and return only with them.
-for part in line certificate; do sudo launchctl bootout system/com.tlda.claude-door.$part; done; sleep 1
-before=$(pgrep -U _claudedoor node | head -1); sudo pfctl -a com.apple/tlda-claude-door -F rules 2>/dev/null; sleep 7
-if [ -n "$before" ] && sudo grep -q 'door: stopped: the firewall rules are no longer in force' $R/log/door.log && ! ps -p "$before" >/dev/null; then echo 'ok - alone, the door stops without the rules'; else echo 'not ok - the door ran on without the rules'; fails=$((fails + 1)); fi
-sleep 9; check shut 'and comes back only with them' as _claudedoor 127.0.0.1 $TLDA
-check '??*' 'it did come back' pgrep -U _claudedoor node
-# The certificate program is there only while it works, and goes at once.
-sudo launchctl bootout system/com.tlda.claude-door.door
-check '' 'the certificate program is not running between renewals' pgrep -U _claudecert
-sudo mv $R/certificates/certificates/$NAME.crt $R/certificates/held.crt
-sudo launchctl bootstrap system /Library/LaunchDaemons/com.tlda.claude-door.certificate.plist
-for _ in $(seq 60); do pgrep -U _claudecert lego >/dev/null && break; sleep 0.1; done
-check '??*' 'control: it is running now' pgrep -U _claudecert lego
-sudo pfctl -a com.apple/tlda-claude-door -F rules 2>/dev/null; sleep 1.5
-check '' 'without the rules it is gone within a second and a half' pgrep -U _claudecert
-if sudo grep -q 'certificate: stopped: the firewall rules' $R/log/certificate.log; then echo 'ok - because its rules went'; else echo 'not ok - it ended for another reason'; fails=$((fails + 1)); fi
-sudo mv $R/certificates/held.crt $R/certificates/certificates/$NAME.crt
-sudo $R/door start >/dev/null
-
-echo '# the commands'
-sudo mkdir -p $R/certificates/accounts/acme.invalid/a@example.org
-echo '{"email":"a@example.org","registration":{"body":{},"uri": "https://acme.invalid/acct/42"}}' | sudo tee $R/certificates/accounts/acme.invalid/a@example.org/account.json >/dev/null
-# A stand-in for Cloudflare that remembers what it is asked to add.
+echo '# the tunnel is made at Cloudflare with a token that is not kept'
 cat > "$T/cloudflare.mjs" <<'JS'
 import http from 'node:http'
-const records = []
+const records = [], asked = []
 http.createServer((req, res) => {
   let body = ''; req.on('data', c => { body += c }).on('end', () => {
     const url = new URL(req.url, 'http://x'), send = result => res.end(JSON.stringify({ success: true, errors: [], result }))
-    if (req.headers.authorization !== 'Bearer unused') return res.end(JSON.stringify({ success: false, errors: [{ message: 'Invalid access token' }] }))
-    if (url.pathname === '/zones') return send(url.searchParams.get('name') === 'example.org' ? [{ id: 'z1' }] : [])
-    if (req.method === 'POST') { records.push(JSON.parse(body)); return send({ id: 'new' }) }
-    if (url.pathname === '/records') return res.end(JSON.stringify(records))
-    send(records.filter(r => r.type === url.searchParams.get('type') && r.name === url.searchParams.get('name')).map((r, i) => ({ id: `r${i}` })))
+    if (url.pathname === '/asked') return res.end(asked.join('|'))
+    if (url.pathname === '/taken') { records.push({ content: 'elsewhere.example.org' }); return res.end() }
+    if (url.pathname === '/clear') { records.length = 0; return res.end() }
+    if (req.headers.authorization !== 'Bearer cfut_right-1') return res.end(JSON.stringify({ success: false, errors: [{ message: 'Invalid access token' }] }))
+    if (url.pathname === '/zones') return send(url.searchParams.get('name') === 'example.org' ? [{ id: 'z1', account: { id: 'a1' } }] : [])
+    if (req.method === 'GET') return send(records)
+    const sent = JSON.parse(body)
+    if (url.pathname === '/accounts/a1/cfd_tunnel') { asked.push(`tunnel ${sent.config_src}`); return send({ id: 'x', credentials_file: { AccountTag: 'f'.repeat(32), TunnelID: '11111111-2222-4333-8444-555555555555', TunnelName: sent.name, TunnelSecret: Buffer.alloc(32, 7).toString('base64') } }) }
+    if (url.pathname === '/zones/z1/dns_records') { asked.push(`${sent.type} ${sent.name} ${sent.content} ${sent.proxied}`); records.push(sent); return send({ id: 'new' }) }
+    res.statusCode = 404; res.end('{}')
   })
 }).listen(5198, '127.0.0.1')
 JS
 $N "$T/cloudflare.mjs" & sleep 1
-printf 'CLOUDFLARE_API=http://127.0.0.1:5198\nONCE=1\n' | sudo tee -a $R/etc/door.env >/dev/null
-check '*lock: NOT IN PLACE*Universal SSL*' 'address does not take its own word for it' sudo $R/door address
-sudo $R/door address >/dev/null 2>&1 # a second time adds nothing
-records() { curl -s -H 'Authorization: Bearer unused' http://127.0.0.1:5198/records | $N -e "let t='';process.stdin.on('data',c=>t+=c).on('end',()=>console.log(JSON.parse(t).map(r=>r.type+' '+(r.data?r.data.tag+' '+r.data.value:r.content+' '+r.proxied)).join('|')))"; }
-check "A $HOSTIP false|CAA issue letsencrypt.org; validationmethods=dns-01; accounturi=https://acme.invalid/acct/42|CAA issuewild ;" 'and has added exactly the three records' records
+address() { printf '%s\n' "$1" | sudo env CLOUDFLARE_API=http://127.0.0.1:5198 $R/door address; }
+check '*Cloudflare refused GET /zones: Invalid access token*' 'a wrong token is refused in words' address cfut_wrong
+check '*not a Cloudflare token*' 'and so is something that is no token' address 'x"; url = "http://evil'
+curl -s http://127.0.0.1:5198/taken; check '*already points at elsewhere.example.org. Nothing was changed.' 'an address in use is left alone' address cfut_right-1; curl -s http://127.0.0.1:5198/clear
+check "*address: $NAME leads to this computer's tunnel" 'address' address cfut_right-1
+check "*address: $NAME leads to this computer's tunnel" 'a second time' address cfut_right-1
+check "tunnel local|CNAME $NAME 11111111-2222-4333-8444-555555555555.cfargotunnel.com true" 'it made one tunnel and one record' curl -s http://127.0.0.1:5198/asked
+check '' 'the token is nowhere on this computer' sudo grep -rl cfut_right $R /private/var/root /private/tmp /private/var/folders
+hidden=$(TOKEN=cfut_right-1 /usr/bin/expect -c "
+  set timeout 60
+  spawn sudo env CLOUDFLARE_API=http://127.0.0.1:5198 $R/door address
+  expect {Paste the Cloudflare token} { send -- \"\$env(TOKEN)\r\" }
+  expect eof" 2>&1)
+check "*Paste the Cloudflare token*leads to this computer's tunnel*" 'typed in a terminal' echo "$hidden"
+if [[ "$hidden" == *cfut_right* ]]; then no 'the token was shown'; else echo 'ok - without being shown'; fi
+
+sudo pfctl -d 2>/dev/null
+check 'Open.*outside: *does not reach the door yet*' 'it opens, turning the firewall on itself, and says what it cannot confirm' sudo $R/door start
+ask() { curl -s --max-time 5 -H "cf-connecting-ip: $1" "http://127.0.0.1:8453$2"; }
+check '*"resource":"https://door.example.org/mcp"*' 'the door answers Claude' ask 160.79.104.10 /.well-known/oauth-protected-resource/mcp
+check "*Claude's servers only*" 'and nobody else' ask 203.0.113.9 /.well-known/oauth-protected-resource/mcp
+
+echo '# 1. what an agent running as the everyday user can do'
+for file in etc/upstream_token etc/tunnel.json data/door.db log/door.log; do check '*Permission denied*' "cannot read $file" cat $R/$file; check '??*' "control: $file is there, with the password" sudo head -c 16 $R/$file; done
+for file in app/claude-door/door.mjs app/claude-door/office/part.sh app/claude-door/office/door.sb app/bin/node app/bin/cloudflared etc/door.env etc/tunnel.yml door; do if [ -w $R/$file ] || [ -w "$(dirname $R/$file)" ]; then no "can change $file"; else echo "ok - cannot change $file"; fi; done
+if [ -w /Library/LaunchDaemons/com.tlda.claude-door.door.plist ] || [ -w /Library/LaunchDaemons ]; then no 'can change its service'; else echo 'ok - cannot change its service'; fi
+for command in add-passkey connect cut status address; do check '*needs the administrator password*' "cannot run $command" $R/door $command; done
+launchctl bootout system/com.tlda.claude-door.door >/dev/null 2>&1; check '*state = running*' 'cannot stop its service' launchctl print system/com.tlda.claude-door.door
+if kill -9 "$(pgrep -U _claudedoor node | head -1)" 2>/dev/null; then no 'can kill the door'; else echo 'ok - cannot kill the door'; fi
+private() { curl -s --max-time 5 "$@" http://127.0.0.1:8452/save-passkey; }
+check '*only on the owner*' 'the sign-in page is refused without the owner'"'"'s login' private
+check '*only on the owner*' 'and through Funnel' private -H "tailscale-user-login: $LOGIN" -H 'tailscale-funnel-request: ?1'
+check '*Save a passkey*' 'control: the owner gets it' private -H "tailscale-user-login: $LOGIN"
+echo '# a part that has been taken over cannot read what belongs to the other'
+check '*Permission denied*' 'the door cannot read the tunnel key' sudo -u _claudedoor cat $R/etc/tunnel.json
+for file in etc/upstream_token data/door.db; do check '*Permission denied*' "the tunnel cannot read $file" sudo -u _claudetunnel cat $R/$file; done
+
+HERE="127.0.0.1 $TLDA|127.0.0.1 $FRONT|$HOSTIP $TLDA|::1 $TLDA|127.0.0.1 8080"
+TAILNET="$SERVER 443|$SERVER $TLDA|$SERVER 22|$OTHER 443|$OTHER $FRONT"
+each() { local IFS='|'; echo "$*" | tr '|' '\n'; }
+echo '# 2. the firewall alone, on the tailnet interface and on this computer'
+while read -r place; do check open "control: $place" plain $place; done < <(each "$SERVER $FRONT" "$TAILNET" "$HERE" "1.1.1.1 443")
+n=$(accepted); plain $SERVER6 443 >/dev/null; sleep 0.3; if [ "$(accepted)" -gt "$n" ]; then echo 'ok - control: IPv6 is seen at the other end'; else no 'control: IPv6 is not seen'; fi
+n=$(accepted); echo x | nc -u -w 1 $SERVER 53; sleep 0.3; if [ "$(accepted)" -gt "$n" ]; then echo 'ok - control: UDP is seen at the other end'; else no 'control: UDP is not seen'; fi
+check open 'door -> front door' as _claudedoor $SERVER $FRONT
+while read -r place; do blocked shut "door -/-> $place" as _claudedoor $place; done < <(each "$TAILNET" "$HERE" "$SERVER6 443" "$SERVER6 $FRONT" "1.1.1.1 443")
+while read -r place; do blocked shut "tunnel -/-> $place" as _claudetunnel $place; done < <(each "$SERVER $FRONT" "$TAILNET" "$HERE" "$SERVER6 443" "127.0.0.1 8452" "1.1.1.1 443")
+check open 'tunnel -> door' as _claudetunnel 127.0.0.1 8453
+check open 'tunnel -> Cloudflare' as _claudetunnel $EDGE 7844
+for user in _claudedoor _claudetunnel; do n=$(accepted); echo x | sudo -u $user nc -u -w 1 $SERVER 53 2>/dev/null; sleep 0.3; if [ "$(accepted)" = "$n" ]; then echo "ok - $user -/-> UDP"; else no "$user sent UDP"; fi; done
+
+echo '# 3. both limits together'
+check open 'door -> front door' door_in $SERVER $FRONT
+while read -r place; do blocked 'shut*' "door -/-> $place" door_in $place; done < <(each "$TAILNET" "$HERE" "$SERVER6 443" "1.1.1.1 443")
+check open 'tunnel -> Cloudflare' tunnel_in $EDGE 7844
+check open 'tunnel -> door' tunnel_in 127.0.0.1 8453
+while read -r place; do blocked 'shut*' "tunnel -/-> $place" tunnel_in $place; done < <(each "$SERVER $FRONT" "$SERVER 443" "$OTHER 443" "127.0.0.1 $TLDA" "127.0.0.1 8452" "::1 $TLDA" "1.1.1.1 443")
+# The key above is made up, so Cloudflare turns it away. Being turned away shows
+# that the real program found Cloudflare and spoke to it from inside its walls.
+for _ in $(seq 20); do sudo grep -qiE 'unauthorized|invalid tunnel secret|tunnel not found' $R/log/tunnel.log && break; sleep 2; done
+check '??*' 'the tunnel program reaches Cloudflare and is told the key is wrong' sudo grep -iE -m1 'unauthorized|invalid tunnel secret|tunnel not found' $R/log/tunnel.log
+
+echo '# 4. the sandbox alone'
+for part in tunnel door; do sudo launchctl bootout system/com.tlda.claude-door.$part; done; sleep 2
+sudo pfctl -a com.apple/tlda-claude-door -F rules 2>/dev/null
+check open 'control: the firewall no longer stops it' as _claudedoor $SERVER 443
+while read -r place; do blocked 'shut EPERM' "door -/-> $place" door_in $place; done < <(each "$SERVER 443" "$SERVER $TLDA" "$SERVER 22" "$OTHER 443" "$HERE" "$SERVER6 443" "1.1.1.1 443" | grep -v "127.0.0.1 $FRONT")
+check open 'known: a sandbox cannot name a computer, so the same port elsewhere is open to it' door_in $OTHER $FRONT
+while read -r place; do blocked 'shut EPERM' "tunnel -/-> $place" tunnel_in $place; done < <(each "$SERVER $FRONT" "$SERVER 443" "127.0.0.1 $TLDA" "127.0.0.1 8452" "::1 $TLDA" "1.1.1.1 443")
+
+echo '# 5. starting, and losing the firewall while running'
+sudo pfctl -d 2>/dev/null
+check 'Open.*' 'it opens again with the firewall off beforehand' sudo $R/door start
+check shut 'the rules are back' as _claudedoor $SERVER 443
+# Alone, so that the door has to notice for itself, stop, and return with them.
+sudo launchctl bootout system/com.tlda.claude-door.tunnel; sleep 1
+before=$(pgrep -U _claudedoor node | head -1); sleep 7; check "$before" 'the door is left running while its rules hold' pgrep -U _claudedoor node
+sudo pfctl -a com.apple/tlda-claude-door -F rules 2>/dev/null; sleep 7
+if [ -n "$before" ] && sudo grep -q 'door: stopped: the firewall rules are no longer in force' $R/log/door.log && ! ps -p "$before" >/dev/null; then echo 'ok - the door stops without the rules'; else no 'the door ran on without the rules'; fi
+sleep 12; check shut 'and comes back only with them' as _claudedoor $SERVER 443
+check '??*' 'it did come back' pgrep -U _claudedoor node
+for bad in server.example.org '100.100.0.2/8' ''; do
+  sudo sed -i '' "s|^FRONT_DOOR_ADDRESS=.*|FRONT_DOOR_ADDRESS=$bad|" $R/etc/door.env
+  check '*must be an address in numbers*' "it does not start with '$bad' for the server" within 5 sudo $O/part.sh door
+done
+
+echo '# 6. the server moves to this computer'
+sudo sed -i '' 's|^FRONT_DOOR_ADDRESS=.*|FRONT_DOOR_ADDRESS=127.0.0.1|' $R/etc/door.env
+check 'Open.*' 'start takes up the new address' sudo $R/door start
+check open 'door -> front door, now here' door_in 127.0.0.1 $FRONT
+while read -r place; do blocked 'shut*' "door -/-> $place" door_in $place; done < <(each "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "::1 $TLDA" "$SERVER $FRONT" "$SERVER 443" "$OTHER $FRONT")
+
+echo '# 7. the commands'
 check '*Code: ?????-?????*' 'add-passkey prints a code' sudo $R/door add-passkey
 check 'Press Connect*' 'connect' sudo $R/door connect
 check '*Closed.*Ended 0 sign-in*' 'cut' sudo $R/door cut
 check shut 'nothing listens after a cut' plain 127.0.0.1 8453
-check '*com.tlda.claude-door.line" => disabled*' 'a cut lasts through a restart' launchctl print-disabled system
-check '*line: stopped*door: stopped*' 'status says so' sudo $R/door status
+check '*com.tlda.claude-door.tunnel" => disabled*' 'a cut lasts through a restart' launchctl print-disabled system
+check '*tunnel: stopped*door: stopped*' 'status says so' sudo $R/door status
 
-if [ $fails -gt 0 ]; then echo "--- logs"; for f in door line certificate; do echo "[$f]"; sudo tail -15 $R/log/$f.log; done; sudo tail -8 "$T/sshd.log"; sudo pfctl -a com.apple/tlda-claude-door -s rules; log show --last 4m --predicate 'sender == "Sandbox"' --style compact 2>/dev/null | grep -E 'Sandbox: (node|ssh|lego|bash|sh|env|sleep|cut|chmod)\(.*deny' | awk '{$1=$2=$3=$4="";print}' | sort | uniq -c | sort -rn | head -40; fi
+if [ $fails -gt 0 ]; then echo "--- logs"; for f in door tunnel; do echo "[$f]"; sudo tail -25 $R/log/$f.log; done; sudo cat $R/etc/tunnel.yml; sudo pfctl -a com.apple/tlda-claude-door -s rules; log show --last 6m --predicate 'sender == "Sandbox"' --style compact 2>/dev/null | grep -E 'Sandbox: (node|cloudflared|env)\(.*deny' | awk '{$1=$2=$3=$4="";print}' | sed -E 's/\([0-9]+\)//' | sort | uniq -c | sort -rn | head -40; fi
 echo "# failed: $fails"; exit $((fails > 0))

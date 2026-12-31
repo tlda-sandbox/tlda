@@ -5,22 +5,21 @@ ANCHOR=com.apple/tlda-claude-door
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 [ ! -r "$ROOT/etc/door.env" ] || . "$ROOT/etc/door.env"
 PUBLIC_PORT=${PUBLIC_PORT:-8453}
-BOX_PORT=${BOX_PORT:-2222}
-user_of() { case "$1" in door) echo _claudedoor ;; line) echo _claudeline ;; certificate) echo _claudecert ;; *) return 1 ;; esac; }
+# Where Cloudflare's tunnels end, from https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/
+EDGE='198.41.192.0/24, 198.41.200.0/24' EDGE_PORT=7844
+user_of() { case "$1" in door) echo _claudedoor ;; tunnel) echo _claudetunnel ;; *) return 1 ;; esac; }
+# An address, never a name: a name would let whoever answers for it choose.
+address_ok() { printf '%s\n' "${FRONT_DOOR_ADDRESS:-}" | grep -Eqx '[0-9]{1,3}(\.[0-9]{1,3}){3}'; }
 
-# What each user may open a connection to. The sandbox profiles say the same
-# thing separately; either one alone is enough.
+# What each user may open a connection to. The sandbox profiles limit the same
+# things separately, except that they cannot name another computer: for the
+# front door they hold the port and these rules hold the address as well.
 rules() {
-  for range in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/3; do
-    echo "block drop out quick inet proto { tcp, udp } from any to $range user _claudecert"
-  done
   cat <<RULES
 pass in quick inet proto tcp from any to 127.0.0.1 port { $PUBLIC_PORT, $PRIVATE_PORT } user _claudedoor keep state
-pass out quick inet proto tcp from any to 127.0.0.1 port $FRONT_DOOR_PORT user _claudedoor keep state
-pass out quick inet proto tcp from any to 127.0.0.1 port $PUBLIC_PORT user _claudeline keep state
-pass out quick inet proto tcp from any to $BOX_ADDRESS port $BOX_PORT user _claudeline keep state
-pass out quick inet proto tcp from any to any port 443 user _claudecert keep state
-pass out quick inet proto { tcp, udp } from any to 1.1.1.1 port 53 user _claudecert keep state
-block drop out quick proto { tcp, udp } all user { _claudedoor, _claudeline, _claudecert }
+pass out quick inet proto tcp from any to $FRONT_DOOR_ADDRESS port $FRONT_DOOR_PORT user _claudedoor keep state
+pass out quick inet proto tcp from any to 127.0.0.1 port $PUBLIC_PORT user _claudetunnel keep state
+pass out quick inet proto tcp from any to { $EDGE } port $EDGE_PORT user _claudetunnel keep state
+block drop quick proto { tcp, udp } all user { _claudedoor, _claudetunnel }
 RULES
 }

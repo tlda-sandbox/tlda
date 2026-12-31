@@ -1,11 +1,11 @@
 #!/bin/sh
-# Claude's way into tlda, from the office computer (docs/claude-door.md).
-#   sudo /Library/tlda-claude-door/door start         open it
+# Claude's way into tlda, on this computer (docs/claude-door.md).
+#   sudo /Library/tlda-claude-door/door start         open it, or take up new settings
 #   sudo /Library/tlda-claude-door/door cut           close it and end every sign-in; it stays closed
 #   sudo /Library/tlda-claude-door/door add-passkey   print a code that saves one passkey
 #   sudo /Library/tlda-claude-door/door connect       accept one new connection from Claude, within ten minutes
 #   sudo /Library/tlda-claude-door/door lost-passkey  forget every passkey and end every sign-in
-#   sudo /Library/tlda-claude-door/door address       put its DNS records in place, and check them
+#   sudo /Library/tlda-claude-door/door address       make the tunnel and point the web address at it
 #   sudo /Library/tlda-claude-door/door status
 set -eu
 cd /
@@ -17,30 +17,44 @@ one() { "$ROOT/app/claude-door/office/confined.sh" door "$ROOT/app/bin/node" --d
 label() { echo "com.tlda.claude-door.$1"; }
 loaded() { launchctl print "system/$(label "$1")" >/dev/null 2>&1; }
 running() { pgrep -U "$(user_of "$1")" >/dev/null 2>&1; }
+# Calls the web address the way a stranger would. The door turning that call
+# away is the proof that calls arrive. Asked of a public name server, since this
+# computer's own may remember that the address was not there a minute ago.
+outside() {
+  said=$(curl -sS --max-time 10 --doh-url https://1.1.1.1/dns-query "https://$DOOR_NAME/.well-known/oauth-protected-resource/mcp" 2>&1) || true
+  case "$said" in
+    *"Claude's servers only"*) echo "outside: https://$DOOR_NAME reaches the door" ;;
+    *) echo "outside: https://$DOOR_NAME does not reach the door yet. A new address can take Cloudflare from minutes to a day; 'door status' looks again. It answered: $(printf %s "$said" | head -c 200)"; return 1 ;;
+  esac
+}
 case "$1" in
   start)
-    for part in certificate door line; do
+    for part in door tunnel; do
       launchctl enable "system/$(label $part)"
-      loaded $part || launchctl bootstrap system "/Library/LaunchDaemons/$(label $part).plist"
+      launchctl bootout "system/$(label $part)" 2>/dev/null || true
+      for _ in $(seq 40); do loaded $part || break; sleep 0.25; done
+      launchctl bootstrap system "/Library/LaunchDaemons/$(label $part).plist"
     done
-    # The first time, the door waits for its certificate.
-    for _ in $(seq "${START_WAIT:-240}"); do nc -z 127.0.0.1 "$PUBLIC_PORT" 2>/dev/null && { echo "Open."; exit 0; }; sleep 1; done
-    echo "claude-door: started, but the door is not listening yet. The end of $ROOT/log/door.log:" >&2; tail -3 "$ROOT/log/door.log" >&2; exit 1 ;;
+    for _ in $(seq 60); do nc -z 127.0.0.1 "$PUBLIC_PORT" 2>/dev/null && break; sleep 1; done
+    nc -z 127.0.0.1 "$PUBLIC_PORT" 2>/dev/null || { echo "claude-door: started, but the door is not listening. The end of $ROOT/log/door.log:" >&2; tail -3 "$ROOT/log/door.log" >&2; exit 1; }
+    echo "Open."
+    for _ in $(seq "${OUTSIDE_TRIES:-12}"); do outside >/dev/null && break; sleep 5; done
+    outside || true ;;
   cut)
-    # The line first: whatever else goes wrong, nothing outside can call.
-    for part in line door; do
+    # The tunnel first: whatever else goes wrong, nothing outside can call.
+    for part in tunnel door; do
       launchctl disable "system/$(label $part)"
       launchctl bootout "system/$(label $part)" 2>/dev/null || true
       pkill -KILL -U "$(user_of $part)" 2>/dev/null || true
     done
     sleep 0.3
-    if running line || running door; then echo "claude-door: STILL OPEN: it could not be stopped. Shut the computer down to close it." >&2; exit 1; fi
+    if running tunnel || running door; then echo "claude-door: STILL OPEN: it could not be stopped. Shut the computer down to close it." >&2; exit 1; fi
     echo "Closed."
     one cancel || { echo "claude-door: closed, but the sign-ins could not be ended. Do not start it again before running cut once more." >&2; exit 1; } ;;
   add-passkey|connect) one "$1" ;;
   status)
-    for part in line door; do if running $part; then echo "$part: running"; else echo "$part: stopped"; fi; done
-    if loaded certificate; then echo "certificate: checked twice a day"; else echo "certificate: not being renewed"; fi
+    for part in tunnel door; do if running $part; then echo "$part: running"; else echo "$part: stopped"; fi; done
+    outside || true
     one status ;;
   lost-passkey) one forget-passkeys ;;
   address) exec "$ROOT/app/claude-door/office/address.sh" ;;
