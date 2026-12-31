@@ -40,7 +40,8 @@ type EventBuffer = {
   pinned: boolean
   maxEvents: number
   emptyChatSearch?: { pages: number; limit: number }
-  tailWindow?: { first: string; shortRows: number; requestedRows: number }
+  shortScreenSearch?: { pages: number; limit: number }
+  tailWindow?: { first: string; shortRows: number; shortScreen: boolean; requestedRows: number }
   // A server-fed buffer takes its rows from its own filter subscription and
   // NOTHING else — not the global store, not the client-side matcher. That is
   // the whole change: the panel's data source is the query for its filter,
@@ -59,6 +60,12 @@ const DEFAULT_BUFFER_MAX_EVENTS = 500
 // With the normal growing windows this reaches 2,300 events, including the
 // first 100. Count requests, not rows: even an empty page can move the cursor.
 const MAX_EMPTY_CHAT_PAGES = 6
+// Conversational mode folds tool activity and hides ambient peer chatter, so a
+// busy coordinator can span thousands of raw events between two human turns.
+// Keep paging automatically until the viewport fills (start >= 0) up to this
+// bounded ceiling, while explicit scrolling up keeps paging without cap.
+const MAX_SHORT_SCREEN_PAGES = 16
+const MAX_SHORT_SCREEN_EVENTS = 8000
 
 export type FleetAgent = Record<string, unknown> & {
   id: string
@@ -438,9 +445,15 @@ function fanoutEventToBuffers(event: FleetEvent): void {
 }
 
 function trimEventBuffer(buffer: EventBuffer): void {
-  // Keep a contiguous suffix while looking for the first visible chat. The
+  // Keep a contiguous suffix while looking for the first visible chat or
+  // filling a short Conversational screen across folded/hidden events. The
   // hidden activity must still be there if the reader changes traffic mode.
-  const overflow = buffer.store.size - (buffer.emptyChatSearch?.limit ?? buffer.maxEvents)
+  const retainedLimit = Math.max(
+    buffer.maxEvents,
+    buffer.emptyChatSearch?.limit ?? 0,
+    buffer.shortScreenSearch?.limit ?? 0,
+  )
+  const overflow = buffer.store.size - retainedLimit
   if (overflow <= 0) return
   // Dropping a prefix in the paging order keeps every evicted row refillable.
   const oldest = [...buffer.store.all()]
@@ -472,8 +485,11 @@ export function chatTailWindowHandler(bufferKey: string | null) {
       if (start >= 0) break
       shortRows++
     }
-    buffer.tailWindow = first ? { first, shortRows, requestedRows: buffer.tailWindow?.requestedRows ?? 0 } : undefined
+    buffer.tailWindow = first
+      ? { first, shortRows, shortScreen: start < 0, requestedRows: buffer.tailWindow?.requestedRows ?? 0 }
+      : undefined
     if (first || !keys) delete buffer.emptyChatSearch
+    if (!keys || start >= 0) delete buffer.shortScreenSearch
     // Layout can report several estimates before a page finishes measuring.
     // Trim on delivery, re-pinning or unmount, never during measurement.
     if (!keys && buffer.pinned) trimEventBuffer(buffer)
@@ -544,9 +560,18 @@ export function emptyChatOnlyState(bufferKey: string, boundary: string | null = 
   }
 }
 
-export function requestEarlierBufferedChatHistory(bufferKey: string | null, window: number, readerPull = false, emptyChatOnly = false): boolean {
+export function requestEarlierBufferedChatHistory(
+  bufferKey: string | null,
+  window: number,
+  readerPull = false,
+  emptyChatOnly = false,
+  fillShortScreen = false,
+): boolean {
   if (!bufferKey) return false
   const buffer = eventBuffers.get(bufferKey)
+  if (readerPull && buffer?.shortScreenSearch) {
+    delete buffer.shortScreenSearch
+  }
   if (emptyChatOnly && buffer && !readerPull) {
     const search = buffer.emptyChatSearch
     if (search && search.pages >= MAX_EMPTY_CHAT_PAGES) return false
@@ -556,6 +581,19 @@ export function requestEarlierBufferedChatHistory(bufferKey: string | null, wind
       // the raw cap. Reserve only the requested pages beyond that window.
       const limit = search?.limit ?? Math.max(buffer.maxEvents, buffer.store.size)
       buffer.emptyChatSearch = { pages: (search?.pages ?? 0) + 1, limit: limit + window }
+    }
+    return issued
+  }
+  if (fillShortScreen && buffer && !readerPull && (!buffer.tailWindow || buffer.tailWindow.shortScreen)) {
+    const search = buffer.shortScreenSearch
+    if (search && search.pages >= MAX_SHORT_SCREEN_PAGES) return false
+    const issued = requestEarlierChatHistory(bufferKey, oldestBufferedEventCursor(bufferKey), window)
+    if (issued) {
+      const limit = search?.limit ?? Math.max(buffer.maxEvents, buffer.store.size)
+      buffer.shortScreenSearch = {
+        pages: (search?.pages ?? 0) + 1,
+        limit: Math.min(MAX_SHORT_SCREEN_EVENTS, limit + window),
+      }
     }
     return issued
   }

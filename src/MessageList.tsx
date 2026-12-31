@@ -760,13 +760,15 @@ export function MessageList<T extends MessageListItem>({
   useEffect(() => {
     // A replacement beyond overscan mounts on the scroll render. Wait for
     // its measured position before deciding whether another page is needed.
-    if (straddleAnchorRef.current?.rekeyed) return
+    // Also wait until the viewport has been measured so an early boundary
+    // change is not consumed before shouldPrefetchEarlierChatHistory can run.
+    if (straddleAnchorRef.current?.rekeyed || viewportHeight <= 0) return
     const previous = previousHistoryBoundaryRef.current
     previousHistoryBoundaryRef.current = historyBoundary
     if (!historyBoundary || previous === historyBoundary) return
     didStartReachRef.current = false
     prefetchEarlierHistory(modelTopRef.current)
-  }, [historyBoundary, prefetchEarlierHistory, scrollVersion])
+  }, [historyBoundary, prefetchEarlierHistory, scrollVersion, viewportHeight])
 
   // The sensor ends where the model reaches the tail, so the reader's own
   // scrolling stops at the newest message natively: the browser's ordinary

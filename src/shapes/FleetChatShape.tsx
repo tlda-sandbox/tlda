@@ -8815,7 +8815,13 @@ function FleetChatInner({
                 initialHistoryWindow={CHAT_FIRST_PAGE}
                 historyBoundary={emptyState ? emptyState.historyBoundary : historyBoundary}
                 onTailWindowChange={onTailWindowChange}
-                onStartReached={(window, readerPull) => requestEarlierBufferedChatHistory(chatEventBufferKey, window, readerPull, emptyChatOnly)}
+                onStartReached={(window, readerPull) => requestEarlierBufferedChatHistory(
+                  chatEventBufferKey,
+                  window,
+                  readerPull,
+                  emptyChatOnly,
+                  isConversational && !isImpossibleFilter,
+                )}
                 onAtBottomChange={setAtBottom}
                 onTailModeChange={(followingTail, detail) => {
                   userScrolledUpRef.current = !followingTail
