@@ -60,7 +60,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
   const reader = await Reader.open({ browser, origin, project, screen, seat: 'one', mode, place })
   const { page, touch } = reader
   const field = page.locator('.fleet-chat-shape:visible textarea').last()
-  const target = page.locator('.fleet-chat-send-hint:visible').first()
+  const target = page.locator('.fleet-chat-send-hint:visible, .conv-send-btn:visible').first()
   const chat = () => page.evaluate(() => {
     const editor = window.__tldraw_editor__
     if (!editor) return null // the front page's chat isn't on a canvas
@@ -159,7 +159,9 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     if (mode === 'normal' && !tools) problems.push('tool calls disappeared, though this chat shows them')
     if (await page.evaluate(mark => !window.__painted.panel().textContent.includes(mark), theirs.wrote.mark)) problems.push('what the agent wrote in its terminal is missing')
     // And it sends to the new person.
-    if (!(await target.textContent()).includes(OTHER_HELPER.name)) problems.push(`the message box still sends to “${(await target.textContent()).trim()}”`)
+    // Compact says who beside the box; Roomy says it in the empty box.
+    const sendsTo = `${await target.textContent()} ${await field.getAttribute('placeholder') ?? ''}`.trim()
+    if (!sendsTo.includes(OTHER_HELPER.name)) problems.push(`the message box still sends to “${sendsTo}”`)
     return problems
   })
 

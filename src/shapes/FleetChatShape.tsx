@@ -30,7 +30,7 @@ import { beginJump } from '../canvasJump'
 import { allLabels } from '../sourceMap'
 import { composerMicAppearance } from '../composerMicAppearance'
 import { isPhoneViewport } from '../phoneViewport'
-import { composerFontSize, focusSilencesTickers, getReadabilityProfile, readabilityStyleVars } from '../readabilityProfile'
+import { composerFontSize, focusSilencesTickers, getChatLook, getReadabilityProfile, readabilityStyleVars } from '../readabilityProfile'
 // @ts-ignore — vanilla JS module
 import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
 
@@ -58,35 +58,25 @@ import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecord
 import './conversational-chat.css'
 import {
   applyDeferredDictationEdit,
-  buildMovedProjectUrl,
-  detectDirectMoveRequest,
   formatReadableAgentTitle,
   FRESH_MINT_GRACE_MS,
-  getSimulatedAgentMove,
   isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
   insertDictation,
   mintConversationalChatAgent,
   partitionConversationalEvents,
-  recordSimulatedAgentMove,
   resolveChatPresentation,
   setChatPresentationOverride,
   shouldSuppressTransientMintImpossibleFilter,
-  SIMULATED_MOVE_STEPS,
   subscribeChatPresentation,
   subscribeConversationalTrial,
   type ChatPresentation,
   type ChatSurface,
-  type MoveLifecycleState,
   type PendingFreshMint,
-  type ProjectMoveChoice,
-  type SimulatedMovedAgentRecord,
 } from '../fleet/conversationalMode'
 import {
   ConversationalActivityBar,
-  ConversationalDirectMoveCard,
   ConversationalHeader,
-  ConversationalMoveSheet,
   type ConversationalAgentChoice,
   type ConversationalDetailItem,
 } from './ConversationalChatChrome'
@@ -442,6 +432,9 @@ function addTap(el: Element | null | undefined, fn: (e: Event) => void) {
     fn(e)
   })
 }
+
+/** Roomy's text, in px over Font size in Settings. */
+const ROOMY_TEXT_STEP = 2
 
 /** What can be open over a chat and closes on Escape: a picture, an agent's
  *  mode menu, a link's preview, a Conversational menu, an agent's card. */
@@ -3448,7 +3441,6 @@ type FleetChatMountedProps = {
   maximize?: PanelMaximizeControl
   senderDragCanvas?: FleetChatDragCanvas
   links?: Partial<ChatLinkActions>
-  projects?: readonly ProjectMoveChoice[]
   browseSidebarOpen?: boolean
   onToggleBrowseSidebar?: () => void
   onJumpToProjects?: () => void
@@ -3464,7 +3456,6 @@ function FleetChatInner({
   maximize,
   senderDragCanvas,
   links,
-  projects: providedProjects,
   onSelectConversationalAgent,
   showUnreadRail,
 }: FleetChatMountedProps & { showUnreadRail: boolean }) {
@@ -3603,9 +3594,12 @@ function FleetChatInner({
     agentId: primaryAgentId,
     panelKey: String(shape.id),
   })
-  const isConversational = trialEnabled && presentation === 'conversational'
+  // What the front page's Conversational setting still decides: hiding the
+  // agents' work. How a chat is drawn is this device's look, everywhere.
+  const isConversational = surface === 'index' && trialEnabled && presentation === 'conversational'
+  const roomy = useSyncExternalStore(subscribePref, getChatLook) === 'roomy'
   useEffect(() => {
-    if (!isConversational) return
+    if (!roomy) return
     activeConversationalChatCount += 1
     document.body.classList.add('conv-chat-active')
     return () => {
@@ -3614,44 +3608,12 @@ function FleetChatInner({
         document.body.classList.remove('conv-chat-active')
       }
     }
-  }, [isConversational])
+  }, [roomy])
   const [convDetailsOpen, setConvDetailsOpen] = useState(false)
   const [convCreatingChat, setConvCreatingChat] = useState(false)
   const [convNewChatError, setConvNewChatError] = useState<string | null>(null)
   const [convPendingMint, setConvPendingMint] = useState<PendingFreshMint | null>(null)
   const [convComposerMultiline, setConvComposerMultiline] = useState(false)
-  const [convMoveOpen, setConvMoveOpen] = useState(false)
-  const [convMoveSimFailure, setConvMoveSimFailure] = useState(false)
-  const [convMoveState, setConvMoveState] = useState<MoveLifecycleState>({ status: 'idle' })
-  const [convPendingDirectMove, setConvPendingDirectMove] = useState<ProjectMoveChoice | null>(null)
-  const [convFetchedProjects, setConvFetchedProjects] = useState<ProjectMoveChoice[]>([])
-  const convMoveTimerRef = useRef<number | null>(null)
-  const availableMoveProjects = useMemo<readonly ProjectMoveChoice[]>(
-    () => (providedProjects && providedProjects.length > 0 ? providedProjects : convFetchedProjects),
-    [providedProjects, convFetchedProjects],
-  )
-  useEffect(() => {
-    if (!trialEnabled || (providedProjects && providedProjects.length > 0) || convFetchedProjects.length > 0) return
-    let cancelled = false
-    fetch('/api/projects')
-      .then(res => (res.ok ? res.json() : null))
-      .then(data => {
-        if (cancelled || !data) return
-        const entries = Array.isArray(data)
-          ? data.map((p: any) => ({ key: String(p.name || p.key || ''), title: String(p.title || p.name || p.key || '') }))
-          : Object.entries(data).map(([k, v]: [string, any]) => ({ key: k, title: String(v?.title || v?.name || k) }))
-        setConvFetchedProjects(entries.filter(p => p.key))
-      })
-      .catch(() => { /* project list fetch for canvas move dialog is best-effort */ })
-    return () => { cancelled = true }
-  }, [trialEnabled, providedProjects, convFetchedProjects.length])
-  useEffect(() => () => {
-    if (convMoveTimerRef.current !== null) window.clearTimeout(convMoveTimerRef.current)
-  }, [])
-  const [convMovedRecord, setConvMovedRecord] = useState<SimulatedMovedAgentRecord | null>(() => getSimulatedAgentMove(primaryAgentId))
-  useEffect(() => {
-    setConvMovedRecord(getSimulatedAgentMove(primaryAgentId))
-  }, [primaryAgentId, convStoreTick])
   const { statusTargetIds, hibernatingAgents } = useFleetStatusTargets(dnfFilter, frameId)
   // The chat owns its subscription-fed event buffer.
   const chatEventBufferKey = dnfFilter ? `chat:${shape.id}` : null
@@ -4099,7 +4061,7 @@ function FleetChatInner({
   // Unread-per-sender for the rail (and the quiet single static dot on the
   // Conversational top-left thread-picker icon), read from the shared to-me
   // buffer only when either is active.
-  const watchOtherUnread = showUnreadRail || isConversational
+  const watchOtherUnread = showUnreadRail || roomy
   const railMe = railIdentity.name || railIdentity.id || ''
   const railEvents = useFleetEvents(
     watchOtherUnread ? unreadRailFilter(railMe) : null,
@@ -4835,9 +4797,9 @@ function FleetChatInner({
     const mainEditor = (window as Window & { __tldraw_editor__?: Editor }).__tldraw_editor__ || editor
     const beside = (shapeContainerRef.current || element).getBoundingClientRect()
     const at = element.getBoundingClientRect()
-    void openChatRecordReference(mainEditor, { x: beside.right + 16, y: at.top }, taskId)
+    void openChatRecordReference(mainEditor, { x: beside.right + 16, y: at.top }, taskId, 'press', { shapeId: String(shape.id), rect: beside })
       .catch(error => addToast({ title: `Could not open ${taskId}: ${error instanceof Error ? error.message : String(error)}`, severity: 'error' }))
-  }, [addToast, editor])
+  }, [addToast, editor, shape.id])
 
   // A theorem, page or label recognized in the text of a message.
   const followRecognizedReference = useCallback((target: HTMLElement): boolean => {
@@ -6825,6 +6787,8 @@ function FleetChatInner({
     () => classifyFleetComposerTrafficMode(filter, trafficMode, humanFilterLabel, composerAgentLabel),
     [filterKey, trafficMode, humanFilterLabel, composerAgentLabel],
   )
+  // Between you and one other: Roomy can leave out who is speaking.
+  const twoPeople = sendTargets.length === 1 && /^dm(-|$)/.test(composerTrafficMode)
   const selectComposerTrafficMode = useCallback((nextMode: ComposerTrafficFilterMode) => {
     if (!composerAgentLabel) return
     pendingFilterVoiceClaimRef.current = true
@@ -6862,15 +6826,6 @@ function FleetChatInner({
   // handler) so there's no memoization-induced staleness. Every submit trigger
   // uses this one path.
   const composerSend = (text: string, targets: string[]) => {
-    // In Conversational TLDA trial, detect direct move requests to the agent
-    // (e.g. "move yourself to <project>") and present the unified human-confirmed
-    // move card right beside the conversation without self-escalating permissions.
-    if (isConversational) {
-      const detectedMove = detectDirectMoveRequest(text, availableMoveProjects)
-      if (detectedMove) {
-        setConvPendingDirectMove(detectedMove)
-      }
-    }
     // The send gate lives below, after dispatch: the live path stays exactly as
     // it was, and only labels with no live match take the async branch.
     const dispatch = () => {
@@ -7349,11 +7304,11 @@ function FleetChatInner({
     return () => ta.removeEventListener('keydown', onKey, true)
   }, [convDictating, finishConversationalDictation])
 
-  // If user switches to Working presentation while dictating, commit cleanly so
+  // If user switches to Compact while dictating, commit cleanly so
   // live word-by-word transcription resumes without losing buffered words.
   useEffect(() => {
-    if (!isConversational && convDictatingRef.current) finishConversationalDictation()
-  }, [isConversational, finishConversationalDictation])
+    if (!roomy && convDictatingRef.current) finishConversationalDictation()
+  }, [roomy, finishConversationalDictation])
 
   useEffect(() => () => {
     if (convDictatingRef.current && convDictApplyRef.current) {
@@ -7363,20 +7318,13 @@ function FleetChatInner({
     }
   }, [])
 
-  // --- Conversational actions: New Chat, Switch Presentation, Unified Move ---
+  // --- Conversational actions: New Chat, Switch Presentation ---
   const primaryAgentLabel = (
     primaryAgent?.friendly_name
     || primaryAgent?.name
     || composerAgentLabel
-    || convMovedRecord?.agentName
     || (primaryTargetRaw ? formatReadableAgentTitle(primaryTargetRaw, primaryAgentId) : '')
   ).trim()
-  const hostedSeatReason = useMemo(() => {
-    if (!primaryAgent) return null
-    if (!isHostedNonDaemonSeat(primaryAgent)) return null
-    return `${primaryAgentLabel || primaryAgent.id} is a hosted seat without a local daemon workspace — start a New Chat to work inside a project.`
-  }, [primaryAgent, primaryAgentLabel])
-
   // Unread senders for David in OTHER threads (excludes currently open thread
   // and routine agent activity — drives at most one static dot on top-left icon).
   const otherUnreadSenderIds = useMemo(() => {
@@ -7409,16 +7357,6 @@ function FleetChatInner({
     }
   }, [convAddMenuOpen])
 
-  useEffect(() => {
-    if (!trialEnabled || surface !== 'index') return
-    const onOpenMove = () => {
-      setConvMoveState({ status: 'idle' })
-      setConvMoveOpen(true)
-    }
-    window.addEventListener('tlda:conv-open-move', onOpenMove)
-    return () => window.removeEventListener('tlda:conv-open-move', onOpenMove)
-  }, [trialEnabled, surface])
-
   const conversationalAgentOptions = useMemo<ConversationalAgentChoice[]>(() => {
     const out: ConversationalAgentChoice[] = []
     for (const a of agents) {
@@ -7437,17 +7375,8 @@ function FleetChatInner({
     return out
   }, [agents, otherUnreadSenderIds])
 
-  const switchConversationalPresentation = useCallback((next: ChatPresentation) => {
-    setChatPresentationOverride({
-      surface,
-      presentation: next,
-      agentId: primaryAgentId,
-      panelKey: String(shape.id),
-    })
-  }, [primaryAgentId, shape.id, surface])
-
   useEffect(() => {
-    if (!isConversational) {
+    if (!roomy) {
       setConvComposerMultiline(false)
       return
     }
@@ -7474,7 +7403,7 @@ function FleetChatInner({
       ta.removeEventListener('input', syncMultiline)
       ro?.disconnect()
     }
-  }, [isConversational, composerHasText, primaryAgentId])
+  }, [roomy, composerHasText, primaryAgentId])
 
   useEffect(() => {
     if (!convPendingMint) return
@@ -7495,9 +7424,6 @@ function FleetChatInner({
   const selectConversationalAgent = useCallback((agentChoice: ConversationalAgentChoice) => {
     setConvNewChatError(null)
     setConvPendingMint(null)
-    setConvPendingDirectMove(null)
-    setConvMoveState({ status: 'idle' })
-    setConvMoveOpen(false)
     pendingFilterVoiceClaimRef.current = true
     editor.updateShape({
       id: shape.id,
@@ -7539,77 +7465,6 @@ function FleetChatInner({
       setConvCreatingChat(false)
     }
   }, [agents, convCreatingChat, editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type, surface])
-
-  const executeSimulatedMove = useCallback((target: ProjectMoveChoice, shouldFailThisAttempt: boolean, attempt = 1) => {
-    if (convMoveTimerRef.current !== null) {
-      window.clearTimeout(convMoveTimerRef.current)
-      convMoveTimerRef.current = null
-    }
-    const activeId = primaryAgentId || primaryAgentLabel || 'agent'
-    const activeName = primaryAgentLabel || activeId
-    const draftSnapshot = (inputRef.current as HTMLTextAreaElement | null)?.value ?? ''
-    setConvPendingDirectMove(null)
-    setConvMoveOpen(true)
-
-    const advance = (stepIndex: number) => {
-      if (shouldFailThisAttempt && stepIndex === 2) {
-        setConvMoveState({
-          status: 'failed',
-          failedStepIndex: stepIndex,
-          error: 'Simulated wake interruption before destination verification.',
-          targetProject: target.key,
-          targetTitle: target.title,
-          agentId: activeId,
-          agentName: activeName,
-          presentation,
-          draftSnapshot,
-          attempt,
-          simulated: true,
-        })
-        return
-      }
-      if (stepIndex >= SIMULATED_MOVE_STEPS.length) {
-        const record: SimulatedMovedAgentRecord = {
-          agentId: activeId,
-          agentName: activeName,
-          targetProject: target.key,
-          targetTitle: target.title,
-          presentation,
-          movedAt: new Date().toISOString(),
-          simulated: true,
-        }
-        recordSimulatedAgentMove(record)
-        setConvMovedRecord(record)
-        setConvMoveState({
-          status: 'done',
-          targetProject: target.key,
-          targetTitle: target.title,
-          agentId: activeId,
-          agentName: activeName,
-          presentation,
-          draftSnapshot,
-          attempt,
-          simulated: true,
-          openUrl: buildMovedProjectUrl(target.key, activeId, presentation),
-        })
-        return
-      }
-      setConvMoveState({
-        status: 'running',
-        stepIndex,
-        targetProject: target.key,
-        targetTitle: target.title,
-        agentId: activeId,
-        agentName: activeName,
-        presentation,
-        draftSnapshot,
-        attempt,
-        simulated: true,
-      })
-      convMoveTimerRef.current = window.setTimeout(() => advance(stepIndex + 1), 160)
-    }
-    advance(0)
-  }, [presentation, primaryAgentId, primaryAgentLabel])
 
   const convBusyStatus = useMemo<{ isBusy: boolean; label: string | null }>(() => {
     const relevantIds = activeConversationalParticipantIds.size > 0 ? activeConversationalParticipantIds : null
@@ -8760,6 +8615,40 @@ function FleetChatInner({
     if (!isRecording()) toggleRecording()
   }, [activeBullets])
 
+  // Purple lozenges per dragged file (picture glyph for images, document glyph
+  // otherwise), shown while a file is dragged over the field.
+  const dropGhost = (dragLozenges || shapeDropActive) && (
+    <div className="fleet-drop-ghost">
+      {(dragLozenges ?? ['file']).map((kind, i) => (
+        <span key={i} className="fleet-drop-lozenge">
+          {kind === 'image' ? (
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+              <circle cx="5.5" cy="6" r="1.3" fill="currentColor" stroke="none" />
+              <path d="M2 12 L6 8 L9 11 L11 9 L14 12" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          ) : (
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <path d="M4 1.5 H9.5 L13 5 V14 a0.5 0.5 0 0 1 -0.5 0.5 H4 a0.5 0.5 0 0 1 -0.5 -0.5 V2 a0.5 0.5 0 0 1 0.5 -0.5 Z" strokeLinejoin="round" />
+              <path d="M9.5 1.5 V5 H13" strokeLinejoin="round" />
+            </svg>
+          )}
+        </span>
+      ))}
+    </div>
+  )
+  const submitComposer = () => {
+    const target = composerVoiceTargetSnapshotRef.current?.()
+    if (!target) { sendTapLog('submit without composer handle'); return }
+    if (submitWhenVoiceFinal(() => target.submitCurrent())) { sendTapLog('submit waiting on dictation'); return }
+    sendTapLog('submit', { accepted: target.submitCurrent() })
+  }
+  // Roomy's + menu does what Compact's rail does, through the same actions.
+  const composerMenuAction = (action: string, value: string | null = null) => {
+    setConvAddMenuOpen(false)
+    activateComposerRailAction(action, value)
+  }
+
   return (
     <HTMLContainer
       style={{
@@ -8804,10 +8693,11 @@ function FleetChatInner({
           }
         }}
         onContextMenu={allowNativeLinkContextMenu}
-        className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${highlighterActive ? ' fleet-highlight-mode' : ''}${isConversational ? ' fleet-chat-shape--conversational' : ''}`}
+        className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${highlighterActive ? ' fleet-highlight-mode' : ''}${roomy ? ` fleet-chat-shape--roomy${twoPeople ? ' fleet-chat-shape--two-people' : ''}` : ''}`}
         data-chat-presentation={presentation}
         style={{
           ...fleetStyleVars,
+          ...(roomy ? readabilityStyleVars(undefined, ROOMY_TEXT_STEP) : {}),
           width: '100%',
           height: '100%',
           display: 'flex',
@@ -8854,21 +8744,15 @@ function FleetChatInner({
           </button>}
         </FleetPanelButtonGroup>
 
-        {isConversational && (
+        {roomy && (
           <ConversationalHeader
-            surface={surface}
             agentId={primaryAgentId}
             agentOptions={conversationalAgentOptions}
             hasOtherUnread={otherUnreadSenderIds.size > 0}
-            presentation={presentation}
             isCreatingChat={convCreatingChat}
             newChatError={convNewChatError}
-            canMoveProject={!hostedSeatReason && availableMoveProjects.length > 0}
-            hostedReason={hostedSeatReason}
             onSelectAgent={selectConversationalAgent}
             onNewChat={() => handleConversationalNewChat()}
-            onSwitchPresentation={switchConversationalPresentation}
-            onOpenMoveSheet={() => { setConvMoveState({ status: 'idle' }); setConvMoveOpen(true) }}
           />
         )}
 
@@ -8893,7 +8777,7 @@ function FleetChatInner({
           )}
 
           <>
-              {showUnreadRail && !isConversational && (
+              {showUnreadRail && !roomy && (
                 <FleetUnreadAgentRail
                   unreadCounts={unreadRailCounts}
                   displayedUnreadSenderIds={effectiveDisplayedUnreadSenderIds}
@@ -8990,47 +8874,6 @@ function FleetChatInner({
             </>
         </div>
 
-        {isConversational && convPendingDirectMove && (
-          <ConversationalDirectMoveCard
-            agentName={primaryAgentLabel || 'this agent'}
-            target={convPendingDirectMove}
-            hostedReason={hostedSeatReason}
-            onConfirm={() => executeSimulatedMove(convPendingDirectMove, convMoveSimFailure, 1)}
-            onDismiss={() => setConvPendingDirectMove(null)}
-          />
-        )}
-
-        {isConversational && (
-          <ConversationalMoveSheet
-            open={convMoveOpen}
-            agentName={primaryAgentLabel || 'agent'}
-            agentId={primaryAgentId}
-            presentation={presentation}
-            projects={availableMoveProjects}
-            hostedReason={hostedSeatReason}
-            hasDraft={composerHasText}
-            lifecycle={convMoveState}
-            simulateFailure={convMoveSimFailure}
-            onToggleSimulateFailure={setConvMoveSimFailure}
-            onStartMove={(target) => executeSimulatedMove(target, convMoveSimFailure, 1)}
-            onRetryMove={() => {
-              if (convMoveState.status === 'failed') {
-                setConvMoveSimFailure(false)
-                executeSimulatedMove(
-                  { key: convMoveState.targetProject, title: convMoveState.targetTitle },
-                  false,
-                  convMoveState.attempt + 1,
-                )
-              }
-            }}
-            onClose={() => {
-              if (convMoveTimerRef.current !== null) window.clearTimeout(convMoveTimerRef.current)
-              setConvMoveOpen(false)
-              setConvMoveState({ status: 'idle' })
-            }}
-          />
-        )}
-
         {isConversational && (
           <ConversationalActivityBar
             statusLabel={convBusyStatus.label}
@@ -9057,7 +8900,7 @@ function FleetChatInner({
             // Only a press on the text row itself takes the field: the rest of
             // the input area (address row, padding) is not a text field, and on
             // a tablet focusing one opens the keyboard.
-            if ((!isConversational || target.closest('.conv-composer-capsule')) && pressIsOnTextRow(e.clientY, ta.getBoundingClientRect()) && target !== ta && !target.closest('.fleet-chat-send-hint') && document.activeElement !== ta) {
+            if ((!roomy || target.closest('.conv-composer-capsule')) && pressIsOnTextRow(e.clientY, ta.getBoundingClientRect()) && target !== ta && !target.closest('.fleet-chat-send-hint') && document.activeElement !== ta) {
               ta.focus()
             }
           }}
@@ -9145,8 +8988,21 @@ function FleetChatInner({
               e.currentTarget.value = ''
             }}
           />
-          {isConversational ? (
+          {roomy ? (
             <div className="conv-composer-capsule">
+              {!atBottom && (
+                <button
+                  type="button"
+                  className="fleet-go-bottom conv-to-bottom"
+                  title="Go to bottom"
+                  aria-label="Go to bottom"
+                  onClick={() => activateComposerRailAction('bottom', null)}
+                >
+                  <svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M6 1 L6 10 M2.5 6.5 L6 10 L9.5 6.5" />
+                  </svg>
+                </button>
+              )}
               {convDictFailure && <span className="conv-mic-failure" role="status">{convDictFailure}</span>}
               <div className={`conv-composer-row${convComposerMultiline ? ' is-multiline' : ''}`}>
                 <div ref={convAddMenuRef} className="conv-composer-left-slot">
@@ -9168,35 +9024,53 @@ function FleetChatInner({
                         type="button"
                         role="menuitem"
                         className="conv-popover-item"
-                        onClick={() => {
-                          setConvAddMenuOpen(false)
-                          imageFileInputRef.current?.click()
-                        }}
+                        onClick={() => composerMenuAction('image')}
                       >
                         <span className="conv-popover-item-title">Add image</span>
                       </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="conv-popover-item"
-                        disabled={Boolean(hostedSeatReason) || availableMoveProjects.length === 0}
-                        title={hostedSeatReason || 'Move this agent into a project'}
-                        onClick={() => {
-                          setConvAddMenuOpen(false)
-                          setConvMoveState({ status: 'idle' })
-                          setConvMoveOpen(true)
-                        }}
-                      >
-                        <span className="conv-popover-item-title">Move to project…</span>
-                      </button>
-                      {hostedSeatReason && (
-                        <div className="conv-popover-hint">{hostedSeatReason}</div>
+                      {terminalComposerControls.map(control => (
+                        <button
+                          key={control.id}
+                          type="button"
+                          role="menuitem"
+                          className="conv-popover-item"
+                          disabled={!!control.unavailableReason}
+                          title={control.unavailableReason || undefined}
+                          onClick={() => composerMenuAction(`terminal-${control.id}`)}
+                        >
+                          <span className="conv-popover-item-title">{terminalComposerControls.length > 1 ? `${control.label} terminal` : 'Terminal'}</span>
+                        </button>
+                      ))}
+                      {surface === 'index' && (
+                        <button type="button" role="menuitem" className="conv-popover-item" onClick={() => { setConvAddMenuOpen(false); setFilterOpen(true) }}>
+                          <span className="conv-popover-item-title">Edit filter</span>
+                        </button>
+                      )}
+                      {(composerHasText || canUnclearComposer) && (
+                        <button type="button" role="menuitem" className="conv-popover-item" onClick={() => composerMenuAction('clear')}>
+                          <span className="conv-popover-item-title">{canUnclearComposer ? 'Restore cleared text' : 'Clear text'}</span>
+                        </button>
+                      )}
+                      {composerAgentLabel && (
+                        <div className="conv-segmented conv-traffic" role="group" aria-label="Traffic">
+                          {([['dm-chat', 'Chat only'], ['dm-quiet', 'DM'], ['dm', 'DM tools'], ['agent', 'All']] as const).map(([mode, label]) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              className={composerTrafficMode === mode ? 'is-active' : ''}
+                              aria-pressed={composerTrafficMode === mode}
+                              onClick={() => composerMenuAction('traffic', mode)}
+                            >{label}</button>
+                          ))}
+                        </div>
                       )}
                     </div>
                   )}
                 </div>
 
                 <div className="conv-composer-field-slot">
+                  {dropGhost}
+                  <InputHighlightUnderlay inputRef={inputRef} />
                   <ChatComposer
                     sendTargets={sendTargets}
                     agentNames={agentNames}
@@ -9207,7 +9081,7 @@ function FleetChatInner({
                     onDragOver={composerDragOver}
                     onPaste={composerPaste}
                     inputRef={inputRef}
-                    placeholder={primaryAgentLabel ? `Message ${primaryAgentLabel}` : 'Message'}
+                    placeholder={`Message ${sendTargets.length > 1 ? sendTargets.map(target => agentNames[target] || target).join(', ') : primaryAgentLabel}`.trim()}
                     isTouchDevice={_isTouchDevice}
                     draftKey={composerDraftKey}
                 draftFollows={composerDraftFollows}
@@ -9218,7 +9092,7 @@ function FleetChatInner({
                       backgroundColor: 'transparent',
                       border: 0,
                       padding: '6px 2px',
-                      fontSize: '16px',
+                      fontSize: composerFontSize(_isPhone),
                       color: 'inherit',
                       outline: 'none',
                       resize: 'none',
@@ -9254,9 +9128,8 @@ function FleetChatInner({
                     aria-label="Send"
                     title="Send"
                     onClick={() => {
-                      const submit = () => composerVoiceTargetSnapshotRef.current?.()?.submitCurrent()
-                      if (convDictating) finishConversationalDictation(submit)
-                      else submit()
+                      if (convDictating) finishConversationalDictation(submitComposer)
+                      else submitComposer()
                     }}
                   >
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -9268,29 +9141,7 @@ function FleetChatInner({
             </div>
           ) : (
           <div className="fleet-composer-line" style={{ position: 'relative' }}>
-            {/* Ghost drop preview — purple lozenges per dragged file (picture
-                glyph for images, document glyph otherwise) shown while a file is
-                dragged over the field. */}
-            {(dragLozenges || shapeDropActive) && (
-              <div className="fleet-drop-ghost">
-                {(dragLozenges ?? ['file']).map((kind, i) => (
-                  <span key={i} className="fleet-drop-lozenge">
-                    {kind === 'image' ? (
-                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-                        <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
-                        <circle cx="5.5" cy="6" r="1.3" fill="currentColor" stroke="none" />
-                        <path d="M2 12 L6 8 L9 11 L11 9 L14 12" strokeLinecap="round" strokeLinejoin="round" />
-                      </svg>
-                    ) : (
-                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-                        <path d="M4 1.5 H9.5 L13 5 V14 a0.5 0.5 0 0 1 -0.5 0.5 H4 a0.5 0.5 0 0 1 -0.5 -0.5 V2 a0.5 0.5 0 0 1 0.5 -0.5 Z" strokeLinejoin="round" />
-                        <path d="M9.5 1.5 V5 H13" strokeLinejoin="round" />
-                      </svg>
-                    )}
-                  </span>
-                ))}
-              </div>
-            )}
+            {dropGhost}
             {/* One row over the field: the rail, bare field to press, the send target. */}
             <div className="fleet-composer-overlay">
             <SendHint
@@ -9298,12 +9149,7 @@ function FleetChatInner({
               inputRef={inputRef}
               recording={composerRecording}
               onToggleMic={toggleComposerVoice}
-              onSubmit={() => {
-                const target = composerVoiceTargetSnapshotRef.current?.()
-                if (!target) { sendTapLog('submit without composer handle'); return }
-                if (submitWhenVoiceFinal(() => target.submitCurrent())) { sendTapLog('submit waiting on dictation'); return }
-                sendTapLog('submit', { accepted: target.submitCurrent() })
-              }}
+              onSubmit={submitComposer}
               onInterruptTier={(tier) => runInterruptTierRef.current(tier, 'rail')}
               onActivateVoice={() => {
                 const ta = inputRef.current as HTMLTextAreaElement | null
@@ -9681,7 +9527,6 @@ export function FleetChatMounted({
   maximize,
   senderDragCanvas,
   links,
-  projects,
   browseSidebarOpen,
   onToggleBrowseSidebar,
   onJumpToProjects,
@@ -9717,7 +9562,6 @@ export function FleetChatMounted({
       maximize={maximize}
       senderDragCanvas={senderDragCanvas}
       links={links}
-      projects={projects}
       browseSidebarOpen={browseSidebarOpen}
       onToggleBrowseSidebar={onToggleBrowseSidebar}
       onJumpToProjects={onJumpToProjects}

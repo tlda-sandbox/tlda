@@ -63,7 +63,7 @@ for (const conflicted of [true, false]) test(`unchanged restored text ${conflict
   const to = source.indexOf('\n  // Replace the buffer', from)
   assert.ok(from >= 0 && to > from)
   const body = source.slice(from, to)
-    .replace('(nextFullText: string, seq: number)', '(nextFullText, seq)')
+    .replace('(nextFullText: string, seq: number, resolveHeld?: \'held\')', '(nextFullText, seq, resolveHeld)')
     .replace('catch (err: any)', 'catch (err)')
   const writes = []
   const file = 'decks/power.qmd'
@@ -77,15 +77,15 @@ for (const conflicted of [true, false]) test(`unchanged restored text ${conflict
     sourceWindowRef: { current: { targetLine: 1 } },
     loadedSourceRevisionRef: { current: revision },
     writeSourceFile: async (...args) => { writes.push(args); return { sourceRevision: revision } },
-    saveSeqRef: { current: 1 },
+    saveSeqRef: { current: 1 }, cmViewRef: { current: null },
     setHeldConflictFile() {},
     conflictRawTextRef: { current: '' }, fullSourceRef: { current: '' },
     setSourceHasConflictMarkers() {}, hasConflictMarkers: () => false,
     sourceWindowForText: () => ({ targetLine: 1 }),
   }
   const write = new Function(...Object.keys(bindings), `${body}; return writeSource`)(...Object.values(bindings))
-  await write('RESTORED HELD TEXT', 1)
-  assert.deepEqual(writes, conflicted ? [[file, 'RESTORED HELD TEXT', revision]] : [],
+  await write('RESTORED HELD TEXT', 1, 'held')
+  assert.deepEqual(writes, conflicted ? [[file, 'RESTORED HELD TEXT', revision, 'held']] : [],
     'a held choice is a publication request even when the reopened buffer has not been typed into')
 })
 

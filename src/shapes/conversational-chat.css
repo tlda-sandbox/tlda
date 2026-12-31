@@ -1,11 +1,11 @@
 /* Conversational TLDA v2 — opt-in, reversible phone-first presentation.
-   Scoped strictly under `.PickerScreen--conversational` and
-   `.fleet-chat-shape--conversational` so production defaults stay untouched.
+   `.PickerScreen--conversational` is the front page's layout;
+   `.fleet-chat-shape--roomy` is the Roomy look, in every chat on a device.
    Sparse floating corner controls, generous breathing room, soft rounded
    controls, and content-first message typography inheriting TLDA's theme accent. */
 
 .PickerScreen.PickerScreen--conversational,
-.fleet-chat-shape--conversational {
+.fleet-chat-shape--roomy {
   /* The theme's own colors (themes.css). */
   --conv-bg: var(--surface);
   --conv-surface: var(--surface);
@@ -29,7 +29,7 @@
 }
 
 .PickerScreen--conversational.tl-theme__dark,
-.tl-theme__dark .fleet-chat-shape--conversational {
+.tl-theme__dark .fleet-chat-shape--roomy {
   --conv-surface: var(--surface-raised);
   --conv-surface-2: color-mix(in srgb, var(--surface) 87%, var(--text));
   --conv-pill-bg: color-mix(in srgb, var(--surface-raised) 88%, transparent);
@@ -45,52 +45,35 @@
   color: var(--conv-text);
 }
 
-.fleet-chat-shape--conversational {
+.fleet-chat-shape--roomy {
   background: var(--conv-bg) !important;
   color: var(--conv-text) !important;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif !important;
-  font-size: 16px !important;
+  font-size: var(--fleet-font-body) !important;
   font-weight: 400 !important;
   line-height: 1.6 !important;
 }
 
 /* --- 1. FIRST VIEWPORT: full-screen chat + bottom composer, zero project peek --- */
 
-.conv-index-stage {
+.PickerScreen--conversational > .index-top-chat {
+  width: 100%;
   height: var(--conv-vv-height, 100dvh);
   min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  box-sizing: border-box;
+  margin: 0;
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-sizing: border-box;
   background: var(--conv-bg);
   position: relative;
   flex-shrink: 0;
 }
 
-.conv-index-chat-slot {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  position: relative;
-}
-
-.PickerScreen--conversational .index-top-chat {
-  width: 100%;
-  height: 100% !important;
-  flex: 1;
-  min-height: 0;
-  margin: 0 !important;
-}
-
-.PickerScreen--conversational .index-top-chat > .standalone-chat-panel {
-  border: 0 !important;
-  box-shadow: none !important;
-  background: transparent !important;
+.PickerScreen--conversational > .index-top-chat > .standalone-chat-panel,
+.PickerScreen--conversational > .index-top-chat .fleet-chat-shape {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
 }
 
 /* Below the fold: existing TLDA project list & search live naturally here */
@@ -140,10 +123,17 @@
   cursor: pointer;
 }
 
-.conv-circle-btn:hover,
 .conv-circle-btn.is-open {
   background: var(--conv-surface);
   border-color: var(--conv-border);
+}
+
+/* Hover is a mouse's: a phone leaves the last thing tapped hovered. */
+@media (hover: hover) {
+  .conv-circle-btn:hover {
+    background: var(--conv-surface);
+    border-color: var(--conv-border);
+  }
 }
 
 /* At most ONE small static dot for unread messages addressed to the user
@@ -220,8 +210,10 @@
   font-weight: 500;
 }
 
-.conv-popover-item:hover:not(:disabled) {
-  background: var(--conv-surface-2);
+@media (hover: hover) {
+  .conv-popover-item:hover:not(:disabled) {
+    background: var(--conv-surface-2);
+  }
 }
 
 .conv-popover-item.is-active {
@@ -249,7 +241,6 @@
   flex-shrink: 0;
 }
 
-.conv-popover-hint,
 .conv-popover-empty {
   font-size: 12.5px;
   color: var(--conv-text-faint);
@@ -297,37 +288,56 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
 }
 
-/* --- 3. READING SURFACE (content primary, generous whitespace) --- */
+/* --- 3. READING SURFACE (content primary, generous whitespace) ---
+   Only a chat's own rows: the ones inside a card are drawn as the card draws them. */
 
-.fleet-chat-shape--conversational .fleet-chat-body {
+.fleet-chat-shape--roomy .fleet-chat-body {
   background: var(--conv-bg);
 }
 
-.fleet-chat-shape--conversational .fleet-chat-log,
-.fleet-chat-shape--conversational .fleet-chat-log-anchored {
+.fleet-chat-shape--roomy .fleet-chat-log,
+.fleet-chat-shape--roomy .fleet-chat-log-anchored {
   overscroll-behavior-y: contain;
-  padding: 72px 0 16px !important;
+  padding: 72px 0 0 !important;
 }
 
-.fleet-chat-shape--conversational .chat-line {
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) {
   width: min(700px, calc(100% - 40px));
   margin: 0 auto 20px !important;
   padding: 0 !important;
   border-radius: 0;
   background: transparent;
-  font-size: 16px !important;
+  font-size: var(--fleet-font-body) !important;
   line-height: 1.62 !important;
   box-sizing: border-box;
   color: var(--conv-text);
 }
 
+/* An agent's work stands in the same column as what it says. */
+.fleet-chat-shape--roomy .chat-activity-inline-wrap:not(.semantic-operation-body *) {
+  width: min(700px, calc(100% - 40px));
+  margin: 0 auto 20px;
+}
+
+/* Its row is padded 8px a side already. */
+.fleet-chat-shape--roomy .chat-line.chat-thinking:not(.semantic-operation-body *) {
+  width: min(700px, calc(100% - 24px));
+}
+
+/* Power Company paints a slab and a bar behind these; they reach past the
+   column, so the bar clears the first letters and the words stay in line. */
+body.power-light-mode .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *):not(.from-user):not(.from-human):not([data-sender-human="true"]):not(.chat-thinking) {
+  width: calc(min(700px, 100% - 40px) + 20px);
+  padding: 2px 10px !important;
+}
+
 /* User message: soft, rounded, right-aligned bubble */
-.fleet-chat-shape--conversational .chat-line.from-user,
-.fleet-chat-shape--conversational .chat-line.from-human,
-.fleet-chat-shape--conversational .chat-line[data-sender-human="true"] {
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-user,
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-human,
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *)[data-sender-human="true"] {
   width: fit-content;
   max-width: min(82%, 520px);
-  margin: 4px 20px 20px auto !important;
+  margin: 0 20px 20px auto !important; /* none above: it moved the text when older rows loaded over it */
   padding: 11px 16px !important;
   border-radius: 20px;
   background: var(--conv-user-bubble) !important;
@@ -335,46 +345,71 @@
 }
 
 @media (min-width: 760px) {
-  .fleet-chat-shape--conversational .chat-line.from-user,
-  .fleet-chat-shape--conversational .chat-line.from-human,
-  .fleet-chat-shape--conversational .chat-line[data-sender-human="true"] {
+  .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-user,
+  .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-human,
+  .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *)[data-sender-human="true"] {
     margin-right: max(20px, calc((100% - 700px) / 2)) !important;
   }
 }
 
-/* Quiet single-chat: hide routine per-line sender/timestamp/receipt clutter */
-.fleet-chat-shape--conversational .chat-line .chat-ts,
-.fleet-chat-shape--conversational .chat-line .chat-receipt,
-.fleet-chat-shape--conversational .chat-line .chat-retract {
+/* Between two people it is clear who is speaking, so no names. The time is
+   also the handle a message is dragged by, so it stands over the message, in
+   the space between it and the last: always for a finger, and for a mouse when
+   it points at the message. With more people, both stay in the line.
+   Over and not under: it comes first in the message, and MessageList holds your
+   place by reading a message's text from the top down. */
+.fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *) .chat-nick,
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-user .chat-nick {
   display: none !important;
 }
 
-.fleet-chat-shape--conversational .chat-line .chat-nick {
-  display: none !important;
+.fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *) {
+  position: relative;
 }
 
-.fleet-chat-shape--conversational .chat-line .chat-nick:has(.chat-arrow) {
-  display: inline !important;
-  font-size: 12.5px;
+.fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *) > .chat-ts {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  font-size: var(--fleet-font-micro);
+  line-height: 18px;
   color: var(--conv-text-faint);
-  margin-right: 6px;
 }
 
-.fleet-chat-shape--conversational .chat-line .message-body > p:first-child {
+.fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *).from-user > .chat-ts {
+  left: auto;
+  right: 16px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *):not(:hover) > .chat-ts {
+    opacity: 0;
+  }
+}
+
+/* Where the time always shows, it belongs to the message under it: the usual
+   gap stands above the time. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .fleet-chat-shape--roomy.fleet-chat-shape--two-people :is(.chat-line, .chat-activity-inline-wrap):not(.semantic-operation-body *) {
+    margin-bottom: 34px !important;
+  }
+}
+
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) .message-body > p:first-child {
   margin-top: 0;
 }
 
-.fleet-chat-shape--conversational .chat-line .message-body > p:last-child {
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) .message-body > p:last-child {
   margin-bottom: 0;
 }
 
-.fleet-chat-shape--conversational .chat-line strong,
-.fleet-chat-shape--conversational .chat-line b {
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) strong,
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) b {
   font-weight: 600;
   color: var(--conv-text);
 }
 
-.fleet-chat-shape--conversational .chat-line .katex-display {
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) .katex-display {
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
@@ -382,16 +417,17 @@
   margin: 12px 0;
 }
 
-.fleet-chat-shape--conversational .chat-line pre {
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) pre {
   border-radius: 12px;
   padding: 12px 14px;
-  font-size: 13.5px;
+  font-size: var(--fleet-font-secondary);
   overflow-x: auto;
 }
 
-/* Hide dense working-mode chrome buttons inside conversational mode */
-.PickerScreen--conversational .fleet-chat-shape--conversational .fleet-btn-group,
-.fleet-chat-shape--conversational .fleet-btn-group .fleet-filter-btn {
+/* A chat that fills the screen has nothing to maximize, and its filter is in
+   the + menu; the button comes back to close the filter it opened. */
+.PickerScreen--conversational .fleet-maximize-btn,
+.PickerScreen--conversational .fleet-chat-shape--roomy:not(:has(.fleet-filter-mode)) .fleet-btn-group {
   display: none !important;
 }
 
@@ -441,10 +477,16 @@ body.conv-chat-active #voice-hud {
   cursor: pointer;
 }
 
-.conv-details-disclosure:hover,
 .conv-details-disclosure:focus-visible {
   color: var(--conv-text);
   outline: none;
+}
+
+@media (hover: hover) {
+  .conv-details-disclosure:hover {
+    color: var(--conv-text);
+    outline: none;
+  }
 }
 
 .conv-details-chevron {
@@ -475,8 +517,10 @@ body.conv-chat-active #voice-hud {
   cursor: pointer;
 }
 
-.conv-stop-link:hover {
-  color: var(--conv-danger);
+@media (hover: hover) {
+  .conv-stop-link:hover {
+    color: var(--conv-danger);
+  }
 }
 
 .conv-details-drawer {
@@ -519,18 +563,9 @@ body.conv-chat-active #voice-hud {
   color: var(--conv-text-faint);
 }
 
-.conv-text-btn {
-  border: 0;
-  background: transparent;
-  color: var(--conv-text-muted);
-  font-size: 13px;
-  padding: 4px 6px;
-  cursor: pointer;
-}
-
 /* --- 5. BOTTOM COMPOSER CAPSULE (generous rounded capsule + familiar TLDA slots) --- */
 
-.fleet-chat-shape--conversational .fleet-chat-input-area {
+.fleet-chat-shape--roomy .fleet-chat-input-area {
   width: 100%;
   margin: 0;
   padding: 4px 20px 14px !important;
@@ -550,6 +585,27 @@ body.conv-chat-active #voice-hud {
   box-shadow: var(--conv-composer-shadow);
   box-sizing: border-box;
   position: relative;
+}
+
+/* Over the last lines, so its coming and going moves nothing. */
+.fleet-chat-shape--roomy .conv-composer-capsule .conv-to-bottom {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--conv-pill-border);
+  border-radius: 999px;
+  background: var(--conv-pill-bg);
+  color: var(--conv-text);
+  box-shadow: var(--conv-pill-shadow);
+  cursor: pointer;
 }
 
 .conv-composer-row {
@@ -583,18 +639,38 @@ body.conv-chat-active #voice-hud {
   flex-shrink: 0;
 }
 
+/* Safari zooms the page into a smaller field when you press it. */
+@media (pointer: coarse) {
+  .fleet-chat-shape--roomy .conv-composer-capsule :is(textarea, .fleet-chat-input-underlay) {
+    font-size: max(16px, var(--fleet-font-body)) !important;
+  }
+}
+
+/* Drawn under the words, so it has to sit exactly where they do. */
+.fleet-chat-shape--roomy .conv-composer-capsule .fleet-chat-input-underlay {
+  padding: 7px 2px 5px;
+  border: 0;
+  font-weight: inherit;
+  background: transparent;
+}
+
+.conv-traffic {
+  grid-template-columns: repeat(4, auto);
+  margin: 6px;
+}
+
 .conv-composer-field-slot {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
 }
 
-.fleet-chat-shape--conversational .conv-composer-capsule textarea {
+.fleet-chat-shape--roomy .conv-composer-capsule textarea {
   border: 0 !important;
   box-shadow: none !important; /* the microphone shows it is listening, not the box */
   padding: 7px 2px 5px !important;
-  font-size: 16px !important;
   line-height: 1.4 !important;
   min-height: 36px !important;
   max-height: 168px !important;
@@ -603,9 +679,13 @@ body.conv-chat-active #voice-hud {
   color: var(--conv-text) !important;
 }
 
-.fleet-chat-shape--conversational .conv-composer-capsule textarea::placeholder {
+.fleet-chat-shape--roomy .conv-composer-capsule textarea::placeholder {
   color: var(--conv-text-faint);
   opacity: 1;
+  /* A long name must not make the empty box taller. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .conv-composer-right-slot {
@@ -631,9 +711,11 @@ body.conv-chat-active #voice-hud {
   transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 
-.conv-slot-btn:hover:not(:disabled) {
-  background: var(--conv-surface-2);
-  color: var(--conv-text);
+@media (hover: hover) {
+  .conv-slot-btn:hover:not(:disabled) {
+    background: var(--conv-surface-2);
+    color: var(--conv-text);
+  }
 }
 
 .conv-send-btn {
@@ -641,10 +723,12 @@ body.conv-chat-active #voice-hud {
   color: var(--conv-send-fg);
 }
 
-.conv-send-btn:hover:not(.is-empty, :disabled) {
-  background: var(--conv-send-bg);
-  color: var(--conv-send-fg);
-  opacity: 0.88;
+@media (hover: hover) {
+  .conv-send-btn:hover:not(.is-empty, :disabled) {
+    background: var(--conv-send-bg);
+    color: var(--conv-send-fg);
+    opacity: 0.88;
+  }
 }
 
 .conv-send-btn.is-empty,
@@ -673,9 +757,14 @@ body.conv-chat-active #voice-hud {
   pointer-events: none;
 }
 
-.conv-mic-btn.is-listening,
-.conv-mic-btn.is-listening:hover:not(:disabled) {
+.conv-mic-btn.is-listening {
   color: var(--conv-accent);
+}
+
+@media (hover: hover) {
+  .conv-mic-btn.is-listening:hover:not(:disabled) {
+    color: var(--conv-accent);
+  }
 }
 
 .conv-mic-btn.is-listening::before {
@@ -697,169 +786,16 @@ body.conv-chat-active #voice-hud {
   pointer-events: none;
 }
 
-/* --- 6. MOVE TO PROJECT SHEET & DIRECT CONFIRMATION CARD --- */
-
-.conv-direct-move-card,
-.conv-move-sheet {
-  width: min(700px, calc(100% - 40px));
-  margin: 0 auto 10px;
-  padding: 14px 16px;
-  box-sizing: border-box;
-  background: var(--conv-surface);
-  border: 1px solid var(--conv-border);
-  border-radius: 18px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.conv-move-sheet-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.conv-direct-move-title,
-.conv-move-sheet-title,
-.conv-move-result-title {
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--conv-text);
-}
-
-.conv-move-sheet-sub {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--conv-text-faint);
-}
-
-.conv-direct-move-desc,
-.conv-move-note {
-  font-size: 13.5px;
-  line-height: 1.48;
-  color: var(--conv-text-muted);
-}
-
-.conv-move-search {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--conv-border);
-  border-radius: 10px;
-  padding: 8px 12px;
-  font-size: 14px;
-  background: var(--conv-bg);
-  color: var(--conv-text);
-}
-
-.conv-move-project-list {
-  max-height: 168px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.conv-move-project-row {
-  width: 100%;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  border: 0;
-  background: transparent;
-  color: var(--conv-text);
-  padding: 8px 10px;
-  border-radius: 10px;
-  cursor: pointer;
-  text-align: left;
-  font-size: 14px;
-}
-
-.conv-move-project-row:hover {
-  background: var(--conv-surface-2);
-}
-
-.conv-move-project-key {
-  font-size: 11.5px;
-  color: var(--conv-text-faint);
-}
-
-.conv-move-sim-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  color: var(--conv-text-faint);
-  cursor: pointer;
-}
-
-.conv-move-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.conv-move-step {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--conv-text-faint);
-}
-
-.conv-move-step.is-active {
-  color: var(--conv-text);
-  font-weight: 500;
-}
-
-.conv-move-step.is-done {
-  color: var(--conv-accent);
-}
-
-.conv-direct-move-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 2px;
-}
-
-.conv-btn-primary,
-.conv-btn-secondary {
-  border-radius: 999px;
-  padding: 7px 14px;
-  font-size: 13.5px;
-  font-weight: 500;
-  cursor: pointer;
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-}
-
-.conv-btn-secondary {
-  border: 1px solid var(--conv-border);
-  background: var(--conv-surface-2);
-  color: var(--conv-text);
-}
-
-.conv-btn-primary {
-  border: 0;
-  background: var(--conv-send-bg);
-  color: var(--conv-send-fg);
-}
-
 @media (max-width: 520px) {
   .conv-index-below-fold {
     padding: 16px 1rem 36px;
   }
 
-  .fleet-chat-shape--conversational .fleet-chat-input-area {
+  .fleet-chat-shape--roomy .fleet-chat-input-area {
     padding: 4px 18px 14px !important;
   }
 
-  .fleet-chat-shape--conversational .chat-line {
+  .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) {
     width: calc(100% - 40px);
   }
 

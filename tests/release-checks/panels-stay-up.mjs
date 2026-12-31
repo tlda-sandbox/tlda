@@ -125,7 +125,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
   const { page, touch } = reader
   const phone = screen === 'iphone'
   const field = page.locator('.fleet-chat-shape:visible textarea').last()
-  const target = page.locator('.fleet-chat-send-hint:visible').first()
+  const target = page.locator('.fleet-chat-send-hint:visible, .conv-send-btn:visible').first()
   const captures = []
   page.on('console', message => { if (message.text().includes('[ScreenshotCapture]')) captures.push(message.text().slice(0, 200)) })
   const press = async locator => { if (touch) await locator.tap(); else await locator.click() }

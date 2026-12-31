@@ -119,6 +119,9 @@ function setup(html = '', overrides = {}, fetchImpl = null) {
     './InlineDocShape': { docPlaceCard, createDocCardBeside: (...args) => opened.push(args), createDocCard: (editor, point, card) => { opened.push([editor, point, null, card]); return 'shape:card' } },
     './MiniChatShape': { createMiniChat: async (...args) => { opened.push(args); return 'shape:card' } },
     './fleet-utils': {},
+    './fleet-layout-sizing': {},
+    './fleet-ownership': {},
+    '../stores/composerDraftStore': {},
     './fleet-placement': {},
     './fleet-panel-registry': {},
     '../../shared/canonical-references.mjs': canonical,
@@ -1177,6 +1180,40 @@ test('message clicks resolve the exact event; task clicks resolve the original d
   await h.api.openChatRecordReference('editor', { x: 12, y: 13 }, 'fleet:abcd-mw123456')
   assert.equal(h.opened[1][3], '101', 'opens original delegation, not a later transfer')
   assert.equal(h.opened[1][2][0][0][1], 'writer', 'uses the task assignee conversation')
+})
+
+test('a pressed task opens beside the chat it was pressed in, and the next one in the same chat', async () => {
+  const size = { w: 400, h: 600 }
+  let shapes = [], drafts = []
+  const made = [], removed = []
+  const editor = { getCurrentPageShapes: () => shapes, getViewportScreenBounds: () => ({ w: 1400, h: 900 }), deleteShapes: ids => removed.push(...ids) }
+  const h = setup('', {
+    '../wm/editor-host-bridge': { getHudEditor: () => editor },
+    './fleet-panel-registry': { FLEET_TOOL_DIMS: { 'fleet-chat': size } },
+    './fleet-placement': { panelForPress: () => 'as before' },
+    './fleet-layout-sizing': { currentVisibleViewportSize: () => null, fitPanelOnScreen: rect => rect },
+    './fleet-ownership': { isMyFleetShape: () => true },
+    '../stores/composerDraftStore': { chatDraftTargets: () => drafts },
+    './fleet-utils': {
+      createHudPanel: (_editor, _type, rect, _props, meta) => made.push({ rect, meta }),
+      createOwnedFleetPanelShape: (_editor, shape) => made.push(shape),
+    },
+  })
+  const press = (left, right) => h.api.openChatRecordReference(editor, { x: 0, y: 400 }, 'fleet:abcd-mw123456', 'press', { shapeId: 'shape:here', rect: { left, right } })
+  await press(100, 600)
+  assert.equal(made[0].rect.x, 616, 'on the right where there is room')
+  await press(700, 1300)
+  assert.equal(made[1].rect.x, 284, 'otherwise on the left')
+  await press(200, 1300)
+  assert.equal(made[2].rect, 'as before', 'and with room on neither side, as before')
+
+  shapes = [{ id: 'shape:opened', x: 5, y: 6, meta: { openedByPress: true }, props: size }]
+  await press(100, 600)
+  assert.deepEqual([removed, made[3].x, made[3].y], [['shape:opened'], 5, 6])
+  drafts = ['gardener']
+  await press(100, 600)
+  assert.deepEqual([made[4].rect.x, made[4].rect.y], [656, 140], 'a chat with something half-written is left alone, and in sight')
+  assert.deepEqual(removed, ['shape:opened'])
 })
 
 test('a shared message in the HUD opens a chat at the client point with its message anchor', async () => {

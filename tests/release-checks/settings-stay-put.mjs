@@ -29,7 +29,10 @@ export async function prepare({ copy, appDir, dir }) {
 // Runs in the page: the size of the text in this window's chat.
 const chatSize = () => {
   const chat = document.querySelector('.fleet-chat-shape')
-  return chat ? parseFloat(getComputedStyle(chat).getPropertyValue('--fleet-base-font')) || null : null
+  if (!chat) return null
+  // Roomy draws text 2 px over the size chosen in Settings.
+  const drawn = parseFloat(getComputedStyle(chat).getPropertyValue('--fleet-base-font'))
+  return drawn ? drawn - (chat.classList.contains('fleet-chat-shape--roomy') ? 2 : 0) : null
 }
 
 export async function run({ browser, browserOrigin: origin, project, people, network, screen, report, only = '', place = 'a document', skip = [] }) {

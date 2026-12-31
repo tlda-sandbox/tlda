@@ -82,6 +82,32 @@ test('a long match list keeps the window rowid bounds', () => withStore(store =>
   }
 }))
 
+test('a broad event window skips the two timestamp walks without changing the ranked page', () => withStore(store => {
+  // Space the ids as on a large store. A high id outside the window and a
+  // low one inside it make the size estimate unsafe as a membership test.
+  const insert = store.db.prepare("INSERT INTO events (id,type,timestamp,text) VALUES (?,'chat',?,?)")
+  insert.run(1, SINCE, 'at the start')
+  insert.run(2_900_000, IN, 'common words inside')
+  insert.run(3_000_000, OUT, 'common')
+  const run = () => ['common', 'common words', 'common | rarity'].map(query =>
+    store.searchAll(query, { limit: 30, since: SINCE, before: BEFORE, eventOnly: true }))
+  const threshold = FleetStore.SEARCH_SHORT_MATCH_LIST
+  let expected
+  try {
+    FleetStore.SEARCH_SHORT_MATCH_LIST = -1
+    expected = run()
+  } finally {
+    FleetStore.SEARCH_SHORT_MATCH_LIST = threshold
+  }
+  const { candidates, restore } = capture(store)
+  const actual = run()
+  restore()
+  assert.deepEqual(actual, expected)
+  assert.ok(actual.every(rows => rows.length === 30 && rows.every(row => row.timestamp === IN)))
+  assert.equal(candidates.length, 3)
+  for (const sql of candidates) assert.doesNotMatch(sql, /SELECT (min|max)\(id\)/)
+}))
+
 test('a sender-bounded window keeps its bounds however short the match list', () => withStore(store => {
   const { candidates, restore } = capture(store)
   const rows = store.searchAll('rarity', {

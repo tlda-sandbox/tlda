@@ -177,4 +177,7 @@ export async function saveSettings(origin, user, settings) {
   }
 }
 
+/** Has every device of a person draw chats one way, or as its screen starts on. */
+export const drawChats = (origin, user, look) => saveSettings(origin, user, { 'readability-profiles': look ? { default: { chatLook: look } } : {} })
+
 export function writeJson(path, value) { writeFileSync(path, JSON.stringify(value, null, 2) + '\n') }

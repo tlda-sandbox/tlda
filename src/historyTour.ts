@@ -9,7 +9,7 @@
 // clock is theirs alone, so the guide runs in the page and not on the server.
 import type { Editor, TLShapeId } from 'tldraw'
 import { cameraIsAppMade, setCameraForApp } from './appCameraMoves'
-import { getHistoryClock, historyConfig, positionOfTime, seekHistoryClock, subscribeHistoryClock } from './historyClock'
+import { getHistoryClock, getHistoryPaper, historyConfig, positionOfTime, seekHistoryClock, subscribeHistoryClock } from './historyClock'
 import { getMainEditor } from './wm/editor-host-bridge'
 import { hudPanels, hudPlacement, isFirstPanel } from './shapes/fleet-placement'
 import { createHudPanel } from './shapes/fleet-utils'
@@ -17,6 +17,7 @@ import { arrangePanels, type SlotPanel } from './shapes/fleet-layout-slots'
 import { fleetFilterForPillDrop } from './shapes/fleet-pill-drop-filter'
 import { getLayoutReadabilityTokens } from './readabilityProfile'
 import { readingLeft } from './paperReadingWidth'
+import { currentDocumentInfo } from './loaders/types'
 
 export type TourStop = {
   at: string
@@ -66,6 +67,7 @@ let state: TourState = { riding: true, leftAt: null, cards: cardsPreference(), c
 let shown: Stop | null = null
 let arranged = ''
 let moving = 0
+let watched: Editor | null = null
 const listeners = new Set<() => void>()
 
 function update(change: Partial<TourState>): void {
@@ -190,33 +192,59 @@ function follow(): void {
   if (state.card !== stop.card) update({ card: stop.card })
   if (!state.riding || stop === shown) return
   const editor = getMainEditor()
-  if (!editor) return
+  // Between two papers there is nothing to arrange; startTour shows the stop
+  // once the next one is there.
+  if (!editor || editor !== watched) return
   const unchanged = sameView(shown, stop)
   const first = shown === null
   shown = stop
   if (!unchanged) show(editor, stop, !first)
 }
 
-/** Watch one mounted paper. The first stop is shown once its panels are there. */
+/** Whether the paper on screen is the one the clock is at, with its panels. */
+function paperIsReady(editor: Editor): boolean {
+  const paper = getHistoryPaper()
+  if (paper && currentDocumentInfo?.name !== paper.project) return false
+  const view = hudPlacement(editor)
+  return !!view && hudPanels(editor, view.origins).length > 0 && paperPages(editor).length > 0
+}
+
+/**
+ * Watch the mounted paper, and each one that replaces it. A paper opens in the
+ * stop's view whether or not the viewer is riding: they have not arranged that
+ * one yet.
+ */
 export function startTour(): () => void {
   if (!stops.length) return () => {}
   let stopWatching = () => {}
+  let seen: Editor | null = null
+  let seenAt = 0
   const ready = setInterval(() => {
     const editor = getMainEditor()
-    const view = editor && hudPlacement(editor)
-    if (!editor || !view || !hudPanels(editor, view.origins).length || !paperPages(editor).length) return
-    clearInterval(ready)
+    if (!editor || editor === watched || editor.isDisposed) return
+    // A paper opens by putting back the place its reader left it at, shortly
+    // after it mounts. That is not the viewer moving, so wait for it.
+    if (editor !== seen) { seenAt = seen ? Date.now() : 0; seen = editor }
+    const restoredAt = (window as Window & { __tldaCameraRestoredAt?: number }).__tldaCameraRestoredAt ?? 0
+    if (restoredAt <= seenAt || !paperIsReady(editor)) return
+    stopWatching()
+    watched = editor
+    shown = null
+    arranged = ''
+    const clock = getHistoryClock()
+    const stop = clock && stopAt(clock.position)
+    if (state.riding) follow()
+    else if (stop) show(editor, stop, false)
     const checkMoved = () => {
       if (!state.riding || editor.isDisposed) return
       if (!cameraIsAppMade(editor, editor.getCamera())) stepOff()
       else if (moving === 0 && arranged && panelRects(editor) !== arranged) stepOff()
     }
-    follow()
     const offStore = editor.store.listen(checkMoved, { source: 'user', scope: 'all' })
-    const offClock = subscribeHistoryClock(follow)
     const onResize = () => { if (state.riding) { shown = null; follow() } }
     window.addEventListener('resize', onResize)
-    stopWatching = () => { offStore(); offClock(); window.removeEventListener('resize', onResize) }
+    stopWatching = () => { offStore(); window.removeEventListener('resize', onResize) }
   }, 100)
-  return () => { clearInterval(ready); stopWatching() }
+  const offClock = subscribeHistoryClock(follow)
+  return () => { clearInterval(ready); offClock(); stopWatching(); watched = null }
 }
