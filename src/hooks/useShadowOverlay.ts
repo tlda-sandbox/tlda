@@ -14,7 +14,7 @@ import { useWorkshopEffects } from '../workshopEffects'
 import { createElement, useLayoutEffect, useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import type { TLShapeId, Editor } from 'tldraw'
 import { useValue } from 'tldraw'
-import { fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchSourceRevisions, fetchVersionHistory, versionAtTime } from '../historyStore'
+import { fetchCheckoutTags, fetchShadowTimeBounds, fetchShadowMeta, fetchVersionHistory, versionAtTime } from '../historyStore'
 import { versionHistory, type CheckoutTag } from '../historyVersions'
 import type { ShadowVersion, ShadowTimeBounds } from '../historyStore'
 import type { ChangelogCommit } from '../overlays/SpaceTimeDots'
@@ -219,26 +219,6 @@ export function useShadowOverlay(
   const history = useMemo(() => builds && versionHistory(builds, checkoutTags), [builds, checkoutTags])
   const stops = history?.builds ?? NO_VERSIONS
 
-  // The project's accepted source revisions, for comparing against a revision
-  // older than the first build. Fetched when history is actually open, because
-  // a closed scrubber has nothing to offer them to.
-  const [sourceRevisions, setSourceRevisions] = useState<ShadowVersion[] | null>(null)
-  const [sourceRevisionsError, setSourceRevisionsError] = useState<string | null>(null)
-  useEffect(() => {
-    if (!hasAnyVersionColumn || !workshopEffects) return
-    let cancelled = false
-    setSourceRevisionsError(null)
-    fetchSourceRevisions(projectName).then(
-      revisions => { if (!cancelled) setSourceRevisions(revisions) },
-      error => {
-        if (cancelled) return
-        setSourceRevisions(null)
-        setSourceRevisionsError(error instanceof Error ? error.message : String(error))
-      },
-    )
-    return () => { cancelled = true }
-  }, [hasAnyVersionColumn, projectName, workshopEffects])
-
   useEffect(() => {
     const editor = editorRef.current
     return editor ? keepVersionsWhole(editor, isActiveColumnShape) : undefined
@@ -415,8 +395,6 @@ export function useShadowOverlay(
     toggleEdits,
     toggleHistory,
     shadowChangelog: changelog,
-    shadowSourceRevisions: sourceRevisions,
-    shadowSourceRevisionsError: sourceRevisionsError,
     showShadowOverlay: show,
     hideShadowOverlay: hide,
     toggleShadowOverlay: toggleHistory,
