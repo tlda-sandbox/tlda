@@ -56,12 +56,12 @@ test('report closes through the durable fleet operation without creating a sourc
 // A reviewer recording a PASS verdict sets `pass: true` as a matter of course,
 // and `close: false` because the task must stay open. These assert the wire
 // `close` field, which is what the server acts on.
-function transportRecording(calls) {
+function transportRecording(calls, quietSupported = true) {
   __setFleetTransportForTest({
     ephemeral: async (operation, payload) => {
       calls.push({ operation, payload })
       if (operation === 'task-by-id') {
-        return { task: { id: 'task-1', agent: 'fleet:report-agent', description: 'Focused task' } }
+        return { task: { id: 'task-1', agent: 'fleet:report-agent', description: 'Focused task' }, quiet_close_supported: quietSupported }
       }
       throw new Error(`unexpected ephemeral operation ${operation}`)
     },
@@ -71,6 +71,36 @@ function transportRecording(calls) {
     },
   })
 }
+
+test('quiet closing carries the note, reason and approval without changing the ordinary request', async () => {
+  const calls = []
+  transportRecording(calls)
+  const args = { task_id: 'task-1', summary: 'Replaced by the current review.', reason: 'superseded', close: true, approval_id: 45 }
+  const quiet = await handleFleetTool('report', { ...args, quiet: true })
+  assert.equal(quiet.isError, undefined)
+  await handleFleetTool('report', args)
+  const [first, normal] = calls.filter(call => call.operation === 'report-close').map(call => call.payload)
+  assert.equal(first.quiet, true)
+  for (const [key, value] of Object.entries(args)) assert.equal(first[key], value)
+  assert.equal(normal.quiet, undefined)
+  assert.notEqual(first.operation_id, normal.operation_id)
+})
+
+test('a quiet close on an older server never falls back to sending a chat', async () => {
+  const calls = []
+  transportRecording(calls, false)
+  const result = await handleFleetTool('report', { task_id: 'task-1', summary: 'Finished', close: true, quiet: true })
+  assert.equal(result.isError, true)
+  assert.equal(calls.some(call => call.operation === 'report-close'), false)
+})
+
+test('quiet without a close cannot accidentally send a progress report', async () => {
+  const calls = []
+  transportRecording(calls)
+  const result = await handleFleetTool('report', { task_id: 'task-1', summary: 'No notice', quiet: true })
+  assert.equal(result.isError, true)
+  assert.equal(calls.some(call => call.operation === 'report-close'), false)
+})
 
 test('an explicit close: false leaves the task open even when pass: true is also set', async () => {
   const calls = []

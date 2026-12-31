@@ -2777,6 +2777,7 @@ export function getFleetTools() {
           file: { type: 'string', description: 'Path to a markdown file (absolute or relative to your cwd). With `selector`, the selected markdown becomes the report summary.' },
           selector: { type: 'string', description: 'CSS selector within `file` selecting markdown structure. Bare heading ids are accepted as shorthand, e.g. `the-plan` means `#the-plan`.' },
           close: { type: 'boolean', description: 'Close the selected task after posting the report. Replaces task_done().' },
+          quiet: { type: 'boolean', description: 'With close=true, save the report and close reason without sending the delegator a chat, notification or wake. Approval requirements still apply.' },
           reason: { type: 'string', description: 'Optional durable task-close reason, e.g. done, canceled, superseded, rejected, or never_should_have_existed.' },
           verified: { type: 'boolean', description: 'Optional assertion that you verified the claims in this report.' },
           approval_id: { type: 'integer', description: 'Event ID of a human approval message. Required when the task requires approval and close=true.' },
@@ -5140,6 +5141,8 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     if (!activeAgentId()) return { content: [{ type: 'text', text: 'Not logged in. Call login() first.' }], isError: true };
 
     const targetTaskId = typeof args.task_id === 'string' ? args.task_id.trim() : '';
+    const quiet = args.quiet === true;
+    let quietSupported = false;
     let task = null;
     if (!targetTaskId) {
       let taskData;
@@ -5149,6 +5152,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
         return { content: [{ type: 'text', text: `Fleet transport failed before ACK. Active task lookup was not completed: ${e.message}` }], isError: true };
       }
       task = taskData.task;
+      quietSupported = taskData.quiet_close_supported;
       if (!task) return { content: [{ type: 'text', text: 'No active task to report on.' }], isError: true };
     } else if (!args.summary && !(args.file && args.selector)) {
       return { content: [{ type: 'text', text: 'Pass summary when reporting on a task_id.' }], isError: true };
@@ -5163,6 +5167,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       try {
         const found = await mcpFleetTransport.ephemeral('task-by-id', { task_id: targetTaskId });
         owner = found?.task?.agent || null;
+        quietSupported = found?.quiet_close_supported;
       } catch (e) {
         process.stderr.write(`[fleet] report task-owner lookup failed: ${e.message}\n`);
       }
@@ -5183,6 +5188,9 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       // recording a PASS verdict on a task it means to leave open must not have
       // it closed underneath them.
       const closeRequested = args.close !== false && (args.close === true || args.pass === true);
+      if (quiet && !closeRequested) return { content: [{ type: 'text', text: 'Quiet reporting requires close=true. No report was sent.' }], isError: true };
+      // An older server would ignore quiet and wake the delegator.
+      if (quiet && !quietSupported) return { content: [{ type: 'text', text: 'The task lookup did not confirm quiet close support. No report was sent.' }], isError: true };
       if (closeRequested && !targetTaskId && task.metadata?.requires_approval && !args.approval_id) {
         return { content: [{ type: 'text', text: `This task requires Skip's approval to close. Get approval in chat, then call report({ summary: "...", close: true, approval_id: <id> }) with the message ID shown in brackets (e.g. id:332656).` }] };
       }
@@ -5194,7 +5202,8 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
         : '';
       const summaryHash = crypto.createHash('sha256').update(String(summary)).digest('hex').slice(0, 16);
       const reportTaskId = targetTaskId || task.id;
-      const operationId = args.operation_id || `${activeAgentId()}:mcp-report:${reportTaskId}:${closeRequested ? 'close' : 'report'}:${summaryHash}`;
+      const action = quiet ? 'quiet-close' : closeRequested ? 'close' : 'report';
+      const operationId = args.operation_id || `${activeAgentId()}:mcp-report:${reportTaskId}:${action}:${summaryHash}`;
       let data;
       try {
         data = await mcpFleetTransport.durable('report-close', {
@@ -5202,6 +5211,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
           task_id: reportTaskId,
           summary,
           close: closeRequested,
+          ...(quiet ? { quiet: true } : {}),
           reason: args.reason || undefined,
           approval_id: args.approval_id || undefined,
           operation_id: operationId,
@@ -5219,7 +5229,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       let msg = data?.queued
         ? `Report queued durably for ${taskDescription}. Operation: ${data.operation_id || operationId}.`
         : closeCompleted
-          ? `Report accepted. Closed task: ${taskDescription}.`
+          ? `Report accepted. Closed task: ${taskDescription}.${data?.quiet ? ' No notification sent.' : ''}`
           : closeRequested
             ? `Report accepted; task remains open: the close request was not accepted.`
           : `Report accepted for task: ${taskDescription}.`;
