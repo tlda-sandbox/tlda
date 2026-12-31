@@ -4,11 +4,9 @@
 //
 // Usage: node tests/claude-door.browser.mjs
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import http from 'node:http'
-import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -18,33 +16,26 @@ import { openDoorStore } from '../claude-door/store.mjs'
 import { createFrontDoor } from '../scripts/hosted-front-door.mjs'
 import { createKnock, createSignIn } from './claude-door-sign-in.mjs'
 
-const PUBLIC = 'https://door.example.org', PRIVATE = 'https://signin.example-tailnet.ts.net', RESOURCE = `${PUBLIC}/mcp`
+const PUBLIC = 'https://door.example.org', PRIVATE = 'https://signin.example-tailnet.ts.net', RESOURCE = `${PUBLIC}/mcp`, LOGIN = 'owner@example.org'
 const listen = (server, host = '127.0.0.1') => new Promise(done => server.listen(0, host, () => done(server.address().port)))
 
 test('Claude signs in through the door, uses tlda, and is cut off', { timeout: 60_000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'claude-door-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'), '-days', '2', '-subj', '/CN=door.example.org', '-addext', 'subjectAltName=DNS:door.example.org'], { stdio: 'ignore' })
-  const cert = readFileSync(join(dir, 'cert.pem')), key = readFileSync(join(dir, 'key.pem'))
-
   const seen = [], logs = [], log = line => logs.push(line)
   const tlda = http.createServer((req, res) => { let body = ''; req.on('data', c => { body += c }).on('end', () => { seen.push({ url: req.url, headers: req.headers, body }); res.writeHead(200, { 'content-type': 'application/json' }).end('{"jsonrpc":"2.0","id":1,"result":{}}') }) })
   const upstreamToken = randomBytes(32).toString('hex')
   const front = createFrontDoor({ token: upstreamToken, upstream: `http://127.0.0.1:${await listen(tlda)}`, log })
   let clock = 0
   const file = join(dir, 'door.db'), store = openDoorStore(file, () => Date.now() + clock)
-  const door = createDoor({ publicUrl: PUBLIC, privateUrl: PRIVATE, upstream: `http://127.0.0.1:${await listen(front)}`, upstreamToken, cookieKeys: ['test-key'], store, log })
-  const publicServer = createPublicServer(door, { cert, key, log }), privateServer = createPrivateServer(door)
-  const publicPort = await listen(publicServer.server), privatePort = await listen(privateServer)
+  const door = createDoor({ publicUrl: PUBLIC, privateUrl: PRIVATE, upstream: `http://127.0.0.1:${await listen(front)}`, upstreamToken, ownerLogin: LOGIN, cookieKeys: ['test-key'], store, log })
+  const publicServer = createPublicServer(door), privateServer = createPrivateServer(door)
+  const publicPort = await listen(publicServer), privatePort = await listen(privateServer)
   const browser = await chromium.launch()
-  t.after(async () => { await browser.close(); publicServer.closeAll(); for (const s of [publicServer.server, privateServer, front, tlda]) { s.closeAllConnections?.(); s.close() } store.close() })
+  t.after(async () => { await browser.close(); for (const s of [publicServer, privateServer, front, tlda]) { s.closeAllConnections?.(); s.close() } store.close() })
 
-  const knock = createKnock({ ca: cert, name: 'door.example.org', open({ from = '160.79.104.10' }) {
-    const socket = net.connect(publicPort, '127.0.0.1')
-    socket.write(`PROXY TCP4 ${from} 10.0.0.1 40000 443\r\n`)
-    return socket
-  } })
-  const { page, seen: sight, claude, begin, approve, renew, press, save, setVerified } = await createSignIn({ expect: () => store.expectConnection(), browser, knock, publicOrigin: PUBLIC, privateOrigin: PRIVATE, privatePort })
+  const knock = createKnock(publicPort)
+  const { page, seen: sight, claude, begin, approve, renew, press, save, setVerified } = await createSignIn({ expect: () => store.expectConnection(), browser, knock, publicOrigin: PUBLIC, privateOrigin: PRIVATE, privatePort, login: LOGIN })
   const call = token => knock('POST', '/mcp', { headers: { 'content-type': 'application/json', cookie: 'a=b', 'x-tlda-hosted-thread': 'x', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: '{"jsonrpc":"2.0","id":1,"method":"ping"}' })
 
   await t.test('without a sign-in, Claude is told where to sign in and nothing reaches tlda', async () => {
@@ -129,10 +120,19 @@ test('Claude signs in through the door, uses tlda, and is cut off', { timeout: 6
   })
   await t.test('each side serves only its own addresses', async () => {
     for (const path of ['/', '/auth', '/save-passkey', '/connect/x', '/jwks', '/me', '/mcp/hosted', '/mcp?x=1', '/reg', '/token/revocation', '/token/introspection', '/session/end']) assert.equal((await knock('GET', path)).status, 404, path)
-    const privately = (method, path) => new Promise(done => http.request({ port: privatePort, method, path, headers: { host: 'x' } }, res => { res.resume(); done(res.statusCode) }).end())
+    const privately = (method, path, extra = {}) => new Promise(done => http.request({ port: privatePort, method, path, headers: { host: 'x', 'tailscale-user-login': LOGIN, ...extra } }, res => { res.resume(); done(res.statusCode) }).end())
     for (const [method, path] of [['POST', '/token'], ['POST', '/mcp'], ['GET', '/'], ['POST', '/auth']]) assert.equal(await privately(method, path), 404, path)
     assert.equal(await privately('POST', '/save-passkey/options'), 403, 'another site or program without the page\'s origin')
-    await assert.rejects(knock('GET', '/.well-known/oauth-authorization-server', { from: '203.0.113.9' }))
+ })
+  await t.test('only Claude\'s addresses, as Cloudflare names them, are answered', async () => {
+    for (const from of ['203.0.113.9', '', '160.79.104.10, 203.0.113.9', '::ffff:160.79.104.10', 'x']) assert.equal((await knock('GET', '/.well-known/oauth-authorization-server', { from })).status, 403, from)
+    assert.equal((await knock('GET', '/.well-known/oauth-authorization-server', { from: '', headers: { 'x-forwarded-for': '160.79.104.10' } })).status, 403)
+    assert.equal((await knock('GET', '/.well-known/oauth-authorization-server')).status, 200)
+  })
+  await t.test('the private page answers the owner only, and not through Funnel', async () => {
+    const ask = headers => new Promise(done => http.request({ port: privatePort, path: '/save-passkey', headers }, res => { res.resume(); done(res.statusCode) }).end())
+    assert.equal(await ask({ 'tailscale-user-login': LOGIN.toUpperCase() }), 200)
+    for (const headers of [{}, { 'tailscale-user-login': 'other@example.org' }, { 'tailscale-user-login': LOGIN, 'tailscale-funnel-request': '?1' }]) assert.equal(await ask(headers), 403)
   })
   await t.test('cutting off ends every sign-in for good, including a call token still in date', async () => {
     const provider = claude(); await approve(provider)

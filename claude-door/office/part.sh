@@ -23,6 +23,9 @@ load || fail 'the firewall refused the rules'
 expected=$(in_force)
 pfctl -s info 2>/dev/null | grep -q '^Status: Enabled' || pfctl -E 2>/dev/null || true
 firewall_on || fail 'the firewall rules are not in force'
+# Loaded is not the same as holding, on a network interface that another program
+# made. So the part's user tries tlda's own port, which has to be out of reach.
+! sudo -n -u "$user" nc -z -G 2 -w 2 "$FRONT_DOOR_ADDRESS" 443 2>/dev/null || fail "the firewall does not hold: $user can reach $FRONT_DOOR_ADDRESS port 443"
 
 case "$part" in
   door) set -- "$ROOT/app/bin/node" --disable-warning=ExperimentalWarning "$ROOT/app/claude-door/run.mjs" serve ;;

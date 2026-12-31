@@ -139,7 +139,7 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
   const guarded = handler => (req, res) => Promise.resolve(handler(req, res)).catch(error => {
     if (!error.status && !(error instanceof WebAuthnValidationError)) log(`[claude-door] ${error.stack || error}`)
     if (res.headersSent) return res.destroy()
-    json(res, error.status || 500, { error: error.status ? error.message : 'Something went wrong at the office. Nothing was changed.' })
+    json(res, error.status || 500, { error: error.status ? error.message : 'Something went wrong at the door. Nothing was changed.' })
   })
   const allowed = new net.BlockList()
   for (const range of addresses) { const [address, bits] = range.split('/'); allowed.addSubnet(address, Number(bits), 'ipv4') }
@@ -171,11 +171,11 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
       return res.writeHead(410, { 'content-type': 'text/plain; charset=utf-8' }).end('This request to connect has ended. Press Connect in Claude again.')
     }
     if (!step) return res.writeHead(200, PAGE_HEADERS).end(connectPage())
-    if (!store.connectionExpected()) refuse('tlda is not expecting a connection, so nothing was connected. If you just pressed Connect in Claude yourself, run "connect" on the office computer and try again. If somebody sent you this link, close it.', 403)
+    if (!store.connectionExpected()) refuse('tlda is not expecting a connection, so nothing was connected. If you just pressed Connect in Claude yourself, run "door connect" and try again. If somebody sent you this link, close it.', 403)
     const body = await parse(req), purpose = `connect ${uid}`
     if (step === 'options') {
       const saved = store.passkeys()
-      if (!saved.length) refuse('No passkey is saved yet. Run add-passkey on the office computer first.', 409)
+      if (!saved.length) refuse('No passkey is saved yet. Run "door add-passkey" first.', 409)
       return json(res, 200, { challenge: newChallenge(purpose), rpId, userVerification: 'required', allowCredentials: saved.map(descriptor) })
     }
     if (!store.spendChallenge(purpose, body.challenge)) refuse('That took too long, or was already used. Try again.', 409)

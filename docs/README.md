@@ -67,7 +67,7 @@ contributor architecture notes (see `.github/workflows/release.yml`).
   labels, and singleton seats
 - [Permissions contract](permissions-implementation-contract.md) — durable permission
   grants and intersections
-- [Claude chats](claude-door.md) — the sign-in and public box for the owner's claude.ai chats.
+- [Claude chats](claude-door.md) — the sign-in and public way in for the owner's claude.ai chats.
 - [Hosted session events](hosted-events.md) — scoped MCP notifications, installation
   gates, callback security, renewal, and restart/replay limits
 - [Hosted owner-label enrollment](hosted-owner-label-enrollment.md) — owner-label

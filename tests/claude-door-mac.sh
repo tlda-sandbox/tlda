@@ -159,6 +159,11 @@ sudo pfctl -a com.apple/tlda-claude-door -F rules 2>/dev/null; sleep 7
 if [ -n "$before" ] && sudo grep -q 'door: stopped: the firewall rules are no longer in force' $R/log/door.log && ! ps -p "$before" >/dev/null; then echo 'ok - the door stops without the rules'; else no 'the door ran on without the rules'; fi
 sleep 12; check shut 'and comes back only with them' as _claudedoor $SERVER 443
 check '??*' 'it did come back' pgrep -U _claudedoor node
+sudo launchctl bootout system/com.tlda.claude-door.door; sleep 1
+echo 'pass out quick proto tcp all user _claudedoor keep state' | sudo pfctl -a com.apple/000-test -f - 2>/dev/null
+check open 'control: another rule lets it out first' as _claudedoor $SERVER 443
+check '*the firewall does not hold*' 'it does not start when its rules are loaded but do not hold' within 8 sudo $O/part.sh door
+sudo pfctl -a com.apple/000-test -F rules 2>/dev/null
 for bad in server.example.org '100.100.0.2/8' ''; do
   sudo sed -i '' "s|^FRONT_DOOR_ADDRESS=.*|FRONT_DOOR_ADDRESS=$bad|" $R/etc/door.env
   check '*must be an address in numbers*' "it does not start with '$bad' for the server" within 5 sudo $O/part.sh door

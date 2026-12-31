@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The office program, and the commands that `claude-door` runs beside it.
+// The door program, and the commands that `claude-door` runs beside it.
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createDoor, createPrivateServer, createPublicServer } from './door.mjs'

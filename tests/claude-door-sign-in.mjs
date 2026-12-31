@@ -3,24 +3,18 @@
 // virtual fingerprint reader).
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import tls from 'node:tls'
 import { auth } from '@modelcontextprotocol/sdk/client/auth.js'
 import { CLAUDE_CLIENT, CLAUDE_REDIRECT } from '../claude-door/door.mjs'
 
-/** `open()` gives a connected socket to the public side, `name` its TLS name. */
-export const createKnock = ({ open, ca, name }) => (method, path, { headers = {}, body, ...how } = {}) => new Promise((resolve, reject) => {
-  const socket = open(how)
-  const secure = tls.connect({ socket, ca, servername: how.name || name }, () => {
-    const req = http.request({ createConnection: () => secure, method, path, headers: { host: name, ...headers, ...(body ? { 'content-length': Buffer.byteLength(body) } : {}) } }, res => {
-      const chunks = []; res.on('data', c => chunks.push(c)).on('end', () => { secure.destroy(); resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString() }) })
-    })
-    req.on('error', reject); req.end(body)
+/** Asks the public side as Cloudflare would pass it on, from the address in `from`. */
+export const createKnock = port => (method, path, { headers = {}, body, from = '160.79.104.10' } = {}) => new Promise((resolve, reject) => {
+  const req = http.request({ host: '127.0.0.1', port, agent: false, method, path, headers: { host: 'x', ...headers, ...(from ? { 'cf-connecting-ip': from } : {}), ...(body ? { 'content-length': Buffer.byteLength(body) } : {}) } }, res => {
+    const chunks = []; res.on('data', c => chunks.push(c)).on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString() }))
   })
-  secure.on('error', reject)
-  socket.on('error', reject).on('close', () => reject(new Error('closed')))
+  req.on('error', reject); req.end(body)
 })
 
-export async function createSignIn({ expect, browser, knock, publicOrigin, privateOrigin, privatePort }) {
+export async function createSignIn({ expect, browser, knock, publicOrigin, privateOrigin, privatePort, login }) {
   const resource = `${publicOrigin}/mcp`
   const fetchFn = async (url, init = {}) => {
     const { origin, pathname, search } = new URL(url)
@@ -40,7 +34,7 @@ export async function createSignIn({ expect, browser, knock, publicOrigin, priva
     for (const key of Object.keys(headers)) if (key.startsWith(':') || key === 'content-length') delete headers[key]
     const reply = await new Promise((resolve, reject) => {
       const body = request.postDataBuffer()
-      const req = http.request({ host: '127.0.0.1', port: privatePort, method: request.method(), path: url.pathname + url.search, headers: { ...headers, host: 'evil.example', ...(body ? { 'content-length': body.length } : {}) } }, res => {
+      const req = http.request({ host: '127.0.0.1', port: privatePort, method: request.method(), path: url.pathname + url.search, headers: { ...headers, host: 'evil.example', 'tailscale-user-login': login, ...(body ? { 'content-length': body.length } : {}) } }, res => {
         const c = []; res.on('data', d => c.push(d)).on('end', () => resolve({ status: res.statusCode, headers: Object.fromEntries(Object.entries(res.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join('\n') : v])), body: Buffer.concat(c) }))
       })
       req.on('error', reject); req.end(body || undefined)

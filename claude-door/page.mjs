@@ -43,6 +43,6 @@ export const connectPage = () => page('Connect Claude to tlda',
 <p><b>Only continue if you just pressed Connect in Claude.</b> If somebody sent you this link, close it.</p>
 <button id="go">Connect with your passkey</button>`)
 export const savePage = () => page('Save a passkey',
-  `<p>Type the code from the office computer, then save a passkey on this device.</p>
+  `<p>Type the code that Terminal shows, then save a passkey on this device.</p>
 <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code" placeholder="XXXXX-XXXXX">
 <button id="go">Save a passkey</button>`)
