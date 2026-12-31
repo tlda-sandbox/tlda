@@ -11,7 +11,7 @@
  *  3. Track shapeIds keyed by trigger shape id — erasing the trigger removes results
  */
 
-import { inThisTab } from './columnHandle'
+import { drawInThisTab, eraseMarks } from './columnHandle'
 import { useEffect, useRef } from 'react'
 import type { Editor, TLShapeId } from 'tldraw'
 import { TARGET_WIDTH } from '../layoutConstants'
@@ -44,7 +44,7 @@ function useDiffCascade(editorRef: React.MutableRefObject<Editor | null>) {
         // Can't write inside a store listener.
         setTimeout(() => {
           const live = toDelete.filter(id => editor.getShape(id))
-          if (live.length) editor.run(() => editor.deleteShapes(live), { history: 'ignore' })
+          if (live.length) eraseMarks(editor, live)
         }, 0)
       })
     }
@@ -144,7 +144,7 @@ async function triggerDiff(
       editor.updateShape({ id: triggerShapeId, type: 'highlight', props: { color: 'light-blue' } })
       try {
         const records = diffHtmlPages(editor, htmlCurrent.id, htmlOld.id, String(shape.id), { minY: hlTop, maxY: hlBottom })
-        if (records.length) inThisTab(editor, () => editor.createShapes(records as any))
+        if (records.length) drawInThisTab(editor, records as any)
         resultMap.set(shape.id as string, records.map(r => r.id as string))
       } catch (e) {
         console.error('[divider-diff] html', e)
@@ -192,7 +192,7 @@ async function triggerDiff(
     // Erased while the comparison was running.
     if (!editor.getShape(shapeId)) return
     const records = printedPages(editor, pages, target, diff, columnX, shadowYOffset, String(shape.id), { minY: hlTop, maxY: hlBottom }).flatMap(page => page.shapes)
-    if (records.length) inThisTab(editor, () => editor.createShapes(records))
+    if (records.length) drawInThisTab(editor, records)
     resultMap.set(shape.id as string, records.map(r => r.id as string))
   } catch (e) {
     console.error('[divider-diff]', e)

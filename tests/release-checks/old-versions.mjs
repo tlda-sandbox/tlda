@@ -451,7 +451,13 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
       const shown = other => other.evaluate(whereIs).then(({ version }) => version)
       if (!await until(async () => await shown(others[0]) === hash, 20_000)) problems.push('the person linked to you doesn’t see it')
       if (await shown(others[1])) problems.push('somebody who isn’t linked sees it')
+      const marked = other => other.evaluate(comparisonMarks).then(marks => marks.length)
+      await press(page.locator('.shadow-scrubber-action', { hasText: 'Show diff' }))
+      if (!await until(async () => await marked(page) && await marked(others[0]), 30_000)) problems.push('Show diff didn’t mark the changes for both of you')
+      if (await marked(others[1])) problems.push('somebody who isn’t linked sees the marks')
       await press(page.locator('.shadow-scrubber-bar .shadow-scrubber-close'))
+      await sleep(2500)
+      if (await marked(page) || await marked(others[0])) problems.push('marks stayed behind when it was closed')
       if (!await until(async () => !await shown(others[0]), 10_000)) problems.push('it stayed open for them after you closed it')
       return problems
     } finally {

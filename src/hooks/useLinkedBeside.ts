@@ -7,7 +7,7 @@
  * same height. It closes when it is closed there, or when either unlinks. A
  * tab showing somebody else's says nothing about it, so nothing is echoed back.
  */
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Editor } from 'tldraw'
 import { getCameraLinked, subscribeCameraLinked } from '../cameraLink'
 import { broadcastCamera, onCameraLink, setLinkedBeside, type LinkedBeside } from '../useYjsSync'
@@ -27,7 +27,7 @@ export function useLinkedBeside({ editorRef, own, mirrored, mirror, diffVisible,
   const linked = useSyncExternalStore(subscribeCameraLinked, getCameraLinked)
   const now = useRef({ own, mirror, diffVisible, mayFollow, mayLead })
   now.current = { own, mirror, diffVisible, mayFollow, mayLead }
-  const wantsDiff = useRef(false)
+  const [theirDiff, setTheirDiff] = useState(false)
 
   useEffect(() => {
     setLinkedBeside(() => {
@@ -39,7 +39,7 @@ export function useLinkedBeside({ editorRef, own, mirrored, mirror, diffVisible,
 
   useEffect(() => onCameraLink(signal => {
     if (signal.beside === undefined || !getCameraLinked() || !now.current.mayFollow()) return
-    wantsDiff.current = !!signal.beside?.diff
+    setTheirDiff(!!signal.beside?.diff)
     now.current.mirror(signal.beside)
   }), [])
 
@@ -60,5 +60,6 @@ export function useLinkedBeside({ editorRef, own, mirrored, mirror, diffVisible,
 
   useEffect(() => { if (!linked) now.current.mirror(null) }, [linked])
 
-  useEffect(() => { if (mirrored && linked && wantsDiff.current !== diffVisible) toggleDiff() })
+  const differs = mirrored && linked && theirDiff !== diffVisible
+  useEffect(() => { if (differs) toggleDiff() }, [differs, toggleDiff])
 }

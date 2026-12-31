@@ -36,6 +36,33 @@ export function inThisTab(editor: Editor, write: () => void) {
   editor.store.mergeRemoteChanges(() => editor.run(write, { history: 'ignore', ignoreShapeLock: true }))
 }
 
+const marksHere = new WeakMap<Editor, Set<TLShapeId>>()
+const marksOf = (editor: Editor) => {
+  let marks = marksHere.get(editor)
+  if (!marks) marksHere.set(editor, marks = new Set())
+  return marks
+}
+
+/** A comparison's marks, drawn in this tab only. */
+export function drawInThisTab(editor: Editor, shapes: Parameters<Editor['createShapes']>[0]) {
+  const marks = marksOf(editor)
+  for (const { id } of shapes) if (id) marks.add(id)
+  inThisTab(editor, () => { editor.createShapes(shapes) })
+}
+
+/**
+ * Takes marks away. The server knows nothing of this tab's own and would put
+ * them back if told they were deleted; marks an earlier version of the app left
+ * in everybody's document go for everybody.
+ */
+export function eraseMarks(editor: Editor, ids: readonly TLShapeId[]) {
+  const marks = marksOf(editor), there = ids.filter(id => editor.getShape(id))
+  const own = there.filter(id => marks.has(id)), shared = there.filter(id => !marks.has(id))
+  if (own.length) inThisTab(editor, () => { editor.deleteShapes(own) })
+  if (shared.length) editor.run(() => { editor.deleteShapes(shared) }, { history: 'ignore' })
+  for (const id of own) marks.delete(id)
+}
+
 /**
  * Whether a record is an old version's page, or a mark comparing with one:
  * shown in one tab only (`inThisTab`). A lecture recording keeps them, since

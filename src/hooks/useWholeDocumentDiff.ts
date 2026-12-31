@@ -4,7 +4,7 @@ import { watchDiffPages, type PanePage } from '../historyPageProof'
 import { fetchPrintedDiff, gatherNotes, printedNotes, printedPages, printedTargets, type DiffNote, type PrintedTarget } from '../printedDiff'
 import { diffHtmlPages } from '../htmlCompare'
 import { beginJump } from '../canvasJump'
-import { inThisTab } from './columnHandle'
+import { drawInThisTab, eraseMarks } from './columnHandle'
 import { recordPlaceDeparture } from '../placeStack'
 import { PAGE_GAP, PAGE_HEIGHT, TARGET_WIDTH } from '../layoutConstants'
 
@@ -92,7 +92,7 @@ export function useWholeDocumentDiff(
       : []
     const ids = [...new Set([...shapeIdsRef.current, ...stale])].filter(id => editor?.getShape(id))
     shapeIdsRef.current.clear()
-    if (editor && ids.length > 0) editor.run(() => editor.deleteShapes(ids), { history: 'ignore' })
+    if (editor && ids.length > 0) eraseMarks(editor, ids)
   }, [editorRef])
 
   useEffect(() => {
@@ -174,7 +174,8 @@ export function useWholeDocumentDiff(
             const remove = [...shapeIdsRef.current].filter(id => !ids.has(id))
             // Marks are this tab's, so reconnecting can take them away.
             const add = shapes.filter(s => !editorNow.getShape(s.id))
-            if (remove.length || add.length) inThisTab(editorNow, () => { editorNow.deleteShapes(remove); editorNow.createShapes(add) })
+            if (remove.length) eraseMarks(editorNow, remove)
+            if (add.length) drawInThisTab(editorNow, add)
             shapeIdsRef.current = ids
             setPagePrompt(pending)
             waiting = notYet
@@ -202,7 +203,7 @@ export function useWholeDocumentDiff(
         }
         if (cancelled) return
         if (htmlCurrent.length) {
-          if (collected.length) inThisTab(editorNow, () => editorNow.createShapes(collected))
+          if (collected.length) drawInThisTab(editorNow, collected)
           shapeIdsRef.current = new Set(collected.map(s => s.id))
           return
         }
