@@ -21,7 +21,7 @@ const STILL_PX = 10
 const TAP_MS = 500
 
 export function installTapShowsControls() {
-  let down: { id: number; x: number; y: number; at: number } | null = null
+  let down: { id: number; x: number; y: number; at: number; target: Element | null } | null = null
   let shown: Element[] = []
   let timer: ReturnType<typeof setTimeout> | undefined
   let appearedAt = -Infinity
@@ -53,7 +53,7 @@ export function installTapShowsControls() {
     }, { capture: true, passive: false })
   }
   window.addEventListener('pointerdown', event => {
-    down = event.isPrimary && event.pointerType !== 'mouse' ? { id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp } : null
+    down = event.isPrimary && event.pointerType !== 'mouse' ? { id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp, target: event.target instanceof Element ? event.target : null } : null
   }, true)
   window.addEventListener('pointercancel', () => { down = null }, true)
   window.addEventListener('pointerup', event => {
@@ -61,7 +61,9 @@ export function installTapShowsControls() {
     down = null
     if (!from || from.id !== event.pointerId || event.timeStamp - from.at > TAP_MS) return
     if (Math.hypot(event.clientX - from.x, event.clientY - from.y) > STILL_PX) return
-    const target = event.target instanceof Element ? event.target : null
+    // What the finger went down on: the canvas can take it over for a drag, and
+    // is then what it is lifted from.
+    const { target } = from
     if (target?.closest(STRIP)) { show(shown, event.timeStamp); return }
     const host = target?.closest(HOSTS)
     show(host ? [host] : [], event.timeStamp)
