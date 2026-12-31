@@ -59,6 +59,8 @@ import {
   readabilityStyleVars,
   resetDeviceReadabilityOverrides,
   resolveReadabilityProfile,
+  getChatLook,
+  CHAT_LOOK_OPTIONS,
   setDeviceReadabilityOverride,
   setGlobalReadabilitySetting,
   type ReadabilityProfile,
@@ -92,7 +94,7 @@ const CHAT_MODE_OPTIONS: ReadonlyArray<{ value: 'dm' | 'dm-quiet' | 'dm-chat' | 
 type PrefsSectionId = 'account' | 'appearance' | 'chat-activity' | 'document-editor' | 'voice' | 'devices-system'
 const PREFS_SEARCH_TEXT: Record<PrefsSectionId, string> = {
   account: 'account user identity switch classroom device transfer',
-  appearance: 'appearance theme colour color scheme dark light system one fog warm power company text font size content foreground background opacity focus salience discussion thinking quiet',
+  appearance: 'appearance chats compact roomy theme colour color scheme dark light system one fog warm power company text font size content foreground background opacity focus salience discussion thinking quiet',
   'chat-activity': 'chat activity workspace agents project all default dm quiet tools only conversational working index unread sender rail badge single chat off activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
   'document-editor': 'document editor link previews eye hover click panel toc button table of contents compact vim follow build save cmd click local texsync',
   voice: 'voice microphone audio input system default bluetooth backend off browser deepgram suppress computer audio playback tv tts echo cancellation collaborators livekit recording toggle shortcut right shift f18 submit phrases dictation destination editor note color',
@@ -532,6 +534,7 @@ export function PrefsTab({
   const readabilityDeviceIds = Array.from(new Set([currentDeviceId, ...knownDeviceIds].filter(Boolean)))
 
   const currentReadability = resolveReadabilityProfile(prefs.readabilityProfiles, currentDeviceId)
+  const chatLook = getChatLook(currentDeviceId)
   const scopedReadability = resolveReadabilityProfile(prefs.readabilityProfiles, advancedScope)
   const isEditingDeviceOverride = advancedScope !== GLOBAL_READABILITY_PROFILE_KEY
   const scopedDeviceHasOverrides = isEditingDeviceOverride
@@ -631,6 +634,23 @@ export function PrefsTab({
               <option key={opt.value ?? 'one'} value={opt.value ?? ''}>{opt.label}</option>
             ))}
           </select>
+        </div>
+
+        <div className="prefs-choice-row">
+          <span>Chats</span>
+          <div className="prefs-segment-row" role="group" aria-label="Chats">
+            {CHAT_LOOK_OPTIONS.map(opt => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`prefs-segment${chatLook === opt.value ? ' active' : ''}`}
+                aria-pressed={chatLook === opt.value}
+                onClick={() => setDeviceReadabilityOverride(currentDeviceId, 'chatLook', opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="prefs-focus-group">
