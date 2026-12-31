@@ -25,10 +25,10 @@ import {
   readClassroomQmdAnswerIds,
   replaceClassroomQmdAnswer,
   stripClassroomAnswerPlaceholders,
-} from './classroom-qmd-chunks.mjs'
-import { classroomAttachmentLinked, classroomLinkedPaths } from './classroom-library-links.mjs'
-import { classroomImageAttributes, classroomImageCssWidth } from './classroom-image-width.mjs'
-import { classroomTableMarkdown } from './classroom-result-table.mjs'
+} from '../../packages/tlda-notebook/src/core/qmd-chunks.mjs'
+import { classroomAttachmentLinked, classroomLinkedPaths } from '../../packages/tlda-notebook/src/core/library-links.mjs'
+import { classroomImageAttributes, classroomImageCssWidth } from '../../packages/tlda-notebook/src/core/image-width.mjs'
+import { classroomTableMarkdown } from '../../packages/tlda-notebook/src/core/result-table.mjs'
 import {
   chooseCropOutputMime,
   clampCropRect,
@@ -39,7 +39,7 @@ import {
   rotateCropRectCW,
   validateCropMeta,
   validateSafeSvgMarkup,
-} from './classroom-crop.mjs'
+} from '../../packages/tlda-notebook/src/core/crop.mjs'
 import {
   bytesToHex,
   computeWorkerLimit,
@@ -50,12 +50,12 @@ import {
   needsFutureParallel,
   TLDA_WEBR_FUTURE_BACKEND_R,
   TLDA_WEBR_WORKER_INIT_R,
-} from './classroom-webr-parallel.mjs'
+} from '../../packages/tlda-notebook/src/core/webr-parallel.mjs'
 import {
   buildStandaloneZipBytes,
   createStandaloneLibraryState,
   synthesizeStandaloneQmd,
-} from './classroom-standalone-notebook.mjs'
+} from '../../packages/tlda-notebook/src/core/standalone-notebook.mjs'
 import {
   initClassroomDraftRepo,
   listClassroomDraftFiles,
@@ -404,7 +404,7 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       assert.equal(bootSrc.defaultFence, '{r}')
       assert.deepEqual(bootSrc.questions, ['exr-boot-1'])
       assert.deepEqual(bootSrc.resources, ['data.csv'])
-      assert.deepEqual(bootSrc.runContext, { chunks: [{ before: 'exr-boot-1', source: 'x <- 1:5' }], packages: [] })
+      assert.deepEqual(bootSrc.runContext, { chunks: [{ before: 'exr-boot-1', source: 'x <- 1:5' }] })
 
       const editedBoot = replaceClassroomQmdAnswer(bootSrc.document, 'exr-boot-1', 'My unrun edit.\n\n```{r}\n#| label: cell-unrun\nsum(x) + 99\n```')
       const save1 = await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {

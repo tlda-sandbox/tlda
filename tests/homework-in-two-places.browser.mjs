@@ -58,7 +58,7 @@ function student() {
   const open = async context => {
     const page = await context.newPage()
     await page.goto(`${origin}/classroom/assignments/hw/draft?classroomToken=${token}`)
-    await page.locator('#ans-exr-one .cm-content').waitFor({ timeout: 15_000 })
+    await page.locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 15_000 })
     return page
   }
   const saved = async () => (await (await fetch(`${origin}/api/classroom/assignments/hw/draft/source`, { headers: { 'x-tlda-student-token': token } })).json()).document
@@ -74,11 +74,18 @@ function student() {
   return { open, saved, handIns, editor }
 }
 async function write(page, text, delay = 0) {
-  await page.locator('#ans-exr-one .cm-content').click()
+  const answer = page.locator('#ans-exr-one')
+  await answer.locator('.nb-empty:visible, .cm-content, .nb-piece').last().click()
+  await answer.locator('.cm-content').waitFor()
   await page.keyboard.press('Control+End')
   await page.keyboard.type(text, { delay })
 }
-const shown = page => page.locator('#ans-exr-one .cm-content').first().innerText()
+// A chunk's controls are there once it is pointed at.
+async function runCode(page) {
+  await page.locator('#ans-exr-two .nb-cell').hover()
+  await page.locator('#ans-exr-two button[aria-label="Run"]').click()
+}
+const shown = async page => (await page.locator('#ans-exr-one .callout-body').innerText()).trim().replace(/\s*\n\s*/g, '\n')
 const until = async (check, ms = 12_000) => {
   const deadline = Date.now() + ms
   while (!await check()) { if (Date.now() > deadline) return false; await sleep(100) }
@@ -141,8 +148,8 @@ test('what somebody else left behind in a shared browser is not added to this ho
 test('code in an answer finds what the homework defined above it, and its data', { timeout: 60_000 }, async () => {
   const page = await student().open(await browser.newContext())
   const answer = page.locator('#ans-exr-two')
-  await answer.locator('button[aria-label="Run"]').click()
-  const output = answer.locator('.classroom-nb-r-output')
+  await runCode(page)
+  const output = answer.locator('.nb-output')
   assert.ok(await until(async () => /\S/.test(await output.innerText()), 45_000), 'the code printed nothing')
   assert.equal((await output.innerText()).trim(), '[1] 10')
 })
@@ -151,10 +158,10 @@ test('handing in from the website sends the answers as they read, and what was h
   const one = student()
   const page = await one.open(await browser.newContext())
   await write(page, 'The spread is $\\hat\\sigma$ <b>bold</b>.')
-  await page.locator('#ans-exr-two button[aria-label="Run"]').click()
-  assert.ok(await until(async () => /10/.test(await page.locator('#ans-exr-two .classroom-nb-r-output').innerText()), 45_000))
+  await runCode(page)
+  assert.ok(await until(async () => /10/.test(await page.locator('#ans-exr-two .nb-output').innerText()), 45_000))
   await page.getByRole('button', { name: 'Hand in' }).click()
-  const receipt = page.locator('.classroom-nb-receipt')
+  const receipt = page.locator('.nb-receipt')
   assert.ok(await until(async () => /^Handed in .*See what you handed in$/.test(await receipt.innerText())), await receipt.innerText())
   await write(page, ' Typed afterwards.')
   assert.ok(await until(async () => (await one.saved()).includes('Typed afterwards')))
@@ -167,7 +174,7 @@ test('handing in from the website sends the answers as they read, and what was h
   assert.doesNotMatch(await answer.innerText(), /Typed afterwards/)
   const code = await handedIn.locator('#ans-exr-two').innerText()
   assert.match(code, /double\(mean\(beds\$size\)\)[^]*\[1\] 10/)
-  assert.equal(await handedIn.locator('.cm-content, script[data-api-base]').count(), 0, 'it can still be edited')
+  assert.equal(await handedIn.locator('.cm-content, .nb-ui, script[data-api-base]').count(), 0, 'it can still be edited')
 
   await page.reload()
   assert.ok(await until(async () => /Handed in/.test(await receipt.innerText())), 'the receipt is gone after a reload')
@@ -192,26 +199,26 @@ test('handing in says first what is missing, and a lost answer is not a second h
   })
   await button.click()
   await dialog.getByRole('button', { name: 'Hand in anyway' }).click()
-  assert.ok(await until(async () => /^Handed in/.test(await page.locator('.classroom-nb-receipt').innerText())), await page.locator('.classroom-nb-receipt').innerText())
+  assert.ok(await until(async () => /^Handed in/.test(await page.locator('.nb-receipt').innerText())), await page.locator('.nb-receipt').innerText())
   assert.deepEqual([uploads, await one.handIns()], [2, 1])
 })
 
 test('a result shows on the student’s other device, open already or opened later, and changed code says to run it again', { timeout: 60_000 }, async () => {
   const one = student()
-  const output = page => page.locator('#ans-exr-two .classroom-nb-r-output')
+  const output = page => page.locator('#ans-exr-two .nb-output')
   const says = async (page, text, ms) => assert.ok(await until(async () => (await output(page).innerText()).trim() === text, ms), await output(page).innerText())
   const laptop = await one.open(await browser.newContext())
   const tablet = await one.open(await browser.newContext())
   await says(laptop, 'Run this to see the result here.')
   await says(tablet, 'Run this to see the result here.')
-  await laptop.locator('#ans-exr-two button[aria-label="Run"]').click()
+  await runCode(laptop)
   await says(laptop, '[1] 10', 45_000)
   await says(tablet, '[1] 10')
   const phone = await one.open(await browser.newContext())
   await says(phone, '[1] 10')
   await one.editor(text => text.replace('double(mean(beds$size))', 'max(beds$size)'))
   for (const page of [laptop, tablet, phone]) await says(page, 'This code has changed since it was run. Run it again to see the result.')
-  await tablet.locator('#ans-exr-two button[aria-label="Run"]').click()
+  await runCode(tablet)
   await says(tablet, '[1] 6', 45_000)
   await says(laptop, '[1] 6')
 })

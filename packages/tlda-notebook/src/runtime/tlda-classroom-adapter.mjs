@@ -1,4 +1,4 @@
-import { openClassroomNotebookDraft } from './classroom-notebook-save'
+import { openClassroomNotebookDraft } from './server-draft.mjs'
 
 /**
  * Storage adapter connecting `notebook-core` to tlda's Classroom server API

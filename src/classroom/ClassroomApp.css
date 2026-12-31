@@ -88,12 +88,6 @@ html[data-theme="dark"] .classroom-app>.classroom-message{color:#e6e6e6}
    answer feedback, crop modal) mounted by embedded full-height homework iframes. */
 .classroom-notebook-overlay-host{position:fixed;inset:0;pointer-events:none;z-index:calc(var(--tlda-z-top-control,500) + 5)}
 .classroom-notebook-overlay-host>*{pointer-events:auto}
-.classroom-notebook-overlay-host .classroom-nb-insert-panel{inset-inline-end:var(--classroom-corner-right);inset-block-end:calc(var(--classroom-corner-bottom) + 3 * var(--classroom-corner-step))}
-.classroom-notebook-overlay-host .classroom-nb-insert-panel>summary{background:var(--tlda-canvas-background,#fff);color:inherit;border-color:color-mix(in srgb,currentColor 20%,transparent)}
-.classroom-notebook-overlay-host .classroom-nb-insert-panel>summary:hover,.classroom-notebook-overlay-host .classroom-nb-insert-panel[open]>summary{background:color-mix(in srgb,var(--tlda-canvas-background,#fff) 86%,currentColor)}
-.classroom-notebook-overlay-host .classroom-nb-insert-drawer,.classroom-notebook-overlay-host .classroom-nb-answer-feedback-item:not(.visually-hidden){background:var(--tlda-canvas-background,#fff);color:#222;border-color:color-mix(in srgb,currentColor 18%,transparent)}
-html[data-theme="dark"] .classroom-notebook-overlay-host .classroom-nb-insert-drawer,html[data-theme="dark"] .classroom-notebook-overlay-host .classroom-nb-answer-feedback-item:not(.visually-hidden){color:#e6e6e6}
-html[data-theme="dark"] .classroom-notebook-overlay-host .classroom-nb-r-insert-logo{filter:grayscale(1) invert(1);opacity:.85}
 /* The account entry point: a small chip fixed at the top right, on both the
    course gradebook view and a page view, opening the one account menu. Same
    panel treatment as the course popup (ClassroomCourseButton.css): the canvas

@@ -23,7 +23,7 @@ npm run build
 node scripts/sync-hw-notebook-extension.mjs
 ```
 
-This keeps `extensions/hw-notebook` synced with `src/classroom/notebook/` without maintaining a hand-edited fork.
+This keeps `extensions/hw-notebook` synced with `packages/tlda-notebook/` without maintaining a hand-edited fork.
 
 ## Rendering a Student Handout
 
