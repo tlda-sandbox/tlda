@@ -734,7 +734,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     wholeDocumentDiffLoading,
     wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffNotes,
     wholeDocumentDiffProgress,
-    toggleWholeDocumentDiff,
+    toggleWholeDocumentDiff, goToDiffPage,
   } = useWholeDocumentDiff(
     editorRef,
     projectName,
@@ -1373,6 +1373,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           wholeDocumentDiffError={wholeDocumentDiffError}
           wholeDocumentDiffPending={wholeDocumentDiffPending}
           wholeDocumentDiffNotes={wholeDocumentDiffNotes}
+          onGoToPage={goToDiffPage}
           wholeDocumentDiffProgress={wholeDocumentDiffProgress}
           changelog={shadowChangelog.commits.length > 0 ? shadowChangelog : undefined}
           sourceRevisions={shadowSourceRevisions}

@@ -14,10 +14,11 @@
  * TLDraw from calling setPointerCapture on the canvas and stealing the drag.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { layoutHistoryTrackDots } from '../columns/sideColumnsModel'
 import { reportUiError } from '../lib/reportUiError'
 import type { PanePage } from '../historyPageProof'
+import type { DiffNote } from '../printedDiff'
 import type { ShadowVersion } from '../historyStore'
 import { placeAmong, stepFrom, tagsOf, type VersionHistory } from '../historyVersions'
 import { VersionLabel } from './VersionLabel'
@@ -72,7 +73,9 @@ interface Props {
   wholeDocumentDiffError?: string | null
   wholeDocumentDiffProgress?: string
   wholeDocumentDiffPending?: PanePage | null
-  wholeDocumentDiffNotes?: readonly string[]
+  wholeDocumentDiffNotes?: readonly DiffNote[]
+  /** Bring a page the notes name into view. */
+  onGoToPage?: (page: PanePage) => void
   onClose: () => void
   onRealign?: () => void
   /** Changelog data for space-time dots overlay */
@@ -86,7 +89,7 @@ export function ShadowHistoryOverlay({
   versionColumns, selectedColumnId, onSelectColumn,
   history, historyError, tagsError, stops, taggedOnly, onTaggedOnly,
   activeVersion: shownVersion, loading: loadingShown, layoutError: errorShown, onPick: show, onClose, onRealign, changelog,
-  onToggleWholeDocumentDiff, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffNotes,
+  onToggleWholeDocumentDiff, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffNotes, onGoToPage,
   wholeDocumentDiffProgress,
   sourceRevisions, sourceRevisionsError, onSelectSourceRevision,
 }: Props) {
@@ -116,6 +119,11 @@ export function ShadowHistoryOverlay({
     // Newer than the newest build is the document as it is now.
     else if (direction === 'newer' && !taggedOnly) show(null)
   }, [history, activeVersion, stops, onPick, taggedOnly, show])
+
+  // Closing the notes closes these ones: a comparison that finds others says so.
+  const [closedNotes, setClosedNotes] = useState<string | null>(null)
+  const notesKey = JSON.stringify([activeVersion?.hash, wholeDocumentDiffNotes])
+  useEffect(() => { if (!wholeDocumentDiffVisible) setClosedNotes(null) }, [wholeDocumentDiffVisible])
 
   const isCurrent = activeVersion === null
   const isAtOldest = place.at < (place.exact ? 1 : 0)
@@ -303,27 +311,33 @@ export function ShadowHistoryOverlay({
         <SpaceTimeDots changelog={changelog} position={dotPosition} onSelect={handleDotClick} />
       )}
 
-      {(layoutError || wholeDocumentDiffError || historyError) && (
-        <div role="alert" className="shadow-history-error">{layoutError || wholeDocumentDiffError || historyError}</div>
-      )}
-      {loading && activeVersion && !layoutError && !wholeDocumentDiffError && (
-        <div role="status" className="shadow-history-error">
-          Loading version {activeVersion.hash.slice(0, 7)}…
-        </div>
-      )}
-      {wholeDocumentDiffPending && !wholeDocumentDiffError && (
-        <div role="status" className="shadow-history-error">
-          Scroll to page {wholeDocumentDiffPending.page} in the {wholeDocumentDiffPending.pane === 'current' ? 'current' : 'old'} column to see a change.
-        </div>
-      )}
-      {wholeDocumentDiffNotes && wholeDocumentDiffNotes.length > 0 && !wholeDocumentDiffError && (wholeDocumentDiffNotes.length === 1
-        ? <div role="status" className="shadow-history-error">{wholeDocumentDiffNotes[0]}</div>
-        : (
-          <details className="shadow-history-error">
-            <summary>{wholeDocumentDiffNotes.length} things the highlights don’t show</summary>
-            <ul>{wholeDocumentDiffNotes.map(note => <li key={note}>{note}</li>)}</ul>
-          </details>
-        ))}
+      <div className="shadow-scrubber-says">
+        {(layoutError || wholeDocumentDiffError || historyError) && (
+          <div role="alert" className="shadow-history-error">{layoutError || wholeDocumentDiffError || historyError}</div>
+        )}
+        {loading && activeVersion && !layoutError && !wholeDocumentDiffError && (
+          <div role="status">Loading version {activeVersion.hash.slice(0, 7)}…</div>
+        )}
+        {wholeDocumentDiffPending && !wholeDocumentDiffError && (
+          <div role="status">
+            Scroll to page {wholeDocumentDiffPending.page} in the {wholeDocumentDiffPending.pane === 'current' ? 'current' : 'old'} column to see a change.
+          </div>
+        )}
+        {!wholeDocumentDiffError && !!wholeDocumentDiffNotes?.length && closedNotes !== notesKey && (
+          <div role="status" className="shadow-diff-notes">
+            <button type="button" className="shadow-scrubber-close" onClick={() => setClosedNotes(notesKey)} title="Close" aria-label="Close these notes">×</button>
+            {wholeDocumentDiffNotes.some(note => note.pages) && <b>Not highlighted</b>}
+            {wholeDocumentDiffNotes.map(({ says, pane, pages }) => (
+              <p key={`${pane}:${says}`}>
+                {says}{pane && pages && <>: {pane === 'historical' ? 'old ' : ''}{pages.length > 1 ? 'pages' : 'page'}{' '}
+                  {pages.map((page, i) => (
+                    <Fragment key={page}>{i > 0 && ', '}<button type="button" onClick={() => onGoToPage?.({ pane, page })} title={`Go to ${pane === 'historical' ? 'old ' : ''}page ${page}`}>{page}</button></Fragment>
+                  ))}</>}
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
 
       <div className="shadow-scrubber-bar">
         <button
