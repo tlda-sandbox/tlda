@@ -6576,10 +6576,6 @@ export function isVoiceAccumulatorActive() { return Boolean(_accumulator) }
 export function hasActiveVoiceTarget() {
   return Boolean(_documentRecording || (_activeTextarea && _activeTextarea.isConnected !== false) || _accumulator || _voiceDumping)
 }
-export function getTranscript() {
-  if (_accumulator) return _left + _interim
-  return _activeTextarea ? _activeTextarea.value : ''
-}
 export function addVocabReplacement(pattern, replacement) {
   VOCAB_REPLACEMENTS.push([pattern, replacement])
 }

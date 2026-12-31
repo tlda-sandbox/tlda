@@ -3,12 +3,13 @@
  *
  * Entered programmatically after the voice note button is tapped.
  * A real math-note shape is created immediately and follows the cursor while
- * recording. Live transcript streams into the shape via getTranscript().
- * On tap: the shape is committed in place. On ESC: shape is deleted if empty.
+ * recording. The note is what dictation writes to from the start, so tapping to
+ * place it changes nothing about where a word being spoken goes.
+ * On tap: the shape is committed in place. On ESC: shape is deleted.
  */
 import { StateNode, createShapeId, type TLShapeId, type TLShapePartial, type JsonObject } from 'tldraw'
 import { noteSourceAnchorMeta } from '../noteSourceAnchor'
-import { getTranscript, resetTranscript, setVoiceAccumulator } from '../voice.mjs'
+import { clearVoiceAccumulator, setVoiceAccumulator } from '../voice.mjs'
 import { log } from '../logger'
 import { getPref } from '../preferences'
 
@@ -30,13 +31,11 @@ export class VoiceNoteTool extends StateNode {
   static override id = 'voice-note'
 
   private _shapeId: TLShapeId | null = null
-  private _transcriptInterval: ReturnType<typeof setInterval> | null = null
+  private _applyEdit: ((from: number, to: number, insert: string) => void) | null = null
 
-  private _clearInterval() {
-    if (this._transcriptInterval) {
-      clearInterval(this._transcriptInterval)
-      this._transcriptInterval = null
-    }
+  private _stopWriting() {
+    if (this._applyEdit) clearVoiceAccumulator(this._applyEdit)
+    this._applyEdit = null
   }
 
   // info.initialPoint (page coords) seeds the ghost when there's no cursor to
@@ -45,11 +44,6 @@ export class VoiceNoteTool extends StateNode {
   override onEnter = (info?: { initialPoint?: { x: number; y: number } }) => {
     const { editor } = this
     editor.markHistoryStoppingPoint('voice note')
-    // Start every new voice note with a clean transcript buffer. Without this,
-    // a previous note's leftover `_left`/`_interim` bleeds into the new note
-    // (content from note 1 reappears in / displaces note 2). Resetting clears
-    // the live buffer; the just-committed note keeps its own saved text.
-    resetTranscript()
     const point = info?.initialPoint ?? editor.inputs.currentPagePoint
     const id = createShapeId()
     this._shapeId = id
@@ -61,22 +55,27 @@ export class VoiceNoteTool extends StateNode {
       props: { w: NOTE_W, h: 50, text: '', color: getPref('voice-note-color'), autoSize: true, collapsed: false },
       meta: { createdAt: Date.now() } as Partial<JsonObject>,
     })
-    // Poll transcript at 50ms so ghost text updates continuously, not just on pointer move
-    this._transcriptInterval = setInterval(() => {
-      if (!this._shapeId) { this._clearInterval(); return }
-      this.editor.updateShape({
-        id: this._shapeId,
-        type: 'math-note' as any,
-        props: { text: getTranscript() },
-      })
-    }, 50)
+    // One edit, computed by voice.mjs, spliced into the note's text. Choosing a
+    // new destination also clears what an earlier note left in the buffer.
+    const text = () => ((editor.getShape(id) as any)?.props?.text as string) || ''
+    this._applyEdit = (from, to, insert) => {
+      const cur = text()
+      const f = Math.max(0, Math.min(from, cur.length))
+      const t = Math.max(f, Math.min(to, cur.length))
+      editor.updateShape({ id, type: 'math-note' as any, props: { text: cur.slice(0, f) + insert + cur.slice(t) } })
+    }
+    setVoiceAccumulator({
+      applyEdit: this._applyEdit,
+      getCursor: () => text().length,
+      getCharBefore: () => text().slice(-1),
+      label: 'note',
+    })
   }
 
   override onPointerMove = () => {
     if (!this._shapeId) return
     const { editor } = this
     const point = editor.inputs.currentPagePoint
-    // Interval handles text updates; just track position here
     editor.updateShape({
       id: this._shapeId,
       type: 'math-note' as any,
@@ -95,12 +94,6 @@ export class VoiceNoteTool extends StateNode {
     const id = this._shapeId
     const point = { ...editor.inputs.currentPagePoint }
 
-    // Snapshot the final transcript and stop the live-update interval. Recording
-    // is stopped at the end of this commit (see below) so the note is finished
-    // and the next voice-button tap starts a fresh note.
-    const transcript = getTranscript()
-    this._clearInterval()
-
     // Resolve the anchor before committing, the way MathNoteTool does, so the
     // note is never written without one. This used to be attached afterwards by
     // an unawaited promise: nothing retried it, nothing observed it, and its
@@ -110,35 +103,24 @@ export class VoiceNoteTool extends StateNode {
     // recording, so where it lands is what it is about.
     const anchorMeta = await noteSourceAnchorMeta(editor, point.x, point.y)
 
-    // Commit shape at current position with final transcript — always expanded
-    // so the user can immediately read and edit what was recorded
+    // Commit shape at current position — always expanded so the user can
+    // immediately read and edit what was recorded
+    const transcript = ((editor.getShape(id) as any)?.props?.text as string) || ''
     editor.updateShape({
       id,
       type: 'math-note',
       x: point.x - NOTE_W / 2,
       y: point.y - 10,
-      props: { text: transcript, collapsed: false },
+      props: { collapsed: false },
       meta: { voiceNote: true, rawTranscript: transcript, ...anchorMeta } as Partial<JsonObject>,
     } as unknown as TLShapePartial)
 
-    // One edit, computed by voice.mjs, spliced into the note's text. This used
-    // to keep a frozen `base` and write `base + wholeSpokenText` every update,
-    // so any revision upstream rewrote everything dictated since the commit.
-    const applyEdit = (from: number, to: number, insert: string) => {
-      const cur = ((editor.getShape(id) as any)?.props?.text as string) || ''
-      const f = Math.max(0, Math.min(from, cur.length))
-      const t = Math.max(f, Math.min(to, cur.length))
-      editor.updateShape({ id, type: 'math-note' as any, props: { text: cur.slice(0, f) + insert + cur.slice(t) } })
-    }
-    const getCursor = () => (((editor.getShape(id) as any)?.props?.text as string) || '').length
-    resetTranscript(transcript)
-    setVoiceAccumulator({ applyEdit, getCursor, label: 'note' })
-
     log.debug('voice', 'VoiceNoteTool committed', { transcriptLen: transcript.length })
     this._shapeId = null
-    // Finish placement without stopping the recorder. The committed note becomes
-    // the voice accumulator, so continued speech appends into it until another
-    // target is chosen.
+    // Finish placement without stopping the recorder. The note stays the voice
+    // accumulator, so continued speech appends into it until another target is
+    // chosen.
+    this._applyEdit = null
     if (_finishPlacement) { _finishPlacement(); _finishPlacement = null }
     editor.setCurrentTool('select')
     editor.setSelectedShapes([])
@@ -146,7 +128,7 @@ export class VoiceNoteTool extends StateNode {
 
   override onKeyDown = (info: any) => {
     if (info.key === 'Escape') {
-      this._clearInterval()
+      this._stopWriting()
       if (_stopRecording) { _stopRecording(); _stopRecording = null }
       _finishPlacement = null
       // ESC cancels — delete the shape (nothing was committed)
@@ -165,7 +147,7 @@ export class VoiceNoteTool extends StateNode {
       const text = typeof props?.text === 'string' ? props.text : ''
       if (text.trim() === '') this.editor.deleteShape(this._shapeId)
     }
-    this._clearInterval()
+    this._stopWriting()
     this._shapeId = null
   }
 }
