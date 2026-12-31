@@ -21,8 +21,9 @@ export function nativeSubagentEvents(harness, record, state, child = null) {
   if (harness !== 'claude' && harness !== 'codex') return []
   const events = []
   const add = (kind, peer, direction, text, recordId, subject, observedChild = false) => {
-    if (peer && typeof text === 'string' && text.trim() && recordId && record.timestamp) {
-      events.push({ kind, peer, direction, text, record_id: String(recordId), timestamp: record.timestamp,
+    const hasText = typeof text === 'string' && text.trim()
+    if (peer && (hasText || kind === 'return') && recordId && record.timestamp) {
+      events.push({ kind, peer, direction, ...(hasText ? { text } : {}), record_id: String(recordId), timestamp: record.timestamp,
         ...(typeof subject === 'string' && subject ? { subject } : {}), ...(observedChild ? { observedChild } : {}) })
     }
   }
@@ -33,10 +34,17 @@ export function nativeSubagentEvents(harness, record, state, child = null) {
     if (record.type === 'assistant' && Array.isArray(blocks)) {
       for (const b of blocks) if (b.type === 'tool_use' && b.name === 'SendMessage') calls.set(b.id, b.input)
     }
-    if (record.type !== 'user') return []
+    // The parent's result may never arrive. The child's own final record
+    // establishes completion, but its private transcript isn't a sent reply.
+    if (record.type === 'assistant' && child && record.isSidechain === true &&
+        record.agentId === child.harnessChildId && ['end_turn', 'stop_sequence'].includes(record.message?.stop_reason) &&
+        !(Array.isArray(blocks) && blocks.some(b => b.type === 'tool_use'))) {
+      add('return', 'parent', 'to_parent', null, record.uuid)
+    }
+    if (record.type !== 'user') return events
     if (child && record.isSidechain && record.agentId === child.harnessChildId && record.parentUuid === null &&
         !record.origin && typeof blocks === 'string') add('spawn', 'parent', 'to_child', blocks, record.uuid)
-    if (result?.agentId && typeof result.prompt === 'string' && ['async_launched', 'completed'].includes(result.status)) {
+    if (result?.agentId && ['async_launched', 'completed'].includes(result.status)) {
       add('spawn', result.agentId, 'to_child', result.prompt, record.uuid, result.description, true)
       if (result.status === 'completed') add('return', result.agentId, 'to_parent', body(result.content), record.uuid)
     }
@@ -54,9 +62,12 @@ export function nativeSubagentEvents(harness, record, state, child = null) {
     }
     if (record.origin?.kind === 'task-notification' || record.isMeta) {
       const note = body(blocks)
+      if (record.origin?.kind !== 'task-notification' && !/^\s*<task-notification>/.test(note)) return events
       const id = /<task-id>([^<]+)<\/task-id>/.exec(note)?.[1]
-      if (/<status>completed<\/status>/.test(note) && /<tool-use-id>/.test(note)) {
-        add('return', id, 'to_parent', /<result>([\s\S]*?)<\/result>/.exec(note)?.[1], record.uuid)
+      const status = /<status>([^<]+)<\/status>/.exec(note)?.[1]
+      if (['completed', 'failed', 'stopped'].includes(status) && /<tool-use-id>[^<]+<\/tool-use-id>/.test(note)) {
+        const reply = status === 'completed' ? /<result>([\s\S]*?)<\/result>/.exec(note)?.[1] : null
+        add('return', id, 'to_parent', reply, record.uuid)
       }
     }
     return events
@@ -65,6 +76,11 @@ export function nativeSubagentEvents(harness, record, state, child = null) {
   const p = record.payload
   // Codex copies the parent's prefix (including its tool calls) on a full fork.
   if (child?.historyStart != null && record.ordinal < child.historyStart) return []
+  if (child && (state.nativeBriefSeen || (child.historyStart != null && record.ordinal >= child.historyStart)) &&
+      record.type === 'event_msg' && p?.type === 'task_complete' && typeof p.turn_id === 'string' && p.turn_id) {
+    add('return', 'parent', 'to_parent', null, `turn:${p.turn_id}`)
+    return events
+  }
   const ownPath = child?.agentPath || '/root'
   const parentPath = ownPath.slice(0, ownPath.lastIndexOf('/'))
   if (record.type === 'event_msg' && p?.type === 'item_completed' && p.item?.type === 'SubAgentActivity') {
@@ -116,6 +132,7 @@ export function nativeSubagentEvents(harness, record, state, child = null) {
   }
   if (tool === 'wait' || tool === 'wait_agent') for (const [id, status] of Object.entries(output.status || {})) {
     // Multiple waits can report the same completion.
+    if (typeof status?.completed !== 'string') continue
     add('return', id, 'to_parent', codexText(status?.completed), `completed:${id}:${turns.get(id) || ''}`)
   }
   return events

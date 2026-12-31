@@ -1003,9 +1003,9 @@ function startWatch(msg) {
   // Read the skipped prefix once in this IO worker, without emitting history.
   // The existing parser then continues from exactly that offset.
   primeTranscriptStatus(w, msg.primeStatus || msg.nativeSubagent ? msg.startOffset : 0)
-    .then(async () => {
-      if (!msg.forkBrief || w.stopped) return
-      const event = await claudeForkBrief(msg.forkBrief, msg.nativeSubagent.parentSessionId)
+    .then(async completion => {
+      if (w.stopped) return
+      const event = completion || (msg.forkBrief && await claudeForkBrief(msg.forkBrief, msg.nativeSubagent.parentSessionId))
       if (event && !w.stopped) {
         w.queue.push({ seq: ++w.nextSeq, outputs: [{ type: 'nativeSubagent', event }] })
         sendNext(w)
@@ -1024,13 +1024,21 @@ function startWatch(msg) {
 export async function primeTranscriptStatus(w, end) {
   if (!(end > 0) || !['claude', 'codex', 'muse'].includes(w.harnessKind)) return
   const input = fs.createReadStream(w.jsonlPath, { end: end - 1, encoding: 'utf8' })
+  let completion
   let count = 0
   try {
     for await (const line of jsonlTextLines(input)) {
       if (w.stopped) return
       if (!line.trim()) continue
       const record = JSON.parse(line)
-      if (w.nativeTaskState) nativeSubagentEvents(w.harnessKind, record, w.nativeTaskState, w.nativeSubagent)
+      if (w.nativeTaskState) {
+        const events = nativeSubagentEvents(w.harnessKind, record, w.nativeTaskState, w.nativeSubagent)
+        // An older reader may already have advanced the cursor past the
+        // child's final record. Replay only its idempotent completion.
+        if (w.nativeSubagent) for (const event of events) {
+          if (event.kind === 'return' && event.peer === 'parent' && event.text == null) completion = event
+        }
+      }
       const facts = w.harnessKind === 'codex' ? extractCodexStatusFacts(record)
         : w.harnessKind === 'claude' ? extractClaudeStatusFacts(record, w.claudeStatusState, w.sessionId)
           : extractMuseStatusFacts(record, w.museStatusState)
@@ -1038,6 +1046,7 @@ export async function primeTranscriptStatus(w, end) {
       if (++count % 500 === 0) await yieldToEventLoop()
     }
     reportUnrecognizedRecordTypes(w)
+    return completion
   } finally {
     input.destroy()
   }

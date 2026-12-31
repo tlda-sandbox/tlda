@@ -43,6 +43,7 @@ export const FLEET_STORE_METHODS = Object.freeze([
   'insertChoiceChat',
   'dismissChoiceTask',
   'recordNativeSubagentEvent',
+  'closeEndedNativeSubagentTasks',
   'adoptIntoLineage',
   'allocateFreshFriendlyName',
   'amendEventText',
