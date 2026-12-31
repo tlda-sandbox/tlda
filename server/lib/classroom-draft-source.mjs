@@ -11,7 +11,7 @@ const branch = 'refs/heads/main'
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const attachmentPath = /^photos\/[a-z0-9_-]+\.(?:png|jpg|webp|heic|heif|svg|pdf)$/i
 
-function git(repository, args, { env = process.env, input } = {}) {
+function git(repository, args, { env = process.env, input, binary = false } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn('git', ['--git-dir', repository, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] })
     const stdout = []
@@ -23,7 +23,7 @@ function git(repository, args, { env = process.env, input } = {}) {
     })
     child.on('error', reject)
     child.on('close', code => {
-      if (code === 0) resolve(Buffer.concat(stdout).toString('utf8'))
+      if (code === 0) resolve(binary ? Buffer.concat(stdout) : Buffer.concat(stdout).toString('utf8'))
       else reject(new Error(Buffer.concat(stderr).toString('utf8').trim() || `git ${args[0]} exited ${code}`))
     })
     child.stdin.end(input)
@@ -114,6 +114,17 @@ export async function readClassroomDraftSource(repository, file) {
   const revision = (await git(repository, ['rev-parse', '--verify', branch])).trim()
   const source = await git(repository, ['show', `${revision}:${file}`])
   return { revision, source }
+}
+
+/** One of the draft's own files, as it was saved, or null. */
+export async function readClassroomDraftFile(repository, path, revision = branch) {
+  checkRepoFile(path)
+  if (!(await git(repository, ['--literal-pathspecs', 'ls-tree', '--name-only', revision, '--', path])).trim()) return null
+  return git(repository, ['show', `${revision}:${path}`], { binary: true })
+}
+
+export async function classroomDraftRevision(repository) {
+  return (await git(repository, ['rev-parse', '--verify', branch])).trim()
 }
 
 export async function listClassroomDraftFiles(repository, revision = branch) {

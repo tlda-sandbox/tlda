@@ -57,13 +57,15 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
   const key = `${endpoint.pathname}:${tab}`
   const local = localNotebooks()
 
-  async function read() {
-    const response = await fetch(endpoint, { credentials: 'same-origin', ...fetchOptions })
+  async function read(since = null) {
+    const address = new URL(endpoint)
+    if (since) address.searchParams.set('since', since)
+    const response = await fetch(address, { credentials: 'same-origin', ...fetchOptions })
     if (!response.ok) {
       const details = await response.json().catch(() => null)
       throw new Error(details?.error || `Draft request returned HTTP ${response.status}.`)
     }
-    return response.json()
+    return response.status === 204 ? null : response.json()
   }
 
   async function send({ document, revision, changeId }) {
@@ -167,8 +169,8 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
   async function refresh() {
     if (state.pending) return save()
     const before = state
-    const latest = await read()
-    if (state !== before || latest.revision === state.revision) return
+    const latest = await read(state.revision)
+    if (!latest || state !== before || latest.revision === state.revision) return
     state = { ...state, revision: latest.revision }
     show(latest.document)
     void persist().catch(() => {})

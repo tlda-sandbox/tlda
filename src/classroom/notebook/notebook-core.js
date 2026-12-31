@@ -469,7 +469,20 @@ export function mountHomeworkNotebook({
   let libraryRemovalAvailable = adapter.capabilities?.libraryRemoval !== false
   let initialLibrary
 
+  // Files named in code that has run or is about to: a homework can come with
+  // far more data than any one answer reads.
+  const namedInCode = new Set()
+  function noteFiles(source) {
+    for (const [, , quoted] of source.matchAll(/(["'])((?:\\.|(?!\1)[^\\\n])+)\1/g)) {
+      const name = quoted.replace(/^(?:\.\/)+/, '')
+      if (name.length < 3) continue
+      // The start of a name covers a folder, and a name put together from parts.
+      for (const path of draftMetadata.resources || []) if (path.startsWith(name)) namedInCode.add(path)
+    }
+  }
+
   async function pageReferencedResources() {
+    if (adapter.resourceUrl) return [...namedInCode].map(path => ({ path, url: adapter.resourceUrl(path) }))
     const found = new Set(draftMetadata.resources || [])
     for (const node of document.querySelectorAll('audio[src], source[src], a[href]')) {
       const ref = (node.getAttribute('src') || node.getAttribute('href') || '').split('?')[0].split('#')[0].trim()
@@ -502,7 +515,15 @@ export function mountHomeworkNotebook({
   const engine = classroomNotebookR(setupByQuestion, {
     showTables: true,
     isPhone: phone,
-    getPreamble: () => draftMetadata.setupChunks || [],
+    getPreamble(question) {
+      const chunks = draftMetadata.runContext?.chunks
+      if (!chunks) return draftMetadata.setupChunks || []
+      const order = questions.map(({ id }) => id)
+      const past = chunks.findIndex(({ before }) => before === null || order.indexOf(before) > order.indexOf(question))
+      return chunks.slice(0, past < 0 ? undefined : past).map(({ source }) => source)
+    },
+    getPackages: () => draftMetadata.runContext?.packages || [],
+    noteFiles,
     getSharedImage: () => draftMetadata.sharedImage,
     standalone: adapter.name === 'local-standalone',
     getResources: pageReferencedResources,

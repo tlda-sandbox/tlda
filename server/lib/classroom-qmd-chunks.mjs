@@ -123,6 +123,16 @@ export function extractClassroomPreambleSetup(source) {
     .map(chunk => chunk.source)
 }
 
+/** Code outside every answer that the document runs, each with the question whose answer box comes next. */
+export function classroomQmdOutsideCode(source) {
+  const { chunks, answers } = scan(source)
+  const boxes = [...answers].sort(([, a], [, b]) => a.start - b.start)
+  return chunks
+    // An interactive {webr} cell runs when the reader runs it, unless it is marked as setup.
+    .filter(chunk => !chunk.answer && !chunk.evalDisabled && chunk.source.trim() && (!chunk.webr || chunk.setup))
+    .map(chunk => ({ before: boxes.find(([, box]) => box.start > chunk.start)?.[0] ?? null, source: chunk.source }))
+}
+
 export function prepareClassroomQmdDraft(source) {
   const { lines, newline, chunks, answers } = scan(source)
   const targetInfo = defaultClassroomChunkInfo(source)

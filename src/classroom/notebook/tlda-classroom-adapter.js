@@ -38,6 +38,11 @@ export function createTldaClassroomAdapter({
       return openClassroomNotebookDraft(apiUrl('source'), updateStatus, { prepare, onRemote })
     },
 
+    /** Where a file of this homework is, for code that reads it. */
+    resourceUrl(path) {
+      return apiUrl(`files/${path.split('/').map(encodeURIComponent).join('/')}`).href
+    },
+
     listLibrary() {
       return request('library')
     },

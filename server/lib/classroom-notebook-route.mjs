@@ -15,17 +15,20 @@ import {
 } from './classroom-library-links.mjs'
 import {
   defaultClassroomChunkInfo,
-  extractClassroomPreambleSetup,
   prepareClassroomQmdDraft,
   readClassroomQmdAnswerIds,
   stripClassroomAnswerPlaceholders,
 } from './classroom-qmd-chunks.mjs'
 import {
+  classroomDraftRevision,
   initClassroomDraftRepo,
   listClassroomDraftFiles,
+  readClassroomDraftFile,
   readClassroomDraftSource,
   saveClassroomDraftSource,
 } from './classroom-draft-source.mjs'
+import { classroomRunContext } from './classroom-run-context.mjs'
+import { findSharedImageInDir } from './deck-r-context.mjs'
 import { CLASSROOM_TABLE_LIMIT } from './classroom-result-table.mjs'
 import { validateCropMeta, validateSafeSvgMarkup } from './classroom-crop.mjs'
 import { FIRST_PARTY_CLASSROOM_COOKIE, setClassroomCookie } from './classroom-reader-session.mjs'
@@ -39,7 +42,7 @@ const DEVICE_TRANSFER_TTL_MS = 10 * 60 * 1000
 const UUID_OR_SHA = /^[a-f0-9-]{36,64}$/
 const SAFE_QUESTION_ID = /^[A-Za-z0-9_-]{1,128}$/
 const SOLUTIONS_PATH_RE = /(?:^|\/)[^/]*(?:-|\.)solutions(?:\.html|_files\/|\.handout_files\/|-handout\.(?:zip|pdf))/i
-const QUARTO_INCLUDE_RE = /\{\{<\s*include\s+(?:"([^"]+)"|'([^']+)'|([^\s>]+))\s*>\}\}/g
+const RUN_FILE = /\.(?:csv|tsv|wav|rds|rdata|json|txt|r)$/i
 const JUNK_ZIP_ENTRY = /(^|\/)(?:__MACOSX\/|\.DS_Store$|Thumbs\.db$)/
 
 function safeSlug(questionId) {
@@ -224,29 +227,12 @@ function extractSeedFromArchive(archiveBytes, assignmentId) {
   return { qmdFile: chosen.path, files: seededFiles }
 }
 
-function collectSetupChunksFromFiles(qmdFile, fileMap) {
-  const visited = new Set()
-  const setup = []
-  function visit(relPath) {
-    const normalized = posix.normalize(relPath).replace(/^\/+/, '')
-    if (visited.has(normalized)) return
-    const raw = fileMap.get(normalized)
-    if (typeof raw !== 'string') return
-    visited.add(normalized)
-    const dir = posix.dirname(normalized)
-    // Walk includes in document order before collecting this file's top-level setup chunks.
-    for (const match of raw.matchAll(QUARTO_INCLUDE_RE)) {
-      const target = (match[1] || match[2] || match[3] || '').trim()
-      if (!target || /^(?:https?:|\/_extensions\/)/i.test(target)) continue
-      const resolved = target.startsWith('/')
-        ? target.replace(/^\/+/, '')
-        : dir === '.' ? target : posix.join(dir, target)
-      visit(resolved)
-    }
-    setup.push(...extractClassroomPreambleSetup(raw))
-  }
-  visit(qmdFile)
-  return setup
+/** The R packages posted beside the page's own R runtime, when the course posts them. */
+async function pageSharedImage(page) {
+  const runtime = page && /<script\b[^>]*\bsrc=["']([^"']*\/)live-runtime\.js["']/i.exec(page.html)?.[1]
+  if (!runtime || /^(?:[a-z]+:|\/)/i.test(runtime)) return null
+  try { return await findSharedImageInDir(resolveContainedPath(page.rootDir, posix.join(posix.dirname(page.relPage), runtime))) }
+  catch { return null }
 }
 
 /**
@@ -445,7 +431,7 @@ export function createClassroomDraftManager({
       const { dir, repoPath, metaPath } = draftPaths(assignment.id, studentId)
       if (existsSync(join(repoPath, 'HEAD')) && existsSync(metaPath)) {
         const meta = JSON.parse(await readFile(metaPath, 'utf8'))
-        if (meta?.qmdFile) return { repoPath, qmdFile: meta.qmdFile, setupChunks: meta.setupChunks || [], resources: meta.resources || [] }
+        if (meta?.qmdFile) return { repoPath, qmdFile: meta.qmdFile }
       }
       const archive = await resolveArchive(assignment)
       if (!archive) {
@@ -454,15 +440,8 @@ export function createClassroomDraftManager({
       const { qmdFile, files } = extractSeedFromArchive(archive, assignment.id)
       await mkdir(dir, { recursive: true, mode: 0o700 })
       await initClassroomDraftRepo(repoPath, files)
-      const textFiles = new Map(
-        files.filter(f => /\.(?:qmd|rmd|r)$/i.test(f.path)).map(f => [f.path, f.bytes.toString('utf8')]),
-      )
-      const setupChunks = collectSetupChunksFromFiles(qmdFile, textFiles)
-      const resources = files
-        .filter(f => /\.(?:csv|tsv|wav|rds|rdata|json|txt)$/i.test(f.path))
-        .map(f => f.path)
-      await writeFile(metaPath, JSON.stringify({ qmdFile, setupChunks, resources }) + '\n', { mode: 0o600 })
-      return { repoPath, qmdFile, setupChunks, resources }
+      await writeFile(metaPath, JSON.stringify({ qmdFile }) + '\n', { mode: 0o600 })
+      return { repoPath, qmdFile }
     })()
     inflightInit.set(key, task)
     try { return await task }
@@ -510,9 +489,14 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     try {
       const assignment = req.classroomDraftAssignment
       const studentId = req.classroomPrincipal.studentId
-      const { repoPath, qmdFile, setupChunks, resources } = await draftManager.ensureStudentDraft(assignment, studentId)
-      const { revision, source } = await readClassroomDraftSource(repoPath, qmdFile)
+      const { repoPath, qmdFile } = await draftManager.ensureStudentDraft(assignment, studentId)
       res.set('Cache-Control', 'private, no-store')
+      // An open page asks every few seconds whether anything changed.
+      if (req.query?.since && req.query.since === await classroomDraftRevision(repoPath)) return res.sendStatus(204)
+      const { revision, source } = await readClassroomDraftSource(repoPath, qmdFile)
+      const files = await listClassroomDraftFiles(repoPath, revision)
+      const runContext = await classroomRunContext(qmdFile, async path =>
+        files.includes(path) ? (await readClassroomDraftFile(repoPath, path, revision)).toString('utf8') : null)
       res.json({
         assignmentId: assignment.id,
         title: assignment.title,
@@ -521,8 +505,9 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
         qmdFile,
         defaultFence: defaultClassroomChunkInfo(source),
         questions: readClassroomQmdAnswerIds(source),
-        setupChunks,
-        resources,
+        runContext,
+        sharedImage: await pageSharedImage(await draftManager.resolvePage(assignment)),
+        resources: files.filter(path => RUN_FILE.test(path)),
       })
     } catch (error) {
       if (error.status) return res.status(error.status).json({ error: error.message })
@@ -559,6 +544,22 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
       res.set('Cache-Control', 'private, no-store')
       return res.json({ revision: result.revision, changeId,
         ...(result.source === undefined ? {} : { document: result.source, base: result.base, keptBoth: result.keptBoth }) })
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: error.message })
+      next(error)
+    }
+  })
+
+  // The homework's data and R files, for code run on the page.
+  router.get('/assignments/:assignmentId/draft/files/{*filePath}', resolveStudentAssignment, async (req, res, next) => {
+    const path = [req.params.filePath].flat().join('/')
+    if (!RUN_FILE.test(path) || path.split('/').some(part => !part || part.startsWith('.'))) return res.sendStatus(404)
+    try {
+      const { repoPath } = await draftManager.ensureStudentDraft(req.classroomDraftAssignment, req.classroomPrincipal.studentId)
+      const bytes = await readClassroomDraftFile(repoPath, path)
+      if (!bytes) return res.sendStatus(404)
+      res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'attachment' })
+      return res.type('application/octet-stream').send(bytes)
     } catch (error) {
       if (error.status) return res.status(error.status).json({ error: error.message })
       next(error)

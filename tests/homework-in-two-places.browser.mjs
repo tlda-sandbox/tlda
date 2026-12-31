@@ -17,8 +17,15 @@ process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
 const run = promisify(execFile)
 const script = fileURLToPath(new URL('../dist/classroom-notebook.js', import.meta.url))
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
-const qmd = '---\ntitle: Homework\n---\n\n::: {#exr-one .callout-exercise}\nExplain.\n:::\n\n::: {#ans-exr-one .callout-answer}\n\n:::\n'
-const html = '<!doctype html><html><head><title>Homework</title></head><body><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div></body></html>'
+const qmd = '---\ntitle: Homework\n---\n\n{{< include shared/setup.qmd >}}\n\n::: {#exr-one .callout-exercise}\nExplain.\n:::\n\n::: {#ans-exr-one .callout-answer}\n\n:::\n\n'
+  + '```{r}\nbeds <- read.csv("data/beds.csv")\n```\n\n::: {#exr-two .callout-exercise}\nCompute.\n:::\n\n'
+  + '::: {#ans-exr-two .callout-answer}\n\n```{r}\n#| label: cell-two\ndouble(mean(beds$size))\n```\n\n:::\n\n```{r}\nbeds <- NULL\n```\n'
+const handout = {
+  'hw/hw.qmd': strToU8(qmd),
+  'hw/shared/setup.qmd': strToU8('```{r}\n#| include: false\ndouble <- function(x) 2 * x\n```\n'),
+  'hw/data/beds.csv': strToU8('size\n4\n6\n'),
+}
+const html = '<!doctype html><html><head><title>Homework</title></head><body><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div></body></html>'
 let dir, backend, browser, origin, students = 0
 
 before(async () => {
@@ -29,7 +36,7 @@ before(async () => {
   for (const name of ['files', 'rooms']) mkdirSync(join(dir, name))
   writeFileSync(join(dir, 'pub/manifest.json'), '{}')
   writeFileSync(join(book, 'hw.html'), html)
-  writeFileSync(join(book, 'handouts/hw-handout.zip'), zipSync({ 'hw/hw.qmd': strToU8(qmd) }))
+  writeFileSync(join(book, 'handouts/hw-handout.zip'), zipSync(handout))
   backend = createClassroomBackend({ database: join(dir, 'classroom.db'), filesRoot: join(dir, 'files'), roomsRoot: join(dir, 'rooms'),
     clientLogFile: join(dir, 'client.log'), publicationManifestPath: join(dir, 'pub/manifest.json') })
   backend.store.upsertCourse({ id: 'gardening', title: 'Gardening', preferredName: 'Instructor' })
@@ -69,7 +76,7 @@ async function write(page, text, delay = 0) {
   await page.keyboard.press('Control+End')
   await page.keyboard.type(text, { delay })
 }
-const shown = page => page.locator('#ans-exr-one .cm-content').innerText()
+const shown = page => page.locator('#ans-exr-one .cm-content').first().innerText()
 const until = async (check, ms = 12_000) => {
   const deadline = Date.now() + ms
   while (!await check()) { if (Date.now() > deadline) return false; await sleep(100) }
@@ -127,4 +134,13 @@ test('what somebody else left behind in a shared browser is not added to this ho
   await sleep(1500)
   assert.doesNotMatch(await shown(other), /private words/)
   assert.doesNotMatch(await two.saved(), /private words/)
+})
+
+test('code in an answer finds what the homework defined above it, and its data', { timeout: 60_000 }, async () => {
+  const page = await student().open(await browser.newContext())
+  const answer = page.locator('#ans-exr-two')
+  await answer.locator('button[aria-label="Run"]').click()
+  const output = answer.locator('.classroom-nb-r-output')
+  assert.ok(await until(async () => /\S/.test(await output.innerText()), 45_000), 'the code printed nothing')
+  assert.equal((await output.innerText()).trim(), '[1] 10')
 })
