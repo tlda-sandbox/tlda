@@ -2600,6 +2600,11 @@ html[data-theme="dark"] .history-compare-btn.active {
   opacity: 1 !important;
 }
 
+.toc-state-control--error {
+  color: #b42318 !important;
+  border-color: #b42318 !important;
+}
+
 .doc-panel:hover .toc-diff-hint,
 .doc-panel-open .toc-diff-hint {
   opacity: var(--ui-tone-dormant);

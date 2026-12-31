@@ -9,13 +9,11 @@ import { clearDocumentStores } from './stores'
 import { initToken, fetchAuthLevel, canPublishRecording, isPresentPermissionKnown, subscribeCanPresent } from './authToken'
 import { listenToProjectEvents } from './projectEvents'
 import { LiveRoomController } from './livekit/LiveRoomController'
-import { CallButton } from './livekit/CallButton'
-import { CallVideo } from './livekit/CallVideo'
 import { setCallPlace } from './livekit/callConnection'
 import { getLiveSession } from './livekit/liveSession'
 import { attachAppRecordingEditor, isAppRecordingOn, recordsByDefault, setAppRecording } from './recording/recorder'
 import { openPendingRoutedDocument, setPendingRoutedDocument } from './routedProjectDocument'
-import { isClassroomSurface, shouldSuppressFleetGuide } from './classroom/classroomSurface'
+import { isClassroomSurface } from './classroom/classroomSurface'
 import { WorkshopEffectsContext } from './workshopEffects'
 import { buildFailureReason, emptyDocumentNotice } from './documentBuildNotice'
 import ClearCacheButton from './ClearCacheButton'
@@ -2599,8 +2597,6 @@ function App() {
       <HistoryClockBar />
       {/* Beside the page and not in it, so a call outlives the project it began in. */}
       <LiveRoomController />
-      {!shouldSuppressFleetGuide() && <CallButton />}
-      <CallVideo />
     </ClassroomInstructorHandoff>
   )
 }
