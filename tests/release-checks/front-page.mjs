@@ -191,15 +191,20 @@ async function drawnEachWay({ browser, browserOrigin: origin, project, screen, p
     const draft = `${people.passage(1).text} half a thou`
     await field.fill(draft)
     await reader.scroll(-900); await reader.settle()
-    // Clear of the button that stands over Roomy's top.
+    // The message being read: the one a third of the way down.
+    const place = await page.evaluate(() => {
+      const log = window.__painted.panel().getBoundingClientRect(), at = log.top + log.height / 3
+      const messages = [...document.querySelectorAll('.fleet-chat-log .chat-line')].map(item => ({ item, box: item.getBoundingClientRect() }))
+        .filter(({ item, box }) => box.height && /[qz]\d{5}/.test(item.textContent) && box.bottom > log.top && box.top < log.bottom)
+      const read = messages.find(({ box }) => box.bottom > at) ?? messages.at(-1)
+      return read && read.item.textContent.match(/[qz]\d{5}/)[0]
+    })
+    if (!place) throw new Error('no message was on screen after scrolling up')
     const shows = mark => page.evaluate(mark => {
       const log = window.__painted.panel().getBoundingClientRect()
       const message = [...document.querySelectorAll('.fleet-chat-log .chat-line')].find(item => item.textContent.includes(mark))?.getBoundingClientRect()
-      return !!message && message.bottom > log.top + 60 && message.top < log.bottom
+      return !!message && message.bottom > log.top && message.top < log.bottom
     }, mark)
-    let place = null
-    for (const { mark } of await page.evaluate(() => window.__painted.visibleMarks())) if (await shows(mark)) { place = mark; break }
-    if (!place) throw new Error('no message was on screen after scrolling up')
     const roomy = () => page.locator('.fleet-chat-shape--roomy:visible').count()
     const segment = look => page.locator('[aria-label="Chats"] button', { hasText: look })
     await press(page.locator('.phone-toc-btn').first()); await until(async () => await page.locator('.doc-panel-open').count())

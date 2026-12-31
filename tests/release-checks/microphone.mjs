@@ -2,8 +2,9 @@
 //
 // The row used to give way to a bar of moving waves, and the button beside it
 // jumped (Dec 31). So every frame is read, from before the press until after
-// the stop: where each part of the chat is, and in Roomy how it is painted. In Compact your words appear as you say them and the box's ring
-// takes a color, so there only places and sizes are held to.
+// the stop: where each part of the chat is, and in Roomy how it is painted. In
+// Compact your words appear as you say them and the box's ring takes a color,
+// so there only places and sizes are held to.
 import { createDocument, drawChats } from './app-copy.mjs'
 import { openPeople, READER } from './people.mjs'
 import { SCREENS } from './reader.mjs'
