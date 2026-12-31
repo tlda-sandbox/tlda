@@ -54,6 +54,9 @@ const look = async () => {
 }
 const until = async (pattern, ms) => { for (const end = Date.now() + ms; Date.now() < end;) { await look(); if (said.some(line => pattern.test(line))) return true; await sleep(250) } return false }
 await sleep(20_000)
+// VS Code's first window asks to sign in to GitHub over the editor.
+for (const button of ['Continue without Signing In', 'Get Started']) await page.getByText(button, { exact: true }).click({ timeout: 3000 }).catch(() => {})
+await sleep(1500)
 const palette = process.platform === 'darwin' ? 'Meta+Shift+P' : 'Control+Shift+P'
 await page.keyboard.press(palette)
 await page.waitForSelector('.quick-input-widget input')
