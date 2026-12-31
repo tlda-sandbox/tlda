@@ -22,20 +22,32 @@ expected=$(in_force)
 pfctl -s info 2>/dev/null | grep -q '^Status: Enabled' || pfctl -E 2>/dev/null || true
 firewall_on || { echo "$part: not started: the firewall rules are not in force" >&2; sleep 10; exit 1; }
 
+trap 'pkill -TERM -U "$user" 2>/dev/null; wait 2>/dev/null; exit 0' TERM INT
+# Runs a command as the part, and kills everything it has the moment a check
+# finds the rules gone. launchd then starts this script, and the rules, again.
+watched() { # <seconds between checks> <command...>
+  every=$1; shift
+  "$ROOT/app/claude-door/office/confined.sh" "$part" "$@" & child=$!
+  while kill -0 $child 2>/dev/null; do
+    if ! firewall_on; then
+      pkill -KILL -U "$user" || true
+      echo "$part: stopped: the firewall rules are no longer in force" >&2
+      exit 1
+    fi
+    sleep "$every" & wait $! || true
+  done
+  wait $child
+}
 case "$part" in
-  door) set -- "$ROOT/app/bin/node" --disable-warning=ExperimentalWarning "$ROOT/app/claude-door/run.mjs" serve ;;
-  line) set -- /bin/sh "$ROOT/app/claude-door/office/line.sh" ;;
-  certificate) set -- /bin/sh "$ROOT/app/claude-door/office/certificate.sh" ;;
+  door) watched 5 "$ROOT/app/bin/node" --disable-warning=ExperimentalWarning "$ROOT/app/claude-door/run.mjs" serve ;;
+  line) watched 5 /bin/sh "$ROOT/app/claude-door/office/line.sh" ;;
+  # A sandbox profile cannot name address ranges, so for the local network and
+  # the tailnet this part has the firewall alone. It therefore exists only while
+  # it is needed, about a minute twice a day, and is watched more closely.
+  certificate)
+    while :; do
+      if watched 0.5 /bin/sh "$ROOT/app/claude-door/office/certificate.sh"; then pause=43200; else echo "certificate: failed; trying again in an hour"; pause=3600; fi
+      sleep $pause & wait $! || true
+      firewall_on || { echo "certificate: the firewall rules are not in force; starting over" >&2; exit 1; }
+    done ;;
 esac
-"$ROOT/app/claude-door/office/confined.sh" "$part" "$@" &
-child=$!
-trap 'pkill -TERM -U "$user" 2>/dev/null; wait $child 2>/dev/null; exit 0' TERM INT
-while kill -0 $child 2>/dev/null; do
-  sleep 5 & wait $! || true
-  if ! firewall_on; then
-    echo "$part: stopped: the firewall rules are no longer in force" >&2
-    pkill -KILL -U "$user" || true
-    exit 1
-  fi
-done
-wait $child

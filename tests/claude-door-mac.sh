@@ -132,6 +132,17 @@ before=$(pgrep -U _claudedoor node | head -1); sudo pfctl -a com.apple/tlda-clau
 if [ -n "$before" ] && sudo grep -q 'door: stopped: the firewall rules are no longer in force' $R/log/door.log && ! ps -p "$before" >/dev/null; then echo 'ok - alone, the door stops without the rules'; else echo 'not ok - the door ran on without the rules'; fails=$((fails + 1)); fi
 sleep 9; check shut 'and comes back only with them' as _claudedoor 127.0.0.1 $TLDA
 check '??*' 'it did come back' pgrep -U _claudedoor node
+# The certificate program is there only while it works, and goes at once.
+sudo launchctl bootout system/com.tlda.claude-door.door
+check '' 'the certificate program is not running between renewals' pgrep -U _claudecert
+sudo mv $R/certificates/certificates/$NAME.crt $R/certificates/held.crt
+sudo launchctl bootstrap system /Library/LaunchDaemons/com.tlda.claude-door.certificate.plist
+for _ in $(seq 60); do pgrep -U _claudecert lego >/dev/null && break; sleep 0.1; done
+check '??*' 'control: it is running now' pgrep -U _claudecert lego
+sudo pfctl -a com.apple/tlda-claude-door -F rules 2>/dev/null; sleep 1.5
+check '' 'without the rules it is gone within a second and a half' pgrep -U _claudecert
+if sudo grep -q 'certificate: stopped: the firewall rules' $R/log/certificate.log; then echo 'ok - because its rules went'; else echo 'not ok - it ended for another reason'; fails=$((fails + 1)); fi
+sudo mv $R/certificates/held.crt $R/certificates/certificates/$NAME.crt
 sudo $R/door start >/dev/null
 
 echo '# the commands'

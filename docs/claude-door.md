@@ -36,7 +36,12 @@ reading a key or running a command takes the administrator password. Each part
 then runs as a hidden user of its own, with two limits that say the same thing
 and do not depend on each other: a sandbox profile (`office/*.sb`) and firewall
 rules (`office/settings.sh`). `office/part.sh` starts a part only once the rules
-are in force, and stops it if they go away.
+are in force, and stops it if they go away, within about five seconds.
+
+A sandbox profile cannot name address ranges, so what keeps the certificate
+program from the local network and the tailnet is the firewall alone. It is
+therefore started only for the minute or so a renewal takes, twice a day, and
+the rules are checked twice a second while it runs.
 
 tlda itself listens on the same Mac and lets a caller without a key act as the
 owner, so the rule that matters most is that the door can open a connection to

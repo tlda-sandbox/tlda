@@ -37,7 +37,8 @@ case "$1" in
     one cancel || { echo "claude-door: closed, but the sign-ins could not be ended. Do not start it again before running cut once more." >&2; exit 1; } ;;
   add-passkey|connect) one "$1" ;;
   status)
-    for part in line door certificate; do if running $part; then echo "$part: running"; else echo "$part: stopped"; fi; done
+    for part in line door; do if running $part; then echo "$part: running"; else echo "$part: stopped"; fi; done
+    if loaded certificate; then echo "certificate: checked twice a day"; else echo "certificate: not being renewed"; fi
     one status ;;
   lost-passkey) one forget-passkeys ;;
 esac

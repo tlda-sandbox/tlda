@@ -1,7 +1,7 @@
 ; The certificate: may call public web servers and one public name server. The
 ; firewall rules keep it from the local network and the tailnet as well.
 (import "/Library/tlda-claude-door/app/claude-door/office/common.sb")
-(allow process-exec (literal "/bin/sh") (literal "/bin/bash") (literal "/bin/sleep") (literal "/bin/chmod") (literal (string-append (param "ROOT") "/app/bin/lego")))
+(allow process-exec (literal "/bin/sh") (literal "/bin/bash") (literal "/bin/chmod") (literal (string-append (param "ROOT") "/app/bin/lego")))
 (allow file-read* (literal "/bin/sh") (literal "/bin/bash") (literal "/private/var/select/sh") (subpath "/bin") (subpath (string-append (param "ROOT") "/app")) (literal (string-append (param "ROOT") "/etc/dns_token"))
   (literal "/private/etc/hosts") (literal "/private/etc/ssl/cert.pem") (subpath "/Library/Keychains") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf"))
 (allow file-read* file-write* (subpath (string-append (param "ROOT") "/certificates")))
