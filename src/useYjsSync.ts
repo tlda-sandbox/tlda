@@ -145,6 +145,13 @@ const cameraLinkHandle = bus.register<CameraLinkSignal>({
 })
 export const onCameraLink = cameraLinkHandle.on
 
+// Somebody has just linked. Whoever has an old version open answers with their camera.
+export const onAskedWhatIsBeside = bus.register<{ viewerId: string; timestamp: number }>({
+  key: 'signal:camera-link-asked',
+  accept: s => s.viewerId !== localViewerId,
+}).on
+export function askWhatIsBeside() { writeSignal('signal:camera-link-asked', { viewerId: localViewerId }) }
+
 // An invitation to look at an existing shared mark. Never replay on join.
 export function reviewLocation(lines: unknown[]) {
   return JSON.stringify(lines.filter((l: any) => l?.highlighted).map((l: any) => [l.file, l.line, l.hlStart, l.hlEnd]))

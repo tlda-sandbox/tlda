@@ -750,7 +750,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   )
 
   useLinkedBeside({
-    editorRef, own: ownVersion, mirrored: versionMirrored, mirror: mirrorVersion,
+    editorRef, editorMounted, own: ownVersion, mirrored: versionMirrored, mirror: mirrorVersion,
     diffVisible: wholeDocumentDiffVisible, toggleDiff: toggleWholeDocumentDiff,
     mayLead: () => !isPresentation || getRole() === 'presenter',
     mayFollow: () => !isPresentation || getRole() === 'viewer',

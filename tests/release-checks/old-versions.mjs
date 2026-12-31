@@ -375,10 +375,16 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
     else if (said.some(({ at, says, old }) => at > first.at && !old && !says)) problems.push('it stopped saying so before there was a page')
     return problems
   })
-  await step('the Edits column says where the edits are, goes to one, and shows its new words as the paper prints them', async () => {
+  // The paper reopens where the last step left it, so go to its top, above the edit.
+  const editBelow = async () => {
     await open('&edits=1')
+    await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: 0, z }) })
     const below = page.locator('.edits-col__away--below')
-    if (!await until(() => below.count(), 30_000)) return ['nothing said there was an edit below']
+    return await until(() => below.count(), 30_000) ? below : null
+  }
+  await step('the Edits column says where the edits are, goes to one, and shows its new words as the paper prints them', async () => {
+    const below = await editBelow()
+    if (!below) return ['nothing said there was an edit below']
     const problems = await below.innerText() === '↓ 1 edit below' ? [] : [`the marker said “${await below.innerText()}”`]
     await press(below)
     const place = page.locator('.edits-col__slot--open')
@@ -393,9 +399,8 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
     return problems
   })
   await step('an edit can be left and brought back, used, and put back, in the paper itself', async () => {
-    await open('&edits=1')
-    const below = page.locator('.edits-col__away--below')
-    if (!await until(() => below.count(), 30_000)) return ['nothing said there was an edit below']
+    const below = await editBelow()
+    if (!below) return ['nothing said there was an edit below']
     await press(below)
     const place = page.locator('.edits-col__slot--open'), problems = []
     const button = name => page.locator('.edits-col').getByRole('button', { name, exact: true })
@@ -455,6 +460,14 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
       await press(page.locator('.shadow-scrubber-action', { hasText: 'Show diff' }))
       if (!await until(async () => await marked(page) && await marked(others[0]), 30_000)) problems.push('Show diff didn’t mark the changes for both of you')
       if (await marked(others[1])) problems.push('somebody who isn’t linked sees the marks')
+      const late = await (await browser.newContext(contextOptions)).newPage()
+      others.push(late)
+      await late.goto(`${origin}/?project=${project}&name=reader&cameraLink=1`)
+      await late.waitForFunction(() => window.__tldraw_editor__, null, { timeout: 60_000 })
+      if (!await until(async () => await shown(late) === hash && await marked(late), 60_000)) problems.push('somebody who links later doesn’t see it until you move')
+      await late.evaluate(() => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x, y: y - 40, z }) })
+      await sleep(1500)
+      if (await shown(others[0]) !== hash) problems.push('it closed for one person when another moved')
       await press(page.locator('.shadow-scrubber-bar .shadow-scrubber-close'))
       await sleep(2500)
       if (await marked(page) || await marked(others[0])) problems.push('marks stayed behind when it was closed')
