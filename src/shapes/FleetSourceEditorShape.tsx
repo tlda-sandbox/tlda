@@ -1627,21 +1627,40 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       if (detail.project && doc?.projectName && detail.project !== doc.projectName) return
       const view = cmViewRef.current
       if (!view || view.state.readOnly) return
-      const relPath = computeRelativeAssetPath(fileRef.current || '', detail.assetPath)
+      const currentFile = fileRef.current || ''
+      const relPath = computeRelativeAssetPath(currentFile, detail.assetPath)
       const alt = String(detail.title || 'Capture').replace(/[\r\n\[\]]+/g, ' ').trim() || 'Capture'
-      const md = `![${alt}](${relPath})`
+      const isTex = /\.tex$/i.test(currentFile)
+      const snippet = isTex
+        ? `\\includegraphics[width=0.8\\linewidth]{${relPath.replace(/\.svg$/i, '')}}`
+        : `![${alt}](${relPath})`
       const sel = view.state.selection.main
       const before = sel.from > 0 ? view.state.sliceDoc(sel.from - 1, sel.from) : ''
       const after = sel.to < view.state.doc.length ? view.state.sliceDoc(sel.to, sel.to + 1) : ''
-      const insert = `${before && before !== '\n' ? '\n' : ''}${md}${after && after !== '\n' ? '\n' : ''}`
+      const insert = `${before && before !== '\n' ? '\n' : ''}${snippet}${after && after !== '\n' ? '\n' : ''}`
+      const changes: Array<{ from: number; to: number; insert: string }> = []
+      let preambleDelta = 0
+      if (isTex) {
+        const docText = view.state.doc.toString()
+        const hasGraphicx = /\\usepackage(?:\[[^\]]*\])?\{[^}]*\bgraphicx\b[^}]*\}/.test(docText)
+        if (!hasGraphicx) {
+          const beginDocIdx = docText.indexOf('\\begin{document}')
+          if (beginDocIdx >= 0 && beginDocIdx <= sel.from) {
+            const pkg = '\\usepackage{graphicx}\n'
+            changes.push({ from: beginDocIdx, to: beginDocIdx, insert: pkg })
+            preambleDelta = pkg.length
+          }
+        }
+      }
+      changes.push({ from: sel.from, to: sel.to, insert })
       view.dispatch({
-        changes: { from: sel.from, to: sel.to, insert },
-        selection: { anchor: sel.from + insert.length },
+        changes,
+        selection: { anchor: sel.from + preambleDelta + insert.length },
         userEvent: 'input.type',
       })
       view.focus()
       detail.inserted = true
-      detail.markdown = md
+      detail.markdown = snippet
     }
     window.addEventListener('tlda-source-editor-insert', onInsert)
     return () => window.removeEventListener('tlda-source-editor-insert', onInsert)

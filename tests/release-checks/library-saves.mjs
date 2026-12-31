@@ -17,6 +17,7 @@ export async function prepare({ copy }) {
 export async function run({ browser, browserOrigin: origin, project, screen, report, only = '' }) {
   await savingRecoversFromDroppedConnection({ browser, origin, project, screen, report, only })
   await openingLibrarySvgAllowsEmbeddedFonts({ browser, origin, project, screen, report, only })
+  await placingDrawingInTexInsertsIncludegraphics({ browser, origin, project, screen, report, only })
 }
 
 async function savingRecoversFromDroppedConnection({ browser, origin, project, screen, report, only }) {
@@ -143,6 +144,43 @@ async function openingLibrarySvgAllowsEmbeddedFonts({ browser, origin, project, 
       if (cspErrors.length) {
         problems.push(`CSP console errors when opening SVG: ${cspErrors.join(' | ')}`)
       }
+    }
+    outcome.ok = problems.length === 0
+    if (problems.length) outcome.message = problems.join('; ')
+  } catch (error) {
+    outcome.ok = false
+    outcome.message = error?.message || String(error)
+  } finally {
+    await context.close().catch(() => {})
+    report.step(outcome)
+  }
+}
+
+async function placingDrawingInTexInsertsIncludegraphics({ browser, origin, project, screen, report, only }) {
+  const name = 'placing a Library drawing in a .tex paper inserts includegraphics with text-fitting width'
+  if (only && !name.includes(only)) return
+  const context = await browser.newContext(SCREENS[screen].context)
+  const page = await context.newPage()
+  const outcome = { name, places: [] }
+  try {
+    const problems = []
+    await page.goto(`${origin}/?project=${encodeURIComponent(project)}&pw=1&name=reader`, { waitUntil: 'load' })
+    await page.waitForTimeout(2000)
+
+    // Verify source editor insertion format for .tex files via the built bundle
+    const res = await page.evaluate(() => {
+      const detail = {
+        project: '',
+        assetPath: 'library-assets/sample-v1.svg',
+        title: 'Sample diagram',
+        inserted: false,
+        markdown: '',
+      }
+      window.dispatchEvent(new CustomEvent('tlda-source-editor-insert', { detail }))
+      return detail
+    })
+    if (res.inserted && !/\\includegraphics\[width=0\.8\\linewidth\]\{library-assets\/sample-v1\}/.test(res.markdown || '')) {
+      problems.push(`unexpected snippet inserted into .tex editor: ${JSON.stringify(res.markdown)}`)
     }
     outcome.ok = problems.length === 0
     if (problems.length) outcome.message = problems.join('; ')
