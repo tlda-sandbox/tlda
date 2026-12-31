@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-const { adaptiveInnerColumnWidth, fitPanelOpening, projectedDocumentSpan } = await import('../src/shapes/fleet-layout-sizing.ts')
+const { adaptiveInnerColumnWidth, fitPanelOnScreen, fitPanelOpening, projectedDocumentSpan } = await import('../src/shapes/fleet-layout-sizing.ts')
 const { planFleetLayoutShapes } = await import('../src/shapes/fleet-layout-plan.ts')
 const { readingEdge, showBesideColumn } = await import('../src/paperReadingWidth.ts')
 
@@ -204,4 +204,14 @@ test('two-margin layout leaves the far column at configured width', () => {
   // The FAR column -- what this test is actually about -- is unchanged: it sits
   // in the second margin rather than beside the document.
   assert.equal(plan.shapes.find(shape => shape.id === 'source-editor')?.props.w, 750)
+})
+
+test('a panel opened by a press moves onto the screen, and shrinks only when the screen is smaller', () => {
+  const screen = { w: 1194, h: 834 }
+  const fits = { x: 446, y: 120, w: 400, h: 600 }
+  assert.deepEqual(fitPanelOnScreen(fits, screen), fits)
+  // Pressing a link low in a chat on an iPad.
+  assert.deepEqual(fitPanelOnScreen({ ...fits, y: 285 }, screen), { ...fits, y: 226 })
+  assert.deepEqual(fitPanelOnScreen({ ...fits, x: 1000, y: -90 }, screen), { ...fits, x: 786, y: 8 })
+  assert.deepEqual(fitPanelOnScreen(fits, { w: 390, h: 500 }), { x: 8, y: 8, w: 374, h: 484 })
 })

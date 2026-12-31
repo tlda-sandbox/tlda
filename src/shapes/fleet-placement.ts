@@ -7,7 +7,7 @@ import { isFleetHudHidden } from '../wm/fleet-hud-state'
 import { pagePointToClient } from '../wm/viewport-coordinates'
 import { documentPageFlowAxis, getDocumentPageBounds } from './fleet-layout-context'
 import { CANONICAL_FLOW_LEAD, laneDy } from './fleet-layout-geometry'
-import { currentVisibleViewportSize, fitPanelOpening, FLEET_HUD_DEFAULT_TOP_PAD_PX, FLEET_HUD_VIEWPORT_FRAME_TOP_PX } from './fleet-layout-sizing'
+import { currentVisibleViewportSize, fitPanelOnScreen, fitPanelOpening, FLEET_HUD_DEFAULT_TOP_PAD_PX, FLEET_HUD_VIEWPORT_FRAME_TOP_PX } from './fleet-layout-sizing'
 import { fleetLayoutMarginSide, type FleetMarginSide } from './fleet-layout-wrap'
 import { spatialDeckStripInView } from './document-pages'
 import { isMyFleetShape } from './fleet-ownership'
@@ -46,6 +46,14 @@ export function panelPreview(editor: Editor, pointer: Point, { w, h }: Pick<Pane
   const { gap, totalH } = getLayoutReadabilityTokens(currentVisibleViewportSize() ?? editor.getViewportScreenBounds())
   const top = FLEET_HUD_DEFAULT_TOP_PAD_PX + FLEET_HUD_VIEWPORT_FRAME_TOP_PX
   return fitPanelOpening(pointer, free, hudPanels(editor, origins), gap, getFleetNudgeStrengthPx(), top, top + totalH)
+}
+
+/**
+ * Where a panel opened by a press goes. A drop shows its outline first, so the
+ * person sees where it will land; a press shows nothing, so keep it on screen.
+ */
+export function panelForPress(editor: Editor, pointer: Point, size: Pick<PanelRect, 'w' | 'h'>) {
+  return fitPanelOnScreen(panelPreview(editor, pointer, size), currentVisibleViewportSize() ?? editor.getViewportScreenBounds())
 }
 
 export function hudPlacement(editor: Editor, origins = hudOrigins(editor)) {
