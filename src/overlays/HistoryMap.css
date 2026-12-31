@@ -25,6 +25,9 @@
   stroke-width: 2px;
   stroke-linecap: round;
 }
+/* The page being read: when it changed can be read along it. */
+.history-map__dots rect { fill: rgba(165, 180, 252, 0.16); }
+.history-map__dots .history-map__here { stroke: rgb(253, 224, 71); stroke-width: 4px; }
 .history-map__dots circle { fill: rgb(245, 158, 11); }
 .history-map__dots span {
   position: absolute;

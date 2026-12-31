@@ -6,7 +6,7 @@
  * and its page.
  */
 import { useMemo, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { stopEventPropagation } from 'tldraw'
+import { stopEventPropagation, useValue } from 'tldraw'
 import type { ShadowVersion } from '../historyStore'
 import { timeShort } from '../../shared/time-short.mjs'
 import { placeDays, placeNames } from './historyNames'
@@ -33,7 +33,7 @@ const dayLabel = (timestamp: number) => new Date(timestamp).toLocaleDateString(u
 
 export interface NamedVersion { name: string; version: ShadowVersion; /** Its place among the builds. One that is no build is between two. */ at: number }
 
-export function HistoryMap({ names, builds, track, near, active, across, onPick, changelog, onGoToChange }: {
+export function HistoryMap({ names, builds, track, near, active, across, onPick, changelog, pageOnScreen, onGoToChange }: {
   names: readonly NamedVersion[]
   builds: readonly ShadowVersion[]
   /** The slider, from the left of this map. */
@@ -46,6 +46,8 @@ export function HistoryMap({ names, builds, track, near, active, across, onPick,
   across: (at: number) => number
   onPick: (version: ShadowVersion) => void
   changelog: { commits: ChangelogCommit[]; totalPages: number } | null
+  /** The page of the paper being read, asked while this shows. */
+  pageOnScreen: () => number | null
   onGoToChange: (version: ShadowVersion, page: number) => void
 }) {
   const x = useMemo(() => (at: number) => track.left + across(at) * track.width, [across, track.left, track.width])
@@ -55,7 +57,7 @@ export function HistoryMap({ names, builds, track, near, active, across, onPick,
   const versions = useMemo(() => new Map(names.map(({ version }) => [version.hash, version])), [names])
   return (
     <div className="history-map" onPointerDown={stopEventPropagation}>
-      {changelog && <Dots changelog={changelog} builds={builds} x={x} within={track.within} onGo={onGoToChange} />}
+      {changelog && <Dots changelog={changelog} builds={builds} x={x} within={track.within} track={track} pageOnScreen={pageOnScreen} onGo={onGoToChange} />}
       <div className="history-map__names" style={{ height: ROWS * 17 }}>
         {written.map(({ name, hash, left, width, row }) => (
           <button key={name} type="button" className={`history-map__name${hash === active ? ' history-map__name--active' : ''}`}
@@ -72,14 +74,18 @@ export function HistoryMap({ names, builds, track, near, active, across, onPick,
   )
 }
 
-function Dots({ changelog, builds, x, within, onGo }: {
+function Dots({ changelog, builds, x, within, track, pageOnScreen, onGo }: {
   changelog: { commits: ChangelogCommit[]; totalPages: number }
   builds: readonly ShadowVersion[]
   x: (at: number) => number
   within: number
+  track: { left: number; width: number }
+  pageOnScreen: () => number | null
   onGo: (version: ShadowVersion, page: number) => void
 }) {
   const [aimed, setAimed] = useState<number | null>(null)
+  const page = useValue('page on screen', pageOnScreen, [pageOnScreen]), tall = DEEP / changelog.totalPages
+  const path = (some: Array<{ x: number; y: number }>) => some.map(({ x, y }) => `M${x.toFixed(1)} ${y.toFixed(1)}h0`).join('')
   const changes = useMemo(() => {
     const at = new Map(builds.map(({ hash }, i) => [hash, i]))
     return changelog.commits.flatMap(({ hash, changedPages }) => {
@@ -100,7 +106,9 @@ function Dots({ changelog, builds, x, within, onGo }: {
     <div className="history-map__dots" style={{ height: DEEP, cursor: dot ? 'pointer' : undefined }}
       onPointerMove={event => setAimed(nearest(event))} onPointerLeave={() => setAimed(null)} onPointerUp={go}>
       <svg width={within} height={DEEP}>
-        <path d={dots.map(({ x, y }) => `M${x.toFixed(1)} ${y.toFixed(1)}h0`).join('')} />
+        {page && <rect x={track.left} width={track.width} y={(page - 0.5) * tall - Math.max(tall, 6) / 2} height={Math.max(tall, 6)} />}
+        <path d={path(dots.filter((_, i) => changes[i].page !== page))} />
+        <path className="history-map__here" d={path(dots.filter((_, i) => changes[i].page === page))} />
         {dot && <circle cx={dot.x} cy={dot.y} r={3.5} />}
       </svg>
       {dot && change && (

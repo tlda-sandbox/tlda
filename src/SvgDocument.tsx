@@ -729,6 +729,14 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     }
   }, [document, editorMounted])
 
+  const pageOnScreen = useCallback(() => {
+    const y = editorRef.current?.getViewportPageBounds().center.y
+    if (y === undefined) return null
+    // Between two pages, it is the one before.
+    const next = document.pages.findIndex(({ bounds }) => bounds.y > y)
+    return (next < 0 ? document.pages.length : next) || null
+  }, [document.pages])
+
   // Divider diff: draw on the gap between columns to trigger word-level diff
   useDividerDiff(editorRef, projectName, diffColumnActive ? diffActiveVersion?.hash ?? null : null, document.pages, diffColumnX, diffYOffset, editorMounted, diffColumnId)
   const {
@@ -1387,6 +1395,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           onGoToPage={goToDiffPage}
           wholeDocumentDiffProgress={wholeDocumentDiffProgress}
           changelog={shadowChangelog}
+          pageOnScreen={pageOnScreen}
         />
       )}
       <ReaderPills
