@@ -11,7 +11,8 @@ import type { Editor, TLShapeId } from 'tldraw'
 import { cameraIsAppMade, setCameraForApp } from './appCameraMoves'
 import { getHistoryClock, historyConfig, positionOfTime, seekHistoryClock, subscribeHistoryClock } from './historyClock'
 import { getMainEditor } from './wm/editor-host-bridge'
-import { hudPanels, hudPlacement } from './shapes/fleet-placement'
+import { hudPanels, hudPlacement, isFirstPanel } from './shapes/fleet-placement'
+import { createHudPanel } from './shapes/fleet-utils'
 import { arrangePanels, type SlotPanel } from './shapes/fleet-layout-slots'
 import { fleetFilterForPillDrop } from './shapes/fleet-pill-drop-filter'
 import { getLayoutReadabilityTokens } from './readabilityProfile'
@@ -123,19 +124,28 @@ function panelRects(editor: Editor): string {
     }).sort().join(';')
 }
 
-function arrange(editor: Editor, stop: Stop): void {
-  const view = hudPlacement(editor)
-  if (!view || !stop.chats.length) return
+async function arrange(editor: Editor, stop: Stop): Promise<void> {
+  if (!stop.chats.length) return
   const viewport = editor.getViewportScreenBounds()
   const { gap, marginGap } = getLayoutReadabilityTokens(viewport)
   const top = 48
   const bottom = 88 // Clear of the clock.
-  const w = Math.max(240, view.edges.left - marginGap - readingLeft(editor))
+  const paperLeft = viewport.w * (1 - stop.paper)
+  const w = Math.max(240, paperLeft - marginGap - readingLeft(editor))
   const h = (viewport.h - top - bottom - gap * (stop.chats.length - 1)) / stop.chats.length
-  arrangePanels(editor, view, stop.chats.map((agent, index): SlotPanel => ({
+  const panels = stop.chats.map((agent, index): SlotPanel => ({
     type: 'fleet-chat', side: 'left', x: -marginGap - w, y: top + index * (h + gap), w, h,
     filter: fleetFilterForPillDrop('agent', agent),
-  })))
+  }))
+  // With every panel closed the HUD has no frame to place panels by. The first
+  // one makes it.
+  if (isFirstPanel(editor)) {
+    const [{ x, filter, ...rect }] = panels
+    await createHudPanel(editor, 'fleet-chat', { ...rect, x: paperLeft + x }, { filter })
+    for (let tries = 0; tries < 50 && !hudPlacement(editor); tries++) await new Promise(requestAnimationFrame)
+  }
+  const view = hudPlacement(editor)
+  if (view) arrangePanels(editor, view, panels)
 }
 
 const sameView = (a: Stop | null, b: Stop) => !!a && a.page === b.page && a.down === b.down && a.paper === b.paper
@@ -147,8 +157,8 @@ function show(editor: Editor, stop: Stop, glide: boolean): void {
   if (!to) return
   const move = ++moving
   const started = performance.now()
-  const finish = () => {
-    arrange(editor, stop)
+  const finish = async () => {
+    await arrange(editor, stop)
     // The panels settle within a frame or two of being placed.
     setTimeout(() => {
       if (move !== moving) return
@@ -163,7 +173,7 @@ function show(editor: Editor, stop: Stop, glide: boolean): void {
     const between = (a: number, b: number) => a + (b - a) * eased
     setCameraForApp(editor, { x: between(from.x, to.x), y: between(from.y, to.y), z: between(from.z, to.z) })
     if (t < 1) requestAnimationFrame(frame)
-    else requestAnimationFrame(finish)
+    else requestAnimationFrame(() => { void finish() })
   }
   frame()
 }
