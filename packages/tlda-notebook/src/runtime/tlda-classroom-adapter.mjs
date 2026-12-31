@@ -95,6 +95,11 @@ export function createTldaClassroomAdapter({
       return new Uint8Array(await response.arrayBuffer())
     },
 
+    /** Whether the student has drawn on this homework, on tlda's canvas. */
+    async hasDrawing() {
+      return (await request('drawing')).drawn
+    },
+
     /** The newest hand-in, or null. */
     async lastHandIn() {
       const response = await fetch(assignmentUrl('mine'), { credentials: 'same-origin' })

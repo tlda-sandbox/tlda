@@ -1,8 +1,11 @@
 // One homework open in two places, on the server students use. Run it after
 // `npm run build`: node --import tsx --test tests/homework-in-two-places.browser.mjs
-// TLDA_TEST_BROWSER=webkit runs it in Safari's engine.
+// TLDA_TEST_BROWSER=webkit runs it in Safari's engine, and TLDA_TEST_DEVICE='iPhone 13'
+// or 'iPad (gen 7)' at that size, by touch. TLDA_TEST_PAGE=plain runs it on the plain
+// page a homework opens as where tldraw's license does not cover the address.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { request } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,6 +30,8 @@ const handout = {
   'hw/data/beds.csv': strToU8('size\n4\n6\n'),
 }
 const html = '<!doctype html><html><head><title>Homework</title></head><body><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div></body></html>'
+const { defaultBrowserType, ...size } = playwright.devices[process.env.TLDA_TEST_DEVICE] || { viewport: { width: 1280, height: 800 } }
+const device = () => browser.newContext(size)
 let dir, backend, browser, origin, students = 0
 
 before(async () => {
@@ -52,14 +57,17 @@ after(async () => {
   if (dir) rmSync(dir, { recursive: true, force: true })
 })
 
-// The homework, on tlda's canvas.
-const on = page => page.frameLocator('.classroom-reader iframe')
+// The homework, on tlda's canvas or as a plain page.
+const plain = process.env.TLDA_TEST_PAGE === 'plain'
+const on = page => plain ? page : page.frameLocator('.classroom-reader iframe')
+const canvasOnly = plain && 'there is no canvas on the plain page'
 function student() {
   const name = `student-${++students}`, token = String(students).padStart(64, '0')
   backend.store.upsertStudent({ id: `gardening:${name}`, courseId: 'gardening', displayName: name, enrollmentToken: token })
   const open = async context => {
     const page = await context.newPage()
     await page.goto(`${origin}/classroom/assignments/hw/draft?classroomToken=${token}`)
+    if (plain) await page.goto(`${origin}/classroom/assignments/hw/draft/page`)
     await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
     return page
   }
@@ -73,19 +81,39 @@ function student() {
     await git('commit', '-qam', 'edit')
     await git('push', '-q')
   }
-  return { open, saved, handIns, editor }
+  return { open, saved, handIns, editor, token }
 }
+/** Move the canvas until this is on screen, as a wheel over the page does. */
+async function bring(locator) {
+  if (plain) return
+  for (let tries = 0; tries < 20; tries++) {
+    const away = await locator.evaluate(node => {
+      const frame = window.frameElement.getBoundingClientRect(), scale = frame.width / window.frameElement.offsetWidth
+      const box = node.getBoundingClientRect(), top = frame.top + box.top * scale, bottom = frame.top + box.bottom * scale
+      const room = window.parent.innerHeight
+      const by = top < 60 ? top - 60 : bottom > room - 60 ? Math.min(bottom - room + 60, top - 60) : 0
+      if (Math.abs(by) > 1) node.dispatchEvent(new WheelEvent('wheel', { deltaY: by, bubbles: true, cancelable: true }))
+      return Math.abs(by)
+    })
+    if (away <= 1) return
+    await sleep(100)
+  }
+  assert.fail('the canvas never brought it on screen')
+}
+async function press(locator) { await bring(locator); await locator.click() }
 async function write(page, text, delay = 0) {
   const answer = on(page).locator('#ans-exr-one')
-  await answer.locator('.nb-empty:visible, .cm-content, .nb-piece').last().click()
+  await press(answer.locator('.nb-empty:visible, .cm-content, .nb-piece').last())
   await answer.locator('.cm-content').waitFor()
   await page.keyboard.press('Control+End')
   await page.keyboard.type(text, { delay })
 }
-// A chunk's controls are there once it is pointed at.
+// A chunk's controls are there once it is pointed at, or tapped.
 async function runCode(page) {
-  await on(page).locator('#ans-exr-two .nb-cell').hover()
-  await on(page).locator('#ans-exr-two button[aria-label="Run"]').click()
+  const cell = on(page).locator('#ans-exr-two .nb-cell')
+  if (size.hasTouch) await press(cell.locator('.nb-code').last())
+  else { await bring(cell); await cell.hover() }
+  await press(cell.locator('button[aria-label="Run"]'))
 }
 const shown = async page => (await on(page).locator('#ans-exr-one .callout-body').innerText()).trim().replace(/\s*\n\s*/g, '\n')
 const until = async (check, ms = 12_000) => {
@@ -97,7 +125,7 @@ const times = (text, part) => text.split(part).length - 1
 
 test('two devices slowly typing in one answer keep every word of both, once', { timeout: 60_000 }, async () => {
   const { open, saved } = student()
-  const laptop = await open(await browser.newContext()), tablet = await open(await browser.newContext())
+  const laptop = await open(await device()), tablet = await open(await device())
   const [first, second] = ['laptop one two three four five six', 'tablet uno dos tres cuatro cinco seis']
   await Promise.all([write(laptop, first, 90), sleep(400).then(() => write(tablet, second, 90))])
   assert.ok(await until(async () => (await saved()).includes(first) && (await saved()).includes(second)), await saved())
@@ -109,7 +137,7 @@ test('two devices slowly typing in one answer keep every word of both, once', { 
 
 test('an open page shows what an editor sent, and saves what is typed next', { timeout: 60_000 }, async () => {
   const { open, saved, editor } = student()
-  const page = await open(await browser.newContext())
+  const page = await open(await device())
   await write(page, 'from the page')
   assert.ok(await until(async () => (await saved()).includes('from the page')))
   await editor(text => text.replace('from the page', 'from the page\n\nfrom the editor'))
@@ -120,7 +148,7 @@ test('an open page shows what an editor sent, and saves what is typed next', { t
 
 test('what was typed offline in a tab that was then closed is there when the homework is opened again', { timeout: 60_000 }, async () => {
   const { open, saved } = student()
-  const context = await browser.newContext()
+  const context = await device()
   const page = await open(context)
   await context.setOffline(true)
   await write(page, 'typed offline')
@@ -134,7 +162,7 @@ test('what was typed offline in a tab that was then closed is there when the hom
 
 test('what somebody else left behind in a shared browser is not added to this homework', { timeout: 60_000 }, async () => {
   const one = student(), two = student()
-  const context = await browser.newContext()
+  const context = await device()
   const page = await one.open(context)
   await context.setOffline(true)
   await write(page, 'private words')
@@ -148,7 +176,7 @@ test('what somebody else left behind in a shared browser is not added to this ho
 })
 
 test('code in an answer finds what the homework defined above it, and its data', { timeout: 60_000 }, async () => {
-  const page = await student().open(await browser.newContext())
+  const page = await student().open(await device())
   const answer = on(page).locator('#ans-exr-two')
   await runCode(page)
   const output = answer.locator('.nb-output')
@@ -158,17 +186,17 @@ test('code in an answer finds what the homework defined above it, and its data',
 
 test('handing in from the website sends the answers as they read, and what was handed in stays as it was', { timeout: 60_000 }, async () => {
   const one = student()
-  const page = await one.open(await browser.newContext())
+  const page = await one.open(await device())
   await write(page, 'The spread is $\\hat\\sigma$ <b>bold</b>.')
   await runCode(page)
   assert.ok(await until(async () => /10/.test(await on(page).locator('#ans-exr-two .nb-output').innerText()), 45_000))
-  await on(page).getByRole('button', { name: 'Hand in' }).click()
+  await press(on(page).getByRole('button', { name: 'Hand in' }))
   const receipt = on(page).locator('.nb-receipt')
   assert.ok(await until(async () => /^Handed in .*See what you handed in$/.test(await receipt.innerText())), await receipt.innerText())
   await write(page, ' Typed afterwards.')
   assert.ok(await until(async () => (await one.saved()).includes('Typed afterwards')))
 
-  const [handedIn] = await Promise.all([page.context().waitForEvent('page'), receipt.locator('a').click()])
+  const [handedIn] = await Promise.all([page.context().waitForEvent('page'), press(receipt.locator('a'))])
   await handedIn.waitForLoadState()
   const answer = handedIn.locator('#ans-exr-one')
   assert.match(await answer.innerText(), /The spread is .*<b>bold<\/b>/s)
@@ -184,9 +212,9 @@ test('handing in from the website sends the answers as they read, and what was h
 
 test('handing in says first what is missing, and a lost answer is not a second hand-in', { timeout: 60_000 }, async () => {
   const one = student()
-  const page = await one.open(await browser.newContext())
+  const page = await one.open(await device())
   const button = on(page).getByRole('button', { name: 'Hand in', exact: true })
-  await button.click()
+  await press(button)
   const dialog = page.locator('dialog')
   await dialog.waitFor()
   assert.match(await dialog.innerText(), /1 of the 2 questions has no answer yet[^]*has not been run/)
@@ -199,7 +227,7 @@ test('handing in says first what is missing, and a lost answer is not a second h
     await route.fetch()
     return route.abort()
   })
-  await button.click()
+  await press(button)
   await dialog.getByRole('button', { name: 'Hand in anyway' }).click()
   assert.ok(await until(async () => /^Handed in/.test(await on(page).locator('.nb-receipt').innerText())), await on(page).locator('.nb-receipt').innerText())
   assert.deepEqual([uploads, await one.handIns()], [2, 1])
@@ -209,18 +237,152 @@ test('a result shows on the student’s other device, open already or opened lat
   const one = student()
   const output = page => on(page).locator('#ans-exr-two .nb-output')
   const says = async (page, text, ms) => assert.ok(await until(async () => (await output(page).innerText()).trim() === text, ms), await output(page).innerText())
-  const laptop = await one.open(await browser.newContext())
-  const tablet = await one.open(await browser.newContext())
+  const laptop = await one.open(await device())
+  const tablet = await one.open(await device())
   await says(laptop, 'Run this to see the result here.')
   await says(tablet, 'Run this to see the result here.')
   await runCode(laptop)
   await says(laptop, '[1] 10', 45_000)
   await says(tablet, '[1] 10')
-  const phone = await one.open(await browser.newContext())
+  const phone = await one.open(await device())
   await says(phone, '[1] 10')
   await one.editor(text => text.replace('double(mean(beds$size))', 'max(beds$size)'))
   for (const page of [laptop, tablet, phone]) await says(page, 'This code has changed since it was run. Run it again to see the result.')
   await runCode(tablet)
   await says(tablet, '[1] 6', 45_000)
   await says(laptop, '[1] 6')
+})
+
+test('the homework is on the canvas: it moves off to the side, can be drawn beside, and keeps what is being typed on screen', { timeout: 60_000, skip: canvasOnly }, async () => {
+  const one = student()
+  const page = await one.open(await device())
+  const { width, height } = page.viewportSize()
+  // The same homework off to one side, where there is room to draw.
+  const aside = async page => {
+    const start = await page.locator('.classroom-reader iframe').boundingBox()
+    await on(page).locator('body').evaluate((body, by) => body.dispatchEvent(new WheelEvent('wheel', { deltaX: by, bubbles: true, cancelable: true })), -width / 2)
+    assert.ok(await until(async () => Math.abs((await page.locator('.classroom-reader iframe').boundingBox()).x - start.x - width / 2) < 2), 'it does not go off to the side')
+  }
+  await aside(page)
+
+  // The keyboard's own shortcut picks the pen up; the empty side is what is drawn on.
+  await page.mouse.click(width / 2 - 20, height / 2)
+  await page.keyboard.press('d')
+  await page.mouse.move(width / 2 - 60, height / 2)
+  await page.mouse.down()
+  for (let i = 1; i < 8; i++) await page.mouse.move(width / 2 - 60 + i * 5, height / 2 + i * 6)
+  await page.mouse.up()
+  await page.keyboard.press('v')
+  const ink = page => page.locator('.tl-shape[data-shape-type="draw"]').count()
+  assert.equal(await ink(page), 1, 'nothing was drawn')
+  const other = await one.open(await device())
+  await aside(other)
+  assert.ok(await until(async () => await ink(other) === 1), 'the drawing is not on the other device')
+
+  await write(other, '')
+  for (let line = 0; line < 25; line++) { await other.keyboard.type('more', { delay: 4 }); await other.keyboard.press('Enter'); await other.keyboard.press('Enter') }
+  const caret = () => on(other).locator('.cm-cursor-primary').evaluate(node => {
+    const box = window.frameElement.getBoundingClientRect()
+    return box.top + node.getBoundingClientRect().bottom * box.width / window.frameElement.offsetWidth
+  })
+  assert.ok(await until(async () => { const at = await caret(); return at > 0 && at < other.viewportSize().height }), `the caret is at ${await caret()} of ${other.viewportSize().height}`)
+})
+
+test('a Pencil draws where it touches, fingers keep the canvas’s own gestures, and a phone’s drawing tools wait to be asked for',
+  { timeout: 60_000, skip: canvasOnly || !size.hasTouch && 'by touch only' || (process.env.TLDA_TEST_BROWSER === 'webkit' && 'only Chromium can be sent a Pencil') }, async () => {
+  const page = await student().open(await device())
+  const { width, height } = page.viewportSize()
+  const input = await page.context().newCDPSession(page)
+  const touch = async (from, to) => {
+    const send = (type, points) => input.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+    await send('touchStart', from)
+    for (let i = 1; i <= 6; i++) await send('touchMove', from.map(([x, y], k) => [x + (to[k][0] - x) * i / 6, y + (to[k][1] - y) * i / 6]))
+    await send('touchEnd', [])
+    await sleep(300)
+  }
+  const pen = async (from, to) => {
+    const send = (type, x, y) => input.send('Input.dispatchMouseEvent', { type, x, y, pointerType: 'pen', button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+    await send('mousePressed', ...from)
+    for (let i = 1; i <= 6; i++) await send('mouseMoved', from[0] + (to[0] - from[0]) * i / 6, from[1] + (to[1] - from[1]) * i / 6)
+    await send('mouseReleased', ...to)
+    await sleep(300)
+  }
+  const top = async () => (await page.locator('.classroom-reader iframe').boundingBox()).y
+  const ink = () => page.locator('.tl-shape[data-shape-type="draw"]').count()
+  const [x, y] = [width / 2, height / 2], start = await top()
+  await touch([[x, y]], [[x, y - 90]])
+  assert.equal(await top(), start, 'one finger moved the page')
+  await touch([[x - 40, y], [x + 40, y]], [[x - 40, y - 90], [x + 40, y - 90]])
+  // The first part of a drag goes to telling it from a pinch.
+  assert.ok(await top() - start < -40, `two fingers moved the page by ${await top() - start}`)
+
+  const answer = on(page).locator('#ans-exr-one .nb-empty')
+  await bring(answer)
+  const box = await answer.boundingBox()
+  await pen([box.x + 20, box.y + 20], [box.x + 90, box.y + 50])
+  assert.deepEqual([await ink(), await on(page).locator('.cm-editor').count()], [1, 0], 'the Pencil did not draw on the answer')
+  await answer.tap()
+  await on(page).locator('.cm-editor').waitFor()
+
+  const tools = page.locator('[data-testid="tools.draw"]')
+  if (width > 600) return
+  assert.equal(await tools.count(), 0, 'the tools lie over the words')
+  await page.getByRole('button', { name: 'Draw', exact: true }).tap()
+  await tools.waitFor()
+  await page.getByRole('button', { name: 'Put the drawing tools away' }).tap()
+  assert.ok(await until(async () => await tools.count() === 0))
+})
+
+test('where tldraw’s license does not cover the address, the homework is a plain page that says there is a drawing', { timeout: 60_000, skip: canvasOnly }, async () => {
+  const [key] = /tldraw-\S+/.exec(readFileSync(new URL('../config/deployments/class-site/daemon.yaml', import.meta.url), 'utf8'))
+  const one = student()
+  const page = await one.open(await device())
+  await page.keyboard.press('Escape')
+  await page.locator('.studentAnnotationOverlay').first().waitFor({ state: 'attached' })
+  // A stroke in the student's own layer, as the canvas saves one.
+  await page.mouse.click(page.viewportSize().width / 2, 4)
+  await page.keyboard.press('d')
+  await page.mouse.move(80, 300)
+  await page.mouse.down()
+  for (let i = 1; i < 8; i++) await page.mouse.move(80 + i * 8, 300 + i * 4)
+  await page.mouse.up()
+  assert.ok(await until(async () => (await (await fetch(`${origin}/api/classroom/assignments/hw/draft/drawing`, { headers: { 'x-tlda-student-token': one.token } })).json()).drawn), 'the drawing was not saved')
+
+  // The real answer of the license code, at addresses it was and was not bought for.
+  const visit = async (host, licenseKey, year) => {
+    const context = await device()
+    const page = await context.newPage()
+    if (year) await page.clock.install({ time: new Date(`${year}-01-01`) })
+    await context.route('**/*', async route => {
+      const asked = route.request(), url = new URL(asked.url())
+      if (url.host !== host) return route.abort()
+      const answer = await new Promise((resolve, reject) => {
+        const sent = request(`${origin}${url.pathname}${url.search}`, { method: asked.method(), headers: { 'x-tlda-student-token': one.token, 'content-type': asked.headers()['content-type'] || '' } }, response => {
+          const parts = []
+          response.on('data', part => parts.push(part)).on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(parts) }))
+        })
+        sent.on('error', reject)
+        sent.end(asked.postDataBuffer() ?? undefined)
+      }).catch(() => null)
+      if (!answer) return route.abort()
+      if (answer.status === 302) return route.fulfill({ status: 200, contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(answer.headers.location)})</script>` })
+      const { 'content-type': contentType = '' } = answer.headers
+      if (contentType.includes('html')) answer.body = Buffer.from(answer.body.toString().replace('"licenseKey":""', `"licenseKey":"${licenseKey}"`))
+      return route.fulfill({ status: answer.status, contentType, body: answer.body })
+    })
+    await page.goto(`https://${host}/classroom/assignments/hw/draft?course=gardening`)
+    return page
+  }
+  await Promise.all([['homework.example', ''], ['homework.example', key], ['pic.cormorant-matrix.ts.net', key, 2033]].map(async ([host, licenseKey, year]) => {
+    const page = await visit(host, licenseKey, year)
+    await page.locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
+    await page.getByText('You have a drawing on this homework.').waitFor()
+    await page.locator('#ans-exr-one .nb-empty').click()
+    await page.locator('#ans-exr-one .cm-content').waitFor()
+  }))
+  // Where the license holds, the canvas is still there after tldraw would have taken it away.
+  const licensed = await visit('pic.cormorant-matrix.ts.net', key)
+  await licensed.locator('.classroom-reader iframe').waitFor()
+  await sleep(7000)
+  assert.equal(await licensed.locator('.classroom-reader iframe').count(), 1)
 })

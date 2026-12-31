@@ -1601,7 +1601,7 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   })
 
   if (draftManager) {
-    attachClassroomDraftApiRoutes(router, { store, draftManager, qrSvg: classroomTransferQrSvg })
+    attachClassroomDraftApiRoutes(router, { store, draftManager, qrSvg: classroomTransferQrSvg, readRoomRecords })
   }
 
   return router

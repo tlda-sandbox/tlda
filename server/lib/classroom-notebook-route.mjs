@@ -33,6 +33,7 @@ import { findSharedImageInDir } from './deck-r-context.mjs'
 import { CLASSROOM_TABLE_LIMIT } from '../../packages/tlda-notebook/src/core/result-table.mjs'
 import { validateCropMeta, validateSafeSvgMarkup } from '../../packages/tlda-notebook/src/core/crop.mjs'
 import { injectBridge } from './html-injector.mjs'
+import { homeworkNotebookPage, pageRoomId, studentOverlayRoomId } from '../../shared/classroom-rooms.mjs'
 import { FIRST_PARTY_CLASSROOM_COOKIE, setClassroomCookie } from './classroom-reader-session.mjs'
 
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024
@@ -475,7 +476,7 @@ export function createClassroomDraftManager({
  * Mount the student draft API under `/assignments/:assignmentId/draft/...`
  * inside `createClassroomRouter` (already gated by `classroomPrincipal`).
  */
-export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrSvg }) {
+export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrSvg, readRoomRecords = null }) {
   const resolveStudentAssignment = (req, res, next) => {
     const principal = req.classroomPrincipal
     if (principal?.role !== 'student') {
@@ -566,6 +567,17 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
       if (error.status) return res.status(error.status).json({ error: error.message })
       next(error)
     }
+  })
+
+  // Whether the student has drawn on the homework, for a page that cannot show it.
+  router.get('/assignments/:assignmentId/draft/drawing', resolveStudentAssignment, async (req, res, next) => {
+    const { documentKey, file } = homeworkNotebookPage(req.classroomDraftAssignment.id)
+    try {
+      const records = !readRoomRecords ? [] : await readRoomRecords(studentOverlayRoomId(pageRoomId(`doc-${documentKey}`, file), req.classroomPrincipal.studentId))
+        .catch(error => { if (error.code === 'ENOENT') return []; throw error })
+      res.set('Cache-Control', 'private, no-store')
+      return res.json({ drawn: records.some(record => record.typeName === 'shape') })
+    } catch (error) { next(error) }
   })
 
   // The homework's data and R files, for code run on the page.

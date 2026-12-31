@@ -473,6 +473,11 @@ export async function mountNotebook({
     void adapter.lastHandIn().then(sent => { if (sent) showReceipt(receipt, sent) }).catch(error => console.warn(error.message))
   }
   syncHidden()
+  if (!onCanvas && adapter.hasDrawing) {
+    void adapter.hasDrawing().then(drawn => {
+      if (drawn) bar.append(element('span', { className: 'nb-status nb-drawing', role: 'status' }, 'You have a drawing on this homework. It’s saved, but it can’t be shown right now.'))
+    }).catch(error => console.warn(error.message))
+  }
 
   const answers = [...containers].filter(([, entry]) => entry.answer)
   const questions = answers.map(([block, entry]) => {

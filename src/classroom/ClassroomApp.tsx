@@ -14,7 +14,9 @@ import { ClassroomReaderConnection } from './ClassroomReaderConnection'
 import { VisibilityViewportProvider } from '../shapes/useIsInViewport'
 import { CLASSROOM_BINDING_UTILS, CLASSROOM_SHAPE_UTILS, CLASSROOM_TOOLS } from './classroomShapeUtils'
 import { AnnotationLayerCanvas } from './AnnotationLayerCanvas'
-import { pageRoomId, studentOverlayRoomId } from './studentOverlayRoom'
+import { homeworkNotebookPage, pageRoomId, studentOverlayRoomId } from './studentOverlayRoom'
+import { createHomeworkPencil } from './homeworkPencil'
+import { DrawToolsButton } from './DrawToolsButton'
 import { StickyBar } from '../sticky/StickyBar'
 import { ClassroomStickyInbox } from './ClassroomStickyInbox'
 import { setMarkingLayerEditor } from './markingSelection'
@@ -72,6 +74,7 @@ const annotationVisibility = (shape: TLShape) => ['html-page', 'svg-page', 'doc-
 const CLASSROOM_TOOL_IDS = classroomToolIds()
 const readerComponents = { PageMenu: null, MainMenu: null, SharePanel: null, CursorChatBubble: null,
   Toolbar: () => <FormatToolbar toolIds={CLASSROOM_TOOL_IDS} />, HelperButtons: () => <PenHelperButtons /> }
+const toolsAwayComponents = { ...readerComponents, Toolbar: null }
 
 /**
  * The slide size a page list declares for a deck, or null for any other page. A
@@ -132,7 +135,10 @@ export async function openClassroomPage(): Promise<ClassroomPage | null> {
   if (notebook) {
     const id = decodeURIComponent(notebook[1])
     // A phone gets the page at its own width, so that it can be read and typed in as it opens.
-    return { documentKey: 'homework-notebook', file: `${id}.html`, notebook: id, width: window.innerWidth <= 600 ? window.innerWidth - 32 : 1041, anchor }
+    const page = { ...homeworkNotebookPage(id), notebook: id, width: window.innerWidth <= 600 ? window.innerWidth - 32 : 1041 }
+    // Coming back is to where the reader was, sideways too, as for a chapter.
+    const returning = window.history.state?.tldaReaderRoom === classroomReaderKey(page.documentKey, page.file)
+    return returning ? page : { ...page, anchor }
   }
   const location = params().get('location')
   const privateProject = params().get('privateProject')
@@ -514,7 +520,19 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   const chapterFit = useRef<{ editor: Editor; camera: ChapterCamera } | null>(null)
   const chapter = !!(page.sourceUrl || page.notebook) && !page.fixedSize && !media && !beside
   const readerKey = classroomReaderKey(page.documentKey, page.file)
-  const navigation = useMemo(() => ({ anchor: page.anchor, addressShape: shapeId,
+  const phoneHomework = !!page.notebook && window.innerWidth <= 600
+  const [toolsOut, setToolsOut] = useState(false)
+  const toolsAway = phoneHomework && !toolsOut
+  const inkLayer = useRef<Editor | null>(null)
+  inkLayer.current = mine
+  const pencil = useMemo(() => page.notebook && editor ? createHomeworkPencil(editor, () => inkLayer.current) : null, [page.notebook, editor])
+  useEffect(() => {
+    // A page that was there before the Pencil was.
+    const frame = htmlIframeElements.get(shapeId)
+    const detach = pencil && frame?.contentDocument?.readyState === 'complete' ? pencil.attachFrame(frame) : null
+    return () => { detach?.(); pencil?.destroy() }
+  }, [pencil, shapeId])
+  const navigation = useMemo(() => ({ anchor: page.anchor, attachFrame: pencil?.attachFrame, addressShape: shapeId,
     chapterKey: chapter ? readerKey : undefined,
     initializeChapterCamera: chapter ? (reader: Editor, left: number, width: number, top: number, placed = false) => {
       const fitted = chapterFit.current?.editor === reader ? chapterFit.current.camera : null
@@ -548,7 +566,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
         onPage(await projectPage({ documentKey: page.documentKey, file: nextFile, title: title || undefined, anchor: anchor || undefined }))
       }
     })().catch(failure => setMediaError(failure.message))
-  } }), [page, onPage, shapeId, chapter, readerKey])
+  } }), [page, onPage, shapeId, chapter, readerKey, pencil])
   const openTocPage = async (file: string, anchor?: string) => {
     if (!await saveSticky()) return
     if (file === page.file) {
@@ -635,7 +653,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   // further out than that: the page would never load, and the camera fit that
   // follows its load would never happen.
   return <ClassroomNavigation.Provider value={navigation}><section className="classroom-reader" aria-label={page.title || 'Homework reader'}>
-    <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><VisibilityViewportProvider fullDetail><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={readerComponents} forceMobile
+    <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><VisibilityViewportProvider fullDetail><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={toolsAway ? toolsAwayComponents : readerComponents} forceMobile
       persistenceKey={`${readerKey}:${canvasOwner}`}
       onMount={documentEditor => {
         ensureEditorPenWheel(documentEditor, documentEditor)
@@ -651,7 +669,8 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
         return () => setEditor(null)
       }}>
       <DarkModeSync />
-      <HighlighterButton />
+      {!toolsAway && <HighlighterButton />}
+      {phoneHomework && <DrawToolsButton out={toolsOut} onChange={setToolsOut} />}
       <PenToolWheel />
       <ToolNameHud />
       {page.sourceUrl && <Suspense><PublishedBookPanel page={page} shapeId={shapeId}
