@@ -133,23 +133,33 @@ async function withRig(onRpc, run) {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-move-wire-'))
   const dbPath = join(dir, 'fleet.db')
   await seedAgent(dbPath)
-  for (const [name, more] of [['paper', { title: 'The Paper' }], ['shelved', { archived: true }]]) {
+  for (const [name, more] of [['paper', { title: 'The Paper' }], ['shelved', { archived: true }], ['upstairs'], ['attic'], ['far']]) {
     mkdirSync(join(dir, 'projects', name), { recursive: true })
     writeFileSync(join(dir, 'projects', name, 'project.json'), JSON.stringify({ name, format: 'markdown', mainFile: 'main.md', ...more }))
   }
   const broker = await startTestBroker(dir)
   const port = await unusedPort()
-  const child = startServer({ dir, dbPath, port, broker })
-  let daemon, client
+  let child = startServer({ dir, dbPath, port, broker })
+  let daemon
+  const openClient = async id => {
+    const client = await openFleetClient(port)
+    if (id) await client.request({ type: 'register', agent_id: id, name: id.slice(6), human: true })
+    return client
+  }
   try {
     await waitForServer(child)
     daemon = await openDaemon(broker, dir, { onRpc })
-    client = await openFleetClient(port)
-    await client.request({ type: 'register', agent_id: 'fleet:reader', name: 'reader', human: true })
-    const labels = async () => (await client.request({ type: 'store-agents-by-ids', ids: [AGENT_ID] })).result[0].labels
-    await run({ client, rpcs: daemon.rpcs, labels, openClient: () => openFleetClient(port) })
+    const agent = async () => {
+      const client = await openClient()
+      try { return (await client.request({ type: 'store-agents-by-ids', ids: [AGENT_ID] })).result[0] } finally { client.ws.close() }
+    }
+    const restart = async () => {
+      await stopServer(child)
+      child = startServer({ dir, dbPath, port, broker })
+      await waitForServer(child)
+    }
+    await run({ rpcs: daemon.rpcs, agent, openClient, restart })
   } finally {
-    client?.ws?.close()
     await daemon?.ws?.close()
     await stopServer(child)
     broker.stop()
@@ -157,39 +167,83 @@ async function withRig(onRpc, run) {
   }
 }
 
-test('a person moves an agent: told to wait while it is busy, and its project changes only once it has moved', { timeout: 180_000, ...NEED_NATS }, async () => {
-  const answers = [
-    { ok: true, held: true, reason: 'harness-turn-open' },
-    { ok: false, step: 'wake', error: 'no login there', back: true, awake: true },
-    { ok: true, from: '/work/upstairs', to: '/work/paper' },
-  ]
+const settled = async (what, check) => {
+  const deadline = Date.now() + 20_000
+  for (;;) {
+    const value = await check()
+    if (value) return value
+    if (Date.now() > deadline) throw new Error(`waited 20 s for ${what}`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+}
+
+test('a move goes ahead without the page that asked, through a server restart, and changes the project only at the end', { timeout: 240_000, ...NEED_NATS }, async () => {
+  let answer = { ok: true, held: true, reason: 'harness-turn-open' }
   await withRig(message => (message.op === 'agent-move-options'
-    ? { ok: true, projects: ['paper', 'shelved', 'unknown'], folder: '/work/upstairs', uncommitted: ['notes.txt'] }
-    : answers.shift()), async ({ client, rpcs, labels, openClient }) => {
-    const options = (await client.request({ type: 'agent-move-options', agent: AGENT_ID })).result
+    ? { ok: true, projects: ['paper', 'shelved', 'unknown'], cannot: [{ project: 'attic', reason: 'no permission setting' }], here: ['upstairs'], uncommitted: ['notes.txt'] }
+    : answer), async ({ rpcs, agent, openClient, restart }) => {
+    const reader = await openClient('fleet:reader')
+    const options = (await reader.request({ type: 'agent-move-options', agent: AGENT_ID })).result
     assert.deepEqual(options.projects, [{ name: 'paper', title: 'The Paper' }])
+    assert.deepEqual(options.cannot.sort((a, b) => a.name.localeCompare(b.name)), [
+      { name: 'attic', title: 'attic', reason: 'no permission setting' },
+      { name: 'far', title: 'far', reason: 'not on its machine' },
+    ])
     assert.deepEqual(options.uncommitted, ['notes.txt'])
 
-    const move = () => client.request({ type: 'move-agent-project', agent: AGENT_ID, project: 'paper' })
-    assert.equal((await move()).result.reason, 'harness-turn-open')
-    assert.equal((await move()).result.error, 'no login there')
-    assert.deepEqual((await labels()).sort(), ['helper', 'project:upstairs'])
-    assert.equal((await move()).result.ok, true)
-    assert.deepEqual((await labels()).sort(), ['helper', 'project:paper'])
-    const asked = rpcs.filter(rpc => rpc.op === 'move-agent-project').at(-1)
-    assert.deepEqual([asked.fleet_id, asked.project, asked.requester.id, asked.requester.human], [AGENT_ID, 'paper', 'fleet:reader', true])
+    const asked = () => rpcs.filter(rpc => rpc.op === 'move-agent-project')
+    const ask = client => client.request({ type: 'move-agent-project', agent: AGENT_ID, project: 'paper' })
+    const { move } = (await ask(reader)).result
+    assert.deepEqual([move.state, move.title, move.by, move.reason], ['waiting', 'The Paper', 'fleet:reader', 'harness-turn-open'])
+    assert.match(JSON.stringify((await ask(reader)).error), /already moving to The Paper/)
+    reader.ws.close()
+    const before = asked().length
+    await settled('the server to ask again with no page open', () => asked().length > before)
 
-    // Nobody signed in, and so nobody whose permission it could have.
+    await restart()
+    const again = asked().length
+    await settled('the restarted server to ask again', () => asked().length > again)
+    assert.deepEqual((await agent()).labels.sort(), ['helper', 'project:upstairs'])
+    answer = { ok: true, from: '/work/upstairs', to: '/work/paper' }
+    const moved = await settled('the move', async () => { const row = await agent(); return !row.metadata.project_move && row })
+    assert.deepEqual(moved.labels.sort(), ['helper', 'project:paper'])
+    const last = asked().at(-1)
+    assert.deepEqual([last.fleet_id, last.project, last.requester.id, last.requester.human], [AGENT_ID, 'paper', 'fleet:reader', true])
+  })
+})
+
+test('cancelling stops it, a failure stays until it is put away, and a stranger can do neither', { timeout: 180_000, ...NEED_NATS }, async () => {
+  let answer = { ok: true, held: true, reason: 'harness-turn-open' }
+  await withRig(() => answer, async ({ rpcs, agent, openClient }) => {
+    const reader = await openClient('fleet:reader')
     const stranger = await openClient()
+    const ask = client => client.request({ type: 'move-agent-project', agent: AGENT_ID, project: 'paper' })
+    const clear = client => client.request({ type: 'clear-agent-project-move', agent: AGENT_ID })
+    assert.match(JSON.stringify((await ask(stranger)).error), /only a person/)
+    assert.equal(rpcs.length, 0)
+
+    await ask(reader)
+    assert.match(JSON.stringify((await clear(stranger)).error), /only a person/)
+    assert.equal((await clear(reader)).result.cleared, true)
     const before = rpcs.length
-    assert.match(JSON.stringify((await stranger.request({ type: 'move-agent-project', agent: AGENT_ID, project: 'paper' })).error), /only a person/)
-    stranger.ws.close()
+    await new Promise(resolve => setTimeout(resolve, 4000))
     assert.equal(rpcs.length, before)
+    assert.equal((await agent()).metadata.project_move, null)
+
+    answer = { ok: false, step: 'wake', error: 'no login there', back: true, awake: true, works: 'attic' }
+    const { move } = (await ask(reader)).result
+    assert.deepEqual([move.state, move.title, move.back, move.error], ['failed', 'The Paper', 'attic', 'no login there'])
+    assert.deepEqual((await agent()).labels.sort(), ['helper', 'project:upstairs'])
+    await clear(reader)
+    assert.equal((await agent()).metadata.project_move, null)
+    stranger.ws.close(); reader.ws.close()
   })
 })
 
 test('an agent whose machine is too old to move it offers nothing', { timeout: 180_000, ...NEED_NATS }, async () => {
-  await withRig(() => { throw new Error('unknown op: agent-move-options') }, async ({ client }) => {
+  await withRig(() => { throw new Error('unknown op: agent-move-options') }, async ({ openClient }) => {
+    const client = await openClient('fleet:reader')
     assert.deepEqual((await client.request({ type: 'agent-move-options', agent: AGENT_ID })).result.projects, [])
+    client.ws.close()
   })
 })

@@ -43,7 +43,7 @@ function setup(t, { wake = null, kind = 'claude' } = {}) {
     store.updateProcessState('m1', { ...facts.processState, cwd: facts.launchRecipe.cwd })
     return { ok: true, resumed: true }
   }
-  const moves = createAgentProjectMove({
+  const parts = {
     store, ledger,
     wake: params => (wake ? wake({ params, start, world, store }) : start()),
     alive: async () => world.running !== null,
@@ -57,7 +57,8 @@ function setup(t, { wake = null, kind = 'claude' } = {}) {
     runningIn: async () => world.running,
     follow: facts => world.events.push(`follow ${path.basename(path.dirname(facts.sessionPath)).split('-').at(-1)}`),
     log: { info() {}, warn() {}, error() {} },
-  })
+  }
+  const moves = createAgentProjectMove(parts)
   const records = () => {
     const facts = store.get('m1'), grant = ledger.get('fleet:one')
     return {
@@ -67,7 +68,7 @@ function setup(t, { wake = null, kind = 'claude' } = {}) {
     }
   }
   const go = () => moves.move({ mint_id: 'm1', to, project: 'paper', permissionGrant: 'writer' })
-  return { from, to, projects, store, ledger, world, moves, records, go, sessionPath }
+  return { from, to, projects, store, ledger, world, moves, parts, records, go, sessionPath }
 }
 
 test('an idle agent is stopped, moved with its conversation, woken there, and gets the project’s permission', async t => {
@@ -169,4 +170,17 @@ test('an agent that was asleep is moved and woken, and is asleep again if that f
   s.world.running = null
   const result = await s.go()
   assert.deepEqual([result.ok, result.back, result.awake, s.world.running], [false, true, false, null])
+})
+
+test('a daemon that dies halfway is asked again, and the agent moves', async t => {
+  let died = false
+  const s = setup(t, { wake: ({ start }) => { if (!died) { died = true; return new Promise(() => {}) } return start() } })
+  void s.go()
+  while (!died) await new Promise(resolve => setImmediate(resolve))
+  s.world.running = null
+  const next = createAgentProjectMove(s.parts)
+  assert.equal((await next.move({ mint_id: 'm1', to: s.to, project: 'paper', permissionGrant: 'writer' })).ok, true)
+  assert.equal(s.world.running, s.to)
+  // The answer was lost, so it's asked once more.
+  assert.equal((await next.move({ mint_id: 'm1', to: s.to, project: 'paper', permissionGrant: 'writer' })).ok, true)
 })

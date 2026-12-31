@@ -28,21 +28,36 @@ export function createAgentMoveRpc({ store, projectsHere, planFor, move, moves =
     const facts = store.resolve(fleetId)
     return facts?.sessionId && facts.launchRecipe?.cwd && !facts.processState?.retired && moves.includes(facts.launchRecipe.kind) ? facts : null
   }
-  const elsewhere = facts => projectsHere().filter(({ sourceDir }) => sourceDir && existsSync(sourceDir) && !same(sourceDir, facts.launchRecipe.cwd))
+  const withFolder = () => projectsHere().filter(({ sourceDir }) => sourceDir && existsSync(sourceDir))
+  const worksIn = facts => withFolder().filter(({ sourceDir }) => same(sourceDir, facts.launchRecipe.cwd)).map(({ project }) => project)
   return {
-    'agent-move-options': async ({ fleet_id }) => {
+    // `here` is where it works now, and `cannot` the projects it couldn't start in, each with why.
+    'agent-move-options': async ({ fleet_id, requester }) => {
       const facts = movable(fleet_id)
       if (!facts) return { ok: true, projects: [] }
-      return { ok: true, projects: elsewhere(facts).map(({ project }) => project), folder: facts.launchRecipe.cwd, uncommitted: await uncommittedFiles(facts.launchRecipe.cwd) }
+      const here = worksIn(facts)
+      const projects = []
+      const cannot = []
+      for (const { project, sourceDir } of withFolder()) {
+        if (here.includes(project)) continue
+        try {
+          await planFor({ facts, to: sourceDir, requester })
+          projects.push(project)
+        } catch (error) {
+          cannot.push({ project, reason: /no configured project permission profile/.test(error.message) ? 'no permission setting' : error.message })
+        }
+      }
+      return { ok: true, projects, cannot, here, uncommitted: await uncommittedFiles(facts.launchRecipe.cwd) }
     },
     // Answers `held` with the reason while the agent is busy, having changed nothing.
     'move-agent-project': async ({ fleet_id, project, requester }) => {
       const facts = movable(fleet_id)
       if (!facts) throw new Error('this agent cannot be moved: this machine has no conversation of its own to move')
-      const target = elsewhere(facts).find(row => row.project === project)
-      if (!target) throw new Error(`${project} has no other folder on this machine to move ${facts.friendlyName} to`)
+      const target = withFolder().find(row => row.project === project)
+      if (!target) throw new Error(`${project} has no folder on this machine to move ${facts.friendlyName} to`)
       const { permissionGrant } = await planFor({ facts, to: target.sourceDir, requester })
-      return move({ mint_id: facts.mintId, to: target.sourceDir, project, permissionGrant })
+      const [works] = worksIn(facts)
+      return { ...await move({ mint_id: facts.mintId, to: target.sourceDir, project, permissionGrant }), works }
     },
   }
 }

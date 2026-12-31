@@ -109,11 +109,13 @@ export function createAgentProjectMove({ store, ledger, wake, alive, stopWhenIdl
 
   async function move({ mint_id: mintId, to, project, permissionGrant }) {
     return during(mintId, async () => {
+      if (store.get(mintId)?.launchRecipe?.move) await settleCutOff(mintId)
       const before = store.get(mintId)
       const retired = retiredRefusal(before, mintId)
       if (retired) throw retired
       if (!before?.launchRecipe?.cwd || !before.sessionId || !ledger.get(before.fleetId)) throw new Error(`${before?.friendlyName || mintId} has no conversation on this machine to move`)
-      if (real(before.launchRecipe.cwd) === real(to)) throw new Error(`${before.friendlyName} already works in ${to}`)
+      // Asked again after the answer to an earlier move was lost.
+      if (real(before.launchRecipe.cwd) === real(to)) return { ok: true, from: null, to }
       const wasAwake = await alive(before)
       if (wasAwake) {
         const stopped = await stopWhenIdle(before)

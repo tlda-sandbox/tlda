@@ -258,6 +258,7 @@ import { loginReturnNoticeHandover } from './lib/login-return-notice.mjs'
 import { emitAgentDiedEvent } from './lib/agent-died-event.mjs'
 import { buildSpawnMailboxStatus } from './lib/spawn-mailbox-status.mjs'
 import { createGuestPeople } from './lib/guest-people.mjs'
+import { createAgentProjectMoves } from './lib/agent-project-moves.mjs'
 import { mintPerson } from './lib/mint-person.mjs'
 import { inheritedMintPlace, normalizeSpawnRelayInput } from './lib/spawn-relay-input.mjs'
 import { spawnCallerId } from './lib/spawn-caller.mjs'
@@ -3411,6 +3412,75 @@ const spawnRequester = caller => ({
   permissionGrant: caller.metadata?.permissionGrant || undefined,
   daemonId: caller.route_daemon_key || undefined,
 })
+
+const projectTitle = async name => (name ? (await readProject(name))?.title || name : null)
+
+const agentProjectMoves = createAgentProjectMoves({
+  getAgent: id => fleetStore.getAgent(id),
+  setMove: async (id, move) => {
+    await fleetStore.updateAgentMeta(id, { project_move: move })
+    broadcastState(id)
+  },
+  attempt: async (agent, move) => {
+    const { seat, error } = await agentRouteOrError(agent)
+    if (!seat) return { ok: false, error }
+    const away = { held: true, reason: 'machine-away' }
+    if (daemonConnections.get(seat.daemon_key)?.readyState !== 1) return away
+    const caller = await fleetStore.getAgent(move.by)
+    if (!caller?.human) return { ok: false, error: 'whoever asked is no longer here' }
+    try {
+      const result = await sendDaemonDurable(seat.daemon_key, 'move-agent-project', {
+        fleet_id: agent.id, project: move.project, requester: spawnRequester(caller),
+      }, launchRpcOptions())
+      if (result.held || result.ok) return result
+      return { ok: false, error: result.undoError ? `${result.error}. Then: ${result.undoError}` : result.error, back: result.undoError ? null : await projectTitle(result.works) }
+    } catch (rpcErr) {
+      if (isTransientRpcError(rpcErr)) return away
+      return { ok: false, error: rpcErr.message, back: await projectTitle(agentProjectName(agent)) }
+    }
+  },
+  arrived: async (agent, move, result) => {
+    const others = (agent.labels || []).filter(label => String(label).startsWith(PROJECT_LABEL_PREFIX))
+    if (others.length) await fleetStore.mutateAgentLabels(agent.id, 'remove', others, { actorId: move.by })
+    await fleetStore.mutateAgentLabels(agent.id, 'add', `${PROJECT_LABEL_PREFIX}${move.project}`, { actorId: move.by })
+    await fleetStore.insertEventRecord({
+      type: 'lifecycle', timestamp: new Date().toISOString(), from: agent.id, to: agent.id,
+      text: `Moved to ${move.title}`, unread: false, metadata: { requested_by: move.by },
+    }, { notify: false })
+    broadcastState(agent.id)
+    const caller = await fleetStore.getAgent(move.by)
+    const left = result.from ? ` You were in ${result.from}, and anything you left there is still there.` : ''
+    const told = await publishAgentNotification(agent,
+      `${caller?.friendly_name || move.by} moved you to the project ${move.project}. You now work in ${result.to}.${left}`, null, {})
+    if (!told.ok) console.warn(`[agent-move] ${agent.id} moved to ${move.project} but was not told: ${told.error || told.reason}`)
+  },
+})
+
+const agentProjectName = agent => (agent.labels || []).map(String).find(label => label.startsWith(PROJECT_LABEL_PREFIX))?.slice(PROJECT_LABEL_PREFIX.length) || null
+
+// Where an agent can go, and the other projects with why not, for somebody who looks for one by name.
+async function agentMoveOptions(agent, caller) {
+  const { seat } = agent.human || agent.dead ? {} : await agentRouteOrError(agent)
+  if (!seat || daemonConnections.get(seat.daemon_key)?.readyState !== 1) return { projects: [] }
+  let options
+  try {
+    options = await sendDaemonDurable(seat.daemon_key, 'agent-move-options', { fleet_id: agent.id, requester: spawnRequester(caller) })
+  } catch (rpcErr) {
+    if (/^unknown op:/i.test(String(rpcErr?.message || ''))) return { projects: [] }
+    throw rpcErr
+  }
+  const projects = []
+  const cannot = []
+  if (!options.projects.length) return { projects, cannot }
+  const can = new Set(options.projects)
+  const why = new Map(options.cannot.map(({ project, reason }) => [project, reason]))
+  for (const { name, title, archived } of await listProjects()) {
+    if (archived || options.here.includes(name)) continue
+    if (can.has(name)) projects.push({ name, title: title || name })
+    else cannot.push({ name, title: title || name, reason: why.get(name) || 'not on its machine' })
+  }
+  return { projects, cannot, uncommitted: options.uncommitted }
+}
 
 async function performSpawnRelay(caller, msg) {
   if (!caller?.id) throw new Error('mint caller identity is required')
@@ -12893,50 +12963,32 @@ async function dispatchFleetWsMessage(ws, msg) {
     return
   }
 
-  // ---- agent-move-options / move-agent-project ----
-  // Moving an agent to another project on its own machine. The machine does the
-  // move and says how it went; while the agent is busy it answers `held`, with
-  // nothing changed, and the page asks again.
-  if (type === 'agent-move-options' || type === 'move-agent-project') {
-    const asking = type === 'agent-move-options'
+  // ---- agent-move-options / move-agent-project / clear-agent-project-move ----
+  // Moving an agent to another project on its own machine (lib/agent-project-moves.mjs).
+  // How it's going is on the agent's record, for every page to show.
+  if (type === 'agent-move-options' || type === 'move-agent-project' || type === 'clear-agent-project-move') {
     const agent = await fleetStore.findAgent(msg.agent)
     if (!agent) { error('agent not found'); return }
-    const { seat, error: seatError } = await agentRouteOrError(agent)
-    const online = seat && !agent.human && daemonConnections.get(seat.daemon_key)?.readyState === 1
+    const callerId = ws._tldaHumanId || ws._tldaAgentId
+    const caller = callerId && (await fleetStore.getAgent(callerId) || guestPeople.find(callerId))
     try {
-      if (asking) {
-        const options = online ? await sendDaemonDurable(seat.daemon_key, 'agent-move-options', { fleet_id: agent.id }).catch(rpcErr => {
-          if (/^unknown op:/i.test(String(rpcErr?.message || ''))) return null
-          throw rpcErr
-        }) : null
-        const projects = []
-        for (const name of options?.projects || []) {
-          const record = await readProject(name)
-          if (record && !record.archived) projects.push({ name, title: record.title || name })
-        }
-        reply({ ok: true, agent: agent.id, ...(options || {}), projects })
+      if (type === 'agent-move-options') {
+        reply({ ok: true, agent: agent.id, ...(caller?.human ? await agentMoveOptions(agent, caller) : { projects: [] }) })
         return
       }
-      const caller = await fleetStore.getAgent?.(ws._tldaHumanId || ws._tldaAgentId)
       if (!caller?.human) { error('only a person can move an agent'); return }
-      if (!online) { error(agent.human ? 'a person cannot be moved' : seatError || `No fleet-daemon connected for ${seat.daemon_key}`); return }
-      const result = await sendDaemonDurable(seat.daemon_key, 'move-agent-project', {
-        fleet_id: agent.id, project: msg.project, requester: spawnRequester(caller),
-      }, launchRpcOptions())
-      if (result?.ok && !result.held) {
-        const others = (agent.labels || []).filter(label => String(label).startsWith(PROJECT_LABEL_PREFIX))
-        if (others.length) await fleetStore.mutateAgentLabels(agent.id, 'remove', others, { actorId: caller.id })
-        await fleetStore.mutateAgentLabels(agent.id, 'add', `${PROJECT_LABEL_PREFIX}${msg.project}`, { actorId: caller.id })
-        await fleetStore.insertEventRecord({
-          type: 'lifecycle', timestamp: new Date().toISOString(), from: agent.id, to: agent.id,
-          text: `Moved to ${msg.project}`, unread: false, metadata: { requested_by: caller.id },
-        }, { notify: false })
-        const told = await publishAgentNotification(agent,
-          `${caller.friendly_name || caller.name || caller.id} moved you to the project ${msg.project}. You now work in ${result.to}. You were in ${result.from}, and anything you left there is still there.`, null, {})
-        if (!told.ok) result.untold = told.error || told.reason
-        broadcastState(agent.id)
+      if (type === 'clear-agent-project-move') {
+        reply({ ok: true, agent: agent.id, cleared: await agentProjectMoves.clear(agent.id) })
+        return
       }
-      reply({ agent: agent.friendly_name || agent.id, ...result })
+      if (agent.human) { error('a person cannot be moved'); return }
+      if (agent.dead) { error('agent is dead; reanimate it instead'); return }
+      const { seat, error: seatError } = await agentRouteOrError(agent)
+      if (!seat) { error(seatError); return }
+      const record = typeof msg.project === 'string' ? await readProject(msg.project) : null
+      if (!record) { error(`there is no project ${msg.project}`); return }
+      await agentProjectMoves.ask(agent.id, { project: record.name, title: record.title || record.name, by: caller.id })
+      reply({ ok: true, agent: agent.id, move: (await fleetStore.getAgent(agent.id))?.metadata?.project_move || null })
     } catch (e) { error(e.message) }
     return
   }
@@ -15013,6 +15065,8 @@ server.listen(PORT, HOST, () => {
   app.locals.selfBaseUrl = localServerBaseUrl()
   const proto = useTls ? 'https' : 'http'
   console.log(`Unified server running on ${proto}://${HOST}:${PORT}`)
+  void Promise.resolve(fleetStore.getAliveAgents()).then(agents => agentProjectMoves.resume(agents))
+    .catch(error => console.error(`[agent-move] waiting moves not resumed after start: ${error?.message || error}`))
   void cloudMachineWake?.resumeFollowing().catch(error => console.error(`[agy-follow-up] not resumed after start: ${error?.message || error}`))
   // Fill old versions even when no build occurs after boot. Each commit runs
   // on the existing search child and gives the queue a turn before the next.
