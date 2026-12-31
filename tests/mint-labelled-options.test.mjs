@@ -6,6 +6,7 @@ import {
   activeMintToken,
   applyMintCandidate,
   focusMintOption,
+  mintActiveOptionKey,
   mintCandidateDisplayLabel,
   mintMachineDisplayNames,
   mintOptionCandidates,
@@ -28,6 +29,20 @@ test('machine, the model\'s options and seat are one labelled row, in that order
     [{ key: 'machine', value: 'mini', typed: false }, { key: 'effort', value: 'low', typed: true }, { key: 'seat', value: 'max', typed: false }])
   assert.deepEqual(Object.keys(mintOptionSpecs({ modelOptions: { effort }, machines: ['mini:testing'], accounts: [] })), ['effort'],
     'one machine and no accounts: nothing to choose there')
+})
+
+test('an option being typed shows what is typed, never its default as if chosen', () => {
+  assert.equal(mintActiveOptionKey('eff', specs), 'effort')
+  assert.equal(mintActiveOptionKey('effort:h', specs), 'effort')
+  assert.equal(mintActiveOptionKey('seat:', specs), 'seat')
+  assert.equal(mintActiveOptionKey('zzz', specs), null)
+  assert.equal(mintActiveOptionKey('', specs), null)
+  const labels = prefix => Object.fromEntries(mintOptionLabels(specs, parseMintInput(`tlda kitty opus ${prefix}`).options, prefix).map(row => [row.key, row]))
+  assert.deepEqual(labels('eff').effort, { key: 'effort', value: '', typed: true }, 'starting the keyword clears the default')
+  assert.deepEqual(labels('effort:').effort, { key: 'effort', value: '', typed: true }, 'an empty value is not the default')
+  assert.deepEqual(labels('effort:h').effort, { key: 'effort', value: 'h', typed: true }, 'a partial value shows as typed')
+  assert.deepEqual(labels('eff').machine, { key: 'machine', value: 'mini', typed: false }, 'other options keep their defaults')
+  assert.deepEqual(mintOptionLabels(specs, { effort: '' })[1], { key: 'effort', value: '', typed: true }, 'a present empty token counts as typed even without an active prefix')
 })
 
 test('typing an option name unfolds its values; after the colon only values are offered', () => {
