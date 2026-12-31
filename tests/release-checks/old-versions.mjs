@@ -11,6 +11,7 @@ import { openPeople } from './people.mjs'
 import { whereWords } from './marks-stay-on-text.mjs'
 import { changer } from './reading-holds-still.mjs'
 import { SCREENS } from './reader.mjs'
+import { wholeOrNoneSteps } from './whole-or-none.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 10_000) => {
@@ -50,10 +51,10 @@ export async function prepare({ copy, appDir, dir }) {
     const [old] = await until(async () => { const all = await versions(name); return all.length && all }, 60_000)
     await changer(copy, name, { ...first })(second)
     if (!await until(async () => (await versions(name))[0] !== old, 60_000)) throw new Error(`the second draft of ${title} never became a version`)
-    return old.slice(0, 7)
+    return [old, (await versions(name))[0]].map(hash => hash.slice(0, 7))
   }
-  const hash = await twoDrafts(PROJECT, 'A paper with a history', { [FILE]: paper('First') }, { [FILE]: paper('Second') })
-  const figuredHash = await twoDrafts(FIGURED, 'A paper with a figure', THEN, NOW)
+  const [hash, newest] = await twoDrafts(PROJECT, 'A paper with a history', { [FILE]: paper('First') }, { [FILE]: paper('Second') })
+  const [figuredHash] = await twoDrafts(FIGURED, 'A paper with a figure', THEN, NOW)
   // Somebody proposes a wording for a sentence on the last page.
   const proposed = await fetch(`${copy.origin}/api/projects/${PROJECT}/passage-options`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
@@ -65,7 +66,7 @@ export async function prepare({ copy, appDir, dir }) {
   await people.helperSays(`The first draft is [the first draft](/?project=${PROJECT}&history=${hash}&page=2), or ${PROJECT}@${hash}.`)
   // As `compare` puts it: a sentence halfway through a section, and one after it.
   await people.helperSays(`**\`${FILE}\`, line 5.** Says why. · [Open in Edits](/?project=${PROJECT}&edits=${slot})\n\n**Option, not in the paper** (**added**)\n\n> Second draft. **It was a dry week.**`)
-  return { project: PROJECT, hash, figuredHash, people, close: () => people.close() }
+  return { project: PROJECT, hash, newest, figuredHash, people, close: () => people.close() }
 }
 
 // Runs in the page: the old pages, the handle and the paper, on screen.
@@ -115,7 +116,7 @@ function comparisonMarks() {
   })
 }
 
-export async function run({ browser, browserOrigin: origin, project, hash, figuredHash, screen, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, project, hash, newest, figuredHash, screen, report, only = '' }) {
   const { context: contextOptions, engine } = SCREENS[screen]
   const touch = engine === 'webkit'
   const { width, height } = contextOptions.viewport
@@ -604,6 +605,10 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
       return problems
     })
   }
+  const canvas = where => where.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+  const enter = async (where, place = '', paper = project) => { await where.goto(`${origin}/?project=${paper}&name=reader${place}`); await canvas(where) }
+  enter.reload = async where => { await where.reload(); await canvas(where) }
+  await wholeOrNoneSteps({ step, origin, page, press, enter, hash, newest, project, other: FIGURED, contextOptions })
   await step('the address of a version that isn’t there says so', async () => {
     await page.goto(`${origin}/?project=${project}&name=reader&history=0000000`)
     return await until(() => page.evaluate(() => /has no version “0000000”/.test(document.body.innerText)), 60_000) ? [] : ['nothing was said']
