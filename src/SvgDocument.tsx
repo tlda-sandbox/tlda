@@ -1884,7 +1884,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
                 // A resumed Preview has a camera too: fitting its saved slide
                 // again discards pans made to reveal the HUD band above it.
                 // Explicit slide/camera links still own their landing.
-                editor.setCamera(session.camera)
+                editorSetup.restoreCamera(session.camera)
               }
               // Every document of the project is a column beside the built one
               // (projectDocumentPlacement). A first visit -- no link naming a
