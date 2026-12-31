@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { b64Vecs } from '@tldraw/tlschema'
-import { classifyGesture, formatNote, getDrawShapeBBox, resolveHighlightMeta } from './format-annotation.mjs'
+import { classifyGesture, formatNote, formatDrawnAnnotation, getDrawShapeBBox, markedWords, resolveHighlightMeta } from './format-annotation.mjs'
 
 test('plain note renders without choice lines', () => {
   const out = formatNote({ color: 'orange', sortLine: 5, text: 'hello' })
@@ -77,4 +77,12 @@ test('a highlight whose words are not in the source line is told as printed, not
   assert.equal(resolveHighlightMeta({ highlightText: 'in Appendix F', sourceLines }).highlightedText, `⟦in Appendix F⟧ as printed, in:\n  ${content}`)
   sourceLines[0].hlStart = 0; sourceLines[0].hlEnd = 5
   assert.match(resolveHighlightMeta({ highlightText: 'as we', sourceLines }).highlightedText, /^⟦as we⟧ show/)
+})
+
+test('a pen line tells the words it is under, and other pen marks that there are none for sure', () => {
+  const sourceLines = [{ anchored: true, file: 'a.tex', line: 3, content: 'The north bed dried out first.', highlighted: true, hlStart: 4, hlEnd: 13, approximate: true }]
+  const words = markedWords(pen(line, 2, { anchoredRects: [{ x: 100, y: 182, w: 250, h: 20 }], highlightText: 'north bed', sourceLines }))
+  assert.equal(formatDrawnAnnotation({ annotationType: 'draw', color: 'red', gesture: 'underline', sortLine: 3, words }), '[pen] red underline L3\n  The ⟦north bed⟧ dried out first.')
+  assert.equal(markedWords(pen(line, 2)), null)
+  assert.match(formatDrawnAnnotation({ annotationType: 'draw', color: 'red', gesture: 'circle', words: null }), /not clearly on particular words/)
 })

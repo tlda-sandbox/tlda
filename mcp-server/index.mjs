@@ -56,6 +56,7 @@ import {
   getLineBBox,
   getTextBBox,
   isHiddenSystemShape,
+  markedWords,
   resolveHighlightMeta,
   shapePlainText,
 } from './format-annotation.mjs';
@@ -622,7 +623,7 @@ async function collectDrawnShapes(projectName) {
       // Handwriting recognition metadata
       const transcription = record.meta?.transcription || null;
       const transcriptionVerified = record.meta?.transcriptionVerified || false;
-      pushShape({ id, shapeType: tool, color, gesture, page: pos.page, position: pos.description,
+      pushShape({ id, shapeType: tool, color, gesture, words: markedWords(record), page: pos.page, position: pos.description,
         bbox, crop: formatCropBounds(bbox), lines: nearbyLines, rendered, createdAt, highlightText, highlightedText, highlightLines,
         sourceLine, sourceFile, addressed, sourceDetached,
         voiceComments: record.meta?.voiceComments,
@@ -2719,7 +2720,7 @@ const handleToolWithOutput = withToolOutput(async (request) => {
             label: s.label || null,
             text: s.text || null,
             geo: s.geo || null,
-            gesture: s.gesture || null,
+            gesture: s.gesture || null, words: s.words || null,
             rendered: s.rendered || null,
             transcription: s.transcription || null,
             transcriptionVerified: s.transcriptionVerified === true,

@@ -230,6 +230,15 @@ function formatEndpoint(page, lines, bound, point) {
 }
 
 /**
+ * The words a pen line is under or through, shown in their source line as a
+ * highlight's are, when the app has tied it to some. Null for other pen marks.
+ */
+export function markedWords(shape) {
+  if (shape?.type !== 'draw' || !Array.isArray(shape.meta?.anchoredRects) || shape.meta.sourceDetached === true) return null
+  return resolveHighlightMeta(shape.meta).highlightedText
+}
+
+/**
  * Shared plain-text readout for non-highlight, non-note drawn shapes
  * (pen/draw, arrow, geo, text, line, frame). Used by both annotations() pull
  * and tlda-feedback push so the two surfaces carry the same geometry/labels.
@@ -243,6 +252,8 @@ export function formatDrawnAnnotation(a) {
   if (kind === 'draw' || kind === 'pen') {
     const gestureTag = a.gesture ? ` ${a.gesture}` : ''
     let out = `[pen] ${a.color || 'black'}${gestureTag}${lineRef ? ' ' + lineRef : ''}${fileRef}`
+    if (a.words) out += `\n  ${a.words.includes('⟦') ? a.words : `⟦${a.words}⟧`}`
+    else if (!a.transcription) out += '\n  not clearly on particular words'
     if (a.transcription) out += `\n  transcription: "${a.transcription}"`
     if (a.rendered) out += `\n  rendered: "${a.rendered}"`
     if (a.lines?.length > 0) out += `\n  near: "${a.lines[0].content?.substring(0, 60)}"`
