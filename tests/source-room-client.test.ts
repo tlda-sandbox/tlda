@@ -63,3 +63,40 @@ test('words typed while the connection is down reach the room when it is back, e
   await until(() => room.flushes === 1)
   assert.equal(room.doc.getText('source').toString(), 'one two three')
 })
+
+const { restoreUndelivered, undeliveredEdits } = await import('../src/shapes/source-room-client')
+
+/** A room with `text`, and an editor in it that then typed offline. */
+function typedOffline(text: string) {
+  const room = new Y.Doc()
+  room.getText('source').insert(0, text)
+  const mine = new Y.Doc()
+  Y.applyUpdate(mine, Y.encodeStateAsUpdate(room))
+  const server = Y.snapshot(mine)
+  assert.equal(undeliveredEdits(mine, server), null)
+  mine.getText('source').insert(7, ' mine')
+  return { room, kept: undeliveredEdits(mine, server)! }
+}
+const read = (doc: Y.Doc) => doc.getText('source').toString()
+
+test('words typed offline before the page closed come back in their place after an agent changed the file', () => {
+  const { room, kept } = typedOffline('one two\nthree')
+  room.getText('source').insert(0, 'agent ')
+  assert.equal(restoreUndelivered(room, kept), true)
+  assert.equal(read(room), 'agent one two mine\nthree')
+})
+
+test('kept words that reached the room after all are not put in twice', () => {
+  const { room, kept } = typedOffline('one two\nthree')
+  assert.equal(restoreUndelivered(room, kept), true)
+  assert.equal(restoreUndelivered(room, kept), false)
+  assert.equal(read(room), 'one two mine\nthree')
+})
+
+test('a room that no longer has the text they were typed in is left alone', () => {
+  const { kept } = typedOffline('one two\nthree')
+  const other = new Y.Doc()
+  other.getText('source').insert(0, 'one two\nthree')
+  assert.equal(restoreUndelivered(other, kept), false)
+  assert.equal(read(other), 'one two\nthree')
+})
