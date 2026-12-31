@@ -137,7 +137,8 @@ cannot be combined with `claudeCloud`, `openaiCloud`, `paperAssistant` or
   other mail or tasks are addressed to.
 - A chat never reads agents' recorded activity (their commands and results) or
   students' work: Classroom hand-ins and drafts, finished views of them, and files
-  on messages that name them. Projects that are not listed are refused, and if the
+  on messages that name them. Nor does it read the marks on a document that a course's
+  assignments use, since students can write there. Projects that are not listed are refused, and if the
   server cannot tell, so is everything. This holds for every `chatLogin` binding and has
   no setting. Messages stay readable, including anything somebody quoted in one,
   and a file is recognised only if its message names the work: a picture of it

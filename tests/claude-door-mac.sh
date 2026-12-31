@@ -71,7 +71,8 @@ check '' 'and the signature holds' codesign --verify --strict $R/app/bin/cloudfl
 # --- what the parts talk to: tlda and its front door here, and a tailnet.
 listener="const n=require('net'),f=require('fs');n.createServer(s=>{f.appendFileSync(process.argv[2],process.argv[1]+' ');s.on('error',()=>{});setTimeout(()=>s.end('HTTP/1.0 200 OK\r\n\r\n'),300)}).listen(+process.argv[1],'::')"
 for port in $TLDA $FRONT 8080; do $N -e "$listener" $port "$T/accepted" & done
-sudo python3 tests/claude-door-tailnet.py "$T/tailnet" > "$T/tun" & sleep 2
+sudo python3 tests/claude-door-tailnet.py "$T/tailnet" > "$T/tun" &
+for _ in $(seq 40); do [ -s "$T/tun" ] && break; sleep 0.5; done
 check 'utun*' 'control: there is a tailnet interface' cat "$T/tun"
 check "*interface: $(cat "$T/tun")*" 'control: and the server is behind it' route -n get $SERVER
 

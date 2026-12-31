@@ -46,7 +46,7 @@ function invalid(message) { const error = new Error(message); error.code = -3260
 export function createHostedDocuments({ serverUrl, configDir, environment,
   projectRoot = fileURLToPath(new URL('../../', import.meta.url)), uploadsDir,
   serverFetch = (url, options = {}) => tldaFetch(url, { ...options, server: serverUrl }),
-  studentProject, sendChat, upload = (bytes, name) => uploadBufferToServer(bytes, name, serverUrl),
+  studentProject, courseProject, sendChat, upload = (bytes, name) => uploadBufferToServer(bytes, name, serverUrl),
 } = {}) {
   async function readCurrentPaper(binding, name, args, active) {
     const keys = paperToolKeys.get(name)
@@ -123,6 +123,9 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
     }
     if (!args.project) invalid('project is required')
     await admit(binding, args.project, active)
+    // Students write on the shared layer of a course's documents.
+    if (isOutsideChat(binding) && (name === 'annotations' || (args.annotations !== undefined && args.annotations !== false))
+      && (typeof courseProject !== 'function' || courseProject(args.project))) invalid(`A chat cannot read the marks on ${args.project}: a course uses it, and students write there`)
     if (name === 'annotations') {
       const offset = args.offset ?? 0, limit = args.limit ?? 50
       if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) invalid('Invalid annotation page')

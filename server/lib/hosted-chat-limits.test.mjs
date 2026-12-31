@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { ClassroomStore } from './classroom-store.mjs'
 import { attachmentWithheld, studentProjects, withheldFromOutsideChat } from './hosted-chat-limits.mjs'
 import { createHostedDocuments } from './hosted-documents.mjs'
 import { createHostedFleetReader } from './hosted-fleet-reader.mjs'
@@ -15,7 +16,7 @@ test('a hand-in is known by its record or its prefix, however it is written', ()
 })
 
 test('no document tool gives a chat a student\'s work, or a project it cannot place', async () => {
-  const listed = ['book', HAND_IN, OLD], shapes = [
+  const listed = ['book', 'course-book', HAND_IN, OLD], shapes = [
     { typeName: 'shape', type: 'text', id: 'shape:a', props: { text: 'mine' } },
     { typeName: 'shape', type: 'text', id: 'shape:b', props: { text: 'theirs' }, meta: { onEmbedded: { project: HAND_IN } } },
     { typeName: 'shape', type: 'text', id: 'shape:c', props: { text: 'theirs' }, meta: { sourceAnchor: { project: OLD } } },
@@ -23,8 +24,8 @@ test('no document tool gives a chat a student\'s work, or a project it cannot pl
   const asked = []
   const serverFetch = async url => { asked.push(url); return url === '/api/projects' ? { projects: listed.map(name => ({ name })) } : url.endsWith('/shapes') ? shapes : { files: [], pageInfo: [] } }
   const make = extra => createHostedDocuments({ serverUrl: 'https://app.example', configDir: '/nowhere', environment: 'unit', uploadsDir: '/nowhere', serverFetch, sendChat: async () => {}, ...extra })
-  const documents = make({ studentProject })
-  assert.deepEqual((await documents.tool(chat, 'documents', {}, active)).projects.map(row => row.project), ['book'])
+  const documents = make({ studentProject, courseProject: name => name === 'course-book' })
+  assert.deepEqual((await documents.tool(chat, 'documents', {}, active)).projects.map(row => row.project), ['book', 'course-book'])
   assert.deepEqual((await documents.tool(other, 'documents', {}, active)).projects.map(row => row.project), listed)
   assert.equal((await documents.tool(chat, 'documents', { query: 'submission' }, active)).total, 0)
   for (const project of [HAND_IN, OLD, HAND_IN.toUpperCase(), 'not-listed']) {
@@ -36,6 +37,9 @@ test('no document tool gives a chat a student\'s work, or a project it cannot pl
   }
   assert.deepEqual((await documents.tool(chat, 'annotations', { project: 'book' }, active)).annotations.map(row => row.text), ['mine'])
   assert.equal((await documents.tool(other, 'annotations', { project: 'book' }, active)).annotations.length, 3)
+  for (const [name, args] of [['annotations', {}], ['view', { annotations: true }], ['view', { annotations: ['pen'] }]]) await assert.rejects(documents.tool(chat, name, { project: 'course-book', ...args }, active), /students write there/)
+  await assert.rejects(make({ studentProject }).tool(chat, 'annotations', { project: 'book' }, active), /students write there/)
+  assert.equal((await documents.tool(other, 'annotations', { project: 'course-book' }, active)).annotations.length, 3)
   for (const broken of [make({}), make({ studentProject: () => { throw new Error('store closed') } })]) {
     await assert.rejects(broken.tool(chat, 'documents', {}, active))
     await assert.rejects(broken.tool(chat, 'ref', { project: 'book', file: 'a.qmd' }, active))
@@ -72,4 +76,14 @@ test('files are withheld when their message names a student\'s work anywhere', (
   assert.equal(attachmentWithheld({ type: 'activity', metadata: {} }, studentProject), true)
   assert.equal(attachmentWithheld(file('/api/file?path=/uploads/plan.pdf'), studentProject), false)
   assert.equal(withheldFromOutsideChat(file(`/docs/${HAND_IN}/x`), studentProject), false, 'the message itself stays readable')
+})
+
+test('the real Classroom store knows a course\'s documents, whichever way an assignment uses them', t => {
+  const store = new ClassroomStore(':memory:')
+  t.after(() => store.db.close())
+  store.db.prepare('PRAGMA foreign_keys = OFF').run()
+  for (const key of ['solutionsDocKey', 'templateDocKey', 'sourceDocKey', 'handoutDocKey']) store.upsertAssignment({ id: key, courseId: 'c', title: 't', dueAt: '2026-01-01T00:00:00Z', [key]: `by-${key}` })
+  for (const key of ['solutionsDocKey', 'templateDocKey', 'sourceDocKey', 'handoutDocKey']) assert.equal(store.isCourseDoc(`by-${key}`), true, key)
+  assert.equal(store.isCourseDoc('my-paper'), false)
+  assert.equal(studentProjects(store)('my-paper'), false)
 })

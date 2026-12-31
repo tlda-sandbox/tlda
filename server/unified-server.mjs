@@ -4774,7 +4774,7 @@ const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serve
   queueCli: cloudCliQueue,
   attachmentFiles: { uploadsDir: RESOLVED_UPLOAD_DIR, serverOrigins: [getServerUrl(), getFleetServerUrl()] },
   documents: createHostedDocuments({ serverUrl: getServerUrl(), configDir: CONFIG_DIR,
-    environment: getActiveEnvName(), uploadsDir: RESOLVED_UPLOAD_DIR, studentProject,
+    environment: getActiveEnvName(), uploadsDir: RESOLVED_UPLOAD_DIR, studentProject, courseProject: name => classroomStore.isCourseDoc(name),
     sendChat: payload => dispatchInternalChat(payload, { hostedDocumentCompletionOwner: payload.from }) }),
 }) : null
 // An owner label's subscriptions outlive a restart but the in-memory binding
