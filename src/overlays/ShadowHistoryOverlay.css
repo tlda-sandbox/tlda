@@ -201,7 +201,7 @@
 /* Label area — fixed width prevents layout shift */
 .shadow-scrubber-label {
   flex: none;
-  width: 112px;
+  width: 170px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -224,6 +224,7 @@ button.shadow-scrubber-label:not(:disabled) {
   color: inherit;
   user-select: text;
 }
+.shadow-scrubber-label .shadow-time + .shadow-tag { margin-left: 6px; }
 .shadow-scrubber-label .shadow-tag {
   color: rgba(226, 232, 240, 0.9);
 }
@@ -433,10 +434,7 @@ button.shadow-scrubber-label:not(:disabled) {
     gap: 5px 6px;
     padding: 5px 8px;
   }
-  .shadow-scrubber-label {
-    width: auto;
-    max-width: 112px;
-  }
+  .shadow-scrubber-label { width: 112px; }
 }
 /* On phone-mode the bottom-right Fleet basestar sits at bottom: 128px with a
    44px touch target (128px..172px), so lift the full-width scrubber above it. */
