@@ -2,10 +2,10 @@
 //
 // The row used to give way to a bar of moving waves, and the button beside it
 // jumped (Dec 31). So every frame is read, from before the press until after
-// the stop: where each part of the chat is, and in Conversational how it is
-// painted. In Compact your words appear as you say them and the box's ring
-// takes a color, so there only places and sizes are held to.
-import { createDocument, saveSettings } from './app-copy.mjs'
+// the stop: where each part of the chat is, and in Roomy how it is painted. In
+// Compact your words appear as you say them and the box's ring takes a color,
+// so there only places and sizes are held to.
+import { createDocument, drawChats } from './app-copy.mjs'
 import { openPeople, READER } from './people.mjs'
 import { SCREENS } from './reader.mjs'
 import { addMicrophone, addSpeechService, VOCABULARY } from './speech.mjs'
@@ -74,14 +74,16 @@ function watchChat({ panel, mic, paint }) {
 export async function run({ browser, origin: server, browserOrigin: origin, project, screen, people, report, only = '' }) {
   const { context: contextOptions, engine } = SCREENS[screen], touch = engine === 'webkit'
   const places = [
-    ['the front page', '/?name=reader', false], ['the front page, in Conversational', '/?name=reader', true],
-    ['a paper', `/?project=${project}&name=reader&fleetLayout=2x2`, false], ['the inbox in a paper', `/?project=${project}&name=reader&fleetLayout=2x2`, false],
+    ...[false, true].flatMap(roomy => [
+      ['the front page', '/?name=reader', roomy], ['a paper', `/?project=${project}&name=reader&fleetLayout=2x2`, roomy],
+      ['the inbox in a paper', `/?project=${project}&name=reader&fleetLayout=2x2`, roomy],
+    ]),
   ]
-  for (const [place, address, conversational] of places) {
-    const name = `the microphone in ${place}`
+  for (const [place, address, roomy] of places) {
+    const name = `the microphone in ${place}, ${roomy ? 'Roomy' : 'Compact'}`
     if (!name.includes(only)) continue
     const outcome = { name, places: [] }
-    await saveSettings(server, READER.id, { 'conversational-tlda-trial': conversational })
+    await drawChats(server, READER.id, roomy ? 'roomy' : 'compact')
     const context = await browser.newContext(contextOptions)
     await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
     await addMicrophone(context)
@@ -117,11 +119,11 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
       const problems = []
       // In Compact the words go into the box as you speak, and the first of them
       // would bring up what any typing does (the scissors), so it starts with one.
-      for (const [when, draft] of [conversational ? ['the first press, with nothing written', ''] : ['the first press, with a word written', 'So'], ['the second press, with three lines written', 'The north bed is dry.\nThe south bed is not.\nOn']]) {
+      for (const [when, draft] of [roomy ? ['the first press, with nothing written', ''] : ['the first press, with a word written', 'So'], ['the second press, with three lines written', 'The north bed is dry.\nThe south bed is not.\nOn']]) {
         await field.fill(draft); await sleep(1500)
         const micLooks = () => mic.evaluate(item => { const style = getComputedStyle(item); return `${style.color} on ${style.backgroundColor}` })
         const before = await micLooks()
-        await page.evaluate(watchChat, { panel, mic: MIC, paint: conversational })
+        await page.evaluate(watchChat, { panel, mic: MIC, paint: roomy })
         await press(mic)
         await sleep(700)
         await speech.say([VOCABULARY[3], VOCABULARY[7]])
@@ -137,7 +139,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
       }
       outcome.places.push({ where: 'outside the microphone', problems, ok: !problems.length })
       // The words are held back until you stop, so every way of stopping has to bring them.
-      if (conversational) {
+      if (roomy) {
         const lost = [], word = i => VOCABULARY[i]
         await field.fill('North  south'); await field.evaluate(box => { box.focus(); box.setSelectionRange(6, 6) })
         await press(mic); await sleep(700); await speech.say([word(1), word(2)]); await press(mic)
@@ -162,5 +164,5 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
     report.step(outcome)
     await context.close()
   }
-  await saveSettings(server, READER.id, { 'conversational-tlda-trial': false })
+  await drawChats(server, READER.id, null)
 }

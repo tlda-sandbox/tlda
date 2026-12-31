@@ -220,6 +220,8 @@ type StandaloneChatProps = {
   surface?: ChatSurface
   homeMessage?: string
   initialMaximized?: boolean
+  /** The page already gives this chat the whole screen. */
+  fillsScreen?: boolean
   maximize?: PanelMaximizeControl
   senderDragCanvas?: FleetChatDragCanvas
   /** What this page does differently with a link in the chat. */
@@ -268,9 +270,10 @@ function describeTarget(target: EventTarget | null): string | undefined {
   return (label || `${target.tagName.toLowerCase()}${typeof target.className === 'string' && target.className ? '.' + target.className.trim().split(/\s+/)[0] : ''}`).slice(0, 60)
 }
 
-export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized' | 'browseSidebarOpen' | 'onToggleBrowseSidebar' | 'onJumpToProjects' | 'onExitTrial' | 'onSelectConversationalAgent'>) {
+export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized' | 'fillsScreen' | 'browseSidebarOpen' | 'onToggleBrowseSidebar' | 'onJumpToProjects' | 'onExitTrial' | 'onSelectConversationalAgent'>) {
   const initialMaximize = Boolean(props.initialMaximized ?? (props.homeMessage && isPhoneScreen()))
-  const [maximized, setMaximized] = useState(initialMaximize)
+  const [wantsMaximized, setMaximized] = useState(initialMaximize)
+  const maximized = wantsMaximized && !props.fillsScreen
   const autoMaximizedForRef = useRef<string | undefined>(initialMaximize ? props.homeMessage : undefined)
   useEffect(() => {
     if (!props.homeMessage || autoMaximizedForRef.current === props.homeMessage) return
@@ -370,6 +373,7 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
       onFilterCommit={props.onFilterCommit}
       homeMessage={props.homeMessage}
       panelKey={panelKey}
+      fillsScreen={props.fillsScreen}
       links={indexChatLinks}
       maximize={{ maximized, toggle: () => setMaximized(value => !value) }}
       browseSidebarOpen={props.browseSidebarOpen}
@@ -391,6 +395,7 @@ export function StandaloneChatPanel({
   panelKey = 'index',
   surface = 'index',
   homeMessage,
+  fillsScreen,
   maximize,
   senderDragCanvas,
   links,
@@ -444,7 +449,8 @@ export function StandaloneChatPanel({
     return () => observer.disconnect()
   }, [editor, shapeId])
 
-  // Maximize and Restore change the element's size in the same commit. The
+  // Maximize and Restore, and a page that gives the chat its whole screen or
+  // takes it back, change the element's size in the same commit. The
   // observer above would report it only after layout, and for that one pass
   // the chat would draw at its old size without the maximized header, a
   // height it never really has. The log clamps its position to that height's
@@ -455,7 +461,7 @@ export function StandaloneChatPanel({
     const element = containerRef.current
     if (!element) return
     editor.updateShape({ id: shapeId, props: { w: element.clientWidth, h: element.clientHeight } })
-  }, [editor, shapeId, maximized])
+  }, [editor, shapeId, maximized, fillsScreen])
 
   // Picking an agent on the index sets the chat's filter — the same value the
   // filter pane writes, through the same path, so choosing an agent and editing

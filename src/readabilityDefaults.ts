@@ -16,6 +16,18 @@ export function focusSilencesTickers(focus: FocusSalience): boolean {
   return focus !== 'everything'
 }
 
+/** How every chat on a device is drawn. It changes nothing you can do in one. */
+export type ChatLook = 'compact' | 'roomy'
+
+export const CHAT_LOOK_OPTIONS: ReadonlyArray<{ value: ChatLook; label: string }> = [
+  { value: 'compact', label: 'Compact' },
+  { value: 'roomy', label: 'Roomy' },
+]
+
+export function isChatLook(value: unknown): value is ChatLook {
+  return value === 'compact' || value === 'roomy'
+}
+
 export type ReadabilityProfile = {
   fontSize: number
   activityTextScale: number
@@ -37,6 +49,8 @@ export type ReadabilityProfile = {
   linkPreview: 'click' | 'hover'
   /** Whether opening a column beside the paper zooms out until the words of both show. */
   fitBeside: boolean
+  /** Unset until chosen, when a phone draws Roomy and everything else Compact. */
+  chatLook?: ChatLook
 }
 
 export type ReadabilityProfiles = Record<string, Partial<ReadabilityProfile>>

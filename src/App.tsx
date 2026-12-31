@@ -86,7 +86,7 @@ import {
   subscribeConversationalTrial,
   type ChatPresentation,
 } from './fleet/conversationalMode'
-import { getReadabilityProfile } from './readabilityProfile'
+import { getChatLook, getReadabilityProfile } from './readabilityProfile'
 import { fleetChatTargetForMode, type FleetChatDefaultMode } from './shapes/fleet-agent-filter-choices'
 import { resolveInitialChatAgent } from './initialChatAgent'
 import { chatDraftTargets } from './stores/composerDraftStore'
@@ -1311,9 +1311,11 @@ function DocumentPicker({
     },
     () => isConversationalTrialEnabled({ prefEnabled: getPref('conversational-tlda-trial') }),
   )
+  const roomy = useSyncExternalStore(subscribePref, getChatLook) === 'roomy'
+  const mayFillScreen = roomy || conversationalTrial
   const [convViewportHeight, setConvViewportHeight] = useState<number | null>(null)
   useEffect(() => {
-    if (!conversationalTrial) { setConvViewportHeight(null); return }
+    if (!mayFillScreen) { setConvViewportHeight(null); return }
     const vv = window.visualViewport
     const update = () => {
       const h = Math.round(vv?.height || window.innerHeight)
@@ -1326,7 +1328,7 @@ function DocumentPicker({
       window.removeEventListener('resize', update)
       vv?.removeEventListener('resize', update)
     }
-  }, [conversationalTrial])
+  }, [mayFillScreen])
   // Whether the page itself is zoomed: see src/index-viewport-scale.ts.
   useEffect(() => watchViewportScale(window.visualViewport, (msg, reading) => log.metric('index-viewport', msg, reading)), [])
   useEffect(() => pickerRootRef.current ? guardDoubleTapZoom(pickerRootRef.current) : undefined, [])
@@ -2134,7 +2136,7 @@ function DocumentPicker({
           onSelectAgent={(row) => {
             setSelectedAgentId(row.id || row.exactName)
             setChromeChatOverride(null)
-            if (conversationalTrial) scrollBackToChat()
+            if (mayFillScreen) scrollBackToChat()
           }}
         />
         <div className="project-index-history">
@@ -2197,7 +2199,7 @@ function DocumentPicker({
           onSelectAgent={row => {
             setSelectedAgentId(row.id || row.exactName)
             setChromeChatOverride(null)
-            if (conversationalTrial) scrollBackToChat()
+            if (mayFillScreen) scrollBackToChat()
           }} />
       </div>
     )
@@ -2352,6 +2354,8 @@ function DocumentPicker({
     }),
   )
   const conversationalActive = conversationalTrial && currentConvPresentation === 'conversational'
+  // Roomy gives the chat the whole first screen, with the projects below it.
+  const chatFillsScreen = roomy || conversationalActive
   const switchIndexChatPresentation = (next: ChatPresentation) => {
     applyConversationalModeSetting(next === 'conversational', {
       agentId: activeConvAgentId,
@@ -2360,7 +2364,7 @@ function DocumentPicker({
     })
   }
 
-  const pickerStyle: CSSProperties = conversationalActive && convViewportHeight
+  const pickerStyle: CSSProperties = chatFillsScreen && convViewportHeight
     ? { fontSize, ['--conv-vv-height' as string]: `${convViewportHeight}px` }
     : { fontSize }
 
@@ -2475,7 +2479,7 @@ function DocumentPicker({
   return (
     <div
       ref={pickerRootRef}
-      className={`PickerScreen${isDark ? ' tl-theme__dark' : ''}${conversationalActive ? ' PickerScreen--conversational' : ''}`}
+      className={`PickerScreen${isDark ? ' tl-theme__dark' : ''}${chatFillsScreen ? ' PickerScreen--conversational' : ''}`}
       style={pickerStyle}
     >
       {/* The paper's own panel and button, with Settings and no document. */}
@@ -2507,69 +2511,39 @@ function DocumentPicker({
         </>}
       />} />
       <PhoneOverlay opens="Settings" />
-      {conversationalActive ? (
-        <>
-          <section
-            className="conv-index-stage"
-            data-conv-layout="single"
-            aria-label="Index conversation"
-          >
-            {initialMessageLink?.status === 'error' && (
-              <div className="project-index-books-error" role="alert">
-                <span className="picker-error-hint">Could not open message {initialMessageLink.ref}: {initialMessageLink.error}</span>
-              </div>
-            )}
-            <div className="conv-index-chat-slot">
-              <IndexChatPanel
-                filter={chromeChatFilter}
-                trafficMode="normal"
-                homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}
-                onExitTrial={exitConversationalTrial}
-                onSelectConversationalAgent={handleSelectConversationalAgent}
-                onFilterCommit={filter => setChromeChatOverride(current => (
-                  JSON.stringify(filter) === JSON.stringify(chromeChatFilter)
-                    ? current
-                    : { agentName: selectedAgentName, filter }
-                ))}
-              />
-            </div>
-          </section>
-          <section id="index-projects-below" ref={belowFoldRef} className="conv-index-below-fold" aria-label="Projects">
-            {indexProjectsContent}
-          </section>
-        </>
-      ) : (
-        <>
-          {/* The real chat, in an index editor. It brings its own header, filter
-              pane, composer and voice control — the hand-rolled versions that used
-              to be here are gone with it. See src/fleet/StandaloneChatPanel.tsx. */}
-          {initialMessageLink?.status === 'error' && (
-            <div className="project-index-books-error" role="alert">
-              <span className="picker-error-hint">Could not open message {initialMessageLink.ref}: {initialMessageLink.error}</span>
-            </div>
-          )}
-          <IndexChatPanel
-            filter={chromeChatFilter}
-            trafficMode={messageLinkActive && !selectedAgentFilter ? 'normal' : defaultIndexTrafficMode}
-            homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}
-            onSelectConversationalAgent={handleSelectConversationalAgent}
-            // A filter the panel hands back that is the one we just handed IT is our
-            // own write coming home, not something the user edited — the panel writes
-            // `filter` into its shape on every change, and the shape's update calls
-            // this. Recording it as an override is how the initial filter got
-            // shadowed: at mount the filter is [] because the agent has not resolved
-            // yet, the echo recorded an override of [], and `agentName` matched, so
-            // the override branch won from then on and the resolved filter was never
-            // read. Measured on the deployed index: "No filter set", forever.
-            onFilterCommit={filter => setChromeChatOverride(current => (
-              JSON.stringify(filter) === JSON.stringify(chromeChatFilter)
-                ? current
-                : { agentName: selectedAgentName, filter }
-            ))}
-          />
-          {indexProjectsContent}
-        </>
+      {initialMessageLink?.status === 'error' && (
+        <div className="project-index-books-error" role="alert">
+          <span className="picker-error-hint">Could not open message {initialMessageLink.ref}: {initialMessageLink.error}</span>
+        </div>
       )}
+      {/* The real chat, in an index editor. It brings its own header, filter
+          pane, composer and voice control — the hand-rolled versions that used
+          to be here are gone with it. See src/fleet/StandaloneChatPanel.tsx.
+          One chat however the page is laid out, so changing that keeps its place. */}
+      <IndexChatPanel
+        filter={chromeChatFilter}
+        trafficMode={conversationalActive || (messageLinkActive && !selectedAgentFilter) ? 'normal' : defaultIndexTrafficMode}
+        homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}
+        fillsScreen={chatFillsScreen}
+        onExitTrial={exitConversationalTrial}
+        onSelectConversationalAgent={handleSelectConversationalAgent}
+        // A filter the panel hands back that is the one we just handed IT is our
+        // own write coming home, not something the user edited — the panel writes
+        // `filter` into its shape on every change, and the shape's update calls
+        // this. Recording it as an override is how the initial filter got
+        // shadowed: at mount the filter is [] because the agent has not resolved
+        // yet, the echo recorded an override of [], and `agentName` matched, so
+        // the override branch won from then on and the resolved filter was never
+        // read. Measured on the deployed index: "No filter set", forever.
+        onFilterCommit={filter => setChromeChatOverride(current => (
+          JSON.stringify(filter) === JSON.stringify(chromeChatFilter)
+            ? current
+            : { agentName: selectedAgentName, filter }
+        ))}
+      />
+      {chatFillsScreen
+        ? <section ref={belowFoldRef} className="conv-index-below-fold" aria-label="Projects">{indexProjectsContent}</section>
+        : indexProjectsContent}
       <FleetAgentHoverHost />
     </div>
   )

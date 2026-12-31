@@ -3,8 +3,8 @@
 // The steps come from what went wrong: clicking into another chat and having
 // words go nowhere (Nov 13), losing words while touching nothing (Dec 2), and
 // a message sent without its last sentence (Dec 25).
-import { createDocument } from './app-copy.mjs'
-import { HELPER, openPeople, OTHER_HELPER } from './people.mjs'
+import { createDocument, drawChats } from './app-copy.mjs'
+import { HELPER, openPeople, OTHER_HELPER, READER } from './people.mjs'
 import { SCREENS } from './reader.mjs'
 import { VOCABULARY, addMicrophone, addSpeechService } from './speech.mjs'
 
@@ -31,7 +31,7 @@ export async function prepare({ copy, appDir, dir }) {
 const spoken = text => (text.toLowerCase().match(/[a-z]+/g) ?? []).filter(word => VOCABULARY.includes(word))
 const list = words => words.length ? `“${words.join(' ')}”` : 'nothing'
 
-export async function run({ browser, browserOrigin: origin, project, screen, report, only = '', place = 'a document' }) {
+export async function run({ browser, origin: server, browserOrigin: origin, project, screen, report, only = '', place = 'a document' }) {
   const front = place === 'the front page' // which has one chat, on no canvas
   const { context: contextOptions, engine } = SCREENS[screen]
   const touch = engine === 'webkit'
@@ -43,6 +43,8 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
   page.setDefaultTimeout(15_000)
   page.on('pageerror', error => pageErrors.push(String(error?.message || error).slice(0, 300)))
   const speech = await addSpeechService(page)
+  // Words appear as you say them in Compact; a phone starts on Roomy.
+  await drawChats(server, READER.id, 'compact')
   const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
   await page.goto(front ? `${origin}/?name=reader` : `${origin}/?project=${project}&name=reader${screen === 'iphone' ? '' : '&fleetLayout=3-col'}`)
   await page.waitForFunction(front => !!window.__tldraw_editor__ !== front && document.querySelector('.fleet-chat-shape textarea'), front, { timeout: 60_000 })
@@ -217,4 +219,5 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
 
   report.page([{ pageErrors, notes: [] }])
   await context.close()
+  await drawChats(server, READER.id, null)
 }

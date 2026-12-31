@@ -2,18 +2,23 @@ import type { CSSProperties } from 'react'
 import { getPref, setPref } from './preferences'
 import { getDeviceId } from './fleet/fleet-data.mjs'
 import {
+  CHAT_LOOK_OPTIONS,
   DEFAULT_READABILITY_PROFILE,
   DEFAULT_READABILITY_PROFILES,
   FOCUS_SALIENCE_OPTIONS,
   GLOBAL_READABILITY_PROFILE_KEY,
   focusSilencesTickers,
+  isChatLook,
   isFocusSalience,
+  type ChatLook,
   type FocusSalience,
   type ReadabilityProfile,
   type ReadabilityProfiles,
 } from './readabilityDefaults'
+import { isPhoneScreen } from './phoneViewport'
 
 export {
+  CHAT_LOOK_OPTIONS,
   DEFAULT_READABILITY_PROFILE,
   DEFAULT_READABILITY_PROFILES,
   FOCUS_SALIENCE_OPTIONS,
@@ -78,6 +83,7 @@ export function cleanReadabilityProfile(
     nudgeStrength: clamp(Number.isFinite(Number(p.nudgeStrength)) ? Number(p.nudgeStrength) : base.nudgeStrength, 0, 4),
     linkPreview: p.linkPreview === 'hover' || p.linkPreview === 'click' ? p.linkPreview : base.linkPreview,
     fitBeside: typeof p.fitBeside === 'boolean' ? p.fitBeside : base.fitBeside,
+    ...(isChatLook(p.chatLook) ? { chatLook: p.chatLook } : {}),
   }
 }
 
@@ -176,6 +182,11 @@ export function getReadabilityProfile(deviceId: string = currentDeviceId()): Rea
   return resolveReadabilityProfile(getReadabilityProfiles(), deviceId)
 }
 
+/** The look of every chat on this device: the one chosen here, or else what its screen starts on. */
+export function getChatLook(deviceId?: string): ChatLook {
+  return getReadabilityProfile(deviceId).chatLook ?? (isPhoneScreen() ? 'roomy' : 'compact')
+}
+
 export function setGlobalReadabilitySetting<K extends keyof ReadabilityProfile>(
   key: K,
   value: ReadabilityProfile[K],
@@ -196,14 +207,16 @@ export function resetDeviceReadabilityOverrides(deviceId: string): void {
   setPref('readability-profiles', removeDeviceReadabilityOverrides(getReadabilityProfiles(), deviceId))
 }
 
-export function readabilityStyleVars(deviceId?: string): CSSProperties {
+/** `textStep` is how many px larger than Font size this surface is drawn. */
+export function readabilityStyleVars(deviceId?: string, textStep = 0): CSSProperties {
   const p = getReadabilityProfile(deviceId)
+  const fontSize = p.fontSize + textStep
   const foreground = String(p.contentOpacity)
   const background = String(p.backgroundOpacity)
   return {
-    '--fleet-base-font': `${p.fontSize}px`,
-    '--fleet-composer-scale': String(Math.min(1, p.fontSize / 16)),
-    '--fleet-activity-font': `${p.fontSize * p.activityTextScale}px`,
+    '--fleet-base-font': `${fontSize}px`,
+    '--fleet-composer-scale': String(Math.min(1, fontSize / 16)),
+    '--fleet-activity-font': `${fontSize * p.activityTextScale}px`,
     '--fleet-line-height': String(p.lineHeight),
     '--fleet-touch-target': `${p.touchTarget}px`,
     '--fleet-chrome-alpha': String(p.chromeOpacity),
