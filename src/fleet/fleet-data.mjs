@@ -240,14 +240,17 @@ export function loadNextAgentsPage() {
 // Agents a panel shows that this tab does not hold: the inbox's thread
 // partners and the participants of loaded chat rows. Looked up through the same
 // route as filter IDs, batched, so their names resolve.
+/** The agents with these ids, at most 100 a call, retired ones included. */
+export async function lookUpFleetAgents(ids) {
+  const r = await fetch(`${FLEET}/api/agents/lookup?ids=${encodeURIComponent(ids.join(','))}`)
+  if (!r.ok) throw new Error(`agents-lookup http-${r.status}`)
+  const body = await r.json()
+  return Array.isArray(body?.agents) ? body.agents : []
+}
+
 export const ensureFleetAgentsHeld = createHeldAgentLookup({
   isHeld: id => _agentsById.has(id),
-  fetchAgents: async ids => {
-    const r = await fetch(`${FLEET}/api/agents/lookup?ids=${encodeURIComponent(ids.join(','))}`)
-    if (!r.ok) throw new Error(`agents-lookup http-${r.status}`)
-    const body = await r.json()
-    return Array.isArray(body?.agents) ? body.agents : []
-  },
+  fetchAgents: lookUpFleetAgents,
   apply: agents => applyAgentDelta(agents, []),
 })
 

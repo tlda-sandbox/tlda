@@ -1595,11 +1595,16 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           }
 
           setIndexDeferredAnchors(async () => {
-            const { x, y, z } = editor.getCamera()
-            await indexUnloadedPageAnchors(editor, document)
-            const now = editor.getCamera()
             // Whoever has gone on reading meanwhile is not taken away from it.
-            return now.x === x && now.y === y && now.z === z
+            // The view also moves by itself, as when it follows somebody else's,
+            // and that is no reason to drop what the reader pressed.
+            let readOn = false
+            const reading = () => { readOn = true }
+            const ways = ['pointerdown', 'wheel', 'keydown'] as const
+            for (const way of ways) window.addEventListener(way, reading, { capture: true, passive: true })
+            try { await indexUnloadedPageAnchors(editor, document) }
+            finally { for (const way of ways) window.removeEventListener(way, reading, true) }
+            return !readOn
           })
           setNavigateToAnchor((anchorId: string, title: string, targetName?: string) => {
             // Every paper-link resolution reports which lookup answered and

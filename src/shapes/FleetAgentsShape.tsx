@@ -367,6 +367,8 @@ interface DragState {
   startX: number
   startY: number
   started: boolean
+  /** Only a sideways move starts it: up and down scrolls the list it's in. */
+  sideways?: boolean
   onTap?: (e: PointerEvent) => void
   onDragComplete?: () => void
 }
@@ -438,6 +440,7 @@ export function usePillDrag() {
 
         if (!drag.started) {
           if (Math.abs(dx) < DRAG_THRESHOLD && Math.abs(dy) < DRAG_THRESHOLD) return
+          if (drag.sideways && Math.abs(dy) >= Math.abs(dx)) return
           drag.started = true
 
           const pagePos = fleetPointerEventPagePoint(editor, frame, ev)
@@ -497,7 +500,7 @@ export function usePillDrag() {
         setGrabbing(false)
         if (!drag) return
         if (!drag.started || !drag.pillId) {
-          drag.onTap?.(ev)
+          if (!drag.sideways || Math.abs(ev.clientY - drag.startY) < DRAG_THRESHOLD) drag.onTap?.(ev)
           return
         }
         markFleetPillInactive(String(drag.pillId))
@@ -546,16 +549,17 @@ export function usePillDrag() {
       startX: e.clientX, startY: e.clientY, started: false, onTap, onDragComplete,
     }
 
-    // Directory rows have an explicit scroll lane, and unread-rail names are
-    // drag-only pills over a surface that never needs their touch for
-    // scrolling (compact clips without scrolling; enlarged scrolls from its
-    // gaps and padding while its pills already carry touch-action: none).
+    // Directory rows have an explicit scroll lane, and the compact unread list
+    // never scrolls.
     // Both therefore drag immediately; other pills retain hold-to-drag.
     const directoryTouch = e.pointerType === 'touch'
       && window.matchMedia('(any-pointer: coarse)').matches
       && e.currentTarget instanceof HTMLElement
       && e.currentTarget.closest('.fleet-agents-shape .fleet-agents-body .fleet-agents-row-main, .fleet-chat-shape .fleet-filter-choices .fleet-agents-row-main, .fleet-chat-shape .fleet-unread-agent-rail .fleet-agents-pill')
     if (directoryTouch) {
+      // The enlarged unread list is long: up and down scrolls it, even from a
+      // name, so only a sideways finger takes one out.
+      initialDrag.sideways = !!directoryTouch.closest('[data-rail-mode="enlarged"]')
       const cancelClaim = claimActiveDrag(initialDrag)
       directoryTouchCleanupRef.current = watchDirectoryTouchGesture(cancelClaim)
       return

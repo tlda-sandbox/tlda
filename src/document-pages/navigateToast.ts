@@ -7,9 +7,10 @@ let navigateToastTimer: ReturnType<typeof setTimeout> | null = null
  * Say a dead navigation on the surface, next to the shape it started from.
  * A `tlda-navigate` that matches nothing used to end in a console warning,
  * which is a log-only error: the click visibly does nothing and the reader
- * cannot tell a broken app from a link with nowhere to go.
+ * cannot tell a broken app from a link with nowhere to go. Returns how to take
+ * it away before its time.
  */
-export function showNavigateToast(editor: Editor, shapeId: TLShapeId, message: string) {
+export function showNavigateToast(editor: Editor, shapeId: TLShapeId, message: string, ms = 4500): () => void {
   try {
     if (navigateToastTimer) clearTimeout(navigateToastTimer)
     navigateToastTimer = null
@@ -40,12 +41,17 @@ export function showNavigateToast(editor: Editor, shapeId: TLShapeId, message: s
     })
     document.body.appendChild(toast)
     navigateToast = toast
-    navigateToastTimer = setTimeout(() => {
+    const dismiss = () => {
+      if (navigateToast !== toast) return
+      if (navigateToastTimer) clearTimeout(navigateToastTimer)
       toast.remove()
-      if (navigateToast === toast) navigateToast = null
+      navigateToast = null
       navigateToastTimer = null
-    }, 4500)
+    }
+    navigateToastTimer = setTimeout(dismiss, ms)
+    return dismiss
   } catch {
     // A toast that cannot mount must never break the navigation it reports on.
+    return () => {}
   }
 }

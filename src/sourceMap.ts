@@ -5,6 +5,7 @@
  * Contains:
  *   - labels: all \label{} items with page, type, number
  *   - pages: per-page sorted line index (y → file:line) for forward/reverse lookup
+ *   - references: where each item of the bibliography is printed
  *
  * One file, one module, one API. Replaces lookup.json, theorem-map.json, labels.json,
  * anchorIndex, and buildReverseIndex.
@@ -34,16 +35,20 @@ interface PageEntry {
   line: number        // source line number
 }
 
-export async function fetchSourceMap(url: string, signal?: AbortSignal): Promise<{
+type SourceMapFile = {
   labels?: Label[]
   pages?: Record<string, PageEntry[]>
-}> {
+  references?: Record<string, { page: number; yTop: number; yBottom: number }>
+}
+
+export async function fetchSourceMap(url: string, signal?: AbortSignal): Promise<SourceMapFile> {
   const response = await fetch(appendToken(url), { signal })
   if (!response.ok) throw new Error(`${response.status}`)
   return response.json()
 }
 
 let _labels: Label[] = []
+let _references: Label[] = []
 let _labelsByName = new Map<string, Label>()
 let _labelsByNumber = new Map<string, Label>()
 let _pages: Record<string, PageEntry[]> = {}  // page number → sorted entries
@@ -51,6 +56,12 @@ let _docName = ''
 let _loaded = false
 let _loading: Promise<void> | null = null
 let _generation = 0
+
+/** The bibliography, as labels hyperref calls `cite.<key>`. Kept apart: nobody looks for one by its number. */
+function referencesOf(data: SourceMapFile, targetName?: string, pageOffset = 0): Label[] {
+  return Object.entries(data.references || {}).map(([key, { page, yTop, yBottom }]) =>
+    ({ label: `cite.${key}`, anchor: `cite.${key}`, type: 'cite', number: key, title: '', page: page + pageOffset, yTop, yBottom, targetName }))
+}
 
 /**
  * Load source maps for a document. For multi-target docs, fetches per-target
@@ -67,6 +78,7 @@ export function load(projectName: string, targets?: Array<{ name: string; pages:
       if (targets && targets.length > 1) {
         // Multi-target: load each target's source-map and merge with page offsets
         const allLabels: Label[] = []
+        const allReferences: Label[] = []
         const allPages: Record<string, PageEntry[]> = {}
         let pageOffset = 0
         for (const target of targets) {
@@ -75,6 +87,7 @@ export function load(projectName: string, targets?: Array<{ name: string; pages:
             for (const l of data.labels || []) {
               allLabels.push({ ...l, page: l.page + pageOffset, targetName: target.name })
             }
+            allReferences.push(...referencesOf(data, target.name, pageOffset))
             for (const [pageStr, entries] of Object.entries(data.pages || {})) {
               const globalPage = parseInt(pageStr) + pageOffset
               allPages[String(globalPage)] = entries as PageEntry[]
@@ -84,12 +97,14 @@ export function load(projectName: string, targets?: Array<{ name: string; pages:
         }
         if (generation !== _generation) return
         _labels = allLabels
+        _references = allReferences
         _pages = allPages
       } else {
         // Single-target or fallback: bare alias resolves to primary target's file
         const data = await fetchSourceMap(`/docs/${projectName}/source-map.json`)
         if (generation !== _generation) return
         _labels = (data.labels || []).map((l: Label) => ({ ...l, targetName: targets?.[0]?.name }))
+        _references = referencesOf(data, targets?.[0]?.name)
         _pages = data.pages || {}
       }
       _labelsByName.clear()
@@ -121,8 +136,10 @@ export function resolveLabel(query: string): Label | null {
  * old artifacts that did not retain compiled destinations. Never pick the last
  * of several results sharing a printed number. */
 export function resolveReference(anchor: string, title: string, targetName?: string): Label | null {
-  const labels = _labels.filter(l => !targetName || l.targetName === targetName)
-  return resolveMapReference(labels, anchor, title)
+  const inTarget = (l: Label) => !targetName || l.targetName === targetName
+  const cited = _references.filter(l => inTarget(l) && (l.anchor === title || l.anchor === anchor))
+  if (cited.length) return cited.length === 1 ? cited[0] : null
+  return resolveMapReference(_labels.filter(inTarget), anchor, title)
 }
 
 /** A paper that reads its supplement's labels with plain `xr` prints a link to a
@@ -235,6 +252,7 @@ export function pageToSource(page: number, y: number): { file: string; line: num
 export function clear() {
   _generation++
   _labels = []
+  _references = []
   _labelsByName.clear()
   _labelsByNumber.clear()
   _pages = {}
