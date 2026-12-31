@@ -158,7 +158,8 @@ n=$(accepted); plain $SERVER6 443 >/dev/null; sleep 0.3; if [ "$(accepted)" -gt 
 n=$(accepted); echo x | nc -u -w 1 $SERVER 53; sleep 0.3; if [ "$(accepted)" -gt "$n" ]; then echo 'ok - control: UDP is seen at the other end'; else no 'control: UDP is not seen'; fi
 check open 'door -> front door' as _claudedoor $SERVER $FRONT
 while read -r place; do blocked shut "door -/-> $place" as _claudedoor $place; done < <(each "$TAILNET" "$HERE" "$SERVER6 443" "$SERVER6 $FRONT" "1.1.1.1 443")
-while read -r place; do blocked shut "tunnel -/-> $place" as _claudetunnel $place; done < <(each "$SERVER $FRONT" "$TAILNET" "$HERE" "$SERVER6 443" "127.0.0.1 8452" "1.1.1.1 443")
+while read -r place; do blocked shut "tunnel -/-> $place" as _claudetunnel $place; done < <(each "$SERVER $FRONT" "$TAILNET" "$HERE" "$SERVER6 443" "127.0.0.1 8452" "1.1.1.1 443" "1.1.1.1 53" "8.8.8.8 853" "$SERVER 853" "$SERVER 53" "$SERVER 7844")
+check open "tunnel -> Cloudflare's name server" as _claudetunnel 1.1.1.1 853
 check open 'tunnel -> door' as _claudetunnel 127.0.0.1 8453
 check open 'tunnel -> Cloudflare' as _claudetunnel $EDGE 7844
 for user in _claudedoor _claudetunnel; do n=$(accepted); echo x | sudo -u $user nc -u -w 1 $SERVER 53 2>/dev/null; sleep 0.3; if [ "$(accepted)" = "$n" ]; then echo "ok - $user -/-> UDP"; else no "$user sent UDP"; fi; done

@@ -12,5 +12,5 @@ part=$1; user=$(user_of "$part"); shift
 # A profile can say "this computer" or "any computer", and nothing between.
 if [ "$FRONT_DOOR_ADDRESS" = 127.0.0.1 ]; then front=localhost; else front='*'; fi
 exec /usr/bin/sudo -n -u "$user" /usr/bin/env -i PATH=/usr/bin:/bin HOME=/var/empty TMPDIR=/tmp \
-  /usr/bin/sandbox-exec -D ROOT="$ROOT" -D FRONT="$front:$FRONT_DOOR_PORT" -D PUBLIC="localhost:$PUBLIC_PORT" -D PRIVATE="localhost:$PRIVATE_PORT" -D EDGE="*:$EDGE_PORT" \
+  /usr/bin/sandbox-exec -D ROOT="$ROOT" -D FRONT="$front:$FRONT_DOOR_PORT" -D PUBLIC="localhost:$PUBLIC_PORT" -D PRIVATE="localhost:$PRIVATE_PORT" -D EDGE="*:$EDGE_PORT" -D NAMES="*:$NAMES_PORT" \
   -f "$ROOT/app/claude-door/office/$part.sb" /usr/bin/env "$@"

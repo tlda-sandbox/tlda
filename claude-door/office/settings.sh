@@ -36,6 +36,9 @@ settings() { # <file>
 }
 # Where Cloudflare's tunnels end, from https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/
 EDGE='198.41.192.0/24, 198.41.200.0/24' EDGE_PORT=7844
+# How cloudflared finds them when it may not use the network's own name server,
+# which on a tailnet is a tailnet address: Cloudflare's, over TLS.
+NAMES=1.1.1.1 NAMES_PORT=853
 user_of() { case "$1" in door) echo _claudedoor ;; tunnel) echo _claudetunnel ;; *) return 1 ;; esac; }
 
 # What each user may open a connection to. The sandbox profiles limit the same
@@ -47,6 +50,7 @@ pass in quick inet proto tcp from any to 127.0.0.1 port { $PUBLIC_PORT, $PRIVATE
 pass out quick inet proto tcp from any to $FRONT_DOOR_ADDRESS port $FRONT_DOOR_PORT user _claudedoor keep state
 pass out quick inet proto tcp from any to 127.0.0.1 port $PUBLIC_PORT user _claudetunnel keep state
 pass out quick inet proto tcp from any to { $EDGE } port $EDGE_PORT user _claudetunnel keep state
+pass out quick inet proto tcp from any to $NAMES port $NAMES_PORT user _claudetunnel keep state
 block drop quick proto { tcp, udp } all user { _claudedoor, _claudetunnel }
 RULES
 }

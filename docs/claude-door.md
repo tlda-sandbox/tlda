@@ -180,7 +180,7 @@ not finish. These are elsewhere, and are done by hand:
 | Tailnet | The sign-in page | `tailscale serve`, then the door's check of the owner's login |
 | Tailnet | The front door, if it is on another computer | The connector's token |
 | This Mac's users | Both of the door's ports | The sign-in, the passkey and the ten-minute window; a local program can write the headers that name the caller |
-| `_claudetunnel` | Cloudflare's tunnel addresses on port 7844, and the door's public port | Firewall and sandbox. The sandbox holds port 7844 but not the addresses. Names are looked up by the system for it. |
+| `_claudetunnel` | Cloudflare's tunnel addresses on port 7844, its name server (`1.1.1.1`) on port 853, and the door's public port | Firewall and sandbox. The sandbox holds the ports but not Cloudflare's addresses. Some names are looked up by the system for it. |
 | `_claudedoor` | The front door's one port on one address | Firewall and sandbox. The sandbox holds the port but not the address. |
 
 Nothing listens beyond this Mac: both ports are on `127.0.0.1`. At every start

@@ -1,5 +1,5 @@
-; The tunnel: may call Cloudflare's tunnel port, and hand what arrives to the
-; door's public port. It looks up names through the system's own resolver.
+; The tunnel: may call Cloudflare's tunnel port and name server, and hand what
+; arrives to the door's public port. The system looks up some names for it.
 (import "/Library/tlda-claude-door/app/claude-door/office/common.sb")
 (allow process-exec (literal (string-append (param "ROOT") "/app/bin/cloudflared")))
 (allow file-read* (subpath (string-append (param "ROOT") "/app/bin")) (literal (string-append (param "ROOT") "/etc/tunnel.json")) (literal (string-append (param "ROOT") "/etc/tunnel.yml"))
@@ -7,4 +7,4 @@
 (allow mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent") (global-name "com.apple.SecurityServer") (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.SystemConfiguration.configd"))
 ; Its own status page, which it cannot run without. The firewall lets nobody in.
 (allow network-bind network-inbound (local ip "localhost:*"))
-(allow network-outbound (literal "/private/var/run/mDNSResponder") (remote ip (param "EDGE")) (remote ip (param "PUBLIC")))
+(allow network-outbound (literal "/private/var/run/mDNSResponder") (remote ip (param "EDGE")) (remote ip (param "NAMES")) (remote ip (param "PUBLIC")))
