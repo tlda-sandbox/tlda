@@ -29,7 +29,10 @@ export function parseAuxLabels(text) {
     }
     const page = Number.parseInt(fields[1], 10)
     if (!Number.isFinite(page)) continue
-    labels.push({ label: key.value, number: fields[0].trim(), page, title: (fields[2] || '').trim(), anchor: fields[3] || '' })
+    // Some classes number with \the\c@... in braces, so the aux says {2}.{1} for
+    // what prints as 2.1. The destination keeps its braces: the links have them.
+    const number = fields[0].includes('\\') ? fields[0] : fields[0].replace(/[{}]/g, '')
+    labels.push({ label: key.value, number: number.trim(), page, title: (fields[2] || '').trim(), anchor: fields[3] || '' })
   }
   return labels
 }
