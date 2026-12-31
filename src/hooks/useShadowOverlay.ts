@@ -31,6 +31,7 @@ import { isActiveColumnShape, usePageColumn } from './usePageColumn'
 import { deckAlignmentX, htmlAlignmentOffset } from '../htmlCompare'
 import type { FirstPages, PageColumnOptions } from './usePageColumn'
 import { PAGE_GAP, PDF_HEIGHT, PDF_WIDTH, TARGET_WIDTH } from '../layoutConstants'
+import { fitBeside, OUTER_MARGIN, unfit } from '../columns/fitBeside'
 import { useSideColumns } from '../columns/useSideColumns'
 import { SIDE_COLUMN_GAP, type ColumnSlot, type ReturnPage } from '../columns/sideColumnsModel'
 import type { SideColumnSpec } from '../columns/types'
@@ -320,6 +321,24 @@ export function useShadowOverlay(
     await show({ ...options, newColumn: true })
   }, [side.selectedVersionColumn, side.versionColumns, side.addColumn, timeBounds, show])
 
+  // The first column to open fits the two on the screen; the last to close undoes it.
+  const besideOpen = side.columns.some(column => column.mode !== 'lean')
+  const wasOpen = useRef(false)
+  const staying = useRef(false)
+  const columnSpan = useRef({ left: 0, right: 0 })
+  const first = side.columns.find(column => column.mode !== 'lean')
+  // Only a typeset page's margins are known to be blank.
+  const margin = document.pages.length && !/\.html?(?:[?#]|$)/i.test(String(document.pages[0].src || '')) ? OUTER_MARGIN : 0
+  columnSpan.current = { left: (document.pages[0]?.bounds.x ?? 0) + margin, right: (first ? first.x + first.width : 0) - margin }
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!editor || isDeck || besideOpen === wasOpen.current) return
+    wasOpen.current = besideOpen
+    if (!besideOpen) unfit(editor)
+    else if (!staying.current) void fitBeside(editor, () => (columnSpan.current.right > 0 ? columnSpan.current : null))
+    staying.current = false
+  }, [besideOpen, isDeck, editorRef, editorMounted])
+
   const initialHistoryHandledRef = useRef(false)
   useEffect(() => {
     if (initialHistoryHandledRef.current) return
@@ -329,6 +348,7 @@ export function useShadowOverlay(
     // Reloaded, the tab stays where its reader had got to.
     const [opened] = window.performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
     const stay = !!opened && opened.type !== 'navigate'
+    staying.current = stay
     if (link.history) openHistoryVersion(projectName, link, { stay })
     if (link.edits) openEditsColumn(projectName, link.edits, { stay })
   }, [projectName])
