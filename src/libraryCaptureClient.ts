@@ -98,12 +98,20 @@ function collectEditorRecordsForCapture(editor: Editor): Array<Record<string, un
   return records
 }
 
-function loadImageElement(src: string): Promise<HTMLImageElement | null> {
+function loadImageElement(src: string, timeoutMs = 5000): Promise<HTMLImageElement | null> {
   return new Promise(resolve => {
+    let settled = false
+    const finish = (val: HTMLImageElement | null) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      resolve(val)
+    }
+    const timer = window.setTimeout(() => finish(null), timeoutMs)
     const img = new Image()
     img.crossOrigin = 'anonymous'
-    img.onload = () => resolve(img)
-    img.onerror = () => resolve(null)
+    img.onload = () => finish(img)
+    img.onerror = () => finish(null)
     img.src = src
   })
 }
@@ -313,6 +321,16 @@ export interface CanvasCaptureSaveOptions {
   libraryFile?: string
 }
 
+const LIBRARY_CAPTURE_ATTEMPT_TIMEOUT_MS = 12_000
+const LIBRARY_CAPTURE_MAX_ATTEMPTS = 2
+
+function createCaptureIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `cap-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
 export async function saveCanvasCaptureToLibrary(
   editor: Editor,
   options: CanvasCaptureSaveOptions,
@@ -348,6 +366,7 @@ export async function saveCanvasCaptureToLibrary(
       ? (page ? `Page ${page} region` : 'Document region')
       : defaultTitleForShapes(selected, origin))
 
+  const idempotencyKey = createCaptureIdempotencyKey()
   const payload = {
     title,
     libraryFile: options.libraryFile || undefined,
@@ -357,21 +376,57 @@ export async function saveCanvasCaptureToLibrary(
     page: page || undefined,
     backdrop: backdrop || undefined,
     parentId: options.parentId ?? origin?.itemId ?? undefined,
+    idempotencyKey,
     records,
   }
+  const body = JSON.stringify(payload)
+  const url = `/api/projects/${encodeURIComponent(options.project)}/library/capture`
 
-  const res = await fetch(`/api/projects/${encodeURIComponent(options.project)}/library/capture`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  })
-  const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }))
-  if (!res.ok || !data?.ok) {
-    throw new Error(data?.error || `Library capture failed (HTTP ${res.status})`)
+  let lastError: Error | null = null
+  for (let attempt = 1; attempt <= LIBRARY_CAPTURE_MAX_ATTEMPTS; attempt++) {
+    const controller = new AbortController()
+    let timedOut = false
+    const timer = window.setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, LIBRARY_CAPTURE_ATTEMPT_TIMEOUT_MS)
+
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        signal: controller.signal,
+      })
+      const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` })) as Record<string, unknown>
+      if (!res.ok || !data?.ok) {
+        const msg = String(data?.error || `Library capture failed (HTTP ${res.status})`)
+        if (res.status >= 500 && attempt < LIBRARY_CAPTURE_MAX_ATTEMPTS) {
+          lastError = new Error(msg)
+          continue
+        }
+        throw new Error(msg)
+      }
+      const saved = data as unknown as LibraryCaptureItem
+      window.dispatchEvent(new CustomEvent('tlda-library-capture-saved', { detail: { project: options.project, item: saved } }))
+      return saved
+    } catch (err) {
+      if (timedOut) {
+        lastError = new Error('Not saved — the connection timed out. Try again.')
+      } else if (err instanceof TypeError) {
+        lastError = new Error('Not saved — the connection dropped. Try again.')
+      } else {
+        throw err
+      }
+      if (attempt < LIBRARY_CAPTURE_MAX_ATTEMPTS) {
+        await new Promise(resolve => window.setTimeout(resolve, 600))
+        continue
+      }
+    } finally {
+      window.clearTimeout(timer)
+    }
   }
-  const saved = data as LibraryCaptureItem
-  window.dispatchEvent(new CustomEvent('tlda-library-capture-saved', { detail: { project: options.project, item: saved } }))
-  return saved
+  throw lastError || new Error('Not saved — try again.')
 }
 
 export async function listCanvasLibraryCaptures(project: string, libraryFile = ''): Promise<LibraryCaptureItem[]> {

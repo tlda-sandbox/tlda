@@ -194,6 +194,20 @@ async function readProjectTextFile({ project, relPath, readAcceptedFile, readDis
   return { text: null, revision: null }
 }
 
+const RECENT_CAPTURES_MAX = 200
+const recentCapturesByKey = new Map()
+
+function rememberCaptureByKey(cacheKey, result) {
+  if (!cacheKey) return
+  if (recentCapturesByKey.has(cacheKey)) recentCapturesByKey.delete(cacheKey)
+  recentCapturesByKey.set(cacheKey, result)
+  while (recentCapturesByKey.size > RECENT_CAPTURES_MAX) {
+    const oldest = recentCapturesByKey.keys().next().value
+    if (oldest === undefined) break
+    recentCapturesByKey.delete(oldest)
+  }
+}
+
 /**
  * Capture selected canvas shapes, a frame, or a region (optionally over a
  * document/PDF page with overlaid ink) into an immutable versioned Library
@@ -215,6 +229,7 @@ export async function saveProjectLibraryCapture({
   padding = 8,
   records: explicitRecords = null,
   editedBy = null,
+  idempotencyKey = '',
   readProject,
   listSourceFiles,
   getHeadRevision,
@@ -225,6 +240,13 @@ export async function saveProjectLibraryCapture({
   getSourceDir,
   submitFiles,
 }) {
+  const cleanIdempotencyKey = typeof idempotencyKey === 'string' && idempotencyKey.trim()
+    ? `${project}\0${idempotencyKey.trim().slice(0, 128)}`
+    : ''
+  if (cleanIdempotencyKey && recentCapturesByKey.has(cleanIdempotencyKey)) {
+    return recentCapturesByKey.get(cleanIdempotencyKey)
+  }
+
   const projectRecord = await readProject(project)
   if (!projectRecord) {
     throw Object.assign(new Error(`Project "${project}" not found.`), { status: 404 })
@@ -435,7 +457,9 @@ export async function saveProjectLibraryCapture({
     }
   }
 
-  return attemptCommit(0)
+  const result = await attemptCommit(0)
+  rememberCaptureByKey(cleanIdempotencyKey, result)
+  return result
 }
 
 async function writeFilesToLocalSourceDir(sourceDir, files) {

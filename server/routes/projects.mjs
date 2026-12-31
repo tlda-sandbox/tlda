@@ -1592,6 +1592,7 @@ router.post('/:name/library/capture', requireOperatorWrite, async (req, res) => 
       padding: body.padding,
       records: body.records,
       editedBy: body.editedBy,
+      idempotencyKey: body.idempotencyKey,
       ...projectLibraryCaptureDeps(req),
     })
     res.set('Cache-Control', 'no-store').status(201).json(result)

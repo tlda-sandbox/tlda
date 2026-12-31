@@ -35,17 +35,18 @@ import * as noWritingLost from './no-writing-lost.mjs'
 import * as calls from './calls.mjs'
 import * as paperDocuments from './paper-documents.mjs'
 import * as sideBySide from './side-by-side.mjs'
+import * as librarySaves from './library-saves.mjs'
 
 const { values: options } = parseArgs({ options: {
   app: { type: 'string' }, work: { type: 'string' }, out: { type: 'string' }, playwright: { type: 'string' },
-  checks: { type: 'string', default: 'chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,microphone,agents,scroll,pages,front,notebook,classroom,writing,documents,ribbon,calls' }, screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
+  checks: { type: 'string', default: 'chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,microphone,agents,scroll,pages,front,notebook,classroom,writing,documents,ribbon,calls,library' }, screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
   only: { type: 'string', default: '' }, runs: { type: 'string', default: '1' }, together: { type: 'string', default: '3' },
 } })
 const appDir = resolve(options.app)
 const out = resolve(options.out)
 mkdirSync(out, { recursive: true })
 const playwright = createRequire(join(resolve(options.playwright), 'package.json'))('playwright')
-const known = [chatHoldsStill, chatDoesWhatYouAsk, chatStaysAtTheEnd, chatCardsFold, panelsStayUp, panelsComeAlong, linksAndPreviews, readingHoldsStill, paperAndLean, oldVersions, marksStayOnText, settingsStayPut, dictation, microphone, agentsPanel, scrollUnderPointer, pageOpenings, frontPage, notebook, classroom, noWritingLost, paperDocuments, sideBySide, calls]
+const known = [chatHoldsStill, chatDoesWhatYouAsk, chatStaysAtTheEnd, chatCardsFold, panelsStayUp, panelsComeAlong, linksAndPreviews, readingHoldsStill, paperAndLean, oldVersions, marksStayOnText, settingsStayPut, dictation, microphone, agentsPanel, scrollUnderPointer, pageOpenings, frontPage, notebook, classroom, noWritingLost, paperDocuments, sideBySide, calls, librarySaves]
 const checks = options.checks.split(',').map(id => {
   const check = known.find(item => item.id === id)
   if (!check) { console.error(`There is no check called ${id}. The checks are: ${known.map(item => item.id).join(', ')}`); process.exit(2) }
