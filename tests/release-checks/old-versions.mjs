@@ -614,6 +614,29 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
       return problems
     })
   }
+  if (!touch) await step('pointing at the history slider shows what each version changed, and a press on that goes to it', async () => {
+    await open(`&history=${hash}`)
+    const problems = await beside()
+    if (problems.length) return problems
+    const shown = () => page.evaluate(() => {
+      const map = document.querySelector('.history-map'), field = map?.querySelector('.history-map__dots svg')?.getBoundingClientRect()
+      const dots = map ? [...map.querySelectorAll('.history-map__dots path')].flatMap(path => (path.getAttribute('d') ?? '').split('M').slice(1).map(dot => dot.split(/[ h]/).map(Number))) : []
+      return { map: !!map, dots: dots.map(([x, y]) => ({ x: field.x + x, y: field.y + y })) }
+    })
+    if ((await shown()).map) problems.push('it shows before the slider is pointed at')
+    const track = await page.locator('.shadow-track').boundingBox()
+    await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2)
+    const now = await until(async () => { const now = await shown(); return now.dots.length && now })
+    // The second draft changed all four pages, and the first is where the history starts.
+    if (now?.dots.length !== 4) return [...problems, `it shows ${now?.dots.length ?? 'no'} changes, not 4`]
+    if (now.dots.some(({ x }) => Math.abs(x - track.x - track.width) > 2)) problems.push('the changes aren’t over the version they are of')
+    const third = now.dots.sort((a, b) => a.y - b.y)[2]
+    await page.mouse.move(third.x, third.y, { steps: 8 }); await page.mouse.down(); await page.mouse.up()
+    if (!await until(async () => { const { version, page } = await look(); return version === newest && page === 3 })) problems.push('pressing the change on page 3 didn’t go to that version there')
+    await page.mouse.move(track.x, 80)
+    if (await until(async () => !(await shown()).map, 3000) === false) problems.push('it stayed when the pointer had left')
+    return problems
+  })
   const canvas = where => where.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
   const enter = async (where, place = '', paper = project) => { await where.goto(`${origin}/?project=${paper}&name=reader${place}`); await canvas(where) }
   enter.reload = async where => { await where.reload(); await canvas(where) }
