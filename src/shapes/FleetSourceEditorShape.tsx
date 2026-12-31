@@ -40,6 +40,8 @@ import { vim, getCM, Vim, CodeMirror as CM5 } from '@replit/codemirror-vim'
 import { latex } from 'codemirror-lang-latex'
 import { foldRChunks, quartoEditing } from './source-editor-quarto'
 import { anchorLineForOutlineDepth, foldStillness, foldToDepth, unfoldOutlineToRaw, unfoldToFull } from './source-editor-fold'
+import { foldPaper, type PaperSection } from './source-editor-paper-outline'
+import { defaultOutlineDepth } from '../../shared/tex-outline-file.mjs'
 import { quartoLockExtension, toggleHeadingLockInView } from './source-editor-lock'
 import { DeckOutlinePreviewFace, type PreviewOutlineDepth } from './DeckOutlinePreviewFace'
 import { outlineReading } from './source-editor-reading'
@@ -50,7 +52,7 @@ import { useProjectPreambleMacros } from '../fleet/useProjectPreambleMacros'
 import { getActiveMacros } from '../katexMacros'
 import { parseDeckOutline } from '../../shared/deck-outline.mjs'
 import { deckSlideHref } from '../deckOutlineSources'
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { codeFolding, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
 
 // The languages only tag tokens; this is what colors them. Without it the
@@ -73,7 +75,8 @@ const sourceHighlightStyle = HighlightStyle.define([
 // anything else stays plain text.
 function sourceLanguageFor(file: string | null | undefined) {
   const name = String(file || '')
-  if (/\.(tex|sty|cls|bib|ltx)$/i.test(name)) return [latex(), syntaxHighlighting(sourceHighlightStyle)]
+  if (/\.tex$/i.test(name)) return [latex(), codeFolding(), syntaxHighlighting(sourceHighlightStyle)]
+  if (/\.(sty|cls|bib|ltx)$/i.test(name)) return [latex(), syntaxHighlighting(sourceHighlightStyle)]
   if (/\.(qmd|md|markdown|rmd)$/i.test(name)) return [quartoEditing(), syntaxHighlighting(sourceHighlightStyle)]
   return []
 }
@@ -276,7 +279,6 @@ function foldChunksOnOpen(view: EditorView, file: string | null | undefined) {
 }
 import { ProjectContext } from '../PanelContext'
 import { STORE_HTTP } from '../activeConfig'
-import { openTexOutline } from '../TexOutlineView'
 import { appendToken } from '../authToken'
 import { clearChromeCondition, setChromeCondition } from '../chrome/conditions'
 import { htmlIframeElements } from '../htmlIframeRegistry'
@@ -321,6 +323,17 @@ import './fleet-chat.css'
 export type QmdEditorFace = 'raw' | 'outline' | 'preview'
 export type OutlineFoldDepth = 1 | 2 | 3 | 4
 
+function isPaperSource(file: string) {
+  return /\.(?:tex|md|markdown)$/i.test(file)
+}
+
+const paperDepths = [
+  [1, '1', '1: Headings'],
+  [2, '2', '2: Named blocks'],
+  [3, '3', '3: Paragraphs'],
+  [4, '4', '4: Sentences'],
+] as const
+
 interface PersistedQmdFaceState {
   face: QmdEditorFace
   outlineDepth: OutlineFoldDepth
@@ -344,6 +357,7 @@ function qmdFaceStorageKey(projectName: string | undefined, file: string) {
 }
 
 function readPersistedQmdFaceState(projectName: string | undefined, file: string): PersistedQmdFaceState {
+  if (isPaperSource(file)) return { ...DEFAULT_QMD_FACE_STATE, outlineDepth: defaultOutlineDepth(file) }
   if (typeof window === 'undefined') return DEFAULT_QMD_FACE_STATE
   try {
     const raw = window.localStorage.getItem(qmdFaceStorageKey(projectName, file))
@@ -1375,6 +1389,11 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   const fileRef = useRef(file)
   fileRef.current = file
   const isQmd = /\.qmd$/i.test(file || '')
+  const isPaper = isPaperSource(file)
+  const [paperSections, setPaperSections] = useState<PaperSection[]>([])
+  const [paperScope, setPaperScope] = useState('')
+  const paperScopeRef = useRef(paperScope)
+  paperScopeRef.current = paperScope
   const initialFaceState = useMemo(() => readPersistedQmdFaceState(doc?.projectName, file), [doc?.projectName, file])
   const [qmdFace, setQmdFace] = useState<QmdEditorFace>(initialFaceState.face)
   const [outlineDepth, setOutlineDepth] = useState<OutlineFoldDepth>(initialFaceState.outlineDepth)
@@ -1412,6 +1431,8 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 
   useEffect(() => {
     const hydrated = readPersistedQmdFaceState(doc?.projectName, file)
+    setPaperScope('')
+    setPaperSections([])
     setQmdFace(hydrated.face)
     setOutlineDepth(hydrated.outlineDepth)
     setPreviewDepth(hydrated.previewDepth)
@@ -2545,9 +2566,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           })
           cmViewRef.current = view
           foldChunksOnOpen(view, file)
-          if (/\.qmd$/i.test(file) && qmdFaceRef.current === 'outline') {
-            foldToDepth(view, outlineDepthRef.current, { separateNotes: true, showNotes: outlineNotesRef.current })
-          }
+          restoreOutline(view, file)
           setVimModeState('')
           setStatus('ready')
           setStatusText(`${documentVersionLabel(activeDocumentVersion)} · view only`)
@@ -2992,9 +3011,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           currentDocumentInfo?.name === doc!.projectName ? currentDocumentInfo.formerNames : undefined)
         if (reviewRef.current) view.dispatch({ effects: reviewing.of(true) })
         foldChunksOnOpen(view, file)
-        if (/\.qmd$/i.test(file) && qmdFaceRef.current === 'outline') {
-          foldToDepth(view, outlineDepthRef.current, { separateNotes: true, showNotes: outlineNotesRef.current })
-        }
+        restoreOutline(view, file)
         const handleNativeKeydown = (event: KeyboardEvent) => {
           const key = String(event.key || '').toLowerCase()
           const mod = event.metaKey || event.ctrlKey
@@ -3151,11 +3168,46 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     }
 	  }, [file, shape.props.line, trackedAnchor.line, trackedAnchor.page, trackedAnchor.anchored, trackedAnchor.source])
 
+  function restoreOutline(view: EditorView, path: string) {
+    if (qmdFaceRef.current !== 'outline') return
+    if (/\.qmd$/i.test(path)) {
+      foldToDepth(view, outlineDepthRef.current, { separateNotes: true, showNotes: outlineNotesRef.current })
+    } else if (isPaperSource(path)) {
+      showPaperOutline(view, outlineDepthRef.current, paperScopeRef.current, false)
+    }
+  }
+
+  function showPaperOutline(view: EditorView, depth: OutlineFoldDepth, scope: string, focus = true) {
+    try {
+      setPaperSections(foldPaper(view, file, depth, scope))
+      setPaperScope(scope)
+      setOutlineDepth(depth)
+      setQmdFace('outline')
+    } catch (error) {
+      // The writer may still be typing a command or environment.
+      // In Raw the scope picker is hidden. A deleted section must not
+      // prevent the next attempt from opening the whole file.
+      if (qmdFaceRef.current === 'raw') setPaperScope('')
+      showLockNotice(error instanceof Error ? error.message : String(error))
+    }
+    if (focus) view.focus()
+  }
+
   const switchQmdFace = (
     nextFace: QmdEditorFace,
     opts?: { line?: number; outlineDepth?: OutlineFoldDepth },
   ) => {
     const view = cmViewRef.current
+    if (isPaper) {
+      if (!view) return
+      if (nextFace === 'outline') showPaperOutline(view, outlineDepth, paperScope)
+      else {
+        unfoldToFull(view)
+        setQmdFace('raw')
+        view.focus()
+      }
+      return
+    }
     const currentLine =
       opts?.line ??
       (qmdFace === 'preview'
@@ -3211,8 +3263,9 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   }
 
   const changeOutlineDepth = (nextDepth: OutlineFoldDepth) => {
-    setOutlineDepth(nextDepth)
     const view = cmViewRef.current
+    if (isPaper && view) return showPaperOutline(view, nextDepth, paperScope)
+    setOutlineDepth(nextDepth)
     if (!view) return
     const curLine = view.state.doc.lineAt(view.state.selection.main.head).number
     const anchorLine = anchorLineForOutlineDepth(view.state, curLine, nextDepth)
@@ -3785,7 +3838,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   const showStatusBar = status === 'loading' || status === 'dirty' || status === 'syncing' || status === 'error' || !!sourceConnectionNotice
   const reserveStatusBar = useVim || showStatusBar
   const showVersionPicker = documentVersions.length > 0
-  const showFacebar = isQmd && !settingsOpen
+  const showFacebar = (isQmd || isPaper) && !settingsOpen
   const isWritablePane = !activeDocumentVersion || activeDocumentVersion.writable
   const canCheck = review && isWritablePane && !currentFileConflicted && /\.(tex|qmd)$/i.test(file)
   useEffect(() => {
@@ -3844,20 +3897,6 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             title="Review highlights" aria-label="Review highlights" aria-pressed={review}
             onPointerDown={stopEventPropagation} onClick={() => toggleReview(!review)}>✎</button>
         </>}
-        {/\.(?:tex|md|qmd)$/i.test(file) && doc?.projectName && !activeDocumentVersion && <button
-          type="button" className="fleet-layout-btn"
-          title={/\.tex$/i.test(file)
-            ? 'Read or edit this file as an outline: headings, paragraphs, sentences, clauses'
-            : 'Read this file as an outline: headings, paragraphs, sentences, clauses'}
-          aria-label="Open outline" disabled={status === 'dirty' || status === 'syncing' || currentFileConflicted}
-          onClick={() => {
-            // The panel may hold an included file by its bare name
-            // (./introduction.tex); the outline is read by its source path.
-            void resolveSourceFilePath(file).then(path => openTexOutline({
-              endpoint: projectApiPath(doc.projectName, '/tex-outline'), file: path,
-              editedBy: browserEditedBy() }))
-          }}
-        >¶</button>}
         <button
           type="button"
           className={`fleet-layout-btn${following ? ' active' : ''}`}
@@ -4061,7 +4100,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
                   {face === 'raw' ? 'Raw' : 'Outline'}
                 </button>
               ))}
-              <details className="fleet-source-editor-reading-options">
+              {isQmd && <details className="fleet-source-editor-reading-options">
                 <summary title="More reading options">⋯</summary>
                 <button type="button" onClick={event => {
                   event.currentTarget.closest('details')?.removeAttribute('open')
@@ -4069,11 +4108,22 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
                 }}>
                   Read-only preview
                 </button>
-              </details>
+              </details>}
             </div>
             {qmdFace === 'outline' && (
               <>
-                {trackFocus !== null && (
+                {isPaper && (paperSections.length > 0 || paperScope) && <select
+                  aria-label="Scope" value={paperScope} style={{ maxWidth: '12em' }}
+                  onChange={event => {
+                    const scope = event.target.value
+                    if (cmViewRef.current) showPaperOutline(cmViewRef.current, defaultOutlineDepth(file, scope), scope)
+                  }}>
+                  <option value="">Whole file</option>
+                  {paperSections.map(section => <option key={section.value} value={section.value}>
+                    {section.rank === 2 ? '　' : ''}{section.title}
+                  </option>)}
+                </select>}
+                {isQmd && trackFocus !== null && (
                   <div className="fleet-source-editor-depths" role="group" aria-label="Editing focus">
                     {(['both', 'prose', 'slides'] as const).map(focus => (
                       <button type="button" key={focus} aria-pressed={trackFocus === focus}
@@ -4085,12 +4135,12 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
                     ))}
                   </div>
                 )}
-                <button type="button" className={`fleet-source-editor-notes-btn${previewPictures ? ' is-active' : ''}`}
+                {isQmd && <button type="button" className={`fleet-source-editor-notes-btn${previewPictures ? ' is-active' : ''}`}
                   aria-pressed={previewPictures} onClick={() => setPreviewPictures(value => !value)}>
                   Pictures
-                </button>
+                </button>}
                 <div className="fleet-source-editor-depths" role="group" aria-label="Outline depth">
-                  {([
+                  {(isPaper ? paperDepths : [
                     [1, '1', '1: Sections'],
                     [2, '2', '2: Slides'],
                     [3, '3', '3: Top bullets'],
@@ -4108,7 +4158,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
                     </button>
                   ))}
                 </div>
-                <button type="button" className={`fleet-source-editor-notes-btn${previewNotes ? ' is-active' : ''}`}
+                {isQmd && <button type="button" className={`fleet-source-editor-notes-btn${previewNotes ? ' is-active' : ''}`}
                   aria-pressed={previewNotes} onClick={() => {
                     const next = !previewNotes
                     setPreviewNotes(next)
@@ -4116,8 +4166,8 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
                     if (view) foldToDepth(view, outlineDepth, { separateNotes: true, showNotes: next })
                   }}>
                   Notes
-                </button>
-                {doc?.format === 'slides' && <button
+                </button>}
+                {isQmd && doc?.format === 'slides' && <button
                   type="button"
                   className="fleet-source-editor-lib-btn"
                   title="Drag onto canvas to place a Library panel, or click to open"

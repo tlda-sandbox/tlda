@@ -93,6 +93,7 @@ import {
 // @ts-ignore — vanilla JS module
 import { getAgents, getHumanId, getHumanName, getDeviceId, getLastViewingContext, isDeviceReady, updateEventById, sendViewingContext, setViewingEnrichFn, setFleetEventsLiveTailPinned, clearFleetEventsLiveTailPinned, oldestBufferedEventCursor, requestEarlierBufferedChatHistory, chatTailWindowHandler, emptyChatOnlyState, recordBrowserActivityRendered, fleetDurable, fleetEphemeral, sendKey, getLastEventId, convertChatEvent, noteRenameFilterRewrite } from '../fleet/fleet-data.mjs'
 import { openOutlineLink } from '../outlineLink'
+import { outlineLinkTarget } from '../../shared/outline-link.mjs'
 import { previewPaperPlace } from '../paperPlacePreview'
 // Deliberately NOT calling forgetPanel() on unmount: a panel's tail state
 // surviving a remount is informative — the viewport-driven unmount at the bottom
@@ -7694,8 +7695,19 @@ function FleetChatInner({
     // means a drag-to-scroll that lifts off on a chip does NOT fire an open;
     // the timestamp dedupe stops a mouse `click` from double-firing.
     let downX = 0, downY = 0, lastTouchHandled = 0
+    // Keep the writer's selection. WebKit sends a compatibility mousedown
+    // to the newly opened panel, so cancel that sequence on the link's
+    // touchend once its pointerup has actually handled the tap.
+    const keepWriterFocus = (e: MouseEvent | TouchEvent) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      if ('button' in e ? e.button !== 0 : !pressFollowedLinkRef.current || e.touches.length) return
+      if (!document.activeElement?.closest('.fleet-source-editor .cm-editor')) return
+      const link = (e.target as Element).closest<HTMLAnchorElement>('a.chat-link[href]')
+      if (link && outlineLinkTarget(link.href, window.location.href)) e.preventDefault()
+    }
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
+      pressFollowedLinkRef.current = false
       downX = e.clientX; downY = e.clientY
     }
     const onPointerUp = (e: PointerEvent) => {
@@ -7732,10 +7744,14 @@ function FleetChatInner({
     }
     el.addEventListener('pointerdown', onPointerDown)
     el.addEventListener('pointerup', onPointerUp)
+    el.addEventListener('mousedown', keepWriterFocus, true)
+    el.addEventListener('touchend', keepWriterFocus, { capture: true, passive: false })
     el.addEventListener('click', onClick)
     return () => {
       el.removeEventListener('pointerdown', onPointerDown)
       el.removeEventListener('pointerup', onPointerUp)
+      el.removeEventListener('mousedown', keepWriterFocus, true)
+      el.removeEventListener('touchend', keepWriterFocus, true)
       el.removeEventListener('click', onClick)
     }
   }, [chatLogEl, handleDocLinkClick])

@@ -198,6 +198,18 @@ export function outlineHeadings(root) {
     : [...(node.kind === 'heading' ? [node] : []), ...outlineHeadings(node)])
 }
 
+// A generated selector must not shadow a real title or label, even if
+// a section is literally called "@h1".
+export function outlineSections(root) {
+  const headings = outlineHeadings(root)
+  const names = new Set(headings.flatMap(n => [n.title.text, n.label]))
+  return headings.filter(n => n.rank <= 2).map(n => {
+    let value = '@' + n.id
+    while (names.has(value)) value = '@' + value
+    return { value, title: n.title.text, rank: n.rank }
+  })
+}
+
 export function selectTexOutline(root, section) {
   if (section == null || section === '') return root
   const headings = outlineHeadings(root)

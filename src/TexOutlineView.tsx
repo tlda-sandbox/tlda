@@ -168,7 +168,10 @@ function TexOutlineView({ initial, ref, onClose }: {
   const suppressActiveUntilRef = useRef(0)
   const syncCameraRef = useRef<(() => void) | null>(null)
   const clearActiveTimerRef = useRef<(() => void) | null>(null)
-  useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }) }, [])
+  function focusReader() {
+    if (!document.activeElement?.closest('.fleet-source-editor .cm-editor')) panel.current?.focus({ preventScroll: true })
+  }
+  useLayoutEffect(focusReader, [])
   useLayoutEffect(() => {
     const abort = new AbortController()
     // Keep the previous snapshot visible in place while fetching the next
@@ -385,7 +388,7 @@ function TexOutlineView({ initial, ref, onClose }: {
       revision.current = null
       setEditing(false)
       setTarget({ ...next })
-      panel.current?.focus({ preventScroll: true })
+      focusReader()
     })
   }
   useImperativeHandle(ref, () => open)
