@@ -16,7 +16,7 @@
 // release; anything else means don't release. It never releases anything.
 // tests/release-checks/README.md describes the checks and the machine.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { affectedChecks, compareSelection, incompleteCases } from './release-selection.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -167,7 +167,10 @@ for (const id of requestedChecks) {
 }
 const plannedRuns = tryout ? requestedScreens.length : expected.length
 const turns = tryout ? Math.ceil(plannedRuns / together) * 2 : Math.ceil(Math.max(1, plannedRuns) / together)
-const minutes = 12 + turns * 5
+// Individual marks screens previously took up to 26 minutes. A small
+// selection needs enough time for all five parts, even on one worker.
+const markRuns = tryout ? 0 : expected.filter(row => row.check === 'marks').length
+const minutes = 12 + Math.max(turns * 5, Math.ceil(markRuns / together) * 30)
 const timeLimit = timeOverride || `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:00`
 const cpus = together * 6
 const mem = `${8 + together * 4}G`
