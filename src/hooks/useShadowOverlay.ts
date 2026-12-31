@@ -26,7 +26,7 @@ import { readIdentityEpoch } from '../fleet/identity-epoch.mjs'
 // @ts-ignore — vanilla JS module
 import { hasSourceMapping } from '../../shared/document-formats.mjs'
 import { readProjectLink } from '../../shared/project-link.mjs'
-import { openEditsColumn, openHistoryVersion } from '../openHistoryVersion'
+import { bringIntoView, openEditsColumn, openHistoryVersion, slideBack } from '../openHistoryVersion'
 import { isActiveColumnShape, usePageColumn } from './usePageColumn'
 import { deckAlignmentX, htmlAlignmentOffset } from '../htmlCompare'
 import type { FirstPages, PageColumnOptions } from './usePageColumn'
@@ -296,13 +296,14 @@ export function useShadowOverlay(
     const bounds = timeBounds ?? await fetchBounds()
     if (!bounds) return
     const version = await versionAtTime(projectName, bounds.newest.timestamp)
-    if (version) side.openVersion(version, options)
+    const id = version && side.openVersion(version, options)
+    return version && id ? { version, id } : undefined
   }, [timeBounds, fetchBounds, projectName, side.openVersion])
 
   /** Corner History toggle: open if none, reveal if stacked behind, close if visible. */
   const toggleHistory = useCallback(() => {
     if (!side.versionColumns.length) {
-      void show()
+      void show().then(opened => { if (opened) void bringIntoView(opened.version, opened.id, true) })
       return
     }
     const target = side.selectedVersionColumn ?? side.versionColumns[0]
@@ -312,6 +313,12 @@ export function useShadowOverlay(
     }
     side.closeColumn(target.id)
   }, [side.versionColumns, side.selectedVersionColumn, side.selectVersionColumn, side.closeColumn, show])
+
+  /** Corner Edits toggle: opening or revealing brings the column into view, as a link to it does. */
+  const toggleEdits = useCallback(() => {
+    if (side.editsActive) side.toggleEdits()
+    else openEditsColumn(projectName, '1', { comeBack: true })
+  }, [side.editsActive, side.toggleEdits, projectName])
 
   const addVersionColumn = useCallback(async (options?: { laneId?: string; detach?: boolean }) => {
     const existing = side.selectedVersionColumn?.version ?? side.versionColumns[0]?.version ?? timeBounds?.newest
@@ -337,7 +344,7 @@ export function useShadowOverlay(
     const editor = editorRef.current
     if (!editor || isDeck || besideOpen === wasOpen.current) return
     wasOpen.current = besideOpen
-    if (!besideOpen) unfit(editor)
+    if (!besideOpen) { unfit(editor); slideBack(editor) }
     else if (!staying.current) void fitBeside(editor, () => (columnSpan.current.right > 0 ? columnSpan.current : null))
     staying.current = false
   }, [besideOpen, isDeck, editorRef, editorMounted])
@@ -436,7 +443,7 @@ export function useShadowOverlay(
     addColumn: side.addColumn,
     addVersionColumn,
     openEdits: side.openEdits,
-    toggleEdits: side.toggleEdits,
+    toggleEdits,
     toggleHistory,
     shadowChangelog: changelog,
     shadowSourceRevisions: sourceRevisions,

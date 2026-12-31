@@ -628,3 +628,47 @@ test('readLinkedBookRenderMetadata falls back to primary.owner for an unlinked s
     /no readable, root-matching.*no-project/,
   )
 })
+
+test('a checkout that holds one of several quick saves merges the next one instead of calling it a conflict', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'tlda-quick-saves-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const checkout = join(root, 'checkout')
+  const remote = join(root, 'server.git')
+  await git(root, ['init', '--bare', remote])
+  await git(root, ['init', '-b', 'main', checkout])
+  await git(checkout, ['config', 'user.name', 'Quick Saves Test'])
+  await git(checkout, ['config', 'user.email', 'saves@example.test'])
+  await git(checkout, ['config', 'commit.gpgsign', 'false'])
+  await git(checkout, ['remote', 'add', 'tlda', remote])
+  const paper = (bed, shed) => `bed ${bed}\n\none\n\ntwo\n\nthree\n\nshed ${shed}\n`
+  put(checkout, 'main.tex', paper('as it was', 'as it was'))
+  await git(checkout, ['add', '.'])
+  await git(checkout, ['commit', '-qm', 'first draft'])
+  await git(checkout, ['checkout', '-qb', 'tlda/paper'])
+
+  /** A save as the room sends it: its build tree, and the revision naming it. */
+  const save = async (text, tree, revision) => {
+    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: checkout, input: text, encoding: 'utf8' }).trim()
+    const files = execFileSync('git', ['mktree'], { cwd: checkout, input: `100644 blob ${blob}\tmain.tex\n`, encoding: 'utf8' }).trim()
+    const buildTree = (await git(checkout, ['commit-tree', files, ...(tree ? ['-p', tree] : []), '-m', 'build tree', '-m', BUILD_TREE_SCOPE_CLOSURE_TRAILER])).trim()
+    const saved = (await git(checkout, ['commit-tree', files, ...(revision ? ['-p', revision] : []), '-p', buildTree, '-m', 'tlda project revision', '-m', buildTreeMessageBody(buildTree)])).trim()
+    return { buildTree, saved }
+  }
+  const first = await save(paper('as it was', 'as it was'), null, null)
+  const typed = await save(paper('typed', 'as it was'), first.buildTree, first.saved)
+  // Sent before the save above was built, so its build tree has the older parent.
+  const typedMore = await save(paper('typed and more', 'as it was'), first.buildTree, typed.saved)
+
+  // The checkout has the first of the two, and an agent's edit further down.
+  await git(checkout, ['update-ref', 'refs/tlda/project/paper', typed.saved])
+  put(checkout, 'main.tex', paper('typed', 'edited by an agent'))
+  await git(checkout, ['commit', '-qam', 'an edit further down'])
+  await git(checkout, ['push', '-q', 'tlda', `${typedMore.saved}:refs/tlda/source/paper`])
+
+  const sync = createGitProjectSync({
+    sourceDir: checkout, project: 'paper', daemonId: 'test-daemon', bindingId: 'paper', remote, documentRoots: ['main.tex'], log: quiet,
+  })
+  const merged = await sync.headChanged(typedMore.saved)
+  assert.equal(merged.status, 'merged', JSON.stringify(merged))
+  assert.equal(readFileSync(join(checkout, 'main.tex'), 'utf8'), paper('typed and more', 'edited by an agent'))
+})
