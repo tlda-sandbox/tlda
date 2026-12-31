@@ -5914,6 +5914,10 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
           ? { content: [{ type: 'text', text: `wake ${label}: a turn was queued into cloud session ${data.dispatch?.sessionId || '(unknown)'} (${data.status}${data.dispatch?.duplicate ? ', already queued for this message' : ''}); it is not delivered until that session runs it.` }] }
           : { content: [{ type: 'text', text: `Lifecycle wake failed: ${data.error}` }], isError: true };
       }
+      if (data.ok && data.channel === 'agy-cloud-cli' && data.dispatch?.duplicate) {
+        const at = data.dispatch.updatedAt || data.dispatch.createdAt;
+        if (at) return { content: [{ type: 'text', text: `Fleet confirmed an earlier inbox turn for ${label} at ${at}.` }] };
+      }
       if (data.error) {
         // A wake that did not work is where the reader must be shown the
         // terminal rather than handed a symptom name and left to go looking.

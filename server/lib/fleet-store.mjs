@@ -6197,7 +6197,7 @@ export class FleetStore {
 
   // Cloud dispatch receipts belong to the canonical notification event. They
   // survive transport-operation pruning and do not form another queue/store.
-  claimHostedDispatch({ recipientId, eventId, routeKey, mode, agyLaunch, timerFiring }) {
+  claimHostedDispatch({ recipientId, eventId, routeKey, mode, agyLaunch, timerFiring, retryUnsent = false }) {
     return this.db.transaction(() => {
       const agent = this.getAgent(recipientId);
       const event = this.getEventById(eventId);
@@ -6217,14 +6217,17 @@ export class FleetStore {
       const previous = metadata.hosted_dispatch?.[recipientId];
       const prior = firing && firing !== previous?.firing ? null : previous;
       if (prior && prior.routeKey !== routeKey) throw new Error('Cloud event was already dispatched through another configured route');
-      if (prior) return { claimed: false, dispatch: prior.state === 'dispatching' ? { ...prior, state: 'unknown', reason: 'Prior dispatch may have reached the provider; no automatic retry' } : prior };
+      // Only the server's pre-send check can produce launcher-offline. An
+      // explicit wake may replace that refusal in the same claim transaction.
+      const retrying = retryUnsent && agyLaunch && prior?.state === 'refused' && prior.code === 'launcher-offline';
+      if (prior && !retrying) return { claimed: false, dispatch: prior.state === 'dispatching' ? { ...prior, state: 'unknown', reason: 'Prior dispatch may have reached the provider; no automatic retry' } : prior };
       if (!this.isUnreadPending(eventId, recipientId)) throw new Error('Cloud event is no longer unread');
       const dispatch = { id: crypto.randomUUID(), routeKey, mode, ...(firing && { firing }), state: 'dispatching', createdAt: new Date().toISOString() };
       // Merge-patching the previous occurrence would inherit its error fields.
       this._replaceEventMetadata.run({ id: eventId, metadata: JSON.stringify({
         ...metadata, hosted_dispatch: { ...metadata.hosted_dispatch, [recipientId]: dispatch },
       }) });
-      return { claimed: true, dispatch };
+      return { claimed: true, dispatch, ...(retrying && { retrying: true }) };
     })();
   }
 

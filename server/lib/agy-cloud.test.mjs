@@ -16,7 +16,7 @@ import { createCloudLaunch } from './cloud-launch.mjs'
 import { createCloudMachineWake, dispatchOffBrokerWakes } from './cloud-machine-wake.mjs'
 import { fleetRosterStatus } from './fleet-roster-truth.mjs'
 import { buildSpawnMailboxStatus } from './spawn-mailbox-status.mjs'
-import { createDaemonRpcSender } from './spawn-launch-rpc.mjs'
+import { createDaemonRpcSender, NoDaemonError } from './spawn-launch-rpc.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'tlda-agy-cloud-'))
 process.env.TLDA_CONFIG_DIR = root
@@ -421,10 +421,35 @@ test('a wrong account confirmation on resume leaves mail unread and cannot trigg
   await tick()
   const event = { sourceEventId: await mail(id) }
   assert.equal((await wake.notify(id, event)).status, 'unknown')
-  assert.equal((await wake.notify(id, event)).dispatch.duplicate, true)
+  assert.equal((await wake.notify(id, event, { retryUnsent: true })).dispatch.duplicate, true)
   assert.equal(calls.length, 2)
   assert.equal(calls[1][2].account, account)
   assert.equal(store.isUnreadPending(event.sourceEventId, id), true)
+})
+
+test('an ordinary notification keeps an unsent AGY refusal for an explicit wake to retry', async t => {
+  const { launch, login, wake, mail, calls } = setup(t, n => {
+    if (n === 2) throw new NoDaemonError('launcher', 'testing')
+    return started
+  })
+  const { agent_id: id } = await launch(args)
+  login(id)
+  await tick()
+  const event = { sourceEventId: await mail(id) }
+  const refused = await wake.notify(id, event)
+  assert.equal(refused.dispatch.code, 'launcher-offline')
+  const repeated = await wake.notify(id, event)
+  assert.equal(repeated.dispatch.id, refused.dispatch.id)
+  assert.equal(repeated.dispatch.duplicate, true)
+  assert.equal(calls.length, 2)
+
+  const woke = await wake.notify(id, event, { retryUnsent: true })
+  assert.equal(woke.status, 'started')
+  assert.equal(calls[2][2].onlyIfIdle, true)
+  const earlier = await wake.notify(id, event, { retryUnsent: true })
+  assert.equal(earlier.dispatch.id, woke.dispatch.id)
+  assert.equal(earlier.dispatch.duplicate, true)
+  assert.equal(calls.length, 3)
 })
 
 test('mail committed after the login inbox check and a repeated wake share a single dispatch, even on a mismatch', async t => {
