@@ -4,7 +4,7 @@
 // words go nowhere (Nov 13), losing words while touching nothing (Dec 2), and
 // a message sent without its last sentence (Dec 25).
 import { createDocument } from './app-copy.mjs'
-import { openPeople } from './people.mjs'
+import { HELPER, openPeople, OTHER_HELPER } from './people.mjs'
 import { SCREENS } from './reader.mjs'
 import { VOCABULARY, addMicrophone, addSpeechService } from './speech.mjs'
 
@@ -137,9 +137,10 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
       await boxOf(1).fill('') // this puts the cursor there, so go back
       await press(boxOf(0)); await sleep(800)
       const [first, second, third] = [words(4), words(5), words(3)]
-      await speech.say(first); await sleep(900)
+      // At once, as people do: the last word may not have been recognised yet.
+      await speech.say(first)
       await press(boxOf(1)); await sleep(300)
-      await speech.say(second); await sleep(900)
+      await speech.say(second)
       await press(boxOf(0)); await sleep(300)
       await speech.say(third)
       const problems = [...await shows(0, [...first, ...third], 'the first chat’s box'), ...await shows(1, second, 'the second chat’s box')]
@@ -147,6 +148,28 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
       return problems
     }, 'in the message boxes')
   }
+
+  // In a document a chat's filter button is on a layer of its own; there the step above switches.
+  if (front) await step('pointing the chat at another agent while you talk leaves your words with the first', async () => {
+    const pointAt = async name => {
+      await chat(0).locator('.fleet-filter-btn').first().dispatchEvent('pointerup')
+      await page.locator('.fleet-filter-choices-search:visible').first().fill(name)
+      const row = page.locator('.fleet-filter-choices .fleet-agents-row:visible', { hasText: name }).locator('.fleet-agents-row-main').first()
+      await press(row.getByText(name).first())
+      await until(async () => (await chat(0).locator('.fleet-chat-send-hint').first().textContent()).includes(name), 8000)
+    }
+    await pointAt(HELPER.name); await press(boxOf(0)); await sleep(300)
+    const [first, second] = [words(5), words(3)]
+    await speech.say(first)
+    await pointAt(OTHER_HELPER.name)
+    const problems = await shows(0, [], `the box to ${OTHER_HELPER.name}`)
+    await speech.say(second); await sleep(600)
+    problems.push(...await shows(0, second, `the box to ${OTHER_HELPER.name}`))
+    await pointAt(HELPER.name)
+    problems.push(...await shows(0, first, `the box to ${HELPER.name}`))
+    await pointAt(OTHER_HELPER.name); await boxOf(0).fill(''); await pointAt(HELPER.name)
+    return problems
+  })
 
   await step('leaving tlda and coming back, you can keep talking', async () => {
     const [first, second] = [words(4), words(4)]
