@@ -1,6 +1,8 @@
+// @ts-expect-error node types are not in the app's tsconfig
 import assert from 'node:assert/strict'
+// @ts-expect-error node types are not in the app's tsconfig
 import test from 'node:test'
-import { approvedAfter, followTyping, typedSentences, type Step } from './typedApproval.ts'
+import { approvedAfter, followTyping, replacing, typedSentences, type Step } from './typedApproval.ts'
 
 const START = 'One is dry. Two is wet. Three is new.'
 const sentencesOf = (text: string) => [...text.matchAll(/[^.\s][^.]*\./g)].map(m => [m.index, m.index + m[0].length] as [number, number])
@@ -34,4 +36,27 @@ test('the ribbon runs on through an approved change, but not where something els
   const said = (broken?: number) => approvedAfter(at(START, broken), at(after), steps).map(([a, b]) => after.slice(a, b))
   assert.deepEqual(said(), ['One is dry.', 'Two is soaked.', 'Three is new.'])
   assert.deepEqual(said(1), ['Two is soaked.', 'Three is new.'])
+})
+
+test('typing in a sentence somebody else approved approves that one, and not the ones beside it', () => {
+  const after = START.replace('wet', 'soaked')
+  const from = START.indexOf('wet'), steps: Step[] = [{ mine: true, edits: [{ from, to: from + 3, insert: 6 }] }]
+  const at = (text: string, own: number[]) => ({ text, sentences: sentencesOf(text).map(([a, b], n) => [a, b, own.includes(n), false, true] as [number, number, boolean, boolean, boolean]) })
+  const said = (own: number[]) => approvedAfter(at(START, own), at(after, []), steps).map(([a, b]) => after.slice(a, b))
+  assert.deepEqual(said([]), ['Two is soaked.'])
+  assert.deepEqual(said([2]), ['Two is soaked.', 'Three is new.'])
+})
+
+test('an edit is approved where another was saved before it in the same file', () => {
+  const before = 'Aa is one. Bb is two. Cc is three. Dd is four. Ee is five and rather long, so that it says where it is. Ff is six. Gg is seven.'
+  const at = before.indexOf('Ff is six.'), place = { from: at, to: at + 'Ff is six.'.length }
+  const known = (text: string, approved: boolean) => ({ text, sentences: sentencesOf(text).map(([a, b]) => [a, b, approved, false] as [number, number, boolean, boolean]) })
+  const said = (after: string) => { const steps = replacing(before, place, 'Ff is 6.', after); return steps && approvedAfter(known(before, true), known(after, false), steps).map(([a, b]) => after.slice(a, b)) }
+  const alone = before.replace('Ff is six.', 'Ff is 6.')
+  assert.ok(said(alone)?.includes('Ff is 6.'))
+  // Somebody else's change is not approved with it.
+  const both = said(alone.replace('Bb is two.', 'Bb is a pair of things.'))
+  assert.ok(both?.includes('Ff is 6.'))
+  assert.ok(!both?.some(text => text.startsWith('Bb')))
+  assert.equal(replacing(before, place, 'Ff is 6.', before), null)
 })

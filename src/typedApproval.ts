@@ -4,7 +4,8 @@
  * The editor keeps a log of the changes since a saved version, each with
  * whether this person typed it here. When a later version is saved with exactly
  * the text the log arrives at, a sentence of it they had a hand in is theirs
- * if all of it is: every word typed by them or already approved. Text that was
+ * if all of it is: every word typed by them or already approved, by them or
+ * somebody else. Text that was
  * pasted, came from somebody else or replaced an unapproved word never counts,
  * and when the saved text isn't what the log says, nothing does.
  */
@@ -57,17 +58,47 @@ export type Known = { text: string; sentences: SentenceState[] }
 
 /**
  * What to approve in `after`, which is `before` with `steps` done to it: the
- * sentences this person had a hand in, with the approved ones on either side,
+ * sentences this person had a hand in, with those they approved on either side,
  * so the ribbon runs on through them unless something else is gone there.
  */
 export function approvedAfter(before: Known, after: Known, steps: Step[]): Range[] {
-  const followed = followTyping(before.sentences.filter(([, , approved]) => approved).map(([a, b]) => [a, b]), steps, before.sentences.filter(([, , , broken]) => broken).map(([from]) => from))
+  const follow = (approved: (sentence: SentenceState) => boolean | undefined) =>
+    followTyping(before.sentences.filter(approved).map(([a, b]) => [a, b]), steps, before.sentences.filter(([, , , broken]) => broken).map(([from]) => from))
+  const followed = follow(([, , own, , theirs]) => own || theirs)
   const all = after.sentences.map(([a, b]) => [a, b] as Range)
   const theirs = new Set(typedSentences(after.text, all, followed).map(([from]) => from))
-  const whole = new Set(typedSentences(after.text, all, { ...followed, touched: [[0, after.text.length]] }).map(([from]) => from))
+  const whole = new Set(typedSentences(after.text, all, { ...follow(([, , own]) => own), touched: [[0, after.text.length]] }).map(([from]) => from))
   const together = (n: number) => !!all[n] && !!all[n - 1] && !followed.cuts.some(at => at >= all[n - 1][1] && at <= all[n][0])
   return all.filter(([from], n) => theirs.has(from) || (whole.has(from) &&
     ((theirs.has(all[n - 1]?.[0]) && together(n)) || (theirs.has(all[n + 1]?.[0]) && together(n + 1)))))
+}
+
+/** As much of the text beside a passage as says which place it is. */
+const BESIDE = 40
+
+/**
+ * What was done to `before` to give `after`, where the passage at `place` was
+ * replaced by `put`. Something else may have been saved in the same file first;
+ * that isn't this person's. Null where it can't be told which place is which.
+ */
+export function replacing(before: string, place: { from: number; to: number }, put: string, after: string): Step[] | null {
+  const [head, tail] = [before.slice(0, place.from), before.slice(place.to)]
+  const found: number[] = []
+  for (let at = after.indexOf(put); at >= 0; at = after.indexOf(put, at + 1)) {
+    if (after.slice(0, at).endsWith(head.slice(-BESIDE)) && after.slice(at + put.length).startsWith(tail.slice(0, BESIDE))) found.push(at)
+  }
+  if (found.length !== 1) return null
+  const steps: Step[] = [{ mine: true, edits: [{ ...place, insert: put.length }] }]
+  // Last first, so that the place of the earlier one still holds.
+  for (const [was, is, offset] of [[tail, after.slice(found[0] + put.length), place.from + put.length], [head, after.slice(0, found[0]), 0]] as const) {
+    if (was === is) continue
+    const least = Math.min(was.length, is.length)
+    let from = 0, back = 0
+    while (from < least && was[from] === is[from]) from++
+    while (back < least - from && was[was.length - 1 - back] === is[is.length - 1 - back]) back++
+    steps.push({ mine: false, edits: [{ from: offset + from, to: offset + was.length - back, insert: is.length - back - from }] })
+  }
+  return steps
 }
 
 /** The sentences of the saved text that are wholly this person's or approved, and that they changed or cut beside. */

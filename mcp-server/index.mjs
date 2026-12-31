@@ -62,6 +62,7 @@ import {
 import { formatDisplayTimestamp } from '../shared/display-time.mjs';
 import { stageNote, stageHighlight, stageCard, lookupLine, lookupLineAsync, resolveProjectLineSync, resolveProjectLine, lookupMissError, scanNearbyLines } from './lib/annotate.mjs';
 import { resolveLineAcrossRoots, resolveLabelAcrossRoots, describeLookups, projectTargets, pageOffsetFor } from '../shared/root-lookup.mjs';
+import { formatAgainst } from './lib/said-before-text.mjs';
 import { resolveMarkdownSelectorBody } from './lib/markdown-selector-body.mjs';
 import {
   isHtmlDoc, docToCanvas, canvasToDoc, getPageWidth,
@@ -1981,6 +1982,7 @@ const listTools = () => ({
           endLine: { type: 'number', description: 'Only to this line' },
           version: { type: 'string', description: 'The version to ask about: a commit or a Git tag. Omit for the version on screen.' },
           person: { type: 'string', description: 'Only what this person or agent marked, by fleet id. Omit for everybody.' },
+          against: { type: 'array', items: { type: 'string' }, description: 'Asks something else instead: whether the words of this file, or of these lines of it, are in each of these versions, by commit or Git tag. It says yes, or what they were, and what that version had there that is gone now, commented-out lines included. That says nothing about who wrote or approved them. Needs file.' },
         },
         required: ['project'],
       },
@@ -3017,8 +3019,13 @@ const handleToolWithOutput = withToolOutput(async (request) => {
   }
 
   if (name === 'get_understanding') {
-    const { project: doc, version, document, file, startLine, endLine, person } = args;
+    const { project: doc, version, document, file, startLine, endLine, person, against } = args;
     try {
+      if (against?.length) {
+        const named = [];
+        for (const called of against) named.push({ called, version: await ribbonVersion(doc, called) });
+        return { content: [{ type: 'text', text: formatAgainst(await ribbonRequest(doc, 'ribbon', { version: await ribbonVersion(doc, version), file, startLine, endLine, against: named })) }] };
+      }
       const answer = await ribbonRequest(doc, 'ribbon', { version: await ribbonVersion(doc, version), document, file, startLine, endLine, person });
       return { content: [{ type: 'text', text: formatRibbon(answer, { passage: startLine != null }) }] };
     } catch (e) {

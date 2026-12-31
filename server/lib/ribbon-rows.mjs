@@ -5,6 +5,7 @@
  * Positions come from the build's word index (word-synctex.mjs), which sets
  * the same pages with every word on its own source line.
  */
+import { someWord } from './approved-text.mjs'
 
 /**
  * What SyncTeX says was set where: the spaces, kerns and formulas inside each
@@ -78,7 +79,7 @@ export function printedRows({ records, fileOf, lineMap, version }) {
     const from = at + startCol, to = at + endCol
     // A build of other text than this version says nothing about this one.
     const same = version.texts.get(file).slice(from, to) === text
-    const sentences = same ? version.byFile.get(file).filter(sentence => sentence.from < to && sentence.to > from && sentence.tokens.some(token => token.from < to && token.to > from)) : null
+    const sentences = same ? version.byFile.get(file).filter(sentence => sentence.from < to && sentence.to > from && someWord(sentence, (start, end) => start < to && end > from)) : null
     words.set(`${file}:${generatedLine}`, { file, from, to, order: generatedLine, sentences, printed: says(text), rows: [] })
   }
   const pages = new Map()
@@ -173,7 +174,7 @@ export function rowStates(rows, version, { state, breaks }) {
   const shown = rows.map(row => {
     const states = [...row.sentences, ...row.maybe].map(index => state[index])
     const status = row.sentences.length && states.every(now => now?.status === states[0]?.status) ? states[0]?.status ?? null : null
-    return { page: row.page, y: row.y, top: row.top, bottom: row.bottom, target: row.target, sentences: row.sentences, status, ...(status && { marks: [...new Set(states.flatMap(now => now.marks))] }) }
+    return { page: row.page, y: row.y, top: row.top, bottom: row.bottom, target: row.target, sentences: row.sentences, maybe: row.maybe, status, ...(status && { marks: [...new Set(states.flatMap(now => now.marks))] }) }
   })
   for (const own of version.byFile.values()) {
     let hidden = false

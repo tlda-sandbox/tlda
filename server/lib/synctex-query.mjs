@@ -6,6 +6,7 @@
  * Uses bounding boxes (h/v records) for accurate containment queries.
  */
 
+import { wordInputRelFile } from './word-synctex.mjs'
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
 import {
   buildSavedSpanRef,
@@ -429,14 +430,6 @@ async function readWordMap(projectName, texBase) {
   const p = join(outputDir(projectName), `${texBase}-word-map.json`)
   if (!await pathExists(p)) return null
   try { return JSON.parse(await readFile(p, 'utf8')) } catch { return null }
-}
-
-export function wordInputRelFile(filePath) {
-  const marker = `${join('word-synctex-source')}/`
-  const normalized = filePath.replaceAll('\\', '/')
-  const idx = normalized.lastIndexOf(marker)
-  if (idx >= 0) return normalized.slice(idx + marker.length)
-  return basename(filePath)
 }
 
 function densifyPathPoints(points, maxStep = 2) {

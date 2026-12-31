@@ -14,7 +14,7 @@ import { currentDocumentInfo, type SvgPage } from './loaders/types'
 import { log } from './logger'
 import { overlapsRibbonX } from './ribbonZone'
 import { HIGHLIGHT_TO_STATUS, type LineStatus } from './shapes/UnderstandingLineShape'
-import { RIBBON_LANE_WIDTH, RIBBON_LANE_X } from './shapes/ribbon-geometry'
+import { RIBBON_LANE_WIDTH, RIBBON_LANE_X, ribbonStripe, ribbonStripesWidth } from './shapes/ribbon-geometry'
 import { pdfToCanvas } from './synctexAnchor'
 import { texPageOffset } from './synctexLookup'
 import { getMainEditor } from './wm/editor-host-bridge'
@@ -22,6 +22,8 @@ import { getMainEditor } from './wm/editor-host-bridge'
 const RIBBON_SHAPE_ID = 'shape:understanding-ribbon' as TLShapeId
 const DOC_VERSION_SENTINEL_ID = 'shape:doc-version--sentinel' as TLShapeId
 
+/** One person's part of a printed line. */
+type Cell = { status: LineStatus | null; marks: string[]; breakAbove?: boolean; breakBelow?: boolean }
 /** A printed line on the canvas: where, which sentences are on it, and what they come to. */
 type Row = {
   /** The page it is on, counted from 0, and where on it in points. */
@@ -31,16 +33,24 @@ type Row = {
   y1: number
   y2: number
   sentences: number[]
-  status: LineStatus | null
-  marks: string[]
-  breakAbove?: boolean
-  breakBelow?: boolean
-}
-type Shown = { version: string; rows: Row[]; sentences: Array<[string, number, number]>; printed: Set<number> }
+  /** Sentences that may be on it too: it is only as approved as they are. */
+  maybe: number[]
+  /** What each other person has approved here, in the order of `people`. */
+  others: Array<Cell | null>
+} & Cell
+type Shown = { version: string; rows: Row[]; sentences: Array<[string, number, number]>; printed: Set<number>; people: string[]; versions: Record<string, number> }
 
 const shown = atom<Shown | null>('ribbon rows', null)
 /** What the eraser has passed over in the stroke being made. */
 const swept = atom<Array<{ y1: number; y2: number }>>('ribbon eraser', [])
+
+/** Strokes made before the first answer came: they are marks as soon as it says which sentences they are on. */
+let early: Array<(now: Shown) => void> = []
+function whenShown(work: (now: Shown) => void) {
+  const now = shown.get()
+  if (now) work(now)
+  else early.push(work)
+}
 
 /** Whether the eraser's stroke has been over the ribbon, which counts as erasing. */
 export const isErasingRibbon = () => swept.get().length > 0
@@ -61,24 +71,44 @@ export type RibbonBand = { status: LineStatus; y1: number; y2: number; mark?: Ri
 // The height of a break in canvas units: thin, but there at reading size.
 const BREAK = 3
 
-/** The stretches to draw, relative to the top of the ribbon. With `byMark`, a stretch ends where who approved it changes. */
-export function ribbonBands(editor: Editor, byMark = false): RibbonBand[] {
+/**
+ * The stretches to draw of the reader's own ribbon, or of the stripe of other
+ * person `n`, relative to its top. With `byMark`, a stretch ends where the
+ * mark it comes from changes.
+ */
+export function ribbonBands(editor: Editor, byMark = false, n = -1): RibbonBand[] {
   const now = shown.get(), ribbon = getRibbonShape(editor)
   if (!now || !ribbon) return []
   const marks = byMark ? new Map(getMarks(editor).map(mark => [mark.id, mark])) : null
-  const erased = swept.get()
+  // The eraser only ever takes away the reader's own.
+  const erased = n < 0 ? swept.get() : []
   const bands: RibbonBand[] = []
   let open: RibbonBand | null = null
   for (const row of now.rows) {
-    const status = erased.some(({ y1, y2 }) => row.y1 < y2 && row.y2 > y1) ? null : row.status
-    const mark = marks?.get(row.marks.at(-1) ?? '')
-    if (!status) { open = null; continue }
-    const top = row.y1 - ribbon.y + (row.breakAbove ? BREAK : 0), bottom = row.y2 - ribbon.y - (row.breakBelow ? BREAK : 0)
-    if (open && open.status === status && open.mark === mark && !row.breakAbove) open.y2 = Math.max(open.y2, bottom)
+    const cell = n < 0 ? row : row.others[n]
+    const status = !cell || erased.some(({ y1, y2 }) => row.y1 < y2 && row.y2 > y1) ? null : cell.status
+    if (!cell || !status) { open = null; continue }
+    const mark = marks?.get(cell.marks.at(-1) ?? '')
+    const top = row.y1 - ribbon.y + (cell.breakAbove ? BREAK : 0), bottom = row.y2 - ribbon.y - (cell.breakBelow ? BREAK : 0)
+    if (open && open.status === status && open.mark === mark && !cell.breakAbove) open.y2 = Math.max(open.y2, bottom)
     else bands.push(open = { status, y1: top, y2: bottom, ...(mark && { mark }) })
-    if (row.breakBelow) open = null
+    if (cell.breakBelow) open = null
   }
   return bands
+}
+
+/** How many other people have approved something in this paper: a stripe for each. */
+export const ribbonOthers = () => shown.get()?.people.length ?? 0
+
+/** The stretch under a point of the canvas, the reader's own or somebody else's, with when the version it was approved in was made. */
+export function ribbonBandAt(editor: Editor, { x, y }: { x: number; y: number }): (RibbonBand & { versionAt?: number }) | null {
+  const ribbon = getRibbonShape(editor), count = ribbonOthers()
+  if (!ribbon) return null
+  // A stripe is pointed at anywhere between the ones beside it.
+  let n = -1
+  for (let i = 0; i < count; i++) if (x < ribbon.x + ribbonStripe(i, count).left + ribbonStripe(i, count).width) n = i
+  const band = ribbonBands(editor, true, n).find(({ y1, y2 }) => y - ribbon.y >= y1 && y - ribbon.y <= y2)
+  return band ? { ...band, ...(band.mark && { versionAt: shown.get()?.versions[band.mark.approvedAtCommit] }) } : null
 }
 
 function layOut(answer: RibbonAnswer, projectName: string, pages: SvgPage[]): Shown {
@@ -90,15 +120,16 @@ function layOut(answer: RibbonAnswer, projectName: string, pages: SvgPage[]): Sh
     ...(page.viewBoxOffset !== undefined && { viewBoxOffset: page.viewBoxOffset }),
   }))
   const rows: Row[] = [], printed = new Set<number>()
-  for (const { target, page, top, bottom, sentences, status, marks, breakAbove, breakBelow } of answer.rows) {
+  for (const [n, { target, page, top, bottom, sentences, maybe, status, marks, breakAbove, breakBelow }] of answer.rows.entries()) {
     const offset = texPageOffset(projectName, target)
     const from = offset === null ? null : pdfToCanvas(offset + page, 0, top, infos), to = offset === null ? null : pdfToCanvas(offset + page, 0, bottom, infos)
     if (!from || !to) continue
     for (const sentence of sentences) printed.add(sentence)
-    rows.push({ page: offset! + page - 1, top, bottom, y1: from.y, y2: to.y, sentences, status, marks: (marks ?? []).map(at => answer.marks[at]), breakAbove, breakBelow })
+    rows.push({ page: offset! + page - 1, top, bottom, y1: from.y, y2: to.y, sentences, maybe, status, marks: (marks ?? []).map(at => answer.marks[at]), breakAbove, breakBelow,
+      others: answer.others.map(({ rows }) => rows[n] && { status: 'approved', ...rows[n] }) })
   }
   rows.sort((a, b) => a.y1 - b.y1)
-  return { version: answer.version, rows, sentences: answer.sentences, printed }
+  return { version: answer.version, rows, sentences: answer.sentences, printed, people: answer.others.map(({ by }) => by), versions: answer.versions }
 }
 
 /** Everything printed on each line of a page's SVG, by height, with its typeface: equal for two builds only where they print the same. */
@@ -111,10 +142,10 @@ function printedAt(svg: string): Array<{ y: number; says: string }> {
 /** A page is about to show other text. Its lines keep their colour where they print the same in the same place, and wait for the server's answer elsewhere. */
 export function ribbonPageChanges(page: number, before: string | undefined, after: string): void {
   const now = shown.get()
-  if (!now || before === after || !now.rows.some(row => row.page === page && row.status)) return
+  if (!now || before === after || !now.rows.some(row => row.page === page && (row.status || row.others.some(Boolean)))) return
   const [old, fresh] = [printedAt(before ?? ''), printedAt(after)]
   const line = (printed: typeof old, { top, bottom }: Row) => printed.filter(({ y }) => y > top - 3 && y < bottom + 3).map(({ says }) => says).join('')
-  shown.set({ ...now, rows: now.rows.map(row => row.page === page && row.status && line(old, row) !== line(fresh, row) ? { ...row, status: null } : row) })
+  shown.set({ ...now, rows: now.rows.map(row => row.page === page && line(old, row) !== line(fresh, row) ? { ...row, status: null, others: row.others.map(() => null) } : row) })
 }
 
 let changing = 0
@@ -143,6 +174,7 @@ export async function refreshRibbon(editor: Editor, projectName: string, pages: 
     if (changing) await Promise.race([new Promise<void>(go => settled.push(go)), new Promise(go => setTimeout(go, 15_000))])
     if (ask !== asked || editor.isDisposed) return
     shown.set(layOut(answer, projectName, pages))
+    for (const work of early.splice(0)) work(shown.get()!)
   } catch (error) {
     if (ask !== asked || editor.isDisposed) return
     log.warn('ribbon', `could not work out what is approved in ${version}`, { error: (error as Error).message, tries })
@@ -156,6 +188,7 @@ export async function refreshRibbon(editor: Editor, projectName: string, pages: 
 export function setupRibbon(editor: Editor, projectName: string, pages: SvgPage[]): void {
   shown.set(null)
   swept.set([])
+  early = []
   let queued = false
   const refresh = () => {
     if (queued) return
@@ -305,8 +338,7 @@ export async function processRibbonHighlight(editor: Editor, shapeId: TLShapeId)
   const ribbon = getRibbonShape(editor)
   if (!ribbon) return
 
-  const now = shown.get()
-  if (now) {
+  whenShown(now => {
     const touched = new Set<number>(), missed = new Set<number>()
     for (const row of now.rows) {
       const covered = (row.y1 + row.y2) / 2 >= bounds.minY - (row.y2 - row.y1) / 2 && (row.y1 + row.y2) / 2 <= bounds.maxY + (row.y2 - row.y1) / 2
@@ -314,10 +346,10 @@ export async function processRibbonHighlight(editor: Editor, shapeId: TLShapeId)
     }
     const whole = new Set([...touched].filter(sentence => !missed.has(sentence)))
     if (whole.size) {
-      shown.set({ ...now, rows: now.rows.map(row => row.sentences.length && row.sentences.every(sentence => whole.has(sentence)) ? { ...row, status } : row) })
+      shown.set({ ...now, rows: now.rows.map(row => row.sentences.length && [...row.sentences, ...row.maybe].every(sentence => whole.has(sentence)) ? { ...row, status } : row) })
       addMark(editor, status, spansOf(now, whole), now.version)
     }
-  }
+  })
 
   if (pathD) {
     window.dispatchEvent(new CustomEvent('ribbon-suck-in', {
@@ -341,7 +373,8 @@ export function isInRibbonZone(editor: Editor, shapeId: TLShapeId): boolean {
   if (!ribbon) return false
   const ribbonBounds = editor.getShapePageBounds(ribbon.id)
   if (!ribbonBounds) return false
-  return overlapsRibbonX(bounds, ribbonBounds)
+  // Drawn across anybody's stripe, it is still the reader's own ribbon it marks.
+  return overlapsRibbonX(bounds, { minX: ribbonBounds.minX - ribbonStripesWidth(ribbonOthers()), maxX: ribbonBounds.maxX })
 }
 
 // Half-height (page-space px) of the eraser's head on the ribbon, and how far
@@ -365,19 +398,19 @@ function setupRibbonEraser(editor: Editor): () => void {
     swept.set([{ y1: Math.min(before?.y1 ?? y1, y1), y2: Math.max(before?.y2 ?? y2, y2) }])
   }
   const finish = (keep: boolean) => {
-    const strokes = swept.get(), now = shown.get()
+    const strokes = swept.get()
     from = null
     if (!strokes.length) return
-    if (keep && now) {
+    if (keep) whenShown(now => {
       const touched = new Set<number>()
       for (const row of now.rows) if (strokes.some(({ y1, y2 }) => row.y1 < y2 && row.y2 > y1)) for (const sentence of row.sentences) touched.add(sentence)
-      const lost = now.rows.map(row => row.status && row.sentences.some(sentence => touched.has(sentence)) ? { ...row, status: null } : row)
+      const lost = now.rows.map(row => row.status && [...row.sentences, ...row.maybe].some(sentence => touched.has(sentence)) ? { ...row, status: null } : row)
       if (lost.some((row, at) => row !== now.rows[at])) {
         shown.set({ ...now, rows: lost })
         editor.markHistoryStoppingPoint('erase ribbon')
         addMark(editor, 'unchecked', spansOf(now, touched), now.version)
       }
-    }
+    })
     swept.set([])
   }
 
@@ -386,7 +419,7 @@ function setupRibbonEraser(editor: Editor): () => void {
     if (event.type === 'misc' && (event.name === 'cancel' || event.name === 'interrupt')) { finish(false); return }
     if (event.type !== 'pointer') return
     const { x, y } = editor.inputs.getCurrentPagePoint()
-    if (event.name === 'pointer_down' && x >= RIBBON_LANE_X - ERASE_REACH && x <= RIBBON_LANE_X + RIBBON_LANE_WIDTH + ERASE_REACH) sweep(y)
+    if (event.name === 'pointer_down' && x >= RIBBON_LANE_X - ribbonStripesWidth(ribbonOthers()) - ERASE_REACH && x <= RIBBON_LANE_X + RIBBON_LANE_WIDTH + ERASE_REACH) sweep(y)
     else if (event.name === 'pointer_move' && from !== null) sweep(y)
     else if (event.name === 'pointer_up' && from !== null) { sweep(y); finish(true) }
   }
