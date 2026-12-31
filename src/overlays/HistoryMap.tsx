@@ -16,6 +16,8 @@ import './HistoryMap.css'
 const ROWS = 3
 /** The dots' own height, and how near one the pointer has to be. */
 const DEEP = 130, REACH = 8, FINGERTIP = 24
+/** How tall all of it is, for what goes above it. */
+export const historyMapHeight = (withDots: boolean) => (withDots ? DEEP + 5 : 0) + ROWS * 17 + 35
 const FONT = '11px system-ui, sans-serif'
 let pen: CanvasRenderingContext2D | null | undefined
 const widths = new Map<string, number>()
