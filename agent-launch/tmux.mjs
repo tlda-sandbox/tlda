@@ -808,6 +808,21 @@ export async function listRuntimeSessionNames({ tmuxSocket = process.env.TMUX_SO
   }
 }
 
+// Read the launch's own pane before cap cleanup or respawn discards it.
+// A session name can be reused, and a live pane can contain old error text.
+export async function exitedPaneOutput({ session, paneId }, { tmuxSocket } = {}) {
+  try {
+    // tmux scrolls the first line into history to draw "Pane is dead".
+    const { stdout } = await tmux(tmuxSocket, 'display-message', '-p', '-t', paneId,
+      '#{session_name}\t#{pane_id}\t#{pane_dead}', ';', 'capture-pane', '-p', '-J', '-S', '-1', '-t', paneId)
+    const [identity, ...lines] = stdout.split('\n')
+    return identity === `${session}\t${paneId}\t1` ? lines.join('\n') : null
+  } catch (error) {
+    if (tmuxServerAbsent(error) || /^can't find pane: %\d+$/i.test(error.stderr?.trim())) return ''
+    return null // A failed probe alone is no evidence of exit.
+  }
+}
+
 // A launch may stop only the pane spawnTmux actually reported creating. A
 // successful kill command is insufficient: confirm that exact pane is gone.
 export async function terminateOwnedTmuxPane({ session, paneId, deadOnly = false }, { tmuxSocket = process.env.TMUX_SOCKET || null, tmuxExec = tmux } = {}) {
