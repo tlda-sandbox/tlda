@@ -1520,13 +1520,17 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       let preambleDelta = 0
       if (isTex) {
         const docText = view.state.doc.toString()
-        const hasGraphicx = /\\usepackage(?:\[[^\]]*\])?\{[^}]*\bgraphicx\b[^}]*\}/.test(docText)
-        if (!hasGraphicx) {
-          const beginDocIdx = docText.indexOf('\\begin{document}')
-          if (beginDocIdx >= 0 && beginDocIdx <= sel.from) {
+        const beginDocIdx = docText.indexOf('\\begin{document}')
+        if (beginDocIdx >= 0 && beginDocIdx <= sel.from) {
+          const preamble = docText.slice(0, beginDocIdx)
+          const hasGraphicx = /\\usepackage(?:\[[^\]]*\])?\{[^}]*\b(?:graphicx|graphics|tikz)\b[^}]*\}/.test(preamble)
+          const hasExternalPreamble = /\\(?:input|include)\s*\{/.test(preamble)
+          if (!hasGraphicx && !hasExternalPreamble) {
             const pkg = '\\usepackage{graphicx}\n'
             changes.push({ from: beginDocIdx, to: beginDocIdx, insert: pkg })
             preambleDelta = pkg.length
+          } else if (!hasGraphicx && hasExternalPreamble) {
+            setStatusText('Inserted \\includegraphics — ensure your preamble loads graphicx')
           }
         }
       }
