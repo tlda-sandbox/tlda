@@ -474,6 +474,16 @@ test('static half regenerates the landing, carries selected outputs and zips, an
   assert.equal(again.reason, 'tree unchanged')
   assert.equal(readFileSync(join(h.staticDir, 'static', 'index.html'), 'utf8'), injectBridge(LANDING, '', '', { publication: true }))
 
+  // A refresh that keeps its client also cleans readers absent from page-info.
+  const reader = join(h.staticDir, 'static/book/_assets/previous/reader/decks/example.html')
+  mkdirSync(dirname(reader), { recursive: true })
+  writeFileSync(reader, '<!-- private --><p>reader</p><!-- /content -->')
+  const shell = readFileSync(join(h.staticDir, 'app.html'), 'utf8')
+  const cleaned = await runPreviewIntegration(base)
+  assert.equal(cleaned.delivered, true)
+  assert.equal(readFileSync(reader, 'utf8'), '<p>reader</p>')
+  assert.equal(readFileSync(join(h.staticDir, 'app.html'), 'utf8'), shell)
+
   // Stored delivery metadata alone must not certify a different live tree.
   const currentEntry = join(h.staticDir, 'app/book/chapters/a.html')
   const correctEntry = readFileSync(currentEntry, 'utf8')

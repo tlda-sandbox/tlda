@@ -141,7 +141,9 @@ export async function declaredSolutionPages(staging) {
   return declared
 }
 
-export async function patchStagedTreeForDestination({ staging, distDir, configDir, publicationConfigDir = null, document = null, frontend }) {
+// The page list omits retained readers and other carried HTML. Preview cleans
+// its private staging tree with the same traversal the final gate checks.
+export async function checkStagedPages(staging, { clean = false } = {}) {
   const solutionPages = await declaredSolutionPages(staging)
   async function checkPages(dir, inVendorDir = false) {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -153,13 +155,21 @@ export async function patchStagedTreeForDestination({ staging, distDir, configDi
         const html = await readFile(path, 'utf8')
         assertNoWalkthrough(html)
         const rel = relative(staging, path).split(sep).join('/')
-        if (!inVendorDir) assertNoTeachingNotes(html, rel)
-        // A homework or exam handout never goes out carrying a solution block.
+        // Check the original bytes before removing any instructor material.
         if (isHomeworkHandoutPage(rel) && !solutionPages.has(rel)) assertNoSolutionLeak(html, rel)
+        if (!inVendorDir) {
+          const student = clean ? stripTeachingNotes(html).html : html
+          assertNoTeachingNotes(student, rel)
+          if (student !== html) await writeFile(path, student)
+        }
       }
     }
   }
   await checkPages(staging)
+}
+
+export async function patchStagedTreeForDestination({ staging, distDir, configDir, publicationConfigDir = null, document = null, frontend }) {
+  await checkStagedPages(staging)
   const config = await publicationDestinationConfig(configDir)
   const destinations = publicationConfigDir ? [config, await publicationDestinationConfig(publicationConfigDir)] : null
   const declared = (destinations || [config]).map(destination => destination.frontend || 'tlda')
