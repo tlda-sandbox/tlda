@@ -41,7 +41,7 @@ function apart(now, open) {
 }
 
 /** Every way we know of to lose a part of one. `enter` opens a paper in a page and waits for its canvas. */
-export async function wholeOrNoneSteps({ step, origin, page, press: pressOn, enter, hash, newest, project, other, contextOptions, settled = 2000 }) {
+export async function wholeOrNoneSteps({ step, origin, page, press, enter, hash, newest, project, other, contextOptions, settled = 2000 }) {
   /** Whole within a while, and still so after that. */
   const whole = async (where, open, what) => {
     let problems
@@ -52,12 +52,6 @@ export async function wholeOrNoneSteps({ step, origin, page, press: pressOn, ent
     }
     if (!problems.length) { await sleep(settled); problems = apart(await where.evaluate(parts), open) }
     return problems.map(problem => `${what}: ${problem}`)
-  }
-  // A newcomer is told how to set up their workspace, over the tabs on a small screen.
-  const press = async locator => {
-    const close = locator.page().locator('.fleet-hud-diagnostic button').first()
-    if (await close.isVisible()) await pressOn(close)
-    await pressOn(locator)
   }
   const closeTab = (where, at = 0) => press(where.locator('.column-lane-tab[data-column-mode="whole-version"] .column-lane-tab__close').nth(at))
   const showAt = (where, version) => where.evaluate(async ([project, hash]) => {
