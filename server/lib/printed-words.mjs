@@ -340,3 +340,43 @@ export function comparePrintedPages(old, current) {
     current: { marks: marks.current, figures: figures.current, unreadable: failed(current) },
   }
 }
+
+// Fewer words in a row than this read alike by chance.
+const TELLING = 8
+
+/**
+ * The place in `old` that belongs level with a place in `current`, `{ page, y }`
+ * with `y` a fraction of that page. Answers both, as the points to bring level:
+ * the nearest line printed in both, or, where the text between two such lines
+ * is not in `old`, the place asked about and where it would have been. Null
+ * when nothing near enough is in both: `reach` is how many pages away it can be,
+ * and is only left out when the pages are all there are.
+ */
+export function levelPlaces(old, current, { page, y }, reach = Infinity) {
+  const was = documentWords(old).body.filter(word => word.key), is = documentWords(current).body.filter(word => word.key)
+  const inOld = new Set(was.map(word => word.key)), inCurrent = new Set(is.map(word => word.key))
+  const a = was.filter(word => inCurrent.has(word.key)), b = is.filter(word => inOld.has(word.key))
+  const sheets = new Map([['old', old], ['current', current]].map(([side, pages]) => [side, new Map(pages.map(sheet => [sheet.number, sheet]))]))
+  const place = (side, word) => { const [at] = word.places, { top, height } = sheets.get(side).get(at.page); return { page: at.page, y: (at.y - top) / height } }
+  const along = place => place.page + place.y, asked = page + y
+  const { matches } = diffTokens(a.map(word => word.key), b.map(word => word.key))
+  let above = null, below = null
+  for (let from = 0, to; from < matches.length; from = to) {
+    to = from + 1
+    while (to < matches.length && matches[to][0] === matches[to - 1][0] + 1 && matches[to][1] === matches[to - 1][1] + 1) to++
+    if (to - from < TELLING) continue
+    for (const [i, j] of matches.slice(from, to)) {
+      const pair = { ...place('current', b[j]), old: place('old', a[i]) }
+      if (along(pair) <= asked) above = pair
+      else { below = pair; break }
+    }
+    if (below) break
+  }
+  const off = pair => pair ? Math.abs(along(pair) - asked) : Infinity
+  const nearest = off(above) <= off(below) ? above : below
+  if (!nearest || off(nearest) > reach) return null
+  // Going on from the nearest line would run past the next one the two share, or past the end of the old text.
+  const would = along(nearest.old) + asked - along(nearest)
+  const limit = nearest === above ? below?.old ?? (reach === Infinity && place('old', was.at(-1))) : above?.old ?? (reach === Infinity && place('old', was[0]))
+  return limit && (nearest === above ? would > along(limit) : would < along(limit)) ? { page, y, old: limit } : nearest
+}
