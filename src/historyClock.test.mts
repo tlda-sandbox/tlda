@@ -2,7 +2,7 @@
 import test from 'node:test'
 // @ts-expect-error node types are not in the app's tsconfig
 import assert from 'node:assert/strict'
-import { isHeldBack, positionOf, recordedWork, recordTimeAt, timeline } from './historyClock.ts'
+import { isHeldBack, positionOf, recordedWork, recordTimeAt, timeline, withText } from './historyClock.ts'
 
 const at = (time: string) => `2026-01-02T03:${time}Z`
 const ms = (time: string) => Date.parse(at(time))
@@ -42,4 +42,13 @@ test('an agent works from a message until its last words about it', () => {
   assert.equal(since('00:40'), undefined, 'idle after its closing words')
   assert.equal(since('00:52'), ms('00:50'))
   assert.equal(since('00:56'), undefined, 'nothing after its last row')
+})
+
+test('a corrected row changes only its text, and is one object each time', () => {
+  const row = { _dbId: 7, text: 'as heard', from: 'p' }
+  Object.defineProperty(row, 'id', { value: 'db:7', enumerable: false })
+  const copy = withText(row, 'as said') as typeof row & { id: string }
+  assert.deepEqual([copy.text, copy.from, copy._dbId, copy.id], ['as said', 'p', 7, 'db:7'])
+  assert.equal(row.text, 'as heard')
+  assert.equal(withText(row, 'as said'), copy)
 })
