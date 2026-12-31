@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { staticDocumentLinks } from '../shared/publication-redirects.mjs'
 import { checkFreshOutputs, omittedBookFiles, renderArgs } from './class-check-book.mjs'
 
 function scratch(t) {
@@ -69,6 +70,26 @@ test('a whole book keeps planned and linked pages, with no old chapters, unused 
   for (const file of [retired, key]) {
     assert.throws(() => omittedBookFiles(plan, issued, [file]), error => error.message.includes(file))
   }
+})
+
+test('absolute book links stay on the project site and participate in its local link check', () => {
+  const destination = new URL('https://example.org/test/')
+  const link = href => `<a href="${href}">view</a>`
+  const resolve = (page, href) => staticDocumentLinks(link(href), page, '.', destination)
+  const page = 'book/readers/decks/a.html'
+  const deck = 'decks/b.html?show=1#/detail'
+  for (const base of ['https://example.org/', '/test/', '/', destination.href]) {
+    assert.equal(resolve(page, base + 'static/book/' + deck), link('../../' + deck))
+  }
+  const pdf = 'supplemental/topics.pdf'
+  assert.equal(resolve('index.html', '/static/book/' + pdf), link('book/' + pdf))
+  assert.equal(resolve('book/index.html', '/static/book/' + pdf), link(pdf))
+  assert.equal(resolve('book/index.html', '/static/book/talk:1.html'), link('./talk:1.html'))
+  const unchanged = ['https://other.example.org/static/book/' + deck, '/another/static/book/' + deck,
+    '../../' + deck, '#/detail', 'https://example.org/static/archive.html']
+  for (const href of unchanged) assert.equal(resolve(page, href), link(href))
+  const original = link('https://example.org/static/book/' + deck)
+  assert.equal(staticDocumentLinks(original, page, '.'), original)
 })
 
 test('the course checker sees the assembled book and a nonzero exit stops the publisher', t => {

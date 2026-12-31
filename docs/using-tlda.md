@@ -475,7 +475,9 @@ notebook runtime. Use absolute paths.
 When preparing a different destination, set `rehearsal.destinationConfig`
 to its publication configuration directory. The publisher applies that
 destination's app settings and asset paths to the issued shell and keeps
-the landing page and its app link within the site.
+the landing page and its app link within the site. When replacing the book
+inventory, it also follows same-origin links under `/static/book/` and
+rewrites them relative to each page so they stay on the destination site.
 
 ```sh
 node bin/class-check-book.mjs <course-commit> --plan

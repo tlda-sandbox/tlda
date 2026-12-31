@@ -185,14 +185,14 @@ export function omittedBookFiles(plan, issued, linked) {
   return omitted
 }
 
-function trimIssuedBook(stage, plan) {
+function trimIssuedBook(stage, plan, destination) {
   const book = join(stage, 'static/book')
   // Resolve app routes before tracing links, just as the reader does when
   // decorating the pages below. Its redirects are not in the new tree yet.
   for (const file of ['index.html', ...plan.pages.map(page => 'book/' + page)]) {
     const path = join(stage, 'static', file)
     const html = read(path)
-    const linked = staticDocumentLinks(html, file, join(stage, 'static'))
+    const linked = staticDocumentLinks(html, file, join(stage, 'static'), destination)
     if (linked !== html) writeFileSync(path, linked)
   }
   const { paths } = bookLinks(stage, plan)
@@ -244,8 +244,10 @@ async function assemble(stage, course, result, plan, settings) {
     }
   }
   cpSync(result, target, { recursive: true })
+  let destination
   if (settings.destinationConfig) {
     const config = await patchPublishedShellForDestination({ staging: stage, configDir: settings.destinationConfig })
+    if (config.publicationUrl) destination = new URL(config.publicationUrl)
     writeFileSync(join(stage, 'index.html'), ROOT_REDIRECT)
     // A root-relative app link would leave a project site for the host's
     // main site. The reader generates the local app/index.html redirect.
@@ -256,7 +258,7 @@ async function assemble(stage, course, result, plan, settings) {
   const add = () => git(stage, 'add', '-A')
   add()
   strip('--strip-site', stage)
-  if (Array.isArray(settings.chapters)) trimIssuedBook(stage, plan)
+  if (Array.isArray(settings.chapters)) trimIssuedBook(stage, plan, destination)
   add()
   const decorateFiles = ['static/index.html', ...plan.outputs.map(row => 'static/book/' + row.file)]
   await refreshPublishedSiteReader(stage, { decorateFiles, bookEntries: declaredEntriesOfRevision(course) })
