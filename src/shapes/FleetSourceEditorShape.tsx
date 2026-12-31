@@ -296,7 +296,7 @@ import {
   sourceLineToEditorCanvas,
 } from '../synctexAnchor'
 import { classifyCanvasPointerForSourceTrack, createSourceCameraTrackScheduler, editorWheelLineDelta, htmlShapeForSourceFile, shouldReuseTrackedSourceAnchor, shouldScrollEditorForAnchor } from '../sourceCursorTracking'
-import { joinSourceRoom, type SourceRoomClient } from './source-room-client'
+import { joinSourceRoom, restoreUndelivered, undeliveredEdits, withDelivered, type SourceRoomClient } from './source-room-client'
 import { getVimMode, setVimMode, subscribeVimMode } from '../vimMode'
 import { registerBrowserSourceEditor, type PendingPaperReview, type SourceJump } from '../sourceEditorJump'
 import { reviewPosition, reviewTarget, reviewing, sourceReview, stepReview, trackReviewMarks, followReview,
@@ -2572,15 +2572,9 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             setStatusText(message.message)
           } else if (message?.type === 'update' && typeof message.update === 'string') {
             const update = base64ToUint8(message.update)
-            const { structs, ds } = Y.decodeUpdate(update)
             // The room broadcasts its integrated transactions, including
             // echoes of this editor's updates. Keep their clocks and deletes.
-            for (const struct of structs) {
-              if (struct instanceof Y.Skip) continue
-              const { client, clock } = struct.id
-              serverSnapshot.sv.set(client, Math.max(serverSnapshot.sv.get(client) ?? 0, clock + struct.length))
-            }
-            if (ds.clients.size) serverSnapshot = Y.createSnapshot(Y.mergeDeleteSets([serverSnapshot.ds, ds]), serverSnapshot.sv)
+            serverSnapshot = withDelivered(serverSnapshot, update)
             sourceRoomRemoteUpdateRef.current = true
             try {
               Y.applyUpdate(ydoc, update, 'source-room')
@@ -2769,6 +2763,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             file,
             text,
             savedText: savedTextRef.current,
+            undelivered: undeliveredEdits(ydoc, serverSnapshot),
             baseRevision: loadedSourceRevisionRef.current,
             selectionAnchor: cmViewRef.current?.state.selection.main.head ?? null,
           })
@@ -2803,8 +2798,10 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         })
         const sourceRevision = await initialSync
         const retainedDraft = doc?.projectName ? recoverySnapshotStore.getSourceEditorDraft(doc.projectName, file) : null
+        let restored = !!retainedDraft?.undelivered && restoreUndelivered(ydoc, retainedDraft.undelivered)
         if (
           retainedDraft
+          && !retainedDraft.undelivered
           && retainedDraft.text !== ytext.toString()
           && retainedDraft.savedText === ytext.toString()
           && (!retainedDraft.baseRevision || !sourceRevision || retainedDraft.baseRevision === sourceRevision)
@@ -2813,6 +2810,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             ytext.delete(0, ytext.length)
             ytext.insert(0, retainedDraft.text)
           }, 'recovery-draft')
+          restored = true
         }
         const text = ytext.toString()
         if (cancelled || !cmHostRef.current) {
@@ -2944,6 +2942,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 	                  file,
 	                  text: currentText,
 	                  savedText: savedTextRef.current,
+	                  undelivered: socket.readyState === WebSocket.OPEN ? null : undeliveredEdits(ydoc, serverSnapshot),
 	                  baseRevision: loadedSourceRevisionRef.current,
 	                  selectionAnchor: update.state.selection.main.head,
 	                })
@@ -3051,6 +3050,8 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         } else {
           setStatus('ready')
           setStatusText(trackedAnchorStatusText(sourceWindow))
+          // Words that never reached the server are sent like words just typed.
+          if (restored) queueWrite()
         }
 	        const pendingJump = pendingJumpRef.current
 	        if (pendingJump && normalizeFile(pendingJump.file) === normalizeFile(file)) {
@@ -3605,11 +3606,23 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         room = live
         const sourceRevision = await live.ready
         if (cancelled || !secondaryCmHostRef.current) return
-        const text = savedText = live.ytext.toString()
+        savedText = live.ytext.toString()
+        const kept = recoverySnapshotStore.getSourceEditorDraft(projectName, sourcePath)?.undelivered
+        const restored = !!kept && live.restore(kept)
+        const text = live.ytext.toString()
 
         keydownCleanup?.()
         panelCleanup?.()
         secondaryCmViewRef.current?.destroy()
+        const keepDraft = (state: EditorState) => recoverySnapshotStore.saveSourceEditorDraft({
+          project: projectName, file: sourcePath, text: state.doc.toString(), savedText, undelivered: live.undelivered(),
+          baseRevision: sourceRevision, selectionAnchor: state.selection.main.head,
+        })
+        const armWrite = () => {
+          if (writeTimer !== null) window.clearTimeout(writeTimer)
+          writeTimer = saveTriggerRef.current === 'pause' ? window.setTimeout(send, idleWriteMs()) : HELD_WRITE
+        }
+        if (restored) armWrite()
         const startState = EditorState.create({
           doc: text,
           extensions: [
@@ -3630,12 +3643,8 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
               }
               if (!update.docChanged) return
               if (remote) return
-              recoverySnapshotStore.saveSourceEditorDraft({
-                project: projectName, file: sourcePath, text: update.state.doc.toString(), savedText,
-                baseRevision: sourceRevision, selectionAnchor: update.state.selection.main.head,
-              })
-              if (writeTimer !== null) window.clearTimeout(writeTimer)
-              writeTimer = saveTriggerRef.current === 'pause' ? window.setTimeout(send, idleWriteMs()) : HELD_WRITE
+              keepDraft(update.state)
+              armWrite()
             }),
             keymap.of([...defaultKeymap, ...historyKeymap]),
           ],
