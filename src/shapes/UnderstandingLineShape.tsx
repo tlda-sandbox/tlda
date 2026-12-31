@@ -312,6 +312,8 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
               position: 'absolute', left: 0, width: '100%', top: band.y1, height: Math.max(2, band.y2 - band.y1),
               backgroundColor: STATUS_COLORS[band.status], borderRadius: 1, opacity: 0.5,
             }} />)}
+            {/* The lane is in front of the reader's own, so it is in front of these: the same green looks the same. */}
+            <div className="ribbon-lane" style={{ position: 'absolute', inset: 0, borderRadius: 1 }} />
           </div>
         ))}
         {/* Committed segments — split into pieces around erase zone */}
