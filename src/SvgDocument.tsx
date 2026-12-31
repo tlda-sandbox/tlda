@@ -108,7 +108,7 @@ import { loadSlidesDocument, presentationDocumentForRoutedDeck, setCurrentDocume
 import { isDocumentPageShape, spatialDeckStripInView } from './shapes/document-pages'
 import { isDeckWritingShape } from './loaders/deckWriting'
 import { deckFileInView, type InViewPage } from './loaders/bookDeckInView'
-import { presentationLocationMatchesPage, presentationPath, presentationPathWithCourse, presentationRoute } from './presentationRoute'
+import { presentationPageIndex, presentationPath, presentationPathWithCourse, presentationRoute } from './presentationRoute'
 import { PAGES_FROM, STORE_HTTP } from './activeConfig'
 import { recoverySnapshotStore } from './tailscale/sessionSnapshot'
 import { ScrollyOverlay } from './overlays/ScrollyOverlay'
@@ -584,7 +584,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   const projectName = document.name
 
   const routedAppPage = appDocumentRoute
-    ? document.pages.find(page => presentationLocationMatchesPage(appDocumentRoute, page.source?.file, page.src))
+    ? document.pages[presentationPageIndex(appDocumentRoute, document.pages)]
     : null
   const routedDeckFile = routedAppPage?.meta?.spatialWorldDocument &&
     typeof routedAppPage.meta.materializedFile === 'string'

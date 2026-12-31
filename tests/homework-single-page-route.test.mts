@@ -1,18 +1,33 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { presentationRoute } from '../src/presentationRoute.ts'
+import { presentationRoute, routedHomeworkHandoutUrl } from '../src/presentationRoute.ts'
 import { routedAppPageNumber } from '../src/routedAppPageNumber.ts'
 
-// An authoring build links a homework once, as the whole assignment
-// (`server/lib/book-link.mjs` authoringPages). Every app address for it --
-// the project, the handout's name, the solutions file's name -- opens that page.
+// The authoring build gives the assignment one place on the canvas.
 const PAGES = [{ src: '/docs/homework-07/homework/homework-07-solutions.html', source: { file: 'homework/homework-07.qmd' } }]
+const ORIGIN = 'https://tlda.example'
+const HANDOUT_PATH = '/docs/homework-07/app/homework/homework-07.html'
+const SOLUTIONS_PATH = '/docs/homework-07/app/homework/homework-07-solutions.html'
 
-test('the handout and the solutions addresses both resolve to the single homework page', () => {
-  for (const path of ['/docs/homework-07/app/homework/homework-07.html', '/docs/homework-07/app/homework/homework-07-solutions.html']) {
-    assert.equal(routedAppPageNumber(presentationRoute(path), PAGES), 1, path)
-  }
+test('the handout address uses checked delivery in the assignment’s canvas position', () => {
+  const route = presentationRoute(HANDOUT_PATH)
+  assert.equal(routedAppPageNumber(route, PAGES), 1)
+  assert.equal(routedHomeworkHandoutUrl(route, 'homework-07', PAGES[0], ORIGIN),
+    `${ORIGIN}/docs/homework-07/homework/homework-07.html?_tldaHandout=1`)
+})
+
+test('the solutions address opens its own rendered page', () => {
+  const route = presentationRoute(SOLUTIONS_PATH)
+  assert.equal(routedAppPageNumber(route, PAGES), 1)
+  assert.equal(routedHomeworkHandoutUrl(route, 'homework-07', PAGES[0], ORIGIN), null)
+})
+
+test('an exact rendered filename wins over a source-derived match', () => {
+  const handout = { ...PAGES[0], src: '/docs/homework-07/homework/homework-07.html' }
+  const pages = [...PAGES, handout]
+  assert.equal(routedAppPageNumber(presentationRoute(HANDOUT_PATH), pages), 2)
+  assert.equal(routedAppPageNumber(presentationRoute(SOLUTIONS_PATH), pages), 1)
 })
 
 test('the bare project address names no page, so the document opens on its only page', () => {
@@ -20,6 +35,7 @@ test('the bare project address names no page, so the document opens on its only 
   assert.ok(route)
   assert.equal(route.location, '')
   assert.equal(routedAppPageNumber(route, PAGES), null)
+  assert.equal(routedHomeworkHandoutUrl(route, 'homework-07', PAGES[0], ORIGIN), null)
   assert.equal(PAGES.length, 1)
 })
 

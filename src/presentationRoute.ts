@@ -79,9 +79,8 @@ export function presentationPathWithCourse(path: string, search: string): string
   return `${url.pathname}${url.search.replace(/\+/g, '%20')}${url.hash}`
 }
 
-export function presentationLocationMatchesPage(routeOrLocation: PresentationRoute | string, sourceFile: string | undefined, pageUrl: string): boolean {
+function presentationLocationMatchesRenderedPage(routeOrLocation: PresentationRoute | string, pageUrl: string): boolean {
   if (typeof routeOrLocation === 'string') {
-    if (sourceFile === routeOrLocation) return true
     return new URL(pageUrl, 'http://tlda.local').pathname.endsWith(`/app/${routeOrLocation}`)
   }
   if (routeOrLocation.prefix === 'files') {
@@ -90,10 +89,44 @@ export function presentationLocationMatchesPage(routeOrLocation: PresentationRou
     return new URL(pageUrl, 'https://tlda.invalid').pathname === `${routeOrLocation.basePath}${path}`
   }
   const legacyLocation = routeOrLocation.location.replace(/^book\//, '')
-  if (sourceFile === routeOrLocation.location || sourceFile?.replace(/\.qmd$/i, '.html') === legacyLocation) return true
   const pathname = new URL(pageUrl, 'http://tlda.local').pathname
   return pathname === presentationPath('app', routeOrLocation.project, routeOrLocation.location, routeOrLocation.prefix)
     || (routeOrLocation.prefix === 'docs' && pathname ===
       `/docs/${encodeURIComponent(routeOrLocation.project)}/${routeOrLocation.location.split('/').map(encodeURIComponent).join('/')}`)
     || pathname.endsWith(`/_book/${legacyLocation}`)
+}
+
+export function presentationLocationMatchesPage(routeOrLocation: PresentationRoute | string, sourceFile: string | undefined, pageUrl: string): boolean {
+  if (presentationLocationMatchesRenderedPage(routeOrLocation, pageUrl)) return true
+  if (typeof routeOrLocation === 'string') return sourceFile === routeOrLocation
+  if (routeOrLocation.prefix === 'files') return false
+  const legacyLocation = routeOrLocation.location.replace(/^book\//, '')
+  return sourceFile === routeOrLocation.location || sourceFile?.replace(/\.qmd$/i, '.html') === legacyLocation
+}
+
+interface PresentationPage {
+  src?: string
+  source?: { file?: string }
+}
+
+export function presentationPageIndex(route: PresentationRoute | string, pages: readonly PresentationPage[]): number {
+  const exact = pages.findIndex(page => page.src && presentationLocationMatchesRenderedPage(route, page.src))
+  if (exact >= 0) return exact
+  return pages.findIndex(page => page.src && presentationLocationMatchesPage(route, page.source?.file, page.src))
+}
+
+/** The checked handout is a view of the existing homework page in this tab. */
+export function routedHomeworkHandoutUrl(
+  route: PresentationRoute | null, project: string | undefined, page: PresentationPage | undefined, origin: string,
+): string | null {
+  if (!route || route.mode !== 'app' || route.prefix !== 'docs' || !project || route.project !== project || !page?.src) return null
+  const home = /^homework\/([^/]+)\.html$/.exec(route.location)
+  if (!home || /(?:-|\.)solutions$/i.test(home[1]) || page.source?.file !== `homework/${home[1]}.qmd`) return null
+  const url = new URL(page.src, origin)
+  const base = `/docs/${encodeURIComponent(project)}/homework/${encodeURIComponent(home[1])}`
+  if (url.pathname !== `${base}-solutions.html` && url.pathname !== `${base}.html`) return null
+  url.pathname = `${base}.html`
+  url.search = '?_tldaHandout=1'
+  url.hash = ''
+  return url.href
 }

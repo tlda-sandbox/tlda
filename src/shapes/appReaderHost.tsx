@@ -37,7 +37,7 @@ import { previewLeanDeclaration } from '../document-pages/previewLeanDeclaration
 import { fetchCrefNames } from '../docInfoCache'
 import { recordPlaceDeparture } from '../placeStack'
 import { beginJump } from '../canvasJump'
-import { presentationLocationMatchesPage, presentationPath, presentationRoute } from '../presentationRoute'
+import { presentationLocationMatchesPage, presentationPageIndex, presentationPath, presentationRoute, routedHomeworkHandoutUrl } from '../presentationRoute'
 import { ExportPlayback } from '../recording/exportPlayback'
 import { attachRglFigureSync } from '../rglFigureSync'
 import { resolveSlideFrame } from '../slideFramePlace'
@@ -899,6 +899,7 @@ function appSetMeasuredSize(
   writer: ReturnType<typeof createMeasuredGeometryWriter>,
   size: { w: number; h: number },
   kind: 'deck' | 'slide' | 'page',
+  localOnly = false,
 ) {
   const { editor } = page
   const shape = { id: page.shapeId }
@@ -958,6 +959,10 @@ function appSetMeasuredSize(
     })
     if (kind !== 'deck') updateCameraBounds()
     appliedLocally = true
+  }
+  if (localOnly) {
+    applyLocalMeasurement()
+    return
   }
   const wrote = writer.report({
     permissionKnown: isPresentPermissionKnown(),
@@ -1172,6 +1177,11 @@ function useAppPage(page: ReaderPage): PageHost {
     }
   }, [])
 
+  const routedPage = APP_ROUTE && project ? project.pages[presentationPageIndex(APP_ROUTE, project.pages)] : undefined
+  const handoutUrl = !exporting && PAGES_FROM !== 'files' && routedPage?.shapeId === page.shapeId
+    ? routedHomeworkHandoutUrl(APP_ROUTE, project?.projectName, routedPage, window.location.origin)
+    : null
+
   // What a reader's input reaches: one identity per mounted copy, so a
   // listener that captured it keeps calling the same services.
   const events = useMemo(() => ({
@@ -1196,17 +1206,21 @@ function useAppPage(page: ReaderPage): PageHost {
       })
     },
     authorizeUrl: (url: string) => appendToken(url),
-    setMeasuredSize: (size: { w: number; h: number }, kind: 'deck' | 'slide' | 'page') => appSetMeasuredSize(page, measuredGeometryWriterRef.current, size, kind),
-    figuresReported: (report: { figuresKey?: unknown; figures?: unknown }) => appFiguresReported(page, report),
-    mermaidReported: (diagrams: unknown[]) => appMermaidReported(page, diagrams),
+    setMeasuredSize: (size: { w: number; h: number }, kind: 'deck' | 'slide' | 'page') => appSetMeasuredSize(page, measuredGeometryWriterRef.current, size, kind, Boolean(handoutUrl)),
+    figuresReported: (report: { figuresKey?: unknown; figures?: unknown }) => {
+      if (!handoutUrl) appFiguresReported(page, report)
+    },
+    mermaidReported: (diagrams: unknown[]) => {
+      if (!handoutUrl) appMermaidReported(page, diagrams)
+    },
     textSelected: (selection: unknown) => recordHtmlTextSelection(selection as Parameters<typeof recordHtmlTextSelection>[0]),
     attachFrame: (frame: HTMLIFrameElement) => appAttachFrame(page, frame),
-  }), [page])
+  }), [page, handoutUrl])
 
   return useMemo<PageHost>(() => ({
     ...events,
     exporting,
-    shownUrl: storedUrl => previewShapeUrl(page.shapeId, storedUrl, panel?.heldPreviewUrls, panel?.previewUrls),
+    shownUrl: storedUrl => handoutUrl ?? previewShapeUrl(page.shapeId, storedUrl, panel?.heldPreviewUrls, panel?.previewUrls),
     // ONE PAGE WHEN THE ROUTE NAMES ONE. An app route to a page of a book
     // (`/docs/<project>/app/<page>`) aims the camera at that page, and every
     // other page of the document still sits beside it in the strip, so the
@@ -1214,9 +1228,11 @@ function useAppPage(page: ReaderPage): PageHost {
     // should not see two side by side. A page the route did not name renders
     // nothing; it keeps its place in the room. The same matcher the document
     // uses to find the routed page.
-    hidesPage: shape => !exporting && APP_ROUTE?.location
-      ? !presentationLocationMatchesPage(APP_ROUTE, shape.props.source, shape.props.url as string)
-      : false,
+    hidesPage: shape => {
+      if (exporting || !APP_ROUTE?.location) return false
+      if (routedPage?.shapeId) return shape.id !== routedPage.shapeId
+      return !presentationLocationMatchesPage(APP_ROUTE, shape.props.source, shape.props.url as string)
+    },
     attachDocument: (doc, shape) => {
       if (!project?.projectName) return () => {}
       if (shape.props.source === VOICE_TRANSCRIPT) return attachVoiceTranscript(page, doc, project.projectName)
@@ -1263,7 +1279,7 @@ function useAppPage(page: ReaderPage): PageHost {
       })
       ? <DeckLintFlagPills shapeId={shape.id} project={project.projectName} rects={rects} />
       : null,
-  }), [events, exporting, page, panel, project])
+  }), [events, exporting, handoutUrl, page, panel, project, routedPage])
 }
 
 function compareErrorSvg(width: number, height: number, message: string) {

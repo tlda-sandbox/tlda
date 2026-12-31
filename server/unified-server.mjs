@@ -175,7 +175,7 @@ import { classroomPrincipal, createClassroomRouter, logClassroomRefusal, require
 import { createClassroomSubmissionFiles } from './lib/classroom-submission-files.mjs'
 import { createClassroomDraftManager, createClassroomDraftPageRouter } from './lib/classroom-notebook-route.mjs'
 import { createClassroomDraftGit } from './lib/classroom-draft-git.mjs'
-import { resolveHandoutDerivative } from './lib/handout-archive.mjs'
+import { parseHandoutDerivativePath, resolveHandoutDerivative } from './lib/handout-archive.mjs'
 import { classroomDeliveryCache } from './lib/classroom-delivery.mjs'
 import { deriveClassroomHandout, remoteFrozenClassroomTemplate } from './lib/classroom-handout.mjs'
 import { ClassroomStore } from './lib/classroom-store.mjs'
@@ -7550,7 +7550,9 @@ app.use('/docs', async (req, res, next) => {
     return res.status(204).end()
   }
 
-  if (filePath.endsWith('.html')) {
+  const checkedHandout = req.method === 'GET' && req.query?._tldaHandout === '1'
+    && parseHandoutDerivativePath(filePath, project)?.kind === 'student-page'
+  if (!checkedHandout && filePath.endsWith('.html')) {
     const markdownTiming = markdownResponseTiming(res)
     try {
       if (project) {
@@ -7698,7 +7700,7 @@ app.use('/docs', async (req, res, next) => {
   const servedFilePath = filePath.endsWith('/') ? `${filePath}index.html` : filePath
   let projectPath = null
   try {
-    projectPath = await resolvePublishedAssetPath(outputRoot, servedFilePath)
+    if (!checkedHandout) projectPath = await resolvePublishedAssetPath(outputRoot, servedFilePath)
   } catch {
     return res.status(404).json({ error: 'Not found' })
   }
@@ -7840,7 +7842,7 @@ app.use('/docs', async (req, res, next) => {
   // A course-relative link from one book member to another resolves under the
   // linking project, which does not hold the file. The book's membership says
   // which project does: redirect there (server/lib/book-member-redirect.mjs).
-  if (req.method === 'GET' && /\.(html|zip|pdf)$/i.test(servedFilePath)) {
+  if (!checkedHandout && req.method === 'GET' && /\.(html|zip|pdf)$/i.test(servedFilePath)) {
     try {
       const { bookMemberRedirect } = await import('./lib/book-member-redirect.mjs')
       const { collections } = await deriveBookCollections()

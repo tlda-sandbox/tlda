@@ -1,4 +1,4 @@
-import { presentationLocationMatchesPage, type PresentationRoute } from './presentationRoute.ts'
+import { presentationPageIndex, type PresentationRoute } from './presentationRoute.ts'
 import type { HtmlTocEntry, PageInfoEntry } from './synctexLookup'
 
 /** The pages SvgDocument hands the restore block: a 1-based page number. */
@@ -19,9 +19,7 @@ export function routedAppPageNumber(
   pages: RoutablePage[],
 ): number | null {
   if (route == null) return null
-  const idx = pages.findIndex(page =>
-    presentationLocationMatchesPage(route, page.source?.file, page.src),
-  )
+  const idx = presentationPageIndex(route, pages)
   return idx >= 0 ? idx + 1 : null
 }
 
