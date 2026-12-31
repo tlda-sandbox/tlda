@@ -201,7 +201,9 @@ function previewText(text: string): string {
     .replace(/```[\s\S]*?```/g, '⟨code⟩')
     .replace(/\$\$[\s\S]*?\$\$/g, '⟨math⟩')
     .replace(/\$[^$\n]+\$/g, '⟨math⟩')
-    .replace(/[*_`#>]/g, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*#+\s/gm, '')
+    .replace(/[*_`>]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
 }
