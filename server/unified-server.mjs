@@ -8024,7 +8024,10 @@ app.locals.projectSourceFolders = async project => (await Promise.all(sourceBind
       return { sourceDir, machine: daemonKey.split(':')[0] }
     } catch { return null }
   }))).filter(Boolean)
-const linkedVersions = createLinkedVersions({ readTags: project => sendProjectSourceDaemon(project, 'project-git-remote', { operation: 'checkout-tags' }) })
+const linkedVersions = createLinkedVersions({
+  readTags: project => sendProjectSourceDaemon(project, 'project-git-remote', { operation: 'checkout-tags' }),
+  sendTag: (project, tag) => sendProjectSourceDaemon(project, 'project-git-remote', { operation: 'tag-version', tag }),
+})
 app.locals.linkedVersions = linkedVersions
 // Whether a project's checkouts hold saves that have not reached it, computed
 // when asked (lib/source-sync-state.mjs); nothing stores the answer.

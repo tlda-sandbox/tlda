@@ -158,6 +158,12 @@ const ALLOWED = {
       + 'messages to measure returned word capture clocks against a mocked SDK. This is the voice PCM/transcript '
       + 'protocol, not the fleet envelope/acknowledgment protocol; the raw client is the wire under test.',
   },
+  'server/lib/search-names-once-wire.test.mjs': {
+    count: 1,
+    category: 'tooling',
+    reason: 'Sends fleet-search frames to a throwaway loopback server and reads the raw replies. The reply '
+      + 'as it crosses the wire is what is under test, and the transport library would unwrap it.',
+  },
   'server/lib/deepgram-voice-proxy.test.mjs': {
     count: 2,
     category: 'tooling',
