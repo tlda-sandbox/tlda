@@ -1,0 +1,97 @@
+name: Classroom hand-in on a fresh machine
+
+# A made-up student hands in a made-up homework from a freshly installed editor,
+# to a private Classroom server on the same machine.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/admiring-planck-4l24rz']
+    paths: ['extensions/tlda-classroom-positron/**', 'tests/classroom-fresh-machine/**', '.github/workflows/classroom-fresh-machine.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  hand-in:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+        editor: [positron, vscode]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      EDITOR_KIND: ${{ matrix.editor }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: What the machine already has
+        run: for tool in quarto R Rscript; do command -v $tool || echo "no $tool"; done
+      - name: Server and driver
+        run: |
+          npm ci --ignore-scripts
+          npm rebuild better-sqlite3
+      - name: Package the plugin from this commit
+        run: |
+          cd extensions/tlda-classroom-positron
+          npm install --omit=dev
+          npx -y @vscode/vsce package -o "$RUNNER_TEMP/plugin.vsix"
+      - name: Install the editor and the plugin
+        run: |
+          cd "$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = macOS ]; then
+            if [ $EDITOR_KIND = positron ]; then
+              curl -fsSLo app.dmg https://cdn.posit.co/positron/releases/mac/arm64/Positron-2026.10.0-297-arm64.dmg
+              hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" app.dmg
+              cp -R dmg/Positron.app /Applications/
+              APP=/Applications/Positron.app; CLI="$APP/Contents/Resources/app/bin/positron"
+            else
+              curl -fsSLo app.zip 'https://update.code.visualstudio.com/latest/darwin-arm64/stable'
+              ditto -xk app.zip /Applications
+              APP="/Applications/Visual Studio Code.app"; CLI="$APP/Contents/Resources/app/bin/code"
+            fi
+          else
+            if [ $EDITOR_KIND = positron ]; then
+              curl -fsSLo setup.exe https://cdn.posit.co/positron/releases/win/x86_64/Positron-2026.10.0-297-UserSetup-x64.exe
+              DIR="$LOCALAPPDATA/Programs/Positron"; APP="$DIR/Positron.exe"; CLI="$DIR/bin/positron.cmd"
+            else
+              curl -fsSLo setup.exe 'https://update.code.visualstudio.com/latest/win32-x64-user/stable'
+              DIR="$LOCALAPPDATA/Programs/Microsoft VS Code"; APP="$DIR/Code.exe"; CLI="$DIR/bin/code.cmd"
+            fi
+            MSYS2_ARG_CONV_EXCL='*' ./setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER '/MERGETASKS=!runcode'
+          fi
+          "$CLI" --install-extension plugin.vsix
+          "$CLI" --list-extensions --show-versions | grep tlda-classroom
+          echo "APP=$APP" >> "$GITHUB_ENV"
+      - name: Start the private server
+        run: |
+          D="$RUNNER_TEMP/server"; mkdir -p "$D/files"
+          if [ "$RUNNER_OS" = Windows ]; then D=$(cygpath -w "$D"); fi
+          export TLDA_TOKEN_RW=made-up-operator TLDA_CLASSROOM_DB="$D/classroom.db" TLDA_CLASSROOM_FILES_DIR="$D/files" TLDA_CLASSROOM_ROOMS_DIR="$D/files"
+          export TLDA_CLASSROOM_CLIENT_LOG="$D/client.log" TLDA_CLASSROOM_PASSKEY_DEPLOYMENT=rehearsal PORT=7001 HOST=127.0.0.1
+          nohup node --import tsx server/classroom-server.mjs > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 40); do curl -fs http://127.0.0.1:7001/api/health && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/server.log"; exit 1
+      - name: Editor only, homework without R
+        if: ${{ !cancelled() }}
+        run: node tests/classroom-fresh-machine/hand-in.mjs "$APP" tests/classroom-fresh-machine/homework-plain/homework-plain.qmd "$RUNNER_TEMP/evidence"
+      - uses: quarto-dev/quarto-actions/setup@v2
+        if: ${{ !cancelled() }}
+      - uses: r-lib/actions/setup-r@v2
+        if: ${{ !cancelled() }}
+      - name: R packages
+        if: ${{ !cancelled() }}
+        run: Rscript -e 'install.packages(c("knitr", "rmarkdown"), repos = "https://cloud.r-project.org")'
+      - name: Editor, Quarto and R, homework with R
+        if: ${{ !cancelled() }}
+        run: node tests/classroom-fresh-machine/hand-in.mjs "$APP" tests/classroom-fresh-machine/homework-with-r/homework-with-r.qmd "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-${{ matrix.os }}-${{ matrix.editor }}
+          path: ${{ runner.temp }}/evidence

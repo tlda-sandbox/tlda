@@ -1,0 +1,14 @@
+---
+title: "Made-up homework"
+format: html
+tlda-classroom-server: "http://127.0.0.1:7001"
+tlda-classroom-assignment: "made-up-plain"
+---
+
+::: {#exr-beds .callout-exercise}
+How many beds are in the garden?
+:::
+
+::: {#ans-beds .callout-answer}
+Seven.
+:::

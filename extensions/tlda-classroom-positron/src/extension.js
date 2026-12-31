@@ -11,6 +11,7 @@ const visualModeCss = require('./visual-mode-css')
 const { ClassroomUploadError, classroomSubmissionMetadata, submitSubmissionArchive } = require('./classroom-upload')
 const { classroomTokenFromUri } = require('./classroom-token')
 const { renderSubmission, collectFolder } = require('./render-submission')
+const { inRightClass, offerRightClass } = require('./right-class')
 const { returnToClassroom } = require('./return-to-classroom')
 
 // Positron has no zip command of its own — the only one in the whole app is a
@@ -78,9 +79,8 @@ async function checkSubmission() {
  * what will happen next, because the two commands do different things with the
  * result and "OK" would not tell the student which.
  */
-async function prepareArchive(anyway) {
-  const file = await activeQmd()
-  if (!file) return null
+async function prepareArchive(anyway, file) {
+  if (!file && !(file = await activeQmd())) return null
   const dir = path.dirname(file)
   const base = path.basename(file).replace(/\.qmd$/i, '')
   const source = fs.readFileSync(file, 'utf8')
@@ -140,10 +140,9 @@ async function receiveClassroomToken(context, uri) {
 async function submitHomework(context) {
   let metadata = null
   try {
-    const prepared = await prepareArchive('Submit anyway')
-    if (!prepared) return
-
-    metadata = classroomSubmissionMetadata(prepared.source)
+    const file = await activeQmd()
+    if (!file) return
+    metadata = classroomSubmissionMetadata(fs.readFileSync(file, 'utf8'))
     if (!metadata) {
       await vscode.window.showErrorMessage('This .qmd does not say which classroom server and assignment it belongs to. Download the assignment again from the class book, and use "Zip for submission" if you need to hand in now.')
       return
@@ -161,6 +160,10 @@ async function submitHomework(context) {
       if (!classroomToken) return
       await context.secrets.store(secretKey, classroomToken)
     }
+    if (!await inRightClass({ ...metadata, classroomToken })) return
+
+    const prepared = await prepareArchive('Submit anyway', file)
+    if (!prepared) return
 
     const receipt = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Submitting ${metadata.assignmentId}…` },
@@ -176,6 +179,7 @@ async function submitHomework(context) {
       await vscode.window.showErrorMessage('That classroom token was not accepted. Run Homework: Submit again and paste the token from registration.')
       return
     }
+    if (error instanceof ClassroomUploadError && error.otherClass) return offerRightClass(error.otherClass)
     await vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error))
   }
 }
