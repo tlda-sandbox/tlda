@@ -229,6 +229,8 @@ export class ClassroomStore {
       CREATE INDEX IF NOT EXISTS idx_hand_ins_student ON hand_ins(assignment_id, student_id, submitted_at);
       INSERT OR IGNORE INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title)
         SELECT archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title FROM submissions WHERE archive_file IS NOT NULL`)
+    const deviceColumns = new Set(this.db.pragma('table_info(student_device_credentials)').map(column => column.name))
+    if (!deviceColumns.has('challenge')) this.db.exec('ALTER TABLE student_device_credentials ADD COLUMN challenge TEXT')
     const studentColumns = new Set(this.db.pragma('table_info(students)').map(column => column.name))
     if (!studentColumns.has('preferred_name')) this.db.exec('ALTER TABLE students ADD COLUMN preferred_name TEXT')
     if (!studentColumns.has('pronouns')) this.db.exec('ALTER TABLE students ADD COLUMN pronouns TEXT')
@@ -494,11 +496,11 @@ export class ClassroomStore {
     return Boolean(row && row.active !== 0 && row.courseId === courseId)
   }
 
-  createDeviceTransfer({ id = crypto.randomUUID(), studentId, courseId, transferCode, createdAt = new Date().toISOString(), expiresAt }) {
+  createDeviceTransfer({ id = crypto.randomUUID(), studentId, courseId, transferCode, challenge = null, createdAt = new Date().toISOString(), expiresAt }) {
     const student = this.getStudent(studentId)
     if (!student || !student.active || student.courseId !== courseId) throw new Error('student not found in course')
-    this.db.prepare(`INSERT INTO student_device_credentials(id,student_id,transfer_code_hash,created_at,expires_at)
-      VALUES (?,?,?,?,?)`).run(id, studentId, hashEnrollmentToken(transferCode), createdAt, expiresAt)
+    this.db.prepare(`INSERT INTO student_device_credentials(id,student_id,transfer_code_hash,challenge,created_at,expires_at)
+      VALUES (?,?,?,?,?,?)`).run(id, studentId, hashEnrollmentToken(transferCode), challenge, createdAt, expiresAt)
     return { id, studentId, courseId, createdAt, expiresAt }
   }
 
@@ -560,13 +562,19 @@ export class ClassroomStore {
     })()
   }
 
-  redeemDeviceTransfer({ courseId, transferCode, enrollmentToken, now = new Date().toISOString() }) {
+  /**
+   * `courseId` null accepts the code for whichever class it was made in. A code
+   * an editor asked for carries that editor's challenge, and only the editor
+   * that holds the matching `verifier` can use it, whoever else sees the link.
+   */
+  redeemDeviceTransfer({ courseId = null, transferCode, verifier = null, enrollmentToken, now = new Date().toISOString() }) {
     return this.db.transaction(() => {
-      const row = this.db.prepare(`SELECT dc.id,dc.student_id AS studentId,dc.expires_at AS expiresAt,dc.redeemed_at AS redeemedAt,
+      const row = this.db.prepare(`SELECT dc.id,dc.student_id AS studentId,dc.expires_at AS expiresAt,dc.redeemed_at AS redeemedAt,dc.challenge,
         st.course_id AS courseId,st.active
         FROM student_device_credentials dc JOIN students st ON st.id=dc.student_id
         WHERE dc.transfer_code_hash=?`).get(hashEnrollmentToken(transferCode))
-      if (!row || row.courseId !== courseId || !row.active) return { status: 'invalid' }
+      if (!row || (courseId !== null && row.courseId !== courseId) || !row.active) return { status: 'invalid' }
+      if (row.challenge && row.challenge !== crypto.createHash('sha256').update(String(verifier)).digest('base64url')) return { status: 'invalid' }
       if (row.redeemedAt) return { status: 'used' }
       if (new Date(row.expiresAt).getTime() <= new Date(now).getTime()) return { status: 'expired' }
       const result = this.db.prepare(`UPDATE student_device_credentials

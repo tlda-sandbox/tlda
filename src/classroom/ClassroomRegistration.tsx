@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { classroomApi, type RegisteredStudent } from './api'
-import { classroomCourseId, positronConnectUrl, readClassroomToken, rememberClassroomToken } from './classroomToken'
+import { classroomCourseId, readClassroomToken, rememberClassroomToken } from './classroomToken'
 import { ACTIVE_CONFIG } from '../activeConfig'
 import { classroomRegistrationHref } from './classroomRegistrationLink'
 import { passkeysSupported, signInWithClassroomPasskey } from './classroomPasskeys'
 import { SavePasskeyButton } from './ClassroomPasskeysSection'
+import { ConnectPositron } from './ClassroomConnectEditor'
 import './ClassroomWorkspace.css'
 
 /** The class itself: the registration workspace dropped. */
@@ -38,10 +39,12 @@ export function ClassroomRegistration() {
   // Arriving from a page's Register link, the way back is that page: the same
   // address without the registration workspace. The browser now holds the
   // credential, so the page opens signed in.
+  const connecting = params.has('challenge')
   const pageUrl = (() => {
-    if (!params.get('location')) return null
+    if (!params.get('location') && !connecting) return null
     const url = new URL(window.location.href)
-    url.searchParams.delete('workspace')
+    if (connecting) url.searchParams.set('workspace', 'classroom-connect')
+    else url.searchParams.delete('workspace')
     return url.href
   })()
   const continueUrl = registration ? (project ? classUrl(project) : pageUrl) : null
@@ -101,8 +104,8 @@ export function ClassroomRegistration() {
       <h2>Registration complete</h2>
       <p>This browser will remember you. The class link takes you straight in from now on.</p>
       <SavePasskeyButton courseId={courseId} />
-      <a className="classroomContinueLink" href={positronConnectUrl(registration.enrollmentToken)}>Connect Positron</a>
-      {continueUrl && <a className="classroomContinueLink" href={continueUrl}>{project ? 'Continue to class' : 'Back to the page'}</a>}
+      {!connecting && <ConnectPositron courseId={courseId} className="classroomContinueLink" />}
+      {continueUrl && <a className="classroomContinueLink" href={continueUrl}>{project ? 'Continue to class' : connecting ? 'Connect your editor' : 'Back to the page'}</a>}
     </section>}
   </main>
 }

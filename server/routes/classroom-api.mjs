@@ -127,8 +127,9 @@ function deviceTransferUrl(req, courseId, transferCode, { returnPath = '', proje
   if (req.app.locals.classroomFrontendEntry) {
     const declared = classroomReaderUrls(req.app.locals.classroomReaderUrls)
     const matching = declared.filter(base => new URL(base).origin === req.headers.origin)
+    // The first one set is where links lead when the request came from none of them.
     const readers = matching.length ? matching : declared
-    if (readers.length !== 1) throw new Error(`Classroom return requires one unambiguous configured reader; ${readers.length} destinations matched this request.`)
+    if (!readers.length) throw new Error('This class server has no class website set to return to.')
     const target = new URL(req.app.locals.classroomFrontendEntry, readers[0])
     const input = new URL(String(returnPath || '/'), origin)
     for (const key of ['assignment', 'document', 'file', 'problem', 'location', 'privateProject']) {
@@ -501,6 +502,29 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     signInClassroomBrowser(req, res, store, enrollmentToken)
     return res.json({ student: result.student, enrollmentToken })
   })
+  // An editor signs in through the browser the student already uses. It opens
+  // this address with a challenge it holds the answer to; the class page asks
+  // the student, and hands the editor a one-use code. No link carries a sign-in.
+  router.get('/connect', (req, res) => {
+    const { challenge, state, scheme, assignment } = req.query
+    const reader = req.app.locals.classroomReaderUrls?.[0]
+    if (!reader) return res.status(409).type('text/plain').send('This class server has no class website set, so an editor cannot be connected.')
+    if (![challenge, state].every(value => /^[A-Za-z0-9_-]{43}$/.test(String(value))) || !/^[a-z][a-z0-9-]{1,30}$/.test(String(scheme))) {
+      return res.status(400).type('text/plain').send('This address is not complete. Go back to your editor and try again.')
+    }
+    const target = new URL('app.html', reader)
+    const courseId = store.getAssignment(String(assignment || ''))?.courseId
+    if (courseId) target.searchParams.set('course', courseId)
+    for (const [key, value] of Object.entries({ workspace: 'classroom-connect', challenge, state, scheme })) target.searchParams.set(key, value)
+    res.redirect(302, target.href)
+  })
+  router.post('/connect/redeem', (req, res) => {
+    const enrollmentToken = crypto.randomBytes(32).toString('hex')
+    const result = store.redeemDeviceTransfer({ transferCode: String(req.body?.transferCode || ''), verifier: req.body?.verifier, enrollmentToken })
+    if (result.status !== 'redeemed') return res.status(410).json({ error: 'This code has run out or was already used. Try again to get a new one.' })
+    res.set('Cache-Control', 'private, no-store')
+    return res.json({ student: result.student, course: { id: result.student.courseId, title: store.getCourse(result.student.courseId).title }, enrollmentToken })
+  })
   // Redeeming the instructor's handoff is the browser's first login, so it
   // sits ahead of the principal gate with the device-transfer redeem: there is
   // no classroom identity yet to admit, and the gate would 401 the very call
@@ -792,6 +816,12 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     const createdAt = new Date().toISOString()
     const expiresAt = new Date(Date.parse(createdAt) + DEVICE_TRANSFER_TTL_MS).toISOString()
     const transferCode = crypto.randomBytes(32).toString('base64url')
+    if (req.body?.editor === true) {
+      const challenge = req.body.challenge ?? null
+      if (challenge !== null && !/^[A-Za-z0-9_-]{43}$/.test(String(challenge))) return res.status(400).json({ error: 'This connection is not complete. Go back to your editor and try again.' })
+      store.createDeviceTransfer({ studentId: principal.studentId, courseId: principal.courseId, transferCode, challenge, createdAt, expiresAt })
+      return res.status(201).json({ transferCode, expiresAt })
+    }
     let transferUrl
     try { transferUrl = deviceTransferUrl(req, principal.courseId, transferCode, { returnPath: req.body?.returnPath }) }
     catch (error) { return res.status(400).json({ error: error.message }) }
@@ -990,7 +1020,7 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     const homeworkCourse = named(homework.courseId), signedInCourse = named(principal.courseId)
     const readers = req.app?.locals?.classroomReaderUrls || []
     let registerUrl = null
-    if (readers.length === 1) {
+    if (readers.length) {
       const url = new URL('app.html', readers[0])
       url.searchParams.set('course', homework.courseId)
       url.searchParams.set('workspace', 'classroom-register')

@@ -9,7 +9,7 @@ const { answerBaseline } = require('./answer-baseline')
 const images = require('./images')
 const visualModeCss = require('./visual-mode-css')
 const { ClassroomUploadError, classroomSubmissionMetadata } = require('./classroom-upload')
-const { classroomTokenFromUri } = require('./classroom-token')
+const { connect, forgetSignIn, installConnect, savedSignIn } = require('./connect')
 const { homeworkFiles } = require('./homework-files')
 const { findQuarto, rEnvironment } = require('./find-tools')
 const { build, buildAsItIs, explainFailure } = require('./build-homework')
@@ -145,25 +145,10 @@ async function zipForSubmission() {
   if (choice === 'Show it') vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(target))
 }
 
-function classroomTokenSecretKey(server) {
-  return `tldaClassroom.studentToken:${server}`
-}
-
-async function receiveClassroomToken(context, uri) {
-  if (uri.path !== '/classroom-token') return
-  const registration = classroomTokenFromUri(uri)
-  if (!registration) {
-    await vscode.window.showErrorMessage('That classroom registration link is not valid.')
-    return
-  }
-  await context.secrets.store(classroomTokenSecretKey(registration.server), registration.classroomToken)
-  await vscode.window.showInformationMessage('Positron is connected to the class. You can hand in homework from here.')
-}
-
 // Hand in without leaving the editor. The ZIP command stays: it is the way to
 // hand in when the network is the thing that is broken, and it is what a
 // student who has already been told "upload this" is looking for.
-async function submitHomework(context) {
+async function submitHomework() {
   let metadata = null
   try {
     const file = await activeQmd()
@@ -174,18 +159,8 @@ async function submitHomework(context) {
       return
     }
 
-    const secretKey = classroomTokenSecretKey(metadata.server)
-    let classroomToken = await context.secrets.get(secretKey)
-    if (!classroomToken) {
-      classroomToken = (await vscode.window.showInputBox({
-        password: true,
-        ignoreFocusOut: true,
-        title: 'Homework: Submit',
-        prompt: 'Paste the classroom token you received when you registered.',
-      }) || '').trim()
-      if (!classroomToken) return
-      await context.secrets.store(secretKey, classroomToken)
-    }
+    const classroomToken = await connect(metadata)
+    if (!classroomToken) return
     if (!await inRightClass({ ...metadata, classroomToken })) return
 
     const prepared = await prepareArchive('Submit anyway', file)
@@ -220,8 +195,8 @@ async function submitHomework(context) {
     // A token that the server refuses is a token worth forgetting, or the
     // student is stuck retrying with the bad one and has no way to clear it.
     if (error instanceof ClassroomUploadError && error.status === 401) {
-      if (metadata) await context.secrets.delete(classroomTokenSecretKey(metadata.server))
-      await vscode.window.showErrorMessage('That classroom token was not accepted. Run Homework: Submit again and paste the token from registration.')
+      if (metadata) await forgetSignIn(metadata.server)
+      await vscode.window.showErrorMessage('Not handed in. Your sign-in has ended. Submit again to connect.')
       return
     }
     if (error instanceof ClassroomUploadError && error.otherClass) return offerRightClass(error.otherClass)
@@ -245,24 +220,24 @@ function activate(context) {
   }
   // Photos land beside the document, so they travel with the archive.
   images.register(context)
+  installConnect(context)
   context.subscriptions.push(
-    vscode.window.registerUriHandler({ handleUri: uri => receiveClassroomToken(context, uri) }),
     vscode.commands.registerCommand('tldaClassroom.checkSubmission', checkSubmission),
     vscode.commands.registerCommand('tldaClassroom.attachPdf', attachPdf),
     vscode.commands.registerCommand('tldaClassroom.zipForSubmission', zipForSubmission),
-    vscode.commands.registerCommand('tldaClassroom.submit', () => submitHomework(context)),
+    vscode.commands.registerCommand('tldaClassroom.submit', () => submitHomework()),
     vscode.commands.registerCommand('tldaClassroom.returnToClassroom', async () => {
       try {
         const file = await activeQmd()
         if (!file) return
         const metadata = classroomSubmissionMetadata(fs.readFileSync(file, 'utf8'))
         if (!metadata) throw new Error('This homework does not name its Classroom server and assignment.')
-        const classroomToken = await context.secrets.get(classroomTokenSecretKey(metadata.server))
-        if (!classroomToken) throw new Error('Positron has no existing credential for this Classroom server. Use your existing Classroom recovery link.')
+        const classroomToken = await savedSignIn(metadata.server)
+        if (!classroomToken) throw new Error('This editor isn’t connected to the class yet. Submit your homework once to connect it.')
         await returnToClassroom({ ...metadata, classroomToken, open: url => vscode.env.openExternal(vscode.Uri.parse(url)) })
       } catch (error) { await vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)) }
     }),
   )
 }
 
-module.exports = { activate, deactivate() {}, activeQmd, classroomTokenSecretKey, receiveClassroomToken }
+module.exports = { activate, deactivate() {}, activeQmd }

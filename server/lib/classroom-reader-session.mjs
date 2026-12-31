@@ -133,7 +133,8 @@ export function classroomReaderUrls(value = []) {
   if (!Array.isArray(value)) throw new Error('classroomReaderUrls must be an array of HTTPS publication bases')
   return [...new Set(value.map(raw => {
     const url = new URL(raw)
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || !url.pathname.endsWith('/')) {
+    const local = url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)
+    if ((url.protocol !== 'https:' && !local) || url.username || url.password || url.search || url.hash || !url.pathname.endsWith('/')) {
       throw new Error('classroomReaderUrls must contain HTTPS bases ending in / without credentials, query or fragment')
     }
     return url.href

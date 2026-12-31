@@ -104,7 +104,7 @@ test('the signed-in student menu shows identity, passkeys, Positron, and sign-ou
     assert.ok(menu.textContent?.includes('Ada\u2019s MacBook'), 'naming the saved passkey')
     const positron = menu.querySelector('.classroom-account-positron')
     assert.equal(positron?.textContent, 'Connect Positron')
-    assert.match(positron?.getAttribute('href') || '', /^positron:/, 'linking the token into Positron')
+    assert.doesNotMatch(menu.innerHTML, /ada-test/, 'no link on the page carries the sign-in')
     assert.ok([...menu.querySelectorAll('button')].some(button => button.textContent === 'Sign out'), 'sign-out')
     assert.equal(menu.querySelectorAll('input').length, 0, 'no credential box')
     assert.equal(menu.querySelectorAll('details').length, 0, 'no nested disclosures')
