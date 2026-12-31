@@ -42,7 +42,7 @@ import { ExportPlayback } from '../recording/exportPlayback'
 import { attachRglFigureSync } from '../rglFigureSync'
 import { resolveSlideFrame } from '../slideFramePlace'
 import { goToDeckPlace, hideSlide, showAnySlidePreview } from '../sourceSlideHover'
-import { anchorIndex, getIndexDeferredAnchors, getNavigateToAnchor } from '../stores/anchorIndex'
+import { anchorIndex, anchorKey, getIndexDeferredAnchors, getNavigateToAnchor } from '../stores/anchorIndex'
 import { targetHolding } from '../sourceMap'
 import { changeStore, onShapeChangeUpdate, type ChangeRegion } from '../stores/changeStore'
 import { getPageUrl, getPageFilename } from '../stores/pageUrlStore'
@@ -1429,7 +1429,7 @@ function useAppSvgPage(page: ReaderSvgPage, isNearViewport: boolean, content: Re
         for (const view of svgDoc.querySelectorAll('view')) {
           const id = view.getAttribute('id')
           if (id) {
-            anchorIndex.set(id, { pageShapeId: shape.id as string, viewBox: view.getAttribute('viewBox') || undefined })
+            anchorIndex.set(anchorKey(shape.id as string, id), { pageShapeId: shape.id as string, viewBox: view.getAttribute('viewBox') || undefined })
           }
         }
         return
