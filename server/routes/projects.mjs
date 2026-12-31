@@ -2519,7 +2519,7 @@ router.post('/:name/source-room/files', requireOperatorWrite, async (req, res) =
   const daemon = req.app?.locals?.sourceRoomDaemon
   if (!daemon?.submitFiles) return res.status(503).json({ ok: false, error: 'source-room Git submission is not configured' })
   try {
-    const result = await daemon.submitFiles(req.params.name, req.body || {})
+    const result = await daemon.submitFiles(req.params.name, req.body || {}, { gone: () => res.destroyed })
     res.status(result.status).json(result.body)
   } catch (error) {
     res.status(400).json({ ok: false, error: error.message })
@@ -3371,7 +3371,7 @@ async function submitOpenedFile(req, name, path, content, expectedRevision, edit
   if (!daemon?.submitFiles) throw Object.assign(new Error('source-room Git submission is not configured'), { status: 503 })
   return daemon.submitFiles(name, {
     files: [{ path, content, encoding: 'utf8' }], expectedRevision, ...(editedBy && { editedBy }),
-  }, { restoredProse, ...(waitMs !== undefined && { waitMs }) })
+  }, { restoredProse, gone: () => req.res?.destroyed, ...(waitMs !== undefined && { waitMs }) })
 }
 
 router.use(passageOptionsRouter({ requireRead, requireOperatorWrite }))
@@ -3387,6 +3387,7 @@ router.post('/:name/passage', requireOperatorWrite, async (req, res) => {
   let answered = false
   while (!answered) {
     try { await req.app?.locals?.sourceRoomDaemon?.waitForWrites?.(name, until - Date.now()) } catch { /* the write below says what is wrong */ }
+    if (res.destroyed) return
     answered = await serializeProjectStoreOperation(name, () => applyPassage(req, res, until))
   }
 })
@@ -3453,7 +3454,7 @@ async function applyPassage(req, res, until) {
         }
       }
     }
-    return res.status(submitted.status).json({ ...submitted.body, line: replaced.line, slot_id: slot.slot_id, option_id: option?.option_id ?? null, written })
+    return res.status(submitted.status).json({ ...submitted.body, made_on: head, line: replaced.line, slot_id: slot.slot_id, option_id: option?.option_id ?? null, written })
   } catch (error) {
     return res.status(error.status || 500).json({ error: error.message, written: false })
   }
