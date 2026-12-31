@@ -19,6 +19,7 @@ import {
 import type { Editor } from 'tldraw'
 import { useContext, useEffect, useMemo, useState } from 'react'
 import { CanvasClipPanel, type ClipBounds } from '../CanvasClipPanel'
+import { isDocumentClipContentShape } from '../canvas-clip-shape-predicate'
 import { ProjectContext } from '../PanelContext'
 import { PDF_HEIGHT } from '../layoutConstants'
 import { getSvgText, setSvgText } from '../stores/svgTextStore'
@@ -27,6 +28,10 @@ import { ensureViewLayer, getEditorWMCore } from '../wm/editor-wm'
 import { docClipLayerId } from '../wm/shape-surface-layers'
 
 const BAR_H = 8
+
+// A selected shape is drawn in every view of the canvas, in sight or not. A clip
+// drawn inside a clip would draw itself again, without end, and freeze the page.
+const isClipped = (shape: { type: string }) => shape.type !== 'doc-clip' && isDocumentClipContentShape(shape)
 
 export class DocClipShapeUtil extends BaseBoxShapeUtil<any> {
   static override type = 'doc-clip' as const
@@ -177,6 +182,7 @@ function DocClipComponent({ shape }: { shape: any }) {
           panelWidth={w}
           maxHeightFraction={1}
           readOnly
+          shapePredicate={isClipped}
           wmSurface={wmSurface ?? undefined}
         />
       </div>
