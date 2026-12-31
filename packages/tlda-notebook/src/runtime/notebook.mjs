@@ -17,6 +17,7 @@ import { classroomNotebookR } from './notebook-r.mjs'
 import { openClassroomRunCache } from './server-draft.mjs'
 import { waveformFile } from './waveform.mjs'
 import { NOTEBOOK_STYLES } from './styles.mjs'
+import { trimSvg } from './trim-svg.mjs'
 
 const CONTROLS = 'a, button, input, select, textarea, summary, label, audio, video, iframe, canvas, [role="button"], [role="tab"], '
   + '[contenteditable="true"], .nb-ui, .cm-editor, .html-widget, .observablehq, .code-annotation-anchor, .nb-note, .pagedtable-wrapper'
@@ -45,10 +46,10 @@ function createNotices(host) {
   const area = element('div', { doc, className: 'nb-notices nb-ui' }, said)
   host.append(area)
   let timer
-  function show(message, action, { linger = 0 } = {}) {
+  function show(message, action, { linger = 0, quiet = false } = {}) {
     area.querySelector('.nb-notice')?.remove()
     clearTimeout(timer)
-    const notice = element('div', { doc, className: 'nb-notice', role: linger ? 'status' : 'alert' }, element('span', { doc }, message))
+    const notice = element('div', { doc, className: 'nb-notice', role: quiet ? 'status' : 'alert' }, element('span', { doc }, message))
     if (action) {
       notice.append(element('button', { doc, type: 'button', className: 'nb-button nb-text-button', onclick: () => { notice.remove(); action.run() } }, action.label))
     }
@@ -58,7 +59,7 @@ function createNotices(host) {
   }
   return {
     say(message) { said.textContent = ''; said.textContent = message },
-    offer: (message, label, run) => show(message, { label, run }, { linger: 8000 }),
+    offer: (message, label, run, { stay = false } = {}) => show(message, { label, run }, { linger: stay ? 0 : 8000, quiet: true }),
     error: (message, { retry = null } = {}) => show(message, retry && { label: 'Retry', run: retry }),
     destroy: () => area.remove(),
   }
@@ -101,6 +102,7 @@ export async function mountNotebook({
   const pieceOf = new WeakMap()
   const containers = new Map()
   const drawn = new Map()
+  const retired = new Map()
   let active = null
   let last = null
   let library = null
@@ -143,7 +145,21 @@ export async function mountNotebook({
 
   function makePiece(block, previous = null) {
     if (!drawable(block)) return makeHidden(block)
-    if (block.kind === 'cell') return makeCell(block, null)
+    if (block.kind === 'cell') {
+      const kept = retired.get(block.raw)
+      if (!kept || kept.element.isConnected) return makeCell(block, null)
+      retired.delete(block.raw)
+      pieces.set(block, kept)
+      kept.block = block
+      kept.cell.update(block)
+      return kept
+    }
+    if (block.kind === 'run') {
+      const root = element('div', { className: 'nb-run' })
+      containers.set(block, { element: root, body: root })
+      for (const child of block.children) root.append(makePiece(child).element)
+      return { element: root }
+    }
     const known = drawn.get(block.raw)
     if (known && !known.isConnected && !known.querySelector('[data-nb-image]')) return register(block, known)
     const node = renderer.draw(block, previous)
@@ -177,7 +193,7 @@ export async function mountNotebook({
       else if (!pieces.has(block)) {
         // Unmatched text in a page Quarto rendered is usually conditional or
         // generated; it stays reachable without being drawn a second time.
-        const piece = owned || (home !== body && containerOpen(home)) ? makePiece(block) : makeHidden(block)
+        const piece = (home !== body && containerOpen(home)) ? makePiece(block) : makeHidden(block)
         place(piece.element, before, home)
       }
       before = nodeOf(block) || before
@@ -216,11 +232,16 @@ export async function mountNotebook({
       }
       before = nodeOf(block) || before
     }
-    for (const block of dropped) {
-      const node = nodeOf(block)
+    const forget = block => {
       pieces.delete(block)
       containers.delete(block)
+      block.children?.forEach(forget)
+    }
+    for (const block of dropped) {
+      const node = nodeOf(block)
+      forget(block)
       if (!node) continue
+      if (block.kind === 'cell') retired.set(block.raw, pieceOf.get(node))
       // Quarto Live keeps its data in the cell it drew; hide it, don't lose it.
       if (node.querySelector?.('script')) node.classList.add('nb-gone')
       else node.remove()
@@ -250,6 +271,7 @@ export async function mountNotebook({
       if (!entry.empty.isConnected) entry.body.append(entry.empty)
     }
     undoButton.disabled = !doc.canUndo
+    library?.setIdle(!active)
     more.root.hidden = !draft.publishedDocument || doc.text === published
   }
 
@@ -266,7 +288,7 @@ export async function mountNotebook({
   }
   const labelFor = scope => scope === 'notebook' ? null : `cell-${crypto.randomUUID()}`
   function openAt(start, caret = 0) {
-    const block = doc.all().find(other => other.kind !== 'div' && other.start >= start)
+    const block = doc.all().find(other => pieces.has(other) && other.start >= start)
     if (block) open(pieces.get(block), caret)
   }
   const cellActions = {
@@ -318,7 +340,7 @@ export async function mountNotebook({
       const piece = pieceForCell(cell)
       close()
       apply(doc.splice(piece.block.start, piece.block.end, ''))
-      notices.offer('Chunk deleted.', 'Undo', undo)
+      notices.offer('Chunk deleted.', 'Undo', undo, { stay: true })
     },
   }
 
@@ -348,7 +370,7 @@ export async function mountNotebook({
   // ---- Match the page.
   const unmatched = new Set()
   const items = attachPage(doc.blocks, body, (block, item) => {
-    if (block.kind === 'div') containers.set(block, { element: item.element, body: item.body, title: item.title })
+    if (block.children && item.body) containers.set(block, { element: item.element, body: item.body, title: item.title })
     else if (block.kind === 'cell') makeCell(block, item.element)
     else {
       const node = item.element
@@ -357,12 +379,12 @@ export async function mountNotebook({
     }
   })
   for (const [block, entry] of containers) {
-    if (!block.classes.includes('callout-answer')) continue
+    if (!block.classes?.includes('callout-answer')) continue
     entry.answer = (block.id || '').replace(/^ans-/, '') || 'answer'
     entry.element.classList.add('nb-answer')
     entry.element.removeAttribute('title')
     if (entry.title) entry.title.textContent = 'Answer'
-    entry.empty = element('div', { className: 'nb-empty', tabIndex: 0, role: 'button', 'aria-label': 'Write an answer' })
+    entry.empty = element('div', { className: 'nb-empty', tabIndex: 0, role: 'button', 'aria-label': 'Write an answer' }, 'Write here')
     const header = entry.element.querySelector('.callout-header')
     header?.append(element('div', { className: 'nb-answer-tools nb-ui' }, vimButton()))
     // An answer belongs to its writer: the template Quarto printed there goes.
@@ -576,7 +598,7 @@ export async function mountNotebook({
         return holder
       }
       if (svg || png) {
-        const src = svg ? `data:image/svg+xml;base64,${toBase64(svg)}` : `data:image/png;base64,${png}`
+        const src = svg ? `data:image/svg+xml;base64,${toBase64(trimSvg(svg))}` : `data:image/png;base64,${png}`
         return element('div', { className: 'nb-result nb-result-plot' }, element('img', { src, alt: 'R plot' }), library.saveButtons(scope, 'plot', src))
       }
       if (!result.text) return null
@@ -611,7 +633,7 @@ export async function mountNotebook({
     else if (session.dirty) draft.update(doc.text)
     else refresh()
     // The piece the caret was in, so the next insertion lands beside it.
-    const at = doc.all().filter(block => block.kind !== 'div' && block.start >= session.start && block.start <= session.start + Math.max(1, text.split('\n').length))
+    const at = doc.all().filter(block => pieces.has(block) && block.start >= session.start && block.start <= session.start + Math.max(1, text.split('\n').length))
     last = (at.length && pieces.get(at.at(-1))) || session.piece
     if (focus) last?.element?.focus?.({ preventScroll: true })
     return last
@@ -665,10 +687,18 @@ export async function mountNotebook({
       dispose() { active = null; this.editor.destroy(); holder.remove(); piece?.element.classList.remove('nb-away') },
     }
     active.editor = module.createProseEditor(holder, text, {
-      ...options(piece), caret, drawTex: source => renderer.inline(source), findImage: path => library.find(path),
+      ...options(piece), caret, drawTex: source => renderer.inline(source), previewRoom: roomBeside, findImage: path => library.find(path),
       label: piece ? 'Text' : 'New text',
     })
     active.editor.focus()
+  }
+
+  /** Clear width to the right of an open piece, where a preview covers nothing. */
+  function roomBeside(holder) {
+    const edge = holder.getBoundingClientRect().right
+    const beside = [...document.querySelectorAll('#quarto-margin-sidebar, .column-margin, aside')]
+      .map(node => node.getBoundingClientRect()).filter(box => box.width && box.height && box.left >= edge).map(box => box.left)
+    return Math.min(window.innerWidth, ...beside) - edge - 32
   }
 
   function open(piece, caret, anchor = null) {
@@ -716,7 +746,7 @@ export async function mountNotebook({
     if (!active?.piece || active.piece.cell) return false
     const list = editable()
     const previous = list[list.indexOf(active.piece) - 1]
-    if (!previous || previous.cell || previous.hidden || previous.block.kind === 'div' || scopeOf(previous.block) !== scopeOf(active.piece.block)) return false
+    if (!previous || previous.cell || previous.hidden || previous.block.kind === 'math' || active.piece.block.kind === 'math' || previous.block.children || scopeOf(previous.block) !== scopeOf(active.piece.block)) return false
     const { text } = active.editor
     const { block } = previous
     const { end } = active
@@ -727,7 +757,7 @@ export async function mountNotebook({
     session.piece.element.classList.remove('nb-away')
     body.querySelector('.nb-editing')?.remove()
     apply(doc.splice(block.start, end, block.raw + text))
-    const merged = doc.all().find(other => other.start === block.start && other.kind !== 'div')
+    const merged = doc.all().find(other => other.start === block.start && pieces.has(other))
     if (merged) open(pieces.get(merged), block.raw.length)
     return true
   }
@@ -783,7 +813,7 @@ export async function mountNotebook({
     if (active) close()
     const { at } = insertionPoint()
     apply(doc.splice(at, at, text))
-    const added = doc.all().find(other => other.kind !== 'div' && other.start >= at)
+    const added = doc.all().find(other => pieces.has(other) && other.start >= at)
     if (added) last = pieces.get(added)
   }
 
@@ -959,7 +989,8 @@ export async function mountNotebook({
     if (inMath) {
       const outer = inMath.closest('.math') || inMath
       const all = [...piece.element.querySelectorAll('.math')]
-      return (tex[all.indexOf(outer)]?.from ?? 0) + 1
+      const at = tex[all.indexOf(outer)]
+      return at ? at.from + (at.display ? /^\$\$\s*/.exec(raw.slice(at.from))[0].length : 1) : 0
     }
     const reach = document.createRange()
     reach.setStart(piece.element, 0)
@@ -1014,6 +1045,8 @@ export async function mountNotebook({
         element('div', {}, element('div', {}, transfer.heading || 'Continue on your phone'), element('a', { href: transfer.phoneUrl }, 'Open phone view'))))
     }
   }
+
+  library.setIdle(true)
 
   // ---- Bring back this reader's own work.
   if (draft.document !== published) {

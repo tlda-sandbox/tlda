@@ -206,6 +206,7 @@ export function createRenderer({ body, html = true, macros = () => ({}), resolve
       }
       if (block.kind === 'cell') return `<div class="nb-code"><pre><code>${highlightHtml(block.code, block.engine)}</code></pre></div>`
       if (block.kind !== 'div') {
+        if (block.kind === 'math') return `<p>${md.renderInline(block.raw.trim())}</p>`
         const figure = /^!\[([\s\S]*)\]\([^)]*\)(?:\{[^}]*\})?$/.exec(block.raw.trim())
         if (figure?.[1] && !/\]\(/.test(figure[1]) && !/^(?:Photo|Plot) \d+$/.test(figure[1])) {
           return `<figure class="figure nb-figure">${md.renderInline(block.raw.trim())}<figcaption class="figure-caption">${md.renderInline(figure[1])}</figcaption></figure>`

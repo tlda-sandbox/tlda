@@ -23,7 +23,8 @@ export function createNotebookDocument(initial, { lockedByDefault = false } = {}
         if (block.classes.includes('locked')) here = true
         else if (block.classes.includes('unlocked') || block.classes.includes('callout-answer')) here = false
         settleLocks(block.children, here)
-      } else if (block.kind === 'front') here = true
+      } else if (block.kind === 'run') settleLocks(block.children, here)
+      else if (block.kind === 'front') here = true
       else if (block.locked) here = true
       locks.set(block, here)
     }
@@ -51,18 +52,22 @@ export function createNotebookDocument(initial, { lockedByDefault = false } = {}
   }
 
   /** Source with lines [start, end) replaced and blank lines kept between blocks. */
-  function splice(start, end, text) {
+  function splice(start, end, input) {
     const lines = source.split('\n')
     const before = lines.slice(0, start)
     const after = lines.slice(end)
-    const middle = normalize(text).replace(/^\n+|\s+$/g, '')
+    const middle = normalize(input).replace(/^\n+|\s+$/g, '')
     if (!middle) {
       while (before.length && !before.at(-1).trim() && after.length && !after[0].trim()) after.shift()
       return [...before, ...after].join('\n')
     }
-    const body = closeOpenBlocks(middle).split('\n')
-    if (before.length && before.at(-1).trim()) body.unshift('')
-    if (after.length && after[0].trim()) body.push('')
+    const text = closeOpenBlocks(middle)
+    const body = text.split('\n')
+    // Part of a paragraph stays part of it; anything else stands on its own.
+    const kinds = parseBlocks(text, { first: 1 }).children.map(block => block.kind)
+    const flows = kind => end > start && ['paragraph', 'math', 'run'].includes(kind)
+    if (before.length && before.at(-1).trim() && !flows(kinds[0])) body.unshift('')
+    if (after.length && after[0].trim() && !flows(kinds.at(-1))) body.push('')
     return [...before, ...body, ...after].join('\n')
   }
 

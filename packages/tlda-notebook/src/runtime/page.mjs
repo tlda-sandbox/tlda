@@ -74,6 +74,35 @@ function innerBody(body, classes) {
   return only && !rest.length && only.tagName === 'DIV' && classes.some(name => only.classList.contains(name)) ? only : body
 }
 
+/** Give each equation and each stretch of text in a paragraph an element of its own. */
+function splitParagraph(paragraph, parts) {
+  const equations = [...paragraph.children].filter(node => node.matches('.math.display'))
+  if (equations.length !== parts.filter(part => part.kind === 'math').length) return null
+  const nodes = []
+  let text = null
+  for (const node of [...paragraph.childNodes]) {
+    if (equations.includes(node)) {
+      const own = paragraph.ownerDocument.createElement('p')
+      own.append(node)
+      nodes.push(own)
+      text = null
+    } else {
+      if (!text && node.nodeType === 3 && !node.data.trim()) continue
+      if (!text) { text = paragraph.ownerDocument.createElement('p'); nodes.push(text) }
+      text.append(node)
+    }
+  }
+  const root = paragraph.ownerDocument.createElement('div')
+  root.className = `${paragraph.className} nb-run`.trim()
+  if (nodes.length !== parts.length || nodes.some((node, index) => Boolean(node.querySelector('.math.display')) !== (parts[index].kind === 'math'))) {
+    paragraph.append(...nodes.flatMap(node => [...node.childNodes]))
+    return null
+  }
+  root.append(...nodes)
+  paragraph.replaceWith(root)
+  return { root, nodes }
+}
+
 export function findPageBody(doc = document) {
   return doc.querySelector('main.content, #quarto-document-content') || doc.querySelector('main') || doc.body
 }
@@ -95,6 +124,14 @@ export function attachPage(blocks, body, collect = () => {}) {
   const items = readItems(body, { sourceIds: ids, sourceClasses: classes })
   const attach = (list, pageItems) => {
     for (const [block, item] of alignBlocks(list, pageItems)) {
+      if (block.kind === 'run') {
+        const parts = splitParagraph(item.element, block.children)
+        if (parts) {
+          collect(block, { kind: 'container', element: parts.root, body: parts.root })
+          block.children.forEach((child, index) => collect(child, { kind: child.kind, element: parts.nodes[index] }))
+        } else collect(block, item)
+        continue
+      }
       collect(block, item)
       if (block.kind !== 'div') continue
       let children = block.children

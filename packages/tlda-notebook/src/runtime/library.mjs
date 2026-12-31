@@ -194,6 +194,8 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
     refresh, close, copy, addFile,
     contains: node => panel.contains(node),
     redraw: draw,
+    /** On a phone the button stays out of the text until something is open to add to. */
+    setIdle: idle => panel.classList.toggle('nb-idle', idle),
     find(path) {
       for (const { photos: list = [] } of scopes.values()) {
         const item = list.find(photo => photo.path === path)

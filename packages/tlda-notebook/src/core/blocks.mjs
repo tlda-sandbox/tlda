@@ -191,7 +191,8 @@ export function parseBlocks(source, { first = 0 } = {}) {
     while (i < lines.length && !blank(lines[i]) && !DIV_CLOSE.test(lines[i]) && !FENCE.test(lines[i])) i++
     const raw = lines.slice(start, i).join('\n')
     const math = /^\s*\$\$[\s\S]*\$\$\s*(?:\{[^}]*\})?\s*$/.test(raw) && !/\$\$[\s\S]*\$\$[\s\S]*\$\$/.test(raw)
-    leaf(math ? 'math' : 'paragraph', start, i)
+    const parts = math ? null : splitDisplayMath(lines, start, i, first)
+    leaf(math ? 'math' : parts ? 'run' : 'paragraph', start, i, parts ? { children: parts } : {})
   }
   while (stack.length > 1) {
     const div = stack.pop()
@@ -200,6 +201,33 @@ export function parseBlocks(source, { first = 0 } = {}) {
     div.raw = lines.slice(div.start - first).join('\n')
   }
   return { lines, children: root.children, unclosed, strayClose }
+}
+
+/**
+ * A paragraph that sets displayed equations on lines of their own is several
+ * things to a reader. Its parts are edited one at a time; the paragraph stays
+ * one paragraph, with no blank lines between them.
+ */
+function splitDisplayMath(lines, start, end, first) {
+  const parts = []
+  let text = start
+  const part = (kind, from, to) => {
+    if (to > from) parts.push({ kind, start: from + first, end: to + first, raw: lines.slice(from, to).join('\n'), part: true })
+  }
+  for (let i = start; i < end; i++) {
+    if (!/^\s*\$\$/.test(lines[i])) continue
+    let close = i
+    const opened = lines[i].replace(/^\s*\$\$/, '')
+    if (!opened.includes('$$')) { close++; while (close < end && !lines[close].includes('$$')) close++ }
+    const tail = close === i ? opened : lines[close] ?? ''
+    if (close >= end || !/^[^$]*\$\$\s*(?:\{#[^}]*\})?\s*$/.test(tail)) return null
+    part('paragraph', text, i)
+    part('math', i, close + 1)
+    text = close + 1
+    i = close
+  }
+  part('paragraph', text, end)
+  return parts.length > 1 ? parts : null
 }
 
 /** Close whatever half-typed text left open, so it cannot swallow what follows. */
@@ -251,7 +279,7 @@ function overlap(a, b) {
 }
 
 const KINDS = {
-  heading: ['heading'], paragraph: ['paragraph', 'figure', 'math', 'html'], math: ['paragraph', 'math'], list: ['list'], quote: ['quote'],
+  heading: ['heading'], run: ['paragraph'], paragraph: ['paragraph', 'figure', 'math', 'html'], math: ['paragraph', 'math'], list: ['list'], quote: ['quote'],
   table: ['table', 'figure'], code: ['code'], rule: ['rule'], html: ['html', 'paragraph', 'table', 'figure', 'list', 'quote'], cell: ['cell'],
 }
 
@@ -334,6 +362,12 @@ export function matchRevisions(before, after) {
       const at = cells.findIndex(cell => block.label && cell.label === block.label)
       const [cell] = at >= 0 ? cells.splice(at, 1) : block.label && cells[0]?.label ? [] : cells.splice(0, 1)
       if (cell && cell.engine === block.engine) result.set(block, cell)
+    }
+    // A paragraph with equations goes on being the same one while a part changes.
+    const runs = gapOld.filter(block => block.kind === 'run')
+    for (const block of gapNew.filter(block => block.kind === 'run')) {
+      const run = runs.shift()
+      if (run) result.set(block, run)
     }
     gapOld = []; gapNew = []
   }

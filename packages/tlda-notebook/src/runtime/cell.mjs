@@ -134,6 +134,7 @@ export function createCell({ block, existing = null, locked, actions }) {
       root.classList.remove('nb-code-hidden')
       code.replaceChildren()
       code.classList.add('nb-code-open')
+      root.classList.add('nb-open')
       editor = create(code)
       return editor
     },
@@ -141,6 +142,7 @@ export function createCell({ block, existing = null, locked, actions }) {
       editor?.destroy()
       editor = null
       code.classList.remove('nb-code-open')
+      root.classList.remove('nb-open')
       draw()
     },
     changed: text => mark(text),
