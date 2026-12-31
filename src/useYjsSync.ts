@@ -332,8 +332,12 @@ let beside: () => LinkedBeside | null | undefined = () => undefined
 /** What goes with the camera to the people linked to it (hooks/useLinkedBeside.ts). */
 export function setLinkedBeside(read: typeof beside) { beside = read }
 
+/** When this tab last said where its view is. */
+export let cameraSentAt = 0
+
 export function broadcastCamera(x: number, y: number, z: number) {
   const open = beside()
+  cameraSentAt = Date.now()
   writeSignal('signal:camera-link', { x, y, z, ...(open === undefined ? {} : { beside: open }), viewerId: localViewerId })
 }
 
