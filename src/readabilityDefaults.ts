@@ -35,6 +35,8 @@ export type ReadabilityProfile = {
   nudgeStrength: number
   /** What opens a link's preview from the eye before it: clicking it, or resting on it. */
   linkPreview: 'click' | 'hover'
+  /** Whether opening a column beside the paper zooms out until the words of both show. */
+  fitBeside: boolean
 }
 
 export type ReadabilityProfiles = Record<string, Partial<ReadabilityProfile>>
@@ -110,6 +112,7 @@ export const DEFAULT_READABILITY_PROFILE: ReadabilityProfile = {
   nudgeStrength: 1,
   // Settings choose between hovering and clicking the eye. Click by default.
   linkPreview: 'click',
+  fitBeside: true,
 }
 
 export const DEFAULT_READABILITY_PROFILES: ReadabilityProfiles = {}

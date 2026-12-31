@@ -28,11 +28,11 @@ export const SETTINGS = { standard: { label: 'standard settings' } }
 
 const PROJECT = 'paper-with-history', FILE = 'main.tex'
 const TEXT = 'The north bed dried out faster than the south one, so I moved the hose and checked it again after lunch. '
-const paper = draft => `\\documentclass{article}\\usepackage[letterpaper,margin=1in]{geometry}\\begin{document}\n${['Tomatoes', 'Beans', 'Squash', 'Soil'].map(name => `\\section{${name}}\\label{sec:${name.toLowerCase()}}\n${draft} draft. ${TEXT.repeat(12)}\n`).join('\\newpage\n')}\\end{document}\n`
+const paper = draft => `\\documentclass{article}\\usepackage[letterpaper,margin=1in]{geometry}\\usepackage{hyperref}\\begin{document}\n${['Tomatoes', 'Beans', 'Squash', 'Soil'].map(name => `\\section{${name}}\\label{sec:${name.toLowerCase()}}\n${draft} draft. ${TEXT.repeat(12)}${name === 'Tomatoes' ? 'See Section~\\ref{sec:soil}.' : ''}\n`).join('\\newpage\n')}\\end{document}\n`
 
 // Between these two the paragraph by the gate moved to a file of its own, one
 // word changed above the figure and one below it, and so did the figure.
-const FIGURED = 'paper-with-a-figure'
+const FIGURED = 'paper-with-a-figure', FRAMED = 'page-in-a-frame'
 const figure = fill => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 288 144"><rect width="288" height="144" fill="${fill}"/></svg>\n`
 const GATE = bucket => `By the gate there is a cracked ${bucket} bucket that nobody has moved since the spring.\n`
 const SHED = ladder => `The ${ladder} ladder leans on the shed until somebody brings it inside again.\n`
@@ -55,6 +55,8 @@ export async function prepare({ copy, appDir, dir }) {
   }
   const [hash, newest] = await twoDrafts(PROJECT, 'A paper with a history', { [FILE]: paper('First') }, { [FILE]: paper('Second') })
   const [figuredHash] = await twoDrafts(FIGURED, 'A paper with a figure', THEN, NOW)
+  // A page of a document of its own, which gets its presses in a frame.
+  await createProject(copy.origin, { name: FRAMED, title: 'A page in a frame', files: [['notes.md', `# Garden\n\n${`${TEXT.repeat(4)}\n\n`.repeat(12)}## Frost\n\n${`${TEXT.repeat(4)}\n\n`.repeat(6)}`]] })
   // Somebody proposes a wording for a sentence on the last page.
   const proposed = await fetch(`${copy.origin}/api/projects/${PROJECT}/passage-options`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
@@ -356,6 +358,29 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     const after = await look()
     return Math.abs(after.paper.x - before.paper.x) > 4 || Math.abs(after.paper.y - before.paper.y) > 4 ? [`the view went ${Math.round(after.paper.x - before.paper.x)} across and ${Math.round(after.paper.y - before.paper.y)} down`] : []
   })
+  await step('the paper reopens at the place and the zoom it was left at', async () => {
+    const camera = () => page.evaluate(() => { const { x, y, z } = window.__tldraw_editor__.getCamera(); return { x, y, z } })
+    const problems = []
+    // Read closely, then left at once: with an old version just opened beside it, and without.
+    for (const place of ['', `&history=${hash}`]) {
+      await open()
+      await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x: x - 40, y: -1700, z: z * 1.3 }) })
+      if (place) {
+        await page.evaluate(at => window.__shadowScrubVersion({ hash: at, timestamp: 1 }), hash)
+        await until(async () => (await look()).bar, 30_000)
+      }
+      const left = await camera()
+      await page.goto('about:blank')
+      await open()
+      for (const [when, wait] of [['as it opened', 0], ['five seconds later', 5000]]) {
+        await sleep(wait)
+        const now = await camera()
+        const off = [(now.x - left.x) * left.z, (now.y - left.y) * left.z].map(Math.round), zoom = now.z / left.z
+        if (off.some(by => Math.abs(by) > 4) || Math.abs(zoom - 1) > 0.01) problems.push(`left ${place ? 'with an old version beside it' : 'by itself'}, ${when}: ${off[0]} across, ${off[1]} down, and ${zoom.toFixed(2)} times the zoom`)
+      }
+    }
+    return problems
+  })
   await step('a link to a version and a page opens that version here, at that page', async () => {
     const problems = await inTab('the link', page.locator('.fleet-chat-log a', { hasText: 'the first draft' }).first())
     if (problems.length) return problems
@@ -388,14 +413,41 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
   // The paper reopens where the last step left it, so go to its top, above the edit.
   const editBelow = async () => {
     await open('&edits=1')
-    await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: 0, z }) })
     const below = page.locator('.away-marker--below')
-    return await until(() => below.count(), 30_000) ? below : null
+    // The paper opens where it was left, near the edit, and can go there again while it loads.
+    return await until(async () => {
+      if (await below.count()) return true
+      await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: 0, z }) })
+      await showMargin('shape:edits-col-handle-')
+      await sleep(500)
+    }, 30_000) ? below : null
   }
+  /** On a phone the words can fill the screen, and then nothing is said over them. */
+  const showMargin = async handle => {
+    if (screen !== 'iphone') return
+    await until(() => page.evaluate(handle => {
+      const editor = window.__tldraw_editor__, { y, z } = editor.getCamera(), at = editor.getCurrentPageShapes().find(({ id }) => id.startsWith(handle))
+      if (at) editor.setCamera({ x: innerWidth / 2 / z - at.x, y, z })
+      return !!at
+    }, handle))
+  }
+  /** What says there is something above or below covers no words, and has no box of its own. */
+  const quiet = marker => marker.evaluate(marker => {
+    const box = marker.getBoundingClientRect(), style = getComputedStyle(marker), text = document.createRange()
+    text.selectNodeContents(marker)
+    const own = text.getBoundingClientRect()
+    const over = [...document.querySelectorAll('.tl-canvas .svg-page-content text, .edits-col__option, .edits-col__summary')].filter(words => {
+      const { left, right, top, bottom } = words.getBoundingClientRect()
+      return right > own.left && left < own.right && bottom > own.top && top < own.bottom
+    })
+    return [...over.length ? [`“${marker.textContent}” covers “${over[0].textContent.slice(0, 40)}”`] : [],
+      ...style.boxShadow !== 'none' || style.borderTopWidth !== '0px' || !/, 0\)$|transparent/.test(style.backgroundColor) ? ['it has a box of its own'] : [],
+      ...own.right > innerWidth || own.left < 0 || !box.width ? ['it runs off the screen'] : []]
+  })
   await step('the Edits column says where the edits are, goes to one, and shows its new words as the paper prints them', async () => {
     const below = await editBelow()
     if (!below) return ['nothing said there was an edit below']
-    const problems = await below.innerText() === '↓ 1 edit below' ? [] : [`the marker said “${await below.innerText()}”`]
+    const problems = [...await quiet(below), ...await below.getAttribute('aria-label') === '1 edit below' ? [] : [`the marker said “${await below.getAttribute('aria-label')}”`]]
     await press(below)
     const place = page.locator('.edits-col__slot--open')
     await place.waitFor()
@@ -405,10 +457,20 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     if (await below.count()) problems.push('it still says there is an edit below')
     if (!await place.locator('b', { hasText: 'north' }).count()) problems.push('bold in the paper is not bold in the edit')
     if (!await place.locator('strong').count()) problems.push('nothing marks what is new')
+    // The paper's words are lit only while the edit is pointed at.
+    const lit = () => page.evaluate(() => window.__tldraw_editor__.getCurrentPageShapes().filter(({ id }) => id.startsWith('shape:edits-slot-words-')).length)
+    if (!touch) {
+      await page.mouse.move(5, height - 5)
+      if (!await until(async () => !await lit(), 3000)) problems.push('the paper’s words are lit when nobody is pointing at the edit')
+      await place.hover()
+      if (!await until(lit, 3000)) problems.push('pointing at the edit doesn’t light up its words in the paper')
+      await page.mouse.move(5, height - 5)
+      if (!await until(async () => !await lit(), 3000)) problems.push('its words stay lit after')
+    }
     if (screen !== 'iphone' && /In the paper now/.test(await place.innerText())) problems.push('the paper’s own words are offered beside the paper')
     return problems
   })
-  await step('an edit can be left and brought back, used, and put back, in the paper itself', async () => {
+  await step('an edit can be used, and put back, in the paper itself', async () => {
     const below = await editBelow()
     if (!below) return ['nothing said there was an edit below']
     await press(below)
@@ -429,16 +491,6 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
       await press(button(name))
     }
     await place.waitFor(); await sleep(1500)
-    await reach('Leave it')
-    if (!await until(() => button('Bring back').count())) return ['an edit that was left doesn’t stay open with the way back']
-    if (await below.count()) problems.push('an edit that was left is still counted')
-    await press(page.locator('.edits-col__close').first())
-    if (!await until(() => button('1 left as is').count())) return [...problems, 'an edit that was left isn’t folded away']
-    await reach('1 left as is')
-    await press(page.locator('.edits-col__summary').first())
-    await reach('Bring back')
-    if (!await until(async () => !await button('1 left as is').count())) return [...problems, 'it couldn’t be brought back']
-    if (!await place.count()) await press(page.locator('.edits-col__summary').first())
     // The place stays where it is while the paper is saved and built.
     await page.evaluate(() => {
       window.__tops = new Set()
@@ -446,10 +498,11 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
       const watch = () => {
         const row = document.querySelector('.edits-col__slot--open')?.closest('.edits-col__place')
         if (row) window.__tops.add(Math.round(parseFloat(row.style.top)))
-        const header = row?.querySelector('.edits-col__header')
+        // Of the edit, not of the paper's own words above it where the column covers the paper.
+        const header = row?.querySelector('.edits-col__option:has(.edits-col__spot) .edits-col__header')
         for (const [what, part] of [['name', '.edits-col__label'], ['reason', '.edits-col__why']]) {
           const box = header?.querySelector(part)
-          if (box) { const at = box.offsetLeft - header.offsetLeft; if (!(window.__lefts[what] ??= []).includes(at)) window.__lefts[what].push(at) }
+          if (box) { const at = box.offsetLeft - header.offsetLeft; if (!(window.__lefts[what] ??= []).includes(at)) { window.__lefts[what].push(at); (window.__rows ??= []).push([...header.children].map(item => `${item.className.split(' ')[0].replace('edits-col__', '')} ${item.offsetWidth}`).join(' + ')) } }
         }
         requestAnimationFrame(watch)
       }
@@ -460,7 +513,7 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     if (!await until(async () => await inPaper() && await button('Put back').count(), 60_000)) return [...problems, 'Use this didn’t put the edit in the paper']
     if (await place.locator('button').getByText('Approve', { exact: true }).count()) problems.push('Approve was offered for text nobody had approved')
     const lefts = await page.evaluate(() => window.__lefts)
-    for (const [what, seen] of Object.entries(lefts)) if (Math.max(...seen) - Math.min(...seen) > 1) problems.push(`the ${what} moved sideways while the edit was used: ${seen.join(', ')}`)
+    for (const [what, seen] of Object.entries(lefts)) if (Math.max(...seen) - Math.min(...seen) > 1) problems.push(`the ${what} moved sideways while the edit was used: ${seen.join(', ')} (${await page.evaluate(() => window.__rows.join(' → '))})`)
     await reach('Put back')
     if (!await until(async () => !await inPaper(), 60_000)) problems.push('Put back didn’t take it out again')
     await sleep(3000)
@@ -474,10 +527,12 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     if (problems.length) return problems
     await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: 0, z }) })
     await press(page.locator('.shadow-scrubber-action', { hasText: 'Show diff' }))
+    await showMargin('shape:shadow-col-handle-')
     const below = page.locator('.away-marker--below')
     if (!await until(() => below.count(), 30_000)) return ['nothing said there was a change below']
-    const said = await below.innerText()
-    if (!/^↓ \d+ changes? below$/.test(said)) problems.push(`the marker said “${said}”`)
+    problems.push(...await quiet(below))
+    const said = await below.getAttribute('aria-label')
+    if (!/^\d+ changes? below$/.test(said)) problems.push(`the marker said “${said}”`)
     await press(below)
     const seen = () => page.evaluate(() => {
       const editor = window.__tldraw_editor__, view = editor.getViewportPageBounds()
@@ -544,6 +599,93 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
       return problems
     } finally {
       for (const other of others) await other.context().close()
+      await page.evaluate(() => localStorage.removeItem('tlda-camera-linked'))
+    }
+  })
+  await step('with cameras linked, what one person presses takes the other along', async () => {
+    const theirs = await browser.newContext(contextOptions), other = await theirs.newPage()
+    const link = async (project, place = '') => {
+      await Promise.all([page, other].map(async (where, i) => {
+        await where.goto(`${origin}/?project=${project}&name=reader&cameraLink=1${i ? '' : place}`)
+        await where.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+      }))
+      await sleep(3000)
+    }
+    const middle = where => where.evaluate(() => window.__tldraw_editor__.getViewportPageBounds().center.y)
+    /** The other one led last, so this one was following when it presses. */
+    const takesAlong = async (what, thing, start = 0) => {
+      // From somewhere else: a view that is there already has nothing to say.
+      for (const y of [start + 400, start]) {
+        await other.evaluate(y => { dispatchEvent(new WheelEvent('wheel')); const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: -y, z }) }, y)
+        await sleep(300)
+      }
+      const there = await until(async () => { const [a, b] = [await middle(page), await middle(other)]; return Math.abs(a - b) < 3 && a })
+      if (!there) return [`before ${what}: the other one led and this one didn’t follow`]
+      await sleep(600)
+      await press(typeof thing === 'function' ? await thing() : thing)
+      if (!await until(async () => Math.abs(await middle(page) - there) > 200, 15_000)) return [`${what} went nowhere`]
+      await sleep(2500)
+      const apart = Math.round(await middle(page) - await middle(other))
+      return Math.abs(apart) > 5 ? [`${what} left the other person ${apart} away`] : []
+    }
+    try {
+      const problems = []
+      await link(project)
+      const heading = async () => {
+        // The closed drawer stays in the page, unseen, and its button is there only then.
+        const opener = page.locator('.phone-toc-btn:visible')
+        if (await opener.count()) { await press(opener.first()); await until(async () => !await opener.count(), 3000); await sleep(400) }
+        return page.locator('.toc-item .toc-title:visible', { hasText: 'Soil' }).first()
+      }
+      problems.push(...await takesAlong('a heading in the contents', heading))
+      const back = page.getByRole('button', { name: 'Back', exact: true }).first()
+      // A phone's contents don't always leave something to go back to.
+      if (screen !== 'iphone' || await until(() => back.isEnabled(), 3000)) problems.push(...await takesAlong('Back', back, 1500))
+      problems.push(...await takesAlong('a reference in the paper', async () => {
+        const reference = page.locator('.tl-canvas .svg-page-content a[data-anchor], .tl-canvas .svg-page-content a[data-href]').first()
+        await bringIn(reference)
+        return reference
+      }))
+      await link(project, screen === 'iphone' ? '' : '&fleetLayout=both-margins')
+      problems.push(...await takesAlong('a link in the chat', async () => {
+        const inChat = page.locator('.fleet-chat-log a', { hasText: 'the first draft' }).first()
+        await bringIn(inChat)
+        return inChat
+      }))
+      await link(project, `&history=${hash}`)
+      problems.push(...await beside())
+      await press(page.locator('.shadow-scrubber-action', { hasText: 'Show diff' }))
+      problems.push(...await takesAlong('what says there are changes below', async () => {
+        await showMargin('shape:shadow-col-handle-')
+        const below = page.locator('.away-marker--below')
+        await below.waitFor({ timeout: 30_000 })
+        return below
+      }))
+      if (!touch) problems.push(...await takesAlong('a change on the slider', async () => {
+        const track = await page.locator('.shadow-track').boundingBox()
+        await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2)
+        await page.locator('.history-map__dots').waitFor()
+        const dot = await page.evaluate(() => {
+          const field = document.querySelector('.history-map__dots svg').getBoundingClientRect()
+          const dots = [...document.querySelectorAll('.history-map__dots path')].flatMap(path => (path.getAttribute('d') ?? '').split('M').slice(1).map(dot => dot.split(/[ h]/).map(Number)))
+          const [x, y] = dots.sort((a, b) => b[1] - a[1])[0]
+          return { x: field.x + x, y: field.y + y }
+        })
+        await page.mouse.move(dot.x, dot.y, { steps: 6 })
+        return { page: () => page, click: () => page.mouse.click(dot.x, dot.y) }
+      }))
+      await link(FRAMED)
+      // The press is in the frame, and the app moves the view for it.
+      problems.push(...await takesAlong('what the app does after a press in a page in a frame', async () => ({
+        page: () => page,
+        ...Object.fromEntries(['click', 'tap'].map(way => [way, async () => {
+          await page.frameLocator('iframe').first().locator('p').nth(2)[way]()
+          await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x, y: y - 600, z }) })
+        }])),
+      })))
+      return problems
+    } finally {
+      await theirs.close()
       await page.evaluate(() => localStorage.removeItem('tlda-camera-linked'))
     }
   })

@@ -62,7 +62,6 @@ export function registerOption(slots, text, revision, input, applying = false) {
     for (const option of other.options) option.source = span.widen(found, option.source)
     if (other === slot) continue
     slot.options.push(...other.options)
-    if (other.left_option_ids?.length) slot.left_option_ids = [...new Set([...(slot.left_option_ids || []), ...other.left_option_ids])]
     if (Array.isArray(other.decided_option_ids) && other.decided_option_ids.length) {
       slot.decided_option_ids = [...new Set([...(slot.decided_option_ids || []), ...other.decided_option_ids])]
     }
@@ -103,8 +102,6 @@ export function registerOption(slots, text, revision, input, applying = false) {
     slot.last_action = reverted ? 'reverted' : 'applied'
     slot.applied_option_id = reverted ? null : option.option_id
     slot.decided_option_ids = [...new Set(slot.options.map(o => o.option_id))]
-    // Using one that was left takes it back up.
-    if (slot.left_option_ids) slot.left_option_ids = slot.left_option_ids.filter(id => id !== option.option_id)
   }
   // An explicit slot appends a competing option. A new proposal without a
   // slot still replaces this writer's earlier unranked drafts.
@@ -117,18 +114,6 @@ export function registerOption(slots, text, revision, input, applying = false) {
     }
   }
   return { slot, option }
-}
-
-/**
- * The reader leaves the paper as it is where a proposal would change it, or
- * takes the proposal up again. It keeps its place and its words either way.
- */
-export function leaveOption(slot, option_id, left) {
-  const option = slot.options.find(o => o.option_id === option_id)
-  if (!option) throw problem(404, 'Unknown option ' + option_id + ' on ' + slot.slot_id)
-  if (option.kind !== 'proposal' && option.kind !== 'applied') throw problem(400, 'Only an edit can be left; ' + option_id + ' is ' + option.kind)
-  slot.updated_at = new Date().toISOString()
-  slot.left_option_ids = [...(slot.left_option_ids || []).filter(id => id !== option_id), ...(left ? [option_id] : [])]
 }
 
 export function recordRanking(slot, { voter_id, voter_name, ranking, note = '' }, ids) {
@@ -191,11 +176,10 @@ function slotStatusFields(slot, { text, place, range, span, liveText, liveOption
       activeOptionIds.push(stored.option_id)
     }
   }
-  const left = new Set(slot.left_option_ids)
   let pendingCount = 0
   if (!stale) {
     for (const stored of slot.options) {
-      if (stored.superseded_by || stored.kind !== 'proposal' || left.has(stored.option_id)) continue
+      if (stored.superseded_by || stored.kind !== 'proposal') continue
       const source = span ? span.widen(range, stored.source) : stored.source
       if (source === liveText) continue
       if (decided && decided.has(stored.option_id)) continue
@@ -213,7 +197,6 @@ function slotStatusFields(slot, { text, place, range, span, liveText, liveOption
     live_option_ids: liveOptionIds,
     active_option_ids: activeOptionIds,
     superseded_option_ids: supersededOptionIds,
-    left_option_ids: [...left],
     has_previous: hasPrevious,
     last_action: lastAction,
   }
@@ -300,7 +283,6 @@ export function presentSlot(slot, { text, revision, versions = [], names, includ
     live_option_ids: status.live_option_ids,
     active_option_ids: status.active_option_ids,
     superseded_option_ids: status.superseded_option_ids,
-    left_option_ids: status.left_option_ids,
     has_previous: status.has_previous,
     last_action: status.last_action,
     ...aggregate(options, rankings),

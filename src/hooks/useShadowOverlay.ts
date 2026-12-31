@@ -33,6 +33,7 @@ import { isActiveColumnShape, usePageColumn } from './usePageColumn'
 import { deckAlignmentX, htmlAlignmentOffset } from '../htmlCompare'
 import type { FirstPages, PageColumnOptions } from './usePageColumn'
 import { PAGE_GAP, PDF_HEIGHT, PDF_WIDTH, TARGET_WIDTH } from '../layoutConstants'
+import { getReadabilityProfile } from '../readabilityProfile'
 import { fitBeside, OUTER_MARGIN, unfit } from '../columns/fitBeside'
 import { useSideColumns } from '../columns/useSideColumns'
 import { SIDE_COLUMN_GAP, type ColumnSlot, type ReturnPage } from '../columns/sideColumnsModel'
@@ -301,7 +302,7 @@ export function useShadowOverlay(
     if (!editor || isDeck || besideOpen === wasOpen.current) return
     wasOpen.current = besideOpen
     if (!besideOpen) { unfit(editor); slideBack(editor) }
-    else if (!staying.current) void fitBeside(editor, () => (columnSpan.current.right > 0 ? columnSpan.current : null))
+    else if (!staying.current && getReadabilityProfile().fitBeside) void fitBeside(editor, () => (columnSpan.current.right > 0 ? columnSpan.current : null))
     staying.current = false
   }, [besideOpen, isDeck, editorRef, editorMounted])
 
