@@ -468,6 +468,7 @@ notebook runtime. Use absolute paths.
 ```sh
 node bin/class-check-book.mjs <course-commit> --plan
 node bin/class-check-book.mjs <course-commit>
+node bin/class-check-book.mjs <course-commit> --job <allocation>
 ```
 
 The plan lists what the committed schedule selects. The second command
@@ -475,7 +476,16 @@ renders that selection through `qtm-run` and checks for each fresh page,
 reading view and handout before staging any files against the issued
 site's local HEAD. The existing publication checks run on the assembled
 tree. Only a passing run leaves a private student directory beside the
-configuration file. Neither command contacts a publication remote.
+configuration file. None of these commands contacts a publication remote.
+
+Use `--job` for an existing Slurm allocation with two CPUs and 12 GiB
+available for the book. An interrupted build can continue on another
+allocation by repeating the command with the new job number. The compute
+node saves a page under the printed private `~/qtm-runs/` directory only
+after its companion files, reader and handout, where applicable, are
+complete. Changing the course revision, schedule, plan, renderer or
+configured runtime paths starts a fresh set. All publication checks still
+run on the whole assembled site.
 
 Use `class-publish <remote> --refresh <project> --stage-only` to review a
 served item without committing or pushing. The publisher checks the entire

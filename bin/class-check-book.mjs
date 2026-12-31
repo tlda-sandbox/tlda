@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Private rehearsal only. No live bindings, remote, credentials, commit or push.
-// node bin/class-check-book.mjs <course-commit> [--plan]
+// node bin/class-check-book.mjs <course-commit> [--plan | --job <allocation>]
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync,
   renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -70,18 +71,43 @@ const job = [
   'export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 RCPP_PARALLEL_NUM_THREADS=1',
   'export QUARTO_DISABLE_CHECK_FOR_UPDATES=true PYTHONDONTWRITEBYTECODE=1',
   'tar -xzf -', 'node --version >&2', 'quarto --version >&2',
-  '(cd course && python3 -B ../class-render-book.py "$4") >&2',
+  'resume=()',
+  'if [[ -n "$5" ]]; then',
+  '  folder="$HOME/qtm-runs/course-book-$5"',
+  '  mkdir -p "$folder"',
+  '  exec 9>"$folder/lock"',
+  '  flock -n 9 || { echo "Cannot lock $folder for Slurm $SLURM_JOB_ID" >&2; exit 1; }',
+  '  echo "Saving complete pages in $folder" >&2',
+  '  resume=("$folder")',
+  'fi',
+  '(cd course && python3 -B ../class-render-book.py "$4" "${resume[@]}") >&2',
   'tar -czf - -C result .',
 ].join('\n')
 
-function render(work, commit, settings) {
+export function renderArgs(work, commit, settings, allocation) {
+  const { nodeDir, rRoot, appDir } = settings
+  const name = 'course-book-' + commit.slice(0, 9)
+  const options = allocation
+    ? ['--direct', '--', 'srun', '--jobid=' + allocation, '--overlap', '--ntasks=1', '--cpus-per-task=2', '--mem=12G']
+    : ['--cpus', '2', '--mem', '12G', '--time', '03:00:00']
+  // A replacement allocation must see precisely the same inputs. The course
+  // snapshot is pinned by Git, except for the generated schedule.
+  const key = allocation ? createHash('sha256')
+    .update(JSON.stringify([commit, nodeDir, rRoot, appDir]))
+    .update(readFileSync(fileURLToPath(import.meta.url)))
+    .update(readFileSync(join(bin, 'class-render-book.py')))
+    .update(readFileSync(join(work, 'plan.json')))
+    .update(readFileSync(join(work, 'course/index.qmd')))
+    .digest('hex') : ''
+  return [...options, '--job-name', name, '--', 'bash', '-c', job, 'course-book', commit, nodeDir, rRoot, appDir, key]
+}
+
+function render(work, commit, settings, allocation) {
   const input = join(work, 'input.tar.gz'), output = join(work, 'output.tar.gz')
   run('tar', '-czf', input, '-C', work, 'course', 'plan.json', '-C', bin, 'class-render-book.py')
   const stdin = openSync(input, 'r'), stdout = openSync(output, 'wx')
   try {
-    execFileSync('qtm-run', ['--cpus', '2', '--mem', '12G', '--time', '03:00:00',
-      '--job-name', 'course-book-' + commit.slice(0, 9), '--', 'bash', '-c', job, 'course-book', commit,
-      settings.nodeDir, settings.rRoot, settings.appDir], { stdio: [stdin, stdout, 'inherit'] })
+    execFileSync('qtm-run', renderArgs(work, commit, settings, allocation), { stdio: [stdin, stdout, 'inherit'] })
   } finally {
     closeSync(stdin)
     closeSync(stdout)
@@ -153,8 +179,10 @@ async function assemble(stage, course, result, plan) {
 }
 
 async function main(args) {
-  if (!/^[a-f0-9]{7,40}$/.test(args[0] || '') || args.length > 2 || (args.length === 2 && args[1] !== '--plan')) {
-    throw new Error('Usage: node bin/class-check-book.mjs <course-commit> [--plan]')
+  const allocation = args[1] === '--job' && args.length === 3 && /^[1-9]\d*$/.test(args[2]) ? args[2] : null
+  if (!/^[a-f0-9]{7,40}$/.test(args[0] || '')
+      || !(args.length === 1 || (args.length === 2 && args[1] === '--plan') || allocation)) {
+    throw new Error('Usage: node bin/class-check-book.mjs <course-commit> [--plan | --job <allocation>]')
   }
   process.umask(0o077)
   process.env.COPYFILE_DISABLE = '1'
@@ -188,7 +216,7 @@ async function main(args) {
       return
     }
     writeFileSync(join(work, 'plan.json'), JSON.stringify(plan))
-    const result = render(work, commit, settings)
+    const result = render(work, commit, settings, allocation)
     checkFreshOutputs(result, plan)
     prepareSite(stage, site, base)
     process.env.TLDA_POSITRON_UPLOAD_JS = join(bin, '../extensions/tlda-classroom-positron/src/classroom-upload.js')

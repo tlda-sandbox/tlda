@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 
 
 def run(*args):
@@ -34,7 +35,30 @@ def render(source, output, *args, wrapper=None):
     return output.read_text()
 
 
-def render_book(plan, result, app):
+def save_page(archive, book, page, reader, download):
+    # Commit a whole page at once, including the files that a later Quarto
+    # run might never generate again. A killed write leaves only .partial.
+    temporary = archive.with_suffix('.partial')
+    with tarfile.open(temporary, 'w:gz', compresslevel=1) as out:
+        def add(src, dest):
+            out.add(src, arcname=str(dest))
+
+        for prefix in [Path('.'), Path('readers')] if reader else [Path('.')]:
+            html = prefix / page
+            add(book / html, html)
+            files = html.with_name(html.stem + '_files')
+            if (book / files).is_dir():
+                add(book / files, files)
+        if download:
+            add(book / download, download)
+        for source, dest in [('_book', Path('.')), ('_reader', Path('readers'))]:
+            libs = Path(source) / 'site_libs'
+            if libs.is_dir():
+                add(libs, dest / 'site_libs')
+    temporary.replace(archive)
+
+
+def render_book(plan, result, app, resume=None):
     wrapper = app / 'bin/class-publish-render-book.mjs'
     for path in [wrapper, app / 'dist/classroom-notebook.js', app / 'dist/assets/pdfjs/pdf.worker.min.mjs']:
         if not path.is_file():
@@ -47,8 +71,14 @@ def render_book(plan, result, app):
                 if r['source'].endswith('.solutions.qmd')}
     run('sh', 'bin/setup-fresh-copy.sh')
     run('python3', 'bin/render-landing-page.py', 'index.qmd', result)
-    for row in plan['outputs']:
+    for index, row in enumerate(plan['outputs']):
         page, source = Path(row['file']), Path(row['source'])
+        archive = resume / f'{index}.tar.gz' if resume else None
+        if archive and archive.is_file():
+            with tarfile.open(archive, 'r:gz') as previous:
+                previous.extractall(book, filter='data')
+            print(f"Resumed {page}", file=sys.stderr, flush=True)
+            continue
         print(f"Rendering {page} from {source}", file=sys.stderr, flush=True)
         deck = page.parts[0] == 'decks'
         solutions = page.name.endswith('-solutions.html')
@@ -115,8 +145,11 @@ def render_book(plan, result, app):
             place(reader, book / 'readers' / page)
             if (Path('_reader') / files).is_dir():
                 place(Path('_reader') / files, book / 'readers' / files)
+        if archive:
+            save_page(archive, book, page, row['reader'], download if assignment else None)
+            print(f"Saved {page}", file=sys.stderr, flush=True)
     for folder, target in [(Path('_book'), book), (Path('_reader'), book / 'readers')]:
-        if folder.is_dir():
+        if folder.is_dir() or target.is_dir():
             if (folder / 'site_libs').is_dir():
                 place(folder / 'site_libs', target / 'site_libs')
             place(Path('katex-assets'), target / 'katex-assets')
@@ -130,4 +163,5 @@ def render_book(plan, result, app):
 if __name__ == '__main__':
     if not os.environ.get('SLURM_JOB_ID'):
         sys.exit('This render requires a Slurm allocation')
-    render_book(json.loads(Path('../plan.json').read_text()), Path('../result'), Path(sys.argv[1]))
+    render_book(json.loads(Path('../plan.json').read_text()), Path('../result'), Path(sys.argv[1]),
+                Path(sys.argv[2]) if len(sys.argv) > 2 else None)
