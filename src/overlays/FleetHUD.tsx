@@ -1786,6 +1786,8 @@ export function FleetHUD({
       if (!inHud) return // main-canvas undo keeps its normal path
       const targetEl = t instanceof Element ? t : document.activeElement instanceof Element ? document.activeElement : null
       if (targetEl?.closest('.fleet-source-editor, .fleet-deck-library')) return
+      // In a box being typed in, undo takes back the typing, not the panels.
+      if (targetEl?.closest('textarea, input, [contenteditable="true"]')) return
       e.preventDefault()
       e.stopImmediatePropagation()
       const redo = k === 'y' || (k === 'z' && e.shiftKey)
