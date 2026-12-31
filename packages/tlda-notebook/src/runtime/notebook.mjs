@@ -6,6 +6,7 @@ import {
   canMergeCells, cellSource, createNotebookDocument, mergedCellSource, newChunk, splitCellSource,
 } from '../core/notebook-document.mjs'
 import { isWebrDocument, stripClassroomAnswerPlaceholders } from '../core/qmd-chunks.mjs'
+import { texRanges } from '../core/tex.mjs'
 import { classroomImageAttributes } from '../core/image-width.mjs'
 import { createCell, engineName, scrollWindow } from './cell.mjs'
 import { element, icon, iconButton } from './icons.mjs'
@@ -843,12 +844,13 @@ export async function mountNotebook({
     while (node && node !== body && !pieceOf.has(node)) node = node.parentElement
     const piece = node && node !== body ? pieceOf.get(node) : null
     if (piece && pieces.get(piece.block) === piece && !piece.locked) {
-      if (piece.cell && !target.closest('.nb-code')) { close(); last = piece; return }
+      if (piece.cell && !target.closest('.nb-code')) { close(); touch(piece); return }
       open(piece, caretFrom(event, piece), piece.cell ? piece.cell.code : piece.element)
       return
     }
     const wasOpen = Boolean(active)
     close()
+    body.querySelector('.nb-current')?.classList.remove('nb-current')
     if (!wasOpen && body.contains(target)) writeInGap(event)
   })
   document.addEventListener('keydown', event => {
@@ -857,6 +859,13 @@ export async function mountNotebook({
     if (event.target.classList?.contains('nb-empty') && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openEmpty(event.target); return }
     if (mod && event.key.toLowerCase() === 'z' && (event.shiftKey ? redo() : undo())) event.preventDefault()
   })
+
+  /** On a touch screen, tapping a figure is how its chunk's controls appear. */
+  function touch(piece) {
+    body.querySelector('.nb-current')?.classList.remove('nb-current')
+    piece.element.classList.add('nb-current')
+    last = piece
+  }
 
   function openEmpty(node) {
     const found = [...containers].find(([, entry]) => entry.empty === node)
@@ -907,7 +916,7 @@ export async function mountNotebook({
 
   function sourceCaret(piece, node, offset) {
     const { raw } = piece.block
-    const tex = editorModule ? editorModule.texRanges(raw) : []
+    const tex = texRanges(raw)
     const own = node.nodeType === 1 ? node : node.parentElement
     const inMath = own.closest('.math, .katex')
     if (inMath) {

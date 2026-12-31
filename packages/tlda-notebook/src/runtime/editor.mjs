@@ -12,6 +12,7 @@ import { julia } from '@codemirror/legacy-modes/mode/julia'
 import { python } from '@codemirror/legacy-modes/mode/python'
 import { getCM, vim, Vim } from '@replit/codemirror-vim'
 import { highlightRanges } from '../core/highlight.mjs'
+import { texRanges } from '../core/tex.mjs'
 
 const vimSlots = new Map()
 let vimOn = false
@@ -41,11 +42,6 @@ const texMarks = ViewPlugin.fromClass(class {
     return Decoration.set(texRanges(view.state.doc.toString()).map(({ from, to }) => Decoration.mark({ class: 'nb-src-tex' }).range(from, to)))
   }
 }, { decorations: plugin => plugin.decorations })
-
-export function texRanges(text) {
-  return [...text.matchAll(/\$\$([\s\S]+?)\$\$|(?<![\\$])\$(?!\s)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g)]
-    .map(match => ({ from: match.index, to: match.index + match[0].length, tex: match[1] ?? match[2], display: match[1] !== undefined }))
-}
 
 /** While the caret is inside TeX, show it typeset just below. */
 const texPreview = drawTex => StateField.define({
@@ -133,8 +129,11 @@ function mount(parent, text, { caret, extensions, onChange, onLeave, onExit, onU
     if (!empty || !onExit) return false
     const line = view.state.doc.lineAt(head)
     if (line.number !== (direction < 0 ? 1 : view.state.doc.lines)) return false
-    const moved = view.moveVertically(view.state.selection.main, direction > 0)
-    if (moved.head !== head && Math.abs((view.coordsAtPos(moved.head)?.top ?? 0) - (view.coordsAtPos(head)?.top ?? 0)) > 3) return false
+    // A wrapped line has rows of its own; leave only from the outermost one.
+    const from = view.state.selection.main
+    const moved = view.moveVertically(from, direction > 0)
+    const row = range => view.coordsAtPos(range.head, range.assoc || 1)?.top ?? 0
+    if (moved.head !== head && Math.abs(row(moved) - row(from)) > 3) return false
     return onExit(direction)
   }
   const view = new EditorView({

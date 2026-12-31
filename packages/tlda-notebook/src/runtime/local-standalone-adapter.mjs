@@ -415,7 +415,7 @@ export function createLocalStandaloneAdapter({
           updateStatus('Local standalone draft (saved in this browser)')
         }
       } else {
-        updateStatus('Published notebook (edits save locally in this browser)')
+        updateStatus('Your edits save in this browser')
       }
 
       return {

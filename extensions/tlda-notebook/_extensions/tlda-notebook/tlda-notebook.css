@@ -43,6 +43,8 @@ body {
   font-size: 17px;
   line-height: 1.55;
 }
+body { overflow-x: clip; }
+main.content .katex-display { max-width: 100%; overflow: auto hidden; padding-block: 2px; }
 main.content a:not(.nb-button) { color: var(--accent); }
 main.content h1, main.content h2, main.content h3, main.content h4 { color: var(--text-bright); font-weight: 650; opacity: 1; border: 0; }
 main.content h1.title { font-weight: 700; }
