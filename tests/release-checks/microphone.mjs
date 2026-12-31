@@ -119,6 +119,8 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
       // would bring up what any typing does (the scissors), so it starts with one.
       for (const [when, draft] of [conversational ? ['the first press, with nothing written', ''] : ['the first press, with a word written', 'So'], ['the second press, with three lines written', 'The north bed is dry.\nThe south bed is not.\nOn']]) {
         await field.fill(draft); await sleep(1500)
+        const micLooks = () => mic.evaluate(item => { const style = getComputedStyle(item); return `${style.color} on ${style.backgroundColor}` })
+        const before = await micLooks()
         await page.evaluate(watchChat, { panel, mic: MIC, paint: conversational })
         await press(mic)
         await sleep(700)
@@ -130,6 +132,8 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         await press(page.locator(`${panel} :is(${MIC}, .conv-dict-finish-btn):visible`).last())
         if (!await until(async () => (await field.inputValue()).includes(VOCABULARY[7]), 6000)) problems.push(`${when}: after stopping, the box holds “${await field.inputValue()}”, without the words said`)
         await sleep(800)
+        // A finger leaves nothing behind it; a mouse is still over the button.
+        if (touch && await micLooks() !== before) problems.push(`${when}: after stopping, the microphone was ${await micLooks()}, not ${before} as at first`)
       }
       outcome.places.push({ where: 'outside the microphone', problems, ok: !problems.length })
       // The words are held back until you stop, so every way of stopping has to bring them.

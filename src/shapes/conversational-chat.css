@@ -123,10 +123,17 @@
   cursor: pointer;
 }
 
-.conv-circle-btn:hover,
 .conv-circle-btn.is-open {
   background: var(--conv-surface);
   border-color: var(--conv-border);
+}
+
+/* Hover is a mouse's: a phone leaves the last thing tapped hovered. */
+@media (hover: hover) {
+  .conv-circle-btn:hover {
+    background: var(--conv-surface);
+    border-color: var(--conv-border);
+  }
 }
 
 /* At most ONE small static dot for unread messages addressed to the user
@@ -203,8 +210,10 @@
   font-weight: 500;
 }
 
-.conv-popover-item:hover:not(:disabled) {
-  background: var(--conv-surface-2);
+@media (hover: hover) {
+  .conv-popover-item:hover:not(:disabled) {
+    background: var(--conv-surface-2);
+  }
 }
 
 .conv-popover-item.is-active {
@@ -232,7 +241,6 @@
   flex-shrink: 0;
 }
 
-.conv-popover-hint,
 .conv-popover-empty {
   font-size: 12.5px;
   color: var(--conv-text-faint);
@@ -454,10 +462,16 @@ body.conv-chat-active #voice-hud {
   cursor: pointer;
 }
 
-.conv-details-disclosure:hover,
 .conv-details-disclosure:focus-visible {
   color: var(--conv-text);
   outline: none;
+}
+
+@media (hover: hover) {
+  .conv-details-disclosure:hover {
+    color: var(--conv-text);
+    outline: none;
+  }
 }
 
 .conv-details-chevron {
@@ -488,8 +502,10 @@ body.conv-chat-active #voice-hud {
   cursor: pointer;
 }
 
-.conv-stop-link:hover {
-  color: var(--conv-danger);
+@media (hover: hover) {
+  .conv-stop-link:hover {
+    color: var(--conv-danger);
+  }
 }
 
 .conv-details-drawer {
@@ -530,15 +546,6 @@ body.conv-chat-active #voice-hud {
 .conv-detail-time {
   font-size: 11px;
   color: var(--conv-text-faint);
-}
-
-.conv-text-btn {
-  border: 0;
-  background: transparent;
-  color: var(--conv-text-muted);
-  font-size: 13px;
-  padding: 4px 6px;
-  cursor: pointer;
 }
 
 /* --- 5. BOTTOM COMPOSER CAPSULE (generous rounded capsule + familiar TLDA slots) --- */
@@ -689,9 +696,11 @@ body.conv-chat-active #voice-hud {
   transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 
-.conv-slot-btn:hover:not(:disabled) {
-  background: var(--conv-surface-2);
-  color: var(--conv-text);
+@media (hover: hover) {
+  .conv-slot-btn:hover:not(:disabled) {
+    background: var(--conv-surface-2);
+    color: var(--conv-text);
+  }
 }
 
 .conv-send-btn {
@@ -699,10 +708,12 @@ body.conv-chat-active #voice-hud {
   color: var(--conv-send-fg);
 }
 
-.conv-send-btn:hover:not(.is-empty, :disabled) {
-  background: var(--conv-send-bg);
-  color: var(--conv-send-fg);
-  opacity: 0.88;
+@media (hover: hover) {
+  .conv-send-btn:hover:not(.is-empty, :disabled) {
+    background: var(--conv-send-bg);
+    color: var(--conv-send-fg);
+    opacity: 0.88;
+  }
 }
 
 .conv-send-btn.is-empty,
@@ -731,9 +742,14 @@ body.conv-chat-active #voice-hud {
   pointer-events: none;
 }
 
-.conv-mic-btn.is-listening,
-.conv-mic-btn.is-listening:hover:not(:disabled) {
+.conv-mic-btn.is-listening {
   color: var(--conv-accent);
+}
+
+@media (hover: hover) {
+  .conv-mic-btn.is-listening:hover:not(:disabled) {
+    color: var(--conv-accent);
+  }
 }
 
 .conv-mic-btn.is-listening::before {
@@ -753,159 +769,6 @@ body.conv-chat-active #voice-hud {
   line-height: 12px;
   color: var(--conv-text-faint);
   pointer-events: none;
-}
-
-/* --- 6. MOVE TO PROJECT SHEET & DIRECT CONFIRMATION CARD --- */
-
-.conv-direct-move-card,
-.conv-move-sheet {
-  width: min(700px, calc(100% - 40px));
-  margin: 0 auto 10px;
-  padding: 14px 16px;
-  box-sizing: border-box;
-  background: var(--conv-surface);
-  border: 1px solid var(--conv-border);
-  border-radius: 18px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.conv-move-sheet-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.conv-direct-move-title,
-.conv-move-sheet-title,
-.conv-move-result-title {
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--conv-text);
-}
-
-.conv-move-sheet-sub {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--conv-text-faint);
-}
-
-.conv-direct-move-desc,
-.conv-move-note {
-  font-size: 13.5px;
-  line-height: 1.48;
-  color: var(--conv-text-muted);
-}
-
-.conv-move-search {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--conv-border);
-  border-radius: 10px;
-  padding: 8px 12px;
-  font-size: 14px;
-  background: var(--conv-bg);
-  color: var(--conv-text);
-}
-
-.conv-move-project-list {
-  max-height: 168px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.conv-move-project-row {
-  width: 100%;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  border: 0;
-  background: transparent;
-  color: var(--conv-text);
-  padding: 8px 10px;
-  border-radius: 10px;
-  cursor: pointer;
-  text-align: left;
-  font-size: 14px;
-}
-
-.conv-move-project-row:hover {
-  background: var(--conv-surface-2);
-}
-
-.conv-move-project-key {
-  font-size: 11.5px;
-  color: var(--conv-text-faint);
-}
-
-.conv-move-sim-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  color: var(--conv-text-faint);
-  cursor: pointer;
-}
-
-.conv-move-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.conv-move-step {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--conv-text-faint);
-}
-
-.conv-move-step.is-active {
-  color: var(--conv-text);
-  font-weight: 500;
-}
-
-.conv-move-step.is-done {
-  color: var(--conv-accent);
-}
-
-.conv-direct-move-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 2px;
-}
-
-.conv-btn-primary,
-.conv-btn-secondary {
-  border-radius: 999px;
-  padding: 7px 14px;
-  font-size: 13.5px;
-  font-weight: 500;
-  cursor: pointer;
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-}
-
-.conv-btn-secondary {
-  border: 1px solid var(--conv-border);
-  background: var(--conv-surface-2);
-  color: var(--conv-text);
-}
-
-.conv-btn-primary {
-  border: 0;
-  background: var(--conv-send-bg);
-  color: var(--conv-send-fg);
 }
 
 @media (max-width: 520px) {

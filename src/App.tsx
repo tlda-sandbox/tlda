@@ -84,7 +84,6 @@ import {
   subscribeChatPresentation,
   subscribeConversationalTrial,
   type ChatPresentation,
-  type ProjectMoveChoice,
 } from './fleet/conversationalMode'
 import { getChatLook, getReadabilityProfile } from './readabilityProfile'
 import { fleetChatTargetForMode, type FleetChatDefaultMode } from './shapes/fleet-agent-filter-choices'
@@ -2301,11 +2300,6 @@ function DocumentPicker({
     )
   }
 
-  const moveProjectChoices: ProjectMoveChoice[] = documentEntries
-    .filter(([key]) => !associationOnlyKeys.has(key))
-    .map(([key, config]) => ({ key, title: pickerTitle(key, config.name || key) }))
-    .sort((a, b) => a.title.localeCompare(b.title))
-
   const scrollBackToChat = () => {
     pickerRootRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -2473,7 +2467,7 @@ function DocumentPicker({
         showEmergencyDump={false}
         first={<>
           {found(query, 'voice video call camera') && <div className="toc-bottom-controls"><JoinVoiceVideoToggle /></div>}
-          {found(query, 'index chat view working conversational move to project') && <>
+          {found(query, 'index chat view working conversational') && <>
           <div className="prefs-choice-row">
             <span>Index chat</span>
             <div className="prefs-segment-row" role="group" aria-label="Chat view">
@@ -2491,16 +2485,6 @@ function DocumentPicker({
               })}
             </div>
           </div>
-          {conversationalActive && <button
-            type="button"
-            className="prefs-inline-btn"
-            onClick={() => {
-              window.dispatchEvent(new CustomEvent('toc-toggle', { detail: { open: false } }))
-              window.dispatchEvent(new CustomEvent('tlda:conv-open-move'))
-            }}
-          >
-            Move to project…
-          </button>}
           </>}
         </>}
       />} />
@@ -2519,7 +2503,6 @@ function DocumentPicker({
         trafficMode={conversationalActive || (messageLinkActive && !selectedAgentFilter) ? 'normal' : defaultIndexTrafficMode}
         homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}
         fillsScreen={chatFillsScreen}
-        projects={moveProjectChoices}
         onExitTrial={exitConversationalTrial}
         onSelectConversationalAgent={handleSelectConversationalAgent}
         // A filter the panel hands back that is the one we just handed IT is our

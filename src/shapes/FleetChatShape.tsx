@@ -58,35 +58,25 @@ import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecord
 import './conversational-chat.css'
 import {
   applyDeferredDictationEdit,
-  buildMovedProjectUrl,
-  detectDirectMoveRequest,
   formatReadableAgentTitle,
   FRESH_MINT_GRACE_MS,
-  getSimulatedAgentMove,
   isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
   insertDictation,
   mintConversationalChatAgent,
   partitionConversationalEvents,
-  recordSimulatedAgentMove,
   resolveChatPresentation,
   setChatPresentationOverride,
   shouldSuppressTransientMintImpossibleFilter,
-  SIMULATED_MOVE_STEPS,
   subscribeChatPresentation,
   subscribeConversationalTrial,
   type ChatPresentation,
   type ChatSurface,
-  type MoveLifecycleState,
   type PendingFreshMint,
-  type ProjectMoveChoice,
-  type SimulatedMovedAgentRecord,
 } from '../fleet/conversationalMode'
 import {
   ConversationalActivityBar,
-  ConversationalDirectMoveCard,
   ConversationalHeader,
-  ConversationalMoveSheet,
   type ConversationalAgentChoice,
   type ConversationalDetailItem,
 } from './ConversationalChatChrome'
@@ -3448,7 +3438,6 @@ type FleetChatMountedProps = {
   maximize?: PanelMaximizeControl
   senderDragCanvas?: FleetChatDragCanvas
   links?: Partial<ChatLinkActions>
-  projects?: readonly ProjectMoveChoice[]
   browseSidebarOpen?: boolean
   onToggleBrowseSidebar?: () => void
   onJumpToProjects?: () => void
@@ -3464,7 +3453,6 @@ function FleetChatInner({
   maximize,
   senderDragCanvas,
   links,
-  projects: providedProjects,
   onSelectConversationalAgent,
   showUnreadRail,
 }: FleetChatMountedProps & { showUnreadRail: boolean }) {
@@ -3623,38 +3611,6 @@ function FleetChatInner({
   const [convNewChatError, setConvNewChatError] = useState<string | null>(null)
   const [convPendingMint, setConvPendingMint] = useState<PendingFreshMint | null>(null)
   const [convComposerMultiline, setConvComposerMultiline] = useState(false)
-  const [convMoveOpen, setConvMoveOpen] = useState(false)
-  const [convMoveSimFailure, setConvMoveSimFailure] = useState(false)
-  const [convMoveState, setConvMoveState] = useState<MoveLifecycleState>({ status: 'idle' })
-  const [convPendingDirectMove, setConvPendingDirectMove] = useState<ProjectMoveChoice | null>(null)
-  const [convFetchedProjects, setConvFetchedProjects] = useState<ProjectMoveChoice[]>([])
-  const convMoveTimerRef = useRef<number | null>(null)
-  const availableMoveProjects = useMemo<readonly ProjectMoveChoice[]>(
-    () => (providedProjects && providedProjects.length > 0 ? providedProjects : convFetchedProjects),
-    [providedProjects, convFetchedProjects],
-  )
-  useEffect(() => {
-    if (!trialEnabled || (providedProjects && providedProjects.length > 0) || convFetchedProjects.length > 0) return
-    let cancelled = false
-    fetch('/api/projects')
-      .then(res => (res.ok ? res.json() : null))
-      .then(data => {
-        if (cancelled || !data) return
-        const entries = Array.isArray(data)
-          ? data.map((p: any) => ({ key: String(p.name || p.key || ''), title: String(p.title || p.name || p.key || '') }))
-          : Object.entries(data).map(([k, v]: [string, any]) => ({ key: k, title: String(v?.title || v?.name || k) }))
-        setConvFetchedProjects(entries.filter(p => p.key))
-      })
-      .catch(() => { /* project list fetch for canvas move dialog is best-effort */ })
-    return () => { cancelled = true }
-  }, [trialEnabled, providedProjects, convFetchedProjects.length])
-  useEffect(() => () => {
-    if (convMoveTimerRef.current !== null) window.clearTimeout(convMoveTimerRef.current)
-  }, [])
-  const [convMovedRecord, setConvMovedRecord] = useState<SimulatedMovedAgentRecord | null>(() => getSimulatedAgentMove(primaryAgentId))
-  useEffect(() => {
-    setConvMovedRecord(getSimulatedAgentMove(primaryAgentId))
-  }, [primaryAgentId, convStoreTick])
   const { statusTargetIds, hibernatingAgents } = useFleetStatusTargets(dnfFilter, frameId)
   // The chat owns its subscription-fed event buffer.
   const chatEventBufferKey = dnfFilter ? `chat:${shape.id}` : null
@@ -6855,15 +6811,6 @@ function FleetChatInner({
   // handler) so there's no memoization-induced staleness. Every submit trigger
   // uses this one path.
   const composerSend = (text: string, targets: string[]) => {
-    // In Conversational TLDA trial, detect direct move requests to the agent
-    // (e.g. "move yourself to <project>") and present the unified human-confirmed
-    // move card right beside the conversation without self-escalating permissions.
-    if (isConversational) {
-      const detectedMove = detectDirectMoveRequest(text, availableMoveProjects)
-      if (detectedMove) {
-        setConvPendingDirectMove(detectedMove)
-      }
-    }
     // The send gate lives below, after dispatch: the live path stays exactly as
     // it was, and only labels with no live match take the async branch.
     const dispatch = () => {
@@ -7356,20 +7303,13 @@ function FleetChatInner({
     }
   }, [])
 
-  // --- Conversational actions: New Chat, Switch Presentation, Unified Move ---
+  // --- Conversational actions: New Chat, Switch Presentation ---
   const primaryAgentLabel = (
     primaryAgent?.friendly_name
     || primaryAgent?.name
     || composerAgentLabel
-    || convMovedRecord?.agentName
     || (primaryTargetRaw ? formatReadableAgentTitle(primaryTargetRaw, primaryAgentId) : '')
   ).trim()
-  const hostedSeatReason = useMemo(() => {
-    if (!primaryAgent) return null
-    if (!isHostedNonDaemonSeat(primaryAgent)) return null
-    return `${primaryAgentLabel || primaryAgent.id} is a hosted seat without a local daemon workspace — start a New Chat to work inside a project.`
-  }, [primaryAgent, primaryAgentLabel])
-
   // Unread senders for David in OTHER threads (excludes currently open thread
   // and routine agent activity — drives at most one static dot on top-left icon).
   const otherUnreadSenderIds = useMemo(() => {
@@ -7401,16 +7341,6 @@ function FleetChatInner({
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [convAddMenuOpen])
-
-  useEffect(() => {
-    if (!trialEnabled || surface !== 'index') return
-    const onOpenMove = () => {
-      setConvMoveState({ status: 'idle' })
-      setConvMoveOpen(true)
-    }
-    window.addEventListener('tlda:conv-open-move', onOpenMove)
-    return () => window.removeEventListener('tlda:conv-open-move', onOpenMove)
-  }, [trialEnabled, surface])
 
   const conversationalAgentOptions = useMemo<ConversationalAgentChoice[]>(() => {
     const out: ConversationalAgentChoice[] = []
@@ -7479,9 +7409,6 @@ function FleetChatInner({
   const selectConversationalAgent = useCallback((agentChoice: ConversationalAgentChoice) => {
     setConvNewChatError(null)
     setConvPendingMint(null)
-    setConvPendingDirectMove(null)
-    setConvMoveState({ status: 'idle' })
-    setConvMoveOpen(false)
     pendingFilterVoiceClaimRef.current = true
     editor.updateShape({
       id: shape.id,
@@ -7523,77 +7450,6 @@ function FleetChatInner({
       setConvCreatingChat(false)
     }
   }, [agents, convCreatingChat, editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type, surface])
-
-  const executeSimulatedMove = useCallback((target: ProjectMoveChoice, shouldFailThisAttempt: boolean, attempt = 1) => {
-    if (convMoveTimerRef.current !== null) {
-      window.clearTimeout(convMoveTimerRef.current)
-      convMoveTimerRef.current = null
-    }
-    const activeId = primaryAgentId || primaryAgentLabel || 'agent'
-    const activeName = primaryAgentLabel || activeId
-    const draftSnapshot = (inputRef.current as HTMLTextAreaElement | null)?.value ?? ''
-    setConvPendingDirectMove(null)
-    setConvMoveOpen(true)
-
-    const advance = (stepIndex: number) => {
-      if (shouldFailThisAttempt && stepIndex === 2) {
-        setConvMoveState({
-          status: 'failed',
-          failedStepIndex: stepIndex,
-          error: 'Simulated wake interruption before destination verification.',
-          targetProject: target.key,
-          targetTitle: target.title,
-          agentId: activeId,
-          agentName: activeName,
-          presentation,
-          draftSnapshot,
-          attempt,
-          simulated: true,
-        })
-        return
-      }
-      if (stepIndex >= SIMULATED_MOVE_STEPS.length) {
-        const record: SimulatedMovedAgentRecord = {
-          agentId: activeId,
-          agentName: activeName,
-          targetProject: target.key,
-          targetTitle: target.title,
-          presentation,
-          movedAt: new Date().toISOString(),
-          simulated: true,
-        }
-        recordSimulatedAgentMove(record)
-        setConvMovedRecord(record)
-        setConvMoveState({
-          status: 'done',
-          targetProject: target.key,
-          targetTitle: target.title,
-          agentId: activeId,
-          agentName: activeName,
-          presentation,
-          draftSnapshot,
-          attempt,
-          simulated: true,
-          openUrl: buildMovedProjectUrl(target.key, activeId, presentation),
-        })
-        return
-      }
-      setConvMoveState({
-        status: 'running',
-        stepIndex,
-        targetProject: target.key,
-        targetTitle: target.title,
-        agentId: activeId,
-        agentName: activeName,
-        presentation,
-        draftSnapshot,
-        attempt,
-        simulated: true,
-      })
-      convMoveTimerRef.current = window.setTimeout(() => advance(stepIndex + 1), 160)
-    }
-    advance(0)
-  }, [presentation, primaryAgentId, primaryAgentLabel])
 
   const convBusyStatus = useMemo<{ isBusy: boolean; label: string | null }>(() => {
     const relevantIds = activeConversationalParticipantIds.size > 0 ? activeConversationalParticipantIds : null
@@ -9002,47 +8858,6 @@ function FleetChatInner({
             </>
         </div>
 
-        {isConversational && convPendingDirectMove && (
-          <ConversationalDirectMoveCard
-            agentName={primaryAgentLabel || 'this agent'}
-            target={convPendingDirectMove}
-            hostedReason={hostedSeatReason}
-            onConfirm={() => executeSimulatedMove(convPendingDirectMove, convMoveSimFailure, 1)}
-            onDismiss={() => setConvPendingDirectMove(null)}
-          />
-        )}
-
-        {isConversational && (
-          <ConversationalMoveSheet
-            open={convMoveOpen}
-            agentName={primaryAgentLabel || 'agent'}
-            agentId={primaryAgentId}
-            presentation={presentation}
-            projects={availableMoveProjects}
-            hostedReason={hostedSeatReason}
-            hasDraft={composerHasText}
-            lifecycle={convMoveState}
-            simulateFailure={convMoveSimFailure}
-            onToggleSimulateFailure={setConvMoveSimFailure}
-            onStartMove={(target) => executeSimulatedMove(target, convMoveSimFailure, 1)}
-            onRetryMove={() => {
-              if (convMoveState.status === 'failed') {
-                setConvMoveSimFailure(false)
-                executeSimulatedMove(
-                  { key: convMoveState.targetProject, title: convMoveState.targetTitle },
-                  false,
-                  convMoveState.attempt + 1,
-                )
-              }
-            }}
-            onClose={() => {
-              if (convMoveTimerRef.current !== null) window.clearTimeout(convMoveTimerRef.current)
-              setConvMoveOpen(false)
-              setConvMoveState({ status: 'idle' })
-            }}
-          />
-        )}
-
         {isConversational && (
           <ConversationalActivityBar
             statusLabel={convBusyStatus.label}
@@ -9232,23 +9047,6 @@ function FleetChatInner({
                             >{label}</button>
                           ))}
                         </div>
-                      )}
-                      {isConversational && <button
-                        type="button"
-                        role="menuitem"
-                        className="conv-popover-item"
-                        disabled={Boolean(hostedSeatReason) || availableMoveProjects.length === 0}
-                        title={hostedSeatReason || 'Move this agent into a project'}
-                        onClick={() => {
-                          setConvAddMenuOpen(false)
-                          setConvMoveState({ status: 'idle' })
-                          setConvMoveOpen(true)
-                        }}
-                      >
-                        <span className="conv-popover-item-title">Move to project…</span>
-                      </button>}
-                      {isConversational && hostedSeatReason && (
-                        <div className="conv-popover-hint">{hostedSeatReason}</div>
                       )}
                     </div>
                   )}
@@ -9713,7 +9511,6 @@ export function FleetChatMounted({
   maximize,
   senderDragCanvas,
   links,
-  projects,
   browseSidebarOpen,
   onToggleBrowseSidebar,
   onJumpToProjects,
@@ -9749,7 +9546,6 @@ export function FleetChatMounted({
       maximize={maximize}
       senderDragCanvas={senderDragCanvas}
       links={links}
-      projects={projects}
       browseSidebarOpen={browseSidebarOpen}
       onToggleBrowseSidebar={onToggleBrowseSidebar}
       onJumpToProjects={onJumpToProjects}
