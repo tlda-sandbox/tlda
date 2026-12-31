@@ -6275,6 +6275,10 @@ function printMintLifecycleEvent(event, data = {}) {
     console.log(`Terminal local-only${tmuxSession ? ` in ${tmuxSession}` : ''}: ${data.reason || 'server registration deferred'}`)
     return
   }
+  if (event === 'launch-waiting' || event === 'launch-resumed') {
+    console.log(data.reason)
+    return
+  }
   if (event === 'wake-attempt') {
     console.log(`Wake attempt ${data.attempt || 1}${fleetId ? ` for ${fleetId}` : ''}`)
     return

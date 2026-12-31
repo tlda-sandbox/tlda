@@ -7,9 +7,8 @@
 //     probe host memory pressure (`sysctl -n kern.memorystatus_vm_pressure_level`
 //     on macOS). While pressure is raised (`level >= raisedLevel`, default 2),
 //     hold the launch and report *why* (naming memory pressure and the observed
-//     reading). Resume once pressure returns below the threshold, or fail with
-//     `code: 'memory-pressure-held'` if `maxWaitMs` elapses (so deferred wakes
-//     can re-queue without hanging).
+//     reading). Explicit launches keep their place until pressure drops.
+//     Notification wakes supply a zero wait so they can re-queue.
 //  2. Space out consecutive non-bot launches by `staggerIntervalMs` so
 //     simultaneous multi-agent wakes cannot trigger a launch storm.
 
@@ -21,7 +20,7 @@ const execFileP = promisify(execFile)
 
 export const DEFAULT_RAISED_PRESSURE_LEVEL = 2
 export const DEFAULT_PRESSURE_POLL_MS = 2_000
-export const DEFAULT_PRESSURE_MAX_WAIT_MS = 60_000
+export const DEFAULT_PRESSURE_MAX_WAIT_MS = Infinity
 export const DEFAULT_BATCH_STAGGER_MS = 5_000
 
 export function memoryPressureLabel(level) {
@@ -95,14 +94,10 @@ export function createLaunchPressureThrottle({
   log = () => {},
   onHold = null,
 } = {}) {
+  const pending = new Set()
+  let raised = null
   let queue = Promise.resolve()
   let lastLaunchAtMs = null
-
-  function serialize(fn) {
-    const attempt = queue.then(fn)
-    queue = attempt.catch(() => {})
-    return attempt
-  }
 
   async function inspectPressure() {
     const reading = await probePressure()
@@ -139,49 +134,64 @@ export function createLaunchPressureThrottle({
       })
     }
     const effectiveMaxWaitMs = options.maxWaitMs ?? launch.pressureMaxWaitMs ?? maxWaitMs
-    return serialize(async () => {
-      const startedAt = now()
-      let heldForMemoryPressure = false
-      let holdReason = null
-      let lastReportedLevel = null
+    const startedAt = now()
+    const name = launch.name || null
+    const who = [operation, name].filter(Boolean).join(' ')
+    const result = Promise.withResolvers()
+    let holdReason = null
+    let lastReportedLevel = null
+
+    function status(event, reason) {
+      log(reason)
+      try {
+        launch.onLifecycleEvent?.(event, { operation, name, reason })
+      } catch (error) {
+        log(`${who} could not report ${event}: ${error.message}`)
+      }
+    }
+
+    // Share the head launch's pressure reading with everyone behind it.
+    // A notification wake with no wait budget goes back to its deferred
+    // queue immediately, even when an explicit start is already waiting.
+    function observe(reading) {
+      holdReason = formatMemoryPressureHoldReason({ operation, name, reading, raisedLevel })
+      if (lastReportedLevel !== reading.level) {
+        lastReportedLevel = reading.level
+        status('launch-waiting', holdReason)
+        onHold?.({ operation, name, reading, reason: holdReason })
+      }
+      const elapsed = now() - startedAt
+      if (elapsed >= effectiveMaxWaitMs) {
+        pending.delete(observe)
+        const message = `${who} held: host memory pressure is raised `
+          + `(kern.memorystatus_vm_pressure_level=${reading.level} [${reading.label || memoryPressureLabel(reading.level)}], `
+          + `observed at ${reading.observedAt})${elapsed > 0 ? ` after waiting ${elapsed}ms` : ''}`
+        result.reject(Object.assign(new Error(message), { code: 'memory-pressure-held', reading, reason: holdReason }))
+      }
+    }
+
+    if (!pending.size) raised = null
+    pending.add(observe)
+    if (raised) observe(raised)
+    queue = queue.then(async () => {
       let staggerWaitMs = 0
       let lastReading = null
 
       const waitWhilePressureRaised = async () => {
-        while (true) {
-          const reading = await inspectPressure()
-          lastReading = reading
-          if (!reading.probed || !reading.raised) return
-          heldForMemoryPressure = true
-          holdReason = formatMemoryPressureHoldReason({
-            operation,
-            name: launch?.name || null,
-            reading,
-            raisedLevel,
-          })
-          if (lastReportedLevel !== reading.level) {
-            lastReportedLevel = reading.level
-            log(holdReason)
-            onHold?.({ operation, name: launch?.name || null, reading, reason: holdReason })
-          }
-          const elapsed = now() - startedAt
-          if (effectiveMaxWaitMs <= 0 || elapsed >= effectiveMaxWaitMs) {
-            const timeoutMessage = `${operation || 'launch'}${launch?.name ? ` ${launch.name}` : ''} held: host memory pressure is raised `
-              + `(kern.memorystatus_vm_pressure_level=${reading.level} [${reading.label || memoryPressureLabel(reading.level)}], `
-              + `observed at ${reading.observedAt})${elapsed > 0 ? ` after waiting ${elapsed}ms` : ''}`
-            throw Object.assign(new Error(timeoutMessage), {
-              code: 'memory-pressure-held',
-              reading,
-              reason: holdReason,
-            })
-          }
-          const step = Math.min(pollIntervalMs, Math.max(1, effectiveMaxWaitMs - elapsed))
-          await sleep(step)
+        while (pending.has(observe)) {
+          if (holdReason) launch.checkWaiting?.()
+          lastReading = await inspectPressure()
+          raised = lastReading.probed && lastReading.raised ? lastReading : null
+          if (!raised) return
+          for (const notify of pending) notify(raised)
+          if (!pending.has(observe)) return
+          await sleep(Math.min(pollIntervalMs, Math.max(1, effectiveMaxWaitMs - (now() - startedAt))))
         }
       }
 
       // 1. Hold while memory pressure is raised.
       await waitWhilePressureRaised()
+      if (!pending.has(observe)) return
 
       // 2. Space out consecutive launches so simultaneous wakes do not storm.
       if (lastLaunchAtMs !== null && staggerIntervalMs > 0) {
@@ -195,21 +205,25 @@ export function createLaunchPressureThrottle({
         }
       }
 
+      if (!pending.has(observe)) return
+      if (holdReason) launch.checkWaiting?.()
       const admittedAt = now()
       lastLaunchAtMs = admittedAt
       const waitedMs = admittedAt - startedAt
-      if (heldForMemoryPressure) {
-        log(`${operation || 'launch'}${launch?.name ? ` ${launch.name}` : ''} resumed after ${waitedMs}ms: host memory pressure returned to normal (level=${lastReading?.level ?? '?'})`)
+      if (holdReason) {
+        status('launch-resumed', `${who} resumed after ${waitedMs}ms: host memory pressure `
+          + (lastReading?.probed ? `returned to normal (level=${lastReading.level})` : 'reading unavailable'))
       }
       return {
         admittedAt,
         waitedMs,
-        heldForMemoryPressure,
+        heldForMemoryPressure: !!holdReason,
         holdReason,
         staggerWaitMs,
         pressureReading: lastReading,
       }
-    })
+    }).then(result.resolve, result.reject).finally(() => pending.delete(observe))
+    return result.promise
   }
 
   return {
