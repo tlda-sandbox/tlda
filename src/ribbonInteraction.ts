@@ -176,12 +176,12 @@ export function setupRibbon(editor: Editor, projectName: string, pages: SvgPage[
   refresh()
 }
 
-function addMark(editor: Editor, status: LineStatus, spans: RibbonMark['spans'], version: string) {
+function addMark(editor: Editor, status: LineStatus, spans: RibbonMark['spans'], version: string, edit?: string) {
   const by = getHumanId()
   if (!by || !spans.length || !getRibbonShape(editor)) return
   const mark: RibbonMark = {
     id: crypto.randomUUID(), status, approvedAtCommit: version, spans, at: Date.now(), by, byName: getHumanName() ?? by,
-    ...(isAutomatedBrowser() && { automated: true }),
+    ...(isAutomatedBrowser() && { automated: true }), ...(edit && { edit }),
   }
   // The shape is locked, which editor.updateShape would refuse.
   editor.store.update(RIBBON_SHAPE_ID, shape => ({ ...shape, meta: { ...shape.meta, marks: [...getMarks(editor), mark] } }))
@@ -197,9 +197,15 @@ export function ribbonForTyping(projectName: string, file: string) {
       const { text, sentences } = await fetchSentences(projectName, { version, sentences: true, file, person, automated: isAutomatedBrowser(), marks: getMarks(canvas) })
       return text === null ? null : { text, sentences }
     },
-    approve: (version: string, sentences: Array<[number, number]>) => {
+    approve: (version: string, sentences: Array<[number, number]>, edit?: string) => {
       const canvas = editor()
-      if (canvas) addMark(canvas, 'approved', sentences.map(([from, to]) => [file, from, to]), version)
+      if (canvas) addMark(canvas, 'approved', sentences.map(([from, to]) => [file, from, to]), version, edit)
+    },
+    /** The edit was put back: what approved it goes too. */
+    takeOff: (edit: string) => {
+      const canvas = editor(), marks = canvas ? getMarks(canvas) : []
+      const left = marks.filter(mark => mark.edit !== edit || mark.by !== getHumanId())
+      if (canvas && left.length < marks.length) canvas.store.update(RIBBON_SHAPE_ID, shape => ({ ...shape, meta: { ...shape.meta, marks: left } }))
     },
   }
 }

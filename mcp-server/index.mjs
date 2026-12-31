@@ -239,7 +239,7 @@ function formatRibbon(answer, { passage }) {
   let size = lines.join('\n').length, left = 0;
   for (const run of own) {
     const text = run.status === 'approved' && !passage ? '' : `\n    ${run.text.replace(/\s*\n\s*/g, ' ')}`;
-    const line = `  ${at(run)}: ${run.status ?? 'not approved'}${run.by.length ? `, ${who(run)}` : ''}${text}`;
+    const line = `  ${at(run)}: ${run.status ?? 'not approved'}${run.only ? ` in ${run.only} only` : ''}${run.by.length ? `, ${who(run)}` : ''}${text}`;
     if (size + line.length > RIBBON_TEXT_BYTES) { left++; continue; }
     size += line.length;
     lines.push(line);
@@ -1975,6 +1975,7 @@ const listTools = () => ({
         type: 'object',
         properties: {
           project: { type: 'string', description: 'Project name' },
+          document: { type: 'string', description: 'Only as this document of the paper prints it, by its root file. Omit for all of them: text approved in some and not in others says in which.' },
           file: { type: 'string', description: 'Only this source file' },
           startLine: { type: 'number', description: 'Only from this line' },
           endLine: { type: 'number', description: 'Only to this line' },
@@ -3016,9 +3017,9 @@ const handleToolWithOutput = withToolOutput(async (request) => {
   }
 
   if (name === 'get_understanding') {
-    const { project: doc, version, file, startLine, endLine, person } = args;
+    const { project: doc, version, document, file, startLine, endLine, person } = args;
     try {
-      const answer = await ribbonRequest(doc, 'ribbon', { version: await ribbonVersion(doc, version), file, startLine, endLine, person });
+      const answer = await ribbonRequest(doc, 'ribbon', { version: await ribbonVersion(doc, version), document, file, startLine, endLine, person });
       return { content: [{ type: 'text', text: formatRibbon(answer, { passage: startLine != null }) }] };
     } catch (e) {
       return { content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true };

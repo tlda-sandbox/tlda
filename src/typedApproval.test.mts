@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { followTyping, typedSentences, type Step } from './typedApproval.ts'
+import { approvedAfter, followTyping, typedSentences, type Step } from './typedApproval.ts'
 
 const START = 'One is dry. Two is wet. Three is new.'
 const sentencesOf = (text: string) => [...text.matchAll(/[^.\s][^.]*\./g)].map(m => [m.index, m.index + m[0].length] as [number, number])
@@ -26,3 +26,12 @@ test('somebody else in the same sentence', () => {
 test('somebody else elsewhere', () => assert.deepEqual(run(['One is dry.'], [[false, '', 'New. '], [true, 'dry', 'damp'], [false, 'Two', 'Six']]), ['One is damp.']))
 test('a sentence taken out: its approved neighbours are read together', () => assert.deepEqual(run(['One is dry.', 'Three is new.'], [[true, 'Two is wet. ', '']]), ['One is dry.', 'Three is new.']))
 test('typed, then typed over by somebody else', () => assert.deepEqual(run([], [[true, 'Three', 'It is mine. Three'], [false, 'mine', 'ours']]), []))
+
+test('the ribbon runs on through an approved change, but not where something else is gone', () => {
+  const at = (text: string, broken = -1) => ({ text, sentences: sentencesOf(text).map(([a, b], n) => [a, b, true, n === broken] as [number, number, boolean, boolean]) })
+  const after = START.replace('wet', 'soaked'), from = START.indexOf('wet')
+  const steps: Step[] = [{ mine: true, edits: [{ from, to: from + 3, insert: 6 }] }]
+  const said = (broken?: number) => approvedAfter(at(START, broken), at(after), steps).map(([a, b]) => after.slice(a, b))
+  assert.deepEqual(said(), ['One is dry.', 'Two is soaked.', 'Three is new.'])
+  assert.deepEqual(said(1), ['Two is soaked.', 'Three is new.'])
+})

@@ -167,6 +167,8 @@ export async function fetchShadowMeta(projectName: string, hash: string): Promis
   return answerOf(res, 'Shadow layout unavailable', { project: projectName, version: hash7, includeStatus: true })
 }
 
+export type SentenceState = [from: number, to: number, approved: boolean, broken: boolean]
+
 /** Something a person did to the ribbon, or an agent passed on for them (server/lib/ribbon.mjs). */
 export type RibbonMark = {
   id: string
@@ -179,6 +181,8 @@ export type RibbonMark = {
   whole?: boolean
   files?: string[]
   automated?: boolean
+  /** The edit it approved, as `slot/option`, so putting that back takes it off. */
+  edit?: string
   said?: number
   viaName?: string
   reason?: string
@@ -196,11 +200,11 @@ export type RibbonAnswer = {
   marks: string[]
 }
 
-/** A file as it is in a version: its text, and its sentences with whether each is approved. */
+/** A file as it is in a version: its text, and its sentences, each with whether it is approved and whether something approved is gone from before it. */
 export async function fetchSentences(
   projectName: string,
   body: { version: string; sentences: true; file: string; person: string; automated: boolean; marks: RibbonMark[] },
-): Promise<{ version: string; text: string | null; sentences: Array<[from: number, to: number, approved: boolean]> }> {
+): Promise<{ version: string; text: string | null; sentences: SentenceState[] }> {
   const response = await fetch(`${serverBase}/api/projects/${projectName}/history/ribbon`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })

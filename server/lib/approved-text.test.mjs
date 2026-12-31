@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { paperVersion, runForward, stretches } from './approved-text.mjs'
+import { paperVersion, runForward, stretches, together } from './approved-text.mjs'
 
 const BODY = String.raw`\documentclass{article}
 \newcommand{\rate}{n^{-1/2}}
@@ -140,4 +140,14 @@ test('a branch the paper does not take is not approved, and turning it on shows'
   assert.ok(run(first, marks).green.includes('Leave the gate.'))
   const flipped = run(version({ 'more.tex': both.replace('\\ifshort\n', '\\ifshort\\shorttrue\n') }), marks, first)
   assert.deepEqual(flipped.lost.filter(text => /gate/.test(text)), ['Oil the gate.'])
+})
+
+test('two documents that share a file: each answers for how it prints it', () => {
+  const texts = rate => new Map([['long.tex', '\\newcommand{\\rate}{fast}\n\\input{body}\n'], ['short.tex', `\\newcommand{\\rate}{${rate}}\n\\input{body}\n`], ['body.tex', 'It is \\rate. It is cold.\n']])
+  const paper = (rate, commit) => ['long.tex', 'short.tex'].map(root => paperVersion({ commit, files: new Map(), texts: texts(rate), roots: [root] }))
+  const before = paper('slow', 'a'), now = paper('steady', 'b')
+  const answers = now.map(version => ({ version, answer: runForward([{ status: 'approved', whole: true, approvedAtCommit: 'a' }], () => before, version) }))
+  const green = ({ version, answer }) => version.byFile.get('body.tex').map(({ index }) => answer.state[index]?.status === 'approved')
+  assert.deepEqual(answers.map(green), [[true, true], [false, true]])
+  assert.deepEqual(stretches(together(answers).version, together(answers).answer).filter(({ file }) => file === 'body.tex').map(({ status, only }) => [status, only]), [['approved', 'long.tex'], ['approved', undefined]])
 })

@@ -36,7 +36,7 @@ import { loadSynctex } from '../lib/synctex-query.mjs'
 import { readPublishedAcceptSeq } from '../lib/build-runner.mjs'
 import { builtSavesOf } from '../lib/build-dispatch.mjs'
 import { comparePrinted, locatePrintedPassages } from '../lib/printed-diff.mjs'
-import { markFromAgent, ribbonAt, ribbonReport } from '../lib/ribbon.mjs'
+import { markFromAgent, ribbonAt, ribbonReport, ribbonSentences } from '../lib/ribbon.mjs'
 import { retainedBuildFile } from '../lib/retained-build-file.mjs'
 import { tellAppLaneSafely } from '../lib/build-card-recipients.mjs'
 
@@ -1278,26 +1278,20 @@ const answerRibbon = work => async (req, res) => {
 
 /**
  * POST /ribbon — what is approved in a version of the paper, worked out afresh
- * from the marks. Body: { version?, person?, file?, startLine?, endLine? }; the
- * version readers have on screen when none is named. With `rows` it answers for
+ * from the marks. Body: { version?, person?, document?, file?, startLine?, endLine? };
+ * the version readers have on screen when none is named. With `rows` it answers for
  * the printed lines of the current build, which is what the ribbon draws, and
  * with `sentences` for those of one `file`, with its text. Both take the
  * reader's own `marks` from their browser.
  */
 router.post('/ribbon', requireRead, answerRibbon(async req => {
-  const { version, person, file, startLine, endLine, rows, sentences, marks, automated } = req.body ?? {}
-  if (!rows && !sentences) return ribbonReport(req.params.name, { ref: version, person, file, startLine, endLine })
+  const { version, person, document, file, startLine, endLine, rows, sentences, marks, automated } = req.body ?? {}
+  if (!rows && !sentences) return ribbonReport(req.params.name, { ref: version, person, document, file, startLine, endLine })
   if (marks !== undefined && !Array.isArray(marks)) throw Object.assign(new Error('marks must be an array'), { status: 400 })
-  const at = await ribbonAt(req.params.name, { ref: version, person, marks, automated: automated === true, rows: !!rows })
-  if (!rows) {
-    const own = at.version.byFile.get(file) ?? []
-    return { version: at.version.commit, text: at.version.texts.get(file) ?? null, sentences: own.map(({ from, to, index }) => [from, to, at.answer.state[index]?.status === 'approved']) }
-  }
-  return {
-    version: at.version.commit, rows: at.rows, missing: at.missing,
-    sentences: at.version.sentences.map(({ file, from, to }) => [file, from, to]),
-    marks: at.marks.map(({ id }) => id),
-  }
+  const reader = { ref: version, person, marks, automated: automated === true }
+  if (sentences) return ribbonSentences(req.params.name, { ...reader, file })
+  const at = await ribbonAt(req.params.name, { ...reader, rows: true })
+  return { version: at.paper.commit, rows: at.rows, missing: at.missing, sentences: at.sentences, marks: at.marks.map(({ id }) => id) }
 }))
 
 /**

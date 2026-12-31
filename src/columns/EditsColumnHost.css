@@ -115,17 +115,6 @@
   display: none;
 }
 
-.edits-col__act {
-  position: absolute;
-  right: -100px;
-  top: 0;
-  width: 92px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-}
-.edits-col__header .edits-col__act { position: static; flex: none; width: auto; flex-direction: row; align-items: baseline; gap: 8px; }
 
 .edits-col__use,
 .edits-col__summary,
@@ -148,8 +137,6 @@
 .edits-col__use:disabled { color: var(--text-dim); cursor: default; }
 .edits-col__use--revert { color: var(--text-dim); }
 .edits-col__use--revert:hover:not(:disabled) { color: var(--text-bright); }
-.edits-col__use--busy { color: var(--text-dim); font-style: italic; }
-.edits-col__use--done { color: var(--green); }
 .edits-col__use:focus-visible,
 .edits-col__summary:focus-visible,
 .edits-col__close:focus-visible,
@@ -165,34 +152,6 @@
   .edits-col__close::after { content: ""; position: absolute; inset: -8px -5px; }
 }
 
-.edits-col__applied {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0 7px;
-  border-radius: 999px;
-  font-size: 11.4px;
-  font-weight: 600;
-  color: var(--green);
-  background: color-mix(in srgb, var(--green) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--green) 32%, transparent);
-  white-space: nowrap;
-}
-.edits-col__act .edits-col__applied {
-  white-space: normal;
-  border-radius: 6px;
-  padding: 1px 6px;
-  line-height: 1.25;
-}
-.tl-theme__dark .edits-col__applied {
-  background: color-mix(in srgb, var(--green) 22%, transparent);
-  border-color: color-mix(in srgb, var(--green) 42%, transparent);
-}
-.edits-col__option--applied {
-  border-left: 2px solid color-mix(in srgb, var(--green) 55%, transparent);
-  padding-left: 8px;
-  margin-left: -10px;
-}
 .edits-col__slot--focused {
   background: color-mix(in srgb, var(--accent) 6%, transparent);
   border-radius: 4px;
@@ -227,10 +186,6 @@
 }
 .edits-col__slot--stale {
   opacity: 0.68;
-}
-.edits-col__applied--settled {
-  font-weight: 500;
-  opacity: 0.88;
 }
 .edits-col__stale-pill {
   flex: none;
@@ -288,7 +243,6 @@
 .edits-col__slot--open > .edits-col__line { margin-bottom: 8px; }
 .edits-col__line > .edits-col__earlier-toggle { margin: 0 0 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .edits-col__in-paper { flex: none; display: inline-flex; align-items: baseline; gap: 8px; }
-.edits-col__in-paper .edits-col__act { position: static; width: auto; }
 /* Where words went and nothing took their place. */
 .edits-col__cut {
   padding: 0 5px;
@@ -356,3 +310,19 @@
   font-size: 11.8px;
   line-height: 1.35;
 }
+
+/* Use this, then Approve, in one spot as wide as the wider of them. */
+.edits-col__spot { flex: none; display: inline-grid; }
+.edits-col__spot > * { grid-area: 1 / 1; justify-self: start; }
+.edits-col__spot-room { visibility: hidden; }
+/* An edit that is in the paper steps back; what can still be done with it doesn't. */
+.edits-col__option--in .edits-col__label,
+.edits-col__option--in .edits-col__why,
+.edits-col__option--in .edits-col__ranked,
+.edits-col__option--in .edits-col__splice,
+.edits-col__slot--in .edits-col__close { opacity: 0.4; }
+.edits-col__option--in .edits-col__context { color: inherit; }
+.edits-col__in-paper { margin-left: auto; }
+.edits-col__earlier-toggle ~ .edits-col__in-paper { margin-left: 0; }
+.edits-col__slot--open .edits-col__in-paper:not(.edits-col__in-paper--quiet) .edits-col__put-back { color: var(--text-bright); }
+.edits-col__put-back[aria-disabled='true'] { cursor: default; }

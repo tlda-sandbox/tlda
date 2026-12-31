@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
-import { readPaperVersion, runForward, stretches } from './approved-text.mjs'
+import { readPaperVersion, runForward, stretches, together } from './approved-text.mjs'
 import { readProject, outputDir } from './project-store.mjs'
 import { printedRows, readPlaces, rowStates } from './ribbon-rows.mjs'
 import { historicalRepoDir } from './shadow-repo.mjs'
@@ -41,7 +41,7 @@ async function versionOf(name, project, ref) {
   const { stdout } = await git('git', ['rev-parse', `${ref}^{commit}`], { cwd: repoDir, timeout: 5000 })
   const roots = paperTargets(project).map(target => target.mainFile)
   if (!roots.length) throw refuse(422, `${name} has no TeX documents`)
-  return { repoDir, version: await readPaperVersion(repoDir, stdout.trim(), roots) }
+  return { repoDir, paper: await readPaperVersion(repoDir, stdout.trim(), roots) }
 }
 
 /** The version readers have on screen. */
@@ -53,26 +53,22 @@ export async function versionOnScreen(name) {
 
 const laid = new Map()
 /** The printed lines of the build that is published now, or none where it can't be told which text is on them. */
-async function rowsOf(name, project, version) {
-  const rows = []
-  for (const { texBase } of paperTargets(project)) {
-    const paths = ['-word.synctex.gz', '.synctex.gz', '-word-map.json'].map(end => join(outputDir(name), texBase + end))
-    let built
-    try { built = (await Promise.all(paths.map(path => stat(path)))).map(({ ino, mtimeMs }) => `${ino}:${mtimeMs}`).join() } catch { continue }
-    const key = `${name}\0${texBase}`, kept = laid.get(key)
-    if (kept?.version === version && kept.built === built) { rows.push(...kept.rows); continue }
-    const [words, plain, map] = await Promise.all(paths.map(path => readFile(path)))
-    const [set, seen] = [words, plain].map(data => readPlaces(gunzipSync(data).toString('latin1')))
-    let made = []
-    // The word index has to be set exactly as the pages are, or its lines are not theirs.
-    if (set.baselines.size === seen.baselines.size && [...set.baselines].every(place => seen.baselines.has(place))) {
-      const files = new Map([...set.inputs].filter(([, path]) => path.endsWith('.tex')).map(([id, path]) => [id, wordInputRelFile(path)]))
-      made = printedRows({ records: set.records, fileOf: id => files.get(id) ?? null, lineMap: JSON.parse(map).lineMap, version }).map(row => ({ ...row, target: texBase }))
-    } else console.warn(`[ribbon] ${name}: the word index of ${texBase} is not set like its pages, so nothing on them is shown as approved`)
-    laid.set(key, { version, built, rows: made })
-    rows.push(...made)
-  }
-  return rows
+async function rowsOf(name, { texBase }, version) {
+  const paths = ['-word.synctex.gz', '.synctex.gz', '-word-map.json'].map(end => join(outputDir(name), texBase + end))
+  let built
+  try { built = (await Promise.all(paths.map(path => stat(path)))).map(({ ino, mtimeMs }) => `${ino}:${mtimeMs}`).join() } catch { return [] }
+  const key = `${name}\0${texBase}`, kept = laid.get(key)
+  if (kept?.version === version && kept.built === built) return kept.rows
+  const [words, plain, map] = await Promise.all(paths.map(path => readFile(path)))
+  const [set, seen] = [words, plain].map(data => readPlaces(gunzipSync(data).toString('latin1')))
+  let made = []
+  // The word index has to be set exactly as the pages are, or its lines are not theirs.
+  if (set.baselines.size === seen.baselines.size && [...set.baselines].every(place => seen.baselines.has(place))) {
+    const files = new Map([...set.inputs].filter(([, path]) => path.endsWith('.tex')).map(([id, path]) => [id, wordInputRelFile(path)]))
+    made = printedRows({ records: set.records, fileOf: id => files.get(id) ?? null, lineMap: JSON.parse(map).lineMap, version }).map(row => ({ ...row, target: texBase }))
+  } else console.warn(`[ribbon] ${name}: the word index of ${texBase} is not set like its pages, so nothing on them is shown as approved`)
+  laid.set(key, { version, built, rows: made })
+  return made
 }
 
 /**
@@ -82,31 +78,54 @@ async function rowsOf(name, project, version) {
 export async function ribbonAt(name, { ref, person = null, marks, automated = false, rows: wantRows = false } = {}) {
   const project = await readProject(name)
   if (!project) throw refuse(404, 'Project not found')
-  const { version } = await versionOf(name, project, ref ?? await versionOnScreen(name))
+  const { paper } = await versionOf(name, project, ref ?? await versionOnScreen(name))
   const own = (marks ?? marksOf(await getRecord(`doc-${name}`, RIBBON_ID)))
     .filter(mark => mark?.approvedAtCommit && STATUSES.has(mark.status) && (!person || mark.by === person) && (automated || !mark.automated))
   const known = new Map(), missing = []
   for (const commit of new Set(own.map(mark => mark.approvedAtCommit))) {
-    try { known.set(commit, (await versionOf(name, project, commit)).version) } catch (error) { missing.push({ version: commit, error: error.message }) }
+    try { known.set(commit, (await versionOf(name, project, commit)).paper.documents) } catch (error) { missing.push({ version: commit, error: error.message }) }
   }
-  const answer = runForward(own, commit => known.get(commit) ?? null, version)
+  const documents = paper.documents.map(version => ({ version, answer: runForward(own, commit => known.get(commit) ?? null, version) }))
+  if (!wantRows) return { paper, marks: own, missing, documents }
+  // One list of rows and one of sentences, each document's after the last one's.
+  const rows = [], sentences = []
+  for (const target of paperTargets(project)) {
+    const document = documents.find(({ version }) => version.roots[0] === target.mainFile)
+    if (!document) continue
+    const first = sentences.length
+    for (const row of rowStates(await rowsOf(name, target, document.version), document.version, document.answer)) rows.push({ ...row, sentences: row.sentences.map(index => first + index) })
+    for (const { file, from, to } of document.version.sentences) sentences.push([file, from, to])
+  }
+  return { paper, marks: own, missing, documents, rows, sentences }
+}
+
+/** One file of a version: its text, and each sentence with whether it is approved and whether something is gone from before it. */
+export async function ribbonSentences(name, options) {
+  const { paper, documents } = await ribbonAt(name, options)
+  if (!documents.length || !paper.texts.has(options.file)) return { version: paper.commit, text: null, sentences: [] }
+  const { version, answer } = together(documents)
   return {
-    version, marks: own, missing, answer,
-    ...(wantRows && { rows: rowStates(await rowsOf(name, project, version), version, answer).map((row, i, all) => row) }),
+    version: paper.commit, text: paper.texts.get(options.file),
+    sentences: (version.byFile.get(options.file) ?? []).map(({ from, to, index }) => [from, to, answer.state[index]?.status === 'approved', answer.breaks.has(index)]),
   }
 }
 
 /** The same as plain data: stretches of the source, approved and not, with their words. */
 export async function ribbonReport(name, options = {}) {
-  const { version, marks, missing, answer } = await ribbonAt(name, options)
-  const { file, startLine, endLine } = options
-  if (file && !version.byFile.has(file)) throw refuse(404, `${file} is not one of the files ${name} prints at ${version.commit.slice(0, 7)}: ${[...version.byFile.keys()].join(', ')}`)
+  const { paper, marks, missing, documents } = await ribbonAt(name, options)
+  const { file, startLine, endLine, document } = options
+  const roots = paper.documents.map(version => version.roots[0]).join(', ')
+  if (!documents.length) throw refuse(404, `${paper.commit.slice(0, 7)} holds none of ${name}'s documents`)
+  const asked = document ? documents.filter(({ version }) => version.roots[0] === document) : documents
+  if (!asked.length) throw refuse(404, `${document} is not one of ${name}'s documents at ${paper.commit.slice(0, 7)}: ${roots}`)
+  const { version, answer } = together(asked)
+  if (file && !version.byFile.has(file)) throw refuse(404, `${file} is not one of the files ${name} prints at ${paper.commit.slice(0, 7)}: ${[...version.byFile.keys()].join(', ')}`)
   const wanted = stretches(version, answer).filter(run => (!file || run.file === file) &&
     (startLine == null || run.endLine >= startLine) && (endLine == null || run.startLine <= endLine))
   return {
-    version: version.commit, files: [...version.byFile.keys()], missing,
+    version: paper.commit, files: [...version.byFile.keys()], missing,
     stretches: wanted.map(({ from, to, marks: numbers, ...run }) => ({
-      ...run, text: version.texts.get(run.file).slice(from, to),
+      ...run, text: paper.texts.get(run.file).slice(from, to),
       by: [...new Map(numbers.map(number => marks[number]).map(({ by, byName, approvedAtCommit, said, viaName, at }) =>
         [`${by}\0${approvedAtCommit}\0${said ?? ''}`, { by, byName, version: approvedAtCommit, ...(said && { said, via: viaName }), at }])).values()],
     })),
@@ -118,8 +137,8 @@ async function keepVersions(name, project, marks) {
   const wanted = new Map()
   for (const commit of new Set(marks.map(mark => mark.approvedAtCommit).filter(Boolean))) {
     try {
-      const { repoDir, version } = await versionOf(name, project, commit)
-      wanted.set(`${repoDir}\0refs/approved/${version.commit}`, { repoDir, commit: version.commit })
+      const { repoDir, paper } = await versionOf(name, project, commit)
+      wanted.set(`${repoDir}\0refs/approved/${paper.commit}`, { repoDir, commit: paper.commit })
     } catch { /* a version that is gone already can't be kept */ }
   }
   for (const [key, { commit, repoDir }] of wanted) await git('git', ['update-ref', key.split('\0')[1], commit], { cwd: repoDir, timeout: 5000 })
@@ -148,24 +167,25 @@ export async function markFromAgent(name, body, fleetStore) {
   } else if (status === 'approved') throw refuse(403, 'Only a person approves text. To pass on what somebody said, name the message in which they said it (said).')
   if (!by) throw refuse(400, 'Who is making this mark is not known')
 
-  const { version } = await versionOf(name, project, body.version ?? await versionOnScreen(name))
-  if (!version.byFile.size) throw refuse(422, `${version.commit.slice(0, 7)} holds none of ${name}'s documents (${paperTargets(project).map(target => target.mainFile).join(', ')})`)
-  const file = body.file ?? (startLine != null && version.roots.length === 1 ? version.roots[0] : null)
-  if (file && !version.byFile.has(file)) throw refuse(404, `${file} is not one of the files the paper prints at ${version.commit.slice(0, 7)}: ${[...version.byFile.keys()].join(', ')}`)
+  const { paper } = await versionOf(name, project, body.version ?? await versionOnScreen(name))
+  if (!paper.documents.length) throw refuse(422, `${paper.commit.slice(0, 7)} holds none of ${name}'s documents (${paperTargets(project).map(target => target.mainFile).join(', ')})`)
+  const files = new Set(paper.documents.flatMap(version => [...version.byFile.keys()]))
+  const file = body.file ?? (startLine != null && paper.documents.length === 1 ? paper.documents[0].roots[0] : null)
+  if (file && !files.has(file)) throw refuse(404, `${file} is not one of the files the paper prints at ${paper.commit.slice(0, 7)}: ${[...files].join(', ')}`)
   let where = { whole: true, ...(file && { files: [file] }) }
   if (startLine != null) {
-    if (!file) throw refuse(400, `Say which file the lines are in: ${[...version.byFile.keys()].join(', ')}`)
-    const text = version.texts.get(file), lines = text.split('\n'), last = endLine ?? startLine
-    if (!Number.isInteger(startLine) || !Number.isInteger(last) || startLine < 1 || last < startLine || last > lines.length) throw refuse(400, `${file} has lines 1 to ${lines.length} at ${version.commit.slice(0, 7)}; got ${startLine} to ${last}`)
+    if (!file) throw refuse(400, `Say which file the lines are in: ${[...files].join(', ')}`)
+    const text = paper.texts.get(file), lines = text.split('\n'), last = endLine ?? startLine
+    if (!Number.isInteger(startLine) || !Number.isInteger(last) || startLine < 1 || last < startLine || last > lines.length) throw refuse(400, `${file} has lines 1 to ${lines.length} at ${paper.commit.slice(0, 7)}; got ${startLine} to ${last}`)
     const from = lines.slice(0, startLine - 1).reduce((sum, line) => sum + line.length + 1, 0)
     where = { spans: [[file, from, from + lines.slice(startLine - 1, last).join('\n').length]] }
   }
   const mark = {
-    id: randomUUID(), status, approvedAtCommit: version.commit, ...where, at: Date.now(), by, byName,
+    id: randomUUID(), status, approvedAtCommit: paper.commit, ...where, at: Date.now(), by, byName,
     ...(said != null && { said: Number(said), via: actor.id ?? null, viaName: actor.name ?? null }),
     ...(reason && { reason: String(reason).slice(0, 160) }), ...(method && { method: String(method).slice(0, 80) }), ...(taskId && { taskId: String(taskId).slice(0, 120) }),
   }
-  const { answer } = await ribbonAt(name, { ref: version.commit, person: by, marks: [mark] })
+  const { version, answer } = together((await ribbonAt(name, { ref: paper.commit, person: by, marks: [mark] })).documents)
   const sentences = answer.state.filter(Boolean).length
   if (status !== 'unchecked' && !sentences) throw refuse(422, 'Those lines hold no whole sentence. A mark covers sentences, so name all the lines of one.')
   let all

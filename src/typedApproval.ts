@@ -10,13 +10,14 @@
  */
 import { Transaction, type ChangeSet, type Text } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
+import type { SentenceState } from './historyStore'
 
 type Range = [from: number, to: number]
 export type Step = { mine: boolean; edits: Array<{ from: number; to: number; insert: number }> }
 
 /** What is left of approved text after `steps`, and where this person changed something. */
-export function followTyping(approved: Range[], steps: Step[]): { own: Range[]; cuts: number[]; touched: Range[] } {
-  let own = joined(approved), cuts: number[] = [], touched: Range[] = []
+export function followTyping(approved: Range[], steps: Step[], gone: number[] = []): { own: Range[]; cuts: number[]; touched: Range[] } {
+  let own = joined(approved), cuts = [...gone], touched: Range[] = []
   for (const { mine, edits } of steps) {
     // Last first, so that earlier edits' places still hold.
     for (const { from, to, insert } of [...edits].sort((a, b) => b.from - a.from)) {
@@ -52,6 +53,23 @@ function joined(ranges: Range[]): Range[] {
   return out
 }
 
+export type Known = { text: string; sentences: SentenceState[] }
+
+/**
+ * What to approve in `after`, which is `before` with `steps` done to it: the
+ * sentences this person had a hand in, with the approved ones on either side,
+ * so the ribbon runs on through them unless something else is gone there.
+ */
+export function approvedAfter(before: Known, after: Known, steps: Step[]): Range[] {
+  const followed = followTyping(before.sentences.filter(([, , approved]) => approved).map(([a, b]) => [a, b]), steps, before.sentences.filter(([, , , broken]) => broken).map(([from]) => from))
+  const all = after.sentences.map(([a, b]) => [a, b] as Range)
+  const theirs = new Set(typedSentences(after.text, all, followed).map(([from]) => from))
+  const whole = new Set(typedSentences(after.text, all, { ...followed, touched: [[0, after.text.length]] }).map(([from]) => from))
+  const together = (n: number) => !!all[n] && !!all[n - 1] && !followed.cuts.some(at => at >= all[n - 1][1] && at <= all[n][0])
+  return all.filter(([from], n) => theirs.has(from) || (whole.has(from) &&
+    ((theirs.has(all[n - 1]?.[0]) && together(n)) || (theirs.has(all[n + 1]?.[0]) && together(n + 1)))))
+}
+
 /** The sentences of the saved text that are wholly this person's or approved, and that they changed or cut beside. */
 export function typedSentences(text: string, sentences: Range[], followed: ReturnType<typeof followTyping>): Range[] {
   const blank = (from: number, to: number) => !text.slice(from, to).trim()
@@ -83,7 +101,7 @@ function isTyping(transaction: Transaction): boolean {
   return !inserts
 }
 
-type Known = { revision: string; doc: Text }
+type Saved = { revision: string; doc: Text }
 
 /**
  * The editor's side: `extension` keeps the log, and `saved(revision, doc)` is
@@ -93,10 +111,10 @@ type Known = { revision: string; doc: Text }
  */
 export function typedApproval({ isRemote, read, approve }: {
   isRemote: () => boolean
-  read: (revision: string) => Promise<{ text: string; sentences: Array<[from: number, to: number, approved: boolean]> } | null>
+  read: (revision: string) => Promise<Known | null>
   approve: (revision: string, sentences: Range[]) => void
 }) {
-  let known: Known | null = null
+  let known: Saved | null = null
   let log: Array<{ changes: ChangeSet; mine: boolean }> = []
   let working: Promise<void> = Promise.resolve()
 
@@ -126,8 +144,7 @@ export function typedApproval({ isRemote, read, approve }: {
       if (steps >= 0) doc = log.slice(0, steps).reduce((text, { changes }) => changes.apply(text), from.doc)
     }
     if (steps < 0 || !before || !after) { known = null; log = []; return }
-    const followed = followTyping(before.sentences.filter(([, , approved]) => approved).map(([a, b]) => [a, b]), log.slice(0, steps).map(({ changes, mine }) => stepOf(changes, mine)))
-    const chosen = typedSentences(after.text, after.sentences.map(([a, b]) => [a, b]), followed)
+    const chosen = approvedAfter(before, after, log.slice(0, steps).map(({ changes, mine }) => stepOf(changes, mine)))
     known = { revision, doc }
     log = log.slice(steps)
     if (chosen.length) approve(revision, chosen)

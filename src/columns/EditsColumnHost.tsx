@@ -44,6 +44,8 @@ import { renderMarkdownMathWith } from '../renderMarkdownMath'
 import { openEditorDraftForFile } from '../sourceEditorJump'
 import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from '../wm/page-column-surface'
 import { requestManagedSurface } from '../wm/managed-surfaces'
+import { ribbonForTyping } from '../ribbonInteraction'
+import { approvedAfter, type Known } from '../typedApproval'
 import { boxesOnCanvas, SlotHighlight, type CanvasRect, type CanvasTarget } from './editsHighlight'
 import { htmlPageLayoutSignature, isHtmlEditsDocument, locateHtmlSlotsOnCanvas, primaryHtmlPageShapes } from './editsHtmlPlacement'
 import { draftGuardMessage, evaluateAppliedRenderReceipt, isAppliedSlot, isLeftSlot, isPendingSlot, editsAndOlder, isSimple, nextEditsSlotIndex, rankedBy, rankNotes, replacedBy, selectEditsNavSlots, stackRows, updatesBetween, withVersions } from './editsSlots'
@@ -214,12 +216,13 @@ function useUseThis(
     }
   }, [liveSource, slot, renderedRevision, optionsRevision])
 
-  const apply = useCallback(async (option: PassageOption) => {
+  /** Puts the option in the paper. Answers the version that saved it, or null when nothing was. */
+  const apply = useCallback(async (option: PassageOption): Promise<string | null> => {
     const openDraft = openEditorDraftForFile(projectName, slot.file)
     if (openDraft) {
       setApplied(null)
       setStates(now => ({ ...now, [option.option_id]: { error: draftGuardMessage(slot.file, openDraft) } }))
-      return
+      return null
     }
     setApplied(null)
     setStates(now => ({ ...now, [option.option_id]: { busy: true } }))
@@ -242,6 +245,7 @@ function useUseThis(
       setStates(now => ({ ...now, [option.option_id]: { building: true } }))
       refreshEditsSummary(projectName)
       onApplied()
+      return submittedRevision
     } catch (error) {
       const status = (error as { status?: number }).status
       const rawMessage = error instanceof Error ? error.message : String(error)
@@ -253,61 +257,93 @@ function useUseThis(
         context: { project: projectName, file: slot.file, slotId: slot.slot_id, optionId: option.option_id, ...(status ? { status } : {}) },
       })
       setStates(now => ({ ...now, [option.option_id]: { error: message } }))
+      return null
     }
   }, [projectName, slot, renderedRevision, onApplied])
   return { states, applied, apply }
 }
 
-function UseButton({
-  option,
-  state,
-  settledConfirmation,
-  durableApplied,
-  onUse,
-  label,
-}: {
-  option: PassageOption
-  state: UseState | undefined
-  settledConfirmation?: { reverted: boolean } | null
-  durableApplied?: boolean
-  onUse: (option: PassageOption) => void
-  label?: string
-}) {
-  const isRevert = option.kind === 'previous'
-  const restingLabel = label ?? (isRevert ? 'Put back' : 'Use this')
-  const isPending = Boolean(state?.busy || state?.building)
-  const buttonText = state?.busy
-    ? (isRevert ? 'Putting back…' : 'Applying…')
-    : state?.building
-      ? 'Saved, building…'
-      : state?.done
-        ? (isRevert ? 'Put back ✓' : 'Applied ✓')
-        : restingLabel
+/** Where the passage an edit replaces is in its file, if every sentence it is part of is approved. */
+function approvedPlace(known: Known, passage: string): { from: number; to: number } | null {
+  const from = known.text.indexOf(passage.trim())
+  if (from < 0 || known.text.indexOf(passage.trim(), from + 1) >= 0) return null
+  const to = from + passage.trim().length
+  const on = known.sentences.filter(([a, b]) => a < to && b > from)
+  return on.length && on.every(([, , approved]) => approved) ? { from, to } : null
+}
+
+/**
+ * Approving an edit that has been used. It can be where the text it replaced
+ * was approved. What the reader approves is the version that using it saved,
+ * so a press that comes before the save is done waits for it.
+ */
+function useApprove(projectName: string, slot: PassageSlot, open: boolean, optionsRevision: string | null) {
+  const ribbon = useMemo(() => ribbonForTyping(projectName, slot.file), [projectName, slot.file])
+  // As it was before the edit was used, which is what says whether it was approved.
+  const before = useRef<{ known: Known; passage: string } | null>(null)
+  const saving = useRef<Promise<string | null> | null>(null)
+  const [can, setCan] = useState(false)
+  const [approved, setApproved] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const passage = slot.anchor_source
+  useEffect(() => {
+    if (!open) { before.current = null; saving.current = null; setCan(false); setApproved(null); setError(null); return }
+    if (saving.current || !optionsRevision || slot.stale) return
+    let current = true
+    ribbon.read(optionsRevision).then(known => {
+      if (!current || saving.current) return
+      before.current = known && approvedPlace(known, passage) ? { known, passage } : null
+      setCan(!!before.current)
+    }, () => { if (current && !saving.current) { before.current = null; setCan(false) } })
+    return () => { current = false }
+  }, [open, optionsRevision, passage, ribbon, slot.stale])
+  const used = (saved: Promise<string | null>) => { saving.current = saved; setApproved(null); setError(null) }
+  const putBack = (option: PassageOption) => {
+    for (const { option_id } of slot.options) ribbon.takeOff(`${slot.slot_id}/${option_id}`)
+    ribbon.takeOff(`${slot.slot_id}/${option.option_id}`)
+    if (approved) ribbon.takeOff(`${slot.slot_id}/${approved}`)
+    before.current = null; saving.current = null
+    setCan(false); setApproved(null); setError(null)
+  }
+  const approve = async (option: PassageOption) => {
+    const was = before.current, place = was && approvedPlace(was.known, was.passage)
+    if (!was || !place || !saving.current || approved) return
+    setApproved(option.option_id); setError(null)
+    try {
+      const revision = await saving.current
+      // It wasn't saved, and the edit says so itself.
+      if (!revision) { setApproved(null); return }
+      const now = await ribbon.read(revision), length = was.known.text.length - (place.to - place.from)
+      const insert = now ? now.text.length - length : -1
+      const same = !!now && insert >= 0 && now.text.startsWith(was.known.text.slice(0, place.from)) && now.text.slice(place.from + insert) === was.known.text.slice(place.to)
+      const sentences = same ? approvedAfter(was.known, now, [{ mine: true, edits: [{ ...place, insert }] }]) : []
+      if (!sentences.length) throw new Error('Not approved — the paper changed here while this was being saved.')
+      ribbon.approve(revision, sentences, `${slot.slot_id}/${option.option_id}`)
+    } catch (failure) {
+      setApproved(null)
+      setError(reportUiError({ surface: 'edits', action: 'approve-passage', error: failure, context: { project: projectName, file: slot.file, slotId: slot.slot_id, optionId: option.option_id } }))
+    }
+  }
+  return { can, approved, error, used, putBack, approve }
+}
+
+/** The one spot that uses an edit and then approves it. It is as wide as the wider word whatever it holds, so nothing beside it moves. */
+function UseSpot({ option, isIn, canApprove, onUse, onApprove }: { option: PassageOption; isIn: boolean; canApprove: boolean; onUse: (option: PassageOption) => void; onApprove?: (option: PassageOption) => void }) {
+  const says = !isIn ? 'Use this' : canApprove ? 'Approve' : null
   return (
-    <span className="edits-col__act">
-      <button
-        type="button"
-        className={`edits-col__use${isRevert ? ' edits-col__use--revert' : ''}${isPending ? ' edits-col__use--busy' : ''}${state?.done ? ' edits-col__use--done' : ''}`}
-        disabled={Boolean(isPending || state?.done)}
-        aria-busy={isPending ? true : undefined}
-        data-building={state?.building ? 'true' : undefined}
-        onClick={() => onUse(option)}
-      >{buttonText}</button>
-      {settledConfirmation && (
-        <span className="edits-col__applied" role="status" data-applied-confirmation="true">
-          ✓ {settledConfirmation.reverted ? 'Put back' : 'In the paper now'}
-        </span>
-      )}
-      {!settledConfirmation && durableApplied && (
-        <span className="edits-col__applied edits-col__applied--settled" data-applied-settled="true">
-          ✓ In the paper now
-        </span>
-      )}
+    <span className="edits-col__spot">
+      {['Use this', 'Approve'].map(word => <span key={word} className="edits-col__use edits-col__spot-room" aria-hidden="true">{word}</span>)}
+      {says && <button type="button" className="edits-col__use" onClick={() => isIn ? onApprove?.(option) : onUse(option)}>{says}</button>}
     </span>
   )
 }
 
-function OptionCard({ slot, option, live, state, left = false, onUse, onLeave, decided = false }: {
+function PutBack({ option, state, onUse }: { option: PassageOption; state: UseState | undefined; onUse: (option: PassageOption) => void }) {
+  const saving = Boolean(state?.busy || state?.building)
+  return <button type="button" className="edits-col__use edits-col__use--revert edits-col__put-back" aria-disabled={saving} aria-busy={saving || undefined} onClick={() => { if (!saving) onUse(option) }}>Put back</button>
+}
+
+function OptionCard({ slot, option, live, state, left = false, onUse, onLeave, isIn = false, approval, room }: {
   slot: PassageSlot
   option: PassageOption
   live: PassageOption | null
@@ -315,40 +351,43 @@ function OptionCard({ slot, option, live, state, left = false, onUse, onLeave, d
   left?: boolean
   onUse: (option: PassageOption) => void
   onLeave?: (option: PassageOption, left: boolean) => void
-  /** Just used or left, with nothing else to decide here. */
-  decided?: boolean
+  /** Used here just now: its words are the paper's, or are on their way there. */
+  isIn?: boolean
+  approval?: ReturnType<typeof useApprove>
+  /** How high its text was before it was used, which it keeps. */
+  room?: { current: number }
 }) {
   const ranked = rankedBy(option), notes = rankNotes(option)
   const whyHtml = useMemo(() => (option.why ? inline(option.why) : ''), [option.why])
+  const text = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { if (room && !isIn && text.current) room.current = text.current.offsetHeight })
   return (
-    <div className={`edits-col__option${option.superseded_by ? ' edits-col__option--superseded' : ''}`} data-option-id={option.option_id}>
+    <div className={`edits-col__option${option.superseded_by ? ' edits-col__option--superseded' : ''}${isIn ? ' edits-col__option--in' : ''}`} data-option-id={option.option_id}>
       <div className="edits-col__header">
         <span className="edits-col__label">{option.is_live ? 'In the paper now' : option.kind === 'previous' ? 'Before that edit' : option.label}</span>
-        {!option.is_live && (!decided || left || state?.building) && <UseButton option={option} state={state} onUse={onUse} />}
-        {onLeave && !state?.busy && !state?.building && <button type="button" className="edits-col__use edits-col__use--revert" onClick={() => onLeave(option, !left)}>{left ? 'Bring back' : 'Leave it'}</button>}
+        {option.kind === 'previous' && !option.is_live ? <PutBack option={option} state={state} onUse={onUse} /> : !option.is_live && <UseSpot option={option} isIn={isIn} canApprove={!!approval?.can && !approval.approved} onUse={onUse} onApprove={approval?.approve} />}
+        {(onLeave || isIn) && <button type="button" className="edits-col__use edits-col__use--revert" style={isIn ? { visibility: 'hidden' } : undefined} onClick={() => onLeave?.(option, !left)}>{left ? 'Bring back' : 'Leave it'}</button>}
         {option.superseded_by && <span className="edits-col__note">earlier draft</span>}
         {ranked && <span className="edits-col__ranked" title={notes || undefined}>{ranked}</span>}
         <span className="edits-col__why" dangerouslySetInnerHTML={{ __html: whyHtml }} />
       </div>
-      {state?.error && <div className="edits-col__error edits-col__action-error" role="alert">{state.error}</div>}
-      <Splice slot={slot} option={option} live={live} />
+      {(state?.error || (isIn && approval?.error)) && <div className="edits-col__error edits-col__action-error" role="alert">{state?.error || approval?.error}</div>}
+      <div ref={text} style={isIn && room?.current ? { minHeight: room.current } : undefined}><Splice slot={slot} option={option} live={isIn ? null : live} /></div>
     </div>
   )
 }
 
-/** That an edit is in the paper, or was put back, and the way back from it. */
-function InPaper({ slot, applied, states, onUse }: { slot: PassageSlot; applied: { reverted: boolean } | null; states: Record<string, UseState>; onUse: (option: PassageOption) => void }) {
+/** The way back from an edit that is in the paper. That it is there says the edit is in. */
+function InPaper({ slot, applied, states, onUse, quiet = false, keep = false }: { slot: PassageSlot; applied: { reverted: boolean } | null; states: Record<string, UseState>; onUse: (option: PassageOption) => void; quiet?: boolean; keep?: boolean }) {
   const previous = replacedBy(slot)
-  const live = slot.options.find(option => option.is_live)
   const isIn = applied ? !applied.reverted : isAppliedSlot(slot) || slot.live_is_applied === true
-  if (!isIn && !applied) return null
-  const state = previous ? states[previous.option_id] : undefined
+  // Open, its place is kept, so that nothing gives way when it appears.
+  if (!isIn || !previous) return keep ? <span className="edits-col__in-paper edits-col__spot-room" aria-hidden="true"><span className="edits-col__use">Put back</span></span> : null
+  const state = states[previous.option_id]
   return (
-    <span className="edits-col__in-paper">
-      <span className="edits-col__applied" role="status" data-applied-confirmation="true">✓ {isIn ? 'In the paper now' : 'Put back'}</span>
-      {isIn && live?.author_name && <span className="edits-col__note">{live.author_name}</span>}
-      {isIn && previous && <UseButton option={previous} state={state} onUse={onUse} />}
-      {isIn && state?.error && <span className="edits-col__error" role="alert">{state.error}</span>}
+    <span className={`edits-col__in-paper${quiet ? ' edits-col__in-paper--quiet' : ''}`}>
+      {state?.error && <span className="edits-col__error" role="alert">{state.error}</span>}
+      <PutBack option={previous} state={state} onUse={onUse} />
     </span>
   )
 }
@@ -406,15 +445,19 @@ interface SlotViewProps {
   onShowUpdates: () => void
   onApplied: () => void
   onFocus: (focused: boolean) => void
+  /** An edit was used here, or put back. */
+  onUsed: (used: boolean) => void
 }
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
-function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, optionsRevision, open, navFocused, updates, onToggle, onShowUpdates, onApplied, onFocus }: SlotViewProps) {
+function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, optionsRevision, open, navFocused, updates, onToggle, onShowUpdates, onApplied, onFocus, onUsed }: SlotViewProps) {
   const { live, edits, left, superseded } = editsAndOlder(slot)
   // The open place holds still, and its old versions are folded: they can join it.
   const older = [...editsAndOlder(slot).older.filter(option => option.kind !== 'version'), ...versions]
   const { states, applied, apply } = useUseThis(projectName, slot, renderedRevision, optionsRevision, onApplied)
+  const approval = useApprove(projectName, slot, open, optionsRevision)
+  const room = useRef(0)
   const [showOlder, setShowOlder] = useState(false)
   // What was used or left here stays as it was until the reader goes on.
   const [decided, setDecided] = useState<PassageOption | null>(null)
@@ -453,9 +496,13 @@ function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, 
       return
     }
     setDraftBlockError(null)
-    setDecided(option.kind === 'previous' ? null : option)
-    void apply(option)
-  }, [projectName, slot.file, apply])
+    const back = option.kind === 'previous'
+    setDecided(back ? null : option)
+    onUsed(!back)
+    const saved = apply(option)
+    if (back) approval.putBack(option)
+    else approval.used(saved)
+  }, [projectName, slot.file, apply, approval, onUsed])
   const statusClass = slot.stale
     ? ' edits-col__slot--stale'
     : (!pending && durableApplied ? ' edits-col__slot--settled' : '')
@@ -535,7 +582,8 @@ function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, 
     onPointerEnter: () => onFocus(true), onPointerLeave: () => onFocus(false),
     onPointerDown: onBodyPointerDown, onPointerUp: onBodyPointerUp, onClick: onBodyClick,
   }
-  const inPaper = !slot.stale && <InPaper slot={slot} applied={settled} states={states} onUse={guardedApply} />
+  // Approved, or with nothing there to approve, Put back is all that is left and is quiet too.
+  const inPaper = !slot.stale && <InPaper slot={slot} applied={settled} states={states} onUse={guardedApply} quiet={!decided || !approval.can || !!approval.approved} keep={open} />
   const blocked = draftBlockError && <div className="edits-col__error edits-col__draft-guard" role="alert">{draftBlockError}</div>
 
   if (!open) {
@@ -544,47 +592,49 @@ function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, 
       <div className={`edits-col__slot edits-col__slot--closed${statusClass}${navFocused ? ' edits-col__slot--focused' : ''}`} {...events}>
         {blocked}
         <div className="edits-col__line">
-          {inPaper}
           <button type="button" className="edits-col__summary" {...explicitButtonEvents} aria-expanded={false}>
             {edits.length > 0 && <span className="edits-col__pill">{count(edits.length, 'edit')}</span>}
             <span className="edits-col__snippet" dangerouslySetInnerHTML={{ __html: inline(snippet) }} />
             {slot.top_attribution && <span className="edits-col__ranked">{slot.top_attribution}</span>}
           </button>
+          {inPaper}
         </div>
       </div>
     )
   }
   const card = (option: PassageOption) => <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} onUse={guardedApply} />
   const state = decided ? states[decided.option_id] : undefined
-  const done = !!decided && !state?.busy && !state?.error && !edits.some(option => option.option_id !== decided.option_id)
+  // Used, not left: from the press on, unless it couldn't be saved.
+  const isIn = !!decided && !left.some(option => option.option_id === decided.option_id) && !state?.error
+  const done = isIn && !edits.some(option => option.option_id !== decided.option_id)
   const edit = (option: PassageOption) => <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} left={left.includes(option)} onUse={guardedApply} onLeave={slot.stale ? undefined : leave}
-    decided={done && option.option_id === decided.option_id} />
+    isIn={isIn && option.option_id === decided.option_id} approval={approval} room={room} />
   // Used, it is the paper's own text now, still marked against what it replaced.
-  const used = done && ![...edits, ...left].some(option => option.option_id === decided.option_id)
+  const used = isIn && ![...edits, ...left].some(option => option.option_id === decided.option_id)
   // Alone in the place, what was left is what it was opened for.
   const leftOnly = !edits.length && left.length > 0
-  const names = [...(leftOnly ? [] : left.map(option => `${option.label}, left as is`)), ...older.map(option => option.kind === 'previous' ? 'before that edit' : option.label), ...(superseded.length ? [count(superseded.length, 'earlier draft')] : [])]
+  const names = [...(leftOnly ? [] : left.map(option => `${option.label}, left as is`)), ...older.filter(option => !used || option !== replacedBy(slot)).map(option => option.kind === 'previous' ? 'before that edit' : option.label), ...(superseded.length ? [count(superseded.length, 'earlier draft')] : [])]
   return (
-    <div className={`edits-col__slot edits-col__slot--open${statusClass}`} {...events}>
+    <div className={`edits-col__slot edits-col__slot--open${statusClass}${done ? ' edits-col__slot--in' : ''}`} {...events}>
       <div className="edits-col__line">
         <button type="button" className="edits-col__close" {...explicitButtonEvents} aria-expanded>
-          {edits.length ? count(edits.length, 'edit') : leftOnly ? 'Left as is' : 'No edits waiting'}{slot.top_attribution ? ` · ${slot.top_attribution}` : ''}{slot.stale ? ' · the paper has changed here since' : ''}
+          {edits.length || used ? count(edits.length + (used ? 1 : 0), 'edit') : leftOnly ? 'Left as is' : 'No edits waiting'}{slot.top_attribution ? ` · ${slot.top_attribution}` : ''}{slot.stale ? ' · the paper has changed here since' : ''}
         </button>
-        {inPaper}
         {names.length > 0 && (
           <button type="button" className="edits-col__earlier-toggle" aria-expanded={showOlder} onClick={() => setShowOlder(shown => !shown)}>
             {showOlder ? 'Hide' : 'Also'}: {names.join(', ')}
           </button>
         )}
+        {inPaper}
       </div>
       {blocked}
       {leaveError && <div className="edits-col__error edits-col__action-error" role="alert">{leaveError}</div>}
       {coversPaper && live && card(live)}
       {(leftOnly && !used ? left : edits).map(edit)}
-      {used && <OptionCard key={decided.option_id} slot={slot} option={{ ...decided, is_live: false }} live={replacedBy(slot) ?? live} state={state} onUse={guardedApply} decided />}
+      {used && <OptionCard key={decided.option_id} slot={slot} option={{ ...decided, is_live: false }} live={null} state={state} onUse={guardedApply} onLeave={slot.stale ? undefined : leave} isIn approval={approval} room={room} />}
       {showOlder && !leftOnly && left.map(edit)}
       {showOlder && [...older, ...superseded].map(card)}
-      {edits.length > 0 && !done && <Critique projectName={projectName} slot={slot} several={edits.length > 1} />}
+      {(edits.length > 0 || used) && <div style={done ? { visibility: 'hidden' } : undefined}><Critique projectName={projectName} slot={slot} several={edits.length > 1} /></div>}
       {updates > 0 && <button type="button" className="edits-col__updates" onClick={onShowUpdates}>+{updates} new {updates === 1 ? 'update' : 'updates'} — Show</button>}
     </div>
   )
@@ -1058,7 +1108,9 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   }, [active, projectName, slots, syncVersion])
   const highlight = useMemo(() => new SlotHighlight(editor, column.id), [editor, column.id])
   const focusedId = active ? (openId ?? navFocusId ?? hoverId ?? editorLinkedSlotId) : null
-  const focusedRects = focusedId ? places.get(focusedId)?.rects : undefined
+  // Used, it no longer waits for anybody, so the paper stops pointing at it.
+  const [usedId, setUsedId] = useState<string | null>(null)
+  const focusedRects = focusedId && !(focusedId === usedId && focusedId === openId) ? places.get(focusedId)?.rects : undefined
   useEffect(() => {
     if (active && focusedRects?.length) highlight.show(focusedRects, wholeDocDiffVisible)
     else highlight.clear()
@@ -1089,6 +1141,7 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
           open={open} navFocused={navFocusId === slot.slot_id} updates={open ? updates : 0}
           onToggle={() => toggle(slot)} onShowUpdates={showUpdates} onApplied={() => applied(slot.slot_id)}
           onFocus={focused => setHoverId(now => focused ? slot.slot_id : now === slot.slot_id ? null : now)}
+          onUsed={used => setUsedId(used ? slot.slot_id : null)}
         />
     )
   }

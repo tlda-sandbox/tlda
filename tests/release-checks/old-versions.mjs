@@ -435,11 +435,25 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
     // The place stays where it is while the paper is saved and built.
     await page.evaluate(() => {
       window.__tops = new Set()
-      const watch = () => { const row = document.querySelector('.edits-col__slot--open')?.closest('.edits-col__place'); if (row) window.__tops.add(Math.round(parseFloat(row.style.top))); requestAnimationFrame(watch) }
+      window.__lefts = {}
+      const watch = () => {
+        const row = document.querySelector('.edits-col__slot--open')?.closest('.edits-col__place')
+        if (row) window.__tops.add(Math.round(parseFloat(row.style.top)))
+        const header = row?.querySelector('.edits-col__header')
+        for (const [what, part] of [['name', '.edits-col__label'], ['reason', '.edits-col__why']]) {
+          const box = header?.querySelector(part)
+          if (box) { const at = box.offsetLeft - header.offsetLeft; if (!(window.__lefts[what] ??= []).includes(at)) window.__lefts[what].push(at) }
+        }
+        requestAnimationFrame(watch)
+      }
       watch()
     })
     await reach('Use this')
-    if (!await until(async () => await inPaper() && /In the paper now/.test(await page.locator('.edits-col').innerText()), 60_000)) return [...problems, 'Use this didn’t put the edit in the paper']
+    // Every place each thing on the edit's own line has been, from before the press to after the build.
+    if (!await until(async () => await inPaper() && await button('Put back').count(), 60_000)) return [...problems, 'Use this didn’t put the edit in the paper']
+    if (await place.locator('button').getByText('Approve', { exact: true }).count()) problems.push('Approve was offered for text nobody had approved')
+    const lefts = await page.evaluate(() => window.__lefts)
+    for (const [what, seen] of Object.entries(lefts)) if (Math.max(...seen) - Math.min(...seen) > 1) problems.push(`the ${what} moved sideways while the edit was used: ${seen.join(', ')}`)
     await reach('Put back')
     if (!await until(async () => !await inPaper(), 60_000)) problems.push('Put back didn’t take it out again')
     await sleep(3000)

@@ -38,8 +38,7 @@ async function tree(repoDir, commit) {
  * own words: the paper's own commands, the figures it shows, and the
  * conditions it is printed under.
  */
-export function paperVersion({ commit, files, texts, roots }) {
-  const parsed = new Map()
+export function paperVersion({ commit, files, texts, roots, parsed = new Map() }) {
   const parse = path => {
     if (!parsed.has(path)) parsed.set(path, texSentences(texts.get(path)))
     return parsed.get(path)
@@ -139,7 +138,11 @@ export function paperVersion({ commit, files, texts, roots }) {
 }
 
 const versions = new Map()
-/** The version of a paper at a commit of `repoDir`. Kept, because a commit never changes. */
+/**
+ * The version of a paper at a commit of `repoDir`, once for each of its
+ * documents that it has. Two documents can share a file and print it
+ * differently, so each is its own answer. Kept, because a commit never changes.
+ */
 export function readPaperVersion(repoDir, commit, roots) {
   const key = [repoDir, commit, ...roots].join('\0')
   const kept = versions.get(key)
@@ -149,7 +152,8 @@ export function readPaperVersion(repoDir, commit, roots) {
     const source = [...files].filter(([path]) => /\.(tex|sty|cls)$/i.test(path))
     const blobs = await readBlobs(repoDir, source.map(([, blob]) => blob))
     const texts = new Map(source.map(([path, blob]) => [path, blobs.get(blob)?.toString('utf8') ?? '']))
-    return paperVersion({ commit, files, texts, roots })
+    const parsed = new Map()
+    return { commit, texts, documents: roots.filter(root => texts.has(root)).map(root => paperVersion({ commit, files, texts, roots: [root], parsed })) }
   })()
   versions.set(key, reading)
   reading.catch(() => versions.delete(key))
@@ -238,7 +242,8 @@ function covered(mark, version) {
 
 /**
  * The state of every sentence of `current` after `marks`, oldest first.
- * `versionOf(commit)` gives the version a mark was made on. The answer has one
+ * `versionOf(commit)` gives the version a mark was made on, or a list with one
+ * for each document of it: text approved in any of them is. The answer has one
  * entry per sentence, `{ status, marks }` or null, and `breaks`: the sentences
  * that have a break before them, because what used to be there is gone.
  */
@@ -249,9 +254,8 @@ export function runForward(marks, versionOf, current) {
     if (!matches.has(version)) matches.set(version, version === current ? current.sentences.map(({ index }) => index) : sameSentences(version, current))
     return matches.get(version)
   }
-  marks.forEach((mark, number) => {
-    const version = versionOf(mark.approvedAtCommit)
-    if (!version) return
+  const documentsOf = mark => [versionOf(mark.approvedAtCommit) ?? []].flat()
+  marks.forEach((mark, number) => documentsOf(mark).forEach(version => {
     const { whole, touched } = covered(mark, version)
     const origin = matched(version)
     if (!CLEARS.has(mark.status)) {
@@ -264,7 +268,7 @@ export function runForward(marks, versionOf, current) {
         if (!there.length || !there.every(({ index }) => whole.has(index))) continue
         if (!there.every(({ prints }) => sentence.prints.every(print => prints.includes(print)))) continue
         const was = state[sentence.index]
-        state[sentence.index] = { status: mark.status, marks: was?.status === mark.status ? [...was.marks, number] : [number] }
+        state[sentence.index] = { status: mark.status, marks: was?.status === mark.status ? [...new Set([...was.marks, number])] : [number] }
       }
     }
     if (APPROVES.has(mark.status)) return
@@ -277,15 +281,15 @@ export function runForward(marks, versionOf, current) {
       const hit = from !== null ? touched.has(from) : version.sentences.some(({ key, index }) => key === sentence.key && touched.has(index) && !claimed.has(index))
       if (hit && (CLEARS.has(mark.status) || state[sentence.index]?.status !== mark.status)) state[sentence.index] = null
     }
-  })
+  }))
   const breaks = new Set()
-  const adjoined = (left, right, number) => {
-    const version = versionOf(marks[number].approvedAtCommit), origin = matched(version)
+  const adjoined = (left, right, number) => documentsOf(marks[number]).some(version => {
+    const origin = matched(version)
     const [a, b] = [left, right].map(sentence => sentence && (origin[sentence.index] === null ? null : version.sentences[origin[sentence.index]]))
     if (!left) return b?.at === 0
     if (!right) return !!a && a.at === version.byFile.get(a.file).length - 1
     return !!a && !!b && a.file === b.file && b.at === a.at + 1
-  }
+  })
   for (const own of current.byFile.values()) for (let i = 0; i <= own.length; i++) {
     const left = own[i - 1], right = own[i]
     const sides = [left, right].filter(Boolean)
@@ -306,6 +310,32 @@ export function lineCounter(text) {
   }
 }
 
+/**
+ * The answers for a paper's documents as one: `{ version, answer }` each. Text
+ * approved in some documents that print it but not in others says in which, as
+ * its state's `only`.
+ */
+export function together(documents) {
+  const byFile = new Map(), sentences = [], state = [], breaks = new Set()
+  for (const file of new Set(documents.flatMap(({ version }) => [...version.byFile.keys()]))) {
+    const places = new Map()
+    for (const { version, answer } of documents) for (const sentence of version.byFile.get(file) ?? []) {
+      places.set(sentence.from, [...places.get(sentence.from) ?? [], { sentence, root: version.roots[0], now: answer.state[sentence.index], broken: answer.breaks.has(sentence.index) }])
+    }
+    byFile.set(file, [...places].sort(([a], [b]) => a - b).map(([, seen], at) => {
+      const index = sentences.length
+      const sentence = { ...seen[0].sentence, at, index }
+      const best = seen.find(({ now }) => now?.status === 'approved')?.now ?? seen.find(({ now }) => now)?.now ?? null
+      const same = seen.filter(({ now }) => (now?.status ?? null) === (best?.status ?? null))
+      sentences.push(sentence)
+      state.push(best && { ...best, ...(same.length < seen.length && { only: same.map(({ root }) => root).join(', ') }) })
+      if (seen.some(({ broken }) => broken)) breaks.add(index)
+      return sentence
+    }))
+  }
+  return { version: { ...documents[0].version, roots: documents.flatMap(({ version }) => version.roots), byFile, sentences }, answer: { state, breaks } }
+}
+
 /** Runs of sentences in the same state, per file: `{ file, startLine, endLine, from, to, status, marks }`. */
 export function stretches(current, { state, breaks }) {
   const runs = []
@@ -314,10 +344,10 @@ export function stretches(current, { state, breaks }) {
     for (const sentence of own) {
       const now = state[sentence.index], status = now?.status ?? null
       const last = runs.at(-1)
-      if (last?.file === file && last.status === status && !breaks.has(sentence.index)) {
+      if (last?.file === file && last.status === status && last.only === now?.only && !breaks.has(sentence.index)) {
         last.to = sentence.to; last.endLine = line(sentence.to - 1)
         for (const number of now?.marks ?? []) if (!last.marks.includes(number)) last.marks.push(number)
-      } else runs.push({ file, startLine: line(sentence.from), endLine: line(sentence.to - 1), from: sentence.from, to: sentence.to, status, marks: [...now?.marks ?? []] })
+      } else runs.push({ file, startLine: line(sentence.from), endLine: line(sentence.to - 1), from: sentence.from, to: sentence.to, status, ...(now?.only && { only: now.only }), marks: [...now?.marks ?? []] })
     }
   }
   return runs
