@@ -1947,11 +1947,10 @@ ${PREVIEW_EYE_BRIDGE}
         }
       }
     });
-    // Prevent iframe from capturing wheel/touch scroll events (Safari ignores
-    // pointer-events:none on iframes for scroll gestures).
-    // Forward to parent so TLDraw still scrolls when text-select tool is active.
+    // Only the embedding canvas can take over a gesture. The same HTML
+    // opened in a tab must keep its native wheel and touch scrolling.
     function tldaAllowsInternalScroll(target) {
-      return !!(target && target.closest && target.closest('.tlda-scroll'));
+      return window.parent === window || !!(target && target.closest && target.closest('.tlda-scroll'));
     }
     ${markdownFenceWheelX}
     ${overflowingCodeFence}
@@ -4198,8 +4197,7 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
       Reveal.configure({
         keyboard: false,
         controls: false,
-        touch: false,
-        mouseWheel: false,
+        ...(legacySlideLock ? { touch: false, mouseWheel: false } : {}),
         embedded: true,
         progress: false,
         slideNumber: false,
@@ -5078,9 +5076,9 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
       }
     }, true);
 
-    // Forward wheel events to parent (TLDraw handles scrolling)
+    // As on an HTML page, only an embedded deck hands gestures to tldraw.
     function tldaSlideAllowsInternalScroll(target) {
-      return !!(target && target.closest && target.closest('.tlda-scroll'));
+      return window.parent === window || !!(target && target.closest && target.closest('.tlda-scroll'));
     }
     document.addEventListener('wheel', function(e) {
       if (tldaSlideAllowsInternalScroll(e.target)) return;
