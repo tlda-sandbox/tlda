@@ -94,10 +94,13 @@ for (const [choice, shared] of [['held', 'Two, mine.'], ['accepted', 'Two, by th
   test(`choosing ${choice === 'held' ? 'my edit' : 'the accepted version'} settles the line both changed and keeps the rest of both`, async t => {
     const project = await paper(t)
     const room = await project.daemon.getRoom('paper', 'beds.tex')
+    const told = []
+    room.clients.add({ readyState: 1, send: raw => told.push(JSON.parse(raw)) })
     type(room, 'Two', ', mine')
     type(room, 'Three.', ' Mine.')
     await project.agentWrites(BEDS.replace('Two.', 'Two, by the agent.').replace('Four.', 'Four. Agent.'))
     assert.equal(room.blocked, true)
+    assert.equal(told.findLast(message => message.status === 'conflict').choiceKeepsBoth, true)
     const accepted = `${await project.server('show', `${project.head}:beds.tex`)}\n`
     const answer = await project.daemon.submitFiles('paper', {
       expectedRevision: project.head, resolveHeld: choice,

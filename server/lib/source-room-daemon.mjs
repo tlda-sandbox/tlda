@@ -780,6 +780,7 @@ export function createSourceRoomDaemon({
       if (room.blocked && !room.guardedPending && !sameValue(current, incoming)) {
         room.heldRevision = revision || null
         persistRoom(room)
+        room.choiceKeepsBoth = Boolean(await acceptedBase(room, repository, revision))
         return { ok: true, conflicted: true, held: true, pending: true, incoming }
       }
       // A later ordinary edit is judged against the incoming text below. A
@@ -850,6 +851,7 @@ export function createSourceRoomDaemon({
       room.guardError = null
       room.blocked = merged.conflicted
       persistRoom(room)
+      if (room.blocked) room.choiceKeepsBoth = Boolean(await acceptedBase(room, repository, revision))
       return { ok: true, conflicted: merged.conflicted, pending: !sameValue(roomValue(room), incoming), workingPending: !sameValue(roomValue(room), headValue), incoming }
     } catch (error) {
       holdRoomError(room, error)
@@ -1776,6 +1778,7 @@ export function createSourceRoomDaemon({
       type: 'status', status,
       file: room.filePath, sourceRevision: room.heldRevision,
       error: room.writeError || room.guardError || reason, building: status === 'queued',
+      ...(status === 'conflict' && room.choiceKeepsBoth && { choiceKeepsBoth: true }),
     })
   }
 
@@ -1791,6 +1794,13 @@ export function createSourceRoomDaemon({
     }
   }
 
+  /** The accepted version a held text started from, or null when it is not known. */
+  async function acceptedBase(room, repository, revision) {
+    if (!room.baseVerified || !revision || typeof repository.isAncestor !== 'function') return null
+    const from = await lastSaveAccepted(room) || room.workingRevision
+    return from && await repository.isAncestor(from, revision).catch(() => false) ? from : null
+  }
+
   /**
    * What a choice about held text writes: both sides' changes, and the chosen
    * side where they changed the same lines. Null when the room does not hold
@@ -1799,10 +1809,10 @@ export function createSourceRoomDaemon({
    */
   async function heldChoice(project, file, revision, resolveHeld) {
     const room = rooms.get(roomKey(project, file.path))
-    if (!room?.blocked || !room.baseVerified || room.guardedPending) return null
+    if (!room?.blocked || room.guardedPending) return null
     const repository = await (await sourceLifecycleStore(project)).gitRepository()
-    const from = await lastSaveAccepted(room) || room.workingRevision
-    if (!from || typeof repository.isAncestor !== 'function' || !await repository.isAncestor(from, revision).catch(() => false)) return null
+    const from = await acceptedBase(room, repository, revision)
+    if (!from) return null
     const base = await revisionValue(repository, from, file.path)
     const incoming = await revisionValue(repository, revision, file.path)
     const held = roomValue(room)

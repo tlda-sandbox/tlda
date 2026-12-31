@@ -1515,6 +1515,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   const [conflictRaw, setConflictRaw] = useState<{ text: string; side: ConflictSide }>({ text: '', side: 'ours' })
   const [conflictRevision, setConflictRevision] = useState<string | null>(null)
   const [conflictHeldTick, setConflictHeldTick] = useState(0)
+  const [choiceKeepsBoth, setChoiceKeepsBoth] = useState(false)
   const conflictLinesRef = useRef<{ from: number; to: number }[]>([])
   const conflictScrolledRef = useRef<string | null>(null)
   const [choosingIncoming, setChoosingIncoming] = useState(false)
@@ -2634,6 +2635,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
               initialBlocked = true
               setHeldConflictFile(normalizeFile(typeof message.file === 'string' ? message.file : file))
               setConflictHeldTick((n) => n + 1)
+              setChoiceKeepsBoth(message.choiceKeepsBoth === true)
               setStatus('dirty')
               setStatusText('Held — someone else changed the same lines. Your text is safe here.')
             } else if (message.status === 'waiting') {
@@ -3569,6 +3571,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         acceptedRevision: conflictMode === 'held' ? heldAccepted?.revision : conflictRevision,
         serverRows: serverConflictRows.map((row) => ({ ...row, file: row?.file ? normalizeFile(row.file) : row?.file })),
         acceptedError: heldAccepted?.error ?? null,
+        choiceKeepsBoth,
       })
     : null
   const secondaryFile = sourceSplit
