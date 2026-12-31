@@ -225,18 +225,25 @@ export function mountClassroomInlineQmdEditor({
         catch (error) { showError(error.message) }
       }, execute)
       mounted.set(block, mountedEditor)
-      if (!existing) void restoreR({
-        question, id: this.id, source: this.source, output,
-        isCurrent: () => !ran && mounted.get(block)?.source() === this.source,
-      }).catch(error => showError(`This browser could not restore the R output: ${error.message}`))
+      if (!existing) this.restore(output, () => !ran && mounted.get(block)?.source() === this.source)
       return block
+    }
+
+    restore(output, isCurrent) {
+      void restoreR({ question, id: this.id, source: this.source, output, isCurrent })
+        .catch(error => showError(`This browser could not restore the R output: ${error.message}`))
     }
 
     updateDOM(block) {
       if (block.dataset.chunk !== this.id) return false
-      // Code that changed somewhere else has not been run here, so its old output goes.
-      if (mounted.get(block).source() !== this.source) outputs.get(this.id)?.replaceChildren()
+      // Code that changed somewhere else: its old output goes, and a run of the new code comes with it.
+      const changed = mounted.get(block).source() !== this.source
       mounted.get(block).replace(this.source)
+      if (changed) {
+        const output = outputs.get(this.id)
+        output.replaceChildren()
+        this.restore(output, () => mounted.get(block)?.source() === this.source && !output.childNodes.length)
+      }
       block.querySelector('[data-merge-direction="-1"]').hidden = !this.mergeAbove
       block.querySelector('[data-merge-direction="1"]').hidden = !this.mergeBelow
       return true

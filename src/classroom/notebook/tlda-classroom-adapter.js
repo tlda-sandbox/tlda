@@ -73,6 +73,17 @@ export function createTldaClassroomAdapter({
       setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
     },
 
+    /** What a cell printed when it was last run on any of the student's devices, or null. */
+    readRun(question, cell) {
+      return request(`runs/${encodeURIComponent(question)}/${encodeURIComponent(cell)}`)
+    },
+    async saveRun(question, cell, run) {
+      const response = await fetch(apiUrl(`runs/${encodeURIComponent(question)}/${encodeURIComponent(cell)}`), {
+        method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(run),
+      })
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `The server answered HTTP ${response.status}.`)
+    },
+
     /** What the student wrote, as of `revision`, as a ZIP. */
     async ownFiles(revision) {
       const response = await fetch(apiUrl(`homework.zip?own=${encodeURIComponent(revision)}`), { credentials: 'same-origin' })

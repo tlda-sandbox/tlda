@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import express from 'express'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { unzipSync, strFromU8 } from 'fflate'
@@ -39,6 +39,8 @@ const MAX_SVG_BYTES = 4 * 1024 * 1024
 const MAX_PDF_BYTES = 16 * 1024 * 1024
 const DEFAULT_PDFJS_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../dist/assets/pdfjs')
 const MAX_QMD_CHARS = 512_000
+const MAX_RUN_CHARS = 8 * 1024 * 1024
+const MAX_RUNS = 500
 const DEVICE_TRANSFER_TTL_MS = 10 * 60 * 1000
 const UUID_OR_SHA = /^[a-f0-9-]{36,64}$/
 const SAFE_QUESTION_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -575,6 +577,45 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
       if (!bytes) return res.sendStatus(404)
       res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'attachment' })
       return res.type('application/octet-stream').send(bytes)
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: error.message })
+      next(error)
+    }
+  })
+
+  // What a piece of code printed when it was last run on the page, for the
+  // student's other devices. It is beside the draft, not in it: running code
+  // is not a change to the homework.
+  const runFile = (req, res) => {
+    const { questionId, cellId } = req.params
+    if (!SAFE_QUESTION_ID.test(questionId) || !SAFE_QUESTION_ID.test(cellId)) { res.sendStatus(404); return null }
+    const { dir } = draftManager.draftPaths(req.classroomDraftAssignment.id, req.classroomPrincipal.studentId)
+    return join(dir, 'runs', `${questionId}.${cellId}.json`)
+  }
+  router.get('/assignments/:assignmentId/draft/runs/:questionId/:cellId', resolveStudentAssignment, async (req, res, next) => {
+    const file = runFile(req, res)
+    if (!file) return
+    try {
+      const run = await readFile(file, 'utf8').catch(error => { if (error.code === 'ENOENT') return 'null'; throw error })
+      res.set('Cache-Control', 'private, no-store')
+      return res.type('json').send(run)
+    } catch (error) { next(error) }
+  })
+  router.put('/assignments/:assignmentId/draft/runs/:questionId/:cellId', resolveStudentAssignment, async (req, res, next) => {
+    const file = runFile(req, res)
+    if (!file) return
+    const { source, results } = req.body || {}
+    if (typeof source !== 'string' || !Array.isArray(results)) return res.status(422).json({ error: 'A result needs the code it came from.' })
+    const run = JSON.stringify({ source, results })
+    if (run.length > MAX_RUN_CHARS) return res.status(413).json({ error: 'This result is too large to show on your other devices.' })
+    try {
+      await draftManager.ensureStudentDraft(req.classroomDraftAssignment, req.classroomPrincipal.studentId)
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+      if (!existsSync(file) && (await readdir(dirname(file))).length >= MAX_RUNS) return res.status(409).json({ error: 'This homework has too many results saved.' })
+      const partial = `${file}.${crypto.randomUUID()}`
+      await writeFile(partial, run, { mode: 0o600 })
+      await rename(partial, file)
+      return res.sendStatus(204)
     } catch (error) {
       if (error.status) return res.status(error.status).json({ error: error.message })
       next(error)

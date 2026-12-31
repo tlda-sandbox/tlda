@@ -142,6 +142,7 @@ function ensureNotebookStyles(targetDoc = document) {
     .classroom-nb-hand-in-dialog { box-sizing: border-box; inline-size: min(28rem, calc(100vw - 2rem)); padding: 1rem 1.25rem; border: 1px solid var(--bs-border-color, #999); border-radius: .5rem; }
     .classroom-nb-hand-in-dialog ul { padding-inline-start: 1.25rem; }
     .classroom-nb-hand-in-dialog form { display: flex; justify-content: flex-end; gap: .5rem; }
+    .classroom-nb-not-run { margin: 0; color: var(--bs-secondary-color, #6c757d); font-style: italic; font-family: var(--bs-body-font-family, sans-serif); }
     .classroom-nb-draft { position: relative; padding-block: .65rem 1rem; display: grid; gap: .65rem; }
     .classroom-nb-answer-editor { border: 1px solid var(--bs-border-color, #999); border-radius: .35rem; }
     .classroom-nb-answer-editor:focus-within { border-color: var(--bs-primary, #355b86); }
@@ -640,7 +641,13 @@ export function mountHomeworkNotebook({
   if (toolbarActions.childNodes.length) toolbar.append(toolbarActions)
   firstAnchor.before(toolbar)
 
-  const inlineRuns = openClassroomRunCache(adapter.cacheKey || location.pathname)
+  const localRuns = openClassroomRunCache(adapter.cacheKey || location.pathname)
+  /** The last run of this cell: from this device if it was of this code, else from wherever it was run last. */
+  async function lastRun(question, cell, source) {
+    const here = await localRuns(question, cell)
+    if (here?.source === source || !adapter.readRun) return here
+    return await adapter.readRun(question, cell).catch(error => { console.warn(error.message) }) || here
+  }
   const inlineDraft = adapter.openDraft((message, canRetry) => {
     status.value = message
     retry.hidden = !canRetry
@@ -671,7 +678,7 @@ export function mountHomeworkNotebook({
       answer.innerHTML = renderPreviewWithPdfs(text, answerPhotos.get(id)?.() || [])
       for (const chunk of classroomAnswerChunkRanges(text, id)) {
         const place = answer.querySelector(`[data-chunk-output="${CSS.escape(chunk.id)}"]`)
-        const saved = await inlineRuns(id, chunk.id)
+        const saved = await lastRun(id, chunk.id, chunk.source)
         const output = element('div')
         if (saved?.source === chunk.source) renderInlineResults(id, output, saved.results)
         else if (chunk.source.trim()) {
@@ -872,7 +879,9 @@ export function mountHomeworkNotebook({
     }
     try {
       renderInlineResults(question, output, results)
-      await inlineRuns(question, id, { source, results })
+      await localRuns(question, id, { source, results })
+      // This device has it either way; another one will say the code has to be run there.
+      void adapter.saveRun?.(question, id, { source, results }).catch(error => console.warn(error.message))
     } catch (error) {
       itemLibraries.get(question).error(`This browser could not save the R output for reload: ${error.message}`)
     } finally {
@@ -1355,11 +1364,13 @@ export function mountHomeworkNotebook({
         runR: options => runInline({ ...options, refreshPreview: updatePreview, templateBody, expectsAudio }),
         stopR: () => engine.interrupt(),
         async restoreR({ question: q, id, source, output, isCurrent }) {
-          const [saved] = await Promise.all([inlineRuns(q, id), initialLibrary])
-          if (saved?.source === source && isCurrent()) {
-            renderInlineResults(q, output, saved.results)
-            updatePreview()
-          }
+          const [saved] = await Promise.all([lastRun(q, id, source), initialLibrary])
+          if (!isCurrent()) return
+          if (saved?.source === source) renderInlineResults(q, output, saved.results)
+          else if (adapter.readRun && /^\s*[^#\s]/m.test(source)) {
+            output.replaceChildren(element('p', saved ? 'This code has changed since it was run. Run it again to see the result.' : 'Run this to see the result here.', { className: 'classroom-nb-not-run' }))
+          } else return
+          updatePreview()
         },
         showError: showItemError,
         extensions: proseExtensions,

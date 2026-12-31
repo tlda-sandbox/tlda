@@ -195,3 +195,18 @@ test('handing in says first what is missing, and a lost answer is not a second h
   assert.ok(await until(async () => /^Handed in/.test(await page.locator('.classroom-nb-receipt').innerText())), await page.locator('.classroom-nb-receipt').innerText())
   assert.deepEqual([uploads, await one.handIns()], [2, 1])
 })
+
+test('a result shows on the student’s other device, and code changed since says to run it again', { timeout: 60_000 }, async () => {
+  const one = student()
+  const laptop = await one.open(await browser.newContext())
+  const output = page => page.locator('#ans-exr-two .classroom-nb-r-output')
+  assert.equal((await output(laptop).innerText()).trim(), 'Run this to see the result here.')
+  await laptop.locator('#ans-exr-two button[aria-label="Run"]').click()
+  assert.ok(await until(async () => (await output(laptop).innerText()).trim() === '[1] 10', 45_000), await output(laptop).innerText())
+  const tablet = await one.open(await browser.newContext())
+  assert.ok(await until(async () => (await output(tablet).innerText()).trim() === '[1] 10'), await output(tablet).innerText())
+  await one.editor(text => text.replace('double(mean(beds$size))', 'max(beds$size)'))
+  for (const page of [laptop, tablet]) {
+    assert.ok(await until(async () => /changed since it was run/.test(await output(page).innerText())), await output(page).innerText())
+  }
+})
