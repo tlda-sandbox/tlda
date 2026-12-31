@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false, sparse-checkout: tests }
       - run: |
-          set -u; T=$(mktemp -d); fails=0; S=tests/claude-door-firewall-check.sh
+          set +e -u; T=$(mktemp -d); fails=0; S=tests/claude-door-firewall-check.sh
           sudo python3 tests/claude-door-tailnet.py $T/net > $T/tun & sleep 2
           state() { dscl . -list /Users | sort; dscl . -list /Groups | sort; sudo pfctl -s info 2>/dev/null | head -1 | cut -d' ' -f1,2; sudo pfctl -s Anchors -v 2>/dev/null; sudo pfctl -a com.apple/tlda-firewall-check -s rules 2>/dev/null; }
           expect() { echo "--- $1"; cat $T/out; if grep -q "$2" $T/out && grep -q 'Everything it added is gone' $T/out && state | diff $T/before -; then echo "ok - $1"; else echo "NOT OK - $1"; fails=$((fails + 1)); fi; }
