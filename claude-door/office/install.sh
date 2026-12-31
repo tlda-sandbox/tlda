@@ -43,7 +43,7 @@ cp "$build/get/node-v$NODE-darwin-arm64/bin/node" "$build/get/lego" "$new/bin/"
 cp "$source"/claude-door/*.mjs "$source/claude-door/package.json" "$source/claude-door/package-lock.json" "$new/claude-door/"
 cp "$source"/claude-door/office/*.sh "$source"/claude-door/office/*.sb "$new/claude-door/office/"
 cp "$source/server/lib/classroom-webauthn.mjs" "$new/server/lib/"
-(cd "$new/claude-door" && HOME="$build" PATH="$new/bin:$PATH" "$new/bin/node" "$build/get/node-v$NODE-darwin-arm64/lib/node_modules/npm/bin/npm-cli.js" ci --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null)
+(cd "$new/claude-door" && HOME="$build" PATH="$new/bin:$PATH" "$new/bin/node" "$build/get/node-v$NODE-darwin-arm64/lib/node_modules/npm/bin/npm-cli.js" ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error --no-update-notifier >/dev/null)
 chown -R root:wheel "$new"; chmod -R go-w "$new"; chmod -R a+rX "$new"; chmod 755 "$new"/bin/* "$new"/claude-door/office/*.sh
 mkdir -p "$ROOT"
 [ ! -d "$ROOT/app" ] || mv "$ROOT/app" "$build/previous"

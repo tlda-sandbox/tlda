@@ -14,9 +14,11 @@ within() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 plain() { if nc -z -G 2 -w 2 "$1" "$2" >/dev/null 2>&1; then echo open; else echo shut; fi; }
 as() { local user=$1; shift; if sudo -u "$user" nc -z -G 2 -w 2 "$1" "$2" >/dev/null 2>&1; then echo open; else echo shut; fi; }
 door_in() { within 6 sudo $O/confined.sh door $N -e "const s=require('net').connect($2,'$1');const e=x=>{console.log(x);process.exit()};s.on('connect',()=>e('open'));s.on('error',x=>e('shut '+x.code));setTimeout(()=>e('shut timeout'),2500)"; }
-shell_in() { within 5 sudo $O/confined.sh "$1" /bin/bash -c "exec 3<>/dev/tcp/$2/$3 && echo open" 2>&1 | grep -oE '^open$|not permitted' | head -1; }
-line_in() { shell_in line "$@"; }
-cert_in() { shell_in certificate "$@"; }
+# The line and the certificate are asked through the one program each may run
+# that opens connections: another would be stopped before it tried.
+said() { case "$1" in *'peration not permitted'*) echo 'not permitted' ;; '' | *'timed out'* | *timeout*) echo timeout ;; *) echo "$2" ;; esac; }
+line_in() { local out; out=$(within 5 sudo $O/confined.sh line /usr/bin/ssh -v -F none -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 -p "$2" "x@$1" true 2>&1 | grep -E 'Connection established|not permitted|timed out|refused|Could not|denied'); said "$out" "$(grep -q 'Connection established' <<< "$out" && echo open || echo "other: $out")"; }
+cert_in() { local host=$1 out; case $host in *:*) host="[$host]" ;; esac; out=$(within 6 sudo $O/confined.sh certificate $R/app/bin/lego --accept-tos --server "https://$host:$2/directory" --email a@example.org --dns cloudflare --domains x.example.org --path $R/certificates/probe run 2>&1 | grep -E 'dial|directory|acme' | tail -1); said "$out" "$(grep -qE 'dial|refused' <<< "$out" || [ -z "$out" ] && echo "other: $out" || echo open)"; }
 
 echo "# $(sw_vers -productVersion) $(uname -m)"
 sudo claude-door/office/install.sh || exit 1
@@ -45,7 +47,7 @@ ENV
 echo unused > "$T/dns_token"
 for file in door.env upstream_token line_key box_host_key.pub dns_token; do sudo cp "$T/$file" $R/etc/; done
 sudo mkdir -p $R/certificates/certificates $R/certificates/accounts; echo account | sudo tee $R/certificates/accounts/key >/dev/null; sudo cp "$T/$NAME.crt" "$T/$NAME.key" $R/certificates/certificates/
-sudo chown -R _claudecert:_claudedoor $R/certificates; sudo chmod 750 $R/certificates/certificates; sudo chmod 640 $R/certificates/certificates/*; sudo chmod 700 $R/certificates/accounts
+sudo chown -R _claudecert:_claudedoor $R/certificates; sudo chmod 750 $R/certificates/certificates; sudo chmod 640 $R/certificates/certificates/$NAME.crt $R/certificates/certificates/$NAME.key; sudo chmod 700 $R/certificates/accounts
 check 'Installed.*' 'installing again keeps the settings' sudo claude-door/office/install.sh
 sudo sed -i '' "s|line@|$USER@|" $O/line.sh # the box here logs in as this user
 
@@ -54,6 +56,7 @@ check '*Open.' 'it opens, turning the firewall on itself' sudo $R/door start
 through_box() { for _ in $(seq 20); do curl -s --max-time 3 --haproxy-protocol --haproxy-clientip 160.79.104.10 --cacert "$T/$NAME.crt" --connect-to "$NAME:443:127.0.0.1:8444" "https://$NAME/.well-known/oauth-protected-resource/mcp" && return; sleep 1; done; }
 check '*"resource":"https://door.example.org/mcp"*' 'a call reaches the door through the box and the line' through_box
 
+before=$(pgrep -U _claudedoor node | head -1); sleep 12; check "$before" 'the door is left running while its rules hold' pgrep -U _claudedoor node
 echo '# 1. what an agent running as the everyday user can do'
 for file in etc/upstream_token etc/line_key etc/dns_token data/door.db certificates/certificates/$NAME.key log/door.log; do check '*Permission denied*' "cannot read $file" cat $R/$file; done
 for file in app/claude-door/door.mjs app/claude-door/office/part.sh app/claude-door/office/door.sb app/bin/node etc/door.env door; do if [ -w $R/$file ] || [ -w "$(dirname $R/$file)" ]; then echo "not ok - can change $file"; fails=$((fails + 1)); else echo "ok - cannot change $file"; fi; done
@@ -78,7 +81,7 @@ for place in "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "$TAILNET 443" "$TAILNET2 443" "$
 check open 'line -> box' line_in $HOSTIP 2222
 for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 8452" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA" "1.1.1.1 443"; do check '*not permitted*' "line -/-> $place" line_in $place; done
 check open 'certificate -> a public web server' cert_in 1.1.1.1 443
-for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 443" "$HOSTIP 443" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA" "::1 443"; do got=$(cert_in $place); if [ "$got" = open ]; then echo "not ok - certificate -/-> $place"; fails=$((fails + 1)); else echo "ok - certificate -/-> $place"; fi; done
+for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 443" "$HOSTIP 443" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA" "::1 443"; do check '[nt][oi][tm]*' "certificate -/-> $place" cert_in $place; done
 
 echo '# 3. each limit alone. The firewall, without the sandbox:'
 check open 'door -> front door' as _claudedoor 127.0.0.1 $FRONT
@@ -99,7 +102,7 @@ sudo pfctl -d 2>/dev/null
 check '*Open.' 'it opens again with the firewall off beforehand' sudo $R/door start
 check shut 'the rules are back' as _claudedoor 127.0.0.1 $TLDA
 before=$(pgrep -U _claudedoor node | head -1); sudo pfctl -a com.apple/tlda-claude-door -F rules 2>/dev/null; sleep 9
-if sudo grep -q 'stopped: the firewall rules are no longer in force' $R/log/door.log && ! ps -p "$before" >/dev/null; then echo 'ok - without the rules the door stops'; else echo 'not ok - the door ran on without the rules'; fails=$((fails + 1)); fi
+if [ -n "$before" ] && sudo grep -q 'stopped: the firewall rules are no longer in force' $R/log/door.log && ! ps -p "$before" >/dev/null; then echo 'ok - without the rules the door stops'; else echo 'not ok - the door ran on without the rules'; fails=$((fails + 1)); fi
 sleep 8; check shut 'and comes back only with them' as _claudedoor 127.0.0.1 $TLDA
 
 echo '# the commands'
@@ -110,5 +113,5 @@ check shut 'nothing listens after a cut' plain 127.0.0.1 8453
 check '*com.tlda.claude-door.line" => disabled*' 'a cut lasts through a restart' launchctl print-disabled system
 check '*line: stopped*door: stopped*' 'status says so' sudo $R/door status
 
-if [ $fails -gt 0 ]; then echo "--- logs"; for f in door line certificate; do echo "[$f]"; sudo tail -15 $R/log/$f.log; done; tail -8 "$T/sshd.log"; sudo pfctl -a com.apple/tlda-claude-door -s rules; log show --last 4m --predicate 'sender == "Sandbox"' --style compact 2>/dev/null | grep -E 'deny' | grep -vE 'network' | awk '{$1=$2=$3=$4="";print}' | sort | uniq -c | sort -rn | head -40; fi
+if [ $fails -gt 0 ]; then echo "--- logs"; for f in door line certificate; do echo "[$f]"; sudo tail -15 $R/log/$f.log; done; sudo tail -8 "$T/sshd.log"; sudo pfctl -a com.apple/tlda-claude-door -s rules; log show --last 4m --predicate 'sender == "Sandbox"' --style compact 2>/dev/null | grep -E 'Sandbox: (node|ssh|lego|bash|sh|env|sleep|cut|chmod)\(.*deny' | awk '{$1=$2=$3=$4="";print}' | sort | uniq -c | sort -rn | head -40; fi
 echo "# failed: $fails"; exit $((fails > 0))

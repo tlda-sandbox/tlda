@@ -13,7 +13,9 @@ firewall_on() {
     [ -n "$expected" ] && [ "$(in_force)" = "$expected" ]
 }
 pfctl -s rules 2>/dev/null | grep -q '^anchor "com.apple/\*"' || pfctl -f /etc/pf.conf 2>/dev/null || true
-rules | pfctl -a "$ANCHOR" -f - 2>/dev/null || { echo "$part: not started: the firewall refused the rules" >&2; sleep 10; exit 1; }
+# The three parts start together, and pf takes one change at a time.
+load() { for _ in 1 2 3 4 5 6 7 8; do rules | pfctl -a "$ANCHOR" -f - 2>/dev/null && return; sleep 1; done; return 1; }
+load || { echo "$part: not started: the firewall refused the rules" >&2; sleep 10; exit 1; }
 expected=$(in_force)
 pfctl -s info 2>/dev/null | grep -q '^Status: Enabled' || pfctl -E 2>/dev/null || true
 firewall_on || { echo "$part: not started: the firewall rules are not in force" >&2; sleep 10; exit 1; }
