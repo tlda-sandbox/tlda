@@ -20,6 +20,7 @@ function parts() {
     versions: ids(shapes.map(({ id }) => /^shape:col-(\d+-shadow-[0-9a-f]+)-/.exec(id)?.[1])).length,
     marks: shapes.filter(shape => shape.meta?.diffTrigger).length,
     failed: !!document.querySelector('.shadow-history-error'),
+    coming: [...document.querySelectorAll('.shadow-scrubber-says [role="status"]')].some(said => said.innerText.includes('Getting')),
   }
 }
 
@@ -42,15 +43,20 @@ function apart(now, open) {
 
 /** Every way we know of to lose a part of one. `enter` opens a paper in a page and waits for its canvas. */
 export async function wholeOrNoneSteps({ step, origin, page, press, enter, hash, newest, project, other, contextOptions, settled = 2000 }) {
-  /** Whole within a while, and still so after that. */
+  /**
+   * Whole within a while, and still so after that. A tab changed to a version
+   * that has yet to be typeset has no pages again for a time, and says so.
+   */
   const whole = async (where, open, what) => {
-    let problems
-    for (const end = Date.now() + 15_000; ;) {
-      problems = apart(await where.evaluate(parts), open)
-      if (!problems.length || Date.now() > end) break
-      await sleep(200)
+    let now, problems
+    const read = async () => { now = await where.evaluate(parts); problems = apart(now, open) }
+    for (const end = Date.now() + 20_000; ;) {
+      await read()
+      if (problems.length && Date.now() < end) { await sleep(200); continue }
+      if (problems.length) break
+      await sleep(settled); await read()
+      if (!problems.length || !now.coming || Date.now() > end) break
     }
-    if (!problems.length) { await sleep(settled); problems = apart(await where.evaluate(parts), open) }
     return problems.map(problem => `${what}: ${problem}`)
   }
   const closeTab = (where, at = 0) => press(where.locator('.column-lane-tab[data-column-mode="whole-version"] .column-lane-tab__close').nth(at))
