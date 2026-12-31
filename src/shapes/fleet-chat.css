@@ -7344,16 +7344,11 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   overflow-wrap: anywhere;
   font: inherit;
 }
-.fleet-chat-shape .fleet-usage-limit-notice :is(select, .fleet-dead-reanimate) {
+.fleet-chat-shape .fleet-usage-limit-notice .fleet-dead-reanimate {
   pointer-events: auto;
 }
-.fleet-chat-shape .fleet-usage-limit-notice select {
-  max-width: 100%;
-  font: inherit;
-  color: var(--accent);
-  background: transparent;
-  border: 0;
-  cursor: pointer;
+.fleet-chat-shape .fleet-usage-limit-choice.is-unavailable {
+  opacity: var(--ui-tone-rest);
 }
 .fleet-chat-shape .fleet-dead-agent-notice-error {
   color: #d56a6a;
