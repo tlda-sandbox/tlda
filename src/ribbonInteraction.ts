@@ -8,14 +8,15 @@
 import { atom, type Editor, type TLShapeId } from 'tldraw'
 import { isAutomatedBrowser } from './cameraLink'
 import { getHumanId, getHumanName, subscribe } from './fleet/fleet-data.mjs'
-import { fetchRibbon, type RibbonAnswer, type RibbonMark } from './historyStore'
-import type { SvgPage } from './loaders/types'
+import { fetchRibbon, fetchSentences, type RibbonAnswer, type RibbonMark } from './historyStore'
+import { currentDocumentInfo, type SvgPage } from './loaders/types'
 import { log } from './logger'
 import { overlapsRibbonX } from './ribbonZone'
 import { HIGHLIGHT_TO_STATUS, type LineStatus } from './shapes/UnderstandingLineShape'
 import { RIBBON_LANE_WIDTH, RIBBON_LANE_X } from './shapes/ribbon-geometry'
 import { pdfToCanvas } from './synctexAnchor'
 import { texPageOffset } from './synctexLookup'
+import { getMainEditor } from './wm/editor-host-bridge'
 
 const RIBBON_SHAPE_ID = 'shape:understanding-ribbon' as TLShapeId
 const DOC_VERSION_SENTINEL_ID = 'shape:doc-version--sentinel' as TLShapeId
@@ -150,6 +151,23 @@ function addMark(editor: Editor, status: LineStatus, spans: RibbonMark['spans'],
   }
   // The shape is locked, which editor.updateShape would refuse.
   editor.store.update(RIBBON_SHAPE_ID, shape => ({ ...shape, meta: { ...shape.meta, marks: [...getMarks(editor), mark] } }))
+}
+
+/** What somebody types into `file` of the paper on this canvas, as the source editor needs it (typedApproval.ts). */
+export function ribbonForTyping(projectName: string, file: string) {
+  const editor = () => currentDocumentInfo?.name === projectName ? getMainEditor() : null
+  return {
+    read: async (version: string) => {
+      const canvas = editor(), person = getHumanId()
+      if (!canvas || !person || !getRibbonShape(canvas) || !/\.tex$/i.test(file)) return null
+      const { text, sentences } = await fetchSentences(projectName, { version, sentences: true, file, person, automated: isAutomatedBrowser(), marks: getMarks(canvas) })
+      return text === null ? null : { text, sentences }
+    },
+    approve: (version: string, sentences: Array<[number, number]>) => {
+      const canvas = editor()
+      if (canvas) addMark(canvas, 'approved', sentences.map(([from, to]) => [file, from, to]), version)
+    },
+  }
 }
 
 /** `chosen` as stretches of source. What isn't printed between two neighbours goes with them. */
