@@ -35,3 +35,20 @@ test('a short unboxed answer typed under a box is caught', () => {
     assert.deepEqual(strayAnswers(submitted, handout).map(item => [item.id, item.firstLine]), [['ans-exr-properties-1', '5']])
   }
 })
+
+test('an answer under a box that still holds its own prompt is caught, by the editor and by the server', async () => {
+  const server = await import('../../../server/lib/classroom-submission.mjs')
+  const box = (id, body) => `::: {#ans-${id} .callout-answer}\n\n${body}\n\n:::\n`
+  const code = '```{r}\nx <- 1\n```'
+  const handed = `# One\n\n${box('a', '*(your comparison and explanation)*')}\nWhat comes next.\n\n${box('b', code)}\nThe end.\n`
+  const under = (source, mark) => source.replace(mark, `The first is bigger.\n\n${mark}`)
+  for (const check of [strayAnswers, server.strayAnswers]) {
+    const ids = source => check(source, handed).map(item => item.id)
+    assert.deepEqual(ids(handed), [])
+    assert.deepEqual(ids(under(handed, 'What comes next.')), ['ans-a'])
+    // Answered in the box, with a remark under it.
+    assert.deepEqual(ids(under(handed.replace('*(your comparison and explanation)*', 'They differ.'), 'What comes next.')), [])
+    // Handed out with code: running that as it is can be the answer.
+    assert.deepEqual(ids(under(handed, 'The end.')), [])
+  }
+})
