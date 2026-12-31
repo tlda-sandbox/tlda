@@ -1,6 +1,8 @@
 // Two quick taps on the front page's controls must both work, and the second
 // must not reach iOS as a double tap, which zooms the page. The test browser
 // doesn't zoom, so this reads what stops the zoom: the second touchend canceled.
+import { saveSettings } from './app-copy.mjs'
+import { READER } from './people.mjs'
 import { Reader } from './reader.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -48,4 +50,6 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
   if (!outcome.ok) await report.evidence(name, reader, null)
   report.step(outcome)
   await reader.close()
+  // It's saved to the reader's account, and the steps after this one are about Working.
+  await saveSettings(origin, READER.id, { 'conversational-tlda-trial': false })
 }
