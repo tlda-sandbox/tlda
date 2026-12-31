@@ -1,14 +1,15 @@
 // The whole way in on this machine: the real tlda server and front door, the
-// office containers with their firewalls, the box, and stand-ins for the
-// hosting company's edge. Needs Docker and openssl.
+// door, the line, the box, and stand-ins for the hosting company's edge. The
+// box and the line's ssh run in Docker; needs Docker and openssl. What confines
+// the office end on a Mac is tested by tests/claude-door-mac.sh.
 //
 //   node tests/claude-door-chain.browser.mjs --build   build the images first
 //   node tests/claude-door-chain.browser.mjs --keep    leave it running to attack
 import '../server/lib/test-support/wire-env.mjs'
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,7 +22,7 @@ import { spawnDetachedServer } from '../cli/lib/server-start.mjs'
 import { createFrontDoor } from '../scripts/hosted-front-door.mjs'
 import { createKnock, createSignIn } from './claude-door-sign-in.mjs'
 
-const repo = fileURLToPath(new URL('..', import.meta.url)), office = join(repo, 'claude-door/office')
+const repo = fileURLToPath(new URL('..', import.meta.url)), runScript = join(repo, 'claude-door/run.mjs')
 const NAME = 'door.example.org', PRIVATE = 'https://signin.example-tailnet.ts.net', OFFICE = '203.0.113.7', KEEP = process.argv.includes('--keep')
 const run = promisify(execFile)
 const sleep = ms => new Promise(done => setTimeout(done, ms))
@@ -34,14 +35,13 @@ test('the whole way in', { timeout: 110_000 }, async t => {
   t.after(async () => { if (KEEP) return; for (const step of undo.reverse()) await Promise.resolve(step()).catch(error => console.error(error.message)); await sleep(300); rmSync(dir, { recursive: true, force: true }) })
   const sh = (file, args, options = {}) => run(file, args, { cwd: repo, maxBuffer: 1 << 24, ...options })
   const openssl = (...args) => execFileSync('openssl', args, { cwd: dir, stdio: 'ignore' })
-  if (process.argv.includes('--build')) await Promise.all([['door', 'claude-door/office/Dockerfile', '.'], ['firewall', 'claude-door/office/firewall.Dockerfile', '.'], ['line', 'claude-door/office/line.Dockerfile', '.'], ['box', 'claude-door/box/Dockerfile', 'claude-door/box']]
-    .map(([name, file, context]) => sh('docker', ['build', '-q', '-t', name === 'box' ? 'claude-door-box' : `claude-door-${name}`, '-f', file, context])))
+  if (process.argv.includes('--build')) await Promise.all([sh('docker', ['build', '-q', '-t', 'claude-door-box', 'claude-door/box']), sh('docker', ['build', '-q', '-t', 'claude-door-ssh', '-f', 'tests/claude-door-ssh.Dockerfile', 'tests'])])
 
   // --- tlda, as deployed: a gate-off server on loopback, and the front door beside it.
   const configDir = join(dir, 'config'); mkdirSync(configDir)
   const tldaPort = await freePort(), base = `http://127.0.0.1:${tldaPort}`, token = randomBytes(32).toString('hex')
   const env = Object.fromEntries(['PATH', 'HOME', 'LANG'].filter(key => process.env[key]).map(key => [key, process.env[key]]))
-  Object.assign(env, { NODE_ENV: 'test', HOST: '0.0.0.0', PORT: String(tldaPort), TLDA_CONFIG_DIR: configDir, TLDA_ENV: 'claude-door-test', PROJECTS_DIR: join(dir, 'projects'), TLDA_FLEET_DB: join(dir, 'fleet.db'), TLDA_CLASSROOM_DB: join(dir, 'classroom.db'), TLDA_DEV_SERVER: '1', TLDA_TASK_DOC_STARTUP_FLUSH_DELAY_MS: '-1', TLDA_TLS_CERT: join(dir, 'none.pem'), TLDA_TLS_KEY: join(dir, 'none.pem'), TLDA_CHAT_LOGIN_TOKEN: token })
+  Object.assign(env, { NODE_ENV: 'test', HOST: '127.0.0.1', PORT: String(tldaPort), TLDA_CONFIG_DIR: configDir, TLDA_ENV: 'claude-door-test', PROJECTS_DIR: join(dir, 'projects'), TLDA_FLEET_DB: join(dir, 'fleet.db'), TLDA_CLASSROOM_DB: join(dir, 'classroom.db'), TLDA_DEV_SERVER: '1', TLDA_TASK_DOC_STARTUP_FLUSH_DELAY_MS: '-1', TLDA_TLS_CERT: join(dir, 'none.pem'), TLDA_TLS_KEY: join(dir, 'none.pem'), TLDA_CHAT_LOGIN_TOKEN: token })
   writeFileSync(join(configDir, 'server.yaml'), JSON.stringify({ uploadDir: join(dir, 'uploads'), hostedEvents: { namespace: 'claude-door-test', callbackOrigins: [],
     bindings: [{ recipientId: 'fleet:claude-ai-connector', hostedThreadId: 'claude-ai', tokenEnv: 'TLDA_CHAT_LOGIN_TOKEN', initializeClient: true, chatLogin: {}, documentRead: true, fleetRead: true, fleetChat: { mode: 'local' } }] } }))
   writeFileSync(join(configDir, 'daemon.yaml'), `environments:\n  default: claude-door-test\n  values:\n    claude-door-test:\n      database: ${base}\n      store: ${base}\n      licenseKey: ""\n      runtimeRoot: ${JSON.stringify(repo)}\nterminalInputAllowed: false\n`)
@@ -49,16 +49,16 @@ test('the whole way in', { timeout: 110_000 }, async t => {
   spawnDetachedServer({ serverScript: join(repo, 'server/unified-server.mjs'), port: tldaPort, logFile: join(dir, 'server.log'), baseEnv: env, env: {}, onSpawn: child => { tlda = child; startup = watchSpawnedChild(child) } })
   undo.push(() => tlda.kill('SIGKILL'))
   const front = createFrontDoor({ token, upstream: base, log: () => {} })
-  const frontPort = await listen(front, '0.0.0.0'); undo.push(() => { front.closeAllConnections(); front.close() })
+  const frontPort = await listen(front); undo.push(() => { front.closeAllConnections(); front.close() })
 
   // --- keys and a certificate from a private authority.
   openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.crt', '-days', '2', '-subj', '/CN=test authority')
   openssl('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', `${NAME}.key`, '-out', 'door.csr', '-subj', `/CN=${NAME}`)
   writeFileSync(join(dir, 'ext'), `subjectAltName=DNS:${NAME}`)
   openssl('x509', '-req', '-in', 'door.csr', '-CA', 'ca.crt', '-CAkey', 'ca.key', '-CAcreateserial', '-days', '2', '-extfile', 'ext', '-out', `${NAME}.crt`)
-  await sh('docker', ['run', '--rm', '-u', `${process.getuid()}`, '-v', `${secrets}:/keys`, '--entrypoint', 'sh', 'claude-door-line', '-c', 'for name in line_key box_host_key; do ssh-keygen -q -t ed25519 -N "" -C "" -f /keys/$name; done'])
+  await sh('docker', ['run', '--rm', '-u', `${process.getuid()}`, '-v', `${secrets}:/keys`, '--entrypoint', 'sh', 'claude-door-ssh', '-c', 'for name in line_key box_host_key; do ssh-keygen -q -t ed25519 -N "" -C "" -f /keys/$name; done'])
   for (const [name, value] of [['upstream_token', token], ['dns_token', 'unused']]) writeFileSync(join(secrets, name), value)
-  execFileSync('chmod', ['-R', 'a+rX', dir])
+  execFileSync('chmod', ['600', join(secrets, 'line_key')])
 
   // --- the box, and the hosting edge that tells it who is calling.
   const boxPorts = { claude: await freePort(), line: await freePort() }
@@ -67,17 +67,23 @@ test('the whole way in', { timeout: 110_000 }, async t => {
   undo.push(() => sh('docker', ['rm', '-f', 'claude-door-box-test']))
   const through = (port, from) => { const socket = net.connect(port, '127.0.0.1'); socket.write(`PROXY TCP4 ${from} 10.0.0.1 40000 443\r\n`); return socket }
   const lineEdge = net.createServer(socket => { const box = through(boxPorts.line, OFFICE); socket.pipe(box).pipe(socket); for (const s of [socket, box]) s.on('error', () => { socket.destroy(); box.destroy() }) })
-  const lineEdgePort = await listen(lineEdge, '0.0.0.0'); undo.push(() => lineEdge.close())
+  const lineEdgePort = await listen(lineEdge); undo.push(() => lineEdge.close())
 
-  // --- the office containers, by the shipped compose file.
-  const privatePort = await freePort()
-  writeFileSync(join(dir, 'door.env'), Object.entries({ DOOR_NAME: NAME, PRIVATE_URL: PRIVATE, PRIVATE_PORT: privatePort, FRONT_DOOR_PORT: frontPort, BOX_ADDRESS: '172.30.77.1', BOX_PORT: lineEdgePort, ACME_EMAIL: 'a@example.org' }).map(([k, v]) => `${k}=${v}`).join('\n'))
-  const compose = (...args) => sh('docker', ['compose', '--env-file', join(dir, 'door.env'), '-f', join(office, 'compose.yaml'), '-p', 'claude-door', ...args], { env: { ...process.env, DOOR_DIR: dir } })
-  const door = command => sh(join(office, 'door.sh'), [command], { env: { ...process.env, CLAUDE_DOOR_DIR: dir } })
-  undo.push(() => compose('down', '-v', '-t', '1'))
-  await compose('create', '--no-build', 'door', 'line')
-  await sh('docker', ['run', '--rm', '-v', 'claude-door_certificates:/c', '-v', `${dir}:/from:ro`, '--entrypoint', 'sh', '-u', '0', 'claude-door-firewall', '-c', `mkdir -p /c/certificates && cp /from/${NAME}.crt /from/${NAME}.key /c/certificates/ && chmod -R a+rX /c`])
-  const up = () => compose('up', '-d', '--no-build', '--wait', '--wait-timeout', '40', 'door', 'line')
+  // --- the office end, with the settings its scripts give it.
+  const privatePort = await freePort(), publicPort = await freePort()
+  mkdirSync(join(dir, 'line'), { mode: 0o777 }); execFileSync('chmod', ['777', join(dir, 'line')])
+  const doorEnv = { PATH: process.env.PATH, DOOR_PUBLIC_URL: `https://${NAME}`, DOOR_PRIVATE_URL: PRIVATE, DOOR_PUBLIC_PORT: publicPort, DOOR_PRIVATE_PORT: privatePort, DOOR_UPSTREAM: `http://127.0.0.1:${frontPort}`,
+    DOOR_UPSTREAM_TOKEN_FILE: join(secrets, 'upstream_token'), DOOR_DATABASE: join(dir, 'door.db'), DOOR_CERT: join(dir, `${NAME}.crt`), DOOR_KEY: join(dir, `${NAME}.key`) }
+  const door = command => sh(process.execPath, [runScript, command], { env: doorEnv })
+  let doorProcess, doorLog = ''
+  const stopOffice = async () => { doorProcess?.kill('SIGKILL'); await sh('docker', ['rm', '-f', 'claude-door-line-test']) }
+  undo.push(stopOffice)
+  const up = async () => {
+    doorProcess = spawn(process.execPath, [runScript, 'serve'], { env: doorEnv })
+    for (const stream of [doorProcess.stdout, doorProcess.stderr]) stream.on('data', chunk => { doorLog += chunk })
+    await sh('docker', ['run', '-d', '--name', 'claude-door-line-test', '--network', 'host', '-u', `${process.getuid()}`, '-v', `${join(repo, 'claude-door/office/line.sh')}:/line.sh:ro`, '-v', `${secrets}:/keys:ro`, '-v', `${join(dir, 'line')}:/line`,
+      '-e', 'BOX_ADDRESS=127.0.0.1', '-e', `BOX_PORT=${lineEdgePort}`, '-e', 'DOOR_ADDRESS=127.0.0.1', '-e', `DOOR_PORT=${publicPort}`, '-e', 'LINE_KEY=/keys/line_key', '-e', 'BOX_HOST_KEY=/keys/box_host_key.pub', '-e', 'LINE_STATE=/line', 'claude-door-ssh', '/bin/sh', '/line.sh'])
+  }
   await Promise.all([up(), waitForSandboxServer(startup, base, join(dir, 'server.log'), { timeoutMs: 40_000 })])
 
   const browser = await chromium.launch(); undo.push(() => browser.close())
@@ -85,7 +91,7 @@ test('the whole way in', { timeout: 110_000 }, async t => {
   const signIn = await createSignIn({ expect: () => door('connect'), browser, knock, publicOrigin: `https://${NAME}`, privateOrigin: PRIVATE, privatePort })
   const { claude, approve, renew, save } = signIn
   const answered = async () => { for (let i = 0; i < 50; i++) { const reply = await knock('GET', '/.well-known/oauth-protected-resource/mcp').catch(() => null); if (reply) return reply.status; await sleep(250) } return 'no answer' }
-  const logs = async () => (await Promise.all(['claude-door-line-1', 'claude-door-door-1', 'claude-door-door-net-1', 'claude-door-line-net-1', 'claude-door-box-test'].map(name => sh('docker', ['logs', '--tail', '12', name]).then(result => `${name}:\n${result.stdout}${result.stderr}`, error => `${name}: ${error.message}`)))).join('\n')
+  const logs = async () => `${doorLog}\n${(await sh('docker', ['logs', '--tail', '12', 'claude-door-line-test'])).stderr}`
   if (await answered() !== 200) assert.fail(`the line did not come up\n${await logs()}`)
   let id = 0
   const tool = async (provider, name, args = {}) => {
@@ -93,8 +99,6 @@ test('the whole way in', { timeout: 110_000 }, async t => {
     if (reply.status !== 200) throw Object.assign(new Error(`HTTP ${reply.status}`), { status: reply.status })
     return JSON.parse(reply.text).result
   }
-  const inDoor = script => sh('docker', ['exec', 'claude-door-door-1', 'node', '-e', script], { timeout: 20_000 }).then(result => result.stdout.trim())
-  const reach = (host, port) => inDoor(`const s=require('net').connect(${port},${JSON.stringify(host)});const end=x=>{console.log(x);process.exit()};s.on('connect',()=>end('open'));s.on('error',e=>end(e.code));setTimeout(()=>end('blocked'),1500)`)
   const mine = claude()
 
   await t.test('the owner saves a passkey with a code from the office, and connects Claude', async () => {
@@ -108,20 +112,6 @@ test('the whole way in', { timeout: 110_000 }, async t => {
     const [a, b] = [(await tool(mine, 'login', { name: 'one' })).structuredContent, (await tool(mine, 'login', { name: 'two' })).structuredContent]
     assert.equal((await tool(mine, 'chat', { session_key: a.session_key, to: b.recipient_id, message: 'hello from one' })).isError, false)
     assert.deepEqual((await tool(mine, 'inbox', { session_key: b.session_key })).structuredContent.messages.map(m => m.text), ['hello from one'])
-  })
-  await t.test('the door reaches the front door and nothing else, including the rest of tlda', async () => {
-    assert.equal(await (await fetch(`${base}/api/health`)).ok, true, 'tlda itself is up and open on this machine')
-    const results = await Promise.all([reach('host.docker.internal', frontPort), reach('host.docker.internal', tldaPort), reach('172.30.77.1', tldaPort), reach('172.30.77.1', lineEdgePort), reach('1.1.1.1', 443), reach('100.100.100.100', 80),
-      inDoor(`require('dns').lookup('example.com',e=>{console.log(e?'blocked':'open');process.exit()});setTimeout(()=>{console.log('blocked');process.exit()},2500)`)])
-    assert.equal(results[0], 'open'); assert.ok(results.slice(1).every(value => value !== 'open'), results.join())
-    const control = await sh('docker', ['run', '--rm', '--network', 'claude-door_door', '--entrypoint', 'nc', 'claude-door-line', '-z', '-w', '2', '172.30.77.1', String(tldaPort)]).then(() => 'open', () => 'blocked')
-    assert.equal(control, 'open', 'the same address is reachable without the firewall, so the check above can fail')
-    const privileged = await sh('docker', ['exec', 'claude-door-door-1', 'sh', '-c', 'id -u; touch /tlda/x 2>&1; grep CapEff /proc/1/status']).catch(error => error)
-    assert.match(privileged.stdout, /^1000\n[\s\S]*Read-only[\s\S]*0000000000000000/)
-  })
-  await t.test('the line container cannot open the private page', async () => {
-    const out = await sh('docker', ['exec', 'claude-door-line-1', 'sh', '-c', `nc -z -w 2 172.30.77.10 8443 && echo public; nc -z -w 2 172.30.77.10 8080 && echo private; nc -z -w 2 172.30.77.1 ${tldaPort} && echo tlda; true`])
-    assert.equal(out.stdout.trim(), 'public')
   })
   await t.test('the box turns away every other address and name, and holds no key to the traffic', async () => {
     await Promise.all([assert.rejects(knock('GET', '/.well-known/oauth-authorization-server', { from: '203.0.113.9' })), assert.rejects(knock('GET', '/.well-known/oauth-authorization-server', { name: 'other.example.org' }))])
@@ -137,8 +127,8 @@ test('the whole way in', { timeout: 110_000 }, async t => {
     assert.doesNotMatch(lied, /HTTP\/1\.1 200/)
   })
   await t.test('cut closes it at once, ends the sign-in, and opening it again does not bring that back', async () => {
-    const said = await door('cut')
-    assert.match(said.stdout, /^Closed\.\n[\s\S]*Ended 1 sign-in/)
+    const call = tool(mine, 'login', { name: 'three' }).catch(() => {}); await stopOffice(); await call // what `door cut` does first
+    assert.match((await door('cancel')).stdout, /Ended 1 sign-in/)
     await assert.rejects(knock('GET', '/.well-known/oauth-protected-resource'))
     await up(); assert.equal(await answered(), 200)
     await assert.rejects(tool(mine, 'tools/list'), error => error.status === 401)
@@ -147,8 +137,8 @@ test('the whole way in', { timeout: 110_000 }, async t => {
     assert.ok((await tool(again, 'tools/list')).tools.length)
   })
   if (KEEP) {
-    writeFileSync(join(dir, 'README'), `box: docker exec -it claude-door-box-test sh\nClaude side of the box: 127.0.0.1:${boxPorts.claude} (send a PROXY line first)\nprivate page: 127.0.0.1:${privatePort} as ${PRIVATE}\ntlda: ${base}\nfront door: 127.0.0.1:${frontPort}\ncommands: CLAUDE_DOOR_DIR=${dir} ${office}/door.sh <command>\n`)
-    console.log(`\nLeft running. See ${dir}/README. Stop this program to end tlda; then docker rm -f claude-door-box-test and door.sh cut.\n`)
+    writeFileSync(join(dir, 'README'), `box: docker exec -it claude-door-box-test sh\nClaude side of the box: 127.0.0.1:${boxPorts.claude} (send a PROXY line first)\nprivate page: 127.0.0.1:${privatePort} as ${PRIVATE}\ntlda: ${base}\nfront door: 127.0.0.1:${frontPort}\ncommands: env ${Object.entries(doorEnv).map(([k, v]) => `${k}=${v}`).join(' ')} node ${runScript} <command>\n`)
+    console.log(`\nLeft running. See ${dir}/README. Stop this program to end tlda; then docker rm -f claude-door-box-test claude-door-line-test.\n`)
     await new Promise(done => process.once('SIGINT', done))
   }
 })
