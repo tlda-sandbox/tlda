@@ -48,6 +48,26 @@ test('a completed turn records when it ended, and later work clears it', () => {
   assert.equal(state.completedAtMs, null)
 })
 
+test('resuming a native child recovers its terminal record without replaying messages or private text', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'native-status-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const jsonlPath = path.join(dir, 'child.jsonl')
+  const timestamp = '2026-11-02T08:00:00Z'
+  const child = { timestamp, isSidechain: true, agentId: 'child' }
+  const records = [
+    { ...child, type: 'user', uuid: 'brief', parentUuid: null, message: { content: 'the original brief' } },
+    { ...child, type: 'assistant', uuid: 'answer', message: { stop_reason: 'end_turn', content: 'private' } },
+  ]
+  const bytes = records.map(JSON.stringify).join('\n') + '\n'
+  await writeFile(jsonlPath, bytes)
+  const watch = () => ({ jsonlPath, harnessKind: 'claude', nativeTaskState: {},
+    claudeStatusState: createClaudeStatusState(), transcriptStatusState: createTranscriptStatusState() })
+  assert.equal(await primeTranscriptStatus(watch(), Buffer.byteLength(bytes)), undefined)
+  const w = { ...watch(), nativeSubagent: { harnessChildId: 'child' } }
+  assert.deepEqual(await primeTranscriptStatus(w, Buffer.byteLength(bytes)),
+    { kind: 'return', direction: 'to_parent', peer: 'parent', record_id: 'answer', timestamp })
+})
+
 test('cold prefix and live tail use one extractor state without replaying activity', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'transcript-status-'))
   const jsonlPath = path.join(dir, 'session.jsonl')

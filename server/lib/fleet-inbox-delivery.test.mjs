@@ -124,6 +124,16 @@ test('chat and roster expose broker channel health without changing awake or res
   await store.upsertAgent({ id: 'fleet:observer', friendly_name: 'observer', labels: ['fleet:recipient'],
     registered_at: now, last_seen: now })
   await store.ensureSubscription({ owner: 'fleet:observer', query: 'from:sender', notificationPolicy: 'immediate' })
+  const before = ms => new Date(Date.parse(now) - ms).toISOString()
+  store.recordRuntimeState('fleet:recipient', { kind: 'ai', status: 'hibernating' }, before(1000))
+  for (const name of ['former', 'current', 'direct']) {
+    const agent = 'fleet:' + name
+    await store.upsertAgent({ id: agent, friendly_name: name, parent_agent_id: 'fleet:recipient',
+      registered_at: now, metadata: { native_subagent: true } })
+    await store.upsertTask({ id: 'native:subagent:' + agent, agent, description: 'Native work',
+      delegated_by: 'fleet:recipient', delegated_at: name === 'former' ? before(2000) : now,
+      status: 'working', acknowledged: true, metadata: { native: true, native_system: 'agy' } })
+  }
   store.setAgentDaemonRoute('fleet:recipient', 'channel-health:test')
   await store.ensureSubscription({ owner: 'fleet:recipient', query: 'to:me', notificationPolicy: 'immediate' })
   await store.close()
@@ -232,11 +242,32 @@ test('chat and roster expose broker channel health without changing awake or res
     // Same absent reader, but a daemon-reported absent process. The sender
     // must see a pending wake, and must not wait for the wake RPC to finish.
     holdWake = true
+    const nativeTask = async name => (await request(ws, 'native-' + name + '-' + Date.now(), 'task-by-id',
+      { task_id: 'native:subagent:fleet:' + name })).task
+    assert.equal((await nativeTask('former')).status, 'done')
+    assert.equal((await nativeTask('current')).status, 'working')
+    const wakesBeforeExit = daemon.rpcs.filter(rpc => rpc.op === 'notification-symptom').length
+    await t.test('a child terminal record reaches the task reader without a parent reply', async () => {
+      assert.equal((await nativeTask('direct')).status, 'working')
+      daemon.socket.send({ type: 'native-subagent-event', parent_agent_id: 'fleet:recipient', child_agent_id: 'fleet:direct',
+        harness: 'agy', kind: 'return', direction: 'to_parent', timestamp: new Date().toISOString(),
+        source_session_id: 'direct-session', record_id: 'end' })
+      const deadline = Date.now() + 15_000
+      while ((await nativeTask('direct')).status !== 'done' && Date.now() < deadline) await sleep(50)
+      assert.equal((await nativeTask('direct')).status, 'done')
+      assert.equal((await nativeTask('current')).status, 'working')
+      assert.equal(daemon.rpcs.filter(rpc => rpc.op === 'notification-symptom').length, wakesBeforeExit)
+    })
     daemon.socket.send({ type: 'process-liveness', agent_id: 'fleet:recipient', alive: false })
     const hibernationDeadline = Date.now() + 15_000
     while ((await roster()).status !== 'hibernating' && Date.now() < hibernationDeadline) await sleep(50)
     assert.equal((await roster()).status, 'hibernating')
     const wakeRequests = () => daemon.rpcs.filter(rpc => rpc.op === 'notification-symptom').length
+    await t.test('startup and a daemon-confirmed parent exit close only the corresponding native work without wake', async () => {
+      assert.equal((await nativeTask('current')).status, 'done')
+      assert.equal((await nativeTask('former')).metadata.close_reason, 'parent-session-ended')
+      assert.equal(wakeRequests(), wakesBeforeExit)
+    })
     const priorRequests = wakeRequests()
     await t.test('quiet close retains each task and report without notifying a sleeping delegator', async () => {
       const db = new Database(dbPath, { readonly: true })

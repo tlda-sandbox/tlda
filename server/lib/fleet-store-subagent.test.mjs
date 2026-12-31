@@ -43,6 +43,71 @@ test('native exchanges commit ordinary chat and task events once, including retu
   assert.equal(store.isUnreadPending(actualMail.id, child), true)
 })
 
+test('only evidence after delegation closes native work, quietly and across parent restarts', async t => {
+  const store = new FleetStore(':memory:', { taskDoc: false })
+  t.after(() => store.close())
+  const parent = 'fleet:parent', daemon = 'test:testing'
+  const at = n => new Date(Date.UTC(2026, 9, 1, 12, 0, n)).toISOString()
+  const status = (status, n) => store.recordRuntimeState(parent, { kind: 'ai', status }, at(n))
+  await store.upsertAgent({ id: parent, friendly_name: 'parent', registered_at: at(0), metadata: { spawn_daemon_key: daemon } })
+  const task = id => store.getTask('native:subagent:' + id)
+  async function start(id, n, owner = parent) {
+    await store.upsertAgent({ id, friendly_name: id.slice(6), registered_at: at(n), parent_agent_id: owner,
+      metadata: { native_subagent: true } })
+    const wire = { parent_agent_id: owner, child_agent_id: id, harness: 'agy', source_session_id: 's' }
+    store.recordNativeSubagentEvent({ ...wire, timestamp: at(n), record_id: 'first',
+      kind: 'spawn', direction: 'to_child', text: 'Original work' }, daemon)
+    return time => store.recordNativeSubagentEvent({ ...wire, timestamp: at(time), record_id: 'last',
+      kind: 'return', direction: 'to_parent' }, daemon)
+  }
+  status('hibernating', 1)
+  status('awake', 2)
+  const child = 'fleet:child', nested = 'fleet:nested', gated = 'fleet:gated', routed = 'fleet:routed'
+  await start(child, 3)
+  await start(nested, 4, child)
+  const finishGated = await start(gated, 5)
+  store.upsertTask({ ...task(gated), metadata: { ...task(gated).metadata, requires_approval: true } })
+  await start(routed, 5)
+  store.setAgentDaemonRoute(routed, daemon)
+  store.upsertTask({ ...task(child), id: 'ordinary', metadata: {} })
+  assert.equal(status('hibernating', 0), false)
+  assert.equal(task(child).status, 'working')
+  assert.equal(task(nested).status, 'working')
+  const events = []
+  store.onEvent(event => events.push(event))
+  status('hibernating', 6)
+  status('hibernating', 7)
+  assert.deepEqual([task(child).status, task(nested).status], ['done', 'done'])
+  assert.equal(task(child).message, 'Original work')
+  assert.equal(task(child).metadata.close_reason, 'parent-session-ended')
+  assert.equal(task(child).completed_at, at(6))
+  assert.equal(events.length, 2)
+  assert.ok(events.every(e => e.type === 'task_update' && e.recipients.length === 0))
+  assert.equal(store.getTask('ordinary').status, 'working')
+  assert.equal(task(routed).status, 'working')
+  finishGated(8)
+  assert.equal(task(gated).status, 'working')
+  assert.equal(events.at(-1).type, 'task_update')
+  status('awake', 9)
+  await start('fleet:late', 5)
+  assert.equal(task('fleet:late').status, 'done')
+  const finish = await start('fleet:new', 10)
+  await start('fleet:grandchild', 11, 'fleet:new')
+  assert.equal(task('fleet:new').status, 'working')
+  finish(12)
+  assert.equal(task('fleet:grandchild').status, 'done')
+  await start('fleet:milliseconds', 13)
+  store.recordRuntimeState(parent, { kind: 'ai', status: 'hibernating' }, Date.parse(at(14)))
+  assert.equal(task('fleet:milliseconds').completed_at, at(14))
+  status('awake', 15)
+  await start('fleet:orphan', 16)
+  store.markDead(parent, at(17))
+  assert.equal(task('fleet:orphan').status, 'done')
+  assert.equal(task(gated).status, 'working')
+  assert.equal(store.closeEndedNativeSubagentTasks(), 0)
+  assert.equal(task(routed).status, 'working')
+})
+
 test('agent parent relationship is stored and returned as ordinary roster data', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-fleet-subagent-'))
   const store = new FleetStore(join(dir, 'fleet.db'), { taskDoc: false })

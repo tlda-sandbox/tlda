@@ -562,6 +562,7 @@ const fleetStore = new FleetStoreClient(process.env.TLDA_FLEET_DB, {
   taskDocOptions: { projectsDir: PROJECTS_DIR },
 })
 await traceStartupPhase('fleet-store-ready', () => fleetStore.ready())
+await traceStartupPhase('native-subagent-tasks', () => fleetStore.closeEndedNativeSubagentTasks())
 const existingTldaIdentity = await fleetStore.getAgent('fleet:tlda')
 await fleetStore.upsertAgent({
   id: 'fleet:tlda',
