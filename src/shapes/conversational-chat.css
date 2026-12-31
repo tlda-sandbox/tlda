@@ -324,6 +324,13 @@
   width: min(700px, calc(100% - 24px));
 }
 
+/* Power Company paints a slab and a bar behind these; they reach past the
+   column, so the bar clears the first letters and the words stay in line. */
+body.power-light-mode .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *):not(.from-user):not(.from-human):not([data-sender-human="true"]):not(.chat-thinking) {
+  width: calc(min(700px, 100% - 40px) + 20px);
+  padding: 2px 10px !important;
+}
+
 /* User message: soft, rounded, right-aligned bubble */
 .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-user,
 .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-human,
