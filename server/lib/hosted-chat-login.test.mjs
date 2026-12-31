@@ -150,7 +150,9 @@ test('the 2026-07-28 path works too, and an operator readback names the configur
 test('chatLogin is validated and its recipient ids are reserved', () => {
   const check = extra => validateHostedEventsConfig(config(extra))
   assert.doesNotThrow(() => check({ chatLogin: { maxAgents: 1 } }))
-  for (const chatLogin of [true, { maxAgents: 0 }, { other: 1 }]) assert.throws(() => check({ chatLogin }))
+  assert.doesNotThrow(() => check({ chatLogin: { maxAgents: 1, prefix: 'gemini' } }))
+  assert.doesNotThrow(() => check({ chatLogin: { prefix: 'claude-ai' } }))
+  for (const chatLogin of [true, { maxAgents: 0 }, { prefix: 'other' }, { other: 1 }]) assert.throws(() => check({ chatLogin }))
   assert.throws(() => check({ openaiCloud: { owner: 'o', sessionHash: 'a'.repeat(64) }, initializeClient: undefined }), /plain binding/)
   assert.throws(() => check({ documentRead: true, leanBuildProjects: ['p'] }), /plain binding/)
   assert.doesNotThrow(() => check({ chatProjects: ['a', 'b'] }))
@@ -165,6 +167,7 @@ test('chatLogin is validated and its recipient ids are reserved', () => {
   assert.throws(() => check({ chatLogin: undefined, chatMessages: 'all' }), /belongs to a chatLogin/)
   assert.throws(() => check({ chatLogin: undefined, chatExcludedAgentsFile: '/tmp/x' }), /belongs to a chatLogin/)
   assert.throws(() => check({ recipientId: 'fleet:claude-ai-' + 'a'.repeat(24) }), /reserved chat-login/)
+  assert.throws(() => check({ recipientId: 'fleet:gemini-' + 'a'.repeat(24) }), /reserved chat-login/)
 })
 
 test('reattach moves one agent and its mail to a new key and ends the old one', async t => {
@@ -215,4 +218,52 @@ test('a failed call is a tool error the chat can read, not a broken connection',
   refused(await call('no_such_tool'), /Unknown tool/)
   await f.call('x'.repeat(5000), { session_key: a.session_key })
   assert.ok(f.observed.every(value => (value.tool || '').length <= 100))
+})
+
+test('Claude and Gemini chatLogin bindings stay isolated with separate prefixes and session keys', async t => {
+  const dbPath = join(root, randomBytes(5).toString('hex') + '.db')
+  const excludedFile = join(root, randomBytes(5).toString('hex') + '-excluded.txt')
+  writeFileSync(excludedFile, 'fleet:excluded-one\n', { mode: 0o600 })
+  const store = new FleetStoreClient(dbPath, { taskDoc: false })
+  t.after(() => store.close())
+  const claudeTok = randomBytes(32).toString('hex'), geminiTok = randomBytes(32).toString('hex')
+  const twoConfig = {
+    namespace: 'two-visitors',
+    callbackOrigins: [],
+    bindings: [
+      { recipientId: 'fleet:claude-ai-connector', hostedThreadId: 'claude-ai', tokenEnv: 'TLDA_CHAT_LOGIN_TOKEN', initializeClient: true, chatLogin: {}, chatMessages: 'all', fleetRead: true, fleetChat: { mode: 'local' } },
+      { recipientId: 'fleet:gemini-connector', hostedThreadId: 'gemini', tokenEnv: 'TLDA_GEMINI_CHAT_LOGIN_TOKEN', initializeClient: true, chatLogin: { prefix: 'gemini' }, chatMessages: 'own', chatExcludedAgentsFile: excludedFile, fleetRead: true, fleetChat: { mode: 'local' } },
+    ],
+  }
+  const service = createHostedEvents(twoConfig, {
+    fleetStore: store,
+    studentProject: () => false,
+    environment: { TLDA_CHAT_LOGIN_TOKEN: claudeTok, TLDA_GEMINI_CHAT_LOGIN_TOKEN: geminiTok },
+    sendChat: async () => ({ ok: true }),
+  })
+  const app = express(); app.use(createHostedEventsRouter(service, { ready: service.rehydrate() }))
+  const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve)); t.after(() => server.close())
+  const url = `http://127.0.0.1:${server.address().port}/mcp/hosted`
+  const connect = async (name, tok) => {
+    const client = new Client({ name, version: '1' })
+    await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: 'Bearer ' + tok } } }))
+    t.after(() => client.close())
+    return { client, call: (tool, args = {}) => client.callTool({ name: tool, arguments: args }) }
+  }
+  const claude = await connect('claude', claudeTok), gemini = await connect('gemini', geminiTok)
+  const c = (await claude.call('login', {})).structuredContent
+  const g = (await gemini.call('login', {})).structuredContent
+  assert.match(c.recipient_id, /^fleet:claude-ai-[a-f0-9]{24}$/)
+  assert.match(c.name, /^claude-ai-[a-f0-9]{8}$/)
+  assert.match(g.recipient_id, /^fleet:gemini-[a-f0-9]{24}$/)
+  assert.match(g.name, /^gemini-[a-f0-9]{8}$/)
+  // Cross-visitor session keys and reattach are refused.
+  refused(await gemini.call('hosted_binding', { session_key: c.session_key }), /no active agent/)
+  refused(await claude.call('hosted_binding', { session_key: g.session_key }), /no active agent/)
+  refused(await gemini.call('reattach', { agent: c.recipient_id }), /no living chat agent/)
+  refused(await claude.call('reattach', { agent: g.recipient_id }), /no living chat agent/)
+  // Gemini's chat tool is marked honestly as a write (readOnlyHint: false).
+  const geminiTools = (await gemini.client.listTools()).tools
+  assert.equal(geminiTools.find(t => t.name === 'chat').annotations.readOnlyHint, false)
+  assert.equal(geminiTools.some(t => t.name === 'search' || t.name === 'tasks'), false)
 })

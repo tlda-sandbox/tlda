@@ -130,12 +130,17 @@ chatMessages: all
 
 `recipientId` identifies the connector in this file only. No agent needs to exist
 for it, and none is created. Keep it stable: chats belong to it. `maxAgents`
-counts living chat agents, defaults to 50 and accepts 1 through 1000. `chatLogin`
-cannot be combined with `claudeCloud`, `openaiCloud`, `paperAssistant` or
-`leanBuildProjects`.
+counts living chat agents, defaults to 50 and accepts 1 through 1000. Optional
+`prefix` (`claude-ai`, the default, or `gemini`) chooses the enrolled recipient
+ID prefix (`fleet:<prefix>-<24 hex>`) and generated name (`<prefix>-<8 hex>`).
+Dedicated tokens are `TLDA_CHAT_LOGIN_TOKEN` (Claude) and
+`TLDA_GEMINI_CHAT_LOGIN_TOKEN` (Gemini); the front door checks whichever token
+files are present and forwards the matching bearer token to `/mcp/hosted`.
+`chatLogin` cannot be combined with `claudeCloud`, `openaiCloud`,
+`paperAssistant` or `leanBuildProjects`.
 
 - Connecting and listing tools creates nothing. `login({name?})` creates one
-  `fleet:claude-ai-<24 hex>` agent and returns its `session_key`.
+  `fleet:<prefix>-<24 hex>` agent and returns its `session_key`.
   A chosen name is stored as `chat-<name>`, so a chat cannot take a name that
   other mail or tasks are addressed to.
 - A chat never reads agents' recorded activity (their commands and results) or

@@ -2,7 +2,7 @@ import { WORKERS_TOOL } from './hosted-workers.mjs'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chatLoginOwner, chatRecipientId, hostedBindingOwner, ownerLabelDigest, ownerLabelRecipientId, validateHostedEventsConfig } from '../../shared/hosted-events-config.mjs'
+import { chatLoginOwner, chatLoginPrefix, chatRecipientId, hostedBindingOwner, ownerLabelDigest, ownerLabelRecipientId, validateHostedEventsConfig } from '../../shared/hosted-events-config.mjs'
 import { callbackUrl, postWebhook, signingKey, webhookHeaders } from './hosted-event-webhook.mjs'
 import { createHostedFleetReader, hostedFleetReadAllowed } from './hosted-fleet-reader.mjs'
 import { createHostedMessaging } from './hosted-messaging.mjs'
@@ -735,12 +735,12 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     // a dead agent's name); the pattern keeps the rest of the name plain text.
     const plain = args.name?.trim().replace(/^chat-/, '')
     if (plain !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,57}$/.test(plain)) return refusal('No agent was made. A name is one word of letters, digits, - and _, starting with a letter or digit, at most 58 characters. TLDA adds chat- in front.')
-    const sessionKey = `chat_${randomBytes(32).toString('base64url')}`, owner = chatLoginOwner(entry)
-    const chat = chatBinding(entry, chatRecipientId(config.namespace, owner, digest(sessionKey)), digest(sessionKey))
+    const sessionKey = `chat_${randomBytes(32).toString('base64url')}`, owner = chatLoginOwner(entry), prefix = chatLoginPrefix(entry)
+    const chat = chatBinding(entry, chatRecipientId(config.namespace, owner, digest(sessionKey), prefix), digest(sessionKey))
     const maxAgents = entry.chatLogin.maxAgents ?? 50
-    // The generated name is the id's own suffix, as for a ChatGPT label.
+    // The generated name is the prefix + first 8 hex chars of the id's digest.
     const enrolled = await fleetStore.enrollHostedChat({ namespace: config.namespace, owner, selectorHash: chat.chatSession,
-      recipientId: chat.recipientId, name: plain !== undefined ? `chat-${plain}` : chat.recipientId.slice(6, 24), template: chatScope(entry), maxAgents })
+      recipientId: chat.recipientId, name: plain !== undefined ? `chat-${plain}` : chat.recipientId.slice(6, 6 + prefix.length + 1 + 8), template: chatScope(entry), maxAgents })
     if (enrolled.refused === 'capacity') return refusal(`No agent was made: ${enrolled.live} chats are logged in and this connector allows ${maxAgents}. Ask the user whether to reattach an existing agent, to retire one in TLDA, or to raise the connector's maxAgents.`)
     if (enrolled.refused === 'name') return refusal(`No agent was made. ${enrolled.message}`)
     bindings.set(chat.recipientId, chat)

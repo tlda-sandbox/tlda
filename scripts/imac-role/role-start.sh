@@ -40,12 +40,12 @@ fi
 # The broker password is never taken from the environment this script was
 # started in, nor from imac.env: it is read from its own file below and handed
 # to each broker's config and its owning server alone.
-unset TLDA_BROKER_PASSWORD TLDA_PAPER_ASSISTANT_TOKEN TLDA_CHAT_LOGIN_TOKEN
+unset TLDA_BROKER_PASSWORD TLDA_PAPER_ASSISTANT_TOKEN TLDA_CHAT_LOGIN_TOKEN TLDA_GEMINI_CHAT_LOGIN_TOKEN
 # shellcheck disable=SC1091
 set -a
 . "$ROLE/config/imac.env"
 set +a
-unset TLDA_PAPER_ASSISTANT_TOKEN TLDA_CHAT_LOGIN_TOKEN
+unset TLDA_PAPER_ASSISTANT_TOKEN TLDA_CHAT_LOGIN_TOKEN TLDA_GEMINI_CHAT_LOGIN_TOKEN
 if [ -n "${TLDA_BROKER_PASSWORD+set}" ]; then
   echo "role-start: FATAL: $ROLE/config/imac.env sets TLDA_BROKER_PASSWORD, which would reach every role process; it belongs in $ROLE/config/secrets/TLDA_BROKER_PASSWORD (mode 600) instead. Move it there and remove it from imac.env." >&2
   exit 1
@@ -396,7 +396,7 @@ done
 # code. The server takes the broker password out of its own environment as it
 # starts, so what it spawns does not inherit it either (server/lib/broker-password.mjs).
 unset TLDA_ATTENDED_EXECUTOR_TOKEN TLDA_ATTENDED_EXECUTOR_GIT_TOKEN
-TESTING_SECRETS="for f in '$ROLE/config/secrets'/TLDA_LAUNCH_TOKEN* '$ROLE/config/secrets/TLDA_PAPER_ASSISTANT_TOKEN' '$ROLE/config/secrets/TLDA_CHAT_LOGIN_TOKEN' '$ROLE/config/secrets/TLDA_BROKER_PASSWORD' '$ROLE/config/secrets/TLDA_ATTENDED_EXECUTOR_TOKEN' '$ROLE/config/secrets/TLDA_ATTENDED_EXECUTOR_GIT_TOKEN'; do [ -f \"\$f\" ] && [ ! -L \"\$f\" ] || continue; case \"\${f##*/}\" in *[!A-Z0-9_]*) continue ;; TLDA_LAUNCH_TOKEN|TLDA_LAUNCH_TOKEN_?*|TLDA_PAPER_ASSISTANT_TOKEN|TLDA_CHAT_LOGIN_TOKEN|TLDA_BROKER_PASSWORD|TLDA_ATTENDED_EXECUTOR_TOKEN|TLDA_ATTENDED_EXECUTOR_GIT_TOKEN) export \"\${f##*/}=\$(cat \"\$f\")\" ;; esac; done;"
+TESTING_SECRETS="for f in '$ROLE/config/secrets'/TLDA_LAUNCH_TOKEN* '$ROLE/config/secrets/TLDA_PAPER_ASSISTANT_TOKEN' '$ROLE/config/secrets/TLDA_CHAT_LOGIN_TOKEN' '$ROLE/config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN' '$ROLE/config/secrets/TLDA_BROKER_PASSWORD' '$ROLE/config/secrets/TLDA_ATTENDED_EXECUTOR_TOKEN' '$ROLE/config/secrets/TLDA_ATTENDED_EXECUTOR_GIT_TOKEN'; do [ -f \"\$f\" ] && [ ! -L \"\$f\" ] || continue; case \"\${f##*/}\" in *[!A-Z0-9_]*) continue ;; TLDA_LAUNCH_TOKEN|TLDA_LAUNCH_TOKEN_?*|TLDA_PAPER_ASSISTANT_TOKEN|TLDA_CHAT_LOGIN_TOKEN|TLDA_GEMINI_CHAT_LOGIN_TOKEN|TLDA_BROKER_PASSWORD|TLDA_ATTENDED_EXECUTOR_TOKEN|TLDA_ATTENDED_EXECUTOR_GIT_TOKEN) export \"\${f##*/}=\$(cat \"\$f\")\" ;; esac; done;"
 
 PREVIEW_SECRETS=""
 if [ "$PREVIEW_BROKER" = 1 ]; then
@@ -490,24 +490,49 @@ if owns_listener testing; then
   fi
   case "$TUNNEL_STATE" in *off*) echo "role-start: ${TUNNEL_STATE}" >&2 ;; esac
 fi
-# The public door for claude.ai chats (docs/hosted-events.md). Loopback only:
+# The public door for outside chats (docs/hosted-events.md). Loopback only:
 # this publishes nothing. On only when imac.env sets IMAC_FRONT_DOOR_PORT and
-# the chat login credential is installed; the token is read from its file, so it
-# is on no command line and in no other process.
+# at least one chat login credential is installed; tokens are read from their
+# files, so they are on no command line and in no other process.
 DOOR_STATE=""
 if owns_listener testing && [ -n "${IMAC_FRONT_DOOR_PORT:-}" ]; then
   DOOR_TOKEN="$ROLE/config/secrets/TLDA_CHAT_LOGIN_TOKEN"
+  DOOR_GEMINI_TOKEN="$ROLE/config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN"
   case "$IMAC_FRONT_DOOR_PORT" in
     *[!0-9]*|??????*|0*) DOOR_STATE="front door off (IMAC_FRONT_DOOR_PORT is not a port number)" ;;
     *) if [ "$IMAC_FRONT_DOOR_PORT" -gt 65535 ]; then
         DOOR_STATE="front door off (IMAC_FRONT_DOOR_PORT is not a port number)"
-      elif [ ! -f "$DOOR_TOKEN" ] || [ -L "$DOOR_TOKEN" ]; then
-        DOOR_STATE="front door off (no $DOOR_TOKEN)"
-      elif ! LC_ALL=C grep -Eqx '[a-f0-9]{64}' "$DOOR_TOKEN"; then
-        DOOR_STATE="front door off ($DOOR_TOKEN is not 64 lowercase hex digits)"
       else
-        launch front-door "hosted-front-door.mjs" "exec env -i PATH=\"\$PATH\" FRONT_DOOR_PORT='$IMAC_FRONT_DOOR_PORT' FRONT_DOOR_TOKEN_FILE='$DOOR_TOKEN' FRONT_DOOR_UPSTREAM=http://127.0.0.1:5176 node '$CHECKOUT/scripts/hosted-front-door.mjs'" "$IMAC_FRONT_DOOR_PORT"
-        DOOR_STATE="front door running on 127.0.0.1:$IMAC_FRONT_DOOR_PORT"
+        DOOR_ENV=""
+        DOOR_ERROR=""
+        if [ -e "$DOOR_TOKEN" ] || [ -L "$DOOR_TOKEN" ]; then
+          if [ ! -f "$DOOR_TOKEN" ] || [ -L "$DOOR_TOKEN" ]; then
+            DOOR_ERROR="no $DOOR_TOKEN"
+          elif ! LC_ALL=C grep -Eqx '[a-f0-9]{64}' "$DOOR_TOKEN"; then
+            DOOR_ERROR="$DOOR_TOKEN is not 64 lowercase hex digits"
+          else
+            DOOR_ENV="$DOOR_ENV FRONT_DOOR_TOKEN_FILE='$DOOR_TOKEN'"
+          fi
+        fi
+        if [ -z "$DOOR_ERROR" ] && { [ -e "$DOOR_GEMINI_TOKEN" ] || [ -L "$DOOR_GEMINI_TOKEN" ]; }; then
+          if [ ! -f "$DOOR_GEMINI_TOKEN" ] || [ -L "$DOOR_GEMINI_TOKEN" ]; then
+            DOOR_ERROR="no $DOOR_GEMINI_TOKEN"
+          elif ! LC_ALL=C grep -Eqx '[a-f0-9]{64}' "$DOOR_GEMINI_TOKEN"; then
+            DOOR_ERROR="$DOOR_GEMINI_TOKEN is not 64 lowercase hex digits"
+          elif [ -f "$DOOR_TOKEN" ] && cmp -s "$DOOR_TOKEN" "$DOOR_GEMINI_TOKEN"; then
+            DOOR_ERROR="$DOOR_TOKEN and $DOOR_GEMINI_TOKEN must differ"
+          else
+            DOOR_ENV="$DOOR_ENV FRONT_DOOR_GEMINI_TOKEN_FILE='$DOOR_GEMINI_TOKEN'"
+          fi
+        fi
+        if [ -n "$DOOR_ERROR" ]; then
+          DOOR_STATE="front door off ($DOOR_ERROR)"
+        elif [ -z "$DOOR_ENV" ]; then
+          DOOR_STATE="front door off (no $DOOR_TOKEN)"
+        else
+          launch front-door "hosted-front-door.mjs" "exec env -i PATH=\"\$PATH\" FRONT_DOOR_PORT='$IMAC_FRONT_DOOR_PORT'$DOOR_ENV FRONT_DOOR_UPSTREAM=http://127.0.0.1:5176 node '$CHECKOUT/scripts/hosted-front-door.mjs'" "$IMAC_FRONT_DOOR_PORT"
+          DOOR_STATE="front door running on 127.0.0.1:$IMAC_FRONT_DOOR_PORT"
+        fi
       fi ;;
   esac
   case "$DOOR_STATE" in *off*) echo "role-start: ${DOOR_STATE}" >&2 ;; esac
