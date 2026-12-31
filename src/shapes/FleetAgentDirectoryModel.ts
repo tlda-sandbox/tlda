@@ -560,7 +560,8 @@ export function fleetAgentVisibleName(agent: any): string {
 
 function agentTimestamp(agent: any): number {
   if (typeof agent._ts === 'number') return agent._ts
-  const raw = agent.last_active || agent.last_seen || agent.registered_at
+  // A worker another agent runs was last seen when that agent last reported it.
+  const raw = agent.metadata?.hosted_worker?.seen_at || agent.last_active || agent.last_seen || agent.registered_at
   const parsed = raw ? new Date(raw).getTime() : 0
   return Number.isFinite(parsed) ? parsed : 0
 }

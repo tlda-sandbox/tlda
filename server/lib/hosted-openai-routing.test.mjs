@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import express from 'express'
 import { createHostedEvents, HOSTED_EVENT_NAME, MCP_VERSION } from './hosted-events.mjs'
+import { createHostedWorkers } from './hosted-workers.mjs'
 import { createHostedEventsRouter } from '../routes/hosted-events.mjs'
 import { ownerLabelDigest, ownerLabelRecipientId, validateHostedEventsConfig } from '../../shared/hosted-events-config.mjs'
 import { moveOwnerLabelAccount } from '../../scripts/hosted-owner-label-account.mjs'
@@ -51,6 +52,7 @@ async function setup(t, customize = () => {}) {
     return { status: 200, body: JSON.stringify(body.type === 'verification' ? { challenge: body.challenge } : {}) }
   }
   const service = createHostedEvents(selected, { fleetStore: store, environment, post, onClaim: id => claims.push(id),
+    onWorkers: createHostedWorkers({ fleetStore: store, retire: id => store.markDead(id) }),
     queueCli: async () => { throw new Error('this source check must not invoke a provider CLI') },
     sendChat: async (payload, guards) => {
       await guards?.authorizeRecipients?.(['fleet:peer']); sends.push(payload)
@@ -771,4 +773,14 @@ test('thread-only callers (finite CLI, stdio bridge, Claude cloud) are untouched
   assert.equal(f.observations.at(-1).rejection, 'unknown-thread')
 
   assert.equal(f.observations.some(value => value.rejection === 'missing-account'), false, 'no thread-only call is refused as missing-account')
+})
+
+test('each conversation reports only its own workers, and a malformed report says why', async t => {
+  const f = await setup(t)
+  const worker = { id: 'w1', started_at: '2026-12-31T01:00:00Z', name: 'audit', status: 'running' }
+  const report = (conversation, args) => f.call('report_workers', args, { conversation: session[conversation] })
+  assert.equal((await report('parent', { workers: [worker], complete: true })).body.result.structuredContent.workers[0].name, 'parent:audit')
+  assert.equal((await report('pm', { workers: [], complete: true })).status, 200)
+  assert.equal((await f.store.getHostedWorkers('fleet:parent')).filter(row => !row.dead).length, 1, 'another conversation cannot end it')
+  assert.match((await report('parent', { workers: [{ ...worker, status: 'stuck' }] })).body.error.message, /worker status is not valid/)
 })

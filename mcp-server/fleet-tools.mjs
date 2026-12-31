@@ -4952,7 +4952,9 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     ) + warning;
 
     const amendHint = messageId != null ? ` (message id ${messageId} — chat({ amend_id: ${messageId} }) only to fix broken compilation/syntax/links; never rewrite substance in place)` : '';
-    const sentSummary = formatRecipientStatusSummary(sent, agents, receipts);
+    // The server's receipts say who it went to, which is not always who was named.
+    const reported = receipts.map(receipt => receipt.recipient || receipt.to).filter(Boolean);
+    const sentSummary = formatRecipientStatusSummary(reported.length ? reported : sent, agents, receipts);
     const deliveryText = receipts.length
       ? `.\n${sentSummary.split(', ').join('\n')}`
       : ` for ${sentSummary || sent.join(', ')}.`;

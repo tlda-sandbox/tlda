@@ -4447,6 +4447,12 @@ export class FleetStore {
     return this.getAgentsByDaemonKey(`${machineId}:${envName}`);
   }
 
+  // Every worker, finished ones too, that a hosted agent has reported.
+  getHostedWorkers(parentId) {
+    return this.db.prepare("SELECT * FROM agents WHERE parent_agent_id = ? AND json_extract(metadata, '$.hosted_worker') IS NOT NULL")
+      .all(parentId).map(row => this._hydrateAgent(row));
+  }
+
   // Every row, live or dead, that recorded joining from this cloud session.
   getAgentsByCloudSession(session) {
     if (!session) return [];

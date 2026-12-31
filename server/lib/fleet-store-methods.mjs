@@ -126,6 +126,7 @@ export const FLEET_STORE_METHODS = Object.freeze([
   'getLatestAmendForEvent',
   'getAmendsForEvent',
   'getFleetPref',
+  'getHostedWorkers',
   'getInboxDeliveriesLimited',
   'getHostedReplies',
   'getInboxDeliveryCount',

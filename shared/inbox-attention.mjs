@@ -156,8 +156,9 @@ export function channelSymptomTerms({ symptom, observedAt, mcpConnected, heldFor
     : `recipient's MCP is not connected; ${held} and delivered when it reconnects (${observed})`
 }
 
-export function formatAttentionReceipt({ formerName, currentName, ...receipt }) {
+export function formatAttentionReceipt({ formerName, currentName, forWorkers, ...receipt }) {
   const text = formatDeliveryReceipt(receipt)
+  if (forWorkers) return `${text} It went to ${currentName || receipt.recipientLabel} because that agent runs ${forWorkers.join(' and ')}.`
   return formerName ? `${text} "${formerName}" is now named "${currentName || receipt.recipientLabel}".` : text
 }
 

@@ -216,6 +216,22 @@ follow-ups.
 
 ## dot / ChatGPT connector
 
+### Workers an OpenAI conversation runs
+
+An OpenAI binding can show the workers it runs itself with `report_workers`
+(`server/lib/hosted-workers.mjs`): each with its own id and start time, a name, a
+one-line job, `running`, `finished` or `failed`, and a link for a work thread a
+person can open. `complete: true` says the list is all of them, which finishes
+any running worker it leaves out. They appear folded under their owner. A
+finished one is retired at once; a failed one stays until it is reported
+finished. TLDA shows when each was last reported, and calls it running only for
+30 minutes after that. Nothing makes the reports automatic, so the list can be
+out of date.
+
+A worker cannot be started, woken or given a task from TLDA. A message to one
+goes to its owner, names the worker in `for_workers`, and the sender's receipt
+says so.
+
 **Operator prerequisite:** configure the private endpoint, scoped credential,
 recipient/conversation routing and callback origin using
 [Hosted events](hosted-events.md#private-connection). Keep secrets in deployment

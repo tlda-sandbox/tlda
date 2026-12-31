@@ -194,6 +194,7 @@ import { createCloudJoin } from './lib/cloud-join.mjs'
 import { createCloudSessionReader, createCloudSessionStateReader } from './lib/claude-cloud-session-access.mjs'
 import { createCloudLaunchWatch } from './lib/cloud-launch-watch.mjs'
 import { createCloudLaunch } from './lib/cloud-launch.mjs'
+import { createHostedWorkers, hostedWorkerOwner } from './lib/hosted-workers.mjs'
 import { createCloudMint } from './lib/cloud-mint.mjs'
 import { createCloudTitle } from './lib/cloud-title.mjs'
 import { cloudMintOffer, cloudLaunchRoutines, geminiCloudOffer, resolveCloudMachine } from '../shared/cloud-session-identity.mjs'
@@ -3193,6 +3194,7 @@ async function performDelegate(msg) {
       : null
   )
   if (!resolved) return { error: `agent not found: ${agentQuery}` }
+  if (hostedWorkerOwner(resolved)) return { error: `${resolved.friendly_name} is a worker run by ${resolved.parent_agent_id}, which cannot be given tasks here; delegate to that agent` }
   const existingTask = task_id ? await fleetStore.getTask?.(task_id) : null
   if (task_id && !existingTask) return { error: `task not found: ${task_id}` }
   if (existingTask && (existingTask.status === 'done' || existingTask.status === 'retracted')) return { error: `cannot delegate closed task: ${task_id}` }
@@ -4710,6 +4712,7 @@ const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serve
     if (result.applied) await fleetStore.recordRuntimeState(agentId, { kind: RUNTIME_KIND.AI, status: result.status }, new Date(result.atMs).toISOString())
     return result
   },
+  onWorkers: createHostedWorkers({ fleetStore, retire: (id, reason) => markAgentDeadAndRetire(id, reason), changed: id => broadcastState(id) }),
   sendChat: (payload, options) => dispatchInternalChat(payload, options),
   queueCli: cloudCliQueue,
   attachmentFiles: { uploadsDir: RESOLVED_UPLOAD_DIR, serverOrigins: [getServerUrl(), getFleetServerUrl()] },
@@ -11445,6 +11448,15 @@ async function dispatchFleetWsMessage(ws, msg) {
     if (recipients.length === 0 && metadata?.type === 'mailbox_complete') {
       recipients = await fleetStore.resolveChatRecipients(filterAst, { from, filter: rawTo, includeSelf: true })
     }
+    // A worker another agent runs cannot be reached: its mail goes to that agent.
+    const forwarded = new Map()
+    if (recipients.length) {
+      const workers = new Map((await fleetStore.getAgentsByIds(recipients)).filter(agent => hostedWorkerOwner(agent)).map(agent => [agent.id, agent]))
+      if (workers.size) {
+        for (const worker of workers.values()) forwarded.set(hostedWorkerOwner(worker), [...forwarded.get(hostedWorkerOwner(worker)) || [], { id: worker.id, name: worker.friendly_name }])
+        recipients = [...new Set(recipients.map(id => hostedWorkerOwner(workers.get(id)) || id))].filter(id => id !== from)
+      }
+    }
     // Server-owner pseudo-recipient: not in the roster, so evaluate the filter
     // against its literal id/name label set. An empty filter (null) does NOT
     // fan out to the owner.
@@ -11492,7 +11504,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       if (machine) outContext = { ...(context || {}), machine }
     }
     return deliverResolvedChat({
-      from, rawTo, recipients, filterAst, text, metadata, traceId,
+      forwarded, from, rawTo, recipients, filterAst, text, metadata, traceId,
       processedAttachments, inline_attachments, outContext, preambleRef, chatReminder, source,
       completionOwner: hostedCompletionOwner(ws._hostedDocumentCompletionOwner, { from, to: rawTo, metadata }),
       tempId: msg._tempId, onStored: reply, warnings, choiceWrite: msg.choiceSections != null && { sections: msg.choiceSections },
@@ -11526,7 +11538,7 @@ async function dispatchFleetWsMessage(ws, msg) {
   // insert, delivery policy, receipt and dispatch without resolving the delegator ID
   // as a recipient filter or creating a second addressed event.
   async function deliverResolvedChat({
-    from, rawTo, recipients, filterAst, text, metadata, traceId,
+    forwarded = new Map(), from, rawTo, recipients, filterAst, text, metadata, traceId,
     processedAttachments, inline_attachments, outContext, preambleRef, chatReminder, source,
     completionOwner, tempId, onStored, directOnly = false, choiceWrite, warnings = [],
   }) {
@@ -11698,11 +11710,12 @@ async function dispatchFleetWsMessage(ws, msg) {
     // Per-recipient attachment refs are written only by this server: a ref is
     // what lets a reader's own process fetch a file (readerFetchAttachment), so
     // a sender-supplied one would make another reader's machine fetch and write.
-    const { recipient_refs: _clientRecipientRefs, ...clientMetadata } = metadata || {}
+    const { recipient_refs: _clientRecipientRefs, for_workers: _clientForWorkers, ...clientMetadata } = metadata || {}
     let combinedMetadata = {
       ...clientMetadata,
       priority: basePriority,
       trace_id: traceId,
+      ...(forwarded.size ? { for_workers: Object.fromEntries(forwarded) } : {}),
       recipient_delivery: perRecipient.map(r => r.entry),
       ...(processedAttachments ? { attachments: processedAttachments } : {}),
       ...(inline_attachments ? { inline_attachments } : {}),
@@ -11806,6 +11819,7 @@ async function dispatchFleetWsMessage(ws, msg) {
     for (const r of perRecipient) {
       receipts.push({
         ...(formerName && r.to === addressed.id ? { formerName, currentName: addressed.friendly_name } : {}),
+        ...(forwarded.has(r.to) ? { forWorkers: forwarded.get(r.to).map(worker => worker.name), currentName: r.recipientAgent?.friendly_name } : {}),
         recipient: r.to,
         status: r.entry.status,
         tag: r.entry.statusTag,
