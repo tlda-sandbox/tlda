@@ -402,9 +402,10 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
       await theirs.goto(`${origin}/?project=${project}&name=reader`)
       await theirs.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
       await sleep(5000)
+      if ((await theirs.evaluate(whereIs)).version) problems.push('the old version opened for them too')
     } finally { await other.close() }
     const now = await look()
-    return [...!now.old ? ['the old pages went away'] : [], ...!now.bar ? ['the handle went away'] : []]
+    return [...problems, ...!now.old ? ['the old pages went away'] : [], ...!now.bar ? ['the handle went away'] : []]
   })
 
   /** The paper with a figure beside its first draft, both in view. */
