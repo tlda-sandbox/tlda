@@ -391,6 +391,10 @@ async function boot() {
     const distFromBottom = els.convList.scrollHeight - els.convList.scrollTop - els.convList.clientHeight
     appState.userScrolledConversation = distFromBottom > 36
   })
+  // The pause banner takes height from this panel; keep its last message in view.
+  new ResizeObserver(() => {
+    if (!appState.userScrolledConversation) els.convList.scrollTop = els.convList.scrollHeight
+  }).observe(els.convList)
 
   function captureGuidedAnchorIfOnTrack() {
     if (appState.offGuidedTrack) return
@@ -780,11 +784,8 @@ async function boot() {
   }
 
   function startPlayback() {
-    // If currently held at a pauseBefore gate, starting playback reveals and continues!
-    if (appState.pendingPauseCueId) {
-      revealPendingPauseAndContinue()
-      return
-    }
+    // At a pauseBefore gate, Play reveals and keeps going. The Reveal button only reveals.
+    if (appState.pendingPauseCueId) revealPendingPause()
     if (appState.tSec >= durationSec - 0.05) {
       appState.tSec = 0
       appState.clearedPauseCues.clear()
@@ -802,7 +803,7 @@ async function boot() {
     rafId = requestAnimationFrame(tick)
   }
 
-  function revealPendingPauseAndContinue() {
+  function revealPendingPause() {
     const cue = manifest.cues.find(c => c.id === appState.pendingPauseCueId)
     appState.pendingPauseCueId = null
     if (cue) {
@@ -883,7 +884,7 @@ async function boot() {
   })
   els.btnPrev.addEventListener('click', () => stepGuidedCue(-1))
   els.btnNext.addEventListener('click', () => stepGuidedCue(1))
-  els.pauseContinueBtn.addEventListener('click', () => revealPendingPauseAndContinue())
+  els.pauseContinueBtn.addEventListener('click', () => revealPendingPause())
   els.returnBtn.addEventListener('click', () => returnToGuidedMoment())
   els.spReturn.addEventListener('click', () => returnToGuidedMoment())
   els.spClose.addEventListener('click', () => {
@@ -1009,8 +1010,7 @@ async function boot() {
 
     if (event.key === ' ') {
       event.preventDefault()
-      if (appState.pendingPauseCueId) revealPendingPauseAndContinue()
-      else if (appState.playing) { pausePlayback(); render() }
+      if (appState.playing) { pausePlayback(); render() }
       else startPlayback()
     } else if (event.key === 'ArrowRight') {
       event.preventDefault()
@@ -1052,7 +1052,7 @@ async function boot() {
     seek: t => scrubToTime(t, { asOffTrack: true }),
     step: delta => stepGuidedCue(delta),
     returnToGuided: () => returnToGuidedMoment(),
-    revealPause: () => revealPendingPauseAndContinue(),
+    revealPause: () => revealPendingPause(),
   }
 
   // Wait briefly if KaTeX defer script is still initializing, then render cleanly
