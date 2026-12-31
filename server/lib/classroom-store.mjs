@@ -265,6 +265,10 @@ export class ClassroomStore {
       course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
       email TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (course_id, email)
     )`)
+    this.db.exec(`CREATE TABLE IF NOT EXISTS class_schedule (
+      course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      id TEXT NOT NULL, title TEXT NOT NULL, out_at TEXT NOT NULL, due_at TEXT NOT NULL, PRIMARY KEY (course_id, id)
+    )`)
     if (!studentColumns.has('university_login')) this.db.exec('ALTER TABLE students ADD COLUMN university_login TEXT')
     if (!studentColumns.has('layer_scope')) this.db.exec("ALTER TABLE students ADD COLUMN layer_scope TEXT NOT NULL DEFAULT 'student' CHECK (layer_scope IN ('student','common'))")
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_students_course_login ON students(course_id, university_login) WHERE university_login IS NOT NULL')
@@ -447,6 +451,25 @@ export class ClassroomStore {
     })()
     return this.classList(courseId)
   }
+  /**
+   * Replace the homeworks a class's schedule promises. It gives none of them a
+   * place here: it is what the places are checked against.
+   */
+  setSchedule(courseId, homeworks) {
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM class_schedule WHERE course_id=?').run(courseId)
+      const add = this.db.prepare('INSERT INTO class_schedule(course_id,id,title,out_at,due_at) VALUES (?,?,?,?,?)')
+      for (const { id, title, outAt, dueAt } of homeworks) add.run(courseId, id, title, new Date(outAt).toISOString(), new Date(dueAt).toISOString())
+    })()
+    return this.withoutPlace(courseId)
+  }
+  /** Homeworks that are out, or go out within a week, and that this class has no place for. */
+  withoutPlace(courseId, now = Date.now()) {
+    return this.db.prepare(`SELECT id, title, out_at AS outAt, due_at AS dueAt FROM class_schedule s WHERE course_id=? AND out_at<=?
+      AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.id=s.id AND a.course_id=s.course_id) ORDER BY out_at`)
+      .all(courseId, new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString())
+  }
+
   classList(courseId) { return this.db.prepare('SELECT email, name FROM class_list WHERE course_id=? ORDER BY name').all(courseId) }
 
   /**
@@ -1220,7 +1243,7 @@ export class ClassroomStore {
     const names = student => (person => person === student.universityLogin || person.split('@')[0] === student.universityLogin)
     if (expected.length) for (const row of rows) row.onClassList = expected.some(person => names(row)(person.email))
     const notJoined = expected.filter(person => !students.some(student => names(student)(person.email)))
-    return { ...(expected.length ? { notJoined } : {}), needsSorting: this.needsSorting(courseId, { studentId }), course: this.getCourse(courseId), assignments, rows, counts: {
+    return { ...(expected.length ? { notJoined } : {}), ...(studentId === null ? { withoutPlace: this.withoutPlace(courseId) } : {}), needsSorting: this.needsSorting(courseId, { studentId }), course: this.getCourse(courseId), assignments, rows, counts: {
       missing: cells.filter(x => x.state === 'not-submitted').length,
       ungraded: cells.filter(x => x.state === 'ungraded').length,
       graded: cells.filter(x => x.state === 'graded').length,

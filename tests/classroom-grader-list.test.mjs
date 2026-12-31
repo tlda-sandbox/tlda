@@ -55,3 +55,30 @@ test('late work, earlier hand-ins, the class list and the files of one homework'
   assert.match(strFromU8(unzipSync(exported[earlier[0]])['hw.html']), /six/)
   assert.ok(!names.some(name => name.startsWith('rows/')))
 })
+
+test('a homework on the schedule with no place here is named from a week before it goes out, to graders only', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'schedule-'))
+  const backend = createClassroomBackend({ database: path.join(dir, 'c.db'), filesRoot: dir, roomsRoot: dir, clientLogFile: path.join(dir, 'log') })
+  await new Promise(resolve => backend.server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => { await backend.close(); fs.rmSync(dir, { recursive: true, force: true }) })
+  const { store } = backend
+  for (const id of ['garden', 'pond']) store.upsertCourse({ id, title: id, preferredName: 'Fern' })
+  store.registerInstructor({ courseId: 'garden', displayName: 'Fern', universityLogin: 'fern', token: 'fern' })
+  store.registerStudent({ courseId: 'garden', preferredName: 'Ana', universityLogin: 'ana@school.example', enrollmentToken: 'ana' })
+  const ask = async (method, route, token, body) => {
+    const response = await fetch(`http://127.0.0.1:${backend.server.address().port}/api/classroom${route}`, { method, headers: { 'x-tlda-student-token': token, 'content-type': 'application/json' }, body: body && JSON.stringify(body) })
+    return { status: response.status, ...await response.json() }
+  }
+  const inDays = days => new Date(Date.now() + days * 86_400_000).toISOString()
+  const item = (id, out) => ({ id, title: id, outAt: inDays(out), dueAt: inDays(out + 7) })
+  const schedule = [item('late', -8), item('soon', 6), item('placed', 5), item('later', 8), item('elsewhere', 1)]
+  store.upsertAssignment({ ...item('placed', 5), courseId: 'garden' })
+  store.upsertAssignment({ ...item('elsewhere', 1), courseId: 'pond' })
+  assert.equal((await ask('PUT', '/courses/garden/schedule', 'ana', { homeworks: schedule })).status, 403)
+  assert.equal((await ask('PUT', '/courses/garden/schedule', 'fern', { homeworks: [{ id: 'x', title: 'x', outAt: '2027-01-14', dueAt: inDays(1) }] })).status, 400)
+  assert.deepEqual((await ask('PUT', '/courses/garden/schedule', 'fern', { homeworks: schedule })).withoutPlace.map(row => row.id), ['late', 'elsewhere', 'soon'])
+  store.upsertAssignment({ ...item('soon', 6), courseId: 'garden' })
+  assert.deepEqual((await ask('GET', '/courses/garden/status', 'fern')).withoutPlace.map(row => row.id), ['late', 'elsewhere'])
+  assert.ok(!('withoutPlace' in await ask('GET', '/courses/garden/status', 'ana')))
+  assert.deepEqual(store.withoutPlace('garden', Date.now() + 2 * 86_400_000).map(row => row.id), ['late', 'elsewhere', 'later'])
+})

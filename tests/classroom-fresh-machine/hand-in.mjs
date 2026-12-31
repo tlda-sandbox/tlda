@@ -3,7 +3,7 @@
 // everything the editor says and exits 0 only when the server holds the work.
 //
 //   node hand-in.mjs <editor executable or .app> <homework.qmd> <evidence folder>
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -46,6 +46,7 @@ for (let i = 0; i < 120; i++) {
   if (page && await page.locator('.tabs-container .tab').count().catch(() => 0)) break
   await sleep(500)
 }
+if (!page) { console.log('The editor opened no window:', browser.contexts().flatMap(context => context.pages()).map(candidate => candidate.url())); process.exit(1) }
 const said = []
 const look = async () => {
   for (const selector of ['.notification-toast .notification-list-item', '.monaco-dialog-box', '.quick-input-message']) {
@@ -86,6 +87,9 @@ console.log(mine.ok ? `HANDED IN at ${(await mine.json()).submittedAt}` : 'NOT H
 await browser.close().catch(() => {})
 // `open` started it on a Mac, so it is not ours to kill by its process, and left
 // running it would take the next homework into the window already open.
-if (app.endsWith('.app')) { spawn('pkill', ['-f', app]); await sleep(4000) }
+if (app.endsWith('.app')) {
+  for (let i = 0; i < 40 && spawnSync('pkill', ['-f', app]).status === 0; i++) await sleep(500)
+  await sleep(2000)
+}
 else child.kill()
 process.exit(mine.ok ? 0 : 1)

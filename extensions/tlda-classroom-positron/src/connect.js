@@ -25,7 +25,6 @@ function installConnect(context, connected = () => {}) {
 const savedSignIn = server => secrets.get(secretKey(server))
 /** The class server this editor was last connected to, for a homework that doesn't name one. */
 const lastServer = context => context.globalState?.get('tldaClassroom.lastServer')
-const forgetSignIn = server => secrets.delete(secretKey(server))
 
 /** Trade a code for this editor's own sign-in, and keep it. */
 async function redeem({ server, code, verifier }) {
@@ -62,10 +61,12 @@ async function receiveCode(uri) {
 /**
  * This editor's sign-in for `server`, asking the student for one when there is
  * none. Answers null when they give up. A code can also be pasted, for a
- * browser that cannot open the editor.
+ * browser that cannot open the editor. With `again`, the class server has said
+ * it does not know the one held here: a new one is asked for, and replaces it
+ * only when there is one, so a server that was wrong for a while costs nothing.
  */
-async function connect({ server, assignmentId }) {
-  const held = await savedSignIn(server)
+async function connect({ server, assignmentId, again = false }) {
+  const held = again ? null : await savedSignIn(server)
   if (held) return held
   const state = randomBytes(32).toString('base64url')
   const verifier = randomBytes(32).toString('base64url')
@@ -88,4 +89,4 @@ async function connect({ server, assignmentId }) {
   }
 }
 
-module.exports = { connect, forgetSignIn, installConnect, lastServer, receiveCode, savedSignIn }
+module.exports = { connect, installConnect, lastServer, receiveCode, savedSignIn }
