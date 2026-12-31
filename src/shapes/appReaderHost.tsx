@@ -43,6 +43,7 @@ import { attachRglFigureSync } from '../rglFigureSync'
 import { resolveSlideFrame } from '../slideFramePlace'
 import { goToDeckPlace, hideSlide, showAnySlidePreview } from '../sourceSlideHover'
 import { anchorIndex, getIndexDeferredAnchors, getNavigateToAnchor } from '../stores/anchorIndex'
+import { targetHolding } from '../sourceMap'
 import { changeStore, onShapeChangeUpdate, type ChangeRegion } from '../stores/changeStore'
 import { getPageUrl, getPageFilename } from '../stores/pageUrlStore'
 import { log } from '../logger'
@@ -1471,7 +1472,7 @@ function useAppSvgPage(page: ReaderSvgPage, isNearViewport: boolean, content: Re
           navigatorSet: !!navigate,
         })
       }
-      handleSvgPageLinkClick(e, navigate ? (anchor, title, target) => navigate(anchor, title, target || targetName) : null,
+      handleSvgPageLinkClick(e, navigate ? (anchor, title, target) => navigate(anchor, title, target || targetHolding(anchor, targetName) || targetName) : null,
         href => openPaperDocumentLink(editor, { x: e.clientX + 16, y: e.clientY }, href, message => showNavigateToast(editor, shape.id, message)), getIndexDeferredAnchors())
     },
     overlay: projectName
