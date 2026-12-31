@@ -83,12 +83,14 @@ interface Props {
   onRealign?: () => void
   /** The pages each version changed, as they are now; null until they arrive. */
   changelog: { commits: ChangelogCommit[]; totalPages: number } | null
+  /** The page of the paper being read, or null when none is. */
+  pageOnScreen: () => number | null
 }
 
 export function ShadowHistoryOverlay({
   versionColumns, selectedColumnId, onSelectColumn,
   history, historyError, tagsError, stops,
-  activeVersion: shownVersion, loading: loadingShown, layoutError: errorShown, onPick: show, onClose, onRealign, changelog,
+  activeVersion: shownVersion, loading: loadingShown, layoutError: errorShown, onPick: show, onClose, onRealign, changelog, pageOnScreen,
   onToggleWholeDocumentDiff, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffNotes, onGoToPage,
   wholeDocumentDiffProgress,
 }: Props) {
@@ -323,7 +325,7 @@ export function ShadowHistoryOverlay({
     <div ref={containerRef} className="shadow-scrubber-container active">
       {pointing && history && (
         <div onPointerEnter={() => clearTimeout(leaving.current)} onPointerLeave={stopPointing}>
-          <HistoryMap names={names} builds={stops} track={pointing.track} near={pointing.near} active={activeVersion?.hash ?? null} across={across} onPick={onPick} changelog={changelog} onGoToChange={goToChange} />
+          <HistoryMap names={names} builds={stops} track={pointing.track} near={pointing.near} active={activeVersion?.hash ?? null} across={across} onPick={onPick} changelog={changelog} pageOnScreen={pageOnScreen} onGoToChange={goToChange} />
         </div>
       )}
 
