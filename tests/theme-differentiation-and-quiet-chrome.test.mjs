@@ -320,7 +320,7 @@ test('reading content and tool summary selectors use --content-tone-* rather tha
     assert.doesNotMatch(body, /var\(--ui-tone-(rest|dormant)\)/, `${sel} must not use --ui-tone-rest/dormant`)
   }
 
-  for (const sel of [/^\.fleet-inbox-thread-time$/, /^\.fleet-inbox-thread-preview$/, /^\.fleet-inbox-detail-copy$/]) {
+  for (const sel of [/^\.fleet-inbox-thread-time$/, /^\.fleet-inbox-thread-preview$/, /^\.fleet-inbox-detail-meta$/]) {
     const body = ruleBody(fleetInboxCss, sel)
     assert.ok(body, `expected rule matching ${sel}`)
     assert.match(body, /var\(--content-tone-(muted|subtle)\)/, `${sel} should use --content-tone-*`)
