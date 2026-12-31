@@ -287,6 +287,7 @@ import { PDF_HEIGHT, PDF_WIDTH } from '../layoutConstants'
 import { getPref, setPref, subscribePref } from '../preferences'
 import { readabilityStyleVars } from '../readabilityProfile'
 import { filesShareTexDocument, loadLookup, type LookupData } from '../synctexLookup'
+import { withProjectPaths } from '../lookupLine'
 import {
   SYNCTEX_MAX_Y,
   SYNCTEX_VIEWBOX_OFFSET,
@@ -524,6 +525,22 @@ function sourceSyncPath(projectName: string, sourceFile: string) {
   base.pathname = `/source-sync/${encodeURIComponent(projectName)}/${encodeURIComponent(sourceFile)}`
   base.search = ''
   return appendToken(base.toString())
+}
+
+/** The paths in the project's accepted source. */
+async function acceptedSourcePaths(projectName: string): Promise<string[]> {
+  try {
+    const res = await fetch(projectApiPath(projectName, '/source-files'))
+    const { files } = res.ok ? await res.json() : { files: null }
+    return Array.isArray(files) ? files.map(normalizeFile) : []
+  } catch {
+    return []
+  }
+}
+
+async function loadProjectLookup(projectName: string): Promise<LookupData | null> {
+  const [lookup, files] = await Promise.all([loadLookup(projectName), acceptedSourcePaths(projectName)])
+  return lookup && withProjectPaths(lookup, files)
 }
 
 function uint8ToBase64(update: Uint8Array) {
@@ -1174,7 +1191,7 @@ export async function canJumpCanvasToSourceLine(
   const shapes = mainEditor.getCurrentPageShapes?.() || []
   if (htmlShapeForSourceFile(shapes, file) || htmlPagesShowingFile(file).length > 0) return true
   if (!projectName || !shapes.some(shape => shape?.type === 'svg-page')) return false
-  const lookup = await loadLookup(projectName)
+  const lookup = await loadProjectLookup(projectName)
   return lookupSourceLine(lookup, file, 1) !== null
 }
 
@@ -1243,7 +1260,7 @@ export async function jumpCanvasToSourceLine(
         })
       }
     } else if (projectName && shapes.some(shape => shape?.type === 'svg-page')) {
-      const lookup = await loadLookup(projectName)
+      const lookup = await loadProjectLookup(projectName)
       if (lookup) {
         hit = jumpCanvasToSourceLineWithLookup(mainEditor, file, line, {
           lookup,
@@ -1282,7 +1299,7 @@ export async function activeSourceLineForCanvas(
   }
   const shapes = mainEditor.getCurrentPageShapes?.() || []
   if (!projectName || !shapes.some(shape => shape?.type === 'svg-page')) return null
-  const lookup = await loadLookup(projectName)
+  const lookup = await loadProjectLookup(projectName)
   const texAnchor = sourceAnchorForViewport(mainEditor, lookup)
   if (texAnchor?.anchored && normalizeFile(texAnchor.file) === wanted) return texAnchor.line
   return null
@@ -2113,7 +2130,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     if (!doc?.projectName) return
     let cancelled = false
     let lookup: LookupData | null = null
-    void loadLookup(doc.projectName).then((data) => {
+    void loadProjectLookup(doc.projectName).then((data) => {
       lookup = data
       lookupRef.current = data
       if (!cancelled) scheduler.onFrameChange()
@@ -2241,7 +2258,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     // Document roots and include anchors already supply project-relative paths.
     // Do not block opening one on the whole project's document inventory.
     if (normalized.includes('/')) return normalized
-    const files = await loadSourceFiles()
+    const files = doc?.projectName ? await acceptedSourcePaths(doc.projectName) : []
     if (files.includes(normalized)) return normalized
     const base = basename(normalized)
     const matches = files.filter(candidate => basename(candidate) === base)
