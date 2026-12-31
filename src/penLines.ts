@@ -1,7 +1,8 @@
 /**
- * Lines drawn with the pen under or through printed words.
+ * Lines drawn with the pen under or through printed words, and rings around
+ * them.
  *
- * Such a line belongs to its words, as a highlight does, and goes where they
+ * Such a mark belongs to its words, as a highlight does, and goes where they
  * go when a document is rebuilt. It keeps the hand's own shape: it is moved,
  * and is cut only where the words now break onto another line.
  */
@@ -61,6 +62,106 @@ export function wordsMarked(ink: Ink[], words: Box[]): number[] | null {
   if (chosen.reduce((sum, { shared }) => sum + shared, 0) < line.w * 0.6) return null
   return chosen.map(({ at }) => at).sort((a, b) => words[a].x - words[b].x)
 }
+
+/** A stroke that goes all the way round, or nearly, with room for a word inside. */
+export function isRing(ink: Ink[]): boolean {
+  if (ink.length < 8) return false
+  const box = inkBox(ink), x = box.x + box.w / 2, y = middle(box)
+  if (Math.min(box.w, box.h) < 6) return false
+  let turned = 0, area = 0
+  ink.forEach((point, i) => {
+    const next = ink[i + 1] ?? ink[0], [ax, ay, bx, by] = [point.x - x, point.y - y, next.x - x, next.y - y], cross = ax * by - bx * ay
+    area += cross / 2
+    if (i < ink.length - 1) turned += Math.atan2(cross, ax * bx + ay * by)
+  })
+  return Math.abs(turned) >= Math.PI * 1.65 && Math.abs(area) >= box.w * box.h * 0.4
+}
+
+/** Whether a ring goes around a point. One drawn round twice still does. */
+function goesAround(ring: Ink[], x: number, y: number): boolean {
+  let turns = 0
+  ring.forEach((a, i) => {
+    const b = ring[i + 1] ?? ring[0]
+    if ((a.y <= y) === (b.y <= y)) return
+    if (a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x) > x) turns += b.y > a.y ? 1 : -1
+  })
+  return turns !== 0
+}
+
+/** Which of some printed words a ring is drawn around, for each line of text: those that are mostly inside it. */
+export function wordsRinged(ink: Ink[], words: Box[]): number[][] | null {
+  if (!isRing(ink)) return null
+  const rows: Array<{ box: Box; at: number[] }> = []
+  words.map((word, at) => ({ word, at }))
+    .filter(({ word }) => [0.2, 0.5, 0.8].flatMap(across => [0.2, 0.5, 0.8].map(down => goesAround(ink, word.x + word.w * across, word.y + word.h * down))).filter(Boolean).length > 5)
+    // The tallest first, so that a line's subscripts join it.
+    .sort((a, b) => b.word.h - a.word.h)
+    .forEach(({ word, at }) => {
+      const row = rows.find(({ box }) => Math.abs(middle(box) - middle(word)) <= box.h / 2)
+      if (row) row.at.push(at)
+      else rows.push({ box: word, at: [at] })
+    })
+  if (!rows.length) return null
+  // The superscripts of the line below are not another line of text.
+  return rows.filter(({ box }) => box.h > rows[0].box.h * 0.8).sort((a, b) => a.box.y - b.box.y).map(({ at }) => at.sort((a, b) => words[a].x - words[b].x))
+}
+
+/** Whether a ring is still where its words were: somebody can have dragged it off them. */
+export function ringHolds(pieces: Ink[][], words: Box[]): boolean {
+  const ring = inkBox(pieces.flat())
+  return words.length > 0 && words.every(word => {
+    const x = word.x + word.w / 2, y = middle(word)
+    return x >= ring.x && x <= right(ring) && y >= ring.y && y <= ring.y + ring.h
+  })
+}
+
+/**
+ * A ring's ink for words that were in some boxes and are now in others. It moves
+ * whole. Only where words that were on one line now break onto another is it
+ * cut, open at the break, and it is whole again when they come back.
+ */
+export function moveRing(pieces: Ink[][], was: Box[], now: Box[]): Ink[][] {
+  const cut = pieces.length > 1 && was.length > 1
+  if ((was.length > 1 && !cut) || (now.length === 1 && was.length === 1)) {
+    // Words on several lines to begin with have no one place to cut it.
+    const [old, next] = [inkBox(was.flatMap(corners)), inkBox(now.flatMap(corners))]
+    const dx = next.x + next.w / 2 - old.x - old.w / 2, dy = middle(next) - middle(old)
+    return pieces.map(ink => ink.map(point => ({ ...point, x: point.x + dx, y: point.y + dy })))
+  }
+  const starts = (boxes: Box[]) => boxes.map((_, i) => boxes.slice(0, i).reduce((sum, box) => sum + box.w, 0))
+  const from = starts(was), to = starts(now), end = (starts: number[], boxes: Box[]) => starts.at(-1)! + boxes.at(-1)!.w
+  const grown = end(to, now) / end(from, was)
+  // Along the words, as if they were all on one line, and how far below their middle.
+  const points = pieces.flatMap(ink => {
+    const box = inkBox(ink), off = (word: Box) => Math.max(0, -overlap(box, word)) * 4 + Math.abs(middle(word) - middle(box))
+    const on = was.reduce((best, word, i) => off(word) < off(was[best]) ? i : best, 0)
+    return ink.map(point => {
+      const along = point.x - was[on].x + from[on]
+      const past = along < 0 ? along : Math.max(0, along - end(from, was))
+      return { along: (along - past) * grown + past, below: point.y - middle(was[on]), z: point.z }
+    })
+  })
+  const lineAt = (along: number) => Math.max(0, to.filter(start => along >= start).length - 1)
+  const cutPieces: Ink[][] = [[]]
+  const put = (i: number, along: number, below: number, z?: number) =>
+    cutPieces.at(-1)!.push({ x: now[i].x + along - to[i], y: middle(now[i]) + below, ...(z === undefined ? {} : { z }) })
+  points.forEach((point, n) => {
+    const before = points[n - 1], line = lineAt(point.along)
+    if (before) {
+      for (let at = lineAt(before.along); at !== line;) {
+        const next = at + Math.sign(line - at), edge = to[Math.max(at, next)]
+        const below = before.below + (point.below - before.below) * (edge - before.along) / (point.along - before.along)
+        put(at, edge, below, point.z)
+        cutPieces.push([])
+        put(next, edge, below, point.z)
+        at = next
+      }
+    }
+    put(line, point.along, point.below, point.z)
+  })
+  return cutPieces.filter(ink => ink.length > 1)
+}
+const corners = ({ x, y, w, h }: Box): Ink[] => [{ x, y }, { x: x + w, y: y + h }]
 
 /** Whether a line is still where its words were: somebody can have dragged it off them. */
 export function besideWords(pieces: Ink[][], words: Box[]): boolean {
@@ -152,5 +253,6 @@ type Stroke = { props: { segments: unknown[] }; meta: { anchoredRects?: unknown 
 export function strokesOf<T extends Stroke>(shape: T): T[] {
   const { segments } = shape.props
   if (segments.length < 2 || !Array.isArray(shape.meta.anchoredRects) || shape.meta.anchoredRects.length < 2) return [shape]
-  return segments.map(segment => ({ ...shape, props: { ...shape.props, segments: [segment] } }))
+  // A ring cut in pieces is open where it is cut.
+  return segments.map(segment => ({ ...shape, props: { ...shape.props, segments: [segment], ...('isClosed' in shape.props ? { isClosed: false } : {}) } }))
 }

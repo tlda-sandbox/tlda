@@ -3,9 +3,9 @@
  *
  * Unlike other pen ink (which stays where it was drawn), highlights are tagged
  * to actual source text spans (`meta.sourceLines` + `meta.highlightedText`), and
- * so are lines drawn under or through words (`penLineWords.ts`). What is said of
- * highlights here goes for those lines too, except that the line itself is
- * moved, never redrawn (`penLines.ts`).
+ * so are lines drawn under or through words and rings around them
+ * (`penLineWords.ts`). What is said of highlights here goes for those too,
+ * except that the ink itself is moved, never redrawn (`penLines.ts`).
  * After a rebuild:
  *   - On Markdown / Quarto / HTML pages (`html-page`): re-locates the tagged
  *     text in the reloaded iframe DOM, measures exact per-visual-line rects via
@@ -32,7 +32,7 @@ import { normalizeWithMap } from './htmlHighlightSpan.mjs'
 import { anchoredSourceLocation, normalizeSourceFile, type SourceLineMeta } from './sourceLocation'
 import { currentPaperBuild, readPaperPageSvg } from './pageSvgCache'
 import { farFrom, findLetters, letterBoxes, lettersOf, measureLetters, readPaperPage, rememberLetters, roughly, type HighlightLetters, type Letter, type MeasureLetters, type PaperPage } from './paperLetters'
-import { besideWords, isTiedToWords, moveLine, partOfDrawing, strokeInk } from './penLines'
+import { besideWords, isTiedToWords, moveLine, moveRing, partOfDrawing, ringHolds, strokeInk } from './penLines'
 import type { SvgDocument } from './svgDocumentLoader'
 
 export type CanvasHighlightRect = {
@@ -767,15 +767,15 @@ function follow(editor: Editor, shape: WordMark, was: CanvasHighlightRect[] | un
     return projected && { x: projected.x, y: projected.y, props: { ...shape.props, segments: projected.segments, scaleX: 1, scaleY: 1 } }
   }
   if (!was?.length || !highlightRectsChanged(was, rects)) return null
-  const pieces = strokeInk(editor, shape)
+  const pieces = strokeInk(editor, shape), ringed = shape.meta.ringed === true
   // One that somebody has since dragged off its words stays where they put it,
   // and one that has become part of a drawing stays with that.
-  if (!besideWords(pieces, was) || partOfDrawing(editor, shape, was)) return null
+  if (ringed ? !ringHolds(pieces, was) : !besideWords(pieces, was) || partOfDrawing(editor, shape, was)) return null
   const [old, next] = [was[0], rects[0]]
   if (shape.parentId !== editor.getCurrentPageId() || (was.length === 1 && rects.length === 1 && Math.abs(old.w - next.w) <= 4)) {
     return { x: shape.x + next.x - old.x, y: shape.y + next.y + next.h / 2 - old.y - old.h / 2 }
   }
-  const ink = moveLine(pieces, was, rects), points = ink.flat()
+  const ink = (ringed ? moveRing : moveLine)(pieces, was, rects), points = ink.flat()
   if (points.length === 0) return null
   const x = Math.min(...points.map(point => point.x)), y = Math.min(...points.map(point => point.y))
   const segments = ink.map(piece => ({ type: 'free' as const, path: b64Vecs.encodePoints(piece.map(point => ({ x: point.x - x, y: point.y - y, z: point.z ?? 0.5 }))) }))

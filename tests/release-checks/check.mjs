@@ -130,7 +130,7 @@ const waiting = jobs.flatMap(job => {
   job.results = []
   return job.check.parts.map((part, index) => ({ job, part, index }))
 })
-// Start the 15-step paper and notes edits for all screens first. Results
+// Start the 16-step paper and notes edits for all screens first. Results
 // still use the original indexes, independent of start or completion order.
 waiting.sort((a, b) => (b.part?.steps ?? 0) - (a.part?.steps ?? 0))
 await Promise.all(Array.from({ length: Math.min(Number(options.together), waiting.length) }, async () => {

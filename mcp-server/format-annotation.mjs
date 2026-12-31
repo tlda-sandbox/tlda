@@ -64,6 +64,7 @@ export function classifyGesture(bbox, shape) {
   // A line the app has tied to words says which it is by its height beside
   // them. These boxes reach a little below the letters' feet.
   const words = shape?.type === 'draw' && Array.isArray(shape.meta?.anchoredRects) ? shape.meta.anchoredRects[0] : null
+  if (words && shape.meta.ringed) return 'circle'
   if (words) {
     const first = getDrawShapeBBox({ ...shape, props: { ...shape.props, segments: shape.props.segments.slice(0, 1) } })
     if (first) return (first.minY + first.maxY) / 2 > words.y + words.h * 0.72 ? 'underline' : 'strikethrough'
@@ -230,7 +231,7 @@ function formatEndpoint(page, lines, bound, point) {
 }
 
 /**
- * The words a pen line is under or through, shown in their source line as a
+ * The words a pen line is under or through, or a ring is around, shown in their source line as a
  * highlight's are, when the app has tied it to some. Null for other pen marks.
  */
 export function markedWords(shape) {

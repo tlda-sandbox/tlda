@@ -1,5 +1,6 @@
 /**
- * Ties a finished pen line to the printed words it is under or through, in the
+ * Ties a finished pen line to the printed words it is under or through, or a
+ * ring to those it is around, in the
  * same tags a highlight has, so `remapHighlights` can take it with them.
  *
  * Everything else drawn with the pen is left alone, and so is a line drawn
@@ -12,11 +13,11 @@ import { findSourceLinesFromBounds } from './highlighterSnap'
 import { PaperLetters } from './highlightRemap'
 import { measureLetters } from './paperLetters'
 import { readPaperPageSvg } from './pageSvgCache'
-import { besideWords, couldBeLine, isTiedToWords, partOfDrawing, strokeInk, wordsMarked, type Box, type Ink } from './penLines'
+import { besideWords, couldBeLine, isRing, isTiedToWords, partOfDrawing, strokeInk, wordsMarked, wordsRinged, type Box, type Ink } from './penLines'
 import { anchoredSourceLocation, normalizeSourceFile } from './sourceLocation'
 import type { SvgDocument } from './svgDocumentLoader'
 
-const TAGS = ['highlightText', 'highlightedText', 'highlightLines', 'sourceLines', 'anchoredRects', 'letters', 'glowRects', 'pageShapeId', 'htmlPageShapeId', 'sourceDetached']
+const TAGS = ['highlightText', 'highlightedText', 'highlightLines', 'sourceLines', 'anchoredRects', 'letters', 'glowRects', 'pageShapeId', 'htmlPageShapeId', 'sourceDetached', 'ringed']
 
 /** Near enough above or on it for the ink to be about it. */
 const beside = (box: Box, ink: Box) => box.x < ink.x + ink.w && box.x + box.w > ink.x && box.y < ink.y + ink.h && box.y + box.h * 2 > ink.y
@@ -66,13 +67,22 @@ const around = (boxes: Box[]): Box => {
   return { x, y, w: Math.max(...boxes.map(box => box.x + box.w)) - x, h: Math.max(...boxes.map(box => box.y + box.h)) - y }
 }
 
+/** The words some ink marks, for each line of text they are on. */
+function wordsOf(ink: Ink[], words: Box[]): { rows: number[][]; ringed: boolean } | null {
+  const ringed = wordsRinged(ink, words)
+  if (ringed) return { rows: ringed, ringed: true }
+  const line = wordsMarked(ink, words)
+  return line && { rows: [line], ringed: false }
+}
+
 function tagsOnRenderedPage(editor: Editor, ink: Ink[], box: Box): Record<string, unknown> | null {
   const found = renderedWords(editor, box)
-  const marked = found && wordsMarked(ink, found.words)
+  const marked = found && wordsOf(ink, found.words)
   if (!found || !marked) return null
-  const words = around(marked.map(at => found.words[at]))
+  const rows = marked.rows.map(row => around(row.map(at => found.words[at]))), words = around(rows), first = rows[0], last = rows.at(-1)!
   // Along the middle of the words, clear of the lines above and below.
-  return htmlWordTags(editor, found.page.id, { minX: words.x + 0.5, maxX: words.x + words.w - 0.5, minY: words.y + words.h * 0.45, maxY: words.y + words.h * 0.55 })
+  const tags = htmlWordTags(editor, found.page.id, { minX: words.x + 0.5, maxX: words.x + words.w - 0.5, minY: first.y + first.h * 0.45, maxY: last.y + last.h * 0.55 })
+  return tags && { ...tags, ...(marked.ringed ? { ringed: true } : {}) }
 }
 
 async function tagsOnPaper(editor: Editor, document: SvgDocument, ink: Ink[], box: Box): Promise<Record<string, unknown> | null> {
@@ -83,12 +93,13 @@ async function tagsOnPaper(editor: Editor, document: SvgDocument, ink: Ink[], bo
   if (index < 0) return null
   const paper = new PaperLetters(editor, document, page => readPaperPageSvg(editor, document, page), measureLetters)
   const words = await paper.wordsNear(index, box)
-  const marked = wordsMarked(ink, words.map(word => word.rect))
+  const marked = wordsOf(ink, words.map(word => word.rect))
   if (!marked) return null
-  const chosen = marked.map(at => words[at])
-  const text = chosen.map(word => word.text).join(' ')
-  const found = await paper.tie(index, text, around(chosen.map(word => word.glow)))
-  if (!found) return null
+  const rows = marked.rows.map(row => row.map(at => words[at])), chosen = rows.flat()
+  const lines = rows.map(row => row.map(word => word.text).join(' ')), text = lines.join(' ')
+  const ties = await Promise.all(rows.map((row, i) => paper.tie(index, lines[i], around(row.map(word => word.glow)))))
+  if (!ties.every(tie => tie !== null)) return null
+  const found = { letters: ties.flatMap(tie => tie.letters), anchoredRects: ties.flatMap(tie => tie.anchoredRects), glowRects: ties.flatMap(tie => tie.glowRects) }
   const line = around(found.anchoredRects), y = line.y + line.h * 0.55
   const sourceLines = await findSourceLinesFromBounds(document.name, { minX: line.x, minY: line.y, maxX: line.x + line.w, maxY: line.y + line.h }, editor, text,
     [{ x: line.x, y }, { x: line.x + line.w, y }], chosen.map(word => ({ text: word.text, x: word.glow.x, y: word.baseline, w: word.glow.w })), document.targets)
@@ -96,12 +107,13 @@ async function tagsOnPaper(editor: Editor, document: SvgDocument, ink: Ink[], bo
   const place = first?.anchored ? anchoredSourceLocation(first.file, first.line) : null
   return {
     highlightText: text,
-    highlightLines: [text],
+    highlightLines: lines,
     sourceLines,
     ...(place?.anchored ? { sourceAnchor: { ...place, file: normalizeSourceFile(place.file), ...(first?.content ? { content: first.content } : {}) } } : {}),
     pageShapeId: document.pages[index].shapeId,
     projectName: document.name,
     sourceDetached: false,
+    ...(marked.ringed ? { ringed: true } : {}),
     ...found,
   }
 }
@@ -112,10 +124,10 @@ export async function tiePenLine(editor: Editor, id: TLShapeId, document: SvgDoc
   if (shape?.type !== 'draw' || shape.meta.diffTrigger || (shape.meta.onEmbedded as { version?: string } | undefined)?.version) return
   const pieces = strokeInk(editor, shape), ink = pieces.flat()
   let tags: Record<string, unknown> | null = null
-  if (couldBeLine(ink)) {
+  if (couldBeLine(ink) || isRing(ink)) {
     const box = around(ink.map(({ x, y }) => ({ x, y, w: 0, h: 0 })))
     tags = tagsOnRenderedPage(editor, ink, box) ?? await tagsOnPaper(editor, document, ink, box)
-    if (tags && (!besideWords(pieces, tags.anchoredRects as Box[]) || partOfDrawing(editor, shape, tags.anchoredRects as Box[]))) tags = null
+    if (tags && !tags.ringed && (!besideWords(pieces, tags.anchoredRects as Box[]) || partOfDrawing(editor, shape, tags.anchoredRects as Box[]))) tags = null
   }
   if (editor.isDisposed || (!tags && !isTiedToWords(shape))) return
   const now = editor.getShape(id)
