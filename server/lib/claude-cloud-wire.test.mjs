@@ -3,7 +3,7 @@
 // was given; no cloud session is reached and no model turn runs.
 import './test-support/wire-env.mjs'
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -122,11 +122,12 @@ globalThis.fetch = async (url, init = {}) => {
   }
   let pid = null, wire = null
   const log = () => { try { return readFileSync(join(state, 'server.log'), 'utf8') } catch { return '(no server log)' } }
-  async function start({ operator = false } = {}) {
+  async function start({ operator = false, startupTimeoutMs = 15_000 } = {}) {
     const script = `import {spawnDetachedServer} from ${JSON.stringify(join(repo, 'cli/lib/server-start.mjs'))}; console.log(spawnDetachedServer({serverScript:${JSON.stringify(join(repo, 'server/unified-server.mjs'))},port:${port},logFile:${JSON.stringify(join(state, 'server.log'))},nodeArgs:${JSON.stringify(nodeArgs)},reclaimPort:false}));`
     pid = Number(execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: repo, env, encoding: 'utf8', timeout: 10000 }).trim())
     let healthy = false
-    for (let i = 0; i < 150 && !healthy; i++) {
+    const startupDeadline = Date.now() + startupTimeoutMs
+    while (!healthy && Date.now() < startupDeadline) {
       try { healthy = (await fetch(base + '/api/health', { signal: AbortSignal.timeout(5000) })).ok } catch {}
       if (!healthy) await sleep(100)
     }
@@ -1249,6 +1250,181 @@ test('a hosted-adapter recipient reads a chatted file through its attachment too
   } catch (error) {
     error.message += '\nDisposable unified-server log:\n' + d.log(); throw error
   } finally { await d.cleanup() }
+})
+
+test('AGY keeps one launch waiter through a daemon disconnect, up to its deadline or a server restart', { timeout: 180000, ...NEED_NATS }, async () => {
+  // Let the first launch outlast a real heartbeat timeout. Accelerate the
+  // deadline test, which is the third fresh-start request in this process.
+  const d = await deployment({ withBroker: true, preload: `
+    import { registerHooks } from 'node:module'
+
+    // The loopback server can spend tens of seconds starting V8 profiling on
+    // a busy host. Skip these diagnostics in this wire test.
+    const profilers = new Map([
+      [${JSON.stringify(new URL('./lag-profiler.mjs', import.meta.url).href)}, 'createLagProfiler'],
+      [${JSON.stringify(new URL('./continuous-profiler.mjs', import.meta.url).href)}, 'createContinuousProfiler'],
+    ])
+    registerHooks({ load(url, context, nextLoad) {
+      const name = profilers.get(url)
+      if (!name) return nextLoad(url, context)
+      return { shortCircuit: true, format: 'module', source:
+        'export const ' + name + ' = () => ({ start: async () => {}, stop: async () => {}, snapshot: () => ({}) })' }
+    } })
+
+    const setTimer = globalThis.setTimeout
+    let launchDeadlines = 0
+    globalThis.setTimeout = (callback, milliseconds, ...args) =>
+      setTimer(callback, milliseconds === 660_000 && ++launchDeadlines === 3 ? 2_000 : milliseconds, ...args)
+  ` })
+  const graceMs = 25
+  d.env.TLDA_DAEMON_RPC_RECONNECT_GRACE_MS = String(graceMs)
+  const machine = 'gemini-cloud-wire'
+  const projectId = randomUUID()
+  const launcher = 'agy-wire-launcher'
+  const caller = 'fleet:wire-caller'
+  const daemons = new Set()
+  const requests = []
+  const serverOptions = { operator: true, startupTimeoutMs: 40_000 }
+  let bootId = Date.now()
+  let rpc
+  d.configure(undefined, { cloudMachines: { [machine]: { provider: 'agy', launch: { daemonKey: `${launcher}:cloud-wire`, projectId } } } })
+
+  async function until(probe, description, timeoutMs = 5_000) {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const result = await probe()
+      if (result) return result
+      await sleep(25)
+    }
+    throw new Error(`Missing ${description}`)
+  }
+
+  async function startServer() {
+    const before = d.log().length
+    rpc = await d.start(serverOptions)
+    await until(() => d.log().slice(before).includes('[broker] daemon link started'), 'server daemon link')
+    await rpc('login', { name: 'wire-caller' })
+  }
+
+  async function connect(machineId = launcher, { heartbeatIntervalMs } = {}) {
+    const socket = await openDaemonSocket({ brokerHttpUrl: d.broker.wsUrl, dir: d.state,
+      machineId, envName: 'cloud-wire', bootId: ++bootId, installPath: d.state, heartbeatIntervalMs })
+    daemons.add(socket)
+    socket.on('message', raw => {
+      const frame = JSON.parse(String(raw))
+      if (frame.type === 'rpc' && frame.op === 'agy-cloud-start') requests.push(frame)
+    })
+    await helloAndWelcome(socket, { machineId, envName: 'cloud-wire', boot_id: bootId, install_path: d.state, timeoutMs: 5000 })
+    return socket
+  }
+
+  async function disconnect(socket) {
+    const before = d.log().length
+    await socket.close()
+    daemons.delete(socket)
+    await until(() => d.log().slice(before).includes(`gone: daemon=${launcher}:cloud-wire`), 'launcher disconnect')
+    await sleep(3 * graceMs)
+  }
+
+  async function launch(name) {
+    const operation_id = randomUUID()
+    const count = requests.length
+    const pending = await rpc('cloud-launch', { machine, name, operation_id })
+    assert.equal(pending.status, 'pending')
+    const request = await until(() => requests[count], 'one launch request')
+    return { ...pending, request, operation_id }
+  }
+
+  const mailbox = async ({ mailbox_id }) => rpc('mint-mailbox', { mailbox_id })
+  const reservation = ({ agent_id }) => d.seed(store => store.getAgent(agent_id))
+  const verified = conversationId => ({ state: 'started', verified: true, projectId, conversationId })
+  const reply = (socket, { request }, result) => socket.send({ type: 'rpc-reply', id: request.id,
+    operation_id: `test-reply:${randomUUID()}`, result })
+  const login = async ({ agent_id, request }) => {
+    const route = { agent_id, machine_id: machine, env_name: 'cloud-wire' }
+    const shell = await rpc('mint-shell', { ...route, kind: 'agy',
+      metadata: { cloud_machine: machine, cloud_session_id: request.workspaceId } })
+    assert.ok(shell.agent.metadata.mintSubscriptionsWrittenAt)
+    const joined = await rpc('login', route)
+    assert.equal(joined.agent.id, agent_id)
+    await rpc('login', { name: 'wire-caller' })
+  }
+
+  try {
+    await d.seed(store => store.upsertAgent({ id: caller, friendly_name: 'wire-caller', human: true }))
+    await startServer()
+    const unrelated = await connect('wrong-launcher')
+    let daemon = await connect(launcher, { heartbeatIntervalMs: 120_000 })
+
+    const late = await launch('late-worker')
+    await until(() => d.log().includes(`gone: daemon=${launcher}:cloud-wire (heartbeat-timeout)`), 'silent launcher heartbeat timeout', 60_000)
+    await sleep(3 * graceMs)
+    await daemon.close()
+    daemons.delete(daemon)
+    await login(late)
+    assert.equal((await mailbox(late)).status, 'pending', 'Fleet login alone leaves the waiter pending past the disconnect grace')
+    assert.equal((await reservation(late)).metadata.agy_launch.conversationId, undefined)
+    reply(unrelated, late, verified(randomUUID()))
+    await until(() => d.log().includes(`ignored start reply ${late.request.id} from wrong-launcher:cloud-wire`), 'wrong-daemon reply rejection')
+    assert.equal((await mailbox(late)).status, 'pending')
+    daemon = await connect()
+    const conversationId = randomUUID()
+    reply(daemon, late, verified(conversationId))
+    await until(async () => {
+      const status = await mailbox(late)
+      assert.ok(['pending', 'completed'].includes(status.status), status.reason)
+      return status.status === 'completed'
+    }, 'completion with the original RPC ID')
+    assert.equal((await reservation(late)).metadata.agy_launch.conversationId, conversationId)
+    assert.equal(requests.length, 1, 'reconnecting did not send another launch')
+
+    const unknown = await launch('unconfirmed-worker')
+    await disconnect(daemon)
+    await login(unknown)
+    assert.equal((await mailbox(unknown)).status, 'pending')
+    daemon = await connect()
+    reply(daemon, unknown, { state: 'unknown', reason: 'provider-turn-unconfirmed' })
+    const unconfirmed = await until(async () => {
+      const status = await mailbox(unknown)
+      return status.status === 'indeterminate' && status
+    }, 'unconfirmed receipt verdict')
+    assert.match(unconfirmed.reason, /provider-turn-unconfirmed/)
+    assert.equal((await reservation(unknown)).metadata.agy_launch.conversationId, undefined)
+    assert.equal(requests.length, 2)
+
+    const timeout = await launch('timeout-worker')
+    await disconnect(daemon)
+    assert.equal((await mailbox(timeout)).status, 'pending')
+    await until(async () => (await mailbox(timeout)).status === 'indeterminate', 'the original RPC deadline')
+    daemon = await connect()
+    reply(daemon, timeout, verified(randomUUID()))
+    await until(() => d.log().includes(`rpc-reply ${timeout.request.id} acked with no caller waiting`), 'reply after deadline')
+    assert.equal((await mailbox(timeout)).status, 'indeterminate')
+    assert.equal((await reservation(timeout)).metadata.agy_launch.conversationId, undefined)
+    assert.equal(requests.length, 3)
+
+    const restart = await launch('restart-worker')
+    await disconnect(daemon)
+    assert.equal((await mailbox(restart)).status, 'pending')
+    await d.stop()
+    await startServer()
+    daemon = await connect()
+    await login(restart)
+    reply(daemon, restart, verified(randomUUID()))
+    await until(() => d.log().includes(`rpc-reply ${restart.request.id} acked with no caller waiting`), 'reply after server restart')
+    assert.equal((await mailbox(restart)).status, 'unknown')
+    assert.equal((await reservation(restart)).metadata.agy_launch.conversationId, undefined)
+    const replay = await rpc('cloud-launch', { machine, name: restart.name, operation_id: restart.operation_id })
+    assert.equal(replay.mailbox_id, restart.mailbox_id)
+    await assert.rejects(rpc('cloud-launch', { machine, name: restart.name, operation_id: randomUUID() }), /unavailable|already reserved/)
+    assert.equal(requests.length, 4, 'restart did not reissue the pending launch')
+  } catch (error) {
+    error.message += '\nDisposable unified-server log:\n' + d.log()
+    throw error
+  } finally {
+    await Promise.all([...daemons].map(socket => socket.close()))
+    await d.cleanup()
+  }
 })
 
 test('the SessionStart hook\'s join check is the server\'s cloud-identity answer, and changes nothing', { timeout: 120000 }, async () => {
