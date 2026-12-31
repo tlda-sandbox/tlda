@@ -9,7 +9,7 @@ import { chromium } from 'playwright'
 import { TLSocketRoom } from '@tldraw/sync-core'
 import { syncSchema } from '../server/lib/sync-rooms.mjs'
 
-test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillness, light+dark), 14d badge window, and Inbox Mark all read', async (t) => {
+test('Chromium E2E: 3-state feathered rail (single+multi, press and drag, 0px stillness, light+dark), 14d badge window, and Inbox Mark all read', async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   })
@@ -406,7 +406,7 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
   for (const size of ['compact', 'enlarged', 'folded']) {
     await page.mouse.down()
     await page.mouse.up()
-    assert.equal(await rail1.getAttribute('data-rail-mode'), size)
+    await chat1.locator(`.fleet-unread-agent-rail[data-rail-mode="${size}"]`).waitFor()
     assert.deepEqual(await controlBoxes(), foldedBoxes, `controls stay put when ${size}`)
   }
 
@@ -421,12 +421,26 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
   assert.equal(scrollerCompact.top, scrollerBefore.top, '0px scroller top shift on folded -> compact')
   assert.equal(scrollerCompact.scrollTop, scrollerBefore.scrollTop, '0px scrollTop shift on folded -> compact')
 
-  // Tap-transparent / drag-only check: clicking beta-agent in compact does NOT change chat-1's filter.
-  const filterBeforeTap = await page.evaluate((id) => JSON.stringify(window.__tldraw_editor__.getShape(id).props.filter), panelIds.chat1Id)
+  // A press on a name takes this chat to that person, makes no second chat, and
+  // moves nothing under the pointer. Half-written words stay with whom they were for.
+  const chat1Filter = () => page.evaluate((id) => JSON.stringify(window.__tldraw_editor__.getShape(id).props.filter), panelIds.chat1Id)
+  const chatCount = () => page.evaluate(() => window.__tldraw_editor__.getCurrentPageShapes().filter((s) => s.type === 'fleet-chat').length)
+  const railNames = () => rail1.locator('.fleet-agents-col-name').evaluateAll((els) => els.map((el) => [el.dataset.agentName, el.getBoundingClientRect().y]))
+  const composer = chat1.locator('textarea').first()
+  const gammaFilter = await chat1Filter()
+  const chatsBefore = await chatCount()
+  await composer.fill('half a note for gamma')
+  const namesBefore = await railNames()
   await rail1.locator('[data-agent-name="beta-agent"]').click()
-  await page.waitForTimeout(100)
-  const filterAfterTap = await page.evaluate((id) => JSON.stringify(window.__tldraw_editor__.getShape(id).props.filter), panelIds.chat1Id)
-  assert.equal(filterAfterTap, filterBeforeTap, 'tapping agent name in compact mode must NOT change filter (drag-only)')
+  await page.waitForFunction((id) => JSON.stringify(window.__tldraw_editor__.getShape(id).props.filter).includes('beta-agent'), panelIds.chat1Id)
+  assert.ok(!(await chat1Filter()).includes('gamma-agent'), 'the chat is with beta alone')
+  await page.waitForFunction((el) => el.value === '', await composer.elementHandle())
+  assert.equal(await chatCount(), chatsBefore, 'a press makes no chat')
+  assert.deepEqual(await railNames(), namesBefore, 'names stay where they are under the pointer')
+  await page.evaluate(([id, filter]) => { window.__tldraw_editor__.updateShape({ id, type: 'fleet-chat', props: { filter: JSON.parse(filter) } }) }, [panelIds.chat1Id, gammaFilter])
+  await page.waitForFunction((el) => el.value === 'half a note for gamma', await composer.elementHandle())
+  await composer.fill('')
+  await page.waitForFunction(() => document.querySelectorAll('.fleet-unread-rail-count')[0]?.textContent === '2')
 
   if (shotDir) await page.screenshot({ path: `${shotDir}/rail-dark-compact.png` })
 

@@ -222,6 +222,13 @@ async function dragRailNameFrom({ page, cdp, chat, rail, where, commitCheck }) {
   return name
 }
 
+async function showAt(page, rail, size) {
+  // Chromium makes no click of a tap within milliseconds of a drag ending.
+  await page.waitForTimeout(400)
+  await rail.locator(`[data-rail-action="${size}"]`).tap()
+  await page.waitForFunction((want) => document.querySelector('.fleet-unread-agent-rail')?.dataset.railMode === want, size)
+}
+
 async function waitForRequest(requests, pred, timeoutMs = 8000) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
@@ -344,8 +351,7 @@ test('Chromium touch: unread-rail names drag from left, center, and right in com
     return { x: s.x, y: s.y }
   }, chatId)
 
-  await rail.locator('[data-rail-action="compact"]').click()
-  assert.equal(await rail.getAttribute('data-rail-mode'), 'compact')
+  await showAt(page, rail, 'compact')
 
   const pillStyle = await rail.locator('.fleet-agents-col-name').first().evaluate((el) => {
     const cs = getComputedStyle(el)
@@ -371,26 +377,19 @@ test('Chromium touch: unread-rail names drag from left, center, and right in com
     assert.equal(await rail.getAttribute('data-rail-mode'), mode, `rail lands in ${mode} after dropping ${name}`)
   }
 
-  // Tap stays transparent on touch: no filter change, row stays.
+  // A finger's press takes the chat to that person.
   const tapPill = rail.locator('.fleet-agents-col-name').first()
-  const tapBox = await tapPill.boundingBox()
-  assert.ok(tapBox, 'first pill visible for tap check')
-  const filterBeforeTap = await page.evaluate((id) => JSON.stringify(window.__tldraw_editor__.getShape(id).props.filter), chatId)
-  await page.touchscreen.tap(tapBox.x + tapBox.width / 2, tapBox.y + tapBox.height / 2)
-  await page.waitForTimeout(300)
-  assert.equal(
-    await page.evaluate((id) => JSON.stringify(window.__tldraw_editor__.getShape(id).props.filter), chatId),
-    filterBeforeTap,
-    'touch tap on a rail name must not change the filter (drag-only)',
-  )
+  const tapName = await tapPill.getAttribute('data-agent-name')
+  await tapPill.tap()
+  await page.waitForFunction(([id, name]) => JSON.stringify(window.__tldraw_editor__.getShape(id).props.filter).includes(name), [chatId, tapName])
+  assert.equal(await page.evaluate(() => window.__tldraw_editor__.getCurrentPageShapes().filter((s) => s.type === 'fleet-chat').length), 1)
 
   for (const where of ['left', 'center', 'right']) {
     await dragRailNameFrom({ page, cdp, chat, rail, where, commitCheck: hudCommitCheck('compact') })
   }
 
   for (const where of ['left', 'center', 'right']) {
-    await rail.locator('[data-rail-action="enlarged"]').click()
-    assert.equal(await rail.getAttribute('data-rail-mode'), 'enlarged')
+    await showAt(page, rail, 'enlarged')
     const enlargedRowH = await rail.locator('.fleet-agents-col-name').first().evaluate((el) => el.getBoundingClientRect().height)
     assert.ok(enlargedRowH >= 38, `enlarged row height stays >= 38px for touch dragging, got ${enlargedRowH}`)
     assert.equal(
@@ -478,8 +477,7 @@ test('Chromium touch: unread-rail names drag from left, center, and right in com
     'touch context trips the coarse-pointer gate for immediate drags',
   )
 
-  await rail.locator('[data-rail-action="compact"]').click()
-  assert.equal(await rail.getAttribute('data-rail-mode'), 'compact')
+  await showAt(page, rail, 'compact')
 
   // The index panel lives outside .tl-container, so this is where the rail's
   // own selection suppression has to hold.
@@ -509,26 +507,19 @@ test('Chromium touch: unread-rail names drag from left, center, and right in com
     assert.equal(await rail.getAttribute('data-rail-mode'), mode, `index rail lands in ${mode} after dropping ${name}`)
   }
 
+  // A finger's press takes the chat to that person.
   const tapPill = rail.locator('.fleet-agents-col-name').first()
   const tapName = await tapPill.getAttribute('data-agent-name')
-  const tapBox = await tapPill.boundingBox()
-  assert.ok(tapBox, 'first pill visible for tap check')
-  const subsBeforeTap = requests.filter((r) => r.type === 'subscribe-filter').length
-  await page.touchscreen.tap(tapBox.x + tapBox.width / 2, tapBox.y + tapBox.height / 2)
-  await page.waitForTimeout(300)
-  assert.equal(
-    requests.filter((r) => r.type === 'subscribe-filter').length,
-    subsBeforeTap,
-    `touch tap on index rail name ${tapName} must not resubscribe (drag-only)`,
-  )
+  seenRequests = requests.length
+  await tapPill.tap()
+  await indexCommitCheck('compact')(tapName)
 
   for (const where of ['left', 'center', 'right']) {
     await dragRailNameFrom({ page, cdp, chat, rail, where, commitCheck: indexCommitCheck('compact') })
   }
 
   for (const where of ['left', 'center', 'right']) {
-    await rail.locator('[data-rail-action="enlarged"]').click()
-    assert.equal(await rail.getAttribute('data-rail-mode'), 'enlarged')
+    await showAt(page, rail, 'enlarged')
     await dragRailNameFrom({ page, cdp, chat, rail, where, commitCheck: indexCommitCheck('compact') })
   }
 })

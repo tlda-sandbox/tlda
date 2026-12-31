@@ -1,5 +1,5 @@
 /**
- * Regression & behavior tests for the 3-state, drag-only, soft-feathered
+ * Regression & behavior tests for the 3-state, soft-feathered
  * top-left unread-sender rail (`FleetUnreadAgentRailView` + state machine + CSS).
  */
 import assert from 'node:assert/strict'
@@ -137,7 +137,7 @@ test('unread rail visibility mode (single/all/off) and cross-panel displayed-sen
   unsub()
 })
 
-test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-only names, holds order while interacting, and hides when empty', async () => {
+test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat on a press, holds order while interacting, and hides when empty', async () => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
   Object.assign(dom.window, {
@@ -202,10 +202,11 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-on
   type DragCall = {
     pillType: string
     value: string
-    onTap: unknown
+    onTap: (() => void) | undefined
     onDragComplete: (() => void) | undefined
   }
   const dragCalls: DragCall[] = []
+  const selected: string[] = []
   const startDrag = (
     _e: React.PointerEvent,
     pillType: 'agent' | 'label',
@@ -215,14 +216,14 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-on
     onTap?: (e: PointerEvent) => void,
     onDragComplete?: () => void,
   ) => {
-    dragCalls.push({ pillType, value, onTap, onDragComplete })
+    dragCalls.push({ pillType, value, onTap: onTap as (() => void) | undefined, onDragComplete })
   }
 
   const root = createRoot(document.getElementById('root')!)
   const Rail = FleetUnreadAgentRailView as unknown as React.ComponentType<Record<string, unknown>>
   const render = (nextRows = rows, grabbing = false) => root.render(
     createElement('div', { className: 'fleet-chat-shape' },
-      createElement(Rail, { rows: nextRows, startDrag, grabbing }),
+      createElement(Rail, { rows: nextRows, startDrag, grabbing, onSelectAgent: (name: string) => selected.push(name) }),
     ),
   )
 
@@ -258,7 +259,7 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-on
     ['alpha-agent', 'beta-agent'],
   )
 
-  // 3. Drag-only on agent names: pointerdown starts drag with NO onTap handler (tap is transparent).
+  // 3. A press on a name takes the chat there and leaves the compact list open.
   const firstNameEl = document.querySelector('[data-agent-name="alpha-agent"]') as HTMLElement
   await act(async () => {
     firstNameEl.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }))
@@ -266,7 +267,9 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-on
   assert.equal(dragCalls.length, 1)
   assert.equal(dragCalls[0].pillType, 'agent')
   assert.equal(dragCalls[0].value, 'alpha-agent')
-  assert.equal(dragCalls[0].onTap, undefined, 'agent names must be drag-only (no tap handler)')
+  await act(async () => { dragCalls[0].onTap?.() })
+  assert.deepEqual(selected, ['alpha-agent'])
+  assert.equal(railEl()!.dataset.railMode, 'compact')
 
   // 4. Click Enlarge -> enlarged precision-drag state; names hold order while enlarged even if recency flips.
   await act(async () => {
@@ -290,9 +293,18 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-on
     enlargedNameEl.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }))
   })
   assert.equal(dragCalls.length, 2)
-  assert.equal(dragCalls[1].onTap, undefined, 'enlarged agent names remain drag-only')
   await act(async () => { dragCalls[1].onDragComplete?.() })
   assert.equal(railEl()!.dataset.railMode, 'compact', 'completing drag from enlarged returns to compact resting state')
+
+  // While the pointer is on the list, a name that's been read keeps its place.
+  await act(async () => { railEl()!.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true })) })
+  const names = () => Array.from(document.querySelectorAll('.fleet-agents-col-name')).map(el => el.getAttribute('data-agent-name'))
+  const before = names()
+  await act(async () => render(rows.filter(row => row.exactName !== before[0])))
+  assert.deepEqual(names(), before)
+  await act(async () => { railEl()!.dispatchEvent(new dom.window.MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })) })
+  assert.deepEqual(names(), before.slice(1))
+  await act(async () => render(rows))
 
   // 6. Click Fold -> returns to folded chip.
   await act(async () => {
@@ -405,14 +417,14 @@ test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup,
   assert.match(chatSource, /sharedUnreadRailSubs/, 'multi-chat panels share one ref-counted to-me rail subscription')
   assert.match(chatSource, /setChatDisplayedUnreadSenders\(shape\.id,\s*displayedUnreadSenderIds\)/)
 
-  // Mount site gates on showUnreadRail and passes no onSelectAgent (drag-only)
+  // Mount site gates on showUnreadRail and says what a press does
   const mountStart = chatSource.indexOf('{showUnreadRail && !isConversational && (')
   assert.ok(mountStart > 0, 'mount site gates FleetUnreadAgentRail on showUnreadRail')
   const listStart = chatSource.indexOf('<MessageList', mountStart)
   assert.ok(listStart > mountStart)
   const mountBlock = chatSource.slice(mountStart, listStart)
   assert.match(mountBlock, /<FleetUnreadAgentRail/)
-  assert.doesNotMatch(mountBlock, /onSelectAgent/, 'unread rail mount site must not pass a tap-to-filter handler')
+  assert.match(mountBlock, /onSelectAgent=\{moveChatToAgent\}/)
 
   // displayedUnreadSenderIds checks recipients array + isUnreadForMe
   const displayedBlock = chatSource.slice(chatSource.indexOf('const displayedUnreadSenderIds'), chatSource.indexOf('const mountedChatLogRef'))

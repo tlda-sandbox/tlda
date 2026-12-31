@@ -153,6 +153,7 @@ import { useUsageLimitStatus } from './FleetUsageLimitNotice'
 import { usageLimitedTarget } from '../fleet/usage-limited-target'
 import { dropPillOnTarget, commitRegisteredChatFilterDrop, chatInsertBus, filterDropPreview, chipContentStore, focusExistingAgentChat, defaultAgentChatTarget } from './FleetPillShape'
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter'
+import { applyFilterPreviewWithIntent, type FleetChatShapeRecord, type FleetFilterIntentEditor } from './fleet-filter-intent-telemetry'
 import {
   addedPreviewTerms,
   buildFilterPreview,
@@ -167,7 +168,7 @@ import {
 } from './fleet-filter-drop-preview'
 import { agentDisplayLabel, agentExactName, consumePendingVoiceClaim, createFleetShape, searchResultHomeMessage, isFleetShapeForOwnerKey, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
 import { useAgentDirectoryFamilies, useAgentDirectoryOrder, usePillDrag, type FleetPillDropData } from './FleetAgentsShape'
-import { useHeldOrder } from './held-order'
+import { useHeldRows } from './held-order'
 
 import { FleetPanelButtonGroup, type PanelMaximizeControl } from './FleetPanelChrome'
 import { ChatToFile } from './ChatToFile'
@@ -6806,6 +6807,18 @@ function FleetChatInner({
       },
     })
   }, [composerAgentLabel, editor, humanFilterLabel, shape.id, shape.type])
+  // Takes this chat to somebody else, showing as much as it shows now.
+  const moveChatToAgent = useCallback((name: string) => {
+    const chat = editor.getShape(shape.id) as unknown as FleetChatShapeRecord | undefined
+    if (!chat) return
+    pendingFilterVoiceClaimRef.current = true
+    editor.markHistoryStoppingPoint?.()
+    applyFilterPreviewWithIntent(
+      editor as unknown as FleetFilterIntentEditor, chat,
+      filterForFleetComposerTrafficMode(composerTrafficMode === 'agent' ? 'agent' : 'dm', humanFilterLabel, name) as [string, string][][],
+      null, undefined, { clearSendTargets: true },
+    )
+  }, [composerTrafficMode, editor, humanFilterLabel, shape.id])
   const cycleComposerTrafficMode = useCallback(() => {
     if (!composerAgentLabel) return
     selectComposerTrafficMode(nextFleetComposerTrafficMode(composerTrafficMode))
@@ -8873,6 +8886,7 @@ function FleetChatInner({
                   unreadCounts={unreadRailCounts}
                   displayedUnreadSenderIds={effectiveDisplayedUnreadSenderIds}
                   startDrag={startUnreadRailDrag}
+                  onSelectAgent={moveChatToAgent}
                   grabbing={unreadRailGrabbing}
                 />
               )}
@@ -10126,35 +10140,38 @@ const UNREAD_RAIL_SIZES: Record<UnreadRailMode, { label: string; lines: string }
   enlarged: { label: 'Enlarged', lines: 'M1.5 1.5h9v9h-9zM3.5 4h5M3.5 6h5M3.5 8h5' },
 }
 
+type UnreadRailRow = ReturnType<typeof getUnreadAgentRailRows>[number]
+const unreadRailRowId = (row: UnreadRailRow) => row.id || row.exactName
+
 export function FleetUnreadAgentRailView({
   rows,
   startDrag,
+  onSelectAgent,
   grabbing = false,
 }: {
-  rows: ReturnType<typeof getUnreadAgentRailRows>
+  rows: UnreadRailRow[]
   startDrag: UnreadRailStartDrag
+  onSelectAgent: (name: string) => void
   grabbing?: boolean
 }) {
   const [railState, setRailState] = useState<UnreadRailState>(INITIAL_UNREAD_RAIL_STATE)
   const [hovering, setHovering] = useState(false)
 
-  useEffect(() => {
-    if (rows.length === 0) {
-      setHovering(false)
-      setRailState((prev) => resetUnreadRailIfEmpty(prev, 0))
-    }
-  }, [rows.length])
-
-  // Hold list order while hovering, dragging, or in enlarged touch-drag mode so
-  // unread sender targets never shift under the pointer or finger.
-  const heldRows = useHeldOrder(
+  // While a pointer is on the list, or it's enlarged for a finger, names keep
+  // their places: one that's read stays, and new ones go at the end.
+  const heldRows = useHeldRows(
     rows,
     railState.mode === 'enlarged' || (railState.mode === 'compact' && (hovering || grabbing)),
-    'unread-rail',
-    (row) => row.id || row.exactName,
+    unreadRailRowId,
   )
+  const empty = heldRows.length === 0
+  useEffect(() => {
+    if (!empty) return
+    setHovering(false)
+    setRailState((prev) => resetUnreadRailIfEmpty(prev, 0))
+  }, [empty])
 
-  if (rows.length === 0) return null
+  if (empty) return null
 
   const { mode } = railState
   const showAt = (next: UnreadRailMode) => (e: React.MouseEvent) => {
@@ -10166,7 +10183,8 @@ export function FleetUnreadAgentRailView({
       className="fleet-unread-agent-rail"
       data-rail-mode={mode}
       aria-label="Unread conversations"
-      onPointerEnter={() => setHovering(true)}
+      // A finger rests on nothing: only a mouse or pen can be over the list.
+      onPointerEnter={(e) => setHovering(e.pointerType !== 'touch')}
       onPointerLeave={() => setHovering(false)}
     >
       {/* The same at every size, so nothing in it moves from under a pointer. */}
@@ -10202,7 +10220,7 @@ export function FleetUnreadAgentRailView({
         <div className="fleet-unread-rail-rows">
           {heldRows.map((row) => (
             <FleetAgentDirectoryNameColumn
-              key={row.id || row.exactName}
+              key={unreadRailRowId(row)}
               row={row}
               onAgentPointerDown={(event, agentRow) => startDrag(
                 event,
@@ -10210,7 +10228,10 @@ export function FleetUnreadAgentRailView({
                 agentRow.exactName,
                 agentRow.displayName,
                 agentRow.color,
-                undefined,
+                () => {
+                  onSelectAgent(agentRow.exactName)
+                  setRailState(finishUnreadRailDrag)
+                },
                 () => setRailState(finishUnreadRailDrag),
               )}
             />
@@ -10225,11 +10246,13 @@ function FleetUnreadAgentRail({
   unreadCounts,
   displayedUnreadSenderIds,
   startDrag,
+  onSelectAgent,
   grabbing = false,
 }: {
   unreadCounts: Record<string, number>
   displayedUnreadSenderIds: ReadonlySet<string>
   startDrag: UnreadRailStartDrag
+  onSelectAgent: (name: string) => void
   grabbing?: boolean
 }) {
   // Only agents with unread messages become rows, so only they are watched.
@@ -10246,6 +10269,7 @@ function FleetUnreadAgentRail({
     <FleetUnreadAgentRailView
       rows={unreadRows}
       startDrag={startDrag}
+      onSelectAgent={onSelectAgent}
       grabbing={grabbing}
     />
   )
