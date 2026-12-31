@@ -111,23 +111,6 @@ async function buildsWithText(repoDir, tags, run = execFile) {
   return (await work).hashes
 }
 
-// Every commit of a project's accepted source, for as long as its head stays:
-// asking git about one tag at a time started a process for each, every time.
-const acceptedCache = new Map()
-
-async function acceptedCommits(name, run) {
-  const git = await (await sourceLifecycleStore(name)).gitRepository()
-  const head = await git.head(name)
-  if (!head) return new Set()
-  const known = acceptedCache.get(git.gitDir)
-  if (known?.head === head) return known.commits
-  const commits = run('git', ['--git-dir', git.gitDir, 'rev-list', head], { encoding: 'utf8', timeout: 60_000, maxBuffer: 256 * 1024 * 1024 })
-    .then(({ stdout }) => new Set(stdout.split('\n')))
-  acceptedCache.set(git.gitDir, { head, commits })
-  commits.catch(() => { if (acceptedCache.get(git.gitDir)?.commits === commits) acceptedCache.delete(git.gitDir) })
-  return commits
-}
-
 // Whether a commit's drawings are a build's: neither ever changes.
 const sameDrawings = new Map()
 
@@ -150,6 +133,23 @@ async function ownCommits(name, tags, run) {
   const { gitDir } = await (await sourceLifecycleStore(name)).gitRepository(), commits = [...new Set(tags.map(({ commit }) => commit))]
   const { stdout } = await run('git', ['--git-dir', gitDir, 'log', '--no-walk=unsorted', '--ignore-missing', '--format=%H %at', ...commits], { encoding: 'utf8', timeout: 30_000, maxBuffer: 16 * 1024 * 1024 })
   return { gitDir, written: new Map(stdout.split('\n').filter(Boolean).map(line => line.split(' ')).map(([hash, at]) => [hash, Number(at)])) }
+}
+
+// Every commit of a project's accepted source, for as long as its head stays:
+// asking git about one tag at a time started a process for each, every time.
+const acceptedCache = new Map()
+
+async function acceptedCommits(name, run) {
+  const git = await (await sourceLifecycleStore(name)).gitRepository()
+  const head = await git.head(name)
+  if (!head) return new Set()
+  const known = acceptedCache.get(git.gitDir)
+  if (known?.head === head) return known.commits
+  const commits = run('git', ['--git-dir', git.gitDir, 'rev-list', head], { encoding: 'utf8', timeout: 60_000, maxBuffer: 256 * 1024 * 1024 })
+    .then(({ stdout }) => new Set(stdout.split('\n')))
+  acceptedCache.set(git.gitDir, { head, commits })
+  commits.catch(() => { if (acceptedCache.get(git.gitDir)?.commits === commits) acceptedCache.delete(git.gitDir) })
+  return commits
 }
 
 /** [{ name, named, hash, at, source? }]: `hash` is null for a tag that is of nothing here. */
