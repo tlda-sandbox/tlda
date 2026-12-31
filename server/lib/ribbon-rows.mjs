@@ -173,7 +173,7 @@ export function rowStates(rows, version, { state, breaks }) {
   const shown = rows.map(row => {
     const states = [...row.sentences, ...row.maybe].map(index => state[index])
     const status = row.sentences.length && states.every(now => now?.status === states[0]?.status) ? states[0]?.status ?? null : null
-    return { page: row.page, y: row.y, top: row.top, bottom: row.bottom, target: row.target, sentences: row.sentences, status, ...(status && { marks: [...new Set(states.flatMap(now => now.marks))] }) }
+    return { page: row.page, y: row.y, top: row.top, bottom: row.bottom, target: row.target, sentences: row.sentences, maybe: row.maybe, status, ...(status && { marks: [...new Set(states.flatMap(now => now.marks))] }) }
   })
   for (const own of version.byFile.values()) {
     let hidden = false

@@ -1,20 +1,28 @@
 import { useEditor, useValue } from 'tldraw'
-import { useState, useCallback } from 'react'
+import { useRef, useState, useCallback } from 'react'
 import type { SvgDocument } from '../loaders/types'
 import { useProvenanceMode } from '../useProvenanceMode'
 import { RibbonHistory } from './RibbonHistory'
-import { STATUS_COLORS, HIGHLIGHT_TO_STATUS } from './UnderstandingLineShape'
+import { ribbonBandAt, ribbonOthers } from '../ribbonInteraction'
+import { fetchCheckoutTags } from '../historyStore'
+import { timeShort } from '../../shared/time-short.mjs'
+import { ProvenanceDetail, STATUS_COLORS, HIGHLIGHT_TO_STATUS } from './UnderstandingLineShape'
 import type { LineStatus } from './UnderstandingLineShape'
 import {
   RIBBON_LANE_WIDTH,
   RIBBON_LANE_X,
   ribbonHitWidthScreen,
+  ribbonStripesWidth,
 } from './ribbon-geometry'
 
 export function RibbonLane({ document }: { document: SvgDocument }) {
   const editor = useEditor()
   const mode = useProvenanceMode()
   const [tooltipY, setTooltipY] = useState<number | null>(null)
+  const [pointed, setPointed] = useState<{ x: number; y: number; band: NonNullable<ReturnType<typeof ribbonBandAt>> } | null>(null)
+  // The names people have given versions, asked for the first time somebody points at a stripe.
+  const [names, setNames] = useState<Record<string, string> | null>(null)
+  const asked = useRef(false)
 
   const style = useValue('ribbon-lane-style', () => {
     const pageShapes = editor.getCurrentPageShapes().filter((s: any) => s.type === 'svg-page')
@@ -70,19 +78,28 @@ export function RibbonLane({ document }: { document: SvgDocument }) {
   }, [editor])
 
   const onMouseMove = useCallback((e: React.MouseEvent) => {
+    const band = ribbonBandAt(editor, editor.screenToPage({ x: e.clientX, y: e.clientY }))
+    setPointed(band?.mark ? { x: e.clientX, y: e.clientY, band } : null)
+    if (band?.mark && !asked.current) {
+      asked.current = true
+      fetchCheckoutTags(document.name).then(tags => setNames(Object.fromEntries(tags.filter(tag => tag.hash).map(tag => [tag.hash, tag.name]))), () => setNames({}))
+    }
     if (isOverUnderstandingLine(e.clientY)) {
       setTooltipY(null)
     } else {
       setTooltipY(e.clientY)
     }
-  }, [isOverUnderstandingLine])
+  }, [isOverUnderstandingLine, editor, document.name])
 
-  const onMouseLeave = useCallback(() => setTooltipY(null), [])
+  const onMouseLeave = useCallback(() => { setTooltipY(null); setPointed(null) }, [])
+  const stripes = useValue('ribbon-stripes-width', () => ribbonStripesWidth(ribbonOthers()) * editor.getZoomLevel(), [editor])
 
   if (!style) return null
 
   const showTooltip = tooltipY !== null && targetStatus && targetStatus !== 'unchecked'
-  const hitWidth = ribbonHitWidthScreen(style.width)
+  const hitWidth = Math.max(ribbonHitWidthScreen(style.width), style.width + stripes)
+  const mark = !isDrawingTool && (mode === 'off' || mode === 'hover') ? pointed?.band.mark : undefined
+  const version = mark && (names?.[mark.approvedAtCommit] ?? (pointed!.band.versionAt ? timeShort(pointed!.band.versionAt) : undefined))
 
   return (
     <>
@@ -118,6 +135,19 @@ export function RibbonLane({ document }: { document: SvgDocument }) {
           onMouseLeave={onMouseLeave}
         />
       ))}
+      {mark && (
+        <div
+          data-ribbon-hover
+          style={{
+            position: 'fixed', left: style.left + style.width + 8, top: pointed!.y, transform: 'translateY(-50%)',
+            display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 3,
+            background: 'rgba(30,30,30,0.95)', padding: '4px 7px', borderRadius: 4, pointerEvents: 'none', zIndex: 100,
+          }}
+        >
+          <StatusBadge status={pointed!.band.status} />
+          <ProvenanceDetail mark={mark} version={version} />
+        </div>
+      )}
       {showTooltip && (
         <div
           style={{

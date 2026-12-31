@@ -167,7 +167,7 @@ export async function fetchShadowMeta(projectName: string, hash: string): Promis
   return answerOf(res, 'Shadow layout unavailable', { project: projectName, version: hash7, includeStatus: true })
 }
 
-export type SentenceState = [from: number, to: number, approved: boolean, broken: boolean]
+export type SentenceState = [from: number, to: number, approved: boolean, broken: boolean, bySomebodyElse?: boolean]
 
 /** Something a person did to the ribbon, or an agent passed on for them (server/lib/ribbon.mjs). */
 export type RibbonMark = {
@@ -193,14 +193,18 @@ export type RibbonMark = {
 export type RibbonAnswer = {
   version: string
   rows: Array<{
-    target: string; page: number; top: number; bottom: number; sentences: number[]
+    target: string; page: number; top: number; bottom: number; sentences: number[]; maybe: number[]
     status: import('./shapes/UnderstandingLineShape').LineStatus | null; marks?: number[]; breakAbove?: boolean; breakBelow?: boolean
   }>
   sentences: Array<[file: string, from: number, to: number]>
   marks: string[]
+  /** Everybody else who has approved something, each with the ids of the marks beside every row or null. */
+  others: Array<{ by: string; rows: Array<{ marks: string[]; breakAbove?: boolean; breakBelow?: boolean } | null> }>
+  /** When each version a mark is on was made. */
+  versions: Record<string, number>
 }
 
-/** A file as it is in a version: its text, and its sentences, each with whether it is approved and whether something approved is gone from before it. */
+/** A file as it is in a version: its text, and its sentences, each with whether the reader approved it, whether something they approved is gone from before it, and whether somebody else approved it. */
 export async function fetchSentences(
   projectName: string,
   body: { version: string; sentences: true; file: string; person: string; automated: boolean; marks: RibbonMark[] },

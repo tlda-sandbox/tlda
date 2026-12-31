@@ -4,7 +4,8 @@
  * The editor keeps a log of the changes since a saved version, each with
  * whether this person typed it here. When a later version is saved with exactly
  * the text the log arrives at, a sentence of it they had a hand in is theirs
- * if all of it is: every word typed by them or already approved. Text that was
+ * if all of it is: every word typed by them or already approved, by them or
+ * somebody else. Text that was
  * pasted, came from somebody else or replaced an unapproved word never counts,
  * and when the saved text isn't what the log says, nothing does.
  */
@@ -57,14 +58,16 @@ export type Known = { text: string; sentences: SentenceState[] }
 
 /**
  * What to approve in `after`, which is `before` with `steps` done to it: the
- * sentences this person had a hand in, with the approved ones on either side,
+ * sentences this person had a hand in, with those they approved on either side,
  * so the ribbon runs on through them unless something else is gone there.
  */
 export function approvedAfter(before: Known, after: Known, steps: Step[]): Range[] {
-  const followed = followTyping(before.sentences.filter(([, , approved]) => approved).map(([a, b]) => [a, b]), steps, before.sentences.filter(([, , , broken]) => broken).map(([from]) => from))
+  const follow = (approved: (sentence: SentenceState) => boolean | undefined) =>
+    followTyping(before.sentences.filter(approved).map(([a, b]) => [a, b]), steps, before.sentences.filter(([, , , broken]) => broken).map(([from]) => from))
+  const followed = follow(([, , own, , theirs]) => own || theirs)
   const all = after.sentences.map(([a, b]) => [a, b] as Range)
   const theirs = new Set(typedSentences(after.text, all, followed).map(([from]) => from))
-  const whole = new Set(typedSentences(after.text, all, { ...followed, touched: [[0, after.text.length]] }).map(([from]) => from))
+  const whole = new Set(typedSentences(after.text, all, { ...follow(([, , own]) => own), touched: [[0, after.text.length]] }).map(([from]) => from))
   const together = (n: number) => !!all[n] && !!all[n - 1] && !followed.cuts.some(at => at >= all[n - 1][1] && at <= all[n][0])
   return all.filter(([from], n) => theirs.has(from) || (whole.has(from) &&
     ((theirs.has(all[n - 1]?.[0]) && together(n)) || (theirs.has(all[n + 1]?.[0]) && together(n + 1)))))

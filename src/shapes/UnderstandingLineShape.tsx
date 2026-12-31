@@ -9,7 +9,8 @@ import {
 } from 'tldraw'
 import { useProvenanceMode } from '../useProvenanceMode'
 import type { RibbonMark } from '../historyStore'
-import { ribbonBands } from '../ribbonInteraction'
+import { ribbonBands, ribbonOthers } from '../ribbonInteraction'
+import { ribbonStripe, ribbonStripesWidth } from './ribbon-geometry'
 import { timeShort } from '../../shared/time-short.mjs'
 
 export type LineStatus = 'approved' | 'understood' | 'presentation' | 'uncertain' | 'rejected' | 'unchecked'
@@ -85,11 +86,12 @@ export function formatCheckedAt(ts?: number): string | null {
 // surfaces its provenance, not just a status color. Provenance is optional —
 // renders nothing when a span carries none (e.g. a plain human highlight).
 // Exported so the panel/inline display modes reuse the same detail block.
-export function ProvenanceDetail({ mark }: { mark: RibbonMark }) {
+export function ProvenanceDetail({ mark, version }: { mark: RibbonMark; version?: string }) {
   const when = formatCheckedAt(mark.at)
   const rows: { label: string; value: string }[] = []
   if (mark.byName) rows.push({ label: 'by', value: mark.byName + (when ? ` · ${when}` : '') })
   else if (when) rows.push({ label: 'when', value: when })
+  if (version) rows.push({ label: 'version', value: version })
   if (mark.method) rows.push({ label: 'method', value: mark.method })
   if (mark.reason) rows.push({ label: 'why', value: mark.reason })
   if (mark.taskId) rows.push({ label: 'task', value: mark.taskId })
@@ -161,6 +163,8 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
     const editor = useEditor()
     const provMode = useProvenanceMode()
     const segments = useValue('ribbon-bands', () => ribbonBands(editor), [editor])
+    const stripes = useValue('ribbon-stripes', () => Array.from({ length: ribbonOthers() }, (_, n) => ribbonBands(editor, false, n)), [editor])
+    const reach = RIBBON_HIT_MARGIN + ribbonStripesWidth(stripes.length)
 
     const ghost = useValue('ribbon-ghost', () => {
       const toolId = editor.getCurrentToolId()
@@ -168,7 +172,7 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
 
       const point = editor.inputs.currentPagePoint
       if (point.x > shape.x + shape.props.w + RIBBON_HIT_MARGIN) return null
-      if (point.x < shape.x - RIBBON_HIT_MARGIN) return null
+      if (point.x < shape.x - reach) return null
 
       const color = (editor.getInstanceState().stylesForNextShape?.['tldraw:color'] as string) || 'green'
       const status = HIGHLIGHT_TO_STATUS[color]
@@ -195,7 +199,7 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
         status,
         cursor: true,
       }
-    }, [editor, shape])
+    }, [editor, shape, reach])
 
     // Eraser preview: only ever the eraser head at the current pointer — never
     // an accumulated gesture extent. Accumulating min/max made the dimmed/erased
@@ -209,13 +213,13 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
 
       const point = editor.inputs.currentPagePoint
       if (point.x > shape.x + shape.props.w + RIBBON_HIT_MARGIN) return null
-      if (point.x < shape.x - RIBBON_HIT_MARGIN) return null
+      if (point.x < shape.x - reach) return null
 
       return {
         y1: Math.max(0, point.y - shape.y - ERASE_HEAD),
         y2: Math.min(shape.props.h, point.y - shape.y + ERASE_HEAD),
       }
-    }, [editor, shape])
+    }, [editor, shape, reach])
 
     const hovered = useValue('uline-hovered', () =>
       editor.getHoveredShapeId() === shape.id, [editor, shape.id])
@@ -300,6 +304,16 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
             opacity: 0.1,
           }}
         />
+        {/* Everybody else's, outside it, each as this one is drawn */}
+        {stripes.map((bands, n) => (
+          <div key={`stripe-${n}`} data-ribbon-stripe={n} style={{ position: 'absolute', top: 0, height: '100%', ...ribbonStripe(n, stripes.length) }}>
+            <div style={{ position: 'absolute', inset: 0, backgroundColor: STATUS_COLORS.unchecked, borderRadius: 1, opacity: 0.1 }} />
+            {bands.map((band, i) => <div key={i} style={{
+              position: 'absolute', left: 0, width: '100%', top: band.y1, height: Math.max(2, band.y2 - band.y1),
+              backgroundColor: STATUS_COLORS[band.status], borderRadius: 1, opacity: 0.5,
+            }} />)}
+          </div>
+        ))}
         {/* Committed segments — split into pieces around erase zone */}
         {segments.flatMap((seg, i) => {
           const color = STATUS_COLORS[seg.status] || STATUS_COLORS.unchecked
@@ -394,10 +408,8 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
             </svg>
           )
         })()}
-        {/* Hover tooltip: status badge(s) on top, who-checked-what-why below.
-            Gated to the 'hover' display mode (the default) so the panel/inline
-            modes can take over the same provenance surface. */}
-        {provMode === 'hover' && hovered && hoveredSegment && (
+        {/* What the highlighter would change. Who approved what is RibbonLane's to say. */}
+        {targetStatus && provMode === 'hover' && hovered && hoveredSegment && (
           <div
             style={{
               position: 'absolute',

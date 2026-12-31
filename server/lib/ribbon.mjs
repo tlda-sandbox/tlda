@@ -75,38 +75,65 @@ async function rowsOf(name, { texBase }, version) {
  * What `person` has approved of the paper as it is at `ref`. `marks` are the
  * reader's own from their browser when it has some the server may not have yet.
  */
-export async function ribbonAt(name, { ref, person = null, marks, automated = false, rows: wantRows = false } = {}) {
+export async function ribbonAt(name, { ref, person = null, marks, automated = false, rows: wantRows = false, isPerson = null } = {}) {
   const project = await readProject(name)
   if (!project) throw refuse(404, 'Project not found')
   const { paper } = await versionOf(name, project, ref ?? await versionOnScreen(name))
-  const own = (marks ?? marksOf((await getRecord(`doc-${name}`, RIBBON_ID))?.meta))
-    .filter(mark => mark?.approvedAtCommit && STATUSES.has(mark.status) && (!person || mark.by === person) && (automated || !mark.automated))
+  const all = (marks ?? marksOf((await getRecord(`doc-${name}`, RIBBON_ID))?.meta))
+    .filter(mark => mark?.approvedAtCommit && STATUSES.has(mark.status) && (automated || !mark.automated))
+  const own = all.filter(mark => !person || mark.by === person)
   const known = new Map(), missing = []
-  for (const commit of new Set(own.map(mark => mark.approvedAtCommit))) {
+  for (const commit of new Set((isPerson ? all : own).map(mark => mark.approvedAtCommit))) {
     try { known.set(commit, (await versionOf(name, project, commit)).paper.documents) } catch (error) { missing.push({ version: commit, error: error.message }) }
   }
-  const documents = paper.documents.map(version => ({ version, answer: runForward(own, commit => known.get(commit) ?? null, version) }))
-  if (!wantRows) return { paper, marks: own, missing, documents }
+  const answersTo = its => paper.documents.map(version => ({ version, answer: runForward(its, commit => known.get(commit) ?? null, version) }))
+  const documents = answersTo(own)
+  const others = []
+  // Everybody else who has approved something, whoever did first first, so that a new one never moves the rest.
+  if (isPerson) for (const by of new Set(all.filter(mark => mark.status === 'approved' && mark.by !== person).map(mark => mark.by))) {
+    if (!await isPerson(by)) continue
+    const its = all.filter(mark => mark.by === by)
+    others.push({ by, marks: its, documents: answersTo(its), rows: [] })
+  }
+  if (!wantRows) return { paper, marks: own, missing, documents, others }
   // One list of rows and one of sentences, each document's after the last one's.
   const rows = [], sentences = []
   for (const target of paperTargets(project)) {
-    const document = documents.find(({ version }) => version.roots[0] === target.mainFile)
-    if (!document) continue
-    const first = sentences.length
-    for (const row of rowStates(await rowsOf(name, target, document.version), document.version, document.answer)) rows.push({ ...row, sentences: row.sentences.map(index => first + index) })
-    for (const { file, from, to } of document.version.sentences) sentences.push([file, from, to])
+    const at = documents.findIndex(({ version }) => version.roots[0] === target.mainFile)
+    if (at < 0) continue
+    const { version, answer } = documents[at], first = sentences.length, printed = await rowsOf(name, target, version)
+    for (const row of rowStates(printed, version, answer)) rows.push({ ...row, sentences: row.sentences.map(index => first + index), maybe: row.maybe.map(index => first + index) })
+    for (const other of others) for (const { status, marks: numbers, breakAbove, breakBelow } of rowStates(printed, version, other.documents[at].answer)) {
+      other.rows.push(status === 'approved' ? { marks: numbers.map(number => other.marks[number].id), ...(breakAbove && { breakAbove }), ...(breakBelow && { breakBelow }) } : null)
+    }
+    for (const { file, from, to } of version.sentences) sentences.push([file, from, to])
   }
-  return { paper, marks: own, missing, documents, rows, sentences }
+  return { paper, marks: own, missing, documents, rows, sentences, others: others.map(({ by, rows }) => ({ by, rows })), versions: isPerson ? await versionTimes(name, known.keys()) : undefined }
+}
+
+const dated = new Map()
+/** When each version was made. */
+async function versionTimes(name, commits) {
+  const versions = {}
+  for (const commit of commits) {
+    if (!dated.has(commit)) {
+      const { stdout } = await git('git', ['show', '-s', '--format=%ct', commit], { cwd: await historicalRepoDir(name, commit), timeout: 5000 })
+      dated.set(commit, Number(stdout) * 1000)
+    }
+    versions[commit] = dated.get(commit)
+  }
+  return versions
 }
 
 /** One file of a version: its text, and each sentence with whether it is approved and whether something is gone from before it. */
 export async function ribbonSentences(name, options) {
-  const { paper, documents } = await ribbonAt(name, options)
+  const { paper, documents, others } = await ribbonAt(name, options)
   if (!documents.length || !paper.texts.has(options.file)) return { version: paper.commit, text: null, sentences: [] }
   const { version, answer } = together(documents)
+  const theirs = others.map(other => together(other.documents).answer)
   return {
     version: paper.commit, text: paper.texts.get(options.file),
-    sentences: (version.byFile.get(options.file) ?? []).map(({ from, to, index }) => [from, to, answer.state[index]?.status === 'approved', answer.breaks.has(index)]),
+    sentences: (version.byFile.get(options.file) ?? []).map(({ from, to, index }) => [from, to, answer.state[index]?.status === 'approved', answer.breaks.has(index), theirs.some(({ state }) => state[index]?.status === 'approved')]),
   }
 }
 
