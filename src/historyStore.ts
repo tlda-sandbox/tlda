@@ -6,6 +6,7 @@ import { getPageFilename } from './stores/pageUrlStore'
 import { STORE_HTTP } from './activeConfig'
 import { log } from './logger'
 import { historicalPagePath } from '../shared/historical-tex.mjs'
+import type { ChangelogCommit } from './overlays/SpaceTimeDots'
 import { readVersionIndex, versionCalled, versionHistory, type CheckoutTag } from './historyVersions'
 
 const serverBase = STORE_HTTP
@@ -73,6 +74,16 @@ async function answerOf(res: Response, what: string, context?: { project: string
 export async function fetchVersionHistory(projectName: string): Promise<ShadowVersion[]> {
   const res = await fetch(`${serverBase}/api/projects/${projectName}/history/version-index`)
   return readVersionIndex(await answerOf(res, 'Versions unavailable', { project: projectName }))
+}
+
+/** For each build that changed the paper, the pages where, as they are now. */
+export async function fetchChangelog(projectName: string): Promise<{ commits: ChangelogCommit[]; totalPages: number }> {
+  const answer = await answerOf(await fetch(`${serverBase}/api/projects/history/shadow/changelog/batch`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projects: [projectName] }),
+  }), 'What each version changed is unavailable', { project: projectName })
+  const changelog = answer.projects[projectName]
+  if (!changelog || changelog.error) throw new Error(changelog?.error ?? `${projectName} is not in the answer`)
+  return changelog
 }
 
 /** The Git tags in the project's checkout. Throws when the machine that has it can't be asked. */

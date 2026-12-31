@@ -1386,7 +1386,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           wholeDocumentDiffNotes={wholeDocumentDiffNotes}
           onGoToPage={goToDiffPage}
           wholeDocumentDiffProgress={wholeDocumentDiffProgress}
-          changelog={shadowChangelog.commits.length > 0 ? shadowChangelog : undefined}
+          changelog={shadowChangelog}
         />
       )}
       <ReaderPills
