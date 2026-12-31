@@ -14,6 +14,10 @@ export interface LookupEntry {
   x: number
   y: number
   content: string
+  /** Placed by words of another source line, printed before it. */
+  borrowed?: boolean
+  /** Placed on some line of the paragraph before it, and on another after an edit. */
+  loose?: boolean
 }
 
 export interface LookupData {
@@ -158,6 +162,9 @@ export async function getSourceAnchorStatic(
     const line = colonIdx >= 0 ? parseInt(key.slice(colonIdx + 1)) : parseInt(key)
     candidates.push({ line, file, entry, pageOffset })
   }
+  // A mark tied to a line placed by other words jumps when they are edited.
+  const steady = candidates.filter(({ entry }) => !entry.borrowed && !entry.loose)
+  if (steady.length) candidates.splice(0, candidates.length, ...steady)
 
   if (candidates.length === 0) return null
 

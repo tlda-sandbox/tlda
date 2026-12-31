@@ -30,6 +30,10 @@ test('paper links resolve compiled destinations in their target after a rebuild'
       assert.equal(sourceMap.resolveReference('theorem.3.1', 'main.pdf#theorem.3.1', 'main')?.page, 21)
       assert.equal(sourceMap.resolveReference('theorem.3.1', 'theorem.3.1', 'supplement'), null)
       assert.equal(sourceMap.resolveReference('S7.3', 'S7.3', 'supplement'), null)
+      // A link written in the paper to a destination only the supplement has.
+      assert.equal(sourceMap.targetHolding('lemma.S7.3', 'main'), 'supplement')
+      assert.equal(sourceMap.targetHolding('theorem.3.1', 'main'), undefined)
+      assert.equal(sourceMap.targetHolding('section.9', 'main'), undefined)
       assert.deepEqual(sourceMap.resolveSourcePlace('/docs/paper/sections/estimator.html#L136'), {
         page: 21, y: 352.9, file: 'sections/estimator.tex', line: 136,
       })

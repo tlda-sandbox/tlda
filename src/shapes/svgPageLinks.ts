@@ -81,7 +81,7 @@ export function handleSvgPageLinkClick(
   e: MouseEvent,
   navigateToAnchor: ((anchorId: string, title: string, targetName?: string) => unknown) | null,
   openExternal: (href: string) => void = (href) => { window.open(href, '_blank', 'noopener,noreferrer') },
-  indexDeferredAnchors: (() => Promise<void>) | null = null,
+  indexDeferredAnchors: (() => Promise<boolean>) | null = null,
 ): boolean {
   // A same-origin paper frame has its own Element constructor.
   const eventTarget = e.target as Element | null
@@ -129,7 +129,7 @@ export function handleSvgPageLinkClick(
     // URL the browser can open, so it resolves inside the document or not at
     // all. Its destination may sit on a page that has not loaded yet.
     if (kind !== '.pdf') {
-      void indexDeferredAnchors?.().then(() => { navigate(hrefTarget, anchor, title, targetName) })
+      void indexDeferredAnchors?.().then(waiting => { if (waiting) navigate(hrefTarget, anchor, title, targetName) })
       return true
     }
   }

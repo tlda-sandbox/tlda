@@ -1,6 +1,6 @@
 import { type MouseEvent as ReactMouseEvent, type ReactNode, useState, useEffect, useId, useRef, useCallback, useContext, useMemo, useSyncExternalStore } from 'react'
 import { setStopRecordingCallback, setFinishPlacementCallback } from './tools/VoiceNoteTool'
-import { setVoiceTarget, clearVoiceTarget, setVoiceAccumulator, stopRecording, isRecording, onRecordingChange, toggleRecording, voiceTap } from './voice.mjs'
+import { setVoiceAccumulator, stopRecording, isRecording, onRecordingChange, toggleRecording, voiceTap } from './voice.mjs'
 import { composerMicAppearance } from './composerMicAppearance'
 import { createPortal } from 'react-dom'
 import { useEditor, useValue, stopEventPropagation, DefaultColorStyle } from 'tldraw'
@@ -1021,7 +1021,6 @@ export function SemanticHighlightPill() { return null }
 
 function useVoiceNoteController() {
   const editor = useEditor()
-  const hiddenTARef = useRef<HTMLTextAreaElement | null>(null)
   const keepRef = useRef<TLShapeId[]>([])
   const [recording, setRecording] = useState(false)
   const isPlacing = useValue('voice-placing', () => editor.getCurrentToolId() === 'voice-note', [editor])
@@ -1035,11 +1034,6 @@ function useVoiceNoteController() {
 
   const cleanupPlacement = useCallback(({ stopVoice, resetTool }: { stopVoice: boolean; resetTool: boolean }) => {
     if (stopVoice && isRecording()) stopRecording()
-    if (hiddenTARef.current) {
-      clearVoiceTarget(hiddenTARef.current)
-      hiddenTARef.current.remove()
-      hiddenTARef.current = null
-    }
     setStopRecordingCallback(null)
     setFinishPlacementCallback(null)
     setRecording(false)
@@ -1050,16 +1044,6 @@ function useVoiceNoteController() {
   // passes a point just left of the button; mouse omits it and uses the cursor.
   const startPlacement = useCallback((initialPoint?: { x: number; y: number }) => {
     cleanupPlacement({ stopVoice: false, resetTool: false })
-    const ta = document.createElement('textarea')
-    ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;width:1px;height:1px;top:-9999px'
-    document.body.appendChild(ta)
-    hiddenTARef.current = ta
-    setVoiceTarget(ta, {
-      getSendTargets: () => [],
-      getAgentNames: () => ({}),
-      getAgentColor: () => null,
-    })
-    if (!isRecording()) toggleRecording()
     setStopRecordingCallback(() => {
       cleanupPlacement({ stopVoice: true, resetTool: false })
     })
@@ -1067,7 +1051,9 @@ function useVoiceNoteController() {
       cleanupPlacement({ stopVoice: false, resetTool: false })
     })
     setRecording(true)
+    // Entering the tool makes the note what dictation writes to.
     editor.setCurrentTool('voice-note', initialPoint ? { initialPoint } : undefined)
+    if (!isRecording()) toggleRecording()
   }, [cleanupPlacement, editor])
 
   // Desktop keeps the historical "voice-note button cancels/stops placement"
@@ -1417,7 +1403,7 @@ function VoiceNoteButtonInner({ classroom, voiceNote }: {
 // untouched — the only thing a tap changes is where voice goes. Independent of
 // recording state (the mic button owns on/off). When a note IS open in edit
 // mode, its CodeMirror owns the sink instead (MathNoteShape), so we skip it
-// here. Touch-only; desktop keeps its hidden-textarea placement flow.
+// here. Touch-only; desktop keeps its placement flow.
 function VoiceTargetFollowsSelection() {
   const editor = useEditor()
   const selectedIds = useValue('voice-sel', () => editor.getSelectedShapeIds(), [editor])
@@ -1456,7 +1442,11 @@ function VoiceTargetFollowsSelection() {
       a = { applyEdit, getCursor }
       accumsRef.current.set(id, a)
     }
-    setVoiceAccumulator({ applyEdit: a.applyEdit, getCursor: a.getCursor, label: 'note' })
+    setVoiceAccumulator({
+      ...a,
+      getCharBefore: () => (((editor.getShape(id) as any)?.props?.text as string) || '').slice(-1),
+      label: 'note',
+    })
   }, [editor, selectedIds, editingId])
   return null
 }

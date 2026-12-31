@@ -80,3 +80,26 @@ test('a Deepgram interim after committed words is written with a space, and its 
     __test.setRecording(false)
   }
 })
+
+test('speaking into a note that already has words starts with a space, and an empty one does not', async () => {
+  installBrowserGlobals()
+  const { __test, setVoiceAccumulator } = await import('../src/voice.mjs')
+  for (const [before, said, after] of [['apples', ['baskets', 'carrots'], 'apples baskets carrots'], ['', ['baskets'], 'baskets'], ['apples\n', ['baskets'], 'apples\nbaskets']]) {
+    __test.resetForVoiceTest()
+    __test.forceDeepgram()
+    let text = before
+    try {
+      setVoiceAccumulator({
+        applyEdit: (from, to, insert) => { text = text.slice(0, from) + insert + text.slice(to) },
+        getCursor: () => text.length,
+        getCharBefore: () => text.slice(-1),
+        label: 'note',
+      })
+      __test.setRecording(true)
+      for (const word of said) __test.deepgramMessage({ type: 'transcript', epoch: __test.state().speechEpoch, text: word, is_final: true, speech_final: true })
+      assert.equal(text, after)
+    } finally {
+      __test.setRecording(false)
+    }
+  }
+})

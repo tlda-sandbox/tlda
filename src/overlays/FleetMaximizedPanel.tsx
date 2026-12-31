@@ -34,7 +34,7 @@ export function FleetMaximizedPanel({ editor }: { editor: Editor }) {
     if (!state || state.editor !== editor) return
     document.body.classList.add('fleet-panel-maximized')
     const resize = () => setViewport({ w: window.innerWidth, h: window.innerHeight })
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') restoreFleetPanel() }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) restoreFleetPanel() }
     window.addEventListener('resize', resize)
     window.addEventListener('keydown', escape)
     window.addEventListener('pagehide', restoreFleetPanel)

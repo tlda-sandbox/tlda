@@ -77,7 +77,7 @@ import { DocViewerStateShapeUtil } from './shapes/DocViewerStateShape'
 import { PlaybackFrameShapeUtil } from './shapes/PlaybackFrameShape'
 import { AvStickyShapeUtil } from './shapes/AvStickyShape'
 import { HtmlSnapshotShapeUtil } from './shapes/HtmlSnapshotShape'
-import { getSvgViewBox, setNavigateToAnchor, setIndexDeferredAnchors, setOnSourceClick, anchorIndex, dismissAllChanges, changedPages } from './stores'
+import { getSvgViewBox, setNavigateToAnchor, setIndexDeferredAnchors, setOnSourceClick, anchorIndex, anchorKey, dismissAllChanges, changedPages } from './stores'
 import { fetchSvgPagesAsync, indexUnloadedPageAnchors } from './editorSetup'
 import { BrowseTool } from './tools/BrowseTool/BrowseTool'
 import { PenTool } from './tools/PenTool/PenTool'
@@ -1594,7 +1594,13 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             sourceMap.load(document.name, document.targets?.map(t => ({ name: t.name, pages: t.pages })))
           }
 
-          setIndexDeferredAnchors(() => indexUnloadedPageAnchors(editor, document))
+          setIndexDeferredAnchors(async () => {
+            const { x, y, z } = editor.getCamera()
+            await indexUnloadedPageAnchors(editor, document)
+            const now = editor.getCamera()
+            // Whoever has gone on reading meanwhile is not taken away from it.
+            return now.x === x && now.y === y && now.z === z
+          })
           setNavigateToAnchor((anchorId: string, title: string, targetName?: string) => {
             // Every paper-link resolution reports which lookup answered and
             // where it sent the reader, so a report of "it took me somewhere
@@ -1644,8 +1650,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             // its top is hyperref's rendered destination. SyncTeX can record the
             // passage's first line in the paragraph before it or the one after,
             // so start at that destination without adopting the page-sized height.
-            const candidateEntry = anchorIndex.get(anchorId)
-            const entry = candidateEntry && (!targetName || document.pages.some(p => p.shapeId === candidateEntry.pageShapeId && p.targetName === targetName)) ? candidateEntry : undefined
+            const holder = document.pages.find(p => (!targetName || p.targetName === targetName) && anchorIndex.has(anchorKey(p.shapeId, anchorId)))
+            const entry = holder && anchorIndex.get(anchorKey(holder.shapeId, anchorId))
             if (entry) {
               const svgPageIdx = document.pages.findIndex(p => p.shapeId === entry.pageShapeId)
               const svgVB = getSvgViewBox(entry.pageShapeId)

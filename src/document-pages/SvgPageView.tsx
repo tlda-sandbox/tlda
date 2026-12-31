@@ -275,6 +275,7 @@ function SvgPageComponent({ shape, host }: { shape: any; host: SvgReaderHost }) 
 
     // Runs once this page is the one on screen: everything here measures it, or
     // records it for the readers of the page in view.
+    const zoomThen = editor.getZoomLevel()
     const finish = () => {
       // Inject space characters between positioned SVG text fragments so native
       // browser text selection produces readable text (with word breaks).
@@ -287,6 +288,15 @@ function SvgPageComponent({ shape, host }: { shape: any; host: SvgReaderHost }) 
             if (!containerRef.current || svgEl.parentNode !== containerRef.current || incomingRef.current || injectedRef.current === null) return
             const wsTimer = probe.start('svg', 'svg-word-spaces')
             injectWordSpaces(svgEl)
+            // Zoomed since the page was put up, as when a link opens a column
+            // beside the paper, Chromium lays out again only the words changed
+            // above, and paints the rest where the earlier zoom had them: the
+            // formulas slide off their lines. So the whole page is laid out again.
+            if (editor.getZoomLevel() !== zoomThen) {
+              svgEl.style.display = 'none'
+              svgEl.getBoundingClientRect()
+              svgEl.style.display = 'block'
+            }
             probe.stop(wsTimer, { shapeId: shape.id, pageIndex: shape.props.pageIndex })
             // Cache the fully-processed HTML so scroll-back re-injection is instant
             processedSvgCache.set(shape.id, { svgText: injectedRef.current, html: el.innerHTML })

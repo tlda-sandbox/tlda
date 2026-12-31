@@ -134,7 +134,7 @@ import { documentProjectFilter, documentResultFilter, resultKindFilter, SEARCH_R
 const MODEL_PREFILTER_MAX_AGENTS = 50
 import { daemonHelloDecision } from '../shared/daemon-identity.mjs'
 import { resolveServerIsolation } from '../shared/server-identity.mjs'
-import { initProjectStore, listProjects, readProject, readRequestProject, updateProject, getProjectsDir, projectDir as getProjectDir, liveProjectDir, readProjectPartsManifest, readClientSourceManifest, searchProjectContent, sourceLifecycleStore, resolveProjectName, renameProjectFiles, serializeProjectStoreOperation } from './lib/project-store.mjs'
+import { initProjectStore, listProjects, projectSourcePath, readProject, readRequestProject, updateProject, getProjectsDir, projectDir as getProjectDir, liveProjectDir, readProjectPartsManifest, readClientSourceManifest, searchProjectContent, sourceLifecycleStore, resolveProjectName, renameProjectFiles, serializeProjectStoreOperation } from './lib/project-store.mjs'
 import { assertProjectRestored, isOffloadedProject, PROJECT_RESTORE_REQUIRED, projectRestoreRequiredMessage, sendProjectRestoreRequired } from './lib/project-offload.mjs'
 import { createFormerNameRoutes } from './lib/former-name-routes.mjs'
 import { createProjectRenameOperation } from './lib/project-rename-operation.mjs'
@@ -3968,6 +3968,11 @@ async function configureTldaFeedback() {
       .filter(Boolean),
     deliverChat: deliverTldaFeedbackChat,
     findAgent: id => fleetStore.findAgent(id),
+    describeShape: async (roomName, shape) => {
+      const anchor = shape.meta?.sourceAnchor
+      if (shape.type === 'highlight' || !anchor?.file || anchor.anchored === false) return null
+      return { sourceFile: await projectSourcePath(roomName.replace(/^doc-/, ''), anchor.file) }
+    },
   })
   await tldaFeedback.armPersisted()
 }

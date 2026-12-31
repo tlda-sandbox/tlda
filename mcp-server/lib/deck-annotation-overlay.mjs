@@ -79,8 +79,8 @@ function shapeTransform(shape, ox, oy) {
 function segmentPoints(seg) {
   if (Array.isArray(seg?.points)) return seg.points
   // An empty or one-point path is shorter than the encoding's first point.
-  if (typeof seg?.path !== 'string' || seg.path.length < 16) return []
-  return b64Vecs.decodePoints(seg.path)
+  if (typeof seg?.path !== 'string' || seg.path.length < (seg.dim === 2 ? 12 : 16)) return []
+  return b64Vecs.decodePoints(seg.path, seg.dim)
 }
 
 /**

@@ -87,7 +87,7 @@ export async function openPeople({ origin, appDir, dir }) {
   const daemon = await openBrokerDaemon({ brokerHttpUrl: origin, dir, machineId: MACHINE, envName: ENVIRONMENT })
   const helperLine = await openLine({ origin, appDir })
   const seatAgent = async (line, agent) => {
-    const seat = { agent_id: agent.id, machine_id: MACHINE, env_name: ENVIRONMENT }
+    const seat = { agent_id: agent.id, machine_id: MACHINE, env_name: ENVIRONMENT, kind: 'claude' }
     await line.ask('reserve-shell', { ...seat, name: agent.name })
     await line.ask('login', seat)
   }

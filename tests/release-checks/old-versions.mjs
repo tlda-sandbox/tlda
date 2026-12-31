@@ -381,6 +381,17 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     }
     return problems
   })
+  await step('a version its link opened stays closed after a reload', async () => {
+    await open(`&history=${hash}`)
+    const problems = await beside()
+    if (problems.length) return problems
+    await page.locator('.shadow-scrubber-bar .shadow-scrubber-close').click()
+    await sleep(1000)
+    await page.reload()
+    await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+    await sleep(6000)
+    return await page.locator('.shadow-scrubber-bar:visible').count() ? ['the version that was closed came back'] : []
+  })
   await step('a link to a version and a page opens that version here, at that page', async () => {
     const problems = await inTab('the link', page.locator('.fleet-chat-log a', { hasText: 'the first draft' }).first())
     if (problems.length) return problems
@@ -650,11 +661,15 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
       const back = page.getByRole('button', { name: 'Back', exact: true }).first()
       // A phone's contents don't always leave something to go back to.
       if (screen !== 'iphone' || await until(() => back.isEnabled(), 3000)) problems.push(...await takesAlong('Back', back, 1500))
+      let panels
       problems.push(...await takesAlong('a reference in the paper', async () => {
         const reference = page.locator('.tl-canvas .svg-page-content a[data-anchor], .tl-canvas .svg-page-content a[data-href]').first()
         await bringIn(reference)
+        // A viewer among the panels would show it, and the paper would stay where it is.
+        panels = await page.evaluate(() => { const was = localStorage.getItem('fleet-hud-expanded'); localStorage.setItem('fleet-hud-expanded', '0'); return was })
         return reference
       }))
+      await page.evaluate(was => { if (was !== null) localStorage.setItem('fleet-hud-expanded', was) }, panels)
       await link(project, screen === 'iphone' ? '' : '&fleetLayout=both-margins')
       problems.push(...await takesAlong('a link in the chat', async () => {
         const inChat = page.locator('.fleet-chat-log a', { hasText: 'the first draft' }).first()

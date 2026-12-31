@@ -11,6 +11,8 @@
 
 import { readFileSync, writeFileSync, existsSync } from 'fs'
 import { dirname, basename, join } from 'path'
+import { maskTexComments } from '../shared/symbolic-reading.mjs'
+import { parseAuxLabels } from '../shared/tex-aux-labels.mjs'
 import { sourceLabelTypes } from '../shared/tex-label-types.mjs'
 
 const [texFile, lookupPath, outputPath, auxPathArg] = process.argv.slice(2)
@@ -20,38 +22,33 @@ if (!texFile || !lookupPath || !outputPath) {
   process.exit(1)
 }
 
-const texContent = readFileSync(texFile, 'utf8')
 const declaredTypes = sourceLabelTypes(texFile)
-const rawLines = texContent.split('\n')
 const lookup = JSON.parse(readFileSync(lookupPath, 'utf8'))
 
-// Expand \input{} files inline and build a line→lookup-key mapping.
+// Expand \input{} files inline, however deep, and build a line→lookup-key mapping.
 // This lets all parsing functions see input file content transparently,
 // while mapLinesToRegions uses the right "file.tex:N" keys for lookup.
 const texLines = []
 const lineToKey = [] // lineToKey[i] = lookup key for texLines[i] (0-indexed)
 const texDir = dirname(texFile)
 
-for (let i = 0; i < rawLines.length; i++) {
-  const line = rawLines[i]
-  const m = line.match(/\\(?:input|include)\{([^}]+)\}/)
-  if (m) {
-    let name = m[1]
-    if (!name.endsWith('.tex')) name += '.tex'
-    const fullPath = join(texDir, name)
-    if (existsSync(fullPath)) {
-      const inputLines = readFileSync(fullPath, 'utf8').split('\n')
-      const fname = basename(name)
-      for (let j = 0; j < inputLines.length; j++) {
-        texLines.push(inputLines[j])
-        lineToKey.push(`${fname}:${j + 1}`)
+function expand(path, prefix, within) {
+  const lines = readFileSync(path, 'utf8').split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const m = maskTexComments(lines[i]).match(/\\(?:input|include)\{([^}]+)\}/)
+    if (m) {
+      const name = m[1].endsWith('.tex') ? m[1] : `${m[1]}.tex`
+      const fullPath = join(texDir, name) // TeX reads every one from the main file's folder
+      if (existsSync(fullPath) && !within.includes(fullPath)) {
+        expand(fullPath, `${basename(name)}:`, [...within, fullPath])
+        continue
       }
-      continue
     }
+    texLines.push(lines[i])
+    lineToKey.push(`${prefix}${i + 1}`) // main file: plain line number
   }
-  texLines.push(line)
-  lineToKey.push(`${i + 1}`) // main file: plain line number
 }
+expand(texFile, '', [texFile])
 
 // Parse .aux file for reference numbers AND page numbers (label → "E.2", page 5, etc.)
 // Prefer the build dir's .aux (4th arg) — it's fresh from compilation.
@@ -60,15 +57,9 @@ const auxPath = auxPathArg || texFile.replace(/\.tex$/, '.aux')
 const refNumbers = new Map()
 const auxPages = new Map()
 if (existsSync(auxPath)) {
-  const auxContent = readFileSync(auxPath, 'utf8')
-  // \newlabel{label}{{refnum}{page}{title}{...}{...}}
-  const auxRe = /\\newlabel\{([^}@]+)\}\{\{([^}]*)\}\{([^}]*)\}\{([^}]*)\}/g
-  let m
-  while ((m = auxRe.exec(auxContent)) !== null) {
-    const [, label, refnum, page, title] = m
-    refNumbers.set(label, refnum)
-    const pageNum = parseInt(page, 10)
-    if (!isNaN(pageNum)) auxPages.set(label, { page: pageNum, title: title.trim() })
+  for (const { label, number, page, title } of parseAuxLabels(readFileSync(auxPath, 'utf8'))) {
+    refNumbers.set(label, number)
+    auxPages.set(label, { page, title })
   }
 }
 

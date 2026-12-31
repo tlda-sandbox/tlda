@@ -125,6 +125,14 @@ export function resolveReference(anchor: string, title: string, targetName?: str
   return resolveMapReference(labels, anchor, title)
 }
 
+/** A paper that reads its supplement's labels with plain `xr` prints a link to a
+ * destination of its own that isn't there. The only other document that has that
+ * destination is the one it means; two that do leave it unknown. */
+export function targetHolding(anchor: string, besides?: string): string | undefined {
+  const holding = new Set(_labels.filter(l => l.anchor === anchor).map(l => l.targetName))
+  return holding.size === 1 && !holding.has(besides) ? [...holding][0] : undefined
+}
+
 /** A read-only frame has its own labels and never replaces the open paper's map. */
 export function resolveMapReference(labels: Label[], anchor: string, title: string): Label | null {
   const destination = (title || anchor).split('#').pop()!

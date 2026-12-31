@@ -11,7 +11,7 @@ import { initialCameraBounds, liveCameraBounds } from './loaders/pageLayout'
 import { PAGES_FROM } from './activeConfig'
 import { fetchDocumentManifest } from './loaders/documentFormatLoader'
 import { pagesForView, documentViewKind } from './loaders/documentFormatRouting'
-import { getSvgText, setSvgText, svgViewBoxStore, anchorIndex, setChangeHighlights, dismissAllChanges, getPageUrl, setPageRenderHash, setBuiltPageCount } from './stores'
+import { getSvgText, setSvgText, svgViewBoxStore, anchorIndex, anchorKey, setChangeHighlights, dismissAllChanges, getPageUrl, setPageRenderHash, setBuiltPageCount } from './stores'
 import { extractTextFromSvgAsync, type PageTextData } from './TextSelectionLayer'
 import { setCurrentDocumentInfo, createSvgDocumentLayout, createHtmlDocumentFromPageInfo, type SvgDocument } from './svgDocumentLoader'
 import { createSvgShapes, createHtmlShapes, createSlidesShapes, createImageShapes, removeDocumentPageShapes } from './loaders/createShapes'
@@ -366,7 +366,7 @@ function processPage(
   for (const view of views) {
     const id = view.getAttribute('id')
     if (id) {
-      anchorIndex.set(id, {
+      anchorIndex.set(anchorKey(page.shapeId, id), {
         pageShapeId: page.shapeId,
         viewBox: view.getAttribute('viewBox') || undefined,
       })
@@ -411,7 +411,7 @@ export async function indexUnloadedPageAnchors(editor: Editor, document: SvgDocu
     }
     for (const view of svgDoc.querySelectorAll('view')) {
       const id = view.getAttribute('id')
-      if (id && !anchorIndex.has(id)) anchorIndex.set(id, { pageShapeId: page.shapeId, viewBox: view.getAttribute('viewBox') || undefined })
+      if (id && !anchorIndex.has(anchorKey(page.shapeId, id))) anchorIndex.set(anchorKey(page.shapeId, id), { pageShapeId: page.shapeId, viewBox: view.getAttribute('viewBox') || undefined })
     }
   }))
 }
@@ -797,8 +797,10 @@ export function keepShownPages(before: SvgDocument['pages'], after: SvgDocument[
     const viewBox = svgViewBoxStore.get(old.shapeId)
     if (viewBox) svgViewBoxStore.set(page.shapeId, viewBox)
     page.textData = old.textData
-    for (const [id, entry] of anchorIndex) {
-      if (entry.pageShapeId === old.shapeId) anchorIndex.set(id, { ...entry, pageShapeId: page.shapeId })
+    for (const [key, entry] of [...anchorIndex]) {
+      if (entry.pageShapeId !== old.shapeId) continue
+      anchorIndex.delete(key)
+      anchorIndex.set(anchorKey(page.shapeId, key.slice(key.indexOf('#') + 1)), { ...entry, pageShapeId: page.shapeId })
     }
     setSvgText(page.shapeId, svgText)
   }
@@ -1059,7 +1061,7 @@ export async function reloadPages(
     for (const view of views) {
       const id = view.getAttribute('id')
       if (id) {
-        anchorIndex.set(id, {
+        anchorIndex.set(anchorKey(page.shapeId, id), {
           pageShapeId: page.shapeId,
           viewBox: view.getAttribute('viewBox') || undefined,
         })

@@ -5,7 +5,7 @@ import {
 } from 'tldraw'
 import { setActiveMacros } from '../katexMacros'
 import { extractTextFromSvgAsync } from '../TextSelectionLayer'
-import { setSvgText, svgViewBoxStore, anchorIndex, setPageUrl } from '../stores'
+import { setSvgText, svgViewBoxStore, anchorIndex, anchorKey, setPageUrl } from '../stores'
 import { setTexLayout } from '../synctexLookup'
 import { TARGET_WIDTH, PAGE_GAP, PDF_WIDTH, PDF_HEIGHT } from '../layoutConstants'
 import type { SvgPage, SvgDocument, TargetInfo } from './types'
@@ -230,7 +230,7 @@ export async function loadSvgDocument(name: string, svgUrls: string[]): Promise<
     for (const view of views) {
       const id = view.getAttribute('id')
       if (id) {
-        anchorIndex.set(id, {
+        anchorIndex.set(anchorKey(shapeId, id), {
           pageShapeId: shapeId,
           viewBox: view.getAttribute('viewBox') || undefined,
         })

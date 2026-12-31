@@ -329,7 +329,7 @@ function openInitialConversationalAgentWhenNamed(editor: Editor | null) {
   initialConvAgentHandled = window.location.href
   const rawPres = params.get('chatPresentation')
   if (rawPres === 'conversational' || rawPres === 'working') {
-    setChatPresentationOverride({ agentId: chatAgent, presentation: rawPres as ChatPresentation })
+    setChatPresentationOverride({ surface: 'canvas', agentId: chatAgent, presentation: rawPres as ChatPresentation })
   }
   void (async () => {
     const [{ getHudEditor }, { createHudPanel }, { panelPreview }, { FLEET_TOOL_DIMS }, { createMiniChat }, { clientPointToPage }, { fleetFilterForPillDrop }] = await Promise.all([
