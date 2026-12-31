@@ -431,7 +431,7 @@ async function readWordMap(projectName, texBase) {
   try { return JSON.parse(await readFile(p, 'utf8')) } catch { return null }
 }
 
-function wordInputRelFile(filePath) {
+export function wordInputRelFile(filePath) {
   const marker = `${join('word-synctex-source')}/`
   const normalized = filePath.replaceAll('\\', '/')
   const idx = normalized.lastIndexOf(marker)
