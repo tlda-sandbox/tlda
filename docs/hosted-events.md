@@ -162,6 +162,9 @@ limit in place, and removes the binding and token together.
 
 ### Public front door
 
+For the owner's own claude.ai chats, put [the door](claude-door.md) in front of
+this proxy instead of publishing it. It adds a sign-in and keeps the token here.
+
 claude.ai connects from Anthropic's servers over the public internet on port 443,
 so it cannot use a tailnet address. `scripts/hosted-front-door.mjs` is a small
 loopback proxy to put behind a public hostname. It passes only `POST /mcp/hosted`,

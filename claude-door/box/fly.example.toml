@@ -1,0 +1,23 @@
+# fly deploy -c <your copy>; the two keys are set with `fly secrets`.
+app = "example-claude-box"
+primary_region = "iad"
+[env]
+  DOOR_NAME = "door.example.org"
+  OFFICE_ADDRESS = "203.0.113.7"
+[[services]]
+  protocol = "tcp"
+  internal_port = 8443
+  auto_stop_machines = "off"
+  [[services.ports]]
+    port = 443
+    handlers = ["proxy_proto"]
+[[services]]
+  protocol = "tcp"
+  internal_port = 2222
+  auto_stop_machines = "off"
+  [[services.ports]]
+    port = 2222
+    handlers = ["proxy_proto"]
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

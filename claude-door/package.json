@@ -1,0 +1,11 @@
+{
+  "name": "tlda-claude-door",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "better-sqlite3": "12.8.0",
+    "oidc-provider": "9.16.4"
+  }
+}
