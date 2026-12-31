@@ -209,8 +209,11 @@ test('the composer acknowledges concurrent uploads before completion and reports
   const ta = { value: '' }
   const pendingUpload = new Promise(resolve => { resolveUpload = resolve })
   const failedUpload = new Promise((_, reject) => { rejectUpload = reject })
+  const filterRef = { current: [] }, drafts = {}
   const upload = loadCallback('uploadComposerEntries', {
-    filterKey: '[]', filterRef: { current: [] },
+    filterKey: '[]', filterRef,
+    shape: { id: 'shape:one' }, sendTargetsRef: { current: ['gardener'] }, chatDraftKey: (id, to) => `${id}>${to}`,
+    getComposerDraft: key => drafts[key] || '', saveComposerDraft: (key, text) => { drafts[key] = text },
     composerUploadId: { current: 0 }, inputRef: { current: ta },
     setComposerUploads: update => { uploads = update(uploads) },
     uploadEntriesAsChatLinks: entries => entries[0].file.name === 'good.png' ? pendingUpload : failedUpload,
@@ -232,6 +235,14 @@ test('the composer acknowledges concurrent uploads before completion and reports
   await upload(source('bad-again.png'), 'bad-again.png')
   assert.equal(uploads.length, 1, 'only one failure remains')
   assert.equal(uploads[0].label, 'bad-again.png')
+  uploads.length = 0
+  // The panel was pointed at somebody else while a picture was on its way.
+  const late = upload(source('good.png'), 'good.png')
+  filterRef.current = [[['dm', 'beekeeper']]]
+  ta.value = ''
+  await late
+  assert.equal(ta.value, '', 'a picture for one agent is not put in the box to another')
+  assert.equal(drafts['shape:one>gardener'], '![good](https://example.test/good.png)')
   const clearFailures = loadCallback('clearComposerUploadFailures', {
     setComposerUploads: update => { uploads = update(uploads) },
   })
@@ -346,7 +357,7 @@ test('failure feedback clears on a thread switch and on message dispatch', async
   }`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   let state
   const Probe = vm.runInNewContext(`${js}; Probe`, {
-    ...React, Error, inputRef: { current: null },
+    ...React, Error, inputRef: { current: null }, shape: { id: 'chat' }, sendTargetsRef: { current: [] }, chatDraftKey: () => 'chat',
     expose: next => { state = next },
     uploadEntriesAsChatLinks: async () => { throw new Error('503') },
   })
@@ -364,7 +375,7 @@ test('failure feedback clears on a thread switch and on message dispatch', async
     await React.act(failUpload)
     assert.equal(state.composerUploads.length, 1)
     const send = loadCallback('composerSend', {
-      clearComposerUploadFailures: state.clearComposerUploadFailures,
+      clearComposerUploadFailures: state.clearComposerUploadFailures, isConversational: false,
       expireClearedComposerDraft() {}, injectOptimisticEvent() {}, getHumanId: () => 'sender',
       chatEventBufferKey: 'chat', agents: [], gatherViewerContext: () => null,
       editor: null, doc: null, shape: { id: 'chat' }, currentDocVersion: () => null, panel: null,

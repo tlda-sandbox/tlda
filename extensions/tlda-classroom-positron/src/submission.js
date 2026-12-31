@@ -120,7 +120,12 @@ function inlineNotes(text) {
   return { rest, notes }
 }
 
-/** A test of whether a line under box `id` is the template's own text. */
+/**
+ * What is the template's own: `under(id, line)`, a line under box `id`, and
+ * `untouched(id, body)`, a box still holding only the prompt it was handed out
+ * with. A box handed out with code is never called untouched: running it as it
+ * is can be the answer.
+ */
 function templateText(template) {
   const lines = template.split('\n')
   const boxes = []
@@ -139,12 +144,15 @@ function templateText(template) {
     stretch(lines.slice(box.close + 1, n + 1 < boxes.length ? boxes[n + 1].open : lines.length).join('\n'))]))
   const whole = stretch(template)
   const notes = inlineNotes(template).notes.map(words)
-  return (id, line) => {
+  const prompts = new Map(boxes.map(box => [box.id, lines.slice(box.open + 1, box.close).join('\n')]))
+  const under = (id, line) => {
     const found = words(line)
     if (found === '  ') return true
     if (NOTE_DEFINITION.test(line.trim())) return notes.some(note => note.includes(found))
     return (stretches.get(id) || whole).some(text => text.includes(found))
   }
+  const untouched = (id, body) => prompts.has(id) && !/^\s*(```|~~~)/m.test(body) && words(body) === words(prompts.get(id))
+  return { under, untouched }
 }
 
 /**
@@ -167,7 +175,7 @@ function templateText(template) {
  */
 function strayAnswers(source, template) {
   if (!template) return []
-  const own = templateText(template)
+  const { under, untouched } = templateText(template)
   const lines = source.split('\n')
   const found = []
   let i = 0
@@ -177,11 +185,11 @@ function strayAnswers(source, template) {
     let j = i + 1
     const body = []
     while (j < lines.length && !/^:::+\s*$/.test(lines[j])) { body.push(lines[j]); j++ }
-    const answered = body.some(line => line.trim() && !PLACEHOLDER.test(line))
+    const answered = body.some(line => line.trim() && !PLACEHOLDER.test(line)) && !untouched(open[1], body.join('\n'))
     let k = j + 1
     const after = []
     while (k < lines.length && !/^:::+/.test(lines[k]) && !/^#{1,6}\s/.test(lines[k])) { after.push(lines[k]); k++ }
-    const stray = after.map(line => line.trim()).filter(line => line && !own(open[1], line))
+    const stray = after.map(line => line.trim()).filter(line => line && !under(open[1], line))
     if (!answered && stray.length) found.push({ id: open[1], firstLine: stray[0].slice(0, 60) })
     i = j + 1
   }

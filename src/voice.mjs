@@ -2617,6 +2617,62 @@ function targetHandleTargetsKey(targetHandle) {
   return Array.isArray(targets) ? targets.join('\u0000') : ''
 }
 
+// The last word or two said before the box is pointed elsewhere can come back from
+// the recognizer after it, marked with the epoch they were spoken in. They belong to
+// the message they were said into, not the new one, and not nowhere.
+let _leftBehind = null // { epoch, written, interimWords, apply }
+
+function noteWordsLeftBehind() {
+  _leftBehind = null
+  const textarea = _activeTextarea
+  if (_documentRecording || _backend !== 'deepgram' || !_recording || !textarea) return
+  _leftBehind = {
+    epoch: _speechEpoch,
+    written: _left + (_interim ? ' ' + _interim : ''),
+    interimWords: normalizeDeepgramText(_interim || '').split(' ').filter(Boolean).length,
+    apply: add => {
+      if (!textarea.isConnected) return
+      textarea.value = add(textarea.value)
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    },
+  }
+}
+
+/** Where the words left behind go, when it isn't simply the field they were said into. */
+export function keepWordsLeftBehind(apply) {
+  if (_leftBehind) _leftBehind.apply = apply
+}
+
+/** The words of a late final that are not in what was already written: `heard` can repeat some. */
+export function wordsNotYetWritten(written, interimWords, heard) {
+  const have = normalizeDeepgramText(written).split(' ').filter(Boolean)
+  const words = heard.split(/\s+/).filter(Boolean)
+  const said = words.map(word => normalizeDeepgramText(word))
+  for (let k = Math.min(said.length, have.length); k > 0; k--) {
+    if (said.slice(0, k).join(' ') === have.slice(-k).join(' ')) return words.slice(k).join(' ')
+  }
+  // Heard differently the second time: what was written stays, and only what came after it is added.
+  return words.slice(interimWords).join(' ')
+}
+
+function deliverWordsLeftBehind(msg) {
+  const behind = _leftBehind
+  if (!behind || msg.epoch !== behind.epoch) return false
+  const more = postProcessTranscript(wordsNotYetWritten(behind.written, behind.interimWords, msg.text)).trim()
+  vlog('late words go to the message they were said into', { epoch: msg.epoch, text: vtail(more, 60) })
+  if (more) {
+    const { written } = behind
+    behind.apply(text => {
+      const at = written && text.startsWith(written) ? written.length : text.length
+      const [before, after] = [text.slice(0, at), text.slice(at)]
+      return `${before}${before && !/\s$/.test(before) ? ' ' : ''}${more}${after}`
+    })
+    behind.written = `${written} ${more}`.trim()
+  }
+  behind.interimWords = 0
+  return true
+}
+
 export function setVoiceTarget(textarea, targetHandle) {
   const nextTargetsKey = targetHandleTargetsKey(targetHandle)
   const nextHasTargetsKey = typeof targetHandle?.getSendTargets === 'function'
@@ -2650,6 +2706,7 @@ export function setVoiceTarget(textarea, targetHandle) {
   }
   if (textarea !== _activeTextarea || sameTextareaTargetSwitch) {
     const wasRecording = _recording
+    noteWordsLeftBehind()
     vlog(sameTextareaTargetSwitch ? 'setVoiceTarget: switching recipient on active textarea' : 'setVoiceTarget: switching chat', {
       wasRecording,
       backend: _backend,
@@ -4464,6 +4521,7 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
         (msg.type === 'transcript' || msg.type === 'speech_started' || msg.type === 'utterance_end') && msg.epoch !== _speechEpoch) {
       // Speech dies here with no trace. Recording it is the whole point: an epoch
       // mismatch on a *transcript* means words came back and were thrown away.
+      if (msg.type === 'transcript' && msg.text && msg.is_final && deliverWordsLeftBehind(msg)) return
       if (msg.type === 'transcript' && msg.text) {
         // WAS ANYTHING ACTUALLY LOST? A dropped final is only a spec violation if those
         // words never reached him. The obvious check — is the text already in `_left` —

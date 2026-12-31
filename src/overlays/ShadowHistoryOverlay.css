@@ -614,6 +614,23 @@ body.phone-mode .shadow-scrubber-container {
     padding-right: 46px;
   }
 }
+/* A finger's worth to press around each control, which stays the size it is. */
+@media (pointer: coarse) {
+  .shadow-scrubber-bar :is(.shadow-scrubber-step, .shadow-scrubber-action, .shadow-scrubber-realign, .shadow-scrubber-close) {
+    position: relative;
+  }
+  .shadow-scrubber-bar :is(.shadow-scrubber-step, .shadow-scrubber-action, .shadow-scrubber-realign, .shadow-scrubber-close, .shadow-track)::after {
+    content: "";
+    position: absolute;
+    inset: -11px -3px;
+  }
+}
+/* The bar has two rows here, so only half the space between them is each one's. */
+@media (pointer: coarse) and (max-width: 720px) {
+  .shadow-scrubber-bar :is(.shadow-scrubber-step, .shadow-scrubber-action, .shadow-scrubber-realign, .shadow-scrubber-close, .shadow-track)::after {
+    inset: -3px;
+  }
+}
 .shadow-scrubber-alone {
   height: 36px;
   pointer-events: none;
