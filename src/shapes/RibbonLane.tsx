@@ -103,7 +103,7 @@ export function RibbonLane({ document }: { document: SvgDocument }) {
   const showTooltip = tooltipY !== null && targetStatus && targetStatus !== 'unchecked'
   const hitWidth = Math.max(ribbonHitWidthScreen(style.width), style.width + stripes)
   const mark = !isDrawingTool && (mode === 'off' || mode === 'hover') ? pointed?.band.mark : undefined
-  const tag = mark && names?.[mark.approvedAtCommit], at = tag?.written ?? pointed?.band.versionAt
+  const tag = mark && names?.[mark.approvedAtCommit], at = tag?.at ?? pointed?.band.versionAt
   const version = mark && (tag ? [tag.name, at && dayOf(at)].filter(Boolean).join(', ') : at ? timeShort(at) : undefined)
 
   return (
