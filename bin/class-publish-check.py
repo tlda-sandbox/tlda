@@ -57,20 +57,69 @@ def check_deck_pages(course, site):
     require(result.returncode == 0, f"{checker} exited {result.returncode} checking {book}")
 
 
-def clean_member(release, headers, name, data, stats):
+def macro_comments(release, source, data):
+    # Some pages include just the JavaScript, without the TeX header.
+    # Only blank the two full-line runs from the pinned macro source.
+    anchors = {rb'"\\E": "\\operatorname{E}",', rb'"\\p": pairedDelimiter("(", ")"),'}
+
+    def runs(lines):
+        found = {}
+        for end, line in enumerate(lines):
+            anchor = line.strip()
+            if anchor not in anchors:
+                continue
+            start = end
+            while start and lines[start - 1].lstrip().startswith(b"//"):
+                start -= 1
+            if not release.PRIVATE.search(b"".join(lines[start:end])):
+                continue
+            if anchor in found:
+                raise release.Hold("duplicate macro comment")
+            found[anchor] = (start, end, [s.strip() for s in lines[start:end]])
+        return found
+
+    marker = b"window.__tldaKatexMacros = {"
+    if marker not in source:
+        raise release.Hold("unrecognized macro script")
+    if data != source:
+        scripts = [m for m in re.finditer(rb"<script\b[^>]*>.*?</script>", data, re.S)
+                   if marker in m[0]]
+        if len(scripts) != 1:
+            raise release.Hold("expected one embedded macro script")
+        before, script, after = data[:scripts[0].start()], scripts[0][0], data[scripts[0].end():]
+    else:
+        before, script, after = b"", data, b""
+    expected = runs(source.splitlines(keepends=True))
+    lines = script.splitlines(keepends=True)
+    actual = runs(lines)
+    if actual.keys() != anchors or expected.keys() != anchors:
+        raise release.Hold("incomplete macro comments")
+    for key, (start, end, text) in actual.items():
+        if text != expected[key][2]:
+            raise release.Hold("macro comments differ from the course revision")
+        for pos in range(start, end):
+            lines[pos] = re.sub(rb"[^\r\n]+", b"", lines[pos])
+    return before + b"".join(lines) + after
+
+
+def clean_member(release, headers, name, data, stats, course):
     if name.lower().endswith(".r"):
         data = release.source_notes(data)
     try:
         return release.sanitize(name, data, stats)
     except release.Hold:
-        # Only the reviewed header cleaner may remove TeX/JS comments.
-        # It rejects partial matches. The normal checks still run afterwards.
-        if not name.endswith(".html") or not release.PRIVATE.search(data):
+        # The normal checks still run on the cleaned bytes.
+        if not release.PRIVATE.search(data):
             raise
-        try:
-            cleaned = headers(data)
-        except AssertionError:
-            raise release.Hold("unrecognized private header") from None
+        if name.endswith(".html"):
+            try:
+                cleaned = headers(data)
+            except AssertionError:
+                cleaned = macro_comments(release, regular(course, "katex-assets/macros.js").read_bytes(), data)
+        elif name.endswith("/katex-assets/macros.js"):
+            cleaned = macro_comments(release, regular(course, "katex-assets/macros.js").read_bytes(), data)
+        else:
+            raise
         return release.sanitize(name, cleaned, stats)
 
 
@@ -126,7 +175,7 @@ def checked_tree(site, mode, course=None):
             data = path.read_bytes()
             clean = data
             if name in changed:
-                clean = clean_member(release, headers, name, data, stats)
+                clean = clean_member(release, headers, name, data, stats, course)
             clean = filter_help(name, clean)
             release.check_member(name, clean, stats)
             if path.suffix.lower() == ".json":

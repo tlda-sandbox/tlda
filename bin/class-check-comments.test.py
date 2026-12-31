@@ -4,12 +4,14 @@ from gzip import compress
 from io import BytesIO
 from pathlib import Path
 import runpy
+import re
 import unittest
 from zipfile import ZipFile
 
 
 check = runpy.run_path(str(Path(__file__).with_name("class-check-comments.py")))["check_file"]
-help_text = runpy.run_path(str(Path(__file__).with_name("class-publish-check.py")))["filter_help"]
+publisher = runpy.run_path(str(Path(__file__).with_name("class-publish-check.py")))
+help_text = publisher["filter_help"]
 
 
 def zipped(name, data):
@@ -58,6 +60,34 @@ class PublicationChecks(unittest.TestCase):
             self.assertEqual(clean, original.replace(b"#1", b"#N"))
             self.assertEqual(help_text(path, b"chat#1"), b"chat#1")
         self.assertEqual(help_text("index.html", original), original)
+
+    def test_only_the_two_pinned_macro_notes_are_removed(self):
+        class Policy:
+            Hold = ValueError
+            PRIVATE = re.compile(b"chat#")
+
+        script = br'''window.__tldaKatexMacros = {
+  // chat#1
+  // second line
+  "\\E": "\\operatorname{E}",
+  // chat#2
+  "\\p": pairedDelimiter("(", ")"),
+}
+// public comment'''
+        clean = publisher["macro_comments"]
+        embedded = b"<script>\n" + script.replace(b"\n", b"\n  ") + b"\n</script>"
+        for source in (script, embedded):
+            result = clean(Policy, script, source)
+            check("app.js", result)
+            self.assertEqual(len(source.splitlines()), len(result.splitlines()))
+            self.assertIn(b"// public comment", result)
+            self.assertEqual([line for line in result.splitlines() if line],
+                             [line for line in source.splitlines()
+                              if not line.lstrip().startswith((b"// chat#", b"// second"))])
+        for changed in (embedded.replace(b"#1", b"#9"), embedded.replace(b"chat#2", b"new"),
+                        embedded.replace(b"window.", b"unknown."), b"<pre>" + script + b"</pre>"):
+            with self.assertRaises(ValueError):
+                clean(Policy, script, changed)
 
 
 if __name__ == "__main__":
