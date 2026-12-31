@@ -35,7 +35,7 @@ import { composerFontSize, focusSilencesTickers, getReadabilityProfile, readabil
 import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
 
 // @ts-ignore — vanilla JS module
-import { chatMessageVersion, renderChatLine, reconcileTaskAndReportCards, resolveInlineAttachments, esc, chatLineAttachmentRenderSignature, agentNameTitle, agentLaunchWarningIcon } from '../fleet/chat-render.mjs'
+import { chatMessageVersion, delegationDirection, delegationPairs, renderChatLine, reconcileTaskAndReportCards, resolveInlineAttachments, esc, chatLineAttachmentRenderSignature, agentNameTitle, agentLaunchWarningIcon } from '../fleet/chat-render.mjs'
 // @ts-ignore — vanilla JS module
 import { compareCardLiveStatusKey, latestCompareProjectInMessages } from '../fleet/compare-card.mjs'
 import { useEditsSummary } from '../columns/editsSummaryStore'
@@ -2310,34 +2310,52 @@ function useFloatingCollapse(host: HTMLElement) {
 // A thread renders open, drawn by the same visualization the transcript used to
 // feed. The messages come out of the database instead, so the gap marker in the
 // middle expands to the actual messages rather than to another ellipsis.
-// The brief of a task, read from the task itself: a delegation whose brief was
-// given as a file carries none in its call, so its activity row draws the
-// stored message here.
+// The brief of a task, read from the task itself when its card is opened. The
+// text the delegation was sent with, if any, shows until then, and stays if the
+// stored brief is no longer or can't be read.
 const TASK_BRIEF_CACHE = new Map<string, string>()
-function TaskBriefView({ taskId, renderCtx, expandedRows }: { taskId: string; renderCtx: any; expandedRows: Set<string> }) {
-  const [html, setHtml] = useState(TASK_BRIEF_CACHE.get(taskId) ?? '')
+function TaskBriefView({ taskId, sentHtml, sentLength, renderCtx, expandedRows }: {
+  taskId: string; sentHtml: string; sentLength: number; renderCtx: any; expandedRows: Set<string>
+}) {
+  const [brief, setBrief] = useState(TASK_BRIEF_CACHE.get(taskId) ?? '')
   const [error, setError] = useState('')
+  const [open, setOpen] = useState(false)
+  const holder = useRef<HTMLDivElement>(null)
+  // A closed card isn't displayed, so it never intersects anything.
   useEffect(() => {
-    if (!taskId || TASK_BRIEF_CACHE.has(taskId)) return
+    if (open || !holder.current) return
+    const seen = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) setOpen(true) })
+    seen.observe(holder.current)
+    return () => seen.disconnect()
+  }, [open])
+  useEffect(() => {
+    if (!taskId || !open) return
     let live = true
     fleetEphemeral('task-by-id', { task_id: taskId }).then((reply: any) => {
       const task = reply?.task
       if (!task) throw new Error(`Task ${taskId} not found`)
       const text = String(task.message || task.description || '')
-      const md = renderCtx?.renderMarkdown ? renderCtx.renderMarkdown(esc(text)) : esc(text)
-      const drawn = `<div class="tool-pretty-result tool-pretty-markdown code-block-wrap">`
-        + `<div class="code-block-header"><span class="code-block-lang">brief · ${esc(taskId)}</span></div>`
-        + `<div class="pretty-msg-body fold-body">${md}</div>`
-        + `</div>`
-      TASK_BRIEF_CACHE.set(taskId, drawn)
-      if (live) setHtml(drawn)
+      TASK_BRIEF_CACHE.set(taskId, text)
+      if (live) setBrief(text)
     }).catch((err: any) => { if (live) setError(err?.message || 'task read failed') })
     return () => { live = false }
-  }, [taskId, renderCtx])
-  const rendered = useRenderedFolds(html, expandedRows)
-  if (error) return <div className="tool-detail">{`brief of ${taskId} unavailable: ${error}`}</div>
-  if (!html) return <div className="tool-detail">{`loading the brief of ${taskId}…`}</div>
-  return <div data-semantic-key={taskId} {...rendered} />
+  }, [taskId, open])
+  const html = useMemo(() => {
+    if (!brief || (sentLength && brief.length <= sentLength)) return ''
+    const md = renderCtx?.renderMarkdown ? renderCtx.renderMarkdown(esc(brief)) : esc(brief)
+    return sentLength ? md : `<div class="tool-pretty-result tool-pretty-markdown code-block-wrap">`
+      + `<div class="code-block-header"><span class="code-block-lang">brief · ${esc(taskId)}</span></div>`
+      + `<div class="pretty-msg-body fold-body">${md}</div>`
+      + `</div>`
+  }, [brief, sentLength, taskId, renderCtx])
+  const rendered = useRenderedFolds(html || sentHtml, expandedRows)
+  return (
+    <div ref={holder}>
+      {(html || sentHtml) ? <div data-semantic-key={taskId} {...rendered} /> : null}
+      {!html && !brief && !error && !sentHtml ? <div className="tool-detail">{`loading the brief of ${taskId}…`}</div> : null}
+      {error && !html ? <div className="tool-detail">{`${sentHtml ? 'the rest of the brief' : 'brief'} of ${taskId} unavailable: ${error}`}</div> : null}
+    </div>
+  )
 }
 
 // A single activity row can hold thousands of messages inside folded threads.
@@ -3287,6 +3305,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
       // Identical operations in separate slots still own separate React roots.
       const retained = previousCards.get(identity)?.shift()
       const body = retained?.body ?? slot
+      const sentHtml = descriptor.kind === 'task' ? slot.innerHTML : ''
       if (body !== slot) {
         body.dataset.semanticOperation = rawOp
         if (slot.dataset.semanticKey) body.dataset.semanticKey = slot.dataset.semanticKey
@@ -3314,7 +3333,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
           ? <TaskCallView descriptor={descriptor} renderCtx={semanticRenderCtx} host={body} expandedRows={expanded}
               foldKey={JSON.stringify([itemKey, 'task-call', descriptor.call.callId || descriptor.call.eventId || descriptor.call.timestamp])} />
           : descriptor.kind === 'task'
-          ? <TaskBriefView taskId={String(descriptor.task_id || '')} renderCtx={semanticRenderCtx} expandedRows={expanded} />
+          ? <TaskBriefView taskId={String(descriptor.task_id || '')} sentHtml={sentHtml} sentLength={Number(descriptor.sentLength) || 0} renderCtx={semanticRenderCtx} expandedRows={expanded} />
           : descriptor.kind === 'thread'
           ? <ThreadChatOperationView
               descriptor={descriptor}
@@ -3921,6 +3940,11 @@ function FleetChatInner({
   const ctx = useMemo(() => makeCtx(ctxAgents, ctxTasks, preambleMacros, viewerIsHuman), [ctxRenderKey])
   const ctxRef = useRef(ctx)
   ctxRef.current = ctx
+  // What a line draws from the task list, which can arrive after the line does.
+  const lineTasks = useMemo(() => {
+    const list = ctx.getTasks()
+    return { pairs: delegationPairs(list), byId: new Map<string, any>(list.map((task: any) => [task.id, task])) }
+  }, [ctx])
   const semanticOperationPageSize = Math.max(5, Number(getPref('semantic-operation-page-size')) || 40)
 
   const shapeContainerRef = useRef<HTMLDivElement | null>(null)
@@ -4464,8 +4488,11 @@ function FleetChatInner({
             return lineCtx.renderMarkdown(input)
           },
         }
+        const lineTask = lineTasks.byId.get(m._taskId || m.task_id || m.metadata?.taskId || '')
         const cacheKey = [
           contentRenderKey,
+          delegationDirection(renderM, lineTasks.pairs),
+          lineTask ? `${lineTask.description || ''}:${String(lineTask.message || '').length}` : '',
           thinkingKey,
           sendTargetsKey,
           itemKey,
@@ -4565,7 +4592,7 @@ function FleetChatInner({
     }
     return items
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, activityAutoFoldSeconds, editsSummary])
+  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, lineTasks, activityAutoFoldSeconds, editsSummary])
 
   // Per-item post-processing: applies chip replacement, URL linkification, and
   // doc-link resolution to a single item's HTML. Called by ChatMessageRow only

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { renderChatLine } from '../src/fleet/chat-render.mjs'
+import { delegationDirection, delegationPairs, renderChatLine } from '../src/fleet/chat-render.mjs'
 
 const ctx = {
   agentLabel: id => String(id || '').replace('fleet:', ''),
@@ -119,4 +119,36 @@ test('a delegate card with no body has no mount shell and no collapsible class',
   const html = renderChatLine(delegate({ _message: '', _criteria: [] }), ctx)
   assert.doesNotMatch(html, /lc-collapse-shell/)
   assert.doesNotMatch(html, /lc-collapsible/)
+})
+
+// A brief can grow after the delegation was sent. The browser's task list has no
+// text for an agent's task, so the card has to know to read the brief by id.
+test('a card whose task has no text here shows the sent text and names the task to read', () => {
+  const listed = { ...ctx, getTasks: () => [{ id: 'task-123', agent: 'fleet:bob', status: 'pending', description: 'Review' }] }
+  for (const known of [ctx, listed]) {
+    const html = renderChatLine(delegate(), known)
+    const slot = html.match(/<div class="semantic-operation-body task-brief-body" data-semantic-operation="([^"]*)">([^<]*)<\/div>/)
+    assert.ok(slot, 'the card has a place for the stored brief')
+    assert.deepEqual(JSON.parse(slot[1].replace(/&quot;/g, '"')), { kind: 'task', task_id: 'task-123', sentLength: delegate()._message.length })
+    assert.equal(slot[2], 'Please review the attached outline.')
+  }
+})
+
+test('a card whose task has its text here shows the longer of the two and reads nothing', () => {
+  const full = 'Please review the attached outline. Appended: and the appendix.'
+  const html = renderChatLine(delegate(), { ...ctx, getTasks: () => [{ id: 'task-123', status: 'pending', message: full }] })
+  assert.ok(html.includes(full))
+  assert.doesNotMatch(html, /task-brief-body/)
+})
+
+test('the header arrow follows who gave whom an unfinished task', () => {
+  const pairs = delegationPairs([
+    { delegated_by: 'fleet:alice', agent: 'fleet:bob', status: 'pending' },
+    { delegated_by: 'fleet:alice', agent: 'fleet:carol', status: 'done' },
+  ])
+  const direction = (from, ...recipients) => delegationDirection({ from, recipients }, pairs)
+  assert.equal(direction('fleet:alice', 'fleet:skip', 'fleet:bob'), 'down')
+  assert.equal(direction('fleet:bob', 'fleet:alice'), 'up')
+  assert.equal(direction('fleet:alice', 'fleet:carol'), 'none')
+  assert.equal(delegationDirection({ from: 'fleet:alice', recipients: ['fleet:bob'], addressed_to: ['fleet:skip'] }, pairs), 'none')
 })
