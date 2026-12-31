@@ -370,6 +370,14 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat o
   assert.equal(heard, 1, 'with the list closed, Escape is the chat’s again')
   document.removeEventListener('keydown', chatListener, true)
 
+  // A press in the full list folds it, even when it was opened from the compact one.
+  await press('compact')
+  await press('enlarged')
+  await act(async () => { document.querySelector('[data-agent-name="omega-agent"]')!.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true })) })
+  await act(async () => { dragCalls.at(-1)!.onTap?.() })
+  assert.equal(selected.at(-1), 'omega-agent')
+  assert.equal(railEl()!.dataset.railMode, 'folded')
+
   // The last answer shows at once next time, and a failure says so.
   await press('enlarged')
   assert.ok(names().includes('omega-agent'))

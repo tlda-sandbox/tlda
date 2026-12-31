@@ -10247,7 +10247,8 @@ export function FleetUnreadAgentRailView({
   }
   const pick = (row: UnreadRailRow) => {
     onSelectAgent(row.exactName)
-    setRailState(finishUnreadRailDrag)
+    // Found who they wanted: the full list goes. The compact one stays for the next unread.
+    setRailState((prev) => prev.mode === 'enlarged' ? sizeUnreadRail(prev, 'folded') : prev)
   }
   return (
     <div
