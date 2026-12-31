@@ -144,8 +144,8 @@ export function ShadowHistoryOverlay({
     const shortHash = activeVersion.hash.slice(0, 7)
     labelText = (
       <>
-        {tags.length
-          ? <span className="shadow-tag" title={tags.map(({ name }) => name).join(', ')}>{tags[0].name}</span>
+        {activeVersion.calledAs || tags.length
+          ? <span className="shadow-tag" title={tags.map(({ name }) => name).join(', ') || activeVersion.calledAs}>{activeVersion.calledAs ?? tags[0].name}</span>
           : <span className="shadow-time">{time}</span>}
         <span style={{ opacity: 0.45, marginLeft: 4, fontFamily: 'monospace', fontSize: 10 }}>{shortHash}</span>
       </>
@@ -256,7 +256,7 @@ export function ShadowHistoryOverlay({
       const loc = history ? placeAmong(stops, version, history) : { at: maxStop, exact: true }
       const fraction = stopFraction(loc.at)
       const colTags = tagsOf(history, version.hash)
-      const name = colTags[0]?.name ?? formatTime(version.timestamp)
+      const name = version.calledAs ?? colTags[0]?.name ?? formatTime(version.timestamp)
       return {
         id: col.id,
         isSelected,
@@ -276,7 +276,7 @@ export function ShadowHistoryOverlay({
     fraction: stopFraction(place.at),
     renderFraction: stopFraction(place.at),
     version: activeVersion,
-    label: activeVersion ? `${tags[0]?.name ?? formatTime(activeVersion.timestamp)}, ${activeVersion.hash.slice(0, 7)}` : 'Current',
+    label: activeVersion ? `${activeVersion.calledAs ?? tags[0]?.name ?? formatTime(activeVersion.timestamp)}, ${activeVersion.hash.slice(0, 7)}` : 'Current',
     dx: 0,
   }
   const peerMarkers = markers.filter(m => !m.isSelected)

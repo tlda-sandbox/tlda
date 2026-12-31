@@ -58,9 +58,9 @@ import {
   navigateEditorFromColumn,
   subscribeColumnEditorSync,
 } from './columnEditorSync'
-import type { EditsColumnHostProps, PassageOption, PassageOptionsResponse, PassageSlot, SlotPlacement } from './types'
+import type { EditsColumnHostProps, PassageOption, PassageOptionsResponse, PassageSlot, PrintedBox, SlotPlacement } from './types'
 import './EditsColumnHost.css'
-import { AwayMarker } from './AwayMarker'
+import { AwayMarker, markerPlace } from './AwayMarker'
 
 export { requestOpenEditsSlot }
 
@@ -110,11 +110,14 @@ function canvasTargets(pages: readonly SvgPage[]): CanvasTarget[] {
   try { return printedTargets(pages.length) } catch { return [] }
 }
 
+interface SlotPlace { rects: CanvasRect[]; anchor: number; cut?: CanvasRect[]; spots?: CanvasRect[] }
+
 /** A slot's printed span on the canvas, and the height its row starts at (before the reader's drag). */
-function placeSlot(editor: Editor, pages: readonly SvgPage[], targets: readonly CanvasTarget[], placement: SlotPlacement | undefined) {
+function placeSlot(editor: Editor, pages: readonly SvgPage[], targets: readonly CanvasTarget[], placement: SlotPlacement | undefined): SlotPlace | null {
   if (!placement || placement.error !== undefined) return null
   const rects = boxesOnCanvas(editor, pages, targets, placement.target, placement.boxes)
-  if (rects.length) return { rects, anchor: rects[0].y }
+  const on = (boxes: PrintedBox[] = []) => boxesOnCanvas(editor, pages, targets, placement.target, boxes)
+  if (rects.length) return { rects, cut: on(placement.cut), spots: on(placement.spots), anchor: rects[0].y }
   // No boxes: the place of its source line.
   const first = targets.find(t => t.texBase === placement.target)?.first ?? (targets.length === 0 ? 1 : null)
   const page = first === null ? undefined : pages[first + placement.page - 2]
@@ -707,7 +710,10 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
       }
       const located = await readJson<{ slots: Record<string, SlotPlacement> }>(await fetch(api(projectName, '/history/passage-boxes'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slots: found.map(({ slot_id, file, line, readable, target }) => ({ slot_id, file, line, readable: plainType(readable), ...(target ? { target } : {}) })) }),
+        body: JSON.stringify({ slots: found.map(slot => {
+          const { slot_id, file, line, readable, target } = slot, edit = editsAndOlder(slot).edits[0]?.readable
+          return { slot_id, file, line, readable: plainType(readable), ...(target ? { target } : {}), ...(edit ? { edit: plainType(edit) } : {}) }
+        }) }),
       }), 'Finding the passages on the page')
       if (mine === generation.current) {
         const incoming = located?.slots ?? {}
@@ -842,12 +848,12 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
 
   // Rows level with the paper, each below the one before when they would meet.
   const targets = useMemo(() => (htmlDoc ? [] : canvasTargets(pages)), [pages, htmlDoc])
-  const lastHtmlPlacesRef = useRef<Map<string, { rects: CanvasRect[]; anchor: number }>>(new Map())
+  const lastHtmlPlacesRef = useRef<Map<string, SlotPlace>>(new Map())
   const places = useMemo(() => {
     if (htmlDoc) {
       const fresh = locateHtmlSlotsOnCanvas(editor, slots ?? [])
       // Preserve last known HTML slot position while a Quarto iframe reloads after Use this.
-      const merged = new Map<string, { rects: CanvasRect[]; anchor: number }>()
+      const merged = new Map<string, SlotPlace>()
       for (const slot of slots ?? []) {
         const found = fresh.get(slot.slot_id) ?? lastHtmlPlacesRef.current.get(slot.slot_id)
         if (found) merged.set(slot.slot_id, found)
@@ -855,7 +861,7 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
       lastHtmlPlacesRef.current = merged
       return merged
     }
-    const result = new Map<string, { rects: CanvasRect[]; anchor: number }>()
+    const result = new Map<string, SlotPlace>()
     for (const slot of slots ?? []) {
       const place = placeSlot(editor, pages, targets, placements[slot.slot_id])
       if (place) result.set(slot.slot_id, place)
@@ -1017,13 +1023,12 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   // Which way the edits are that aren't on the screen, as the paper itself says it (DocumentEdgeButton.tsx).
   const away = useValue('edits-away', () => {
     if (!active || !settled) return null
-    const view = editor.getViewportPageBounds(), zoom = editor.getZoomLevel(), screen = editor.getViewportScreenBounds()
-    const left = Math.max(view.x, position.x), right = Math.min(view.maxX, position.x + width)
-    if ((right - left) * zoom < 120) return null
+    const view = editor.getViewportPageBounds(), zoom = editor.getZoomLevel(), place = markerPlace(editor, position.x, width)
+    if (!place) return null
     const top = view.y + 48 / zoom, bottom = view.maxY - 56 / zoom
     const on = (row: (typeof navRows)[number]) => position.yOffset + row.top
     const above = navRows.filter(row => on(row) + (heights[row.slot.slot_id] ?? 0) < top), below = navRows.filter(row => on(row) > bottom)
-    return { x: Math.round(screen.x + ((left + right) / 2 - view.x) * zoom), above, below }
+    return { place, above, below }
   }, [editor, active, settled, navRows, heights, position, width])
   const marker = (way: 'above' | 'below') => {
     const rows = away?.[way]
@@ -1031,7 +1036,7 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     const nearest = way === 'above' ? rows[rows.length - 1] : rows[0]
     const edits = rows.reduce((sum, row) => sum + Math.max(1, editsAndOlder(row.slot).edits.length), 0)
     return (
-      <AwayMarker way={way} x={away.x} onClick={() => goToRow(nearest)}>{count(edits, 'edit')} {way}</AwayMarker>
+      <AwayMarker way={way} place={away.place} onClick={() => goToRow(nearest)}>{count(edits, 'edit')} {way}</AwayMarker>
     )
   }
 
@@ -1063,11 +1068,11 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   }, [active, projectName, slots, syncVersion])
   const highlight = useMemo(() => new SlotHighlight(editor, column.id), [editor, column.id])
   const focusedId = active ? (openId ?? navFocusId ?? hoverId ?? editorLinkedSlotId) : null
-  const focusedRects = focusedId ? places.get(focusedId)?.rects : undefined
+  const focusedPlace = focusedId ? places.get(focusedId) : undefined
   useEffect(() => {
-    if (active && focusedRects?.length) highlight.show(focusedRects, wholeDocDiffVisible)
+    if (active && focusedPlace?.rects.length) highlight.show(focusedPlace.rects, wholeDocDiffVisible, focusedPlace)
     else highlight.clear()
-  }, [active, highlight, focusedRects, wholeDocDiffVisible])
+  }, [active, highlight, focusedPlace, wholeDocDiffVisible])
   useEffect(() => () => highlight.clear(), [highlight])
 
   // Mouse presses select text inside the column instead of starting a canvas

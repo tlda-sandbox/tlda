@@ -1,7 +1,8 @@
 /**
  * The exact span a slot in the Edits column would replace, marked on the
  * paper: a warm band over its printed words, from the first to the last, and
- * a bracket in the margin beside it. While it shows, Show diff's highlights
+ * a bracket in the margin beside it. The words its edit takes out stand out in
+ * the band; for an edit that only adds some, a stroke stands where they go. While it shows, Show diff's highlights
  * elsewhere on the page fade so the slot's span is the one that stands out.
  *
  * Everything here is this tab's alone. The band and bracket are written as
@@ -21,6 +22,10 @@ const SHOW_DIFF_TRIGGER = 'whole-doc:'
 const ASCENT = 0.78
 const DESCENT = 0.26
 const BRACKET_GAP = 9
+// The band by itself, and with an edit's words standing out in it.
+const BAND = 0.4
+const FAINT = 0.1
+const STRONG = 0.4
 const BRACKET_ARM = 5
 
 export interface CanvasRect { page: number; x: number; y: number; w: number; h: number }
@@ -56,27 +61,37 @@ function local(editor: Editor, write: () => void) {
 }
 
 /** The band over each line of the span, and a bracket beside each page's part of it. */
-function markShapes(key: string, rects: readonly CanvasRect[]) {
-  const shapes: any[] = rects.map((rect, i) => ({
-    id: createShapeId(`edits-slot-band-${key}-${i}`),
+function markShapes(key: string, rects: readonly CanvasRect[], cut: readonly CanvasRect[], spots: readonly CanvasRect[]) {
+  const band = (name: string, opacity: number) => (rect: CanvasRect, i: number) => ({
+    id: createShapeId(`edits-slot-${name}-${key}-${i}`),
     type: 'highlight' as const,
     x: rect.x,
     y: rect.y + rect.h / 2,
-    opacity: 0.4,
+    opacity,
     isLocked: true,
     props: {
       segments: [{ type: 'free' as const, path: b64Vecs.encodePoints([{ x: 0, y: 0, z: 0.5 }, { x: rect.w, y: 0, z: 0.5 }]) }],
       color: 'yellow' as const, size: 'm' as const, isComplete: true, isPen: false, scale: 1, scaleX: 1, scaleY: 1,
     },
     meta: { editsSlotMark: key },
-  }))
+  })
+  const shapes: any[] = [...rects.map(band('band', cut.length || spots.length ? FAINT : BAND)), ...cut.map(band('cut', STRONG))]
   const byPage = new Map<number, CanvasRect[]>()
   for (const rect of rects) byPage.set(rect.page, [...(byPage.get(rect.page) ?? []), rect])
+  const point = (k: number, px: number, py: number) => ({ id: `a${k}`, index: `a${k}` as IndexKey, x: px, y: py })
+  spots.forEach((spot, i) => shapes.push({
+    id: createShapeId(`edits-slot-spot-${key}-${i}`),
+    type: 'line' as const,
+    x: spot.x + 2, y: spot.y,
+    opacity: 0.9,
+    isLocked: true,
+    props: { points: { a1: point(1, 0, 0), a2: point(2, 0, spot.h) }, color: 'orange' as const, dash: 'solid' as const, size: 's' as const, spline: 'line' as const, scale: 1 },
+    meta: { editsSlotMark: key },
+  }))
   let n = 0
   for (const part of byPage.values()) {
     const x = Math.min(...part.map(rect => rect.x)) - BRACKET_GAP
     const top = Math.min(...part.map(rect => rect.y)), bottom = Math.max(...part.map(rect => rect.y + rect.h))
-    const point = (k: number, px: number, py: number) => ({ id: `a${k}`, index: `a${k}` as IndexKey, x: px, y: py })
     shapes.push({
       id: createShapeId(`edits-slot-bracket-${key}-${n++}`),
       type: 'line' as const,
@@ -111,10 +126,10 @@ export class SlotHighlight {
     if (stale.length) local(editor, () => editor.deleteShapes(stale))
   }
 
-  /** Mark `rects` (from boxesOnCanvas), fading Show diff while it is on the paper. */
-  show(rects: readonly CanvasRect[], wholeDocDiffVisible: boolean) {
+  /** Mark `rects` (from boxesOnCanvas), with what the edit cuts and where it adds, fading Show diff while it is on the paper. */
+  show(rects: readonly CanvasRect[], wholeDocDiffVisible: boolean, { cut = [], spots = [] }: { cut?: readonly CanvasRect[]; spots?: readonly CanvasRect[] } = {}) {
     const { editor } = this
-    const shapes = markShapes(this.key, rects)
+    const shapes = markShapes(this.key, rects, cut, spots)
     const ids = new Set<TLShapeId>(shapes.map(shape => shape.id))
     const gone = [...this.marks].filter(id => !ids.has(id) && editor.getShape(id))
     local(editor, () => {

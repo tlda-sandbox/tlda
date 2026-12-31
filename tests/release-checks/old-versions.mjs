@@ -461,6 +461,15 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
       return editor.getCurrentPageShapes().some(({ meta, y }) => meta?.diffTrigger && y > view.y && y < view.maxY)
     })
     if (!await until(seen)) problems.push('pressing it didn’t bring a change into view')
+    await page.locator('button', { hasText: /^Edits/ }).first().evaluate(button => button.click())
+    await sleep(2500)
+    const columns = () => page.locator('.column-lane-header').innerText().then(text => text.replace(/\s+/g, ' '), () => 'none')
+    const before = await columns()
+    await page.reload()
+    await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+    if (!/Edits/.test(before) || !await until(async () => (await columns()).startsWith(before.split(' ‹')[0]), 20_000)) problems.push(`reloading took away what was open: “${before}” became “${await columns()}”`)
+    await page.locator('.column-lane-header button', { hasText: hash.slice(0, 7) }).first().evaluate(tab => tab.click())
+    if (!await until(() => page.evaluate(comparisonMarks).then(marks => marks.length), 30_000)) problems.push('Show diff was off after a reload')
     return problems
   })
   await step('with cameras linked, the other person sees the old version you open, and nobody else does', async () => {

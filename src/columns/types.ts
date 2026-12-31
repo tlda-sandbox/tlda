@@ -171,8 +171,9 @@ export interface PrintedBox { page: number; x: number; y: number; w: number; h: 
 /**
  * Where a slot's span is printed. Pages are numbered within `target`. With
  * `approximate`, its words weren't found (a formula, say): the place is its
- * source line's and there are no boxes.
+ * source line's and there are no boxes. `cut` is what the place's first edit
+ * takes out, and `spots` where it adds words when it takes out none.
  */
 export type SlotPlacement =
-  | { target: string; page: number; anchorY: number; boxes: PrintedBox[]; approximate?: string; error?: undefined }
+  | { target: string; page: number; anchorY: number; boxes: PrintedBox[]; cut?: PrintedBox[]; spots?: PrintedBox[]; approximate?: string; error?: undefined }
   | { error: string }

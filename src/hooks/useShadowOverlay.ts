@@ -32,8 +32,9 @@ import { deckAlignmentX, htmlAlignmentOffset } from '../htmlCompare'
 import type { FirstPages, PageColumnOptions } from './usePageColumn'
 import { PAGE_GAP, PDF_HEIGHT, PDF_WIDTH, TARGET_WIDTH } from '../layoutConstants'
 import { fitBeside, OUTER_MARGIN, unfit } from '../columns/fitBeside'
+import { keepColumns, keptColumns } from '../columns/keptColumns'
 import { useSideColumns } from '../columns/useSideColumns'
-import { SIDE_COLUMN_GAP, type ColumnSlot, type ReturnPage } from '../columns/sideColumnsModel'
+import { closeColumnById, SIDE_COLUMN_GAP, type ColumnSlot, type ReturnPage } from '../columns/sideColumnsModel'
 import type { SideColumnSpec } from '../columns/types'
 
 const OLD_PAGE_GAP = SIDE_COLUMN_GAP
@@ -324,7 +325,9 @@ export function useShadowOverlay(
   // The first column to open fits the two on the screen; the last to close undoes it.
   const besideOpen = side.columns.some(column => column.mode !== 'lean')
   const wasOpen = useRef(false)
-  const staying = useRef(false)
+  const [kept] = useState(() => !!keptColumns(projectName))
+  // Columns kept over a reload are where the reader had them.
+  const staying = useRef(kept && besideOpen)
   const columnSpan = useRef({ left: 0, right: 0 })
   const first = side.columns.find(column => column.mode !== 'lean')
   // Only a typeset page's margins are known to be blank.
@@ -359,7 +362,11 @@ export function useShadowOverlay(
     setMirroredId(id)
   }
 
-  const initialHistoryHandledRef = useRef(false)
+  useEffect(() => {
+    keepColumns(projectName, { state: mirroredId ? closeColumnById(side.state, mirroredId) : side.state })
+  }, [projectName, side.state, mirroredId])
+
+  const initialHistoryHandledRef = useRef(kept)
   useEffect(() => {
     if (initialHistoryHandledRef.current) return
     const link = readProjectLink(new URLSearchParams(window.location.search))

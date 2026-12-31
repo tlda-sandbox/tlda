@@ -111,3 +111,24 @@ test('words are compared by letters and digits only, without accents', () => {
   assert.deepEqual(passageWords('(Okafor et al., 2019) — see $$x$$ well-kept').map(word => [word.key, word.afterFormula]),
     [['okafor', false], ['et', false], ['al', false], ['2019', false], ['see', false], ['wellkept', true]])
 })
+
+test('an edit is boxed where it cuts words, and spotted where it only adds some', () => {
+  const pages = build([[0, 0, 'we moved the taller pots'], [0, 12, 'to the wall and left the'], [0, 24, 'smaller ones by the gate']])
+  const readable = 'we moved the taller pots to the wall and left the smaller ones by the gate'
+  const words = (edit, side) => { const found = locate(pages, readable, { edit }); return { on: covered(pages, { boxes: found[side] }), x: found[side].map(({ x, w }) => Math.round((x + w) * 612) - 72) } }
+  const cut = 'we moved the pots to the wall by the gate'
+  assert.deepEqual(words(cut, 'cut').on, ['1: taller', '1: and left the', '1: smaller ones'])
+  assert.deepEqual(words(cut, 'spots').x, [])
+  const added = 'we moved the very taller pots to the wall and left the smaller ones by the gate today'
+  assert.deepEqual(words(added, 'cut').on, [])
+  assert.deepEqual(words('we moved the very pots', 'spots').x, [])
+  // Just after "the" on the first line, and after "gate": 5 a letter, 2.5 a space.
+  assert.deepEqual(words(added, 'spots').x, [55, 110])
+  assert.equal(locate(pages, readable).cut, undefined)
+})
+
+test('a formula an edit takes out is boxed by what it printed', () => {
+  const pages = build([[0, 0, 'the sum Zq is small today']])
+  const found = locate(pages, 'the sum $z_q$ is small today', { edit: 'the sum is small today' })
+  assert.deepEqual(covered(pages, { boxes: found.cut }), ['1: Zq'])
+})

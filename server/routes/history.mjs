@@ -1180,15 +1180,17 @@ router.get('/printed-diff', requireRead, async (req, res) => {
  * `{ slots: { [slot_id]: { target, page, anchorY, boxes: [{ page, x, y, w, h }] } | { error } } }`,
  * with pages numbered within the target and positions as fractions of the
  * page, as /printed-diff gives them. A slot without `target` is looked for in
- * the document whose line table has its file.
+ * the document whose line table has its file. With `edit`, what the passage
+ * would read instead, `cut` has the boxes of the words that would go, or `spots`
+ * the places words are added when none go.
  */
 router.post('/passage-boxes', requireRead, async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const { name } = req.params
   const slots = req.body?.slots
   if (!Array.isArray(slots) || slots.length > 500 || slots.some(slot => !slot || typeof slot.slot_id !== 'string' || typeof slot.readable !== 'string' ||
-      (slot.file != null && typeof slot.file !== 'string') || (slot.line != null && !Number.isInteger(slot.line)) || (slot.target != null && typeof slot.target !== 'string'))) {
-    return res.status(400).json({ error: 'Required: slots, an array of at most 500 { slot_id, readable, file?, line?, target? }' })
+      (slot.file != null && typeof slot.file !== 'string') || (slot.line != null && !Number.isInteger(slot.line)) || (slot.target != null && typeof slot.target !== 'string') || (slot.edit != null && typeof slot.edit !== 'string'))) {
+    return res.status(400).json({ error: 'Required: slots, an array of at most 500 { slot_id, readable, file?, line?, target?, edit? }' })
   }
   const project = await readProject(name)
   if (!project) return res.status(404).json({ error: 'Project not found' })
@@ -1205,7 +1207,7 @@ router.post('/passage-boxes', requireRead, async (req, res) => {
         const path = join(dir, `${t.texBase}-page-${page}.svg`)
         return await pathExists(path) ? path : buildCurrentPage(name, page, t.texBase)
       }),
-    }))), slots.map(({ slot_id, file, line, readable, target }) => ({ slot_id, file, line, readable, target })))
+    }))), slots.map(({ slot_id, file, line, readable, target, edit }) => ({ slot_id, file, line, readable, target, edit })))
     res.json({ slots: located })
   } catch (error) {
     console.error(`[history] locating passages in ${name}: ${error.message}`)
