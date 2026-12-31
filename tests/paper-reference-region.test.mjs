@@ -41,6 +41,7 @@ function navigateWith(match, opts = {}) {
     anchorIdToLabel: title => ({ displayLabel: title }),
     updateReferenceDocviews: (_editor, reference) => { updates.push(reference); return opts.viewers ?? 1 },
     isFleetHudHidden: () => !!opts.hidden,
+    referenceViewerOnScreen: () => true,
     goToPaperReference: (_editor, page, yTop) => went.push([page, yTop]),
     editor: { getCamera: () => ({ x: 0, y: 0, z: 1 }) },
     log: { metric: () => {} },
