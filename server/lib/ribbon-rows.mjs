@@ -103,6 +103,7 @@ export function printedRows({ records, fileOf, lineMap, version }) {
       row.words = new Set()
       row.maybe = new Set()
       row.shipped = row.records.every(record => record.shipped)
+      row.only = row.records.every(record => record.only)
       for (const record of row.records) {
         const file = fileOf(record.inputId)
         let word = file && words.get(`${file}:${record.line}`)
@@ -120,6 +121,11 @@ export function printedRows({ records, fileOf, lineMap, version }) {
       row.words.clear()
     }
     for (const row of own) for (const word of row.words) word.rows.push(row)
+    // Where a paragraph runs into a command, its end is that command. A last
+    // line of one word can then only be told by the line before it.
+    own.forEach((row, i) => {
+      if (row.only && i) for (const word of own[i - 1].words) if (!row.words.has(word)) row.maybe.add(word)
+    })
     rows.push(...own)
   }
   // Some printed words leave no trace of their own. One or two at the end of a
