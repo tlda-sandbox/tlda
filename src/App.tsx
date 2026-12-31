@@ -1711,6 +1711,7 @@ function DocumentPicker({
   // the filter continuously, and tears down and re-establishes the index chat
   // subscription with it.
   const chatDefaultMode = useSyncExternalStore(subscribePref, () => getPref('fleet-chat-default-mode'))
+  const compactControls = useSyncExternalStore(subscribePref, () => getPref('toc-controls-compact'))
   const humanChatLabel = identity.name || identity.id || ''
   const selectedAgentFilter = useMemo(
     () => fleetChatFilterForAgent(selectedAgent, humanChatLabel, chatDefaultMode)
@@ -2466,7 +2467,7 @@ function DocumentPicker({
         identityContent={() => <WorkspaceIdentitySettings />}
         showEmergencyDump={false}
         first={<>
-          {found(query, 'voice video call camera') && <div className="toc-bottom-controls"><JoinVoiceVideoToggle /></div>}
+          {found(query, 'voice video call camera') && <div className={`toc-bottom-controls${compactControls ? ' toc-bottom-controls--compact' : ''}`}><JoinVoiceVideoToggle /></div>}
           {found(query, 'index chat view working conversational') && <>
           <div className="prefs-choice-row">
             <span>Index chat</span>

@@ -171,6 +171,7 @@ export function conflictNotice({
   acceptedRevision,
   serverRows = [],
   acceptedError = null,
+  choiceKeepsBoth = false,
 }: {
   file: string
   mode: ConflictMode
@@ -178,6 +179,8 @@ export function conflictNotice({
   acceptedRevision?: string | null
   serverRows?: ServerConflictRow[]
   acceptedError?: string | null
+  /** The server knows the version both sides started from, and merges what only one changed. */
+  choiceKeepsBoth?: boolean
 }): ConflictNotice {
   const rev = shortRevision(acceptedRevision)
   const yoursName = 'your edit'
@@ -208,7 +211,9 @@ export function conflictNotice({
       : `${regions.length} conflicting ${plural}:`
   }
   const choice = mode === 'held'
-    ? 'Choice applies to the whole file and publishes it.'
+    ? choiceKeepsBoth
+      ? 'This decides only the lines you both changed. Everything else from both of you stays.'
+      : 'Choice applies to the whole file and publishes it.'
     : 'Choice puts that side in every region of the file; then press resolved to publish.'
   return {
     title: `Conflict in ${file}`,

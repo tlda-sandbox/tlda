@@ -9,6 +9,7 @@
  * uses loadHtmlDocument and html-page shapes, same as for Quarto HTML.
  */
 
+import { headingId } from '../../shared/markdown-section.mjs'
 import { firstDeclaredRoot } from '../../shared/document-roots.mjs'
 import MarkdownIt from 'markdown-it'
 import markdownItAnchor from 'markdown-it-anchor'
@@ -784,9 +785,12 @@ function installLineAnchorPlugin(md, explicitHeadingIds = new Map()) {
           token.attrSet('data-source-line', String(token.map[0] + 1))
           return original ? original(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options)
         }
+        // The name a link to the heading goes by, beside the line the app finds it by.
+        const name = type === 'heading_open' ? token.attrGet('id') : null
         token.attrSet('id', explicitHeadingId || lineId)
         const rendered = original ? original(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options)
-        return explicitHeadingId ? `<span id="${lineId}"></span>${rendered}` : rendered
+        const other = explicitHeadingId ? lineId : name
+        return other ? `<span id="${escAttr(other)}"></span>${rendered}` : rendered
       }
       return original ? original(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options)
     }
@@ -878,13 +882,12 @@ export function renderMarkdownColumnHtml({ sourceBytes, source = sourceBytes?.to
     const match = line.match(/^#{1,6}\s+.*?\s+\{#([\w-]+)\}\s*$/)
     if (match) explicitHeadingIds.set(index, match[1])
   })
-  const slugify = s => s.toLowerCase().replace(/[^\w]+/g, '-').replace(/^-|-$/g, '')
   const processedSource = stripVolatileMarkdownMarkersForRender(renderSource)
     .replace(/(^#{1,6}[^\n]*?)\s*\{#[\w-]+\}/gm, '$1')
   const md = new MarkdownIt({ html: true, linkify: true, typographer: true })
     .use(mathPlugin)
     .use(markdownItFootnote)
-    .use(markdownItAnchor, { slugify })
+    .use(markdownItAnchor, { slugify: headingId })
   let mermaidIndex = 0
   const defaultFence = md.renderer.rules.fence || ((tokens, idx, options, env, self) => self.renderToken(tokens, idx, options))
   md.renderer.rules.fence = (tokens, idx, options, env, self) => {

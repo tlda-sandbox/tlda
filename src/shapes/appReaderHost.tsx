@@ -77,6 +77,16 @@ const linkPeekTracker = createLinkPeekTracker()
 // One post, one handling: every mount of the target shape hears the same
 // postMessage, and the second mount would read the first mount's fresh peek
 // as a repeat click and commit it.
+/** Finding a place no build has recorded reads every page, which can take long enough to look like nothing. */
+function indexSayingSo(editor: Editor, shapeId: TLShapeId): (() => Promise<boolean>) | null {
+  const index = getIndexDeferredAnchors()
+  return index && (async () => {
+    let done = () => {}
+    const timer = setTimeout(() => { done = showNavigateToast(editor, shapeId, 'Looking for this place in the paper…', 60_000) }, 600)
+    try { return await index() } finally { clearTimeout(timer); done() }
+  })
+}
+
 const navigateDedupe = createNavigateDedupe()
 
 // Book membership for routing links between members. One read serves the
@@ -1473,7 +1483,7 @@ function useAppSvgPage(page: ReaderSvgPage, isNearViewport: boolean, content: Re
         })
       }
       handleSvgPageLinkClick(e, navigate ? (anchor, title, target) => navigate(anchor, title, target || targetHolding(anchor, targetName) || targetName) : null,
-        href => openPaperDocumentLink(editor, { x: e.clientX + 16, y: e.clientY }, href, message => showNavigateToast(editor, shape.id, message)), getIndexDeferredAnchors())
+        href => openPaperDocumentLink(editor, { x: e.clientX + 16, y: e.clientY }, href, message => { showNavigateToast(editor, shape.id, message) }), indexSayingSo(editor, shape.id))
     },
     overlay: projectName
       ? (

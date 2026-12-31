@@ -130,8 +130,19 @@ function stripPanels(svg) {
  * panels when it has recognizable ones). Each target carries the frame it
  * first appears on.
  */
-export function slideInventory(section, { slideIndex, totalFrames }) {
+export function slideInventory(sourceSection, { slideIndex, totalFrames }) {
+  const section = sourceSection.cloneNode(true);
   const { groups, stepOf } = fragmentSteps(section);
+  for (const tabset of section.querySelectorAll('.panel-tabset')) {
+    const selected = tabset.querySelector(':scope > .panel-tabset-tabby a[data-tabby-default][href^="#"]');
+    const panels = tabset.querySelector(':scope > .tab-content');
+    if (!selected || !panels) continue;
+    const activeId = selected.getAttribute('href').slice(1);
+    const panes = [...panels.children].filter(pane => pane.id);
+    if (!panes.some(pane => pane.id === activeId)) continue;
+    for (const pane of panes) if (pane.id !== activeId) pane.remove();
+  }
+  for (const hidden of section.querySelectorAll('.hidden, [hidden]')) hidden.remove();
   const visibleAt = el => {
     let step = 0;
     for (let node = el; node && node !== section; node = node.parentElement) {
@@ -166,10 +177,11 @@ export function slideInventory(section, { slideIndex, totalFrames }) {
   // Fragment groups: one target per reveal step, labelled by its own text.
   groups.forEach((els, i) => {
     const step = i + 1;
+    const shown = els.filter(el => section.contains(el));
     const excluded = new Set([...unitSet, ...[...stepOf.keys()].filter(el => stepOf.get(el) !== step)]);
-    const text = els.map(el => residualText(el, excluded)).filter(Boolean).join(' ');
+    const text = shown.map(el => residualText(el, excluded)).filter(Boolean).join(' ');
     if (!text) return;
-    raw.push({ kind: 'frag', el: els[0], label: snippet(text), visibleAt: Math.min(step + 1, totalFrames), step });
+    raw.push({ kind: 'frag', el: shown[0], label: snippet(text), visibleAt: Math.min(step + 1, totalFrames), step });
   });
   // Columns, unless the column is itself a fragment (its fragment covers it).
   for (const col of section.querySelectorAll('.column')) {
@@ -414,7 +426,7 @@ export function frameFromReadResult(result, { slideIndex, frame }) {
   throw new Error(`capture returned no image for slide ${slideIndex} frame ${frame}`);
 }
 
-export function createDeckRehearsal({ reader, serverFetch, configDir, environment, publicUrl = () => '', caller = () => ({ id: null, name: null }), acceptPollIntervalMs = 200, acceptTimeoutMs = 30_000 }) {
+export function createDeckRehearsal({ reader, serverFetch, configDir, environment, publicUrl = () => '', caller = () => ({ id: null, name: null }), acceptPollIntervalMs = 200, acceptTimeoutMs = 300_000 }) {
   const envName = () => (typeof environment === 'function' ? environment() : environment) || 'testing';
   const stateDir = () => path.join(configDir, 'deck-rehearsals', envName());
   const rehearsalPath = id => path.join(stateDir(), `${id}.json`);
@@ -480,7 +492,7 @@ export function createDeckRehearsal({ reader, serverFetch, configDir, environmen
     const result = await reader.runDeckRead(r.project, {
       deckFile: r.deckFile, version: r.version || undefined, range: String(slideIndex),
       resolution: r.resolution, human: r.human || undefined, agentId: agentId || r.presenterId || undefined,
-      pinRevision: true,
+      pinRevision: true, layoutOnly: true,
     });
     const view = frameFromReadResult(result, { slideIndex, frame });
     return { text: stripNotesText(view.text, slideOf(r, slideIndex)?.notes), image: view.image };
@@ -499,7 +511,7 @@ export function createDeckRehearsal({ reader, serverFetch, configDir, environmen
           await reader.runDeckRead(r.project, {
             deckFile: r.deckFile, version: r.version || undefined, range: batch.join(','),
             resolution: r.resolution, human: r.human || undefined, agentId: effectiveAgentId,
-            pinRevision: true,
+            pinRevision: true, layoutOnly: true,
           });
         } catch {
           // A step captures its own slide on demand; prewarming is only speed.

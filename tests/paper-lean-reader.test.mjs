@@ -222,7 +222,7 @@ test('paper citations use the column and existing pinned cards still read and re
     '../wm/page-column-surface': { createPageColumnSurfaceRequest: p => p, pageColumnShapeMeta: () => ({}),
       createPageColumnHandleSurfaceRequest: p => p, pageColumnHandleShapeMeta: () => ({}) },
     '../wm/managed-surfaces': { requestManagedSurface: (_window, request) => request },
-    './columnHandle': { RAIL_GAP: 10, inThisTab: (_editor, write) => write(), ColumnHandle: class {
+    './columnHandle': { RAIL_GAP: 10, keepVersionsWhole: () => () => {}, drawInThisTab: (editor, shapes) => shapes.forEach(shape => editor.createShape(shape)), isDrawnHere: (editor, id) => !!editor.getShape(id), inThisTab: (_editor, write) => write(), ColumnHandle: class {
       constructor(_, options) { this.id = options.id }
       create(x) { columnShapes.set(this.id, { id: this.id, x, props: {} }) }
       moveTo(x) { this.create(x) }
@@ -235,6 +235,7 @@ test('paper citations use the column and existing pinned cards still read and re
   const useSideColumns = load('../src/columns/useSideColumns.ts', {
     '../paperLeanVisibility': leanVisibility,
     './openEditsSlot': { requestOpenEditsSlot: () => {} },
+    './keptColumns': { keepColumns() {}, keptColumns: () => null },
     './sideColumnsModel': sideColumnsModel,
   })
   const { useShadowOverlay } = load('../src/hooks/useShadowOverlay.ts', {
@@ -242,7 +243,11 @@ test('paper citations use the column and existing pinned cards still read and re
     '../columns/useSideColumns': useSideColumns,
     '../columns/sideColumnsModel': sideColumnsModel,
     // These two move the camera, which isn't what is tested here.
-    '../columns/fitBeside': { fitBeside: async () => {}, unfit() {}, OUTER_MARGIN: 90 },
+    '../columns/fitBeside': { fitBeside: async () => {}, unfit() {}, viewSettled: async () => {}, OUTER_MARGIN: 90 },
+    '../readabilityProfile': { getReadabilityProfile: () => ({}) },
+    '../columns/keptColumns': { keepColumns() {}, keptColumns: () => null },
+    './columnHandle': { keepVersionsWhole: () => () => {} },
+    '../printedDiff': { printedTargets: () => [] },
     '../openHistoryVersion': { bringIntoView() {}, slideBack() {} },
     '../../shared/project-link.mjs': { readProjectLink },
     tldraw, './usePageColumn': { usePageColumn }, '../layoutConstants': dimensions,

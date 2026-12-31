@@ -1,0 +1,8 @@
+; The door: listens on its two ports, and may call the front door only.
+(import "/Library/tlda-claude-door/app/claude-door/office/common.sb")
+(allow process-exec (literal (string-append (param "ROOT") "/app/bin/node")))
+(allow file-read* (subpath (string-append (param "ROOT") "/app")) (literal (string-append (param "ROOT") "/etc/upstream_token")))
+(allow file-read* file-write* (subpath (string-append (param "ROOT") "/data")))
+(allow dynamic-code-generation)
+(allow network-bind network-inbound (local ip (param "PUBLIC")) (local ip (param "PRIVATE")))
+(allow network-outbound (remote ip (param "FRONT")))

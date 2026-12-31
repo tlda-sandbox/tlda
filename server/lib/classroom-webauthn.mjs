@@ -235,7 +235,7 @@ function parseClientDataJson(clientDataJSON, { expectedType, expectedChallenge, 
   return { rawBytes, parsed }
 }
 
-function parseAuthenticatorData(authData, { expectedRpId, requireAttestedCredential }) {
+function parseAuthenticatorData(authData, { expectedRpId, requireAttestedCredential, requireUserVerification = false }) {
   if (!Buffer.isBuffer(authData) || authData.length < 37) {
     throw new WebAuthnValidationError('authenticatorData is too short')
   }
@@ -251,6 +251,9 @@ function parseAuthenticatorData(authData, { expectedRpId, requireAttestedCredent
   const hasExtensions = Boolean(flags & 0x80)
   if (!userPresent) {
     throw new WebAuthnValidationError('Authenticator did not assert user presence')
+  }
+  if (requireUserVerification && !userVerified) {
+    throw new WebAuthnValidationError('This passkey was used without a fingerprint, face or PIN')
   }
   const signCount = authData.readUInt32BE(33)
   let offset = 37
@@ -354,7 +357,7 @@ export function coseKeyToPublicKeyJwk(coseKey) {
   throw new WebAuthnValidationError(`Unsupported WebAuthn key algorithm: ${String(alg)}`)
 }
 
-export function verifyRegistrationResponse({ credential, expectedChallenge, expectedOrigin, expectedRpId }) {
+export function verifyRegistrationResponse({ credential, expectedChallenge, expectedOrigin, expectedRpId, requireUserVerification = false }) {
   if (!credential || typeof credential !== 'object' || !credential.response || typeof credential.response !== 'object') {
     throw new WebAuthnValidationError('Missing passkey registration response')
   }
@@ -372,7 +375,7 @@ export function verifyRegistrationResponse({ credential, expectedChallenge, expe
   if (!Buffer.isBuffer(authData)) {
     throw new WebAuthnValidationError('attestationObject is missing authData')
   }
-  const parsed = parseAuthenticatorData(authData, { expectedRpId, requireAttestedCredential: true })
+  const parsed = parseAuthenticatorData(authData, { expectedRpId, requireAttestedCredential: true, requireUserVerification })
   const credentialId = base64urlEncode(parsed.credentialId)
   if (typeof credential.id === 'string' && credential.id && credential.id !== credentialId) {
     throw new WebAuthnValidationError('Credential ID mismatch between response and authenticatorData')
@@ -383,7 +386,7 @@ export function verifyRegistrationResponse({ credential, expectedChallenge, expe
   return { credentialId, publicKeyJwk: jwk, alg, signCount: parsed.signCount, transports }
 }
 
-export function verifyAuthenticationResponse({ credential, storedPasskey, expectedChallenge, expectedOrigin, expectedRpId }) {
+export function verifyAuthenticationResponse({ credential, storedPasskey, expectedChallenge, expectedOrigin, expectedRpId, requireUserVerification = false }) {
   if (!credential || typeof credential !== 'object' || !credential.response || typeof credential.response !== 'object') {
     throw new WebAuthnValidationError('Missing passkey authentication response')
   }
@@ -397,7 +400,7 @@ export function verifyAuthenticationResponse({ credential, storedPasskey, expect
   })
   const authDataBytes = base64urlDecode(credential.response.authenticatorData, { label: 'authenticatorData', maxBytes: 16 * 1024 })
   const signatureBytes = base64urlDecode(credential.response.signature, { label: 'signature', maxBytes: 4096 })
-  const parsed = parseAuthenticatorData(authDataBytes, { expectedRpId, requireAttestedCredential: false })
+  const parsed = parseAuthenticatorData(authDataBytes, { expectedRpId, requireAttestedCredential: false, requireUserVerification })
 
   if (credential.response.userHandle != null && credential.response.userHandle !== '') {
     const suppliedHandle = base64urlEncode(base64urlDecode(credential.response.userHandle, { label: 'userHandle', maxBytes: 128 }))

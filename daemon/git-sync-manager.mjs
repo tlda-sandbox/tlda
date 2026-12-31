@@ -17,6 +17,7 @@ import { nearestEnclosingProjects } from '../shared/project-picker.mjs'
 import { documentRootsToDeclare, normalizeDocumentRoots } from '../shared/document-roots.mjs'
 import { redactProcessError, redactUrlCredentials } from '../shared/redact-url-credentials.mjs'
 import { createSourceTimingLog } from '../shared/source-timing-log.mjs'
+import { sourceStartupOrder } from '../shared/source-startup-order.mjs'
 import { createStagedIndexWatcher } from './staged-index-watcher.mjs'
 import { credentialFreeGitUrl, gitHttpInvocation, sourceOperationGitOptions } from '../shared/git-http-credentials.mjs'
 import { coalesceInflight } from '../shared/inflight-coalesce.mjs'
@@ -1715,7 +1716,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     })
   }
 
-  async function syncBindings({ prepareOnly = false }, progress) {
+  async function syncBindings({ prepareOnly = false, viewing = null }, progress) {
     const startedAt = Date.now()
     const failures = []
     // Worlds ownership still gates: a checkout mapped to another environment
@@ -1726,6 +1727,9 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     // runtime, no watcher, and no line anywhere.
     const items = records().filter(item => !item.sourceOwner
       && (typeof ownsSourceDir !== 'function' || ownsSourceDir(item.sourceDir)))
+    const rank = sourceStartupOrder(liveViewedDocs(viewing, startedAt), startedAt)
+    const metadata = item => progress.projects.get(item.project) || { name: item.project }
+    items.sort((a, b) => rank(metadata(a), metadata(b)))
     progress.total = items.length
     const prepared = []
     let next = 0

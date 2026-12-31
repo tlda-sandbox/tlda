@@ -48,10 +48,12 @@ function columnLabel(column: SideColumnSpec, history: VersionHistory | null): { 
   if (column.mode === 'lean') return { text: 'Lean', title: 'Paper ⇄ Lean column' }
   const hash7 = column.version?.hash?.slice(0, 7) ?? 'version'
   const tags = tagsOf(history, column.version?.hash)
-  if (tags.length) {
+  // By the name it was asked for, which can be a tag Git gives no note to.
+  const names = [...new Set([...(column.version?.calledAs ? [column.version.calledAs] : []), ...tags.map(tag => tag.name)])]
+  if (names.length) {
     return {
-      text: `${tags[0].name} · ${hash7}`,
-      title: `Version ${tags.map(t => t.name).join(', ')} (${hash7})`,
+      text: `${names[0]} · ${hash7}`,
+      title: `Version ${names.join(', ')} (${hash7})`,
     }
   }
   return { text: hash7, title: `Version ${hash7}`, mono: true }

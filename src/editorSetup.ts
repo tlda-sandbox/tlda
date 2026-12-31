@@ -58,7 +58,7 @@ import { watchHtmlPageReload, remapOnLateHtmlLoad, cancelHtmlReloadWatches, type
 import { reloadVisibleFirst } from './reloadVisibleFirst'
 import { FORMATS_WITH_OWN_PAGE_INFO, HTML_PAGE_FORMATS, hasSourceMapping } from '../shared/document-formats.mjs'
 import { captureDeckClusterAnchorPositions, isCanvasPointInMargin, linePlace, resolveAnnotationSourceAnchor, setShownBuild, shownBuild, type AnnotationSourceAnchor, type ResolvedAnnotationAnchor } from './annotationSourceAnchor'
-import { fetchCachedSvgPage } from './pageSvgCache'
+import { currentPaperBuild, fetchCachedSvgPage } from './pageSvgCache'
 import { svgLoadGuard } from './svgPageFetchPolicy'
 import {
   getVisibilityMode, subscribeVisibility,
@@ -294,6 +294,25 @@ async function pageSettled(iframe: HTMLIFrameElement) {
 }
 
 /**
+ * Look again for the words of pen lines that have none: a line drawn on a slow
+ * screen could lose them. Only of lines drawn since the pages on screen were
+ * built, which are still where the hand put them. A rebuild moves the others up
+ * or down with their source line, onto what can be other words. The minute is
+ * for a device whose clock is not the server's, or that still showed the pages
+ * before.
+ */
+async function tieLinesOfThisBuild(editor: Editor, document: SvgDocument): Promise<void> {
+  const { hash, readyAt } = currentPaperBuild(editor)
+  if (!hash || !readyAt) return
+  for (const { id, type, meta } of editor.getCurrentPageShapes()) {
+    if (type !== 'draw' || typeof meta.createdAt !== 'number' || meta.createdAt < readyAt + 60_000) continue
+    if (editor.isDisposed || currentPaperBuild(editor).hash !== hash) return
+    const shape = editor.getShape(id)
+    if (shape && !isTiedToWords(shape)) await tiePenLine(editor, id, document)
+  }
+}
+
+/**
  * Move marks to their text when the document was rebuilt while nobody had it
  * open. A paper's lines are known at once; a rendered page's once it has drawn,
  * which can be when a reader first scrolls to it. Returns how to stop.
@@ -323,7 +342,7 @@ export function placeMarksOnOpening(editor: Editor, currentDocument: () => SvgDo
   }
   const build = currentBuiltHash(editor)
   if (build) setShownBuild(editor, build)
-  if (hasSourceMapping(currentDocument())) void place()
+  if (hasSourceMapping(currentDocument())) void place().then(() => active ? tieLinesOfThisBuild(editor, currentDocument()) : undefined)
   const stop = onHtmlIframeLoaded(drawn)
   for (const [pageShapeId, iframe] of htmlIframeElements) if (htmlIframeLayoutReady(iframe)) drawn(pageShapeId, iframe)
   return () => { active = false; stop() }
