@@ -36,7 +36,7 @@ import { loadSynctex } from '../lib/synctex-query.mjs'
 import { readPublishedAcceptSeq } from '../lib/build-runner.mjs'
 import { builtSavesOf } from '../lib/build-dispatch.mjs'
 import { comparePrinted, locatePrintedPassages } from '../lib/printed-diff.mjs'
-import { markFromAgent, ribbonReport, ribbonRows, ribbonSentences } from '../lib/ribbon.mjs'
+import { markFromAgent, ribbonAgainst, ribbonReport, ribbonRows, ribbonSentences } from '../lib/ribbon.mjs'
 import { retainedBuildFile } from '../lib/retained-build-file.mjs'
 import { tellAppLaneSafely } from '../lib/build-card-recipients.mjs'
 import { isTemporaryIdentityName } from '../../src/fleet/identity-persistence.mjs'
@@ -1284,10 +1284,12 @@ const answerRibbon = work => async (req, res) => {
  * the printed lines of the current build, which is what the ribbon draws, with
  * those of `others` who have approved something, and
  * with `sentences` for those of one `file`, with its text. Both take the
- * reader's own `marks` from their browser.
+ * reader's own `marks` from their browser. With `against`, versions as
+ * `{ called, version }`, it says instead whether the words of the passage are in each.
  */
 router.post('/ribbon', requireRead, answerRibbon(async req => {
-  const { version, person, document, file, startLine, endLine, rows, sentences, marks, automated } = req.body ?? {}
+  const { version, person, document, file, startLine, endLine, rows, sentences, marks, automated, against } = req.body ?? {}
+  if (against) return ribbonAgainst(req.params.name, { ref: version, against, file, startLine, endLine })
   if (!rows && !sentences) return ribbonReport(req.params.name, { ref: version, person, document, file, startLine, endLine })
   if (marks !== undefined && !Array.isArray(marks)) throw Object.assign(new Error('marks must be an array'), { status: 400 })
   const fleet = req.app.locals.fleetStore

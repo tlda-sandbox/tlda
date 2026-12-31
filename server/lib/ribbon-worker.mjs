@@ -14,7 +14,8 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { parentPort } from 'node:worker_threads'
 import { gunzipSync } from 'node:zlib'
-import { keeping, readMarkedVersion, readPaperVersion, runForward, stretches, together } from './approved-text.mjs'
+import { keeping, lineCounter, readMarkedVersion, readPaperVersion, runForward, stretches, together } from './approved-text.mjs'
+import { saidBefore } from './said-before.mjs'
 import { printedRows, readPlaces, rowStates } from './ribbon-rows.mjs'
 import { wordInputRelFile } from './word-synctex.mjs'
 
@@ -123,6 +124,39 @@ async function report(job) {
   }
 }
 
+/** A version's documents as one, with their text; whichever it has, where it has none of the paper's own. */
+async function wholeVersion(repoDir, commit, roots) {
+  let { texts, documents } = await readPaperVersion(repoDir, commit, roots)
+  if (!documents.length) documents = (await readPaperVersion(repoDir, commit, [...texts].filter(([path, text]) => /\.tex$/i.test(path) && /^[^%\n]*\\documentclass/m.test(text)).map(([path]) => path))).documents
+  return documents.length ? together(documents.map(version => ({ version, answer: { state: [], breaks: new Set() } }))).version : null
+}
+
+/** For a passage, or a whole file, whether each version `against` has its words, and what it had there that is gone (said-before.mjs). */
+async function against(job) {
+  const { name, commit, repoDir, roots, file, startLine, endLine = startLine } = job
+  const now = await wholeVersion(repoDir, commit, roots)
+  if (!now) throw refuse(404, `${commit.slice(0, 7)} holds none of ${name}'s documents`)
+  if (!now.byFile.has(file)) throw refuse(404, `${file} is not one of the files ${name} prints at ${commit.slice(0, 7)}: ${[...now.byFile.keys()].join(', ')}`)
+  const text = now.texts.get(file), lines = text.split('\n'), line = lineCounter(text)
+  if (startLine != null && !(Number.isInteger(startLine) && Number.isInteger(endLine) && startLine >= 1 && endLine >= startLine && endLine <= lines.length)) throw refuse(400, `${file} has lines 1 to ${lines.length} at ${commit.slice(0, 7)}; got ${startLine} to ${endLine}`)
+  const start = startLine == null ? 0 : lines.slice(0, startLine - 1).reduce((sum, each) => sum + each.length + 1, 0)
+  const end = startLine == null ? Infinity : start + lines.slice(startLine - 1, endLine).join('\n').length
+  const versions = []
+  for (const { called, commit: then, repoDir: held, error } of job.against) {
+    if (error) { versions.push({ called, error }); continue }
+    try {
+      const old = await wholeVersion(held, then, roots)
+      if (!old) throw new Error('It holds no document of the paper')
+      const { parts, gone } = saidBefore(now, old, file, start, end)
+      versions.push({
+        called, version: then, at: (await versionTimes({ [then]: held }, [then]))[then], gone,
+        parts: parts.map(({ from, to, ...part }) => ({ ...part, startLine: line(from), endLine: line(to - 1), text: text.slice(from, to).replace(/\s+/g, ' ').trim() })),
+      })
+    } catch (error) { versions.push({ called, error: error.message }) }
+  }
+  return { version: commit, file, against: versions }
+}
+
 /** What a new `mark` of the paper covers, said as `file` and lines or all of it: where it goes, and how many whole sentences that is. */
 async function place(job) {
   const { name, commit, repoDir, roots, startLine, endLine, mark } = job
@@ -143,7 +177,7 @@ async function place(job) {
   return { where, sentences: answer.state.filter(Boolean).length, files: [...new Set(version.sentences.filter(({ index }) => answer.state[index]).map(sentence => sentence.file))] }
 }
 
-const WORK = { rows, sentences, report, place }
+const WORK = { rows, sentences, report, place, against }
 // Every browser with the paper open asks the same thing after a build.
 const answers = keeping(24)
 

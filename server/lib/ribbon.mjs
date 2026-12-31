@@ -118,6 +118,17 @@ export const ribbonSentences = (name, options) => ask(name, 'sentences', options
 /** The same as plain data: stretches of the source, approved and not, with their words. */
 export const ribbonReport = (name, options) => ask(name, 'report', options)
 
+/** Whether the words of a passage of `file`, or of all of it, are in each of the versions `against`, `[{ called, version }]`. */
+export async function ribbonAgainst(name, { against, file, ...options }) {
+  if (typeof file !== 'string' || !file) throw refuse(400, 'Say which file: a passage of it, or all of it, is looked for in the other versions')
+  if (!Array.isArray(against) || !against.length || against.length > 10) throw refuse(400, 'Name one to ten versions to look in')
+  const versions = []
+  for (const { called, version } of against) {
+    try { versions.push({ called, ...await find(name, version) }) } catch (error) { versions.push({ called, error: error.message }) }
+  }
+  return ask(name, 'against', { ...options, file, marks: [], against: versions })
+}
+
 /** Keep every approved version for as long as a mark is made on it, whatever becomes of its tag or branch. */
 async function keepVersions(name, marks) {
   const wanted = new Map()
