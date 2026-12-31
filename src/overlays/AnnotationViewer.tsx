@@ -26,6 +26,7 @@ import {
 import { goToDeckPlace } from '../sourceSlideHover'
 import { openAnnotationFrame } from '../shapes/fleet-chat-markdown-open'
 import { getHudEditor } from '../wm/editor-host-bridge'
+import { launchBrowserSourceEditor, sourceEditorIn, VIEWER_SOURCE_EDITOR } from '../sourceEditorJump'
 
 interface AnnotationViewerProps {
   mainEditor: Editor
@@ -50,6 +51,11 @@ export function AnnotationViewer({
 }: AnnotationViewerProps) {
   const goToFrame = useCallback(async (data: ViewerData, view: PreviewGo) => {
     const frame = data.frame!
+    if (frame.mode === 'source') {
+      const target = sourceEditorIn(VIEWER_SOURCE_EDITOR)?.here?.() ?? frame.target
+      if (!launchBrowserSourceEditor(frame.project, target)) throw new Error(`${frame.project} is not the project open here.`)
+      return 'closed'
+    }
     mainEditor.markHistoryStoppingPoint()
     const opened = await openAnnotationFrame(mainEditor, {
       x: Math.max(8, (window.innerWidth - view.size.w) / 2),
@@ -171,6 +177,7 @@ export function AnnotationViewer({
 
   return (
     <PreviewWindow
+      editor={mainEditor}
       leanDocView={leanDocView}
       goToFrame={goToFrame}
       goToCanvas={goToCanvas}

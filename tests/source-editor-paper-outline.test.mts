@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { paperOutline } from '../src/shapes/source-editor-paper-outline'
+import { paperOutline, texInputs, texMathSpans } from '../src/shapes/source-editor-paper-outline'
 
 // A fold is just an interval in the open document. Inspect exactly what
 // those intervals cover, including the text on both sides of the cursor.
@@ -48,4 +48,35 @@ test('Markdown accepts the same label, generated selector and nested section as 
   assert.deepEqual(scope, paperOutline(source, 'notes.md', 4, scope.sections[1].value))
   assert.equal(source.slice(scope.start, scope.end), '# Later {#later}\nSecond.\n\n## More\nMore.')
   assert.equal(visible(source, scope.ranges).trim(), source.slice(scope.start, scope.end))
+})
+
+test('a file brought in stays a row at every depth, and only from the part that is printed', () => {
+  const source = [
+    '\\documentclass{article}', '\\input{macros}', '\\begin{document}', 'Some words. More words.', '',
+    '\\input{sections/beds}', '% \\input{sections/old}', '\\include{sections/shed}', '',
+    '\\section{End}', 'Last words. The end.', '\\end{document}',
+  ].join('\n')
+  assert.deepEqual(texInputs(source).map(input => input.path), ['sections/beds', 'sections/shed'])
+  for (const depth of [1, 2, 3, 4] as const) {
+    const shown = visible(source, paperOutline(source, 'main.tex', depth).ranges)
+    assert.match(shown, /\\input\{sections\/beds\}/)
+    assert.match(shown, /\\include\{sections\/shed\}/)
+  }
+})
+
+test('the picker shows the section a link named by its title or label', () => {
+  const source = '\\section{Beds}\nOne.\n\\section{Shed}\\label{sec:shed}\nTwo.'
+  const { sections } = paperOutline(source, 'body.tex', 4)
+  assert.equal(paperOutline(source, 'body.tex', 4, 'Shed').scope, sections[1].value)
+  assert.equal(paperOutline(source, 'body.tex', 4, 'sec:shed').scope, sections[1].value)
+  assert.equal(paperOutline(source, 'body.tex', 4).scope, '')
+})
+
+test('math in a TeX file: inline, displayed and aligned, not in comments, prices or an unclosed dollar', () => {
+  const source = 'It costs \\$5 for $a_i$ % not $b$\n\\begin{align}\\label{x} a&=b\\\\ c&=d \\end{align}\nand \\(z\\). $x\n\ny$'
+  assert.deepEqual(texMathSpans(source).map(span => [source.slice(span.from, span.to).slice(0, 5), span.tex, span.displayMode]), [
+    ['$a_i$', 'a_i', false],
+    ['\\begi', '\\begin{aligned}a&=b\\\\ c&=d\\end{aligned}', true],
+    ['\\(z\\)', 'z', false],
+  ])
 })

@@ -1579,7 +1579,10 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
             aria-label="Open outline"
             onClick={() => {
               const target = resolvePanelOutlineTarget()
-              if (target) openOutline(target)
+              if (!target) return
+              void import('../shapes/FleetSourceEditorShape')
+                .then(mod => mod.sourcePlaceForCanvas(editor, target.project)).catch(() => null)
+                .then(reading => openOutline({ ...target, reading }))
             }}
           >
             <span aria-hidden="true">¶</span>
