@@ -16,7 +16,7 @@
 import './test-support/wire-env.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -80,14 +80,10 @@ async function pageOverWebSocket(port, filter, fields, subId = 'sub-wire', { pre
   }
 }
 
-/** Subscribe a filter over the real socket and collect the history page. */
-async function historyOverWebSocket(port, filter, { window = 10, before = null } = {}) {
-  return (await pageOverWebSocket(port, filter, { window, before })).events || []
-}
-
-test('subscribe-filter returns history through the block-scoped query', async () => {
+test('subscribe-filter returns the same full history window after a catch-up worker times out', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-history-wire-'))
   const dbPath = join(dir, 'fleet.db')
+  const recycleLog = join(dir, 'search-recycles.log')
 
   const store = new FleetStore(dbPath, { taskDoc: false })
   for (let i = 0; i < 6; i++) {
@@ -110,6 +106,10 @@ test('subscribe-filter returns history through the block-scoped query', async ()
       PORT: String(port),
       PROJECTS_DIR: join(dir, 'projects'),
       TLDA_FLEET_DB: dbPath,
+      TLDA_SEARCH_RECYCLE_LOG: recycleLog,
+      TLDA_SEARCH_TEST_BLOCK_METHODS: 'querySubscriptionCatchUp',
+      TLDA_SEARCH_TEST_BLOCK_MS: '15000',
+      TLDA_SEARCH_QUERY_TIMEOUT_MS: '3000',
       TLDA_DEV_SERVER: '1',
       TLDA_TASK_DOC_STARTUP_FLUSH_DELAY_MS: '-1',
     },
@@ -118,7 +118,9 @@ test('subscribe-filter returns history through the block-scoped query', async ()
 
   try {
     await waitForServer(child)
-    const events = await historyOverWebSocket(port, [[['from', 'fleet:aaa']]])
+    const filter = [[['from', 'fleet:aaa']]]
+    const first = await pageOverWebSocket(port, filter, { window: 10 })
+    const { events } = first
 
     // The seam being proven: rows come back at all. An empty page here is what a
     // severed wire looks like, and it is indistinguishable from "no history" at
@@ -133,6 +135,16 @@ test('subscribe-filter returns history through the block-scoped query', async ()
 
     const texts = events.map(e => e.text)
     assert.ok(texts.every(t => t.startsWith('wire-m')), `unexpected rows: ${texts.join()}`)
+
+    // Only the catch-up call stalls. A plain first read remains available
+    // after the worker is recycled, including rows older than the anchor.
+    const restarted = await pageOverWebSocket(port, filter, {
+      window: 10, after: events.at(-1).timestamp, afterBootId: first.bootId - 1,
+    })
+    const entries = readFileSync(recycleLog, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    assert.deepEqual(entries.filter(row => row.kind === 'request-timeout').map(row => row.method),
+      ['querySubscriptionCatchUp'])
+    assert.deepEqual(restarted, first)
   } finally {
     child.kill('SIGKILL')
     rmSync(dir, { recursive: true, force: true })

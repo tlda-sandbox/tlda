@@ -13363,9 +13363,16 @@ async function dispatchFleetWsMessage(ws, msg) {
           && afterBootId !== SERVER_BOOT_ID && Number.isFinite(Date.parse(msg.after))
           ? new Date(Date.parse(msg.after) - CATCH_UP_OVERLAP_MS).toISOString()
           : null
+        // Catch-up is an optimization. Its worker deadline covers the whole
+        // walk, so a cold walk can time out even when a normal window works.
+        // Catch only that first read: a failed full window must reach the panel.
         const historyRead = catchUpFrom
-          ? readHistory({ after: catchUpFrom, page: 'catch-up' }).then(page =>
-            page.catchUp ? page : readHistory({ page: 'catch-up-overflow' }))
+          ? readHistory({ after: catchUpFrom, page: 'catch-up' })
+              .catch(error => {
+                console.warn('[filter-subs] catch-up failed, reading full window:', error.message)
+                return null
+              })
+              .then(page => page?.catchUp ? page : readHistory({ page: 'catch-up-overflow' }))
           : readHistory({ page: msg.before ? 'older' : 'window' })
         // Deliberately after reply(): the subscription is live from the moment
         // subscribe() returns, so an event arriving during this query is pushed
