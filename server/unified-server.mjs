@@ -4845,7 +4845,7 @@ app.use((req, res, next) => {
     if (res.statusCode >= 500 || durationMs >= 1000) {
       recordServerPerfEvent(res.statusCode >= 500 ? 'http-error' : 'http-slow', {
         method: req.method,
-        path: req.originalUrl || req.url,
+        path: (req.originalUrl || req.url).replace(/([?&]key=)[^&]*/, '$1…'),
         statusCode: res.statusCode,
         durationMs,
         ...(res.locals.markdownPhasesMs ? { markdownPhasesMs: res.locals.markdownPhasesMs } : {}),
@@ -8150,7 +8150,7 @@ app.use('/api/livekit', livekitRoutes)
 
 // Who is in the call, and the transcripts, which belong to no project.
 import { createCall } from './lib/call.mjs'
-import { createCallRouter, isClassroomStudent } from './routes/call.mjs'
+import { callReader, createCallRouter, isClassroomStudent } from './routes/call.mjs'
 const call = createCall({
   dir: join(CONFIG_DIR, 'calls'),
   bridgeUrl: DEEPGRAM_SDK_BRIDGE_URL,
@@ -9040,7 +9040,7 @@ server.on('upgrade', async (req, socket, head) => {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       return
     }
-    callWss.handleUpgrade(req, socket, head, page => call.connect(page))
+    callWss.handleUpgrade(req, socket, head, page => call.connect(page, callReader(req)))
     return
   }
 

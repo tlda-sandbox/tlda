@@ -10,8 +10,10 @@ import { namesOf, transcriptLabel } from './callWords'
 import { useMenu } from './useMenu'
 import './CallButton.css'
 
-type Meeting = { id: string, startedAt: number, endedAt: number | null, names: string[] }
+type Meeting = { id: string, startedAt: number, endedAt: number | null, names: string[], key: string }
 
+/** Lets whoever has it read this one call: an agent, or your own other device. */
+const sharedUrl = ({ id, key }: Meeting) => new URL(`${DATABASE_HTTP}/api/calls/${id}/transcript.md?key=${encodeURIComponent(key)}`, window.location.href).href
 const transcriptUrl = (id: string) => `${DATABASE_HTTP}/api/calls/${id}/transcript.md?render=1`
 
 /**
@@ -82,6 +84,10 @@ export function CallButton() {
 function TranscriptMenu({ call, inCall, mine }: { call: CallState, inCall: boolean, mine: string | null }) {
   const [meetings, setMeetings] = useState<Meeting[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [copied, setCopied] = useState<string | null>(null)
+  const share = (meeting: Meeting) => {
+    navigator.clipboard.writeText(sharedUrl(meeting)).then(() => setCopied(meeting.id), reason => setError(`The link wasn’t copied: ${reason instanceof Error ? reason.message : reason}`))
+  }
   useEffect(() => {
     let live = true
     fetch(`${DATABASE_HTTP}/api/calls`)
@@ -90,6 +96,7 @@ function TranscriptMenu({ call, inCall, mine }: { call: CallState, inCall: boole
     return () => { live = false }
   }, [call.meeting])
   const paused = call.transcript === 'paused'
+  const now = meetings?.find(meeting => meeting.id === call.meeting)
   const past = meetings?.filter(meeting => meeting.id !== call.meeting) ?? []
   return (
     <div className="call-menu">
@@ -97,16 +104,24 @@ function TranscriptMenu({ call, inCall, mine }: { call: CallState, inCall: boole
       {inCall && call.transcript !== 'off' && (
         <button type="button" onClick={paused ? resumeTranscript : pauseTranscript}>{paused ? 'Resume' : 'Pause'} transcript for everyone</button>
       )}
-      {call.meeting && <a href={transcriptUrl(call.meeting)} target="_blank" rel="noopener">This call’s transcript</a>}
+      {now && <TranscriptRow meeting={now} label="This call’s transcript" copied={copied === now.id} share={share} />}
       {past.length > 0 && <h2>Earlier calls</h2>}
       {past.map(meeting => (
-        <a key={meeting.id} href={transcriptUrl(meeting.id)} target="_blank" rel="noopener">
-          {new Date(meeting.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
-          <span>{namesOf(meeting.names)}</span>
-        </a>
+        <TranscriptRow key={meeting.id} meeting={meeting} copied={copied === meeting.id} share={share}
+          label={new Date(meeting.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} names={namesOf(meeting.names)} />
       ))}
-      {error ? <p>{error}</p> : meetings && !meetings.length && !call.meeting && <p>No calls yet.</p>}
-      <p>Calls are written down. Everyone who can open this tlda can read them.</p>
+      {error ? <p>{error}</p> : meetings && !meetings.length && <p>None yet from this browser.</p>}
+      {meetings && meetings.length > 0 && <p>Copy link: Anyone with this link can read this call.</p>}
+      <p>Calls are written down. Only the people in a call can read its transcript, and an agent if one of them sends it there.</p>
+    </div>
+  )
+}
+
+function TranscriptRow({ meeting, label, names, copied, share }: { meeting: Meeting, label: string, names?: string, copied: boolean, share: (meeting: Meeting) => void }) {
+  return (
+    <div className="call-menu-row">
+      <a href={transcriptUrl(meeting.id)} target="_blank" rel="noopener">{label}{names && <span>{names}</span>}</a>
+      <button type="button" onClick={() => share(meeting)}>{copied ? 'Copied' : 'Copy link'}</button>
     </div>
   )
 }
