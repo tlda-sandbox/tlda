@@ -6,6 +6,7 @@
  * comes from the server, for the version on screen, and lives only in this tab.
  */
 import { atom, type Editor, type TLShapeId } from 'tldraw'
+import { keepOthersMarks, marksOf, withMarks } from '../shared/ribbon-marks.mjs'
 import { isAutomatedBrowser } from './cameraLink'
 import { getHumanId, getHumanName, subscribe } from './fleet/fleet-data.mjs'
 import { fetchRibbon, fetchSentences, type RibbonAnswer, type RibbonMark } from './historyStore'
@@ -48,10 +49,7 @@ function getRibbonShape(editor: Editor) {
   return editor.getShape(RIBBON_SHAPE_ID)
 }
 
-function getMarks(editor: Editor): RibbonMark[] {
-  const marks = (getRibbonShape(editor)?.meta as { marks?: RibbonMark[] } | undefined)?.marks
-  return Array.isArray(marks) ? marks : []
-}
+const getMarks = (editor: Editor): RibbonMark[] => marksOf(getRibbonShape(editor)?.meta)
 
 function versionOnScreen(editor: Editor): string | null {
   const hash = (editor.store.get(DOC_VERSION_SENTINEL_ID) as { props?: { commitHash?: string } } | undefined)?.props?.commitHash
@@ -170,9 +168,13 @@ export function setupRibbon(editor: Editor, projectName: string, pages: SvgPage[
     if (changes.added[RIBBON_SHAPE_ID] || changes.added[DOC_VERSION_SENTINEL_ID] ||
         (ribbon && ribbon[0].meta !== ribbon[1].meta) || (sentinel && hash(sentinel[0]) !== hash(sentinel[1]))) refresh()
   }, { scope: 'document' })
+  const stopGuard = editor.sideEffects.registerBeforeChangeHandler('shape', (before, after, source) => {
+    if (after.id !== RIBBON_SHAPE_ID || source !== 'user' || before.meta === after.meta) return after
+    return { ...after, meta: keepOthersMarks(before.meta, after.meta, getHumanId() ?? '') }
+  })
   const stopIdentity = subscribe('identity', null, refresh)
   const stopEraser = setupRibbonEraser(editor)
-  editor.disposables.add(() => { stopStore(); stopIdentity?.(); stopEraser() })
+  editor.disposables.add(() => { stopStore(); stopGuard(); stopIdentity?.(); stopEraser() })
   refresh()
 }
 
@@ -184,7 +186,7 @@ function addMark(editor: Editor, status: LineStatus, spans: RibbonMark['spans'],
     ...(isAutomatedBrowser() && { automated: true }), ...(edit && { edit }),
   }
   // The shape is locked, which editor.updateShape would refuse.
-  editor.store.update(RIBBON_SHAPE_ID, shape => ({ ...shape, meta: { ...shape.meta, marks: [...getMarks(editor), mark] } }))
+  editor.store.update(RIBBON_SHAPE_ID, shape => ({ ...shape, meta: withMarks(shape.meta, by, marks => [...marks, mark]) }))
 }
 
 /** What somebody types into `file` of the paper on this canvas, as the source editor needs it (typedApproval.ts). */
@@ -203,9 +205,9 @@ export function ribbonForTyping(projectName: string, file: string) {
     },
     /** The edit was put back: what approved it goes too. */
     takeOff: (edit: string) => {
-      const canvas = editor(), marks = canvas ? getMarks(canvas) : []
-      const left = marks.filter(mark => mark.edit !== edit || mark.by !== getHumanId())
-      if (canvas && left.length < marks.length) canvas.store.update(RIBBON_SHAPE_ID, shape => ({ ...shape, meta: { ...shape.meta, marks: left } }))
+      const canvas = editor(), person = getHumanId()
+      if (!canvas || !person || !getMarks(canvas).some(mark => mark.edit === edit && mark.by === person)) return
+      canvas.store.update(RIBBON_SHAPE_ID, shape => ({ ...shape, meta: withMarks(shape.meta, person, marks => marks.filter(mark => mark.edit !== edit)) }))
     },
   }
 }

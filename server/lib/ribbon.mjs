@@ -2,8 +2,8 @@
  * The understanding ribbon: who approved which text of a paper, and what of it
  * is still there in the version asked about.
  *
- * The marks are kept on the ribbon's own shape, in its `meta.marks`, oldest
- * first. A mark is what somebody did and nothing else:
+ * The marks are kept on the ribbon's own shape (shared/ribbon-marks.mjs), each
+ * person's apart. A mark is what somebody did and nothing else:
  *   { id, status, approvedAtCommit, at, by, byName }     who, when, on which version
  *   whole: true, files?                                  all of it, or whole files
  *   spans: [[file, from, to], …]                         or these stretches of it
@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
+import { marksOf, withMarks } from '../../shared/ribbon-marks.mjs'
 import { readPaperVersion, runForward, stretches, together } from './approved-text.mjs'
 import { readProject, outputDir } from './project-store.mjs'
 import { printedRows, readPlaces, rowStates } from './ribbon-rows.mjs'
@@ -33,7 +34,6 @@ const refuse = (status, message) => Object.assign(new Error(message), { status }
 
 const paperTargets = project => (project?.targets?.length ? project.targets : [defaultTexTarget(project)])
   .filter(target => target?.texBase && /\.tex$/i.test(target.mainFile ?? ''))
-const marksOf = shape => Array.isArray(shape?.meta?.marks) ? shape.meta.marks : []
 
 async function versionOf(name, project, ref) {
   if (!/^[0-9a-f]{7,40}$/i.test(String(ref ?? ''))) throw refuse(400, `A version is named by its Git commit hash; got ${JSON.stringify(ref ?? null)}`)
@@ -79,7 +79,7 @@ export async function ribbonAt(name, { ref, person = null, marks, automated = fa
   const project = await readProject(name)
   if (!project) throw refuse(404, 'Project not found')
   const { paper } = await versionOf(name, project, ref ?? await versionOnScreen(name))
-  const own = (marks ?? marksOf(await getRecord(`doc-${name}`, RIBBON_ID)))
+  const own = (marks ?? marksOf((await getRecord(`doc-${name}`, RIBBON_ID))?.meta))
     .filter(mark => mark?.approvedAtCommit && STATUSES.has(mark.status) && (!person || mark.by === person) && (automated || !mark.automated))
   const known = new Map(), missing = []
   for (const commit of new Set(own.map(mark => mark.approvedAtCommit))) {
@@ -194,8 +194,9 @@ export async function markFromAgent(name, body, fleetStore) {
       id: RIBBON_ID, typeName: 'shape', type: 'understanding-line', parentId: 'page:page', index: 'a1',
       x: -6, y: 0, rotation: 0, isLocked: true, opacity: 1, props: { w: 6, h: 100, segments: '[]' }, meta: {},
     }
-    all = [...marksOf(shape), mark]
-    return { ...shape, meta: { ...shape.meta, marks: all } }
+    const meta = withMarks(shape.meta, by, marks => [...marks, mark])
+    all = marksOf(meta)
+    return { ...shape, meta }
   })
   await keepVersions(name, project, all)
   return { mark, sentences, files: [...new Set(version.sentences.filter(({ index }) => answer.state[index]).map(sentence => sentence.file))] }
