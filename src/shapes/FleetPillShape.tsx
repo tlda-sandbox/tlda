@@ -41,7 +41,7 @@ import { getHudEditor } from '../wm/editor-host-bridge'
 import { FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
 import { completeFleetAgentChatDrop } from '../fleet/fleet-onboarding'
 import { isPhoneViewport } from '../phoneViewport'
-import { pagePointToClient } from '../wm/viewport-coordinates'
+import { clientPointToPage, pagePointToClient } from '../wm/viewport-coordinates'
 import { finishWMDrop } from '../wm/drop-targets'
 import { openProjectName as sharedOpenProjectName } from '../openProjectName'
 import {
@@ -53,7 +53,7 @@ import { chatFileOpenError, openChatDocument, openChatRecordReference, resolveLi
 import { createDocCard, docPlaceCard } from './InlineDocShape'
 import { htmlIframeElements, whenHtmlIframeLoaded } from '../htmlIframeRegistry'
 import { placeElement } from '../slideFramePlace'
-import type { AnnotationViewerSlideFrame } from '../wm/annotation-viewer-surface'
+import { dispatchManagedAnnotationViewerRequest, type AnnotationViewerSlideFrame } from '../wm/annotation-viewer-surface'
 import { appendToken } from '../authToken'
 import { createMiniChat } from './MiniChatShape'
 import { type UiIntentTransaction } from '../uiIntentTelemetry'
@@ -318,6 +318,98 @@ async function createMarkdownDocviewShapeFromPill(
   }
 }
 
+type MaterializedMarkdown = Awaited<ReturnType<typeof createTemporaryMarkdownColumn>>
+type MarkdownPlace = AnnotationViewerSlideFrame['place'] | null | undefined
+
+/** How far down a document its cited heading or line is, once the page has loaded. */
+async function markdownPlaceTop(editor: Editor, materialized: MaterializedMarkdown, place: MarkdownPlace): Promise<{ top?: number; focusError?: string }> {
+  if (!place || (place.kind !== 'line' && !place.slideId)) return {}
+  const shapeId = String(materialized.shapeId)
+  // Match the iframe URL, including its shape identity. The registry answers
+  // completed loads, including an already-finished load; an iframe element
+  // alone can still contain the previous document during navigation.
+  const frameUrl = new URL(appendToken(`${materialized.url}${materialized.url.includes('?') ? '&' : '?'}_tldaShape=${shapeId}`), window.location.href).href
+  const waiting = whenHtmlIframeLoaded(shapeId, frameUrl)
+  const deadline = Date.now() + 10000
+  const timeout = window.setTimeout(waiting.dispose, 10000)
+  try {
+    const loaded = await waiting.loaded
+    let iframe = loaded ? htmlIframeElements.get(shapeId) : null
+    // A page shown before and put away has loaded, but its frame is gone until
+    // the page is drawn again, and then loads anew.
+    while (loaded && (!iframe || iframe.isConnected === false || iframe.contentDocument?.readyState !== 'complete') && Date.now() < deadline) {
+      await new Promise(resolve => window.setTimeout(resolve, 50))
+      iframe = htmlIframeElements.get(shapeId)
+    }
+    const doc = iframe?.contentDocument
+    const element = doc && placeElement(doc, place)
+    const page = editor.getShape(materialized.shapeId) as { props?: { w?: number } } | undefined
+    if (element && iframe && page) {
+      // The load signal can precede the containing page's layout. Flush that
+      // layout before reading the child document, whose geometry is otherwise zero.
+      iframe.getBoundingClientRect()
+      const scale = (page.props?.w || 800) / Math.max(1, iframe.contentWindow?.innerWidth || 800)
+      return { top: Math.max(0, (element.getBoundingClientRect().top + (iframe.contentWindow?.scrollY || 0)) * scale - 24) }
+    }
+    const target = place.kind === 'line' ? `line ${place.line}` : `#${place.slideId}`
+    const path = new URL(materialized.url, window.location.href).pathname
+    return { focusError: doc
+      ? `${path} is open, but it has no ${target} in this version.`
+      : `The reader stopped waiting for ${path} to load before it could locate ${target}.` }
+  } finally {
+    window.clearTimeout(timeout)
+    waiting.dispose()
+  }
+}
+
+function showDocviewFrom(editor: Editor, panelId: string, top: number) {
+  editor.updateShape({ id: panelId as TLShapeId, type: 'fleet-docview', props: { useFullBounds: false, yTop: top, yBottom: 0 } } as unknown as Parameters<Editor['updateShape']>[0])
+}
+
+/**
+ * A click on a link to a Markdown document shows it in the document panel
+ * already open, or else in the pinned viewer a file chip opens. It never makes
+ * a panel; dragging the link out of chat does.
+ */
+export async function showMarkdownDocument(
+  editor: Editor,
+  clientPoint: { x: number; y: number },
+  title: string,
+  meta: Record<string, unknown>,
+  url: string,
+  place: MarkdownPlace,
+  identityMode: 'source' | 'rendered-url' = 'source',
+) {
+  const materialized = await createTemporaryMarkdownColumn(editor, clientPointToPage(editor, clientPoint), title, '', meta, url, identityMode)
+  const panel = editor.getCurrentPageShapes().find(shape => String(shape.type) === 'fleet-docview' && isMyFleetShape(shape)
+    && !(shape.props as { recordingId?: string }).recordingId)
+  if (panel) {
+    editor.updateShape({ id: panel.id, type: panel.type, props: {
+      label: '', page: 0, yTop: 0, yBottom: 0, title, targetShapeId: String(materialized.shapeId), useFullBounds: true,
+    } } as unknown as Parameters<Editor['updateShape']>[0])
+    const { top, focusError } = await markdownPlaceTop(editor, materialized, place)
+    if (top != null && editor.getShape(panel.id)) showDocviewFrom(editor, panel.id, top)
+    return { shapeId: panel.id, focusError }
+  }
+  const { x, y } = clientPoint
+  const show = (at: { bounds: typeof materialized.bounds; useFullBounds: boolean }) => dispatchManagedAnnotationViewerRequest({
+    ...at, surfaceKey: materialized.surface.surfaceId, shapeIds: [materialized.shapeId], label: materialized.surface.payload.title,
+    chipRect: { left: x, right: x, top: y, bottom: y, width: 0, height: 0 }, pinned: true, centerOnAnchor: true,
+    viewport: { w: window.innerWidth, h: window.innerHeight }, owner: materialized.surface.owner, source: materialized.surface.surfaceId,
+  })
+  show({ bounds: materialized.bounds, useFullBounds: true })
+  const { top, focusError } = await markdownPlaceTop(editor, materialized, place)
+  if (top != null) {
+    // A page starts at a stand-in height and grows once it is measured. Shown
+    // from below that height it would not be drawn, and so never measured.
+    const measured = Date.now() + 5000
+    while ((editor.getShapePageBounds(materialized.shapeId)?.h ?? Infinity) <= top && Date.now() < measured) await new Promise(resolve => window.setTimeout(resolve, 50))
+    const page = editor.getShapePageBounds(materialized.shapeId)
+    if (page && page.h > top) show({ bounds: { x: page.x, y: page.y + top, w: page.w, h: 1 }, useFullBounds: false })
+  }
+  return { shapeId: materialized.shapeId, focusError }
+}
+
 export async function createMarkdownDocviewFromContent(
   editor: Editor,
   pagePoint: { x: number; y: number },
@@ -347,41 +439,8 @@ export async function createMarkdownDocviewFromContent(
     useFullBounds: true,
   })
   if (!panelId) return null
-  let focusError: string | undefined
-  if (place && (place.kind === 'line' || place.slideId)) {
-    // The panel appears immediately. Its existing document-load signal lets a
-    // link focus its heading or line once the actual rendered page is ready.
-    const shapeId = String(materialized.shapeId)
-    // Match the iframe URL, including its shape identity. The registry answers
-    // completed loads, including an already-finished load; an iframe element
-    // alone can still contain the previous document during navigation.
-    const frameUrl = new URL(appendToken(`${materialized.url}${materialized.url.includes('?') ? '&' : '?'}_tldaShape=${shapeId}`), window.location.href).href
-    const waiting = whenHtmlIframeLoaded(shapeId, frameUrl)
-    const timeout = window.setTimeout(waiting.dispose, 10000)
-    try {
-      const iframe = await waiting.loaded ? htmlIframeElements.get(shapeId) : null
-      const doc = iframe?.contentDocument
-      const element = doc && placeElement(doc, place)
-      const page = editor.getShape(materialized.shapeId) as { props?: { w?: number } } | undefined
-      if (element && iframe && page && editor.getShape(panelId as TLShapeId)) {
-        // The load signal can precede the containing page's layout. Flush that
-        // layout before reading the child document, whose geometry is otherwise zero.
-        iframe.getBoundingClientRect()
-        const scale = (page.props?.w || 800) / Math.max(1, iframe.contentWindow?.innerWidth || 800)
-        const top = (element.getBoundingClientRect().top + (iframe.contentWindow?.scrollY || 0)) * scale
-        editor.updateShape({ id: panelId as TLShapeId, type: 'fleet-docview', props: { useFullBounds: false, yTop: Math.max(0, top - 24), yBottom: 0 } } as unknown as Parameters<Editor['updateShape']>[0])
-      } else {
-        const target = place.kind === 'line' ? `line ${place.line}` : `#${place.slideId}`
-        const path = new URL(materialized.url, window.location.href).pathname
-        focusError = doc
-          ? `The panel opened ${path}, but couldn’t find ${target} in this version.`
-          : `The reader stopped waiting for ${path} to load before it could locate ${target}.`
-      }
-    } finally {
-      window.clearTimeout(timeout)
-      waiting.dispose()
-    }
-  }
+  const { top, focusError } = await markdownPlaceTop(editor, materialized, place)
+  if (top != null && editor.getShape(panelId as TLShapeId)) showDocviewFrom(editor, panelId, top)
   return { shapeId: panelId as TLShapeId, focusError }
 }
 

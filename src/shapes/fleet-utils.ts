@@ -689,8 +689,14 @@ export async function createFleetShape(
   x: number,
   y: number,
   props: Record<string, any>,
+  meta?: OwnedFleetPanelCreateInput['meta'],
 ): Promise<string | null> {
-  return createOwnedFleetPanelShape(editor, { type, x, y, props })
+  return createOwnedFleetPanelShape(editor, { type, x, y, props, meta })
+}
+
+/** Opens a chat at the message a search found, as a dragged-out message does. */
+export function searchResultHomeMessage(result: { source?: string; type?: string; id?: unknown }) {
+  return result.source !== 'session' && /^\d+$/.test(String(result.id ?? '')) ? { homeMessage: String(result.id) } : undefined
 }
 
 /**

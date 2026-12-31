@@ -203,139 +203,49 @@ async function readSignalRest(projectName, key) {
   }
 }
 
-const UNDERSTANDING_RIBBON_ID = 'shape:understanding-ribbon';
-const UNDERSTANDING_COALESCE_GAP_PX = 1.5;
 
-function shortText(value, max = 160) {
-  if (value == null) return undefined;
-  const text = String(value).replace(/\s+/g, ' ').trim();
-  if (!text) return undefined;
-  return text.length > max ? `${text.slice(0, max - 3)}...` : text;
+/** Ask or tell the server about a paper's ribbon; its own words when it refuses. */
+async function ribbonRequest(project, path, body) {
+  const response = await fetch(`${TLDA_SERVER}/api/projects/${encodeURIComponent(project)}/history/${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...TLDA_AUTH_HEADERS }, body: JSON.stringify(body),
+  });
+  const answer = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(answer?.error || `the server answered HTTP ${response.status}`);
+  return answer;
 }
 
-function understandingIdentityKey(seg) {
-  return [
-    seg.status,
-    seg.approvedAtCommit ?? '',
-    seg.stale ? 1 : 0,
-    seg.staleAt ?? '',
-    seg.checkedById ?? '',
-    seg.checkedByName ?? '',
-    seg.checkedAt ?? '',
-    seg.reason ?? '',
-    seg.method ?? '',
-    seg.taskId ?? '',
-    seg.eventId ?? '',
-  ].join('\u0000');
+/** A version named by its commit, or by a Git tag of the paper's checkout. */
+async function ribbonVersion(project, version) {
+  if (version == null || /^[0-9a-f]{7,40}$/i.test(version)) return version ?? undefined;
+  const { tags = [] } = await serverFetch(`/api/projects/${encodeURIComponent(project)}/history/checkout-tags`);
+  const hash = tags.find(tag => tag.name === version)?.hash;
+  if (!hash) throw new Error(`${project} has no version called ${version}. Name it by its commit, or by a Git tag of its checkout whose text the paper has had.`);
+  return hash;
 }
 
-function normalizeUnderstandingSegments(segments) {
-  const colored = segments
-    .filter(s => s.status !== 'unchecked' && s.y2 - s.y1 > 0)
-    .sort((a, b) => a.y1 - b.y1 || a.y2 - b.y2 ||
-      (understandingIdentityKey(a) < understandingIdentityKey(b) ? -1 :
-        understandingIdentityKey(a) > understandingIdentityKey(b) ? 1 : 0));
+const RIBBON_TEXT_BYTES = 20_000;
 
-  const out = [];
-  for (const seg of colored) {
-    const last = out[out.length - 1];
-    if (last && understandingIdentityKey(last) === understandingIdentityKey(seg) &&
-        seg.y1 <= last.y2 + UNDERSTANDING_COALESCE_GAP_PX) {
-      if (seg.y2 > last.y2) {
-        last.y2 = seg.y2;
-        last.endLine = seg.endLine;
-        last.endFile = seg.endFile;
-      }
-    } else {
-      out.push({ ...seg });
-    }
+/** What the ribbon says, for an agent: what is approved, by whom, and the words of what isn't. */
+function formatRibbon(answer, { passage }) {
+  const lines = [`Version ${answer.version.slice(0, 7)}`];
+  for (const { version, error } of answer.missing) lines.push(`A mark is on ${version.slice(0, 7)}, which could not be read, so it counts for nothing here: ${error}`);
+  const who = ({ by }) => by.map(({ by: id, byName, version, said, via }) => `${byName || id} on ${version.slice(0, 7)}${said ? ` (chat#${said}${via ? `, passed on by ${via}` : ''})` : ''}`).join('; ');
+  const at = run => `${run.file}:${run.startLine}${run.endLine === run.startLine ? '' : `-${run.endLine}`}`;
+  const own = answer.stretches, approved = own.filter(run => run.status === 'approved');
+  if (passage) lines.push(!own.length ? 'There is no text of the paper there.'
+    : approved.length === own.length ? 'All of it is approved: leave it as it is, or ask before changing it.'
+      : approved.length ? 'Part of it is approved.' : 'None of it is approved.');
+  else lines.push(`${approved.length} approved stretch(es), ${own.length - approved.length} not approved, in ${answer.files.join(', ')}`);
+  let size = lines.join('\n').length, left = 0;
+  for (const run of own) {
+    const text = run.status === 'approved' && !passage ? '' : `\n    ${run.text.replace(/\s*\n\s*/g, ' ')}`;
+    const line = `  ${at(run)}: ${run.status ?? 'not approved'}${run.only ? ` in ${run.only} only` : ''}${run.by.length ? `, ${who(run)}` : ''}${text}`;
+    if (size + line.length > RIBBON_TEXT_BYTES) { left++; continue; }
+    size += line.length;
+    lines.push(line);
   }
-  return out;
-}
-
-function mergeUnderstandingSegment(existing, newSeg) {
-  const result = [];
-  for (const seg of existing) {
-    if (seg.y2 <= newSeg.y1 || seg.y1 >= newSeg.y2) {
-      result.push(seg);
-      continue;
-    }
-    if (seg.y1 < newSeg.y1) {
-      result.push({ ...seg, y2: newSeg.y1, endLine: newSeg.startLine, endFile: newSeg.startFile });
-    }
-    if (seg.y2 > newSeg.y2) {
-      result.push({ ...seg, y1: newSeg.y2, startLine: newSeg.endLine, startFile: newSeg.endFile });
-    }
-  }
-  if (newSeg.status !== 'unchecked') result.push(newSeg);
-  result.sort((a, b) => a.y1 - b.y1);
-  return normalizeUnderstandingSegments(result);
-}
-
-function understandingProvenanceFromArgs(args) {
-  const checkedById = shortText(args.userId || process.env.FLEET_ID, 120);
-  const checkedByName = shortText(args.displayName || process.env.FLEET_NAME, 120);
-  return {
-    ...(checkedById ? { checkedById } : {}),
-    ...(checkedByName ? { checkedByName } : {}),
-    checkedAt: Date.now(),
-    ...(shortText(args.reason) ? { reason: shortText(args.reason) } : {}),
-    ...(shortText(args.method, 80) ? { method: shortText(args.method, 80) } : {}),
-    ...(shortText(args.taskId, 120) ? { taskId: shortText(args.taskId, 120) } : {}),
-    ...(shortText(args.eventId, 120) ? { eventId: shortText(args.eventId, 120) } : {}),
-  };
-}
-
-function formatUnderstandingRange(seg) {
-  const lo = Math.min(seg.startLine, seg.endLine);
-  const hi = Math.max(seg.startLine, seg.endLine);
-  const file = seg.startFile || seg.endFile || '';
-  return `${file ? `${file}:` : ''}${lo}-${hi}`;
-}
-
-function formatUnderstandingProvenance(seg) {
-  const bits = [];
-  const checker = seg.checkedByName || seg.checkedById;
-  if (checker) bits.push(`checked by ${checker}`);
-  if (typeof seg.checkedAt === 'number') bits.push(formatDisplayTimestamp(seg.checkedAt));
-  if (seg.method) bits.push(`method: ${seg.method}`);
-  if (seg.taskId) bits.push(`task: ${seg.taskId}`);
-  if (seg.eventId) bits.push(`event: ${seg.eventId}`);
-  if (seg.reason) bits.push(`reason: ${shortText(seg.reason, 100)}`);
-  return bits.join('; ');
-}
-
-function formatUnderstandingSummary(segments) {
-  const sorted = [...segments].sort((a, b) =>
-    Math.min(a.startLine, a.endLine) - Math.min(b.startLine, b.endLine));
-  const groups = new Map();
-  for (const seg of sorted) {
-    const checker = seg.checkedByName || seg.checkedById || 'unknown checker';
-    const stale = seg.stale ? 'stale' : 'fresh';
-    const reason = seg.reason ? shortText(seg.reason, 80) : '';
-    const key = `${seg.status}\u0000${stale}\u0000${checker}\u0000${reason}`;
-    const cur = groups.get(key) || { status: seg.status, stale, checker, reason, count: 0 };
-    cur.count += 1;
-    groups.set(key, cur);
-  }
-
-  let summary = `${sorted.length} segment(s)\n`;
-  summary += 'Grouped:\n';
-  for (const g of [...groups.values()].sort((a, b) =>
-    a.status.localeCompare(b.status) || a.stale.localeCompare(b.stale) || a.checker.localeCompare(b.checker))) {
-    summary += `  ${g.status}/${g.stale} by ${g.checker}: ${g.count}`;
-    if (g.reason) summary += ` - ${g.reason}`;
-    summary += '\n';
-  }
-  summary += 'Segments:\n';
-  for (const seg of sorted) {
-    const stale = seg.stale ? 'stale' : 'fresh';
-    const prov = formatUnderstandingProvenance(seg);
-    summary += `  ${formatUnderstandingRange(seg)}: ${seg.status} (${stale})`;
-    if (prov) summary += ` - ${prov}`;
-    summary += '\n';
-  }
-  return summary;
+  if (left) lines.push(`${left} more stretch(es) did not fit. Ask for one file, or a range of its lines.`);
+  return lines.join('\n');
 }
 
 /**
@@ -2039,33 +1949,38 @@ const listTools = () => ({
     {
       name: 'set_understanding',
       mutates: 'yes',
-      description: 'Set understanding map status for a range of source lines. Used to pre-populate understanding from provenance (e.g. mark author lines as "understood") or to record reading progress.',
+      description: 'Mark text of a TeX paper as approved, or take that back, on the version it was approved in. Works with no browser open. Leave out the lines for a whole file, and the file for the whole version: "the submission is approved" is one call naming that version. Only a person approves, so `approved` needs `said`, the message in which they said so, and counts as theirs. Later versions are worked out from it: a sentence stays approved wherever it moves for as long as it reads and prints the same.',
       inputSchema: {
         type: 'object',
         properties: {
           project: { type: 'string', description: 'Project name' },
-          startLine: { type: 'number', description: 'First source line' },
+          status: { type: 'string', enum: ['approved', 'understood', 'unchecked'], description: 'approved: a person approved it (needs said). understood: your own mark, which is not shown in anybody\'s ribbon. unchecked: takes back what was approved, a person\'s with said, otherwise your own.' },
+          said: { type: 'number', description: 'Id of the chat message in which the person said so' },
+          version: { type: 'string', description: 'The version it was approved in: a commit of the paper\'s history, or a Git tag of its checkout. Omit for the version on screen.' },
+          file: { type: 'string', description: 'Source file, as its path in the project. Omit for the whole version.' },
+          startLine: { type: 'number', description: 'First source line, as that version numbers them. Omit for the whole file.' },
           endLine: { type: 'number', description: 'Last source line' },
-          status: { type: 'string', enum: ['approved', 'understood', 'unchecked'], description: 'Understanding status' },
-          userId: { type: 'string', description: 'User ID (defaults to FLEET_ID env)' },
-          displayName: { type: 'string', description: 'Display name (defaults to FLEET_NAME env)' },
-          reason: { type: 'string', description: 'Short reason for this check, stored on the segment' },
-          method: { type: 'string', description: 'Short check method/source, e.g. review, proof-pass, self-check' },
-          taskId: { type: 'string', description: 'Optional fleet task ID that prompted this check' },
-          eventId: { type: 'string', description: 'Optional fleet event/message ID linked to this check' },
-          file: { type: 'string', description: 'Source file path or name for the range. Omit for main file.' },
+          reason: { type: 'string', description: 'Short reason, kept with the mark' },
+          method: { type: 'string', description: 'Short method, e.g. review, proof-pass' },
+          taskId: { type: 'string', description: 'Fleet task that prompted this' },
         },
-        required: ['project', 'startLine', 'endLine', 'status'],
+        required: ['project', 'status'],
       },
     },
     {
       name: 'get_understanding',
       mutates: 'no',
-      description: 'Get the understanding map for a document — all users\' line-level statuses.',
+      description: 'What of a TeX paper is approved and what isn\'t, with files, lines and words, worked out afresh for the version asked about. Ask with a file and lines before editing a passage: approved text should be left alone. Works with no browser open.',
       inputSchema: {
         type: 'object',
         properties: {
           project: { type: 'string', description: 'Project name' },
+          document: { type: 'string', description: 'Only as this document of the paper prints it, by its root file. Omit for all of them: text approved in some and not in others says in which.' },
+          file: { type: 'string', description: 'Only this source file' },
+          startLine: { type: 'number', description: 'Only from this line' },
+          endLine: { type: 'number', description: 'Only to this line' },
+          version: { type: 'string', description: 'The version to ask about: a commit or a Git tag. Omit for the version on screen.' },
+          person: { type: 'string', description: 'Only what this person or agent marked, by fleet id. Omit for everybody.' },
         },
         required: ['project'],
       },
@@ -3089,104 +3004,23 @@ const handleToolWithOutput = withToolOutput(async (request) => {
   }
 
   if (name === 'set_understanding') {
-    const { project: doc, startLine, endLine, status, file } = args;
-    if (!doc || startLine == null || endLine == null || !status) {
-      return { content: [{ type: 'text', text: 'Missing required parameters: project, startLine, endLine, status' }], isError: true };
-    }
+    const { project: doc, status, version, file, startLine, endLine, said, reason, method, taskId } = args;
     try {
-      // Look up canvas positions for start and end lines
-      const startResolved = await resolveProjectLine(doc, startLine, file);
-      const endResolved = await resolveProjectLine(doc, endLine, file);
-      const startPos = startResolved.pos;
-      const endPos = endResolved.pos;
-      if (!startPos) return { content: [{ type: 'text', text: lookupMissError(doc, startLine, startResolved) }], isError: true };
-      if (!endPos) return { content: [{ type: 'text', text: lookupMissError(doc, endLine, endResolved) }], isError: true };
-
-      const startCanvas = pdfToCanvas(startPos.page, startPos.x, startPos.y);
-      const endCanvas = pdfToCanvas(endPos.page, endPos.x, endPos.y);
-
-      // Find or create the ribbon shape
-      let ribbon;
-      try {
-        const shapes = await fetchShapes(doc, 'understanding-line');
-        ribbon = shapes.find(s => s.id === UNDERSTANDING_RIBBON_ID);
-      } catch (e) { process.stderr.write(`[mcp] ribbon shape fetch failed: ${e.message}\n`); }
-
-      if (!ribbon) {
-        // Create the ribbon shape — the viewer will resize it on load
-        const shapeIndex = await getNextShapeIndex(doc);
-        ribbon = {
-          id: UNDERSTANDING_RIBBON_ID,
-          type: 'understanding-line',
-          typeName: 'shape',
-          x: 0,
-          y: Math.min(startCanvas.y, endCanvas.y),
-          rotation: 0,
-          isLocked: true,
-          opacity: 1,
-          index: shapeIndex,
-          props: { w: 6, h: Math.abs(endCanvas.y - startCanvas.y) + 100, segments: '[]' },
-          meta: { createdAt: Date.now() },
-          parentId: 'page:page',
-        };
-        await createShapeRest(doc, ribbon);
-      }
-
-      const ribbonY = ribbon.y;
-      const segments = JSON.parse(ribbon.props?.segments || '[]');
-      const y1 = Math.min(startCanvas.y, endCanvas.y) - ribbonY;
-      const y2 = Math.max(startCanvas.y, endCanvas.y) - ribbonY;
-
-      // Anchor the stamp to the build currently in the room (doc-version sentinel),
-      // so the server can later diff it forward and decide if the source moved.
-      let approvedAtCommit;
-      try {
-        const dvShapes = await fetchShapes(doc, 'doc-version');
-        const sentinel = dvShapes.find(s => s.id === 'shape:doc-version--sentinel');
-        const h = sentinel?.props?.commitHash;
-        if (h && h !== 'unknown') approvedAtCommit = String(h);
-      } catch (e) { process.stderr.write(`[mcp] doc-version fetch failed: ${e.message}\n`); }
-
-      const fileKey = file || '';
-      const newSeg = {
-        startLine,
-        endLine,
-        startFile: fileKey,
-        endFile: fileKey,
-        status,
-        y1,
-        y2,
-        ...(approvedAtCommit ? { approvedAtCommit } : {}),
-        ...(status !== 'unchecked' ? understandingProvenanceFromArgs(args) : {}),
-      };
-      const merged = mergeUnderstandingSegment(segments, newSeg);
-
-      await updateShapeRest(doc, UNDERSTANDING_RIBBON_ID, { props: { ...ribbon.props, segments: JSON.stringify(merged) } });
-
-      const lineCount = Math.abs(endLine - startLine) + 1;
-      const checker = newSeg.checkedByName || newSeg.checkedById;
-      const reason = newSeg.reason ? `; reason: ${newSeg.reason}` : '';
-      const by = checker ? ` by ${checker}` : '';
-      return { content: [{ type: 'text', text: `Understanding: ${lineCount} line(s) ${fileKey ? `${fileKey}:` : ''}${startLine}-${endLine} -> "${status}"${by}${reason}` }] };
+      const { mark, sentences, files } = await ribbonRequest(doc, 'ribbon/mark', {
+        status, version: await ribbonVersion(doc, version), file, startLine, endLine, said, reason, method, taskId,
+        actor: { id: activeAgentId() || process.env.FLEET_ID, name: process.env.FLEET_NAME },
+      });
+      return { content: [{ type: 'text', text: `${status}: ${sentences} sentence(s) of ${files.join(', ')} at ${mark.approvedAtCommit.slice(0, 7)}, for ${mark.byName || mark.by}${mark.said ? `, who said so in chat#${mark.said}` : ''}` }] };
     } catch (e) {
       return { content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true };
     }
   }
 
   if (name === 'get_understanding') {
-    const { project: doc } = args;
-    if (!doc) return { content: [{ type: 'text', text: 'Missing required parameter: project' }], isError: true };
+    const { project: doc, version, document, file, startLine, endLine, person } = args;
     try {
-      const shapes = await fetchShapes(doc, 'understanding-line');
-      const ribbon = shapes.find(s => s.id === UNDERSTANDING_RIBBON_ID);
-      if (!ribbon) {
-        return { content: [{ type: 'text', text: 'No understanding map data.' }] };
-      }
-      const segments = JSON.parse(ribbon.props?.segments || '[]');
-      if (segments.length === 0) {
-        return { content: [{ type: 'text', text: 'No understanding map data.' }] };
-      }
-      return { content: [{ type: 'text', text: formatUnderstandingSummary(segments) }] };
+      const answer = await ribbonRequest(doc, 'ribbon', { version: await ribbonVersion(doc, version), document, file, startLine, endLine, person });
+      return { content: [{ type: 'text', text: formatRibbon(answer, { passage: startLine != null }) }] };
     } catch (e) {
       return { content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true };
     }

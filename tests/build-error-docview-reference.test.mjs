@@ -46,7 +46,7 @@ test('reference updates reach only docviews subscribed to ref and preserve their
     { id: 'shape:ref', type: 'fleet-docview', isLocked: false },
     {
       id: 'shape:ref', type: 'fleet-docview',
-      props: { sources: '["ref"]', w: 300, label: '', page: 2, yTop: 242, yBottom: 322, title: 'chapter.tex:20' },
+      props: { sources: '["ref"]', w: 300, targetShapeId: '', useFullBounds: false, label: '', page: 2, yTop: 242, yBottom: 322, title: 'chapter.tex:20' },
     },
   ])
 })

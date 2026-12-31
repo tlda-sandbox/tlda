@@ -46,7 +46,7 @@ async function readProjectSource(project: string, file: string) {
 import { yankHighlightSource } from './highlightYank'
 import { log } from './logger'
 import { processHighlightFeedback } from './highlightFeedback'
-import { processRibbonHighlight, isInRibbonZone, clearLineYIndexCache, remapRibbonSegments, initRibbon, setupRibbonEraser } from './ribbonInteraction'
+import { processRibbonHighlight, isInRibbonZone, initRibbon, refreshRibbon, ribbonPageChanges, ribbonPagesReload, setupRibbon } from './ribbonInteraction'
 import { showTranscriptionToast } from './transcriptionToast'
 import { captureSnapshot } from './snapshotStore'
 import { diffWords, extractFlatWords } from './wordDiff'
@@ -109,8 +109,8 @@ type AnnotationMeta = {
  *  as solo annotations (`math-note` and `inline-doc`). Margin clusters
  *  (`draw`, `arrow`, `geo`, `text`, `line` in the margin) move vertically as
  *  a group; on-text pen marks stay stationary; highlights track their exact
- *  source text span via `remapHighlights`; understanding-lines use
- *  `remapRibbonSegments`. */
+ *  source text span via `remapHighlights`; the ribbon is drawn afresh from
+ *  its marks (`refreshRibbon`). */
 // What a reader draws or writes, as opposed to the panels and pages the app places.
 const READER_MARK_TYPES = new Set(['draw', 'highlight', 'arrow', 'geo', 'text', 'line', 'math-note'])
 const VERTICAL_ANCHORED_TYPES = new Set(['math-note', 'inline-doc'])
@@ -976,6 +976,7 @@ export async function reloadPages(
 
   console.log(`[Reload] Fetching ${indices.length} page(s): ${indices.map(i => i + 1).join(', ')}`)
 
+  const pagesAreIn = ribbonPagesReload()
   const timestamp = Date.now()
 
   // Fetch SVGs in parallel with cache-bust
@@ -1003,6 +1004,7 @@ export async function reloadPages(
   // Superseded by a newer reload — discard these results
   if (!isCurrent()) {
     console.log('[Reload] Superseded by newer reload, discarding')
+    pagesAreIn()
     return { failedPages: [] }
   }
 
@@ -1042,7 +1044,7 @@ export async function reloadPages(
     const parser = new DOMParser()
     const svgDoc = parser.parseFromString(svgText, 'image/svg+xml')
     const textData = await extractTextFromSvgAsync(svgDoc)
-    if (!isCurrent()) return { failedPages: [] }
+    if (!isCurrent()) { pagesAreIn(); return { failedPages: [] } }
     const svgEl = svgDoc.querySelector('svg')
     if (svgEl) {
       const vb = svgEl.getAttribute('viewBox')
@@ -1097,21 +1099,20 @@ export async function reloadPages(
     }
 
     // Update reactive SVG text store — triggers component re-render
+    ribbonPageChanges(index, oldSvg, svgText)
     setSvgText(page.shapeId, svgText)
     if (buildHash) setPageRenderHash(page.shapeId, buildHash)
     console.log(`[Reload] Updated svg-page for page ${index + 1}`)
   }
+  pagesAreIn()
 
   // After a full reload, remap annotations and ribbon shapes
   let remapResult: { failed: number; total: number } | undefined
   if (!pageNumbers) {
     remapResult = await remapAnnotations(editor, document)
     await remapHighlights(editor, document)
-    // Phase 2: clear stale synctex cache and reposition understanding-line shapes.
-    // (diff/png formats already returned early above, so no format check needed)
-    clearLineYIndexCache(document.name)
-    await remapRibbonSegments(editor, document.name, document.pages)
     await initRibbon(editor, document.name, document.pages)
+    await refreshRibbon(editor, document.name, document.pages)
   }
 
   console.log(`[Reload] Done — ${indices.length} page(s) updated`)
@@ -1228,7 +1229,7 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
       document.format !== 'slides' && document.format !== 'markdown'
   if (ribbonEnabled) {
     void initRibbon(editor, document.name, document.pages)
-    setupRibbonEraser(editor, document.name, document.pages)
+    setupRibbon(editor, document.name, document.pages)
   }
 
   // Make sure the shapes are below any of the other shapes
@@ -1347,7 +1348,7 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
           // Ribbon zone: highlight drawn in left margin → update understanding lines
           if (isInRibbonZone(editor, shape.id as any)) {
             cancelHighlightVoice(shape.id)
-            processRibbonHighlight(editor, shape.id as any, document.name, document.pages)
+            void processRibbonHighlight(editor, shape.id as any)
             return
           }
           const snapped = snapHighlighterToText(editor, shape.id, document.name, document.targets)

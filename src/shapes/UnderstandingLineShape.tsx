@@ -8,6 +8,8 @@ import {
   useValue,
 } from 'tldraw'
 import { useProvenanceMode } from '../useProvenanceMode'
+import type { RibbonMark } from '../historyStore'
+import { ribbonBands } from '../ribbonInteraction'
 import { timeShort } from '../../shared/time-short.mjs'
 
 export type LineStatus = 'approved' | 'understood' | 'presentation' | 'uncertain' | 'rejected' | 'unchecked'
@@ -41,38 +43,6 @@ export const HIGHLIGHT_TO_STATUS: Record<string, LineStatus | undefined> = {
   'light-red': 'rejected',
   'red': 'rejected',
   'black': 'rejected',
-}
-
-export type RibbonSegment = {
-  startLine: number
-  endLine: number
-  // Source file each endpoint anchors to ('' = main/bare-keyed file). Required to
-  // disambiguate the same line number across \input files when remapping.
-  startFile?: string
-  endFile?: string
-  status: LineStatus
-  y1: number
-  y2: number
-  // Shadow-repo commit this span was vetted against. The span's line numbers are
-  // relative to this commit, so on rebuild the server diffs it forward to decide
-  // whether the underlying source moved (→ stale). Absent on pre-anchor segments.
-  approvedAtCommit?: string
-  // Set by the staleness check after a rebuild: the source under this span changed
-  // since approvedAtCommit, so the vetting no longer covers what's there now.
-  stale?: boolean
-  // When the span first flipped stale (the build-ready time of the build that
-  // introduced the change). Lets the inbox sort revalidation tasks by when they
-  // went stale. Cleared when the span is re-approved / heals back to fresh.
-  staleAt?: number
-  // Optional provenance for MCP/server-side checks. Kept on each segment so a
-  // trimmed survivor still says who checked it and why.
-  checkedById?: string
-  checkedByName?: string
-  checkedAt?: number
-  reason?: string
-  method?: string
-  taskId?: string
-  eventId?: string
 }
 
 function StatusBadge({ status, arrow }: { status: LineStatus; arrow?: boolean }) {
@@ -115,14 +85,14 @@ export function formatCheckedAt(ts?: number): string | null {
 // surfaces its provenance, not just a status color. Provenance is optional —
 // renders nothing when a span carries none (e.g. a plain human highlight).
 // Exported so the panel/inline display modes reuse the same detail block.
-export function ProvenanceDetail({ seg }: { seg: RibbonSegment }) {
-  const when = formatCheckedAt(seg.checkedAt)
+export function ProvenanceDetail({ mark }: { mark: RibbonMark }) {
+  const when = formatCheckedAt(mark.at)
   const rows: { label: string; value: string }[] = []
-  if (seg.checkedByName) rows.push({ label: 'by', value: seg.checkedByName + (when ? ` · ${when}` : '') })
+  if (mark.byName) rows.push({ label: 'by', value: mark.byName + (when ? ` · ${when}` : '') })
   else if (when) rows.push({ label: 'when', value: when })
-  if (seg.method) rows.push({ label: 'method', value: seg.method })
-  if (seg.reason) rows.push({ label: 'why', value: seg.reason })
-  if (seg.taskId) rows.push({ label: 'task', value: seg.taskId })
+  if (mark.method) rows.push({ label: 'method', value: mark.method })
+  if (mark.reason) rows.push({ label: 'why', value: mark.reason })
+  if (mark.taskId) rows.push({ label: 'task', value: mark.taskId })
   if (!rows.length) return null
   return (
     <div style={{
@@ -190,10 +160,7 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
   component(shape: any) {
     const editor = useEditor()
     const provMode = useProvenanceMode()
-    const segments: RibbonSegment[] = (() => {
-      try { return JSON.parse(shape.props.segments || '[]') }
-      catch { return [] }
-    })()
+    const segments = useValue('ribbon-bands', () => ribbonBands(editor), [editor])
 
     const ghost = useValue('ribbon-ghost', () => {
       const toolId = editor.getCurrentToolId()
@@ -233,8 +200,8 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
     // Eraser preview: only ever the eraser head at the current pointer — never
     // an accumulated gesture extent. Accumulating min/max made the dimmed/erased
     // band grow with total cursor travel (and never shrink back), so the mark
-    // looked like it was resizing down as you moved. The actual erase removes the
-    // swept band live (setupRibbonEraser), so the head indicator is all we show.
+    // looked like it was resizing down as you moved. The lines passed over go
+    // blank as they are swept (setupRibbonEraser), so the head is all we show.
     const ERASE_HEAD = 6
     const eraseRange = useValue('ribbon-erase-ghost', () => {
       const toolId = editor.getCurrentToolId()
@@ -262,10 +229,11 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
     const pointerY = useValue('pointer-y', () =>
       editor.inputs.currentPagePoint.y, [editor])
 
-    const hoveredSegment = hovered ? segments.find(seg => {
+    const hoveredSegment = useValue('ribbon-hovered-band', () => {
+      if (!hovered || provMode !== 'hover') return null
       const relY = pointerY - shape.y
-      return relY >= seg.y1 && relY <= seg.y2
-    }) : null
+      return ribbonBands(editor, true).find(band => relY >= band.y1 && relY <= band.y2) ?? null
+    }, [editor, hovered, provMode, pointerY, shape.y])
 
     const targetStatus = activeHighlightColor ? HIGHLIGHT_TO_STATUS[activeHighlightColor] : undefined
 
@@ -333,20 +301,14 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
           }}
         />
         {/* Committed segments — split into pieces around erase zone */}
-        {segments.filter(s => s.status !== 'unchecked').flatMap((seg, i) => {
+        {segments.flatMap((seg, i) => {
           const color = STATUS_COLORS[seg.status] || STATUS_COLORS.unchecked
-          // Stale spans (source moved since vetted) render dimmed with a faint
-          // diagonal hatch so they read as "weakened — needs revalidation".
-          // Provisional look.
-          const staleStyle: React.CSSProperties = seg.stale
-            ? { opacity: 0.3, backgroundImage: 'repeating-linear-gradient(45deg, rgba(130,130,130,0.5) 0, rgba(130,130,130,0.5) 1px, transparent 1px, transparent 3px)' }
-            : { opacity: 0.5 }
           if (!eraseRange || seg.y2 <= eraseRange.y1 || seg.y1 >= eraseRange.y2) {
             return [(
               <div key={i} style={{
                 position: 'absolute', left: 0, width: '100%',
                 top: seg.y1, height: Math.max(2, seg.y2 - seg.y1),
-                backgroundColor: color, borderRadius: 1, ...staleStyle,
+                backgroundColor: color, borderRadius: 1, opacity: 0.5,
               }} />
             )]
           }
@@ -355,7 +317,7 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
             parts.push(<div key={`${i}-above`} style={{
               position: 'absolute', left: 0, width: '100%',
               top: seg.y1, height: eraseRange.y1 - seg.y1,
-              backgroundColor: color, borderRadius: 1, ...staleStyle,
+              backgroundColor: color, borderRadius: 1, opacity: 0.5,
             }} />)
           }
           const overlapY1 = Math.max(seg.y1, eraseRange.y1)
@@ -369,7 +331,7 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
             parts.push(<div key={`${i}-below`} style={{
               position: 'absolute', left: 0, width: '100%',
               top: eraseRange.y2, height: seg.y2 - eraseRange.y2,
-              backgroundColor: color, borderRadius: 1, ...staleStyle,
+              backgroundColor: color, borderRadius: 1, opacity: 0.5,
             }} />)
           }
           return parts
@@ -463,7 +425,7 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
                 <StatusBadge status={hoveredSegment.status} />
               )}
             </div>
-            <ProvenanceDetail seg={hoveredSegment} />
+            {hoveredSegment.mark && <ProvenanceDetail mark={hoveredSegment.mark} />}
           </div>
         )}
       </HTMLContainer>

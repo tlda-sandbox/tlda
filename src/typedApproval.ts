@@ -1,0 +1,157 @@
+/**
+ * What a person types into the paper is approved by them, once it is saved.
+ *
+ * The editor keeps a log of the changes since a saved version, each with
+ * whether this person typed it here. When a later version is saved with exactly
+ * the text the log arrives at, a sentence of it they had a hand in is theirs
+ * if all of it is: every word typed by them or already approved. Text that was
+ * pasted, came from somebody else or replaced an unapproved word never counts,
+ * and when the saved text isn't what the log says, nothing does.
+ */
+import { Transaction, type ChangeSet, type Text } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
+import type { SentenceState } from './historyStore'
+
+type Range = [from: number, to: number]
+export type Step = { mine: boolean; edits: Array<{ from: number; to: number; insert: number }> }
+
+/** What is left of approved text after `steps`, and where this person changed something. */
+export function followTyping(approved: Range[], steps: Step[], gone: number[] = []): { own: Range[]; cuts: number[]; touched: Range[] } {
+  let own = joined(approved), cuts = [...gone], touched: Range[] = []
+  for (const { mine, edits } of steps) {
+    // Last first, so that earlier edits' places still hold.
+    for (const { from, to, insert } of [...edits].sort((a, b) => b.from - a.from)) {
+      const grown = insert - (to - from)
+      const place = (at: number, after: boolean) => at < from || (at === from && !after) ? at : at >= to && (at > from || after) ? at + grown : after ? from + insert : from
+      const next: Range[] = []
+      for (const [a, b] of own) {
+        if (b <= from) next.push([a, b])
+        else if (a >= to) next.push([a + grown, b + grown])
+        else {
+          if (a < from) next.push([a, from])
+          if (b > to) next.push([from + insert, b + grown])
+        }
+      }
+      if (mine && insert) next.push([from, from + insert])
+      cuts = cuts.filter(at => at <= from || at >= to).map(at => at >= to && at > from ? at + grown : at)
+      if (!mine && !insert) cuts.push(from)
+      touched = touched.map(([a, b]) => [place(a, false), place(b, true)] as Range).filter(([a, b]) => b >= a)
+      if (mine) touched.push([from, from + insert])
+      own = joined(next)
+    }
+  }
+  return { own, cuts, touched }
+}
+
+function joined(ranges: Range[]): Range[] {
+  const out: Range[] = []
+  for (const [from, to] of [...ranges].sort((a, b) => a[0] - b[0])) {
+    const last = out.at(-1)
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to)
+    else if (to > from) out.push([from, to])
+  }
+  return out
+}
+
+export type Known = { text: string; sentences: SentenceState[] }
+
+/**
+ * What to approve in `after`, which is `before` with `steps` done to it: the
+ * sentences this person had a hand in, with the approved ones on either side,
+ * so the ribbon runs on through them unless something else is gone there.
+ */
+export function approvedAfter(before: Known, after: Known, steps: Step[]): Range[] {
+  const followed = followTyping(before.sentences.filter(([, , approved]) => approved).map(([a, b]) => [a, b]), steps, before.sentences.filter(([, , , broken]) => broken).map(([from]) => from))
+  const all = after.sentences.map(([a, b]) => [a, b] as Range)
+  const theirs = new Set(typedSentences(after.text, all, followed).map(([from]) => from))
+  const whole = new Set(typedSentences(after.text, all, { ...followed, touched: [[0, after.text.length]] }).map(([from]) => from))
+  const together = (n: number) => !!all[n] && !!all[n - 1] && !followed.cuts.some(at => at >= all[n - 1][1] && at <= all[n][0])
+  return all.filter(([from], n) => theirs.has(from) || (whole.has(from) &&
+    ((theirs.has(all[n - 1]?.[0]) && together(n)) || (theirs.has(all[n + 1]?.[0]) && together(n + 1)))))
+}
+
+/** The sentences of the saved text that are wholly this person's or approved, and that they changed or cut beside. */
+export function typedSentences(text: string, sentences: Range[], followed: ReturnType<typeof followTyping>): Range[] {
+  const blank = (from: number, to: number) => !text.slice(from, to).trim()
+  return sentences.filter(([from, to]) => {
+    if (!followed.touched.some(([a, b]) => a <= to && b >= from || (b <= from && blank(b, from)) || (a >= to && blank(to, a)))) return false
+    if (followed.cuts.some(at => at > from && at < to)) return false
+    let at = from
+    for (const [a, b] of followed.own) {
+      if (b <= at) continue
+      if (a >= to) break
+      if (a > at && !blank(at, a)) return false
+      at = Math.max(at, b)
+    }
+    return at >= to || blank(at, to)
+  })
+}
+
+const stepOf = (changes: ChangeSet, mine: boolean): Step => {
+  const edits: Step['edits'] = []
+  changes.iterChanges((from, to, _fromB, _toB, inserted) => edits.push({ from, to, insert: inserted.length }))
+  return { mine, edits }
+}
+
+/** Typed at the keyboard or dictated here; not pasted, dropped, completed or taken from a suggestion. Taking words out needs no such care. */
+function isTyping(transaction: Transaction): boolean {
+  if (/^(?:input\.type|delete|undo|redo)/.test(transaction.annotation(Transaction.userEvent) ?? '')) return true
+  let inserts = false
+  transaction.changes.iterChanges((_a, _b, _c, _d, inserted) => { if (inserted.length) inserts = true })
+  return !inserts
+}
+
+type Saved = { revision: string; doc: Text }
+
+/**
+ * The editor's side: `extension` keeps the log, and `saved(revision, doc)` is
+ * told of a version the server has and of the editor's text now. `read` gives
+ * a version's text of this file with its sentences and which are approved;
+ * `approve` makes the mark.
+ */
+export function typedApproval({ isRemote, read, approve }: {
+  isRemote: () => boolean
+  read: (revision: string) => Promise<Known | null>
+  approve: (revision: string, sentences: Range[]) => void
+}) {
+  let known: Saved | null = null
+  let log: Array<{ changes: ChangeSet; mine: boolean }> = []
+  let working: Promise<void> = Promise.resolve()
+
+  const extension = EditorView.updateListener.of(update => {
+    for (const transaction of update.transactions) if (transaction.docChanged) log.push({ changes: transaction.changes, mine: !isRemote() && isTyping(transaction) })
+  })
+
+  const settle = async (revision: string, now: Text) => {
+    if (known?.revision === revision) return
+    const upTo = log.length
+    if (!known || !log.slice(0, upTo).some(({ mine }) => mine)) {
+      const base = await read(revision)
+      // Only a version whose text is the editor's can be counted from.
+      const same = base?.text === now.toString()
+      known = same ? { revision, doc: now } : null
+      log = same ? log.slice(upTo) : known ? log : []
+      return
+    }
+    const from = known
+    const [before, after] = await Promise.all([read(from.revision), read(revision)])
+    let doc = from.doc, steps = -1
+    if (before && after && before.text === doc.toString()) {
+      for (let n = 0; n <= upTo; n++) {
+        if (n) doc = log[n - 1].changes.apply(doc)
+        if (doc.length === after.text.length && doc.toString() === after.text) steps = n
+      }
+      if (steps >= 0) doc = log.slice(0, steps).reduce((text, { changes }) => changes.apply(text), from.doc)
+    }
+    if (steps < 0 || !before || !after) { known = null; log = []; return }
+    const chosen = approvedAfter(before, after, log.slice(0, steps).map(({ changes, mine }) => stepOf(changes, mine)))
+    known = { revision, doc }
+    log = log.slice(steps)
+    if (chosen.length) approve(revision, chosen)
+  }
+
+  return {
+    extension,
+    saved(revision: string, now: Text) { working = working.then(() => settle(revision, now)).catch(() => { known = null; log = [] }) },
+  }
+}

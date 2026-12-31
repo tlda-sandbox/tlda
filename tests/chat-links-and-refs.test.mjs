@@ -77,6 +77,8 @@ function setup(html = '', overrides = {}, fetchImpl = null) {
     '../logger': { log: { error() {}, warn() {} } },
     './FleetPillShape': {
       createMarkdownDocviewFromContent: async (...args) => markdownPanels.push(args),
+      // A click: the same document, in the open panel or the pinned viewer.
+      showMarkdownDocument: async (editor, point, title, meta, url, place, identity) => markdownPanels.push([editor, point, title, '', meta, url, place, identity]),
       createTemporaryMarkdownColumn: async (...args) => {
         markdownPanels.push(args)
         return { shapeId: 'shape:document', bounds: { x: 400, y: 500, w: 800, h: 1200 },
@@ -295,11 +297,12 @@ test('a closed preview cannot create a destination after its source lookup, and 
   await assert.rejects(opening, /preview closed/)
   assert.equal(h.opened.length, 0)
   h.imports['./document-download.mjs'].documentSourceFile = async () => ({ owner: 'course', file: 'notes.md' })
-  h.imports['./FleetPillShape'].createMarkdownDocviewFromContent = async () => ({ shapeId: 'shape:panel', focusError: 'section #claim could not be located' })
+  const opens = open => Object.assign(h.imports['./FleetPillShape'], { createMarkdownDocviewFromContent: open, showMarkdownDocument: open })
+  opens(async () => ({ shapeId: 'shape:panel', focusError: 'section #claim could not be located' }))
   await assert.rejects(h.api.openAnnotationFrame({}, { x: 1, y: 1 }, {
     href: '/docs/course/notes.html#claim',
   }, 'claim'), /section #claim could not be located/)
-  h.imports['./FleetPillShape'].createMarkdownDocviewFromContent = async () => null
+  opens(async () => null)
   await assert.rejects(h.api.openAnnotationFrame({}, { x: 1, y: 1 }, {
     href: '/docs/course/notes.html#claim',
   }, 'claim'), /no document panel could be created/)
@@ -346,8 +349,9 @@ function markdownIdentityHarness(fetchImpl) {
       editor.createShape({ id, type, x, y, props, meta: {} })
       return id
     },
-    MARKDOWN_DOCVIEW_W: 650, MARKDOWN_DOCVIEW_H: 450,
+    MARKDOWN_DOCVIEW_W: 650, MARKDOWN_DOCVIEW_H: 450, markdownPlaceTop: async () => ({}),
   })
+  h.imports['./FleetPillShape'].showMarkdownDocument = (editor, point, title, ...rest) => panel(editor, point, title, '', ...rest)
   h.imports['./FleetPillShape'].createTemporaryMarkdownColumn = column
   h.imports['./FleetPillShape'].createMarkdownDocviewFromContent = panel
   h.imports['./document-download.mjs'].documentSourceFile = async ({ url }) => ({ owner: parseDocPlace(new URL(url, h.dom.window.location.href).pathname).project, file: 'notes/proposal.md' })
@@ -903,7 +907,7 @@ test('Markdown links from either project and source chips all open the native Ma
   assert.equal(h.opened.length, 2, 'both open the annotation viewer')
 })
 
-test('clicked Markdown links and uploaded files fit the screen in the panel viewport, while non-Markdown cards use the document viewport', async () => {
+test('clicked Markdown links open beside the chat, and dropped ones make a panel where they are dropped', async () => {
   const h = setup('<a class="chat-link" data-doc-url="/docs/course/proposal.html" href="/docs/course/app/proposal.html#whole-proposal">proposal</a>')
   h.dom.window.innerWidth = 1200
   h.dom.window.innerHeight = 836
@@ -917,7 +921,7 @@ test('clicked Markdown links and uploaded files fit the screen in the panel view
   const editor = { markHistoryStoppingPoint() {}, getCurrentPageId: () => 'page:main', getShape: () => undefined }
   h.api.openChatPlaceLink(editor, h.target)
   await settled()
-  assert.deepEqual({ ...h.markdownPanels[0][1] }, { x: 542 - 57467, y: 378 + 59588 })
+  assert.deepEqual({ ...h.markdownPanels[0][1] }, { x: 1043, y: 700 }, 'the viewer is placed on the screen')
   await h.api.openChatMarkdownColumn({ editor, sourceShapeId: 'shape:chat', title: 'uploaded', sourceEl: h.target,
     sourcePath: '/author/proposal.md', sourceUrl: '/api/file?path=uploads/proposal.md', projectName: 'course', logPrefix: 'test' })
   assert.deepEqual({ ...h.markdownPanels[1][1] }, { x: 1043 / 2 - 100, y: 700 / 2 - 500 }, 'source chips create a document in the document viewport')
@@ -926,7 +930,7 @@ test('clicked Markdown links and uploaded files fit the screen in the panel view
   h.imports['../wm/editor-host-bridge'].getHudEditor = () => null
   h.api.openChatPlaceLink(editor, h.target)
   await settled()
-  assert.deepEqual({ ...h.markdownPanels[3][1] }, { x: 542 / 2 - 100, y: 378 / 2 - 500 }, 'without a HUD, the panel uses the document viewport')
+  assert.deepEqual({ ...h.markdownPanels[3][1] }, { x: 1043, y: 700 })
   h.imports['./document-download.mjs'].documentSourceFile = async () => ({ owner: 'course', file: 'chapter.qmd' })
   const openedBefore = h.opened.length
   h.api.openChatPlaceLink(editor, h.target)
@@ -1077,14 +1081,14 @@ test('chat and paper report a missing Markdown destination even when the panel o
   const report = message => errors.push(message)
   const focusError = 'The document opened, but line 656 was missing.'
   h.imports['./document-download.mjs'].documentSourceFile = async () => ({ owner: 'course', file: 'notes.md' })
-  h.imports['./FleetPillShape'].createMarkdownDocviewFromContent = async () => ({ shapeId: 'shape:panel', focusError })
+  h.imports['./FleetPillShape'].showMarkdownDocument = async () => ({ shapeId: 'shape:page', focusError })
   assert.equal(h.api.openChatPlaceLink(editor, h.target, null, report), true)
   await settled()
   assert.deepEqual(errors, [focusError])
   h.api.openPaperDocumentLink(editor, { x: 1, y: 2 }, href, report)
   await settled()
   assert.deepEqual(errors, [focusError, focusError])
-  h.imports['./FleetPillShape'].createMarkdownDocviewFromContent = async () => ({ shapeId: 'shape:panel' })
+  h.imports['./FleetPillShape'].showMarkdownDocument = async () => ({ shapeId: 'shape:page' })
   h.api.openChatPlaceLink(editor, h.target, null, report)
   await settled()
   assert.equal(errors.length, 2)
@@ -1114,7 +1118,7 @@ test('the native Markdown panel waits for its document load before focusing, eve
   const panels = [], updates = []
   let finishLoad
   const loaded = new Promise(resolve => { finishLoad = resolve })
-  const open = evaluateFunction('FleetPillShape.tsx', 'createMarkdownDocviewFromContent', {
+  const page = {
     window: dom.window, URL,
     createTemporaryMarkdownColumn: async () => ({ shapeId: 'shape:page', url: '/docs/course/notes/proposal.html' }),
     createFleetShape: async (...args) => { panels.push(args); return 'shape:panel' },
@@ -1128,7 +1132,9 @@ test('the native Markdown panel waits for its document load before focusing, eve
       return { loaded, dispose() {} }
     },
     placeElement: (doc, place) => doc.getElementById(place.slideId),
-  })
+  }
+  for (const name of ['markdownPlaceTop', 'showDocviewFrom']) page[name] = evaluateFunction('FleetPillShape.tsx', name, page)
+  const open = evaluateFunction('FleetPillShape.tsx', 'createMarkdownDocviewFromContent', page)
   const opening = open({ getShape: () => ({ props: { w: 800 } }), updateShape: update => updates.push(update) },
     { x: 10, y: 20 }, 'proposal', '', {}, '/docs/course/notes/proposal.html', { kind: 'slide', slideId: 'whole-proposal' })
   await settled()

@@ -178,27 +178,57 @@ export async function fetchShadowMeta(projectName: string, hash: string): Promis
   return answerOf(res, 'Shadow layout unavailable', { project: projectName, version: hash7, includeStatus: true })
 }
 
-export interface RibbonStaleResult { stale: boolean; reason?: string }
+export type SentenceState = [from: number, to: number, approved: boolean, broken: boolean]
 
-/**
- * Ask the server which approved ribbon segments went stale since they were vetted.
- * Returns results in the same order as `segments`, or null if the call failed.
- */
-export async function checkRibbonStale(
+/** Something a person did to the ribbon, or an agent passed on for them (server/lib/ribbon.mjs). */
+export type RibbonMark = {
+  id: string
+  status: string
+  approvedAtCommit: string
+  at: number
+  by: string
+  byName?: string
+  spans: Array<[file: string, from: number, to: number]>
+  whole?: boolean
+  files?: string[]
+  automated?: boolean
+  /** The edit it approved, as `slot/option`, so putting that back takes it off. */
+  edit?: string
+  said?: number
+  viaName?: string
+  reason?: string
+  method?: string
+  taskId?: string
+}
+
+export type RibbonAnswer = {
+  version: string
+  rows: Array<{
+    target: string; page: number; top: number; bottom: number; sentences: number[]
+    status: import('./shapes/UnderstandingLineShape').LineStatus | null; marks?: number[]; breakAbove?: boolean; breakBelow?: boolean
+  }>
+  sentences: Array<[file: string, from: number, to: number]>
+  marks: string[]
+}
+
+/** A file as it is in a version: its text, and its sentences, each with whether it is approved and whether something approved is gone from before it. */
+export async function fetchSentences(
   projectName: string,
-  segments: Array<{ file: string; startLine: number; endLine: number; approvedAtCommit: string }>,
-  currentCommit: string,
-): Promise<RibbonStaleResult[] | null> {
-  try {
-    const res = await fetch(`${serverBase}/api/projects/${projectName}/history/ribbon-stale`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ segments, currentCommit }),
-    })
-    if (!res.ok) return null
-    const data = await res.json()
-    return Array.isArray(data.results) ? data.results : null
-  } catch {
-    return null
-  }
+  body: { version: string; sentences: true; file: string; person: string; automated: boolean; marks: RibbonMark[] },
+): Promise<{ version: string; text: string | null; sentences: SentenceState[] }> {
+  const response = await fetch(`${serverBase}/api/projects/${projectName}/history/ribbon`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  return answerOf(response, 'What is approved is unavailable')
+}
+
+/** What the marks come to on the printed lines of the build on screen. */
+export async function fetchRibbon(
+  projectName: string,
+  body: { version: string; rows: true; person: string; automated: boolean; marks: RibbonMark[] },
+): Promise<RibbonAnswer> {
+  const response = await fetch(`${serverBase}/api/projects/${projectName}/history/ribbon`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  return answerOf(response, 'What is approved is unavailable')
 }
