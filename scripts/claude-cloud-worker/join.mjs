@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { canonicalCloudSession, isCloudSessionId } from '../../shared/cloud-session-identity.mjs'
+import { canonicalCloudSession, cloudPlaceholderName, isCloudSessionId } from '../../shared/cloud-session-identity.mjs'
 import { resolveFleetServer } from './find-server.mjs'
 
 const repo = fileURLToPath(new URL('../..', import.meta.url))
@@ -51,7 +51,7 @@ export function cloudJoinSettings(environment = process.env) {
   ].filter(Boolean)
   if (missing.length) throw new Error(`cannot join the fleet: missing or invalid ${missing.join('; ')}`)
   const sessionId = canonicalCloudSession(session)
-  return { sessionId, server, machine, envName, name: `claude-${sessionId.slice(-8).toLowerCase()}` }
+  return { sessionId, server, machine, envName, name: cloudPlaceholderName(sessionId) }
 }
 
 // A configuration directory that names only the one server this session joins.

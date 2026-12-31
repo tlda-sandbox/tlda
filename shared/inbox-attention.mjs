@@ -156,7 +156,12 @@ export function channelSymptomTerms({ symptom, observedAt, mcpConnected, heldFor
     : `recipient's MCP is not connected; ${held} and delivered when it reconnects (${observed})`
 }
 
-export function formatAttentionReceipt({ recipientLabel, status, tag, priority, delivery, notifyBy, notificationPolicy, notificationPending, reason, recipientDead, wake_request }) {
+export function formatAttentionReceipt({ formerName, currentName, ...receipt }) {
+  const text = formatDeliveryReceipt(receipt)
+  return formerName ? `${text} "${formerName}" is now named "${currentName || receipt.recipientLabel}".` : text
+}
+
+function formatDeliveryReceipt({ recipientLabel, status, tag, priority, delivery, notifyBy, notificationPolicy, notificationPending, reason, recipientDead, wake_request }) {
   // A dead recipient's inbox status is the presence it last set while alive
   // (or the 'available' default) — stale either way, and "Available" beside
   // "is dead" reads as a contradiction. The sentence below already names

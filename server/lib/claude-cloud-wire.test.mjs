@@ -462,6 +462,43 @@ test('a logged-in agent launches a cloud session through cloud_launch; the sessi
     await assert.rejects(rpc('cloud-launch', { ...launchArgs, name: 'stale-worker' }), /refused: cloud-launch requires a connection logged in/)
     await rpc('login', { name: 'person' })
     assert.equal((await rpc('cloud-launch', { ...launchArgs, name: 'relogin-worker' })).launched_by, 'fleet:person')
+
+    // The same launch as an ordinary delegate mint: machine "cloud", a name
+    // made from the job, and the task attached before the session joins.
+    assert.match((await launcher.tool('delegate', { help: true })).text, /cloud \(opus\)/)
+    const minted = await launcher.tool('delegate', { mint: { machine: 'cloud', model: 'opus' }, message: 'Fix the phone zoom in decks. PRIVATE-JOB-TEXT', success_criteria: ['it zooms'], notify_every: 3600 })
+    assert.equal(minted.isError, false, minted.text)
+    const mintedId = minted.text.match(/agent_id: (fleet:\w+)/)[1], taskId = minted.text.match(/delegated \[([^\]]+)\]/)[1]
+    assert.match(minted.text, /Minted phone-zoom-decks on cloud \(opus\)/)
+    const mintFire = d.routineFires().at(-1)
+    assert.match(mintFire.body.text, /You are "phone-zoom-decks"/)
+    assert.doesNotMatch(mintFire.body.text, /PRIVATE-JOB-TEXT/)
+    const mintedSession = await d.seed(async store => {
+      const task = await store.getTask(taskId)
+      assert.equal(task.agent, mintedId)
+      assert.equal(task.delegated_by, launcherId)
+      return (await store.getAgent(mintedId)).metadata.cloud_session_id
+    })
+    const agent = join_(mintedSession)
+    agent.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'wire', version: '0' } })
+    await until('the minted session joining', () => joinedRow(mintedId))
+    assert.match((await agent.tool('inbox', {})).text, /PRIVATE-JOB-TEXT/)
+    assert.match((await launcher.tool('mint-mailbox', { mailbox_id: minted.text.match(/mint_mailbox_id: (\S+)/)[1] })).text, /completed|joined/i)
+
+    // It renames itself: the title follows, and its old name still reaches it.
+    const title = reported => rpc('cloud-title', { session_id: mintedSession, machine: MACHINE, title: reported })
+    assert.equal((await title('routine name')).set_title, 'phone-zoom-decks')
+    assert.equal((await title('phone-zoom-decks')).set_title, undefined)
+    assert.equal((await agent.tool('label', { agent: mintedId, name: 'phone-pan' })).isError, false)
+    assert.equal((await title('phone-zoom-decks')).set_title, 'phone-pan')
+    const toOld = await launcher.tool('chat', { to: 'phone-zoom-decks', message: 'Sent to the old name.' })
+    assert.match(toOld.text, /"phone-zoom-decks" is now named "phone-pan"/)
+    assert.match((await agent.tool('inbox', {})).text, /Sent to the old name\./)
+
+    // A model without a routine starts nothing.
+    const fires = d.routineFires().length
+    assert.match((await launcher.tool('delegate', { mint: { machine: 'cloud', model: 'sonnet', name: 'no-model' }, message: 'x job here.' })).text, /refused: model "sonnet" has no launch routine/)
+    assert.equal(d.routineFires().length, fires)
   } catch (error) {
     error.message += '\nLauncher stderr:\n' + children.map(child => child.stderrText).join('\n---\n') + '\nDisposable unified-server log:\n' + d.log()
     throw error

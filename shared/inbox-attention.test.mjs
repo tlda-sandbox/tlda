@@ -89,3 +89,9 @@ test('a channel-silent receipt keeps its wording', () => {
     "recipient's channel is not acknowledging notifications (broker observed channel-silent at 2026-11-23T17:00:00.000Z)",
   )
 })
+
+test('a receipt names the agent an old name now belongs to', () => {
+  const receipt = { recipientLabel: 'fleet:a', status: 'available', priority: 'normal', delivery: 'notified' }
+  assert.equal(formatAttentionReceipt({ ...receipt, formerName: 'old-name', currentName: 'new-name' }), 'Notify queued for fleet:a [available]. "old-name" is now named "new-name".')
+  assert.doesNotMatch(formatAttentionReceipt(receipt), /is now named/)
+})

@@ -193,6 +193,9 @@ import { createCloudJoin } from './lib/cloud-join.mjs'
 import { createCloudSessionReader, createCloudSessionStateReader } from './lib/claude-cloud-session-access.mjs'
 import { createCloudLaunchWatch } from './lib/cloud-launch-watch.mjs'
 import { createCloudLaunch } from './lib/cloud-launch.mjs'
+import { createCloudMint } from './lib/cloud-mint.mjs'
+import { createCloudTitle } from './lib/cloud-title.mjs'
+import { cloudMintOffer, cloudLaunchRoutines, resolveCloudMachine } from '../shared/cloud-session-identity.mjs'
 import { agyCloudAvailability, agyProcessStart, createAgyCloudLaunch } from './lib/agy-cloud.mjs'
 import { createHostedDocuments } from './lib/hosted-documents.mjs'
 import { hostedCompletionOwner, needsLocalAttachmentCopy, ownMailboxCompletionOwner } from './lib/hosted-completion-delivery.mjs'
@@ -2801,10 +2804,9 @@ function deliverSpawnMailboxCompletion(entry, status, detail) {
 // on a loaded Mini kept retrying the mint instead.
 function cloudLaunchAlternative(reason) {
   if (!/refused: .*\bcap is \d+/.test(reason)) return ''
-  const machines = Object.entries(serverRuntimeConfig.cloudMachines || {})
-    .filter(([, machine]) => machine?.launch && machine.provider !== 'agy').map(([name]) => name)
-  if (!machines.length) return ''
-  return `\n\nA cloud session runs off this box and outside its cap: \`cloud_launch\` with machine ${machines.map(name => `\`${name}\``).join(' or ')}, a name, and the prompt as its first turn.`
+  const offer = cloudOffer()
+  if (!offer) return ''
+  return `\n\nA cloud agent runs off this box and outside its cap: the same delegate with \`mint: { machine: "cloud" }\` (models: ${offer.models.join(', ')}).`
 }
 
 const chatMintProgress = createMintProgressNotice({
@@ -4735,6 +4737,7 @@ let daemonBrokerLink = null
 // Authenticate and apply the bounded MCP parser before general JSON/CORS.
 const cloudJoin = createCloudJoin({ machines: serverRuntimeConfig.cloudMachines || {}, fleetStore, readSession: createCloudSessionReader() })
 const _cloudLaunchInflight = new Map()
+const cloudTitle = createCloudTitle({ cloudJoin, fleetStore })
 const cloudLaunch = createCloudLaunch({ machines: serverRuntimeConfig.cloudMachines || {}, fleetStore, fireRoutine: createRoutineFire(), cloudJoin, formatCollisions: formatNameCollisions,
   launchAgy: createAgyCloudLaunch({ cloudJoin, fleetStore, start: startAgy, mailboxes: mailboxLibrarian, spawns: spawnLibrarian,
     report: deliverSpawnMailboxCompletion, failShell: failServerMintShell, notify: (id, source) => cloudMachineWake.notify(id, source) }) })
@@ -4742,9 +4745,15 @@ const watchCloudLaunch = createCloudLaunchWatch({
   machines: serverRuntimeConfig.cloudMachines || {},
   readSessionState: createCloudSessionStateReader(),
   fleetStore,
-  retire: (agentId, reason) => markAgentDeadAndRetire(agentId, reason),
+  // As for a daemon mint that fails to launch: a task attached to it goes back.
+  retire: (agentId, reason) => failServerMintShell(agentId, reason),
   notify: (to, text, metadata) => fleetStore.chat('fleet:tlda', to, text, metadata),
 })
+const cloudMint = createCloudMint({ machines: serverRuntimeConfig.cloudMachines || {}, launch: cloudLaunch, fleetStore, performDelegate,
+  mailboxes: mailboxLibrarian, spawns: spawnLibrarian, report: deliverSpawnMailboxCompletion, watch: watchCloudLaunch })
+// What the machine "cloud" offers a mint now, or null (delegate's help, the
+// start form, and a daemon's cap refusal).
+const cloudOffer = () => cloudMintOffer(serverRuntimeConfig.cloudMachines || {}, process.env)
 // A cloud session's bearer names its binding; the binding's account context
 // names the cloud machine; the machine names the daemon holding the surface.
 async function cloudAppSurface(binding) {
@@ -5691,6 +5700,14 @@ app.get('/api/fleet/agy-cloud', requireRead, (req, res) => {
 })
 
 app.get('/api/fleet/spawn-availability', requireRead, async (req, res) => {
+  if (req.query.machine === 'cloud') {
+    const offer = cloudOffer()
+    res.json({ schema: 1, target: 'fresh-spawn-current', ...(offer
+      ? { ok: true, machine_id: 'cloud', daemon_key: 'cloud', capabilities: { default: { alias: offer.defaultModel },
+        harnesses: { claude: { kind: 'claude', available: true, models: offer.models.map(alias => ({ alias })) } } } }
+      : { ok: false, error: 'No cloud machine can start an agent now' }) })
+    return
+  }
   const context = await resolveSpawnModelContext({ project: req.query.project, cwd: req.query.cwd })
   if (context.error) {
     res.status(404).json({ schema: 1, ok: false, error: context.error, aliases: [], defaultAlias: '' })
@@ -7942,6 +7959,8 @@ app.locals.projectsSyncHealth = names => computeProjectsSyncHealth(names, {
 app.locals.mintableProjectNames = async (userId, machine = null) => {
   const caller = userId && await fleetStore.getAgent(userId)
   if (!caller) throw new Error('Mint project choices require a registered reader')
+  // A cloud box holds no project files; there a project is only the agent's label.
+  if (machine === 'cloud') return new Set((await listProjects()).filter(project => !project.archived).map(project => project.name))
   const route = await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
   return new Set(mintableProjects(await listProjects(), Object.values(readSourceBindingRegistry().bindings || {}), route)
     .map(project => project.name))
@@ -8092,6 +8111,11 @@ const fleetRouter = createFleetRouter({
   inboxEnv,
   addInboxGuidance,
   diskHealth: dataDiskHealth.snapshot,
+  cloudChoices: () => ({
+    cloud: cloudOffer(),
+    cloudMachines: Object.entries(serverRuntimeConfig.cloudMachines || {})
+      .filter(([, machine]) => machine.provider === 'claude' && cloudLaunchRoutines(machine.launch).length).map(([name]) => name).sort(),
+  }),
   channelHealth: async agent => {
     if (!fleetBroker || agent.human || agent.status === 'dead'
       || hostedEvents?.configured(agent.id) || await cloudMachineWake?.route(agent.id)) return null
@@ -9806,6 +9830,16 @@ async function dispatchFleetWsMessage(ws, msg) {
     return
   }
 
+  // A session's prompt hook reports its claude.ai title; see createCloudTitle.
+  if (type === 'cloud-title') {
+    try {
+      const result = await cloudTitle(msg.session_id, msg.machine, msg.title)
+      if (result.renamed) broadcastState(result.agent_id)
+      reply({ ok: true, ...result })
+    } catch (e) { error(e.message) }
+    return
+  }
+
   if (type === 'cloud-reassociate') {
     const request = ws._fleetAccess?.request
     if (!request || resolveIdentity(extractToken(request))?.kind !== 'operator') {
@@ -9830,12 +9864,17 @@ async function dispatchFleetWsMessage(ws, msg) {
     if (Object.hasOwn(msg, 'account')) { error('refused: account selection must be part of the cloud machine'); return }
     let launched
     try {
-      launched = await coalesceInflight(_cloudLaunchInflight, clientOperationId, () => cloudLaunch({
-        machine: msg.machine, name: msg.name, prompt: msg.prompt, model: msg.model, launchedBy, operationId: clientOperationId,
-      }))
+      const request = { machine: msg.machine, name: msg.name, prompt: msg.prompt, model: msg.model, launchedBy, operationId: clientOperationId }
+      const machines = serverRuntimeConfig.cloudMachines || {}
+      const machine = resolveCloudMachine(machines, msg.machine)
+      const claude = machine && machines[machine].provider === 'claude'
+      if (!claude && msg.delegate) throw new Error('refused: a task can be attached only when starting an agent on a Claude cloud machine')
+      launched = await coalesceInflight(_cloudLaunchInflight, clientOperationId, () => claude
+        ? cloudMint({ ...request, project: msg.project, delegate: msg.delegate })
+        : cloudLaunch(request))
     } catch (e) { error(e.message); return }
     reply({ ok: true, ...launched })
-    if (!launched.pending) watchCloudLaunch({ machine: msg.machine, session: launched.session_id, agentId: launched.agent_id, name: launched.name, launchedBy, sessionUrl: launched.session_url })
+    if (launched.agent_id) broadcastState(launched.agent_id)
     return
   }
 
@@ -11751,8 +11790,13 @@ async function dispatchFleetWsMessage(ws, msg) {
       },
     })
     eventIds.push(eventId)
+    // Addressed by a name its holder was renamed away from: the receipt says
+    // the current one, so the sender learns it.
+    const addressed = filterAst?.t === 'lit' ? await fleetStore.findAgent(filterAst.v) : null
+    const formerName = addressed && ![addressed.id, addressed.friendly_name].includes(filterAst.v) ? filterAst.v : null
     for (const r of perRecipient) {
       receipts.push({
+        ...(formerName && r.to === addressed.id ? { formerName, currentName: addressed.friendly_name } : {}),
         recipient: r.to,
         status: r.entry.status,
         tag: r.entry.statusTag,
