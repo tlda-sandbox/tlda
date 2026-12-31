@@ -131,7 +131,7 @@ import { PDF_HEIGHT } from './layoutConstants'
 import { SYNCTEX_VIEWBOX_OFFSET } from './synctexAnchor'
 import { openSource } from './sourceEditorJump'
 import { showSourceJumpNotice } from './texsync'
-import { goToPaperReference, showReferencePanel, updateReferenceDocviews } from './docviewReference'
+import { goToPaperReference, referenceViewerOnScreen, updateReferenceDocviews } from './docviewReference'
 import { isFleetHudHidden } from './wm/fleet-hud-state'
 import { setupSvgEditor, syncDocumentShapes, anchorIdToLabel, type ReloadResult } from './editorSetup'
 import * as sourceMap from './sourceMap'
@@ -1690,8 +1690,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
               title: dvTitle,
             })
             // With no viewer on screen to show it, go there.
-            if (docviews === 0 || isFleetHudHidden()) goToPaperReference(editor, document.pages[page - 1].shapeId, yTop)
-            else showReferencePanel(editor)
+            if (docviews === 0 || isFleetHudHidden() || !referenceViewerOnScreen()) goToPaperReference(editor, document.pages[page - 1].shapeId, yTop)
             trace(via, { page, label: labelForRegion, docviews })
             return true
           })

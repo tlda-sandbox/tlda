@@ -1465,6 +1465,15 @@ html[data-theme="dark"] .identity-auto-notice {
 .doc-card:hover .doc-card-ctl {
   opacity: 0.8;
 }
+/* By touch, a tap on the card shows them (tapShowsControls.ts). */
+.doc-card[data-tapped] .doc-card-ctl {
+  opacity: 0.8;
+}
+@media (pointer: coarse) {
+  .doc-card .doc-card-ctl::after { content: ""; position: absolute; inset: -12px -1px -14px -10px; }
+  .doc-card .doc-card-fold::after { inset: -12px -14px -14px -12px; }
+  .doc-card .doc-card-close::after { inset: -12px -12px -14px -2px; }
+}
 .doc-card .doc-card-fold {
   left: 2px;
   width: 8px;

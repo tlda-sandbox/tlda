@@ -16,6 +16,7 @@ import App from './App.tsx'
 import { installAppShellFreshnessProbe } from './appShellFreshness'
 import { installFleetWebNotifications, installUnreadAppBadge } from './fleet-data-adapter'
 import { installSelfProfiler } from './selfProfiler'
+import { installTapShowsControls } from './tapShowsControls'
 import { log } from './logger'
 import { setRecordingLogger } from './recording/recorder'
 import { setStickyTranscriber } from './sticky/stickySession'
@@ -69,6 +70,8 @@ installSelfProfiler()
   // Re-check when window moves to a different monitor
   window.addEventListener('resize', updateHiresScale)
 }
+
+installTapShowsControls()
 
 // Global mousemove class — visible while cursor is moving, fades after 1.5s idle
 {

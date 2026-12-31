@@ -121,6 +121,7 @@ import { createJsonlIngestor } from '../daemon/jsonl-ingestor.mjs'
 import { actionForSymptom, notificationIsStale, performNotificationSymptomAction, suggestRestartDue } from '../daemon/notification-symptom-action.mjs'
 import { createDeferredNotificationWakes, DEFERRED_WAKE_CAUSE } from '../daemon/deferred-notification-wakes.mjs'
 import { clearChannelGap, noteChannelGapNoOp } from '../daemon/channel-unreachable.mjs'
+import { createNotificationStarts } from '../daemon/notification-starts.mjs'
 import {
   createJsonlProcessBindingReconciler,
   oncePerTurn,
@@ -159,7 +160,7 @@ import { ensureModesForLiveAgents, rebuildModeFiles, removeModeFiles, setModeFor
 import { createCourseLockMirror, removeCourseLockFiles } from '../agent-launch/course-lock-file.mjs'
 import { createLocalAgentLedger } from '../agent-launch/local-agent-ledger.mjs'
 import { isEnforcedHarness } from '../shared/agent-mode.mjs'
-import { listRuntimeSessionNames, listRunningSessionNames, listSessionNames, sessionConfirmedDead, sessionRuntimeState, terminateOwnedTmuxPane, terminateTmuxSession } from '../agent-launch/tmux.mjs'
+import { exitedPaneOutput, listRuntimeSessionNames, listRunningSessionNames, listSessionNames, sessionConfirmedDead, sessionRuntimeState, terminateOwnedTmuxPane, terminateTmuxSession } from '../agent-launch/tmux.mjs'
 import { mintSessionName, repoRoot, sanitizeSessionName } from '../agent-launch/identity.mjs'
 import { resolvePartialMintRuntime } from '../daemon/partial-mint-runtime-recovery.mjs'
 import { resolvePartialMintPermissionAuthority } from '../daemon/partial-mint-permission-authority.mjs'
@@ -1397,12 +1398,21 @@ const lastSuggestRestartByAgent = new Map()
 // cooldown above: a daemon restart clears it, and the bounded worst case is
 // a continuing gap re-firing after two more symptoms.
 const channelGapByAgent = new Map()
+const notificationStarts = createNotificationStarts({
+  readExit: pane => exitedPaneOutput(pane, { tmuxSocket: TMUX_SOCKET }),
+  send: sendMsg,
+  stopping: () => shutdownStarted,
+  log: message => log.warn(`[notification-symptom] ${message}`),
+})
+function wakeForNotice(agentId, notice, cause = DEFERRED_WAKE_CAUSE) {
+  return rpcWake({ fleet_id: agentId, agent_id: agentId, pressureMaxWaitMs: 0 }, { cause, notice })
+}
 // Notification wakes refused at the agent cap, served when a slot frees
 // (daemon/deferred-notification-wakes.mjs). In memory, like the maps above.
 const deferredWakes = createDeferredNotificationWakes({
   census: () => launchCap.census(),
   checkPressure: () => launchThrottle.inspectPressure(),
-  wake: agentId => rpcWake({ fleet_id: agentId, agent_id: agentId, pressureMaxWaitMs: 0 }, { cause: DEFERRED_WAKE_CAUSE }),
+  wake: wakeForNotice,
   sessionOf: agentId => mintStore.resolve(agentId)?.processState?.tmux_session || null,
   maxAgeMs: () => getNotificationWakeMaxAgeMs(),
   log: message => log.warn(`[notification-symptom] ${message}`),
@@ -1413,7 +1423,7 @@ setInterval(() => {
   if (!deferredWakes.size()) return
   deferredWakes.serve().catch(error => log.warn(`[notification-symptom] deferred notification wakes: census failed: ${error?.message || error}`))
 }, DEFERRED_WAKE_CENSUS_MS).unref?.()
-async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, trace_id }) {
+async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, trace_id, sender }) {
   if (!agent_id) throw new Error('missing agent_id')
   if (!symptom) throw new Error('missing symptom')
   log.warn(`[notification-symptom] ${agent_id}: ${symptom}` +
@@ -1457,7 +1467,11 @@ async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, 
     lastSuggestRestartByAgent.set(agent_id, Date.now())
   }
 
-  if (actionForSymptom(symptom) === 'ensure-process' && deferredWakes.refreshIfPending(agent_id, observed_at)) {
+  const notice = { sender, trace_id }
+  if (actionForSymptom(symptom) === 'ensure-process' && notificationStarts.paused(agent_id)) {
+    return { ok: true, agent_id, symptom, recorded: true, acted: false, action: null, paused: true }
+  }
+  if (actionForSymptom(symptom) === 'ensure-process' && deferredWakes.refreshIfPending(agent_id, observed_at, notice)) {
     log.warn(`[notification-symptom] ${agent_id}: ${symptom} -> not acted (its wake is deferred until a slot frees)`)
     return { ok: true, agent_id, symptom, recorded: true, acted: false, action: null, deferred: true }
   }
@@ -1478,7 +1492,7 @@ async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, 
     let wakeResult = null
     const performed = await performNotificationSymptomAction({
       symptom,
-      ensureProcess: async () => { wakeResult = await rpcWake({ fleet_id: agent_id, agent_id, pressureMaxWaitMs: 0 }, { cause: `notification with no reader (${symptom})` }); return wakeResult },
+      ensureProcess: async () => { wakeResult = await wakeForNotice(agent_id, notice, `notification with no reader (${symptom})`); return wakeResult },
       suggestRestart: () => terminalRpc.notifyConnectionDisconnected({ agent_id }),
     })
     if (performed) {
@@ -1514,13 +1528,12 @@ async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, 
     return { ok: true, agent_id, symptom, recorded: true, acted: true, action: performed, already_alive: wakeResult?.alreadyAlive ?? null }
   } catch (e) {
     if ((e?.code === 'cap-refused' || e?.code === 'memory-pressure-held') && actionForSymptom(symptom) === 'ensure-process') {
-      deferredWakes.defer(agent_id, { observedAt: observed_at || null, census: e.census, reason: e.reason || e.message })
+      deferredWakes.defer(agent_id, { observedAt: observed_at || null, census: e.census, reason: e.reason || e.message, notice })
       return { ok: true, agent_id, symptom, recorded: true, acted: false, action: null, deferred: true, ...(e.code === 'memory-pressure-held' ? { reason: e.reason || e.message } : {}) }
     }
     // Reported, not thrown, and NOT death. The server is not waiting on this and
     // decides nothing from it; a remedy that failed is this machine's problem to
-    // show in its own log, and the next symptom report will try again because
-    // both actions converge. See AGENTS.md §"DEATH IS A FLAG IN THE DATABASE".
+    // show in its own log. Three pre-login exits also pause message wakes.
     log.warn(`[notification-symptom] ${agent_id}: remedy failed: ${e?.message || e}`)
     return { ok: false, agent_id, symptom, recorded: true, acted: false, error: e?.message || String(e) }
   }
@@ -1594,6 +1607,7 @@ const agentLiveness = createAgentLiveness({
     const { probed, names } = await listRunningSessionNames({ tmuxSocket: TMUX_SOCKET })
     if (!probed) return observed
     const running = new Set(names || [])
+    await notificationStarts.sweep(running)
     for (const binding of bindings) {
       if (!binding.tmuxSession) {
         observed.set(binding.id, LIVENESS_PROCESS.UNKNOWN)
@@ -2360,6 +2374,7 @@ const wakeMint = createDaemonWakeCore({
     name: facts.friendlyName,
     kind: facts.launchRecipe?.kind,
     harness: facts.launchRecipe?.modelSpec?.harness,
+    onRuntimeExited: () => notificationStarts.exited(facts.fleetId, wakeParams.notice),
     onLifecycleEvent: wakeParams.onLifecycleEvent,
     checkWaiting: () => {
       const retired = retiredRefusal(mintStore.get(facts.mintId), facts.mintId)
@@ -2379,6 +2394,7 @@ const wakeMint = createDaemonWakeCore({
     })
     const modelOverride = resolveWakeModelOverride({ facts, requestedModel: wakeParams.model, config: wakePermission.config })
     assertWakeModelGrant({ ...wakePermission, override: modelOverride, permissionGrant: ledgerGrant })
+    let trackPane
     const processFact = await launchMintProcess({
       ...recipeForWake(facts.launchRecipe, facts.mintId, { repoRoot: repoRoot() }),
       ...modelOverride,
@@ -2413,8 +2429,11 @@ const wakeMint = createDaemonWakeCore({
         slot?.setSession(tmuxSession)
         return mintStore.recordPreSpawnSession(facts.mintId, tmuxSession, daemonKey)
       },
-      onBeforeProcessStart: ({ tmuxSession }) => slot?.markStarting(tmuxSession),
-      onProcessCreated: ({ paneId }) => slot?.setPane(paneId),
+      onBeforeProcessStart: async ({ tmuxSession }) => {
+        if (wakeParams.notice) trackPane = await notificationStarts.begin(facts.fleetId, wakeParams.notice)
+        slot?.markStarting(tmuxSession)
+      },
+      onProcessCreated: pane => { slot?.setPane(pane.paneId); trackPane?.(pane) },
       onProcessNotStarted: () => slot?.markNotStarted(),
       onStartupProblem: problem => facts.fleetId && sendStartupProblem(facts.fleetId, problem),
     })
@@ -2751,6 +2770,7 @@ async function rpcMint(params = {}) {
 // choice the agent comes back on the account it has.
 async function wakeOnAccount(params) {
   const facts = mintStore.resolve(params.mint_id || params.mintId || params.fleet_id || params.fleetId || params.name)
+  if (!params.notice) notificationStarts.clear(facts?.fleetId)
   if (params.claudeCenter !== undefined || !facts?.launchRecipe?.claudeCenter) return wakeMint(params)
   const { cwd } = facts.launchRecipe
   let choice = null
@@ -2771,7 +2791,7 @@ async function wakeOnAccount(params) {
   return out
 }
 
-async function rpcWake(params = {}, { cause = 'unstated', local = false } = {}) {
+async function rpcWake(params = {}, { cause = 'unstated', local = false, notice = null } = {}) {
   const identifier = params.mint_id || params.mintId || params.fleet_id || params.fleetId || params.name
   const facts = mintStore.resolve(identifier)
   // Every wake says who asked. A wake the log cannot explain is a loop nobody
@@ -2840,7 +2860,7 @@ async function rpcWake(params = {}, { cause = 'unstated', local = false } = {}) 
   }
   const previous = facts?.launchRecipe?.claudeCenter
   const started = new Date().toISOString()
-  const out = await wakeOnAccount(params)
+  const out = await wakeOnAccount({ ...params, notice })
   recordWakeClaudeCenter({ store: mintStore, mintId: facts?.mintId, center: claudeCenter, result: out })
   // Local wakes bypass the server move route. Only announce a confirmed
   // change, dated before the resume so a fresh refusal survives the reply.
@@ -3078,7 +3098,11 @@ machineRpc.register({
   'resolve-agent-route': resolveAgentRoute,
   'project-working-agents': createProjectWorkingAgents({ permissionLedger, daemonKey: `${MACHINE_ID}:${ACTIVE_ENV}`, log }),
   'hook-evidence': params => remoteEvidence.admitHook(params),
-  'server-activity': params => remoteEvidence.admitServerActivity(params),
+  'server-activity': params => {
+    if (!params.login) return remoteEvidence.admitServerActivity(params)
+    notificationStarts.clear(params.agent_id)
+    return { ok: true }
+  },
   'native-subagent-routes': ({ parent_agent_id, child_agent_ids }) =>
     jsonlIngestor.nativeSubagentRoutes(parent_agent_id, child_agent_ids),
   'native-subagent-route-for-tool-use': ({ parent_agent_id, tool_use_id }) =>

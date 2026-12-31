@@ -313,14 +313,21 @@ export function createAgentCapGate({
   }
   async function run(operation, launch, execute) {
     const slot = await reserve(operation, launch)
-    if (!slot) return execute(null)
     try {
       const result = await execute(slot)
-      await slot.waitForRuntime()
+      if (slot) await slot.waitForRuntime()
       return result
     } catch (error) {
+      // Kickoff can observe the exit even without a cap. Read the pane
+      // while it still belongs to this launch, before cleanup removes it.
+      if (error?.code === 'launch-runtime-exited' && launch?.onRuntimeExited) {
+        try { await launch.onRuntimeExited() } catch (reportError) {
+          error.message += ` Exit report failed: ${reportError.message}`
+        }
+      }
+      if (!slot) throw error
       return await slot.fail(error)
-    } finally { await slot.release() }
+    } finally { if (slot) await slot.release() }
   }
   // A census on request: the running sessions, and how many slots are taken
   // (running agents plus launches still in flight) against the cap.

@@ -6,7 +6,6 @@ import { lookupSourceLine, pdfToEditorCanvas, SYNCTEX_VIEWBOX_OFFSET } from './s
 import { PDF_HEIGHT } from './layoutConstants'
 import { buildErrorReferenceFromPosition, updateReferenceDocviews as updateOwnedReferenceDocviews } from '../shared/docview-reference.mjs'
 import { isMyFleetShape } from './shapes/fleet-ownership'
-import { readingLeft } from './paperReadingWidth'
 
 export interface DocviewReference {
   label: string
@@ -20,22 +19,11 @@ export function updateReferenceDocviews(editor: Editor, reference: DocviewRefere
   return updateOwnedReferenceDocviews(editor, reference, isMyFleetShape)
 }
 
-/**
- * On a touch screen the panel a reference opens in can be mostly off the side,
- * so that pressing the reference seems to do nothing. Slide it into view, with
- * as much of the paper as there is room for. The Back arrow slides back.
- */
-export function showReferencePanel(editor: Editor) {
-  if (!window.matchMedia?.('(pointer: coarse)').matches) return
-  const left = readingLeft(editor), right = editor.getViewportScreenBounds().maxX - 2
-  const panels = [...document.querySelectorAll('.fleet-hud-wrap .fleet-docview')]
-    .map(panel => panel.getBoundingClientRect()).filter(({ width }) => width)
-  if (!panels.length || panels.some(panel => panel.left >= left - 1 && panel.right <= right + 1)) return
-  // The one nearest the paper, whichever side it is on.
-  const [panel] = panels.sort((a, b) => Math.min(Math.abs(a.right), Math.abs(a.left - right)) - Math.min(Math.abs(b.right), Math.abs(b.left - right)))
-  const dx = panel.left < left ? left - panel.left : right - panel.right
-  const { x, y, z } = editor.getCamera()
-  beginJump(editor).setCamera({ x: x + dx / z, y, z }, { animation: { duration: 200 } })
+/** Whether a viewer of ours has at least half of itself on screen, across and down, to show a reference in. */
+export function referenceViewerOnScreen() {
+  const half = (start: number, end: number, screen: number) => Math.min(end, screen) - Math.max(start, 0) >= (end - start) / 2
+  return [...document.querySelectorAll('.fleet-hud-wrap .fleet-docview')].map(viewer => viewer.getBoundingClientRect())
+    .some(({ left, right, top, bottom }) => right > left && half(left, right, window.innerWidth) && half(top, bottom, window.innerHeight))
 }
 
 /**
