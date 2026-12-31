@@ -61,19 +61,60 @@ const FORMULAS = Array.from({ length: 6 }, (_, i) => `$\\hat{\\mu}_{${i}}(x) = \
 // KaTeX's formulas are the ones the app has to take apart to read the words.
 const deckOf = slides => `---\ntitle: "The garden"\nformat:\n  revealjs:\n    html-math-method: katex\n---\n\n${Array.from({ length: slides }, (_, n) => `## Bed ${n + 1}\n\n${FORMULAS.map((formula, i) => `- Row ${i + 1} grows as ${formula} by the end of June.`).join('\n')}\n`).join('\n')}`
 
-export async function prepare({ copy, appDir, dir }) {
-  for (const [name, slides] of Object.values(DECKS)) await createProject(copy.origin, { name, title: `A deck of ${slides} slides`, files: [['deck.qmd', deckOf(slides)]] })
+// A project keeps its edits in order. Other documents can run on other workers.
+export const parts = [
+  { id: 'stroke', steps: 1 },
+  { id: 'long', steps: 2 },
+  { id: 'paper', document: 'a paper', steps: 15 },
+  { id: 'notes', document: 'notes', steps: 15 },
+  { id: 'deck', document: 'a deck', steps: 4 },
+]
+
+export function combineParts(rows) {
+  const errors = []
+  const seen = new Set()
+  let finishedAt = -Infinity
+  const result = { ...rows.find(Boolean), steps: [], pageErrors: [], notes: [], partDurationsMs: {}, durationMs: 0 }
+  for (const [index, part] of parts.entries()) {
+    const row = rows[index]
+    if (!row) { errors.push('Missing ' + part.id); continue }
+    if (row.error) errors.push(part.id + ' ' + row.error)
+    if (row.steps.length !== part.steps) errors.push(part.id + ' ran ' + row.steps.length + ' of ' + part.steps + ' steps')
+    for (const step of row.steps) {
+      if (seen.has(step.name)) errors.push('Repeated ' + step.name)
+      seen.add(step.name)
+    }
+    result.steps.push(...row.steps)
+    result.pageErrors.push(...row.pageErrors)
+    result.notes.push(...row.notes)
+    if (row.startedAt < result.startedAt) result.startedAt = row.startedAt
+    finishedAt = Math.max(finishedAt, Date.parse(row.startedAt) + row.durationMs)
+    result.partDurationsMs[part.id] = row.durationMs
+  }
+  if (result.startedAt) result.durationMs = finishedAt - Date.parse(result.startedAt)
+  if (errors.length) result.error = errors.join('\n')
+  return result
+}
+
+export async function prepare({ copy, appDir, dir, part }) {
   const change = {}
-  const files = { [LONG.file]: longPaper() }
-  await createProject(copy.origin, { name: LONG.project, title: 'A well-marked paper', files: Object.entries(files) })
-  change.long = changer(copy, LONG.project, files)
+  if (!part || part.id === 'stroke') {
+    for (const [name, slides] of Object.values(DECKS)) await createProject(copy.origin, { name, title: `A deck of ${slides} slides`, files: [['deck.qmd', deckOf(slides)]] })
+  }
+  if (!part || part.id === 'long') {
+    const files = { [LONG.file]: longPaper() }
+    await createProject(copy.origin, { name: LONG.project, title: 'A well-marked paper', files: Object.entries(files) })
+    change.long = changer(copy, LONG.project, files)
+  }
   for (const [what, { project, file, write }] of Object.entries(DOCUMENTS)) {
+    if (part && part.document !== what) continue
     const files = { [file]: write() }
     await createProject(copy.origin, { name: project, title: `Marked: ${what}`, files: Object.entries(files) })
     change[what] = changer(copy, project, files)
   }
   const people = await openPeople({ origin: copy.origin, appDir, dir })
-  return { project: DOCUMENTS['a paper'].project, people, change, close: () => people.close() }
+  const project = part?.id === 'long' ? LONG.project : part?.id === 'stroke' ? DECKS.short[0] : DOCUMENTS[part?.document || 'a paper'].project
+  return { part, project, people, change, close: () => people.close() }
 }
 
 // Runs in the page: where some words are, on screen and on the canvas, one box
@@ -143,7 +184,7 @@ function whereInk(name) {
   return painted.map(box => { const a = editor.screenToPage({ x: box.left, y: box.top }), b = editor.screenToPage({ x: box.right, y: box.bottom }); return { left: a.x + wide / 2, right: b.x - wide / 2, top: a.y + wide / 2, bottom: b.y - wide / 2 } }).sort((a, b) => a.top - b.top)
 }
 
-export async function run({ browser, browserOrigin: origin, change, screen, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, change, part, screen, report, only = '' }) {
   const { context: contextOptions } = SCREENS[screen]
   const pageErrors = []
   const open = async (project, name = 'reader') => {
@@ -228,7 +269,7 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
   }
 
   const atOnce = 'a pen stroke starts as quickly on a deck of 70 slides as on one of 3'
-  if (atOnce.includes(only)) {
+  if ((!part || part.id === 'stroke') && atOnce.includes(only)) {
     const outcome = { name: atOnce, places: [] }
     let page
     const took = {}
@@ -273,7 +314,7 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
   }
 
   const oneTap = 'one tap on the round pen button takes up the highlighter'
-  if (oneTap.includes(only)) {
+  if ((!part || part.id === 'long') && oneTap.includes(only)) {
     const outcome = { name: oneTap, places: [] }
     let page
     try {
@@ -289,7 +330,7 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
   }
 
   const manyMarks = 'in a paper marked all the way through, only the marks whose text moved go anywhere'
-  if (manyMarks.includes(only)) {
+  if ((!part || part.id === 'long') && manyMarks.includes(only)) {
     const outcome = { name: manyMarks, places: [] }
     let page
     try {
@@ -341,6 +382,7 @@ export async function run({ browser, browserOrigin: origin, change, screen, repo
   }
 
   for (const [what, { project, file, write }] of Object.entries(DOCUMENTS)) {
+    if (part && part.document !== what) continue
     let written = write()
     const put = async changes => {
       const next = write(changes)

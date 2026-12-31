@@ -387,8 +387,8 @@ Deepgram. Without `deepgramBridgeUrl`, that option is absent.
 
 ### LiveKit
 
-LiveKit enables the document's mic/camera room controls, spatial remote audio,
-and remote video shapes. Create a LiveKit Cloud project (or provide an
+LiveKit enables the call between people, with its microphone and camera controls
+and video. Create a LiveKit Cloud project (or provide an
 equivalent self-hosted server) and obtain its WebSocket URL, API key, and API
 secret. For another deployment, set those
 three variables in the tlda server process environment.

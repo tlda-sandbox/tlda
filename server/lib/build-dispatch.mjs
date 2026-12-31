@@ -119,6 +119,10 @@ async function readRevisionActor(git, sourceRevision) {
   }
 }
 
+/** The same, for a caller that holds the project's revision store. */
+export const revisionActor = async (lifecycle, sourceRevision) =>
+  readRevisionActor(await lifecycle.gitRepository(), sourceRevision)
+
 /**
  * The `source-edit` event for one accepted source transaction.
  *
@@ -2877,11 +2881,11 @@ export const killAllDispatchedBuilds = () => dispatcher().killAllDispatchedBuild
 export const isBuilding = name => dispatcher().isBuilding(name)
 export const isBuildKindPending = (name, kind) => dispatcher().isBuildKindPending(name, kind)
 
-export async function deleteProjectAndBuildSubmissions(name, queue = dispatcher(), sourceRoomDaemon = null) {
+export async function deleteProjectAndBuildSubmissions(name, queue = dispatcher(), sourceRoomDaemon = null, { trash = false } = {}) {
   return serializedPublication(name, async () => {
     await sourceRoomDaemon?.closeProject(name)
     await queue.removeProject(name)
-    await deleteProject(name)
+    return deleteProject(name, { trash })
   })
 }
 

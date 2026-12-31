@@ -38,9 +38,11 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `notebook.mjs` | `notebook`: a paper published as the notebook's static pages can be read, marked and scrolled, and its Lean behaves, as in tlda. |
 | `classroom.mjs` | `classroom`: a student's marks stay on a homework page and a deck, which scroll and pinch as in tlda. Handing in and marking are not covered. |
 | `no-writing-lost.mjs` | `writing`: a person and an agent edit one paper, and every word arrives. |
+| `calls.mjs` | `calls`: two people call from the front page, go through three projects, one reloads, and one transcript has every word once under the right name. |
+| `call-services.mjs` | A private LiveKit server, and a stand-in for the speech service that hears the tones. |
 | `try.mjs` | Runs your own script instead of the checks; see below. |
 
-Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing`, `--screens laptop,ipad,iphone`,
+Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing,calls`, `--screens laptop,ipad,iphone`,
 `--settings changed,standard`, `--only <words in a step's name>`, `--runs N`,
 `--together N`.
 Recordings and screenshots of failures go to `.scratch/release-checks/`.
@@ -64,6 +66,34 @@ The full app has pen and voice controls. Classroom has its own pen. Plain
 HTML relies on the browser and Reveal for navigation. The homework comes
 from the Quarto extension's example, with solutions stripped before building.
 Its Run check uses the same WebR download as a reader's browser.
+
+## Compare the shorter run with a full release
+
+```sh
+node bin/release-checks.mjs <candidate> --compare <last-verified-release>
+node bin/release-checks.mjs <candidate> --affected <last-verified-release> --dry-run
+```
+
+The comparison runs the full suite once and lists failures the selection
+would have missed. Only the full run can clear a release during evaluation.
+The second command prints a plan. Omit `--dry-run` for a diagnostic run of
+that selection. Both use the checks and app from the candidate commit.
+
+The plan always includes chat, staying at the end and concurrent writing.
+It covers the changed paths and direct importers on both revisions. An
+unrecognized path or missing baseline selects the whole suite. Each decision
+appears before submission. Manual screen, step or check filters are separate
+from this comparison.
+
+## How the marks check shares the workers
+
+Each screen uses five independent app copies for drawing speed, a long
+paper, an edited paper, notes and slides. Each document's edits stay in
+order. The edited papers and notes start first under the normal worker
+limit. Each screen reports the elapsed time from its first start through
+its last finish, the time spent on each part and all 37 steps in order.
+A missing part or repeated step blocks the run. A manual `--only` filter
+still uses a single copy.
 
 ## Run your own browser script
 

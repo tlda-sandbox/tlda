@@ -23,8 +23,8 @@ import { readClaudeTokenFile } from './claude-token-file.mjs'
 // this form requires a readable switch naming a declared account exactly.
 // Only surrounding whitespace is removed; an invalid switch refuses default selection.
 //
-// A launch uses the default account unless the agent has an explicit
-// selection. A new agent minted for a person in `people` uses that person's
+// The default account is the one used when nobody selected one and the usage
+// readings cannot choose (claude-account-choice.mjs). A new agent minted for a person in `people` uses that person's
 // account instead of the default. A resume keeps its original session tree but uses the selected
 // account's token, preserving the conversation.
 

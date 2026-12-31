@@ -78,7 +78,7 @@ for (const confirmExisting of [false, true]) {
     assert.equal(launches, 1)
     assert.equal(readyProbes, confirmExisting ? 3 : 1)
     recordWakeClaudeCenter({ store, mintId: facts.mintId, center: 'team', result })
-    assert.deepEqual(savedRecipe, { ...facts.launchRecipe, claudeCenter: 'team' })
+    assert.deepEqual(savedRecipe, { ...facts.launchRecipe, claudeCenter: 'team', claudeCenterSource: 'explicit' })
   })
 }
 

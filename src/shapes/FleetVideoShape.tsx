@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 import {
   BaseBoxShapeUtil,
   HTMLContainer,
@@ -95,24 +95,37 @@ function FleetVideoComponent({ shape }: { shape: any }) {
       style={{ width: w, height: h }}
     >
       <FleetPanelButtonGroup editor={editor} shape={shape} />
-      <div className="fleet-video-shape__grid">
-        {tiles.length === 0 ? (
-          <div className="fleet-video-shape__empty">waiting for video</div>
-        ) : tiles.slice(0, 4).map(tile => (
-          <div key={tile.key} className="fleet-video-shape__tile">
-            <LiveVideoElement tile={tile} />
-            <div className="fleet-video-shape__label">{tile.name || tile.identity}</div>
-          </div>
-        ))}
-      </div>
+      <LiveVideoTiles tiles={tiles} />
     </div>
   )
 }
 
-function LiveVideoElement({ tile }: { tile: { stream: MediaStream } }) {
+/** `own` stands in for the name on your own picture. */
+export function LiveVideoTiles({ tiles, own }: { tiles: LiveVideoTile[], own?: ReactNode }) {
+  return (
+    <div className="fleet-video-shape__grid">
+      {tiles.length === 0 ? (
+        <div className="fleet-video-shape__empty">waiting for video</div>
+      ) : tiles.slice(0, 4).map(tile => (
+        <div key={tile.key} className="fleet-video-shape__tile">
+          <LiveVideoElement tile={tile} />
+          {(tile.local && own) || <div className="fleet-video-shape__label">{tile.name || tile.identity}</div>}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// You see yourself as in a mirror; what is sent isn't turned. A camera that faces
+// away from you isn't a mirror either.
+function isMirror(tile: LiveVideoTile) {
+  return !!tile.local && tile.stream.getVideoTracks()[0]?.getSettings().facingMode !== 'environment'
+}
+
+function LiveVideoElement({ tile }: { tile: LiveVideoTile }) {
   return (
     <video
-      className="fleet-video-shape__media"
+      className={`fleet-video-shape__media${isMirror(tile) ? ' fleet-video-shape__media--mirror' : ''}`}
       autoPlay
       muted
       playsInline

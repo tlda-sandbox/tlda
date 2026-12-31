@@ -92,7 +92,6 @@ import { FleetSourceEditorTool } from './tools/FleetSourceEditorTool'
 import { TerminalTool } from './tools/TerminalTool'
 import { PlaybackTool } from './tools/PlaybackTool'
 import { FleetVideoShapeUtil } from './shapes/FleetVideoShape'
-import { LiveRoomController } from './livekit/LiveRoomController'
 import { RibbonEraserTool } from './tools/RibbonEraserTool'
 import { RibbonHighlightTool } from './tools/RibbonHighlightTool'
 import { initSignalConnection, teardownSignalConnection, dispatchSignalDirect, broadcastCamera, broadcastPresenter, onBuildStatusSignal, onCompareSignal, type BuildError, type BuildWarning } from './useYjsSync'
@@ -1428,12 +1427,6 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
          * and no longer does. */}
         <FollowingBadge />
         <PlaybackPill state={playbackState} />
-        {editorRef.current && (
-          <LiveRoomController
-            projectName={document.name}
-            editor={editorRef.current}
-          />
-        )}
         <SyncErrorPill />
         <RecorderErrorPill />
         <BuildErrorPill />
@@ -1896,7 +1889,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
                 // A resumed Preview has a camera too: fitting its saved slide
                 // again discards pans made to reveal the HUD band above it.
                 // Explicit slide/camera links still own their landing.
-                editor.setCamera(session.camera)
+                editorSetup.restoreCamera(session.camera)
               }
               // Every document of the project is a column beside the built one
               // (projectDocumentPlacement). A first visit -- no link naming a

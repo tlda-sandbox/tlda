@@ -100,6 +100,7 @@ import { previewPaperPlace } from '../paperPlacePreview'
 // of this file tears down every subscription, and a remount whose tail goes
 // BACKWARDS is exactly what that would look like.
 import { noteFollowTransition, notePanelPaint, notePanelTail } from '../fleet/chat-freeze-probe.mjs'
+import { hasHistoryClock, historyNow } from '../historyClock'
 import { chatHistoryBoundary, chatHistoryContinuationVersion, chatHistoryStatus, subscribeChat, subscribeChatHistoryContinuation } from '../fleet/chat-subscription.mjs'
 // @ts-ignore — vanilla JS module
 import { installChatImageRetry } from '../fleet/chat-image-retry.mjs'
@@ -147,7 +148,7 @@ import { loadPaperItemPreview } from '../fleet/paper-item-preview'
 import { paperItemHref } from '../../shared/paper-item-link.mjs'
 import { isTerminalAvailableForAgent, visibleChatEvents } from '../fleet/fleet-chat-visibility.mjs'
 import type { Suggestion } from '../fleet-data-adapter'
-import { FleetUsageLimitNotice } from './FleetUsageLimitNotice'
+import { useUsageLimitStatus } from './FleetUsageLimitNotice'
 import { usageLimitedTarget } from '../fleet/usage-limited-target'
 import { dropPillOnTarget, commitRegisteredChatFilterDrop, chatInsertBus, filterDropPreview, chipContentStore, focusExistingAgentChat, defaultAgentChatTarget } from './FleetPillShape'
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter'
@@ -1634,7 +1635,7 @@ export class FleetChatShapeUtil extends BaseBoxShapeUtil<any> {
 }
 
 function formatElapsedTime(startMs: number): string {
-  const secs = Math.floor((Date.now() - startMs) / 1000)
+  const secs = Math.max(0, Math.floor((historyNow() - startMs) / 1000))
   return secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`
 }
 
@@ -1672,7 +1673,8 @@ function ContextBadge({ percent }: { percent?: number }) {
  * fought the virtualized chat layout — flashed on every message — and was
  * reverted; see scratch/status-line-spec.md.)
  */
-function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibernatingAgents, statusTargetIds, ctx, itemCount: _itemCount, escalationState, suggestions, voiceStatus }: {
+function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibernatingAgents, statusTargetIds, ctx, itemCount: _itemCount, escalationState, suggestions, voiceStatus, usage }: {
+  usage: ReturnType<typeof useUsageLimitStatus>
   thinkingAgents: Map<string, number>
   compactingAgents: Map<string, number>
   contextPercent: Map<string, number>
@@ -1726,6 +1728,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
   }, [suggestions, ctx])
   const rowAgentIds = useMemo(() => {
     const ids = new Set<string>(statusAgents.keys())
+    if (usage) ids.add(usage.id)
     for (const k of suggestionsByAgent.keys()) ids.add(k)
     // A row with suggestions but no status and no context% is a bot (e.g. todd) —
     // float it above the working agents. Order within each group is preserved.
@@ -1735,7 +1738,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
       contextPercent.get(id) === undefined
     const all = [...ids]
     return [...all.filter(isBot), ...all.filter((id) => !isBot(id))]
-  }, [statusAgents, suggestionsByAgent, contextPercent])
+  }, [statusAgents, suggestionsByAgent, contextPercent, usage?.id])
 
   const statusKeysStr = [...statusAgents.keys()].join(',')
   useEffect(() => {
@@ -1809,7 +1812,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
         return [
           <div key={agentId} className="chat-line chat-thinking" style={{ padding: '2px 0', lineHeight: 1.5, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'baseline', gap: 6 }}>
             {/* left: agent + status */}
-            <span style={{ justifySelf: 'start', minWidth: 0 }}>
+            {usage?.id === agentId ? usage.notice : <span style={{ justifySelf: 'start', minWidth: 0 }}>
               <span className="thinking-text">
                 <PrettyName prettyName={ctx.agentPrettyName(agentId) ?? ctx.agentFullName(agentId)} />
               </span>
@@ -1822,7 +1825,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
                   <span style={{ opacity: tierOpacity(3), transition: 'opacity 0.15s' }}>💀</span>
                 </span>
               )}
-            </span>
+            </span>}
             {/* right: voice status (composer mode) + context info */}
             <span style={{ justifySelf: 'end', display: 'inline-flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
               {showVoiceOnRow && voiceStatusEl}
@@ -2575,10 +2578,11 @@ function ActivityFoldControls({ host, deadline, onCollapse, onExpire, onKeepOpen
       onExpire()
     }
     const tick = () => {
-      const left = deadline - Date.now()
+      const left = deadline - historyNow()
       if (left > 0) {
         setSeconds(Math.ceil(left / 1000))
-        timer = setTimeout(tick, left % 1000 || 1000)
+        // A history copy's clock runs at its own speeds, stops and is dragged.
+        timer = setTimeout(tick, hasHistoryClock ? 200 : left % 1000 || 1000)
         return
       }
       // Folding under a reader who has scrolled up either moves the text they
@@ -2766,7 +2770,7 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
         autoOpenKey = JSON.stringify(['auto-open', fold.dataset.agent, liveAt])
         const waiting = expandedRows.has(autoOpenKey)
           && readerIsAwayFromTail(fold.closest<HTMLElement>('.fleet-chat-log-anchored'))
-        if (proposed > Date.now() || waiting) {
+        if (proposed > historyNow() || waiting) {
           deadline = proposed
           expandedRows.add(autoOpenKey)
         } else if (expandedRows.delete(autoOpenKey)) {
@@ -7651,6 +7655,13 @@ function FleetChatInner({
   )
   const loadUsageLimitOffer = useCallback((agentId: string) => fleetEphemeral('agent-accounts', { agent: agentId, usage_limit_move: true }), [])
   const moveUsageLimitedAgent = useCallback((agentId: string, account: string) => fleetDurable('move-account', { agent: agentId, account }), [])
+  const usage = useUsageLimitStatus({
+    target: deadTargetAgent ? null : usageLimitTarget,
+    scope: sendTargetsKey,
+    events,
+    loadOffer: loadUsageLimitOffer,
+    move: moveUsageLimitedAgent,
+  })
 
   const triggerReanimate = useCallback((agent: { id: string; name: string }) => {
     setReanimateStatus({ agentId: agent.id, state: 'pending' })
@@ -8897,6 +8908,7 @@ function FleetChatInner({
                 ) : item?._status ? (
                   isConversational ? null : (
                   <ThinkingStatus
+                    usage={deadTargetAgent ? null : usage}
                     thinkingAgents={thinkingAgents}
                     compactingAgents={compactingAgents}
                     contextPercent={contextPercent}
@@ -9073,9 +9085,7 @@ function FleetChatInner({
               {reanimateStatus?.message && <span className="fleet-dead-reanimate-status">{reanimateStatus.message}</span>}
             </div>
           )}
-          {!deadTargetAgent && (
-            <FleetUsageLimitNotice key={sendTargetsKey} target={usageLimitTarget} loadOffer={loadUsageLimitOffer} move={moveUsageLimitedAgent} />
-          )}
+          {!deadTargetAgent && isConversational && usage?.notice}
           <input
             ref={imageFileInputRef}
             type="file"
@@ -9490,6 +9500,9 @@ function FleetChatInner({
  * delivery. There is no second history access path.
  */
 const CHAT_FIRST_PAGE = 100
+// With a clock the newest rows are the ones it holds back, so a panel asks for
+// the most the server answers at once.
+const HISTORY_CLOCK_PAGE = 500
 
 function useChatFilterSubscription(shape: any) {
   const { filter } = shape.props as { filter: [string, string][][] }
@@ -9507,7 +9520,7 @@ function useChatFilterSubscription(shape: any) {
     const bufferKey = `chat:${shape.id}`
     return subscribeChat(
       dnf,
-      CHAT_FIRST_PAGE,
+      hasHistoryClock ? HISTORY_CLOCK_PAGE : CHAT_FIRST_PAGE,
       // The panel's rows land in the panel's own buffer, which is what
       // useFleetEvents already reads. Always MERGE by id — never replace.
       //

@@ -4,7 +4,7 @@
 import { claudeAccounts, defaultClaudeAccount, resolveClaudeCenterLaunch, usesClaudeLogin } from '../agent-launch/claude-center.mjs'
 import { readClaudeTokenFile } from '../agent-launch/claude-token-file.mjs'
 import { heldClaudeUsage } from '../agent-launch/provider-usage.mjs'
-import { seatMintVerdict, seatUsageSummary } from '../shared/spawn-model-options.mjs'
+import { claudeUsageForModel, seatMintVerdict, seatUsageSummary } from '../shared/spawn-model-options.mjs'
 
 // Never infer the running account from today's switch or the transcript
 // directory. A resume can retain both the session and its original directory.
@@ -72,7 +72,7 @@ export function mintSeatVerdictFrom(plan, heldSeats, { force = false, now = Date
   if (!selected) return { seat: null, verdict: null }
   const { seat, tokenFile } = selected
   const held = (heldSeats || []).find(s => s.harness === seat.harness && (s.account || null) === seat.account) || null
-  const reading = seat.harness === 'claude' ? heldClaudeUsage(held, tokenFile, now, fresh) : held
+  const reading = seat.harness === 'claude' ? claudeUsageForModel(heldClaudeUsage(held, tokenFile, now, fresh), plan.modelSpec) : held
   const seatTag = seat.account
     ? (seat.harness === 'claude' ? ` (claude account ${seat.account})` : ` (${seat.harness} ${seat.account})`)
     : ''

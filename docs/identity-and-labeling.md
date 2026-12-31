@@ -193,6 +193,17 @@ fact alone. Liveness checks are cheap and explicit; lost identity is neither.
 This is why `agentRouteOrError` now tests `dead` directly rather than inferring
 it from a missing route.
 
+## When a person gets a row
+
+A person who gives a name, or signs in, is stored when they do. A browser with
+no name makes one up, and is a guest: the name is kept in the tab and on its
+connection, and nothing is stored. The server stores the person through ordinary
+registration just before it handles the first message that is not on the list of
+plain reads in `server/lib/guest-people.mjs`, so what they send is always from a
+person. A mark is saved with the page rather than sent, so the browser says when
+it made one (`save-person`). A message type added later stores the guest unless
+it is put on that list.
+
 ## Why label history is lexical
 
 A historical label filter joins `label_history` spans and requires the agent to

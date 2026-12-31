@@ -94,3 +94,16 @@ test('unknown or ok: minted silently', async () => {
   assert.doesNotMatch(text(result), /seat is/)
   assert.equal(spawns.length, 1)
 })
+
+test('the person the work is for is asked about and travels on the spawn; an unknown one starts nothing', async () => {
+  const { spawns, asked } = stub({ verdict: null })
+  const result = await handleFleetTool('delegate', { mint: { name: 'x', for: 'person' }, message: 'work' })
+  assert.notEqual(result.isError, true, text(result))
+  assert.deepEqual([asked[0].for, asked[0].defaulted], ['person', '1'])
+  assert.deepEqual([spawns[0].for, spawns[0].modelOptions?.for], ['person', undefined])
+
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: false, error: 'mint.for: no one named "nobody"' }) })
+  const refused = await handleFleetTool('delegate', { mint: { name: 'y', for: 'nobody' }, message: 'work' })
+  assert.match(text(refused), /mint refused: mint\.for: no one named "nobody"/)
+  assert.equal(spawns.length, 1)
+})

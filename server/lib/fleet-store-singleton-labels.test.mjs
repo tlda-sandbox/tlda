@@ -111,7 +111,6 @@ test('on-call is a singleton label on a fresh store, and existing holders are le
   agent(store, 'fleet:a', 'alpha')
   agent(store, 'fleet:b', 'beta')
   store.db.prepare("UPDATE agents SET labels = '[\"on-call\"]' WHERE id IN ('fleet:a','fleet:b')").run()
-  store._bustAgentsCache()
   assert.deepEqual(store.livingHoldersOfLabel('on-call'), ['fleet:a', 'fleet:b'])
 
   // Nothing stripped them; the next application is what is refused.

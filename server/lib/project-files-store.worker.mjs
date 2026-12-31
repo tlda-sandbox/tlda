@@ -433,6 +433,10 @@ const withinSearchBound = (timestamp, since, before) => {
   return true
 }
 
+// An archived project's text ranks below the same text in a live one, by more
+// than being the project the reader is in adds.
+const archivedScore = project => project.archived ? -40 : 0
+
 function searchContent(query, options = {}) {
   // Test seam: hold the worker inside a synchronous call, as a slow query
   // does, for the one query named.
@@ -457,10 +461,11 @@ function searchContent(query, options = {}) {
     .filter(name => !options.project || name === String(options.project))
     .filter(name => documentProjectMatch(options.projectFilter, name) !== false)
     .map(name => readProject(name))
-    .filter(p => p?.name && !p.archived)
+    .filter(p => p?.name && (options.includeArchived || !p.archived))
     // The bound is project-granular, so it is applied before the file reads
     // rather than after: an out-of-window project costs no disk at all.
     .filter(p => withinSearchBound(projectSearchTimestamp(p), since, before))
+    .sort((a, b) => !!a.archived - !!b.archived)
     .slice(0, 200)
   phases.listMs = performance.now() - phases.startedAt
   phases.projects = projects.length
@@ -508,14 +513,15 @@ function searchContent(query, options = {}) {
         label: `${note.file}:${note.line} · tag`,
         anchor: null,
         sourceKind: 'note',
-        score: 150 + (note.text.toLowerCase().includes(q.toLowerCase()) ? 80 : 0),
+        ...(project.archived && { archived: true }),
+        score: archivedScore(project) + 150 + (note.text.toLowerCase().includes(q.toLowerCase()) ? 80 : 0),
       } })
     }
     phases.notesMs += performance.now() - at
     // The most any row of a file can score, from what is known without its
     // text: every term is in it, the phrase may be, and so may the best passage.
     for (const entry of indexed.byProject.get(project.name) || []) {
-      const bound = 80 + 12 * terms.length
+      const bound = archivedScore(project) + 80 + 12 * terms.length
         + (entry.title?.toLowerCase?.().includes(phraseLower) ? 30 : 0)
         + (entry.label?.toLowerCase?.().includes(phraseLower) ? 12 : 0)
         + (project.name && currentProject && project.name === currentProject ? 35 : 0)
@@ -572,7 +578,8 @@ function searchContent(query, options = {}) {
         label: `${entry.label}:${passage.line}`,
         anchor: entry.anchor,
         sourceKind: entry.sourceKind,
-        score: score + passage.score,
+        ...(project.archived && { archived: true }),
+        score: archivedScore(project) + score + passage.score,
       } })
     }
     phases.rows += fileRows.length

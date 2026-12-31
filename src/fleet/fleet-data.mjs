@@ -695,6 +695,7 @@ export async function login(name, { persist = true } = {}) {
   _socketHumanId = null
   const res = await browserFleetTransport.durable('login', { name: clean })
   const identity = completedLoginIdentity(res)
+  _guest = false
   _socketHumanId = identity.id
   await flushBrowserDurableOutbox(identity.id)
   _humanId = identity.id
@@ -714,15 +715,32 @@ export async function login(name, { persist = true } = {}) {
   return res
 }
 
+let _guest = false
+
+/** The reader made a mark, which does not go through the server: store them if they were only looking. */
+export function savePerson() {
+  if (!_guest) return
+  _guest = false
+  browserFleetTransport.ephemeral('save-person').catch(error => {
+    _guest = true
+    log.warn('fleet-data', 'could not save the reader as a person', { error: error.message })
+  })
+}
+
 /** Register a new human agent. Used by the IdentityPicker for new users. */
-/** @param {string} name @param {{persist?: boolean, agentId?: string | null, prettyName?: string | null}} [options] */
-export async function registerHuman(name, { persist = true, agentId = null, prettyName = null } = {}) {
+/**
+ * A `guest` is somebody with a made-up name who is only looking: the server
+ * keeps them on this connection and stores the person when they first do something.
+ * @param {string} name @param {{persist?: boolean, agentId?: string | null, prettyName?: string | null, guest?: boolean}} [options]
+ */
+export async function registerHuman(name, { persist = true, agentId = null, prettyName = null, guest = false } = {}) {
   const sanitized = sanitizeIdentityName(name)
   if (!isUsableIdentityName(sanitized)) throw new Error('invalid identity name')
   const humanId = agentId || `fleet:${sanitized}`
   _socketHumanId = null
-  const res = await browserFleetTransport.durable('register', { agent_id: humanId, name: sanitized, pretty_name: prettyName, human: true })
+  const res = await browserFleetTransport.durable('register', { agent_id: humanId, name: sanitized, pretty_name: prettyName, human: true, ...(guest ? { guest: true } : {}) })
   const identity = completedRegistrationIdentity(res)
+  _guest = res.guest === true
   _socketHumanId = identity.id
   await flushBrowserDurableOutbox(identity.id)
   _humanId = identity.id
@@ -1515,7 +1533,7 @@ export function connect() {
         // Fresh/test servers may not have the human row yet. Preserve the
         // browser identity by creating that same human instead of forcing a
         // manual switch or temporary identity.
-        registerHuman(storedName, { persist: !urlName && !temporary }).catch(() => {
+        registerHuman(storedName, { persist: !urlName && !temporary, guest: temporary }).catch(() => {
           _identifyPending = true
           if (!_humanId || _humanName !== storedName) {
             notify('identity', { type: 'identity', id: null, name: storedName, identityResolved: true, needsIdentity: true })

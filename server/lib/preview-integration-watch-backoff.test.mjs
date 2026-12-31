@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
 import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -53,7 +54,7 @@ async function retainPage(storeRoot, project, root, title) {
   }
 }
 
-test('preview-integration-watch backs off repeated unchanged assembly failures and retries on the next poll when inputs change', async t => {
+test('a failed preview cleans its staging, waits through polls and restart, and delivers corrected reader HTML', async t => {
   const root = mkdtempSync(join(tmpdir(), 'watch-backoff-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
 
@@ -81,10 +82,21 @@ test('preview-integration-watch backs off repeated unchanged assembly failures a
     handledAppFingerprint: '3'.repeat(64),
   }))
 
-  // Seed the exact unstripped-comment HTML in a carried staticDir subdirectory that triggered 27,283 loops on iMac:
-  const demoDir = join(staticDir, 'reader-demos-20261028')
-  mkdirSync(demoDir, { recursive: true })
-  writeFileSync(join(demoDir, 'candy-oct27.html'), '<html><body><!-- /main column --><p>demo</p></body></html>')
+  // The reader is not in page-info. Even when it has a removable comment,
+  // its unhidden library section must still stop the entire staged copy.
+  const reader = join(staticDir, 'static/book/_assets/build/reader/decks/example.html')
+  const extra = join(staticDir, 'examples/demo.htm')
+  const vendor = join(staticDir, 'static/book/site_libs/demo.html')
+  const clean = '<p>Read this</p><!--tlda-publication-head-->'
+  const raw = '<!-- /main column -->' + clean + '<aside class="notes">speaker</aside><!-- /content -->'
+  const bad = raw + '<section class="library">private</section>'
+  for (const file of [reader, extra, vendor]) {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, file === reader ? bad : raw)
+  }
+  writeFileSync(join(staticDir, 'page-info.json'), '[]')
+  const workRoot = join(root, 'work')
+  mkdirSync(workRoot)
 
   const secret = 'watch-backoff-secret'
   const app = express()
@@ -95,6 +107,7 @@ test('preview-integration-watch backs off repeated unchanged assembly failures a
 
   const env = {
     ...process.env,
+    TMPDIR: workRoot,
     PROJECTS_DIR: projectsDir,
     TLDA_PREVIEW_ARTIFACT_STORE: storeRoot,
     TLDA_STATIC_DIR: staticDir,
@@ -106,33 +119,59 @@ test('preview-integration-watch backs off repeated unchanged assembly failures a
   delete env.TLDA_PREVIEW_SOURCE_BINDINGS
   delete env.TLDA_PREVIEW_PUBLICATION_DESTINATION
 
-  const child = spawn(process.execPath, [join(REPO, 'bin/preview-integration-watch.mjs'), '--interval', '5'], {
-    env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  t.after(() => { if (!child.killed) child.kill('SIGTERM') })
-
+  delete env.TLDA_PREVIEW_INTEGRATION_KEEP_WORKDIR
+  delete env.TLDA_PREVIEW_INTEGRATION
   let stdout = ''
   let stderr = ''
-  child.stdout.on('data', b => { stdout += b })
-  child.stderr.on('data', b => { stderr += b })
-
-  // Let ~12.5s elapse (t=0s pass #1 fails -> retry in 5s; t=5s pass #2 fails -> backoff 10s;
-  // t=10s poll wakes inside backoff window and must NOT run a 3rd staging pass):
-  for (let i = 0; (stderr.match(/\[preview-integration-watch\] pass failed/g) || []).length < 2 && i < 300; i++) {
-    await new Promise(r => setTimeout(r, 50))
+  function start() {
+    const child = spawn(process.execPath, [join(REPO, 'bin/preview-integration-watch.mjs'), '--interval', '5'], {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    t.after(() => { if (!child.killed) child.kill('SIGTERM') })
+    child.stdout.on('data', b => { stdout += b })
+    child.stderr.on('data', b => { stderr += b })
+    return child
   }
-  assert.equal((stderr.match(/\[preview-integration-watch\] pass failed/g) || []).length, 2, `expected 2 initial failures:\n${stderr}`)
-  await new Promise(r => setTimeout(r, 9000))
-  const failuresDuringBackoff = (stderr.match(/\[preview-integration-watch\] pass failed/g) || []).length
-  assert.equal(failuresDuringBackoff, 2, `unchanged failing inputs must back off across the next 5s poll instead of failing a 3rd time, got ${failuresDuringBackoff}:\n${stderr}`)
-
-  // Fix the offending carried HTML while inside the 10s backoff window; the very next 5s poll must detect the changed input and deliver immediately:
-  rmSync(demoDir, { recursive: true, force: true })
-  for (let i = 0; !stdout.includes('[preview-integration-watch] pass: delivered') && i < 300; i++) {
-    await new Promise(r => setTimeout(r, 50))
+  async function waitFor(condition) {
+    for (let i = 0; !condition() && i < 900; i++) await new Promise(r => setTimeout(r, 50))
+    assert.ok(condition(), `watcher output:\n${stdout}\n${stderr}`)
   }
-  child.kill('SIGTERM')
-  assert.match(stdout, /\[preview-integration-watch\] pass: delivered/, `expected immediate delivery on next poll after input change:\nstdout:\n${stdout}\nstderr:\n${stderr}`)
+  const state = () => JSON.parse(readFileSync(statePath, 'utf8'))
+  const staging = () => readdirSync(workRoot).filter(name => name.startsWith('tlda-preview-integration-'))
+  const failures = () => (stderr.match(/\[preview-integration-watch\] pass failed/g) || []).length
+  const skipped = () => (stdout.match(/previous assembly failed/g) || []).length
+  const first = start()
+  await waitFor(() => failures() > 0)
+  assert.match(stderr, /example\.html: .*unhidden \.library/)
+  assert.deepEqual(staging(), [], 'released staging tree and claim before reporting failure')
+  assert.equal(readFileSync(reader, 'utf8'), bad, 'the current tree was never edited')
+  assert.equal(state().handledInputFingerprint, '2'.repeat(64))
+  assert.match(state().failedWatchFingerprint, /^[a-f0-9]{64}$/)
+  // A previous interrupted cleanup is still recoverable during the pause.
+  mkdirSync(join(workRoot, 'tlda-preview-integration-1000-1.managed'))
+  await waitFor(() => skipped() >= 2)
+  assert.deepEqual(staging(), [])
+  const closed = once(first, 'close')
+  first.kill('SIGTERM')
+  await closed
+  const count = skipped()
+  const second = start()
+  await waitFor(() => skipped() > count)
+  assert.equal(failures(), 1, 'an unchanged failure is not restaged, even on restart')
+  assert.deepEqual(staging(), [])
+
+  // Change only the nested, unlisted reader. Leave the removable material.
+  writeFileSync(reader, raw)
+  await waitFor(() => stdout.includes('[preview-integration-watch] pass: delivered'))
+  const stopped = once(second, 'close')
+  second.kill('SIGTERM')
+  await stopped
+  assert.equal(failures(), 1)
+  assert.deepEqual(staging(), [])
+  assert.equal(state().failedWatchFingerprint, undefined)
+  assert.equal(readFileSync(reader, 'utf8'), clean)
+  assert.equal(readFileSync(extra, 'utf8'), clean)
+  assert.equal(readFileSync(vendor, 'utf8'), raw)
   assert.equal(existsSync(join(staticDir, 'static', 'book', 'chapters', 'a.html')), true)
 })

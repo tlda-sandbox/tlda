@@ -111,6 +111,13 @@ const MINIFIED = /\.min\.js$/
 // a product site that has not been looked at yet.
 
 const ALLOWED = {
+  'src/livekit/callConnection.ts': {
+    count: 1,
+    category: 'product',
+    reason: 'The call protocol, /ws/call: who is in the call, and a stream of the person\'s own sound with '
+      + 'its age, sent in order and dropped oldest first. Fleet transport carries fleet envelopes that are '
+      + 'acknowledged and replayed one by one, not a sound stream, and its Node client cannot run in a page.',
+  },
   'test/fly-selfhost-entrypoint.test.mjs': {
     count: 1,
     category: 'tooling',

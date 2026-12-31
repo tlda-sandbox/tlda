@@ -144,3 +144,29 @@ export async function addSpeechService(page, { delayMs = 120 } = {}) {
     connected: () => !!socket,
   }
 }
+
+/**
+ * Hears sound as words: `onWord(index, ms)` as each ends, with how long before
+ * the end of this sound it began, and `onQuiet()` after a pause.
+ */
+export function listener({ onWord, onQuiet }) {
+  let left = new Int16Array(0), word = -1, frames = 0, odd, quiet = 0, before = 0
+  const end = () => { if (word >= 0 && frames >= 4) onWord(word, before); word = -1; frames = 0 }
+  return {
+    end,
+    sound(samples) {
+      const all = new Int16Array(left.length + samples.length); all.set(left); all.set(samples, left.length)
+      let at = 0
+      for (; at + FRAME <= all.length; at += FRAME) {
+        const now = wordIn(all.subarray(at, at + FRAME))
+        if (now === word) { frames++; odd = undefined }
+        // One slice that passes for another word doesn't end this one: see above.
+        else if (now >= 0 && word >= 0 && odd === undefined) odd = now
+        else { before = (all.length - at) / RATE * 1000 + frames * 20; end(); word = now; frames = now === odd ? 2 : 1; odd = undefined }
+        quiet = now < 0 ? quiet + 20 : 0
+        if (quiet === 400) onQuiet()
+      }
+      left = all.slice(at)
+    },
+  }
+}

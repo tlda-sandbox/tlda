@@ -32,6 +32,7 @@ import { parseFilter, evalExpr, labelsForAgent } from '../../shared/fleet-labels
 import { fleetRosterCategory } from '../../shared/fleet-runtime-status.mjs'
 import { resolveSpawnMachine } from '../lib/spawn-routing.mjs'
 import { observeRosterChannelHealth, summarizeFleetRosterTruth } from '../lib/fleet-roster-truth.mjs'
+import { gzipJsonResponses } from '../lib/gzip-html-responses.mjs'
 import { readFleetRoster, filterMentionsDead, filteredFleetRosterPage, rosterTruthLabelsForAgent } from '../lib/fleet-roster-page.mjs'
 import { daemonAddress, describeAgentAddress } from '../../shared/agent-move-target.mjs'
 import { transferTaskLifecycle } from '../lib/task-lifecycle.mjs'
@@ -735,7 +736,7 @@ export function createFleetRouter({ fleetStore, inboxEnv, addInboxGuidance = mes
   // DNF-filterable, capped slice of rows.
   //   ?filter=<json DNF>  scope rows (e.g. [[["awake"]]], a label, a name)
   //   ?limit=<n>          cap rows (default 50); totals are always whole-fleet
-  router.get('/api/fleet-table', async (req, res) => {
+  router.get('/api/fleet-table', gzipJsonResponses, async (req, res) => {
     const controller = new AbortController()
     const cancelled = () => controller.abort()
     req.once('aborted', cancelled)

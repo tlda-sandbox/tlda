@@ -102,18 +102,21 @@ test('runMoveAccountLifecycle allows terminal_unresolved when the agent is alrea
     choices,
     killPayload: { agent_id: hibernatingAgent.id },
     sendDaemonDurable: async (_key, op, payload) => {
-      rpcCalls.push({ op, payload })
+      rpcCalls.push({ op, payload, at: new Date().toISOString() })
       if (op === 'kill-session') return { ok: true, terminal_unresolved: true }
       return { ok: true, action: 'respawned', claudeCenter: 'max' }
     },
     getAgentDaemonRoute: async () => seat,
+    insertWakeLifecycleEvent: event => { rpcCalls.push({ op: 'lifecycle', at: event.startedAt }) },
     broadcastState: id => broadcasts.push(id),
   })
 
   assert.equal(result.ok, true)
   assert.equal(result.account, 'max')
   assert.equal(result.action, 'respawned')
-  assert.deepEqual(rpcCalls.map(c => c.op), ['kill-session', 'wake'])
+  assert.deepEqual(rpcCalls.map(c => c.op), ['kill-session', 'wake', 'lifecycle'])
+  assert.ok(rpcCalls[0].at <= result.startedAt && result.startedAt <= rpcCalls[1].at)
+  assert.equal(rpcCalls[2].at, result.startedAt)
   assert.deepEqual(broadcasts, ['fleet:hibernating-1'], 'broadcastState must receive agent.id')
 })
 

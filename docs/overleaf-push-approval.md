@@ -21,6 +21,8 @@ tlda project remote preflight overleaf
   Git history. Review `files` (the whole tree), `changedFiles` (the net
   change) and `historyFiles` (paths in outgoing commits, even removed ones).
   Include figures, code and other tracked files in the review.
+  `untrackedFiles` lists what is in the folder and will not be sent. Look
+  there for a file the paper needs that nobody has committed.
 - **Scope** follows the checkout. Review separate main and supplement
   projects independently. A whole-branch export cannot separate files
   that share history.

@@ -70,7 +70,10 @@ export function createLinkedVersions({ readTags, log = console, makeTarget = mak
   async function work() {
     while (waiting.length) {
       const next = waiting.shift()
-      try { await make(next) } catch (error) { log.warn(`[linked-versions] ${next.project}@${next.history} could not be looked up ahead of its link: ${error.message}`) }
+      try { await make(next) } catch (error) {
+        // Preparing is only a head start: opening the link does the same work and shows the failure.
+        log.warn(`[linked-versions] ${next.project}@${next.history} could not be looked up ahead of its link: ${error.message}`)
+      }
     }
   }
 

@@ -1,47 +1,84 @@
 # LiveKit voice and video
 
-LiveKit supplies the optional real-time media path. The document is the room:
-there is no separate meeting page and opening a document does not join a call.
+LiveKit supplies the optional real-time media path. A call is between people,
+not inside a project: there is one call for the whole tlda, and it stays up
+while each person moves between projects and the index. Opening tlda or a
+document does not join it.
 
 ## What is wired
 
-Open the table-of-contents panel and use its microphone and camera glyphs:
+One call button sits at the top right of the index and of every project.
 
-- The microphone joins the document's room. Once joined, the same glyph mutes
-  or unmutes the local microphone.
-- The camera joins if necessary and then turns the local camera on or off.
-  Dragging the camera glyph places the video panel.
-- Remote audio is subscribed automatically. Spatial audio is enabled by
-  default in the session store and uses Web Audio panning when the browser
-  supports it.
-- Local and remote camera tracks appear in a `fleet-video` canvas shape, with
-  at most four visible tiles. The automatically created shape is removed when
-  the call ends.
-- Call microphone and participant state is published to the existing speech
-  HUD rather than a separate call toolbar.
+- With nobody in the call it reads **Call**. When somebody is in it, it names
+  them and offers **Join**.
+- In the call it names the others and has mute, camera, the transcript and
+  **Leave**. It moves beside the contents panel while that is open; on a phone
+  only the microphone fits there.
+- Video appears in one panel over every page, with at most four tiles. It starts
+  under the button, can be dragged, and stays where it is put as its owner moves
+  about.
+- **You ▾** on your own picture, and the ▾ beside the camera button, open the same
+  menu: the cameras, with a check by the one in use, and **Hide my picture**. A
+  camera chosen there takes effect in the call. If it isn't there next time, the
+  browser's choice is used and the panel says so.
+- Hiding your picture takes it out of your way and not off the call: a small
+  camera mark says so, and pressing it brings the picture back. Alone, you always
+  see yourself. Both choices are remembered on that device.
+- You see yourself as in a mirror, except with a camera that faces away from you.
+  What is sent isn't turned.
 
-There is currently no explicit leave button in this UI. A dropped connection,
-component teardown, or page exit disconnects the room. Recording and instant
-replay are not implemented here.
+Going from the index into a project keeps the same connection. During a call
+**← Index** opens the index in the same page, so it does too. A move that loads
+a new page, such as a reload, rejoins by itself with the microphone and camera as
+they were, and so does a call the network dropped. A tab rejoins only within two
+minutes of being connected, so a tab restored later never turns a microphone on
+unasked. Joining from another tab of the same browser moves the call there.
 
-If the server has no LiveKit credentials, the configuration probe reports
-`configured: false`, the table-of-contents panel omits the microphone and
-camera controls completely, and the token route returns HTTP 503.
+Classroom students are refused the call and its transcripts. If the server has
+no LiveKit credentials, the configuration probe reports `configured: false`,
+there is no call button, and the token route returns HTTP 503.
+
+## Transcripts
+
+Every call is written down unless somebody pauses it, which anybody in the call
+can do for everybody. There is one document per meeting, saying who spoke, which
+project they had open and when. A meeting ends when the call has been empty for
+five minutes; joining sooner continues it, also after a server restart.
+
+Each page in the call sends its own microphone, and nobody else's, so every word
+comes once and under the name of the person signed in there. It needs no
+dictation, and none of it reaches a message box. The server passes the sound to
+the speech service and writes the answers down itself. It keeps the sound the
+service has not answered for, and sends it again if the service drops.
+
+Everybody who can open this tlda can read the transcripts, and the button says
+so. They are kept in `calls/` in the configuration directory, outside every
+project. `GET /api/calls` lists them and `GET /api/calls/<id>/transcript.md`
+returns one, as Markdown or, with `?render=1`, as a page.
+
+Transcripts need `deepgramBridgeUrl` in `server.yaml`. Without it calls work and
+the button says there is no transcript.
 
 ## Architecture
 
 - `server/routes/livekit.mjs` exposes authenticated `/api/livekit/config` and
   `/api/livekit/token` routes. Tokens last six hours and grant publish,
-  subscribe, data-publish, and own-metadata permissions in a sanitized
-  `tlda-<project>-<session>` room.
-- `src/livekit/liveSession.ts` owns join, mute, camera, spatial-audio, and
-  runtime state. The TOC sets intent; the room controller reports runtime
-  state.
-- `src/livekit/LiveRoomAudio.tsx` is the headless LiveKit controller. It
-  connects to the room, publishes local media, attaches remote media, manages
-  spatial audio, updates the speech HUD, and cleans up on disconnect.
-- `src/panels/TocTab.tsx` renders the microphone and camera controls.
-- `src/shapes/FleetVideoShape.tsx` renders the canvas video panel.
+  subscribe, data-publish, and own-metadata permissions in the one call room.
+- `src/livekit/liveSession.ts` owns join, mute, camera, and
+  runtime state, and keeps the call this tab is in across page loads. The
+  button sets intent; the room controller reports runtime state.
+- `src/livekit/LiveRoomAudio.tsx` is the headless LiveKit controller, mounted
+  beside the page in `src/App.tsx` so it outlives the project a call began in. It
+  connects to the room, publishes local media, attaches remote media, and
+  cleans up on disconnect.
+- `src/livekit/CallButton.tsx` is the button, and its transcript menu.
+- `src/livekit/callConnection.ts` is a page's connection to `/ws/call`: who is in
+  the call, and this person's own sound, which `callCapture.ts` takes from the
+  microphone.
+- `server/lib/call.mjs` holds who is in the call and writes the transcripts;
+  `server/routes/call.mjs` serves them.
+- `src/livekit/CallVideo.tsx` is the video panel, and `CameraMenu.tsx` the menu
+  it shares with the button.
 
 ## Configuration
 

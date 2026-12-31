@@ -92,7 +92,6 @@ export const FLEET_STORE_METHODS = Object.freeze([
   'listSourceEditActivity',
   'livingHoldersOfLabel',
   'setLabelSingleton',
-  'getAgentNameMap',
   'getAgentSummary',
   'getAgentsByDaemon',
   'getAgentsByCloudSession',
