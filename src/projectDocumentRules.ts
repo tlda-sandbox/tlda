@@ -7,8 +7,8 @@ export type ProjectDocument = { sourceFile: string; outputFile: string; title: s
 export const withoutBook = (path: string) => path.replace(/^_book\//, '')
 
 /**
- * The documents not on the canvas yet. An `svg` row is a TeX target the build
- * places as pages itself; every other row is a column.
+ * The documents not on the canvas yet. An `svg` row is already rendered as
+ * page shapes; every other row is a column.
  */
 export function unplacedProjectDocuments(documents: ProjectDocument[], placed: Set<string>): ProjectDocument[] {
   return documents.filter(document => document.format !== 'svg'

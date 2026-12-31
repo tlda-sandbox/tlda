@@ -2480,7 +2480,8 @@ router.get('/:name/files', requireRead, async (req, res) => {
   // A TeX root in a project whose build does not compile TeX is listed at its
   // source page (unbuiltTexColumns), not at pages that will never exist.
   // A TeX root is unbuilt here when TeX does not own the build (other-documents.mjs).
-  const texUnbuilt = buildFormatOf(project) !== 'svg'
+  const owner = buildFormatOf(project)
+  const texUnbuilt = owner !== 'svg'
   const documents = []
   for (const root of rootDocuments) {
     if (root.format === 'markdown') {
@@ -2498,14 +2499,20 @@ router.get('/:name/files', requireRead, async (req, res) => {
       continue
     }
     const rootBase = root.path.split('/').pop()
-    const outputFile = root.format === 'svg'
-      ? `${rootBase.replace(/\.tex$/i, '')}-page-1.svg`
+    // A standalone PDF is already rendered as native SVG pages by its
+    // adapter. Listing the raw PDF as a column makes the first visit focus
+    // that iframe instead of the PDF's built pages.
+    const builtPdf = root.format === 'pdf' && owner === 'pdf'
+      ? project.targets?.find(target => target.mainFile === root.path)
+      : null
+    const outputFile = builtPdf ? `${builtPdf.texBase}-page-1.svg`
+      : root.format === 'svg' ? `${rootBase.replace(/\.tex$/i, '')}-page-1.svg`
       : root.path.replace(/\.(?:tex|qmd|md|markdown|html|htm)$/i, '.html')
     documents.push({
       sourceFile: root.path,
       outputFile,
       title: root.path.split('/').pop().replace(/\.[^.]+$/, ''),
-      format: root.format,
+      format: builtPdf ? 'svg' : root.format,
     })
   }
   // A filed Lean document is a declared root only; the computed roots above

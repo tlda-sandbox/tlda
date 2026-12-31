@@ -61,7 +61,7 @@ import { installTldaShapeLayers } from './wm/tlda-shape-layers'
 import { installProjectLayerModel } from './wm/project-layer-model'
 import { log } from './logger'
 import { firstDeclaredRootNode, placeEveryProjectDocument } from './projectDocumentPlacement'
-import { focusSpatialDocument } from './spatialDocumentWorld'
+import { currentSpatialDocument, focusSpatialDocument } from './spatialDocumentWorld'
 import { beginFirstLanding, endFirstLanding } from './firstLanding'
 import { dispatchShapeRenderError } from './shape-error-surface'
 import { ClusterShapeUtil } from './shapes/ClusterShape'
@@ -1915,9 +1915,15 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
               let landedOnColumn = false
               if (placesDocuments) {
                 placeEveryProjectDocument(editor, document.name).then(({ documents, roots, nodes }) => {
-                  if (!firstVisit || isPresentation) return
+                  const pdfRoot = document.format === 'pdf' && document.source?.root
+                  // Older rooms can have a saved camera on an extra column
+                  // that loaded the raw PDF instead of its native pages.
+                  const resumed = pdfRoot && !initialCamera && session?.camera
+                    ? currentSpatialDocument(editor, nodes)?.documentRef : null
+                  const onRawPdf = resumed?.kind === 'materialized' && resumed.path === pdfRoot
+                  if ((!firstVisit && !onRawPdf) || isPresentation) return
                   const first = firstDeclaredRootNode(roots, documents, nodes)
-                  if (first && first.documentRef.kind !== 'primary') {
+                  if (first && (onRawPdf || first.documentRef.kind !== 'primary')) {
                     landedOnColumn = true
                     focusSpatialDocument(editor, first, { glide: false })
                   }
