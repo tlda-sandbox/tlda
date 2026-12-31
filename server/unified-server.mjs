@@ -10673,6 +10673,32 @@ async function dispatchFleetWsMessage(ws, msg) {
       // Both ends null is unconditional: an id, and `me`, name the same agent at
       // every instant.
       const unconditionalSpan = (id) => ({ id, from_ts: null, to_ts: null })
+      // `A <> B` names each side four times once it is written out, and each
+      // lookup is a turn in the search process's queue. One request asks for a
+      // name once.
+      const spansBySelector = new Map()
+      const spansOf = (selector) => {
+        const key = JSON.stringify(selector)
+        if (!spansBySelector.has(key)) {
+          spansBySelector.set(key, fleetSearchStore.resolveAgentSpans({ ...selector, _requestContext: searchRequestContext }))
+        }
+        return spansBySelector.get(key)
+      }
+      // A word that is a living agent's name and also a label meant both, as
+      // labels do. Agents' tools say so, with how to write the one agent.
+      const namesThatAreLabels = async () => {
+        const found = []
+        for (const [key, lookup] of spansBySelector) {
+          const name = JSON.parse(key).fragment
+          const carriers = new Set((await lookup).filter(span => span.byLabel).map(span => span.id))
+          if (!carriers.size) continue
+          const holder = (await fleetStore.getLiveAgentsByFriendlyName(name))[0]
+          if (!holder) continue
+          carriers.delete(holder.id)
+          if (carriers.size) found.push({ name, id: holder.id, others: carriers.size })
+        }
+        return found
+      }
       const resolveAgentNode = async (node) => {
         if (!node) return []
         switch (node.t) {
@@ -10683,10 +10709,7 @@ async function dispatchFleetWsMessage(ws, msg) {
             // query dozens or hundreds of times for one search request.
             if (Array.isArray(node.spans)) return node.spans
             if (node.v?.startsWith?.('fleet:')) return [unconditionalSpan(node.v)]
-            const spans = await fleetSearchStore.resolveAgentSpans({
-              ...(node.selector || { fragment: node.v }),
-              _requestContext: searchRequestContext,
-            })
+            const spans = await spansOf(node.selector || { fragment: node.v })
             if (!spans.length) unresolvedNames.add(node.v)
             return spans
           }
@@ -10897,8 +10920,8 @@ async function dispatchFleetWsMessage(ws, msg) {
       if (msg.agent) resolvedAgentIds = (Array.isArray(msg.agent) ? msg.agent : [msg.agent]).filter(Boolean)
       const documentProjectSelector = resultKind === 'document' && msg.project && msg.agentResolve?.fragment === `project:${msg.project}`
       if ((msg.agentQuery || msg.agentResolve) && !documentProjectSelector) {
-        const selector = { ...(msg.agentResolve || { fragment: msg.agentQuery }), _requestContext: searchRequestContext }
-        const spans = await fleetSearchStore.resolveAgentSpans(selector)
+        const selector = msg.agentResolve || { fragment: msg.agentQuery }
+        const spans = await spansOf(selector)
         const ids = [...new Set(spans.map(span => span.id))]
         if (!ids.length) unresolvedNames.add(selector.fragment)
         searchAgent = ids.length ? ids : [noMatch];
@@ -11186,6 +11209,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         page,
         ...(autoWindowSince ? { autoWindowSince, nextBefore: autoWindowSince, morePossible: true } : {}),
         unresolvedNames: [...unresolvedNames],
+        alsoLabels: await namesThatAreLabels(),
         ...(msg.task_id ? { task_id: msg.task_id, ...(taskCursor ? { task_cursor: taskCursor } : {}) } : {}),
       })
       lap('reply')

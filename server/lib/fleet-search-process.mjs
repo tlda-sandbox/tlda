@@ -54,6 +54,7 @@ process.on('message', async message => {
     store._activeSearchContext = args.find(arg => arg?._requestContext)?._requestContext || null
     // A history page can use several SQL statements. Hold one read snapshot
     // across them while the main store continues accepting writes through WAL.
+    store.takeStatementTotals()
     const history = method === 'queryChatHistory' || method === 'queryChatHistoryBlocks'
     const result = history
       ? store.db.transaction(() => store[method](...args))()
@@ -62,7 +63,7 @@ process.on('message', async message => {
       : await store[method](...args)
     store._activeSearchContext = null
     const meta = result?.autoWindowSince ? { autoWindowSince: result.autoWindowSince } : undefined
-    process.send?.({ kind: 'result', id, result, ...(meta ? { meta } : {}) })
+    process.send?.({ kind: 'result', id, result, totals: store.takeStatementTotals(), ...(meta ? { meta } : {}) })
   } catch (error) {
     store._activeSearchContext = null
     process.send?.({ kind: 'result', id, error: { message: error?.message || String(error), stack: error?.stack || null } })

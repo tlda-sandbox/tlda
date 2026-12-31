@@ -153,3 +153,18 @@ test('page_size wins when both page_size and limit are given', async () => {
   assert.equal(fetch.payload.limit, 3, 'page_size 2 + 1, not limit 5 + 1')
   assert.equal(result.isError, undefined, result.content?.[0]?.text)
 })
+
+test('a name that is also a label says what else it matched, in a thread and in a search, and is silent otherwise', async () => {
+  const answer = alsoLabels => __setFleetTransportForTest({
+    ephemeral: async operation => (operation === 'fleet-search' ? { results: [row(1, '2026-09-01T00:00:00.000Z')], unresolvedNames: [], alsoLabels } : operation === 'resolve-agent' ? { agent: null } : {}),
+    durable: async () => { throw new Error('a read sends nothing durable') },
+  })
+  const read = async (tool, args) => (await handleFleetTool(tool, args)).content.map(part => part.text).join('\n')
+  const note = /"tlda" is fleet:tlda, and also a label on 1607 other agents, whose messages are included\. Write fleet:tlda for only that agent\./
+  answer([{ name: 'tlda', id: 'fleet:tlda', others: 1607 }])
+  assert.match(await read('thread', { filter: 'from:tlda & to:reader' }), note)
+  assert.match(await read('search', { query: 'from:tlda' }), note)
+  answer([])
+  assert.doesNotMatch(await read('thread', { filter: 'from:tlda & to:reader' }), /also a label/)
+  assert.doesNotMatch(await read('search', { query: 'from:tlda' }), /also a label/)
+})

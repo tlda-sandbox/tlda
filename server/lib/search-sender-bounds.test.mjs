@@ -101,3 +101,35 @@ test('a sender under OR or NOT cannot narrow the date bounds', () => withStore(s
   assert.ok(plans.every(p => !/INDEXED BY idx_events_from/.test(p.sql)))
   } finally { FleetStore.SEARCH_SHORT_MATCH_LIST = shortMatchList }
 }))
+
+test('mail from a name many agents carry, to one agent, is read from what that agent received', () => withStore(store => {
+  const insert = store.db.prepare("INSERT INTO events (type, timestamp, from_id, text) VALUES (?, ?, ?, ?)")
+  const receive = store.db.prepare('INSERT INTO recipients VALUES (?, ?, ?, 0)')
+  const many = Array.from({ length: 300 }, (_, i) => `fleet:carrier-${i}`)
+  const wanted = []
+  const send = (sender, to, type, n) => {
+    const at = new Date(Date.parse(SINCE) + n * 60_000).toISOString()
+    const id = Number(insert.run(type, at, sender, `row ${n}`).lastInsertRowid)
+    for (const who of to) receive.run(id, who, at)
+    return id
+  }
+  for (let n = 0; n < 2000; n++) {
+    const sender = n % 3 ? many[n % 300] : 'fleet:stranger', to = n % 7 ? ['fleet:else'] : ['fleet:x', 'fleet:else'], type = n % 5 ? 'chat' : 'report'
+    const id = send(sender, to, type, n)
+    if (sender !== 'fleet:stranger' && to.includes('fleet:x') && type === 'chat') wanted.push(id)
+  }
+  // Held by X only until halfway: the later mail is somebody else's.
+  const named = { t: 'lit', v: 'tlda', spans: many.map(id => ({ id, from_ts: null, to_ts: null })) }
+  const filter = to => ({ t: 'and', l: { t: 'and', l: from(named), r: { t: 'to', x: to } }, r: { t: 'type', v: 'chat' } })
+  const read = (to, more = {}) => store.searchAll('', { limit: 500, historyOnly: true, eventOnly: true, agent: [...many, 'fleet:x'], messageFilterAst: filter(to), ...more })
+  const statements = () => { const { statements } = store.takeStatementTotals(); return statements }
+  statements()
+  assert.deepEqual(read(lit('fleet:x')).map(row => row.id).sort((a, b) => a - b), wanted)
+  assert.ok(statements() < 10, 'one read, not one for each of 300 senders')
+  assert.deepEqual(read(lit('fleet:x'), { limit: 20 }).map(row => row.id), wanted.slice(-20).reverse(), 'the newest page')
+  // A bounded read pages forward: its oldest rows, none skipped.
+  assert.deepEqual(read(lit('fleet:x'), { limit: 20, since: SINCE }).map(row => row.id).sort((a, b) => a - b), wanted.slice(0, 20))
+  const half = new Date(Date.parse(SINCE) + 1000 * 60_000).toISOString()
+  const held = read(lit('fleet:x', null, half))
+  assert.ok(held.length > 0 && held.length < wanted.length && held.every(row => row.timestamp < half))
+}))
