@@ -14,7 +14,7 @@ export interface VersionHistory {
   /** Every build, oldest first. */
   builds: ShadowVersion[]
   /** The checkout's tags that are of a version here. */
-  tags: Array<{ name: string; hash: string }>
+  tags: Array<{ name: string; hash: string; /** When what was tagged was written. */ at: number }>
   /** Its other tags, which are of nothing here, for finding by typing. */
   otherTags: Array<{ name: string; hash: null }>
   /** Tagged revisions of the source that were never built. */
@@ -24,7 +24,7 @@ export interface VersionHistory {
 export function versionHistory(builds: ShadowVersion[], tags: CheckoutTag[]): VersionHistory {
   return {
     builds,
-    tags: tags.flatMap(({ name, hash }) => hash ? [{ name, hash }] : []),
+    tags: tags.flatMap(({ name, hash, at }) => hash ? [{ name, hash, at }] : []),
     otherTags: tags.filter(tag => !tag.hash).map(({ name }) => ({ name, hash: null })),
     unbuilt: tags.flatMap(({ hash, at, source }) => source && hash ? [{ hash, timestamp: at }] : []),
   }
@@ -120,14 +120,14 @@ export function readDate(text: string, now = Date.now()): number | null {
 }
 
 /** `version` is null for a tag that is of nothing here. */
-export interface FoundVersion { version: ShadowVersion | null; name?: string }
+export interface FoundVersion { version: ShadowVersion | null; name?: string; /** Of a tag: when what was tagged was written. */ at?: number }
 
 /** What typed text can mean, best first: tags, then a hash, then the build showing at a date. */
 export function findVersions(text: string, { builds, tags, otherTags, unbuilt }: VersionHistory, now = Date.now()): FoundVersion[] {
   const typed = text.trim().toLowerCase().replace(/\s+/g, '-')
   const byHash = new Map([...unbuilt, ...builds].map(version => [version.hash, version]))
-  const newestFirst = (some: Array<{ name: string; hash: string | null }>): Array<FoundVersion & { name: string }> => some
-    .map(({ name, hash }) => ({ version: (hash && byHash.get(hash)) || null, name }))
+  const newestFirst = (some: Array<{ name: string; hash: string | null; at?: number }>): Array<FoundVersion & { name: string }> => some
+    .map(({ name, hash, at }) => ({ version: (hash && byHash.get(hash)) || null, name, ...(at === undefined ? {} : { at }) }))
     .sort((a, b) => (b.version?.timestamp ?? 0) - (a.version?.timestamp ?? 0))
   if (!typed) return newestFirst(tags).filter(({ version }) => version)
   const tagged = [...newestFirst(tags), ...newestFirst(otherTags)].map(found => ({ found, at: found.name.toLowerCase().indexOf(typed) })).filter(({ at }) => at >= 0)

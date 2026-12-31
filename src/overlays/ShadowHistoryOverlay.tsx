@@ -15,7 +15,7 @@
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { HistoryMap } from './HistoryMap'
+import { HistoryMap, historyMapHeight } from './HistoryMap'
 import { stretched, type Stretch } from './stretch'
 import { layoutHistoryTrackDots } from '../columns/sideColumnsModel'
 import { reportUiError } from '../lib/reportUiError'
@@ -146,11 +146,12 @@ export function ShadowHistoryOverlay({
   } else if (isCurrent) {
     labelText = <span className="shadow-current-badge">Current</span>
   } else if (activeVersion) {
-    const name = activeVersion.calledAs ?? tags[0]?.name, time = formatTime(activeVersion.timestamp)
+    const name = activeVersion.calledAs ?? tags[0]?.name
+    const at = tags.find(tag => tag.name === name)?.at ?? activeVersion.timestamp, time = formatTime(at)
     labelText = (
       <>
         {/* With a name after it, the day is enough. */}
-        <span className="shadow-time">{name && !/ago$|now$/.test(time) ? new Date(activeVersion.timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : time}</span>
+        <span className="shadow-time">{name && !/ago$|now$/.test(time) ? new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : time}</span>
         {name && <span className="shadow-tag" title={tags.map(({ name }) => name).join(', ') || name}>{name}</span>}
       </>
     )
@@ -377,7 +378,7 @@ export function ShadowHistoryOverlay({
         </div>
       )}
 
-      <div className="shadow-scrubber-says">
+      <div className="shadow-scrubber-says" style={pointing && history ? { bottom: `calc(100% + ${historyMapHeight(!!changelog) + 10}px)` } : undefined}>
         <VersionOpening />
         {(layoutError || wholeDocumentDiffError || historyError) && (
           <div role="alert" className="shadow-history-error">{layoutError || wholeDocumentDiffError || historyError}</div>

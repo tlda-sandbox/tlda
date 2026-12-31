@@ -53,10 +53,10 @@ export function VersionLabel({ children, history, tagsError, onPick }: {
       )}
       {typing && (
         <span className="shadow-scrubber-found">
-          {found.slice(0, SHOWN).map(({ version, name }, i) => (
+          {found.slice(0, SHOWN).map(({ version, name, at }, i) => (
             <button type="button" key={`${version?.hash}-${name ?? i}`} disabled={!version} onClick={() => version && pick(version)}>
               {name && <b>{name}</b>}
-              <span>{version ? timeShort(version.timestamp) : 'no version here has its text'}</span>
+              <span>{version ? timeShort(at ?? version.timestamp) : 'no version here has its text'}</span>
               {version && <code>{version.hash.slice(0, 7)}</code>}
             </button>
           ))}

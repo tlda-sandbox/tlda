@@ -4,7 +4,10 @@
  * The daemon lists the tags (daemon/checkout-tags.mjs) and nothing is stored
  * here: they stay the checkout's. A tag is of the build with exactly its text.
  * When several builds have it, as when only a figure changed, it is the one
- * nearest the tagged commit in time. A tag with no such build can still be on
+ * nearest the tagged commit in time. If the server has the tagged commit and
+ * its drawings are not the build's, it is of that commit. The drawings are the
+ * `.svg` files: a figure's PDF in a build can be a blank one of its size, which
+ * holds its place in the text. A tag with no such build can still be on
  * a revision of the accepted source, which history shows too. Otherwise it is
  * of nothing here, and that is what it says: no build is guessed.
  */
@@ -125,13 +128,43 @@ async function acceptedCommits(name, run) {
   return commits
 }
 
+// Whether a commit's drawings are a build's: neither ever changes.
+const sameDrawings = new Map()
+
+/** Both have the file, and it isn't the same one. */
+async function drawnApart(gitDir, commit, repoDir, build, run) {
+  const key = `${gitDir} ${commit} ${build}`
+  if (!sameDrawings.has(key)) {
+    const drawings = async (args, version) => new Map((await run('git', [...args, 'ls-tree', '-r', '-z', version], { encoding: 'utf8', timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })).stdout
+      .split('\0').filter(line => line.endsWith('.svg')).map(line => { const [about, path] = line.split('\t'); return [path, about.split(' ')[2]] }))
+    const answer = Promise.all([drawings(['--git-dir', gitDir], commit), drawings(['-C', repoDir], build)])
+      .then(([own, built]) => [...own].some(([path, blob]) => built.has(path) && built.get(path) !== blob))
+    sameDrawings.set(key, answer)
+    answer.catch(() => sameDrawings.delete(key))
+  }
+  return sameDrawings.get(key)
+}
+
+/** The tagged commits that the server has, each with when it was written. */
+async function ownCommits(name, tags, run) {
+  const { gitDir } = await (await sourceLifecycleStore(name)).gitRepository(), commits = [...new Set(tags.map(({ commit }) => commit))]
+  const { stdout } = await run('git', ['--git-dir', gitDir, 'log', '--no-walk=unsorted', '--ignore-missing', '--format=%H %at', ...commits], { encoding: 'utf8', timeout: 30_000, maxBuffer: 16 * 1024 * 1024 })
+  return { gitDir, written: new Map(stdout.split('\n').filter(Boolean).map(line => line.split(' ')).map(([hash, at]) => [hash, Number(at)])) }
+}
+
 /** [{ name, named, hash, at, source? }]: `hash` is null for a tag that is of nothing here. */
 export async function versionsOfTags(name, listed, run = execFile) {
   if (!listed.length) return []
   const tags = filesOfTags(listed)
   const repoDir = shadowRepoDir(name)
-  const builds = existsSync(join(repoDir, '.git')) ? await buildsWithText(repoDir, tags, run) : tags.map(() => null)
-  const accepted = builds.every(Boolean) ? new Set() : await acceptedCommits(name, run)
+  const builds = existsSync(join(repoDir, '.git')) ? [...await buildsWithText(repoDir, tags, run)] : tags.map(() => null)
+  const { gitDir, written } = await ownCommits(name, tags, run)
+  const redrawn = new Set()
+  await Promise.all([...new Map(tags.map((tag, t) => [`${tag.commit} ${builds[t]}`, [tag.commit, builds[t]]])).values()].map(async ([commit, build]) => {
+    if (build && written.has(commit) && await drawnApart(gitDir, commit, repoDir, build, run)) redrawn.add(commit)
+  }))
+  tags.forEach((tag, t) => { if (redrawn.has(tag.commit)) builds[t] = null; tag.at = written.get(tag.commit) ?? tag.at })
+  const accepted = builds.every(Boolean) ? new Set() : new Set([...await acceptedCommits(name, run), ...redrawn])
   return tags.map((tag, t) => {
     const found = { name: tag.name, named: tag.named, at: tag.at * 1000 }
     if (builds[t]) return { ...found, hash: builds[t] }
