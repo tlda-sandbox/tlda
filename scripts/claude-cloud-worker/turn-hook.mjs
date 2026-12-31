@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // UserPromptSubmit / Stop: no transcript, prompt text, secret output or retry.
+// On a prompt it also keeps the session's name and title (session-name.mjs).
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { cloudSessionThread } from '../hosted-mcp-bridge.mjs'
 import { checkRuntime, validateServer } from '../cloud-fleet.mjs'
+import { sessionNameOutput } from './session-name.mjs'
 
 export async function reportHook(input, environment = process.env, fetchImpl = fetch) {
   if (environment.CLAUDE_CODE_REMOTE !== 'true' || !['TLDA_FLEET_SERVER', 'TLDA_HOSTED_TOKEN'].every(k => environment[k])) return { skipped: true }
@@ -30,14 +32,17 @@ export async function reportHook(input, environment = process.env, fetchImpl = f
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try {
-    // Do not even read hook input when this is not a configured worker.
-    if (process.env.CLAUDE_CODE_REMOTE === 'true' && ['TLDA_FLEET_SERVER', 'TLDA_HOSTED_TOKEN'].every(k => process.env[k])) {
-      await reportHook(JSON.parse(readFileSync(0, 'utf8')))
-    }
-  } catch {
+  // Do not even read hook input when this is not a cloud session.
+  if (process.env.CLAUDE_CODE_REMOTE === 'true') {
     // Exit 0 never blocks a prompt or continues a Stop hook. Still distinguish
-    // failed reporting from success, without echoing payloads or credentials.
-    console.error('tlda turn report failed; roster evidence was not confirmed')
+    // failure from success, without echoing payloads or credentials.
+    const failed = what => () => { console.error(what) }
+    let input = null
+    try { input = JSON.parse(readFileSync(0, 'utf8')) } catch { /* Refused below as a missing prompt_id. */ }
+    await Promise.all([
+      reportHook(input).catch(failed('tlda turn report failed; roster evidence was not confirmed')),
+      sessionNameOutput(input).then(output => { if (output) console.log(JSON.stringify(output)) })
+        .catch(failed('tlda session name check failed; name and title are unchanged')),
+    ])
   }
 }

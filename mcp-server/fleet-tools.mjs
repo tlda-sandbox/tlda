@@ -120,6 +120,7 @@ import { normalizeRefNumber as _normalizeRefNumber, refTypeForName as _refTypeFo
 import { harnessFromEnv, harnessHydratesMcpImages, harnessKindFromEnv } from './lib/harness-adapters.mjs';
 import { acquirePaneInputLock, readParkedWake, writeParkedWake, clearParkedWake } from '../shared/pane-input-lock.mjs';
 import { agyComposerRegion, clearAgyComposer, stripAgyComposerHint } from '../shared/agy-composer.mjs';
+import { jobName } from '../shared/job-name.mjs';
 import { AGY_CLOUD_MODELS, DEFAULT_AGY_CLOUD_MODEL, isAgyAccount } from '../shared/agy-cloud-model.mjs';
 import { seatUsageLinesFromSeats } from '../shared/spawn-model-options.mjs';
 import { timerSetEventIdFromAck, timerSetMessage } from './lib/timer-protocol.mjs';
@@ -748,7 +749,7 @@ async function spawnMachineChoices() {
     const res = await fleetFetch(`${TLDA_FLEET_SERVER}/api/health`);
     const data = await res.json();
     if (!Array.isArray(data?.machines)) return { unknown: 'unreported' };
-    return { machines: data.machines };
+    return { machines: data.machines, cloud: data.cloud || null, cloudMachines: data.cloudMachines || [] };
   } catch {
     return { unknown: 'unreachable' };
   }
@@ -758,9 +759,31 @@ export function formatSpawnMachinesSummary(result) {
   if (result?.unknown === 'unreachable') return 'Machines: (unknown — server unreachable)'
   if (result?.unknown === 'unreported') return 'Machines: (connected daemons not reported by this server build)'
   const machines = result?.machines || []
-  if (!machines.length) return 'Machines: (none connected)'
-  return `Machines: ${machines.join(', ')}`
+  const cloud = result?.cloud ? [`cloud (${result.cloud.models.join(', ')})`] : []
+  if (!machines.length && !cloud.length) return 'Machines: (none connected)'
+  return `Machines: ${[...machines, ...cloud].join(', ')}`
 }
+
+// Starts an agent on a cloud machine over this agent's own logged-in socket, as
+// cloud_launch does: one attempt, never queued, because the provider cannot
+// recognize a repeat and a retry could start a second agent.
+const CLOUD_LAUNCH_DEADLINE_MS = 90_000;
+async function requestCloudLaunch(params) {
+  try {
+    return await mcpFleetTransport.ephemeral('cloud-launch', params, {
+      deadlineMs: CLOUD_LAUNCH_DEADLINE_MS,
+      makeDeadlineError: () => new Error(`unknown-outcome: no answer by the ${CLOUD_LAUNCH_DEADLINE_MS / 1000}s deadline. A session may have been created. The launch was not retried.`),
+    });
+  } catch (e) {
+    // The server's answers carry their category. Anything else is the
+    // transport: certain only when the request was never sent.
+    if (/^(refused|unknown-outcome|registration-incomplete): /.test(e.message) || /the request was never sent/.test(e.message)) throw e;
+    throw new Error(`unknown-outcome: the connection failed after the launch request was sent (${e.message}); a session may have been created; not retried`);
+  }
+}
+
+// Mint settings a cloud session cannot be started with, among those the caller gave.
+const cloudUnsupported = mint => Object.keys(mint).filter(key => !['machine', 'model', 'name'].includes(key) && mint[key] != null && mint[key] !== '' && mint[key] !== false);
 
 function configuredSpawnProfileNames() {
   try {
@@ -2293,7 +2316,7 @@ export function getFleetTools() {
               name: { type: 'string', description: 'Agent name (auto-generated if omitted)' },
               cwd: { type: 'string', description: 'Working directory (inherits from caller if omitted)' },
               model: { type: 'string', description: 'Configured daemon model alias.' },
-              machine: { type: 'string', description: 'Connected daemon to launch on, e.g. "air:testing" (delegate(help: true) lists them as Machines). Anything not connected is refused with the connected list. Omit for the usual route: your own machine.' },
+              machine: { type: 'string', description: 'Connected daemon to launch on, e.g. "air:testing", or "cloud" for a Claude agent in its own cloud box (delegate(help: true) lists them as Machines). Anything not connected is refused with the connected list. Omit for the usual route: your own machine.' },
               force: { type: 'boolean', description: 'Mint even though the seat this model launches on is exhausted. Without it, a mint onto an exhausted seat is refused with its usage and reset time; a low seat (10% or less left) mints with a warning.' },
               effort: {
                 type: 'string',
@@ -4185,6 +4208,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
             `Permission profiles: ${profiles.length ? profiles.join(', ') : '(none configured)'}`,
             formatSpawnMachinesSummary(machines),
             'Mint targets your own machine by default; mint.machine picks one of the machines above.',
+            ...(machines.cloud ? [`cloud is a Claude agent in its own box, which starts with only the tlda code. Its models are listed beside it (default ${machines.cloud.defaultModel}); it takes a name and a model, and no other mint settings.`] : []),
             '',
             formatMintSeats(await mintSeatUsage()),
           ].join('\n'),
@@ -4310,6 +4334,21 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     // not need a deadline it cannot meet.
     if (args.mint) {
       const spawnOpts = args.mint;
+      const choices = spawnOpts.machine && !String(spawnOpts.machine).includes(':') ? await spawnMachineChoices() : null;
+      if (choices && (spawnOpts.machine === 'cloud' || choices.cloudMachines?.includes(spawnOpts.machine))) {
+        const unsupported = cloudUnsupported(spawnOpts);
+        if (unsupported.length) return { content: [{ type: 'text', text: `mint refused: a cloud agent takes only a name and a model, not ${unsupported.join(', ')}. Nothing was started.` }], isError: true };
+        const requested = spawnOpts.name || jobName(headline) || `agent-${Date.now().toString(36).slice(-4)}`;
+        try {
+          const launched = await requestCloudLaunch({ machine: spawnOpts.machine, name: requested, ...(spawnOpts.model ? { model: spawnOpts.model } : {}),
+            delegate: await buildDelegateBody(null, args.operation_id || `${activeAgentId()}:mcp-mint-delegate:${crypto.randomUUID()}`, { allowPendingAgent: true }) });
+          const name = launched.assigned_name;
+          if (!launched.agent_id || !launched.task_id) throw new Error(`the server started ${name || requested}${launched.agent_id ? ` (${launched.agent_id})` : ''} but returned no task id, so the task did not attach. Delegate to it by name; do not start another`);
+          return { content: [{ type: 'text', text: `${name !== requested ? `⚠️ "${requested}" was taken — this agent is "${name}". "${requested}" names someone else.\n` : ''}Minted ${name} on cloud (${launched.model}) and ${args.handoff ? 'handed off' : 'delegated'} [${launched.task_id}] to ${launched.agent_id}: ${headline}\nmint_mailbox_id: ${launched.mailbox_id}\nagent_id: ${launched.agent_id}\nfriendly_name: ${name}\nsession: ${launched.session_url}\nThe task is attached now; the agent is still starting and finds it in its inbox. A launch failure retracts the task.\nWait on the join: mint-mailbox ${launched.mailbox_id}.` }] };
+        } catch (e) {
+          return { content: [{ type: 'text', text: `cloud mint failed: ${e.message}` }], isError: true };
+        }
+      }
       const agentName = spawnOpts.name || `agent-${Date.now().toString(36).slice(-4)}`;
       const agentCwd = spawnOpts.cwd || getAgentCwd();
       const operationId = args.operation_id || `${activeAgentId()}:mcp-mint-delegate:${crypto.randomUUID()}`;
@@ -7439,7 +7478,6 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
   // Over this agent's own logged-in socket, which is the identity the server
   // records as the launcher. Ephemeral, not durable: a launch is one attempt.
   if (name === 'cloud_launch') {
-    const deadlineMs = 90_000;
     try {
       if (typeof args.machine !== 'string') throw new Error('refused: a cloud machine name is required');
       if (args.account !== undefined && !isAgyAccount(args.account)) {
@@ -7447,12 +7485,9 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       }
       // A string-only server must refuse an explicit account, never ignore it.
       const machine = args.account === undefined ? args.machine : { name: args.machine, account: args.account };
-      const launched = await mcpFleetTransport.ephemeral('cloud-launch', {
+      const launched = await requestCloudLaunch({
         machine, name: args.name, prompt: args.prompt,
         ...(args.model !== undefined && { model: args.model }),
-      }, {
-        deadlineMs,
-        makeDeadlineError: () => new Error(`unknown-outcome: no answer by the ${deadlineMs / 1000}s deadline. A session may have been created. The launch was not retried.`),
       });
       if (args.account !== undefined || launched.account !== undefined) {
         if (launched.ok !== true || launched.queued || launched.pending !== true || launched.status !== 'pending' ||
@@ -7468,14 +7503,9 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         const account = launched.account ? ` on ${launched.account}` : '';
         return { content: [{ type: 'text', text: `Reserved ${launched.name} as ${launched.agent_id}${account}. ${selection} AGY startup and login are pending. Follow the result with mint-mailbox ${launched.mailbox_id}.` }] };
       }
-      return { content: [{ type: 'text', text: `Launched ${launched.name} as ${launched.agent_id} in ${launched.session_url}. It joins the fleet when the session starts.` }] };
+      return { content: [{ type: 'text', text: `Launched ${launched.assigned_name || launched.name} as ${launched.agent_id} in ${launched.session_url}. It joins the fleet when the session starts.` }] };
     } catch (e) {
-      // The server's answers carry their category. Anything else is the
-      // transport: certain only when the request was never sent.
-      const text = /^(refused|unknown-outcome|registration-incomplete): /.test(e.message) || /the request was never sent/.test(e.message)
-        ? e.message
-        : `unknown-outcome: the connection failed after the launch request was sent (${e.message}); a session may have been created; not retried`;
-      return { content: [{ type: 'text', text: `cloud_launch failed: ${text}` }], isError: true };
+      return { content: [{ type: 'text', text: `cloud_launch failed: ${e.message}` }], isError: true };
     }
   }
 

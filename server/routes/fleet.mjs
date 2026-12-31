@@ -238,7 +238,7 @@ function brokerHealthFields(health) {
   return health && typeof health === 'object' ? health : { broker: health }
 }
 
-export function createFleetRouter({ fleetStore, inboxEnv, addInboxGuidance = messages => messages, broadcastEvent, broadcastState, clearEphemeralState, suppressEchoFor, sendDaemonEphemeral, sendDaemonDurable, resolveRpc, daemonConnections, resolveSpawnTarget, hasOpenFleetSocketForAgent = () => false, reanimateAgent, requireOperationRead, markAgentDeadAndRetire, diskHealth = () => null, brokerHealth = () => null, channelHealth = async () => null, appLane = async () => null, projectAgentForClient = agent => agent, daemonless = () => false }) {
+export function createFleetRouter({ fleetStore, inboxEnv, addInboxGuidance = messages => messages, broadcastEvent, broadcastState, clearEphemeralState, suppressEchoFor, sendDaemonEphemeral, sendDaemonDurable, resolveRpc, daemonConnections, resolveSpawnTarget, hasOpenFleetSocketForAgent = () => false, reanimateAgent, requireOperationRead, markAgentDeadAndRetire, diskHealth = () => null, cloudChoices = () => ({ cloud: null, cloudMachines: [] }), brokerHealth = () => null, channelHealth = async () => null, appLane = async () => null, projectAgentForClient = agent => agent, daemonless = () => false }) {
   const router = Router()
 
   router.get('/api/fleet/operations/:operationId', requireOperationRead, async (req, res) => {
@@ -1656,6 +1656,9 @@ export function createFleetRouter({ fleetStore, inboxEnv, addInboxGuidance = mes
       // Live spawn targets for `delegate help` and failure messages: the
       // connected daemon keys, e.g. ["air:testing", "mini:testing"].
       machines: [...(daemonConnections?.keys?.() || [])].sort(),
+      // What mint.machine "cloud" offers ({ machine, models, defaultModel }, or
+      // null), and every cloud machine a mint may name in full.
+      ...cloudChoices(),
       // The quiet window the time is inside now (server.yaml quietWindows), or
       // null. Clients read it before their first write.
       quietWindow: quietWindowState(),

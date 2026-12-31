@@ -270,3 +270,45 @@ test('an unanswered or dropped launch is an unknown outcome; a server category a
     assert.equal(calls.length, 1, 'one attempt, never retried')
   }
 })
+
+function health(t, body) {
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ ok: true, machines: ['mini:testing'], ...body }), { headers: { 'content-type': 'application/json' } }))
+}
+const CLOUD = { cloud: { machine: 'claude-cloud-a', models: ['opus', 'sonnet'], defaultModel: 'opus' }, cloudMachines: ['claude-cloud-a'] }
+const minted = { ok: true, agent_id: 'fleet:minted', name: 'phone-zoom-decks', assigned_name: 'phone-zoom-decks', model: 'sonnet', task_id: 'task-1', mailbox_id: 'mailbox-1', session_url: 'https://claude.ai/code/session_x' }
+
+for (const machine of ['cloud', 'claude-cloud-a']) test(`delegate mint on ${machine} starts one agent with its task, named from the job`, async t => {
+  health(t, CLOUD)
+  const calls = transport(async () => minted)
+  const result = await handleFleetTool('delegate', { mint: { machine, model: 'sonnet' }, message: 'Fix the phone zoom in decks.', success_criteria: ['it zooms'], notify_every: 600 }, {})
+  assert.ok(!result.isError, result.content[0].text)
+  assert.equal(calls.length, 1)
+  const { operation, payload } = calls[0]
+  assert.equal(operation, 'cloud-launch')
+  assert.deepEqual([payload.machine, payload.name, payload.model], [machine, 'phone-zoom-decks', 'sonnet'])
+  assert.match(payload.delegate.message, /Fix the phone zoom in decks\./)
+  assert.deepEqual(payload.delegate.success_criteria, ['it zooms'])
+  assert.equal(payload.delegate.notify_every, 600)
+  assert.match(result.content[0].text, /Minted phone-zoom-decks on cloud \(sonnet\) and delegated \[task-1\] to fleet:minted/)
+})
+
+test('a cloud mint refuses settings a cloud session cannot take, and starts nothing', async t => {
+  health(t, CLOUD)
+  const calls = transport(async () => minted)
+  const result = await handleFleetTool('delegate', { mint: { machine: 'cloud', name: 'x', effort: 'high', cwd: '/tmp' }, message: 'Do a job.' }, {})
+  assert.ok(result.isError)
+  assert.match(result.content[0].text, /only a name and a model, not effort, cwd/)
+  assert.equal(calls.length, 0)
+})
+
+test('a cloud mint says when the name was taken, and never retries an unanswered launch', async t => {
+  health(t, CLOUD)
+  transport(async () => ({ ...minted, assigned_name: 'x-2' }))
+  const taken = await handleFleetTool('delegate', { mint: { machine: 'cloud', name: 'x' }, message: 'Do a job.' }, {})
+  assert.match(taken.content[0].text, /"x" was taken — this agent is "x-2"/)
+  const calls = transport(async () => { throw new Error('socket closed') })
+  const lost = await handleFleetTool('delegate', { mint: { machine: 'cloud', name: 'x' }, message: 'Do a job.' }, {})
+  assert.ok(lost.isError)
+  assert.match(lost.content[0].text, /unknown-outcome: .*a session may have been created; not retried/)
+  assert.equal(calls.length, 1)
+})

@@ -18,6 +18,9 @@ export function matchesAgyLaunchRoute(metadata, daemonKey) {
     daemonKey === `${launch.machine}:${launch.daemonKey.split(':')[1]}`
 }
 
+// What a session joins as when nobody named it; it is asked to pick a real name.
+export const cloudPlaceholderName = session => `claude-${session.slice(-8).toLowerCase()}`
+
 export const canonicalCloudSession = id => id.replace(/^cse_/, 'session_')
 export const canonicalCloudSessionForProvider = (id, provider = 'claude') =>
   provider === 'agy' ? id.toLowerCase() : provider === 'muse' ? String(id) : canonicalCloudSession(id)
@@ -69,6 +72,44 @@ function validateAgyLaunch(launch, key, config) {
   }
 }
 
+function validateRoutine(routine, key, fields) {
+  if (!isMap(routine) || Object.keys(routine).some(field => !fields.includes(field))) throw new Error(`${key} supports only ${fields.join(', ')}`)
+  if (typeof routine.routineId !== 'string' || !/^trig_[A-Za-z0-9]+$/.test(routine.routineId)) throw new Error(`${key}.routineId must be the routine's trig_… id`)
+  if (typeof routine.tokenEnv !== 'string' || !/^TLDA_LAUNCH_TOKEN(?:_[A-Z0-9]+)*$/.test(routine.tokenEnv)) throw new Error(`${key}.tokenEnv must be TLDA_LAUNCH_TOKEN or TLDA_LAUNCH_TOKEN_<NAME>, the server environment variable holding the routine's fire token`)
+}
+
+// The model a Claude launch's own routine is set to on claude.ai.
+export const CLOUD_DEFAULT_MODEL = 'opus'
+
+// Every [model, { routineId, tokenEnv }] a Claude launch can fire, default first.
+export function cloudLaunchRoutines(launch) {
+  if (!launch?.routineId) return []
+  const { models = {}, ...own } = launch
+  return [[CLOUD_DEFAULT_MODEL, own], ...Object.entries(models || {})]
+}
+
+// The configured machine a mint's `machine` names: a full cloud machine name,
+// or "cloud" for the default one. Null for anything else (a daemon key).
+export function resolveCloudMachine(machines, name) {
+  if (name !== 'cloud') return typeof name === 'string' && Object.hasOwn(machines, name) ? name : null
+  const launchable = Object.keys(machines).filter(machine => machines[machine].provider === 'claude' && machines[machine].launch)
+  const marked = launchable.find(machine => machines[machine].default === true)
+  if (marked) return marked
+  if (launchable.length === 1) return launchable[0]
+  throw new Error(launchable.length
+    ? `refused: "cloud" needs one machine marked default: true in server.yaml cloudMachines (${launchable.join(', ')})`
+    : 'refused: no cloud machine in server.yaml has a launch routine')
+}
+
+// What a mint on "cloud" can be offered now, or null: a model counts once the
+// server holds its routine's fire token.
+export function cloudMintOffer(machines, environment = {}) {
+  let machine
+  try { machine = resolveCloudMachine(machines, 'cloud') } catch { return null }
+  const models = cloudLaunchRoutines(machines[machine].launch).filter(([, routine]) => environment[routine.tokenEnv]).map(([model]) => model)
+  return models.length ? { machine, models, defaultModel: models[0] } : null
+}
+
 // Deployment-owned: which daemon machine names are cloud accounts, and (for
 // Claude) the configuration directory the server uses to queue turns into their
 // sessions. Muse cloud workers receive notices over /nats inside the worker VM.
@@ -77,7 +118,7 @@ export function validateCloudMachinesConfig(config, label = 'server.yaml') {
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error(`${label}: cloudMachines must be a map of machine name to { provider, accountContext }`)
   for (const [machine, entry] of Object.entries(config)) {
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(machine)) throw new Error(`${label}: cloudMachines key ${JSON.stringify(machine)} must be a daemon machine name (lowercase letters, digits, -)`)
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some(key => !['provider', 'accountContext', 'launch', 'appSurfaceDaemon'].includes(key))) throw new Error(`${label}: cloudMachines.${machine} supports only provider, accountContext, launch and appSurfaceDaemon`)
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some(key => !['provider', 'accountContext', 'launch', 'appSurfaceDaemon', 'default'].includes(key))) throw new Error(`${label}: cloudMachines.${machine} supports only provider, accountContext, launch, appSurfaceDaemon and default`)
     if (!['claude', 'muse', 'agy'].includes(entry.provider)) throw new Error(`${label}: cloudMachines.${machine}.provider must be "claude", "muse", or "agy"`)
     if (entry.provider === 'claude') {
       if (typeof entry.accountContext !== 'string' || !entry.accountContext.startsWith('/')) throw new Error(`${label}: cloudMachines.${machine}.accountContext must be the absolute path of a Claude Code config directory logged in as that account`)
@@ -94,17 +135,35 @@ export function validateCloudMachinesConfig(config, label = 'server.yaml') {
     if (entry.appSurfaceDaemon !== undefined && (typeof entry.appSurfaceDaemon !== 'string' || !/^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/.test(entry.appSurfaceDaemon))) {
       throw new Error(`${label}: cloudMachines.${machine}.appSurfaceDaemon must be a daemon key, machine:env (e.g. mini:testing); got ${JSON.stringify(entry.appSurfaceDaemon)}`)
     }
+    // Optional: the machine that plain "cloud" names (resolveCloudMachine).
+    if (entry.default !== undefined) {
+      if (entry.default !== true) throw new Error(`${label}: cloudMachines.${machine}.default must be true, or left out`)
+      if (entry.provider !== 'claude' || !entry.launch) throw new Error(`${label}: cloudMachines.${machine}.default needs a launch routine on a Claude machine`)
+      if (Object.entries(config).some(([other, row]) => other !== machine && row?.default !== undefined)) throw new Error(`${label}: only one cloud machine can be the default`)
+    }
     if (entry.provider === 'agy' && entry.launch !== undefined) {
       validateAgyLaunch(entry.launch, `${label}: cloudMachines.${machine}.launch`, config)
       continue
     }
     // Optional: the routine a launch fires to start a new session, and the
-    // server environment variable holding its per-routine fire token.
+    // server environment variable holding its per-routine fire token. A routine
+    // fixes its model and the fire API cannot choose one, so each further model
+    // is another routine under `models`.
     if (entry.launch !== undefined) {
-      const launch = entry.launch
-      if (!launch || typeof launch !== 'object' || Array.isArray(launch) || Object.keys(launch).some(key => !['routineId', 'tokenEnv'].includes(key))) throw new Error(`${label}: cloudMachines.${machine}.launch supports only routineId and tokenEnv`)
-      if (typeof launch.routineId !== 'string' || !/^trig_[A-Za-z0-9]+$/.test(launch.routineId)) throw new Error(`${label}: cloudMachines.${machine}.launch.routineId must be the routine's trig_… id`)
-      if (typeof launch.tokenEnv !== 'string' || !/^TLDA_LAUNCH_TOKEN(?:_[A-Z0-9]+)*$/.test(launch.tokenEnv)) throw new Error(`${label}: cloudMachines.${machine}.launch.tokenEnv must be TLDA_LAUNCH_TOKEN or TLDA_LAUNCH_TOKEN_<NAME>, the server environment variable holding the routine's fire token`)
+      const { launch } = entry
+      const key = `${label}: cloudMachines.${machine}.launch`
+      validateRoutine(launch, key, ['routineId', 'tokenEnv', 'models'])
+      if (launch.models === undefined) continue
+      if (!isMap(launch.models)) throw new Error(`${key}.models must map a model name to its routine`)
+      if (Object.hasOwn(launch.models, CLOUD_DEFAULT_MODEL)) throw new Error(`${key}.models cannot name ${CLOUD_DEFAULT_MODEL}: the launch's own routine runs it`)
+      for (const [model, routine] of Object.entries(launch.models)) {
+        if (!/^[a-z0-9][a-z0-9-]*$/.test(model)) throw new Error(`${key}.models key ${JSON.stringify(model)} must be a model name (lowercase letters, digits, -)`)
+        validateRoutine(routine, `${key}.models.${model}`, ['routineId', 'tokenEnv'])
+      }
+      const routines = cloudLaunchRoutines(launch).map(([, routine]) => routine)
+      for (const field of ['routineId', 'tokenEnv']) {
+        if (new Set(routines.map(routine => routine[field])).size !== routines.length) throw new Error(`${key}: each model needs its own routine and token variable (repeated ${field})`)
+      }
     }
   }
   return config

@@ -2040,6 +2040,8 @@ export class FleetStore {
     // lineage_name while an id lookup does — a real inconsistency, but an
     // existing one, and not this change's to alter.)
     this._getLiveAgentRowByFriendlyName = this.db.prepare('SELECT * FROM agents WHERE friendly_name = ? AND dead = 0');
+    this._getLastHolderOfName = this.db.prepare(`SELECT agents.* FROM name_history JOIN agents ON agents.id = name_history.fleet_id
+      WHERE lower(name_history.friendly_name) = lower(?) AND name_history.friendly_name = ? ORDER BY name_history.from_ts DESC, name_history.id DESC LIMIT 1`);
     this._getAgentDaemonRoute = this.db.prepare('SELECT agent_id, daemon_key FROM agent_daemon_routes WHERE agent_id = ?');
     // When an agent most recently ENTERED a runtime status. Walks
     // idx_runtime_status_history_fleet (fleet_id, from_ts).
@@ -4957,6 +4959,14 @@ export class FleetStore {
     });
   }
 
+  // Who an unheld name last belonged to, when that agent is living: it was
+  // renamed, and mail to its old name follows it. A retired last holder answers
+  // null, so nothing is forwarded past it to an earlier one.
+  _livingLastHolder(name) {
+    const last = this._getLastHolderOfName.get(name, name);
+    return last && !last.dead ? last : null;
+  }
+
   findAgent(query) {
     if (!query) return null;
 
@@ -4970,7 +4980,7 @@ export class FleetStore {
       // one unrepresentable — so there is nothing to disambiguate and liveness
       // never enters the question. Falls back to any row (incl. dead) only when
       // no living agent holds the name, so reanimate-by-name still resolves.
-      row = this._getLiveAgentRowByFriendlyName.get(query) || this._getAgentByName.get(query);
+      row = this._getLiveAgentRowByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
     }
     return row ? this.projectAgentDaemonRoute(this._hydrateAgent(row)) : null;
   }
@@ -4979,7 +4989,7 @@ export class FleetStore {
     if (!query) return null;
     let row = this._getAgent.get(query);
     if (!row) {
-      row = this._getLiveAgentRowByFriendlyName.get(query) || this._getAgentByName.get(query);
+      row = this._getLiveAgentRowByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
     }
     return row ? this._hydrateAgent(row) : null;
   }
