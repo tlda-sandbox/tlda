@@ -14,4 +14,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - run: tests/claude-door-mac.sh
+      # In the background, with its log uploaded every minute: when the machine is
+      # lost, that is all there is to read.
+      - run: nohup sh -c 'tests/claude-door-mac.sh; echo $? > /tmp/door.exit' > /tmp/door.log 2>&1 &
+      - run: for _ in $(seq 60); do [ -e /tmp/door.exit ] && break; sleep 1; done
+      - uses: actions/upload-artifact@v4
+        with: { name: log-1, path: /tmp/door.log }
+      - run: for _ in $(seq 60); do [ -e /tmp/door.exit ] && break; sleep 1; done
+      - uses: actions/upload-artifact@v4
+        with: { name: log-2, path: /tmp/door.log }
+      - run: for _ in $(seq 60); do [ -e /tmp/door.exit ] && break; sleep 1; done
+      - uses: actions/upload-artifact@v4
+        with: { name: log-3, path: /tmp/door.log }
+      - run: for _ in $(seq 60); do [ -e /tmp/door.exit ] && break; sleep 1; done
+      - uses: actions/upload-artifact@v4
+        with: { name: log-4, path: /tmp/door.log }
+      - run: for _ in $(seq 60); do [ -e /tmp/door.exit ] && break; sleep 1; done
+      - uses: actions/upload-artifact@v4
+        with: { name: log-5, path: /tmp/door.log }
+      - run: for _ in $(seq 60); do [ -e /tmp/door.exit ] && break; sleep 1; done
+      - uses: actions/upload-artifact@v4
+        with: { name: log-6, path: /tmp/door.log }
+      - run: for _ in $(seq 60); do [ -e /tmp/door.exit ] && break; sleep 1; done
+      - uses: actions/upload-artifact@v4
+        with: { name: log-7, path: /tmp/door.log }
+      - run: for _ in $(seq 60); do [ -e /tmp/door.exit ] && break; sleep 1; done
+      - uses: actions/upload-artifact@v4
+        with: { name: log-8, path: /tmp/door.log }
+      - run: cat /tmp/door.log; exit $(cat /tmp/door.exit)
