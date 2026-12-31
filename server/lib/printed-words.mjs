@@ -246,7 +246,35 @@ export function changedWords(old, current) {
     // The same letters with a different space between them: TeX set it looser.
     return spelled(old, hunk.old) !== spelled(current, hunk.current)
   })
-  return { old: changed.flatMap(hunk => hunk.old).sort((x, y) => x - y), current: changed.flatMap(hunk => hunk.current).sort((x, y) => x - y) }
+  return { old: changed.flatMap(hunk => hunk.old).sort((x, y) => x - y), current: changed.flatMap(hunk => hunk.current).sort((x, y) => x - y), hunks: changed }
+}
+
+/**
+ * Where the changes are in the current text, counted as a reader would: words
+ * changed in the same sentence are one change. Words that were only taken out
+ * are where they stood.
+ */
+function changesBySentence(words, hunks, pages) {
+  const sentence = []
+  words.forEach((word, i) => {
+    const before = words[i - 1]
+    const starts = i > 0 && /[.?!][)\]”’"']*$/.test(before.text ?? '') && /^[“‘"'([]*[\p{Lu}\d]/u.test(word.text ?? '')
+    sentence.push((sentence[i - 1] ?? 0) + (starts ? 1 : 0))
+  })
+  const changes = []
+  let until = -1
+  for (const { current, from } of hunks) {
+    const first = Math.min(current[0] ?? from, words.length - 1), last = Math.min(current.at(-1) ?? from, words.length - 1)
+    if (first < 0) continue
+    const repeats = sentence[first] <= until
+    until = Math.max(until, sentence[last])
+    if (repeats) continue
+    const place = (words[first].places ?? words.slice(0, first).findLast(word => word.places)?.places)?.[0]
+    if (!place) continue
+    const { top, height } = pages[place.page - 1]
+    changes.push({ page: place.page, y: (place.y - top) / height })
+  }
+  return changes
 }
 
 /** Strokes for changed words, given as indices: one for each run of them on a line, in fractions of the page. */
@@ -297,15 +325,17 @@ export function changedFigures(old, current) {
  */
 export function comparePrintedPages(old, current) {
   const was = documentWords(old), is = documentWords(current)
-  const marks = { historical: [], current: [] }
+  const marks = { historical: [], current: [] }, changes = []
   for (const stream of ['body', 'small']) {
     const changed = changedWords(was[stream], is[stream])
     marks.historical.push(...strokes(was[stream], changed.old, old))
     marks.current.push(...strokes(is[stream], changed.current, current))
+    changes.push(...changesBySentence(is[stream], changed.hunks, current))
   }
   const figures = changedFigures(was.figures, is.figures)
   const failed = pages => pages.filter(page => page.error).map(({ number, error }) => ({ page: number, reason: error }))
   return {
+    changes: changes.sort((a, b) => a.page - b.page || a.y - b.y),
     historical: { marks: marks.historical, figures: figures.old, unreadable: failed(old) },
     current: { marks: marks.current, figures: figures.current, unreadable: failed(current) },
   }

@@ -381,8 +381,8 @@ export function useShadowOverlay(
   }
 
   // Keep whole-document diff attached to the selected Version column even when
-  // tucked behind Edits (so current-paper highlights stay alive while old-pane
-  // marks hide locally until that Version column is visible again).
+  // tucked behind Edits: its marks are hidden, not gone, until that Version column
+  // is visible again.
   const diffCol = side.selectedVersionColumn
   const diffSlot = side.selectedVersionSlot
 
