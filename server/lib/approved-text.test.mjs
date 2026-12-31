@@ -151,3 +151,98 @@ test('two documents that share a file: each answers for how it prints it', () =>
   assert.deepEqual(answers.map(green), [[true, true], [false, true]])
   assert.deepEqual(stretches(together(answers).version, together(answers).answer).filter(({ file }) => file === 'body.tex').map(({ status, only }) => [status, only]), [['approved', 'long.tex'], ['approved', undefined]])
 })
+
+const LEVEL = String.raw`\begin{equation}
+\level_u = \frac{1}{n}\sum_{i=1}^n w_{iu}
+\end{equation}`
+const PUMPED = String.raw`\documentclass{article}
+\newcommand{\level}{\hat L}
+\begin{document}
+\section{Pumps}
+The pump runs at night. The level in bed $u$ is
+${LEVEL}
+where $n$ is the number of pipes. Nobody measures it by day.
+\section{Pipes}
+The pipes are old. They leak in spring.
+\end{document}
+`
+const pumped = version({ 'main.tex': PUMPED })
+const pump = (...edits) => run(version({ 'main.tex': edits.reduce((text, [from, to]) => edit(from, to, text), PUMPED) }), [{ ...all, approvedAtCommit: pumped.commit }], pumped)
+const AROUND = ['The level in bed $u$ is', 'where $n$ is the number of pipes.']
+
+test('a displayed equation keeps its green when the words around it change, and they lose theirs together', () => {
+  assert.deepEqual([pump().lost, pump().breaks], [[], []])
+  for (const [from, to] of [['The level in', 'The mean level in'], ['pipes.', 'old pipes.']]) {
+    const now = pump([from, to])
+    assert.deepEqual(now.lost, AROUND.map(words => words.replace(from, to)))
+    assert.ok(now.green.includes(LEVEL))
+  }
+})
+
+test('it keeps it on purpose when the words that say what a symbol means change: they are what is no longer green', () => {
+  const now = pump(['the number of pipes', 'the number of days'])
+  assert.ok(now.green.includes(LEVEL))
+  assert.deepEqual(now.lost, [AROUND[0], 'where $n$ is the number of days.'])
+})
+
+test('an equation is all as approved or not at all, macros too, and its sentence goes with it', () => {
+  for (const [from, to] of [['w_{iu}', 'v_{iu}'], ['\\level_u =', '\\level_u &= 0 \\\\\n&='], ['{\\hat L}', '{\\bar L}']]) {
+    const lost = pump([from, to]).lost.filter(says => !says.includes('\\documentclass'))
+    assert.deepEqual([lost.length, lost[0], lost[2]], [3, ...AROUND], `${from} → ${to}`)
+  }
+})
+
+test('only a display stands apart: a formula in a line, an argument or a condition goes with its sentence', () => {
+  assert.deepEqual(pump(['The level in bed $u$', 'The depth in bed $u$']).lost[0], 'The depth in bed $u$ is')
+  for (const [open, close] of [['\\footnote{', '}'], ['{\\small\\ifdry ', '\\fi}']]) {
+    const text = edit(LEVEL, `this${open}the level\n${LEVEL}${close}\n`, PUMPED), was = version({ 'main.tex': text })
+    const now = run(version({ 'main.tex': edit('number of pipes', 'number of days', text) }), [{ ...all, approvedAtCommit: was.commit }], was)
+    assert.ok(!now.green.some(says => says.startsWith('\\begin{equation}')), open)
+  }
+})
+
+test('an approved equation pasted somewhere else too: only the one among its own words, or neither', () => {
+  const pasted = ['They leak in spring.', `They leak in spring, by\n${LEVEL}\nin a wet year.`]
+  const at = ({ runs }) => runs.filter(({ from, to, status }) => status === 'approved' && to > from).map(({ startLine, endLine }) => [startLine, endLine])
+  const copy = pump(pasted), line = 6
+  assert.equal(copy.green.filter(says => says === LEVEL).length, 1)
+  assert.ok(at(copy).some(([first, last]) => first <= line && last >= line + 2), 'the one that was approved')
+  assert.equal(copy.lost.filter(says => says === LEVEL).length, 1)
+  const both = pump(pasted, ['number of pipes', 'number of days'])
+  assert.equal(both.lost.filter(says => says === LEVEL).length, 2)
+})
+
+test('an equation that is there once is itself wherever it goes', () => {
+  const now = pump([`\n${LEVEL}\nwhere`, ' low, where'], ['They leak in spring.', `They leak in spring, by\n${LEVEL}\nin a wet year.`])
+  assert.ok(now.green.includes(LEVEL))
+})
+
+const after = (display, next) => {
+  const text = `\\begin{document}\nThe level is\n\\[ L = 2 ${display}\\]${next}\n\\end{document}\n`, was = version({ 'main.tex': text })
+  return run(version({ 'main.tex': edit('holds', 'fails', text) }), [{ ...all, approvedAtCommit: was.commit }], was).green.includes('The level is')
+}
+
+test('after an equation with no full stop, a blank line ends the sentence, and so does a capital if there is no punctuation at all', () => {
+  assert.equal(after('', '\n\nThe rule holds.'), true)
+  assert.equal(after(',', '\n\nThe rule holds.'), true)
+  assert.equal(after('', '\nThe rule holds.'), true)
+  assert.equal(after('\\label{eq:l}', '\nThe rule holds.'), true)
+  assert.equal(after('', '\nwhere the rule holds.'), false)
+  assert.equal(after(',', '\nTheorem 2 holds.'), false)
+  assert.equal(after(',\\label{eq:l}', '\nTheorem 2 holds.'), false)
+})
+
+test('a name after an equation is taken for a new sentence, and still nothing that changed is green', () => {
+  const text = String.raw`\begin{document}
+The beds with
+\[ L = 2 \]
+Lipschitz walls are dry.
+\end{document}
+`
+  const was = version({ 'main.tex': text })
+  for (const [from, to] of [['dry', 'wet'], ['beds', 'rows'], ['= 2', '= 3']]) {
+    const now = run(version({ 'main.tex': edit(from, to, text) }), [{ ...all, approvedAtCommit: was.commit }], was)
+    assert.ok(now.lost.some(says => says.includes(to)), `${from} → ${to}`)
+    assert.ok(!now.green.some(says => says.includes(to)), `${from} → ${to}`)
+  }
+})

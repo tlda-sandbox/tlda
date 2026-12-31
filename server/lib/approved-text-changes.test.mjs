@@ -75,5 +75,6 @@ test('every sentence cut out leaves a break or a gap', () => {
 test('a macro changed in one of two documents takes the green only there', () => {
   const [long, short] = paper(BODY, { short: 'n^{-1/8}' }).map(green)
   assert.deepEqual(long.filter(sentence => !sentence.green), [])
-  assert.deepEqual(short.filter(sentence => !sentence.green).map(({ says }) => /\\rate/.test(says)), [true])
+  // The equation with the macro in it, and the words of the sentence it is in.
+  assert.deepEqual(short.filter(sentence => !sentence.green).map(({ says }) => /\\rate/.test(says) || says), ['We write', true])
 })
