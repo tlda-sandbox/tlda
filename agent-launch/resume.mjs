@@ -123,6 +123,25 @@ export function moveClaudeSession(sessionPath, sessionId, projectsBase) {
   return destination
 }
 
+// The folder Claude keeps a directory's conversations in. It looks for one to
+// resume there, so an agent that changes directory takes its conversation along.
+// Past 200 characters Claude shortens the name its own way, so those are refused.
+export function claudeProjectFolder(cwd) {
+  const name = fs.realpathSync(cwd).replace(/[^a-zA-Z0-9]/g, '-')
+  if (name.length > 200) throw new Error(`${cwd} is too long a path to move a Claude conversation to`)
+  return name
+}
+
+/** Moves a conversation file and the folder beside it. `unlessThere` leaves one that's already in its place. */
+export function relocateClaudeSession(from, to, { unlessThere = false } = {}) {
+  const folderOf = file => file.replace(/\.jsonl$/, '')
+  if (unlessThere && fs.existsSync(to)) return
+  if (fs.existsSync(to)) throw new Error(`cannot move ${from} to ${to}: a conversation is already there`)
+  fs.mkdirSync(path.dirname(to), { recursive: true })
+  fs.renameSync(from, to)
+  if (fs.existsSync(folderOf(from))) fs.renameSync(folderOf(from), folderOf(to))
+}
+
 function codexSessionsBase(base) {
   return base || path.join(os.homedir(), '.codex', 'sessions')
 }
