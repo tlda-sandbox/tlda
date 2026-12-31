@@ -296,6 +296,7 @@ import {
   sourceLineToEditorCanvas,
 } from '../synctexAnchor'
 import { classifyCanvasPointerForSourceTrack, createSourceCameraTrackScheduler, editorWheelLineDelta, htmlShapeForSourceFile, shouldReuseTrackedSourceAnchor, shouldScrollEditorForAnchor } from '../sourceCursorTracking'
+import { joinSourceRoom, type SourceRoomClient } from './source-room-client'
 import { getVimMode, setVimMode, subscribeVimMode } from '../vimMode'
 import { registerBrowserSourceEditor, type PendingPaperReview, type SourceJump } from '../sourceEditorJump'
 import { reviewPosition, reviewTarget, reviewing, sourceReview, stepReview, trackReviewMarks, followReview,
@@ -1382,9 +1383,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   const cmKeydownCleanupRef = useRef<(() => void) | null>(null)
   const cmPanelCleanupRef = useRef<(() => void) | null>(null)
   const writeTimerRef = useRef<number | null>(null)
-  const secondaryWriteTimerRef = useRef<number | null>(null)
   const saveSeqRef = useRef(0)
-  const secondarySaveSeqRef = useRef(0)
   const [file, setFile] = useState(() => normalizeFile(shape.props.file))
   const fileRef = useRef(file)
   fileRef.current = file
@@ -1510,11 +1509,8 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   const conflictRawTextRef = useRef('')
   const conflictSideRef = useRef<ConflictSide>('ours')
   const savedTextRef = useRef('')
-  const secondarySavedTextRef = useRef('')
   const fullSourceRef = useRef('')
-  const secondaryFullSourceRef = useRef('')
   const loadedSourceRevisionRef = useRef<string | null>(null)
-  const secondaryLoadedSourceRevisionRef = useRef<string | null>(null)
   const sourceFilesRef = useRef<string[] | null>(null)
   const sourceFilesPromiseRef = useRef<Promise<string[]> | null>(null)
   const projectInfoRef = useRef<any | null>(null)
@@ -2152,7 +2148,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       }
       // While the person types, their place in the editor is theirs. Whatever
       // the deck did meanwhile is absorbed, not replayed when they stop.
-      if (reviewRef.current || cmViewRef.current?.hasFocus || statusRef.current === 'dirty' || statusRef.current === 'syncing'
+      if (reviewRef.current || cmViewRef.current?.hasFocus || secondaryCmViewRef.current?.hasFocus || statusRef.current === 'dirty' || statusRef.current === 'syncing'
         || Date.now() < sourceScrollUntilRef.current) {
         noteSeen()
         return
@@ -2212,7 +2208,6 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   useEffect(() => {
     return () => {
       if (writeTimerRef.current) window.clearTimeout(writeTimerRef.current)
-      if (secondaryWriteTimerRef.current) window.clearTimeout(secondaryWriteTimerRef.current)
     }
   }, [])
 
@@ -2452,28 +2447,6 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     flushSourceRoom()
   }
   flushWriteRef.current = flushWrite
-
-  const queueSecondaryWrite = (sourceFile: string, text: string) => {
-    secondarySaveSeqRef.current += 1
-    const seq = secondarySaveSeqRef.current
-    if (secondaryWriteTimerRef.current) window.clearTimeout(secondaryWriteTimerRef.current)
-    secondaryWriteTimerRef.current = window.setTimeout(() => {
-      secondaryWriteTimerRef.current = null
-      void writeSourceFile(sourceFile, text, secondaryLoadedSourceRevisionRef.current)
-        .then((payload) => {
-          if (seq !== secondarySaveSeqRef.current) return
-          secondarySavedTextRef.current = text
-          secondaryFullSourceRef.current = text
-          if (typeof payload?.sourceRevision === 'string') secondaryLoadedSourceRevisionRef.current = payload.sourceRevision
-        })
-        .catch((err: any) => {
-          if (seq !== secondarySaveSeqRef.current) return
-          if (typeof err?.sourceRevision === 'string') secondaryLoadedSourceRevisionRef.current = err.sourceRevision
-          setStatus('error')
-          setStatusText(`${sourceFile}: ${err?.message || 'Sync failed'}`)
-        })
-    }, idleWriteMs())
-  }
 
   const runEditorUndoRedo = (view: EditorView, redoRequested: boolean) => {
     if (useVim) {
@@ -3574,9 +3547,6 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     if (!doc?.projectName || !secondaryFile || !secondaryCmHostRef.current) {
       secondaryCmViewRef.current?.destroy()
       secondaryCmViewRef.current = null
-      secondarySavedTextRef.current = ''
-      secondaryFullSourceRef.current = ''
-      secondaryLoadedSourceRevisionRef.current = null
       return
     }
 
@@ -3586,32 +3556,64 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     let cancelled = false
     let keydownCleanup: (() => void) | null = null
     let panelCleanup: (() => void) | null = null
+    let room: SourceRoomClient | null = null
+    let remote = false
+    let savedText = ''
+    let writeTimer: number | null = null
+    const send = () => {
+      if (writeTimer === null) return
+      window.clearTimeout(writeTimer)
+      writeTimer = null
+      room?.flush()
+    }
+    const leavePage = (event: Event) => {
+      if ((event.type === 'pagehide' || document.visibilityState === 'hidden') && saveTriggerRef.current !== 'manual') send()
+    }
+    window.addEventListener('pagehide', leavePage)
+    document.addEventListener('visibilitychange', leavePage)
 
     async function loadSecondarySource() {
-      if (secondaryWriteTimerRef.current) window.clearTimeout(secondaryWriteTimerRef.current)
-      secondaryWriteTimerRef.current = null
       try {
         const sourcePath = await resolveSourceFilePath(activeSecondaryFile)
-        const res = await fetch(projectApiPath(projectName, `/source/${encodeURIComponent(sourcePath)}`))
-        if (!res.ok) throw new Error(`source ${res.status}`)
-        const text = await res.text()
-        const sourceRevision = res.headers.get('X-TLDA-Source-Revision')
+        if (cancelled) return
+        const live = joinSourceRoom({
+          url: () => sourceSyncPath(projectName, sourcePath),
+          editedBy: () => browserEditedBy() || null,
+          onRemote: apply => {
+            remote = true
+            try { apply() } finally { remote = false }
+          },
+          onStatus: message => {
+            if (message.status === 'synced' || message.status === 'queued') {
+              savedText = live.ytext.toString()
+              if (writeTimer === null) recoverySnapshotStore.clearSourceEditorDraft(projectName, sourcePath)
+            } else if (!cancelled && (message.status === 'conflict' || message.status === 'error')) {
+              setStatus('error')
+              setStatusText(`${activeSecondaryFile}: ${message.status === 'conflict'
+                ? 'Held — someone else changed the same lines. Your text is safe here.'
+                : `Not published — your text is saved here. ${message.error || ''}`.trim()}`)
+            }
+          },
+        })
+        room = live
+        const sourceRevision = await live.ready
         if (cancelled || !secondaryCmHostRef.current) return
+        const text = savedText = live.ytext.toString()
 
         keydownCleanup?.()
         panelCleanup?.()
         secondaryCmViewRef.current?.destroy()
-        secondarySavedTextRef.current = text
-        secondaryFullSourceRef.current = text
-        secondaryLoadedSourceRevisionRef.current = sourceRevision
         const startState = EditorState.create({
           doc: text,
           extensions: [
             sourceEditorHistoryKeymap,
+            Prec.highest(keymap.of([{ key: 'Mod-s', run: () => { send(); return true }, preventDefault: true }])),
             ...(useVim ? [vim(), vimEscapeBeforeCompletion(leaveVimModeWithEscape)] : []),
             lineNumbers(),
             history({ minDepth: 10000 }),
+            remoteEditsStayOutOfHistory(() => remote),
             ...sourceLanguageFor(activeSecondaryFile),
+            yCollab(live.ytext, null),
             EditorView.lineWrapping,
             sourceEditorTheme,
             EditorView.updateListener.of((update) => {
@@ -3620,14 +3622,13 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
                 notifyAccumulatorCursorMoved()
               }
               if (!update.docChanged) return
-              const currentText = update.state.doc.toString()
-              secondaryFullSourceRef.current = currentText
-              if (currentText === secondarySavedTextRef.current) {
-                if (secondaryWriteTimerRef.current) window.clearTimeout(secondaryWriteTimerRef.current)
-                secondaryWriteTimerRef.current = null
-                return
-              }
-              queueSecondaryWrite(activeSecondaryFile, currentText)
+              if (remote) return
+              recoverySnapshotStore.saveSourceEditorDraft({
+                project: projectName, file: sourcePath, text: update.state.doc.toString(), savedText,
+                baseRevision: sourceRevision, selectionAnchor: update.state.selection.main.head,
+              })
+              if (writeTimer !== null) window.clearTimeout(writeTimer)
+              writeTimer = saveTriggerRef.current === 'pause' ? window.setTimeout(send, idleWriteMs()) : HELD_WRITE
             }),
             keymap.of([...defaultKeymap, ...historyKeymap]),
           ],
@@ -3652,11 +3653,18 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         view.dom.addEventListener('keydown', handleNativeKeydown, { capture: true })
         const handleVoiceFocus = () => activateVoiceEditor(view)
         view.dom.addEventListener('focusin', handleVoiceFocus)
+        // The same boundary as the main pane: clicking out commits.
+        const handleWriteOnBlur = (event: FocusEvent) => {
+          const next = event.relatedTarget as Node | null
+          if (!(next && view.dom.contains(next)) && saveTriggerRef.current !== 'manual') send()
+        }
+        view.dom.addEventListener('focusout', handleWriteOnBlur)
         keydownCleanup = () => view.dom.removeEventListener('keydown', handleNativeKeydown, { capture: true })
         const previousKeydownCleanup = keydownCleanup
         keydownCleanup = () => {
           previousKeydownCleanup?.()
           view.dom.removeEventListener('focusin', handleVoiceFocus)
+          view.dom.removeEventListener('focusout', handleWriteOnBlur)
         }
         stripVimRegexHints(view.dom)
         const panelObserver = new MutationObserver(() => stripVimRegexHints(view.dom))
@@ -3689,8 +3697,12 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     void loadSecondarySource()
     return () => {
       cancelled = true
+      window.removeEventListener('pagehide', leavePage)
+      document.removeEventListener('visibilitychange', leavePage)
+      if (saveTriggerRef.current !== 'manual') send()
       keydownCleanup?.()
       panelCleanup?.()
+      room?.close()
       secondaryCmViewRef.current?.destroy()
       secondaryCmViewRef.current = null
     }

@@ -43,7 +43,7 @@ function between(start: string, end: string) {
 }
 const js = (code: string) => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 const encoding = js(between('function uint8ToBase64', 'function getFleetStyleVars'))
-const handlers = js(between('  const showSourceRoomDisconnected =', '  const queueSecondaryWrite ='))
+const handlers = js(between('  const showSourceRoomDisconnected =', '  const runEditorUndoRedo ='))
 const connection = js(between('        const ydoc = new Y.Doc()', '        const sourceRevision = await initialSync'))
 
 function fixture() {
