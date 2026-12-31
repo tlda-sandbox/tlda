@@ -4839,9 +4839,9 @@ function FleetChatInner({
     const mainEditor = (window as Window & { __tldraw_editor__?: Editor }).__tldraw_editor__ || editor
     const beside = (shapeContainerRef.current || element).getBoundingClientRect()
     const at = element.getBoundingClientRect()
-    void openChatRecordReference(mainEditor, { x: beside.right + 16, y: at.top }, taskId)
+    void openChatRecordReference(mainEditor, { x: beside.right + 16, y: at.top }, taskId, 'press', { shapeId: String(shape.id), rect: beside })
       .catch(error => addToast({ title: `Could not open ${taskId}: ${error instanceof Error ? error.message : String(error)}`, severity: 'error' }))
-  }, [addToast, editor])
+  }, [addToast, editor, shape.id])
 
   // A theorem, page or label recognized in the text of a message.
   const followRecognizedReference = useCallback((target: HTMLElement): boolean => {
