@@ -46,6 +46,9 @@ test('the daemon refuses calls outside its opt-in project and rejects caller-sup
   for (const account of ['author.one@gmail.com', 'author..one', 'Author.One', null]) {
     assert.deepEqual(await start({ projectId, workspaceId, account }), { state: 'refused', reason: 'invalid-launch-request' })
   }
+  for (const retry of [{ onlyIfIdle: true }, { conversationId, onlyIfIdle: false }, { conversationId, onlyIfIdle: 'true' }]) {
+    assert.deepEqual(await start({ projectId, workspaceId, ...retry }), { state: 'refused', reason: 'invalid-launch-request' })
+  }
   assert.equal((await release({ projectId, workspaceId })).state, 'refused')
   assert.equal(launches, 0)
 })
@@ -65,6 +68,8 @@ function recordLaunch(t, {
   resumeStatus = 'idle',
   afterPasteStatus,
   statusDelay = 0,
+  onHangup = finish => finish(),
+  onDestroy = finish => finish(),
 } = {}) {
   const observed = { args: [], writes: [], signal: undefined }
   const spawnClient = (command, args, { cwd, env }) => {
@@ -92,7 +97,7 @@ function recordLaunch(t, {
     return {
       onData(handler) {
         data = handler
-        queueMicrotask(() => data(initial))
+        queueMicrotask(() => redraw('startup', [initial]))
       },
       onExit: handler => { exit = handler },
       write(input) {
@@ -115,13 +120,15 @@ function recordLaunch(t, {
       kill(signal) {
         clearTimeout(redrawTimer)
         observed.signal = signal
-        data(`\x1b[36m${footer}\x1b[0m\r\n`)
-        exit({ exitCode, signal: 0 })
+        onHangup(() => {
+          data(`\x1b[36m${footer}\x1b[0m\r\n`)
+          exit({ exitCode, signal: 0 })
+        })
       },
       destroy() {
         clearTimeout(statusTimer)
         clearTimeout(redrawTimer)
-        exit({ exitCode: 0, signal: 0 })
+        onDestroy(() => exit({ exitCode: 0, signal: 0 }))
       },
     }
   }
@@ -447,28 +454,34 @@ test('a resume checks the same inbox and rejects an inconsistent provider footer
   assert.ok(observed.prompt.includes(`TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login`))
 })
 
-test('same-workspace overlap refuses a second turn during and after the first resume RPC', async t => {
+test('same-workspace overlap refuses a second turn during and after the first resume RPC', { timeout: 60_000 }, async t => {
+  const busyHangup = Promise.withResolvers()
   const first = recordLaunch(t, { states: ['working'] })
-  const stillWorking = recordLaunch(t, { resumeStatus: 'working' })
+  const stillWorking = recordLaunch(t, { resumeStatus: 'working', onHangup: busyHangup.resolve })
   const nowIdle = recordLaunch(t, { states: ['working'] })
   const attachments = [first, stillWorking, nowIdle]
   const start = agyCloudStartHandlers({ ...first.options,
     spawnClient: (...args) => attachments.shift().options.spawnClient(...args),
   })['agy-cloud-start']
   const request = { projectId, workspaceId, conversationId }
+  const retry = { ...request, onlyIfIdle: true }
   const pending = start(request)
-  const busy = { state: 'refused', reason: 'workspace-start-in-progress' }
-  assert.deepEqual(await start(request), busy)
+  const overlapping = { state: 'refused', reason: 'workspace-start-in-progress' }
+  assert.deepEqual(await start(retry), overlapping)
   assert.deepEqual(await pending, { state: 'started', projectId, conversationId, verified: true })
   assert.equal(first.observed.signal, 'SIGHUP')
   assert.equal(first.observed.writes.filter(input => input === '\r').length, 1)
   assert.equal(attachments.length, 2)
 
-  assert.deepEqual(await start(request), busy)
+  const refused = start(retry)
+  const finish = await busyHangup.promise
+  assert.deepEqual(await start(retry), overlapping)
   assert.equal(attachments.length, 1)
   assert.deepEqual(stillWorking.observed.writes, [])
+  finish()
+  assert.deepEqual(await refused, { state: 'refused', reason: 'conversation-busy' })
 
-  assert.deepEqual(await start(request), { state: 'started', projectId, conversationId, verified: true })
+  assert.deepEqual(await start(retry), { state: 'started', projectId, conversationId, verified: true })
   assert.equal(nowIdle.observed.writes.filter(input => input === '\r').length, 1)
   assert.equal(attachments.length, 0)
 })
@@ -484,9 +497,55 @@ test('a resume cannot send without a matching idle status or after a newer block
 
   const { options, observed } = recordLaunch(t, { afterPasteStatus: 'waiting' })
   const start = agyCloudStartHandlers(options)['agy-cloud-start']
-  assert.deepEqual(await start({ projectId, workspaceId, conversationId }),
-    { state: 'refused', reason: 'workspace-start-in-progress' })
+  assert.deepEqual(await start({ projectId, workspaceId, conversationId, onlyIfIdle: true }),
+    { state: 'unknown', reason: 'provider-turn-unconfirmed' })
   assert.deepEqual(observed.writes, ['/help\r', '\x1b', `\x1b[200~${observed.prompt}\x1b[201~`])
+  assert.equal(observed.signal, 'SIGHUP')
+})
+
+test('an idle-only resume sends no terminal input without matching idle evidence', { timeout: 60_000 }, async t => {
+  const request = { projectId, workspaceId, conversationId, onlyIfIdle: true }
+  for (const beforePrompt of [undefined, { id: otherId, state: 'idle' }]) {
+    const { options, observed } = recordLaunch(t, { beforePrompt, resumeStatus: null, exitAfterRedraw: 'startup' })
+    const start = agyCloudStartHandlers(options)['agy-cloud-start']
+    assert.deepEqual(await start(request), { state: 'unknown', reason: 'provider-turn-unconfirmed' })
+    assert.deepEqual(observed.writes, [])
+  }
+  for (const footer of [resumeFooter(conversationId), resumeFooter(otherId)]) {
+    const { options, observed } = recordLaunch(t, { resumeStatus: 'waiting', footer })
+    const start = agyCloudStartHandlers(options)['agy-cloud-start']
+    const result = footer === resumeFooter(conversationId)
+      ? { state: 'refused', reason: 'conversation-busy' }
+      : { state: 'unknown', reason: 'provider-release-unverified' }
+    assert.deepEqual(await start(request), result)
+    assert.deepEqual(observed.writes, [])
+  }
+})
+
+test('an unverified detach keeps the workspace locked until the client exits', { timeout: 60_000 }, async t => {
+  const lateExit = Promise.withResolvers()
+  const now = Date.now
+  let elapsed = 0
+  t.mock.method(Date, 'now', () => now() + elapsed)
+  const busy = recordLaunch(t, {
+    resumeStatus: 'working',
+    onHangup: () => { elapsed = 6_000 },
+    onDestroy: lateExit.resolve,
+  })
+  const idle = recordLaunch(t, { states: ['working'] })
+  const attachments = [busy, idle]
+  const start = agyCloudStartHandlers({ ...busy.options,
+    spawnClient: (...args) => attachments.shift().options.spawnClient(...args),
+  })['agy-cloud-start']
+  const request = { projectId, workspaceId, conversationId, onlyIfIdle: true }
+  assert.deepEqual(await start(request), { state: 'unknown', reason: 'provider-release-unverified' })
+  assert.deepEqual(busy.observed.writes, [])
+  assert.deepEqual(await start(request), { state: 'refused', reason: 'workspace-start-in-progress' })
+  assert.equal(attachments.length, 1)
+  const finish = await lateExit.promise
+  finish()
+  assert.deepEqual(await start(request), { state: 'started', projectId, conversationId, verified: true })
+  assert.equal(idle.observed.writes.filter(input => input === '\r').length, 1)
 })
 
 test('a resume refuses to verify a different status ID even when the footer would match', async t => {
@@ -504,7 +563,7 @@ test('a machine RPC uses the private project captured at startup and releases wh
   rpc.register(agyCloudStartHandlers(options))
   rmSync(projectFile(options.configDir))
   const request = { type: 'rpc', op: 'agy-cloud-start', id: 'agy-1', operation_id: 'operation-1',
-    fleet_operation: { sender: 'fleet:requester' }, projectId, workspaceId, conversationId }
+    fleet_operation: { sender: 'fleet:requester' }, projectId, workspaceId, conversationId, onlyIfIdle: true }
   await rpc.handleRpc(request)
   assert.deepEqual(replies[0].result, { state: 'started', projectId, conversationId, verified: true })
   assert.equal(observed.args[observed.args.indexOf('--model') + 1], 'gemini-4-neon')
@@ -535,16 +594,28 @@ test('a native spawn refusal is definite only before a client handle exists', as
   const rpc = createMachineRpc({ sendMsg: reply => replies.push(reply) })
   const request = { type: 'rpc', op: 'agy-cloud-start', projectId, workspaceId }
   const nativeError = new Error('posix_spawnp failed.')
-  let released = false
+  let setupAttempted = false, released = false
   rpc.register(agyCloudStartHandlers({ envName: 'testing', configDir, spawnClient() { throw nativeError } }))
   await rpc.handleRpc({ ...request, id: 'pre-spawn' })
   assert.deepEqual(replies[0].result, { state: 'refused', reason: 'client-spawn-failed' })
 
   rpc.register(agyCloudStartHandlers({ envName: 'testing', configDir, spawnClient() {
-    return { onData() { throw nativeError }, destroy() { released = true } }
+    let exit
+    return {
+      onExit(handler) { exit = handler },
+      onData() {
+        setupAttempted = true
+        throw nativeError
+      },
+      destroy() {
+        released = true
+        exit({ exitCode: 0, signal: 0 })
+      },
+    }
   } }))
   await rpc.handleRpc({ ...request, id: 'with-client' })
   assert.deepEqual(replies[1].result, { state: 'unknown', reason: 'launcher-failed' })
+  assert.equal(setupAttempted, true)
   assert.equal(released, true)
 })
 
