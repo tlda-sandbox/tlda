@@ -1177,7 +1177,8 @@ export async function buildPdfExport(ctx, target) {
     // The build cache expires on a paper nobody has touched for a day or two.
     // The bibliography the reader's pages were set with is still beside them.
     const publishedBbl = join(ctx.outDir, `${texBase}.bbl`)
-    if (!hasNonEmptyFile(join(buildDir, `${texBase}.bbl`)) && hasNonEmptyFile(publishedBbl)) {
+    const preseededBbl = hasNonEmptyFile(join(buildDir, `${texBase}.bbl`))
+    if (!preseededBbl && hasNonEmptyFile(publishedBbl)) {
       copyFileSync(publishedBbl, join(buildDir, `${texBase}.bbl`))
     }
     const figureDir = join(buildDir, 'print-figures')
@@ -1207,6 +1208,11 @@ export async function buildPdfExport(ctx, target) {
       execErr = e
       execTool = 'latexmk'
       latexmkOutput = `${e?.stdout || ''}\n${e?.stderr || ''}`
+      // With -f there is usually a PDF anyway, and this scratch directory goes
+      // with the reason. BibTeX's own log says why a bibliography is missing.
+      const blg = join(buildDir, `${texBase}.blg`)
+      const bibliography = existsSync(blg) ? readFileSync(blg, 'latin1').trim().split('\n').slice(-6).join('\n') : 'BibTeX wrote no log'
+      console.warn(`[ensure] ${ctx.name}/${texBase}.pdf: latexmk reported a failure (${e.code ?? e.signal ?? e.message})\n${latexmkOutput.trim().split('\n').slice(-12).join('\n')}\n${bibliography}`)
     }
 
     const logPath = join(buildDir, `${texBase}.log`)
@@ -1271,6 +1277,13 @@ export async function buildPdfExport(ctx, target) {
       if (warning) throw new Error(`Incomplete bibliography for ${ctx.name}/${texBase}.pdf. Final LaTeX log: ${warning}`)
     }
 
+    // latexmk skips BibTeX without an error when it cannot find the .bib file.
+    const bibdata = hasNonEmptyFile(mainAuxPath) && /^\\bibdata\{([^}]*)\}/m.exec(readFileSync(mainAuxPath, 'latin1'))?.[1]
+    if (bibdata && !preseededBbl && !existsSync(join(buildDir, `${texBase}.blg`))) {
+      const absent = bibdata.split(',').map(file => file.trim().replace(/(\.bib)?$/, '.bib'))
+        .filter(file => !existsSync(join(texDir, file)) && !existsSync(join(ctx.srcDir, file)))
+      console.warn(`[ensure] ${ctx.name}/${texBase}.pdf: BibTeX did not run${absent.length ? `; not in the project's source: ${absent.join(', ')}` : ''}. ${hasNonEmptyFile(publishedBbl) ? "The reader's bibliography was used." : ''}`)
+    }
     const bibliographyProblem = missingBibtexBibliography(buildDir, texBase)
     if (bibliographyProblem) throw new Error(`Incomplete bibliography for ${ctx.name}/${texBase}.pdf: ${bibliographyProblem}`)
 

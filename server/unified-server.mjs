@@ -43,7 +43,7 @@ if (!process.argv.includes('--i-am-tlda-cli')) {
 import { defaultTexTarget, firstDeclaredRoot } from '../shared/document-roots.mjs'
 import { DEDICATED_HOSTED_TOKENS } from '../shared/hosted-events-config.mjs'
 import { brokerPasswordEnvironment } from './lib/broker-password-at-start.mjs'
-import { APP_LANE_ADDRESS, APP_LANE_LABEL, buildCardRecipients, createUnattributedNotice, fallsBackToProjectAgents, workingAgentLookup, reportWorkingAgentLookup, tellAppLaneSafely } from './lib/build-card-recipients.mjs'
+import { APP_LANE_ADDRESS, APP_LANE_LABEL, buildCardRecipients, createUnattributedNotice, fallsBackToProjectAgents, paperCardAgent, workingAgentLookup, reportWorkingAgentLookup, tellAppLaneSafely } from './lib/build-card-recipients.mjs'
 import { buildCardMetadata } from './lib/build-timings.mjs'
 import { publishBuildCompletion } from './lib/build-completion.mjs'
 import { launchMetadataDiffPatch, preserveRecordedLaunchMetadata } from './lib/agent-launch-metadata.mjs'
@@ -4255,10 +4255,14 @@ onGlobalEvent(async (event) => {
     for (const agentId of subs) {
       await fleetStore.chat('fleet:tlda', agentId, cardText, metadata)
     }
-    const lookup = !fallsBackToProjectAgents({ editedBy, editorIsHuman, paper })
+    const uncreditedPaper = paper && !editedBy
+    const lookup = !uncreditedPaper && !fallsBackToProjectAgents({ editedBy, editorIsHuman, paper })
       ? { agentIds: [], incomplete: [] }
       : await workingAgentLookup(fleetStore, docName, sendDaemonEphemeral, { daemonless })
-    const workingAgents = lookup.agentIds
+    const paperAgent = uncreditedPaper
+      ? paperCardAgent({ lookup, lastSaver: cardProject.lastEditedBy ? await fleetStore.findAgent(cardProject.lastEditedBy) : null })
+      : null
+    const workingAgents = uncreditedPaper ? [paperAgent].filter(Boolean) : lookup.agentIds
     for (const agentId of workingAgents) {
       if (!subs.includes(agentId)) await fleetStore.chat('fleet:tlda', agentId, cardText, metadata)
     }
@@ -4271,7 +4275,7 @@ onGlobalEvent(async (event) => {
           ? `${workingAgents.length} confirmed working agent(s); the lookup was incomplete, so other project workers could not be determined`
           : workingAgents.length ? `the ${workingAgents.length} awake agent(s) working on it` : 'no working agent, since none awake is working on it'
         const reached = paper
-          ? `the card went to its ${subs.length} subscriber(s) only, since ${docName} is a paper and has no working-agent fallback`
+          ? `the card went to its ${subs.length} subscriber(s) and ${paperAgent ? `to ${paperAgent}, ${lookup.agentIds.length === 1 && !lookup.incomplete.length ? 'the only agent working on it' : 'who saved it last'}` : 'to no agent, since none could be singled out'}`
           : `its working-agent fallback reached ${destination}`
         const notice = `A save of ${docName} built (${hash || 'no build'}) with no saver identified; ${reached}. Further unattributed saves of ${docName} in the next six hours are not reported.`
         await tellAppLaneSafely(tellAppLane, notice, { type: 'build_unattributed', name: docName, hash: hash || null })

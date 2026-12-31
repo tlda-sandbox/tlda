@@ -1,5 +1,6 @@
 // Shared document readers. Local and hosted MCPs use the same selection,
 // capture drivers and artifact identity; transports own admission and delivery.
+import { webPageLength, webPageLengthMarkdown } from '../../shared/web-page-length.mjs';
 import { printedOutlineMarkdown } from '../../shared/printed-outline.mjs';
 import { captureFailureMessage } from './capture-failure.mjs';
 import { paperItemMarkdownLink } from '../../shared/paper-item-link.mjs';
@@ -1513,6 +1514,21 @@ function viewUploadCache(recordPath, artifactId) {
     }
   }
 
+  async function runWebPageLength(project, webPages, args) {
+    const file = args?.file === undefined ? null : String(args.file).replace(/^\.\//, '');
+    const page = file === null ? (webPages.length === 1 ? webPages[0] : null) : webPages.find(p => p.file === file || p.source?.file === file);
+    if (!page) {
+      const names = webPages.slice(0, 20).map(p => p.file).join(', ') + (webPages.length > 20 ? ` and ${webPages.length - 20} more` : '');
+      return { content: [{ type: 'text', text: `view: ${file === null ? `${project} has ${webPages.length} web pages; name one with file` : `${project} has no web page ${JSON.stringify(file)}`}: ${names}.` }], isError: true };
+    }
+    try {
+      const html = await serverFetch(deckDocPath(encodeURIComponent(project), page.file));
+      return { content: [{ type: 'text', text: webPageLengthMarkdown({ project, file: page.file, length: webPageLength(String(html)) }) }] };
+    } catch (e) {
+      return { content: [{ type: 'text', text: `view: cannot read ${page.file} of ${project} (${e.message}).` }], isError: true };
+    }
+  }
+
   async function runPrintedPages(args) {
     const { project } = args;
     const wanted = parsePageSelection(args.pages);
@@ -1553,7 +1569,7 @@ function viewUploadCache(recordPath, artifactId) {
     if (isTexPaper(info)) return runPrintedOutline(project, args);
     const webPages = (info?.pageInfo || []).filter(page => page?.file?.endsWith('.html') && page.variant !== 'slides' && !Array.isArray(page.slides));
     if (webPages.length && webPages.length === info.pageInfo.length) {
-      return { content: [{ type: 'text', text: `view: ${project} has no slides deck page; it is a web page (${webPages.map(page => page.file).join(', ')}). tlda does not print those, so it has no page count or printed length. Pass heading or lines to see a section.` }], isError: true };
+      return runWebPageLength(project, webPages, args);
     }
 
     let entry;
