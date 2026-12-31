@@ -78,8 +78,8 @@ edited; the output then dims and says it is from before the edit. The declared
 data files are available to R chunks below it.
 
 R code can also be too much for a browser. Stop always works, and it leaves the
-published output in place. After a run, **Restore saved output** brings the
-published one back.
+published output in place. If a run ends in an error, reloading the page brings
+the published output back.
 
 ## Runtime & Bundle Policy
 

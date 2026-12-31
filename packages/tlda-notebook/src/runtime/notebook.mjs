@@ -46,21 +46,17 @@ function createNotices(host) {
   const said = element('div', { doc, className: 'nb-visually-hidden', role: 'status' })
   const area = element('div', { doc, className: 'nb-notices nb-ui' }, said)
   host.append(area)
-  let timer
-  function show(message, action, { linger = 0, quiet = false } = {}) {
+  function show(message, action) {
     area.querySelector('.nb-notice')?.remove()
-    clearTimeout(timer)
-    const notice = element('div', { doc, className: 'nb-notice', role: quiet ? 'status' : 'alert' }, element('span', { doc }, message))
+    const notice = element('div', { doc, className: 'nb-notice', role: 'alert' }, element('span', { doc }, message))
     if (action) {
       notice.append(element('button', { doc, type: 'button', className: 'nb-button nb-text-button', onclick: () => { notice.remove(); action.run() } }, action.label))
     }
     notice.append(iconButton('close', 'Dismiss', () => notice.remove(), { doc }))
     area.append(notice)
-    if (linger) timer = setTimeout(() => notice.remove(), linger)
   }
   return {
     say(message) { said.textContent = ''; said.textContent = message },
-    offer: (message, label, run, { stay = false } = {}) => show(message, { label, run }, { linger: stay ? 0 : 8000, quiet: true }),
     error: (message, { retry = null } = {}) => show(message, retry && { label: 'Retry', run: retry }),
     destroy: () => area.remove(),
   }
@@ -273,7 +269,6 @@ export async function mountNotebook({
       if (!entry.empty.isConnected) entry.body.append(entry.empty)
     }
     undoButton.disabled = !doc.canUndo
-    more.root.hidden = !draft.publishedDocument || doc.text === published
   }
 
   // ---- Chunk controls.
@@ -320,7 +315,7 @@ export async function mountNotebook({
     },
     split(cell) {
       const piece = pieceForCell(cell)
-      if (active?.piece !== piece) { open(piece, piece.block.code.length); notices.say('Put the cursor where the chunk should split.'); return }
+      if (active?.piece !== piece) return
       const caret = active.editor.caret
       close()
       const { block } = piece
@@ -343,8 +338,9 @@ export async function mountNotebook({
     remove(cell) {
       const piece = pieceForCell(cell)
       close()
+      const [before, home] = [cell.element.previousElementSibling, cell.element.parentElement]
       apply(doc.splice(piece.block.start, piece.block.end, ''))
-      notices.offer('Chunk deleted.', 'Undo', undo, { stay: true })
+      offerUndo(before, home)
     },
   }
 
@@ -442,13 +438,6 @@ export async function mountNotebook({
       add: (text, run) => items.append(element('button', { type: 'button', className: 'nb-button nb-text-button', onclick: () => { root.open = false; run() } }, text)),
     }
   }
-  const more = menu('more', 'More')
-  more.root.hidden = true
-  more.add('Start over from the published version', () => {
-    close()
-    apply(published)
-    notices.offer('Back to the published version.', 'Undo', undo)
-  })
   const hiddenButton = iconButton('code', 'Show hidden code', () => {
     showHidden = !showHidden
     writeFlag(HIDDEN_KEY, showHidden)
@@ -468,7 +457,6 @@ export async function mountNotebook({
   tools.append(undoButton)
   if (!lockedByDefault) tools.append(vimButton())
   if (download.items.childNodes.length) tools.append(download.root)
-  tools.append(more.root)
   const submit = adapter.getSubmitLink?.()
   if (submit?.href) tools.append(element('a', { href: submit.href, className: 'nb-button nb-text-button nb-hand-in' }, submit.label || 'Submission & hand-in'))
   syncHidden()
@@ -586,9 +574,12 @@ export async function mountNotebook({
     const nodes = drawResults(scope, results)
     if (sound) nodes.push(element('audio', { controls: true, src: URL.createObjectURL(sound), 'aria-label': 'Transformed result' }))
     piece.cell.showResults(nodes, code, { needsAbove: missing })
+    const failed = /^Error/m.test(problem) || /^(?!Warning)/.test(problem) && results.length === 1
+    // An error is not kept over output the page came with; a reload shows that again.
+    if (failed && piece.cell.fromPage) return problem
     try { await runs(scope, runKey(piece), { source: code, results }) }
     catch (error) { notices.error(`This browser could not save the output for next time: ${error.message}`) }
-    return /^Error/m.test(problem) || /^(?!Warning)/.test(problem) && results.length === 1 ? problem : ''
+    return failed ? problem : ''
   }
 
   // One R session, one chunk at a time, in the order asked for.
@@ -749,6 +740,9 @@ export async function mountNotebook({
   const onPhone = () => screenWindow.innerWidth <= 600
   const drawnAt = () => (screenWindow !== window && window.frameElement?.getBoundingClientRect().width / window.innerWidth) || 1
 
+  /** A button's size in this page's pixels that is still a finger wide on screen. */
+  const finger = () => `${Math.round(36 / between(0.4, drawnAt(), 1))}px`
+
   /** The part of this page on screen and above the keyboard, in the page's own pixels. */
   function visiblePart() {
     const view = screenWindow.visualViewport
@@ -766,7 +760,7 @@ export async function mountNotebook({
     foot.addEventListener('mousedown', event => event.preventDefault())
     if (onPhone()) {
       foot.classList.add('nb-foot-phone')
-      foot.style.setProperty('--nb-finger', `${Math.round(36 / between(0.4, drawnAt(), 1))}px`)
+      foot.style.setProperty('--nb-finger', finger())
       library.dock(foot, { visible: visiblePart, scale: drawnAt() })
     }
     // It may grow for a taller formula, but never shrinks back under the reader.
@@ -836,7 +830,24 @@ export async function mountNotebook({
     return true
   }
 
+  /** Undo within reach where a chunk was deleted, when the bar is off the screen. */
+  let undoHere = null
+  function offerUndo(before, home) {
+    undoHere?.remove()
+    const bar = undoButton.getBoundingClientRect()
+    const { top, bottom } = visiblePart()
+    if (bar.top >= top && bar.bottom <= bottom) return
+    const button = iconButton('restore', 'Undo', () => undo(), { className: 'nb-plus' })
+    const here = element('div', { className: 'nb-undo-here nb-ui' }, button)
+    here.style.setProperty('--nb-finger', finger())
+    if (before?.isConnected) before.after(here)
+    else home.prepend(here)
+    undoHere = here
+    setTimeout(() => here.remove(), 8000)
+  }
+
   function undo() {
+    undoHere?.remove()
     if (active) close()
     const old = doc.blocks
     if (!doc.undo()) return false
@@ -988,7 +999,7 @@ export async function mountNotebook({
   document.addEventListener('click', event => {
     const target = event.target instanceof Element ? event.target : event.target.parentElement
     if (!target || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-    for (const { root } of [download, more]) if (!root.contains(target)) root.open = false
+    if (!download.root.contains(target)) download.root.open = false
     if (target.closest('.nb-empty')) { openEmpty(target.closest('.nb-empty')); return }
     if (target.closest(CONTROLS)) return
     const photo = target.closest('.nb-image > img')

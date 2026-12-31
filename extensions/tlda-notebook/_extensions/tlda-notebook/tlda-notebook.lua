@@ -652,7 +652,7 @@ end
 
 -- Wrap knitr-safe `{.julia}` / saved-output code blocks in a `.cell` div and
 -- strip leading `#|` metadata lines from the rendered code display so Reading
--- view renders cleanly and attaches "Restore saved output" without needing JuliaCall.
+-- view renders cleanly with its saved output, without needing JuliaCall.
 function CodeBlock(cb)
   if not quarto.doc.is_format("html") then return nil end
   local lines = split_lines(cb.text)

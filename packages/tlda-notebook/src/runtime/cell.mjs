@@ -46,7 +46,6 @@ export function createCell({ block, existing = null, locked, actions }) {
   let openFoot = null
   let codeShown = existing ? originals.length > 0 : true
   let outputCode = existing && !locked ? block.code : null
-  let publishedNodes = []
   let settled = !interleaved
 
   const home = originals[0]?.closest('details') || null
@@ -62,9 +61,9 @@ export function createCell({ block, existing = null, locked, actions }) {
     else root.prepend(code)
     output.append(...outputs)
     root.append(note, output)
-    publishedNodes = [...output.childNodes]
     for (const node of originals) node.remove()
   }
+  const fromPage = Boolean(existing) && ([...root.children].some(node => node !== code && !originals.includes(node) && node !== home) || interleaved)
   if (settled) arrange()
   root.prepend(bar)
 
@@ -79,9 +78,8 @@ export function createCell({ block, existing = null, locked, actions }) {
   const split = iconButton('split', 'Split at the cursor', () => actions.split(api))
   const up = iconButton('mergeUp', 'Merge with the chunk above', () => actions.merge(api, -1))
   const down = iconButton('mergeDown', 'Merge with the chunk below', () => actions.merge(api, 1))
-  const restore = iconButton('restore', 'Restore saved output', () => api.restoreOutput())
   const remove = iconButton('close', 'Delete chunk', () => actions.remove(api))
-  bar.append(...[run, stop, above, restore, show, split, up, down, remove].filter(Boolean))
+  bar.append(...[run, stop, above, show, split, up, down, remove].filter(Boolean))
 
   function draw() {
     const language = current.engine
@@ -93,6 +91,7 @@ export function createCell({ block, existing = null, locked, actions }) {
     for (const button of [split, up, down, remove]) button.hidden = locked
     if (!locked) {
       split.hidden = !current.runnable || !codeShown
+      split.disabled = !editor
       const { above: canAbove, below: canBelow } = actions.merges(api)
       up.hidden = !canAbove
       down.hidden = !canBelow
@@ -104,8 +103,6 @@ export function createCell({ block, existing = null, locked, actions }) {
   function mark(text = editor ? editor.text : current.code) {
     const stale = outputCode !== null && output.childNodes.length > 0 && text.trim() !== outputCode.trim()
     root.classList.toggle('nb-stale', stale)
-    const fromPage = publishedNodes.length > 0 && output.firstChild === publishedNodes[0]
-    restore.hidden = locked || !publishedNodes.length || fromPage
     note.hidden = !(stale && !current.runnable)
     if (!note.hidden) note.textContent = `Saved output from before this edit. ${engineName(language())} does not run in the browser.`
   }
@@ -124,6 +121,8 @@ export function createCell({ block, existing = null, locked, actions }) {
     get block() { return current },
     get text() { return editor ? editor.text : current.code },
     get editing() { return editor },
+    /** The page came with output for this chunk. */
+    fromPage,
     get hasOutput() { return output.childNodes.length > 0 },
     locked,
     update(next) { current = next; draw() },
@@ -140,6 +139,7 @@ export function createCell({ block, existing = null, locked, actions }) {
       editor = create(code)
       openFoot = foot
       if (foot) code.after(foot)
+      split.disabled = false
       return editor
     },
     closeEditor() {
@@ -160,7 +160,8 @@ export function createCell({ block, existing = null, locked, actions }) {
       run.setAttribute('aria-label', state === 'running' ? 'Running' : state === 'queued' ? 'Waiting to run' : 'Run')
       stop.hidden = state !== 'running'
       run.hidden = state === 'running'
-      for (const button of [split, up, down, remove]) button.disabled = Boolean(state)
+      for (const button of [up, down, remove]) button.disabled = Boolean(state)
+      split.disabled = Boolean(state) || !editor
     },
     showResults(nodes, from, { needsAbove = false } = {}) {
       if (above) above.hidden = !needsAbove
@@ -169,12 +170,7 @@ export function createCell({ block, existing = null, locked, actions }) {
     /** Output made elsewhere and shipped with the page, for code no browser runs. */
     publish(nodes) {
       settle()
-      publishedNodes = nodes
       replaceOutput(nodes, current.code)
-    },
-    restoreOutput() {
-      replaceOutput(publishedNodes, block.code)
-      actions.restored?.(api)
     },
   }
   draw()

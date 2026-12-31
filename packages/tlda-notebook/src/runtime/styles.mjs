@@ -71,6 +71,8 @@ table.nb-piece::before { content: none; }
 .nb-tex-preview.nb-blank { visibility: hidden; }
 .nb-tex-preview .katex-display { margin: 0; }
 .nb-tex-preview > img { display: block; height: 7rem; max-width: 100%; object-fit: contain; object-position: left; border-radius: 4px; }
+.nb-undo-here { position: relative; height: 0; }
+.nb-undo-here > .nb-plus { position: absolute; z-index: 4; right: 0; top: calc(var(--nb-finger) / -2); width: var(--nb-finger); min-width: 0; height: var(--nb-finger); }
 .nb-page .nb-foot-phone { position: relative; min-height: max(var(--nb-tall, 0px), var(--nb-finger) + 4px); }
 .nb-foot > .nb-plus { order: 1; align-self: flex-start; flex: none; width: var(--nb-finger); min-width: 0; height: var(--nb-finger); margin-left: auto; box-shadow: none; }
 .nb-foot > .nb-plus .nb-icon svg { width: 50%; height: 50%; margin: auto; }
