@@ -83,9 +83,6 @@ interface Props {
   onRealign?: () => void
   /** Changelog data for space-time dots overlay */
   changelog?: { commits: ChangelogCommit[]; totalPages: number }
-  sourceRevisions?: ShadowVersion[] | null
-  sourceRevisionsError?: string | null
-  onSelectSourceRevision?: (version: ShadowVersion) => void
 }
 
 export function ShadowHistoryOverlay({
@@ -94,7 +91,6 @@ export function ShadowHistoryOverlay({
   activeVersion: shownVersion, loading: loadingShown, layoutError: errorShown, onPick: show, onClose, onRealign, changelog,
   onToggleWholeDocumentDiff, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffNotes, onGoToPage,
   wholeDocumentDiffProgress,
-  sourceRevisions, sourceRevisionsError, onSelectSourceRevision,
 }: Props) {
   // The bar moves at once, on its own. The document hears of a version when the
   // slider or the step buttons settle, so passing a hundred builds doesn't
@@ -159,14 +155,6 @@ export function ShadowHistoryOverlay({
     const at = stops.findIndex(stop => stop.hash === commit.hash)
     return at < 0 ? null : at / Math.max(stops.length - 1, 1)
   }, [stops])
-
-  const activeSourceRevision = sourceRevisions?.some(r => r.hash === activeVersion?.hash)
-    ? activeVersion?.hash ?? ''
-    : ''
-  const handleSourceRevision = useCallback((event: React.ChangeEvent<HTMLSelectElement>) => {
-    const chosen = sourceRevisions?.find(r => r.hash === event.target.value)
-    if (chosen && onSelectSourceRevision) onSelectSourceRevision(chosen)
-  }, [sourceRevisions, onSelectSourceRevision])
 
   // Multi-dot timeline track geometry & pointer scrubbing.
   const trackRef = useRef<HTMLDivElement>(null)
@@ -443,26 +431,6 @@ export function ShadowHistoryOverlay({
           tagsError={tagsError}
           onPick={onPick}
         >{labelText}</VersionLabel>
-
-        {onSelectSourceRevision && (sourceRevisions?.length || sourceRevisionsError) && (
-          <select
-            className="shadow-scrubber-source-revision"
-            value={activeSourceRevision}
-            disabled={!sourceRevisions?.length}
-            onChange={handleSourceRevision}
-            title={sourceRevisionsError
-              || 'Compare against a revision of the source, including revisions older than the first build'}
-          >
-            <option value="">
-              {sourceRevisionsError ? 'Source revisions unavailable' : 'Source revision…'}
-            </option>
-            {(sourceRevisions ?? []).map(revision => (
-              <option key={revision.hash} value={revision.hash}>
-                {`${timeShort(revision.timestamp)} · ${revision.hash.slice(0, 7)}${revision.message ? ` · ${revision.message.slice(0, 60)}` : ''}`}
-              </option>
-            ))}
-          </select>
-        )}
 
         {onToggleWholeDocumentDiff && (
           <button
