@@ -957,6 +957,7 @@ export async function mountNotebook({
     }
     active.editor.focus()
     refresh()
+    showCaret()
   }
 
   function openProse(module, { start, end, text, piece = null, caret, after = null, home = null }) {
@@ -1039,7 +1040,10 @@ export async function mountNotebook({
       const view = active?.editor.view
       const at = view?.hasFocus && view.coordsAtPos(view.state.selection.main.head)
       const before = placed()
-      const asked = at && reveal(at.top, at.bottom)
+      // On a phone, with the line under the piece that holds the +, when both fit.
+      const foot = at && body.querySelector('.nb-foot-phone')?.getBoundingClientRect().bottom
+      const seen = visiblePart()
+      const asked = at && reveal(at.top, foot && foot - at.top < (seen.bottom - seen.top) * 0.6 ? Math.max(foot, at.bottom) : at.bottom)
       const since = performance.now()
       const wait = () => {
         if (asked && placed() === before && performance.now() - since < 2000) requestAnimationFrame(wait)
@@ -1095,6 +1099,7 @@ export async function mountNotebook({
       openProse(module, { start: at, end: at, text, after, home })
       active.original = ''
       refresh()
+      showCaret()
     }
     if (editorModule) go(editorModule)
     else void editor().then(go)
@@ -1461,7 +1466,7 @@ export async function mountNotebook({
     turn(0)
   } else {
     const transfer = adapter.getTransferInfo?.()
-    if (transfer?.qrUrl) {
+    if (transfer?.qrUrl && !onPhone()) {
       bar.before(element('section', { className: 'nb-transfer nb-ui' },
         element('img', { src: transfer.qrUrl, alt: 'Scan to open question 1 on your phone' }),
         element('div', {}, element('div', {}, transfer.heading || 'Continue on your phone'), element('a', { href: transfer.phoneUrl }, 'Open phone view'))))

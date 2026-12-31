@@ -693,7 +693,8 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
     {editor && !media && !page.notebook && identity?.role === 'instructor' && assignment && status && mine && <ClassroomMarking editor={editor} pageShapeId={shapeId} page={page} assignment={assignment}
       submission={submission} status={status} onStudent={onStudent} onOpenSolution={onOpenSolution} />}
     {editor && identity && (!media || mediaReady) && <ClassroomLecture doc={page.documentKey} documentEditor={editor} mine={writeTarget === 'common' && common ? common : mine} mineRoom={writeTarget === 'common' && common ? layerRoomId : mineRoom} instructor={identity.role === 'instructor'} />}
-    {identity && editor && mine && mineRoom && mineAccess !== 'deny' && (
+    {/* Marks come back on what was handed in, so a notebook's inbox would always be empty, and it lies over the +. */}
+    {!page.notebook && identity && editor && mine && mineRoom && mineAccess !== 'deny' && (
       <ClassroomStickyInbox key={mineRoom} book={editor} mine={mine} roomId={roomId} reader={identity} targetMine={targetMine} />
     )}
     <StickyBar roomId={roomId} documentEditor={editor} targetEditor={writeTarget === 'mine' ? mine : common}
