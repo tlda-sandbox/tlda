@@ -10260,7 +10260,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       error('task-by-id requires task_id')
       return
     }
-    reply({ task: await fleetStore.getTask(msg.task_id) || null })
+    reply({ task: await fleetStore.getTask(msg.task_id) || null, quiet_close_supported: true })
     return
   }
 
@@ -12011,6 +12011,10 @@ async function dispatchFleetWsMessage(ws, msg) {
 
   if (type === 'report-close') {
     const { agent: rawAgent, task_id, summary, close, reason, approval_id, operation_id } = msg
+    if (msg.quiet === true && (close !== true || msg.choiceAnswer !== undefined)) {
+      error('Quiet close requires a closing report with close=true.')
+      return
+    }
     if (!rawAgent) { error('missing agent'); return }
     if (!summary && !msg.choiceAnswer) { error('missing summary'); return }
     if (!operation_id) { error('missing operation_id'); return }
@@ -12063,6 +12067,12 @@ async function dispatchFleetWsMessage(ws, msg) {
       return
     }
     const previous = await fleetStore.getReportCloseOperationResult?.(operation_id)
+    // A retry after committing the close must not fill in a deliberately absent chat.
+    const quiet = previous?.quiet === true || msg.quiet === true
+    if (quiet && previous?.reportEventId && !previous.quiet) {
+      error('This operation already recorded an ordinary report. It cannot be made quiet retroactively.')
+      return
+    }
     let reportEventId = previous?.reportEventId || null
     let chatEventId = previous?.chatEventId || null
     let closeEventId = previous?.closeEventId || null
@@ -12072,6 +12082,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         trace_id: traceId,
         client_operation_id: operation_id,
         close_requested: !!close,
+        ...(quiet ? { quiet: true } : {}),
       })
       reportEventId = insertedReport?.id || null
       controlPlaneTraces.append({
@@ -12118,7 +12129,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       })
     }
 
-    if (!chatEventId && task.delegated_by) {
+    if (!quiet && !chatEventId && task.delegated_by) {
       const metadata = {
         trace_id: traceId,
         client_operation_id: operation_id,
@@ -12149,6 +12160,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       task_id: task.id,
       task_description: task.description,
       report_event_id: reportEventId,
+      ...(quiet ? { quiet: true } : {}),
       chat_event_id: chatEventId,
       close_event_id: closeEventId,
       event_id: closeEventId || reportEventId,
@@ -12175,6 +12187,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       : null
     reply({
       inbox_view: view,
+      quiet_close_supported: true,
       ...inboxTaskBriefs(task, tasks, inboxEnv),
       messages: await addInboxGuidance(messages, agentId, msg.peek === true),
       counts: {
