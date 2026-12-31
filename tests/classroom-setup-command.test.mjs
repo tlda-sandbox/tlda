@@ -144,7 +144,7 @@ for (const [label, token, existingRole, existingCourse, refusal] of [
       assert.doesNotMatch(result.stdout + result.stderr, RUNTIME_ROOT_REFUSAL)
       assert.match(result.stdout + result.stderr, refusal)
       assert.equal(fs.existsSync(join(root, 'render-must-not-exist')), false)
-      assert.ok(fixture.requests.every(req => req.method === 'GET' && ['/api/health', '/api/classroom/me?course=qtm285'].includes(req.url)))
+      assert.ok(fixture.requests.every(req => req.method === 'GET' && ['/api/health', '/api/projects/qtm285-hw1-source', '/api/classroom/me?course=qtm285'].includes(req.url)))
       if (token) assert.equal((result.stdout + result.stderr).includes(token), false)
     } finally {
       await fixture.close()
