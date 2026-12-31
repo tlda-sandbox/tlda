@@ -46,7 +46,7 @@ async function readProjectSource(project: string, file: string) {
 import { yankHighlightSource } from './highlightYank'
 import { log } from './logger'
 import { processHighlightFeedback } from './highlightFeedback'
-import { processRibbonHighlight, isInRibbonZone, initRibbon, refreshRibbon, setupRibbon } from './ribbonInteraction'
+import { processRibbonHighlight, isInRibbonZone, initRibbon, refreshRibbon, ribbonPageChanges, ribbonPagesReload, setupRibbon } from './ribbonInteraction'
 import { showTranscriptionToast } from './transcriptionToast'
 import { captureSnapshot } from './snapshotStore'
 import { diffWords, extractFlatWords } from './wordDiff'
@@ -976,6 +976,7 @@ export async function reloadPages(
 
   console.log(`[Reload] Fetching ${indices.length} page(s): ${indices.map(i => i + 1).join(', ')}`)
 
+  const pagesAreIn = ribbonPagesReload()
   const timestamp = Date.now()
 
   // Fetch SVGs in parallel with cache-bust
@@ -1003,6 +1004,7 @@ export async function reloadPages(
   // Superseded by a newer reload — discard these results
   if (!isCurrent()) {
     console.log('[Reload] Superseded by newer reload, discarding')
+    pagesAreIn()
     return { failedPages: [] }
   }
 
@@ -1042,7 +1044,7 @@ export async function reloadPages(
     const parser = new DOMParser()
     const svgDoc = parser.parseFromString(svgText, 'image/svg+xml')
     const textData = await extractTextFromSvgAsync(svgDoc)
-    if (!isCurrent()) return { failedPages: [] }
+    if (!isCurrent()) { pagesAreIn(); return { failedPages: [] } }
     const svgEl = svgDoc.querySelector('svg')
     if (svgEl) {
       const vb = svgEl.getAttribute('viewBox')
@@ -1097,10 +1099,12 @@ export async function reloadPages(
     }
 
     // Update reactive SVG text store — triggers component re-render
+    ribbonPageChanges(index, oldSvg, svgText)
     setSvgText(page.shapeId, svgText)
     if (buildHash) setPageRenderHash(page.shapeId, buildHash)
     console.log(`[Reload] Updated svg-page for page ${index + 1}`)
   }
+  pagesAreIn()
 
   // After a full reload, remap annotations and ribbon shapes
   let remapResult: { failed: number; total: number } | undefined
