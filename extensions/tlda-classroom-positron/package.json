@@ -27,6 +27,11 @@
         "category": "Homework"
       },
       {
+        "command": "tldaClassroom.sync",
+        "title": "Sync",
+        "category": "Homework"
+      },
+      {
         "command": "tldaClassroom.submit",
         "title": "Submit",
         "category": "Homework"
@@ -49,6 +54,11 @@
     ],
     "menus": {
       "editor/title": [
+        {
+          "command": "tldaClassroom.sync",
+          "when": "resourceExtname == .qmd",
+          "group": "navigation@0"
+        },
         {
           "command": "tldaClassroom.submit",
           "when": "resourceExtname == .qmd",

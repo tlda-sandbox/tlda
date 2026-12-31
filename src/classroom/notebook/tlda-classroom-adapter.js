@@ -7,10 +7,11 @@ import { openClassroomNotebookDraft } from './classroom-notebook-save'
 export function createTldaClassroomAdapter({
   apiBase,
   assignmentId = '',
-  submitUrl = '',
 }) {
   const cleanApiBase = String(apiBase || '').replace(/\/+$/, '')
   const apiUrl = path => new URL(`${cleanApiBase}/${String(path).replace(/^\/+/, '')}`, location.origin)
+
+  const assignmentUrl = path => new URL(`/api/classroom/assignments/${encodeURIComponent(assignmentId)}/${path}`, location.origin)
 
   async function request(path, options = {}) {
     const response = await fetch(apiUrl(path), { credentials: 'same-origin', ...options })
@@ -34,8 +35,13 @@ export function createTldaClassroomAdapter({
       ...(assignmentId ? [`/classroom/assignments/${encodeURIComponent(assignmentId)}/draft`] : []),
     ],
 
-    openDraft(updateStatus, { prepare }) {
-      return openClassroomNotebookDraft(apiUrl('source'), updateStatus, { prepare })
+    openDraft(updateStatus, { prepare, onRemote }) {
+      return openClassroomNotebookDraft(apiUrl('source'), updateStatus, { prepare, onRemote })
+    },
+
+    /** Where a file of this homework is, for code that reads it. */
+    resourceUrl(path) {
+      return apiUrl(`files/${path.split('/').map(encodeURIComponent).join('/')}`).href
     },
 
     listLibrary() {
@@ -56,9 +62,52 @@ export function createTldaClassroomAdapter({
       })
     },
 
-    getSubmitLink() {
-      if (!submitUrl) return null
-      return { href: submitUrl, label: 'Submission & hand-in' }
+    // The server makes the ZIP, from what it has saved: the same files the student's editor gets.
+    async downloadZip() {
+      const response = await fetch(apiUrl('homework.zip'), { credentials: 'same-origin' })
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `The server answered HTTP ${response.status}.`)
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(await response.blob())
+      link.download = /filename="?([^";]+)/.exec(response.headers.get('content-disposition') || '')?.[1] || 'homework.zip'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+    },
+
+    /** What a cell printed when it was last run on any of the student's devices, or null. */
+    readRun(question, cell) {
+      return request(`runs/${encodeURIComponent(question)}/${encodeURIComponent(cell)}`)
+    },
+    async saveRun(question, cell, run) {
+      const response = await fetch(apiUrl(`runs/${encodeURIComponent(question)}/${encodeURIComponent(cell)}`), {
+        method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(run),
+      })
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `The server answered HTTP ${response.status}.`)
+    },
+
+    /** What the student wrote, as of `revision`, as a ZIP. */
+    async ownFiles(revision) {
+      const response = await fetch(apiUrl(`homework.zip?own=${encodeURIComponent(revision)}`), { credentials: 'same-origin' })
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `The server answered HTTP ${response.status}.`)
+      return new Uint8Array(await response.arrayBuffer())
+    },
+
+    /** The newest hand-in, or null. */
+    async lastHandIn() {
+      const response = await fetch(assignmentUrl('mine'), { credentials: 'same-origin' })
+      if (response.status === 404) return null
+      if (!response.ok) throw new Error(`The server answered HTTP ${response.status}.`)
+      return response.json()
+    },
+
+    /** Send a built hand-in. Sending the same one again is the same hand-in. */
+    async handIn({ bytes, pagePath }) {
+      const address = assignmentUrl('mine/upload')
+      address.searchParams.set('pagePath', pagePath)
+      const response = await fetch(address, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/zip' }, body: bytes })
+      const result = await response.json().catch(() => null)
+      if (!response.ok) throw Object.assign(new Error([result?.error || `The server answered HTTP ${response.status}.`, ...(result?.problems || [])].join(' ')), { refused: true })
+      if (!result?.submittedAt) throw new Error('The server sent no receipt.')
+      return result
     },
 
     getTransferInfo() {

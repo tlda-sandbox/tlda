@@ -146,13 +146,13 @@ export class ClassroomWebRWorkerPool {
         entries.push([resource.path, resource.bytes])
         continue
       }
-      const relPath = resource
+      const relPath = resource.path || resource
       if (this.mountedResources.has(relPath)) {
         entries.push([relPath, this.mountedResources.get(relPath)])
         continue
       }
       try {
-        const response = await fetch(new URL(relPath, location.href), { credentials: 'same-origin' })
+        const response = await fetch(new URL(resource.url || relPath, location.href), { credentials: 'same-origin' })
         if (!response.ok) continue
         const bytes = new Uint8Array(await response.arrayBuffer())
         this.mountedResources.set(relPath, bytes)

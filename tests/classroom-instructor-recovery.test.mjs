@@ -98,8 +98,11 @@ test('recovery names ambiguous marking destinations before rotating identity, an
     }
     assert.ok(store.instructorForToken('old-secret'), 'destination refusals do not rotate the token')
     assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM instructor_browser_handoffs').get().n, 0)
+    // A configuration of its own, so this does not depend on the machine having one.
+    const origin = base.replace(/\/api\/classroom$/, '')
+    fs.writeFileSync(path.join(dir, 'daemon.yaml'), `environments:\n  default: testing\n  values:\n    testing:\n      database: ${origin}\n      store: ${origin}\n      licenseKey: ""\n`)
     const { stdout } = await execFile(process.execPath, [fileURLToPath(new URL('../cli/tlda.mjs', import.meta.url)),
-      'classroom', 'login', '--server', base.replace(/\/api\/classroom$/, ''), '--token', 'bearer', '--course', 'qtm285', '--assignment', 'hw2'], { timeout: 30000 })
+      'classroom', 'login', '--server', origin, '--token', 'bearer', '--course', 'qtm285', '--assignment', 'hw2'], { timeout: 30000, env: { ...process.env, TLDA_CONFIG_DIR: dir, TLDA_ENV: 'testing' } })
     const destination = new URL(stdout.match(/https?:\/\/\S+/)[0])
     assert.equal(destination.pathname, '/docs/hw2-solutions/app/homework/hw2.html')
     assert.equal(destination.searchParams.has('workspace'), false)

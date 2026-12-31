@@ -390,7 +390,7 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       assert.equal(bootSrc.defaultFence, '{r}')
       assert.deepEqual(bootSrc.questions, ['exr-boot-1'])
       assert.deepEqual(bootSrc.resources, ['data.csv'])
-      assert.deepEqual(bootSrc.setupChunks, ['x <- 1:5'])
+      assert.deepEqual(bootSrc.runContext, { chunks: [{ before: 'exr-boot-1', source: 'x <- 1:5' }], packages: [] })
 
       const editedBoot = replaceClassroomQmdAnswer(bootSrc.document, 'exr-boot-1', 'My unrun edit.\n\n```{r}\n#| label: cell-unrun\nsum(x) + 99\n```')
       const save1 = await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
@@ -402,13 +402,30 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       const saved1 = await save1.json()
       assert.notEqual(saved1.revision, bootSrc.revision)
 
-      // Stale revision rejected with 409
-      const stale = await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
+      // The homework's data comes from the student's own draft; its text and anything hidden do not.
+      const file = path => fetch(`${base}/api/classroom/assignments/hw-boot/draft/files/${path}`, { headers: { 'x-tlda-student-token': aliceToken } })
+      assert.equal(await (await file('data.csv')).text(), 'a,b\n1,2\n')
+      for (const path of ['nothing.csv', 'homework-bootstrap.qmd', '..%2Fmeta.json', '.git/config.txt']) assert.equal((await file(path)).status, 404, path)
+      assert.equal((await fetch(`${base}/api/classroom/assignments/hw-boot/draft/files/data.csv`)).status, 401)
+
+      // An open page asks whether anything changed since the version it has.
+      const since = revision => fetch(`${base}/api/classroom/assignments/hw-boot/draft/source?since=${revision}`, { headers: { 'x-tlda-student-token': aliceToken } })
+      assert.equal((await since(saved1.revision)).status, 204)
+      assert.equal((await since(bootSrc.revision)).status, 200)
+
+      // Written from an older version of this draft: merged. From a version it never had: refused.
+      const save = body => fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
         method: 'PUT',
         headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ document: editedBoot + '\nmore', revision: bootSrc.revision, changeId: crypto.randomUUID() }),
+        body: JSON.stringify({ changeId: crypto.randomUUID(), ...body }),
       })
-      assert.equal(stale.status, 409)
+      const stale = await save({ document: `${bootSrc.document}\nmore`, revision: bootSrc.revision })
+      assert.equal(stale.status, 200)
+      const merged = await stale.json()
+      assert.match(merged.document, /sum\(x\) \+ 99[^]*\nmore/)
+      assert.deepEqual(merged.keptBoth, [])
+      const unknown = await save({ document: 'text', revision: 'f'.repeat(40) })
+      assert.equal(unknown.status, 409)
 
       // Reopen returns the saved unrun edit
       const reopened = await (await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {

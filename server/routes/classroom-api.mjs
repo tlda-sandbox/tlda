@@ -8,6 +8,7 @@ import { privatePageCapturePolicy, privatePageIdentityHeaders } from '../lib/pri
 import { join, extname } from 'node:path'
 import { Zip, ZipPassThrough, unzipSync, strFromU8 } from 'fflate'
 import { buildClassroomExport } from '../lib/classroom-export.mjs'
+import { solutionsOpenAt } from '../lib/classroom-solution-opening.mjs'
 import { inspectBuiltSubmissionArchive } from '../lib/classroom-submission.mjs'
 import { isSupportedRenderDependency } from '../../cli/lib/html-artifact-files.mjs'
 import { classroomPublicationLocation } from '../../shared/classroom-publication-route.mjs'
@@ -267,7 +268,7 @@ export function requireClassroomDocumentAccess(req, res, next) {
   logClassroomRefusal(req, principal, req.params.name)
   const error = access.submission
     ? 'A submitted assignment is readable by the student who handed it in and by an instructor'
-    : 'Classroom solution access requires instructor access or a submitted assignment'
+    : 'This solution opens to students in the class once the homework is due'
   if (sendClassroomReaderRefusal(req, res, error)) return
   return res.status(403).json({ error })
 }
@@ -383,18 +384,14 @@ function canReadStudent(principal, assignmentId, studentId, store) {
   return store.mayReadStudentWork(principal, { studentId, courseId: student.courseId })
 }
 
-// Submitting is what unlocks the solution. A student who has submitted can see
-// the solution side by side with their own work.
-//
-// Documents are fetched by key, so handing an unsubmitted student
-// solutionsDocKey hands them the solutions — the difference between a rule and
-// a suggestion is whether the key is in the response at all.
+// Documents are fetched by key, so handing a student solutionsDocKey before the
+// solution opens hands them the solution: the difference between a rule and a
+// suggestion is whether the key is in the response at all.
 function forStudent(assignment, principal, store) {
-  if (store.isInstructorOf(principal, assignment.courseId)) return assignment
-  const submitted = store.getSubmission(assignment.id, principal.studentId)
-  if (submitted) return assignment
+  if (store.maySeeSolutionsFor(assignment, principal)) return assignment
   const { solutionsDocKey, solutionsVersion, ...withheld } = assignment
-  return { ...withheld, solutionsLocked: Boolean(solutionsDocKey?.trim()) }
+  const opens = solutionsOpenAt(assignment)
+  return { ...withheld, solutionsLocked: Boolean(solutionsDocKey?.trim()), solutionsOpenAt: opens === null ? null : new Date(opens).toISOString() }
 }
 
 export function createClassroomRouter({ store, submissionFiles, projectDir, sourceDir, readProject, resolvePrincipal = classroomPrincipal, roomAccess = null, resolveRegistrationAccess = null, resolveManifestAccess = null, resolveLinkAccessToken = null, resolveTemplateVersion, readIssuedTemplate, deriveHandout, putRoomRecords = null, readRoomRecords = null, listFeedbackRooms = null, readerUrls = [], resolveSubmissionBuild, rerunFailedBuild, draftManager = null } = {}) {

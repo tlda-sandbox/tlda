@@ -6868,7 +6868,7 @@ async function runSolutionPageAccessCheck(req, res, name, filePath, options = {}
   const { refused, principal } = await solutionPageAccessDecision(req, name, filePath, options)
   if (!refused) return null
   logClassroomRefusal(req, principal, `${name}/${filePath}`)
-  res.status(403).json({ error: 'Classroom solution access requires instructor access or a submitted assignment' })
+  res.status(403).json({ error: 'This solution opens to students in the class once the homework is due' })
   return 'sent'
 }
 
@@ -7490,7 +7490,7 @@ app.use('/docs', async (req, res, next) => {
             if (!(await solutionPageAccessDecision(req, name, ch.file)).refused) chapters.push(ch)
           }
           if (chapters.length === 0) {
-            return res.status(403).json({ error: 'Classroom solution access requires instructor access or a submitted assignment' })
+            return res.status(403).json({ error: 'This solution opens to students in the class once the homework is due' })
           }
           // Use head from first chapter
           const firstHtml = await fs.promises.readFile(join(outputDir, chapters[0].file), 'utf8')

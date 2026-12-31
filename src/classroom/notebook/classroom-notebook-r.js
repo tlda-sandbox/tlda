@@ -76,6 +76,8 @@ export function classroomNotebookR(setupByQuestion, {
   showTables = true,
   isPhone = false,
   getPreamble = () => [],
+  getPackages = () => [],
+  noteFiles = () => {},
   getSharedImage = () => null,
   standalone = false,
   getResources = () => [],
@@ -83,7 +85,9 @@ export function classroomNotebookR(setupByQuestion, {
 } = {}) {
   let session
   let activeWebR = null
-  let preambleInitialized = false
+  let packagesReady = false
+  let preambleRun = 0
+  const mounted = new Set()
   let hasCairo = null
   let futureBackendRegistered = false
   let defaultParallelActivated = false
@@ -133,6 +137,20 @@ export function classroomNotebookR(setupByQuestion, {
             }
           })
         `)
+      }
+    }
+  }
+
+  /** Put the files this code names where it looks for them, and the files those name. */
+  async function mountFilesFor(webR, source) {
+    noteFiles(source)
+    for (;;) {
+      const fresh = (await workerPool.fetchResources()).filter(([path]) => !mounted.has(path))
+      if (!fresh.length) return
+      await mountResourcesInWebR(webR, fresh)
+      for (const [path, bytes] of fresh) {
+        mounted.add(path)
+        if (/\.r$/i.test(path)) noteFiles(new TextDecoder().decode(bytes))
       }
     }
   }
@@ -187,24 +205,39 @@ export function classroomNotebookR(setupByQuestion, {
       activeWebR = webR
       const warnings = []
 
-      if (!preambleInitialized) {
+      if (!packagesReady) {
         const image = getSharedImage()
         if (image) {
           const runtime = document.querySelector('script[src$="/live-runtime.js"]')
           await mountSharedPackageImage(webR, runtime?.src, image, true)
         }
-        await mountResourcesInWebR(webR, await workerPool.fetchResources())
-        for (const chunk of getPreamble()) {
-          if (!chunk?.trim()) continue
-          try {
-            await webR.evalRVoid(chunk)
-          } catch (error) {
-            if (standalone) throw new Error(`Notebook setup failed. ${error.message}`)
-            warnings.push(`Setup note: ${error.message}`)
+        // A course that posts its R packages has chosen them; otherwise get what the homework attaches.
+        if (!image) {
+          const missing = []
+          for (const name of getPackages()) {
+            if (!await webR.evalRBoolean(`requireNamespace(${JSON.stringify(name)}, quietly = TRUE)`)) missing.push(name)
+          }
+          if (missing.length) {
+            await webR.installPackages(missing, { quiet: true })
+              .catch(error => warnings.push(`Setup note: could not install ${missing.join(', ')}. ${error.message}`))
           }
         }
-        preambleInitialized = true
+        packagesReady = true
       }
+      // The document's own code, down to this question.
+      const preamble = getPreamble(question)
+      for (; preambleRun < preamble.length; preambleRun++) {
+        const chunk = preamble[preambleRun]
+        if (!chunk?.trim()) continue
+        await mountFilesFor(webR, chunk)
+        try {
+          await webR.evalRVoid(chunk)
+        } catch (error) {
+          if (standalone) throw new Error(`Notebook setup failed. ${error.message}`)
+          warnings.push(`Setup note: ${error.message}`)
+        }
+      }
+      await mountFilesFor(webR, source)
 
       const setup = setupByQuestion.get(question)
       if (setup && !initialized.has(question)) {
@@ -229,6 +262,9 @@ export function classroomNotebookR(setupByQuestion, {
           env: captureTableOutput ? { code: source, workspace: webR.objs.globalEnv } : webR.objs.globalEnv,
           withAutoprint: !captureTableOutput && withAutoprint,
           captureGraphics: captureSvg ? false : { width: 504, height: 360 },
+        }).catch(error => {
+          // What failed above this answer is usually why it fails here.
+          throw warnings.length ? new Error([...warnings, error.message].join('\n')) : error
         })
         const output = (result.output || [])
           .filter(item => item.type === 'stdout' || item.type === 'stderr')

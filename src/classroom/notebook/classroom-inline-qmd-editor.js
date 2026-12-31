@@ -67,6 +67,22 @@ export function mountClassroomInlineQmdEditor({
     const current = view.state.doc.toString()
     const next = readClassroomQmdAnswer(document, question)
     if (next === current) return
+    const annotations = [fromDraft.of(true), Transaction.addToHistory.of(keepHistory), isolateHistory.of('full')]
+    // Text from another device goes in around what is written here, so the
+    // caret stays in the words it was in.
+    const start = current.length - current.trimStart().length
+    const end = current.trimEnd().length
+    const at = end > start && !selection ? next.indexOf(current.slice(start, end)) : -1
+    if (at >= 0) {
+      view.dispatch({
+        changes: [
+          { from: 0, to: start, insert: next.slice(0, at) },
+          { from: end, to: current.length, insert: next.slice(at + end - start) },
+        ],
+        annotations,
+      })
+      return
+    }
     let from = 0
     while (from < current.length && from < next.length && current[from] === next[from]) from++
     let currentEnd = current.length
@@ -78,7 +94,7 @@ export function mountClassroomInlineQmdEditor({
     view.dispatch({
       changes: { from, to: currentEnd, insert: next.slice(from, nextEnd) },
       selection,
-      annotations: [fromDraft.of(true), Transaction.addToHistory.of(keepHistory), isolateHistory.of('full')],
+      annotations,
     })
   }
 
@@ -209,16 +225,25 @@ export function mountClassroomInlineQmdEditor({
         catch (error) { showError(error.message) }
       }, execute)
       mounted.set(block, mountedEditor)
-      if (!existing) void restoreR({
-        question, id: this.id, source: this.source, output,
-        isCurrent: () => !ran && mounted.get(block)?.source() === this.source,
-      }).catch(error => showError(`This browser could not restore the R output: ${error.message}`))
+      if (!existing) this.restore(output, () => !ran && mounted.get(block)?.source() === this.source)
       return block
+    }
+
+    restore(output, isCurrent) {
+      void restoreR({ question, id: this.id, source: this.source, output, isCurrent })
+        .catch(error => showError(`This browser could not restore the R output: ${error.message}`))
     }
 
     updateDOM(block) {
       if (block.dataset.chunk !== this.id) return false
+      // Code that changed somewhere else: its old output goes, and a run of the new code comes with it.
+      const changed = mounted.get(block).source() !== this.source
       mounted.get(block).replace(this.source)
+      if (changed) {
+        const output = outputs.get(this.id)
+        output.replaceChildren()
+        this.restore(output, () => mounted.get(block)?.source() === this.source && !output.childNodes.length)
+      }
       block.querySelector('[data-merge-direction="-1"]').hidden = !this.mergeAbove
       block.querySelector('[data-merge-direction="1"]').hidden = !this.mergeBelow
       return true

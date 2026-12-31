@@ -3,6 +3,7 @@ import crypto from 'crypto'
 import os from 'os'
 import path from 'path'
 import fs from 'fs'
+import { solutionsOpenAt } from './classroom-solution-opening.mjs'
 
 const DEFAULT_DB = process.env.TLDA_CLASSROOM_DB
   || (process.env.TLDA_FLEET_DB ? path.join(path.dirname(process.env.TLDA_FLEET_DB), 'classroom.db') : null)
@@ -880,8 +881,8 @@ export class ClassroomStore {
   /**
    * May this reader see the solutions for ONE assignment?
    *
-   * The whole rule, in one place: an instructor may; a student may once they
-   * have handed that assignment in; nobody else may. Anyone with no role at all
+   * The whole rule, in one place: an instructor may; a student of the course may
+   * once the homework is due, handed in or not; nobody else may. Anyone with no role at all
    * — which is what the static site and a logged-out reader look like here —
    * falls through the student branch and is refused, so the default is withheld
    * rather than shown.
@@ -896,12 +897,13 @@ export class ClassroomStore {
    * and folding it in here would tighten that endpoint as a side effect of a
    * serving change.
    */
-  maySeeSolutionsFor(assignment, principal) {
+  maySeeSolutionsFor(assignment, principal, now = Date.now()) {
     if (!assignment) return false
     if (this.isInstructorOf(principal, assignment.courseId)) return true
     if (principal?.role !== 'student') return false
     if (assignment.courseId !== principal.courseId) return false
-    return Boolean(this.getSubmission(assignment.id, principal.studentId))
+    const opens = solutionsOpenAt(assignment)
+    return opens !== null && now >= opens
   }
 
   solutionDocumentAccess(docKey, principal) {

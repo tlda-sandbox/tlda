@@ -3,7 +3,7 @@
 // The substitution is the whole point — the solution replaces the chapter and is
 // not an additional one — and it is also the thing that can leak. So every
 // entitlement below is paired with the refusal beside it, and the refusals are
-// the assertions that matter: a classmate who has handed in nothing, and a
+// the assertions that matter: a student before the homework is due, and a
 // reader with no classroom identity, which is what both the static site and the
 // shared class read link look like from here.
 //
@@ -67,6 +67,8 @@ function withStore(fn) {
   try { return fn(store) } finally { store.db.close(); rmSync(root, { recursive: true, force: true }) }
 }
 
+const notDueYet = store => store.upsertAssignment({ ...store.getAssignment(ASSIGNMENT), dueAt: '2999-01-21T00:00:00Z' })
+
 const ask = (store, principal, overrides = {}) => solutionsVariantFileFor({
   store, principal, pageInfo, servedFilePath: HOMEWORK_PAGE, ...overrides,
 })
@@ -77,11 +79,13 @@ test('an instructor asking for the homework page is given the solutions renderin
   })
 })
 
-test('a student is given the solutions once they have handed in, and not before', () => {
+test('a student is given the solutions once the homework is due, handed in or not, and not before', () => {
   withStore(store => {
-    assert.equal(ask(store, { role: 'student', studentId: HANDED_IN, courseId: COURSE }), SOLUTIONS_PAGE)
-    // The leak. Same course, same page, nothing handed in.
-    assert.equal(ask(store, { role: 'student', studentId: NOT_HANDED_IN, courseId: COURSE }), null)
+    const students = [HANDED_IN, NOT_HANDED_IN].map(studentId => ({ role: 'student', studentId, courseId: COURSE }))
+    assert.deepEqual(students.map(student => ask(store, student)), [SOLUTIONS_PAGE, SOLUTIONS_PAGE])
+    // The leak. Same course, same page, not due yet, and one has handed in.
+    notDueYet(store)
+    assert.deepEqual(students.map(student => ask(store, student)), [null, null])
   })
 })
 
@@ -150,7 +154,8 @@ test('an alternate rendering of the same chapter is found by its variant mark', 
       }),
       SOLUTIONS_PAGE,
     )
-    // And it is still refused to a classmate who has handed in nothing.
+    // And it is still refused to a student before the homework is due.
+    notDueYet(store)
     assert.equal(
       solutionsVariantFileFor({
         store,

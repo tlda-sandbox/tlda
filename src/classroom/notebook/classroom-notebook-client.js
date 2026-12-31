@@ -37,7 +37,6 @@ function bootstrapNotebook() {
 
   const apiBase = (scriptEl?.getAttribute('data-api-base') || '').replace(/\/+$/, '')
   const assignmentId = scriptEl?.getAttribute('data-assignment') || ''
-  const submitUrl = scriptEl?.getAttribute('data-submit-url') || ''
   const viewerRole = scriptEl?.getAttribute('data-role') || 'student'
   const phone = new URL(location.href).searchParams.has('phone')
   const pdfjsBase = resolveDefaultPdfjsBase(scriptEl, Boolean(apiBase))
@@ -59,7 +58,7 @@ function bootstrapNotebook() {
       mountHomeworkNotebook({ adapter, questions, phone, pdfjsBase })
       return
     }
-    const adapter = createTldaClassroomAdapter({ apiBase, assignmentId, submitUrl })
+    const adapter = createTldaClassroomAdapter({ apiBase, assignmentId })
     mountHomeworkNotebook({ adapter, questions, phone, pdfjsBase })
     return
   }

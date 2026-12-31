@@ -11,6 +11,7 @@ import { mountClassroomInlineQmdEditor, mountClassroomInsertPanel } from './clas
 import { classroomImageAttributes, classroomImageCssWidth } from '../../../server/lib/classroom-image-width.mjs'
 import { classroomAttachmentLinked, classroomLinkedAttachmentMessage } from '../../../server/lib/classroom-library-links.mjs'
 import { openClassroomRunCache } from './classroom-notebook-save'
+import { classroomAnswerChunkRanges, readClassroomQmdAnswer } from '../../../server/lib/classroom-qmd-chunks.mjs'
 import { classroomNotebookR } from './classroom-notebook-r'
 import { CLASSROOM_TABLE_LIMIT } from '../../../server/lib/classroom-result-table.mjs'
 import {
@@ -25,6 +26,7 @@ import {
   stripClassroomAnswerPlaceholders,
 } from '../../../server/lib/classroom-qmd-chunks.mjs'
 import { formatCropProvenance } from '../../../server/lib/classroom-crop.mjs'
+import { buildHandIn } from './classroom-hand-in'
 import { CROP_MODAL_STYLES, openClassroomCropModal } from './classroom-crop-modal'
 
 function findGoverningExercise(template, questionId, root = document) {
@@ -58,6 +60,8 @@ function element(tag, text, properties = {}) {
   if (text) node.textContent = text
   return node
 }
+
+const plainPath = path => { try { return decodeURI(path) } catch { return path } }
 
 function utf8ToBase64(text) {
   const bytes = new TextEncoder().encode(text)
@@ -135,6 +139,10 @@ function ensureNotebookStyles(targetDoc = document) {
   const style = targetDoc.createElement('style')
   style.textContent = `
     [data-classroom-nb-question][hidden] { display: none !important; }
+    .classroom-nb-hand-in-dialog { box-sizing: border-box; inline-size: min(28rem, calc(100vw - 2rem)); padding: 1rem 1.25rem; border: 1px solid var(--bs-border-color, #999); border-radius: .5rem; }
+    .classroom-nb-hand-in-dialog ul { padding-inline-start: 1.25rem; }
+    .classroom-nb-hand-in-dialog form { display: flex; justify-content: flex-end; gap: .5rem; }
+    .classroom-nb-not-run { margin: 0; color: var(--bs-secondary-color, #6c757d); font-style: italic; font-family: var(--bs-body-font-family, sans-serif); }
     .classroom-nb-draft { position: relative; padding-block: .65rem 1rem; display: grid; gap: .65rem; }
     .classroom-nb-answer-editor { border: 1px solid var(--bs-border-color, #999); border-radius: .35rem; }
     .classroom-nb-answer-editor:focus-within { border-color: var(--bs-primary, #355b86); }
@@ -360,7 +368,7 @@ export function mountHomeworkNotebook({
     if (!url) return markdownPreview.utils.escapeHtml(image.content)
     image.attrSet('src', url)
     image.attrSet('class', 'classroom-nb-draft-photo')
-    image.attrSet('data-classroom-image', path)
+    image.attrSet('data-classroom-image', plainPath(path))
     return renderImage(tokens, index, options, env, renderer)
   }
 
@@ -458,6 +466,7 @@ export function mountHomeworkNotebook({
   }
 
   const answerControls = new Map()
+  const answerPhotos = new Map()
   const itemLibraries = new Map()
   const setupByQuestion = new Map()
   const inlineEditors = new Map()
@@ -469,7 +478,20 @@ export function mountHomeworkNotebook({
   let libraryRemovalAvailable = adapter.capabilities?.libraryRemoval !== false
   let initialLibrary
 
+  // Files named in code that has run or is about to: a homework can come with
+  // far more data than any one answer reads.
+  const namedInCode = new Set()
+  function noteFiles(source) {
+    for (const [, , quoted] of source.matchAll(/(["'])((?:\\.|(?!\1)[^\\\n])+)\1/g)) {
+      const name = quoted.replace(/^(?:\.\/)+/, '')
+      if (name.length < 3) continue
+      // The start of a name covers a folder, and a name put together from parts.
+      for (const path of draftMetadata.resources || []) if (path.startsWith(name)) namedInCode.add(path)
+    }
+  }
+
   async function pageReferencedResources() {
+    if (adapter.resourceUrl) return [...namedInCode].map(path => ({ path, url: adapter.resourceUrl(path) }))
     const found = new Set(draftMetadata.resources || [])
     for (const node of document.querySelectorAll('audio[src], source[src], a[href]')) {
       const ref = (node.getAttribute('src') || node.getAttribute('href') || '').split('?')[0].split('#')[0].trim()
@@ -502,7 +524,15 @@ export function mountHomeworkNotebook({
   const engine = classroomNotebookR(setupByQuestion, {
     showTables: true,
     isPhone: phone,
-    getPreamble: () => draftMetadata.setupChunks || [],
+    getPreamble(question) {
+      const chunks = draftMetadata.runContext?.chunks
+      if (!chunks) return draftMetadata.setupChunks || []
+      const order = questions.map(({ id }) => id)
+      const past = chunks.findIndex(({ before }) => before === null || order.indexOf(before) > order.indexOf(question))
+      return chunks.slice(0, past < 0 ? undefined : past).map(({ source }) => source)
+    },
+    getPackages: () => draftMetadata.runContext?.packages || [],
+    noteFiles,
     getSharedImage: () => draftMetadata.sharedImage,
     standalone: adapter.name === 'local-standalone',
     getResources: pageReferencedResources,
@@ -581,12 +611,13 @@ export function mountHomeworkNotebook({
   toolbar.append(status, retry, workerStatus)
 
   const toolbarActions = element('div', '', { className: 'classroom-nb-toolbar-actions' })
-  const submitLinkInfo = adapter.getSubmitLink?.()
-  if (submitLinkInfo?.href) {
-    toolbarActions.append(element('a', submitLinkInfo.label || 'Submission & hand-in', {
-      href: submitLinkInfo.href,
-      className: 'btn btn-sm btn-outline-secondary',
-    }))
+  if (typeof adapter.handIn === 'function') {
+    const button = element('button', 'Hand in', { type: 'button', className: 'btn btn-sm btn-primary' })
+    const receipt = element('span', '', { className: 'classroom-nb-receipt' })
+    receipt.setAttribute('role', 'status')
+    button.addEventListener('click', () => void handIn(button, receipt))
+    toolbarActions.append(receipt, button)
+    void adapter.lastHandIn().then(last => { if (last) showReceipt(receipt, last) }).catch(error => console.warn(error.message))
   }
   if (typeof adapter.downloadQmd === 'function') {
     const dlQmd = element('button', 'Download .qmd', { type: 'button', className: 'btn btn-sm btn-outline-secondary' })
@@ -598,7 +629,10 @@ export function mountHomeworkNotebook({
   if (typeof adapter.downloadZip === 'function') {
     const dlZip = element('button', 'Download .zip', { type: 'button', className: 'btn btn-sm btn-outline-secondary' })
     dlZip.addEventListener('click', () => {
-      void inlineDraft.then(draft => adapter.downloadZip(draft.document)).catch(error => {
+      void inlineDraft.then(async draft => {
+        await draft.settle?.()
+        return adapter.downloadZip(draft.document)
+      }).catch(error => {
         status.value = `Download failed. ${error.message}`
       })
     })
@@ -607,11 +641,110 @@ export function mountHomeworkNotebook({
   if (toolbarActions.childNodes.length) toolbar.append(toolbarActions)
   firstAnchor.before(toolbar)
 
-  const inlineRuns = openClassroomRunCache(adapter.cacheKey || location.pathname)
+  const localRuns = openClassroomRunCache(adapter.cacheKey || location.pathname)
+  /** The last run of this cell: from this device if it was of this code, else from wherever it was run last. */
+  async function lastRun(question, cell, source) {
+    const here = await localRuns(question, cell)
+    if (here?.source === source || !adapter.readRun) return here
+    return await adapter.readRun(question, cell).catch(error => { console.warn(error.message) }) || here
+  }
   const inlineDraft = adapter.openDraft((message, canRetry) => {
     status.value = message
     retry.hidden = !canRetry
-  }, { prepare: stripClassroomAnswerPlaceholders })
+  }, {
+    prepare: stripClassroomAnswerPlaceholders,
+    onRemote(document) {
+      for (const [id, editor] of inlineEditors) {
+        try { editor.replaceAnswer(document) }
+        catch (error) { itemLibraries.get(id)?.error(error.message) }
+      }
+    },
+  })
+
+  function showReceipt(receipt, { submittedAt, contentRef, pagePath, pageUrl }) {
+    const address = pageUrl || (contentRef && pagePath && `/docs/${encodeURIComponent(contentRef)}/${pagePath.split('/').map(encodeURIComponent).join('/')}`)
+    receipt.replaceChildren(`Handed in ${new Date(submittedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. `)
+    if (address) receipt.append(element('a', 'See what you handed in', { href: address, target: '_blank', rel: 'noopener' }))
+  }
+
+  /** Each answer as it reads, with the results of the code as it is now. */
+  async function readAnswers(source) {
+    const answers = new Map()
+    const look = []
+    let unrun = 0, empty = 0, twice = 0
+    for (const { id } of questions) {
+      const text = readClassroomQmdAnswer(source, id)
+      const answer = element('div')
+      answer.innerHTML = renderPreviewWithPdfs(text, answerPhotos.get(id)?.() || [])
+      for (const chunk of classroomAnswerChunkRanges(text, id)) {
+        const place = answer.querySelector(`[data-chunk-output="${CSS.escape(chunk.id)}"]`)
+        const saved = await lastRun(id, chunk.id, chunk.source)
+        const output = element('div')
+        if (saved?.source === chunk.source) renderInlineResults(id, output, saved.results)
+        else if (chunk.source.trim()) {
+          unrun++
+          output.append(element('p', 'This code was not run on the website before it was handed in.', { className: 'tlda-hand-in-note' }))
+        }
+        place?.append(output)
+      }
+      if (!text.trim()) empty++
+      if (text.includes('**This answer was changed in two places.')) twice++
+      answers.set(id, answer)
+    }
+    if (empty) look.push(`${empty} of the ${questions.length} questions ${empty === 1 ? 'has' : 'have'} no answer yet.`)
+    if (twice) look.push(`${twice} ${twice === 1 ? 'answer still holds' : 'answers still hold'} two versions. Keep the one you want and delete the other.`)
+    if (unrun) look.push(unrun === 1 ? 'One piece of code has not been run on this device, so its result will be missing. Run it first if you want it shown.'
+      : `${unrun} pieces of code have not been run on this device, so their results will be missing. Run them first if you want them shown.`)
+    return { answers, look }
+  }
+
+  function askFirst(look) {
+    if (!look.length) return Promise.resolve(true)
+    const dialog = element('dialog', '', { className: 'classroom-nb-hand-in-dialog' })
+    const list = element('ul')
+    list.append(...look.map(line => element('li', line)))
+    const actions = element('form', '', { method: 'dialog' })
+    actions.append(element('button', 'Go back', { value: '', className: 'btn btn-sm btn-outline-secondary' }),
+      element('button', 'Hand in anyway', { value: 'yes', className: 'btn btn-sm btn-primary' }))
+    dialog.append(element('p', 'Before you hand in:'), list, actions)
+    document.body.append(dialog)
+    return new Promise(resolve => {
+      dialog.addEventListener('close', () => { dialog.remove(); resolve(dialog.returnValue === 'yes') }, { once: true })
+      dialog.showModal()
+    })
+  }
+
+  async function handIn(button, receipt) {
+    button.disabled = true
+    const before = [...receipt.childNodes]
+    const say = text => { receipt.textContent = text }
+    let built = null
+    try {
+      const draft = await inlineDraft
+      say('Saving…')
+      await draft.settle()
+      const { revision } = draft
+      const { answers, look } = await readAnswers(draft.document)
+      if (!await askFirst(look)) { receipt.replaceChildren(...before); return }
+      say('Handing in…')
+      // Refused if anything was typed since, here or on another device.
+      const own = await adapter.ownFiles(revision)
+      built = await buildHandIn({ answers, own })
+      let sent
+      try { sent = await adapter.handIn(built) }
+      catch (error) {
+        // An answer that got lost is not a refusal. The same hand-in again is the same hand-in.
+        if (error.refused) throw error
+        sent = await adapter.handIn(built)
+      }
+      showReceipt(receipt, sent)
+    } catch (error) {
+      say(built && !error.refused
+        ? 'The class server did not answer, so this may not have been handed in. Your work is saved. Press Hand in again when you are online.'
+        : `Not handed in. ${error.message}`)
+    } finally { button.disabled = false }
+  }
+
   void inlineDraft.then(draft => { draftMetadata = draft.metadata || {} }).catch(() => {
     /* draft open errors are surfaced per-question on editor mount */
   })
@@ -746,7 +879,9 @@ export function mountHomeworkNotebook({
     }
     try {
       renderInlineResults(question, output, results)
-      await inlineRuns(question, id, { source, results })
+      await localRuns(question, id, { source, results })
+      // This device has it either way; another one will say the code has to be run there.
+      void adapter.saveRun?.(question, id, { source, results }).catch(error => console.warn(error.message))
     } catch (error) {
       itemLibraries.get(question).error(`This browser could not save the R output for reload: ${error.message}`)
     } finally {
@@ -765,13 +900,20 @@ export function mountHomeworkNotebook({
     }
   }
 
+  // A picture put beside the document in an editor is in the draft, not in the page's library.
+  const inFolder = path => Boolean(adapter.resourceUrl) && !/^(?:[a-z][a-z0-9+.-]*:|[/#])/i.test(path) && !path.split('/').includes('..')
+  function pictures(photos) {
+    const library = new Map(photos.filter(photo => photo.kind !== 'pdf').map(photo => [photo.path, photo.url]))
+    return { has: path => library.has(path) || inFolder(path), get: path => library.get(path) || (inFolder(path) ? path : undefined) }
+  }
+
   function renderPreviewWithPdfs(source, photos) {
     const pdfMap = new Map(photos.filter(item => item.kind === 'pdf' && !item.removed).map(item => [item.path, item]))
     const tokens = []
     const scrubbed = source.replace(
-      /<embed\b[^>]*?\bsrc\s*=\s*(["'])(photos\/[A-Za-z0-9_-]+\.pdf)\1[^>]*>/gi,
+      /<embed\b[^>]*?\bsrc\s*=\s*(["'])([^"']+\.pdf)\1[^>]*>/gi,
       (match, _quote, path) => {
-        const pdf = pdfMap.get(path)
+        const pdf = pdfMap.get(path) || (inFolder(path) && { path: plainPath(path), name: plainPath(path), url: path })
         if (!pdf) return match
         const token = `TLDA_PDF_EMBED_${tokens.length}_END`
         tokens.push({ token, pdf })
@@ -780,7 +922,7 @@ export function mountHomeworkNotebook({
     )
     const renderer = {
       render: text => markdownPreview.render(classroomRAnnotationMarkdown(text, markdownPreview), {
-        photos: new Map(photos.filter(photo => photo.kind !== 'pdf').map(photo => [photo.path, photo.url])),
+        photos: pictures(photos),
       }),
     }
     let html = renderMarkdownMathWith(scrubbed, true, renderer)
@@ -1222,11 +1364,13 @@ export function mountHomeworkNotebook({
         runR: options => runInline({ ...options, refreshPreview: updatePreview, templateBody, expectsAudio }),
         stopR: () => engine.interrupt(),
         async restoreR({ question: q, id, source, output, isCurrent }) {
-          const [saved] = await Promise.all([inlineRuns(q, id), initialLibrary])
-          if (saved?.source === source && isCurrent()) {
-            renderInlineResults(q, output, saved.results)
-            updatePreview()
-          }
+          const [saved] = await Promise.all([lastRun(q, id, source), initialLibrary])
+          if (!isCurrent()) return
+          if (saved?.source === source) renderInlineResults(q, output, saved.results)
+          else if (adapter.readRun && /^\s*[^#\s]/m.test(source)) {
+            output.replaceChildren(element('p', saved ? 'This code has changed since it was run. Run it again to see the result.' : 'Run this to see the result here.', { className: 'classroom-nb-not-run' }))
+          } else return
+          updatePreview()
         },
         showError: showItemError,
         extensions: proseExtensions,
@@ -1307,6 +1451,7 @@ export function mountHomeworkNotebook({
     form.append(label, answer, renderedAnswer)
     templateBody.append(form)
     answerControls.set(questionId, renderLibrary)
+    answerPhotos.set(questionId, () => photos)
 
     async function addTable(markdownText) {
       if (markdownText.length > CLASSROOM_TABLE_LIMIT) {
@@ -1376,6 +1521,7 @@ export function mountHomeworkNotebook({
   }
 
   async function refresh() {
+    await inlineDraft.then(draft => draft.refresh?.()).catch(error => console.warn(error.message))
     try {
       const data = await adapter.listLibrary()
       tableLibraryAvailable = data.tableLibrary !== false

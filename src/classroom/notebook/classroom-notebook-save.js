@@ -6,20 +6,24 @@ function localNotebooks() {
     request.onerror = () => reject(request.error)
     request.onblocked = () => reject(new Error('Another tab is blocking notebook recovery.'))
   })
-  return async function local(key, replacement) {
+  async function stored(mode, ask) {
     const db = await open
-    const writing = replacement !== undefined
     return new Promise((resolve, reject) => {
-      const transaction = db.transaction('drafts', writing ? 'readwrite' : 'readonly')
-      const store = transaction.objectStore('drafts')
-      const request = writing ? store.put(replacement, key) : store.get(key)
+      const transaction = db.transaction('drafts', mode)
+      const request = ask(transaction.objectStore('drafts'))
       transaction.oncomplete = () => resolve(request.result)
       transaction.onabort = () => reject(transaction.error || new Error('Notebook recovery storage closed.'))
     })
   }
+  const local = (key, replacement) => replacement === undefined
+    ? stored('readonly', store => store.get(key))
+    : stored('readwrite', store => store.put(replacement, key))
+  local.keys = () => stored('readonly', store => store.getAllKeys())
+  return local
 }
 
 const serverSaved = 'Saved to server'
+const keptBoth = 'Saved to server. An answer was changed in two places, so it now holds both versions.'
 
 export function openClassroomRunCache(endpointOrKey) {
   const local = localNotebooks()
@@ -27,25 +31,85 @@ export function openClassroomRunCache(endpointOrKey) {
   return (question, chunk, replacement) => local(`${prefix}:run:${question}:${chunk}`, replacement)
 }
 
-export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepare = document => document, fetchOptions = {} } = {}) {
+/**
+ * Hold `key` for as long as this tab is open, so another tab can tell work that
+ * is being typed from work a closed tab left behind. Null when it is held.
+ */
+function holdKey(key) {
+  if (!navigator.locks) return Promise.resolve(() => {})
+  return new Promise((resolve, reject) => {
+    navigator.locks.request(key, { ifAvailable: true }, lock => {
+      if (!lock) { resolve(null); return undefined }
+      return new Promise(release => resolve(release))
+    }).catch(reject)
+  })
+}
+
+export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepare = document => document, onRemote = () => {}, fetchOptions = {} } = {}) {
   const tabKey = `tlda-classroom-notebook-tab:${endpoint.pathname}`
   let tab = sessionStorage.getItem(tabKey)
-  if (!tab) {
+  // A duplicated tab starts with the first one's name; it needs its own.
+  if (!tab || !await holdKey(`${endpoint.pathname}:${tab}`)) {
     tab = crypto.randomUUID()
     sessionStorage.setItem(tabKey, tab)
+    await holdKey(`${endpoint.pathname}:${tab}`)
   }
   const key = `${endpoint.pathname}:${tab}`
   const local = localNotebooks()
-  const [disk, remote] = await Promise.allSettled([
-    local(key),
-    fetch(endpoint, { credentials: 'same-origin', ...fetchOptions }).then(async response => {
-      if (!response.ok) {
-        const details = await response.json().catch(() => null)
-        throw new Error(details?.error || `Draft request returned HTTP ${response.status}.`)
-      }
-      return response.json()
-    }),
-  ])
+
+  async function read(since = null) {
+    const address = new URL(endpoint)
+    if (since) address.searchParams.set('since', since)
+    const response = await fetch(address, { credentials: 'same-origin', ...fetchOptions })
+    if (!response.ok) {
+      const details = await response.json().catch(() => null)
+      throw new Error(details?.error || `Draft request returned HTTP ${response.status}.`)
+    }
+    return response.status === 204 ? null : response.json()
+  }
+
+  async function send({ document, revision, changeId }) {
+    const response = await fetch(endpoint, {
+      credentials: 'same-origin',
+      ...fetchOptions,
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...(fetchOptions.headers || {}) },
+      body: JSON.stringify({ document, revision, changeId }),
+    })
+    if (!response.ok) {
+      const details = await response.json().catch(() => null)
+      throw new Error(details?.error || `Draft save returned HTTP ${response.status}.`)
+    }
+    return response.json()
+  }
+
+  // What a closed tab had not finished saving. The server merges it, and refuses
+  // it if it belongs to somebody else who used this browser.
+  async function sendLeftBehind() {
+    if (!navigator.locks) return
+    const prefix = `${endpoint.pathname}:`
+    for (const other of await local.keys()) {
+      if (typeof other !== 'string' || !other.startsWith(prefix) || other === key || other.startsWith(`${prefix}run:`)) continue
+      const left = await local(other)
+      if (!left?.pending) continue
+      const release = await holdKey(other)
+      if (!release) continue
+      try {
+        let revision = left.revision
+        if (left.sending) {
+          const saved = await send(left.sending)
+          revision = saved.base || saved.revision
+        }
+        if (left.sending?.changeId !== left.pending) await send({ document: left.document, revision, changeId: left.pending })
+        await local(other, { ...left, pending: null, sending: null })
+      } catch (error) {
+        console.warn(`Homework typed in a closed tab is still only on this device. ${error.message}`)
+      } finally { release() }
+    }
+  }
+
+  await sendLeftBehind().catch(error => console.warn(error.message))
+  const [disk, remote] = await Promise.allSettled([local(key), read()])
   const stored = disk.status === 'fulfilled' ? disk.value : null
   const confirmed = remote.status === 'fulfilled' ? remote.value : null
   if (!stored && !confirmed) throw new Error(remote.reason?.message || 'No homework draft could be opened.')
@@ -80,28 +144,37 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
     let savedLocally = false
     try {
       savedLocally = await persist().then(() => true, () => false)
-      const response = await fetch(endpoint, {
-        credentials: 'same-origin',
-        ...fetchOptions,
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...(fetchOptions.headers || {}) },
-        body: JSON.stringify(snapshot),
-      })
-      if (!response.ok) {
-        const details = await response.json().catch(() => null)
-        throw new Error(details?.error || `Draft save returned HTTP ${response.status}.`)
-      }
-      const saved = await response.json()
+      const saved = await send(snapshot)
       const pending = state.pending === saved.changeId ? null : state.pending
-      state = { ...state, revision: saved.revision, pending, sending: null }
+      const merged = saved.document !== undefined
+      // What is typed by now continues from this tab's own text, not from a merge it has not shown.
+      state = { ...state, revision: merged && pending ? saved.base : saved.revision, pending, sending: null }
+      if (merged && !pending) show(saved.document)
       void persist().catch(() => {})
-      updateStatus(pending ? 'Saving to server…' : serverSaved)
+      updateStatus(pending ? 'Saving to server…' : saved.keptBoth?.length ? keptBoth : serverSaved)
       if (pending) timer = setTimeout(save, 0)
     } catch (error) {
       updateStatus(`${savedLocally ? localOnly : unconfirmed} ${error.message}`, true)
     } finally {
       sending = false
     }
+  }
+
+  function show(document) {
+    state = { ...state, document: prepare(document) }
+    onRemote(state.document)
+  }
+
+  /** Pick up what another device or an editor saved, unless there is something here to save first. */
+  async function refresh() {
+    if (state.pending) return save()
+    const before = state
+    const latest = await read(state.revision)
+    if (!latest || state !== before || latest.revision === state.revision) return
+    state = { ...state, revision: latest.revision }
+    show(latest.document)
+    void persist().catch(() => {})
+    updateStatus(serverSaved)
   }
 
   if (state.pending) {
@@ -115,6 +188,7 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
 
   return {
     get document() { return state.document },
+    get revision() { return state.revision },
     get metadata() { return confirmed || {} },
     update(document) {
       const pending = crypto.randomUUID()
@@ -128,5 +202,15 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
       timer = setTimeout(save, 350)
     },
     save,
+    refresh,
+    /** Wait until everything typed so far is on the server, or say that it is not. */
+    async settle() {
+      const deadline = Date.now() + 15_000
+      while (state.pending) {
+        if (Date.now() > deadline) throw new Error('Your latest typing is not on the server yet. It is saved on this device; try again when you are online.')
+        await save()
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+    },
   }
 }
