@@ -398,7 +398,7 @@ export async function mountNotebook({
     entry.element.classList.add('nb-answer')
     entry.element.removeAttribute('title')
     if (entry.title) entry.title.textContent = 'Answer'
-    entry.empty = element('div', { className: 'nb-empty', tabIndex: 0, role: 'button', 'aria-label': 'Write an answer' }, 'Write here')
+    entry.empty = element('div', { className: 'nb-empty', tabIndex: 0, role: 'button', 'aria-label': 'Write an answer' })
     const header = entry.element.querySelector('.callout-header')
     header?.append(element('div', { className: 'nb-answer-tools nb-ui' }, vimButton()))
     // An answer belongs to its writer: the template Quarto printed there goes.
@@ -997,6 +997,9 @@ export async function mountNotebook({
     // A held finger is asking for a selection, whether or not it got one.
     if (press?.touch && event.detail && event.timeStamp - press.at > 400) return
     library.close()
+    // An empty answer is one thing to tap, edge to edge.
+    const blank = target.closest('.nb-answer')?.querySelector('.nb-empty:not([hidden])')
+    if (blank) { openEmpty(blank); return }
     let node = target
     while (node && node !== body && !pieceOf.has(node)) node = node.parentElement
     const piece = node && node !== body ? pieceOf.get(node) : null

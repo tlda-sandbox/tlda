@@ -84,7 +84,8 @@ table.nb-piece::before { content: none; }
 .nb-run > p, .nb-run > .nb-editing { margin-top: 0 !important; margin-bottom: 0 !important; }
 .nb-group > :last-child, .nb-group > p:last-child { margin-bottom: 0; }
 .nb-group { margin-bottom: 1rem; }
-.nb-empty { height: 4.6rem; color: color-mix(in srgb, currentColor 38%, transparent); cursor: text; border-radius: 6px; }
+.nb-answer:has(.nb-empty:not([hidden])) { cursor: text; }
+.nb-empty { height: 4.6rem; cursor: text; border-radius: 6px; }
 .nb-empty:focus-visible { outline: 2px solid var(--nb-accent); }
 .nb-insert-here { position: relative; }
 .nb-insert-here::after { content: ''; position: absolute; left: 0; right: 0; bottom: -.55rem; height: 2px; border-radius: 1px; background: var(--nb-accent); opacity: .8; }
