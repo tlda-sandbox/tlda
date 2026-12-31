@@ -1,5 +1,18 @@
 export const SPAWN_MACHINE_PREF_KEY = 'spawn_machine_id'
 
+// The caller supplies only the projects this reader can see. A daemon can
+// additionally rule out a local project for the particular agent moving.
+export function machineProjectChoices(projects, { projects: allowed, cannot = [], here = [] }) {
+  const local = new Set(allowed)
+  const refused = new Map(cannot.map(({ project, reason }) => [project, reason]))
+  const current = new Set(here)
+  return projects.filter(p => !p.archived).map(({ name, title }) => {
+    const present = local.has(name) || refused.has(name) || current.has(name)
+    const reason = current.has(name) ? 'Already here' : refused.get(name) || (!present ? 'Not on this machine' : null)
+    return { name, title, local: present, here: current.has(name), canStart: !reason, ...(reason ? { reason } : {}) }
+  })
+}
+
 export function mintableProjects(projects, bindings, route) {
   const key = `${route.machine_id}:${route.env_name}`
   const bound = new Set(bindings.filter(binding => binding.daemonKey === key).map(binding => binding.project))

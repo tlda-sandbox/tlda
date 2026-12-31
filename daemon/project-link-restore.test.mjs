@@ -145,6 +145,7 @@ test('real link CLI restores a local clone without a source transaction; ordinar
     assert.deepEqual(snapshot(), before)
   })
   await t.test('restoration and repeat preserve the checkout and project history', async () => {
+    const start = requests.length
     for (let run = 0; run < 2; run++) {
       const result = await cli(['existing', 'README.md', '--restore'])
       assert.equal(result.code, 0, result.stderr)
@@ -166,7 +167,8 @@ test('real link CLI restores a local clone without a source transaction; ordinar
     assert.equal(resolveMintCwd({ project: 'existing', getProjectSourceDir: manager.getSourceDir }), checkout)
     assert.equal(registration.length, 2)
     assert.ok(registration.every(message => message.type === 'source-bindings-set'))
-    assert.ok(requests.every(([method, endpoint]) => method === 'GET' || endpoint === '/api/projects'), JSON.stringify(requests))
+    const restoreRequests = requests.slice(start)
+    assert.ok(restoreRequests.every(([method, endpoint]) => method === 'GET' || endpoint === '/api/projects'), JSON.stringify(restoreRequests))
   })
   await t.test('different binding and unsafe roots refuse before metadata or source writes', async () => {
     await assert.rejects(link({ project: 'existing', sourceDir: root, documentRoots: ['README.md'], restore: true }), /already bound to another checkout/)

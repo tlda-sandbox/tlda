@@ -8045,11 +8045,14 @@ async function proposalReached(name, revision) {
   const git = await lifecycle.gitRepository()
   return git.isAncestor(revision, await git.head(name))
 }
-app.locals.projectSyncHealth = name => computeProjectSyncHealth(name, {
-  bindings: sourceBindingsForProject(name),
+const syncCheck = name => ({
   connected: daemonKey => daemonConnections.has(daemonKey),
   askDaemon: (daemonKey, project) => sendDaemonEphemeral(daemonKey, 'project-git-remote', { project, operation: 'sync-state' }, { timeoutMs: 10000 }),
   reached: revision => proposalReached(name, revision),
+})
+app.locals.projectSyncHealth = name => computeProjectSyncHealth(name, {
+  ...syncCheck(name),
+  bindings: sourceBindingsForProject(name),
   keptPublications: () => keptPublicationTransactions(name),
 })
 app.locals.projectsSyncHealth = names => computeProjectsSyncHealth(names, {
@@ -8060,14 +8063,49 @@ app.locals.projectsSyncHealth = names => computeProjectsSyncHealth(names, {
   keptPublications: keptPublicationTransactions,
 })
 // `machine`: a connected daemon the reader chose in the Mint panel; omitted, their usual route.
-app.locals.mintableProjectNames = async (userId, machine = null) => {
+async function mintProjectRoute(userId, machine) {
   const caller = userId && (await fleetStore.getAgent(userId) || guestPeople.find(userId))
   if (!caller) throw new Error('Mint project choices require a registered reader')
+  const route = machine === 'cloud' ? null : await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
+  return { caller, route }
+}
+app.locals.mintableProjectNames = async (userId, machine = null) => {
+  const { route } = await mintProjectRoute(userId, machine)
   // A cloud box holds no project files; there a project is only the agent's label.
   if (machine === 'cloud') return new Set((await listProjects()).filter(project => !project.archived).map(project => project.name))
-  const route = await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
   return new Set(mintableProjects(await listProjects(), Object.values(readSourceBindingRegistry().bindings || {}), route)
     .map(project => project.name))
+}
+app.locals.mintCheckout = async ({ userId, machine, project, documentRoots, revision, apply, model, claudeCenter, operationId }) => {
+  const { caller, route } = await mintProjectRoute(userId, machine)
+  if (!route) throw new Error('Cloud agents have no checkout.')
+  const key = `${route.machine_id}:${route.env_name}`
+  if (apply) {
+    if (machine !== key || !operationId) throw new Error('Select a machine and revision before cloning.')
+    const requester = { id: caller.id, human: !!caller.human, name: caller.friendly_name }
+    const reply = await sendDaemonEphemeral(key, 'mint-checkout', {
+      project, documentRoots, revision, model, claudeCenter, requester, operationId,
+    }, { timeoutMs: 120000 })
+    if (!reply?.ok || reply.project !== project || reply.revision !== revision || !reply.bindingId ||
+      !sourceBindingsForProject(project).some(b => b.daemonKey === key && b.bindingId === reply.bindingId)) {
+      throw new Error(reply?.error || `${key} did not confirm a linked checkout for ${project} at ${revision}.`)
+    }
+    return { machine: key, linked: true }
+  }
+  const preview = await sendDaemonEphemeral(key, 'mint-checkout-preview', { project, documentRoots }, { timeoutMs: 10000 })
+  if (!preview?.ok) throw new Error(preview?.error || `${key} did not confirm a clone folder.`)
+  const check = syncCheck(project)
+  const others = await Promise.all(sourceBindingsForProject(project).filter(b => b.daemonKey !== key).map(async binding => {
+    const health = await computeProjectSyncHealth(project, {
+      ...check, bindings: [binding],
+      askDaemon: async (...args) => {
+        const state = await check.askDaemon(...args)
+        return state?.state === 'saving' ? { state: 'unknown' } : state
+      },
+    })
+    return { machine: binding.daemonKey, sync: health.sync }
+  }))
+  return { machine: key, existing: preview.existing, others }
 }
 app.locals.projectPickerParents = () => {
   const parents = {}

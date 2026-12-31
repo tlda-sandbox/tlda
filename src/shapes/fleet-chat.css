@@ -4130,6 +4130,18 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
 .fleet-agents-shape .fleet-agents-mint-option-value {
   padding-left: 14px;
 }
+.fleet-agents-shape .fleet-agents-mint-checkout {
+  grid-column: 1 / -1;
+  grid-row: 4;
+  padding: 4px 7px;
+  max-height: min(110px, calc(0.42 * var(--fleet-agents-mint-room, 154px)));
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+.fleet-agents-shape .fleet-agents-mint-checkout > button {
+  margin-top: 3px;
+}
 .fleet-agents-shape .fleet-agents-mint-seat-warning {
   grid-column: 1 / -1;
   grid-row: 3;
