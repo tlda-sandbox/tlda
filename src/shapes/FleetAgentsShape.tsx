@@ -1655,6 +1655,15 @@ function keepButtonTap(e: React.TouchEvent) {
   if ((e.target as Element).closest?.('button')) stopEventPropagation(e)
 }
 
+/**
+ * A press on the button leaves the keyboard where it was. Cancelled on the
+ * pointer instead, WebKit makes no click of a finger's tap.
+ */
+const pressKeepsFocus = {
+  onPointerDown: (e: React.PointerEvent) => stopEventPropagation(e),
+  onMouseDown: (e: React.MouseEvent) => e.preventDefault(),
+}
+
 function OptimisticAgentRow({
   opt,
   onDismiss,
@@ -1679,7 +1688,8 @@ function OptimisticAgentRow({
     <div
       className={`fleet-agents-row fleet-agents-row--optimistic${isError ? ' fleet-agents-row--spawn-error' : ''}`}
       onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
+      // A finger leaves as it lifts, so what its tap showed stays.
+      onPointerLeave={(e) => { if (e.pointerType === 'mouse') setHovered(false) }}
     >
       <div
         className="fleet-agents-row-main"
@@ -1691,7 +1701,7 @@ function OptimisticAgentRow({
         <button
           className={`fleet-agents-kill-btn fleet-agents-opt-dismiss${showActions ? ' is-visible' : ''}`}
           style={{ visibility: showActions ? 'visible' : 'hidden' }}
-          onPointerDown={(e) => { stopEventPropagation(e); e.preventDefault() }}
+          {...pressKeepsFocus}
           onClick={(e) => { e.stopPropagation(); onDismiss() }}
           aria-label="Dismiss"
         >×</button>
@@ -1712,7 +1722,7 @@ function OptimisticAgentRow({
           {showActions && isError && opt.machine !== CLOUD_MACHINE && (
             <button
               className="fleet-agents-opt-retry"
-              onPointerDown={(e) => { stopEventPropagation(e); e.preventDefault() }}
+              {...pressKeepsFocus}
               onClick={(e) => { e.stopPropagation(); onRetry() }}
             >Retry</button>
           )}
