@@ -77,6 +77,14 @@ test('a server that is down means not handed in, and one that goes silent does n
   assert.equal((await handIn({ ...homework(silent), send, list: async () => { throw new Error('unreachable') } })).state, 'unknown')
 })
 
+test('a server that answers with a fault is quoted, not called unreachable', async t => {
+  const { server } = await classroom(t)
+  const faulty = await road(t, server, (asked, answer) => { asked.resume(); asked.on('end', () => { answer.writeHead(500); answer.end('{"error":"The disk is full."}') }) })
+  const result = await handIn(homework(faulty))
+  assert.equal(result.state, 'not-handed-in')
+  assert.equal(result.problem, 'The disk is full.')
+})
+
 test('the same work twice keeps its first receipt and its mark; different work is a new hand-in beside the old one', async t => {
   const { store, server } = await classroom(t)
   const first = await handIn(homework(server))

@@ -180,12 +180,14 @@ async function submitHomework() {
       if (again !== 'Check again') return
       const held = await askWhetherHandedIn({ ...handing, sha256: result.sha256 })
       if (held) result = { state: 'handed-in', submittedAt: held.submittedAt }
-      else if (held === false) result = { state: 'not-handed-in' }
+      else if (held === false) result = { ...result, state: 'not-handed-in' }
     }
     if (result.state === 'not-handed-in') {
       await vscode.window.showErrorMessage('Not handed in.', {
         modal: true,
-        detail: `The class server couldn’t be reached. Your work is safe in ${prepared.file}. Check your internet connection, then submit again.`,
+        detail: result.problem
+          ? `The class server had a problem: ${result.problem} Your work is safe in ${prepared.file}. Submit again in a few minutes.`
+          : `The class server couldn’t be reached. Your work is safe in ${prepared.file}. Check your internet connection, then submit again.`,
       })
       return
     }

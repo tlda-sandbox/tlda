@@ -19,12 +19,13 @@ async function askWhetherHandedIn({ server, assignmentId, classroomToken, sha256
  * sent once more when it does not have them; it keeps the first receipt when it
  * is sent the same work twice.
  *
- * Answers `{ state: 'handed-in', submittedAt }`, `{ state: 'not-handed-in' }` or
+ * Answers `{ state: 'handed-in', submittedAt }`, `{ state: 'not-handed-in', problem }` (`problem` is
+ * what the server said was wrong, if it answered at all) or
  * `{ state: 'unknown' }`, and throws only what the server refused.
  */
 async function handIn({ archiveBytes, pagePath, send = submitSubmissionArchive, list, pause = wait, onDoubt = () => {}, ...homework }) {
   const sha256 = createHash('sha256').update(archiveBytes).digest('hex')
-  let anySent = false, held = null
+  let anySent = false, held = null, problem = null
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt) await pause(3000)
     try {
@@ -32,13 +33,14 @@ async function handIn({ archiveBytes, pagePath, send = submitSubmissionArchive, 
       return { state: 'handed-in', submittedAt: receipt.submittedAt }
     } catch (error) {
       if (error instanceof ClassroomUploadError && error.status >= 400 && error.status < 500) throw error
+      problem = error instanceof ClassroomUploadError ? error.message : null
       if (!NEVER_LEFT.has(error?.code)) anySent = true
       onDoubt()
       held = await askWhetherHandedIn({ ...homework, sha256, list })
       if (held) return { state: 'handed-in', submittedAt: held.submittedAt }
     }
   }
-  return { state: held === false || !anySent ? 'not-handed-in' : 'unknown', sha256 }
+  return { state: held === false || !anySent ? 'not-handed-in' : 'unknown', problem, sha256 }
 }
 
 module.exports = { handIn, askWhetherHandedIn }

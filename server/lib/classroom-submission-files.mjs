@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 const ARCHIVE_FILE = /^[a-f0-9-]{36}\.zip$/
 
 async function syncDirectory(path) {
+  if (process.platform === 'win32') return // Windows has no way to sync a directory.
   const handle = await fs.open(path, 'r')
   try { await handle.sync() } finally { await handle.close() }
 }
