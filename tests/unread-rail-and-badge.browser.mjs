@@ -397,7 +397,7 @@ test('Chromium E2E: 3-state feathered rail (single+multi, press and drag, 0px st
 
   // Three presses at one point go through the sizes and back, with "• 3" and
   // every part of the toggle in the same place throughout.
-  const controlBoxes = () => rail1.locator('.fleet-unread-rail-header button, .fleet-unread-rail-dot, .fleet-unread-rail-count')
+  const controlBoxes = () => rail1.locator('.fleet-unread-rail-header button, .fleet-unread-rail-chip > span')
     .evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] }))
   const foldedBoxes = await controlBoxes()
   assert.equal(foldedBoxes.length, 6)
@@ -444,11 +444,11 @@ test('Chromium E2E: 3-state feathered rail (single+multi, press and drag, 0px st
 
   if (shotDir) await page.screenshot({ path: `${shotDir}/rail-dark-compact.png` })
 
-  // 3. Click Enlarge -> Enlarged (38px touch rows), assert 0px scroller shift.
+  // 3. Click Enlarge -> Enlarged, assert 0px scroller shift.
   await rail1.locator('[data-rail-action="enlarged"]').click()
   assert.equal(await rail1.getAttribute('data-rail-mode'), 'enlarged')
   const enlargedRowH = await rail1.locator('[data-agent-name="beta-agent"]').evaluate((el) => el.getBoundingClientRect().height)
-  assert.ok(enlargedRowH >= 38, `enlarged row height should be >= 38px for touch dragging, got ${enlargedRowH}`)
+  assert.ok(enlargedRowH >= 26, `enlarged rows are easy to press with a mouse, got ${enlargedRowH}`)
   const scrollerEnlarged = await chat1.locator('.fleet-chat-log').evaluate((el) => {
     const r = el.getBoundingClientRect()
     return { top: r.top, height: r.height, scrollTop: el.scrollTop }

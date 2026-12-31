@@ -17,19 +17,19 @@ export function heldOrder<T>(held: readonly string[] | null | undefined, current
 /**
  * The rows to show while a list has to stay where it is under a pointer: every
  * row already shown keeps its place, even one the list has since dropped, and
- * new ones go at the end.
+ * new ones go at the end. A change of `resetKey` starts the list again.
  */
-export function useHeldRows<T>(current: readonly T[], holding: boolean, idOf: (row: T) => string): T[] {
-  const heldRef = useRef<readonly T[]>([])
+export function useHeldRows<T>(current: readonly T[], holding: boolean, resetKey: string, idOf: (row: T) => string): T[] {
+  const heldRef = useRef<{ key: string; rows: readonly T[] }>({ key: resetKey, rows: [] })
   return useMemo(() => {
-    const held = holding ? heldRef.current : []
+    const held = holding && heldRef.current.key === resetKey ? heldRef.current.rows : []
     const now = new Map(current.map(row => [idOf(row), row]))
     const shown = held.map(row => now.get(idOf(row)) ?? row)
     const ids = new Set(held.map(idOf))
     for (const row of current) if (!ids.has(idOf(row))) shown.push(row)
-    heldRef.current = shown
+    heldRef.current = { key: resetKey, rows: shown }
     return shown
-  }, [current, holding, idOf])
+  }, [current, holding, resetKey, idOf])
 }
 
 /**

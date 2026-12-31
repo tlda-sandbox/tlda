@@ -139,7 +139,7 @@ import { ACTIVITY_DELIVERY_STAGES } from '../../shared/activity-delivery-counter
 import { chatFilterAgentRows, fleetAgentExactName, fleetAgentListed, formatFleetAgentSpawnOptions, getFleetAgentNickColor } from './FleetAgentDirectoryModel'
 import { clickColumn, normalizeAgentsView, type AgentPanelView } from './fleet-agent-panel-order'
 import { choiceTaskChips } from './fleet-task-inbox.mjs'
-import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, findFleetAgents, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
+import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, fetchRecentCorrespondents, findAgentsByName, findFleetAgents, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
 import { rankSearchResults } from '../fleet/search-query'
 import { semanticSearchRequest, threadSearchRequests } from '../fleet/thread-search-request.mjs'
 // @ts-ignore — vanilla JS module
@@ -234,6 +234,7 @@ import {
   FleetAgentDirectoryList,
   FleetAgentDirectoryNameColumn,
   getFleetAgentDirectoryRows,
+  toFleetAgentDirectoryRow,
   fleetAgentLabelColor,
 } from './FleetAgentDirectoryRow'
 import {
@@ -10142,29 +10143,97 @@ const UNREAD_RAIL_SIZES: Record<UnreadRailMode, { label: string; lines: string }
 
 type UnreadRailRow = ReturnType<typeof getUnreadAgentRailRows>[number]
 const unreadRailRowId = (row: UnreadRailRow) => row.id || row.exactName
+const NO_RAIL_ROWS: readonly UnreadRailRow[] = []
 
 export function FleetUnreadAgentRailView({
   rows,
   startDrag,
   onSelectAgent,
+  loadPeople,
+  findPeople,
   grabbing = false,
 }: {
   rows: UnreadRailRow[]
   startDrag: UnreadRailStartDrag
   onSelectAgent: (name: string) => void
+  /** Everybody from the last month, newest first. Asked for only when the list is enlarged. */
+  loadPeople: () => Promise<any[]>
+  /** Anybody whose name contains this text. */
+  findPeople: (text: string) => Promise<any[]>
   grabbing?: boolean
 }) {
   const [railState, setRailState] = useState<UnreadRailState>(INITIAL_UNREAD_RAIL_STATE)
   const [hovering, setHovering] = useState(false)
+  const [people, setPeople] = useState<{ rows: readonly UnreadRailRow[]; failed?: boolean }>({ rows: NO_RAIL_ROWS })
+  const [findText, setFindText] = useState('')
+  const [found, setFound] = useState<{ text: string; rows: readonly UnreadRailRow[]; failed?: boolean }>({ text: '', rows: NO_RAIL_ROWS })
+  const railRef = useRef<HTMLDivElement>(null)
+  const findRef = useRef<HTMLInputElement>(null)
+  const { mode } = railState
+  const enlarged = mode === 'enlarged'
+  const finding = enlarged ? findText.trim().toLowerCase() : ''
 
-  // While a pointer is on the list, or it's enlarged for a finger, names keep
-  // their places: one that's read stays, and new ones go at the end.
-  const heldRows = useHeldRows(
-    rows,
-    railState.mode === 'enlarged' || (railState.mode === 'compact' && (hovering || grabbing)),
-    unreadRailRowId,
-  )
-  const empty = heldRows.length === 0
+  // Who was here last time shows at once, and the answer updates it.
+  useEffect(() => {
+    if (!enlarged) { setFindText(''); return }
+    let open = true
+    loadPeople().then(
+      agents => { if (open) setPeople({ rows: getFleetAgentDirectoryRows(agents) }) },
+      () => { if (open) setPeople(last => ({ ...last, failed: true })) },
+    )
+    return () => { open = false }
+  }, [enlarged, loadPeople])
+
+  useEffect(() => {
+    if (!finding) return
+    let live = true
+    const timer = setTimeout(() => {
+      findPeople(finding).then(
+        agents => { if (live) setFound({ text: finding, rows: agents.map(agent => toFleetAgentDirectoryRow(agent)) }) },
+        () => { if (live) setFound({ text: finding, rows: NO_RAIL_ROWS, failed: true }) },
+      )
+    }, 150)
+    return () => { live = false; clearTimeout(timer) }
+  }, [finding, findPeople])
+
+  // Escape closes the list. Without this the chat takes it as an interrupt.
+  useEffect(() => {
+    if (!enlarged) return
+    if (!_isTouchDevice) findRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      const focus = document.activeElement
+      if (focus && focus !== document.body && !railRef.current?.closest('.fleet-chat-shape')?.contains(focus)) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      setRailState(finishUnreadRailDrag)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [enlarged])
+
+  // Unread first, then everybody else. While a pointer is on the list, or it's
+  // enlarged, names keep their places: one that's read stays, and new ones go
+  // at the end.
+  const everybody = useMemo(() => {
+    if (!enlarged) return rows
+    const unread = new Set(rows.map(unreadRailRowId))
+    return [...rows, ...people.rows.filter(row => !unread.has(unreadRailRowId(row)))]
+  }, [enlarged, rows, people.rows])
+  const held = enlarged || (mode === 'compact' && (hovering || grabbing))
+  const heldRows = useHeldRows(everybody, held, '', unreadRailRowId)
+  // Names in the list match as you type; the rest follow from the server.
+  const matches = useMemo(() => {
+    if (!finding) return heldRows
+    const near = heldRows.filter(row => row.exactName.toLowerCase().includes(finding) || row.displayName.toLowerCase().includes(finding))
+    const ids = new Set(near.map(unreadRailRowId))
+    return [...near, ...(found.text === finding ? found.rows.filter(row => !ids.has(unreadRailRowId(row))) : [])]
+  }, [finding, found, heldRows])
+  const shownRows = useHeldRows(matches, held, finding, unreadRailRowId)
+  const unreadIds = useMemo(() => new Set(rows.map(unreadRailRowId)), [rows])
+  const failed = finding ? found.text === finding && found.failed : enlarged && people.failed
+
+  const empty = !enlarged && heldRows.length === 0
   useEffect(() => {
     if (!empty) return
     setHovering(false)
@@ -10173,13 +10242,17 @@ export function FleetUnreadAgentRailView({
 
   if (empty) return null
 
-  const { mode } = railState
   const showAt = (next: UnreadRailMode) => (e: React.MouseEvent) => {
     stopEventPropagation(e)
     setRailState((prev) => sizeUnreadRail(prev, next))
   }
+  const pick = (row: UnreadRailRow) => {
+    onSelectAgent(row.exactName)
+    setRailState(finishUnreadRailDrag)
+  }
   return (
     <div
+      ref={railRef}
       className="fleet-unread-agent-rail"
       data-rail-mode={mode}
       aria-label="Unread conversations"
@@ -10215,27 +10288,50 @@ export function FleetUnreadAgentRailView({
             </button>
           ))}
         </span>
+        {enlarged && (
+          <input
+            ref={findRef}
+            type="search"
+            className="fleet-unread-rail-find"
+            placeholder="Find"
+            aria-label="Find by name"
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            value={findText}
+            onChange={(e) => setFindText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && finding && shownRows[0]) pick(shownRows[0])
+            }}
+          />
+        )}
       </div>
       {mode !== 'folded' && (
-        <div className="fleet-unread-rail-rows">
-          {heldRows.map((row) => (
-            <FleetAgentDirectoryNameColumn
+        <div className="fleet-unread-rail-rows" onPointerDown={stopEventPropagation} onTouchStart={stopEventPropagation} onTouchEnd={stopEventPropagation}>
+          {shownRows.map((row) => (
+            <div
               key={unreadRailRowId(row)}
-              row={row}
-              onAgentPointerDown={(event, agentRow) => startDrag(
-                event,
-                'agent',
-                agentRow.exactName,
-                agentRow.displayName,
-                agentRow.color,
-                () => {
-                  onSelectAgent(agentRow.exactName)
-                  setRailState(finishUnreadRailDrag)
-                },
-                () => setRailState(finishUnreadRailDrag),
-              )}
-            />
+              className="fleet-unread-rail-row"
+              // The name itself answers a press below; this is the space beside it.
+              onClick={(e) => { if (e.target === e.currentTarget) pick(row) }}
+            >
+              {enlarged && <span className="fleet-unread-rail-dot" data-unread={unreadIds.has(unreadRailRowId(row)) || undefined} />}
+              <FleetAgentDirectoryNameColumn
+                row={row}
+                onAgentPointerDown={(event, agentRow) => startDrag(
+                  event,
+                  'agent',
+                  agentRow.exactName,
+                  agentRow.displayName,
+                  agentRow.color,
+                  () => pick(agentRow),
+                  () => setRailState(finishUnreadRailDrag),
+                )}
+              />
+            </div>
           ))}
+          {failed && <div className="fleet-unread-rail-failed" role="alert">Couldn’t load</div>}
         </div>
       )}
     </div>
@@ -10270,6 +10366,8 @@ function FleetUnreadAgentRail({
       rows={unreadRows}
       startDrag={startDrag}
       onSelectAgent={onSelectAgent}
+      loadPeople={fetchRecentCorrespondents}
+      findPeople={findAgentsByName}
       grabbing={grabbing}
     />
   )

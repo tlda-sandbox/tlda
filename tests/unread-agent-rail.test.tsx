@@ -156,6 +156,7 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat o
     MouseEvent: dom.window.MouseEvent,
     PointerEvent: dom.window.MouseEvent,
     Blob: dom.window.Blob,
+    HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
     MutationObserver: dom.window.MutationObserver,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
@@ -207,6 +208,12 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat o
   }
   const dragCalls: DragCall[] = []
   const selected: string[] = []
+  // What the server answers, held back until the test lets it go.
+  let answerPeople = (_agents: unknown[]) => {}
+  let failPeople = () => {}
+  const asked: string[] = []
+  const loadPeople = () => { asked.push('people'); return new Promise<unknown[]>((resolve, reject) => { answerPeople = resolve; failPeople = () => reject(new Error('down')) }) }
+  const findPeople = async (text: string) => { asked.push(`find ${text}`); return [{ id: 'fleet:zeta', friendly_name: 'zeta-alphabet' }, { id: 'fleet:alpha', friendly_name: 'alpha-agent' }] }
   const startDrag = (
     _e: React.PointerEvent,
     pillType: 'agent' | 'label',
@@ -223,7 +230,7 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat o
   const Rail = FleetUnreadAgentRailView as unknown as React.ComponentType<Record<string, unknown>>
   const render = (nextRows = rows, grabbing = false) => root.render(
     createElement('div', { className: 'fleet-chat-shape' },
-      createElement(Rail, { rows: nextRows, startDrag, grabbing, onSelectAgent: (name: string) => selected.push(name) }),
+      createElement(Rail, { rows: nextRows, startDrag, grabbing, onSelectAgent: (name: string) => selected.push(name), loadPeople, findPeople }),
     ),
   )
 
@@ -311,6 +318,65 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat o
     ;(document.querySelector('[data-rail-action="folded"]') as HTMLButtonElement).click()
   })
   assert.equal(railEl()!.dataset.railMode, 'folded')
+
+  // The full list: unread at once, everybody else when the server answers, and
+  // no question asked until it opens.
+  assert.equal(asked.filter(what => what === 'people').length, 2, 'asked only on the two openings so far')
+  await press('enlarged')
+  assert.equal(asked.filter(what => what === 'people').length, 3)
+  const unreadFirst = names()
+  assert.equal(unreadFirst.length, 2)
+  await act(async () => answerPeople([
+    { id: 'fleet:omega', friendly_name: 'omega-agent' }, { id: 'fleet:beta', friendly_name: 'beta-agent' }, { id: 'fleet:kappa', friendly_name: 'kappa-agent' },
+  ]))
+  assert.deepEqual(names(), [...unreadFirst, 'omega-agent', 'kappa-agent'])
+  const marked = () => Array.from(document.querySelectorAll('.fleet-unread-rail-row')).map(el => !!el.querySelector('.fleet-unread-rail-dot[data-unread]'))
+  assert.deepEqual(marked(), [true, true, false, false])
+
+  // A message arriving marks its sender and moves nobody; a stranger goes last.
+  const opened = names()
+  const later = getUnreadAgentRailRows([
+    { id: 'fleet:kappa', friendly_name: 'kappa-agent', _ts: 9000 }, { id: 'fleet:nu', friendly_name: 'nu-agent', _ts: 9500 },
+  ], { 'fleet:kappa': 1, 'fleet:nu': 1 })
+  await act(async () => render(later))
+  assert.deepEqual(names(), [...opened, 'nu-agent'])
+  assert.deepEqual(marked(), [false, false, false, true, true])
+
+  // Typing keeps the names that match, then anybody else the server knows.
+  const find = document.querySelector('.fleet-unread-rail-find') as HTMLInputElement
+  const type = async (text: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(find, text)
+      find.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+  }
+  await type('Alph')
+  assert.deepEqual(names(), ['alpha-agent'])
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)) })
+  assert.ok(asked.includes('find alph'))
+  assert.deepEqual(names(), ['alpha-agent', 'zeta-alphabet'])
+  await type('')
+  assert.deepEqual(names(), [...opened, 'nu-agent'], 'the list is as it was')
+
+  // Escape closes the list, and the chat, which takes Escape as an interrupt, never hears it.
+  let heard = 0
+  const chatListener = (e: Event) => { if ((e as KeyboardEvent).key === 'Escape') heard += 1 }
+  document.addEventListener('keydown', chatListener, true)
+  const escape = async () => { await act(async () => { document.body.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) }) }
+  await escape()
+  assert.equal(railEl()!.dataset.railMode, 'folded')
+  assert.equal(heard, 0)
+  await escape()
+  assert.equal(heard, 1, 'with the list closed, Escape is the chat’s again')
+  document.removeEventListener('keydown', chatListener, true)
+
+  // The last answer shows at once next time, and a failure says so.
+  await press('enlarged')
+  assert.ok(names().includes('omega-agent'))
+  await act(async () => failPeople())
+  assert.ok(document.querySelector('.fleet-unread-rail-failed'))
+  await press('folded')
+  await act(async () => render(rows))
 
   // 7. Re-open to compact, then clear all unread senders -> rail hides completely and resets to folded.
   await act(async () => {
@@ -431,7 +497,7 @@ test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup,
   assert.match(displayedBlock, /message\.recipients\.includes\(humanId\)/)
   assert.match(displayedBlock, /isUnreadForMe\(message,\s*humanId\)/)
 
-  // CSS contract: toned-down folded chip (--ui-tone-rest, 5px dot), feathered ::before backdrop, 38px enlarged rows
+  // CSS contract: toned-down folded chip (--ui-tone-rest, 5px dot), feathered ::before backdrop, tall enlarged rows for a finger
   const root = postcss.parse(css)
   let foundFeatheredBefore = false
   let foundEnlargedRowHeight = false

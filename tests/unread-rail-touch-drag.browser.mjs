@@ -148,7 +148,9 @@ async function touchMoveSteps(cdp, page, x0, y0, x1, y1, steps = 6) {
   }
 }
 
-async function touchDragHold(cdp, page, x0, y0, x1, y1, steps = 10) {
+async function touchDragHold(cdp, page, x0, y0, x1, y1, steps = 10, sideways = false) {
+  // The enlarged list scrolls up and down, so a name leaves it sideways first.
+  const heightAt = (i) => Math.round(y0 + (y1 - y0) * (sideways ? Math.max(0, (i - 4) / (steps - 4)) : i / steps))
   // Pipeline touch-down plus the first moves with no awaits between them:
   // serial awaited CDP sends idle 140-600ms each under load, which would push
   // the first move past the 220ms the probe races. Pipelined, the first move
@@ -160,14 +162,14 @@ async function touchDragHold(cdp, page, x0, y0, x1, y1, steps = 10) {
       const i = k + 1
       return cdp.send('Input.dispatchTouchEvent', {
         type: 'touchMove',
-        touchPoints: [{ x: Math.round(x0 + ((x1 - x0) * i) / steps), y: Math.round(y0 + ((y1 - y0) * i) / steps), id: 1 }],
+        touchPoints: [{ x: Math.round(x0 + ((x1 - x0) * i) / steps), y: heightAt(i), id: 1 }],
       })
     }),
   ])
   for (let i = burst + 1; i <= steps; i++) {
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchMove',
-      touchPoints: [{ x: Math.round(x0 + ((x1 - x0) * i) / steps), y: Math.round(y0 + ((y1 - y0) * i) / steps), id: 1 }],
+      touchPoints: [{ x: Math.round(x0 + ((x1 - x0) * i) / steps), y: heightAt(i), id: 1 }],
     })
     await page.waitForTimeout(12)
   }
@@ -203,7 +205,7 @@ async function dragRailNameFrom({ page, cdp, chat, rail, where, commitCheck }) {
   const scroller = chat.locator('.fleet-chat-log').first()
   const before = await scrollerGeometry(scroller)
   const probesBefore = await page.evaluate(() => window.__touchDragProbe.length)
-  await touchDragHold(cdp, page, sx, sy, dx, dy, 10)
+  await touchDragHold(cdp, page, sx, sy, dx, dy, 10, (await rail.getAttribute('data-rail-mode')) === 'enlarged')
   await chat.locator('.fleet-filter-mode-overlay').first().waitFor({ state: 'visible', timeout: 8000 })
   assert.deepEqual(await scrollerGeometry(scroller), before, `0px scroller shift with touch-drag overlay open (${where} of ${name})`)
   // Steer onto the DM pane so release commits a filter (a release over Send
@@ -223,8 +225,8 @@ async function dragRailNameFrom({ page, cdp, chat, rail, where, commitCheck }) {
 }
 
 async function showAt(page, rail, size) {
-  // Chromium makes no click of a tap within milliseconds of a drag ending.
-  await page.waitForTimeout(400)
+  // Chromium makes no click of a tap that comes soon after a quick drag.
+  await page.waitForTimeout(1200)
   await rail.locator(`[data-rail-action="${size}"]`).tap()
   await page.waitForFunction((want) => document.querySelector('.fleet-unread-agent-rail')?.dataset.railMode === want, size)
 }
@@ -395,8 +397,9 @@ test('Chromium touch: unread-rail names drag from left, center, and right in com
     assert.equal(
       await rail.locator('.fleet-unread-rail-rows').evaluate((el) => getComputedStyle(el).touchAction),
       'pan-y',
-      'enlarged rows keep a pan-y lane outside the pills',
+      'enlarged rows scroll under a finger',
     )
+    assert.equal(await rail.locator('.fleet-agents-col-name').first().evaluate((el) => getComputedStyle(el).touchAction), 'pan-y')
     await dragRailNameFrom({ page, cdp, chat, rail, where, commitCheck: hudCommitCheck('compact') })
   }
 

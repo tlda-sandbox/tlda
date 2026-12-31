@@ -100,6 +100,8 @@
 }
 
 .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] {
+  /* One width, whoever is in it, so the box doesn't change size while you type. */
+  width: 280px;
   overflow: hidden;
   pointer-events: auto;
   background: color-mix(in srgb, var(--bg, var(--surface)) 88%, transparent);
@@ -208,7 +210,56 @@
   }
 }
 
+.fleet-chat-shape .fleet-unread-rail-find {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  margin-left: 4px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 4px;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fleet-font-secondary);
+  pointer-events: all;
+}
+
+/* A list a person types into has to let them select what they typed. */
+.fleet-chat-shape .fleet-unread-agent-rail .fleet-unread-rail-find {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.fleet-chat-shape .fleet-unread-rail-row > .fleet-unread-rail-dot {
+  visibility: hidden;
+}
+
+.fleet-chat-shape .fleet-unread-rail-row > .fleet-unread-rail-dot[data-unread] {
+  visibility: visible;
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.fleet-chat-shape .fleet-unread-rail-failed {
+  padding: 4px 13px;
+  color: var(--text);
+  font-size: var(--fleet-font-secondary);
+  opacity: var(--ui-tone-rest, 0.55);
+}
+
 @media (pointer: coarse) {
+  /* 16px, or iOS zooms the page when it takes focus. */
+  .fleet-chat-shape .fleet-unread-rail-find { height: 32px; font-size: 16px; }
   .fleet-chat-shape .fleet-unread-rail-chip { min-height: 32px; }
   .fleet-chat-shape .fleet-unread-rail-btn { width: 34px; height: 32px; }
 }
@@ -224,11 +275,10 @@
 }
 
 .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-rows {
-  gap: 4px;
+  gap: 2px;
   overflow-y: auto;
   pointer-events: auto;
-  /* Pills drag immediately with touch-action: none; touches starting on the
-     gaps and padding between them still pan this list. */
+  /* A finger scrolls from anywhere in it; a sideways one takes a name out. */
   touch-action: pan-y;
 }
 
@@ -240,12 +290,16 @@
 }
 
 .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-agents-col-name {
-  min-height: 38px;
+  min-height: 26px;
   padding: 0 8px;
   border-radius: 6px;
   font-size: calc(var(--fleet-font-body, var(--fleet-base-font, 11px)) * 1.15);
   text-shadow: none;
   background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+@media (any-pointer: coarse) {
+  .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-agents-col-name { min-height: 38px; }
 }
 
 /* Lift fleet shapes above doc/canvas content (notes, pages, drawings) — but
@@ -3558,6 +3612,10 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 .fleet-agents-shape .fleet-agents-pill,
 .fleet-chat-shape .fleet-unread-agent-rail .fleet-agents-pill {
   touch-action: none;
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-agents-pill {
+  touch-action: pan-y;
 }
 
 .fleet-agents-shape .fleet-agents-label-chip {
