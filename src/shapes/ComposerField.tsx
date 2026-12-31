@@ -19,7 +19,7 @@
 import { stopEventPropagation } from 'tldraw'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 // @ts-ignore — vanilla JS module
-import { setVoiceTarget, clearVoiceTarget, completeMessageSend, submitWhenVoiceFinal, isRecording, onRecordingChange, getActiveVoiceTextarea, hasActiveVoiceTarget, isVoiceAccumulatorActive } from '../voice.mjs'
+import { setVoiceTarget, clearVoiceTarget, completeMessageSend, submitWhenVoiceFinal, isRecording, onRecordingChange, getActiveVoiceTextarea, hasActiveVoiceTarget, isVoiceAccumulatorActive, keepWordsLeftBehind } from '../voice.mjs'
 import { stripPendingSpeechMark } from '../voice-pending-mark.mjs'
 import { getComposerDraft, saveComposerDraft, flushAllComposerDrafts, clearComposerDraft } from '../stores/composerDraftStore'
 
@@ -231,7 +231,14 @@ export function ComposerField({
       } else {
         // Another conversation. What was written, dictated words still on their
         // way included, stays with the agent it was for.
-        if (getActiveVoiceTextarea?.() === ta) setVoiceTarget(ta, voiceTargetRef.current)
+        if (getActiveVoiceTextarea?.() === ta) {
+          setVoiceTarget(ta, voiceTargetRef.current)
+          keepWordsLeftBehind((add: (text: string) => string) => {
+            if (shownDraftKey.current !== before) return saveComposerDraft(before, add(getComposerDraft(before)))
+            ta.value = add(ta.value)
+            ta.dispatchEvent(new Event('input', { bubbles: true }))
+          })
+        }
         saveComposerDraft(before, stripPendingSpeechMark(ta.value))
         saveComposerDraft(draftKey, saved)
       }
