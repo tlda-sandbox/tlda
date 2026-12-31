@@ -1,5 +1,5 @@
 import { tlenv, Vec, type Editor } from 'tldraw'
-import { canvasWheelDelta } from '../canvasWheel'
+import { canvasWheelDelta, wheelZoomToolActive } from '../canvasWheel'
 import { boxTakesWheel } from '../fleet/cardWheel'
 import type { MessageListWheelIntent } from '../MessageList'
 import { markdownFenceWheelX, overflowingCodeFence } from '../../shared/markdown-fence-wheel.mjs'
@@ -59,6 +59,15 @@ export function attachFleetHudWheel(editor: Editor, getHud: () => HTMLElement | 
 
   const route: RouteWheel = (e, surface, source) => {
     if (!getHud()) return
+    if (wheelZoomToolActive(editor)) {
+      gesture = undefined
+      if (surface !== 'canvas') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        dispatchMainCanvasWheel(editor, e)
+      }
+      return
+    }
     if (e.ctrlKey || e.metaKey) {
       gesture = undefined
       return
@@ -94,7 +103,7 @@ export function attachFleetHudWheel(editor: Editor, getHud: () => HTMLElement | 
     const hud = getHud()
     if (hud?.contains(target)) {
       const log = target.closest<HTMLElement>('.fleet-chat-log')
-      if (log && log.scrollHeight > log.clientHeight) route(e, log, view)
+      if (log && (log.scrollHeight > log.clientHeight || wheelZoomToolActive(editor))) route(e, log, view)
       return
     }
     const canvas = target.closest('.tl-canvas')

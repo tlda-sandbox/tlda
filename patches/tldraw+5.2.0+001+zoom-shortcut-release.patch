@@ -1,0 +1,102 @@
+diff --git a/node_modules/tldraw/dist-cjs/lib/ui/context/actions.js b/node_modules/tldraw/dist-cjs/lib/ui/context/actions.js
+--- a/node_modules/tldraw/dist-cjs/lib/ui/context/actions.js
++++ b/node_modules/tldraw/dist-cjs/lib/ui/context/actions.js
+@@ -348,5 +348,6 @@
+           editor.setCurrentTool("zoom", {
+             onInteractionEnd: path,
+-            maskAs: "zoom"
++            maskAs: "zoom",
++            holdToZoom: source === "kbd"
+           });
+         }
+diff --git a/node_modules/tldraw/dist-cjs/lib/tools/ZoomTool/ZoomTool.js b/node_modules/tldraw/dist-cjs/lib/tools/ZoomTool/ZoomTool.js
+--- a/node_modules/tldraw/dist-cjs/lib/tools/ZoomTool/ZoomTool.js
++++ b/node_modules/tldraw/dist-cjs/lib/tools/ZoomTool/ZoomTool.js
+@@ -35,11 +35,25 @@
+   static isLockable = false;
+   info = {};
++  onShortcutKeyUp = (event) => {
++    if (event.key.toLowerCase() === "z") this.complete();
++  };
++  onShortcutBlur = () => this.complete();
+   onEnter(info) {
+     this.info = info;
+     const toolId = info.onInteractionEnd?.split(".")[0];
+     this.parent.setCurrentToolIdMask(toolId);
++    if (info.holdToZoom) {
++      const win = this.editor.getContainerWindow();
++      win.addEventListener("keyup", this.onShortcutKeyUp, true);
++      win.addEventListener("blur", this.onShortcutBlur);
++    }
+     this.updateCursor();
+   }
+   onExit() {
++    if (this.info.holdToZoom) {
++      const win = this.editor.getContainerWindow();
++      win.removeEventListener("keyup", this.onShortcutKeyUp, true);
++      win.removeEventListener("blur", this.onShortcutBlur);
++    }
+     this.parent.setCurrentToolIdMask(void 0);
+     this.editor.updateInstanceState({ zoomBrush: null, cursor: { type: "default", rotation: 0 } });
+@@ -48,9 +62,6 @@
+     this.updateCursor();
+   }
+-  onKeyUp(info) {
++  onKeyUp() {
+     this.updateCursor();
+-    if (info.key.toLowerCase() === "z") {
+-      this.complete();
+-    }
+   }
+   onInterrupt() {
+diff --git a/node_modules/tldraw/dist-esm/lib/ui/context/actions.mjs b/node_modules/tldraw/dist-esm/lib/ui/context/actions.mjs
+--- a/node_modules/tldraw/dist-esm/lib/ui/context/actions.mjs
++++ b/node_modules/tldraw/dist-esm/lib/ui/context/actions.mjs
+@@ -326,5 +326,6 @@
+           editor.setCurrentTool("zoom", {
+             onInteractionEnd: path,
+-            maskAs: "zoom"
++            maskAs: "zoom",
++            holdToZoom: source === "kbd"
+           });
+         }
+diff --git a/node_modules/tldraw/dist-esm/lib/tools/ZoomTool/ZoomTool.mjs b/node_modules/tldraw/dist-esm/lib/tools/ZoomTool/ZoomTool.mjs
+--- a/node_modules/tldraw/dist-esm/lib/tools/ZoomTool/ZoomTool.mjs
++++ b/node_modules/tldraw/dist-esm/lib/tools/ZoomTool/ZoomTool.mjs
+@@ -14,11 +14,25 @@
+   static isLockable = false;
+   info = {};
++  onShortcutKeyUp = (event) => {
++    if (event.key.toLowerCase() === "z") this.complete();
++  };
++  onShortcutBlur = () => this.complete();
+   onEnter(info) {
+     this.info = info;
+     const toolId = info.onInteractionEnd?.split(".")[0];
+     this.parent.setCurrentToolIdMask(toolId);
++    if (info.holdToZoom) {
++      const win = this.editor.getContainerWindow();
++      win.addEventListener("keyup", this.onShortcutKeyUp, true);
++      win.addEventListener("blur", this.onShortcutBlur);
++    }
+     this.updateCursor();
+   }
+   onExit() {
++    if (this.info.holdToZoom) {
++      const win = this.editor.getContainerWindow();
++      win.removeEventListener("keyup", this.onShortcutKeyUp, true);
++      win.removeEventListener("blur", this.onShortcutBlur);
++    }
+     this.parent.setCurrentToolIdMask(void 0);
+     this.editor.updateInstanceState({ zoomBrush: null, cursor: { type: "default", rotation: 0 } });
+@@ -27,9 +41,6 @@
+     this.updateCursor();
+   }
+-  onKeyUp(info) {
++  onKeyUp() {
+     this.updateCursor();
+-    if (info.key.toLowerCase() === "z") {
+-      this.complete();
+-    }
+   }
+   onInterrupt() {
