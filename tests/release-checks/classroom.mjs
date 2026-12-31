@@ -72,18 +72,27 @@ async function publish(copy, appDir, dir) {
   return { origin: `http://127.0.0.1:${server.address().port}`, file, close: () => { server.close(); server.closeAllConnections() } }
 }
 
-export async function prepare({ copy, appDir, dir = copy.dir }) {
+export function coursePage(name, file) {
+  return `classroom.html?course=${COURSE}&project=${name}&document=${name}&file=${encodeURIComponent(file)}`
+}
+
+export async function prepareCourse({ copy, appDir }) {
   const addresses = {}
   for (const [what, [name, file, text]] of Object.entries(DOCUMENTS)) {
     await createProject(copy.origin, { name, title: name, files: [[file, text]] })
     const [page] = await fetch(`${copy.origin}/docs/${name}/page-info.json`).then(response => response.json())
-    addresses[what] = { page: `classroom.html?course=${COURSE}&project=${name}&document=${name}&file=${encodeURIComponent(page.file)}`, loads: `/docs/${name}/${page.file}` }
+    addresses[what] = { page: coursePage(name, page.file), loads: `/docs/${name}/${page.file}` }
   }
   const { ClassroomStore } = await import(pathToFileURL(join(appDir, 'server/lib/classroom-store.mjs')).href)
   const store = new ClassroomStore(join(copy.configDir, 'classroom.db'))
   store.upsertCourse({ id: COURSE, title: 'Gardening', preferredName: 'Instructor' })
   store.registerStudent({ courseId: COURSE, preferredName: 'Bea', universityLogin: 'bea', enrollmentToken: TOKEN })
   store.db.close?.()
+  return addresses
+}
+
+export async function prepare({ copy, appDir, dir = copy.dir }) {
+  const addresses = await prepareCourse({ copy, appDir })
   const site = await publish(copy, appDir, dir)
   addresses['a deck on the course site'] = { site: site.origin, page: `classroom.html?course=${COURSE}&location=${encodeURIComponent(site.file)}`, loads: `/course/${site.file}` }
   return { addresses, close: () => site.close() }
@@ -110,6 +119,20 @@ function whereBoth(phrase) {
   return out
 }
 
+export async function studentContext(browser, contextOptions, origin, site) {
+  const context = await browser.newContext(contextOptions)
+  await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
+  await context.addInitScript(findCanvas)
+  // The page carries the address of whichever server it was built for.
+  const ws = origin.replace(/^http/, 'ws'), here = { http: origin, ws }
+  await context.addInitScript(config => { Object.defineProperty(window, '__TLDA_CONFIG__', { configurable: false, get: () => config, set: () => {} }) }, { name: 'local', database: here, store: here, licenseKey: '', ...site ? { pages: 'files', frontend: 'classroom', basePath: '/course/' } : { pages: 'store', basePath: '/' } })
+  return context
+}
+
+export async function signIn(page, origin) {
+  await page.goto(`${origin}/classroom.html?course=${COURSE}&classroomToken=${TOKEN}`); await sleep(3000)
+}
+
 export async function run({ browser, browserOrigin, addresses, screen, report, only = '' }) {
   const { context: contextOptions } = SCREENS[screen]
   const { width, height } = contextOptions.viewport
@@ -119,12 +142,7 @@ export async function run({ browser, browserOrigin, addresses, screen, report, o
   for (const [what, { site, page: address, loads: file }] of Object.entries(addresses)) {
     const origin = site || browserOrigin
     if (only && !STEPS.some(name => `${name}, on ${what}`.includes(only))) continue
-    const context = await browser.newContext(contextOptions)
-    await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
-    await context.addInitScript(findCanvas)
-    // The page carries the address of whichever server it was built for.
-    const ws = origin.replace(/^http/, 'ws'), here = { http: origin, ws }
-    await context.addInitScript(config => { Object.defineProperty(window, '__TLDA_CONFIG__', { configurable: false, get: () => config, set: () => {} }) }, { name: 'local', database: here, store: here, licenseKey: '', ...site ? { pages: 'files', frontend: 'classroom', basePath: '/course/' } : { pages: 'store', basePath: '/' } })
+    const context = await studentContext(browser, contextOptions, origin, site)
     const page = await context.newPage()
     page.setDefaultTimeout(20_000)
     page.on('pageerror', error => pageErrors.push(String(error?.message || error).slice(0, 300)))
@@ -183,7 +201,7 @@ export async function run({ browser, browserOrigin, addresses, screen, report, o
       if (!outcome.ok) await report.evidence(full, { page }, await look().catch(() => null))
       report.step(outcome)
     }
-    await page.goto(`${origin}/classroom.html?course=${COURSE}&classroomToken=${TOKEN}`); await sleep(3000)
+    await signIn(page, origin)
     await page.goto(`${origin}/${address}`); await ready()
 
     await step(STEPS[2], async () => {
