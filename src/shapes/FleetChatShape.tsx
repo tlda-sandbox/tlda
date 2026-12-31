@@ -2555,6 +2555,16 @@ function readerIsAwayFromTail(log: HTMLElement | null) {
   return !!log && !log.hasAttribute('data-chat-tail-pinned')
 }
 
+// A card waiting for its reader folds when they are back at the newest message.
+// One too far above to be drawn there can't fold itself, so as they leave, what
+// was due is no longer open, and it is folded when it is next drawn.
+function forgetDueActivityCards(expandedRows: Set<string>, activityAutoFoldSeconds: number) {
+  for (const key of expandedRows) {
+    if (!key.startsWith('["auto-open"')) continue
+    if (JSON.parse(key)[2] + activityAutoFoldSeconds * 1000 <= historyNow()) expandedRows.delete(key)
+  }
+}
+
 function ActivityFoldControls({ host, deadline, onCollapse, onExpire, onKeepOpen }: {
   host: HTMLElement
   deadline: number
@@ -5820,6 +5830,10 @@ function FleetChatInner({
   // Tracks which chat rows have been expanded (by item key) so the state
   // survives dangerouslySetInnerHTML re-renders.
   const expandedRowsRef = useRef<Set<string>>(new Set())
+  const onAtBottomChange = useCallback((next: boolean) => {
+    if (!next) forgetDueActivityCards(expandedRowsRef.current, activityAutoFoldSeconds)
+    setAtBottom(next)
+  }, [activityAutoFoldSeconds])
   useEffect(() => {
     setFleetEventsLiveTailPinned(shape.id, !userScrolledUpRef.current, chatEventBufferKey)
     return () => clearFleetEventsLiveTailPinned(shape.id, chatEventBufferKey)
@@ -8805,7 +8819,7 @@ function FleetChatInner({
                 historyBoundary={emptyState ? emptyState.historyBoundary : historyBoundary}
                 onTailWindowChange={onTailWindowChange}
                 onStartReached={(window, readerPull) => requestEarlierBufferedChatHistory(chatEventBufferKey, window, readerPull, emptyChatOnly)}
-                onAtBottomChange={setAtBottom}
+                onAtBottomChange={onAtBottomChange}
                 onTailModeChange={(followingTail, detail) => {
                   userScrolledUpRef.current = !followingTail
                   if (followingTail) viewportAnchorRef.current = null
