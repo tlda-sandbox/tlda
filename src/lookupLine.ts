@@ -74,3 +74,27 @@ export function lookupLineEntry(lookup: LookupData, line: number, file?: string 
   const own = String(file || lookup.meta?.texFile || '').replace(/^\.\//, '')
   return lookup.lines[String(line)] ?? (own ? lookup.lines[`${own}:${line}`] : undefined)
 }
+
+/**
+ * The lookup with every file named by its path in the project. SyncTeX leaves
+ * `intro.tex` for `sections/intro.tex`, so a place in a file kept in a folder
+ * matched nothing. A name that two files share stays as it is.
+ */
+export function withProjectPaths(lookup: LookupData, projectFiles: string[]): LookupData {
+  const paths = new Map<string, string | null>()
+  for (const path of projectFiles) paths.set(basenameOf(path), paths.has(basenameOf(path)) ? null : path)
+  const place = (file: string) => (!file || file.includes('/') || projectFiles.includes(file) ? file : paths.get(file) || file)
+  const { meta } = lookup
+  return {
+    meta: {
+      ...meta,
+      texFile: place(normalizeTexPath(meta?.texFile)),
+      inputFiles: meta?.inputFiles?.map(file => place(normalizeTexPath(file))),
+      documentFileGroups: meta?.documentFileGroups?.map(group => group.map(file => place(normalizeTexPath(file)))),
+    },
+    lines: Object.fromEntries(Object.entries(lookup.lines || {}).map(([key, entry]) => {
+      const colon = key.indexOf(':')
+      return [colon > 0 ? place(normalizeTexPath(key.slice(0, colon))) + key.slice(colon) : key, entry]
+    })),
+  }
+}
