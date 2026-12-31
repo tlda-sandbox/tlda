@@ -7,12 +7,16 @@
 #   sudo /Library/tlda-claude-door/door lost-passkey  forget every passkey and end every sign-in
 #   sudo /Library/tlda-claude-door/door address       make the tunnel and point the web address at it
 #   sudo /Library/tlda-claude-door/door status
+#   sudo /Library/tlda-claude-door/door remove        take all of it off this computer
+# Nothing the everyday user can set or write may choose what root runs here.
+export HOME=/var/root PATH=/usr/bin:/bin:/usr/sbin:/sbin
 set -eu
 cd /
-usage() { sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 2; }
-case "${1:-}" in start|cut|add-passkey|connect|lost-passkey|address|status) ;; *) usage ;; esac
+usage() { sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 2; }
+case "${1:-}" in start|cut|add-passkey|connect|lost-passkey|address|status|remove) ;; *) usage ;; esac
 [ "$(id -u)" = 0 ] || { echo "claude-door: this needs the administrator password: sudo /Library/tlda-claude-door/door $1" >&2; exit 1; }
 . /Library/tlda-claude-door/app/claude-door/office/settings.sh
+[ "$1" = remove ] || settings "$ROOT/etc/door.env"
 one() { "$ROOT/app/claude-door/office/confined.sh" door "$ROOT/app/bin/node" --disable-warning=ExperimentalWarning "$ROOT/app/claude-door/run.mjs" "$1"; }
 label() { echo "com.tlda.claude-door.$1"; }
 loaded() { launchctl print "system/$(label "$1")" >/dev/null 2>&1; }
@@ -21,7 +25,7 @@ running() { pgrep -U "$(user_of "$1")" >/dev/null 2>&1; }
 # away is the proof that calls arrive. Asked of a public name server, since this
 # computer's own may remember that the address was not there a minute ago.
 outside() {
-  said=$(curl -sS --max-time 10 --doh-url https://1.1.1.1/dns-query "https://$DOOR_NAME/.well-known/oauth-protected-resource/mcp" 2>&1) || true
+  said=$(curl -q -sS --max-time 10 --doh-url https://1.1.1.1/dns-query "https://$DOOR_NAME/.well-known/oauth-protected-resource/mcp" 2>&1) || true
   case "$said" in
     *"Claude's servers only"*) echo "outside: https://$DOOR_NAME reaches the door" ;;
     *) echo "outside: https://$DOOR_NAME does not reach the door yet. A new address can take Cloudflare from minutes to a day; 'door status' looks again. It answered: $(printf %s "$said" | head -c 200)"; return 1 ;;
@@ -57,5 +61,17 @@ case "$1" in
     outside || true
     one status ;;
   lost-passkey) one forget-passkeys ;;
+  remove)
+    for part in tunnel door; do
+      launchctl bootout "system/$(label $part)" 2>/dev/null || true
+      pkill -KILL -U "$(user_of $part)" 2>/dev/null || true
+      launchctl enable "system/$(label $part)"; rm -f "/Library/LaunchDaemons/$(label $part).plist"
+    done
+    sleep 1
+    if running tunnel || running door; then echo "claude-door: STILL OPEN: it could not be stopped, so nothing was removed. Shut the computer down to close it." >&2; exit 1; fi
+    pfctl -a "$ANCHOR" -F rules 2>/dev/null || true
+    for part in tunnel door; do dscl . -delete "/Users/$(user_of $part)" 2>/dev/null || true; dscl . -delete "/Groups/$(user_of $part)" 2>/dev/null || true; done
+    rm -rf /Library/tlda-claude-door
+    echo "Removed from this computer. Still there, and done elsewhere (docs/claude-door.md, Remove): the tunnel and its address at Cloudflare, two tailscale serve entries, the connector in Claude, and its token on tlda's server." ;;
   address) exec "$ROOT/app/claude-door/office/address.sh" ;;
 esac

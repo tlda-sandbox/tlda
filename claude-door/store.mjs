@@ -25,6 +25,9 @@ export function openDoorStore(file, now = Date.now) {
     db.prepare('DELETE FROM codes WHERE expires_at <= ?').run(at)
   }
 
+  // Whatever was about to be allowed: a connection, or a passkey to be saved.
+  const forgetPending = () => { for (const table of ['expected', 'codes', 'challenges']) db.prepare(`DELETE FROM ${table}`).run() }
+
   // The storage interface oidc-provider documents (example/my_adapter.js).
   class Adapter {
     constructor(model) { this.model = model }
@@ -52,8 +55,8 @@ export function openDoorStore(file, now = Date.now) {
   return {
     Adapter,
     close: () => db.close(),
-    /** Ends every sign-in: no token, code or session issued before now is known. */
-    cancelSignIns() { db.prepare('DELETE FROM expected').run(); return db.prepare('DELETE FROM oauth').run().changes },
+    /** Ends every sign-in: no token, code or session issued before now is known, and no code that saves a passkey. */
+    cancelSignIns() { forgetPending(); return db.prepare('DELETE FROM oauth').run().changes },
     signIns: () => db.prepare("SELECT COUNT(*) AS n FROM oauth WHERE model='Grant' AND (expires_at IS NULL OR expires_at > ?)").get(now()).n,
 
     passkeys: () => db.prepare('SELECT record, created_at FROM passkeys ORDER BY created_at').all().map(row => ({ ...JSON.parse(row.record), createdAt: row.created_at })),
@@ -63,7 +66,7 @@ export function openDoorStore(file, now = Date.now) {
     },
     savePasskey: record => db.prepare('INSERT INTO passkeys VALUES (?,?,?)').run(record.credentialId, JSON.stringify(record), now()),
     usedPasskey: record => db.prepare('UPDATE passkeys SET record=? WHERE credential_id=?').run(JSON.stringify(record), record.credentialId),
-    forgetPasskeys: () => db.prepare('DELETE FROM passkeys').run().changes,
+    forgetPasskeys() { forgetPending(); return db.prepare('DELETE FROM passkeys').run().changes },
 
     // A passkey shows the owner was there, not that they started this
     // connection. So the office says when to expect one, and gets exactly one.

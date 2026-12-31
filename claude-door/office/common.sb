@@ -7,7 +7,7 @@
 (allow signal (target same-sandbox))
 (allow sysctl-read)
 (allow file-read-metadata)
-(allow file-read* (literal "/") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/System") (subpath "/Library/Preferences/Logging")
+(allow file-read* (literal "/") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/System/Library") (subpath "/System/Cryptexes") (subpath "/System/Volumes/Preboot") (subpath "/Library/Preferences/Logging")
   (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/private/etc/localtime") (subpath "/private/var/db/timezone"))
 (allow file-write-data (literal "/dev/null"))
 (allow process-exec (literal "/usr/bin/env"))

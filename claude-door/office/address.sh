@@ -3,8 +3,11 @@
 # address`, as root. Asks for the Cloudflare token, uses it here and forgets it:
 # it is never written down or on a command line. What stays on this computer is
 # the tunnel's own key, which can run this one tunnel and nothing else.
+# Nothing the everyday user can set or write may choose what root runs here.
+export HOME=/var/root PATH=/usr/bin:/bin:/usr/sbin:/sbin
 set -eu
 . "$(dirname "$0")/settings.sh"
+settings "$ROOT/etc/door.env"
 API=${CLOUDFLARE_API:-https://api.cloudflare.com/client/v4}
 answer=$(mktemp)
 trap 'rm -f "$answer"; [ ! -t 0 ] || stty echo' EXIT
@@ -19,7 +22,7 @@ case "$token" in '' | *[!A-Za-z0-9_-]*) echo "claude-door: that is not a Cloudfl
 get() { plutil -extract "$1" raw -o - "$answer" 2>/dev/null; }
 api() { # <method> <path> [json]
   printf 'header = "Authorization: Bearer %s"\n' "$token" |
-    curl -sS --max-time 20 -K - -X "$1" -H 'Content-Type: application/json' ${3:+--data "$3"} "$API$2" > "$answer" || exit 1
+    curl -q -sS --max-time 20 -K - -X "$1" -H 'Content-Type: application/json' ${3:+--data "$3"} "$API$2" > "$answer" || exit 1
   [ "$(get success)" = true ] || { echo "claude-door: Cloudflare refused $1 ${2%%\?*}: $(get errors.0.message || head -c 300 "$answer")" >&2; exit 1; }
 }
 # The zone is the address or a name above it.

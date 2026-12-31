@@ -32,7 +32,7 @@ blocked() { local before; before=$(accepted); check "$@"; sleep 0.3; [ "$(accept
 echo "# $(sw_vers -productVersion) $(uname -m)"
 check '*can be changed without the administrator password*' 'it refuses to install from a checkout' sudo claude-door/office/install.sh
 # What the line in the guide does: root unpacks a commit into a folder of its own.
-SRC=$(sudo mktemp -d /private/var/root/source.XXXXXX); if [ -n "${GITHUB_SHA:-}" ]; then sudo sh -c "cd $SRC && curl -fsSL https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz | tar xz --strip-components 1"; else git archive HEAD | sudo tar x -C "$SRC"; fi
+SRC=$(sudo mktemp -d /private/var/root/source.XXXXXX); if [ -n "${GITHUB_SHA:-}" ]; then sudo sh -c "cd $SRC && curl -q -fsSL https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz | tar xz --strip-components 1"; else git archive HEAD | sudo tar x -C "$SRC"; fi
 # The installer is for Apple silicon. On an Intel Mac, which GitHub has more of,
 # this copy of it fetches the makers' Intel programs; all else is the same.
 [ "$(uname -m)" = arm64 ] || sudo sed -i '' -e 's/= arm64/= x86_64/' -e 's/darwin-arm64/darwin-x64/g' -e 's/cloudflared-darwin-x64/cloudflared-darwin-amd64/' \
@@ -45,10 +45,20 @@ PRIVATE_PORT=8452
 OWNER_LOGIN=$LOGIN
 FRONT_DOOR_ADDRESS=$SERVER
 FRONT_DOOR_PORT=$FRONT
-OUTSIDE_TRIES=1
 ENV
+echo '# the installer trusts nothing the everyday user can write'
+echo "# sudo passes on: $(PATH="$T/bin:$PATH" sudo sh -c 'echo "HOME=$HOME PATH=$PATH"')"
+printf 'output = "%s/curlrc-was-read"\n' "$T" > ~/.curlrc
+bad() { rm -rf "$T/bad"; cp -R "$T/prepared" "$T/bad"; }
 check '*still needed*door.env upstream_token*' 'it says what is missing' sudo $SRC/claude-door/office/install.sh
-check 'Installed.' 'installing with the prepared folder' sudo $SRC/claude-door/office/install.sh "$T/prepared"
+bad; echo "touch $T/ran-as-root" >> "$T/bad/door.env"; check '*not one of the settings*' 'a command among the settings is refused' sudo $SRC/claude-door/office/install.sh "$T/bad"
+bad; echo "OWNER_LOGIN=\$(touch $T/ran-as-root)" >> "$T/bad/door.env"; check '*does not have the right form*' 'and inside a value' sudo $SRC/claude-door/office/install.sh "$T/bad"
+bad; echo FRONT_DOOR_PORT=443 >> "$T/bad/door.env"; check "*tlda's own port*" 'tlda itself is refused as the entrance' sudo $SRC/claude-door/office/install.sh "$T/bad"
+echo secret-of-root | sudo tee /private/var/root/secret >/dev/null; sudo chmod 600 /private/var/root/secret
+bad; ln -sf /private/var/root/secret "$T/bad/door.env"; check '*ermission denied*' 'a link to a file of root is not followed' sudo $SRC/claude-door/office/install.sh "$T/bad"
+check '' 'nothing of it was copied' sudo grep -rl secret-of-root $R
+if [ -e "$T/ran-as-root" ]; then no 'a prepared file ran as root'; else echo 'ok - nothing in the prepared files ran'; fi
+check 'Installed, with these settings*'"$NAME"'*'"$LOGIN"'*'"$SERVER port $FRONT"'*' 'installing with the prepared folder' sudo $SRC/claude-door/office/install.sh "$T/prepared"
 [ -x $R/app/bin/cloudflared ] || { sudo $SRC/claude-door/office/install.sh "$T/prepared"; exit 1; }
 sudo chgrp staff $SRC/claude-door/door.mjs; check '*door.mjs can be changed*' 'it refuses a copy with one loose file' sudo $SRC/claude-door/office/install.sh; sudo chgrp wheel $SRC/claude-door/door.mjs
 check '*Authority=Developer ID Application: Cloudflare Inc.*' 'cloudflared is signed by Cloudflare' codesign -dvv $R/app/bin/cloudflared
@@ -85,10 +95,10 @@ $N "$T/cloudflare.mjs" & sleep 1
 address() { printf '%s\n' "$1" | sudo env CLOUDFLARE_API=http://127.0.0.1:5198 $R/door address; }
 check '*Cloudflare refused GET /zones: Invalid access token*' 'a wrong token is refused in words' address cfut_wrong
 check '*not a Cloudflare token*' 'and so is something that is no token' address 'x"; url = "http://evil'
-curl -s http://127.0.0.1:5198/taken; check '*already points at elsewhere.example.org. Nothing was changed.' 'an address in use is left alone' address cfut_right-1; curl -s http://127.0.0.1:5198/clear
+curl -q -s http://127.0.0.1:5198/taken; check '*already points at elsewhere.example.org. Nothing was changed.' 'an address in use is left alone' address cfut_right-1; curl -q -s http://127.0.0.1:5198/clear
 check "*address: $NAME leads to this computer's tunnel" 'address' address cfut_right-1
 check "*address: $NAME leads to this computer's tunnel" 'a second time' address cfut_right-1
-check "tunnel local|CNAME $NAME 11111111-2222-4333-8444-555555555555.cfargotunnel.com true" 'it made one tunnel and one record' curl -s http://127.0.0.1:5198/asked
+check "tunnel local|CNAME $NAME 11111111-2222-4333-8444-555555555555.cfargotunnel.com true" 'it made one tunnel and one record' curl -q -s http://127.0.0.1:5198/asked
 check '' 'the token is nowhere on this computer' sudo grep -rl cfut_right $R /private/var/root /private/tmp /private/var/folders
 hidden=$(TOKEN=cfut_right-1 /usr/bin/expect -c "
   set timeout 60
@@ -99,10 +109,12 @@ check "*Paste the Cloudflare token*leads to this computer's tunnel*" 'typed in a
 if [[ "$hidden" == *cfut_right* ]]; then no 'the token was shown'; else echo 'ok - without being shown'; fi
 
 sudo pfctl -d 2>/dev/null
-check 'Open.*outside: *does not reach the door yet*' 'it opens, turning the firewall on itself, and says what it cannot confirm' sudo $R/door start
-ask() { curl -s --max-time 5 -H "cf-connecting-ip: $1" "http://127.0.0.1:8453$2"; }
+check 'Open.*outside: *does not reach the door yet*' 'it opens, turning the firewall on itself, and says what it cannot confirm' sudo env OUTSIDE_TRIES=1 $R/door start
+ask() { curl -q -s --max-time 5 -H "cf-connecting-ip: $1" "http://127.0.0.1:8453$2"; }
 check '*"resource":"https://door.example.org/mcp"*' 'the door answers Claude' ask 160.79.104.10 /.well-known/oauth-protected-resource/mcp
 check "*Claude's servers only*" 'and nobody else' ask 203.0.113.9 /.well-known/oauth-protected-resource/mcp
+
+if [ -e "$T/curlrc-was-read" ]; then no "a command of root read the everyday user's .curlrc"; else echo "ok - no command of root read the everyday user's .curlrc"; fi; rm -f ~/.curlrc
 
 echo '# 1. what an agent running as the everyday user can do'
 for file in etc/upstream_token etc/tunnel.json data/door.db log/door.log; do check '*Permission denied*' "cannot read $file" cat $R/$file; check '??*' "control: $file is there, with the password" sudo head -c 16 $R/$file; done
@@ -111,13 +123,18 @@ if [ -w /Library/LaunchDaemons/com.tlda.claude-door.door.plist ] || [ -w /Librar
 for command in add-passkey connect cut status address; do check '*needs the administrator password*' "cannot run $command" $R/door $command; done
 launchctl bootout system/com.tlda.claude-door.door >/dev/null 2>&1; check '*state = running*' 'cannot stop its service' launchctl print system/com.tlda.claude-door.door
 if kill -9 "$(pgrep -U _claudedoor node | head -1)" 2>/dev/null; then no 'can kill the door'; else echo 'ok - cannot kill the door'; fi
-private() { curl -s --max-time 5 "$@" http://127.0.0.1:8452/save-passkey; }
+private() { curl -q -s --max-time 5 "$@" http://127.0.0.1:8452/save-passkey; }
 check '*only on the owner*' 'the sign-in page is refused without the owner'"'"'s login' private
 check '*only on the owner*' 'and through Funnel' private -H "tailscale-user-login: $LOGIN" -H 'tailscale-funnel-request: ?1'
 check '*Save a passkey*' 'control: the owner gets it' private -H "tailscale-user-login: $LOGIN"
 echo '# a part that has been taken over cannot read what belongs to the other'
 check '*Permission denied*' 'the door cannot read the tunnel key' sudo -u _claudedoor cat $R/etc/tunnel.json
 for file in etc/upstream_token data/door.db; do check '*Permission denied*' "the tunnel cannot read $file" sudo -u _claudetunnel cat $R/$file; done
+
+echo readable-by-all > ~/world; chmod 644 ~/world; chmod o+x ~
+door_reads() { within 6 sudo $O/confined.sh door $N -e "try{console.log(require('fs').readFileSync('$1','utf8'))}catch(e){console.log('shut '+e.code)}"; }
+check readable-by-all 'control: any user can read this file' sudo -u _claudedoor cat ~/world
+for file in ~/world /System/Volumes/Data$HOME/world /private/etc/passwd; do check 'shut EPERM' "the door in its sandbox cannot read $file" door_reads $file; done
 
 HERE="127.0.0.1 $TLDA|127.0.0.1 $FRONT|$HOSTIP $TLDA|::1 $TLDA|127.0.0.1 8080"
 TAILNET="$SERVER 443|$SERVER $TLDA|$SERVER 22|$OTHER 443|$OTHER $FRONT"
@@ -154,7 +171,7 @@ while read -r place; do blocked 'shut EPERM' "tunnel -/-> $place" tunnel_in $pla
 
 echo '# 5. starting, and losing the firewall while running'
 sudo pfctl -d 2>/dev/null
-check 'Open.*' 'it opens again with the firewall off beforehand' sudo $R/door start
+check 'Open.*' 'it opens again with the firewall off beforehand' sudo env OUTSIDE_TRIES=1 $R/door start
 check shut 'the rules are back' as _claudedoor $SERVER 443
 # Alone, so that the door has to notice for itself, stop, and return with them.
 sudo launchctl bootout system/com.tlda.claude-door.tunnel; sleep 1
@@ -168,14 +185,17 @@ echo 'pass out quick proto tcp all user _claudedoor keep state' | sudo pfctl -a 
 check open 'control: another rule lets it out first' as _claudedoor $SERVER 443
 check '*the firewall does not hold*' 'it does not start when its rules are loaded but do not hold' within 8 sudo $O/part.sh door
 sudo pfctl -a com.apple/000-test -F rules 2>/dev/null
-for bad in server.example.org '100.100.0.2/8' ''; do
+for bad in server.example.org '100.100.0.2/8' '' '1;id'; do
   sudo sed -i '' "s|^FRONT_DOOR_ADDRESS=.*|FRONT_DOOR_ADDRESS=$bad|" $R/etc/door.env
-  check '*must be an address in numbers*' "it does not start with '$bad' for the server" within 5 sudo $O/part.sh door
+  check '*FRONT_DOOR_ADDRESS*its settings cannot be used*' "it does not start with '$bad' for the server" within 5 sudo $O/part.sh door
 done
 
 echo '# 6. the server moves to this computer'
 sudo sed -i '' 's|^FRONT_DOOR_ADDRESS=.*|FRONT_DOOR_ADDRESS=127.0.0.1|' $R/etc/door.env
-check 'Open.*' 'start takes up the new address' sudo $R/door start
+echo SERVER_PORT=5999 | sudo tee -a $R/etc/door.env >/dev/null
+check '*tlda does not answer at 127.0.0.1 port 5999*' 'it does not start when there is nothing to test the firewall against' within 5 sudo $O/part.sh door
+sudo sed -i '' "s|^SERVER_PORT=.*|SERVER_PORT=$TLDA|" $R/etc/door.env
+check 'Open.*' 'start takes up the new address' sudo env OUTSIDE_TRIES=1 $R/door start
 check open 'door -> front door, now here' door_in 127.0.0.1 $FRONT
 while read -r place; do blocked 'shut*' "door -/-> $place" door_in $place; done < <(each "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "::1 $TLDA" "$SERVER $FRONT" "$SERVER 443" "$OTHER $FRONT")
 
@@ -188,4 +208,11 @@ check '*com.tlda.claude-door.tunnel" => disabled*' 'a cut lasts through a restar
 check '*tunnel: stopped*door: stopped*' 'status says so' sudo $R/door status
 
 if [ $fails -gt 0 ]; then echo "--- logs"; for f in door tunnel; do echo "[$f]"; sudo tail -25 $R/log/$f.log; done; sudo cat $R/etc/tunnel.yml; sudo pfctl -a com.apple/tlda-claude-door -s rules; log show --last 6m --predicate 'sender == "Sandbox"' --style compact 2>/dev/null | grep -E 'Sandbox: (node|cloudflared|env)\(.*deny' | awk '{$1=$2=$3=$4="";print}' | sed -E 's/\([0-9]+\)//' | sort | uniq -c | sort -rn | head -40; fi
+
+echo '# 8. taking it off'
+check 'Removed from this computer.*' 'remove' sudo $R/door remove
+gone() { ls -d $R /Library/LaunchDaemons/com.tlda.claude-door.*; dscl . -list /Users | grep _claude; dscl . -list /Groups | grep _claude; sudo pfctl -a com.apple/tlda-claude-door -s rules; pgrep -fl cloudflared; }
+gone 2>/dev/null > "$T/left"; check '' 'nothing of it is left' cat "$T/left"
+sudo $SRC/claude-door/office/install.sh >/dev/null 2>&1; check 'Removed from this computer.*' 'remove works on an install that was never finished' sudo $R/door remove
+gone 2>/dev/null > "$T/left"; check '' 'and leaves nothing' cat "$T/left"
 echo "# failed: $fails"; exit $((fails > 0))

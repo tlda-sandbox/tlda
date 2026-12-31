@@ -2,6 +2,8 @@
 # Installs or updates the door on a Mac. Starts nothing.
 #   sudo claude-door/office/install.sh [folder]
 # The folder holds what is prepared beforehand: door.env and upstream_token.
+# Nothing the everyday user can set or write may choose what root runs here.
+export HOME=/var/root PATH=/usr/bin:/bin:/usr/sbin:/sbin
 set -eu
 [ "$(uname)" = Darwin ] && [ "$(id -u)" = 0 ] || { echo "install: run this on a Mac, with sudo" >&2; exit 1; }
 [ "$(uname -m)" = arm64 ] || { echo "install: only Apple silicon is supported" >&2; exit 1; }
@@ -22,21 +24,6 @@ umask 022
 NODE=24.24.0 NODE_SHA=a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14
 CLOUDFLARED=2026.12.2 CLOUDFLARED_SHA=9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3
 
-# One hidden user per part. None can log in, and none belongs to an admin group.
-taken() { { dscl . -list /Users UniqueID; dscl . -list /Groups PrimaryGroupID; } | awk '{print $2}' | grep -qx "$1"; }
-for part in door tunnel; do
-  user=$(user_of $part)
-  if ! dscl . -read "/Users/$user" >/dev/null 2>&1; then
-    id=400; while taken $id; do id=$((id + 1)); done
-    dscl . -create "/Groups/$user" PrimaryGroupID $id
-    dscl . -create "/Users/$user" UniqueID $id
-    dscl . -create "/Users/$user" PrimaryGroupID $id
-    dscl . -create "/Users/$user" UserShell /usr/bin/false
-    dscl . -create "/Users/$user" NFSHomeDirectory /var/empty
-    dscl . -create "/Users/$user" IsHidden 1
-  fi
-done
-
 # The programs come from their makers and are checked against the sums above.
 # Nothing is taken from Homebrew or the checkout's node_modules, which the
 # everyday user can change.
@@ -45,7 +32,7 @@ trap 'rm -rf "${build:?}"' EXIT
 new=$build/app
 mkdir -p "$new/bin" "$new/claude-door/office" "$new/server/lib" "$build/get"
 fetch() {
-  curl -fsSL "$1" -o "$build/file"
+  curl -q -fsSL "$1" -o "$build/file"
   echo "$2  $build/file" | shasum -a 256 -c - >/dev/null || { echo "install: $1 did not match its checksum" >&2; exit 1; }
   tar -xzf "$build/file" -C "$build/get"
 }
@@ -64,12 +51,36 @@ mv "$new" "$ROOT/app"
 # that folder, and would then choose what runs with the administrator password.
 ln -sfn app/claude-door/office/door.sh "$ROOT/door"
 
+# From here on `door remove` undoes whatever has been done.
+# One hidden user per part. None can log in, and none belongs to an admin group.
+taken() { { dscl . -list /Users UniqueID; dscl . -list /Groups PrimaryGroupID; } | awk '{print $2}' | grep -qx "$1"; }
+for part in door tunnel; do
+  user=$(user_of $part)
+  if ! dscl . -read "/Users/$user" >/dev/null 2>&1; then
+    id=400; while taken $id; do id=$((id + 1)); done
+    dscl . -create "/Groups/$user" PrimaryGroupID $id
+    dscl . -create "/Users/$user" UniqueID $id
+    dscl . -create "/Users/$user" PrimaryGroupID $id
+    dscl . -create "/Users/$user" UserShell /usr/bin/false
+    dscl . -create "/Users/$user" NFSHomeDirectory /var/empty
+    dscl . -create "/Users/$user" IsHidden 1
+  fi
+done
+
 mkdir -p "$ROOT/etc" "$ROOT/data" "$ROOT/log"
 chown root:wheel "$ROOT" "$ROOT/etc" "$ROOT/log"; chmod 755 "$ROOT" "$ROOT/etc"; chmod 700 "$ROOT/log"
 chown _claudedoor:_claudedoor "$ROOT/data"; chmod 700 "$ROOT/data"
-for file in door.env upstream_token; do
-  [ -z "${1:-}" ] || [ ! -s "$1/$file" ] || cp "$1/$file" "$ROOT/etc/$file"
-done
+# The folder belongs to the everyday user, so its files are read as that user:
+# a link in it then leads to nothing that user could not read already. Neither
+# file is put in place before its contents have been checked.
+if [ -n "${1:-}" ]; then
+  owner=$(stat -f %u "$1")
+  [ "$owner" != 0 ] || { echo "install: $1 has to belong to the everyday user" >&2; exit 1; }
+  for file in door.env upstream_token; do (umask 077; sudo -n -u "#$owner" cat "$1/$file" > "$build/$file") || exit 1; done
+  (settings "$build/door.env") || exit 1
+  LC_ALL=C grep -Eqx '[a-f0-9]{64}' "$build/upstream_token" && [ "$(wc -c < "$build/upstream_token")" -le 65 ] || { echo "install: $1/upstream_token is not the connector's token" >&2; exit 1; }
+  cp "$build/door.env" "$build/upstream_token" "$ROOT/etc/"
+fi
 own() { [ ! -e "$ROOT/etc/$1" ] || { chown "$2" "$ROOT/etc/$1"; chmod "$3" "$ROOT/etc/$1"; }; }
 own door.env root:wheel 644; own upstream_token root:_claudedoor 640
 
@@ -91,4 +102,8 @@ PLIST
 done
 missing=; for file in door.env upstream_token; do [ -s "$ROOT/etc/$file" ] || missing="$missing $file"; done
 [ -z "$missing" ] || { echo "Installed, but still needed in $ROOT/etc:$missing. Then run this again." >&2; exit 1; }
-echo "Installed."
+settings "$ROOT/etc/door.env"
+echo "Installed, with these settings. Stop here if one of them is not yours:"
+echo "  web address:      $DOOR_NAME"
+echo "  sign-in page:     $PRIVATE_URL, for $OWNER_LOGIN only"
+echo "  tlda's entrance:  $FRONT_DOOR_ADDRESS port $FRONT_DOOR_PORT"

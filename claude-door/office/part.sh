@@ -2,12 +2,15 @@
 # launchd runs this as root for each part: door or tunnel. It puts the firewall
 # rules in force and checks them, only then starts the part as its own user
 # inside its sandbox, and stops it if the rules ever go away.
+# Nothing the everyday user can set or write may choose what root runs here.
+export HOME=/var/root PATH=/usr/bin:/bin:/usr/sbin:/sbin
 set -eu
 cd /
 . "$(dirname "$0")/settings.sh"
 part=$1; user=$(user_of "$part")
 fail() { echo "$part: not started: $1" >&2; sleep 10; exit 1; }
-address_ok || fail "FRONT_DOOR_ADDRESS in $ROOT/etc/door.env must be an address in numbers; it is '${FRONT_DOOR_ADDRESS:-}'"
+(settings "$ROOT/etc/door.env") || fail 'its settings cannot be used'
+settings "$ROOT/etc/door.env"
 in_force() { pfctl -a "$ANCHOR" -s rules 2>/dev/null; }
 firewall_on() {
   pfctl -s info 2>/dev/null | grep -q '^Status: Enabled' &&
@@ -25,7 +28,9 @@ pfctl -s info 2>/dev/null | grep -q '^Status: Enabled' || pfctl -E 2>/dev/null |
 firewall_on || fail 'the firewall rules are not in force'
 # Loaded is not the same as holding, on a network interface that another program
 # made. So the part's user tries tlda's own port, which has to be out of reach.
-! sudo -n -u "$user" nc -z -G 2 -w 2 "$FRONT_DOOR_ADDRESS" 443 2>/dev/null || fail "the firewall does not hold: $user can reach $FRONT_DOOR_ADDRESS port 443"
+# root tries it first: if nobody can connect, the test shows nothing.
+nc -z -G 3 -w 3 "$FRONT_DOOR_ADDRESS" "$SERVER_PORT" 2>/dev/null || fail "tlda does not answer at $FRONT_DOOR_ADDRESS port $SERVER_PORT, so the firewall cannot be tested. It tries again by itself"
+! sudo -n -u "$user" nc -z -G 3 -w 3 "$FRONT_DOOR_ADDRESS" "$SERVER_PORT" 2>/dev/null || fail "the firewall does not hold: $user can reach $FRONT_DOOR_ADDRESS port $SERVER_PORT"
 
 case "$part" in
   door) set -- "$ROOT/app/bin/node" --disable-warning=ExperimentalWarning "$ROOT/app/claude-door/run.mjs" serve ;;
