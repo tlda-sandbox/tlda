@@ -505,6 +505,7 @@ if owns_listener testing && [ -n "${IMAC_FRONT_DOOR_PORT:-}" ]; then
       else
         DOOR_ENV=""
         DOOR_ERROR=""
+        DOOR_GEMINI_WARN=""
         if [ -e "$DOOR_TOKEN" ] || [ -L "$DOOR_TOKEN" ]; then
           if [ ! -f "$DOOR_TOKEN" ] || [ -L "$DOOR_TOKEN" ]; then
             DOOR_ERROR="no $DOOR_TOKEN"
@@ -516,22 +517,23 @@ if owns_listener testing && [ -n "${IMAC_FRONT_DOOR_PORT:-}" ]; then
         fi
         if [ -z "$DOOR_ERROR" ] && { [ -e "$DOOR_GEMINI_TOKEN" ] || [ -L "$DOOR_GEMINI_TOKEN" ]; }; then
           if [ ! -f "$DOOR_GEMINI_TOKEN" ] || [ -L "$DOOR_GEMINI_TOKEN" ]; then
-            DOOR_ERROR="no $DOOR_GEMINI_TOKEN"
+            DOOR_GEMINI_WARN="$DOOR_GEMINI_TOKEN is not a regular file"
           elif ! LC_ALL=C grep -Eqx '[a-f0-9]{64}' "$DOOR_GEMINI_TOKEN"; then
-            DOOR_ERROR="$DOOR_GEMINI_TOKEN is not 64 lowercase hex digits"
+            DOOR_GEMINI_WARN="$DOOR_GEMINI_TOKEN is not 64 lowercase hex digits"
           elif [ -f "$DOOR_TOKEN" ] && cmp -s "$DOOR_TOKEN" "$DOOR_GEMINI_TOKEN"; then
-            DOOR_ERROR="$DOOR_TOKEN and $DOOR_GEMINI_TOKEN must differ"
+            DOOR_GEMINI_WARN="$DOOR_TOKEN and $DOOR_GEMINI_TOKEN must differ"
           else
             DOOR_ENV="$DOOR_ENV FRONT_DOOR_GEMINI_TOKEN_FILE='$DOOR_GEMINI_TOKEN'"
           fi
+          [ -z "$DOOR_GEMINI_WARN" ] || echo "role-start: front door leaving out Gemini ($DOOR_GEMINI_WARN)" >&2
         fi
         if [ -n "$DOOR_ERROR" ]; then
           DOOR_STATE="front door off ($DOOR_ERROR)"
         elif [ -z "$DOOR_ENV" ]; then
-          DOOR_STATE="front door off (no $DOOR_TOKEN)"
+          DOOR_STATE="front door off (${DOOR_GEMINI_WARN:-no $DOOR_TOKEN})"
         else
           launch front-door "hosted-front-door.mjs" "exec env -i PATH=\"\$PATH\" FRONT_DOOR_PORT='$IMAC_FRONT_DOOR_PORT'$DOOR_ENV FRONT_DOOR_UPSTREAM=http://127.0.0.1:5176 node '$CHECKOUT/scripts/hosted-front-door.mjs'" "$IMAC_FRONT_DOOR_PORT"
-          DOOR_STATE="front door running on 127.0.0.1:$IMAC_FRONT_DOOR_PORT"
+          DOOR_STATE="front door running on 127.0.0.1:$IMAC_FRONT_DOOR_PORT${DOOR_GEMINI_WARN:+ (Claude only; Gemini left out)}"
         fi
       fi ;;
   esac

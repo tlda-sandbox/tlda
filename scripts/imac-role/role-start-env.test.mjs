@@ -462,17 +462,39 @@ test('the front door loop starts only with its port and credential, and inherits
     FRONT_DOOR_UPSTREAM: 'http://127.0.0.1:5176',
   })
 
-  // Bad or duplicate Gemini token stops the front door from starting.
-  for (const [secret, reason] of [['short', /not 64 lowercase hex/], ['e'.repeat(64), /must differ/]]) {
+  // Bad, symlinked, or duplicate Gemini token warns and leaves out Gemini while keeping Claude running.
+  for (const [kind, secret, reason] of [['file', 'short', /not 64 lowercase hex/], ['file', 'e'.repeat(64), /must differ/], ['symlink', null, /not a regular file/]]) {
     const bad = scratchRole(t, 'IMAC_QUARTO_R=$R\nIMAC_FRONT_DOOR_PORT=5199\n')
+    const badProbe = join(bad.home, 'door.log')
+    const badNode = join(bad.role, 'venv/bin/node')
+    fs.writeFileSync(badNode, fs.readFileSync(badNode, 'utf8').replace('\n', `\ncase "$*" in *hosted-front-door.mjs*) env >> '${badProbe}'; exec sleep 30 ;; esac\n`), { mode: 0o755 })
     fs.mkdirSync(join(bad.role, 'config/secrets'), { recursive: true, mode: 0o700 })
     fs.writeFileSync(join(bad.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), 'e'.repeat(64), { mode: 0o600 })
-    fs.writeFileSync(join(bad.role, 'config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN'), secret, { mode: 0o600 })
-    const refused = run(bad)
-    assert.equal(refused.status, 0, refused.stderr)
-    assert.match(refused.stderr, reason)
-    assert.equal(fs.existsSync(join(bad.role, 'run/front-door.pid')), false)
+    if (kind === 'symlink') fs.symlinkSync(join(bad.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), join(bad.role, 'config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN'))
+    else fs.writeFileSync(join(bad.role, 'config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN'), secret, { mode: 0o600 })
+    const started = run(bad)
+    assert.equal(started.status, 0, started.stderr)
+    assert.match(started.stderr, /leaving out Gemini/)
+    assert.match(started.stderr, reason)
+    const badDeadline = Date.now() + 10000
+    while (!(fs.existsSync(badProbe) && fs.readFileSync(badProbe, 'utf8')) && Date.now() < badDeadline) await new Promise(done => setTimeout(done, 50))
+    const badEnv = Object.fromEntries(fs.readFileSync(badProbe, 'utf8').trim().split('\n').map(line => line.split(/=(.*)/s).slice(0, 2)).filter(([key]) => !['PATH', 'PWD', 'OLDPWD', 'SHLVL', '_', '__CF_USER_TEXT_ENCODING'].includes(key)))
+    assert.deepEqual(badEnv, {
+      FRONT_DOOR_PORT: '5199',
+      FRONT_DOOR_TOKEN_FILE: join(bad.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'),
+      FRONT_DOOR_UPSTREAM: 'http://127.0.0.1:5176',
+    })
   }
+
+  // A bad Claude token still keeps the front door off, even if Gemini's token is valid.
+  const badClaude = scratchRole(t, 'IMAC_QUARTO_R=$R\nIMAC_FRONT_DOOR_PORT=5199\n')
+  fs.mkdirSync(join(badClaude.role, 'config/secrets'), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(join(badClaude.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), 'short', { mode: 0o600 })
+  fs.writeFileSync(join(badClaude.role, 'config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN'), 'f'.repeat(64), { mode: 0o600 })
+  const claudeRefused = run(badClaude)
+  assert.equal(claudeRefused.status, 0, claudeRefused.stderr)
+  assert.match(claudeRefused.stderr, /front door off.*not 64 lowercase hex/)
+  assert.equal(fs.existsSync(join(badClaude.role, 'run/front-door.pid')), false)
 })
 
 test('without its config the tunnel is reported off and the role still boots', async t => {
