@@ -293,7 +293,9 @@ export function applyFilterEvents(
       if (updateOnly && !present) continue
       if (!present) added++
       if (event._isText || event._toolName === '_reasoning') {
-        const received = current ? current._liveActivityReceivedAt : liveActivityReceivedAt
+        // With a clock, a row arrives when the clock gets to it.
+        const received = hasHistoryClock ? eventTimestamp(event)
+          : current ? current._liveActivityReceivedAt : liveActivityReceivedAt
         if (received != null) event._liveActivityReceivedAt = received
       }
       store.upsert(event)
@@ -721,6 +723,15 @@ export function replaceFleetEvents(events: readonly Record<string, unknown>[]): 
   for (const buffer of eventBuffers.values()) {
     if (!buffer.serverFed) reconcileEventBuffer(buffer)
   }
+}
+
+/** Every row a history copy holds, whatever its clock says, oldest first. */
+export function getRecordedFleetEvents(): readonly FleetEvent[] {
+  const rows = new Map<string, FleetEvent>()
+  for (const buffer of eventBuffers.values()) {
+    if (buffer.serverFed) for (const event of buffer.store.all()) rows.set(event.id, event)
+  }
+  return [...rows.values()].sort(compareFleetEvents)
 }
 
 export function getFleetEvents(): readonly FleetEvent[] {

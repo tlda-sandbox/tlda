@@ -28,7 +28,7 @@ import { isFullyMarked } from '../../shared/terminal-system-markers.mjs'
 import { terminalGlyphHtml } from './terminal-glyph.mjs'
 import { DEFAULT_MINT_MODE, MODE_GLYPHS, MODE_LABELS, isEnforcedHarness } from '../../shared/agent-mode.mjs'
 import { timeShort as timeShortAt } from '../../shared/time-short.mjs'
-import { historyNow } from '../historyClock.ts'
+import { hasHistoryClock, historyNow } from '../historyClock.ts'
 import { isChatEventVisible } from './fleet-chat-visibility.mjs'
 
 export const timeShort = ts => timeShortAt(ts, new Date(historyNow()))
@@ -1037,7 +1037,8 @@ export function renderChatLine(m, ctx) {
   // Queued: message from human to a currently-thinking agent, sent after thinking started
   const thinkingAgents = ctx.thinkingAgents
   const msgTs = m.timestamp ? new Date(m.timestamp).getTime() : 0
-  const isQueued = isFromUser && recipients.some(id => {
+  // A history copy cannot say when a message was picked up, so none reads as waiting.
+  const isQueued = !hasHistoryClock && isFromUser && recipients.some(id => {
     const since = thinkingAgents?.get?.(id)
     return since && msgTs >= since
   })

@@ -48,6 +48,7 @@ import {
   getAwakeFleetAgentCount,
   getFleetAgents,
   getFleetEvents,
+  getRecordedFleetEvents,
   getFilteredFleetEvents,
   getResolvedFleetAgentIdsForLabel,
   getResolvedFleetAgentIds,
@@ -71,7 +72,7 @@ import { log } from './logger'
 import { fetchBookCollections, type BookCollection } from './pageSource'
 import { noteSnapshot, forgetSnapshot } from './fleet/chat-freeze-probe.mjs'
 import { getLastEventId } from './fleet/fleet-data.mjs'
-import { hasHistoryClock, subscribeHistoryClock, throughHistoryClock } from './historyClock'
+import { hasHistoryClock, historyNow, recordedWork, subscribeHistoryClock, throughHistoryClock } from './historyClock'
 import { loadPrefs } from './preferences'
 import { createChatAgentsSnapshotStore } from './fleet/chat-agent-signature'
 import { fleetIdentityStateFromEvent } from './fleet/identity-event'
@@ -775,6 +776,16 @@ export function useFleetThinking(dnfFilter?: string[][] | [string,string][][] | 
       function inFilter(agentId: string): boolean {
         if (!filter) return true
         return matchesFilter(filter, { agent: agentId, from: agentId })
+      }
+
+      if (hasHistoryClock) {
+        const read = () => {
+          const next = new Map([...recordedWork(getRecordedFleetEvents(), historyNow())].filter(([id]) => inFilter(id)))
+          setThinking(prev => prev.size === next.size && [...next].every(([id, since]) => prev.get(id) === since) ? prev : next)
+        }
+        read()
+        unsubStatus = subscribeHistoryClock(read)
+        return
       }
 
       setThinking(new Map(getAgents()

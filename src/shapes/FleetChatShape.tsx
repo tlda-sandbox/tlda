@@ -99,7 +99,7 @@ import { previewPaperPlace } from '../paperPlacePreview'
 // of this file tears down every subscription, and a remount whose tail goes
 // BACKWARDS is exactly what that would look like.
 import { noteFollowTransition, notePanelPaint, notePanelTail } from '../fleet/chat-freeze-probe.mjs'
-import { hasHistoryClock } from '../historyClock'
+import { hasHistoryClock, historyNow } from '../historyClock'
 import { chatHistoryBoundary, chatHistoryContinuationVersion, chatHistoryStatus, subscribeChat, subscribeChatHistoryContinuation } from '../fleet/chat-subscription.mjs'
 // @ts-ignore — vanilla JS module
 import { installChatImageRetry } from '../fleet/chat-image-retry.mjs'
@@ -1634,7 +1634,7 @@ export class FleetChatShapeUtil extends BaseBoxShapeUtil<any> {
 }
 
 function formatElapsedTime(startMs: number): string {
-  const secs = Math.floor((Date.now() - startMs) / 1000)
+  const secs = Math.max(0, Math.floor((historyNow() - startMs) / 1000))
   return secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`
 }
 
@@ -2575,10 +2575,11 @@ function ActivityFoldControls({ host, deadline, onCollapse, onExpire, onKeepOpen
       onExpire()
     }
     const tick = () => {
-      const left = deadline - Date.now()
+      const left = deadline - historyNow()
       if (left > 0) {
         setSeconds(Math.ceil(left / 1000))
-        timer = setTimeout(tick, left % 1000 || 1000)
+        // A history copy's clock runs at its own speeds, stops and is dragged.
+        timer = setTimeout(tick, hasHistoryClock ? 200 : left % 1000 || 1000)
         return
       }
       // Folding under a reader who has scrolled up either moves the text they
@@ -2766,7 +2767,7 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
         autoOpenKey = JSON.stringify(['auto-open', fold.dataset.agent, liveAt])
         const waiting = expandedRows.has(autoOpenKey)
           && readerIsAwayFromTail(fold.closest<HTMLElement>('.fleet-chat-log-anchored'))
-        if (proposed > Date.now() || waiting) {
+        if (proposed > historyNow() || waiting) {
           deadline = proposed
           expandedRows.add(autoOpenKey)
         } else if (expandedRows.delete(autoOpenKey)) {

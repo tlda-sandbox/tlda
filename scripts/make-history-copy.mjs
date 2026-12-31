@@ -13,6 +13,7 @@
  *     "rows":     "rows",                 // a directory of event JSON files, as
  *                                         // GET /api/events/by-id/<id> answers
  *     "cut":      [123],                  // rows left out, whole
+ *     "prefs":    { "fleet:example": { "activity-auto-fold-seconds": 20 } },
  *     "projects": [{ "record": { "name": … }, "output": "paper", "source": "source" }]
  *   }
  *
@@ -67,6 +68,9 @@ store.db.transaction(() => {
     for (const recipient of new Set(event.recipients || [])) insertRecipient.run(event.id, recipient, event.timestamp)
   }
 })()
+for (const [user, prefs] of Object.entries(copy.prefs || {})) {
+  for (const [key, value] of Object.entries(prefs)) store.setFleetPref(user, key, value)
+}
 store.db.close()
 
 for (const project of copy.projects || []) {

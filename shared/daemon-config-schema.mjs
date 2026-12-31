@@ -96,7 +96,8 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // This server runs on a frozen copy of past rows, and pages show them through
   // a clock: `{ stretches: [{ from, to, speed }] }`, in order, with ISO times.
   // `speed` is record time over playing time (absent = 1), and the clock jumps
-  // over the time between two stretches. Absent = no clock.
+  // over the time between two stretches. `tour` is the guide's stops, in order:
+  // `{ at, page, down, paper, chats, card }` (src/historyTour.ts). Absent = no clock.
   'historyClock',
   'requireFleetAuthentication',
   // The project the index pins first and opens by default as the deployment's book.
@@ -437,6 +438,14 @@ function validateHistoryClock(value, label) {
       throw new Error(`${label}: historyClock.stretches[${index}].speed must be a positive number, got ${JSON.stringify(stretch.speed)}`)
     }
     previous = to
+  })
+  if (value.tour === undefined) return
+  if (!Array.isArray(value.tour)) throw new Error(`${label}: historyClock.tour must be a list of stops`)
+  previous = -Infinity
+  value.tour.forEach((stop, index) => {
+    const at = Date.parse(stop?.at)
+    if (!(at >= previous)) throw new Error(`${label}: historyClock.tour[${index}].at must be a time at or after the stop before it, got ${JSON.stringify(stop?.at)}`)
+    previous = at
   })
 }
 

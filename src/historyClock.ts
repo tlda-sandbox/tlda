@@ -48,9 +48,9 @@ export function isHeldBack(timestamp: unknown, now: number, recordEnd: number): 
   return at > now && at <= recordEnd
 }
 
-const injected = typeof window === 'undefined' ? undefined
-  : (window as { __TLDA_CONFIG__?: { historyClock?: { stretches: HistoryStretch[] } } }).__TLDA_CONFIG__?.historyClock
-const stretches = injected ? timeline(injected.stretches) : null
+export const historyConfig = typeof window === 'undefined' ? undefined
+  : (window as { __TLDA_CONFIG__?: { historyClock?: { stretches: HistoryStretch[]; tour?: unknown[] } } }).__TLDA_CONFIG__?.historyClock
+const stretches = historyConfig ? timeline(historyConfig.stretches) : null
 const total = stretches ? stretches[stretches.length - 1].end : 0
 const recordEnd = stretches ? stretches[stretches.length - 1].to : 0
 
@@ -75,6 +75,8 @@ function publish(): void {
 export const hasHistoryClock = stretches !== null
 
 export function getHistoryClock(): HistoryClock | null { return snapshot }
+
+export function positionOfTime(time: number): number { return stretches ? positionOf(stretches, time) : 0 }
 
 export function historyNow(): number { return snapshot ? snapshot.time : Date.now() }
 
@@ -112,6 +114,43 @@ export function setHistoryClockPlaying(next: boolean): void {
     }, TICK_MS)
   }
   publish()
+}
+
+type RecordedRow = { type?: unknown; from?: unknown; to?: unknown; recipients?: unknown; timestamp?: unknown; _isText?: unknown; _activity?: unknown }
+
+/**
+ * Who was working at a time, and since when. The record has no status rows, so
+ * it is read off what each agent did. A run of work starts with a message that
+ * arrives after the agent's closing words, and lasts until the last thing the
+ * agent did before the next such message.
+ */
+export function recordedWork(rows: readonly object[], now: number): Map<string, number> {
+  const agents = new Map<string, { since: number; closed: boolean; next: boolean }>()
+  const decided = new Set<string>()
+  for (const row of rows as readonly RecordedRow[]) {
+    const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN
+    if (Number.isNaN(at)) continue
+    if (row._activity && typeof row.from === 'string') {
+      const state = agents.get(row.from)
+      if (!state || decided.has(row.from)) continue
+      if (at > now) { state.next = true; decided.add(row.from) }
+      else state.closed = !!row._isText
+      continue
+    }
+    if (row.type !== 'chat') continue
+    if (at > now && typeof row.from === 'string' && agents.has(row.from) && !decided.has(row.from)) {
+      agents.get(row.from)!.next = true
+      decided.add(row.from)
+    }
+    const to = Array.isArray(row.recipients) ? row.recipients : [row.to]
+    for (const id of to) {
+      if (typeof id !== 'string' || id === row.from || decided.has(id)) continue
+      const state = agents.get(id)
+      if (at > now) { if (state?.closed) decided.add(id); continue }
+      if (!state || state.closed) agents.set(id, { since: at, closed: false, next: false })
+    }
+  }
+  return new Map([...agents].filter(([, state]) => state.next).map(([id, state]) => [id, state.since]))
 }
 
 /** The rows the clock has reached; the same array when there is no clock. */
