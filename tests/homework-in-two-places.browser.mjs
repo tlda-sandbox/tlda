@@ -196,17 +196,22 @@ test('handing in says first what is missing, and a lost answer is not a second h
   assert.deepEqual([uploads, await one.handIns()], [2, 1])
 })
 
-test('a result shows on the student’s other device, and code changed since says to run it again', { timeout: 60_000 }, async () => {
+test('a result shows on the student’s other device, open already or opened later, and changed code says to run it again', { timeout: 60_000 }, async () => {
   const one = student()
-  const laptop = await one.open(await browser.newContext())
   const output = page => page.locator('#ans-exr-two .classroom-nb-r-output')
-  assert.equal((await output(laptop).innerText()).trim(), 'Run this to see the result here.')
-  await laptop.locator('#ans-exr-two button[aria-label="Run"]').click()
-  assert.ok(await until(async () => (await output(laptop).innerText()).trim() === '[1] 10', 45_000), await output(laptop).innerText())
+  const says = async (page, text, ms) => assert.ok(await until(async () => (await output(page).innerText()).trim() === text, ms), await output(page).innerText())
+  const laptop = await one.open(await browser.newContext())
   const tablet = await one.open(await browser.newContext())
-  assert.ok(await until(async () => (await output(tablet).innerText()).trim() === '[1] 10'), await output(tablet).innerText())
+  await says(laptop, 'Run this to see the result here.')
+  await says(tablet, 'Run this to see the result here.')
+  await laptop.locator('#ans-exr-two button[aria-label="Run"]').click()
+  await says(laptop, '[1] 10', 45_000)
+  await says(tablet, '[1] 10')
+  const phone = await one.open(await browser.newContext())
+  await says(phone, '[1] 10')
   await one.editor(text => text.replace('double(mean(beds$size))', 'max(beds$size)'))
-  for (const page of [laptop, tablet]) {
-    assert.ok(await until(async () => /changed since it was run/.test(await output(page).innerText())), await output(page).innerText())
-  }
+  for (const page of [laptop, tablet, phone]) await says(page, 'This code has changed since it was run. Run it again to see the result.')
+  await tablet.locator('#ans-exr-two button[aria-label="Run"]').click()
+  await says(tablet, '[1] 6', 45_000)
+  await says(laptop, '[1] 6')
 })

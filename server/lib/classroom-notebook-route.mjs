@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import express from 'express'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { unzipSync, strFromU8 } from 'fflate'
@@ -592,6 +592,17 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     const { dir } = draftManager.draftPaths(req.classroomDraftAssignment.id, req.classroomPrincipal.studentId)
     return join(dir, 'runs', `${questionId}.${cellId}.json`)
   }
+  // When each cell was last run, for a page that is waiting for a result.
+  router.get('/assignments/:assignmentId/draft/runs', resolveStudentAssignment, async (req, res, next) => {
+    const directory = join(draftManager.draftPaths(req.classroomDraftAssignment.id, req.classroomPrincipal.studentId).dir, 'runs')
+    try {
+      const names = (await readdir(directory).catch(error => { if (error.code === 'ENOENT') return []; throw error }))
+        .filter(name => name.endsWith('.json'))
+      const runs = await Promise.all(names.map(async name => [name.slice(0, -'.json'.length), (await stat(join(directory, name))).mtimeMs]))
+      res.set('Cache-Control', 'private, no-store')
+      return res.json(Object.fromEntries(runs))
+    } catch (error) { next(error) }
+  })
   router.get('/assignments/:assignmentId/draft/runs/:questionId/:cellId', resolveStudentAssignment, async (req, res, next) => {
     const file = runFile(req, res)
     if (!file) return
@@ -785,6 +796,17 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
   })
 }
 
+/** The class website's page for joining this homework's class, which leads back to the homework as posted. */
+function joinClassUrl(reader, assignment) {
+  if (!reader) return null
+  const url = new URL('app.html', reader)
+  url.searchParams.set('workspace', 'classroom-register')
+  url.searchParams.set('course', assignment.courseId)
+  const page = normalizeBookPage(assignment.bookPageFile)
+  if (page) url.searchParams.set('location', `static/book/${page}`)
+  return url.href
+}
+
 /**
  * Create the student homework draft page router mounted at
  * `/classroom/assignments/:assignmentId/draft`.
@@ -841,6 +863,16 @@ export function createClassroomDraftPageRouter({
     }
 
     const principal = resolvePrincipal(req, store)
+    const wanted = store.getAssignment(req.params.assignmentId)
+    // Somebody opening the page who is not in its class, or is signed in to an
+    // earlier one, is sent to join it. What the page itself loads is refused.
+    const opening = req.method === 'GET' && (req.path === '/' || /\.html$/i.test(req.path))
+    const joining = opening && wanted && (!principal || (principal.role === 'student' && principal.courseId !== wanted.courseId))
+      ? joinClassUrl(req.app?.locals?.classroomReaderUrls?.[0], wanted) : null
+    if (joining) {
+      res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' })
+      return res.redirect(302, joining)
+    }
     if (!principal) {
       return res.status(401).type('text/plain').send('Classroom sign-in is required to open this homework draft.')
     }

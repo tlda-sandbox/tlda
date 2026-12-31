@@ -1520,8 +1520,21 @@ export function mountHomeworkNotebook({
     }
   }
 
+  // Code run on another device while this page was open.
+  const runsSeen = new Map()
+  async function lookForRuns() {
+    const waiting = [...inlineEditors].flatMap(([id, editor]) => editor.waiting().map(cell => ({ editor, cell, key: `${id}.${cell}` })))
+    if (!adapter.listRuns || !waiting.length) return
+    const runs = await adapter.listRuns()
+    for (const { editor, cell, key } of waiting) {
+      if (!runs[key] || runs[key] === runsSeen.get(key)) continue
+      runsSeen.set(key, runs[key])
+      editor.lookAgain(cell)
+    }
+  }
+
   async function refresh() {
-    await inlineDraft.then(draft => draft.refresh?.()).catch(error => console.warn(error.message))
+    await inlineDraft.then(draft => draft.refresh?.()).then(lookForRuns).catch(error => console.warn(error.message))
     try {
       const data = await adapter.listLibrary()
       tableLibraryAvailable = data.tableLibrary !== false

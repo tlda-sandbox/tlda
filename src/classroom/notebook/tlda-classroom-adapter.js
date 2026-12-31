@@ -77,6 +77,10 @@ export function createTldaClassroomAdapter({
     readRun(question, cell) {
       return request(`runs/${encodeURIComponent(question)}/${encodeURIComponent(cell)}`)
     },
+    /** When each cell was last run, by `question.cell`. */
+    listRuns() {
+      return request('runs')
+    },
     async saveRun(question, cell, run) {
       const response = await fetch(apiUrl(`runs/${encodeURIComponent(question)}/${encodeURIComponent(cell)}`), {
         method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(run),

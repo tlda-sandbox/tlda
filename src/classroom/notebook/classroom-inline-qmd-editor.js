@@ -306,6 +306,19 @@ export function mountClassroomInlineQmdEditor({
     view,
     replaceAnswer,
     selectInsert() { activate?.() },
+    /** The cells on the page that say they have no result, by id. */
+    waiting() {
+      return [...parent.querySelectorAll('.classroom-nb-inline-r-chunk')].filter(block => block.querySelector('.classroom-nb-not-run')).map(block => block.dataset.chunk)
+    },
+    /** Look again for a result of this cell's code as it is now. */
+    lookAgain(id) {
+      const block = parent.querySelector(`[data-chunk="${id}"]`)
+      const source = mounted.get(block)?.source()
+      if (source === undefined) return
+      const output = outputs.get(id)
+      void restoreR({ question, id, source, output, isCurrent: () => mounted.get(block)?.source() === source && Boolean(output.querySelector('.classroom-nb-not-run')) })
+        .catch(error => showError(`This browser could not restore the R output: ${error.message}`))
+    },
     renderOutputs(preview) {
       for (const disconnect of previewObservers.splice(0)) disconnect()
       for (const block of preview.querySelectorAll('[data-chunk-output]')) {
