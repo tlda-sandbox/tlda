@@ -1,0 +1,73 @@
+// Hands in a made-up homework from a real, freshly installed editor, the way a
+// student does, against a private Classroom server on this machine. It prints
+// everything the editor says and exits 0 only when the server holds the work.
+//
+//   node hand-in.mjs <editor executable or .app> <homework.qmd> <evidence folder>
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { chromium } from 'playwright'
+
+const [app, sourceQmd, evidence] = process.argv.slice(2)
+const API = 'http://127.0.0.1:7001/api/classroom', COURSE = 'gardening'
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const post = async (route, body, headers = {}) => (await fetch(API + route, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })).json()
+
+await post('/courses', { id: COURSE, title: 'Gardening', preferredName: 'Fern', instructorDisplayName: 'Fern', instructorUniversityLogin: 'fern' }, { authorization: 'Bearer made-up-operator' })
+const name = `${path.basename(app).replace(/\W/g, '')}-${path.basename(sourceQmd, '.qmd')}-${Date.now().toString(36)}`.toLowerCase()
+const { enrollmentToken } = await post(`/courses/${COURSE}/register`, { preferredName: 'Bea', universityLogin: name })
+const assignment = fs.readFileSync(sourceQmd, 'utf8').match(/tlda-classroom-assignment: "([^"]+)"/)[1]
+
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hand-in-'))
+const folder = path.join(home, path.basename(path.dirname(sourceQmd)))
+fs.cpSync(path.dirname(sourceQmd), folder, { recursive: true })
+const qmd = path.join(folder, path.basename(sourceQmd))
+const profile = path.join(home, 'profile')
+fs.mkdirSync(path.join(profile, 'User'), { recursive: true })
+fs.writeFileSync(path.join(profile, 'User', 'settings.json'), JSON.stringify({ 'security.workspace.trust.enabled': false, 'workbench.startupEditor': 'none', 'telemetry.telemetryLevel': 'off', 'update.mode': 'none', 'window.dialogStyle': 'custom', 'extensions.autoUpdate': false }))
+fs.mkdirSync(evidence, { recursive: true })
+
+const port = 9300 + Math.floor(Math.random() * 500)
+const args = ['--password-store=basic', '--user-data-dir', profile, `--remote-debugging-port=${port}`, folder, qmd]
+// On a Mac, `open` starts it as Finder does, without this terminal's PATH.
+const child = app.endsWith('.app') ? spawn('open', ['-na', app, '--args', ...args], { stdio: 'inherit' }) : spawn(app, args, { stdio: 'ignore' })
+child.on('error', error => console.log('could not start the editor:', error.message))
+
+let browser
+for (let i = 0; i < 120 && !browser; i++) { await sleep(500); browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null) }
+if (!browser) { console.log('The editor never opened.'); process.exit(1) }
+let page
+for (let i = 0; i < 120; i++) {
+  page = browser.contexts().flatMap(context => context.pages()).find(candidate => candidate.url().includes('workbench'))
+  if (page && await page.locator('.tabs-container .tab').count().catch(() => 0)) break
+  await sleep(500)
+}
+const said = []
+const look = async () => {
+  for (const selector of ['.notification-toast .notification-list-item', '.monaco-dialog-box', '.quick-input-message']) {
+    for (const text of await page.locator(selector).allInnerTexts().catch(() => [])) {
+      const line = text.replace(/\s+/g, ' ').trim()
+      if (line && !said.includes(line)) { said.push(line); console.log('  EDITOR SAYS:', line.slice(0, 700)) }
+    }
+  }
+}
+const until = async (pattern, ms) => { for (const end = Date.now() + ms; Date.now() < end;) { await look(); if (said.some(line => pattern.test(line))) return true; await sleep(250) } return false }
+await sleep(20_000)
+const palette = process.platform === 'darwin' ? 'Meta+Shift+P' : 'Control+Shift+P'
+await page.keyboard.press(palette)
+await page.waitForSelector('.quick-input-widget input')
+await page.keyboard.type('Homework: Submit', { delay: 20 }); await sleep(1500)
+await page.screenshot({ path: path.join(evidence, `${name}-command.png`) })
+await page.keyboard.press('Enter')
+const FAILED = /failed|cannot|refused|not found|could not/i
+if (await until(/Paste the classroom token|build failed/i, 90_000) && !said.some(line => /build failed/i.test(line))) {
+  await page.keyboard.type(enrollmentToken); await page.keyboard.press('Enter')
+  await until(new RegExp(`Handed in|${FAILED.source}`, 'i'), 60_000)
+}
+await page.screenshot({ path: path.join(evidence, `${name}-end.png`) })
+const mine = await fetch(`${API}/assignments/${assignment}/mine`, { headers: { 'x-tlda-student-token': enrollmentToken } })
+console.log(mine.ok ? `HANDED IN at ${(await mine.json()).submittedAt}` : 'NOT HANDED IN')
+await browser.close().catch(() => {})
+if (!app.endsWith('.app')) child.kill()
+process.exit(mine.ok ? 0 : 1)
