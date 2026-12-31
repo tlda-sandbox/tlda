@@ -1,0 +1,162 @@
+// Turning the microphone on changes the microphone, and nothing else.
+//
+// The row used to give way to a bar of moving waves, and the button beside it
+// jumped (Dec 31). So every frame is read, from before the press until after
+// the stop: where each part of the chat is, and in Conversational how it is
+// painted. In Compact your words appear as you say them and the box's ring
+// takes a color, so there only places and sizes are held to.
+import { createDocument, saveSettings } from './app-copy.mjs'
+import { openPeople, READER } from './people.mjs'
+import { SCREENS } from './reader.mjs'
+import { addMicrophone, addSpeechService, VOCABULARY } from './speech.mjs'
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const until = async (check, ms = 10_000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await check()) return true
+  return false
+}
+
+export const id = 'microphone'
+export const title = 'Turning the microphone on changes nothing but the microphone'
+export const screens = ['laptop', 'ipad', 'iphone']
+export const SETTINGS = { standard: { label: 'standard settings' } }
+
+export async function prepare({ copy, appDir, dir }) {
+  const project = await createDocument(copy.origin)
+  // With only one, the front page goes straight to it.
+  await createDocument(copy.origin, 'shed-notes')
+  const people = await openPeople({ origin: copy.origin, appDir, dir })
+  for (let i = 0; i < 3; i++) await people.helperSays(people.passagesOf(2).text)
+  return { project, people, close: () => people.close() }
+}
+
+const MIC = '.fleet-composer-mic-toggle, .conv-mic-btn'
+
+// Runs in the page: what changed, frame by frame, outside the microphone.
+function watchChat({ panel, mic, paint }) {
+  const root = document.querySelector(panel)
+  const name = item => `${item.tagName.toLowerCase()}${typeof item.className === 'string' && item.className ? '.' + item.className.trim().split(/\s+/).slice(0, 2).join('.') : ''}`
+  const read = () => {
+    const parts = new Map(), from = root.getBoundingClientRect()
+    for (const item of [root, ...root.querySelectorAll('*'), ...document.querySelectorAll('#voice-hud')]) {
+      // A finger on a chat brings up its panel buttons, whatever it presses.
+      if (item.closest(mic) || item.closest('.fleet-btn-group')) continue
+      const box = item.getBoundingClientRect()
+      const style = getComputedStyle(item)
+      if (!box.width || !box.height || style.visibility === 'hidden' || style.opacity === '0') continue
+      const at = [box.left - from.left, box.top - from.top, box.width, box.height].map(Math.round).join()
+      const look = paint ? [style.color, style.backgroundColor, style.boxShadow.replace(/rgba\(0, 0, 0, 0\)[^,]*(,|$)/g, ''), style.borderColor, style.opacity,
+        item.tagName === 'TEXTAREA' ? `${item.value}|${item.placeholder}` : [...item.childNodes].filter(node => node.nodeType === 3).map(node => node.data).join('')].join(' ') : ''
+      parts.set(item, { name: name(item), at, look })
+    }
+    return parts
+  }
+  const first = read(), changes = [], seen = new Set(), began = performance.now()
+  let on = true, frames = 0
+  const say = (key, text) => { if (!seen.has(key)) { seen.add(key); changes.push(`${Math.round(performance.now() - began)} ms: ${text}`) } }
+  const frame = () => {
+    if (!on) return
+    frames++
+    const now = read()
+    for (const [item, was] of first) {
+      const is = now.get(item)
+      if (!is) say(`${was.name} gone`, `${was.name} went away`)
+      else if (is.at !== was.at) say(`${was.name} moved`, `${was.name} went from ${was.at} to ${is.at}`)
+      else if (is.look !== was.look) say(`${was.name} look`, `${was.name} went from “${was.look.slice(0, 90)}” to “${is.look.slice(0, 90)}”`)
+    }
+    for (const [item, is] of now) if (!first.has(item)) say(`${is.name} new`, `${is.name} appeared at ${is.at}`)
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+  window.__micWatch = { stop: () => { on = false; return { changes, frames } } }
+}
+
+export async function run({ browser, origin: server, browserOrigin: origin, project, screen, people, report, only = '' }) {
+  const { context: contextOptions, engine } = SCREENS[screen], touch = engine === 'webkit'
+  const places = [
+    ['the front page', '/?name=reader', false], ['the front page, in Conversational', '/?name=reader', true],
+    ['a paper', `/?project=${project}&name=reader&fleetLayout=2x2`, false], ['the inbox in a paper', `/?project=${project}&name=reader&fleetLayout=2x2`, false],
+  ]
+  for (const [place, address, conversational] of places) {
+    const name = `the microphone in ${place}`
+    if (!name.includes(only)) continue
+    const outcome = { name, places: [] }
+    await saveSettings(server, READER.id, { 'conversational-tlda-trial': conversational })
+    const context = await browser.newContext(contextOptions)
+    await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
+    await addMicrophone(context)
+    const page = await context.newPage()
+    page.setDefaultTimeout(15_000)
+    const speech = await addSpeechService(page)
+    const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
+    try {
+      await page.goto(`${origin}${address}`)
+      await page.waitForFunction(() => document.querySelector('.fleet-chat-shape textarea'), null, { timeout: 60_000 })
+      await sleep(4000)
+      const panel = await page.evaluate(async ({ inbox, front }) => {
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+        if (inbox) {
+          const row = [...document.querySelectorAll('.fleet-inbox-row, .fleet-inbox-thread')].find(item => item.getBoundingClientRect().width)
+          if (row) for (const type of ['pointerdown', 'pointerup', 'click']) row.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 5, isPrimary: true }))
+          await wait(2500)
+        }
+        const chats = [...document.querySelectorAll('.fleet-chat-shape')].filter(item => item.getBoundingClientRect().width && item.querySelector('textarea') && !!item.closest('.fleet-inbox-conv-panel') === inbox)
+        const chat = chats.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0]
+        if (!chat) return null
+        chat.setAttribute('data-checks-mic', '')
+        // A chat in a paper can stand off the side; bring it in, as a person does.
+        if (!front) {
+          const box = chat.getBoundingClientRect(), editor = window.__tldraw_editor__, camera = editor.getCamera()
+          if (box.left < 60 || box.right > innerWidth) editor.setCamera({ ...camera, x: camera.x + (Math.min(80, innerWidth - box.width) - box.left) / camera.z })
+          await wait(800)
+        }
+        return '[data-checks-mic]'
+      }, { inbox: place.includes('inbox'), front: place.includes('front') })
+      if (!panel) throw new Error('no chat was there to speak into')
+      const field = page.locator(`${panel} textarea`).last(), mic = page.locator(`${panel} :is(${MIC})`).first()
+      const problems = []
+      // In Compact the words go into the box as you speak, and the first of them
+      // would bring up what any typing does (the scissors), so it starts with one.
+      for (const [when, draft] of [conversational ? ['the first press, with nothing written', ''] : ['the first press, with a word written', 'So'], ['the second press, with three lines written', 'The north bed is dry.\nThe south bed is not.\nOn']]) {
+        await field.fill(draft); await sleep(1500)
+        await page.evaluate(watchChat, { panel, mic: MIC, paint: conversational })
+        await press(mic)
+        await sleep(700)
+        await speech.say([VOCABULARY[3], VOCABULARY[7]])
+        await sleep(1500)
+        const { changes, frames } = await page.evaluate(() => window.__micWatch.stop())
+        if (frames < 20) problems.push(`${when}: only ${frames} frames were seen, too few to tell`)
+        problems.push(...changes.slice(0, 8).map(change => `${when}, after ${change}`), ...changes.length > 8 ? [`${when}: and ${changes.length - 8} more`] : [])
+        await press(page.locator(`${panel} :is(${MIC}, .conv-dict-finish-btn):visible`).last())
+        if (!await until(async () => (await field.inputValue()).includes(VOCABULARY[7]), 6000)) problems.push(`${when}: after stopping, the box holds “${await field.inputValue()}”, without the words said`)
+        await sleep(800)
+      }
+      outcome.places.push({ where: 'outside the microphone', problems, ok: !problems.length })
+      // The words are held back until you stop, so every way of stopping has to bring them.
+      if (conversational) {
+        const lost = [], word = i => VOCABULARY[i]
+        await field.fill('North  south'); await field.evaluate(box => { box.focus(); box.setSelectionRange(6, 6) })
+        await press(mic); await sleep(700); await speech.say([word(1), word(2)]); await press(mic)
+        const wanted = `North ${word(1)} ${word(2)} south`
+        if (!await until(async () => await field.inputValue() === wanted, 5000)) lost.push(`stopping left “${await field.inputValue()}”, not “${wanted}”`)
+        await page.keyboard.press(engine === 'webkit' ? 'Meta+z' : 'Control+z')
+        if (!await until(async () => await field.inputValue() === 'North  south', 2000)) { await page.keyboard.press('Control+z'); if (!await until(async () => await field.inputValue() === 'North  south', 2000)) lost.push(`one Undo left “${await field.inputValue()}”`) }
+        const ways = [['Send', () => press(page.locator(`${panel} .conv-send-btn`).first())], ...touch ? [] : [['Enter', () => page.keyboard.press('Enter')]]]
+        for (const [i, [way, send]] of ways.entries()) {
+          await field.fill(''); await sleep(400)
+          await press(mic); await sleep(900)
+          await speech.say([word(10 + i)])
+          if (way === 'Enter') await field.focus()
+          await send()
+          if (!await until(async () => (await people.storedFromReader(word(10 + i))).length > 0, 8000)) lost.push(`${way} while listening did not send “${word(10 + i)}”`)
+        }
+        outcome.places.push({ where: 'what was said', problems: lost, ok: !lost.length })
+      }
+    } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
+    outcome.ok = !outcome.error && outcome.places.every(item => item.ok)
+    if (!outcome.ok) await report.evidence(name, { page }, null)
+    report.step(outcome)
+    await context.close()
+  }
+  await saveSettings(server, READER.id, { 'conversational-tlda-trial': false })
+}

@@ -1245,9 +1245,6 @@ function setTextareaGlow(color) {
   // colour-only and never moves.
   ta.style.transition = 'box-shadow 0.3s'
   ta.style.boxShadow = `0 0 0 2px ${color || 'transparent'}`
-  // Conversational draws the ring on the rounded box around the field, from
-  // this (conversational-chat.css); on the field it is a second, square box.
-  ta.closest('.conv-composer-capsule')?.style.setProperty('--voice-ring', color || 'transparent')
 }
 
 // Call when onresult fires — audio is flowing
@@ -2209,13 +2206,23 @@ function voiceComposerTarget() {
   return { ta, area }
 }
 
+// Every start spends a moment connecting. Saying so put a word in the chat's
+// status line and took it out again, and in a narrow chat that moved the whole
+// conversation. A start that has really failed is still said, and so is one
+// that takes longer than this.
+const VOICE_START_MS = 3000
+
+function voiceStillStarting() {
+  return Date.now() - _recordStartTime < VOICE_START_MS && voiceStatusLabel() !== 'mic dead'
+}
+
 function voiceGlyphState() {
   if (!_recording) return null
   const word = voiceStatusLabel()
   if (word === 'paused') return 'paused'
   if (word === 'mic live') return _micAudible ? 'waves' : 'mic'
   if (word === 'speaking') return 'waves'
-  return 'alert'
+  return voiceStillStarting() ? 'mic' : 'alert'
 }
 
 // Transient one-line status routed from a direct showHud call while the
@@ -2238,6 +2245,7 @@ function voiceComposerStatus() {
   if (_composerTransientText != null) return { text: _composerTransientText, title: null, action: null }
   if (!_recording) return { text: null, title: null, action: null }
   if (_micPausedForBackground) return { text: MIC_PAUSED_LABEL, title: MIC_PAUSED_LABEL, action: 'resume' }
+  if (voiceStillStarting()) return { text: null, title: null, action: null }
   const micWarning = voiceMicWarningState()
   const reason = voiceReasonShort()
   if (!micWarning?.detail && !reason) return { text: null, title: null, action: null }
@@ -2678,6 +2686,9 @@ function deliverWordsLeftBehind(msg) {
 }
 
 export function setVoiceTarget(textarea, targetHandle) {
+  // Already dictating for this box, with the words held back until it stops.
+  // Pressing or typing in it meanwhile must not end that and drop them.
+  if (textarea && _accumulator?.field === textarea) return
   const nextTargetsKey = targetHandleTargetsKey(targetHandle)
   const nextHasTargetsKey = typeof targetHandle?.getSendTargets === 'function'
   const sameTextareaTargetSwitch = Boolean(
@@ -2703,7 +2714,9 @@ export function setVoiceTarget(textarea, targetHandle) {
     keepTranscriptTail()
   }
   _voiceDumping = false
+  const taken = _accumulator?.onTaken
   _accumulator = null
+  taken?.()
   if (!_documentRecording && (textarea !== _activeTextarea || sameTextareaTargetSwitch || _state !== 'speech')) {
     _lastVoiceRetargetTextarea = textarea || null
     _lastVoiceRetargetAt = Date.now()
@@ -2885,6 +2898,8 @@ export function setVoiceAccumulator(sink) {
     onSend: sink.onSend || null,
     onStop: sink.onStop || null,
     label: label || 'note',
+    field: sink.field || null,
+    onTaken: sink.onTaken || null,
     highlight: sink.highlight,
     disableMagicCommands: Boolean(sink.disableMagicCommands),
   }
