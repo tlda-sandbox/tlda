@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { followTyping, typedSentences, type Step } from './typedApproval.ts'
+
+const START = 'One is dry. Two is wet. Three is new.'
+const sentencesOf = (text: string) => [...text.matchAll(/[^.\s][^.]*\./g)].map(m => [m.index, m.index + m[0].length] as [number, number])
+const run = (approved: string[], edits: Array<[mine: boolean, find: string, put: string]>) => {
+  let text = START
+  const ranges = sentencesOf(START).filter(([a, b]) => approved.includes(START.slice(a, b)))
+  const steps: Step[] = edits.map(([mine, find, put]) => {
+    const from = text.indexOf(find)
+    assert.ok(from >= 0, find)
+    text = text.slice(0, from) + put + text.slice(from + find.length)
+    return { mine, edits: [{ from, to: from + find.length, insert: put.length }] }
+  })
+  return typedSentences(text, sentencesOf(text), followTyping(ranges, steps)).map(([a, b]) => text.slice(a, b))
+}
+
+test('a word typed into an approved sentence', () => assert.deepEqual(run(['One is dry.'], [[true, 'dry', 'damp']]), ['One is damp.']))
+test('a word typed into one nobody approved does not approve the rest of it', () => assert.deepEqual(run([], [[true, 'dry', 'damp']]), []))
+test('a whole sentence typed', () => assert.deepEqual(run([], [[true, 'Three', 'It is mine. Three']]), ['It is mine.']))
+test('somebody else in the same sentence', () => {
+  assert.deepEqual(run(['One is dry.'], [[true, 'dry', 'damp'], [false, 'One', 'Seven']]), [])
+  assert.deepEqual(run(['One is dry.'], [[false, ' is', ''], [true, 'dry', 'damp']]), [])
+})
+test('somebody else elsewhere', () => assert.deepEqual(run(['One is dry.'], [[false, '', 'New. '], [true, 'dry', 'damp'], [false, 'Two', 'Six']]), ['One is damp.']))
+test('a sentence taken out: its approved neighbours are read together', () => assert.deepEqual(run(['One is dry.', 'Three is new.'], [[true, 'Two is wet. ', '']]), ['One is dry.', 'Three is new.']))
+test('typed, then typed over by somebody else', () => assert.deepEqual(run([], [[true, 'Three', 'It is mine. Three'], [false, 'mine', 'ours']]), []))

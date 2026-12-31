@@ -196,6 +196,17 @@ export type RibbonAnswer = {
   marks: string[]
 }
 
+/** A file as it is in a version: its text, and its sentences with whether each is approved. */
+export async function fetchSentences(
+  projectName: string,
+  body: { version: string; sentences: true; file: string; person: string; automated: boolean; marks: RibbonMark[] },
+): Promise<{ version: string; text: string | null; sentences: Array<[from: number, to: number, approved: boolean]> }> {
+  const response = await fetch(`${serverBase}/api/projects/${projectName}/history/ribbon`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  return answerOf(response, 'What is approved is unavailable')
+}
+
 /** What the marks come to on the printed lines of the build on screen. */
 export async function fetchRibbon(
   projectName: string,
