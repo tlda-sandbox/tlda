@@ -1130,17 +1130,19 @@ function markAgentNotAlive(agentId, detail = {}) {
   return durableWrite
 }
 
-// An agent with no daemon to report its process -- a cloud session -- is alive
-// while its own MCP process holds a socket logged in as it. The grace keeps a
-// transport reconnect from reading as the session ending.
+// A cloud seat has no process monitor. Its MCP connection and verified
+// observations of a working remote turn share one reconnect grace period.
 const daemonlessSeatPresence = createIdentitySocketPresence({
   socketKey: '_tldaDaemonlessSeatId',
   graceMs: 60_000,
-  onPresent: (agentId, atMs) => markAgentAlive(agentId, atMs, { source: 'cloud-mcp-connected' }),
-  onAbsent: (agentId, atMs) => {
+  onPresent: (agentId, atMs, source = 'cloud-mcp-connected') => markAgentAlive(agentId, atMs, { source }),
+  onAbsent: (agentId, atMs, observation) => {
     // A seat retired meanwhile was already recorded dead; this is no verdict on it.
     void fleetStore.getAgent(agentId).then(agent => {
-      if (agent && !agent.dead) return markAgentNotAlive(agentId, { source: 'cloud-mcp-disconnected', reason: 'cloud-mcp-socket-closed', atMs })
+      if (!agent || agent.dead) return
+      return markAgentNotAlive(agentId, observation
+        ? { source: 'agy-observation-expired', reason: 'agy-observation-expired', atMs }
+        : { source: 'cloud-mcp-disconnected', reason: 'cloud-mcp-socket-closed', atMs })
     }).catch(e => console.error(`[liveness] cloud seat ${agentId} disconnect not recorded: ${e?.message || e}`))
   },
 })
@@ -4702,7 +4704,15 @@ const requestLeanBuild = createLeanBuildRequest({
   repository: async name => (await sourceLifecycleStore(name)).gitRepository(),
   send: (key, op, params) => sendDaemonEphemeral(key, op, params, { timeoutMs: 30000 }),
 })
-const startAgy = agyProcessStart(sendDaemonEphemeral)
+const startAgy = agyProcessStart(sendDaemonEphemeral, (agentId, { workspaceId, conversationId }) => {
+  // A resume may take minutes. Ignore receipts for a retired or rebound worker.
+  void fleetStore.getAgent(agentId).then(agent => {
+    const launch = agent?.metadata?.agy_launch
+    if (agent && !agent.dead && launch?.workspaceId === workspaceId && launch.conversationId === conversationId) {
+      daemonlessSeatPresence.observe(agentId, 'agy-provider-working')
+    }
+  }).catch(e => console.error(`[liveness] could not record Gemini activity for ${agentId}: ${e?.message || e}`))
+})
 const cloudMachineWake = serverRuntimeConfig.cloudMachines ? createCloudMachineWake({ machines: serverRuntimeConfig.cloudMachines, fleetStore, queueCli: cloudCliQueue, startAgy,
   tell: (to, text, metadata) => fleetStore.chat('fleet:tlda', to, text, metadata) }) : null
 const studentProject = studentProjects(classroomStore)

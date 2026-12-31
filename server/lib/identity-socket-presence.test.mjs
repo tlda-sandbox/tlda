@@ -6,10 +6,11 @@ function harness() {
   const events = []
   const timers = []
   let clock = 1000
+  const record = kind => (id, at, source) => events.push(source ? [kind, id, at, source] : [kind, id, at])
   const presence = createIdentitySocketPresence({
     socketKey: '_tldaCloudSeatId',
-    onPresent: (id, at) => events.push(['alive', id, at]),
-    onAbsent: (id, at) => events.push(['gone', id, at]),
+    onPresent: record('alive'),
+    onAbsent: record('gone'),
     graceMs: 60_000,
     now: () => clock,
     schedule: (fn, ms) => { const timer = { fn, due: clock + ms, cancelled: false }; timers.push(timer); return timer },
@@ -47,6 +48,37 @@ test('a reconnect inside the grace is not a hibernation', () => {
   presence.attach({}, 'fleet:cloud')
   advance(120_000)
   assert.deepEqual(events, [['alive', 'fleet:cloud', 1000]])
+})
+
+test('a working observation refreshes the last close without creating a socket', () => {
+  const { presence, events, advance } = harness()
+  const id = 'fleet:cloud', socket = {}
+  presence.attach(socket, id)
+  presence.detach(socket)
+  advance(50_000)
+  presence.observe(id, 'working')
+  advance(50_000)
+  presence.observe(id, 'working')
+  advance(59_999)
+  assert.equal(presence.connectionCount(id), 0)
+  assert.deepEqual(presence.hereIds(), [])
+  assert.deepEqual(events, [['alive', id, 1000], ['alive', id, 51_000, 'working'], ['alive', id, 101_000, 'working']])
+  advance(1)
+  assert.deepEqual(events[3], ['gone', id, 161_000, 'working'])
+})
+
+test('an open socket supersedes a working observation and keeps its own close time', () => {
+  const { presence, events, advance } = harness()
+  const id = 'fleet:cloud', socket = {}
+  presence.observe(id, 'working')
+  advance(5_000)
+  presence.attach(socket, id)
+  presence.observe(id, 'working')
+  advance(120_000)
+  assert.deepEqual(events, [['alive', id, 1000, 'working'], ['alive', id, 6000]])
+  presence.detach(socket)
+  advance(60_000)
+  assert.deepEqual(events[2], ['gone', id, 126_000])
 })
 
 test('a socket that logs in again as the same seat is counted once', () => {

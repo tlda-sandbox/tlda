@@ -14,6 +14,7 @@ import { agyCloudAvailability, agyProcessStart, createAgyCloudLaunch } from './a
 import { createCloudJoin } from './cloud-join.mjs'
 import { createCloudLaunch } from './cloud-launch.mjs'
 import { createCloudMachineWake, dispatchOffBrokerWakes } from './cloud-machine-wake.mjs'
+import { fleetRosterStatus } from './fleet-roster-truth.mjs'
 import { buildSpawnMailboxStatus } from './spawn-mailbox-status.mjs'
 import { createDaemonRpcSender } from './spawn-launch-rpc.mjs'
 
@@ -42,7 +43,9 @@ function setup(t, run = () => started, machines = legacy) {
   const mailboxes = new MailboxLibrarian()
   const spawns = new SpawnLibrarian({ loginDeadlineMs: 1000 })
   const cloudJoin = createCloudJoin({ machines, fleetStore: store })
-  const start = agyProcessStart(async (...request) => { calls.push(request); return run(calls.length, ...request) })
+  const observations = []
+  const start = agyProcessStart(async (...request) => { calls.push(request); return run(calls.length, ...request) },
+    (...args) => observations.push(args))
   const timers = [], told = []
   const wake = createCloudMachineWake({ machines, fleetStore: store, startAgy: start,
     tell: async (...message) => told.push(message), setTimer: fn => { timers.push(fn) } })
@@ -67,7 +70,7 @@ function setup(t, run = () => started, machines = legacy) {
     const event = await mail(msg.agent, { task: msg.message }, 'delegate')
     return { reply: { task_id: 'task-1', delegate_event_id: event } }
   } })
-  return { timers, told, mint, store, launch, login, mail, calls, reports, warnings, wake, cloudJoin, mailboxes }
+  return { timers, told, mint, store, launch, login, mail, calls, reports, warnings, wake, cloudJoin, mailboxes, observations }
 }
 
 test('AGY launch is opt-in, project-specific, and cannot forward instructions or choose its own daemon', async t => {
@@ -663,6 +666,57 @@ test('a Gemini mint refuses an unknown effort, and Claude and Gemini models each
   assert.deepEqual(offer.models.find(model => model.alias === 'neon').efforts, ['low', 'medium', 'high', 'xhigh'])
   assert.equal(offer.models.length, 4)
   assert.doesNotMatch(JSON.stringify(geminiCloudOffer(machinesFor(named), () => true)), /author/, 'account names stay out of it')
+})
+
+test('a verified busy refusal signals work and leaves the message unread for an idle follow-up', async t => {
+  const busy = { state: 'refused', reason: 'conversation-busy', conversationId }
+  const { launch, login, mail, wake, store, timers, calls, observations } = setup(t, n => n === 1 ? started
+    : n === 2 ? { ...busy, providerState: 'working' } : n === 3 ? { ...busy, providerState: 'tool_use' } : started)
+  const { agent_id: id } = await launch(args)
+  login(id)
+  await tick()
+  const eventId = await mail(id)
+  const result = await wake.notify(id, { sourceEventId: eventId })
+  assert.equal(result.status, 'refused')
+  assert.equal(result.delivered, false)
+  assert.match(result.reason, /No inbox prompt was submitted/)
+  assert.ok(!JSON.stringify(result).includes(conversationId))
+  const receipt = [id, { workspaceId: calls[0][2].workspaceId, conversationId }]
+  assert.deepEqual(observations, [receipt])
+  await timers.shift()()
+  assert.deepEqual(observations, [receipt, receipt])
+  assert.ok(await store.isUnreadPending(eventId, id))
+  await timers.shift()()
+  assert.equal(calls[3][2].onlyIfIdle, true)
+  assert.equal(calls[3][2].conversationId, conversationId)
+  assert.equal(observations.length, 2)
+})
+
+test('blocked, unverified, legacy and mismatched refusals do not show a worker as active', async () => {
+  const workspaceId = randomUUID()
+  const busy = { state: 'refused', reason: 'conversation-busy' }
+  for (const result of [busy, { ...busy, conversationId, providerState: 'waiting' },
+    { ...busy, conversationId: randomUUID(), providerState: 'working' },
+    { ...busy, providerState: 'working' },
+    { state: 'unknown', reason: 'provider-release-unverified', conversationId, providerState: 'working' }]) {
+    const start = agyProcessStart(async () => result, () => assert.fail('unexpected working observation'))
+    const response = await start({ ...config, workspaceId, conversationId }, randomUUID())
+    assert.equal(response.state, result.state)
+  }
+})
+
+test('a Gemini agent with unknown turn status still gets mail through its saved conversation', async t => {
+  const { launch, login, mail, wake, store, calls } = setup(t)
+  const { agent_id: id } = await launch(args)
+  login(id)
+  await tick()
+  store.refreshAgentLiveness(id, { kind: 'ai', status: 'hibernating',
+    evidence: { liveness: 'dead', liveness_source: 'cloud-mcp-disconnected' } })
+  assert.equal(fleetRosterStatus(store.getAgent(id)), 'unknown')
+  const result = await wake.notify(id, { sourceEventId: await mail(id) })
+  assert.equal(result.status, 'started')
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1][2].conversationId, conversationId)
 })
 
 test('an unread message gets a further turn on the same conversation, asked for only if it is idle, also after a restart', async t => {

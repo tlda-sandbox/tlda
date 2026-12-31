@@ -320,10 +320,16 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
         const state = lastStatus?.id === conversationId ? lastStatus?.state : undefined
         if (state && state !== 'idle') {
           const footerMatches = await detach() === conversationId
+          // /help is a local identity check. No inbox prompt has touched
+          // the composer yet. Stay conservative once we leave help.
+          const beforePrompt = stage === 'startup' || stage === 'help'
           const result = !footerMatches ? unknown('provider-release-unverified')
-            : inputWrites ? unknown('provider-turn-unconfirmed') : refused('conversation-busy')
-          return fail(result, 'busy-status', { onlyIfIdle: onlyIfIdle === true, inputWrites, footerMatches,
+            : beforePrompt ? refused('conversation-busy') : unknown('provider-turn-unconfirmed')
+          fail(result, 'busy-status', { onlyIfIdle: onlyIfIdle === true, inputWrites, footerMatches,
             providerState: state === 'waiting' || activeStates.has(state) ? state : 'unknown' })
+          // The ID goes only to the requesting server, never into the log.
+          return result.state === 'refused' && activeStates.has(state)
+            ? { ...result, conversationId, providerState: state } : result
         }
         const idle = state === 'idle' && resumeStatus.endsWith('\n')
         const canCompose = () => !conversationId || (idle && statusSize() === Buffer.byteLength(resumeStatus))
