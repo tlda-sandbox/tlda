@@ -180,4 +180,3 @@ export async function markFromAgent(name, body, fleetStore) {
   await keepVersions(name, project, all)
   return { mark, sentences, files: [...new Set(version.sentences.filter(({ index }) => answer.state[index]).map(sentence => sentence.file))] }
 }
-
