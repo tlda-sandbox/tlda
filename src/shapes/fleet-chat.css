@@ -7094,6 +7094,15 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   opacity: var(--ui-tone-rest);
 }
 
+/* By touch, a tap on the clipping shows it (tapShowsControls.ts), and until
+   then a press where it would be closes nothing. */
+@media (hover: none) {
+  .doc-clip-shape:not([data-tapped]) .doc-clip-close { pointer-events: none; }
+}
+.doc-clip-shape[data-tapped] .doc-clip-close {
+  opacity: var(--ui-tone-rest);
+}
+
 .doc-clip-close:hover {
   opacity: var(--ui-tone-full) !important;
   color: #e88;

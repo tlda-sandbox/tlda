@@ -2,12 +2,13 @@
  * What the pointer resting on something shows, a finger's tap on it shows for
  * a few seconds.
  *
- * A panel's buttons stay hidden until the pointer is over it. A touch screen has no such pointer, so they never
+ * A panel's buttons, a pinned page's close and the like stay hidden until the
+ * pointer is over them. A touch screen has no such pointer, so they never
  * showed. Here a tap marks what was tapped, and the CSS beside each hover rule
  * shows the same controls while the mark is there. A scroll, a pinch or a pen
  * stroke is not a tap. A mouse never makes the mark.
  */
-const HOSTS = '.fleet-shape'
+const HOSTS = '.fleet-shape, .doc-card, .doc-clip-shape'
 /** A panel's buttons are drawn outside it, and name it. */
 const STRIP = '[data-fleet-chrome-owner]'
 export const TAPPED = 'data-tapped'
