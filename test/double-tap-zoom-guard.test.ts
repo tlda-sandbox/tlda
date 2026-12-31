@@ -12,7 +12,7 @@ globals.MouseEvent ??= class extends Event {
   constructor(type: string, init: EventInit & { detail?: number }) { super(type, init); this.detail = init.detail ?? 0 }
 }
 
-type Kind = 'control' | 'disabled' | 'text' | 'field'
+type Kind = 'control' | 'disabled' | 'text' | 'field' | 'new-tab'
 
 function page() {
   const root = new EventTarget()
@@ -22,7 +22,8 @@ function page() {
     closest(selector: string) {
       const wantsField = selector.startsWith('input')
       if (wantsField) return kind === 'field' ? this : null
-      return kind === 'control' || kind === 'disabled' ? this : null
+      if (selector.startsWith('a[target]')) return kind === 'new-tab' ? this : null
+      return kind === 'control' || kind === 'disabled' || kind === 'new-tab' ? this : null
     },
     matches: () => kind === 'disabled',
     dispatchEvent(event: { detail: number }) { clicks.push({ name, detail: event.detail }); return true },
@@ -70,6 +71,13 @@ test('double-tapping text, and tapping into a field after a button, keep their o
   p.tap(text, 1000); assert.equal(p.tap(text, 1300), false, 'selecting a word')
   p.tap(p.element('finish', 'control'), 5000)
   assert.equal(p.tap(p.element('draft', 'field'), 5300), false, 'focusing the draft')
+})
+
+test('a link that opens a new tab keeps its own tap, which iOS may require', () => {
+  const p = page()
+  p.tap(p.element('a', 'control'), 1000)
+  assert.equal(p.tap(p.element('paper', 'new-tab'), 1300), false)
+  assert.deepEqual(p.clicks, [])
 })
 
 test('a disabled button is not clicked, and detaching stops the guard', () => {

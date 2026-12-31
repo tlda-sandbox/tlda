@@ -15,6 +15,7 @@ export const DOUBLE_TAP_PX = 60
 const TAP_MOVE_PX = 12
 
 const CONTROL = 'button, [role="button"], a[href], summary'
+const NEW_TAB_LINK = 'a[target]:not([target="_self"])'
 const TEXT_FIELD = 'input, textarea, select, [contenteditable="true"]'
 
 type Tap = { at: number; x: number; y: number }
@@ -50,6 +51,8 @@ export function guardDoubleTapZoom(root: HTMLElement): () => void {
     if (Math.hypot(touch.clientX - previous.x, touch.clientY - previous.y) > DOUBLE_TAP_PX) return
     // Something else already handled this tap, or it can't be canceled.
     if (event.defaultPrevented || !event.cancelable || within(event, TEXT_FIELD)) return
+    // iOS can block a new tab when the page, not the finger, sends the click.
+    if (within(event, NEW_TAB_LINK)) return
     event.preventDefault()
     if (!control || control.matches(':disabled')) return
     // detail 1, as for a real tap: some handlers read 0 as a keyboard click.
