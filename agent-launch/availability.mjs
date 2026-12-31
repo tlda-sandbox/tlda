@@ -6,7 +6,9 @@ import { promisify } from 'node:util'
 import { listModels } from './models.mjs'
 import { readDaemonConfig, readDaemonConfigForCwd, withDaemonModelAliases } from './permission-ledger.mjs'
 import { claudeAccountTokens, codexHomeFor } from './launch-credentials.mjs'
+import { chooseClaudeAccount } from './claude-account-choice.mjs'
 import { readClaudeCenter } from './claude-center.mjs'
+import { claudeUsageForModel } from '../shared/spawn-model-options.mjs'
 import { collectSeatUsage, createSeatUsageCache } from './provider-usage.mjs'
 
 // Seat usage is asked of each provider, so it is cached in this daemon's
@@ -299,6 +301,14 @@ export async function probeSpawnAvailability({ cwd = null, env = process.env, no
     // mint bills to that account rather than the Keychain login in place.
     const defaultClaudeUsage = of('claude', harnesses.claude.defaultAccount)
     if (defaultClaudeUsage) harnesses.claude.usage = defaultClaudeUsage
+    // A mint that names no account gets one per model, so each model shows its own.
+    if (harnesses.claude.defaultAccount) {
+      harnesses.claude.models = harnesses.claude.models.map(model => {
+        const { center } = chooseClaudeAccount({ accounts: config.accounts, agentConfigDir: config.agentConfigDir, model, seats, fresh: true })
+        const reading = claudeUsageForModel(of('claude', center), model)
+        return { ...model, account: center, ...(reading ? { usage: reading } : {}) }
+      })
+    }
     harnesses.claude.accounts = harnesses.claude.accounts.map(account => (of('claude', account.name) ? { ...account, usage: of('claude', account.name) } : account))
   }
   return {

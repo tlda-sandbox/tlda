@@ -38,6 +38,8 @@ export type AvailableSpawnModels = {
     pinned?: boolean
     options: Record<string, SpawnModelOptionSpec>
     usage?: SeatUsage | null
+    // The Claude account a mint of this model gets when it names none.
+    account?: string
   }>
   defaultAlias: string
   machine: string | null

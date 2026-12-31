@@ -13,6 +13,8 @@
 //    optional project, and starts one agent through cloud-launch.
 // 4. From an archived project the form suggests no project, and cannot start an
 //    agent until one is chosen.
+// 6. With no seat picked, each Claude model shows the account the daemon would
+//    use for it, and a used-up Fable allowance stops only a Fable agent.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
@@ -21,7 +23,7 @@ import { chromium } from 'playwright'
 import { TLSocketRoom } from '@tldraw/sync-core'
 import { syncSchema } from '../server/lib/sync-rooms.mjs'
 
-async function openMintPanel(t, { machines, defaultDaemonKey, active = ['paper'], cloud = null }) {
+async function openMintPanel(t, { machines, defaultDaemonKey, active = ['paper'], cloud = null, claude = null }) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   const page = await browser.newPage({ viewport: { width: 1280, height: 880 } })
   const room = new TLSocketRoom({ schema: syncSchema })
@@ -100,6 +102,7 @@ async function openMintPanel(t, { machines, defaultDaemonKey, active = ['paper']
                 defaultAccount: 'max',
                 models: [{ alias: 'opus', default: true, options: { effort: { default: 'high', values: { low: {}, high: {} } } } }],
                 accounts: [{ name: 'max', ok: true }],
+                ...claude,
               },
             },
           },
@@ -336,4 +339,32 @@ test('cloud is picked like any machine, offers its models, and needs no project'
   await page.waitForTimeout(300)
   assert.equal(launches.length, 2)
   assert.deepEqual([launches[1].machine, launches[1].model, launches[1].effort], [{ name: 'cloud', account: 'author.two' }, 'neon', 'high'])
+})
+
+test('each Claude model shows the account it would start on, and Fable\'s own limit stops only Fable', async t => {
+  const window = (name, usedPercent) => ({ name, usedPercent, resetsAtMs: Date.now() + 86_400_000 })
+  const usage = (account, fable) => ({ harness: 'claude', account, status: 'ok', windows: [window('5h', 10), window('weekly', 40), window('weekly fable', fable)] })
+  const model = (alias, account) => ({ alias, id: `claude-${alias}-5`, account, usage: { ...usage(account, 0), windows: [window('5h', 10), window('weekly', 40)] }, options: {} })
+  const { page, panel, launches } = await openMintPanel(t, { machines: ['mini:testing'], defaultDaemonKey: 'mini:testing', claude: {
+    models: [model('opus', 'team'), model('fable', 'max')],
+    accounts: [{ name: 'max', ok: true, usage: usage('max', 20) }, { name: 'team', ok: true, usage: usage('team', 100) }],
+  } })
+  await panel.getByRole('button', { name: 'Mint', exact: true }).click()
+  const field = panel.locator('.fleet-agents-spawn-search')
+  const mint = panel.getByRole('button', { name: 'Mint agent ↵' })
+  const seat = panel.locator('.fleet-agents-mint-option', { hasText: /^seat:/ })
+  await field.fill('paper kitty opus')
+  await seat.filter({ hasText: /team/ }).waitFor({ state: 'visible' })
+  await field.fill('paper kitty fable')
+  await seat.filter({ hasText: /max/ }).waitFor({ state: 'visible' })
+
+  await field.fill('seat:team paper kitty fable')
+  await panel.getByText(/Seat team is exhausted.*weekly fable 0% left/).waitFor({ state: 'visible' })
+  if (process.env.TLDA_TEST_SHOT) await page.screenshot({ path: `${process.env.TLDA_TEST_SHOT}-fable.png` })
+  await field.fill('seat:team paper kitty opus')
+  await page.waitForFunction(button => !button.disabled, await mint.elementHandle())
+  assert.equal(await panel.getByText(/is exhausted/).count(), 0)
+  await mint.click()
+  await page.waitForTimeout(300)
+  assert.deepEqual(launches.map(launch => [launch.model, launch.claudeCenter]), [['opus', 'team']])
 })

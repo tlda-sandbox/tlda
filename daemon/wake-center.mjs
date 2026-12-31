@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
-import { claudeCenterChoices, counterpartConfigDirs, validateClaudeCenter } from '../agent-launch/claude-center.mjs'
+import { chooseClaudeAccount, claudeAccountOut, isOwnClaudeAccount } from '../agent-launch/claude-account-choice.mjs'
+import { claudeAccountApplies, claudeAccounts, claudeCenterChoices, counterpartConfigDirs, validateClaudeCenter } from '../agent-launch/claude-center.mjs'
 
 // A project's account can change while Codex sleeps. Its session stays in
 // the original account's copy of the same lane. Keep today's grant and model.
@@ -42,6 +43,27 @@ export function resolveWakeClaudeCenter({ facts, requestedCenter, accounts } = {
   return center
 }
 
+// The account a wake uses when it names none: `{ center, reason }`, or null to
+// keep the recorded one. Only an agent whose account nobody picked is chosen
+// for (agent-launch/claude-account-choice.mjs), and only among the owner's own
+// accounts. A mint from before `claudeCenterSource` was recorded does not say
+// whether somebody picked, so it moves only off an account that is out.
+export function automaticWakeAccount({ facts, model, accounts, home, seats, fresh, now } = {}) {
+  const recipe = facts?.launchRecipe
+  const current = recipe?.claudeCenter
+  if (!current || accountSelectionRefusal(facts)) return null
+  const { claudeCenterSource: source } = recipe
+  if (source !== undefined && source !== 'default') return null
+  const spec = model || recipe.modelSpec || { alias: recipe.model }
+  if (!claudeAccountApplies({ model: spec.id, harnessOptions: spec.harnessOptions })) return null
+  const context = { accounts, home, model: spec, seats, fresh, now }
+  if (recipe.for && claudeAccounts(context).people[recipe.for] !== undefined) return null
+  if (!isOwnClaudeAccount({ center: current, accounts, home })) return null
+  const choice = chooseClaudeAccount(context)
+  if (source === undefined && (choice.fellBack || !claudeAccountOut({ center: current, ...context }))) return null
+  return choice
+}
+
 // What the agents panel offers for one agent: the accounts it can be moved to
 // and the one it runs on now, which is the account its mint or its last move
 // recorded. It is never read from the configured default: that is a switch the
@@ -70,11 +92,13 @@ export function agentAccountChoices({ facts, home, accounts } = {}) {
   }
 }
 
-export function recordWakeClaudeCenter({ store, mintId, center, result } = {}) {
+// `source` is how the account was picked: 'explicit' for one a person or agent
+// named, which later wakes keep, or 'default' for an automatic one.
+export function recordWakeClaudeCenter({ store, mintId, center, source = 'explicit', result } = {}) {
   if (center === undefined) return
   if (!result?.ok || !result.resumed) {
     throw new Error(`Account selection did not occur: wake did not resume mint ${mintId}; the requested account was not saved`)
   }
   const current = store.get(mintId)
-  store.updateLaunchRecipe(mintId, { ...current.launchRecipe, claudeCenter: center })
+  store.updateLaunchRecipe(mintId, { ...current.launchRecipe, claudeCenter: center, claudeCenterSource: source })
 }
