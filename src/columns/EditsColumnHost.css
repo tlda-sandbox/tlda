@@ -319,9 +319,10 @@
 .edits-col__option--in .edits-col__label,
 .edits-col__option--in .edits-col__why,
 .edits-col__option--in .edits-col__ranked,
-.edits-col__option--in .edits-col__splice,
 .edits-col__slot--in .edits-col__close { opacity: 0.4; }
-.edits-col__option--in .edits-col__context { color: inherit; }
+/* The edit itself a little brighter than the sentences around it, as before. */
+.edits-col__option--in .edits-col__splice { opacity: 0.55; }
+.edits-col__option--in .edits-col__context { color: inherit; opacity: 0.73; }
 .edits-col__in-paper { margin-left: auto; }
 .edits-col__earlier-toggle ~ .edits-col__in-paper { margin-left: 0; }
 .edits-col__slot--open .edits-col__in-paper:not(.edits-col__in-paper--quiet) .edits-col__put-back { color: var(--text-bright); }
