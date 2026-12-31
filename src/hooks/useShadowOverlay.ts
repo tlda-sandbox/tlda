@@ -29,7 +29,7 @@ import { readProjectLink } from '../../shared/project-link.mjs'
 import { openEditsColumn, openHistoryVersion } from '../openHistoryVersion'
 import { isActiveColumnShape, usePageColumn } from './usePageColumn'
 import { deckAlignmentX, htmlAlignmentOffset } from '../htmlCompare'
-import type { PageColumnOptions } from './usePageColumn'
+import type { FirstPages, PageColumnOptions } from './usePageColumn'
 import { PAGE_GAP, PDF_HEIGHT, PDF_WIDTH, TARGET_WIDTH } from '../layoutConstants'
 import { useSideColumns } from '../columns/useSideColumns'
 import { SIDE_COLUMN_GAP, type ColumnSlot, type ReturnPage } from '../columns/sideColumnsModel'
@@ -329,7 +329,7 @@ export function useShadowOverlay(
     // Reloaded, the tab stays where its reader had got to.
     const [opened] = window.performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
     const stay = !!opened && opened.type !== 'navigate'
-    if (link.history) openHistoryVersion(projectName, link, undefined, { stay })
+    if (link.history) openHistoryVersion(projectName, link, { stay })
     if (link.edits) openEditsColumn(projectName, link.edits, { stay })
   }, [projectName])
 
@@ -350,6 +350,7 @@ export function useShadowOverlay(
     shadowTimeBounds: timeBounds,
     shadowActiveVersion: activeVersion,
     shadowLoading: !!activeVersion && (scrubberSlot?.status?.loading ?? true),
+    shadowComing: scrubberSlot?.status?.coming ?? false,
     shadowVisible: historyVisible,
     shadowColumnX: scrubberColumn?.x ?? firstX,
     shadowYOffset: scrubberColumn?.yOffset ?? 0,
@@ -437,6 +438,7 @@ function WholeVersionColumn({
   const shadowLayoutError = layoutForRender?.error ?? null
   const [deckColumnX, setDeckColumnX] = useState<number | null>(null)
   const [alignmentError, setAlignmentError] = useState<string | null>(null)
+  const [firstPages, setFirstPages] = useState<FirstPages | null>(null)
   const documentRef = useRef(document)
   documentRef.current = document
 
@@ -630,6 +632,7 @@ function WholeVersionColumn({
       columnX, totalPages: shadowTotalPages, yOffset: shadowYOffset,
       active,
       onDragPosition: (x, y) => dragColumn(id, x, y),
+      onFirstPages: setFirstPages,
       prefetch: 1, opacity: 0.9,
       ...(htmlPages ? { htmlPages } : {}),
     }
@@ -637,10 +640,11 @@ function WholeVersionColumn({
 
   const column = usePageColumn(editorRef.current, columnOptions)
   const loading = !htmlPages && !layoutForRender
-  const error = shadowLayoutError ?? alignmentError
+  const coming = !!firstPages?.coming
+  const error = shadowLayoutError ?? alignmentError ?? firstPages?.error ?? null
   useLayoutEffect(() => {
-    update(id, { status: { y: alignedYOffset, deckX: deckColumnX, loading, error } })
-  }, [id, committedVersion.hash, alignedYOffset, deckColumnX, loading, error, update])
+    update(id, { status: { y: alignedYOffset, deckX: deckColumnX, loading, coming, error } })
+  }, [id, committedVersion.hash, alignedYOffset, deckColumnX, loading, coming, error, update])
 
   const loadTargetPage = column?.loadTargetPage
   useEffect(() => {

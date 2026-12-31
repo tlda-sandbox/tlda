@@ -669,7 +669,7 @@ async function buildHistoricalDvi(ctx) {
       } catch (error) { console.warn(`[ensure] historical Lean reading unavailable: ${error.message}`) }
     }
     // Directory-aware, loud-on-failure compile (shared with shadow-repo).
-    const { dviPath, synctexPath, compileDir, logPath } = await compileHistoricalDvi({ srcDir: tmpSrc, mainFile: historicalRoot })
+    const { dviPath, synctexPath, compileDir, logPath } = await compileHistoricalDvi({ srcDir: tmpSrc, mainFile: historicalRoot, quiet: ctx.quiet === true })
 
     // Delete any preserved .bbl BEFORE the new DVI lands (same atomic-pair
     // reasoning as the live publish): a failure or crash between the copies

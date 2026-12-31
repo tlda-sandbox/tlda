@@ -22,6 +22,7 @@ import type { DiffNote } from '../printedDiff'
 import type { ShadowVersion } from '../historyStore'
 import { placeAmong, stepFrom, tagsOf, type VersionHistory } from '../historyVersions'
 import { VersionLabel } from './VersionLabel'
+import { VersionOpening } from './VersionOpening'
 import { SpaceTimeDots, type ChangelogCommit } from './SpaceTimeDots'
 import { timeShort } from '../../shared/time-short.mjs'
 import './ShadowHistoryOverlay.css'
@@ -312,11 +313,12 @@ export function ShadowHistoryOverlay({
       )}
 
       <div className="shadow-scrubber-says">
+        <VersionOpening />
         {(layoutError || wholeDocumentDiffError || historyError) && (
           <div role="alert" className="shadow-history-error">{layoutError || wholeDocumentDiffError || historyError}</div>
         )}
         {loading && activeVersion && !layoutError && !wholeDocumentDiffError && (
-          <div role="status">Loading version {activeVersion.hash.slice(0, 7)}…</div>
+          <div role="status">Getting {activeVersion.calledAs ?? tags[0]?.name ?? activeVersion.hash.slice(0, 7)} ready…</div>
         )}
         {wholeDocumentDiffPending && !wholeDocumentDiffError && (
           <div role="status">

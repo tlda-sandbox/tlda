@@ -42,7 +42,7 @@ export function setCompareRef(projectName, hash7) {
   if (hash7) _compareRefs.set(projectName, hash7)
   else _compareRefs.delete(projectName)
 }
-import { tmpdir } from 'os'
+import { constants, setPriority, tmpdir } from 'os'
 import { createHash } from 'crypto'
 import { projectDir, liveProjectDir, sourceDir, outputDir, readProject, sourceLifecycleStore } from './project-store.mjs'
 import { committedVersionOrigin } from './source-lifecycle.mjs'
@@ -1340,12 +1340,13 @@ export function getShadowRepoDir(name) {
  * (or the exec error). Callers must NOT swallow this — a blank shadow column
  * is exactly the failure mode we're eliminating.
  *
- * @param {{ srcDir: string, mainFile: string }} args
+ * @param {{ srcDir: string, mainFile: string, quiet?: boolean }} args
  *   srcDir  — root of the checked-out source tree
  *   mainFile — repo-relative path to the main tex (may include a subdir)
+ *   quiet — nobody is waiting for it yet, so it runs below other work
  * @returns {{ texBase, compileDir, dviPath, synctexPath, logPath }}
  */
-export async function compileHistoricalDvi({ srcDir, mainFile }) {
+export async function compileHistoricalDvi({ srcDir, mainFile, quiet = false }) {
   const texBase = basename(mainFile, '.tex')
   const compileDir = join(srcDir, dirname(mainFile))
 
@@ -1384,10 +1385,13 @@ export async function compileHistoricalDvi({ srcDir, mainFile }) {
 
   let execErr = null
   try {
-    await execFileAsync(
+    const running = execFileAsync(
       'latexmk', ['-dvi', '-recorder', '-synctex=1', '-f', '-interaction=nonstopmode', `-usepretex=${PRETEX}`, `${texBase}.tex`],
       { cwd: compileDir, timeout: 180000, maxBuffer: 50 * 1024 * 1024 },
     )
+    // What latexmk starts after this inherits it.
+    if (quiet && running.child?.pid) try { setPriority(running.child.pid, constants.priority.PRIORITY_BELOW_NORMAL) } catch { /* it has already ended */ }
+    await running
   } catch (e) { execErr = e }
 
   const dviPath = join(compileDir, `${texBase}.dvi`)

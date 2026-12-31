@@ -1,4 +1,4 @@
-import type { Editor, TLShapeId } from 'tldraw'
+import { atom, type Editor, type TLShapeId } from 'tldraw'
 import { findVersion, type ShadowVersion } from './historyStore'
 import { log } from './logger'
 import { RAIL_GAP } from './hooks/columnHandle'
@@ -15,15 +15,11 @@ type AppWindow = Window & {
   __openEditsColumn?: (slotId?: string | null) => string | undefined
 }
 
-/** Waits for the canvas: in a tab just opened there may be nowhere to show it yet. */
-async function showOnCanvas(message: string) {
-  const { showNavigateToast } = await import('./document-pages/navigateToast')
-  for (let i = 0; i < 600; i++) {
-    const { __tldraw_editor__: editor, __tldaCameraRestoredAt: restored } = window as AppWindow
-    if (editor && restored) { showNavigateToast(editor, 'shape:none' as TLShapeId, message); return }
-    await new Promise(resolve => setTimeout(resolve, 50))
-  }
-}
+/**
+ * A version that has been asked for and has no column yet, or why it can't have
+ * one. HistoryOpening.tsx says it where the version bar will be.
+ */
+export const openingVersion = atom<{ name: string; error?: string } | null>('opening version', null)
 
 let latest = 0
 
@@ -35,6 +31,8 @@ async function bringHandleIntoView(handleId: TLShapeId, slotId?: string | null) 
     return handle() && restored && (!fitting || fitted)
   }
   for (let i = 0; i < 200 && !ready(); i++) await new Promise(resolve => setTimeout(resolve, 50))
+  // A link with a page is still on its way there: going across now would stop it short.
+  for (let i = 0; i < 40 && (window as AppWindow).__tldraw_editor__?.getCameraState() === 'moving'; i++) await new Promise(resolve => setTimeout(resolve, 50))
   const beside = handle(), editor = (window as AppWindow).__tldraw_editor__
   if (!editor || !beside) return
   let targetY: number | null = null
@@ -78,19 +76,26 @@ export function openEditsColumn(_project: string, edits: string | null | undefin
 /**
  * Open a version beside the paper, as a link names it (shared/project-link.mjs):
  * the start of its hash or a Git tag, where it can be seen. One that can't be
- * found says so. `stay` leaves the view alone.
+ * found says so. `stay` leaves the view alone. Until there is a column to say
+ * it, `openingVersion` says the version is being got ready.
  */
-export function openHistoryVersion(project: string, { history, historyTime }: { history: string | null; historyTime?: number | null }, showError: (message: string) => unknown = showOnCanvas, { stay = false } = {}) {
+export function openHistoryVersion(project: string, { history, historyTime }: { history: string | null; historyTime?: number | null }, { stay = false } = {}) {
   if (!history) return
   const mine = ++latest
+  openingVersion.set({ name: history })
   // An old link has the time beside the whole hash, and needs no lookup.
   const version = historyTime && /^[0-9a-f]{40}$/i.test(history) ? Promise.resolve({ hash: history, timestamp: historyTime }) : findVersion(project, history)
   version.then(
     found => {
       if (mine !== latest) return
+      openingVersion.set(null)
       const columnId = (window as AppWindow).__shadowScrubVersion?.(found)
       if (!stay && columnId) void bringIntoView(found, columnId)
     },
-    error => { log.error('history', String(error?.message ?? error)); showError(error instanceof Error ? error.message : String(error)) },
+    error => {
+      const message = error instanceof Error ? error.message : String(error)
+      log.error('history', message)
+      if (mine === latest) openingVersion.set({ name: history, error: message })
+    },
   )
 }

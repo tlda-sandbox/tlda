@@ -92,6 +92,7 @@ import { createDataDiskHealth } from './lib/data-disk-health.mjs'
 import { createContinuousProfiler } from './lib/continuous-profiler.mjs'
 import { startMemorySampler } from './lib/memory-sampler.mjs'
 import { createFleetFrameStallTracker, resolveStallMs } from './lib/fleet-frame-stalls.mjs'
+import { createLinkedVersions } from './lib/linked-versions.mjs'
 import { createClientLogHandler } from './lib/client-log-sink.mjs'
 import { createRuntimeErrorCardFanin } from './lib/runtime-error-card-fanin.mjs'
 import { createClientProfileWindowHandler } from './lib/client-profile-window-sink.mjs'
@@ -7916,6 +7917,8 @@ app.locals.sendDaemonEphemeral = sendDaemonEphemeral
 app.locals.daemonConnections = daemonConnections
 app.locals.sourceRoomDaemon = sourceRoomDaemon
 app.locals.sendProjectSourceDaemon = sendProjectSourceDaemon
+const linkedVersions = createLinkedVersions({ readTags: project => sendProjectSourceDaemon(project, 'project-git-remote', { operation: 'checkout-tags' }) })
+app.locals.linkedVersions = linkedVersions
 // Whether a project's checkouts hold saves that have not reached it, computed
 // when asked (lib/source-sync-state.mjs); nothing stores the answer.
 async function proposalReached(name, revision) {
@@ -11874,6 +11877,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       ...(warnings.length ? { warnings } : {}),
       ...(inserted.answer ? { answer: inserted.answer } : {}) }
     onStored?.(result)
+    void linkedVersions.prepare(text)
     for (const ev of insertedEvents) {
       const { materializableAttachments: _materializableAttachments, materializationRecipients, readerFetchOnlyRecipients = [], ...broadcastEv } = ev
       broadcastEvent('fleet-event', broadcastEv)

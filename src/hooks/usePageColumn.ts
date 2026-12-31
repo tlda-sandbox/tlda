@@ -53,7 +53,11 @@ export interface PageColumnOptions {
    * of PDF rows. Absent for paged documents.
    */
   htmlPages?: Array<{ root: string; shapeId: string }>
+  /** Told while the first pages are on their way, and when they are there or can't be. */
+  onFirstPages?: (pages: FirstPages) => void
 }
+
+export interface FirstPages { coming: boolean; error: string | null }
 
 export interface PageColumnHandle {
   loadTargetPage: (target: string, localPage: number) => Promise<TLShapeId | null>
@@ -196,6 +200,7 @@ class PageColumn {
   columnX: number
   private yOffset: number
   private active: boolean
+  private firstPages: FirstPages | null = null
   // The column's handle: drag it to move the column (src/hooks/columnHandle.ts).
   private handle: ColumnHandle | null = null
   private hiddenStyleEl: HTMLStyleElement | null = null
@@ -397,7 +402,12 @@ class PageColumn {
       try {
         const url = pageUrl(this.options.source, this.options.projectName, pageNum)
         const resp = await fetch(url)
-        if (!resp.ok || this.destroyed) return
+        if (this.destroyed) return
+        if (!resp.ok) {
+          const answer = await resp.json().catch(() => null) as { error?: string; detail?: string } | null
+          this.tellFirstPages({ coming: false, error: `Page ${pageNum} can’t be shown: ${answer?.detail || answer?.error || `the server answered ${resp.status}`}` })
+          return
+        }
         svgText = await resp.text()
       } catch (e) {
         // An explicitly unmappable shadow row renders its failure visibly
@@ -437,9 +447,19 @@ class PageColumn {
         })
       }
       this.loaded.add(pageNum)
+      this.tellFirstPages({ coming: false, error: null })
     } catch (e) {
       console.warn(`[page-column] fetch page ${pageNum} failed:`, e)
+      this.tellFirstPages({ coming: false, error: `Page ${pageNum} can’t be shown: ${e instanceof Error ? e.message : String(e)}` })
     }
+  }
+
+  /** Only until there is a page to see: after that, what is there speaks for itself. */
+  private tellFirstPages(now: FirstPages) {
+    if (this.destroyed || (this.loaded.size > 0 && (now.coming || now.error))) return
+    if (now.coming === this.firstPages?.coming && now.error === this.firstPages.error) return
+    this.firstPages = now
+    this.options.onFirstPages?.(now)
   }
 
   sync() {
@@ -465,6 +485,7 @@ class PageColumn {
     )
     if (!range) {
       if (this.loaded.size > 0) this.removePages([...this.loaded])
+      this.tellFirstPages({ coming: false, error: null })
       return
     }
 
@@ -481,6 +502,10 @@ class PageColumn {
       if (!this.loaded.has(p) && !this.fetching.has(p)) toAdd.push(p)
     }
     if (toAdd.length > 0) {
+      // The page being looked at first, then the ones around it.
+      const middle = (this.editor.getViewportPageBounds().center.y - this.yOffset) / (PAGE_HEIGHT + PAGE_GAP) + 0.5
+      toAdd.sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle))
+      this.tellFirstPages({ coming: true, error: null })
       ;(async () => {
         for (const p of toAdd) {
           if (this.destroyed) break

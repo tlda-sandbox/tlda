@@ -149,17 +149,17 @@ export function openProjectPageLink(editor: Editor, target: HTMLElement, doc: Pi
     else navigateToPage(mainEditor, doc, link.page)
   }
   // After the move: the old version or Edits column is lined up with the paper where it is read.
-  if (link.history) openHistoryVersion(doc.projectName, link, showError)
+  if (link.history) openHistoryVersion(doc.projectName, link)
   if (link.edits) openEditsColumn(doc.projectName, link.edits)
   return true
 }
 
 /** A click on `paper@1a2b3c4` or `@1a2b3c4`: that version, beside the paper open here or in another paper's own tab. */
-export function openVersionReference(reference: string, openProject: string | null | undefined, showError: (message: string) => void): boolean {
+export function openVersionReference(reference: string, openProject: string | null | undefined): boolean {
   const version = readProjectVersion(reference)
   const project = version && (version.project || openProject)
   if (!version || !project) return false
-  if (project === openProject) openHistoryVersion(project, version, showError)
+  if (project === openProject) openHistoryVersion(project, version)
   else window.open(appendToken(new URL(projectLinkHref({ project, history: version.history }), window.location.href).toString()), '_blank', 'noopener,noreferrer')
   return true
 }
