@@ -4,6 +4,7 @@ import { log } from './logger'
 import { RAIL_GAP } from './hooks/columnHandle'
 import { TARGET_WIDTH } from './layoutConstants'
 import { beginJump } from './canvasJump'
+import { setCameraForApp } from './appCameraMoves'
 import { recordPlaceDeparture } from './placeStack'
 import { fitted, viewSettled } from './columns/fitBeside'
 
@@ -24,7 +25,20 @@ export const openingVersion = atom<{ name: string; error?: string } | null>('ope
 
 let latest = 0
 
-async function bringHandleIntoView(handleId: TLShapeId, slotId?: string | null) {
+/** Where the view was before a corner switch slid it across to the column it opened. */
+let across: { editor: Editor; from: number; to: number; z: number } | null = null
+
+/** The column closed: back across to the paper, unless the reader has moved since. */
+export function slideBack(editor: Editor) {
+  const was = across
+  across = null
+  if (!was || was.editor !== editor) return
+  const camera = editor.getCamera()
+  if (Math.abs(camera.z - was.z) > 1e-3 || Math.abs(camera.x - was.to) > 2) return
+  setCameraForApp(editor, { ...camera, x: was.from })
+}
+
+async function bringHandleIntoView(handleId: TLShapeId, slotId?: string | null, comeBack = false) {
   const handle = () => (window as AppWindow).__tldraw_editor__?.getShape(handleId)
   // In a tab just opened, the view first goes where it was left, and a phone fits the page to it.
   const ready = () => {
@@ -55,7 +69,9 @@ async function bringHandleIntoView(handleId: TLShapeId, slotId?: string | null) 
   if (seen >= Math.min(w, TARGET_WIDTH) / 4 && yVisible) return
   recordPlaceDeparture(editor)
   // Both of them where there is room, and otherwise the one asked for.
-  beginJump(editor).centerOnPoint({ x: w > TARGET_WIDTH * 1.5 ? beside.x : left + TARGET_WIDTH / 2, y: targetY ?? (y + h / 2) })
+  const to = w > TARGET_WIDTH * 1.5 ? beside.x : left + TARGET_WIDTH / 2
+  if (comeBack) across = { editor, from: editor.getCamera().x, to: w / 2 - to, z: editor.getCamera().z }
+  beginJump(editor).centerOnPoint({ x: to, y: targetY ?? (y + h / 2) })
 }
 
 /**
@@ -63,16 +79,16 @@ async function bringHandleIntoView(handleId: TLShapeId, slotId?: string | null) 
  * somewhere it can't be seen from: a chat off to the side, or any phone. Up and
  * down the view stays, since the two are level.
  */
-async function bringIntoView({ hash }: ShadowVersion, columnId: string) {
-  await bringHandleIntoView(`shape:shadow-col-handle-${columnId}-shadow-${hash.slice(0, 7)}` as TLShapeId)
+export async function bringIntoView({ hash }: ShadowVersion, columnId: string, comeBack = false) {
+  await bringHandleIntoView(`shape:shadow-col-handle-${columnId}-shadow-${hash.slice(0, 7)}` as TLShapeId, null, comeBack)
 }
 
 /** Open the Edits column beside the paper (and expand a named slot when given). */
-export function openEditsColumn(_project: string, edits: string | null | undefined, { stay = false } = {}) {
+export function openEditsColumn(_project: string, edits: string | null | undefined, { stay = false, comeBack = false } = {}) {
   if (!edits) return
   const slotId = edits === '1' ? null : edits
   const columnId = (window as AppWindow).__openEditsColumn?.(slotId)
-  if (!stay && columnId) void bringHandleIntoView(`shape:edits-col-handle-${columnId}` as TLShapeId, slotId)
+  if (!stay && columnId) void bringHandleIntoView(`shape:edits-col-handle-${columnId}` as TLShapeId, slotId, comeBack)
 }
 
 /**
