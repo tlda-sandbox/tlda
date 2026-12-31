@@ -174,6 +174,10 @@ const CLASSROOM_COMMANDS = [
   ['setup', 'Create/update a course and assignment, then freeze the handout'],
   ['login', 'Print a fresh instructor login link for an existing course'],
   ['repair', 'Print a 7-day link that gets a locked-out student back in'],
+  ['open', 'Open a class for a new term and print its instructor\'s sign-in link'],
+  ['homework', 'Set a homework\'s title and due date in a class'],
+  ['try', 'Take a homework\'s ZIP through everything a student does with it, and say if it is ready'],
+  ['end', 'Sign a finished class\'s students out for good, keeping their work'],
   ['assignments', 'List a course\'s assignments and whether each can be marked'],
   ['attach', 'Point an assignment at an already-built solutions project, so it can be marked'],
   ['new', 'Start a deck, chapter or homework as its own project, bound to the schedule'],
@@ -5318,6 +5322,50 @@ async function cmdClassroomRepair() {
   console.log(`  ${result.repairUrl}`)
 }
 
+// A term, on a Classroom server that holds no projects: the class and its
+// instructor, then each homework by name and due date, then its end.
+// `classroom setup` does the first two together with rendering the homework,
+// on a server that also builds.
+async function cmdClassroomOpen() {
+  const usage = 'Usage: tlda classroom open --course <id> --course-title "Title" --instructor-login <login> --instructor-preferred-name "Name" --instructor-token-out <new-private-path>'
+  if (hasFlag('help')) { console.log(usage); return }
+  const [courseId, title, login, preferredName, tokenOut] = ['course', 'course-title', 'instructor-login', 'instructor-preferred-name', 'instructor-token-out'].map(name => getFlag(name))
+  if (!courseId || !title || !login || !preferredName || !tokenOut) { console.error(usage); process.exit(1) }
+  const fd = openSync(resolve(tokenOut), 'wx', 0o600)
+  let token
+  try {
+    ({ token } = await api('POST', '/api/classroom/courses', { id: courseId, title, preferredName, instructorDisplayName: preferredName, instructorUniversityLogin: login }))
+    if (token) writeFileSync(fd, `${token}\n`)
+  } finally { closeSync(fd); if (!token) unlinkSync(resolve(tokenOut)) }
+  if (!token) throw new Error(`Class ${courseId} already has an instructor, so nobody new was made. To sign them in: tlda classroom login --course ${courseId}`)
+  const { handoffUrl, expiresAt } = await api('POST', `/api/classroom/courses/${encodeURIComponent(courseId)}/instructor-handoff`, {}, { headers: { 'x-tlda-student-token': token } })
+  console.log(`Opened ${title} (${courseId}). Students can join it now.`)
+  console.log(`The instructor's credential is in ${resolve(tokenOut)}; 'tlda classroom homework' needs it.`)
+  console.log(`${preferredName} signs in here. Single use; expires ${expiresAt}.\n  ${handoffUrl}`)
+}
+
+async function cmdClassroomHomework() {
+  const usage = 'Usage: tlda classroom homework --course <id> --assignment <id> --assignment-title "Title" --due 2027-01-21T23:59:00-05:00 --instructor-token-file <path>'
+  if (hasFlag('help')) { console.log(usage); return }
+  const [courseId, id, title, dueAt, tokenFile] = ['course', 'assignment', 'assignment-title', 'due', 'instructor-token-file'].map(name => getFlag(name))
+  if (!courseId || !id || !title || !dueAt || !tokenFile) { console.error(usage); process.exit(1) }
+  const headers = { 'x-tlda-student-token': readFileSync(resolve(tokenFile), 'utf8').trim() }
+  const { assignments } = await api('GET', `/api/classroom/courses/${encodeURIComponent(courseId)}/assignments`, undefined, { headers })
+  // Everything already recorded about it is kept: only its title and due date are set here.
+  const row = await api('POST', `/api/classroom/courses/${encodeURIComponent(courseId)}/assignments`, { ...assignments.find(item => item.id === id), id, title, dueAt }, { headers })
+  console.log(`${row.id}: ${row.title}, due ${new Date(row.dueAt).toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'long' })}`)
+}
+
+async function cmdClassroomEnd() {
+  const usage = 'Usage: tlda classroom end --course <id> --confirm\n\n  Signs every student of a finished class out for good and closes it to new ones.\n  Students, hand-ins and marks stay, and instructors stay signed in.'
+  if (hasFlag('help')) { console.log(usage); return }
+  const courseId = getFlag('course')
+  if (!courseId || !hasFlag('confirm')) { console.error(usage); process.exit(1) }
+  const done = await api('POST', `/api/classroom/courses/${encodeURIComponent(courseId)}/end-student-sign-ins`, {})
+  console.log(`Ended ${courseId}: ${done.students} students signed out, ${done.passkeys} passkeys and ${done.devices} devices and links cancelled.`)
+  console.log(`Kept: every student, and all ${done.submissionsKept} hand-ins with their marks.`)
+}
+
 async function cmdClassroomAssignments() {
   if (hasFlag('help')) {
     console.log('Usage: tlda classroom assignments --course <id>')
@@ -5366,6 +5414,10 @@ ${formatCommandRows(CLASSROOM_COMMANDS)}`)
     case 'setup': await cmdClassroomSetup(); break
     case 'login': await cmdClassroomLogin(); break
     case 'repair': await cmdClassroomRepair(); break
+    case 'open': await cmdClassroomOpen(); break
+    case 'homework': await cmdClassroomHomework(); break
+    case 'end': await cmdClassroomEnd(); break
+    case 'try': process.exitCode = await (await import('./lib/classroom-try.mjs')).runTry(args.slice(args.indexOf('try') + 1)); break
     case 'assignments': await cmdClassroomAssignments(); break
     case 'attach': await cmdClassroomAttach(); break
     case 'new': await cmdClassroomNew(); break
