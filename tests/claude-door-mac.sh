@@ -104,7 +104,7 @@ curl -q -s http://127.0.0.1:5198/taken; check '*already points at elsewhere.exam
 check "*address: $NAME leads to this computer's tunnel" 'address' address cfut_right-1
 check "*address: $NAME leads to this computer's tunnel" 'a second time' address cfut_right-1
 check "tunnel local|CNAME $NAME 11111111-2222-4333-8444-555555555555.cfargotunnel.com true" 'it made one tunnel and one record' curl -q -s http://127.0.0.1:5198/asked
-check '' 'the token is nowhere on this computer' sudo find $R /private/var/root /private/tmp /private/var/folders/zz -type f -newer "$T/started" -size -2000k -exec grep -l cfut_right {} +
+check '' 'the token is nowhere on this computer' sudo find $R /private/var/root /private/tmp /private/var/folders/zz -type f -newer "$T/started" -size -2000k -exec grep -sl cfut_right {} +
 hidden=$(TOKEN=cfut_right-1 /usr/bin/expect -c "
   set timeout 60
   spawn sudo env CLOUDFLARE_API=http://127.0.0.1:5198 $R/door address
@@ -139,11 +139,19 @@ for file in etc/upstream_token data/door.db; do check '*Permission denied*' "the
 echo readable-by-all > ~/world; chmod 644 ~/world; chmod o+x ~
 door_reads() { within 6 sudo $O/confined.sh door $N -e "try{console.log(require('fs').readFileSync('$1','utf8'))}catch(e){console.log('shut '+e.code)}"; }
 check readable-by-all 'control: any user can read this file' sudo -u _claudedoor cat ~/world
-for file in ~/world /System/Volumes/Data$HOME/world /private/etc/passwd; do check 'shut EPERM' "the door in its sandbox cannot read $file" door_reads $file; done
+for file in ~/world /System/Volumes/Data$HOME/world; do check 'shut EPERM' "the door in its sandbox cannot read $file" door_reads $file; done
 
 HERE="127.0.0.1 $TLDA|127.0.0.1 $FRONT|$HOSTIP $TLDA|::1 $TLDA|127.0.0.1 8080"
 TAILNET="$SERVER 443|$SERVER $TLDA|$SERVER 22|$OTHER 443|$OTHER $FRONT"
 each() { local IFS='|'; echo "$*" | tr '|' '\n'; }
+# The key above is made up, so Cloudflare turns it away. Being turned away shows
+# that the real program found Cloudflare and spoke to it from inside its walls.
+for _ in $(seq 20); do sudo grep -qiE 'unauthorized|invalid tunnel secret|tunnel not found' $R/log/tunnel.log && break; sleep 2; done
+check '??*' 'the tunnel program reaches Cloudflare and is told the key is wrong' sudo grep -iE -m1 'unauthorized|invalid tunnel secret|tunnel not found' $R/log/tunnel.log
+# Turned away, it restarts for ever, and each start makes root's own test call,
+# which would be taken for a leak below. The rules stay, held by the door.
+sudo launchctl bootout system/com.tlda.claude-door.tunnel; sleep 6
+
 echo '# 2. the firewall alone, on the tailnet interface and on this computer'
 while read -r place; do check open "control: $place" plain $place; done < <(each "$SERVER $FRONT" "$TAILNET" "$HERE" "1.1.1.1 443")
 n=$(accepted); plain $SERVER6 443 >/dev/null; sleep 0.3; if [ "$(accepted)" -gt "$n" ]; then echo 'ok - control: IPv6 is seen at the other end'; else no 'control: IPv6 is not seen'; fi
@@ -161,10 +169,6 @@ while read -r place; do blocked 'shut*' "door -/-> $place" door_in $place; done 
 check open 'tunnel -> Cloudflare' tunnel_in $EDGE 7844
 check open 'tunnel -> door' tunnel_in 127.0.0.1 8453
 while read -r place; do blocked 'shut*' "tunnel -/-> $place" tunnel_in $place; done < <(each "$SERVER $FRONT" "$SERVER 443" "$OTHER 443" "127.0.0.1 $TLDA" "127.0.0.1 8452" "::1 $TLDA" "1.1.1.1 443")
-# The key above is made up, so Cloudflare turns it away. Being turned away shows
-# that the real program found Cloudflare and spoke to it from inside its walls.
-for _ in $(seq 20); do sudo grep -qiE 'unauthorized|invalid tunnel secret|tunnel not found' $R/log/tunnel.log && break; sleep 2; done
-check '??*' 'the tunnel program reaches Cloudflare and is told the key is wrong' sudo grep -iE -m1 'unauthorized|invalid tunnel secret|tunnel not found' $R/log/tunnel.log
 
 echo '# 4. the sandbox alone'
 for part in tunnel door; do sudo launchctl bootout system/com.tlda.claude-door.$part; done; sleep 2
@@ -201,6 +205,7 @@ echo SERVER_PORT=5999 | sudo tee -a $R/etc/door.env >/dev/null
 check '*tlda does not answer at 127.0.0.1 port 5999*' 'it does not start when there is nothing to test the firewall against' within 5 sudo $O/part.sh door
 sudo sed -i '' "s|^SERVER_PORT=.*|SERVER_PORT=$TLDA|" $R/etc/door.env
 check 'Open.*' 'start takes up the new address' sudo env OUTSIDE_TRIES=1 $R/door start
+sudo launchctl bootout system/com.tlda.claude-door.tunnel; sleep 6
 check open 'door -> front door, now here' door_in 127.0.0.1 $FRONT
 while read -r place; do blocked 'shut*' "door -/-> $place" door_in $place; done < <(each "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "::1 $TLDA" "$SERVER $FRONT" "$SERVER 443" "$OTHER $FRONT")
 

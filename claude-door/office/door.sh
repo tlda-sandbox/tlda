@@ -20,11 +20,13 @@ one() { "$ROOT/app/claude-door/office/confined.sh" door "$ROOT/app/bin/node" --d
 label() { echo "com.tlda.claude-door.$1"; }
 loaded() { launchctl print "system/$(label "$1")" >/dev/null 2>&1; }
 running() { pgrep -U "$(user_of "$1")" >/dev/null 2>&1; }
-# Closing never waits for anything, a mistake in door.env least of all.
+# Closing never waits for anything, a mistake in door.env least of all, and goes
+# on when one of its steps fails.
+lasts=yes
 stop() {
   # The tunnel first: whatever else goes wrong, nothing outside can call.
   for part in tunnel door; do
-    launchctl disable "system/$(label $part)"
+    launchctl disable "system/$(label $part)" || lasts=no
     launchctl bootout "system/$(label $part)" 2>/dev/null || true
     pkill -KILL -U "$(user_of $part)" 2>/dev/null || true
   done
@@ -34,7 +36,7 @@ stop() {
 show() { for part in tunnel door; do if running $part; then echo "$part: running"; else echo "$part: stopped"; fi; done; }
 case "$1" in
   cut)
-    stop; echo "Closed."
+    stop; if [ $lasts = yes ]; then echo "Closed."; else echo "Closed, but it may open again after a restart: macOS did not take the order to keep it off."; fi
     (settings "$ROOT/etc/door.env") || { echo "claude-door: closed, but the sign-ins could not be ended until that file is right. Then run cut again, before start." >&2; exit 1; } ;;
   status) show ;;
 esac
@@ -62,7 +64,8 @@ case "$1" in
     echo "Open."
     for _ in $(seq "${OUTSIDE_TRIES:-12}"); do outside >/dev/null && break; sleep 5; done
     outside || true ;;
-  cut) one cancel || { echo "claude-door: closed, but the sign-ins could not be ended. Do not start it again before running cut once more." >&2; exit 1; } ;;
+  cut) one cancel || { echo "claude-door: closed, but the sign-ins could not be ended. Do not start it again before running cut once more." >&2; exit 1; }
+    [ $lasts = yes ] ;;
   add-passkey|connect) one "$1" ;;
   status)
     outside || true
@@ -70,7 +73,7 @@ case "$1" in
   lost-passkey) one forget-passkeys ;;
   remove)
     stop
-    for part in tunnel door; do launchctl enable "system/$(label $part)"; rm -f "/Library/LaunchDaemons/$(label $part).plist"; done
+    for part in tunnel door; do launchctl enable "system/$(label $part)" || true; rm -f "/Library/LaunchDaemons/$(label $part).plist"; done
     pfctl -a "$ANCHOR" -F rules 2>/dev/null || true
     for part in tunnel door; do dscl . -delete "/Users/$(user_of $part)" 2>/dev/null || true; dscl . -delete "/Groups/$(user_of $part)" 2>/dev/null || true; done
     rm -rf /Library/tlda-claude-door
