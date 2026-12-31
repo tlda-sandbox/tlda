@@ -12,8 +12,8 @@ const HOSTS = '.fleet-shape, .doc-card, .doc-clip-shape'
 /** A panel's buttons are drawn outside it, and name it. */
 const STRIP = '[data-fleet-chrome-owner]'
 export const TAPPED = 'data-tapped'
-/** The controls a tap shows on something other than a panel. */
-const CONTROLS = '.doc-card-ctl, .doc-clip-close'
+/** The controls a tap shows that aren't a panel's own buttons. */
+const CONTROLS = '.doc-card-ctl, .doc-clip-close, .call-picture-you'
 const SHOWN_MS = 5000
 /** A control that has just appeared leaves the rest of a double tap alone. */
 export const SETTLE_MS = 400
