@@ -434,6 +434,36 @@ setting, or one that does not load, every agent post waits for approval; an
 empty list protects nothing. A person running `class-publish` directly is never
 held.
 
+### Checked course publication
+
+A course that pins `STUDENT_SHA256` in its Pages workflow keeps its release
+checks outside the student site. The publisher reads `class-publish.json`
+from the tlda configuration directory. The file names two private directories
+on the publishing machine.
+
+```json
+{
+  "tools": "/path/to/private/checks",
+  "policy": "/path/to/private/reviewed-policy"
+}
+```
+
+The trusted tools directory supplies `course_release.py` and `private_gate.py`.
+The policy directory supplies the reviewed `standard.yml` workflow and its
+`controls/` directory with the checker, solution rules and issued-solution
+list pinned by the private gate. Keep these files outside all published trees.
+For a private rehearsal, `CLASS_PUBLISH_CONFIG` selects an alternate settings
+file.
+
+Use `class-publish <remote> --refresh <project> --stage-only` to review a
+served item without committing or pushing. The publisher checks the entire
+assembled tree, including downloads, encoded cells, both schedules and prior
+releases. It derives the upload fingerprint from the checked student files,
+including `.nojekyll`, and compares every staged Git blob. The Pages workflow
+is the only extra file. A dry run stops before assembly and cannot verify the
+resulting site. Review the proposed changes and the printed tree ID before
+publishing.
+
 ### Lean companions for a paper
 
 A LaTeX project's Lean proofs live under `checks/`, directly or in any

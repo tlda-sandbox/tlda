@@ -44,12 +44,14 @@ export async function reviewCourseItem({
   readDocumentRoots,
   acquireLock,
   readBinding,
+  checkedTree,
 }) {
   const address = { checkout: destination, remote, ref, url, pages }
   const strip = process.env.CLASS_PUBLISH_STRIP
   if (!strip) throw new Error('Use the configured course publisher for an actionable review')
   const course = dirname(dirname(strip))
   const tree = git(target, 'write-tree')
+  if (checkedTree && tree !== checkedTree) throw new Error('Publication changed before review')
   const pendingCommits = git(target, 'rev-list', '--reverse', remoteHead + '..' + before.head)
     .split('\n')
     .filter(Boolean)
