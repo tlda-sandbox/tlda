@@ -21,6 +21,7 @@
 // does not try — but it is the one obligation that comes with handing it a
 // handle.
 
+import { setTimeout as delay } from 'node:timers/promises'
 import { matchesFleetFilter, fleetFilterLabels, filterLabelsForAgent } from '../../shared/filter-semantics.mjs'
 import { labelsForAgent } from '../../shared/fleet-labels.mjs'
 
@@ -53,6 +54,37 @@ function termKey(term) {
  * otherwise paid one full multi-arm query per rejected row, up to maxPasses.
  */
 export const HISTORY_PAGE_FLOOR = 50
+
+// Reconnecting panels send their subscriptions together. Scan label_history
+// once for the union of their labels, then give each walk only its own spans.
+// Compressed frames arrive on separate turns (up to 72 ms across a cold
+// reconnect). Bound the wait from the first frame, never reset it on arrival.
+// Drop the batch before the read starts: no later request reuses its snapshot.
+// The walks still queue independently, with a timeout and pass cap apiece.
+export function createCatchUpReader(search) {
+  let pending
+  return async request => {
+    const labels = fleetFilterLabels(request.filter)
+    if (!pending) {
+      const batch = { labels: new Set(), from: request.after, count: 0 }
+      pending = batch
+      batch.spans = delay(75).then(() => {
+        pending = null
+        // A single panel does the lookup in its own worker, in one trip.
+        if (batch.count === 1) return null
+        return search.filterMembershipSpans([...batch.labels], { from: batch.from })
+      })
+    }
+    pending.count++
+    if (request.after < pending.from) pending.from = request.after
+    for (const label of labels) pending.labels.add(label)
+    const spans = await pending.spans
+    return search.querySubscriptionCatchUp({
+      ...request,
+      spans: spans?.filter(s => labels.has(s.label) && (!s.to_ts || s.to_ts > request.after)),
+    })
+  }
+}
 
 /**
  * Cut a history range into blocks over which the filter's agent set is FIXED.
@@ -414,12 +446,12 @@ export function createFilterSubscriptions({ getAgentsByIds, loadMembershipSpans 
     const temporal = entry?.temporal || new TemporalMembership(filter)
     const labels = [...temporal.labels]
 
-    // Every span that could touch this filter at or before the cursor. Their
+    // Every span that could touch this filter in the requested interval. Their
     // endpoints are the label-change events, and so the block boundaries.
     let cursorId = before && Number.isSafeInteger(beforeId) && beforeId > 0 ? beforeId : null
     const includeBefore = cursorId !== null
-    const spans = await loadMembershipSpans(labels, { from: null, to: before, includeTo: includeBefore })
-    temporal.extend(spans, null, before)
+    const spans = await loadMembershipSpans(labels, { from: after, to: before, includeTo: includeBefore })
+    temporal.extend(spans, after, before)
     let blocks = membershipBlocks(spans, labels, { before, includeBefore, humanId })
     // `after` is an inclusive lower bound on the rows read: a reconnect after a
     // server restart asks only for what arrived since the panel's newest row.
@@ -461,10 +493,8 @@ export function createFilterSubscriptions({ getAgentsByIds, loadMembershipSpans 
       reads++
       const rows = (await queryPage({ before: cursor, beforeId: cursorId, blocks, limit: pageSize, viewer })) || []
       if (rows.length === 0) { exhausted = true; break }
-      const participantIds = [...new Set(rows.filter(row => !row?._skipped).flatMap(row => [
-        row?.from, row?.from_id, ...(row?.recipients || []), row?.agent, row?.agent_id,
-      ]).filter(Boolean))]
-      temporal.observe(await getAgentsByIds(participantIds) || [])
+      // History uses only the spans at each row's timestamp. Live match()
+      // observes current participants itself when the next event arrives.
       let examined = 0
       for (const row of rows) {
         examined++

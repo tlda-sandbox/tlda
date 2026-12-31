@@ -183,6 +183,7 @@ test('a reconnect after a restart reads only rows after the held one; otherwise 
     const restarted = await pageOverWebSocket(port, filter, { window: 10, after: held, afterBootId: first.bootId - 1 })
     assert.equal(restarted.catchUp, true)
     assert.deepEqual(texts(restarted), ['catch-up-m5', 'catch-up-m6', 'catch-up-m7', 'catch-up-m8'])
+    assert.deepEqual(restarted.events, first.events.slice(-4), 'same read receipts, names and message bodies')
 
     // The same boot: this tab's socket dropped while the server kept serving.
     // The full window, exactly as a first subscribe.

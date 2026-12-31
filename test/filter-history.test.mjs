@@ -156,3 +156,18 @@ test('runtime pseudo-labels use durable event-time membership spans', async () =
   assert.equal(events.length, 8);
   assert.ok(events.every(event => event.from === CHIEF.id));
 });
+
+test('restart history uses only overlapping spans and never loads the current roster between passes', async () => {
+  const after = '2026-07-24T00:00:00.000Z';
+  const calls = [];
+  const s = createFilterSubscriptions({
+    getAgentsByIds: () => assert.fail('history looked up live agents'),
+    loadMembershipSpans: async (labels, bounds) => {
+      assert.deepEqual(bounds, { from: after, to: null, includeTo: false });
+      return [{ label: 'chief2', fleet_id: CHIEF.id, from_ts: '2026-06-01', to_ts: null }];
+    },
+  });
+  const { events } = await s.history(FILTER, { ...who, after, limit: 20, queryPage: pagerOver(corpus(100), calls) });
+  assert.equal(calls.length, 2);
+  assert.equal(events.length, 20);
+});

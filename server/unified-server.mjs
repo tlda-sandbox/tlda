@@ -56,7 +56,7 @@ import { inboxTaskBriefs } from '../shared/task-brief.mjs'
 import { fleetSearchLimit } from '../shared/fleet-search-limits.mjs'
 import { GUIDANCE_PROJECT } from '../shared/guidance-project.mjs'
 import { agentRowToSend, changedDaemonCapabilities, createOutageRowLedger, createRoutedDaemonKeys, daemonCapabilityEntries, seedAgentKeys, sendDaemonCapabilities } from './lib/agent-broadcast-key.mjs'
-import { createFilterSubscriptions } from './lib/filter-subscriptions.mjs'
+import { createCatchUpReader, createFilterSubscriptions } from './lib/filter-subscriptions.mjs'
 import { adoptClickedSourceDocument, clickedSourceOwner } from './lib/clicked-source-owner.mjs'
 import { companionViewFormat } from './lib/reader-companion.mjs'
 import { spaFallbackRefusal } from '../shared/spa-fallback-refusal.mjs'
@@ -223,7 +223,7 @@ import { arePrefChanges } from '../shared/pref-changes.mjs'
 import { isReview, ordinaryPreferences, ownsReview } from '../shared/index-review.mjs'
 import { injectPresentationSwitch } from './lib/presentation-switch.mjs'
 import { markAppReaderShell } from './lib/app-link-access.mjs'
-import { agentSpansCover, intersectAgentSpans, isChatHistoryEventType, resolveNameAt } from './lib/fleet-history.mjs'
+import { agentSpansCover, intersectAgentSpans, isChatHistoryEventType, resolveSubscriptionEvents, stampFleetNames } from './lib/fleet-history.mjs'
 import { FleetStoreClient } from './lib/fleet-store-client.mjs'
 import { FleetSearchClient } from './lib/fleet-search-client.mjs'
 import { appendSlowQueryLine } from './lib/slowquery-log.mjs'
@@ -710,56 +710,7 @@ function logWsClose(kind, ws, code, reason) {
   }
 }
 
-// Name provenance: stamp each event/result row with the friendly name its
-// sender/recipient ACTUALLY held at the row's timestamp (via name_history),
-// plus the current name when it has since changed. Resolution lives here on the
-// server where the DB is — the MCP and client just display fromName/toName and
-// always pair them with the durable fleet id. Mutates rows in place and returns
-// them. A null period name means the agent was nameless then (reach it by id).
-// A thread is a few dozen agents talking across thousands of rows, so the same
-// ids repeat constantly and the work should be proportional to the agents, not
-// to the rows. One call fetches every participant's name spans and current
-// name; everything after that is in memory. Nothing outlives the request, so a
-// rename has nothing to invalidate.
-//
-// This replaced a per-row lookup that ran `nameAt` + `getAgent` for each of
-// from/to/agentId on every row, against a limit of 5,000 — up to 30,000
-// synchronous point queries to render one events reply, each `getAgent`
-// hydrating an entire agent to read one column.
-//
-// The historical name is time-dependent and must NOT be memoized on id alone:
-// that would collapse an agent's distinct historical names into whichever
-// resolved first and silently rewrite history in every thread view. Resolving
-// against the spans keeps every instant distinct.
-async function stampNames(rows) {
-  if (!Array.isArray(rows)) return rows
-  const names = await fleetStore.nameSpansFor(
-    rows.flatMap(r => [r.from, ...(r.recipients || []), r.agentId]),
-  )
-  const nameAt = (id, timestamp) => {
-    const entry = names.get(id)
-    const at = resolveNameAt(entry, timestamp)
-    const current = entry?.current ?? null
-    return { at, now: current !== at ? current : null }
-  }
-  const stamp = (r, id, nameKey, nowKey) => {
-    if (!id) return
-    const { at, now } = nameAt(id, r.timestamp)
-    r[nameKey] = at
-    if (now !== null) r[nowKey] = now
-  }
-  for (const r of rows) {
-    stamp(r, r.from, 'fromName', 'fromNameNow')
-    // Every recipient keeps its own name-at-time, so a group send renders each
-    // member with the name that member actually held when it was sent — the
-    // same provenance the single recipient had, not a current-name lookup.
-    const recipients = r.recipients || []
-    r.toNames = recipients.map(id => nameAt(id, r.timestamp).at)
-    r.toNamesNow = recipients.map(id => nameAt(id, r.timestamp).now)
-    stamp(r, r.agentId, 'agentName', 'agentNameNow')
-  }
-  return rows
-}
+const stampNames = rows => stampFleetNames(fleetStore, rows)
 
 // A source project's new head reaches the open source-Part windows onto its
 // changed paths through the destinations' existing narrow reload signal
@@ -1953,6 +1904,7 @@ setShadowMirrorHandler(mirrorShadowViaDaemon)
 
 // Filter subscriptions — a chat is a filter, and the server answers it.
 //
+const readSubscriptionCatchUp = createCatchUpReader(fleetSearchStore)
 const filterSubscriptions = createFilterSubscriptions({
   getAgentsByIds: async (agentIds) => {
     const ids = [...new Set((agentIds || []).filter(Boolean))]
@@ -13358,23 +13310,24 @@ async function dispatchFleetWsMessage(ws, msg) {
           requestId: `subscribe:${randomUUID()}`, caller: humanId, surface: 'subscribe-filter',
           connection: ws._wsSessionId || null, subId, window, page,
         })
+        const reader = {
+          serverOwnerId: SERVER_OWNER_ID, serverOwnerName: SERVER_OWNER_NAME,
+          readerId: humanId || SERVER_OWNER_ID,
+        }
         const readHistory = ({ after = null, page }) => {
           const _requestContext = historyContext(page)
           const startedAt = performance.now()
-          return filterSubscriptions.history(filter || null, {
-            humanId, humanName, limit: window, before: msg.before || null, beforeId: msg.beforeId, after,
-            // history() walks newest-first and cuts at `limit`, so it asks for
-            // newest-first — from SQL, not by reversing an array afterwards.
-            // Blocks carry their own exact agent list per time range, so the
-            // query is that disjunction. `agentIds` remains for the callers that
-            // still hand a flat set.
-            queryPage: ({ before, beforeId, blocks, agentIds, limit, viewer }) =>
-              blocks?.length
-                ? fleetSearchStore.queryChatHistoryBlocks({ blocks, before, beforeId, limit, order: 'desc', continuation: true, viewer, _requestContext })
-                : fleetSearchStore.queryChatHistory({ before, agents: agentIds || [], limit, order: 'desc', _requestContext }),
-          }).then(result => {
-            // One line per slow subscription read, beside its per-pass request
-            // lines: how many passes and rows it took to keep `window` rows.
+          const fields = { humanId, humanName, limit: window }
+          const read = after
+            ? readSubscriptionCatchUp({ ...fields, filter: filter || null, after, reader, _requestContext })
+            : filterSubscriptions.history(filter || null, {
+                ...fields, before: msg.before || null, beforeId: msg.beforeId,
+                queryPage: bounds => fleetSearchStore.queryChatHistoryBlocks({
+                  ...bounds, order: 'desc', continuation: true, _requestContext,
+                }),
+              })
+          return read.then(result => {
+            // Count passes inside the worker as well as across the wire.
             const ms = performance.now() - startedAt
             if (ms >= Number(process.env.TLDA_SEARCH_REQUEST_LOG_MS || 1000)) {
               appendSlowQueryLine({
@@ -13412,9 +13365,7 @@ async function dispatchFleetWsMessage(ws, msg) {
           : null
         const historyRead = catchUpFrom
           ? readHistory({ after: catchUpFrom, page: 'catch-up' }).then(page =>
-            !page.hasMore && !page.truncated && page.events.length < window
-              ? { ...page, catchUp: true }
-              : readHistory({ page: 'catch-up-overflow' }))
+            page.catchUp ? page : readHistory({ page: 'catch-up-overflow' }))
           : readHistory({ page: msg.before ? 'older' : 'window' })
         // Deliberately after reply(): the subscription is live from the moment
         // subscribe() returns, so an event arriving during this query is pushed
@@ -13422,30 +13373,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         // would open a window where an event is in neither stream.
         historyRead.then(async page => {
           if (ws.readyState !== 1) return
-          // Chronological for the panel, which renders oldest at the top. This
-          // is the one place the page is turned around, and it is turning around
-          // a list the walker built, not undoing a sort the database did.
-          // Read state is per recipient, so history has to be resolved for the
-          // agent who is looking — otherwise a group message reads as "read" for
-          // everyone the moment a single recipient opens it.
-          const events = await fleetStore.resolveChatRows(page.events.slice().reverse(), {
-            serverOwnerId: SERVER_OWNER_ID, serverOwnerName: SERVER_OWNER_NAME,
-            readerId: humanId || SERVER_OWNER_ID,
-          })
-          // Name-at-send for every participant. HISTORY only: a live push's
-          // name-at-send IS the current name, so the renderer's fallback is
-          // already right there, and stamping it would be work per event for no
-          // difference. Without this the panel had no stamps at all and every
-          // historical line resolved its participants against the CURRENT
-          // roster — dynamic scope, so the same line read differently depending
-          // on when it was opened, and a participant since gone from the roster
-          // rendered as a bare `fleet:` address.
-          //
-          // Cost is per DISTINCT PARTICIPANT in the page, not per row and not
-          // per agent in the fleet: `nameSpansFor` chunks the ids and runs two
-          // index-driven queries — `idx_name_history_fleet` on
-          // (fleet_id, from_ts), and the `agents` primary key.
-          await stampNames(events)
+          const events = page.catchUp ? page.events : await resolveSubscriptionEvents(fleetStore, page.events, reader)
           sendFleetPush(ws, { event: 'filter-events', data: {
             subId, events, reason: 'history',
             requestBefore: msg.before || null, requestBeforeId: msg.beforeId ?? null,

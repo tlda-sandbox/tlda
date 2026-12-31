@@ -1,3 +1,61 @@
+// A panel renders oldest first. Read receipts belong to the viewer and
+// historical names to the instant each message was sent.
+export async function resolveSubscriptionEvents(store, newestFirst, reader) {
+  const rows = await store.resolveChatRows(newestFirst.slice().reverse(), reader)
+  return stampFleetNames(store, rows)
+}
+
+// Name provenance: stamp each event/result row with the friendly name its
+// sender/recipient ACTUALLY held at the row's timestamp (via name_history),
+// plus the current name when it has since changed. Resolution lives here on the
+// server where the DB is — the MCP and client just display fromName/toName and
+// always pair them with the durable fleet id. Mutates rows in place and returns
+// them. A null period name means the agent was nameless then (reach it by id).
+// A thread is a few dozen agents talking across thousands of rows, so the same
+// ids repeat constantly and the work should be proportional to the agents, not
+// to the rows. One call fetches every participant's name spans and current
+// name; everything after that is in memory. Nothing outlives the request, so a
+// rename has nothing to invalidate.
+//
+// This replaced a per-row lookup that ran `nameAt` + `getAgent` for each of
+// from/to/agentId on every row, against a limit of 5,000 — up to 30,000
+// synchronous point queries to render one events reply, each `getAgent`
+// hydrating an entire agent to read one column.
+//
+// The historical name is time-dependent and must NOT be memoized on id alone:
+// that would collapse an agent's distinct historical names into whichever
+// resolved first and silently rewrite history in every thread view. Resolving
+// against the spans keeps every instant distinct.
+export async function stampFleetNames(fleetStore, rows) {
+  if (!Array.isArray(rows)) return rows
+  const names = await fleetStore.nameSpansFor(
+    rows.flatMap(r => [r.from, ...(r.recipients || []), r.agentId]),
+  )
+  const nameAt = (id, timestamp) => {
+    const entry = names.get(id)
+    const at = resolveNameAt(entry, timestamp)
+    const current = entry?.current ?? null
+    return { at, now: current !== at ? current : null }
+  }
+  const stamp = (r, id, nameKey, nowKey) => {
+    if (!id) return
+    const { at, now } = nameAt(id, r.timestamp)
+    r[nameKey] = at
+    if (now !== null) r[nowKey] = now
+  }
+  for (const r of rows) {
+    stamp(r, r.from, 'fromName', 'fromNameNow')
+    // Every recipient keeps its own name-at-time, so a group send renders each
+    // member with the name that member actually held when it was sent — the
+    // same provenance the single recipient had, not a current-name lookup.
+    const recipients = r.recipients || []
+    r.toNames = recipients.map(id => nameAt(id, r.timestamp).at)
+    r.toNamesNow = recipients.map(id => nameAt(id, r.timestamp).now)
+    stamp(r, r.agentId, 'agentName', 'agentNameNow')
+  }
+  return rows
+}
+
 export const CHAT_HISTORY_EVENT_TYPES = Object.freeze([
   'chat',
   'delegate',
