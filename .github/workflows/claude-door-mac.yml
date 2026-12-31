@@ -4,7 +4,7 @@ on:
   push:
     branches: ['claude/admiring-planck-c8ekfg']
     paths: ['.github/workflows/claude-door-mac.yml']
-concurrency: { group: claude-door-apple-silicon, cancel-in-progress: true }
+concurrency: { group: 'claude-door-apple-silicon-${{ github.sha }}' }
 permissions:
   contents: read
 jobs:
