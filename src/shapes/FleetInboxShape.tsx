@@ -1087,6 +1087,7 @@ function ConversationView({ thread, myName }: { thread: Correspondent; myName: s
       className="fleet-inbox-conv-panel"
       filter={filter}
       panelKey={`inbox:${thread.partnerId}`}
+      surface="canvas"
       senderDragCanvas={{ editor, frame }}
     />
   )

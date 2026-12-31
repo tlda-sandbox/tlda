@@ -1242,6 +1242,9 @@ function setTextareaGlow(color) {
   // colour-only and never moves.
   ta.style.transition = 'box-shadow 0.3s'
   ta.style.boxShadow = `0 0 0 2px ${color || 'transparent'}`
+  // Conversational draws the ring on the rounded box around the field, from
+  // this (conversational-chat.css); on the field it is a second, square box.
+  ta.closest('.conv-composer-capsule')?.style.setProperty('--voice-ring', color || 'transparent')
 }
 
 // Call when onresult fires — audio is flowing

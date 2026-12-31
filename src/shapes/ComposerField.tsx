@@ -515,6 +515,7 @@ export function ComposerField({
           return
         }
         if (e.key === 'Escape') {
+          if (e.defaultPrevented) return // it closed something open over the chat
           e.preventDefault()
           if (ta.value !== '') {
             ta.value = ''

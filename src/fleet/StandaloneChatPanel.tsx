@@ -25,6 +25,7 @@ import { IndexPreviewWindow } from '../overlays/IndexPreviewWindow'
 import type { PanelMaximizeControl } from '../shapes/FleetPanelChrome'
 import { asEditorContextValue, createIndexEditor, type IndexEditor, type IndexEditorShape } from './index-editor'
 import { indexChatLinks } from './index-chat-links'
+import type { ChatSurface } from './conversationalMode'
 import type { ChatLinkActions } from '../tlda-ui/chatLinks'
 import { useFleetIdentity } from '../fleet-data-adapter'
 import { isPhoneScreen } from '../phoneViewport'
@@ -216,6 +217,8 @@ type StandaloneChatProps = {
   className?: string
   /** Distinguishes one panel's state from another's. See panelShapeId. */
   panelKey?: string
+  /** Where the chat stands: the front page, or a panel in a paper. */
+  surface?: ChatSurface
   homeMessage?: string
   initialMaximized?: boolean
   maximize?: PanelMaximizeControl
@@ -389,6 +392,7 @@ export function StandaloneChatPanel({
   onFilterCommit,
   className,
   panelKey = 'index',
+  surface = 'index',
   homeMessage,
   maximize,
   senderDragCanvas,
@@ -499,7 +503,7 @@ export function StandaloneChatPanel({
           <TldrawUiToastsProvider>
             <FleetChatMounted
               shape={shape}
-              surface="index"
+              surface={surface}
               maximize={maximize}
               senderDragCanvas={senderDragCanvas}
               links={linkActions}
