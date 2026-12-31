@@ -15,7 +15,6 @@
  */
 
 import { DATABASE_HTTP } from '../activeConfig'
-import { setIncludeCollaborators } from './liveCollaboratorAudio.ts'
 
 export type LiveStatus = 'idle' | 'connecting' | 'connected' | 'error'
 
@@ -75,7 +74,6 @@ function forgetCall() {
 }
 
 const rejoining = mayRejoinCall() ? savedCall() : null
-if (!rejoining) setIncludeCollaborators(false)
 
 let state: LiveSessionState = {
   configured: null,
@@ -113,13 +111,11 @@ export function subscribeLiveSession(fn: () => void): () => void {
 
 export function joinLiveSession() {
   if (state.configured === false) return
-  if (!state.intent) setIncludeCollaborators(false)
   set({ intent: true, muteIntent: false, error: null })
 }
 
 export function leaveLiveSession() {
   forgetCall()
-  setIncludeCollaborators(false)
   set({ intent: false })
 }
 

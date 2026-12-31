@@ -200,12 +200,10 @@ and `tlda:device-pref:voice-input`):
   audio (`src/livekit/LiveRoomAudio.tsx`). Tracks requested preference separately
   from applied/verified `echoCancellation: "all"` mode and latches unsupported or
   denied system-audio states per session to avoid permission-prompt loops.
-- **`tlda:call-include-collaborators`** in `sessionStorage` (**Include
-  collaborators in this call** in `src/panels/VoiceMicrophonePicker.tsx`, off
-  at the start of every call = Microphone only). It lasts until you leave the
-  call, through reloads. While it is on, dictation also writes the others' words
-  into the project's voice transcript. Shown when TLDA is connected to a LiveKit
-  room, independent of playback suppression. Read by `src/livekit/liveCollaboratorAudio.ts` and mixed into
+- **`tlda:device-pref:include-collaborators`** (**Include collaborators** in
+  `src/panels/VoiceMicrophonePicker.tsx`, default `false` = Microphone only).
+  Shown when TLDA is connected to a LiveKit room, independent of playback
+  suppression. Read by `src/livekit/liveCollaboratorAudio.ts` and mixed into
   recordings by `src/recording/recordingAudioMixer.ts` (`src/recording/recorder.ts`)
   using explicitly classified remote collaborator microphone tracks without
   muting call playback or feeding audio back into the published local mic.

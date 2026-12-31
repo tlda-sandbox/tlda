@@ -15,9 +15,7 @@
  *    room tracks are excluded.
  */
 
-// What other people say is theirs, so recording it is chosen for one call at a
-// time. A reload is still that call; `liveSession` turns it off for any other.
-const INCLUDE_COLLABORATORS_KEY = 'tlda:call-include-collaborators'
+export const INCLUDE_COLLABORATORS_STORAGE_KEY = 'tlda:device-pref:include-collaborators'
 
 const EXCLUDED_ROLES = new Set([
   'tts',
@@ -82,6 +80,7 @@ export interface LiveCollaboratorAudioState {
   inRoom: boolean
   roomName: string | null
   includeCollaborators: boolean
+  savedForTabOnly: boolean
   tracks: readonly LiveCollaboratorTrack[]
   participants: readonly LiveCollaboratorParticipant[]
 }
@@ -197,15 +196,21 @@ export function classifyLiveKitAudioTrack(
 
 let _inRoom = false
 let _roomName: string | null = null
-let _includeCollaborators = readIncludeCollaborators()
+let _unsavedIncludeCollaborators: boolean | null = null
 const _tracks = new Map<string, LiveCollaboratorTrack>()
 let _activeSpeakers = new Set<string>()
 const _listeners = new Set<() => void>()
 
 let _snapshot: LiveCollaboratorAudioState = buildSnapshot()
 
-function readIncludeCollaborators(): boolean {
-  try { return sessionStorage.getItem(INCLUDE_COLLABORATORS_KEY) === '1' } catch { return false }
+function readStoredIncludeCollaborators(): boolean {
+  if (_unsavedIncludeCollaborators !== null) return _unsavedIncludeCollaborators
+  try {
+    const raw = localStorage.getItem(INCLUDE_COLLABORATORS_STORAGE_KEY)
+    return raw === '1' || raw === 'true'
+  } catch {
+    return false
+  }
 }
 
 function buildSnapshot(): LiveCollaboratorAudioState {
@@ -240,7 +245,8 @@ function buildSnapshot(): LiveCollaboratorAudioState {
   return {
     inRoom: _inRoom,
     roomName: _roomName,
-    includeCollaborators: _includeCollaborators,
+    includeCollaborators: readStoredIncludeCollaborators(),
+    savedForTabOnly: _unsavedIncludeCollaborators !== null,
     tracks,
     participants: Array.from(byParticipant.values()),
   }
@@ -253,12 +259,18 @@ function emit(): void {
   }
 }
 
+export function preferredIncludeCollaborators(): boolean {
+  return readStoredIncludeCollaborators()
+}
+
 export function setIncludeCollaborators(enabled: boolean): void {
-  _includeCollaborators = enabled
+  const next = Boolean(enabled)
   try {
-    if (enabled) sessionStorage.setItem(INCLUDE_COLLABORATORS_KEY, '1')
-    else sessionStorage.removeItem(INCLUDE_COLLABORATORS_KEY)
-  } catch { /* a reload turns it off, which is the safe way round */ }
+    localStorage.setItem(INCLUDE_COLLABORATORS_STORAGE_KEY, next ? '1' : '0')
+    _unsavedIncludeCollaborators = null
+  } catch {
+    _unsavedIncludeCollaborators = next
+  }
   emit()
 }
 
@@ -356,9 +368,9 @@ export function syncLiveCollaboratorTracks(tracks: LiveCollaboratorTrack[]): voi
 export function resetLiveCollaboratorAudioForTest(): void {
   _inRoom = false
   _roomName = null
-  _includeCollaborators = false
+  _unsavedIncludeCollaborators = null
   _tracks.clear()
   _activeSpeakers.clear()
-  try { sessionStorage.removeItem(INCLUDE_COLLABORATORS_KEY) } catch { /* storage unavailable in headless test env */ }
+  try { localStorage.removeItem(INCLUDE_COLLABORATORS_STORAGE_KEY) } catch { /* storage unavailable in headless test env */ }
   _snapshot = buildSnapshot()
 }
