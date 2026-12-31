@@ -92,6 +92,24 @@ per screen with all 37 steps and the time spent on each part. A missing
 part or repeated step blocks the run. A manual `--only` filter still uses
 a single copy.
 
+## Overnight run
+
+Schedule `node bin/nightly-release-checks.mjs` once overnight from the
+canonical checkout with the release owner's PATH and check-machine access.
+For example, a user crontab entry can run at 1:15 a.m. local time.
+
+```cron
+15 1 * * * cd /path/to/checkout && /path/to/node bin/nightly-release-checks.mjs
+```
+
+Use `--dry-run` to see the pinned main revision and request. The job streams
+the archive, keeps one compact baseline in `qtm-runs/release-checks` on the
+check machine and never deploys. The first complete run establishes the
+baseline. Subsequent runs print only newly failing steps on standard output
+(exit 1). A repeated failure and a passing parent identify the first failing
+commit. An inconsistent repeat leaves the cause open. An incomplete run
+writes diagnostics to standard error (exit 2) and keeps the previous baseline.
+
 ## Run your own browser script
 
 ```sh
