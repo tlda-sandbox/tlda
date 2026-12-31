@@ -17,7 +17,7 @@ import { createRequire } from 'node:module'
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { studentOverlayRoomId } from '../../shared/classroom-rooms.mjs'
 import { attachClassroomDraftApiRoutes } from '../lib/classroom-notebook-route.mjs'
-import { installClassroomPasskeyRoutes } from '../lib/classroom-passkey-routes.mjs'
+import { ALREADY_JOINED, installClassroomPasskeyRoutes, joinRefusal } from '../lib/classroom-passkey-routes.mjs'
 
 /** A recording id that names a file in a recordings directory and nothing else. */
 const RECORDING_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -419,20 +419,22 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   // class link the credential, which is exactly the model being removed. The
   // `resolveRegistrationAccess` parameter stays accepted and ignored so older
   // callers keep constructing.
+  router.get('/courses/open', (_req, res) => res.json({ courses: store.openCourses() }))
   router.post('/courses/:courseId/register', (req, res) => {
     const preferredName = String(req.body?.preferredName || '').trim()
     const pronouns = String(req.body?.pronouns || '').trim()
     const universityLogin = String(req.body?.universityLogin || '').trim().toLowerCase()
     if (!preferredName || !universityLogin) return res.status(400).json({ error: 'preferredName and universityLogin are required' })
-    if (!/^[a-z0-9._-]+$/.test(universityLogin)) return res.status(400).json({ error: 'universityLogin contains unsupported characters' })
-    if (!store.getCourse(req.params.courseId)) return res.status(404).json({ error: 'Course not found' })
+    if (!/^[a-z0-9._+-]+(@[a-z0-9.-]+)?$/.test(universityLogin)) return res.status(400).json({ error: 'That email has a character this page can’t use. Check it and try again.' })
+    const refused = joinRefusal(store, req.params.courseId)
+    if (refused) return res.status(refused.status).json({ error: refused.error })
     const enrollmentToken = crypto.randomBytes(32).toString('hex')
     try {
       const student = store.registerStudent({ courseId: req.params.courseId, preferredName, pronouns, universityLogin, enrollmentToken })
       signInClassroomBrowser(req, res, store, enrollmentToken)
       return res.status(201).json({ student, enrollmentToken })
     } catch (error) {
-      if (String(error?.code || '').startsWith('SQLITE_CONSTRAINT')) return res.status(409).json({ error: 'That university login is already registered for this course' })
+      if (String(error?.code || '').startsWith('SQLITE_CONSTRAINT')) return res.status(409).json({ error: ALREADY_JOINED })
       throw error
     }
   })
@@ -613,6 +615,13 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   router.post('/courses/:courseId/students/:studentId/repair-link', (req, res, next) => {
     if (!presentedBearer(req)) return next()
     return mintRepairLink(req, res)
+  })
+  // End a finished class's student sign-ins (`tlda classroom end`). Operators
+  // only, and not an instructor's button: every student is signed out at once.
+  router.post('/courses/:courseId/end-student-sign-ins', (req, res) => {
+    if (!presentedBearer(req)) return res.status(401).json({ error: 'Unauthorized' })
+    if (!store.getCourse(req.params.courseId)) return res.status(404).json({ error: 'Course not found' })
+    res.json(store.endStudentSignIns(req.params.courseId))
   })
   // The course's assignments, read from a shell over the bearer
   // (`tlda classroom assignments`). A caller without a presented bearer
@@ -916,6 +925,21 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
       throw error
     }
   })
+
+  // Who is expected in the class, pasted as it comes: one person a line, with an
+  // email somewhere in it. Nobody is let in or kept out by it.
+  router.put('/courses/:courseId/class-list', instructor, (req, res) => {
+    if (typeof req.body?.text !== 'string') return res.status(400).json({ error: 'text is required' })
+    const people = [], unread = []
+    for (const line of req.body.text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)) {
+      const email = line.match(/[^\s,;<>"()]+@[^\s,;<>"()]+/)?.[0]
+      if (!email) { unread.push(line); continue }
+      const name = line.replace(email, ' ').replace(/[<>"()]/g, ' ').replace(/\s+/g, ' ').replace(/^[\s,;]+|[\s,;]+$/g, '')
+      people.push({ email: email.toLowerCase(), name: name || email })
+    }
+    res.json({ people: store.setClassList(req.params.courseId, people), unread })
+  })
+  router.get('/courses/:courseId/class-list', instructor, (req, res) => res.json({ people: store.classList(req.params.courseId) }))
 
   router.post('/courses/:courseId/students', instructor, (req, res) => {
     const { id, displayName, preferredName, pronouns, enrollmentToken, active, layerScope } = req.body || {}

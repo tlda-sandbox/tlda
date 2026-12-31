@@ -110,6 +110,7 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // deployment read from the same host. Never change it once people have
   // signed up. Ships BEFORE any server.yaml names it: this list is closed.
   'classroomPasskeyDeployment',
+  'classroomPasskeyDomain',
   // Optional deployment-owned local publication authority for common rooms only.
   'classroomPublicationManifest',
   // A Mac role's boot-time LaunchDaemon, managed by `tlda config apply --only
@@ -501,6 +502,9 @@ export function validateServerConfigTopLevel(root, label = 'server config') {
   }
   if (config.classroomPasskeyDeployment !== undefined && !isPasskeyDeployment(config.classroomPasskeyDeployment)) {
     throw new Error(`${label}: classroomPasskeyDeployment must be 1 to 64 lowercase letters, digits or hyphens`)
+  }
+  if (config.classroomPasskeyDomain !== undefined && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(config.classroomPasskeyDomain)) {
+    throw new Error(`${label}: classroomPasskeyDomain must be a domain name in lowercase, such as class.example`)
   }
   if (config.appName !== undefined && (typeof config.appName !== 'string' || !config.appName.trim())) {
     throw new Error(`${label}: "appName" must be a nonempty string`)

@@ -312,7 +312,7 @@ test('end-to-end Classroom passkey API: student & instructor enroll, sign-in, re
   assert.equal(optRes.status, 200)
   const opts = await optRes.json()
   assert.equal(opts.rp.id, rpId)
-  assert.equal(opts.user.id, deterministicUserHandle({ courseId: 'qtm285', principalType: 'student', principalId: alice.id }))
+  assert.equal(opts.user.id, deterministicUserHandle({ courseId: '', principalType: 'person', principalId: store.personOf(alice.id).personId }))
 
   const aliceKey = makeAuthenticatorKey(-7)
   const aliceCredId = crypto.randomBytes(32)
@@ -372,7 +372,7 @@ test('end-to-end Classroom passkey API: student & instructor enroll, sign-in, re
     challenge: otherCourseOpts.challenge,
     credential: buildAssertionPayload({ key: aliceKey, credentialId: aliceCredId, challenge: otherCourseOpts.challenge, origin, rpId, signCount: 2 }),
   })
-  assert.equal(crossCourseRes.status, 401)
+  assert.equal(crossCourseRes.status, 403)
 
   // 5. Instructor passkey sign-in sets HttpOnly cookie ONLY (never returns raw token in JSON)
   const instOpts = await (await post('/courses/qtm285/passkeys/register/options', {}, { 'x-tlda-student-token': instructorToken })).json()
@@ -511,4 +511,55 @@ test('the deployment name is validated, and leaving it out on a course site says
   assert.match(said[0], /classroomPasskeyDeployment.*reader\.example/)
   assert.equal(classroomPasskeyDeployment(undefined, [], line => said.push(line)), null)
   assert.equal(said.length, 1)
+})
+
+test('one passkey is the person’s: it joins a second class, signs in to each, and works on the class site and its server alike', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'classroom-one-passkey-'))
+  const store = new ClassroomStore(join(dir, 'classroom.db'))
+  for (const [id, title] of [['garden', 'Gardening'], ['pond', 'Ponds']]) store.upsertCourse({ id, title, preferredName: 'Fern' })
+  const app = express()
+  app.locals.classroomReaderUrls = ['https://class.example/', 'https://api.class.example/', 'https://old.example/']
+  app.locals.classroomPasskeyDomain = 'class.example'
+  app.use(express.json())
+  app.use('/api/classroom', createClassroomRouter({ store, submissionFiles: {}, projectDir: () => dir, sourceDir: () => dir }))
+  const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); store.close(); rmSync(dir, { recursive: true, force: true }) })
+  const post = async (path, body = {}, { origin = 'https://class.example', token } = {}) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/classroom/courses/${path}`, { method: 'POST',
+      headers: { 'content-type': 'application/json', origin, ...(token ? { 'x-tlda-student-token': token } : {}) }, body: JSON.stringify(body) })
+    return { status: response.status, body: await response.json() }
+  }
+  const joined = await post('garden/register', { preferredName: 'Bea', universityLogin: 'Bea@school.example' })
+  assert.equal(joined.status, 201)
+  const token = joined.body.enrollmentToken
+  const options = (await post('garden/passkeys/register/options', {}, { token })).body
+  assert.equal(options.rp.id, 'class.example')
+  assert.equal(options.user.name, 'bea@school.example')
+  const key = makeAuthenticatorKey(-7), credentialId = crypto.randomBytes(32)
+  assert.equal((await post('garden/passkeys/register/verify', { challenge: options.challenge,
+    credential: buildRegistrationPayload({ key, credentialId, challenge: options.challenge, origin: 'https://class.example', rpId: 'class.example' }) }, { token })).status, 201)
+  let signCount = 0
+  const signIn = async (course, extra = {}, origin = 'https://class.example') => {
+    const { body: { challenge, rpId } } = await post(`${course}/passkeys/authenticate/options`, {}, { origin })
+    return post(`${course}/passkeys/authenticate/verify`, { challenge, ...extra,
+      credential: buildAssertionPayload({ key, credentialId, challenge, origin, rpId, signCount: ++signCount, userHandle: options.user.id }) }, { origin })
+  }
+  const early = await signIn('pond')
+  assert.equal(early.status, 403)
+  assert.equal(early.body.reason, 'not-joined')
+  assert.equal(store.listStudents('pond').length, 0)
+  const second = await signIn('pond', { join: true })
+  assert.equal(second.body.student.id, 'pond:bea@school.example')
+  assert.equal((await signIn('pond')).body.student.id, 'pond:bea@school.example')
+  assert.equal((await signIn('garden', {}, 'https://api.class.example')).body.student.id, 'garden:bea@school.example')
+  // The same passkey is offered for one person, not one per class.
+  assert.equal((await post('pond/passkeys/register/options', {}, { token: second.body.enrollmentToken })).body.user.id, options.user.id)
+
+  // Ending a class keeps the work and stops every way in, and nobody new joins.
+  store.submit({ assignmentId: 'beds', studentId: 'garden:bea@school.example', contentRef: 'beds-bea' })
+  assert.deepEqual(store.endStudentSignIns('garden'), { students: 1, devices: 1, passkeys: 1, submissionsKept: 1 })
+  assert.equal(store.studentForToken(token), null)
+  assert.ok(store.getSubmission('beds', 'garden:bea@school.example'))
+  assert.equal((await post('garden/register', { preferredName: 'Cy', universityLogin: 'cy@school.example' })).status, 410)
+  assert.deepEqual(store.openCourses().map(course => course.id), ['pond'])
 })
