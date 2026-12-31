@@ -99,6 +99,7 @@ import {
   THREAD_HYDRATE_MAX_IMAGES,
   describeImageAttachment,
   extractImageRefAlts,
+  imageContentBlock,
   isImageAttachment,
   resolveEventImages,
   substituteImageRefs,
@@ -2870,8 +2871,13 @@ export async function resolveMarkdownImagesForMcp(text, {
           failure = `HTTP ${resp.status}`;
         } else {
           const buf = Buffer.from(await resp.arrayBuffer());
-          const ext = pathImpl.extname(new URL(url).pathname) || '.png';
-          localPath = pathImpl.join(tmpDir, `fleet-img-${now()}-${images.length}${ext}`);
+          // /api/file carries the uploaded name in its query. Guessing PNG
+          // from the extensionless route stranded SVG bytes in a .png file.
+          const address = new URL(url);
+          const mime = resp.headers?.get('content-type')?.split(';')[0].trim().toLowerCase();
+          const ext = mime === 'image/svg+xml' ? '.svg'
+            : pathImpl.extname(address.searchParams.get('path') || address.pathname) || '.png';
+          localPath = pathImpl.join(tmpDir, `fleet-img-${now()}-${crypto.randomUUID()}${ext}`);
           fsImpl.writeFileSync(localPath, buf, { mode: 0o600 });
         }
       } catch (e) {
@@ -2881,7 +2887,15 @@ export async function resolveMarkdownImagesForMcp(text, {
 
     if (localPath) {
       const hydrates = harnessHydratesMcpImages();
-      if (hydrates) {
+      if (mimeTypeForImagePath(localPath) === 'image/svg+xml') {
+        const result = imageContentBlock(localPath, 'image/svg+xml', fsImpl);
+        if (result.failure) {
+          cleaned = cleaned.replace(full, `[${alt ? 'image: ' + alt : 'image'} not pre-materialized: ${result.failure}]`);
+          continue;
+        }
+        localPath = result.rasterizedPath;
+        if (hydrates) images.push(result.block);
+      } else if (hydrates) {
         images.push({ path: localPath, mimeType: mimeTypeForImagePath(localPath), alt: alt || '' });
       }
       const localLine = !hydrates ? `\n  File on this machine: ${JSON.stringify(localPath)}` : '';

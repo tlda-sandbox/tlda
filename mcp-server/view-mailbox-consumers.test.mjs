@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { marked } from 'marked'
 import { JSDOM } from 'jsdom'
+import { readPngDimensions, resolveSystemBinary } from '../packages/paper-export/src/rasterize.mjs'
 
 // No real agent, configuration, credentials, fleet connection or daemon.
 const root = mkdtempSync(join(tmpdir(), 'view-mailbox-consumers-'))
@@ -33,6 +34,74 @@ const { operationMailboxStartedResult } = await import('./fleet-tools.mjs')
 const { createActivityExtractor, parseSessionRecord } = await import('../agent-runtime/jsonl-event-extract.mjs')
 const { activityEventMessage } = await import('../agent-runtime/activity-send.mjs')
 const { buildDaemonActivityRecord } = await import('../server/lib/daemon-activity-ingest.mjs')
+
+test('a Markdown SVG from /api/file reaches both inline vision and file readers as PNG', {
+  skip: !['resvg', 'rsvg-convert', 'sips', 'magick'].some(resolveSystemBinary),
+}, async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="40" height="40"/></svg>'
+  const url = 'https://example.test/api/file?path=%2Fuploads%2Ffigure.svg'
+  const original = join(root, 'source.svg')
+  writeFileSync(original, svg)
+  const before = process.env.FLEET_HARNESS
+  try {
+    for (const harness of ['claude', 'codex', 'agy']) {
+      process.env.FLEET_HARNESS = harness
+      for (const [address, type] of [
+        [url, 'application/octet-stream'],
+        ['https://example.test/figure', 'image/svg+xml; charset=utf-8'],
+        ['https://example.test/api/file?path=' + encodeURIComponent(original), null],
+      ]) {
+        const { text, images } = await resolveMarkdownImagesForMcp(`![plot](${address})`, {
+          tmpDir: root,
+          fetcher: async () => {
+            assert.ok(type, 'a local source should not be fetched')
+            return new Response(svg, { headers: { 'content-type': type } })
+          },
+        })
+        const content = formatInboxContent({ text, messages: [{ images }] })
+        assert.match(text, /image attached: plot/)
+        let png
+        if (harness === 'agy') {
+          assert.equal(content.length, 1)
+          const file = JSON.parse(text.match(/File on this machine: (".*")/)[1])
+          assert.match(file, /\.png$/)
+          png = readFileSync(file)
+        } else {
+          assert.equal(content.length, 2)
+          assert.equal(content[1].mimeType, 'image/png')
+          png = Buffer.from(content[1].data, 'base64')
+        }
+        const { width, height } = readPngDimensions(png)
+        // The rasterizer rounds each scaled dimension to whole pixels.
+        assert.ok(height > 0 && Math.abs(width - 2 * height) <= 1, `${width} × ${height}`)
+      }
+    }
+    process.env.FLEET_HARNESS = 'claude'
+    const typed = await resolveInboxMessage({
+      id: 101, from: 'fleet:sender', type: 'chat', text: 'Plot {{att:0}}',
+      metadata: { inline_attachments: [{ id: 0, name: 'source.svg', local: true, path: original, type: 'file', mimeType: 'image/svg+xml' }] },
+    }, {
+      resolveChipTokens: async text => ({ text, images: [] }),
+      resolveTheoremRefs: text => text,
+      resolveImages: resolveMarkdownImagesForMcp,
+    })
+    const blocks = formatInboxContent({ text: typed.line, messages: [typed] })
+    assert.equal(blocks.length, 2, typed.line)
+    assert.equal(blocks[1].mimeType, 'image/png')
+    readPngDimensions(Buffer.from(blocks[1].data, 'base64'))
+    assert.equal(readFileSync(original, 'utf8'), svg)
+  } finally {
+    process.env.FLEET_HARNESS = before
+  }
+})
+
+test('invalid SVG never appears as successful PNG delivery', async () => {
+  const { images, text } = await resolveMarkdownImagesForMcp('![bad](https://example.test/api/file?path=bad.svg)', {
+    tmpDir: root, fetcher: async () => new Response('invalid'),
+  })
+  assert.deepEqual(images, [])
+  assert.match(text, /image: bad not pre-materialized: .*SVG/i)
+})
 
 test('completed view survives mailbox persistence and renders/consumes the exact uploaded PNG', async () => {
   const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
