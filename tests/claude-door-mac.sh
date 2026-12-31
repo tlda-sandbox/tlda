@@ -33,6 +33,10 @@ echo "# $(sw_vers -productVersion) $(uname -m)"
 check '*can be changed without the administrator password*' 'it refuses to install from a checkout' sudo claude-door/office/install.sh
 # What the line in the guide does: root unpacks a commit into a folder of its own.
 SRC=$(sudo mktemp -d /private/var/root/source.XXXXXX); if [ -n "${GITHUB_SHA:-}" ]; then sudo sh -c "cd $SRC && curl -fsSL https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz | tar xz --strip-components 1"; else git archive HEAD | sudo tar x -C "$SRC"; fi
+# The installer is for Apple silicon. On an Intel Mac, which GitHub has more of,
+# this copy of it fetches the makers' Intel programs; all else is the same.
+[ "$(uname -m)" = arm64 ] || sudo sed -i '' -e 's/= arm64/= x86_64/' -e 's/darwin-arm64/darwin-x64/g' -e 's/cloudflared-darwin-x64/cloudflared-darwin-amd64/' \
+  -e 's/NODE_SHA=[a-f0-9]*/NODE_SHA=584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272/' -e 's/CLOUDFLARED_SHA=[a-f0-9]*/CLOUDFLARED_SHA=f64432dc7b116f78f70853900cc2bb2fd8bc2d9b38acd704b23dcdce2cacfa97/' $SRC/claude-door/office/install.sh
 mkdir "$T/prepared"; openssl rand -hex 32 | tr -d '\n' > "$T/prepared/upstream_token"
 cat > "$T/prepared/door.env" <<ENV
 DOOR_NAME=$NAME

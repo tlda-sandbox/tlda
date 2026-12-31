@@ -3,8 +3,8 @@ name: Claude door on a Mac
 on:
   push:
     branches: ['claude/admiring-planck-c8ekfg']
-    paths: ['claude-door/**', 'tests/claude-door-mac.sh', 'tests/claude-door-tailnet.py', 'server/lib/classroom-webauthn.mjs']
-concurrency: { group: claude-door-mac, cancel-in-progress: true }
+    paths: ['.github/workflows/claude-door-mac.yml']
+concurrency: { group: claude-door-apple-silicon, cancel-in-progress: true }
 permissions:
   contents: read
 jobs:

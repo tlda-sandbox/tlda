@@ -1,0 +1,17 @@
+# Test only: the Claude door on a disposable Mac.
+name: Claude door on an Intel Mac
+on:
+  push:
+    branches: ['claude/admiring-planck-c8ekfg']
+    paths: ['claude-door/**', 'tests/claude-door-mac.sh', '.github/workflows/claude-door-intel.yml', 'tests/claude-door-tailnet.py', 'server/lib/classroom-webauthn.mjs']
+concurrency: { group: claude-door-intel, cancel-in-progress: true }
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: tests/claude-door-mac.sh
