@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { boxesOnCanvas, SHOW_DIFF_DIMMED, SlotHighlight } from '../src/columns/editsHighlight'
 import { isHtmlEditsDocument } from '../src/columns/editsHtmlPlacement'
-import { draftGuardMessage, evaluateAppliedRenderReceipt, isAppliedSlot, isPendingSlot, isSimple, nextEditsSlotIndex, rankedBy, selectEditsNavSlots, splitOptions, stackRows, updatesBetween, buildSummaryFromSlots } from '../src/columns/editsSlots'
+import { draftGuardMessage, editsAndOlder, evaluateAppliedRenderReceipt, isAppliedSlot, isPendingSlot, isSimple, nextEditsSlotIndex, rankedBy, replacedBy, selectEditsNavSlots, splitOptions, stackRows, updatesBetween, buildSummaryFromSlots, withVersions } from '../src/columns/editsSlots'
 import type { PassageOption, PassageOptionsSummaryResponse, PassageSlot } from '../src/columns/types'
 import { renderChatLine } from '../src/fleet/chat-render.mjs'
 import { compareCardLiveStatusKey, latestCompareProjectInMessages, parseCompareMessage, resolveCompareCardStatus } from '../src/fleet/compare-card.mjs'
@@ -21,10 +21,26 @@ const slot = (options: PassageOption[]): PassageSlot => ({
 })
 const live = option('live', { kind: 'live', label: 'In paper now', is_live: true })
 
-test('one older version beside the paper reads as one line; a proposal or two versions open as a place', () => {
-  assert.equal(isSimple(slot([live, option('v1', { kind: 'version', label: 'submitted · 76ee625' })])), true)
-  assert.equal(isSimple(slot([live, option('p1')])), false)
-  assert.equal(isSimple(slot([live, option('v1', { kind: 'version' }), option('v2', { kind: 'version' })])), false)
+test('a place with an edit in the paper and none waiting is one line with the way back; one with an edit to look at opens', () => {
+  const previous = option('prev', { kind: 'previous', created_at: '2026-12-02' })
+  assert.equal(isSimple(slot([live, previous])), true)
+  assert.equal(isSimple(slot([live, option('p1'), previous])), false)
+  assert.equal(isSimple(slot([live, option('v1', { kind: 'version' })])), false)
+  assert.equal(replacedBy(slot([live, option('older', { kind: 'previous', created_at: '2026-12-01' }), previous]))?.option_id, 'prev', 'Put back puts back the latest')
+})
+
+test('an open place shows the edits, and folds old versions and what an edit replaced', () => {
+  const { edits, older } = editsAndOlder(slot([live, option('p1'), option('v1', { kind: 'version' }), option('a1', { kind: 'applied' }), option('prev', { kind: 'previous' })]))
+  assert.deepEqual([edits, older].map(some => some.map(o => o.option_id)), [['p1', 'a1'], ['v1', 'prev']])
+})
+
+test('old versions join the places already showing and change nothing else about them', () => {
+  const shown = slot([live, option('p1')])
+  const more = { ...slot([live, option('v1', { kind: 'version' }), option('p1', { source: 'and more of the paper' })]), anchor_source: 'now and more' }
+  const [joined] = withVersions([shown], [more])
+  assert.deepEqual(joined.options.map(o => [o.option_id, o.source, o.passage]), [['live', 'live', undefined], ['p1', 'p1', undefined], ['v1', 'v1', 'now and more']], 'a version that reaches further replaces what it reaches')
+  assert.equal(updatesBetween(shown, joined), 0, 'and is no update to an open place')
+  assert.equal(withVersions([joined], [more])[0], joined, 'and is there once')
 })
 
 test("a writer's superseded drafts stay separate from active options and drop once their text is active", () => {

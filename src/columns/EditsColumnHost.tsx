@@ -447,7 +447,7 @@ function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, 
       {coversPaper && live && card(live)}
       {edits.map(card)}
       {showOlder && [...older, ...superseded].map(card)}
-      <Critique projectName={projectName} slot={slot} />
+      {edits.length > 0 && <Critique projectName={projectName} slot={slot} />}
       {updates > 0 && <button type="button" className="edits-col__updates" onClick={onShowUpdates}>+{updates} new {updates === 1 ? 'update' : 'updates'} — Show</button>}
     </div>
   )
