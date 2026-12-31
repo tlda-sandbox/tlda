@@ -21,7 +21,8 @@ try {
   }
   const app = dirname(dirname(fileURLToPath(import.meta.url)))
   const implementation = ['bin/class-publish', 'bin/class-publish-app-links.mjs',
-    'bin/class-publish-check.mjs', 'bin/class-publish-check.py',
+    'bin/class-publish-check.mjs', 'bin/class-publish-check.py', 'bin/class-check-comments.py',
+    'scripts/public-history/scan.py',
     'bin/published-app-links-lib.mjs', 'server/lib/presentation-switch.mjs',
     'server/lib/app-link-access.mjs', 'shared/classroom-token-read.mjs',
     'server/lib/publish-copy.mjs', 'shared/publication-redirects.mjs']

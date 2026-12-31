@@ -74,6 +74,22 @@ def clean_member(release, headers, name, data, stats):
         return release.sanitize(name, cleaned, stats)
 
 
+def filter_help(name, data):
+    # The reviewed bundle cleaner uses 1 in the filter help. Keep the
+    # syntax example without giving readers a literal message reference.
+    if re.fullmatch(r"(?:tlda/)?assets/app-[\w-]+\.js", name):
+        return data.replace(b"or its canonical form (e.g. id:chat#1).",
+                            b"or its canonical form (e.g. id:chat#N).")
+    return data
+
+
+def checked_comments(site, tree):
+    checker = Path(__file__).with_name("class-check-comments.py")
+    result = subprocess.run([sys.executable, "-I", "-B", checker, site, tree], stdout=sys.stderr)
+    require(result.returncode == 0, f"Private comment check exited {result.returncode} for Git tree {tree}")
+    return tree
+
+
 def checked_tree(site, mode, course=None):
     require(git(site, "rev-parse", "--show-toplevel").decode().strip() == str(site),
             "Publication checkout is not the Git root")
@@ -84,7 +100,7 @@ def checked_tree(site, mode, course=None):
         if mode != "served":
             subprocess.run([sys.executable, "-B", "check-published-tree.py", "--site-dir", "static"],
                            check=True, cwd=site, stdout=sys.stderr)
-        return git(site, "write-tree").decode().strip()
+        return checked_comments(site, git(site, "write-tree").decode().strip())
 
     release, gate, policy, controls, headers, course = load_policy(site, course)
     workflow = regular(site, WORKFLOW)
@@ -111,6 +127,7 @@ def checked_tree(site, mode, course=None):
             clean = data
             if name in changed:
                 clean = clean_member(release, headers, name, data, stats)
+            clean = filter_help(name, clean)
             release.check_member(name, clean, stats)
             if path.suffix.lower() == ".json":
                 release.protect(json.dumps(json.loads(clean, object_pairs_hook=release.unique_keys),
@@ -144,6 +161,7 @@ def checked_tree(site, mode, course=None):
                 "Publication files changed during checks")
     except release.Hold as error:
         raise ValueError(str(error)) from None
+    checked_comments(site, tree)
     print(f"Verified {len(objects)} student files, {len(updates)} cleaned, "
           f"STUDENT_SHA256 {digest}, Git tree {tree}", file=sys.stderr)
     return tree
