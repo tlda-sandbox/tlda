@@ -1,0 +1,130 @@
+"""Check the assembled student tree and bind it to the Pages upload."""
+from collections import Counter
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from types import ModuleType
+
+WORKFLOW = ".github/workflows/pages.yml"
+PIN = re.compile(rb"(?m)^([ \t]+STUDENT_SHA256: ')[0-9a-f]{64}(')$")
+
+
+def git(site, *args):
+    return subprocess.check_output(["git", "--no-replace-objects", "-C", str(site), *args])
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def regular(site, name):
+    path = site / name
+    require(path.is_file() and path.resolve() == path and path.stat().st_nlink == 1,
+            f"Missing, linked or redirected file {name}")
+    return path
+
+
+def load_policy(site):
+    # The private checker, allowlist and approved workflow do not travel
+    # with the student files. Never import Python from the publication.
+    config = Path(os.environ.get("TLDA_CONFIG_DIR", Path.home() / ".config/tlda"))
+    settings = json.loads(Path(os.environ.get("CLASS_PUBLISH_CONFIG", config / "class-publish.json")).read_text())
+    tools, policy = (Path(settings[key]).resolve(strict=True) for key in ("tools", "policy"))
+    require(all(site != p and site not in p.parents for p in (tools, policy)),
+            "Private course checks must be outside the publication")
+    for name in ("course_release", "private_gate"):
+        path = regular(tools, name + ".py")
+        module = sys.modules[name] = ModuleType(name)
+        module.__file__ = str(path)
+        exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
+    return sys.modules["course_release"], sys.modules["private_gate"], policy
+
+
+def checked_tree(site, mode):
+    require(git(site, "rev-parse", "--show-toplevel").decode().strip() == str(site),
+            "Publication checkout is not the Git root")
+    tracked = git(site, "ls-tree", "-z", "--name-only", "HEAD", "--", WORKFLOW)
+    original = git(site, "show", "HEAD:" + WORKFLOW) if tracked else b""
+    # Other courses keep their existing publication behavior.
+    if b"STUDENT_SHA256" not in original:
+        if mode != "served":
+            subprocess.run([sys.executable, "-B", "check-published-tree.py", "--site-dir", "static"],
+                           check=True, cwd=site, stdout=sys.stderr)
+        return git(site, "write-tree").decode().strip()
+
+    release, gate, policy = load_policy(site)
+    workflow = regular(site, WORKFLOW)
+    template = regular(policy, "standard.yml").read_bytes()
+    controls = policy / "controls"
+    require(len(PIN.findall(template)) == 1 and len(PIN.findall(original)) == 1
+            and PIN.sub(rb"\1\2", template) == PIN.sub(rb"\1\2", original)
+            and workflow.read_bytes() == original,
+            "Pages workflow differs from the reviewed template or was edited during staging")
+    require(not git(site, "diff", "--name-only", "-z") and not git(site, "ls-files", "--others", "-z"),
+            "Publication includes unstaged or untracked files")
+    changed = set(git(site, "diff", "--cached", "--name-only", "--no-renames", "-z").decode().split("\0"))
+    require(WORKFLOW not in changed, "Workflow already changed in the index")
+    names = git(site, "ls-files", "-z").decode().split("\0")[:-1]
+    require(len({name.casefold() for name in names}) == len(names), "Ambiguous publication paths")
+    names.remove(WORKFLOW)
+    stats, hashes, updates = Counter(), {}, {}
+    for name in names:
+        try:
+            path = regular(site, name)
+            require(release.allowed(name) and path.name not in gate.PINS, "Non-student file")
+            data = path.read_bytes()
+            clean = data
+            if name in changed:
+                if path.suffix.lower() == ".r":
+                    clean = release.source_notes(data)
+                clean = release.sanitize(name, clean, stats)
+            release.check_member(name, clean, stats)
+            if path.suffix.lower() == ".json":
+                release.protect(json.dumps(json.loads(clean, object_pairs_hook=release.unique_keys),
+                                           ensure_ascii=False).encode())
+            hashes[name] = sha256(clean).digest()
+            if data != clean:
+                updates[name] = clean
+        except release.Hold as error:
+            raise ValueError(f"{name} failed the student check ({error})") from None
+        except Exception as error:
+            raise ValueError(f"{name} failed the student check ({type(error).__name__})") from None
+
+    for name, data in updates.items():
+        regular(site, name).write_bytes(data)
+    try:
+        gate.policy(controls, site)
+        digest = release.fingerprint(hashes)
+        objects = gate.inventory(((n, regular(site, n).read_bytes()) for n in names), digest)
+        packaged = PIN.sub(lambda m: m[1] + digest.encode() + m[2], template)
+        if packaged != original:
+            workflow.write_bytes(packaged)
+        git(site, "--literal-pathspecs", "add", "--", WORKFLOW, *updates)
+        tree = git(site, "write-tree").decode().strip()
+        listing = gate.git_snapshot(site, tree)
+        rows = [row for row in listing.split(b"\0") if row and not row.endswith(b"\t" + WORKFLOW.encode())]
+        gate.match_git(b"\0".join(rows), objects)
+        require(git(site, "show", tree + ":" + WORKFLOW) == packaged,
+                "Staged workflow differs from the reviewed upload")
+        require(not git(site, "diff", "--name-only", "-z") and not git(site, "ls-files", "--others", "-z"),
+                "Publication files changed during checks")
+    except release.Hold as error:
+        raise ValueError(str(error)) from None
+    print(f"Verified {len(objects)} student files, {len(updates)} cleaned, "
+          f"STUDENT_SHA256 {digest}, Git tree {tree}", file=sys.stderr)
+    return tree
+
+
+if __name__ == "__main__":
+    try:
+        root, mode = sys.argv[1:]
+        require(mode in {"served", "links", "inventory"}, "Unknown publication path")
+        print(checked_tree(Path(root).resolve(strict=True), mode))
+    except Exception as error:
+        print(f"Course release stopped before push. {error}", file=sys.stderr)
+        sys.exit(1)

@@ -2,6 +2,8 @@
 // from the exact revision recorded by the served master.
 // Schedule readiness controls links; selecting an item here is the posting action.
 import { tmpdir } from 'node:os'
+import { checkPublication, checkedCommit } from './class-publish-check.mjs'
+import { homeworkAsset, referencedHomeworkAssets } from './class-publish-images.mjs'
 import { reviewCourseItem, reconcileCourseItem } from './reviewed-course-item.mjs'
 import { inFleetWriterContext } from '../shared/reviewed-writer.mjs'
 import { publicationNeedsApproval } from '../shared/protected-sites.mjs'
@@ -325,11 +327,21 @@ export async function runServedPublish(argv) {
         git(destination, 'worktree', 'add', '--quiet', '--detach', target, before.head)
         console.log(`Review checkout: ${target}`)
       }
-      const placed = files.map(file => `static/book/${file.path}`)
-      for (const file of files) {
+      const placed = []
+      const copy = async file => {
         const output = join(target, 'static/book', file.path)
         await mkdir(dirname(output), { recursive: true })
         await cp(join(staging, file.path), output)
+        placed.push(`static/book/${file.path}`)
+      }
+      const homeworkAssets = []
+      for (const file of files) {
+        if (inventory.homeworkInputs?.length && homeworkAsset(file.path)) {
+          homeworkAssets.push(file)
+          continue
+        }
+        await copy(file)
+        const output = join(target, 'static/book', file.path)
         // Bridge (fold .library slides & unstretch figures) and strip presenter
         // notes, .discussion blocks, .agent-new spans, and non-tlda HTML comments
         // before anything is added.
@@ -343,7 +355,8 @@ export async function runServedPublish(argv) {
           }
         }
       }
-      git(target, 'add', '--', ...placed)
+      // The reader needs the filenames. Keep raw inputs out of Git.
+      git(target, 'add', '--intent-to-add', '--', ...placed)
       phase('place')
       const reader = await refreshPublishedSiteReader(target, { decorateFiles: pages, bookEntries: book.entries })
       phase('reader')
@@ -370,16 +383,23 @@ export async function runServedPublish(argv) {
       for (const relZip of placed.filter(path => /-handout\.zip$/i.test(path))) {
         assertCleanHandoutArchive(await readFile(join(target, relZip)), relZip)
       }
+      if (homeworkAssets.length) {
+        const keep = referencedHomeworkAssets(join(target, 'static/book'),
+          placedPages.map(page => page.slice('static/book/'.length)))
+        for (const file of homeworkAssets) if (keep.has(file.path)) await copy(file)
+      }
       phase('gates')
       git(target, 'add', '--', ...placed, ...reader.files)
       const allowed = new Set([...placed, ...reader.files])
-      const changed = git(target, 'diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean)
-      if (changed.some(file => !allowed.has(file)) || git(target, 'diff', '--name-only')) {
+      const staged = () => git(target, 'diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean)
+      if (staged().some(file => !allowed.has(file)) || git(target, 'diff', '--name-only')) {
         throw new Error('Publication checkout changed outside the selected item and reader metadata; nothing committed or pushed')
       }
+      const tree = checkPublication(target, 'served')
+      const changed = staged()
       if (guarded) {
         const bindingIdentity = rows => rows.map(({ sourceDir, documentRoots }) => ({ sourceDir, documentRoots }))
-        return await reviewCourseItem({ target, destination, remote, ref, url, project, environment, documentRoots: [...servedRoots].sort(),
+        return await reviewCourseItem({ target, destination, remote, ref, url, project, environment, checkedTree: tree, documentRoots: [...servedRoots].sort(),
           inventory, before, pages, sourceBinding: bindingIdentity(bindings), remoteHead: initialDestination.remoteHead, acquireLock: acquireDestinationCheckoutLock,
           readInventory: () => read(inventoryPath),
           readDocumentRoots: async () => [...qmdRootPaths((await read(projectInfoPath)).documentRoots)].sort(),
@@ -421,7 +441,7 @@ export async function runServedPublish(argv) {
         if (!stageOnly) {
           const { remoteHead, pendingAhead } = verifyDestination({ allowStaged: true })
           if (pendingAhead && remoteHead === initialDestination.remoteHead && remoteHead !== before.head) {
-            execFileSync('git', ['-C', target, '-c', 'http.postBuffer=524288000', 'push', remote, `HEAD:${ref}`], { stdio: 'inherit' })
+            execFileSync('git', ['-C', target, '-c', 'http.postBuffer=524288000', 'push', remote, `${checkedCommit(target, tree)}:${ref}`], { stdio: 'inherit' })
             console.log(`Pushed pending publication commit(s) for ${project} via ${remote}`)
           } else {
             console.log('The served build is already posted; no changes')
@@ -440,7 +460,7 @@ export async function runServedPublish(argv) {
           throw new Error('Publication destination changed after placement; nothing committed or pushed')
         }
         git(target, 'commit', '-m', `Post served ${project}`)
-        execFileSync('git', ['-C', target, '-c', 'http.postBuffer=524288000', 'push', remote, `HEAD:${ref}`], { stdio: 'inherit' })
+        execFileSync('git', ['-C', target, '-c', 'http.postBuffer=524288000', 'push', remote, `${checkedCommit(target, tree)}:${ref}`], { stdio: 'inherit' })
         phase('commit+push')
         console.log(`Pushed ${project} via ${remote}; not live until its Pages deploy is checked`)
       }

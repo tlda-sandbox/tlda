@@ -1,5 +1,6 @@
 // Internal branch of class-publish, never a second public publication command.
 import { execFileSync } from 'node:child_process'
+import { checkPublication, checkedCommit } from './class-publish-check.mjs'
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,6 +21,7 @@ try {
   }
   const app = dirname(dirname(fileURLToPath(import.meta.url)))
   const implementation = ['bin/class-publish', 'bin/class-publish-app-links.mjs',
+    'bin/class-publish-check.mjs', 'bin/class-publish-check.py',
     'bin/published-app-links-lib.mjs', 'server/lib/presentation-switch.mjs',
     'server/lib/app-link-access.mjs', 'shared/classroom-token-read.mjs',
     'server/lib/publish-copy.mjs', 'shared/publication-redirects.mjs']
@@ -73,16 +75,16 @@ try {
       console.log(`App-link review branch: ${branch}`)
     }
     stagePublishedAppLinks(root, remote, plan)
-    execFileSync('python3', ['check-published-tree.py', '--site-dir', 'static'], { cwd: root, stdio: 'inherit' })
     // assets/ is the app's generated, minified build: trailing spaces inside its
     // string literals are content, so the whitespace check covers the pages only.
     siteGit(root, 'diff', '--cached', '--check', '--', '.', ':(exclude)assets')
     assertStagedAppLinks(root, remote, plan)
+    const tree = checkPublication(root, 'links')
     verifyDestination()
     if (stageOnly) console.log('App-link diff staged locally; nothing committed or pushed')
     else {
       siteGit(root, 'commit', '-m', 'Refresh published App-link controls')
-      execFileSync('git', ['-C', root, '-c', 'http.postBuffer=524288000', 'push', remote, `HEAD:${ref}`], { stdio: 'inherit' })
+      execFileSync('git', ['-C', root, '-c', 'http.postBuffer=524288000', 'push', remote, `${checkedCommit(root, tree)}:${ref}`], { stdio: 'inherit' })
       console.log(`App-link controls pushed via ${remote} to ${ref}; checking live…`)
     }
   }
