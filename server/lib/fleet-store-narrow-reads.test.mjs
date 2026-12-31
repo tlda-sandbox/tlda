@@ -152,6 +152,32 @@ test('an agents list with no filter counts the never-logged-in agents without se
   assert.deepEqual([found.agents.map(a => a.id), found.totals.pending], [['fleet:s2'], 2])
 })
 
+test('last human contact checks the recipients of each sent event and preserves group and timestamp ties', t => {
+  const { store, send, plans } = open(t)
+  const humans = ['fleet:b', 'fleet:a', ...Array.from({ length: 3000 }, (_, i) => `fleet:person-${i}`)]
+  const latest = () => store.resolveMostRecentSpokenHuman('fleet:agent', humans)
+  const check = expected => {
+    const actual = latest()
+    // Run the same lookup with the previous recipient predicate.
+    const prepare = store.db.prepare
+    store.db.prepare = sql => prepare(sql.replace('+r.agent_id IN', 'r.agent_id IN'))
+    try { assert.equal(actual, latest()) } finally { store.db.prepare = prepare }
+    assert.equal(actual, expected)
+  }
+
+  const at = '2026-01-03T00:00:00Z'
+  send('chat', 'fleet:agent', ['fleet:peer'], { at })
+  check(null)
+  send('chat', 'fleet:agent', ['fleet:peer', 'fleet:b', 'fleet:a'], { at })
+  check('fleet:a')
+  send('delegate', 'fleet:b', ['fleet:agent'], { at })
+  check('fleet:b')
+  send('report', 'fleet:agent', ['fleet:a'], { at })
+  send('activity', 'fleet:agent', ['fleet:b'], { at })
+  check('fleet:a')
+  assert.match(plans(latest), /SEARCH r USING COVERING INDEX \S+ \(event_id=\?\)/)
+})
+
 test('unread mail is counted and paged from the unread rows alone', t => {
   const { store, add, send, planOf } = open(t)
   add('fleet:a'); add('fleet:b')

@@ -5437,7 +5437,10 @@ export class FleetStore {
       JOIN recipients r ON r.event_id = e.id
       WHERE e.from_id = ?
         AND e.type IN ('chat', 'amend', 'delegate', 'report')
-        AND r.agent_id IN (${placeholders})
+        -- Unary + keeps SQLite from probing (event_id, agent_id) once per
+        -- candidate human for every sent event. Seek by event_id alone and
+        -- test the actual recipients against the list. Both sides are text.
+        AND +r.agent_id IN (${placeholders})
       ORDER BY e.timestamp DESC, e.id DESC
       LIMIT 1
     `).get(caller, ...candidates);
