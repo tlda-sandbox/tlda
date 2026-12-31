@@ -4,7 +4,11 @@
  */
 import {
   useTools,
+  useActions,
+  useEditor,
   useIsToolSelected,
+  useTranslation,
+  useValue,
   DefaultToolbar,
   TldrawUiToolbarButton,
   TldrawUiButtonIcon,
@@ -35,7 +39,32 @@ export function FormatToolbar({ format, toolIds }: { format?: string; toolIds?: 
           />
         )
       })}
+      <ZoomToolbarButton />
     </DefaultToolbar>
+  )
+}
+
+function ZoomToolbarButton() {
+  const editor = useEditor()
+  const zoom = useActions()['select-zoom-tool']
+  const label = useTranslation()('action.select-zoom-tool')
+  const active = useValue('zoom tool active', () => editor.isIn('zoom'), [editor])
+  return (
+    <TldrawUiToolbarButton
+      data-testid="tools.zoom"
+      data-value="zoom"
+      aria-label={label}
+      aria-pressed={active}
+      title={label}
+      type="tool"
+      onClick={() => zoom.onSelect('toolbar')}
+      onTouchStart={(e) => {
+        preventDefault(e)
+        zoom.onSelect('toolbar')
+      }}
+    >
+      <TldrawUiButtonIcon icon="zoom-in" />
+    </TldrawUiToolbarButton>
   )
 }
 
