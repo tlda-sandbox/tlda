@@ -56,6 +56,7 @@ import { agentSpanPredicate, conjunctiveSenderSpans, conjunctiveTimeWindow, filt
 import { createTaskDocMaterializer } from './task-doc-materializer.mjs';
 import { CHAT_HISTORY_EVENT_TYPES, agentSpansCover, earlierBound, laterBound, resolveNameAt } from './fleet-history.mjs';
 import { appendSlowQueryLine } from './slowquery-log.mjs';
+import { fleetTableRow } from './fleet-roster-page.mjs';
 
 export { CHAT_HISTORY_EVENT_TYPES } from './fleet-history.mjs';
 
@@ -1600,12 +1601,11 @@ export class FleetStore {
       -- mostly metadata.
       CREATE INDEX IF NOT EXISTS idx_agents_labels ON agents(dead, labels, friendly_name, id);
       CREATE INDEX IF NOT EXISTS idx_agents_people ON agents(id, friendly_name) WHERE human = 1 AND dead = 0;
-      -- An agent's unread mail in time order, for the page and its counts.
-      CREATE INDEX IF NOT EXISTS idx_recipients_unread_agent_ts ON recipients(agent_id, timestamp DESC) WHERE read = 0;
       CREATE INDEX IF NOT EXISTS idx_tasks_operation_id ON tasks(json_extract(metadata, '$.client_operation_id'))
         WHERE json_extract(metadata, '$.client_operation_id') IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_recipients_unread ON recipients(event_id) WHERE read = 0;
     `);
+    this._indexUnreadByAgent();
 
     // ---- Name provenance (name-at-time) ----
     // friendly_name rotates (lineage phases, renames, aging out). To render any
@@ -4574,6 +4574,19 @@ export class FleetStore {
     console.log(`[fleet-store] ${name}: built in ${Date.now() - startedAt}ms`);
   }
 
+  // An agent's unread mail in time order, for the page and its counts. Building
+  // it reads the whole recipients table, many seconds on a large store with no
+  // server answering, so the start says so first.
+  _indexUnreadByAgent() {
+    const name = 'idx_recipients_unread_agent_ts';
+    if (this._hasIndex(name)) return;
+    const stored = !!this.db.prepare('SELECT 1 FROM recipients LIMIT 1').get();
+    if (stored) console.log(`[fleet-store] ${name}: building once, over every stored message; the server answers when it is done`);
+    const startedAt = Date.now();
+    this.db.exec(`CREATE INDEX ${name} ON recipients(agent_id, timestamp DESC) WHERE read = 0`);
+    if (stored) console.log(`[fleet-store] ${name}: built in ${Date.now() - startedAt}ms`);
+  }
+
   _backfillDefaultSubscriptions() {
     const NAME = 'default-subscriptions-v1';
     if (this.db.prepare('SELECT 1 FROM store_migrations WHERE name = ?').get(NAME)) return;
@@ -5296,11 +5309,15 @@ export class FleetStore {
   //
   // There are thousands of pending shells, and an unfiltered page shows none, so
   // their rows cross to the caller only when it asks for them.
+  //
+  // Every living agent crosses, because the page's filter and order depend on
+  // liveness the caller holds. The main thread stops while it receives them, so
+  // a row carries only what the page reads (fleetTableRow).
   getFleetTableSnapshot({ pendingRows = true } = {}) {
     const pending = this.getPendingShellAgents();
     return {
-      roster: this.getAliveAgents(),
-      pendingShells: pendingRows ? pending : [],
+      roster: this.getAliveAgents().map(fleetTableRow),
+      pendingShells: pendingRows ? pending.map(fleetTableRow) : [],
       pendingCount: pending.length,
       wholeFleet: this.getAgentSummary(),
     };
@@ -6623,14 +6640,20 @@ export class FleetStore {
     // with no activity, spending 95 seconds proving that there were zero rows.
     // Pin existing identity indexes; CROSS JOIN keeps the received branch
     // driven by that recipient rather than by every event of the selected type.
+    // What the agent sent has an index that holds the type, where the attended
+    // build has run: each type is read from its own entries.
+    const sentByType = agent && types?.length && this._hasIndex('idx_events_from_type_ts');
+    const sent = sentByType ? types.flatMap(type => this.db.prepare(
+      'SELECT id FROM events INDEXED BY idx_events_from_type_ts WHERE from_id = ? AND type = ? AND id < ? ORDER BY id DESC LIMIT ?'
+    ).all(agent, type, beforeId, size).map(row => row.id)) : [];
     const branches = agent ? [
-      ['SELECT id FROM events INDEXED BY idx_events_from WHERE from_id = ? AND id < ?', agent],
+      ...(sentByType ? [] : [['SELECT id FROM events INDEXED BY idx_events_from WHERE from_id = ? AND id < ?', agent]]),
       ['SELECT event_id AS id FROM recipients INDEXED BY idx_recipients_agent_ts WHERE agent_id = ? AND event_id < ?', agent],
       ['SELECT id FROM events INDEXED BY idx_events_agent WHERE agent_id = ? AND id < ?', agent],
     ] : [
       ['SELECT id FROM events INDEXED BY idx_events_task WHERE task_id = ? AND id < ?', taskId],
     ];
-    const ids = [...new Set(branches.flatMap(([sql, identity]) => this._newestIdsOfTypes(sql, identity, beforeId, typeSql, types || [], size)))]
+    const ids = [...new Set([...sent, ...branches.flatMap(([sql, identity]) => this._newestIdsOfTypes(sql, identity, beforeId, typeSql, types || [], size))])]
       .sort((a, b) => b - a).slice(0, size);
     if (!ids.length) return [];
     return FleetStore.hydrateEvents(this.db.prepare(

@@ -137,13 +137,20 @@ test('a page of an agent\'s events goes back only as far as it needs, and misses
     else send('activity', 'fleet:a')
   }
   wanted.reverse()
-  const seen = []
-  for (let beforeId = Number.MAX_SAFE_INTEGER; ;) {
-    const page = store.getFleetEventsPage({ agent: 'fleet:a', beforeId, limit: 4, types: ['chat'] })
-    if (!page.length) break
-    seen.push(...page.map(e => e.id)); beforeId = page.at(-1).id
+  const pages = () => {
+    const seen = []
+    for (let beforeId = Number.MAX_SAFE_INTEGER; ;) {
+      const page = store.getFleetEventsPage({ agent: 'fleet:a', beforeId, limit: 4, types: ['chat'] })
+      if (!page.length) break
+      seen.push(...page.map(e => e.id)); beforeId = page.at(-1).id
+    }
+    return seen
   }
-  assert.deepEqual(seen, wanted)
+  assert.ok(store._hasIndex('idx_events_from_type_ts'))
+  assert.deepEqual(pages(), wanted)
+  // A store that has not had the attended build reads the older index.
+  store.db.exec('DROP INDEX idx_events_from_type_ts'); store._indexPresence.clear()
+  assert.deepEqual(pages(), wanted)
   assert.equal(store.getFleetEventsPage({ agent: 'fleet:a', limit: 3 }).length, 3)
   assert.deepEqual(store.getFleetEventsPage({ agent: 'fleet:a', limit: 3, types: ['report'] }), [])
 })

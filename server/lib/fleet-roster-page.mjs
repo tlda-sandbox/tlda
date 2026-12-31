@@ -4,6 +4,25 @@ import { fleetRosterStatus, summarizeFleetRosterTruth } from './fleet-roster-tru
 import { announcePageJson } from '../../shared/pagination-announce.mjs'
 import { fleetAgentProject, fleetProjectDescendants } from '../../shared/fleet-agent-project.mjs'
 
+// What this page, its row summary (fleet-roster-truth.mjs) and the caller's
+// projections (runtime status, daemon transport) read from an agent. A field
+// they start to read is added here, or it is missing from the list.
+const ROW_FIELDS = ['id', 'name', 'friendly_name', 'pretty_name', 'parent_agent_id', 'human', 'dead', 'labels',
+  'last_seen', 'last_active', 'project', 'cwd', 'daemon_key', 'route_daemon_key', 'usage_limit']
+const ROW_METADATA = ['shell', 'hidden', 'model', 'project', 'doc', 'cwd', 'daemon_key', 'inboxStatus', 'inboxStatusTag',
+  'deliveryChannel', 'cloud_machine', 'cloud_session_id', 'cloud_session_provider', 'activityHealth', 'activityHealthIncidents']
+
+export function fleetTableRow(agent) {
+  const row = {}
+  for (const key of ROW_FIELDS) if (agent[key] != null) row[key] = agent[key]
+  const metadata = {}
+  for (const key of ROW_METADATA) if (agent.metadata?.[key] != null) metadata[key] = agent.metadata[key]
+  const conversationId = agent.metadata?.agy_launch?.conversationId
+  if (conversationId) metadata.agy_launch = { conversationId }
+  row.metadata = metadata
+  return row
+}
+
 export function fleetTableLabelsForAgent(agent) {
   const labels = rosterTruthLabelsForAgent(agent)
   if (agent?.metadata?.model) labels.push(`model:${agent.metadata.model}`)
