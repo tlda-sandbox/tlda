@@ -258,7 +258,6 @@
   flex-shrink: 0;
 }
 
-.conv-popover-hint,
 .conv-popover-empty {
   font-size: 12.5px;
   color: var(--conv-text-faint);
@@ -536,15 +535,6 @@ body.conv-chat-active #voice-hud {
   color: var(--conv-text-faint);
 }
 
-.conv-text-btn {
-  border: 0;
-  background: transparent;
-  color: var(--conv-text-muted);
-  font-size: 13px;
-  padding: 4px 6px;
-  cursor: pointer;
-}
-
 /* --- 5. BOTTOM COMPOSER CAPSULE (generous rounded capsule + familiar TLDA slots) --- */
 
 .fleet-chat-shape--conversational .fleet-chat-input-area {
@@ -721,161 +711,6 @@ body.conv-chat-active #voice-hud {
   line-height: 12px;
   color: var(--conv-text-faint);
   pointer-events: none;
-}
-
-/* --- 6. MOVE TO PROJECT SHEET & DIRECT CONFIRMATION CARD --- */
-
-.conv-direct-move-card,
-.conv-move-sheet {
-  width: min(700px, calc(100% - 40px));
-  margin: 0 auto 10px;
-  padding: 14px 16px;
-  box-sizing: border-box;
-  background: var(--conv-surface);
-  border: 1px solid var(--conv-border);
-  border-radius: 18px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.conv-move-sheet-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.conv-direct-move-title,
-.conv-move-sheet-title,
-.conv-move-result-title {
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--conv-text);
-}
-
-.conv-move-sheet-sub {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--conv-text-faint);
-}
-
-.conv-direct-move-desc,
-.conv-move-note {
-  font-size: 13.5px;
-  line-height: 1.48;
-  color: var(--conv-text-muted);
-}
-
-.conv-move-search {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--conv-border);
-  border-radius: 10px;
-  padding: 8px 12px;
-  font-size: 14px;
-  background: var(--conv-bg);
-  color: var(--conv-text);
-}
-
-.conv-move-project-list {
-  max-height: 168px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.conv-move-project-row {
-  width: 100%;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  border: 0;
-  background: transparent;
-  color: var(--conv-text);
-  padding: 8px 10px;
-  border-radius: 10px;
-  cursor: pointer;
-  text-align: left;
-  font-size: 14px;
-}
-
-@media (hover: hover) {
-  .conv-move-project-row:hover {
-    background: var(--conv-surface-2);
-  }
-}
-
-.conv-move-project-key {
-  font-size: 11.5px;
-  color: var(--conv-text-faint);
-}
-
-.conv-move-sim-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  color: var(--conv-text-faint);
-  cursor: pointer;
-}
-
-.conv-move-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.conv-move-step {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--conv-text-faint);
-}
-
-.conv-move-step.is-active {
-  color: var(--conv-text);
-  font-weight: 500;
-}
-
-.conv-move-step.is-done {
-  color: var(--conv-accent);
-}
-
-.conv-direct-move-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 2px;
-}
-
-.conv-btn-primary,
-.conv-btn-secondary {
-  border-radius: 999px;
-  padding: 7px 14px;
-  font-size: 13.5px;
-  font-weight: 500;
-  cursor: pointer;
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-}
-
-.conv-btn-secondary {
-  border: 1px solid var(--conv-border);
-  background: var(--conv-surface-2);
-  color: var(--conv-text);
-}
-
-.conv-btn-primary {
-  border: 0;
-  background: var(--conv-send-bg);
-  color: var(--conv-send-fg);
 }
 
 @media (max-width: 520px) {

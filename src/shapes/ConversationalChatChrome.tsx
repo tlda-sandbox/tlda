@@ -1,10 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  SIMULATED_MOVE_STEPS,
   type ChatPresentation,
   type ChatSurface,
-  type MoveLifecycleState,
-  type ProjectMoveChoice,
 } from '../fleet/conversationalMode'
 
 export interface ConversationalAgentChoice {
@@ -42,12 +39,9 @@ export function ConversationalHeader({
   presentation,
   isCreatingChat,
   newChatError,
-  canMoveProject,
-  hostedReason,
   onSelectAgent,
   onNewChat,
   onSwitchPresentation,
-  onOpenMoveSheet,
 }: {
   surface: ChatSurface
   agentId: string | null
@@ -56,12 +50,9 @@ export function ConversationalHeader({
   presentation: ChatPresentation
   isCreatingChat: boolean
   newChatError: string | null
-  canMoveProject: boolean
-  hostedReason: string | null
   onSelectAgent: (agent: ConversationalAgentChoice) => void
   onNewChat: () => Promise<boolean> | void
   onSwitchPresentation: (next: ChatPresentation) => void
-  onOpenMoveSheet: () => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -205,23 +196,6 @@ export function ConversationalHeader({
                     Working
                   </button>
                 </div>
-                <div className="conv-popover-divider" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="conv-popover-item"
-                  disabled={!canMoveProject}
-                  title={hostedReason || 'Move this agent into a project'}
-                  onClick={() => {
-                    setMenuOpen(false)
-                    onOpenMoveSheet()
-                  }}
-                >
-                  <span className="conv-popover-item-title">Move to project…</span>
-                </button>
-                {hostedReason && (
-                  <div className="conv-popover-hint">{hostedReason}</div>
-                )}
               </div>
             )}
           </div>
@@ -311,183 +285,6 @@ export function ConversationalActivityBar({
           </button>
         )}
       </div>
-    </div>
-  )
-}
-
-export function ConversationalDirectMoveCard({
-  agentName,
-  target,
-  hostedReason,
-  onConfirm,
-  onDismiss,
-}: {
-  agentName: string
-  target: ProjectMoveChoice
-  hostedReason: string | null
-  onConfirm: () => void
-  onDismiss: () => void
-}) {
-  return (
-    <div className="conv-direct-move-card" role="region" aria-label="Move agent to project">
-      <div className="conv-direct-move-title">
-        Move <strong>{agentName}</strong> to <strong>{target.title}</strong>?
-      </div>
-      <div className="conv-direct-move-desc">
-        {hostedReason
-          ? hostedReason
-          : 'Keeps the same agent identity, transcript, unsent draft, and view. Restarts to bind workspace and re-clamp permissions. Simulated in this preview.'}
-      </div>
-      <div className="conv-direct-move-actions">
-        <button type="button" className="conv-btn-secondary" onClick={onDismiss}>
-          Dismiss
-        </button>
-        {!hostedReason && (
-          <button type="button" className="conv-btn-primary" onClick={onConfirm}>
-            Confirm move
-          </button>
-        )}
-      </div>
-    </div>
-  )
-}
-
-export function ConversationalMoveSheet({
-  open,
-  agentName,
-  agentId,
-  presentation,
-  projects,
-  hostedReason,
-  hasDraft,
-  lifecycle,
-  simulateFailure,
-  onToggleSimulateFailure,
-  onStartMove,
-  onRetryMove,
-  onClose,
-}: {
-  open: boolean
-  agentName: string
-  agentId: string | null
-  presentation: ChatPresentation
-  projects: readonly ProjectMoveChoice[]
-  hostedReason: string | null
-  hasDraft: boolean
-  lifecycle: MoveLifecycleState
-  simulateFailure: boolean
-  onToggleSimulateFailure: (next: boolean) => void
-  onStartMove: (target: ProjectMoveChoice) => void
-  onRetryMove: () => void
-  onClose: () => void
-}) {
-  const [query, setQuery] = useState('')
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return projects
-    return projects.filter(p => p.key.toLowerCase().includes(q) || p.title.toLowerCase().includes(q))
-  }, [projects, query])
-
-  if (!open && lifecycle.status === 'idle') return null
-
-  return (
-    <div className="conv-move-sheet" role="dialog" aria-label="Move agent to project">
-      <div className="conv-move-sheet-head">
-        <div>
-          <div className="conv-move-sheet-title">Move {agentName || 'agent'} to a project</div>
-          <div className="conv-move-sheet-sub">Simulated · no live project moves</div>
-        </div>
-        {lifecycle.status !== 'running' && (
-          <button type="button" className="conv-text-btn" onClick={onClose} aria-label="Close move dialog">
-            Close
-          </button>
-        )}
-      </div>
-
-      {hostedReason ? (
-        <div className="conv-move-note">{hostedReason}</div>
-      ) : lifecycle.status === 'idle' ? (
-        <>
-          <div className="conv-move-note">
-            Keeps {agentId || agentName}, transcript, {hasDraft ? 'unsent draft, ' : ''}and {presentation} view. Restarts to rebind workspace and permissions.
-          </div>
-          <input
-            type="search"
-            className="conv-move-search"
-            placeholder="Filter projects…"
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-          />
-          <div className="conv-move-project-list">
-            {filtered.length === 0 ? (
-              <div className="conv-popover-empty">No matching projects.</div>
-            ) : filtered.slice(0, 12).map(proj => (
-              <button
-                key={proj.key}
-                type="button"
-                className="conv-move-project-row"
-                onClick={() => onStartMove(proj)}
-              >
-                <span className="conv-move-project-title">{proj.title}</span>
-                <span className="conv-move-project-key">{proj.key}</span>
-              </button>
-            ))}
-          </div>
-          <label className="conv-move-sim-toggle">
-            <input
-              type="checkbox"
-              checked={simulateFailure}
-              onChange={e => onToggleSimulateFailure(e.target.checked)}
-            />
-            <span>Simulate recoverable failure on next move</span>
-          </label>
-        </>
-      ) : lifecycle.status === 'running' ? (
-        <div className="conv-move-steps" aria-live="polite">
-          <div className="conv-move-note">
-            Moving <strong>{lifecycle.agentName}</strong> → <strong>{lifecycle.targetTitle}</strong>…
-          </div>
-          {SIMULATED_MOVE_STEPS.map((step, idx) => {
-            const state = idx < lifecycle.stepIndex ? 'done' : idx === lifecycle.stepIndex ? 'active' : 'pending'
-            return (
-              <div key={step.id} className={`conv-move-step is-${state}`}>
-                <span className="conv-move-step-dot" aria-hidden="true">
-                  {state === 'done' ? '✓' : state === 'active' ? '•' : '○'}
-                </span>
-                <span>{step.label}</span>
-              </div>
-            )
-          })}
-        </div>
-      ) : lifecycle.status === 'failed' ? (
-        <div className="conv-move-result is-error" role="alert">
-          <div className="conv-move-result-title">
-            Move paused at: {SIMULATED_MOVE_STEPS[lifecycle.failedStepIndex]?.label}
-          </div>
-          <div className="conv-move-note">
-            {lifecycle.error} <strong>{lifecycle.agentName}</strong> stayed in place{lifecycle.draftSnapshot ? ' with your unsent draft intact' : ''}.
-          </div>
-          <div className="conv-direct-move-actions">
-            <button type="button" className="conv-btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="button" className="conv-btn-primary" onClick={onRetryMove}>Retry move</button>
-          </div>
-        </div>
-      ) : (
-        <div className="conv-move-result is-done" role="status">
-          <div className="conv-move-result-title">
-            {lifecycle.agentName} is ready in {lifecycle.targetTitle} (simulated)
-          </div>
-          <div className="conv-move-note">
-            Same identity ({lifecycle.agentId}), transcript{lifecycle.draftSnapshot ? ', unsent draft' : ''}, and {lifecycle.presentation} view preserved.
-          </div>
-          <div className="conv-direct-move-actions">
-            <button type="button" className="conv-btn-secondary" onClick={onClose}>Stay here</button>
-            <a className="conv-btn-primary conv-link-btn" href={lifecycle.openUrl}>
-              Open in {lifecycle.targetTitle}
-            </a>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

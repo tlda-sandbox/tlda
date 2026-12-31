@@ -4,23 +4,18 @@ import {
   applyConversationalModeSetting,
   applyDeferredDictationEdit,
   BROWSE_SIDEBAR_MIN_WIDTH,
-  buildMovedProjectUrl,
   buildNewChatAgentName,
   classifyConversationalEvent,
   clearIndexWorkingOverrides,
-  detectDirectMoveRequest,
   formatReadableAgentTitle,
-  getSimulatedAgentMove,
   isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
   dictationBetween,
   partitionConversationalEvents,
-  recordSimulatedAgentMove,
   resolveChatPresentation,
   resolveDefaultIndexLayout,
   setChatPresentationOverride,
   shouldSuppressTransientMintImpossibleFilter,
-  SIMULATED_MOVE_STEPS,
 } from '../src/fleet/conversationalMode.ts'
 
 function memoryStorage() {
@@ -44,7 +39,7 @@ test('isConversationalTrialEnabled is off by default and strictly opt-in/reversi
   assert.equal(isConversationalTrialEnabled({ search: '', session, prefEnabled: true }), true)
 })
 
-test('resolveChatPresentation defaults index=conversational, canvas=working in trial, and preserves explicit overrides across moves', () => {
+test('resolveChatPresentation defaults index=conversational, canvas=working in trial, and preserves explicit overrides', () => {
   const storage = memoryStorage()
   assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: false, storage }), 'working')
   assert.equal(resolveChatPresentation({ surface: 'canvas', trialEnabled: false, storage }), 'working')
@@ -63,20 +58,6 @@ test('resolveChatPresentation defaults index=conversational, canvas=working in t
   // A choice made on the front page is not made in papers
   setChatPresentationOverride({ surface: 'index', presentation: 'conversational', agentId: 'fleet:a4', storage })
   assert.equal(resolveChatPresentation({ surface: 'canvas', trialEnabled: true, agentId: 'fleet:a4', storage }), 'working')
-
-  // Simulated move preserves chosen presentation on canonical agentId
-  recordSimulatedAgentMove({
-    agentId: 'fleet:a3',
-    agentName: 'chat-1',
-    targetProject: 'phase-paper',
-    targetTitle: 'Phase Paper',
-    presentation: 'conversational',
-    movedAt: '2026-12-30T09:00:00Z',
-    simulated: true,
-  }, storage)
-  assert.equal(getSimulatedAgentMove('fleet:a3', storage)?.targetProject, 'phase-paper')
-  assert.equal(resolveChatPresentation({ surface: 'canvas', trialEnabled: true, agentId: 'fleet:a3', storage }), 'conversational')
-  assert.equal(buildMovedProjectUrl('phase-paper', 'fleet:a3', 'conversational'), '/?project=phase-paper&conversational=1&chatAgent=fleet%3Aa3&chatPresentation=conversational')
 })
 
 test('classifyConversationalEvent hides incidental progress, tool calls, and unrelated fleet traffic while surfacing failures and requests for input', () => {
@@ -97,20 +78,11 @@ test('classifyConversationalEvent hides incidental progress, tool calls, and unr
   assert.equal(classifyConversationalEvent({ type: 'terminal_attention', from: 'fleet:agent1' }, active, 'fleet:human'), 'primary')
 })
 
-test('detectDirectMoveRequest, isHostedNonDaemonSeat, buildNewChatAgentName, and move lifecycle steps', () => {
-  const projects = [
-    { key: 'phase-randomized', title: 'Phase Randomized Balancing' },
-    { key: 'tryout', title: 'Tryout Paper' },
-  ]
-  assert.equal(detectDirectMoveRequest('Can you move yourself to Phase Randomized Balancing?', projects)?.key, 'phase-randomized')
-  assert.equal(detectDirectMoveRequest('move to tryout', projects)?.key, 'tryout')
-  assert.equal(detectDirectMoveRequest('Just thinking out loud about variance bounds.', projects), null)
-
+test('isHostedNonDaemonSeat and buildNewChatAgentName', () => {
   assert.equal(isHostedNonDaemonSeat({ id: 'fleet:chatgpt-708e9334', friendly_name: 'dot' }), true)
   assert.equal(isHostedNonDaemonSeat({ id: 'fleet:5ad7fe4b', friendly_name: 'chat-1', runtime_status: { kind: 'idle' } }), false)
 
   assert.equal(buildNewChatAgentName(['dot', 'chat-1', 'chat-2']), 'chat-3')
-  assert.deepEqual(SIMULATED_MOVE_STEPS.map(s => s.id), ['finishing_turn', 'moving_workspace', 'waking', 'verifying'])
 })
 
 test('deferred dictation hides partial words in memory and goes in at the cursor, spaced from what is there', () => {

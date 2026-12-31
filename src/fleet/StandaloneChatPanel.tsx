@@ -20,7 +20,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EditorContext, TldrawUiToastsProvider, useValue } from 'tldraw'
 import { FleetChatMounted, type FleetChatDragCanvas } from '../shapes/FleetChatShape'
-import type { ProjectMoveChoice } from './conversationalMode'
 import { IndexPreviewWindow } from '../overlays/IndexPreviewWindow'
 import type { PanelMaximizeControl } from '../shapes/FleetPanelChrome'
 import { asEditorContextValue, createIndexEditor, type IndexEditor, type IndexEditorShape } from './index-editor'
@@ -226,7 +225,6 @@ type StandaloneChatProps = {
   /** What this page does differently with a link in the chat. */
   links?: (editor: IndexEditor, chatId: string) => Partial<ChatLinkActions>
   /** Optional index project list & callbacks for Conversational TLDA opt-in trial. */
-  projects?: readonly ProjectMoveChoice[]
   browseSidebarOpen?: boolean
   onToggleBrowseSidebar?: () => void
   onJumpToProjects?: () => void
@@ -270,7 +268,7 @@ function describeTarget(target: EventTarget | null): string | undefined {
   return (label || `${target.tagName.toLowerCase()}${typeof target.className === 'string' && target.className ? '.' + target.className.trim().split(/\s+/)[0] : ''}`).slice(0, 60)
 }
 
-export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized' | 'projects' | 'browseSidebarOpen' | 'onToggleBrowseSidebar' | 'onJumpToProjects' | 'onExitTrial' | 'onSelectConversationalAgent'>) {
+export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized' | 'browseSidebarOpen' | 'onToggleBrowseSidebar' | 'onJumpToProjects' | 'onExitTrial' | 'onSelectConversationalAgent'>) {
   const initialMaximize = Boolean(props.initialMaximized ?? (props.homeMessage && isPhoneScreen()))
   const [maximized, setMaximized] = useState(initialMaximize)
   const autoMaximizedForRef = useRef<string | undefined>(initialMaximize ? props.homeMessage : undefined)
@@ -374,7 +372,6 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
       panelKey={panelKey}
       links={indexChatLinks}
       maximize={{ maximized, toggle: () => setMaximized(value => !value) }}
-      projects={props.projects}
       browseSidebarOpen={props.browseSidebarOpen}
       onToggleBrowseSidebar={props.onToggleBrowseSidebar}
       onJumpToProjects={props.onJumpToProjects}
@@ -397,7 +394,6 @@ export function StandaloneChatPanel({
   maximize,
   senderDragCanvas,
   links,
-  projects,
   browseSidebarOpen,
   onToggleBrowseSidebar,
   onJumpToProjects,
@@ -507,7 +503,6 @@ export function StandaloneChatPanel({
               maximize={maximize}
               senderDragCanvas={senderDragCanvas}
               links={linkActions}
-              projects={projects}
               browseSidebarOpen={browseSidebarOpen}
               onToggleBrowseSidebar={onToggleBrowseSidebar}
               onJumpToProjects={onJumpToProjects}
