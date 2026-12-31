@@ -652,11 +652,15 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
       const back = page.getByRole('button', { name: 'Back', exact: true }).first()
       // A phone's contents don't always leave something to go back to.
       if (screen !== 'iphone' || await until(() => back.isEnabled(), 3000)) problems.push(...await takesAlong('Back', back, 1500))
+      let panels
       problems.push(...await takesAlong('a reference in the paper', async () => {
         const reference = page.locator('.tl-canvas .svg-page-content a[data-anchor], .tl-canvas .svg-page-content a[data-href]').first()
         await bringIn(reference)
+        // A viewer among the panels would show it, and the paper would stay where it is.
+        panels = await page.evaluate(() => { const was = localStorage.getItem('fleet-hud-expanded'); localStorage.setItem('fleet-hud-expanded', '0'); return was })
         return reference
       }))
+      await page.evaluate(was => { if (was !== null) localStorage.setItem('fleet-hud-expanded', was) }, panels)
       await link(project, screen === 'iphone' ? '' : '&fleetLayout=both-margins')
       problems.push(...await takesAlong('a link in the chat', async () => {
         const inChat = page.locator('.fleet-chat-log a', { hasText: 'the first draft' }).first()
