@@ -9,7 +9,7 @@
 --      assets so both browser WebR and `.zip` exports stay self-contained.
 --   3. Preserves saved outputs and saved data provenance for unsupported
 --      browser engines (e.g. `{julia}`, `{python}`) without executing them.
---   4. Injects the standalone `assets/tlda-notebook.min.js` bundle while keeping
+--   4. Injects the standalone `assets/tlda-notebook.js` bundle while keeping
 --      `assets/pdfjs/` strictly opt-in (avoiding 6.6 MB bloat on ordinary docs).
 
 local function stringify_meta(val)
@@ -559,12 +559,15 @@ function Meta(meta)
     end
   end
 
-  -- Inject standalone runtime bundle (`assets/tlda-notebook.min.js`), keeping PDF.js strictly opt-in.
+  -- Inject standalone runtime bundle (`assets/tlda-notebook.js`), keeping PDF.js strictly opt-in.
   local attribs = {
     ["data-tlda-notebook"] = "true",
     ["data-editable-scope"] = editable_scope,
     ["data-qmd-filename"] = source_filename,
   }
+  if is_truthy_meta(meta["tlda-notebook-locked"]) or is_truthy_meta(cfg["locked"]) then
+    attribs["data-locked"] = "true"
+  end
   if notebook_id and notebook_id ~= "" then
     attribs["data-notebook-id"] = notebook_id
   end
@@ -573,30 +576,32 @@ function Meta(meta)
   end
 
   if not notebook_script or notebook_script == "" then
-    local ext_bundle = quarto.utils.resolve_path("assets/tlda-notebook.min.js")
+    local ext_bundle = quarto.utils.resolve_path("assets/tlda-notebook.js")
     if file_exists(ext_bundle) then
-      local dep_resources = nil
+      -- The reader's script loads this one the first time a piece is opened.
+      local dep_resources = {
+        { name = "tlda-notebook-editor.js", path = "assets/tlda-notebook-editor.js" },
+      }
       if enable_pdfjs then
         local ext_pdfjs = quarto.utils.resolve_path("assets/pdfjs/pdf.min.mjs")
         if file_exists(ext_pdfjs) then
-          dep_resources = { { name = "assets/pdfjs", path = "assets/pdfjs" } }
+          dep_resources[#dep_resources + 1] = { name = "assets/pdfjs", path = "assets/pdfjs" }
           attribs["data-pdfjs-bundled"] = "true"
         end
       end
       local dep = {
         name = "tlda-notebook-runtime",
         version = "0.1.0",
+        stylesheets = { "tlda-notebook.css" },
         scripts = {
           {
-            path = "assets/tlda-notebook.min.js",
+            path = "assets/tlda-notebook.js",
             afterBody = true,
             attribs = attribs,
           },
         },
       }
-      if dep_resources then
-        dep.resources = dep_resources
-      end
+      dep.resources = dep_resources
       quarto.doc.add_html_dependency(dep)
     end
   else

@@ -1,0 +1,1004 @@
+// The notebook: a rendered Quarto page whose pieces are edited where they
+// stand. A homework is this same page with everything but the answers locked.
+
+import { matchRevisions, wordsOf } from '../core/blocks.mjs'
+import {
+  canMergeCells, cellSource, createNotebookDocument, mergedCellSource, newChunk, splitCellSource,
+} from '../core/notebook-document.mjs'
+import { isWebrDocument, stripClassroomAnswerPlaceholders } from '../core/qmd-chunks.mjs'
+import { classroomImageAttributes } from '../core/image-width.mjs'
+import { createCell, engineName, scrollWindow } from './cell.mjs'
+import { element, icon, iconButton } from './icons.mjs'
+import { createLibrary } from './library.mjs'
+import { createRenderer, loadKatex, readInlineValues } from './render.mjs'
+import { attachPage, findPageBody } from './page.mjs'
+import { classroomNotebookR } from './notebook-r.mjs'
+import { openClassroomRunCache } from './server-draft.mjs'
+import { waveformFile } from './waveform.mjs'
+import { NOTEBOOK_STYLES } from './styles.mjs'
+
+const CONTROLS = 'a, button, input, select, textarea, summary, label, audio, video, iframe, canvas, [role="button"], [role="tab"], '
+  + '[contenteditable="true"], .nb-ui, .cm-editor, .html-widget, .observablehq, .code-annotation-anchor, .nb-note, .pagedtable-wrapper'
+
+const VIM_KEY = 'tlda-classroom-notebook-vim'
+const HIDDEN_KEY = 'tlda-notebook-show-hidden'
+const readFlag = key => { try { return localStorage.getItem(key) === 'true' } catch { return false } }
+const writeFlag = (key, value) => { try { localStorage.setItem(key, String(value)) } catch { /* kept for this visit */ } }
+
+function overlayHost() {
+  try {
+    const host = window.parent !== window && window.parent.document.getElementById('classroom-notebook-overlay-host')
+    if (host) return host
+  } catch { /* another origin: draw over our own page */ }
+  return document.body
+}
+
+function addStyles(doc) {
+  if (doc.getElementById('tlda-notebook-styles')) return
+  doc.head.append(element('style', { doc, id: 'tlda-notebook-styles', textContent: NOTEBOOK_STYLES }))
+}
+
+function createNotices(host) {
+  const doc = host.ownerDocument
+  const said = element('div', { doc, className: 'nb-visually-hidden', role: 'status' })
+  const area = element('div', { doc, className: 'nb-notices nb-ui' }, said)
+  host.append(area)
+  let timer
+  function show(message, action, { linger = 0 } = {}) {
+    area.querySelector('.nb-notice')?.remove()
+    clearTimeout(timer)
+    const notice = element('div', { doc, className: 'nb-notice', role: linger ? 'status' : 'alert' }, element('span', { doc }, message))
+    if (action) {
+      notice.append(element('button', { doc, type: 'button', className: 'nb-button nb-text-button', onclick: () => { notice.remove(); action.run() } }, action.label))
+    }
+    notice.append(iconButton('close', 'Dismiss', () => notice.remove(), { doc }))
+    area.append(notice)
+    if (linger) timer = setTimeout(() => notice.remove(), linger)
+  }
+  return {
+    say(message) { said.textContent = ''; said.textContent = message },
+    offer: (message, label, run) => show(message, { label, run }, { linger: 8000 }),
+    error: (message, { retry = null } = {}) => show(message, retry && { label: 'Retry', run: retry }),
+    destroy: () => area.remove(),
+  }
+}
+
+export async function mountNotebook({
+  adapter, loadEditor, body = findPageBody(), lockedByDefault = false, phone = false, pdfjsBase = '', notice = '', host = overlayHost(),
+}) {
+  addStyles(document)
+  addStyles(host.ownerDocument)
+  body.classList.add('nb-page')
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches || false
+  const notices = createNotices(host)
+
+  // ---- Bar: how the work is saved, and the few things that act on all of it.
+  const status = element('output', { className: 'nb-status', 'aria-live': 'polite' })
+  const retry = element('button', { type: 'button', className: 'nb-button nb-text-button', hidden: true }, 'Retry save')
+  const working = element('span', { className: 'nb-status nb-working', hidden: true })
+  const tools = element('div', { className: 'nb-bar-tools' })
+  const bar = element('div', { className: 'nb-bar nb-ui' }, notice ? element('span', { className: 'nb-status' }, notice) : status, retry, working, tools)
+
+  const draft = await adapter.openDraft((message, failed) => {
+    status.value = message
+    retry.hidden = !failed
+  }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text })
+  retry.addEventListener('click', () => void draft.save())
+
+  const published = draft.publishedDocument ?? draft.document
+  const doc = createNotebookDocument(published, { lockedByDefault })
+  const webr = isWebrDocument(published)
+  const katexReady = loadKatex()
+  const renderer = createRenderer({
+    body, html: !lockedByDefault, katex: window.katex || null,
+    macros: () => window.__tldaKatexMacros || {},
+    resolveImage: path => library?.find(path)?.url || null,
+  })
+
+  // ---- Pieces: each block of the source and what stands for it on the page.
+  const pieces = new Map()
+  const pieceOf = new WeakMap()
+  const containers = new Map()
+  const drawn = new Map()
+  let active = null
+  let last = null
+  let library = null
+  let vimOn = readFlag(VIM_KEY)
+  let showHidden = !lockedByDefault && readFlag(HIDDEN_KEY)
+  let editorModule = null
+  const vimButtons = []
+
+  const scopeOf = block => {
+    for (const [div, container] of containers) {
+      if (container.answer && block.start >= div.start && block.end <= div.end) return container.answer
+    }
+    return 'notebook'
+  }
+
+  function register(block, node, { cell = null, hidden = false } = {}) {
+    const locked = doc.isLocked(block)
+    const piece = { block, element: node, cell, locked, hidden }
+    pieces.set(block, piece)
+    pieceOf.set(node, piece)
+    if (!locked && !cell && !hidden) node.classList.add('nb-piece')
+    if (!hidden && !cell && !drawn.has(block.raw)) drawn.set(block.raw, node)
+    return piece
+  }
+
+  function makeCell(block, existing) {
+    const cell = createCell({ block, existing, locked: doc.isLocked(block), actions: cellActions })
+    return register(block, cell.element, { cell })
+  }
+
+  /** A row for something the page does not show: setup code, a comment, an include. */
+  function makeHidden(block) {
+    const what = block.kind === 'cell' ? `${engineName(block.engine)} chunk${block.label ? ` · ${block.label}` : ''}` : { comment: 'comment', shortcode: 'include', front: 'settings' }[block.kind] || block.kind
+    const first = (block.code ?? block.raw).split('\n').find(line => line.trim()) || ''
+    const row = element('div', { className: 'nb-hidden-row' }, element('span', { className: 'nb-hidden-kind' }, `Hidden ${what}`), element('code', {}, first.trim()))
+    return register(block, row, { hidden: true })
+  }
+
+  const drawable = block => !(block.kind === 'cell' && !block.include) && !['comment', 'shortcode', 'front', 'definition', 'footnote'].includes(block.kind)
+
+  function makePiece(block, previous = null) {
+    if (!drawable(block)) return makeHidden(block)
+    if (block.kind === 'cell') return makeCell(block, null)
+    const known = drawn.get(block.raw)
+    if (known && !known.isConnected && !known.querySelector('[data-nb-image]')) return register(block, known)
+    const node = renderer.draw(block, previous)
+    const piece = register(block, node)
+    addResizers(piece)
+    return piece
+  }
+
+  function place(node, before, home) {
+    if (before) { if (before.nextSibling !== node) before.after(node) }
+    else {
+      const next = [...home.children].find(child => child !== node && (pieceOf.has(child) || [...containers.values()].some(({ element: own }) => own === child)))
+      if (next) next.before(node)
+      else home.append(node)
+    }
+  }
+
+  const container = block => containers.get(block)
+  const nodeOf = block => container(block)?.element || pieces.get(block)?.element || null
+
+  /** Lay `blocks` out in order after the page has been matched to them. */
+  function settle(blocks, home) {
+    let before = null
+    for (const block of blocks) {
+      if (block.kind === 'front') continue
+      const owned = container(block)
+      if (owned) settle(block.children, owned.body)
+      else if (!pieces.has(block)) {
+        // Unmatched text in a page Quarto rendered is usually conditional or
+        // generated; it stays reachable without being drawn a second time.
+        const piece = owned || (home !== body && containerOpen(home)) ? makePiece(block) : makeHidden(block)
+        place(piece.element, before, home)
+      }
+      before = nodeOf(block) || before
+    }
+  }
+  const containerOpen = home => [...containers.values()].some(entry => entry.body === home && entry.answer)
+
+  function reconcile(old, next, home) {
+    const matches = matchRevisions(old, next)
+    const kept = new Set(matches.values())
+    const dropped = old.filter(block => !kept.has(block))
+    let before = null
+    let replaced = 0
+    for (const block of next) {
+      if (block.kind === 'front') continue
+      const from = matches.get(block)
+      const owned = from && container(from)
+      if (owned) {
+        containers.delete(from)
+        containers.set(block, owned)
+        reconcile(from.children, block.children, owned.body)
+      } else {
+        let piece = from && pieces.get(from)
+        if (piece && (piece.cell || from.raw === block.raw)) {
+          pieces.delete(from)
+          pieces.set(block, piece)
+          piece.block = block
+          piece.locked = doc.isLocked(block)
+          if (piece.cell) piece.cell.update(block)
+        } else {
+          const stand = from || dropped[replaced++]
+          piece = makePiece(block, stand && pieces.get(stand)?.element)
+          if (from) dropped.push(from)
+        }
+        place(piece.element, before, home)
+      }
+      before = nodeOf(block) || before
+    }
+    for (const block of dropped) {
+      const node = nodeOf(block)
+      pieces.delete(block)
+      containers.delete(block)
+      if (!node) continue
+      // Quarto Live keeps its data in the cell it drew; hide it, don't lose it.
+      if (node.querySelector?.('script')) node.classList.add('nb-gone')
+      else node.remove()
+    }
+  }
+
+  /** Change the document, then move the page to match. */
+  function apply(next, options) {
+    const old = doc.blocks
+    if (!doc.set(next, options)) return false
+    afterChange(old)
+    return true
+  }
+  function afterChange(old) {
+    reconcile(old, doc.blocks, body)
+    draft.update(doc.text)
+    refresh()
+  }
+
+  function refresh() {
+    for (const piece of pieces.values()) piece.cell?.redraw()
+    for (const [block, entry] of containers) {
+      if (!entry.answer) continue
+      const visible = block.children.some(child => { const node = nodeOf(child); return node && !pieces.get(child)?.hidden })
+      entry.empty.hidden = visible || active?.home === entry.body
+      if (!entry.empty.isConnected) entry.body.append(entry.empty)
+    }
+    undoButton.disabled = !doc.canUndo
+    resetButton.hidden = doc.text === published
+  }
+
+  // ---- Chunk controls.
+  const pieceForCell = cell => pieceOf.get(cell.element)
+  const siblings = piece => {
+    const scan = list => {
+      const at = list.indexOf(piece.block)
+      if (at >= 0) return [list[at - 1], list[at + 1]]
+      for (const block of list) { const found = block.children && scan(block.children); if (found) return found }
+      return null
+    }
+    return scan(doc.blocks) || []
+  }
+  const labelFor = scope => scope === 'notebook' ? null : `cell-${crypto.randomUUID()}`
+  function openAt(start, caret = 0) {
+    const block = doc.all().find(other => other.kind !== 'div' && other.start >= start)
+    if (block) open(pieces.get(block), caret)
+  }
+  const cellActions = {
+    canStop: () => engine.canInterrupt(),
+    stop() { stopped = true; engine.interrupt() },
+    run: cell => {
+      const piece = pieceForCell(cell)
+      last = piece
+      void runMany([piece])
+    },
+    runAbove(cell) {
+      const piece = pieceForCell(cell)
+      void runMany(cells().filter(other => other.block.start <= piece.block.start && (other === piece || !ran.has(other))))
+    },
+    merges(cell) {
+      const piece = pieceForCell(cell)
+      if (!piece) return {}
+      const [previous, next] = siblings(piece)
+      return { above: canMergeCells(previous, piece.block), below: canMergeCells(piece.block, next) }
+    },
+    split(cell) {
+      const piece = pieceForCell(cell)
+      if (active?.piece !== piece) { open(piece, piece.block.code.length); notices.say('Put the cursor where the chunk should split.'); return }
+      const caret = active.editor.caret
+      close()
+      const { block } = piece
+      const text = splitCellSource(block, caret, labelFor(scopeOf(block)))
+      apply(doc.splice(block.start, block.end, text))
+      openAt(piece.block.end)
+    },
+    merge(cell, direction) {
+      const piece = pieceForCell(cell)
+      close()
+      const [previous, next] = siblings(piece)
+      const [first, second] = direction < 0 ? [previous, piece.block] : [piece.block, next]
+      if (!canMergeCells(first, second)) return
+      const seam = first.code.length + 1
+      const { start } = first
+      apply(doc.splice(first.start, second.end, mergedCellSource(first, second)))
+      openAt(start, seam)
+    },
+    remove(cell) {
+      const piece = pieceForCell(cell)
+      close()
+      apply(doc.splice(piece.block.start, piece.block.end, ''))
+      notices.offer('Chunk deleted.', 'Undo', undo)
+    },
+  }
+
+  // ---- Match the page.
+  const unmatched = new Set()
+  const items = attachPage(doc.blocks, body, (block, item) => {
+    if (block.kind === 'div') containers.set(block, { element: item.element, body: item.body, title: item.title })
+    else if (block.kind === 'cell') makeCell(block, item.element)
+    else {
+      const node = item.element
+      for (const [expression, value] of readInlineValues(block.raw, node.textContent)) renderer.state.inlineValues.set(expression, value)
+      register(block, node)
+    }
+  })
+  for (const [block, entry] of containers) {
+    if (!block.classes.includes('callout-answer')) continue
+    entry.answer = (block.id || '').replace(/^ans-/, '') || 'answer'
+    entry.element.classList.add('nb-answer')
+    entry.element.removeAttribute('title')
+    if (entry.title) entry.title.textContent = 'Answer'
+    entry.empty = element('div', { className: 'nb-empty', tabIndex: 0, role: 'button', 'aria-label': 'Write an answer' })
+    const header = entry.element.querySelector('.callout-header')
+    header?.append(element('div', { className: 'nb-answer-tools nb-ui' }, vimButton()))
+    // An answer belongs to its writer: the template Quarto printed there goes.
+    for (const child of [...entry.body.children]) if (![...pieces.values()].some(piece => child === piece.element)) unmatched.add(child)
+  }
+  for (const node of unmatched) if (!node.querySelector('script')) node.remove()
+  settle(doc.blocks, body)
+
+  // ---- Bar tools.
+  function vimButton() {
+    const state = element('span', { className: 'nb-vim-state' })
+    const button = element('button', { type: 'button', className: 'nb-button nb-vim', title: 'Vim keys', 'aria-label': 'Vim keys' },
+      element('span', { className: 'nb-vim-mark', 'aria-hidden': 'true' }), state)
+    button.addEventListener('mousedown', event => event.preventDefault())
+    const show = () => { button.setAttribute('aria-pressed', String(vimOn)); state.textContent = vimOn ? 'On' : 'Off' }
+    vimButtons.push(show)
+    show()
+    button.addEventListener('click', () => {
+      vimOn = !vimOn
+      writeFlag(VIM_KEY, vimOn)
+      editorModule?.setVim(vimOn)
+      vimButtons.forEach(update => update())
+    })
+    return button
+  }
+  const undoButton = iconButton('restore', 'Undo', () => undo())
+  undoButton.classList.add('nb-undo')
+  const resetButton = iconButton('trash', 'Put the published version back', () => {
+    close()
+    apply(published)
+    notices.offer('The published version is back.', 'Undo', undo)
+  })
+  resetButton.hidden = true
+  const hiddenButton = iconButton('code', 'Show hidden code', () => {
+    showHidden = !showHidden
+    writeFlag(HIDDEN_KEY, showHidden)
+    syncHidden()
+  })
+  const syncHidden = () => {
+    body.classList.toggle('nb-show-hidden', showHidden)
+    hiddenButton.setAttribute('aria-pressed', String(showHidden))
+    hiddenButton.title = showHidden ? 'Hide setup code' : 'Show hidden code'
+  }
+  const download = element('details', { className: 'nb-menu' }, element('summary', { className: 'nb-button', title: 'Download', 'aria-label': 'Download' }, icon('download')))
+  const choices = element('div', { className: 'nb-menu-items' })
+  for (const [method, label] of [['downloadQmd', 'Download .qmd'], ['downloadZip', 'Download .zip']]) {
+    if (typeof adapter[method] !== 'function') continue
+    choices.append(element('button', {
+      type: 'button', className: 'nb-button nb-text-button', onclick: () => {
+        download.open = false
+        void Promise.resolve(adapter[method](currentText())).catch(error => notices.error(`Download failed. ${error.message}`))
+      },
+    }, label))
+  }
+  download.append(choices)
+  if (!lockedByDefault) tools.append(iconButton('playAll', 'Run all chunks', () => void runMany(cells())), hiddenButton)
+  tools.append(undoButton, resetButton)
+  if (!lockedByDefault) tools.append(vimButton())
+  if (choices.childNodes.length) tools.append(download)
+  const submit = adapter.getSubmitLink?.()
+  if (submit?.href) tools.append(element('a', { href: submit.href, className: 'nb-button nb-text-button' }, submit.label || 'Submission & hand-in'))
+  syncHidden()
+
+  const answers = [...containers].filter(([, entry]) => entry.answer)
+  const questions = answers.map(([block, entry]) => {
+    const own = doc.all().find(other => other.kind === 'div' && other.id === entry.answer)
+    let question = own && container(own)?.element
+    if (!question) {
+      let cursor = entry.element.previousElementSibling
+      while (cursor && !cursor.matches('.callout-answer, .callout-exercise')) cursor = cursor.previousElementSibling
+      question = cursor?.matches('.callout-exercise') ? cursor : null
+    }
+    return { id: entry.answer, block, entry, question }
+  })
+  if (questions.length && lockedByDefault) (questions[0].question || questions[0].entry.element).before(bar)
+  else {
+    const title = body.querySelector('#title-block-header')
+    if (title) title.after(bar)
+    else body.prepend(bar)
+  }
+
+  // ---- Running.
+  const setups = new Map()
+  for (const { id, question, entry } of questions) {
+    for (const script of (question || entry.element).querySelectorAll('script[type^="exercise-setup-"]')) {
+      setups.set(id, JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(script.textContent.trim()), char => char.charCodeAt(0)))).code)
+      script.closest('.cell')?.classList.add('nb-gone')
+    }
+    for (const live of (question || entry.element).querySelectorAll('.exercise-cell[id^="webr-"]')) live.closest('.cell')?.classList.add('nb-gone')
+  }
+  const metadata = draft.metadata || {}
+  async function resources() {
+    const found = new Set(metadata.resources || [])
+    for (const node of document.querySelectorAll('audio[src], source[src], a[href]')) {
+      const ref = (node.getAttribute('src') || node.getAttribute('href') || '').split(/[?#]/)[0].trim()
+      if (ref && !/^(?:[a-z][\w+.-]*:|\/)/i.test(ref) && !ref.includes('..') && /\.(?:wav|csv|tsv|rds|rdata|json)$/i.test(ref)) found.add(ref)
+    }
+    const handout = await metadata.handoutData?.() || []
+    for (const { path } of handout) found.delete(path)
+    return [...found, ...handout]
+  }
+  let workerText = ''
+  const engine = classroomNotebookR(setups, {
+    showTables: true, isPhone: phone || coarse,
+    getPreamble: () => metadata.setupChunks || [],
+    getSharedImage: () => metadata.sharedImage,
+    standalone: adapter.name === 'local-standalone',
+    getResources: resources,
+    getSavedDataState: () => ({ files: Object.values(metadata.savedOutputs || {}).flatMap(saved => saved.dataFiles || []), provenance: {} }),
+    onWorkerChange(info) {
+      workerText = !info?.workers ? '' : info.phase === 'starting' ? `Starting ${info.workers} R workers…`
+        : info.busy > 0 ? `Running on ${info.workers} R workers…` : `${info.workers} R workers ready`
+      showWorking()
+    },
+  })
+  const runs = openClassroomRunCache(adapter.cacheKey || location.pathname)
+  const runKey = piece => piece.block.label || `code-${piece.cell.text.trim().length}-${hash(piece.cell.text.trim())}`
+  const ran = new WeakSet()
+  let line = Promise.resolve()
+  let started = false
+  let runningText = ''
+  function showWorking() {
+    working.textContent = [runningText, workerText].filter(Boolean).join(' · ')
+    working.hidden = !working.textContent
+  }
+
+  const cells = () => doc.all().filter(block => block.kind === 'cell').map(block => pieces.get(block)).filter(piece => piece && piece.block.runnable && piece.block.evaluates)
+  const codeOf = piece => piece.cell ? piece.cell.text : piece.block.code
+
+  async function execute(piece) {
+    const scope = scopeOf(piece.block)
+    const code = codeOf(piece)
+    const audio = /\bplayback\b/.test(code) || Boolean(questions.find(({ id }) => id === scope)?.question?.querySelector('audio'))
+    let sound = null
+    piece.cell?.setRunning('running')
+    runningText = started ? 'Running…' : 'Starting R…'
+    showWorking()
+    let results
+    try {
+      results = await engine.run(scope, code, audio ? (rate, samples) => { sound = waveformFile(samples, rate) } : null)
+      started = true
+      ran.add(piece)
+    } catch (error) {
+      results = [{ name: 'stderr', text: error.message }]
+    }
+    runningText = ''
+    showWorking()
+    piece.cell?.setRunning(null)
+    const problem = results.find(result => result.name === 'stderr')?.text || ''
+    if (!piece.cell) return problem
+    const missing = /object '.+' not found|could not find function|there is no package called/.test(problem)
+      && cells().some(other => other !== piece && other.block.start < piece.block.start && !ran.has(other))
+    const nodes = drawResults(scope, results)
+    if (sound) nodes.push(element('audio', { controls: true, src: URL.createObjectURL(sound), 'aria-label': 'Transformed result' }))
+    piece.cell.showResults(nodes, code, { needsAbove: missing })
+    try { await runs(scope, runKey(piece), { source: code, results }) }
+    catch (error) { notices.error(`This browser could not save the output for next time: ${error.message}`) }
+    return /^Error/m.test(problem) || /^(?!Warning)/.test(problem) && results.length === 1 ? problem : ''
+  }
+
+  // One R session, one chunk at a time, in the order asked for.
+  function runMany(list) {
+    const waiting = list.filter(piece => !piece.cell?.element.hasAttribute('data-running') && !piece.cell?.element.hasAttribute('data-queued'))
+    for (const piece of waiting) piece.cell?.setRunning('queued')
+    stopped = false
+    for (const piece of waiting) {
+      line = line.then(async () => {
+        if (stopped) { piece.cell?.setRunning(null); return }
+        await prepareSession(piece)
+        await execute(piece)
+      })
+    }
+    return line
+  }
+  let stopped = false
+  // Setup nobody can see has to run before anything that depends on it. A page
+  // that brings its own setup (a posted homework) has already said what to run.
+  async function prepareSession(piece) {
+    if ((metadata.setupChunks || []).length || lockedByDefault) return
+    for (const other of cells()) {
+      if (other.block.start >= piece.block.start || !other.hidden || ran.has(other)) continue
+      const problem = await execute(other)
+      if (problem) notices.error(`Setup chunk ${other.block.label || ''} did not run: ${problem.split('\n')[0]}`)
+    }
+  }
+
+  function drawResults(scope, results) {
+    return results.map(result => {
+      const table = result.data?.['text/markdown']
+      const svg = result.data?.['image/svg+xml']
+      const png = result.data?.['image/png']
+      if (table) {
+        const holder = element('div', { className: 'nb-result nb-result-table', innerHTML: renderer.drawText(table) })
+        const buttons = library.saveButtons(scope, 'table', table)
+        if (buttons) holder.append(buttons)
+        return holder
+      }
+      if (svg || png) {
+        const src = svg ? `data:image/svg+xml;base64,${toBase64(svg)}` : `data:image/png;base64,${png}`
+        return element('div', { className: 'nb-result nb-result-plot' }, element('img', { src, alt: 'R plot' }), library.saveButtons(scope, 'plot', src))
+      }
+      if (!result.text) return null
+      return scrollWindow(element('pre', { className: `nb-text${result.name === 'stderr' ? ' nb-stderr' : ''}` }, result.text))
+    }).filter(Boolean)
+  }
+
+  // ---- Opening and closing pieces.
+  async function editor() {
+    if (!editorModule) {
+      editorModule = await loadEditor()
+      editorModule.setVim(vimOn)
+    }
+    return editorModule
+  }
+
+  function liveUpdate(text) {
+    const { start, end } = active
+    active.dirty = true
+    draft.update(doc.toText(doc.splice(start, end, active.toSource(text))))
+  }
+  const currentText = () => active ? doc.toText(doc.splice(active.start, active.end, active.toSource(active.editor.text))) : doc.text
+
+  function close({ focus = false } = {}) {
+    if (!active) return null
+    const session = active
+    active = null
+    const { text } = session.editor
+    const changed = text !== session.original
+    session.dispose()
+    if (changed) apply(doc.splice(session.start, session.end, session.toSource(text)))
+    else if (session.dirty) draft.update(doc.text)
+    else refresh()
+    // The piece the caret was in, so the next insertion lands beside it.
+    const at = doc.all().filter(block => block.kind !== 'div' && block.start >= session.start && block.start <= session.start + Math.max(1, text.split('\n').length))
+    last = (at.length && pieces.get(at.at(-1))) || session.piece
+    if (focus) last?.element?.focus?.({ preventScroll: true })
+    return last
+  }
+
+  const options = piece => ({
+    onChange(text) { liveUpdate(text); piece?.cell?.changed(text) },
+    onLeave: () => close(),
+    onExit: direction => step(direction),
+    onUndo: () => undo(),
+    onRedo: () => redo(),
+    onJoin: () => join(),
+  })
+
+  function openWith(module, piece, caret) {
+    const { block, cell } = piece
+    if (cell) {
+      active = {
+        piece, start: block.start, end: block.end, original: block.code, home: piece.element.parentElement,
+        toSource: code => cellSource(block, code), dispose: () => cell.closeEditor(),
+      }
+      active.editor = cell.openEditor(parent => module.createCodeEditor(parent, block.code, {
+        ...options(piece), caret, language: block.engine,
+        onRun: () => cellActions.run(cell), onRunNext: () => { cellActions.run(cell); step(1, { wrap: false }) },
+      }))
+    } else {
+      const hiddenCode = piece.hidden && block.kind === 'cell'
+      openProse(module, { start: block.start, end: block.end, text: hiddenCode ? block.raw : block.raw, piece, caret, after: piece.element })
+    }
+    active.editor.focus()
+    refresh()
+  }
+
+  function openProse(module, { start, end, text, piece = null, caret, after = null, home = null }) {
+    const holder = element('div', { className: 'nb-editing' })
+    const model = piece && !piece.hidden ? piece.element : null
+    if (model) {
+      const look = getComputedStyle(/^(?:UL|OL|DIV|BLOCKQUOTE|FIGURE)$/.test(model.tagName) ? model.querySelector('p, li') || model : model)
+      if (piece.block.kind === 'heading' || piece.block.kind === 'paragraph') {
+        for (const name of ['fontSize', 'lineHeight', 'fontWeight', 'fontFamily', 'letterSpacing']) holder.style[name] = look[name]
+      }
+      const box = getComputedStyle(model)
+      holder.style.marginTop = box.marginTop
+      holder.style.marginBottom = box.marginBottom
+    }
+    if (after) after.after(holder)
+    else home.append(holder)
+    if (piece) piece.element.classList.add('nb-away')
+    active = {
+      piece, start, end, original: text, home: holder.parentElement, toSource: value => value,
+      dispose() { active = null; this.editor.destroy(); holder.remove(); piece?.element.classList.remove('nb-away') },
+    }
+    active.editor = module.createProseEditor(holder, text, {
+      ...options(piece), caret, drawTex: source => renderer.inline(source), findImage: path => library.find(path),
+      label: piece ? 'Text' : 'New text',
+    })
+    active.editor.focus()
+  }
+
+  function open(piece, caret, anchor = null) {
+    if (!piece || piece.locked) return
+    if (active?.piece === piece) return
+    const go = module => {
+      const top = anchor?.getBoundingClientRect().top
+      close()
+      if (!pieces.has(piece.block)) return
+      openWith(module, piece, caret)
+      // Closing the piece above may have changed its height; hold still what was clicked.
+      const now = (piece.cell ? piece.cell.code : active.editor.view.dom).getBoundingClientRect().top
+      if (top !== undefined && Math.abs(now - top) > 1) window.scrollBy(0, now - top)
+    }
+    if (editorModule) go(editorModule)
+    else void editor().then(go)
+  }
+
+  /** Start a new paragraph at a line of the source. */
+  function write(at, { after = null, home = null, text = '' } = {}) {
+    const go = module => {
+      close()
+      openProse(module, { start: at, end: at, text, after, home })
+      active.original = ''
+      refresh()
+    }
+    if (editorModule) go(editorModule)
+    else void editor().then(go)
+  }
+
+  const editable = () => doc.all().map(block => pieces.get(block)).filter(piece => piece && !piece.locked && (!piece.hidden || showHidden))
+  function step(direction, { wrap = true } = {}) {
+    const from = active
+    const list = editable()
+    let next
+    if (from.piece) next = list[list.indexOf(from.piece) + direction]
+    else next = direction < 0 ? list.filter(piece => piece.block.end <= from.start).at(-1) : list.find(piece => piece.block.start >= from.end)
+    if (!next || scopeOf(next.block) !== scopeOf(from.piece?.block || { start: from.start, end: from.end })) return !wrap
+    const text = next.cell ? next.block.code : next.block.raw
+    open(next, direction > 0 ? 0 : text.length)
+    return true
+  }
+
+  function join() {
+    if (!active?.piece || active.piece.cell) return false
+    const list = editable()
+    const previous = list[list.indexOf(active.piece) - 1]
+    if (!previous || previous.cell || previous.hidden || previous.block.kind === 'div' || scopeOf(previous.block) !== scopeOf(active.piece.block)) return false
+    const { text } = active.editor
+    const { block } = previous
+    const { end } = active
+    active.editor.destroy()
+    const session = active
+    active = null
+    session.dispose = () => {}
+    session.piece.element.classList.remove('nb-away')
+    body.querySelector('.nb-editing')?.remove()
+    apply(doc.splice(block.start, end, block.raw + text))
+    const merged = doc.all().find(other => other.start === block.start && other.kind !== 'div')
+    if (merged) open(pieces.get(merged), block.raw.length)
+    return true
+  }
+
+  function undo() {
+    if (active) close()
+    const old = doc.blocks
+    if (!doc.undo()) return false
+    afterChange(old)
+    return true
+  }
+  function redo() {
+    if (active) return false
+    const old = doc.blocks
+    if (!doc.redo()) return false
+    afterChange(old)
+    return true
+  }
+
+  // ---- Inserting. Where: at the caret, else after the piece last touched.
+  function insertionPoint() {
+    if (last && pieces.get(last.block) === last && !last.locked) return { at: last.block.end, after: last.element }
+    const answer = [...containers].find(([, entry]) => entry.answer)
+    if (answer) return { at: answer[0].end - 1, home: answer[1].body, after: nodeOf(answer[0].children.at(-1)) }
+    const end = editable().at(-1)
+    return end ? { at: end.block.end, after: end.element } : { at: doc.source.split('\n').length, home: body }
+  }
+  const insertScope = () => scopeOf(active ? { start: active.start, end: active.end } : last && pieces.get(last.block) === last ? last.block : { start: insertionPoint().at, end: insertionPoint().at })
+
+  function insertChunk() {
+    const scope = insertScope()
+    const chunk = newChunk('', { webr, label: labelFor(scope) })
+    if (active && !active.piece?.cell) {
+      const { start, end } = active
+      const { text, caret } = active.editor
+      const before = text.slice(0, caret).trimEnd()
+      const parts = [before, chunk, text.slice(caret).trim()].filter(Boolean)
+      const session = active
+      active = null
+      session.dispose()
+      apply(doc.splice(start, end, parts.join('\n\n')))
+      openAt(start + (before ? before.split('\n').length : 0))
+      return
+    }
+    if (active) close()
+    const { at } = insertionPoint()
+    apply(doc.splice(at, at, chunk))
+    openAt(at)
+  }
+
+  function insertMarkdown(text, { block = false } = {}) {
+    if (active && !active.piece?.cell) { active.editor.insert(text, { block }); return }
+    if (active) close()
+    const { at } = insertionPoint()
+    apply(doc.splice(at, at, text))
+    const added = doc.all().find(other => other.kind !== 'div' && other.start >= at)
+    if (added) last = pieces.get(added)
+  }
+
+  library = createLibrary({
+    adapter, host, renderer, notices, pdfjsBase, camera: phone || coarse,
+    getScope: insertScope, getSource: currentText, insertChunk, insertMarkdown,
+    onChange: redrawImages,
+    onOpen(open) {
+      body.querySelector('.nb-insert-here')?.classList.remove('nb-insert-here')
+      if (open && !active) insertionPoint().after?.classList.add('nb-insert-here')
+    },
+  })
+
+  function redrawImages() {
+    for (const piece of [...pieces.values()]) {
+      for (const image of piece.element?.querySelectorAll?.('[data-nb-image]') || []) {
+        const found = library.find(image.dataset.nbImage)
+        if (found && image.getAttribute('src') !== found.url) image.src = found.url
+      }
+    }
+  }
+
+  // ---- Images: drag the corner, and the width goes into the source.
+  function addResizers(piece) {
+    if (piece.locked) return
+    piece.element.querySelectorAll('img[data-nb-image]').forEach((image, index) => {
+      const frame = element('span', { className: 'nb-image' })
+      frame.style.width = image.style.width
+      image.style.width = ''
+      image.replaceWith(frame)
+      const grip = iconButton('resize', 'Drag to resize', null, { className: 'nb-grip nb-ui' })
+      frame.append(image, grip)
+      const width = () => Math.round(100 * frame.getBoundingClientRect().width / Math.max(1, frame.parentElement.clientWidth))
+      const store = percent => {
+        const { block } = piece
+        const matches = [...block.raw.matchAll(/!\[(?:\\.|[^\]\\])*\]\([^)]*\)/g)]
+        const at = matches[index].index + matches[index][0].length
+        const rest = block.raw.slice(at)
+        const attributes = classroomImageAttributes(rest)
+        const next = attributes?.width ? rest.slice(0, attributes.width.from) + `${percent}%` + rest.slice(attributes.width.to)
+          : attributes ? rest.slice(0, attributes.text.length - 1) + ` width=${percent}%` + rest.slice(attributes.text.length - 1)
+            : `{width=${percent}%}${rest}`
+        close()
+        apply(doc.splice(block.start, block.end, block.raw.slice(0, at) + next))
+      }
+      grip.addEventListener('pointerdown', event => {
+        event.preventDefault()
+        grip.setPointerCapture(event.pointerId)
+        const left = frame.getBoundingClientRect().left
+        const full = frame.parentElement.clientWidth
+        const before = frame.style.width
+        const move = moved => { frame.style.width = `${Math.max(10, Math.min(100, Math.round(100 * (moved.clientX - left) / full)))}%` }
+        const end = ended => {
+          grip.removeEventListener('pointermove', move)
+          grip.removeEventListener('pointerup', end)
+          grip.removeEventListener('pointercancel', end)
+          if (ended.type === 'pointerup' && frame.style.width !== before) store(width())
+          else frame.style.width = before
+        }
+        grip.addEventListener('pointermove', move)
+        grip.addEventListener('pointerup', end)
+        grip.addEventListener('pointercancel', end)
+      })
+      grip.addEventListener('keydown', event => {
+        const change = { ArrowLeft: -5, ArrowRight: 5 }[event.key]
+        if (!change) return
+        event.preventDefault()
+        store(Math.max(10, Math.min(100, width() + change)))
+      })
+    })
+  }
+
+  // ---- Clicks. Reading comes first: selecting text, following a link and
+  // clearing a selection never open anything.
+  let press = null
+  let selecting = false
+  document.addEventListener('pointerdown', event => {
+    if (!editorModule) void editor()
+    selecting = !getSelection().isCollapsed && !event.target.closest?.('.cm-editor')
+    press = { x: event.clientX, y: event.clientY }
+  }, true)
+  if ('requestIdleCallback' in window) requestIdleCallback(() => { if (coarse) void editor() })
+  document.addEventListener('pointerover', () => { if (!editorModule) void editor() }, { once: true })
+
+  document.addEventListener('click', event => {
+    const target = event.target instanceof Element ? event.target : event.target.parentElement
+    if (!target || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    if (!download.contains(target)) download.open = false
+    if (target.closest('.nb-empty')) { openEmpty(target.closest('.nb-empty')); return }
+    if (target.closest(CONTROLS)) return
+    if (selecting || !getSelection().isCollapsed) return
+    if (press && event.detail && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return
+    library.close()
+    let node = target
+    while (node && node !== body && !pieceOf.has(node)) node = node.parentElement
+    const piece = node && node !== body ? pieceOf.get(node) : null
+    if (piece && pieces.get(piece.block) === piece && !piece.locked) {
+      if (piece.cell && !target.closest('.nb-code')) { close(); last = piece; return }
+      open(piece, caretFrom(event, piece), piece.cell ? piece.cell.code : piece.element)
+      return
+    }
+    const wasOpen = Boolean(active)
+    close()
+    if (!wasOpen && body.contains(target)) writeInGap(event)
+  })
+  document.addEventListener('keydown', event => {
+    const mod = event.metaKey || event.ctrlKey
+    if (event.target.closest?.('.cm-editor, input, textarea')) return
+    if (event.target.classList?.contains('nb-empty') && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openEmpty(event.target); return }
+    if (mod && event.key.toLowerCase() === 'z' && (event.shiftKey ? redo() : undo())) event.preventDefault()
+  })
+
+  function openEmpty(node) {
+    const found = [...containers].find(([, entry]) => entry.empty === node)
+    if (!found) return
+    node.hidden = true
+    write(found[0].end - 1, { home: found[1].body })
+  }
+
+  /** Below the last piece of an answer, or beside a chunk, a click starts new text. */
+  function writeInGap(event) {
+    const list = editable().filter(piece => !piece.hidden)
+    let above = null
+    let below = null
+    for (const piece of list) {
+      const box = piece.element.getBoundingClientRect()
+      if (!box.width || event.clientX < box.left || event.clientX > box.right) continue
+      if (box.bottom <= event.clientY) above = piece
+      else if (box.top >= event.clientY) { below = piece; break }
+    }
+    const answer = [...containers].find(([, entry]) => entry.answer && entry.element.contains(event.target))
+    if (above && answer && scopeOf(above.block) !== answer[1].answer) above = null
+    if (below && answer && scopeOf(below.block) !== answer[1].answer) below = null
+    const near = piece => piece && Math.min(Math.abs(piece.element.getBoundingClientRect().bottom - event.clientY), Math.abs(piece.element.getBoundingClientRect().top - event.clientY)) < 48
+    if (above && ((answer && !below) || (near(above) && (above.cell || below?.cell)))) write(above.block.end, { after: above.element })
+  }
+
+  function caretFrom(event, piece) {
+    const spot = document.caretPositionFromPoint?.(event.clientX, event.clientY)
+    const range = !spot && document.caretRangeFromPoint?.(event.clientX, event.clientY)
+    const node = spot ? spot.offsetNode : range?.startContainer
+    const offset = spot ? spot.offset : range?.startOffset
+    if (!node || !piece.element.contains(node)) return undefined
+    if (piece.cell) {
+      const lineNode = (node.nodeType === 1 ? node : node.parentElement).closest('.nb-line')
+      if (!lineNode) return piece.block.code.length
+      const lines = piece.block.code.split('\n')
+      const number = [...lineNode.parentElement.children].indexOf(lineNode)
+      const part = lineNode.querySelector('.nb-line-code')
+      const before = lines.slice(0, number).join('\n').length + (number ? 1 : 0)
+      if (!part.contains(node)) return before + (event.clientX > part.getBoundingClientRect().left ? lines[number].length : 0)
+      const reach = document.createRange()
+      reach.setStart(part, 0)
+      reach.setEnd(node, offset)
+      return before + Math.min(lines[number].length, reach.toString().replace('\u200b', '').length)
+    }
+    return sourceCaret(piece, node, offset)
+  }
+
+  function sourceCaret(piece, node, offset) {
+    const { raw } = piece.block
+    const tex = editorModule ? editorModule.texRanges(raw) : []
+    const own = node.nodeType === 1 ? node : node.parentElement
+    const inMath = own.closest('.math, .katex')
+    if (inMath) {
+      const outer = inMath.closest('.math') || inMath
+      const all = [...piece.element.querySelectorAll('.math')]
+      return (tex[all.indexOf(outer)]?.from ?? 0) + 1
+    }
+    const reach = document.createRange()
+    reach.setStart(piece.element, 0)
+    reach.setEnd(node, offset)
+    const holder = document.createElement('div')
+    holder.append(reach.cloneContents())
+    holder.querySelectorAll('.math, .katex, .theorem-title, .header-section-number, .nb-ui').forEach(drop => drop.remove())
+    const count = wordsOf(holder.textContent).join('').length
+    const skip = new Uint8Array(raw.length)
+    const cover = (from, to) => skip.fill(1, from, to)
+    tex.forEach(({ from, to }) => cover(from, to))
+    for (const match of raw.matchAll(/\]\([^)]*\)|\{[^{}\n]*\}|`r [^`]*`|^#{1,6}\s|^\s*\d+[.)]\s/gm)) cover(match.index, match.index + match[0].length)
+    let seen = 0
+    let at = 0
+    while (at < raw.length && (seen < count || skip[at])) {
+      if (!skip[at]) seen += wordsOf(raw[at]).join('').length
+      if (seen >= count && !skip[at]) { at++; break }
+      at++
+    }
+    return at
+  }
+
+  // ---- Questions one at a time on a phone; a code to get there otherwise.
+  if (phone && questions.length) {
+    const position = element('span')
+    const previous = element('button', { type: 'button', className: 'nb-button nb-text-button', onclick: () => show(index - 1) }, 'Previous')
+    const next = element('button', { type: 'button', className: 'nb-button nb-text-button', onclick: () => show(index + 1) }, 'Next')
+    const nav = element('nav', { className: 'nb-questions nb-ui', 'aria-label': 'Homework questions' }, previous, position, next)
+    bar.before(nav)
+    let index = 0
+    const show = to => {
+      close()
+      index = to
+      questions.forEach(({ question, entry }, at) => {
+        question?.classList.toggle('nb-gone', at !== index)
+        entry.element.classList.toggle('nb-gone', at !== index)
+      })
+      last = pieces.get(questions[index].block.children.at(-1)) || null
+      previous.disabled = index === 0
+      next.disabled = index === questions.length - 1
+      position.textContent = `Question ${index + 1} of ${questions.length}`
+      nav.scrollIntoView({ block: 'start' })
+    }
+    show(0)
+  } else {
+    const transfer = adapter.getTransferInfo?.()
+    if (transfer?.qrUrl) {
+      bar.before(element('section', { className: 'nb-transfer nb-ui' },
+        element('img', { src: transfer.qrUrl, alt: 'Scan to open question 1 on your phone' }),
+        element('div', {}, element('div', {}, transfer.heading || 'Continue on your phone'), element('a', { href: transfer.phoneUrl }, 'Open phone view'))))
+    }
+  }
+
+  // ---- Bring back this reader's own work.
+  if (draft.document !== published) {
+    const old = doc.blocks
+    if (doc.set(draft.document, { undoable: false })) reconcile(old, doc.blocks, body)
+  }
+  refresh()
+  await library.refresh()
+  const poll = Number(adapter.capabilities?.pollIntervalMs) || 0
+  if (poll) {
+    window.addEventListener('focus', library.refresh)
+    setInterval(library.refresh, poll)
+  }
+  void Promise.all(cells().filter(piece => piece.cell).map(async piece => {
+    const code = piece.cell.text
+    const saved = await runs(scopeOf(piece.block), runKey(piece)).catch(() => null)
+    if (saved?.source === code && piece.cell.text === code && !ran.has(piece)) piece.cell.showResults(drawResults(scopeOf(piece.block), saved.results), code)
+  }))
+  void katexReady.then(katex => {
+    if (!katex || renderer.state.katex) return
+    renderer.state.katex = katex
+    for (const [block, piece] of pieces) {
+      if (piece.element?.querySelector?.('.math') && !piece.element.querySelector('.katex') && drawn.get(block.raw) !== piece.element) {
+        const node = renderer.draw(block, piece.element)
+        piece.element.replaceWith(node)
+        register(block, node)
+      }
+    }
+  })
+  if (host !== document.body) window.addEventListener('pagehide', () => { library.destroy(); notices.destroy() }, { once: true })
+
+  return { adapter, engine, doc, pieces, items, close, undo, redo, library, get active() { return active }, currentText }
+}
+
+function hash(text) {
+  let value = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) value = Math.imul(value ^ text.charCodeAt(i), 0x01000193) >>> 0
+  return value.toString(36)
+}
+
+function toBase64(text) {
+  let binary = ''
+  const bytes = new TextEncoder().encode(text)
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(binary)
+}
+

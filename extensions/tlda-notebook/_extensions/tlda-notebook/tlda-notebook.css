@@ -1,0 +1,54 @@
+/* A notebook on its own page, in tlda's own colours, light and dark. */
+:root {
+  --tlda-canvas-background: #e9eaf2;
+  --text-bright: #1c1d2e;
+  --text-muted: #5c6078;
+  --accent: #5b63e6;
+  --red: #d94343;
+  --yellow: #c9a227;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-bs-theme="light"]) {
+    --tlda-canvas-background: #0f0f1a;
+    --text-bright: #c0c0d4;
+    --text-muted: #9999b2;
+    --accent: #9370db;
+    --red: #ee6a6a;
+    --yellow: #c8b060;
+    color-scheme: dark;
+  }
+  :root:not([data-bs-theme="light"]) :is(.nb-tok-keyword) { color: #a994e6; }
+  :root:not([data-bs-theme="light"]) :is(.nb-tok-string) { color: #7ab8a0; }
+  :root:not([data-bs-theme="light"]) :is(.nb-tok-number) { color: #d99a86; }
+  :root:not([data-bs-theme="light"]) :is(.nb-tok-operator) { color: #b79ac8; }
+  :root:not([data-bs-theme="light"]) :is(.nb-tok-call) { color: #86aede; }
+  /* Plots are drawn dark on light; turn them over the way the app does. */
+  :root:not([data-bs-theme="light"]) :is(.nb-result-plot img, .cell-output-display img, .nb-r-logo) { filter: invert(.92) hue-rotate(180deg); }
+}
+body, body.fullcontent, #quarto-content, #quarto-content > * {
+  background-color: var(--tlda-canvas-background);
+}
+body {
+  color: var(--text-bright);
+  --bs-body-color: var(--text-bright);
+  --bs-body-bg: var(--tlda-canvas-background);
+  --bs-heading-color: var(--text-bright);
+  --bs-link-color: var(--accent);
+  --bs-link-color-rgb: 91, 99, 230;
+  --bs-border-color: color-mix(in srgb, var(--text-bright) 14%, transparent);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 17px;
+  line-height: 1.55;
+}
+main.content a:not(.nb-button) { color: var(--accent); }
+main.content h1, main.content h2, main.content h3, main.content h4 { color: var(--text-bright); font-weight: 650; opacity: 1; border: 0; }
+main.content h1.title { font-weight: 700; }
+.quarto-title-meta, .quarto-title-meta-heading, .figure-caption, figcaption, caption, #TOC a, .sidebar nav[role="doc-toc"] ul > li > a { color: var(--text-muted); }
+.sidebar nav[role="doc-toc"] ul > li > a.active { color: var(--accent); border-left-color: var(--accent); }
+main.content table, main.content .table { color: inherit; --bs-table-bg: transparent; --bs-table-color: inherit; --bs-table-striped-bg: transparent; --bs-table-striped-color: inherit; border-color: color-mix(in srgb, currentColor 14%, transparent); }
+.callout.callout-style-simple { border-color: color-mix(in srgb, currentColor 14%, transparent); border-left-width: 4px; background: transparent; }
+.callout.callout-style-simple > .callout-header, .callout > .callout-body { background: transparent; color: inherit; }
+main.content pre, main.content div.sourceCode { background: transparent; border: 0; }
+main.content code:not(pre code):not(.sourceCode) { color: inherit; background: color-mix(in srgb, currentColor 7%, transparent); }
+main.content img { background: transparent; }

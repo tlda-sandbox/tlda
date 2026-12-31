@@ -1,0 +1,231 @@
+// The `+` button and its drawer: add an R chunk, a photo or a PDF, and reuse
+// what is already in the Library.
+
+import { classroomImageMarkdown, classroomPdfMarkdown } from '../core/qmd-chunks.mjs'
+import { classroomAttachmentLinked, classroomLinkedAttachmentMessage } from '../core/library-links.mjs'
+import { CLASSROOM_TABLE_LIMIT } from '../core/result-table.mjs'
+import { formatCropProvenance } from '../core/crop.mjs'
+import { openClassroomCropModal } from './crop-modal.mjs'
+import { element, icon, iconButton, setIcon } from './icons.mjs'
+import rLogo from './assets/r-logo.svg'
+
+const PDF_LIMIT = 16 * 1024 * 1024
+const IMAGE_LIMIT = 8 * 1024 * 1024
+
+function readDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.onerror = () => reject(new Error('The file could not be read.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+const markdownFor = item => item.kind === 'pdf' ? classroomPdfMarkdown(item) : classroomImageMarkdown(item)
+
+export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, camera, getScope, getSource, insertChunk, insertMarkdown, onChange, onOpen }) {
+  const doc = host.ownerDocument
+  const make = (tag, properties, ...children) => element(tag, { doc, ...properties }, ...children)
+  const button = (name, label, onClick, options) => iconButton(name, label, onClick, { doc, ...options })
+  const scopes = new Map()
+  let removable = adapter.capabilities?.libraryRemoval !== false
+  let tables = adapter.capabilities?.tableLibrary !== false
+  let queue = Promise.resolve()
+
+  const resolve = url => {
+    if (!url || /^(?:data:|blob:|https?:|\/)/i.test(url)) return url
+    try { return new URL(url, document.baseURI).href } catch { return url }
+  }
+  const photos = scope => scopes.get(scope)?.photos || []
+
+  const tray = make('div', { className: 'nb-tray' })
+  const inputs = make('div', { className: 'nb-insert-actions' })
+  const drawer = make('div', { className: 'nb-drawer' }, inputs, tray)
+  const toggle = button('plus', 'Insert', () => { panel.open = !panel.open; sync() }, { className: 'nb-plus' })
+  const panel = make('div', { className: 'nb-insert nb-ui' }, toggle, drawer)
+  panel.open = false
+  function sync() {
+    drawer.hidden = !panel.open
+    toggle.setAttribute('aria-expanded', String(panel.open))
+    onOpen(panel.open)
+    if (panel.open) draw()
+  }
+  const close = () => { if (panel.open) { panel.open = false; sync() } }
+  panel.addEventListener('wheel', event => event.stopPropagation())
+  panel.addEventListener('keydown', event => { if (event.key === 'Escape') { close(); toggle.focus() } })
+  host.append(panel)
+
+  const chunk = button('plus', 'Insert R chunk', () => { close(); insertChunk() })
+  chunk.replaceChildren(make('img', { className: 'nb-r-logo', src: rLogo, alt: '' }))
+  inputs.append(chunk)
+  function picker(name, label, accept, capture) {
+    const input = make('input', { type: 'file', accept, hidden: true })
+    if (capture) input.setAttribute('capture', 'environment')
+    input.addEventListener('change', () => {
+      const [file] = input.files
+      input.value = ''
+      if (file) void addFile(file)
+    })
+    inputs.append(button(name, label, () => input.click()), input)
+  }
+  if (camera) picker('camera', 'Take photo', 'image/*', true)
+  picker('image', 'Choose photo or PDF', 'image/*,application/pdf,.pdf')
+
+  function add(scope, payload) {
+    const save = queue.then(async () => {
+      scopes.set(scope, await adapter.addMedia(scope, payload))
+      draw()
+      onChange()
+      return [...photos(scope), ...(scopes.get(scope)?.tables || [])].find(item => item.id === payload.id) || null
+    })
+    queue = save.catch(() => {})
+    return save.catch(error => {
+      notices.error(error.message, { retry: () => void add(scope, payload) })
+      return null
+    })
+  }
+
+  async function addFile(file) {
+    const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '')
+    if (file.size > (pdf ? PDF_LIMIT : IMAGE_LIMIT)) {
+      notices.error(pdf ? 'Choose a PDF under 16 MB.' : 'Choose a photo under 8 MB.')
+      return null
+    }
+    try {
+      return await add(getScope(), { id: crypto.randomUUID(), kind: pdf ? 'pdf' : 'photo', name: file.name || null, data: await readDataUrl(file) })
+    } catch (error) { notices.error(error.message); return null }
+  }
+
+  async function copy(text, trigger, name) {
+    let copied = true
+    try { await doc.defaultView.navigator.clipboard.writeText(text) } catch { copied = false }
+    notices.say(copied ? `${name} copied` : 'The browser could not copy that.')
+    if (!trigger) return copied
+    const before = trigger.dataset.icon || 'copy'
+    setIcon(trigger, copied ? 'check' : 'alert')
+    trigger.classList.add('nb-copied')
+    setTimeout(() => { setIcon(trigger, before); trigger.classList.remove('nb-copied') }, 1800)
+    return copied
+  }
+
+  async function saveCrop(scope, payload, { insert = false, copyReference = false } = {}) {
+    const parent = payload.meta?.parentId
+    const versions = parent ? photos(scope).filter(item => item.meta?.parentId === parent).map(item => Number(item.meta?.version) || 1) : []
+    const saved = await add(scope, {
+      id: crypto.randomUUID(), kind: payload.kind, data: payload.data,
+      meta: payload.meta ? { ...payload.meta, version: versions.length ? Math.max(...versions) + 1 : 1 } : null,
+    })
+    if (saved && copyReference) await copy(classroomImageMarkdown(saved), null, saved.name)
+    if (saved && insert) { close(); insertMarkdown(classroomImageMarkdown(saved), { block: false }) }
+    return saved
+  }
+
+  function crop(scope, item, options = {}) {
+    openClassroomCropModal({
+      item: { ...item, url: resolve(item.url) }, title: options.title || null, initialMeta: options.initialMeta || null,
+      pdfjsBase, host, onSave: (payload, choice) => saveCrop(scope, payload, choice),
+    })
+  }
+
+  async function remove(scope, item, kind, trigger) {
+    trigger.disabled = true
+    try {
+      const source = getSource()
+      if (kind === 'image' && classroomAttachmentLinked(source, item.path, adapter.linkPrefixes || [])) {
+        notices.error(classroomLinkedAttachmentMessage(item.name))
+        return
+      }
+      scopes.set(scope, await adapter.removeMedia(scope, kind, item.id, { source }))
+      draw()
+      onChange()
+      notices.say(`${item.name} removed from the Library.`)
+      ;(tray.querySelector('button') || toggle).focus({ preventScroll: true })
+    } catch (error) { notices.error(error.message) }
+    finally { trigger.disabled = false }
+  }
+
+  function tile(scope, item, kind) {
+    const text = kind === 'table' ? item.markdown : markdownFor(item)
+    const face = make('div', { className: 'nb-tile-face' })
+    if (kind === 'table') face.innerHTML = renderer.drawText(item.markdown)
+    else if (item.kind === 'pdf') face.append(icon('pdf', doc))
+    else face.append(make('img', { src: resolve(item.url), alt: item.name, loading: 'lazy' }))
+    const parent = photos(scope).find(photo => photo.id === item.meta?.parentId)
+    const copyButton = button('copy', `Copy ${item.name}`, () => void copy(text, copyButton, item.name))
+    const actions = make('div', { className: 'nb-over' },
+      copyButton,
+      button('insert', `Insert ${item.name}`, () => { close(); insertMarkdown(text, { block: kind === 'table' || item.kind === 'pdf' }) }),
+      kind === 'table' ? null : button('crop', `Crop ${item.name}`, () => crop(scope, item)),
+      parent && !parent.removed ? button('adjust', `Adjust crop of ${item.name}`, () => crop(scope, parent, { initialMeta: item.meta, title: `Adjust crop of ${parent.name}` })) : null)
+    if (removable && item.id) {
+      const drop = button('trash', `Remove ${item.name} from the Library`, () => void remove(scope, item, kind, drop))
+      actions.append(drop)
+    }
+    const provenance = item.meta?.parentId && formatCropProvenance(item.meta, parent?.name || item.parentName)
+    return make('figure', { className: `nb-tile nb-tile-${kind}`, tabIndex: -1 }, face, actions,
+      make('figcaption', {}, item.name, provenance ? make('small', { title: provenance }, provenance) : null))
+  }
+
+  function draw() {
+    if (!panel.open) return
+    const scope = getScope()
+    const library = scopes.get(scope) || {}
+    tray.replaceChildren(
+      ...photos(scope).filter(item => !item.removed).map(item => tile(scope, item, 'image')),
+      ...(library.tables || []).map(item => tile(scope, item, 'table')))
+    tray.hidden = !tray.childNodes.length
+  }
+
+  async function refresh() {
+    try {
+      const data = await adapter.listLibrary()
+      tables = data.tableLibrary !== false
+      removable = data.libraryRemoval !== false
+      const next = data.questions || {}
+      const before = JSON.stringify([...scopes])
+      scopes.clear()
+      for (const [scope, library] of Object.entries(next)) scopes.set(scope, library)
+      if (JSON.stringify([...scopes]) !== before) { draw(); onChange() }
+    } catch (error) { console.warn(error.message) }
+  }
+
+  sync()
+  return {
+    refresh, close, copy, addFile,
+    contains: node => panel.contains(node),
+    redraw: draw,
+    find(path) {
+      for (const { photos: list = [] } of scopes.values()) {
+        const item = list.find(photo => photo.path === path)
+        if (item) return { ...item, url: resolve(item.url) }
+      }
+      return null
+    },
+    /** Save buttons over a plot or table a chunk just drew. */
+    saveButtons(scope, kind, data) {
+      if (kind === 'table' && (!tables || data.length > CLASSROOM_TABLE_LIMIT)) return null
+      const save = () => add(scope, { id: crypto.randomUUID(), kind, data })
+      const act = (name, label, then) => {
+        const trigger = iconButton(name, label, async () => {
+          trigger.disabled = true
+          try { await then(trigger) } finally { trigger.disabled = false }
+        })
+        trigger.dataset.icon = name
+        return trigger
+      }
+      return element('div', { className: 'nb-over nb-ui' },
+        act('save', 'Save to Library', async trigger => {
+          const item = await save()
+          if (!item) return
+          notices.say(`${item.name} saved to the Library.`)
+          setIcon(trigger, 'check')
+          setTimeout(() => setIcon(trigger, 'save'), 1800)
+        }),
+        act('saveCopy', 'Save to Library and copy its Markdown', async trigger => {
+          const item = await save()
+          if (item) await copy(kind === 'table' ? data : classroomImageMarkdown(item), trigger, item.name)
+        }))
+    },
+    destroy: () => panel.remove(),
+  }
+}
