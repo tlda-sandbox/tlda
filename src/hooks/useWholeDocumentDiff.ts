@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useValue, type Editor, type TLShapeId } from 'tldraw'
 import { watchDiffPages, type PanePage } from '../historyPageProof'
-import { fetchPrintedDiff, gatherNotes, printedNotes, printedPages, printedTargets, type DiffNote, type PrintedTarget } from '../printedDiff'
+import { fetchPrintedDiff, gatherNotes, printedChanges, printedNotes, printedPages, printedTargets, type DiffChange, type DiffNote, type PrintedTarget } from '../printedDiff'
 import { diffHtmlPages } from '../htmlCompare'
 import { beginJump } from '../canvasJump'
 import { drawInThisTab, eraseMarks } from './columnHandle'
@@ -51,35 +51,20 @@ export function useWholeDocumentDiff(
   const [progress, setProgress] = useState('')
   const [pagePrompt, setPagePrompt] = useState<PanePage | null>(null)
   const [notes, setNotes] = useState<DiffNote[]>([])
+  const [changes, setChanges] = useState<DiffChange[]>([])
   const [behind, setBehind] = useState<PanePage[]>([])
   const shapeIdsRef = useRef<Set<TLShapeId>>(new Set())
 
-  // When the diffed Version column is tucked behind another tab in a stacked
-  // lane, keep current-paper highlights alive while hiding historical-pane
-  // deletion marks locally so they never float on top of Edits or Lean.
+  // Behind another tab of its lane, the old version takes its marks with it, on
+  // both sides: what turns them off is with it too. They are back when it is.
   useEffect(() => {
-    if (!visible || columnActive || !activeHash || typeof window === 'undefined' || !window.document?.head) return
-    const editor = editorRef.current
-    const escapeAttr = (value: string) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-      ? CSS.escape(value)
-      : value.replace(/["\\]/g, '\\$&'))
-    const prefix = `shape:diff-whole-doc${activeHash.replace(/[^A-Za-z0-9-]/g, '')}-historical-`
-    const deletionIds = editor
-      ? editor.getCurrentPageShapes()
-        .filter(s => String((s.meta as { diffTrigger?: unknown })?.diffTrigger || '') === `whole-doc:${activeHash}`
-          && (s.meta as { diffType?: unknown })?.diffType === 'deletion')
-        .map(s => `[data-shape-id="${escapeAttr(s.id)}"]:not(.annotation-viewer *)`)
-      : []
-    const selectors = [
-      `[data-shape-id^="${escapeAttr(prefix)}"]:not(.annotation-viewer *)`,
-      ...deletionIds,
-    ]
+    if (!visible || columnActive || !activeHash) return
     const style = window.document.createElement('style')
-    style.dataset.wholeDiffHistoricalHidden = activeHash
-    style.textContent = `${selectors.join(',\n')} {\n  visibility: hidden !important;\n  opacity: 0 !important;\n  pointer-events: none !important;\n}\n`
+    style.dataset.wholeDiffHidden = activeHash
+    style.textContent = `[data-shape-id^="shape:diff-whole-doc${activeHash.replace(/[^A-Za-z0-9-]/g, '')}-"]:not(.annotation-viewer *) { visibility: hidden !important; pointer-events: none !important; }`
     window.document.head.appendChild(style)
     return () => { style.remove() }
-  }, [visible, columnActive, activeHash, editorRef])
+  }, [visible, columnActive, activeHash])
 
   const clear = useCallback(() => {
     const editor = editorRef.current
@@ -104,6 +89,7 @@ export function useWholeDocumentDiff(
       setError(null)
       setPagePrompt(null)
       setNotes([])
+      setChanges([])
       return
     }
 
@@ -112,6 +98,7 @@ export function useWholeDocumentDiff(
     clear()
     setPagePrompt(null)
     setNotes([])
+    setChanges([])
     setBehind([])
     setLoading(true)
     setError(null)
@@ -164,6 +151,7 @@ export function useWholeDocumentDiff(
           }
         } else {
           const targets = printedTargets(pageCount), build = JSON.stringify([commitHash, sourceRevision, acceptSeq, buildReadyAt])
+          const counted: DiffChange[] = []
           const said: DiffNote[] = [], failed: string[] = []
           let changed = false
           let late: ReturnType<typeof setTimeout> | undefined
@@ -192,11 +180,13 @@ export function useWholeDocumentDiff(
               const found = printedPages(editorNow, pages, target, diff, columnX, shadowYOffset, triggerId)
               if (found.length) { changed = true; watcher.add(...found) }
               said.push(...printedNotes(target, diff))
+              counted.push(...printedChanges(target, diff))
             } catch (error) {
               if (cancelled || !isCurrent()) return
               failed.push(error instanceof Error ? error.message : String(error))
             }
             setNotes([...failed.map(says => ({ says })), ...said])
+            setChanges([...counted])
           }
           if (failed.length === targets.length) throw new Error(failed.join('. '))
           if (!changed && !failed.length && !said.length) setNotes([{ says: 'Nothing printed has changed' }])
@@ -239,8 +229,14 @@ export function useWholeDocumentDiff(
     recordPlaceDeparture(editor)
     beginJump(editor).centerOnPoint({ x: seen >= Math.min(view.w, TARGET_WIDTH) / 2 ? view.center.x : left + TARGET_WIDTH / 2, y: top + (live?.h ?? PAGE_HEIGHT) / 2 })
   }, [editorRef, pages, columnX, shadowYOffset])
+  const goToChange = useCallback((y: number) => {
+    const editor = editorRef.current
+    if (!editor) return
+    recordPlaceDeparture(editor)
+    beginJump(editor).centerOnPoint({ x: editor.getViewportPageBounds().center.x, y })
+  }, [editorRef])
   const allNotes = useMemo(() => gatherNotes([...notes, ...behind.map(({ pane, page }) => ({ says: 'Still on screen from another build, so not marked', pane, pages: [page] }))]), [notes, behind])
   return { wholeDocumentDiffVisible: visible, wholeDocumentDiffLoading: loading, wholeDocumentDiffError: error,
     wholeDocumentDiffProgress: progress, wholeDocumentDiffPending: pagePrompt,
-    wholeDocumentDiffNotes: allNotes, goToDiffPage: goToPage, toggleWholeDocumentDiff: toggle }
+    wholeDocumentDiffNotes: allNotes, wholeDocumentDiffChanges: changes, goToDiffPage: goToPage, goToDiffChange: goToChange, toggleWholeDocumentDiff: toggle }
 }

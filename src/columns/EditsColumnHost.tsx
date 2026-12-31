@@ -60,6 +60,7 @@ import {
 } from './columnEditorSync'
 import type { EditsColumnHostProps, PassageOption, PassageOptionsResponse, PassageSlot, SlotPlacement } from './types'
 import './EditsColumnHost.css'
+import { AwayMarker } from './AwayMarker'
 
 export { requestOpenEditsSlot }
 
@@ -306,7 +307,7 @@ function UseButton({
   )
 }
 
-function OptionCard({ slot, option, live, state, left = false, onUse, onLeave }: {
+function OptionCard({ slot, option, live, state, left = false, onUse, onLeave, decided = false, onNext }: {
   slot: PassageSlot
   option: PassageOption
   live: PassageOption | null
@@ -314,6 +315,9 @@ function OptionCard({ slot, option, live, state, left = false, onUse, onLeave }:
   left?: boolean
   onUse: (option: PassageOption) => void
   onLeave?: (option: PassageOption, left: boolean) => void
+  /** Just used or left, with nothing else to decide here: what comes next is where the button was. */
+  decided?: boolean
+  onNext?: () => void
 }) {
   const ranked = rankedBy(option), notes = rankNotes(option)
   const whyHtml = useMemo(() => (option.why ? inline(option.why) : ''), [option.why])
@@ -321,7 +325,9 @@ function OptionCard({ slot, option, live, state, left = false, onUse, onLeave }:
     <div className={`edits-col__option${option.superseded_by ? ' edits-col__option--superseded' : ''}`} data-option-id={option.option_id}>
       <div className="edits-col__header">
         <span className="edits-col__label">{option.is_live ? 'In the paper now' : option.kind === 'previous' ? 'Before that edit' : option.label}</span>
-        {!option.is_live && <UseButton option={option} state={state} onUse={onUse} />}
+        {!option.is_live && (!decided || left) && <UseButton option={option} state={state} onUse={onUse} />}
+        {decided && (onNext ? <button type="button" className="edits-col__use" onClick={onNext}>Next edit</button> : <span className="edits-col__note">No more edits</span>)}
+        {decided && state?.building && <span className="edits-col__note" role="status" data-building="true">Saved, building…</span>}
         {onLeave && !state?.busy && !state?.building && <button type="button" className="edits-col__use edits-col__use--revert" onClick={() => onLeave(option, !left)}>{left ? 'Bring back' : 'Leave it'}</button>}
         {option.superseded_by && <span className="edits-col__note">earlier draft</span>}
         {ranked && <span className="edits-col__ranked" title={notes || undefined}>{ranked}</span>}
@@ -403,18 +409,22 @@ interface SlotViewProps {
   onShowUpdates: () => void
   onApplied: () => void
   onFocus: (focused: boolean) => void
+  /** Goes to the next edit still to decide, if there is one. */
+  onNext?: () => void
 }
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
-function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, optionsRevision, open, navFocused, updates, onToggle, onShowUpdates, onApplied, onFocus }: SlotViewProps) {
+function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, optionsRevision, open, navFocused, updates, onToggle, onShowUpdates, onApplied, onFocus, onNext }: SlotViewProps) {
   const { live, edits, left, superseded } = editsAndOlder(slot)
   // The open place holds still, and its old versions are folded: they can join it.
   const older = [...editsAndOlder(slot).older.filter(option => option.kind !== 'version'), ...versions]
   const { states, applied, apply } = useUseThis(projectName, slot, renderedRevision, optionsRevision, onApplied)
   const [showOlder, setShowOlder] = useState(false)
+  // What was used or left here stays as it was until the reader goes on.
+  const [decided, setDecided] = useState<PassageOption | null>(null)
   useEffect(() => {
-    if (!open) setShowOlder(false)
+    if (!open) { setShowOlder(false); setDecided(null) }
   }, [open])
   const [leaveError, setLeaveError] = useState<string | null>(null)
   const leave = async (option: PassageOption, leaving: boolean) => {
@@ -423,6 +433,7 @@ function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, 
       await readJson(await fetch(api(projectName, `/passage-options/${encodeURIComponent(slot.slot_id)}/leave`), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ option_id: option.option_id, left: leaving }),
       }), leaving ? 'Leaving it' : 'Bringing it back')
+      setDecided(leaving ? option : null)
       onApplied()
     } catch (error) {
       setLeaveError(reportUiError({ surface: 'edits', action: 'leave-edit', error, context: { project: projectName, file: slot.file, slotId: slot.slot_id } }))
@@ -447,6 +458,7 @@ function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, 
       return
     }
     setDraftBlockError(null)
+    setDecided(option.kind === 'previous' ? null : option)
     void apply(option)
   }, [projectName, slot.file, apply])
   const statusClass = slot.stale
@@ -548,7 +560,12 @@ function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, 
     )
   }
   const card = (option: PassageOption) => <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} onUse={guardedApply} />
-  const edit = (option: PassageOption) => <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} left={left.includes(option)} onUse={guardedApply} onLeave={slot.stale ? undefined : leave} />
+  const state = decided ? states[decided.option_id] : undefined
+  const done = !!decided && !state?.busy && !state?.error && !edits.some(option => option.option_id !== decided.option_id)
+  const edit = (option: PassageOption) => <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} left={left.includes(option)} onUse={guardedApply} onLeave={slot.stale ? undefined : leave}
+    decided={done && option.option_id === decided.option_id} onNext={onNext} />
+  // Used, it is the paper's own text now, still marked against what it replaced.
+  const used = done && ![...edits, ...left].some(option => option.option_id === decided.option_id)
   // Alone in the place, what was left is what it was opened for.
   const leftOnly = !edits.length && left.length > 0
   const names = [...(leftOnly ? [] : left.map(option => `${option.label}, left as is`)), ...older.map(option => option.kind === 'previous' ? 'before that edit' : option.label), ...(superseded.length ? [count(superseded.length, 'earlier draft')] : [])]
@@ -568,10 +585,11 @@ function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, 
       {blocked}
       {leaveError && <div className="edits-col__error edits-col__action-error" role="alert">{leaveError}</div>}
       {coversPaper && live && card(live)}
-      {(leftOnly ? left : edits).map(edit)}
+      {(leftOnly && !used ? left : edits).map(edit)}
+      {used && <OptionCard key={decided.option_id} slot={slot} option={{ ...decided, is_live: false }} live={replacedBy(slot) ?? live} state={state} onUse={guardedApply} decided onNext={onNext} />}
       {showOlder && !leftOnly && left.map(edit)}
       {showOlder && [...older, ...superseded].map(card)}
-      {edits.length > 0 && <Critique projectName={projectName} slot={slot} several={edits.length > 1} />}
+      {edits.length > 0 && !done && <Critique projectName={projectName} slot={slot} several={edits.length > 1} />}
       {updates > 0 && <button type="button" className="edits-col__updates" onClick={onShowUpdates}>+{updates} new {updates === 1 ? 'update' : 'updates'} — Show</button>}
     </div>
   )
@@ -814,11 +832,6 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
         return () => clearTimeout(retry)
       }
       awaitingOwn.current = null
-      // Left, it goes to the folded line rather than staying open.
-      if (openId && latestOpen && openId === pending.slotId && isLeftSlot(latestOpen)) {
-        setOpenId(null); setHeld(null); setNavFocusId(null)
-        return
-      }
       if (openId && latestOpen && openId === pending.slotId) {
         setHeld(latestOpen)
         return
@@ -979,7 +992,9 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     const left = positionRef.current.x
     const colWidth = widthRef.current
     const targetY = colTop + target.top + Math.min(rowHeight / 2, 120)
-    const targetX = vp.w > colWidth * 1.5 ? left - RAIL_GAP : left + colWidth / 2
+    // Across, the view stays where it is when the column is already in it.
+    const seen = Math.min(vp.maxX, left + colWidth) - Math.max(vp.x, left)
+    const targetX = seen > colWidth * 0.8 ? vp.center.x : vp.w > colWidth * 1.5 ? left - RAIL_GAP : left + colWidth / 2
     recordPlaceDeparture(editor)
     beginJump(editor).centerOnPoint({ x: targetX, y: targetY })
     void navigateEditorFromColumn(
@@ -1016,9 +1031,7 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     const nearest = way === 'above' ? rows[rows.length - 1] : rows[0]
     const edits = rows.reduce((sum, row) => sum + Math.max(1, editsAndOlder(row.slot).edits.length), 0)
     return (
-      <button type="button" className={`edits-col__away edits-col__away--${way}`} style={{ left: away.x }}
-        onPointerDown={event => event.stopPropagation()} onClick={() => goToRow(nearest)}
-      >{way === 'above' ? '↑' : '↓'} {count(edits, 'edit')} {way}</button>
+      <AwayMarker way={way} x={away.x} onClick={() => goToRow(nearest)}>{count(edits, 'edit')} {way}</AwayMarker>
     )
   }
 
@@ -1075,11 +1088,14 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   const slotView = (slot: PassageSlot) => {
     const open = openId === slot.slot_id
     const shown = open && held ? held : slot
+    const at = ordered.findIndex(row => row.slot.slot_id === slot.slot_id)
+    const next = [...ordered.slice(at + 1), ...ordered.slice(0, Math.max(at, 0))].find(row => isPendingSlot(row.slot))
     return (
         <SlotView
           projectName={projectName} slot={shown} versions={slot.options.filter(option => option.kind === 'version')} coversPaper={coversPaper} renderedRevision={renderedRevision} optionsRevision={optionsRevision}
           open={open} navFocused={navFocusId === slot.slot_id} updates={open ? updates : 0}
           onToggle={() => toggle(slot)} onShowUpdates={showUpdates} onApplied={() => applied(slot.slot_id)}
+          onNext={open && next ? () => goToRow(next) : undefined}
           onFocus={focused => setHoverId(now => focused ? slot.slot_id : now === slot.slot_id ? null : now)}
         />
     )

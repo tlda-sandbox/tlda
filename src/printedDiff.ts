@@ -12,7 +12,7 @@ import type { DiffPageResult } from './historyPageProof'
 interface Mark { page: number; x: number; w: number; y: number; h: number }
 interface Side { pages: string[]; marks: Mark[]; figures: number[]; unreadable: { page: number; reason: string }[] }
 /** `first` is the row of the old column its first page is on. */
-type PrintedDiff = { absent: true } | { absent?: false; current: Side; historical: Side & { first: number } }
+type PrintedDiff = { absent: true } | { absent?: false; changes: { page: number; y: number }[]; current: Side; historical: Side & { first: number } }
 /** One document among the pages on the canvas; `first` is the number of its first page there. */
 export interface PrintedTarget { texBase: string; first: number; count: number }
 
@@ -85,6 +85,13 @@ export function printedPages(
     }
   }
   return found
+}
+
+/** One change, as a reader counts them, and the page it is on, numbered as on the canvas. */
+export interface DiffChange { texBase: string; page: number; y: number }
+
+export function printedChanges(target: PrintedTarget, diff: PrintedDiff): DiffChange[] {
+  return diff.absent ? [] : diff.changes.map(({ page, y }) => ({ texBase: target.texBase, page: target.first + page - 1, y }))
 }
 
 /** Something the highlights cannot show: what it is, and the pages it is on, numbered as on the canvas. */

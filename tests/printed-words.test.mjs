@@ -146,3 +146,12 @@ test('a rewritten document costs little', () => {
   assert.ok(comparePrintedPages(words('a'), words('b')).current.marks.length > 1000)
   assert.ok(performance.now() - started < 10_000)
 })
+
+test('changes are counted by the sentence, and words taken out are counted where they stood', () => {
+  const count = (old, current) => comparePrintedPages(build(...old), build(...current)).changes.map(({ page, y }) => [page, Math.round(y * 792) - 72])
+  const was = [[0, 10, 'One two three four. Five six'], [0, 22, 'seven eight. Nine ten.']]
+  // Two words of the first sentence, and one of the second on its second line.
+  assert.deepEqual(count([was], [[[0, 10, 'Uno two tres four. Five six'], [0, 22, 'siete eight. Nine ten.']]]), [[1, 10], [1, 22]])
+  assert.deepEqual(count([was], [[[0, 10, 'One two three four. Five six'], [0, 22, 'eight. Nine ten.']]]), [[1, 22]])
+  assert.deepEqual(count([was], [was]), [])
+})

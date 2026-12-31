@@ -379,7 +379,7 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
   const editBelow = async () => {
     await open('&edits=1')
     await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: 0, z }) })
-    const below = page.locator('.edits-col__away--below')
+    const below = page.locator('.away-marker--below')
     return await until(() => below.count(), 30_000) ? below : null
   }
   await step('the Edits column says where the edits are, goes to one, and shows its new words as the paper prints them', async () => {
@@ -420,8 +420,11 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
     }
     await place.waitFor(); await sleep(1500)
     await reach('Leave it')
-    if (!await until(() => button('1 left as is').count())) return ['an edit that was left isn’t folded away']
+    if (!await until(() => button('Bring back').count())) return ['an edit that was left doesn’t stay open with the way back']
     if (await below.count()) problems.push('an edit that was left is still counted')
+    if (!/No more edits/.test(await place.innerText())) problems.push('nothing says there are no more edits')
+    await press(page.locator('.edits-col__close').first())
+    if (!await until(() => button('1 left as is').count())) return [...problems, 'an edit that was left isn’t folded away']
     await reach('1 left as is')
     await press(page.locator('.edits-col__summary').first())
     await reach('Bring back')
@@ -440,6 +443,24 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
     await sleep(3000)
     const tops = await page.evaluate(() => [...window.__tops])
     if (Math.max(...tops) - Math.min(...tops) > 40) problems.push(`the edit moved about the column while it was used and put back: ${tops.join(', ')}`)
+    return problems
+  })
+  await step('Show diff says where the changes are, and a press goes to one', async () => {
+    await open(`&history=${hash}`)
+    const problems = await beside()
+    if (problems.length) return problems
+    await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: 0, z }) })
+    await press(page.locator('.shadow-scrubber-action', { hasText: 'Show diff' }))
+    const below = page.locator('.away-marker--below')
+    if (!await until(() => below.count(), 30_000)) return ['nothing said there was a change below']
+    const said = await below.innerText()
+    if (!/^↓ \d+ changes? below$/.test(said)) problems.push(`the marker said “${said}”`)
+    await press(below)
+    const seen = () => page.evaluate(() => {
+      const editor = window.__tldraw_editor__, view = editor.getViewportPageBounds()
+      return editor.getCurrentPageShapes().some(({ meta, y }) => meta?.diffTrigger && y > view.y && y < view.maxY)
+    })
+    if (!await until(seen)) problems.push('pressing it didn’t bring a change into view')
     return problems
   })
   await step('with cameras linked, the other person sees the old version you open, and nobody else does', async () => {

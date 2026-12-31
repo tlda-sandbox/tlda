@@ -138,6 +138,7 @@ import * as sourceMap from './sourceMap'
 import { getFormatConfig, homeTool as getHomeTool } from './formatConfig'
 import { useCameraLink } from './hooks/useCameraLink'
 import { useLinkedBeside } from './hooks/useLinkedBeside'
+import { ChangesAway } from './overlays/ChangesAway'
 import { getCameraLinked } from './cameraLink'
 import { useProofToggle } from './hooks/useProofToggle'
 import { useYjsSignals } from './hooks/useYjsSignals'
@@ -736,7 +737,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     wholeDocumentDiffLoading,
     wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffNotes,
     wholeDocumentDiffProgress,
-    toggleWholeDocumentDiff, goToDiffPage,
+    wholeDocumentDiffChanges, toggleWholeDocumentDiff, goToDiffPage, goToDiffChange,
   } = useWholeDocumentDiff(
     editorRef,
     projectName,
@@ -1360,6 +1361,9 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
         />
       ))}
       {!(shadowVisible && selectedVersionColumnId) && <VersionOpeningAlone />}
+      {editorRef.current && diffColumnActive && wholeDocumentDiffVisible && (
+        <ChangesAway editor={editorRef.current} pages={document.pages} changes={wholeDocumentDiffChanges} columnX={diffColumnX} onGo={goToDiffChange} />
+      )}
       {shadowVisible && selectedVersionColumnId && (
         <ShadowHistoryOverlay
           versionColumns={versionColumns.map(col => ({ id: col.id, version: col.version!, active: col.active }))}
