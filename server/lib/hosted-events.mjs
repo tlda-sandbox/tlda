@@ -475,7 +475,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
   async function readAttachment(binding, eventId, attachmentId) {
     const event = await fleetStore.getEventById(eventId)
     if (!event || !(hostedFleetReadAllowed(binding) || await fleetStore.inboxShowsEvent(eventId, binding.recipientId))) throw rpcError(-32602, 'attachment requires a message this binding can read')
-    if (isOutsideChat(binding) && (typeof studentProject !== 'function' || attachmentWithheld(event, studentProject))) throw rpcError(-32602, `attachments of message ${eventId} are not readable from a chat: they hold what an agent ran, or a student's work`)
+    if (isOutsideChat(binding) && (typeof studentProject !== 'function' || attachmentWithheld(event, studentProject, binding))) throw rpcError(-32602, `attachments of message ${eventId} are not readable from a chat: they hold what an agent ran, or a student's work`)
     const attachment = (event.metadata?.inline_attachments || []).find(att => att?.id === attachmentId)
     if (!isMaterializableAttachment(attachment)) throw rpcError(-32602, `message ${eventId} has no file attachment ${attachmentId}`)
     const refuse = reason => { throw rpcError(-32602, `attachment ${attachment.name || attachmentId} on message ${eventId} not delivered: ${reason}`) }

@@ -9,7 +9,7 @@ import { createOperationMailbox, operationMailboxStartedResult, operationMailbox
 import { resolveEventImages, extractImageRefAlts, THREAD_HYDRATE_MAX_IMAGES, IMAGE_DELIVERY_MAX_BYTES } from '../../shared/image-attachments.mjs'
 import { uploadBufferToServer } from '../../shared/chat-file-processing.mjs'
 import { tldaFetch } from '../../shared/http-client.mjs'
-import { isOutsideChat } from './hosted-chat-limits.mjs'
+import { isOutsideChat, listedForChat, paperFileForChat } from './hosted-chat-limits.mjs'
 import { formatNote, formatHighlight, resolveHighlightMeta } from '../../mcp-server/format-annotation.mjs'
 
 const readOnly = { readOnlyHint: true, openWorldHint: false, destructiveHint: false }
@@ -74,12 +74,12 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
     if (!await active()) invalid('Document access is not authorized')
     return result
   }
-  // For a chat, only projects that are listed under exactly this name and are not
-  // students' work. One that cannot be placed is refused.
+  // For a chat, only projects on its own list that exist under exactly this name
+  // and are not students' work. One that cannot be placed is refused.
   async function chatMayRead(binding, project) {
     if (!isOutsideChat(binding)) return true
     if (typeof studentProject !== 'function') return false
-    if (studentProject(project)) return false
+    if (!listedForChat(binding, project) || studentProject(project)) return false
     return (await serverFetch('/api/projects')).projects.some(listed => listed.name === project)
   }
   async function admit(binding, project, active) {
@@ -111,13 +111,14 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
           ...(accepted.files || []).map(file => ({ kind: 'source', file })),
           ...(info.pageInfo || []).map(page => ({ kind: 'rendered', file: page.file, source: page.source, build: page.build, variant: page.variant })),
         ]
+        if (isOutsideChat(binding)) rows = rows.filter(row => paperFileForChat(row.source || row.file, info.documentRoots))
         rows = rows.filter(row => !args.query || row.file.toLowerCase().includes(args.query.toLowerCase()))
         return { project: args.project, sourceRevision: accepted.sourceRevision, buildStatus: info.buildStatus, documents: rows.slice(offset, offset + limit), total: rows.length, nextOffset: offset + limit < rows.length ? offset + limit : null }
       }
       if (!await active()) invalid('Recipient access was revoked')
       const inventory = await serverFetch('/api/projects')
       if (isOutsideChat(binding) && typeof studentProject !== 'function') invalid('This server cannot tell which projects are students\' work, so a chat may read none')
-      rows = inventory.projects.filter(project => !isOutsideChat(binding) || !studentProject(project.name)).filter(project => !args.query || `${project.name} ${project.title || ''}`.toLowerCase().includes(args.query.toLowerCase()))
+      rows = inventory.projects.filter(project => !isOutsideChat(binding) || (listedForChat(binding, project.name) && !studentProject(project.name))).filter(project => !args.query || `${project.name} ${project.title || ''}`.toLowerCase().includes(args.query.toLowerCase()))
         .map(project => ({ project: project.name, title: project.title, documentRoots: project.documentRoots, sourceRevision: project.sourceRevision, buildStatus: project.buildStatus }))
       return { projects: rows.slice(offset, offset + limit), total: rows.length, nextOffset: offset + limit < rows.length ? offset + limit : null }
     }
@@ -158,6 +159,14 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
       await admit(binding, args.project, active)
       return { project: args.project, annotations: items.slice(offset, offset + limit), nextOffset: offset + limit < items.length ? offset + limit : null }
     }
+    let documentRoots
+    if (isOutsideChat(binding)) {
+      ({ documentRoots } = await serverFetch(`/api/projects/${encodeURIComponent(args.project)}`))
+      for (const key of ['file', 'deckFile']) {
+        const named = args[key]?.replace(/^tlda-(?:file|paper):/s, '')
+        if (named !== undefined && !paperFileForChat(named, documentRoots)) invalid(`A chat reads the paper itself, and ${named} is not part of it`)
+      }
+    }
     let currentSourceRevision = null
     const checkedFetch = async (url, options) => {
       await admit(binding, args.project, active)
@@ -169,6 +178,9 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
       const docs = `/docs/${encodeURIComponent(args.project)}/`
       if (parsed.origin !== new URL(serverUrl).origin || !(parsed.pathname === api || parsed.pathname.startsWith(api + '/') || parsed.pathname.startsWith(docs))) invalid('Document reference leaves the requested project')
       const result = await serverFetch(url, options)
+      if (isOutsideChat(binding) && Array.isArray(result?.files) && parsed.pathname === api + '/source-files') {
+        return { ...result, files: result.files.filter(file => paperFileForChat(file, documentRoots)) }
+      }
       if (url === `/api/projects/${encodeURIComponent(args.project)}?include=page-info`) {
         currentSourceRevision = result.sourceRevision
       }

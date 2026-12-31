@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ClassroomStore } from './classroom-store.mjs'
-import { attachmentWithheld, studentProjects, withheldFromOutsideChat } from './hosted-chat-limits.mjs'
+import { attachmentWithheld, paperFileForChat, studentProjects, withheldFromOutsideChat } from './hosted-chat-limits.mjs'
 import { createHostedDocuments } from './hosted-documents.mjs'
 import { createHostedFleetReader } from './hosted-fleet-reader.mjs'
 
 const HAND_IN = 'submission-week1-course:somebody', OLD = 'older-hand-in', agent = 'fleet:worker'
 const studentProject = studentProjects({ submissionDocumentOwner: name => name === OLD ? { studentId: 's' } : null })
-const chat = { recipientId: 'fleet:chat', chatSession: 'x', documentRead: true, fleetRead: true }, other = { ...chat, chatSession: undefined }
+const LISTED = ['book', 'course-book'], UNKNOWN = 'reading-2026'
+const chat = { recipientId: 'fleet:chat', chatSession: 'x', documentRead: true, fleetRead: true, chatProjects: LISTED }, other = { ...chat, chatSession: undefined, chatProjects: undefined }
 const active = { active: async () => true }
 
 test('a hand-in is known by its record or its prefix, however it is written', () => {
@@ -16,7 +17,7 @@ test('a hand-in is known by its record or its prefix, however it is written', ()
 })
 
 test('no document tool gives a chat a student\'s work, or a project it cannot place', async () => {
-  const listed = ['book', 'course-book', HAND_IN, OLD], shapes = [
+  const listed = ['book', 'course-book', UNKNOWN, HAND_IN, OLD], shapes = [
     { typeName: 'shape', type: 'text', id: 'shape:a', props: { text: 'mine' } },
     { typeName: 'shape', type: 'text', id: 'shape:b', props: { text: 'theirs' }, meta: { onEmbedded: { project: HAND_IN } } },
     { typeName: 'shape', type: 'text', id: 'shape:c', props: { text: 'theirs' }, meta: { sourceAnchor: { project: OLD } } },
@@ -28,7 +29,7 @@ test('no document tool gives a chat a student\'s work, or a project it cannot pl
   assert.deepEqual((await documents.tool(chat, 'documents', {}, active)).projects.map(row => row.project), ['book', 'course-book'])
   assert.deepEqual((await documents.tool(other, 'documents', {}, active)).projects.map(row => row.project), listed)
   assert.equal((await documents.tool(chat, 'documents', { query: 'submission' }, active)).total, 0)
-  for (const project of [HAND_IN, OLD, HAND_IN.toUpperCase(), 'not-listed']) {
+  for (const project of [UNKNOWN, 'Book', ' book', HAND_IN, OLD, HAND_IN.toUpperCase(), 'not-listed']) {
     asked.length = 0
     for (const [name, args] of [['documents', {}], ['ref', { file: 'a.qmd' }], ['ref', { file: 'a.qmd', version: 'abcdef0' }], ['document_search', { query: 'xx' }], ['view', {}], ['view', { outline: true }], ['view', { overview: true }], ['annotations', {}]]) {
       await assert.rejects(documents.tool(chat, name, { project, ...args }, active), /that a chat may read/, `${name} ${project}`)
@@ -43,6 +44,40 @@ test('no document tool gives a chat a student\'s work, or a project it cannot pl
   for (const broken of [make({}), make({ studentProject: () => { throw new Error('store closed') } })]) {
     await assert.rejects(broken.tool(chat, 'documents', {}, active))
     await assert.rejects(broken.tool(chat, 'ref', { project: 'book', file: 'a.qmd' }, active))
+  }
+})
+
+test('a chat reads only the projects on its list, and none without one', async () => {
+  const listed = ['book', UNKNOWN, HAND_IN], serverFetch = async url => url === '/api/projects' ? { projects: listed.map(name => ({ name })) } : { files: [], pageInfo: [] }
+  const documents = createHostedDocuments({ serverUrl: 'https://app.example', configDir: '/nowhere', environment: 'unit', uploadsDir: '/nowhere', serverFetch, sendChat: async () => {}, studentProject, courseProject: () => false })
+  const names = async binding => (await documents.tool(binding, 'documents', {}, active)).projects.map(row => row.project)
+  assert.deepEqual(await names({ ...chat, chatProjects: ['book'] }), ['book'])
+  assert.deepEqual(await names({ ...chat, chatProjects: ['book', HAND_IN] }), ['book'], 'the list cannot let a hand-in through')
+  for (const chatProjects of [undefined, [], 'book']) {
+    assert.deepEqual(await names({ ...chat, chatProjects }), [])
+    await assert.rejects(documents.tool({ ...chat, chatProjects }, 'ref', { project: 'book', file: 'main.tex' }, active), /that a chat may read/)
+  }
+})
+
+test('inside a project a chat gets the paper and not the working notes', async () => {
+  const roots = [{ path: 'main.tex' }, { path: 'talk.qmd' }]
+  for (const file of ['main.tex', './main.tex', 'talk.qmd', 'talk.html', 'sections/one.tex', 'refs.bib', 'figures/a.svg', 'main.pdf', 'checks/Main.lean']) assert.equal(paperFileForChat(file, roots), true, file)
+  for (const file of ['INTENTION.md', 'AGENTS.md', 'plan.qmd', 'plan.html', 'data.csv', 'scratch/old.tex', 'a/Scratch/b.pdf', 'history/v1.tex', 'handover/x.tex', 'notes/x.tex', '.private/x.tex', 'scratch\\old.tex']) assert.equal(paperFileForChat(file, roots), false, file)
+  assert.equal(paperFileForChat('scratch/main.tex', [{ path: 'scratch/main.tex' }]), false)
+  const files = ['main.tex', 'one.tex', 'NOTES.md', 'scratch/old.tex'], asked = []
+  const serverFetch = async url => { asked.push(url)
+    if (url === '/api/projects') return { projects: [{ name: 'book' }] }
+    if (url.endsWith('/source-files')) return { sourceRevision: 'a'.repeat(40), files }
+    return { name: 'book', documentRoots: roots, pageInfo: [{ file: 'main-page-1.svg', source: 'main.tex' }, { file: 'NOTES.html', source: 'NOTES.md' }] } }
+  const documents = createHostedDocuments({ serverUrl: 'https://app.example', configDir: '/nowhere', environment: 'unit', uploadsDir: '/nowhere', serverFetch, sendChat: async () => {}, studentProject, courseProject: () => false })
+  assert.deepEqual((await documents.tool(chat, 'documents', { project: 'book' }, active)).documents.map(row => row.file), ['main.tex', 'one.tex', 'main-page-1.svg'])
+  assert.equal((await documents.tool(other, 'documents', { project: 'book' }, active)).total, 6)
+  for (const file of ['NOTES.md', 'scratch/old.tex', 'tlda-file:NOTES.md', 'tlda-paper:scratch/old.tex']) {
+    for (const [name, args] of [['ref', {}], ['ref', { version: 'abcdef0' }], ['document_search', { query: 'xx' }], ['view', {}]]) {
+      asked.length = 0
+      await assert.rejects(documents.tool(chat, name, { project: 'book', file, ...args }, active), /not part of it/, `${name} ${file}`)
+      assert.equal(asked.some(url => /source|file/i.test(url)), false)
+    }
   }
 })
 
@@ -70,11 +105,17 @@ test('a chat reads messages, but not what agents ran or a finished view of a stu
 
 test('files are withheld when their message names a student\'s work anywhere', () => {
   const file = url => ({ type: 'chat', text: 'see this', metadata: { inline_attachments: [{ id: 0, url }] } })
-  for (const url of [`/docs/${encodeURIComponent(HAND_IN)}/page.html`, `https://app.example/api/projects/${OLD}/x.png`]) assert.equal(attachmentWithheld(file(url), studentProject), true, url)
-  assert.equal(attachmentWithheld({ type: 'chat', metadata: { context: { project: HAND_IN } } }, studentProject), true)
-  for (const text of [`**${HAND_IN}**`, `(${HAND_IN})`, `[${HAND_IN}]`, `\`${HAND_IN}\``, `doc-${HAND_IN}`, 'book::student::course:somebody', 'book%3A%3Astudent%3A%3Asomebody', 'Submission-1', 'classroom-drafts/x', `see ${OLD} there`]) assert.equal(attachmentWithheld({ type: 'chat', text, metadata: {} }, studentProject), true, text)
-  assert.equal(attachmentWithheld({ type: 'activity', metadata: {} }, studentProject), true)
-  assert.equal(attachmentWithheld(file('/api/file?path=/uploads/plan.pdf'), studentProject), false)
+  for (const url of [`/docs/${encodeURIComponent(HAND_IN)}/page.html`, `https://app.example/api/projects/${OLD}/x.png`]) assert.equal(attachmentWithheld(file(url), studentProject, chat), true, url)
+  assert.equal(attachmentWithheld({ type: 'chat', metadata: { context: { project: HAND_IN } } }, studentProject, chat), true)
+  for (const text of [`**${HAND_IN}**`, `(${HAND_IN})`, `[${HAND_IN}]`, `\`${HAND_IN}\``, `doc-${HAND_IN}`, 'book::student::course:somebody', 'book%3A%3Astudent%3A%3Asomebody', 'Submission-1', 'classroom-drafts/x', `see ${OLD} there`]) assert.equal(attachmentWithheld({ type: 'chat', text, metadata: {} }, studentProject, chat), true, text)
+  assert.equal(attachmentWithheld({ type: 'activity', metadata: {} }, studentProject, chat), true)
+  assert.equal(attachmentWithheld(file('/api/file?path=/uploads/plan.pdf'), studentProject, chat), false)
+  for (const url of [`/docs/${UNKNOWN}/page.html`, `https://app.example/api/projects/${UNKNOWN}/x.png`, `/?project=${UNKNOWN}&page=2`]) assert.equal(attachmentWithheld(file(url), studentProject, chat), true, url)
+  assert.equal(attachmentWithheld({ type: 'chat', metadata: { context: { project: UNKNOWN } } }, studentProject, chat), true)
+  for (const url of ['/docs/book/page.html', '/?project=book']) assert.equal(attachmentWithheld(file(url), studentProject, chat), false, url)
+  const seen = detail => ({ type: 'chat', metadata: { type: 'mailbox_complete', mailbox_kind: 'document-view', detail } })
+  for (const detail of [{ project: UNKNOWN }, {}, undefined]) assert.equal(withheldFromOutsideChat(seen(detail), studentProject, chat), true)
+  assert.equal(withheldFromOutsideChat(seen({ project: 'book' }), studentProject, chat), false)
   assert.equal(withheldFromOutsideChat(file(`/docs/${HAND_IN}/x`), studentProject), false, 'the message itself stays readable')
 })
 

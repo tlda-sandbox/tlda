@@ -53,7 +53,7 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
     const observed_at = new Date(now()).toISOString()
     const outside = isOutsideChat(binding)
     if (outside && typeof studentProject !== 'function') invalid('This server cannot tell which records are students\' work, so a chat may read none')
-    const withheld = event => outside && withheldFromOutsideChat(event, studentProject)
+    const withheld = event => outside && withheldFromOutsideChat(event, studentProject, binding)
     const readableTypes = outside ? eventTypes.filter(type => type !== 'activity') : eventTypes
     if (name === 'search') {
       if (typeof args.query !== 'string' || args.query.length < 2 || args.query.length > 500 || typeof args.agent_id !== 'string' || !/^fleet:[\w-]+$/.test(args.agent_id)) invalid('Search requires query and canonical agent_id')
