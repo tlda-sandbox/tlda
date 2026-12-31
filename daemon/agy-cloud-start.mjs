@@ -9,7 +9,7 @@ import { promisify, stripVTControlCharacters } from 'node:util'
 import { isAgyCloudSessionId } from '../shared/cloud-session-identity.mjs'
 import { AGY_CLOUD_MODELS, isAgyAccount } from '../shared/agy-cloud-model.mjs'
 
-const allowedFields = new Set(['projectId', 'workspaceId', 'conversationId', 'model', 'account'])
+const allowedFields = new Set(['projectId', 'workspaceId', 'conversationId', 'model', 'account', 'onlyIfIdle'])
 const activeStates = new Set(['working', 'tool_use'])
 // The client is released when the submitted turn is confirmed. A new launch
 // must boot its workspace and finish its first turn, a resume only has to be
@@ -37,7 +37,7 @@ function pastedLineMatches(output, prompt) {
 }
 
 // AGY invokes the status command locally with JSON on stdin. Persist only
-// the provider ID and the state needed to release this particular client.
+// the provider ID and state used to gate input and detach this client.
 function recordStatus(file, input) {
   const { conversation_id: id, agent_state: state, pending_input_count, tool_confirmation_pending } = JSON.parse(input)
   const blocked = pending_input_count || tool_confirmation_pending
@@ -211,11 +211,12 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
     if (!approval) return refused('launcher-disabled')
     if (!params || typeof params !== 'object' || Array.isArray(params) ||
         Object.keys(params).some(key => !allowedFields.has(key))) return refused('invalid-launch-request')
-    const { projectId, workspaceId, conversationId, model, account } = params
+    const { projectId, workspaceId, conversationId, model, account, onlyIfIdle } = params
     if (!canonicalUuid(projectId) || !canonicalUuid(workspaceId) ||
         (model !== undefined && !AGY_CLOUD_MODELS.includes(model)) ||
         (account !== undefined && !isAgyAccount(account)) ||
         (conversationId !== undefined && !canonicalUuid(conversationId)) ||
+        (onlyIfIdle !== undefined && (onlyIfIdle !== true || conversationId === undefined)) ||
         workspaceId === projectId || conversationId === workspaceId || conversationId === projectId) {
       return refused('invalid-launch-request')
     }
@@ -238,9 +239,22 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
       }
       return result
     }
+    let releaseWorkspaceOnExit = false
+    const releaseWorkspace = async () => {
+      activeWorkspaces.delete(workspaceId)
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {})
+    }
+    const detach = async () => {
+      releaseRequested = true
+      const closing = Date.now() + 5_000
+      client.kill('SIGHUP')
+      while (!exit && Date.now() < closing) await delay(100)
+      return exit?.exitCode === 0 && !exit.signal ? nativeResumeIdFromExit(closeOutput) : null
+    }
     try {
       dir = await mkdtemp(join(tmpdir(), 'tlda-agy-start-'))
       const statusFile = join(dir, 'status.jsonl')
+      const statusSize = () => lstatSync(statusFile, { throwIfNoEntry: false })?.size ?? 0
       const command = [process.execPath, fileURLToPath(import.meta.url), statusFile].map(shellQuote).join(' ')
       const cwd = realpathSync(root)
       const settings = JSON.stringify({
@@ -283,6 +297,10 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
         output = ''
         client.write(input)
       }
+      client.onExit(result => {
+        exit = result
+        if (releaseWorkspaceOnExit) void releaseWorkspace()
+      })
       client.onData(chunk => {
         if (releaseRequested) closeOutput = (closeOutput + chunk).slice(-16_384)
         else if (stage !== 'submitted' && output.length <= 2_000_000) {
@@ -290,7 +308,6 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
           lastOutput = Date.now()
         }
       })
-      client.onExit(result => { exit = result })
 
       const deadline = Date.now() + (conversationId ? RESUME_LIMIT_MS : LAUNCH_LIMIT_MS)
       while (stage !== 'submitted' && !exit && Date.now() < deadline) {
@@ -299,12 +316,16 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
         if (exit) break
         const lastStatus = statusObservations(resumeStatus).at(-1)
         const state = lastStatus?.id === conversationId ? lastStatus?.state : undefined
-        if (state && state !== 'idle') return refused('workspace-start-in-progress')
-        const safeToCompose = !conversationId || (state === 'idle' && resumeStatus.endsWith('\n'))
+        if (state && state !== 'idle') {
+          if (await detach() !== conversationId) return unknown('provider-release-unverified')
+          return stage === 'startup' ? refused('conversation-busy') : unknown('provider-turn-unconfirmed')
+        }
+        const idle = state === 'idle' && resumeStatus.endsWith('\n')
+        const canCompose = () => !conversationId || (idle && statusSize() === Buffer.byteLength(resumeStatus))
         if (output.length > 2_000_000) return fail(unknown('provider-project-unverified'), 'output-limit')
         const { lines, composer, helpIndex, emptyComposer, remoteWorkspace } = readScreen(output)
         const quiet = Date.now() - lastOutput >= 350
-        if (stage === 'startup' && emptyComposer && remoteWorkspace) {
+        if (stage === 'startup' && emptyComposer && remoteWorkspace && (!onlyIfIdle || canCompose())) {
           write('help', '/help\r')
         } else if (stage === 'help' && quiet && helpIndex >= 0) {
           if (lines.findIndex(line => helpVersion.test(line)) !== helpIndex) {
@@ -313,15 +334,15 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
           const identity = helpIdentity(lines.slice(helpIndex + 1), projectId, conversationId)
           if (identity.reason) return fail(unknown(identity.reason), 'help-identity')
           observedProject = identity.projectId
-          if (safeToCompose) write('composer', '\x1b')
-        } else if (stage === 'composer' && emptyComposer && quiet && safeToCompose) {
+          if (canCompose()) write('composer', '\x1b')
+        } else if (stage === 'composer' && emptyComposer && quiet && canCompose()) {
           // Clear the verified empty composer redraw before capturing the paste echo.
           write('prompt', `\x1b[200~${prompt}\x1b[201~`)
-        } else if (stage === 'prompt' && quiet && safeToCompose &&
+        } else if (stage === 'prompt' && quiet &&
             (composer ? composer.slice(1).trimStart() === prompt : pastedLineMatches(output, prompt))) {
           // A newer status may have arrived after the idle sample was read.
-          const offset = lstatSync(statusFile, { throwIfNoEntry: false })?.size ?? 0
-          if (!conversationId || offset === Buffer.byteLength(resumeStatus)) {
+          const offset = statusSize()
+          if (!conversationId || (idle && offset === Buffer.byteLength(resumeStatus))) {
             statusOffset = offset
             write('submitted', '\r')
           }
@@ -329,7 +350,8 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
         if (stage !== 'submitted' && !exit) await delay(100)
       }
       if (stage !== 'submitted') {
-        return fail(unknown(observedProject ? 'provider-turn-unconfirmed' : 'provider-project-unverified'),
+        const idleOnlyStartup = onlyIfIdle && stage === 'startup'
+        return fail(unknown(observedProject || idleOnlyStartup ? 'provider-turn-unconfirmed' : 'provider-project-unverified'),
           exit ? 'client-exited' : 'deadline')
       }
 
@@ -344,14 +366,10 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
           // On a fresh start the status line tracks the local conversation.
           // The native exit footer supplies the durable remote resume ID.
           stage = 'detach'
-          releaseRequested = true
-          client.kill('SIGHUP')
-          const closing = Date.now() + 5_000
-          while (!exit && Date.now() < closing) await delay(100)
+          const resumeId = await detach()
           if (exit?.exitCode !== 0 || exit.signal) {
             return fail(unknown('provider-release-unverified'), exit ? 'client-exited' : 'deadline', { providerState })
           }
-          const resumeId = nativeResumeIdFromExit(closeOutput)
           if (!resumeId || resumeId === projectId || resumeId === workspaceId ||
               (conversationId && resumeId !== conversationId)) {
             return fail(unknown('provider-release-unverified'), 'native-footer', { providerState, hasFooterId: Boolean(resumeId) })
@@ -373,8 +391,9 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
       if (client && !exit) {
         try { client.destroy() } catch { /* the launch outcome is already unknown */ }
       }
-      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {})
-      activeWorkspaces.delete(workspaceId)
+      // Destroying the PTY requests a hangup. The child can still be alive.
+      if (client && !exit) releaseWorkspaceOnExit = true
+      else await releaseWorkspace()
     }
   }
 }
