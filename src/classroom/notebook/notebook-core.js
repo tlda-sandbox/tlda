@@ -611,7 +611,15 @@ export function mountHomeworkNotebook({
   const inlineDraft = adapter.openDraft((message, canRetry) => {
     status.value = message
     retry.hidden = !canRetry
-  }, { prepare: stripClassroomAnswerPlaceholders })
+  }, {
+    prepare: stripClassroomAnswerPlaceholders,
+    onRemote(document) {
+      for (const [id, editor] of inlineEditors) {
+        try { editor.replaceAnswer(document) }
+        catch (error) { itemLibraries.get(id)?.error(error.message) }
+      }
+    },
+  })
   void inlineDraft.then(draft => { draftMetadata = draft.metadata || {} }).catch(() => {
     /* draft open errors are surfaced per-question on editor mount */
   })
@@ -1376,6 +1384,7 @@ export function mountHomeworkNotebook({
   }
 
   async function refresh() {
+    await inlineDraft.then(draft => draft.refresh?.()).catch(error => console.warn(error.message))
     try {
       const data = await adapter.listLibrary()
       tableLibraryAvailable = data.tableLibrary !== false

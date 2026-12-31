@@ -2,7 +2,10 @@ import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
+
+const { mergeHomework } = createRequire(import.meta.url)('../../extensions/tlda-classroom-positron/src/merge-answers.cjs')
 
 const branch = 'refs/heads/main'
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
@@ -118,43 +121,93 @@ export async function listClassroomDraftFiles(repository, revision = branch) {
   return output.trim() ? output.trim().split('\n') : []
 }
 
-export async function saveClassroomDraftSource(repository, file, { expectedRevision, source, attachments = [] }) {
+async function isAncestor(repository, revision, of) {
+  try {
+    await git(repository, ['merge-base', '--is-ancestor', revision, of])
+    return true
+  } catch { return false }
+}
+
+/** `parents[0]`'s files with these ones written over them, committed. Moves no branch. */
+async function commitFiles(repository, { parents, files, message }) {
+  const directory = await mkdtemp(join(tmpdir(), 'classroom-draft-index-'))
+  const env = gitCommitEnv(join(directory, 'index'))
+  try {
+    await git(repository, ['read-tree', parents[0]], { env })
+    for (const { path, bytes } of files) {
+      const blob = (await git(repository, ['hash-object', '-w', '--stdin'], { input: bytes })).trim()
+      await git(repository, ['update-index', '--add', '--cacheinfo', `100644,${blob},${path}`], { env })
+    }
+    const tree = (await git(repository, ['write-tree'], { env })).trim()
+    return (await git(repository, ['commit-tree', tree, ...parents.flatMap(parent => ['-p', parent]), '-m', message], { env })).trim()
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+async function missingAttachments(repository, revision, attachments) {
+  if (!attachments.length) return []
+  const tracked = new Set((await git(repository, ['ls-tree', '-r', '--name-only', revision, '--', 'photos'])).trim().split('\n').filter(Boolean))
+  // A linked file already in Git belongs to that revision, including Positron changes.
+  return attachments.filter(attachment => !tracked.has(attachment.path))
+}
+
+/**
+ * Save a version of the homework that was written starting from `expectedRevision`.
+ *
+ * When the draft has moved on since, what the student wrote is committed as
+ * they wrote it and then merged, so neither version is lost and both stay in
+ * the history. The answer then carries the merged `source`, the `base` their
+ * own text was committed as (what they go on typing from), and `keptBoth`, the
+ * answers that now hold two versions. `conflict` is left for a revision this
+ * draft never had.
+ */
+export async function saveClassroomDraftSource(repository, file, { expectedRevision, source, attachments = [], changeId = null }) {
   checkQmd(file)
   if (typeof expectedRevision !== 'string' || !oid.test(expectedRevision) || typeof source !== 'string') {
     throw new Error('Expected a Git revision and QMD text.')
   }
-  const current = await readClassroomDraftSource(repository, file)
-  if (current.revision !== expectedRevision) return { conflict: true, revision: current.revision }
   for (const attachment of attachments) {
     if (!attachmentPath.test(attachment.path) || !Buffer.isBuffer(attachment.bytes)) {
       throw new Error('Expected a supported photo or PDF inside the homework photos folder.')
     }
   }
-  const tracked = attachments.length
-    ? new Set((await git(repository, ['ls-tree', '-r', '--name-only', expectedRevision, '--', 'photos'])).trim().split('\n').filter(Boolean))
-    : new Set()
-  // A linked file already in Git belongs to that revision, including Positron changes.
-  const missing = attachments.filter(attachment => !tracked.has(attachment.path))
-  if (current.source === source && !missing.length) return { conflict: false, revision: current.revision }
-  const directory = await mkdtemp(join(tmpdir(), 'classroom-draft-index-'))
-  const env = gitCommitEnv(join(directory, 'index'))
-  try {
-    await git(repository, ['read-tree', expectedRevision], { env })
-    for (const { path, bytes } of [{ path: file, bytes: source }, ...missing]) {
-      const blob = (await git(repository, ['hash-object', '-w', '--stdin'], { input: bytes })).trim()
-      await git(repository, ['update-index', '--add', '--cacheinfo', `100644,${blob},${path}`], { env })
+  const message = `Save Classroom draft${changeId ? `\n\nChange-Id: ${changeId}` : ''}`
+  let written = null
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const current = await readClassroomDraftSource(repository, file)
+    let missing = await missingAttachments(repository, current.revision, attachments)
+    if (current.source === source && !missing.length) return { conflict: false, revision: current.revision }
+    // The save arrived and its answer was lost, so the browser sent it again.
+    const received = changeId && (await git(repository, ['log', '-1', '--format=%H', '--fixed-strings', `--grep=Change-Id: ${changeId}`, current.revision])).trim()
+    if (received) return { conflict: false, revision: current.revision, source: current.source, base: received, keptBoth: [] }
+
+    let revision, merged = null
+    if (current.revision === expectedRevision || current.source === source) {
+      revision = await commitFiles(repository, { parents: [current.revision], files: [{ path: file, bytes: source }, ...missing], message })
+    } else {
+      if (!await isAncestor(repository, expectedRevision, current.revision)) return { conflict: true, revision: current.revision }
+      const base = await git(repository, ['show', `${expectedRevision}:${file}`])
+      written ||= await commitFiles(repository, {
+        parents: [expectedRevision], message,
+        files: [{ path: file, bytes: source }, ...await missingAttachments(repository, expectedRevision, attachments)],
+      })
+      merged = mergeHomework({ base, ours: source, theirs: current.source })
+      revision = await commitFiles(repository, {
+        parents: [current.revision, written], message: 'Merge Classroom draft',
+        files: [{ path: file, bytes: merged.document }, ...missing],
+      })
     }
-    const tree = (await git(repository, ['write-tree'], { env })).trim()
-    const revision = (await git(repository, ['commit-tree', tree, '-p', expectedRevision, '-m', 'Save Classroom draft'], { env })).trim()
     try {
-      await git(repository, ['update-ref', branch, revision, expectedRevision])
+      await git(repository, ['update-ref', branch, revision, current.revision])
     } catch (error) {
-      const observed = (await git(repository, ['rev-parse', '--verify', branch])).trim()
-      if (observed !== expectedRevision) return { conflict: true, revision: observed }
+      // Another save landed first. Merge with that one instead.
+      if ((await git(repository, ['rev-parse', '--verify', branch])).trim() !== current.revision) continue
       throw error
     }
-    return { conflict: false, revision }
-  } finally {
-    await rm(directory, { recursive: true, force: true })
+    return merged
+      ? { conflict: false, revision, source: merged.document, base: written, keptBoth: merged.keptBoth }
+      : { conflict: false, revision }
   }
+  throw new Error('This draft is being saved from too many places at once. Nothing was lost; try again.')
 }

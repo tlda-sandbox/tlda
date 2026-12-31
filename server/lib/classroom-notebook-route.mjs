@@ -549,9 +549,7 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
         .filter(item => item.path && linkedPaths.has(item.path))
         .map(item => ({ path: item.path, bytes: decodeBase64Payload(item.data) }))
         .filter(item => Buffer.isBuffer(item.bytes))
-      const current = await readClassroomDraftSource(repoPath, qmdFile)
-      const expectedRevision = current.source === document ? current.revision : revision
-      const result = await saveClassroomDraftSource(repoPath, qmdFile, { expectedRevision, source: document, attachments })
+      const result = await saveClassroomDraftSource(repoPath, qmdFile, { expectedRevision: revision, source: document, attachments, changeId })
       if (result.conflict) {
         return res.status(409).json({
           error: `The server has a newer draft at ${result.revision.slice(0, 8)}.`,
@@ -559,7 +557,8 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
         })
       }
       res.set('Cache-Control', 'private, no-store')
-      return res.json({ revision: result.revision, changeId })
+      return res.json({ revision: result.revision, changeId,
+        ...(result.source === undefined ? {} : { document: result.source, base: result.base, keptBoth: result.keptBoth }) })
     } catch (error) {
       if (error.status) return res.status(error.status).json({ error: error.message })
       next(error)

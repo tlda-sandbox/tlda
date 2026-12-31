@@ -402,13 +402,19 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       const saved1 = await save1.json()
       assert.notEqual(saved1.revision, bootSrc.revision)
 
-      // Stale revision rejected with 409
-      const stale = await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
+      // Written from an older version of this draft: merged. From a version it never had: refused.
+      const save = body => fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
         method: 'PUT',
         headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ document: editedBoot + '\nmore', revision: bootSrc.revision, changeId: crypto.randomUUID() }),
+        body: JSON.stringify({ changeId: crypto.randomUUID(), ...body }),
       })
-      assert.equal(stale.status, 409)
+      const stale = await save({ document: `${bootSrc.document}\nmore`, revision: bootSrc.revision })
+      assert.equal(stale.status, 200)
+      const merged = await stale.json()
+      assert.match(merged.document, /sum\(x\) \+ 99[^]*\nmore/)
+      assert.deepEqual(merged.keptBoth, [])
+      const unknown = await save({ document: 'text', revision: 'f'.repeat(40) })
+      assert.equal(unknown.status, 409)
 
       // Reopen returns the saved unrun edit
       const reopened = await (await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {

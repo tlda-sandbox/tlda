@@ -34,8 +34,8 @@ export function createTldaClassroomAdapter({
       ...(assignmentId ? [`/classroom/assignments/${encodeURIComponent(assignmentId)}/draft`] : []),
     ],
 
-    openDraft(updateStatus, { prepare }) {
-      return openClassroomNotebookDraft(apiUrl('source'), updateStatus, { prepare })
+    openDraft(updateStatus, { prepare, onRemote }) {
+      return openClassroomNotebookDraft(apiUrl('source'), updateStatus, { prepare, onRemote })
     },
 
     listLibrary() {

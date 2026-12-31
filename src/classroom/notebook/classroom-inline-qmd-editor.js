@@ -67,6 +67,22 @@ export function mountClassroomInlineQmdEditor({
     const current = view.state.doc.toString()
     const next = readClassroomQmdAnswer(document, question)
     if (next === current) return
+    const annotations = [fromDraft.of(true), Transaction.addToHistory.of(keepHistory), isolateHistory.of('full')]
+    // Text from another device goes in around what is written here, so the
+    // caret stays in the words it was in.
+    const start = current.length - current.trimStart().length
+    const end = current.trimEnd().length
+    const at = end > start && !selection ? next.indexOf(current.slice(start, end)) : -1
+    if (at >= 0) {
+      view.dispatch({
+        changes: [
+          { from: 0, to: start, insert: next.slice(0, at) },
+          { from: end, to: current.length, insert: next.slice(at + end - start) },
+        ],
+        annotations,
+      })
+      return
+    }
     let from = 0
     while (from < current.length && from < next.length && current[from] === next[from]) from++
     let currentEnd = current.length
@@ -78,7 +94,7 @@ export function mountClassroomInlineQmdEditor({
     view.dispatch({
       changes: { from, to: currentEnd, insert: next.slice(from, nextEnd) },
       selection,
-      annotations: [fromDraft.of(true), Transaction.addToHistory.of(keepHistory), isolateHistory.of('full')],
+      annotations,
     })
   }
 
@@ -218,6 +234,8 @@ export function mountClassroomInlineQmdEditor({
 
     updateDOM(block) {
       if (block.dataset.chunk !== this.id) return false
+      // Code that changed somewhere else has not been run here, so its old output goes.
+      if (mounted.get(block).source() !== this.source) outputs.get(this.id)?.replaceChildren()
       mounted.get(block).replace(this.source)
       block.querySelector('[data-merge-direction="-1"]').hidden = !this.mergeAbove
       block.querySelector('[data-merge-direction="1"]').hidden = !this.mergeBelow

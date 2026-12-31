@@ -5,6 +5,7 @@ import { WebSocketServer } from 'ws'
 import fs from 'node:fs/promises'
 import { join, dirname, relative, sep, isAbsolute } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 import { ClassroomStore } from './lib/classroom-store.mjs'
 import { initAuth } from './lib/auth.mjs'
 import { classroomFiles } from './lib/classroom-files.mjs'
@@ -196,6 +197,8 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
     store,
     draftManager: classroomDraftManager,
     resolvePrincipal: req => principalFor(req),
+    // This process has no static files of its own, so the page's script is served with the page.
+    bundleFilePath: join(dirname(fileURLToPath(import.meta.url)), '../dist/classroom-notebook.js'),
   }))
   app.use(createClassroomDraftGit({
     resolveDraft: (token, assignmentId) => classroomDraftManager.resolveGitDraftForToken(token, assignmentId),
