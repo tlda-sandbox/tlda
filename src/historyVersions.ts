@@ -8,7 +8,7 @@
 import type { ShadowVersion } from './historyStore'
 
 /** A Git tag in the project's checkout, and the version it is of (server/lib/checkout-tags.mjs). `named` is Git's annotated tag. */
-export interface CheckoutTag { name: string; named: boolean; hash: string | null; at: number; /** The commit it is on in the checkout. */ commit?: string; source?: boolean }
+export interface CheckoutTag { name: string; named: boolean; hash: string | null; at: number; /** When the tagged commit was written, which copying it later doesn't change. */ written?: number; source?: boolean }
 
 export interface VersionHistory {
   /** Every build, oldest first. */

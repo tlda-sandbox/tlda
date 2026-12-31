@@ -56,8 +56,6 @@ test("each tag in a checkout is of the build with its text, or of nothing", asyn
   const run = (...args) => { calls++; return exec(...args) }
   const { tags } = await readCheckoutTags(checkout, run)
   const found = Object.fromEntries((await versionsOfTags('paper', JSON.parse(JSON.stringify(tags)))).map(({ name, named, hash }) => [name, [named, hash]]))
-  // A tag is said to be of a build, and still says which commit it is on.
-  for (const { name, commit } of await versionsOfTags('paper', JSON.parse(JSON.stringify(tags)))) assert.equal(commit, git(checkout, 'rev-parse', `${name}^{commit}`))
   assert.deepEqual(found, { submitted: [true, built.first], 'before-cleanup': [false, built.second], unbuilt: [true, null], final: [true, built.renamed] })
 
   const first = calls

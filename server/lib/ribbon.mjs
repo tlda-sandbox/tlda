@@ -64,16 +64,8 @@ function work(job) {
 }
 
 const found = new Map()
-/**
- * Which repository holds a version, and its whole hash. A mark's never changes,
- * and each takes two runs of git to find. A tag's version can be given as
- * several, the best first: its own commit, then the build with its text.
- */
+/** Which repository holds a version, and its whole hash. A mark's never changes, and each takes two runs of git to find. */
 async function find(name, ref) {
-  if (Array.isArray(ref)) {
-    for (const each of ref.slice(0, -1)) try { return await find(name, each) } catch { /* the next one, then */ }
-    return find(name, ref.at(-1))
-  }
   if (!/^[0-9a-f]{7,40}$/i.test(String(ref ?? ''))) throw refuse(400, `A version is named by its Git commit hash; got ${JSON.stringify(ref ?? null)}`)
   const key = `${name}\0${ref}`
   if (found.has(key)) return found.get(key)

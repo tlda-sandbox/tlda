@@ -5,6 +5,7 @@ import { useProvenanceMode } from '../useProvenanceMode'
 import { RibbonHistory } from './RibbonHistory'
 import { ribbonBandAt, ribbonOthers } from '../ribbonInteraction'
 import { fetchCheckoutTags } from '../historyStore'
+import type { CheckoutTag } from '../historyVersions'
 import { timeShort } from '../../shared/time-short.mjs'
 import { ProvenanceDetail, STATUS_COLORS, HIGHLIGHT_TO_STATUS } from './UnderstandingLineShape'
 import type { LineStatus } from './UnderstandingLineShape'
@@ -24,7 +25,7 @@ export function RibbonLane({ document }: { document: SvgDocument }) {
   const [tooltipY, setTooltipY] = useState<number | null>(null)
   const [pointed, setPointed] = useState<{ x: number; y: number; band: NonNullable<ReturnType<typeof ribbonBandAt>> } | null>(null)
   // The names people have given versions, asked for the first time somebody points at a stripe.
-  const [names, setNames] = useState<Record<string, string> | null>(null)
+  const [names, setNames] = useState<Record<string, CheckoutTag> | null>(null)
   const asked = useRef(false)
 
   const style = useValue('ribbon-lane-style', () => {
@@ -85,7 +86,7 @@ export function RibbonLane({ document }: { document: SvgDocument }) {
     setPointed(band?.mark ? { x: e.clientX, y: e.clientY, band } : null)
     if (band?.mark && !asked.current) {
       asked.current = true
-      fetchCheckoutTags(document.name).then(tags => setNames(Object.fromEntries(tags.flatMap(tag => [tag.hash, tag.commit].filter(Boolean).map(hash => [hash, tag.name])))), () => setNames({}))
+      fetchCheckoutTags(document.name).then(tags => setNames(Object.fromEntries(tags.map(tag => [tag.hash, tag]))), () => setNames({}))
     }
     if (isOverUnderstandingLine(e.clientY)) {
       setTooltipY(null)
@@ -102,8 +103,8 @@ export function RibbonLane({ document }: { document: SvgDocument }) {
   const showTooltip = tooltipY !== null && targetStatus && targetStatus !== 'unchecked'
   const hitWidth = Math.max(ribbonHitWidthScreen(style.width), style.width + stripes)
   const mark = !isDrawingTool && (mode === 'off' || mode === 'hover') ? pointed?.band.mark : undefined
-  const at = pointed?.band.versionAt, name = mark && names?.[mark.approvedAtCommit]
-  const version = mark && (name ? [name, at && dayOf(at)].filter(Boolean).join(', ') : at ? timeShort(at) : undefined)
+  const tag = mark && names?.[mark.approvedAtCommit], at = tag?.written ?? pointed?.band.versionAt
+  const version = mark && (tag ? [tag.name, at && dayOf(at)].filter(Boolean).join(', ') : at ? timeShort(at) : undefined)
 
   return (
     <>
