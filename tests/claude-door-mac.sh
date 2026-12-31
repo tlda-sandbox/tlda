@@ -122,9 +122,17 @@ echo '# 4. starting, and losing the firewall while running'
 sudo pfctl -d 2>/dev/null
 check '*Open.' 'it opens again with the firewall off beforehand' sudo $R/door start
 check shut 'the rules are back' as _claudedoor 127.0.0.1 $TLDA
-before=$(pgrep -U _claudedoor node | head -1); sudo pfctl -a com.apple/tlda-claude-door -F rules 2>/dev/null; sleep 9
-if [ -n "$before" ] && sudo grep -q 'stopped: the firewall rules are no longer in force' $R/log/door.log && ! ps -p "$before" >/dev/null; then echo 'ok - without the rules the door stops'; else echo 'not ok - the door ran on without the rules'; fails=$((fails + 1)); fi
-sleep 8; check shut 'and comes back only with them' as _claudedoor 127.0.0.1 $TLDA
+# With all three running, whichever notices first puts the rules back for all.
+sudo pfctl -a com.apple/tlda-claude-door -F rules 2>/dev/null
+check open 'control: the rules are gone' as _claudedoor 127.0.0.1 $TLDA
+sleep 8; check shut 'within 8 seconds they are back' as _claudedoor 127.0.0.1 $TLDA
+# Alone, the door has to notice for itself, stop, and return only with them.
+for part in line certificate; do sudo launchctl bootout system/com.tlda.claude-door.$part; done; sleep 1
+before=$(pgrep -U _claudedoor node | head -1); sudo pfctl -a com.apple/tlda-claude-door -F rules 2>/dev/null; sleep 7
+if [ -n "$before" ] && sudo grep -q 'door: stopped: the firewall rules are no longer in force' $R/log/door.log && ! ps -p "$before" >/dev/null; then echo 'ok - alone, the door stops without the rules'; else echo 'not ok - the door ran on without the rules'; fails=$((fails + 1)); fi
+sleep 9; check shut 'and comes back only with them' as _claudedoor 127.0.0.1 $TLDA
+check '??*' 'it did come back' pgrep -U _claudedoor node
+sudo $R/door start >/dev/null
 
 echo '# the commands'
 check '*Code: ?????-?????*' 'add-passkey prints a code' sudo $R/door add-passkey
