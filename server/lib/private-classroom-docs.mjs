@@ -35,7 +35,7 @@ export function privateClassroomDocs({ store, projectsDir, readProject, allowRea
       const metadata = filePath === 'page-info.json' || filePath === 'document-manifest.json'
       const admit = (owners, send = () => next()) => {
         const entitled = owners.filter(owner => !owner.assignments.length || owner.assignments.some(assignment => store.maySeeSolutionsFor(assignment, principal)))
-        if (!entitled.length) return res.status(403).json({ error: 'Classroom solution access requires instructor access or a submitted assignment' })
+        if (!entitled.length) return res.status(403).json({ error: 'This solution opens to students in the class once the homework is due' })
         const readerPages = [...new Set(entitled.flatMap(owner => owner.readerPages))]
         req.params = { ...req.params, name }
         return requireClassroomDocumentReader(req, res, () => requireClassroomDocumentAccess(req, res, () => {

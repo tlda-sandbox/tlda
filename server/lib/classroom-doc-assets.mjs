@@ -81,8 +81,8 @@ export async function classroomOutputAssetAccess({ store, name, principal, fileP
       const { paths } = collectHtmlArtifactPaths(outputRoot, { mainFiles: [page.file], followHtmlLinks: false })
       if (!paths.includes(relative)) continue
       if (!solution) return { restricted: true, allowed: true, public: true }
-      // No mapping means no assignment-specific student grant; handing in an
-      // unrelated task cannot resolve this. Instructors retain their grant.
+      // No mapping means no assignment-specific student grant; another
+      // homework being due cannot resolve this. Instructors retain their grant.
       if (unknownSource || unknownOutput) continue
       const bearing = sourceAssignments.length ? sourceAssignments : outputAssignments.length ? outputAssignments
         : assignments.filter(assignment => assignmentPage(assignment.bookPageFile) === assignmentPage(sourcePage || page.file))
@@ -143,7 +143,7 @@ export function createClassroomOutputAssetGate({ store, projectsDir, resolvePrin
     const outputRoot = path.join(projectsDir, name, 'output')
     const access = await classroomOutputAssetAccess({ store, name, principal: resolvePrincipal(req, store), filePath, outputRoot })
     if (!access.restricted) return next()
-    if (!access.allowed) return res.status(403).json({ error: 'Classroom solution access requires instructor access or a submitted assignment' })
+    if (!access.allowed) return res.status(403).json({ error: 'This solution opens to students in the class once the homework is due' })
     // Ordinary render dependencies keep their original format-specific route
     // and admission. In particular, a qmd chapter asset still requires read auth.
     if (access.public) return next()

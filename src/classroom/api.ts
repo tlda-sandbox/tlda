@@ -6,6 +6,8 @@ import type { LayerTransferRequest, LayerTransferResult } from './moveBetweenLay
 export type GradingStatus = 'ungraded' | 'graded' | 'returned'
 export interface Assignment {
   solutionsLocked?: boolean
+  /** When the solution opens to the class; null when the homework has no due date. */
+  solutionsOpenAt?: string | null
  id: string; courseId: string; title: string; dueAt: string | null; solutionsDocKey?: string; solutionsVersion?: string; templateDocKey?: string; templateVersion?: string; sourceDocKey?: string; handoutDocKey?: string; bookPageFile?: string; submission?: Submission | null }
 export interface StatusCell { assignmentId: string; state: 'not-submitted' | GradingStatus; studentId?: string; contentRef?: string; submittedAt?: string; gradingStatus?: GradingStatus; buildStatus?: string; buildAt?: string | null; pagePath?: string | null; received?: boolean; buildFailed?: boolean }
 export type StudentLayerScope = 'student' | 'common'
