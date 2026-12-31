@@ -66,10 +66,11 @@ from this comparison.
 
 Each screen uses five independent app copies for drawing speed, a long
 paper, an edited paper, notes and slides. Each document's edits stay in
-order. They share the normal worker limit. The summary keeps one result
-per screen with all 37 steps and the time spent on each part. A missing
-part or repeated step blocks the run. A manual `--only` filter still uses
-a single copy.
+order. The edited papers and notes start first under the normal worker
+limit. Each screen reports the elapsed time from its first start through
+its last finish, the time spent on each part and all 37 steps in order.
+A missing part or repeated step blocks the run. A manual `--only` filter
+still uses a single copy.
 
 ## Overnight run
 

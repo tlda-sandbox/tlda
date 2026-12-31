@@ -73,6 +73,7 @@ export const parts = [
 export function combineParts(rows) {
   const errors = []
   const seen = new Set()
+  let finishedAt = -Infinity
   const result = { ...rows.find(Boolean), steps: [], pageErrors: [], notes: [], partDurationsMs: {}, durationMs: 0 }
   for (const [index, part] of parts.entries()) {
     const row = rows[index]
@@ -87,9 +88,10 @@ export function combineParts(rows) {
     result.pageErrors.push(...row.pageErrors)
     result.notes.push(...row.notes)
     if (row.startedAt < result.startedAt) result.startedAt = row.startedAt
-    result.durationMs += row.durationMs
+    finishedAt = Math.max(finishedAt, Date.parse(row.startedAt) + row.durationMs)
     result.partDurationsMs[part.id] = row.durationMs
   }
+  if (result.startedAt) result.durationMs = finishedAt - Date.parse(result.startedAt)
   if (errors.length) result.error = errors.join('\n')
   return result
 }
