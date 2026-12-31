@@ -298,7 +298,6 @@ test('cloud is picked like any machine, offers its models, and needs no project'
   await machines.first().waitFor({ state: 'visible' })
   assert.deepEqual(await machines.allTextContents(), ['air', 'mini', 'cloud'])
   await machines.filter({ hasText: /^cloud$/ }).click()
-  await panel.getByText('This agent gets its own box, which starts with only the tlda code.').waitFor({ state: 'visible' })
   assert.ok(projectMachines.includes('cloud'))
 
   await panel.locator('.fleet-agents-mint-field', { hasText: /^model$/ }).click()

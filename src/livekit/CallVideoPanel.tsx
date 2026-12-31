@@ -85,8 +85,12 @@ export function CallVideoPanel({ editor }: { editor: Editor }) {
       if (!origins) return
       const at = hudPanels(editor, origins).find(item => item.shape.id === panel.id)
       if (!at) return
-      const place = { x: at.x, y: at.y, w: at.w, h: at.h }
-      if (JSON.stringify(place) !== JSON.stringify(getVideoPlace().place)) setVideoPlace({ place })
+      // Everything shifts for a moment as a project is left or opened, and that
+      // is not where its owner put it.
+      const place = { x: at.x, y: at.y, w: at.w, h: at.h }, now = JSON.stringify(place)
+      settled = now === before ? settled + 1 : 0
+      before = now
+      if (settled === 4 && now !== JSON.stringify(getVideoPlace().place)) setVideoPlace({ place })
     }
     const timer = setInterval(look, 150)
     return () => clearInterval(timer)

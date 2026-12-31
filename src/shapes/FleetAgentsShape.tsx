@@ -1515,9 +1515,6 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                     )}
                   </div>
                 )}
-                {onCloud && !spawnInvalid && !spawnNotice && (
-                  <span className="fleet-agents-spawn-error fleet-agents-spawn-notice" role="status">This agent gets its own box, which starts with only the tlda code.</span>
-                )}
                 {(spawnInvalid || spawnNotice) && (
                   <span id="fleet-agents-spawn-error" className={'fleet-agents-spawn-error' + (!spawnInvalid ? ' fleet-agents-spawn-notice' : '')} role={spawnInvalid ? 'alert' : 'status'}>
                     {spawnInvalid ? spawnTooltip : spawnNotice}

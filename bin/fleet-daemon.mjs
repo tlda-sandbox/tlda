@@ -1201,6 +1201,21 @@ async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null
   return { ...result, workBranch, submission }
 }
 
+// The server's list of a project's documents changed. Take it now, everywhere
+// this daemon keeps a copy: a later pass over an old copy would put it back.
+async function rpcFollowDocumentRoots({ project, submit = false, teaching = {} }) {
+  const sourceDir = sourceSync.getSourceDir(project)
+  if (!sourceDir) throw new Error(`${project}: no linked checkout on this machine`)
+  const metadata = await daemonApi('GET', `/api/projects/${encodeURIComponent(project)}`)
+  if (!Array.isArray(metadata?.documentRoots) || !metadata.documentRoots.length) throw new Error(`${project}: the server lists no documents`)
+  serverProjects = [...serverProjects.filter(item => item.name !== project), metadata]
+  sourceSync.bindSource(project, sourceDir, { documentRoots: metadata.documentRoots })
+  // The files are the same, so only a forced submission builds the new list.
+  const submission = submit ? await sourceSync.submit(project, { forceRebuild: true, explicitOperation: 'relink', teaching }) : null
+  applyProjectWorldOwnership('document-roots')
+  return { linked: true, sourceDir, documentRoots: metadata.documentRoots, submission }
+}
+
 async function rpcRelineProjectSource({ project, onto, apply = false, teaching = {} }) {
   if (!project) throw new Error('project is required')
   // Moving a project's branch is a teaching operation, as a relink is.
@@ -3133,6 +3148,7 @@ machineRpc.register({
   // Its own operation, so that a daemon without it cannot rename the checkout
   // itself instead of the directory it sits in.
   'project-source-rename-outer-directory': params => rpcRenameProjectDirectory({ ...params, destinationDir: null, outer: true }),
+  'project-document-roots': params => sourceSync.runInteractive([params.project], () => rpcFollowDocumentRoots(params)),
   'project-source-rename-name': rpcRenameProjectName,
   // Every refusal of the rename above, changing nothing. Its own operation, so
   // that a daemon without it cannot take the question for the rename.

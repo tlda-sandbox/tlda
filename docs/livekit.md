@@ -89,6 +89,19 @@ are not written down.
   `src/livekit/CallPictures.tsx` what it shows. `CallVideoPanel.tsx` opens one
   during a call, and `callVideoPlace.ts` remembers where it was.
 
+## Echo
+
+The others' voices play from ordinary audio elements, and must go on doing so.
+A browser cancels echo by taking what it plays out of what the microphone hears.
+Chrome's `remote-only` mode counts only a call's own sound, and sound sent through
+Web Audio, for instance to give each voice a direction, no longer counts. With a
+speaker feeding a microphone, that sent the other person's voice back to them as
+loudly as with no cancelling at all. Played from the element it was silent in
+every mode.
+
+The client log has what the call's microphone got, when it starts and when it
+changes: `the call’s microphone started`, with `echoCancellation`.
+
 ## Configuration
 
 The tlda server needs these server-side values:

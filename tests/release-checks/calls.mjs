@@ -251,13 +251,20 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
       if (new Set(places).size > 1) problems.push(`the video moved by itself: ${[...new Set(places)].join(', then ')}`)
       return places.at(-1)
     }
+    // A panel's buttons are there while the mouse moves over it.
+    const button = async name => {
+      const box = await panel.boundingBox()
+      await page.mouse.move(box.x + box.width / 2, box.y + 30); await page.mouse.move(box.x + box.width - 30, box.y + box.height / 2, { steps: 8 }); await sleep(300)
+      const at = await page.locator(`.fleet-video-shape .${name}`).last().boundingBox()
+      await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 4 }); await sleep(200); await page.mouse.down(); await page.mouse.up()
+    }
     // Both in one project: each has their own panel, and nobody else's.
     for (const person of [robin, wren]) { await person.open('North bed'); await person.call(); await person.contents(/^Turn camera on/) }
     await sees(robin, 'You+wren'); await sees(wren, 'You+robin')
     let was = await place()
     if (!phone) {
       // Moved as any panel is: its layout button, then a drag.
-      await panel.hover(); await page.locator('.fleet-video-shape .fleet-layout-btn').last().click(); await sleep(400)
+      await button('fleet-layout-btn'); await sleep(400)
       const box = await panel.boundingBox(), from = [box.x + box.width / 2, box.y + 60]
       await page.mouse.move(...from); await page.mouse.down(); for (let i = 1; i <= 8; i++) await page.mouse.move(from[0] + i * 40, from[1] + i * 25); await page.mouse.up()
       await page.keyboard.press('Escape'); await sleep(500)
@@ -271,14 +278,14 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     await robin.reload(); await sees(robin, 'You+wren')
     const now = await place(); if (now !== was) problems.push(`the video was at ${was}, and after a reload at ${now}`)
     if (!phone) {
-      await panel.hover(); await page.locator('.fleet-video-shape .fleet-close-btn').last().click(); await sees(robin, '')
+      await button('fleet-close-btn'); await sees(robin, '')
       await robin.index(); await robin.open('South bed'); await sleep(3000)
       if (await seen(robin)) problems.push('a video that was closed came back in the next project')
       await page.locator('.fleet-shapes-btn').click()
       const item = await page.getByRole('dialog', { name: 'Shapes' }).getByRole('button', { name: 'Video' }).boundingBox()
       await page.mouse.move(item.x + 20, item.y + 8); await page.mouse.down(); await page.mouse.move(item.x + 200, item.y + 60, { steps: 5 }); await page.mouse.move(700, 400, { steps: 5 }); await page.mouse.up()
       await sees(robin, 'You+wren')
-      await panel.hover(); await page.locator('.fleet-video-shape .fleet-close-btn').last().click(); await sees(robin, '')
+      await button('fleet-close-btn'); await sees(robin, '')
       await robin.contents(/^Turn camera off/); await robin.contents(/^Turn camera on/); await sees(robin, 'You+wren')
     }
     if (await seen(wren) !== 'You+robin') problems.push(`wren sees “${await seen(wren)}”`)

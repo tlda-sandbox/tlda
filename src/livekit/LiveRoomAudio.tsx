@@ -848,6 +848,23 @@ export function LiveRoomAudio() {
   }, [status, micOn, cameraOn, participantCount, error])
   useEffect(() => () => setCallMicState(null), [])
 
+  // What echo cancelling the call's microphone really got, whenever that changes.
+  // At a level the log keeps: an echo is only ever reported afterwards.
+  useEffect(() => {
+    let was = ''
+    const note = () => {
+      const mic = playbackSuppressionObservation().consumers.livekit
+      if (!mic) return
+      const { reportedEchoCancellation: echoCancellation, capabilities, requested, applied, status } = mic
+      const now = { echoCancellation: echoCancellation ?? null, capabilities, requested, applied, status }
+      if (JSON.stringify(now) === was) return
+      log.warn('livekit', was ? 'the call’s microphone changed' : 'the call’s microphone started', now)
+      was = JSON.stringify(now)
+    }
+    note()
+    return subscribeMicAudioPolicy(note)
+  }, [])
+
   useEffect(() => {
     return () => { void disconnect() }
   }, [disconnect])

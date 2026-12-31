@@ -781,6 +781,29 @@ async function reconcileSlideLayout(editor: Editor, document: SvgDocument, befor
   }
 }
 
+/**
+ * A page's shape id names its document only when the project has more than one,
+ * so adding a second document or removing it renames every page. What each page
+ * shows goes with it, and it stays on screen until its new text is fetched.
+ */
+export function keepShownPages(before: SvgDocument['pages'], after: SvgDocument['pages']) {
+  const key = (page: SvgDocument['pages'][number]) => `${page.targetName}\0${page.pageInTarget}`
+  const shown = new Map(before.map(page => [key(page), page]))
+  for (const page of after) {
+    const old = shown.get(key(page))
+    if (!old || old.shapeId === page.shapeId) continue
+    const svgText = getSvgText(old.shapeId)
+    if (!svgText) continue
+    const viewBox = svgViewBoxStore.get(old.shapeId)
+    if (viewBox) svgViewBoxStore.set(page.shapeId, viewBox)
+    page.textData = old.textData
+    for (const [id, entry] of anchorIndex) {
+      if (entry.pageShapeId === old.shapeId) anchorIndex.set(id, { ...entry, pageShapeId: page.shapeId })
+    }
+    setSvgText(page.shapeId, svgText)
+  }
+}
+
 export async function reloadPages(
   editor: Editor,
   document: SvgDocument,
@@ -898,6 +921,7 @@ export async function reloadPages(
           const fresh = createSvgDocumentLayout(document.name, docBasePath, targets)
           // Mutate the live layout object in place so every reader — this reload,
           // remapAnnotations below, and future reloads — sees the new page set.
+          keepShownPages(document.pages, fresh.pages)
           document.pages.length = 0
           document.pages.push(...fresh.pages)
           document.targets = fresh.targets
