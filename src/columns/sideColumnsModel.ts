@@ -41,7 +41,6 @@ export interface ColumnSlot {
   version?: ShadowVersion | null
   manualY?: number
   alignCounter?: number
-  taggedOnly?: boolean
   returnPage?: ReturnPage
   status?: ColumnStatus
   /** Somebody else's version, shown because the cameras are linked. */

@@ -1,0 +1,55 @@
+/* Over the bar, in its colors, only while the slider is pointed at. Solid: chats and notes are behind it. */
+.history-map {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 1;
+  box-sizing: border-box;
+  padding: 7px 0 4px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 10px;
+  background: color-mix(in srgb, rgb(15, 23, 42) 94%, var(--tlda-canvas-background));
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  color: rgba(226, 232, 240, 0.85);
+  font: 11px/17px system-ui, sans-serif;
+  overflow: hidden;
+}
+.history-map__names,
+.history-map__marks,
+.history-map__days { position: relative; }
+.history-map__marks { height: 7px; }
+.history-map__days { height: 15px; }
+.history-map__name {
+  position: absolute;
+  height: 17px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.history-map__name:hover,
+.history-map__name--active { color: #fff; font-weight: 600; }
+.history-map__marks i {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 6px;
+  background: rgba(148, 163, 184, 0.55);
+}
+.history-map__marks .history-map__mark--active { background: #a5b4fc; width: 2px; }
+.history-map__days span {
+  position: absolute;
+  padding-left: 3px;
+  border-left: 1px solid rgba(148, 163, 184, 0.25);
+  color: rgba(148, 163, 184, 0.6);
+  font-size: 10px;
+  line-height: 13px;
+  white-space: nowrap;
+}
