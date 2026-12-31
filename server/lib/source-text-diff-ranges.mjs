@@ -5,6 +5,23 @@ const WORDS = /[\p{L}\p{N}]+|\s+|[^\p{L}\p{N}\s]/gu
 // Matching two spans takes time in the product of their lengths.
 const LETTERS = 4_000_000
 
+// Past this many changes, ones with only a few equal letters between them are
+// one: those letters are chance, and each change is a cost to the room and to
+// every editor that has the file open.
+const MANY = 1000
+const FEW_LETTERS = 8
+
+function joined(changes) {
+  if (changes.length <= MANY) return changes
+  const out = []
+  for (const change of changes) {
+    const last = out.at(-1)
+    if (last && change.fromA - last.toA < FEW_LETTERS) Object.assign(last, { toA: change.toA, toB: change.toB })
+    else out.push({ ...change })
+  }
+  return out
+}
+
 /**
  * `before` against `after` piece by piece, as offsets into them. Null when that
  * costs more than `afford` allows, or when there are too many different pieces
@@ -61,5 +78,5 @@ export function sourceTextDiffRanges(before, after, { budget = Infinity } = {}) 
   const whole = [{ fromA: 0, toA: before.length, fromB: 0, toB: after.length }]
   const lines = within(whole, (a, b) => byPiece(a, b, LINES))
   const words = within(lines, (a, b) => byPiece(a, b, WORDS, afford))
-  return within(words, (a, b) => a.length * b.length <= LETTERS && afford(a.length * b.length) ? diff(a, b) : null)
+  return joined(within(words, (a, b) => a.length * b.length <= LETTERS && afford(a.length * b.length) ? diff(a, b) : null))
 }

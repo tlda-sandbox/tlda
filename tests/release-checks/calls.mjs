@@ -1,5 +1,5 @@
 // Two people meet in tlda instead of in a video app: they turn Voice on in the
-// contents, go through three projects and the front page, one of them reloads,
+// contents or on the front page, go through three projects, one of them reloads,
 // and afterwards there is one transcript with both names and nothing missing.
 import { createProject } from './app-copy.mjs'
 import { startCallServices } from './call-services.mjs'
@@ -73,15 +73,20 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
       /** Presses Voice or Video in the contents, by what it says it will do, and closes them again. */
       contents: async what => {
         const wanted = page.getByRole('button', { name: what }).first()
-        await press(page.getByLabel('Open table of contents').first()); await wanted.waitFor(); await sleep(400)
+        // On the front page they are in Settings.
+        await press(page.locator('.phone-toc-btn').first()); await wanted.waitFor(); await sleep(400)
         await press(wanted); await sleep(200)
         if (await page.locator('.doc-panel-open').count()) await page.evaluate(() => window.dispatchEvent(new CustomEvent('toc-button-toggle')))
         await sleep(400)
       },
+      /** Presses one of your own controls on the video, which show while you point at it or after a tap. */
+      own: async button => {
+        if (touch) { await page.locator('.call-pictures').first().tap({ position: { x: 40, y: 30 } }); await sleep(500) }
+        await press(button)
+      },
       call: async () => { await person.contents('Join the live voice room'); await talking() },
       /** With Voice and Video both off, they have left. */
       leave: async () => {
-        if (await page.locator('.PickerScreen').count()) await person.open(PROJECTS[0][1])
         await person.contents(/^(Leave the live voice room|Turn your voice off)$/)
         if (await page.evaluate(() => !!window.__tldaLiveSession?.room())) await person.contents(/^Turn camera off/)
       },
@@ -207,11 +212,66 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     await dictates()
     const heard = robin.said.join(' ')
     // Muting is on their picture, and stays in the call with Voice on.
-    await robin.contents(/^Turn camera on/); await robin.press(robin.page.locator('.call-picture-you').getByRole('button', { name: 'Mute' }))
+    await robin.contents(/^Turn camera on/); await robin.own(robin.page.locator('.call-picture-you').getByRole('button', { name: 'Mute' }))
     await dictates()
     const { by } = spoken(await read((await meetings())[0].id)), written = (by.get('robin') ?? []).join(' ')
-    if (written !== heard) problems.push(`the call heard “${heard}” and its transcript has “${written}”`)
+    // A meeting goes on when somebody is back soon, so the words of the step before can be in it too.
+    if (!` ${written}`.endsWith(` ${heard}`)) problems.push(`the call heard “${heard}” and its transcript has “${written}”`)
     await robin.leave(); await wren.leave()
+    return problems
+  })
+
+  await step('nothing about a call shows but Voice and Video, and the video itself', async arrives => {
+    const problems = []
+    const [robin, wren] = [await arrives('robin'), await arrives('wren')], { page } = robin
+    /** Everything that can be seen outside the contents, Settings and the video: what it is, and what it says. */
+    const others = () => page.evaluate(() => [...new Set([...document.querySelectorAll('body *')].filter(item => {
+      if (item.closest('.doc-panel, .call-menu, .phone-toc-btn, [data-fleet-chrome-owner], .build-progress-text, .fleet-hud-technical-details, script, style') || item.closest('.tl-shape')?.querySelector('.fleet-video-shape')) return false
+      const own = [...item.childNodes].some(node => node.nodeType === 3 && node.data.trim())
+      if (!own && !item.matches('button, svg, video, img, [role="status"]')) return false
+      const { width, height } = item.getBoundingClientRect(); if (width < 2 || height < 2) return false
+      for (let up = item; up; up = up.parentElement) { const style = getComputedStyle(up); if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) < 0.02) return false }
+      return true
+    }).map(item => `${item.tagName.toLowerCase()} ${item.closest('[id], [class]')?.id || String((item.closest('[class]')?.className?.baseVal ?? item.closest('[class]')?.className) || '')} “${(item.getAttribute('aria-label') || item.textContent).replace(/[\d:]+/g, '#').trim().slice(0, 60)}”`))].sort())
+    const quiet = async () => { let last = '', now; for (let i = 0; i < 20; i++) { now = await others(); if (JSON.stringify(now) === last) return now; last = JSON.stringify(now); await sleep(500) } return now }
+    const about = /\bcalls?\b|voice room|can hear|livekit/i
+    for (const [where, go] of [['the front page', async () => {}], ['a project', () => robin.open('North bed')]]) {
+      await go(); await sleep(1500)
+      const before = await quiet()
+      for (const item of before) if (about.test(item)) problems.push(`with no call, ${where} shows ${item}`)
+      const same = async when => { for (const item of await quiet()) if (!before.includes(item)) problems.push(`${when}, ${where} also shows ${item}`) }
+      if (where === 'the front page') { await wren.open('North bed'); await wren.call() }
+      await same('with somebody else in a call')
+      await robin.call(); await same('in a call')
+      await robin.contents(/^Turn camera on/); await sleep(2500); await same('with the camera on')
+      if (where === 'a project') { await robin.own(page.locator('.call-picture-you').getByRole('button', { name: 'Mute' })); await sleep(300); await same('muted') }
+      await robin.leave(); await sleep(1500); await same('after leaving')
+    }
+    await wren.leave()
+    return problems
+  })
+
+  await step('your own controls on the video show when you point at it or tap it, and that you are muted always does', async arrives => {
+    const problems = [], robin = await arrives('robin'), { page } = robin
+    await robin.open('North bed'); await robin.call(); await robin.contents(/^Turn camera on/)
+    const pictures = page.locator('.fleet-video-shape:not(.fleet-hud-chrome-context) .call-pictures'), you = pictures.locator('.call-picture-you')
+    await pictures.locator('video').waitFor()
+    const shown = async () => { await sleep(500); return page.evaluate(() => ['.call-picture-you', '.call-picture-muted'].filter(name => { const item = document.querySelector(name); return item && Number(getComputedStyle(item).opacity) > 0.9 }).join(' ')) }
+    const expect = async (when, wanted) => { const got = await shown(); if (got !== wanted) problems.push(`${when}, it shows ${got || 'nothing'}, not ${wanted || 'nothing'}`) }
+    const away = async () => { if (touch) await sleep(5200); else await page.mouse.move(700, 850) }
+    await away(); await expect('at rest', '')
+    if (touch) {
+      const box = await you.getByRole('button', { name: 'Mute' }).boundingBox()
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+      if (await page.evaluate(() => !!document.querySelector('.call-picture-muted'))) problems.push('a tap where the hidden button is muted you')
+      await expect('tapped', '.call-picture-you'); await away(); await expect('five seconds after a tap', '')
+    } else { const box = await pictures.boundingBox(); await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await expect('pointed at', '.call-picture-you') }
+    await robin.own(you.getByRole('button', { name: 'Mute' })); await expect('just muted', '.call-picture-you')
+    await away(); await expect('muted, at rest', '.call-picture-muted')
+    await robin.own(you.getByRole('button', { name: 'You' })); await away(); await expect('with its menu open', '.call-picture-you')
+    const corners = await page.evaluate(() => ['.fleet-video-shape', '.call-pictures', '.call-menu'].map(name => getComputedStyle(document.querySelector(name)).borderRadius).join())
+    if (corners !== '0px,0px,4px') problems.push(`the corners of the panel, its picture and its menu are ${corners}`)
+    await page.keyboard.press('Escape'); await robin.leave()
     return problems
   })
 
@@ -225,14 +285,14 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     const shows = (person, wanted) => until(async () => await pictures(person) === wanted, `${person.name} should see ${wanted}`).catch(async error => { throw new Error(`${error.message}, and sees ${await pictures(person)}`) })
     await shows(robin, 'You mirrored, wren'); await shows(wren, 'You mirrored, robin')
     const sent = () => robin.page.evaluate(() => [...window.__tldaLiveSession.room().localParticipant.videoTrackPublications.values()][0]?.videoTrack?.mediaStreamTrack.label)
-    await robin.press(you); await robin.press(robin.page.getByText('Back camera'))
+    await robin.own(you); await robin.press(robin.page.getByText('Back camera'))
     await until(async () => await sent() === 'Back camera', 'the call never changed cameras')
     await shows(robin, 'You, wren'); await shows(wren, 'You mirrored, robin')
-    await robin.press(you); await robin.press(robin.page.getByText('Hide my picture'))
+    await robin.own(you); await robin.press(robin.page.getByText('Hide my picture'))
     await shows(robin, 'wren'); await shows(wren, 'You mirrored, robin')
     await robin.reload(); await shows(robin, 'wren')
     await until(async () => await sent() === 'Back camera', 'after a reload the call had another camera')
-    await robin.press(video.getByRole('button', { name: 'Show my picture' })); await shows(robin, 'You, wren')
+    await robin.own(video.getByRole('button', { name: 'Show my picture' })); await shows(robin, 'You, wren')
     await wren.leave(); await shows(robin, 'You'); await robin.leave()
     return problems
   })

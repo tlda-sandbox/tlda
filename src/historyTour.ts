@@ -27,9 +27,11 @@ export type TourStop = {
   paper?: number
   /** Agents whose chats are beside the paper, top to bottom. */
   chats?: string[]
+  /** What those chats show: only messages, those and what the agent wrote, or everything. */
+  traffic?: 'chat' | 'quiet' | 'normal'
   card?: string
 }
-type Stop = Required<Pick<TourStop, 'page' | 'down' | 'paper' | 'chats'>> & { position: number; card: string }
+type Stop = Required<Pick<TourStop, 'page' | 'down' | 'paper' | 'chats' | 'traffic'>> & { position: number; card: string }
 export type TourState = { riding: boolean; leftAt: number | null; cards: boolean; card: string }
 
 const CARDS_KEY = 'tlda:history-tour-cards'
@@ -45,6 +47,7 @@ for (const stop of (historyConfig?.tour ?? []) as TourStop[]) {
     down: stop.down ?? (stop.page === undefined ? before?.down : undefined) ?? 0,
     paper: stop.paper ?? before?.paper ?? 0.5,
     chats: stop.chats ?? before?.chats ?? [],
+    traffic: stop.traffic ?? before?.traffic ?? 'normal',
     card: stop.card ?? '',
   })
 }
@@ -135,20 +138,22 @@ async function arrange(editor: Editor, stop: Stop): Promise<void> {
   const h = (viewport.h - top - bottom - gap * (stop.chats.length - 1)) / stop.chats.length
   const panels = stop.chats.map((agent, index): SlotPanel => ({
     type: 'fleet-chat', side: 'left', x: -marginGap - w, y: top + index * (h + gap), w, h,
-    filter: fleetFilterForPillDrop('agent', agent),
+    // The quieter views are of a conversation, so they take its filter.
+    filter: stop.traffic === 'normal' ? fleetFilterForPillDrop('agent', agent) : [[['dm', agent]]],
+    trafficMode: stop.traffic,
   }))
   // With every panel closed the HUD has no frame to place panels by. The first
   // one makes it.
   if (isFirstPanel(editor)) {
-    const [{ x, filter, ...rect }] = panels
-    await createHudPanel(editor, 'fleet-chat', { ...rect, x: paperLeft + x }, { filter })
+    const [{ x, filter, trafficMode, ...rect }] = panels
+    await createHudPanel(editor, 'fleet-chat', { ...rect, x: paperLeft + x }, { filter, trafficMode })
     for (let tries = 0; tries < 50 && !hudPlacement(editor); tries++) await new Promise(requestAnimationFrame)
   }
   const view = hudPlacement(editor)
   if (view) arrangePanels(editor, view, panels)
 }
 
-const sameView = (a: Stop | null, b: Stop) => !!a && a.page === b.page && a.down === b.down && a.paper === b.paper
+const sameView = (a: Stop | null, b: Stop) => !!a && a.page === b.page && a.down === b.down && a.paper === b.paper && a.traffic === b.traffic
   && a.chats.join('\n') === b.chats.join('\n')
 
 function show(editor: Editor, stop: Stop, glide: boolean): void {

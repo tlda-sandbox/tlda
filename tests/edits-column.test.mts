@@ -476,6 +476,11 @@ test('evaluateAppliedRenderReceipt keeps Saved, building distinct from Applied i
     'detects superseded/refused write instead of lying Applied',
   )
   assert.equal(
+    evaluateAppliedRenderReceipt({ ...base, renderedRevision: 'rev_before', optionsRevision: 'rev_before', madeOnRevision: 'rev_before' }),
+    'building',
+    'the edit it waited for coming on screen does not mean it was not applied',
+  )
+  assert.equal(
     evaluateAppliedRenderReceipt({ ...base, submittedRevision: null, liveSource: 'Tightened sentence.' }),
     'rendered',
     'unchanged status settles cleanly when live text already matches',

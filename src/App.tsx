@@ -73,6 +73,7 @@ import {
 } from './fleet/StandaloneChatPanel'
 import { DocumentPanel, PhoneOverlay } from './DocumentPanel'
 import { PrefsTab } from './panels/PrefsTab'
+import { JoinVoiceVideoToggle } from './panels/TocTab'
 import { WorkspaceIdentitySettings } from './workspace/WorkspaceIdentitySettings'
 import { getPref, setPref, subscribePref } from './preferences'
 import {
@@ -1238,6 +1239,9 @@ export function ProjectAgentCell({
     </div>
   )
 }
+
+/** Whether Settings' search finds one of the front page's own rows. */
+const found = (query: string, words: string) => query.trim().toLowerCase().split(/\s+/).every(term => words.includes(term))
 
 function DocumentPicker({
   isDark,
@@ -2463,7 +2467,9 @@ function DocumentPicker({
         query={query}
         identityContent={() => <WorkspaceIdentitySettings />}
         showEmergencyDump={false}
-        first={query.trim().toLowerCase().split(/\s+/).every(term => 'index chat view working conversational move to project'.includes(term)) && <>
+        first={<>
+          {found(query, 'voice video call camera') && <div className="toc-bottom-controls"><JoinVoiceVideoToggle /></div>}
+          {found(query, 'index chat view working conversational move to project') && <>
           <div className="prefs-choice-row">
             <span>Index chat</span>
             <div className="prefs-segment-row" role="group" aria-label="Chat view">
@@ -2491,6 +2497,7 @@ function DocumentPicker({
           >
             Move to project…
           </button>}
+          </>}
         </>}
       />} />
       <PhoneOverlay opens="Settings" />

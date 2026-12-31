@@ -98,3 +98,15 @@ test('text rewritten throughout is replaced quickly within a budget, and equal l
   const small = sourceTextDiffRanges('One word here is old.\n', 'One word here is new.\n', { budget: 5_000_000 })
   assert.deepEqual(small, [{ fromA: 17, toA: 20, fromB: 17, toB: 20 }])
 })
+
+test('a text rewritten throughout in the same words is a few changes, not one for every letter in common', () => {
+  let last = 7
+  const random = n => { last = (last * 1103515245 + 12345) & 0x7fffffff; return Math.floor(last / 0x80000000 * n) }
+  const kinds = ['seed', 'bed', 'frost', 'mulch', 'rake', 'shade', 'rain', 'clay', 'loam', 'sprout', 'vine', 'hedge', 'plot', 'soil', 'worm', 'root']
+  const lines = tag => Array.from({ length: 900 }, (_, i) => `line${i}${tag} ${Array.from({ length: 45 }, () => kinds[random(16)] + random(90)).join(' ')}.\n\n`).join('')
+  const before = `KEEP the first.\n${lines('a')}`, after = `KEEP the first.\n${lines('b')}`
+  const changes = sourceTextDiffRanges(before, after)
+  reconstruct(before, after, changes)
+  assert.ok(changes.length < 5000, `${changes.length} changes`)
+  assert.ok(changes[0].fromA >= 'KEEP the first.\n'.length)
+})
