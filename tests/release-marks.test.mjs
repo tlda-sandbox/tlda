@@ -18,11 +18,22 @@ test('all 37 steps, outcomes and timings remain visible under one screen', () =>
   assert.equal(result.steps.length, 37)
   assert.deepEqual(result.steps, rows.flatMap(row => row.steps))
   assert.equal(result.steps.filter(s => !s.ok).length, 1)
-  assert.equal(result.durationMs, 50)
+  assert.equal(result.durationMs, 14)
+  assert.equal(Object.values(result.partDurationsMs).reduce((sum, ms) => sum + ms, 0), 50)
   assert.deepEqual(result.pageErrors, ['error'])
   assert.deepEqual(result.notes, parts.map(p => p.id))
   assert.deepEqual(Object.keys(result.partDurationsMs), parts.map(p => p.id))
 })
+test('screen duration spans the first start to the last finish in any order', () => {
+  const rows = results()
+  rows[2].startedAt = new Date(-20).toISOString()
+  rows[1].durationMs = 30
+  const result = combineParts(rows)
+  assert.equal(result.startedAt, rows[2].startedAt)
+  assert.equal(result.durationMs, 51)
+  assert.deepEqual(result.steps, rows.flatMap(row => row.steps))
+})
+
 test('a missing document, missing step, duplicate or aborted browser blocks the run', () => {
   const rows = results()
   delete rows[0]
