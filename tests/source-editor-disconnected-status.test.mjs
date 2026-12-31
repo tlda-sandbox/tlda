@@ -43,7 +43,7 @@ function between(start, end) {
   return source.slice(from, to)
 }
 const js = code => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
-const handlers = between('  const showSourceRoomDisconnected =', '  const queueSecondaryWrite =')
+const handlers = between('  const showSourceRoomDisconnected =', '  const runEditorUndoRedo =')
 const room = between('        const ydoc = new Y.Doc()', '        roomSocket = socket')
 const conditionEffect = between("    if (status !== 'error'", '  }, [sourceErrorConditionId, status, statusText')
 const toBase64 = update => Buffer.from(update).toString('base64')
