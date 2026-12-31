@@ -15,7 +15,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { cp, readFile, rm, writeFile } from 'node:fs/promises'
 import { execFile, spawn } from 'node:child_process'
-import { tmpdir } from 'node:os'
+import { constants as osConstants, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -484,6 +484,31 @@ async function installClient({ staging, pages, distDir, configDir, publicationCo
   return preserved
 }
 
+const clearedWatchFailure = { failedWatchFingerprint: undefined, failedWatchAt: undefined, failedWatchCode: undefined }
+
+// The publisher runs on another machine. Only the failure and delivery times
+// and known OS error codes may cross that boundary, never the error text,
+// private course paths, delivery credentials or input fingerprints.
+export async function previewWatchFailure(env = process.env) {
+  const path = env.TLDA_PREVIEW_STATE || (env.TLDA_STATIC_DIR && `${env.TLDA_STATIC_DIR}.integration-state.json`)
+  if (!path) return null
+  let state
+  try {
+    state = JSON.parse(await readFile(path, 'utf8'))
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
+  }
+  if (!state?.failedWatchFingerprint) return null
+  const time = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null
+  return {
+    failedAt: time(state.failedWatchAt),
+    deliveredAt: time(state.deliveredAt),
+    code: typeof state.failedWatchCode === 'string' && Object.hasOwn(osConstants.errno, state.failedWatchCode)
+      ? state.failedWatchCode : null,
+  }
+}
+
 function readState(statePath) {
   try {
     const state = JSON.parse(readFileSync(statePath, 'utf8'))
@@ -817,6 +842,10 @@ export async function runPreviewIntegration({
       return { delivered: false, pending: true, reason: 'input baseline unknown; explicit refresh or member publication required' }
     }
     if (selectionChangeOnly && state.handledInputFingerprint === prepared.inputFingerprint && !replaceClient) {
+      // Reverting a failed edit to the last verified inputs needs no upload.
+      if (state.failedWatchFingerprint) {
+        atomicWrite(statePath, `${JSON.stringify({ ...state, ...clearedWatchFailure }, null, 2)}\n`)
+      }
       return { delivered: false, reason: 'inputs unchanged' }
     }
     // Use the builds actually selected under the lock. Cache writes, lock
@@ -835,7 +864,10 @@ export async function runPreviewIntegration({
       result = await runLocked(prepared, state, replaceClient)
     } catch (error) {
       if (watchKey) {
-        atomicWrite(statePath, `${JSON.stringify({ ...state, failedWatchFingerprint: watchKey }, null, 2)}\n`)
+        atomicWrite(statePath, `${JSON.stringify({
+          ...state, failedWatchFingerprint: watchKey, failedWatchAt: new Date().toISOString(),
+          failedWatchCode: Object.hasOwn(osConstants.errno, error?.code) ? error.code : undefined,
+        }, null, 2)}\n`)
         log('[preview-integration] assembly failed, waiting for changed inputs or explicit refresh')
       }
       throw error
@@ -848,7 +880,7 @@ export async function runPreviewIntegration({
         rootSha256: result.root,
         ...(result.delivered ? { deliveredAt: new Date().toISOString(), members: prepared.linkedMembers } : {}),
         handledInputFingerprint: prepared.inputFingerprint,
-        failedWatchFingerprint: undefined,
+        ...clearedWatchFailure,
         ...(appFingerprint ? { handledAppFingerprint: appFingerprint } : {}),
         blockedOn: undefined, blockedKind: undefined, blockedAt: undefined,
       }, null, 2)}\n`)
