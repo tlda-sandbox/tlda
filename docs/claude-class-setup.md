@@ -265,6 +265,8 @@ primary_region = "iad"
   TLDA_CLASSROOM_ROOMS_DIR = "/data/rooms"
   TLDA_CLASSROOM_CLIENT_LOG = "/data/client.log"
   TLDA_CLASSROOM_READER_URLS = '["https://<github-user>.github.io/econ101/"]'
+  # Permanent, and different for a test copy of the course on the same host.
+  TLDA_CLASSROOM_PASSKEY_DEPLOYMENT = "econ101"
 
 [http_service]
   internal_port = 5176

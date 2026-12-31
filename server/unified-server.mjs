@@ -227,7 +227,7 @@ import { CAPTURE_PANE_RPC_TIMEOUT_MS, createFleetRouter, RESOLVED_UPLOAD_DIR } f
 import { createDaemonTransport } from './lib/daemon-transport.mjs'
 import { previewCopyReceiverConfig, startPreviewCopyReceiver } from './routes/preview-copy.mjs'
 import { createStaticPublicationRouter } from './lib/static-publication-router.mjs'
-import { approvedReaderOrigins, classroomReaderCors, classroomReaderUrls, classroomSocketOriginAllowed, requestOrigin } from './lib/classroom-reader-session.mjs'
+import { approvedReaderOrigins, classroomPasskeyDeployment, classroomReaderCors, classroomReaderUrls, classroomSocketOriginAllowed, requestOrigin } from './lib/classroom-reader-session.mjs'
 import { privatePageCapturePolicy, privatePageIdentityHeaders } from './lib/private-page-policy.mjs'
 import { copyAttachmentsToUploadDir } from './lib/chat-attachment-store.mjs'
 import { applyEmailPolicyDelivery, createEmailNotificationTransport, createSmtpTransport, startImapReceiver } from './lib/email-notification-transport.mjs'
@@ -4677,6 +4677,7 @@ const serverRuntimeConfig = loadServerConfig()
 const serveCourseContent = serverRuntimeConfig.serveCourseContent !== false
 const requireFleetAuthentication = serverRuntimeConfig.requireFleetAuthentication === true
 app.locals.classroomReaderUrls = classroomReaderUrls(serverRuntimeConfig.classroomReaderUrls)
+app.locals.classroomPasskeyDeployment = classroomPasskeyDeployment(serverRuntimeConfig.classroomPasskeyDeployment, app.locals.classroomReaderUrls)
 const cloudCliQueue = createCliQueue()
 const requestLeanBuild = createLeanBuildRequest({
   bindingsFor: sourceBindingsForProject,

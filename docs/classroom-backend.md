@@ -19,6 +19,7 @@ entry in the normal runtime declaration:
 | `PORT` | Explicit listening port, from 1 through 65535. |
 | `HOST` | Listening interface; defaults to loopback. |
 | `TLDA_CLASSROOM_READER_URLS` | JSON array of existing approved HTTPS reader bases ending in `/`. Defaults to `[]`, disabling cross-origin reader sessions. |
+| `TLDA_CLASSROOM_PASSKEY_DEPLOYMENT` | A permanent name for this deployment's passkeys: 1 to 64 lowercase letters, digits or hyphens (`classroomPasskeyDeployment` in `server.yaml`). Passkeys belong to the reader's host, so a test and a real site on one host need different names. Without them, signing up on one replaces that person's passkey for the same course ID on the other. Set it before sign-up opens and never change it. |
 
 The entry is `server/classroom-server.mjs`, run with the existing Node `tsx`
 loader. It reads the normal deployed build stamp and exposes `/api/build-info`

@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { isPasskeyDeployment } from '../../shared/daemon-config-schema.mjs'
 import { privatePageRefusalScript } from './private-page-capture.mjs'
 
 export const EMBEDDED_CLASSROOM_COOKIE = '__Host-tlda_classroom_embedded'
@@ -137,6 +138,16 @@ export function classroomReaderUrls(value = []) {
     }
     return url.href
   }))]
+}
+
+/** The deployment's passkey name; see deterministicUserHandle for what it prevents. */
+export function classroomPasskeyDeployment(value, readerUrls = [], warn = console.warn) {
+  if (value) {
+    if (!isPasskeyDeployment(value)) throw new Error('classroomPasskeyDeployment must be 1 to 64 lowercase letters, digits or hyphens')
+    return value
+  }
+  if (readerUrls.length) warn(`[classroom] server.yaml sets no classroomPasskeyDeployment. A passkey saved for a course here replaces one saved for the same course ID and person on any other deployment read from ${[...new Set(readerUrls.map(url => new URL(url).host))].join(', ')}.`)
+  return null
 }
 
 export function requestOrigin(req) {
