@@ -33,6 +33,10 @@ def assignment(name):
     return "!" in name or bool({"homework", "exams"} & set(Path(name).parts))
 
 
+def app_script(name):
+    return re.fullmatch(r"(?:tlda/)?assets/[\w./-]+\.m?js", name) is not None
+
+
 def check_withheld(name, text, strict):
     # A worked example in a lecture is allowed. A link to a retired
     # answer page or an attachment is out of scope everywhere.
@@ -40,12 +44,10 @@ def check_withheld(name, text, strict):
     text = unquote(html.unescape(text)).replace(r'\"', '"').replace(r"\'", "'")
     if not re.search(r"solution|markov-chebyshev", text, re.I):
         return
-    if re.fullmatch(r"(?:tlda/)?assets/app-[\w-]+\.js", name):
-        # book-member-link tests a filename suffix. Keep scanning the
-        # whole bundle for actual filenames, including any on this line.
+    if app_script(name):
+        # The bundler can put both suffix checks in any chunk. Still scan
+        # the rest of the line for actual filenames and links.
         text = text.replace('.endsWith("-solutions.html")', "")
-    if re.fullmatch(r"(?:tlda/)?assets/tldraw-[\w-]+\.js", name):
-        # isSolutionFor also compares a suffix, here in source paths.
         text = text.replace(r'.replace(/\.qmd$/i,".solutions.qmd")', "")
     if "!" in name and name.endswith((".qmd", "baseline.txt")):
         text = re.sub(r"""(?m)^output-file:[ \t]*["']?[\w-]+-solutions\.html["']?[ \t]*$""", "", text)
@@ -118,7 +120,7 @@ def check_file(name, data, depth=0, *, withhold=False):
     if withhold:
         if WITHHELD.search(unquote(name)):
             raise ValueError(f"{name} is a withheld file")
-        if suffix in {".html", ".htm", ".txt", ".qmd", ".md", ".yml", ".yaml", ".js", ".r"}:
+        if suffix in {".html", ".htm", ".txt", ".qmd", ".md", ".yml", ".yaml", ".js", ".mjs", ".r"}:
             if assignment(name) or b"solution" in data.lower() or b"markov-chebyshev" in data.lower() or b"%" in data:
                 check_withheld(name, data.decode(errors="replace"), assignment(name))
     if suffix == ".zip" or data.startswith(b"PK\x03\x04"):
@@ -159,7 +161,8 @@ def check_tree(repo, oid, folder="", *, withhold=False):
             files += 1
             if withhold and WITHHELD.search(unquote(name)):
                 raise ValueError(f"{name} is a withheld file")
-            key = (blob, Path(name).suffix.lower(), withhold and (assignment(name), name.endswith("/search.json")))
+            key = (blob, Path(name).suffix.lower(),
+                   withhold and (assignment(name), name.endswith("/search.json"), app_script(name)))
             if key in seen:
                 continue
             seen.add(key)

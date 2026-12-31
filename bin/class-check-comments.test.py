@@ -56,13 +56,15 @@ class PublicationChecks(unittest.TestCase):
         check("static/book/decks/example.html", worked, withhold=True)
         check(page, worked)  # unrelated publishers keep their current policy
         suffix = b'path.endsWith("-solutions.html")'
-        check("assets/app-a.js", suffix, withhold=True)
-        with self.assertRaisesRegex(ValueError, "withheld"):
-            check("assets/app-a.js", suffix + b' && open("x-solutions.html")', withhold=True)
         source = br'file.replace(/\.qmd$/i,".solutions.qmd")'
-        check("tlda/assets/tldraw-b.js", source, withhold=True)
+        for name in ("assets/app-a.js", "tlda/assets/tldraw-b.js", "assets/chunks/reader.mjs"):
+            bundle = suffix + b" && " + source
+            check(name, bundle, withhold=True)
+            for link in (b'open("x-solutions.html")', b'"x.solutions.qmd"'):
+                with self.subTest(name=name, link=link), self.assertRaisesRegex(ValueError, "withheld"):
+                    check(name, bundle + b" || " + link, withhold=True)
         with self.assertRaisesRegex(ValueError, "withheld"):
-            check("tlda/assets/tldraw-b.js", source + b' || "x.solutions.qmd"', withhold=True)
+            check("static/book/example.js", suffix, withhold=True)
         check(page, b'<div class="callout-answer">Your solution goes here.</div>', withhold=True)
         check("a.zip", zipped("x.qmd.support/baseline.txt", b'output-file: "a-solutions.html"\n::: {.callout-answer}'),
               withhold=True)
