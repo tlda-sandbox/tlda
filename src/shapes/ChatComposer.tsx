@@ -32,6 +32,7 @@ export function ChatComposer({
   isTouchDevice = false,
   style,
   draftKey,
+  draftFollows,
   voiceTargetSnapshotRef,
   onAlternateSend,
   claimVoiceOnMount = false,
@@ -52,6 +53,7 @@ export function ChatComposer({
   /** Identifies this composer's unsent text across unmounts — `chat:<shape.id>`,
    *  `inbox:<partnerId>`. Omit and the draft is not preserved. */
   draftKey?: string
+  draftFollows?: boolean
   voiceTargetSnapshotRef?: React.MutableRefObject<(() => VoiceTargetHandle) | null>
   onAlternateSend?: ComposerSend
   claimVoiceOnMount?: boolean
@@ -72,6 +74,7 @@ export function ChatComposer({
       isTouchDevice={isTouchDevice}
       style={style}
       draftKey={draftKey}
+      draftFollows={draftFollows}
       voiceTargetSnapshotRef={voiceTargetSnapshotRef}
       onAlternateSend={onAlternateSend}
       keyPolicy="chat"

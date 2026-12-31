@@ -118,6 +118,7 @@ export function ComposerField({
   isTouchDevice = false,
   style,
   draftKey,
+  draftFollows = false,
   voiceTargetSnapshotRef,
   onAlternateSend,
   keyPolicy,
@@ -145,6 +146,9 @@ export function ComposerField({
   /** Identifies this composer's unsent text across unmounts — `chat:<shape.id>`,
    *  `inbox:<partnerId>`, `terminal:<agentId>`. Omit and the draft is not kept. */
   draftKey?: string
+  /** When `draftKey` changes: the words stay in the field, rather than staying
+   *  behind with the old key. */
+  draftFollows?: boolean
   voiceTargetSnapshotRef?: React.MutableRefObject<(() => ComposerFieldVoiceHandle) | null>
   onAlternateSend?: ComposerFieldSend
   /** 'chat': message-oriented keys. 'terminal': PTY control bytes preserved,
@@ -210,10 +214,33 @@ export function ComposerField({
   // way out only writes the store through. It never writes this field's value:
   // two composers can share a key (a panel shown in the HUD and maximized), and
   // a twin that was empty or stale deleted or rolled back the draft on reload.
+  const shownDraftKey = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (!draftKey) return
     const ta = inputRef.current
-    if (ta && !ta.value) {
+    const before = shownDraftKey.current
+    shownDraftKey.current = draftKey
+    if (ta && before && before !== draftKey) {
+      const saved = getComposerDraft(draftKey)
+      let next = saved
+      if (draftFollows) {
+        // The same conversation, or one that had nobody to send to: the words stay.
+        next = saved && ta.value && saved !== ta.value ? `${saved}\n${ta.value}` : ta.value || saved
+        clearComposerDraft(before)
+        saveComposerDraft(draftKey, next)
+      } else {
+        // Another conversation. What was written, dictated words still on their
+        // way included, stays with the agent it was for.
+        if (getActiveVoiceTextarea?.() === ta) setVoiceTarget(ta, voiceTargetRef.current)
+        saveComposerDraft(before, stripPendingSpeechMark(ta.value))
+        saveComposerDraft(draftKey, saved)
+      }
+      if (next !== ta.value) {
+        ta.value = next
+        syncComposerOverflow(ta, style?.maxHeight)
+        ta.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+    } else if (ta && !ta.value) {
       const saved = getComposerDraft(draftKey)
       if (saved) {
         ta.value = saved
@@ -222,6 +249,8 @@ export function ComposerField({
       }
     }
     return () => { flushAllComposerDrafts() }
+  // Only a change of key moves words; `draftFollows` says how it does.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey, inputRef, style?.maxHeight])
   const [recording, setRecording] = useState(() => isRecording())
   useEffect(() => onRecordingChange(setRecording), [])
