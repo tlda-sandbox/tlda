@@ -8,7 +8,9 @@ import { resolveContainedPath } from '../server/lib/path-containment.mjs'
 // A render can leave an answer plot or its data beside a student plot.
 // Treat the final page as the list of resources to deliver.
 export function homeworkAsset(path) {
-  return /^homework\/[^/]+_files\/figure-[^/]+\//i.test(path)
+  // Old solution renders also left scripts and styles beside their plots.
+  return /^homework\/[^/]+[.-]solutions?_files\//i.test(path)
+    || /^homework\/[^/]+_files\/figure-[^/]+\//i.test(path)
     || /^(?:homework|data)\/.*\.(?:csv|tsv|rds|rdata)$/i.test(path)
 }
 

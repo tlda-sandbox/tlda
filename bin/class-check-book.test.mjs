@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { staticDocumentLinks } from '../shared/publication-redirects.mjs'
-import { checkFreshOutputs, omittedBookFiles, renderArgs } from './class-check-book.mjs'
+import { chapterLinks, checkFreshOutputs, omittedBookFiles, renderArgs } from './class-check-book.mjs'
 
 function scratch(t) {
   const dir = mkdtempSync(join(tmpdir(), 'book-check-'))
@@ -42,18 +42,31 @@ test('a new allocation resumes only the same book, plan, schedule and runtime', 
 
 test('no assembly until every required page and handout has arrived', t => {
   const dir = scratch(t)
-  const plan = { pages: ['deck.html', 'reader.html'], handouts: ['assignment.zip'], assets: ['exam.pdf'] }
-  mkdirSync(join(dir, 'book'))
-  const files = ['index.html', 'book/deck.html', 'book/reader.html', 'book/assignment.zip', 'book/exam.pdf']
-  for (const file of files) writeFileSync(join(dir, file), 'complete')
+  const plan = { pages: ['index.html', 'decks/a.html', 'readers/decks/a.html', 'homework/b.html', 'part3.html'],
+    outputs: [{ file: 'part3.html', searchOptional: true }],
+    handouts: ['assignment.zip'], assets: ['exam.pdf'] }
+  const files = ['index.html', 'book/search.json', ...plan.pages.map(name => 'book/' + name), 'book/assignment.zip', 'book/exam.pdf']
+  for (const path of ['decks', 'readers/decks', 'homework']) mkdirSync(join(dir, 'book', path), { recursive: true })
+  const rows = [{ href: 'index.html#schedule' }, { href: 'homework/b.html' }]
+  const fill = file => writeFileSync(join(dir, file), file.endsWith('.json') ? JSON.stringify(rows) : 'complete')
+  for (const file of files) fill(file)
   for (const file of files) {
     rmSync(join(dir, file))
     assert.throws(() => checkFreshOutputs(dir, plan), { message: 'Missing fresh render ' + file })
     writeFileSync(join(dir, file), '')
     assert.throws(() => checkFreshOutputs(dir, plan), { message: 'Missing fresh render ' + file })
-    writeFileSync(join(dir, file), 'complete')
+    fill(file)
   }
   checkFreshOutputs(dir, plan)
+  assert.throws(() => checkFreshOutputs(dir, { ...plan, outputs: [] }), /search index/)
+  const part = { href: 'part3.html' }
+  writeFileSync(join(dir, 'book/search.json'), JSON.stringify([...rows, part]))
+  checkFreshOutputs(dir, plan)
+  for (const bad of [rows.slice(1), rows.slice(0, 1), [...rows, rows[0]], [...rows, part, part],
+    [...rows, { href: 'homework/b-solutions.html' }]]) {
+    writeFileSync(join(dir, 'book/search.json'), JSON.stringify(bad))
+    assert.throws(() => checkFreshOutputs(dir, plan), /search index/)
+  }
 })
 
 test('a whole book keeps planned and linked pages, with no old chapters, unused downloads or answer plots', () => {
@@ -63,12 +76,26 @@ test('a whole book keeps planned and linked pages, with no old chapters, unused 
   const retired = 'static/book/chapters/a.html'
   const key = 'static/book/homework/handouts/old-solutions.zip'
   const unused = [retired, key, 'static/book/decks/old.html', 'static/book/exams/handouts/old.pdf',
+    'static/book/homework/old.solutions_files/libs/bootstrap/style.css',
+    'static/book/homework/old-solutions_files/libs/quarto/runtime.js',
     'static/book/homework/old_files/figure-html/unused.svg']
   const issued = [...current, ...linked, ...unused, 'static/book/tlda-manifest.json']
   assert.deepEqual(omittedBookFiles(plan, issued, linked), unused)
   assert.deepEqual(omittedBookFiles(plan, issued, linked.map(x => x.replace('static/', 'app/'))), unused)
   for (const file of [retired, key]) {
     assert.throws(() => omittedBookFiles(plan, issued, [file]), error => error.message.includes(file))
+  }
+})
+
+test('unresolved chapter sources link only to current chapters and their replacement readings', () => {
+  const pages = ['chapters/chapter-a.html', 'readers/decks/chapter-a-slides.html', 'readers/decks/chapter-b-slides.html']
+  const link = href => '<a href="' + href + '">Read</a>'
+  assert.equal(chapterLinks(link('chapter-a.qmd#section'), 'homework/q.html', pages),
+    link('../chapters/chapter-a.html#section'))
+  assert.equal(chapterLinks(link('chapters/chapter-b.qmd'), 'part.html', pages),
+    link('readers/decks/chapter-b-slides.html'))
+  for (const other of ['other.qmd', 'chapters/chapter-c.qmd', 'https://example.org/chapter-b.qmd']) {
+    assert.equal(chapterLinks(link(other), 'part.html', pages), link(other))
   }
 })
 
