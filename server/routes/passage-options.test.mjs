@@ -1,3 +1,4 @@
+import { leaveOption, presentSlot, registerOption, summarizeSlot } from '../lib/passage-options-store.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
@@ -114,7 +115,7 @@ test('accepted Git source, history, rankings, critique, selection and undo', asy
   await call(route + '/critique', { from: 'fleet:reader', message: 'Keep the timing.' })
   assert.deepEqual(sent[0].metadata, { project: name, file, line: 2, slot_id })
   assert.equal(sent[0].to, 'fleet:ada')
-  assert.match(sent[0].message, /^None of these .*Keep the timing\./)
+  assert.match(sent[0].message, /^(?:None of these|What’s wrong with this edit) .*Keep the timing\./)
   const use = { file, slot_id, option_id, passage: slot.anchor_source, next: body.after }
   await call('/passage', { ...use, next: 'Other.' }, 409)
   reject = true
@@ -399,4 +400,20 @@ test('GET /passage-options?summary=1 tracks pending, applied, reverted, supersed
   assert.equal(slot2Stale.stale, true)
   assert.equal(slot2Stale.pending_count, 0)
   assert.equal(daemonTagReads, 0)
+})
+
+test('an edit that is left is not waiting any more, keeps its words, and can be brought back', () => {
+  const text = 'The north bed gets the morning sun. The south bed is dry.\n'
+  const slots = [], add = (author, after) => registerOption(slots, text, 'a'.repeat(40), { file: 'main.md', before: 'The south bed is dry.', after, edited: false, why: 'x', author: `fleet:${author}`, author_name: author, slot_id: slots[0]?.slot_id })
+  const first = add('gardener', 'The south bed dries out.').option, second = add('beekeeper', 'The south bed is parched.').option
+  const seen = () => presentSlot(slots[0], { text, revision: 'a'.repeat(40) })
+  assert.equal(seen().pending_count, 2)
+  leaveOption(slots[0], first.option_id, true); leaveOption(slots[0], first.option_id, true)
+  assert.deepEqual([seen().pending_count, seen().left_option_ids], [1, [first.option_id]])
+  assert.ok(seen().options.some(option => option.option_id === first.option_id && option.source === 'The south bed dries out.'))
+  leaveOption(slots[0], second.option_id, true)
+  assert.equal(summarizeSlot(slots[0], { text }).pending_count, 0)
+  leaveOption(slots[0], first.option_id, false)
+  assert.deepEqual([seen().pending_count, seen().left_option_ids], [1, [second.option_id]])
+  assert.throws(() => leaveOption(slots[0], 'live', true), { status: 404 })
 })

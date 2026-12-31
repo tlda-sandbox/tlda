@@ -18,7 +18,17 @@ export function splitOptions(slot: PassageSlot) {
 export function editsAndOlder(slot: PassageSlot) {
   const { live, others, superseded } = splitOptions(slot)
   const isEdit = (option: PassageOption) => option.kind === 'proposal' || option.kind === 'applied'
-  return { live, edits: others.filter(isEdit), older: others.filter(option => !isEdit(option)), superseded }
+  const isLeft = (option: PassageOption) => slot.left_option_ids?.includes(option.option_id) ?? false
+  return {
+    live, edits: others.filter(option => isEdit(option) && !isLeft(option)), left: others.filter(option => isEdit(option) && isLeft(option)),
+    older: others.filter(option => !isEdit(option)), superseded,
+  }
+}
+
+/** A place where every edit was left and none is in the paper: nothing to do there, so it is folded with the others like it. */
+export function isLeftSlot(slot: PassageSlot) {
+  const { edits, left } = editsAndOlder(slot)
+  return !slot.stale && !edits.length && left.length > 0 && !slot.live_is_applied
 }
 
 /** The text an applied edit replaced, newest first: what Put back puts back. */
@@ -51,7 +61,7 @@ export function isSimple(slot: PassageSlot) {
 export function isPendingSlot(slot: PassageSlot): boolean {
   if (slot.stale) return false
   if (typeof slot.pending_count === 'number') return slot.pending_count > 0
-  return splitOptions(slot).others.some(option => option.kind === 'proposal')
+  return splitOptions(slot).others.some(option => option.kind === 'proposal' && !slot.left_option_ids?.includes(option.option_id))
 }
 
 /** True when this slot has a settled applied edit in the paper and no newer pending proposals. */
@@ -110,6 +120,7 @@ export function buildSummaryFromSlots(
       superseded_option_ids: Array.isArray(slot.superseded_option_ids)
         ? slot.superseded_option_ids
         : slot.options.filter(o => Boolean(o.superseded_by)).map(o => o.option_id),
+      left_option_ids: slot.left_option_ids ?? [],
       has_previous,
       last_action: slot.last_action ?? (live_is_applied ? 'applied' : null),
     }

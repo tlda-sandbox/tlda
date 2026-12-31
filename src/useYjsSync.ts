@@ -135,12 +135,22 @@ const screenshotBoundsHandle = bus.register<ScreenshotBoundsSignal>({
 })
 export const onScreenshotBounds = screenshotBoundsHandle.on
 
-export type CameraLinkSignal = { x: number; y: number; z: number; viewerId: string; timestamp: number }
+/** The old version somebody has beside the paper, where it sits, and whether Show diff is on. */
+export type LinkedBeside = { hash: string; timestamp: number; calledAs?: string; y: number; diff: boolean }
+/** `beside` is null with nothing open, and absent from somebody who is only following. */
+export type CameraLinkSignal = { x: number; y: number; z: number; beside?: LinkedBeside | null; viewerId: string; timestamp: number }
 const cameraLinkHandle = bus.register<CameraLinkSignal>({
   key: 'signal:camera-link',
   accept: (s) => s.viewerId !== localViewerId,
 })
 export const onCameraLink = cameraLinkHandle.on
+
+// Somebody has just linked. Whoever has an old version open answers with their camera.
+export const onAskedWhatIsBeside = bus.register<{ viewerId: string; timestamp: number }>({
+  key: 'signal:camera-link-asked',
+  accept: s => s.viewerId !== localViewerId,
+}).on
+export function askWhatIsBeside() { writeSignal('signal:camera-link-asked', { viewerId: localViewerId }) }
 
 // An invitation to look at an existing shared mark. Never replay on join.
 export function reviewLocation(lines: unknown[]) {
@@ -304,8 +314,13 @@ export function broadcastPresenter(active: boolean) {
 }
 
 
+let beside: () => LinkedBeside | null | undefined = () => undefined
+/** What goes with the camera to the people linked to it (hooks/useLinkedBeside.ts). */
+export function setLinkedBeside(read: typeof beside) { beside = read }
+
 export function broadcastCamera(x: number, y: number, z: number) {
-  writeSignal('signal:camera-link', { x, y, z, viewerId: localViewerId })
+  const open = beside()
+  writeSignal('signal:camera-link', { x, y, z, ...(open === undefined ? {} : { beside: open }), viewerId: localViewerId })
 }
 
 export function broadcastSlideFragment(shapeId: string, current: number, total: number) {

@@ -375,10 +375,16 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
     else if (said.some(({ at, says, old }) => at > first.at && !old && !says)) problems.push('it stopped saying so before there was a page')
     return problems
   })
-  await step('the Edits column says where the edits are, goes to one, and shows its new words as the paper prints them', async () => {
+  // The paper reopens where the last step left it, so go to its top, above the edit.
+  const editBelow = async () => {
     await open('&edits=1')
+    await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: 0, z }) })
     const below = page.locator('.edits-col__away--below')
-    if (!await until(() => below.count(), 30_000)) return ['nothing said there was an edit below']
+    return await until(() => below.count(), 30_000) ? below : null
+  }
+  await step('the Edits column says where the edits are, goes to one, and shows its new words as the paper prints them', async () => {
+    const below = await editBelow()
+    if (!below) return ['nothing said there was an edit below']
     const problems = await below.innerText() === '↓ 1 edit below' ? [] : [`the marker said “${await below.innerText()}”`]
     await press(below)
     const place = page.locator('.edits-col__slot--open')
@@ -392,6 +398,86 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
     if (screen !== 'iphone' && /In the paper now/.test(await place.innerText())) problems.push('the paper’s own words are offered beside the paper')
     return problems
   })
+  await step('an edit can be left and brought back, used, and put back, in the paper itself', async () => {
+    const below = await editBelow()
+    if (!below) return ['nothing said there was an edit below']
+    await press(below)
+    const place = page.locator('.edits-col__slot--open'), problems = []
+    const button = name => page.locator('.edits-col').getByRole('button', { name, exact: true })
+    const inPaper = async () => {
+      const files = await (await fetch(`${origin}/api/projects/${project}/passage-options?versions=`)).json()
+      return files.slots.flatMap(slot => slot.options).find(option => option.is_live)?.source.includes('dried out first, so I moved the hose')
+    }
+    // Clear of the round buttons at the side of the screen, wherever the zoom left it.
+    const reach = async name => {
+      await button(name).waitFor()
+      const box = await button(name).boundingBox()
+      if (box.x < 60 || box.x + box.width > width - 80 || box.y < 90 || box.y + box.height > height - 120) {
+        await page.evaluate(([dx, dy]) => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + dx / z, y: y + dy / z, z }) }, [width / 2 - box.x, height / 2 - box.y])
+        await sleep(500)
+      }
+      await press(button(name))
+    }
+    await place.waitFor(); await sleep(1500)
+    await reach('Leave it')
+    if (!await until(() => button('1 left as is').count())) return ['an edit that was left isn’t folded away']
+    if (await below.count()) problems.push('an edit that was left is still counted')
+    await reach('1 left as is')
+    await press(page.locator('.edits-col__summary').first())
+    await reach('Bring back')
+    if (!await until(async () => !await button('1 left as is').count())) return [...problems, 'it couldn’t be brought back']
+    if (!await place.count()) await press(page.locator('.edits-col__summary').first())
+    // The place stays where it is while the paper is saved and built.
+    await page.evaluate(() => {
+      window.__tops = new Set()
+      const watch = () => { const row = document.querySelector('.edits-col__slot--open')?.closest('.edits-col__place'); if (row) window.__tops.add(Math.round(parseFloat(row.style.top))); requestAnimationFrame(watch) }
+      watch()
+    })
+    await reach('Use this')
+    if (!await until(async () => await inPaper() && /In the paper now/.test(await page.locator('.edits-col').innerText()), 60_000)) return [...problems, 'Use this didn’t put the edit in the paper']
+    await reach('Put back')
+    if (!await until(async () => !await inPaper(), 60_000)) problems.push('Put back didn’t take it out again')
+    await sleep(3000)
+    const tops = await page.evaluate(() => [...window.__tops])
+    if (Math.max(...tops) - Math.min(...tops) > 40) problems.push(`the edit moved about the column while it was used and put back: ${tops.join(', ')}`)
+    return problems
+  })
+  await step('with cameras linked, the other person sees the old version you open, and nobody else does', async () => {
+    const others = await Promise.all([1, 0].map(async linked => {
+      const other = await (await browser.newContext(contextOptions)).newPage()
+      await other.goto(`${origin}/?project=${project}&name=reader&cameraLink=${linked}`)
+      await other.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+      return other
+    }))
+    try {
+      await open(`&cameraLink=1&history=${hash}`)
+      const problems = await beside()
+      if (problems.length) return problems
+      const shown = other => other.evaluate(whereIs).then(({ version }) => version)
+      if (!await until(async () => await shown(others[0]) === hash, 20_000)) problems.push('the person linked to you doesn’t see it')
+      if (await shown(others[1])) problems.push('somebody who isn’t linked sees it')
+      const marked = other => other.evaluate(comparisonMarks).then(marks => marks.length)
+      await press(page.locator('.shadow-scrubber-action', { hasText: 'Show diff' }))
+      if (!await until(async () => await marked(page) && await marked(others[0]), 30_000)) problems.push('Show diff didn’t mark the changes for both of you')
+      if (await marked(others[1])) problems.push('somebody who isn’t linked sees the marks')
+      const late = await (await browser.newContext(contextOptions)).newPage()
+      others.push(late)
+      await late.goto(`${origin}/?project=${project}&name=reader&cameraLink=1`)
+      await late.waitForFunction(() => window.__tldraw_editor__, null, { timeout: 60_000 })
+      if (!await until(async () => await shown(late) === hash && await marked(late), 60_000)) problems.push('somebody who links later doesn’t see it until you move')
+      await late.evaluate(() => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x, y: y - 40, z }) })
+      await sleep(1500)
+      if (await shown(others[0]) !== hash) problems.push('it closed for one person when another moved')
+      await press(page.locator('.shadow-scrubber-bar .shadow-scrubber-close'))
+      await sleep(2500)
+      if (await marked(page) || await marked(others[0])) problems.push('marks stayed behind when it was closed')
+      if (!await until(async () => !await shown(others[0]), 10_000)) problems.push('it stayed open for them after you closed it')
+      return problems
+    } finally {
+      for (const other of others) await other.context().close()
+      await page.evaluate(() => localStorage.removeItem('tlda-camera-linked'))
+    }
+  })
   await step('someone else opening the paper takes nothing away', async () => {
     await open(`&history=${hash}`)
     const problems = await beside()
@@ -402,9 +488,10 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
       await theirs.goto(`${origin}/?project=${project}&name=reader`)
       await theirs.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
       await sleep(5000)
+      if ((await theirs.evaluate(whereIs)).version) problems.push('the old version opened for them too')
     } finally { await other.close() }
     const now = await look()
-    return [...!now.old ? ['the old pages went away'] : [], ...!now.bar ? ['the handle went away'] : []]
+    return [...problems, ...!now.old ? ['the old pages went away'] : [], ...!now.bar ? ['the handle went away'] : []]
   })
 
   /** The paper with a figure beside its first draft, both in view. */

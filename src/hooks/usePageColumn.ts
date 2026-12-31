@@ -6,7 +6,7 @@
  * imperative (outside React render cycles) to avoid TLDraw hooks crashes.
  */
 
-import { ColumnHandle, RAIL_GAP } from './columnHandle'
+import { ColumnHandle, inThisTab, RAIL_GAP } from './columnHandle'
 import { useRef, useCallback, useLayoutEffect } from 'react'
 import { createShapeId } from 'tldraw'
 import type { Editor, TLShapeId } from 'tldraw'
@@ -250,6 +250,9 @@ class PageColumn {
     if (active) this.sync()
   }
 
+  /** An open column is this tab's: another tab, or somebody else reading the paper, didn't ask for it. */
+  private write(change: (editor: Editor) => void) { inThisTab(this.editor, () => change(this.editor)) }
+
   private pageMeta(pageNum: number, bounds: { x: number; y: number; w: number; h: number }) {
     const request = createPageColumnSurfaceRequest({
       columnKey: this.columnId,
@@ -314,8 +317,7 @@ class PageColumn {
       this.loaded.delete(p)
       const shape = this.editor.getShape(shapeId)
       if (shape) {
-        if (shape.isLocked) this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: false })
-        this.editor.deleteShapes([shapeId])
+        this.write(editor => editor.deleteShapes([shapeId]))
       }
     }
   }
@@ -356,7 +358,7 @@ class PageColumn {
       const x = this.columnX + (current.x - first.x)
       const y = current.y + this.yOffset
       const bounds = { x, y, w: current.props.w, h: current.props.h }
-      this.editor.createShape({
+      this.write(editor => editor.createShape({
         id: shapeId, type: 'html-page' as any,
         x, y,
         isLocked: true, opacity: this.options.opacity ?? 0.9,
@@ -364,7 +366,7 @@ class PageColumn {
         // so the editor, annotations and the highlighter never anchor to it.
         props: { w: current.props.w, h: current.props.h, url, source: '' },
         meta: this.pageMeta(pageNum, bounds),
-      })
+      }))
     }
     this.loaded.add(pageNum)
   }
@@ -428,7 +430,7 @@ class PageColumn {
       const pageY = this.yOffset + (pageNum - 1) * (PAGE_HEIGHT + PAGE_GAP)
       if (!this.editor.getShape(shapeId)) {
         const pageBounds = { x: this.columnX, y: pageY, w: TARGET_WIDTH, h: dims.height * scale }
-        this.editor.createShape({
+        this.write(editor => editor.createShape({
           id: shapeId, type: 'svg-page' as any,
           x: this.columnX, y: pageY,
           isLocked: true, opacity: this.options.opacity ?? 0.9,
@@ -444,7 +446,7 @@ class PageColumn {
               : {}),
           },
           meta: this.pageMeta(pageNum, pageBounds),
-        })
+        }))
       }
       this.loaded.add(pageNum)
       this.tellFirstPages({ coming: false, error: null })
@@ -539,8 +541,7 @@ class PageColumn {
     for (const s of orphans) {
       deleteSvgText(s.id as string)
       svgViewBoxStore.delete(s.id as string)
-      if (s.isLocked) this.editor.updateShape({ id: s.id, type: s.type, isLocked: false })
-      this.editor.deleteShapes([s.id])
+      this.write(editor => editor.deleteShapes([s.id]))
     }
     this.loaded = new Set()
     this.fetching.clear()
@@ -554,10 +555,8 @@ class PageColumn {
       const shapeId = makeShapeId(this.columnId, p)
       const shape = this.editor.getShape(shapeId)
       if (shape) {
-        if (shape.isLocked) this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: false })
         const nextX = shape.x + delta
-        this.editor.updateShape({ id: shapeId, type: shape.type, x: nextX, meta: this.updatePageMeta(p, shape, { x: nextX }) })
-        this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: true })
+        this.write(editor => editor.updateShape({ id: shapeId, type: shape.type, x: nextX, meta: this.updatePageMeta(p, shape, { x: nextX }) }))
       }
     }
     this.handle?.moveTo(this.columnX - RAIL_GAP)
@@ -571,10 +570,8 @@ class PageColumn {
       const shapeId = makeShapeId(this.columnId, p)
       const shape = this.editor.getShape(shapeId)
       if (shape) {
-        if (shape.isLocked) this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: false })
         const nextY = shape.y + delta
-        this.editor.updateShape({ id: shapeId, type: shape.type, y: nextY, meta: this.updatePageMeta(p, shape, { y: nextY }) })
-        this.editor.updateShape({ id: shapeId, type: shape.type, isLocked: true })
+        this.write(editor => editor.updateShape({ id: shapeId, type: shape.type, y: nextY, meta: this.updatePageMeta(p, shape, { y: nextY }) }))
       }
     }
   }
