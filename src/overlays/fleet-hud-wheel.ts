@@ -1,5 +1,6 @@
 import { tlenv, Vec, type Editor } from 'tldraw'
 import { canvasWheelDelta } from '../canvasWheel'
+import { boxTakesWheel } from '../fleet/cardWheel'
 import type { MessageListWheelIntent } from '../MessageList'
 import { markdownFenceWheelX, overflowingCodeFence } from '../../shared/markdown-fence-wheel.mjs'
 
@@ -32,6 +33,7 @@ export function dispatchMainCanvasWheel(mainEditor: Editor, e: Pick<WheelEvent,
 const roundedOff = new WeakMap<HTMLElement, number>()
 
 export function scrollFleetChatWheel(log: HTMLElement, e: WheelEvent, owner?: 'chat') {
+  if (boxTakesWheel(e)) return
   const previousTop = log.scrollTop
   const wanted = e.deltaY + (roundedOff.get(log) ?? 0)
   log.scrollTop = previousTop + wanted
