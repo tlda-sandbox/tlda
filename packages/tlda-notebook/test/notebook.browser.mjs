@@ -94,6 +94,18 @@ try {
     await page.keyboard.press('Escape'); await page.keyboard.press('Control+z')
     assert.equal(await text(), source)
   })
+  await step('an equation wider than the page fades where there is more, and slides', async () => {
+    const equation = page.locator('.math.display .katex-display')
+    const more = () => equation.evaluate(node => [node.classList.contains('nb-wide'), node.style.getPropertyValue('--nb-more-left'), node.style.getPropertyValue('--nb-more-right')])
+    assert.equal((await more())[0], false)
+    await page.setViewportSize({ width: 230, height: 700 }); await page.waitForTimeout(200)
+    assert.deepEqual((await more()).slice(0, 2), [true, '0px'])
+    assert.ok(parseInt((await more())[2]) > 0)
+    await equation.evaluate(node => { node.scrollLeft = 1000 }); await page.waitForTimeout(100)
+    assert.equal((await more())[2], '0px')
+    await page.setViewportSize({ width: 1200, height: 900 }); await page.waitForTimeout(200)
+    assert.equal((await more())[0], false)
+  })
   await step('a locked piece does not open', async () => { await locked.click(); assert.equal(await open(), null) })
   await step('a code note lights its line', async () => {
     await page.locator('.nb-notes .nb-note').nth(1).click()

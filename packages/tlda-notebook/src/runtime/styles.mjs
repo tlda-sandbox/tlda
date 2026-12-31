@@ -78,6 +78,7 @@ table.nb-piece::before { content: none; }
 .nb-image-preview { display: block; max-width: min(16rem, 75vw); max-height: 11rem; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / 18%); }
 .nb-inline-r, .nb-reference { opacity: .7; }
 .nb-page .katex-display { max-width: 100%; overflow: auto hidden; }
+.nb-page .nb-wide { mask-image: linear-gradient(to right, transparent, #000 var(--nb-more-left), #000 calc(100% - var(--nb-more-right)), transparent); }
 .nb-run { margin-bottom: 1rem; }
 .nb-run > p, .nb-run > .nb-editing { margin-top: 0 !important; margin-bottom: 0 !important; }
 .nb-group > :last-child, .nb-group > p:last-child { margin-bottom: 0; }

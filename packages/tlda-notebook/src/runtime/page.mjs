@@ -103,6 +103,34 @@ function splitParagraph(paragraph, parts) {
   return { root, nodes }
 }
 
+/**
+ * Fade the edge of anything wider than the page where there is more to slide
+ * to. Phones draw no scrollbar, so a cut-off equation looks like a whole one.
+ */
+export function markWide(body, selector) {
+  const mark = node => {
+    const hidden = node.scrollWidth - node.clientWidth
+    const wide = hidden > 1
+    if (!wide && !node.classList.contains('nb-wide')) return
+    node.classList.toggle('nb-wide', wide)
+    node.style.setProperty('--nb-more-left', `${Math.min(28, Math.max(0, node.scrollLeft))}px`)
+    node.style.setProperty('--nb-more-right', `${Math.min(28, Math.max(0, hidden - node.scrollLeft))}px`)
+  }
+  let waiting = 0
+  const all = () => {
+    waiting ||= requestAnimationFrame(() => {
+      waiting = 0
+      body.querySelectorAll(selector).forEach(mark)
+    })
+  }
+  body.addEventListener('scroll', event => { if (event.target.matches?.(selector)) mark(event.target) }, { capture: true, passive: true })
+  new MutationObserver(changes => {
+    if (changes.some(({ target }) => !(target.nodeType === 1 ? target : target.parentElement)?.closest('.cm-editor'))) all()
+  }).observe(body, { childList: true, subtree: true })
+  new ResizeObserver(all).observe(body)
+  void document.fonts?.ready.then(all)
+}
+
 export function findPageBody(doc = document) {
   return doc.querySelector('main.content, #quarto-document-content') || doc.querySelector('main') || doc.body
 }

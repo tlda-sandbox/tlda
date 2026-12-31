@@ -12,7 +12,7 @@ import { createCell, engineName, scrollWindow } from './cell.mjs'
 import { element, icon, iconButton } from './icons.mjs'
 import { createLibrary } from './library.mjs'
 import { createRenderer, loadKatex, readInlineValues } from './render.mjs'
-import { attachPage, findPageBody } from './page.mjs'
+import { attachPage, findPageBody, markWide } from './page.mjs'
 import { classroomNotebookR } from './notebook-r.mjs'
 import { openClassroomRunCache } from './server-draft.mjs'
 import { waveformFile } from './waveform.mjs'
@@ -72,6 +72,7 @@ export async function mountNotebook({
   addStyles(document)
   addStyles(host.ownerDocument)
   body.classList.add('nb-page')
+  markWide(body, '.katex-display, .nb-tex-preview, .nb-table')
   const coarse = window.matchMedia?.('(pointer: coarse)').matches || false
   const notices = createNotices(host)
 
