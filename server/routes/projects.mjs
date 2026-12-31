@@ -1503,22 +1503,31 @@ async function exportedPdf(req, res) {
     res.status(404).json({ error: `${name} has no document "${wanted}". Its documents are: ${targets.map(t => t.texBase).join(', ')}.` })
     return null
   }
-  const { ensure, currentCtx } = await import('../lib/ensure.mjs')
-  const path = await ensure(currentCtx(name, target.texBase), `${target.texBase}.pdf`)
-  return { name, target, targets, path }
+  const revision = req.query.revision
+  if (revision !== undefined && typeof revision !== 'string') {
+    res.status(400).json({ error: 'The printed PDF needs a single revision' })
+    return null
+  }
+  const { ensureVersionPdf } = await import('../lib/ensure.mjs')
+  const pdf = await ensureVersionPdf(name, target.texBase, revision, { response: res })
+  return { name, target, targets, ...pdf }
 }
 
 router.get('/:name/printed', requireRead, async (req, res) => {
   try {
     const pdf = await exportedPdf(req, res)
     if (!pdf) return
-    const { name, target, targets, path } = pdf
-    const { printed, exportedAt } = JSON.parse(await readFile(`${path}.recipe.json`, 'utf8'))
+    const { name, target, targets, path, href, revision, sourceRevision, timestamp, savedAt } = pdf
+    const { printed, exportedAt } = savedAt
+      ? { printed: null, exportedAt: null }
+      : JSON.parse(await readFile(`${path}.recipe.json`, 'utf8'))
     const status = projectRevisionStatus((await sourceLifecycleStore(name)).listRevisionLifecycles(name))
     res.set('Cache-Control', 'no-store').json({
       project: name, target: target.texBase, targets: targets.map(t => t.texBase),
-      pdf: `/docs/${encodeURIComponent(name)}/${encodeURIComponent(target.texBase)}.pdf`,
-      exportedAt, buildStatus: status.status, sourceRevision: status.sourceRevision, readerPages: target.pages ?? null, printed,
+      pdf: href, revision, sourceRevision, versionTimestamp: timestamp,
+      exportedAt, ...(savedAt && { savedAt }), buildStatus: status.status,
+      readerPages: sourceRevision && status.sourceRevision === sourceRevision && status.status === 'success' ? target.pages ?? null : null,
+      printed,
     })
   } catch (error) {
     res.status(error.status || 502).json({ error: error?.message || String(error) })

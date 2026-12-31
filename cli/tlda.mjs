@@ -299,7 +299,7 @@ tlda project remote preflight <overleaf-remote> [--project <name>]
   open:    'tlda project open [name]\n\n  Open the viewer in the default browser (RW token = presenter permission).',
   share:   'tlda project share [name|.]\n\n  Print a reachable viewer URL with the read-only token.\n    (no arg)  share the index page (root /)\n    .         share the project inferred from the current directory\n    <name>    share that specific project\n  Uses the configured remote server when active, otherwise Funnel/Tailscale/LAN.\n  Does not print localhost as a share URL for users on another machine.\n  Recipients can annotate but cannot present.',
   status:  'tlda project status [name]\n\n  Show build status for a project.',
-  printed: 'tlda project printed [name] [--file supplement.tex]\n\n  Report how long a paper is in print: its pages, how much of a page each section\n  takes, and the address of its PDF. Compiles the PDF if the paper changed.',
+  printed: 'tlda project printed [name] [--file supplement.tex] [--revision <build>]\n\n  Report the printed pages, section lengths, and PDF address of a built revision. Defaults to the newest built revision.',
   errors:  'tlda project errors [name] [--wait] [--revision <sha>] [--timeout <seconds>]\n\n  Report the last build of the project (LaTeX, Quarto or Markdown): its revision,\n  status, errors and warnings.\n  With --wait (-w), blocks until the current build finishes.\n  With --revision <sha>, waits for a finished build of that source revision (or of a\n  later one that contains it, when the bound checkout can tell), so an edit you just\n  saved is not answered with the previous build. --timeout bounds the wait (default 900 s).',
   'clear-cache': 'tlda project clear-cache <name> [--dry-run]\n\n  Delete the compiler caches carried into the project\'s builds (knitr chunk\n  caches, _freeze, .quarto state, LaTeX build-cache and biber PAR cache).\n  The build executor\'s copy is discarded at the project\'s next build, so\n  that build starts cold. Output and source are never touched.\n  With --dry-run, lists what would be deleted without deleting.',
   build:   'tlda build [name]\n\n  Submit the bound checkout and trigger its build.\n\ntlda build cancel <project>\n\n  Cancel the project\'s pending and running builds. Reports each submission,\n  revision and queue state. Running builds settle when the worker exits.\n\ntlda build <name> --accepted-revision <full SHA>\n\n  Retry the exact server-held accepted revision only when its recorded build failed or was killed.\n  Waits for this replacement attempt and returns its terminal outcome without submitting local edits.',
@@ -4557,9 +4557,12 @@ async function cmdPrinted() {
   const name = getPositional(0) || await inferProjectName()
   if (!name) exitNotLinkedHere('tlda project printed <name>')
   const file = getFlag('file')
+  const revision = getFlag('revision')
   const { printedOutlineMarkdown } = await import('../shared/printed-outline.mjs')
-  // The first ask after a save compiles the PDF.
-  const report = await api('GET', `/api/projects/${encodeURIComponent(name)}/printed${file ? `?target=${encodeURIComponent(file)}` : ''}`, null, { timeoutMs: 600_000 })
+  const query = new URLSearchParams()
+  if (file) query.set('target', file)
+  if (revision) query.set('revision', revision)
+  const report = await api('GET', `/api/projects/${encodeURIComponent(name)}/printed${query.size ? `?${query}` : ''}`, null, { timeoutMs: 600_000 })
   console.log(printedOutlineMarkdown({ ...report, pdf: getServerUrl() + report.pdf }))
 }
 
