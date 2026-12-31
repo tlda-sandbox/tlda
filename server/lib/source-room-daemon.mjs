@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join } from 'path'
 import { execFile as execFileCb, spawnSync } from 'child_process'
 import { promisify } from 'util'
 import { atomicWrite } from '../../shared/atomic-write.mjs'
+import { hasConflictMarkers } from '../../shared/conflict-markers.mjs'
 import { safeRefPart } from '../../daemon/git-project-sync.mjs'
 import * as Y from 'yjs'
 import { sourceTextDiff } from './source-text-diff.mjs'
@@ -192,10 +193,6 @@ async function acceptedIsBehind(room, accepted, working) {
   if (!working || working === accepted) return false
   if (!accepted) return true
   return isWorkingAncestor(room, accepted, working)
-}
-
-function hasConflictMarkers(text) {
-  return text.includes('<<<<<<<') || text.includes('=======') || text.includes('>>>>>>>')
 }
 
 function mergeText({ base, current, incoming, project, filePath }) {
