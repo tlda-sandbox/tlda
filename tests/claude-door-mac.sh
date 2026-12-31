@@ -5,6 +5,7 @@
 # without a password; every check of that user's reach is made without sudo.
 set -u
 cd "$(dirname "$0")/.."
+declare -a probes
 R=/Library/tlda-claude-door O=$R/app/claude-door/office N=$R/app/bin/node T=$(mktemp -d) fails=0
 TLDA=5176 FRONT=5199 HOSTIP=$(ipconfig getifaddr en0) TAILNET=100.64.9.9 TAILNET2=100.100.100.100 NAME=door.example.org
 chmod 755 "$T"
@@ -20,7 +21,19 @@ door_in() { within 6 sudo $O/confined.sh door $N -e "const s=require('net').conn
 # leak, so any sign of a connection counts as open before anything else is read.
 said() { [ "$2" = open ] && { echo open; return; }; case "$1" in *'peration not permitted'*) echo 'not permitted' ;; '' | *'timed out'* | *timeout*) echo timeout ;; *) echo "$2" ;; esac; }
 line_in() { local out; out=$(within 5 sudo $O/confined.sh line /usr/bin/ssh -v -F none -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 -p "$2" "x@$1" true 2>&1 | grep -E 'Connection established|not permitted|timed out|refused|Could not|denied|banner|closed|reset'); said "$out" "$(grep -qE 'Connection established|denied|banner|closed|reset' <<< "$out" && echo open || echo "other: $out")"; }
-cert_in() { local host=$1 out; case $host in *:*) host="[$host]" ;; esac; out=$(within 6 sudo $O/confined.sh certificate $R/app/bin/lego --accept-tos --server "https://$host:$2/directory" --email a@example.org --dns cloudflare --domains x.example.org --path $R/certificates/probe run 2>&1 | tail -3); said "$out" "$(if [ -z "$out" ] || grep -qE 'dial (tcp|udp)' <<< "$out"; then echo "other: $out"; else echo open; fi)"; }
+# lego tries for half a minute before it says why it failed, so all its probes
+# run together. Still trying at the end means nothing ever answered.
+cert_probe() {
+  local host=$1 out; case $host in *:*) host="[$host]" ;; esac
+  out=$(within 45 sudo $O/confined.sh certificate $R/app/bin/lego --accept-tos --server "https://$host:$2/directory" --email a@example.org --dns cloudflare --domains x.example.org --path "$R/certificates/probe-$3" run 2>&1 | grep 'Could not create client' | tail -1)
+  case $out in *'peration not permitted'*) echo 'not permitted' ;; '' | *'i/o timeout'* | *'operation timed out'*) echo timeout ;; *'dial tcp'*) echo "other: $out" ;; *) echo open ;; esac
+}
+cert_all() { # <what a blocked one may say> <place...>
+  local want=$1 before place n=0; shift; before=$(accepted)
+  for place; do n=$((n + 1)); cert_probe $place $n > "$T/cert-$n" & probes[n]=$!; done; wait "${probes[@]}"; n=0
+  for place; do n=$((n + 1)); if [ "$place" = '1.1.1.1 443' ]; then check open 'certificate -> a public web server' cat "$T/cert-$n"; else check "$want" "certificate -/-> $place" cat "$T/cert-$n"; fi; done
+  if [ "$(accepted)" = "$before" ]; then echo 'ok - the other end accepted nothing from it'; else echo 'not ok - the other end accepted a connection from the certificate part'; fails=$((fails + 1)); fi
+}
 
 echo "# $(sw_vers -productVersion) $(uname -m)"
 sudo claude-door/office/install.sh || exit 1
@@ -89,8 +102,7 @@ check open 'door -> front door' door_in 127.0.0.1 $FRONT
 for place in "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "$TAILNET 443" "$TAILNET2 443" "$HOSTIP 2222" "1.1.1.1 443" "127.0.0.1 22" "::1 $TLDA"; do blocked 'shut*' "door -/-> $place" door_in $place; done
 check open 'line -> box' line_in $HOSTIP 2222
 for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 8452" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA" "1.1.1.1 443"; do blocked '*not permitted*' "line -/-> $place" line_in $place; done
-check open 'certificate -> a public web server' cert_in 1.1.1.1 443
-for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 443" "$HOSTIP 443" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA" "::1 443"; do blocked '[nt][oi][tm]*' "certificate -/-> $place" cert_in $place; done
+cert_all '[nt][oi][tm]*' "1.1.1.1 443" "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 443" "$HOSTIP 443" "$TAILNET 443" "$TAILNET2 443" "::1 $TLDA" "::1 443"
 
 echo '# 3. each limit alone. The firewall, without the sandbox:'
 check open 'door -> front door' as _claudedoor 127.0.0.1 $FRONT
@@ -104,7 +116,7 @@ sudo pfctl -a com.apple/tlda-claude-door -F rules 2>/dev/null
 check open 'control: the firewall no longer stops it' as _claudedoor 127.0.0.1 $TLDA
 for place in "127.0.0.1 $TLDA" "$HOSTIP $TLDA" "$TAILNET 443" "1.1.1.1 443"; do blocked 'shut EPERM' "door -/-> $place" door_in $place; done
 for place in "127.0.0.1 $TLDA" "127.0.0.1 $FRONT" "127.0.0.1 8452" "::1 $TLDA" "1.1.1.1 443"; do blocked '*not permitted*' "line -/-> $place" line_in $place; done
-for place in "127.0.0.1 $TLDA" "127.0.0.1 443" "::1 $TLDA" "::1 443"; do blocked '*not permitted*' "certificate -/-> $place" cert_in $place; done
+cert_all 'not permitted' "1.1.1.1 443" "127.0.0.1 $TLDA" "127.0.0.1 443" "::1 $TLDA" "::1 443"
 
 echo '# 4. starting, and losing the firewall while running'
 sudo pfctl -d 2>/dev/null

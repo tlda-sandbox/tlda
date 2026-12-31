@@ -9,8 +9,7 @@ BOX_PORT=${BOX_PORT:-2222}
 user_of() { case "$1" in door) echo _claudedoor ;; line) echo _claudeline ;; certificate) echo _claudecert ;; *) return 1 ;; esac; }
 
 # What each user may open a connection to. The sandbox profiles say the same
-# thing separately; either one alone is enough. One address to a rule: pf names
-# a list at random each time it loads one, and part.sh compares what is in force.
+# thing separately; either one alone is enough. 
 rules() {
   for range in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/3; do
     echo "block drop out quick inet proto { tcp, udp } from any to $range user _claudecert"
