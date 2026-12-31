@@ -66,7 +66,8 @@ export async function prepare({ copy, appDir, dir }) {
   // A file an agent shares arrives as an upload, with a link to it in the chat.
   const upload = await fetch(`${copy.origin}/api/upload`, { method: 'POST', headers: { 'x-filename': 'shared.md' }, body: `# Shared notes\n\n${SHARED.first}\n\n${Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1} of the shared file.`).join('\n\n')}\n` })
   if (!upload.ok) throw new Error(`Uploading a Markdown file answered HTTP ${upload.status}`)
-  await people.helperSays(`Here is [shared.md](${(await upload.json()).url}), and [the lemma](/?project=${project}&item=lem:beds) it is about.`)
+  await people.helperSays(`The [south bed](/docs/${project}/app/notes.html#line-9) is as dry as the [north bed](/docs/${project}/app/notes.html#line-5) now.`)
+  await people.helperSays(`Here is [shared.md](${(await upload.json()).url}), and [the lemma](/?project=${project}&item=lem:beds) it is about, in [the papers](/?project=${project}).`)
   return { project, people, close: () => people.close() }
 }
 
@@ -312,8 +313,8 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
 
   const inChat = words => page.locator('.fleet-chat-log a:visible, .fleet-chat-log .chat-link:visible', { hasText: words }).first()
   // The chat stands left of the page, partly or wholly out of sight.
-  const bringChatIn = async () => {
-    const chat = inChat('shared.md')
+  const bringChatIn = async (link = 'shared.md') => {
+    const chat = typeof link === 'string' ? inChat(link) : link
     await chat.waitFor({ state: 'attached' })
     for (let i = 0; i < 8; i++) {
       const box = await chat.boundingBox()
@@ -330,18 +331,18 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
     if (!window_) return null
     const box = window_.getBoundingClientRect()
     const readable = []
-    const look = (root, left, top) => {
+    const look = (root, left, top, scale = 1) => {
       const words = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT)
       for (let node = words.nextNode(); node; node = words.nextNode()) {
         if (!node.data.trim() || /^(STYLE|SCRIPT)$/.test(node.parentElement.tagName)) continue
         const at = node.parentElement.getBoundingClientRect()
-        if (at.width && at.top + top >= box.top - 2 && at.bottom + top <= box.bottom + 2 && at.left + left >= box.left - 2 && at.left + left < box.right) readable.push(node.data)
+        if (at.width && at.top * scale + top >= box.top - 2 && at.bottom * scale + top <= box.bottom + 2 && at.left * scale + left >= box.left - 2 && at.left * scale + left < box.right) readable.push(node.data)
       }
     }
     look(window_, 0, 0)
     for (const frame of window_.querySelectorAll('iframe')) {
       const at = frame.getBoundingClientRect()
-      try { if (frame.contentDocument?.body) look(frame.contentDocument.body, at.left, at.top) } catch { /* another site's page */ }
+      try { if (frame.contentDocument?.body) look(frame.contentDocument.body, at.left, at.top, at.width / frame.offsetWidth) } catch { /* another site's page */ }
     }
     return { pinned: window_.classList.contains('annotation-viewer--pinned'), box: [box.left, box.top, box.width, box.height].map(Math.round).join(), words: readable.join(' ').replace(/\s+/g, ' ') }
   })
@@ -382,11 +383,52 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
     return problems
   })
 
+  await step('a link to a place in some notes opens the viewer there, never another panel', async () => {
+    await closePreview()
+    await bringChatIn()
+    const panels = () => page.evaluate(() => window.__tldraw_editor__.getCurrentPageShapes().filter(shape => shape.type === 'fleet-docview')
+      .map(({ id, props }) => ({ id, title: props.title })))
+    const problems = [], open = await panels()
+    if (open.length) {
+      // With a panel open, the notes show in it.
+      await bringChatIn('south bed'); await press(inChat('south bed'))
+      if (!await until(async () => (await panels()).some(panel => panel.title === 'south bed'), 8000)) problems.push('the panel already open did not show the notes')
+      await sleep(1500)
+      if ((await panels()).length !== open.length) problems.push('a press made another panel')
+      if (await preview()) problems.push('the viewer opened as well')
+      await page.evaluate(ids => { window.__tldraw_editor__.deleteShapes(ids) }, (await panels()).map(panel => panel.id)); await sleep(500)
+    }
+    // The first again at the end: a page seen before has to go to its place too.
+    for (const [link, words] of [['south bed', 'The south bed is in shade.'], ['north bed', 'North bed'], ['south bed', 'The south bed is in shade.']]) {
+      await bringChatIn(link); await press(inChat(link))
+      if (!await until(async () => (await preview())?.words.includes(words), 12_000)) problems.push(`pressing “${link}” showed ${await preview() ? `“${(await preview()).words.slice(0, 80)}”` : 'nothing'}`)
+      else if (!(await preview()).pinned) problems.push(`the viewer for “${link}” was not pinned`)
+      if (await preview() && !await closePreview()) problems.push('its × did not close it')
+    }
+    if ((await panels()).length) problems.push('a press made a document panel')
+    return problems
+  })
+
+  await step('the eye beside a link to a project shows words you can read', async () => {
+    await closePreview()
+    await bringChatIn('the papers')
+    await press(inChat('the papers').locator('xpath=preceding-sibling::*[1][contains(@class,"tlda-preview-eye")]'))
+    await page.locator('.chip-hover-popover:visible').first().waitFor()
+    const colors = await page.evaluate(() => {
+      const box = document.querySelector('.chip-hover-popover'), words = box.querySelector('strong')
+      const light = color => color.match(/[\d.]+/g).slice(0, 3).reduce((sum, value) => sum + Number(value), 0) / 3
+      return { box: light(getComputedStyle(box).backgroundColor), words: light(getComputedStyle(words).color), text: words.textContent }
+    })
+    await page.keyboard.press('Escape'); await pressElsewhere()
+    return Math.abs(colors.box - colors.words) > 90 ? [] : [`“${colors.text}” was drawn at ${Math.round(colors.words)} on ${Math.round(colors.box)}, of 255`]
+  })
+
   await step('the eye shows what a link points at, and goes away when you leave it', async () => {
     await closePreview()
     await bringChatIn()
     const eye = inChat('the lemma').locator('xpath=preceding-sibling::*[1][contains(@class,"tlda-preview-eye")]')
     if (!await eye.count()) return ['the link to the lemma has no eye']
+    await bringChatIn(eye)
     const problems = []
     const look = async () => {
       await press(eye)
