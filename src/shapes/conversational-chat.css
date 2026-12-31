@@ -578,7 +578,8 @@ body.conv-chat-active #voice-hud {
   border: 1px solid var(--conv-border);
   border-radius: 26px;
   padding: 6px 7px 6px 7px;
-  box-shadow: var(--conv-composer-shadow);
+  box-shadow: var(--conv-composer-shadow), 0 0 0 2px var(--voice-ring, transparent);
+  transition: box-shadow 0.3s;
   box-sizing: border-box;
   position: relative;
 }
@@ -627,6 +628,7 @@ body.conv-chat-active #voice-hud {
 
 .fleet-chat-shape--conversational .conv-composer-capsule textarea {
   border: 0 !important;
+  box-shadow: none !important; /* the voice ring is on the capsule */
   padding: 7px 2px 5px !important;
   font-size: 16px !important;
   line-height: 1.4 !important;
