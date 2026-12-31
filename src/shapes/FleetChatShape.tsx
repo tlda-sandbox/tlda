@@ -94,12 +94,14 @@ import {
 import { CallHearsYou } from '../livekit/CallHearsYou'
 import { getAgents, getHumanId, getHumanName, getDeviceId, getLastViewingContext, isDeviceReady, updateEventById, sendViewingContext, setViewingEnrichFn, setFleetEventsLiveTailPinned, clearFleetEventsLiveTailPinned, oldestBufferedEventCursor, requestEarlierBufferedChatHistory, chatTailWindowHandler, emptyChatOnlyState, recordBrowserActivityRendered, fleetDurable, fleetEphemeral, sendKey, getLastEventId, convertChatEvent, noteRenameFilterRewrite } from '../fleet/fleet-data.mjs'
 import { openOutlineLink } from '../outlineLink'
+import { outlineLinkTarget } from '../../shared/outline-link.mjs'
 import { previewPaperPlace } from '../paperPlacePreview'
 // Deliberately NOT calling forgetPanel() on unmount: a panel's tail state
 // surviving a remount is informative — the viewport-driven unmount at the bottom
 // of this file tears down every subscription, and a remount whose tail goes
 // BACKWARDS is exactly what that would look like.
 import { noteFollowTransition, notePanelPaint, notePanelTail } from '../fleet/chat-freeze-probe.mjs'
+import { hasHistoryClock, historyNow } from '../historyClock'
 import { chatHistoryBoundary, chatHistoryContinuationVersion, chatHistoryStatus, subscribeChat, subscribeChatHistoryContinuation } from '../fleet/chat-subscription.mjs'
 // @ts-ignore — vanilla JS module
 import { installChatImageRetry } from '../fleet/chat-image-retry.mjs'
@@ -1634,7 +1636,7 @@ export class FleetChatShapeUtil extends BaseBoxShapeUtil<any> {
 }
 
 function formatElapsedTime(startMs: number): string {
-  const secs = Math.floor((Date.now() - startMs) / 1000)
+  const secs = Math.max(0, Math.floor((historyNow() - startMs) / 1000))
   return secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`
 }
 
@@ -2575,10 +2577,11 @@ function ActivityFoldControls({ host, deadline, onCollapse, onExpire, onKeepOpen
       onExpire()
     }
     const tick = () => {
-      const left = deadline - Date.now()
+      const left = deadline - historyNow()
       if (left > 0) {
         setSeconds(Math.ceil(left / 1000))
-        timer = setTimeout(tick, left % 1000 || 1000)
+        // A history copy's clock runs at its own speeds, stops and is dragged.
+        timer = setTimeout(tick, hasHistoryClock ? 200 : left % 1000 || 1000)
         return
       }
       // Folding under a reader who has scrolled up either moves the text they
@@ -2766,7 +2769,7 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
         autoOpenKey = JSON.stringify(['auto-open', fold.dataset.agent, liveAt])
         const waiting = expandedRows.has(autoOpenKey)
           && readerIsAwayFromTail(fold.closest<HTMLElement>('.fleet-chat-log-anchored'))
-        if (proposed > Date.now() || waiting) {
+        if (proposed > historyNow() || waiting) {
           deadline = proposed
           expandedRows.add(autoOpenKey)
         } else if (expandedRows.delete(autoOpenKey)) {
@@ -4871,7 +4874,7 @@ function FleetChatInner({
       openPage: link => { openChatPlaceLink(editor, link.element, beside, showError) },
       // A link to a page of the project being read moves this reader there.
       goToProjectPlace: link => openProjectPageLink(editor, link, doc, showError),
-      openVersion: reference => openVersionReference(reference, doc?.projectName, showError),
+      openVersion: reference => openVersionReference(reference, doc?.projectName),
       // An outline link opens its outline here, over the chat it was sent in.
       openOutline: openOutlineLink,
       showAnnotation: chip => showAnnotationChip(chip, true),
@@ -7730,8 +7733,19 @@ function FleetChatInner({
     // means a drag-to-scroll that lifts off on a chip does NOT fire an open;
     // the timestamp dedupe stops a mouse `click` from double-firing.
     let downX = 0, downY = 0, lastTouchHandled = 0
+    // Keep the writer's selection. WebKit sends a compatibility mousedown
+    // to the newly opened panel, so cancel that sequence on the link's
+    // touchend once its pointerup has actually handled the tap.
+    const keepWriterFocus = (e: MouseEvent | TouchEvent) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      if ('button' in e ? e.button !== 0 : !pressFollowedLinkRef.current || e.touches.length) return
+      if (!document.activeElement?.closest('.fleet-source-editor .cm-editor')) return
+      const link = (e.target as Element).closest<HTMLAnchorElement>('a.chat-link[href]')
+      if (link && outlineLinkTarget(link.href, window.location.href)) e.preventDefault()
+    }
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
+      pressFollowedLinkRef.current = false
       downX = e.clientX; downY = e.clientY
     }
     const onPointerUp = (e: PointerEvent) => {
@@ -7768,10 +7782,14 @@ function FleetChatInner({
     }
     el.addEventListener('pointerdown', onPointerDown)
     el.addEventListener('pointerup', onPointerUp)
+    el.addEventListener('mousedown', keepWriterFocus, true)
+    el.addEventListener('touchend', keepWriterFocus, { capture: true, passive: false })
     el.addEventListener('click', onClick)
     return () => {
       el.removeEventListener('pointerdown', onPointerDown)
       el.removeEventListener('pointerup', onPointerUp)
+      el.removeEventListener('mousedown', keepWriterFocus, true)
+      el.removeEventListener('touchend', keepWriterFocus, true)
       el.removeEventListener('click', onClick)
     }
   }, [chatLogEl, handleDocLinkClick])
@@ -9476,6 +9494,9 @@ function FleetChatInner({
  * delivery. There is no second history access path.
  */
 const CHAT_FIRST_PAGE = 100
+// With a clock the newest rows are the ones it holds back, so a panel asks for
+// the most the server answers at once.
+const HISTORY_CLOCK_PAGE = 500
 
 function useChatFilterSubscription(shape: any) {
   const { filter } = shape.props as { filter: [string, string][][] }
@@ -9493,7 +9514,7 @@ function useChatFilterSubscription(shape: any) {
     const bufferKey = `chat:${shape.id}`
     return subscribeChat(
       dnf,
-      CHAT_FIRST_PAGE,
+      hasHistoryClock ? HISTORY_CLOCK_PAGE : CHAT_FIRST_PAGE,
       // The panel's rows land in the panel's own buffer, which is what
       // useFleetEvents already reads. Always MERGE by id — never replace.
       //

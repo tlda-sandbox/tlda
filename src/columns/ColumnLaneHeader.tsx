@@ -18,6 +18,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { useValue, type Editor } from 'tldraw'
 import { tagsOf, type VersionHistory } from '../historyVersions'
 import { getVisiblePaperLeanSections } from '../paperLeanVisibility'
+import { EditsMarksSwitch } from './EditsMarks'
 import type { EditsNavigationHandle, SideColumnLaneSpec, SideColumnMode, SideColumnSpec } from './types'
 import './ColumnLaneHeader.css'
 
@@ -247,7 +248,7 @@ export function ColumnLaneHeader({
         if (rawRight < 24 || rawLeft > vw - 24) return null
 
         const showEditsNav = activeCol?.mode === 'edits' && Boolean(editsNav && editsNav.count > 0)
-        const minWidth = narrow ? (showEditsNav ? 168 : 132) : (showEditsNav ? 200 : 168)
+        const minWidth = (narrow ? (showEditsNav ? 168 : 132) : (showEditsNav ? 200 : 168)) + (activeCol?.mode === 'edits' ? (narrow ? 72 : 190) : 0)
         const left = Math.max(leftMargin, Math.min(vw - rightMargin - minWidth, rawLeft))
         const maxWidth = Math.max(minWidth, Math.min(Math.max(laneWidthPx, 240), vw - left - rightMargin))
         const stacked = lane.columns.length > 1
@@ -347,6 +348,8 @@ export function ColumnLaneHeader({
                 </div>
               )
             })()}
+
+            {activeCol?.mode === 'edits' && <EditsMarksSwitch narrow={narrow} />}
 
             <div className="column-lane-header__actions">
               {stacked && activeCol && (

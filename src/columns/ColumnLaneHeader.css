@@ -171,6 +171,32 @@
   color: var(--text-bright);
 }
 
+.column-lane-marks {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding-left: 4px;
+  border-left: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+}
+.column-lane-marks button {
+  padding: 1px 5px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.column-lane-marks button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--border) 45%, transparent);
+  color: var(--text-bright);
+}
+.column-lane-marks button:focus-visible {
+  outline: 1px solid var(--accent);
+}
+
 .column-lane-header__actions {
   display: inline-flex;
   align-items: center;
@@ -243,6 +269,9 @@
   }
   .column-lane-tab__btn {
     padding: 4px 2px;
+  }
+  .column-lane-marks button {
+    padding: 5px 7px;
   }
   .column-lane-tab__close,
   .column-lane-action {

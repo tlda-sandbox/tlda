@@ -17,6 +17,8 @@ export interface ShadowVersion {
   hash: string
   timestamp: number
   message?: string
+  /** What the link that opened it calls it, when that is a Git tag. */
+  calledAs?: string
 }
 
 /**
@@ -83,15 +85,23 @@ export async function fetchCheckoutTags(projectName: string): Promise<CheckoutTa
  * what was looked through when there is none.
  */
 export async function findVersion(projectName: string, name: string): Promise<ShadowVersion> {
+  // A tag in a message was looked up when the message was sent.
+  const sent = /^[0-9a-f]{7,40}$/i.test(name) ? null
+    : await fetch(`${serverBase}/api/projects/${projectName}/history/version-called?name=${encodeURIComponent(name)}`).then(async res => res.ok ? (await res.json()).version as ShadowVersion : null, () => null)
+  if (sent) return { ...sent, calledAs: name }
   const builds = await fetchVersionHistory(projectName)
   const built = versionCalled(name, versionHistory(builds, []))
   if (built) return built
-  // Neither of these is needed for a build, and the tags are on another machine.
-  const [tags, revisions] = await Promise.allSettled([fetchCheckoutTags(projectName), fetchSourceRevisions(projectName)])
-  const found = versionCalled(name, versionHistory(builds, tags.status === 'fulfilled' ? tags.value : []))
-    ?? (revisions.status === 'fulfilled' ? versionCalled(name, versionHistory(revisions.value, [])) : undefined)
+  // Neither of these is needed for a build, and the tags are on another
+  // machine. The first that has it will do.
+  const tagged = fetchCheckoutTags(projectName).then(tags => {
+    const found = versionCalled(name, versionHistory(builds, tags))
+    return found && (tags.some(tag => tag.name === name) ? { ...found, calledAs: name } : found)
+  })
+  const accepted = fetchSourceRevisions(projectName).then(revisions => versionCalled(name, versionHistory(revisions, [])))
+  const found = await Promise.any([tagged, accepted].map(answer => answer.then(version => version ?? Promise.reject()))).catch(() => null)
   if (found) return found
-  const why = [tags, revisions].flatMap(answer => answer.status === 'rejected' ? [answer.reason instanceof Error ? answer.reason.message : String(answer.reason)] : [])
+  const why = (await Promise.allSettled([tagged, accepted])).flatMap(answer => answer.status === 'rejected' ? [answer.reason instanceof Error ? answer.reason.message : String(answer.reason)] : [])
   throw new Error(`${projectName} has no version “${name}”: it is not among its ${builds.length} builds, its Git tags or its source revisions.${why.length ? ` ${why.join(' ')}` : ''}`)
 }
 

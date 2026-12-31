@@ -368,6 +368,29 @@ test('a project the index holds no version of is searched from its source tree, 
   }
 })
 
+test('an agent\'s search finds archived projects, marked and below the live one; a person\'s does not', async () => {
+  const tempRoot = mkdtempSync(join(tmpdir(), 'tlda-document-search-archived-'))
+  const root = join(tempRoot, 'projects')
+  for (const [name, fields] of [['a-copy', { archived: true, lastBuild: '2026-12-01T00:00:00.000Z' }], ['the-paper', { lastBuild: '2026-11-01T00:00:00.000Z' }]]) {
+    mkdirSync(join(root, name, '.source-lifecycle'), { recursive: true })
+    mkdirSync(join(root, name, 'source'), { recursive: true })
+    writeFileSync(join(root, name, 'project.json'), JSON.stringify({ name, title: name, ...fields }))
+    writeFileSync(join(root, name, 'source', 'main.md'), 'archivedneedle in the text')
+  }
+  const docHistoryPath = await indexSources(root, ['a-copy', 'the-paper'])
+  const client = new ProjectFilesStoreClient(root)
+  try {
+    await client.ready()
+    const found = async options => (await client.searchContent('archivedneedle', { docHistoryPath, ...options })).map(row => [row.project, row.archived === true])
+    assert.deepEqual(await found({}), [['the-paper', false]])
+    assert.deepEqual(await found({ includeArchived: true }), [['the-paper', false], ['a-copy', true]])
+    assert.deepEqual(await found({ includeArchived: true, currentProject: 'a-copy' }), [['the-paper', false], ['a-copy', true]])
+  } finally {
+    await client.close()
+    rmSync(tempRoot, { recursive: true, force: true })
+  }
+})
+
 test('a document search that does not finish is stopped alone, and the searches behind it answer', async () => {
   const tempRoot = mkdtempSync(join(tmpdir(), 'tlda-document-search-deadline-'))
   const root = join(tempRoot, 'projects')

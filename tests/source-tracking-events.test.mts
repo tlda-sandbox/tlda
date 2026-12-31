@@ -48,7 +48,7 @@ test('source tracking is idle without input, follows camera and real frame chang
     readerPositionKey: () => { reads++; return JSON.stringify([camera, fragment]) },
     cameraKeyOf: (value: unknown) => JSON.stringify(value), cameraIsAppMade: () => false,
     deckFragmentsByShape: () => new Map([['shape:deck', String(fragment)]]),
-    motionRef: { current: 'follow' }, cmViewRef: { current: null }, statusRef: { current: 'saved' },
+    motionRef: { current: 'follow' }, reviewRef: { current: false }, cmViewRef: { current: null }, statusRef: { current: 'saved' },
     sourceScrollUntilRef: { current: 0 }, sourceDrivenPositionRef: { current: null },
     sourceAnchorForViewport: () => ({ file: 'deck.qmd', line: 10 + fragment, source: 'html-page', anchored: true }),
     htmlSourceAnchorForViewport: () => null, setSourceSplit() {}, sourceSplitForAnchor() {},
@@ -102,6 +102,8 @@ test('classifyCanvasPointerForSourceTrack skips drags, pan mode, wheel scroll, a
   const editorNode = { contains: (node: unknown) => node === insideEditor }
   const insideEditor = { closest: () => null }
   const hudTarget = { closest: (sel: string) => (sel.includes('.fleet-hud-wrap') ? {} : null) }
+  const outlineTarget = { closest: (sel: string) => (sel.includes('.tex-outline-panel') ? {} : null) }
+  const editsTarget = { closest: (sel: string) => (sel.includes('[data-edits-column]') ? {} : null) }
   const canvasTarget = { closest: () => null }
   const idleDoc = {
     body: { classList: { contains: () => false } },
@@ -118,6 +120,8 @@ test('classifyCanvasPointerForSourceTrack skips drags, pan mode, wheel scroll, a
 
   assert.equal(classifyCanvasPointerForSourceTrack({ buttons: 0, target: canvasTarget as any }, editorNode, idleDoc), 'track')
   assert.equal(classifyCanvasPointerForSourceTrack({ buttons: 0, target: insideEditor as any }, editorNode, idleDoc), 'ignore')
+  assert.equal(classifyCanvasPointerForSourceTrack({ buttons: 0, target: outlineTarget as any }, editorNode, idleDoc), 'ignore')
+  assert.equal(classifyCanvasPointerForSourceTrack({ buttons: 0, target: editsTarget as any }, editorNode, idleDoc), 'ignore')
   assert.equal(classifyCanvasPointerForSourceTrack({ buttons: 1, target: canvasTarget as any }, editorNode, idleDoc), 'ignore')
   assert.equal(classifyCanvasPointerForSourceTrack({ buttons: 0, target: canvasTarget as any }, editorNode, panDoc), 'ignore')
   assert.equal(classifyCanvasPointerForSourceTrack({ buttons: 0, target: canvasTarget as any }, editorNode, scrollDoc), 'ignore')

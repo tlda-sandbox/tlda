@@ -20,7 +20,7 @@ import {
 } from 'tldraw'
 import { fleetAgentsProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 // @ts-ignore — shared vanilla module used by server + frontend.
-import { seatMintVerdict, seatUsageSummary } from '../../shared/spawn-model-options.mjs'
+import { seatMintVerdict, claudeUsageForModel, seatUsageSummary } from '../../shared/spawn-model-options.mjs'
 import { useState, useCallback, useMemo, useRef, useEffect, useLayoutEffect, memo, forwardRef, useContext, type CSSProperties } from 'react'
 import { sameListItemProps, sortableAgent } from './fleet-agent-list-item'
 import { useHeldOrder } from './held-order'
@@ -1101,7 +1101,10 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     () => activeSpawnOptions(selectedModelOptions, parsedSpawn.options || {}),
     [selectedModelOptions, parsedSpawn.options],
   )
-  const selectedModelKind = spawnModelInfo.models.find(model => model.alias === (parsedSpawn.model || defaultSpawnModel))?.kind || null
+  const selectedModelRow = spawnModelInfo.models.find(model => model.alias === (parsedSpawn.model || defaultSpawnModel))
+  const selectedModelKind = selectedModelRow?.kind || null
+  // The account a mint naming none gets: the daemon chooses it per model.
+  const defaultClaudeAccount = selectedModelRow?.account || spawnModelInfo.defaultClaudeAccount
   // Machine, the model's own options, seat: every option the mint offers, in row order.
   const seatAccounts = selectedModelKind === 'claude' ? spawnModelInfo.claudeAccounts
     : onCloud && selectedModelKind === 'agy' ? spawnModelInfo.geminiAccounts.filter(account => account.ok) : []
@@ -1110,15 +1113,19 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     machines: connectedDaemons,
     defaultMachine: shownMintMachine,
     accounts: seatAccounts.map(account => account.name),
-    defaultAccount: selectedModelKind === 'agy' ? spawnModelInfo.defaultGeminiAccount : spawnModelInfo.defaultClaudeAccount,
-  }), [activeOptionSpecs, connectedDaemons, shownMintMachine, seatAccounts.map(account => account.name).join('\0'), selectedModelKind, spawnModelInfo.defaultGeminiAccount, spawnModelInfo.defaultClaudeAccount])
+    defaultAccount: selectedModelKind === 'agy' ? spawnModelInfo.defaultGeminiAccount : defaultClaudeAccount,
+  }), [activeOptionSpecs, connectedDaemons, shownMintMachine, seatAccounts.map(account => account.name).join('\0'), selectedModelKind, spawnModelInfo.defaultGeminiAccount, defaultClaudeAccount])
   const mintLabels = useMemo(() => mintOptionLabels(mintOptions, parsedSpawn.options || {}), [mintOptions, parsedSpawn.options])
   const { pos: segPos, candidates: rawCandidates } = useMemo(() => {
     return getSegmentCandidates(spawnDoc, projectList, spawnModels, mintOptions, primarySpawnModels)
   }, [spawnDoc, projectList, spawnModels, mintOptions, primarySpawnModels])
   const activeOptionPrefix = segPos === 4 ? activeMintToken(spawnDoc).prefix : ''
   const activeOptionKey = segPos === 4 ? (activeOptionPrefix.split(':')[0] || null) : null
-  const accountUsage = (name: string) => spawnModelInfo.claudeAccounts.find(account => account.name === name)?.usage
+  const accountUsage = (name: string) => claudeUsageForModel(
+    spawnModelInfo.claudeAccounts.find(account => account.name === name)?.usage,
+    selectedModelRow,
+  )
+  const accountOwners = (name: string) => spawnModelInfo.claudeAccounts.find(account => account.name === name)?.owners || []
   const projectCandidateRows = useMemo(
     () => {
       const rows = bookPickerRows(rawProjectList, projectParents, bookCollections, project => rawCandidates.includes(project))
@@ -1135,11 +1142,13 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   const seatIsDeclared = Boolean(chosenSeat && mintOptions.seat?.values?.[chosenSeat])
   const selectedSeatVerdict = seatIsDeclared
     ? seatMintVerdict(accountUsage(chosenSeat!), { label: `seat ${chosenSeat}'s` })
+    : selectedModelRow?.waits
+    ? { warn: selectedModelRow.waits, refuse: undefined, seat: seatUsageSummary(selectedModelRow.usage)! }
     : selectedSpawnModel
     ? seatMintVerdict(spawnModelInfo.models.find(model => model.alias === selectedSpawnModel)?.usage, {
         // A Claude model with no seat chosen launches on the daemon's default seat: name it.
-        label: selectedModelKind === 'claude' && spawnModelInfo.defaultClaudeAccount
-          ? `seat ${spawnModelInfo.defaultClaudeAccount}'s`
+        label: selectedModelKind === 'claude' && defaultClaudeAccount
+          ? `seat ${defaultClaudeAccount}'s`
           : `${selectedSpawnModel}'s`,
       })
     : null
@@ -1480,7 +1489,9 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                       return label.isUnfoldedValue
                         ? <span className="fleet-agents-mint-option-value">{label.text}</span>
                         : label.text
-                    })()}{segPos === 3 && modelByAlias.get(candidate)?.aliasOf && (
+                    })()}{segPos === 4 && (activeOptionKey === 'seat' || candidate.startsWith('seat:')) && accountOwners(candidate.replace(/^seat:/, '')).length > 0 && (
+                      <span className="fleet-agents-mint-seat"> · {accountOwners(candidate.replace(/^seat:/, '')).join(', ')}’s account</span>
+                    )}{segPos === 3 && modelByAlias.get(candidate)?.aliasOf && (
                       <span className="fleet-agents-mint-seat" title={modelByAlias.get(candidate)?.id || undefined}> → {modelByAlias.get(candidate)!.aliasOf}</span>
                     )}{segPos === 4 && (activeOptionKey === 'seat' || candidate.startsWith('seat:')) && seatUsageSummary(accountUsage(candidate.replace(/^seat:/, ''))) && (
                       <span className="fleet-agents-mint-seat"> · {seatUsageSummary(accountUsage(candidate.replace(/^seat:/, '')))!.text}</span>
@@ -1496,7 +1507,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                   <div className="fleet-agents-mint-seat-warning" role="alert">
                     {/* The panel is short: the seat and its reset, with the full reading on hover. */}
                     {selectedSeatVerdict.refuse
-                      ? <span title={selectedSeatVerdict.refuse.replace(' Pass force to mint anyway.', '')}>{seatIsDeclared ? `Seat ${chosenSeat}` : selectedModelKind === 'claude' && spawnModelInfo.defaultClaudeAccount ? `Seat ${spawnModelInfo.defaultClaudeAccount}` : `${selectedSpawnModel}'s seat`} is {selectedSeatVerdict.seat.text}. </span>
+                      ? <span title={selectedSeatVerdict.refuse.replace(' Pass force to mint anyway.', '')}>{seatIsDeclared ? `Seat ${chosenSeat}` : selectedModelKind === 'claude' && defaultClaudeAccount ? `Seat ${defaultClaudeAccount}` : `${selectedSpawnModel}'s seat`} is {selectedSeatVerdict.seat.text}. </span>
                       : selectedSeatVerdict.warn}
                     {selectedSeatVerdict.refuse && (
                       <button type="button" className="fleet-agents-mint-anyway"

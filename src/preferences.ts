@@ -67,6 +67,8 @@ export function normalizeTouchResizeAxisCurve(value: unknown): CurveHandles {
 }
 
 const DEFAULTS = {
+  // How the Edits column shows a change: the new text with what is new marked, or what went crossed out in it too.
+  'edits-marks': 'highlight' as 'highlight' | 'cross-out',
   'voice-note-color': 'yellow' as string,
   'response-curve': DEFAULT_CURVE as CurveHandles,
   // 2-finger touch panel resize per-axis sticky hysteresis:

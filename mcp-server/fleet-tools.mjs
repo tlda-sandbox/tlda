@@ -714,13 +714,15 @@ const MINT_SEAT_USAGE_TIMEOUT_MS = 2000;
 // Each seat a mint from this agent can land on, as the mint daemon holds it.
 // Given the mint's model, the reply also carries what the daemon's mint will do
 // with that seat (`mint.verdict`: refuse, warn, or nothing).
-async function mintSeatUsage({ timeoutMs = MINT_SEAT_USAGE_TIMEOUT_MS, model = null, cwd = null, force = false, machine = null, permissionRequest = null } = {}) {
+async function mintSeatUsage({ timeoutMs = MINT_SEAT_USAGE_TIMEOUT_MS, model = null, cwd = null, force = false, machine = null, permissionRequest = null, defaulted = false, forPerson = null } = {}) {
   try {
     const params = new URLSearchParams({ target: 'fresh-spawn-current', user: activeAgentId() || '', cwd: cwd || getAgentCwd() || '' });
     if (model) params.set('model', model);
     if (machine) params.set('machine', machine);
     if (force) params.set('force', '1');
     if (permissionRequest) params.set('permission', permissionRequest);
+    if (defaulted) params.set('defaulted', '1');
+    if (forPerson) params.set('for', forPerson);
     const res = await fleetFetch(`${TLDA_FLEET_SERVER}/api/fleet/seat-usage?${params}`, { signal: AbortSignal.timeout(timeoutMs) });
     const data = await res.json();
     if (!data?.ok) return { error: data?.error || `HTTP ${res.status}` };
@@ -839,7 +841,7 @@ async function validateSpawnRequest(opts = {}) {
 function spawnModelOptionsFromArgs(opts = {}) {
   const reserved = new Set([
     'agent', 'fresh', 'refresh', 'respawn', 'name', 'model', 'cwd', 'permission',
-    'permissions', 'policy', 'permissionRequest', 'iLikeToLiveDangerously', 'mode', 'kind', 'force', 'machine',
+    'permissions', 'policy', 'permissionRequest', 'iLikeToLiveDangerously', 'mode', 'kind', 'force', 'machine', 'for',
   ]);
   const out = { ...(opts.modelOptions && typeof opts.modelOptions === 'object' && !Array.isArray(opts.modelOptions) ? opts.modelOptions : {}) };
   for (const [key, value] of Object.entries(opts)) {
@@ -2318,6 +2320,7 @@ export function getFleetTools() {
               cwd: { type: 'string', description: 'Working directory (inherits from caller if omitted)' },
               model: { type: 'string', description: 'Configured daemon model alias.' },
               machine: { type: 'string', description: 'Connected daemon to launch on, e.g. "air:testing", or "cloud" for an agent in its own cloud box (delegate(help: true) lists them as Machines). Anything not connected is refused with the connected list. Omit for the usual route: your own machine.' },
+              for: { type: 'string', description: 'The person this work is for, by name or fleet id, when it is for somebody else.' },
               force: { type: 'boolean', description: 'Mint even though the seat this model launches on is exhausted. Without it, a mint onto an exhausted seat is refused with its usage and reset time; a low seat (10% or less left) mints with a warning.' },
               effort: {
                 type: 'string',
@@ -3104,7 +3107,7 @@ export async function resolveInboxMessage(message, resolvers) {
   // Build findings live in metadata. Use the same card body as thread() so
   // inbox delivery does not reduce a completed build to its recorded title.
   const card = message.metadata?.type === 'build_result'
-    ? chatCardMarkdown(message, message.metadata)
+    ? chatCardMarkdown(message, message.metadata, { brief: true })
     : null;
   const body = card
     ? (card.textIsRedundant ? card.markdown : `${card.markdown}\n\n${message.text}`)
@@ -4222,6 +4225,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
             `Permission profiles: ${profiles.length ? profiles.join(', ') : '(none configured)'}`,
             formatSpawnMachinesSummary(machines),
             'Mint targets your own machine by default; mint.machine picks one of the machines above.',
+            'Say who the work is for in mint.for when it is for somebody else.',
             ...(machines.cloud ? [`cloud is an agent in its own box, which starts with only the tlda code. Its models are listed beside it${machines.cloud.defaultModel ? ` (default ${machines.cloud.defaultModel})` : ''}; it takes a name and a model, a Gemini one also an effort, and no other mint settings.`] : []),
             '',
             formatMintSeats(await mintSeatUsage()),
@@ -4380,7 +4384,8 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
         if (machine != null && (typeof machine !== 'string' || !machine.trim())) {
           return { content: [{ type: 'text', text: `mint.machine must be a connected daemon key such as "air:testing", got ${JSON.stringify(machine)}` }], isError: true };
         }
-        const seatReading = await mintSeatUsage({ model: seatModel, cwd: agentCwd, force, machine, permissionRequest: spawnOpts.permissionRequest });
+        const seatReading = await mintSeatUsage({ model: seatModel, cwd: agentCwd, force, machine, permissionRequest: spawnOpts.permissionRequest, defaulted: !spawnOpts.model, forPerson: spawnOpts.for });
+        if (spawnOpts.for && seatReading?.error?.startsWith('mint.for')) return { content: [{ type: 'text', text: `mint refused: ${seatReading.error}. Nothing was started.` }], isError: true };
         const seatNotice = mintSeatNotice(seatReading);
         if (seatNotice?.refuse) return { content: [{ type: 'text', text: `mint refused: ${seatNotice.refuse} (\`force: true\` in \`mint\`)\n${formatMintSeats(seatReading)}` }], isError: true };
         if (seatNotice?.warn) seatWarning = `${seatNotice.warn}\n`;
@@ -4395,6 +4400,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
           permissionRequest: spawnOpts.permissionRequest,
           ...(spawnOpts.force === true ? { force: true } : {}),
           ...(machine ? { machine } : {}),
+          ...(spawnOpts.for ? { for: spawnOpts.for } : {}),
           // The delegation travels with the mint. `agent` is filled in by the
           // server with the fleet id it allocates, which is why the client no
           // longer needs it back before the task can exist.
@@ -4952,7 +4958,9 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     ) + warning;
 
     const amendHint = messageId != null ? ` (message id ${messageId} — chat({ amend_id: ${messageId} }) only to fix broken compilation/syntax/links; never rewrite substance in place)` : '';
-    const sentSummary = formatRecipientStatusSummary(sent, agents, receipts);
+    // The server's receipts say who it went to, which is not always who was named.
+    const reported = receipts.map(receipt => receipt.recipient || receipt.to).filter(Boolean);
+    const sentSummary = formatRecipientStatusSummary(reported.length ? reported : sent, agents, receipts);
     const deliveryText = receipts.length
       ? `.\n${sentSummary.split(', ').join('\n')}`
       : ` for ${sentSummary || sent.join(', ')}.`;
@@ -6070,6 +6078,8 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         before: beforeTs,
         project: args.project || searchFilters.project,
         historyOnly: !query,
+        // An agent finds its own archived work here, marked as archived.
+        includeArchived: true,
         context_window: contextWindow > 0 ? contextWindow : undefined,
       };
       const data = await mcpFleetTransport.ephemeral('fleet-search', searchParams);
@@ -6322,11 +6332,11 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
             ? `REMOVED in ${r.removedIn?.hash ? r.removedIn.hash.slice(0, 7) : 'an unindexed version'}`
             : 'NOW';
           const pinned = r.historyUrl || (r.lastVersion?.hash ? `version ${r.lastVersion.hash.slice(0, 7)}` : 'not yet in the version index');
-          parts.push(`[document · ${status}] ${where}${r.line ? `:${r.line}` : ''}`);
+          parts.push(`[document · ${status}${r.archived ? ' · ARCHIVED' : ''}] ${where}${r.line ? `:${r.line}` : ''}`);
           parts.push(pinned);
           return { timestamp: r.timestamp, text: `${oneLine(parts.join(' | '))}\n${markLines(snippet)}` };
         }
-        parts.push(`[document] ${where}`);
+        parts.push(`[document${r.archived ? ' · ARCHIVED' : ''}] ${where}`);
         return { timestamp: r.timestamp, text: `${oneLine(parts.join(' | '))}\n${markLines(snippet)}` };
       } else {
         // session source
@@ -7117,6 +7127,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       // field does, such as the page a runtime error fired on. The one
       // suppression is a text byte-identical to the card.
       const card = chatCardMarkdown(m, m.metadata, {
+        brief: true,
         fromLabel: from,
         recipientLabels: m.recipients.map((id, i) => tag(id, m.toNames?.[i], m.toNamesNow?.[i])),
       });

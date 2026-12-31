@@ -52,14 +52,17 @@
  * Spec: scratch/fleet-daemon-spec.md (Phase 1).
  */
 
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { retiredRefusal } from '../daemon/retired-refusal.mjs'
+import { chooseClaudeAccount, claudeWaitWarning, personClaudeAccount, personDefaultModel } from '../agent-launch/claude-account-choice.mjs'
 import { claudeAccountApplies, claudeLaneAccount, resolveMintClaudeCenter } from '../agent-launch/claude-center.mjs'
 import { mintLaneWarning } from '../agent-launch/paper-lane.mjs'
-import { agentAccountChoices, mintForPerson, recordWakeClaudeCenter, resolveWakeClaudeCenter, wakeLaunchConfig } from '../daemon/wake-center.mjs'
+import { agentAccountChoices, automaticWakeAccount, mintForPerson, recordWakeClaudeCenter, resolveWakeClaudeCenter, wakeLaunchConfig } from '../daemon/wake-center.mjs'
 import { createRestart } from '../daemon/restart-core.mjs'
 import { readAppSurface } from '../daemon/app-surface.mjs'
 import { WebSocket } from 'ws'
 import { createDroppedDocumentsNoticeGate } from '../daemon/dropped-documents-notice.mjs'
+import { trashProjectFolder } from '../daemon/trash-project-folder.mjs'
 import { courseItemLinkRefusal } from '../shared/course-book-spec.mjs'
 import { createDaemonBrokerTransport } from '../daemon/broker-transport.mjs'
 import { createTransportProgress } from '../daemon/transport-progress.mjs'
@@ -726,7 +729,9 @@ const museServeIngest = createMuseServeIngest({
 })
 
 // ---------- source watching ----------
-const daemonGitExecutor = createDaemonGitExecutor()
+const daemonGitExecutor = createDaemonGitExecutor({
+  onSlowCommand: detail => recordSourceTiming('source-command-latency', detail),
+})
 const droppedDocumentsNotice = createDroppedDocumentsNoticeGate({
   statePath: path.join(CONFIG_DIR, `dropped-documents-notified.${ACTIVE_ENV}.json`),
   log: message => log.warn(message),
@@ -2340,6 +2345,11 @@ const wakeMint = createDaemonWakeCore({
     name: facts.friendlyName,
     kind: facts.launchRecipe?.kind,
     harness: facts.launchRecipe?.modelSpec?.harness,
+    onLifecycleEvent: wakeParams.onLifecycleEvent,
+    checkWaiting: () => {
+      const retired = retiredRefusal(mintStore.get(facts.mintId), facts.mintId)
+      if (retired) throw Object.assign(retired, { permanent: true })
+    },
     ...(wakeParams.pressureMaxWaitMs !== undefined ? { pressureMaxWaitMs: wakeParams.pressureMaxWaitMs } : {}),
   }, async slot => {
     const ledgerGrant = facts.fleetId ? (permissionLedger.get(facts.fleetId)?.permissionGrant || null) : null
@@ -2429,14 +2439,19 @@ function resolveMintPlan(params = {}) {
   } = params.modelOptions && typeof params.modelOptions === 'object' && !Array.isArray(params.modelOptions)
     ? params.modelOptions
     : {}
+  const requester = params.requester || { id: 'localhost', human: true }
+  const forPerson = mintForPerson({
+    requestedFor: params.for,
+    requester,
+    recordedFor: id => mintStore.resolve(id)?.launchRecipe?.for || null,
+  })
   const modelSpec = explicitKind === 'bot'
     ? BOT_MODEL_SPEC
-    : resolveLaunchModelSpec(params.model, {
+    : resolveLaunchModelSpec(params.model || (!explicitKind || explicitKind === 'claude' ? personDefaultModel({ config: spawnConfig, forPerson }) : null), {
         config: spawnConfig,
         modelOptions: requestedModelOptions,
         effort: params.effort,
       })
-  const requester = params.requester || { id: 'localhost', human: true }
   // Whose agent this is, and so which Claude account a new Claude agent bills:
   // an explicit account, else that person's (accounts.claude.people), else the
   // default. The account is recorded whenever one applies, the default
@@ -2444,11 +2459,6 @@ function resolveMintPlan(params = {}) {
   // the default switch (which the owner flips). A default mint records it only
   // when the lane is under a declared account: there the launch picks the same
   // tree either way, and elsewhere no account applies to it.
-  const forPerson = mintForPerson({
-    requestedFor: params.for,
-    requester,
-    recordedFor: id => mintStore.resolve(id)?.launchRecipe?.for || null,
-  })
   const mintCenter = claudeAccountApplies({
     kind: explicitKind || modelSpec.harness,
     model: modelSpec.id || params.model,
@@ -2456,16 +2466,30 @@ function resolveMintPlan(params = {}) {
   })
     ? resolveMintClaudeCenter({ requestedCenter: params.claudeCenter, forPerson, accounts: spawnConfig.accounts })
     : { center: params.claudeCenter, source: params.claudeCenter === undefined ? 'default' : 'explicit' }
-  const mintClaudeCenter = mintCenter.source !== 'default' ? mintCenter.center
-    : mintCenter.center !== undefined && claudeLaneAccount(spawnConfig.agentConfigDir, { accounts: spawnConfig.accounts }) ? mintCenter.center
-      : undefined
-  return { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter }
+  const held = cachedSeatUsage({ cwd })
+  // Nobody picked an account: the owner's one that resets soonest and has usage
+  // for this model, where the launch can be placed on an account at all.
+  const usage = { accounts: spawnConfig.accounts, model: modelSpec, seats: held.seats, fresh: held.fresh === true }
+  const automatic = mintCenter.source === 'person' ? personClaudeAccount({ ...usage, center: mintCenter.center })
+    : mintCenter.source === 'default' && mintCenter.center !== undefined
+    && claudeLaneAccount(spawnConfig.agentConfigDir, { accounts: spawnConfig.accounts })
+    ? chooseClaudeAccount({ ...usage, agentConfigDir: spawnConfig.agentConfigDir })
+    : null
+  const mintClaudeCenter = mintCenter.source !== 'default' ? mintCenter.center : automatic?.center
+  return { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter, automatic, held }
 }
 
 // The seat-usage policy for a planned mint, from the reading this daemon holds:
 // never a wait (daemon/mint-seat-verdict.mjs).
-function mintSeatVerdictFor(plan, { force = false, held = cachedSeatUsage({ cwd: plan.cwd }) } = {}) {
-  return mintSeatVerdictFrom(plan, held.seats, { force, fresh: held.fresh === true })
+// Placing the agent on the default account for want of a reading is said in
+// the same warning. With every account out, or the person's own, a start that
+// picked none is not refused: the agent waits on the one that is back first.
+function mintSeatVerdictFor(plan, { force = false } = {}) {
+  const result = mintSeatVerdictFrom(plan, plan.held.seats, { force, fresh: plan.held.fresh === true })
+  if (plan.automatic?.waits) return { ...result, verdict: { warn: claudeWaitWarning(plan.automatic) } }
+  if (!plan.automatic?.fellBack || result.verdict?.refuse) return result
+  const note = `Claude account ${plan.automatic.center}: ${plan.automatic.reason}.`
+  return { ...result, verdict: { ...result.verdict, warn: [result.verdict?.warn, note].filter(Boolean).join('\n') } }
 }
 
 // The base-lane warning for a planned mint (agent-launch/paper-lane.mjs), read
@@ -2480,7 +2504,8 @@ function mintLaneWarningFor(plan, params = {}) {
 
 async function rpcMint(params = {}) {
   const plan = resolveMintPlan(params)
-  const { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter } = plan
+  const { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter, automatic } = plan
+  if (automatic) log.info(`mint ${params.friendly_name || params.name || '(unnamed)'}: Claude account ${automatic.center}: ${automatic.reason}`)
   const refusal = agentLauncher.mintGuidanceRefusal({ cwd, config: daemonConfig, kind: explicitKind || modelSpec.harness, claudeCenter: mintClaudeCenter })
   if (refusal) return refusal
   const laneWarning = mintLaneWarningFor(plan, params)
@@ -2629,7 +2654,7 @@ async function rpcMint(params = {}) {
         acknowledgeNoSecurity: params.acknowledgeNoSecurity,
         requester: params.requester,
         ...(forPerson ? { for: forPerson } : {}),
-        ...(mintClaudeCenter !== undefined ? { claudeCenter: mintClaudeCenter } : {}),
+        ...(mintClaudeCenter !== undefined ? { claudeCenter: mintClaudeCenter, claudeCenterSource: mintCenter.source } : {}),
       },
     })
   } catch (e) {
@@ -2706,6 +2731,31 @@ async function rpcMint(params = {}) {
   }
 }
 
+// A wake that names no account, on the one chosen now when nobody picked the
+// agent's (automaticWakeAccount). Choosing never fails a wake: without a
+// choice the agent comes back on the account it has.
+async function wakeOnAccount(params) {
+  const facts = mintStore.resolve(params.mint_id || params.mintId || params.fleet_id || params.fleetId || params.name)
+  if (params.claudeCenter !== undefined || !facts?.launchRecipe?.claudeCenter) return wakeMint(params)
+  const { cwd } = facts.launchRecipe
+  let choice = null
+  try {
+    const config = withDaemonModelAliases(loadDaemonLaunchConfig(), cwd ? readDaemonConfigForCwd(cwd) : {})
+    const held = cachedSeatUsage({ cwd })
+    choice = automaticWakeAccount({
+      facts, accounts: config.accounts, seats: held.seats, fresh: held.fresh === true,
+      model: params.model ? resolveLaunchModelSpec(params.model, { config }) : undefined,
+    })
+  } catch (error) {
+    log.warn(`wake ${facts.friendlyName || facts.fleetId}: kept Claude account ${facts.launchRecipe.claudeCenter}; choosing one failed: ${error.message}`)
+  }
+  if (!choice || (choice.center === facts.launchRecipe.claudeCenter) || await mintProcessAlive(facts)) return wakeMint(params)
+  log.info(`wake ${facts.friendlyName || facts.fleetId}: Claude account ${facts.launchRecipe.claudeCenter} -> ${choice.center}: ${choice.reason}`)
+  const out = await wakeMint({ ...params, claudeCenter: choice.center })
+  if (out?.ok && out.resumed) recordWakeClaudeCenter({ store: mintStore, mintId: facts.mintId, center: choice.center, source: 'default', result: out })
+  return out
+}
+
 async function rpcWake(params = {}, { cause = 'unstated' } = {}) {
   const identifier = params.mint_id || params.mintId || params.fleet_id || params.fleetId || params.name
   const facts = mintStore.resolve(identifier)
@@ -2773,7 +2823,7 @@ async function rpcWake(params = {}, { cause = 'unstated' } = {}) {
       })
     }
   }
-  const out = await wakeMint(params)
+  const out = await wakeOnAccount(params)
   recordWakeClaudeCenter({ store: mintStore, mintId: facts?.mintId, center: claudeCenter, result: out })
   await announceWakeBaseResolution(out)
   await recordWakeProvisionalSession(facts?.mintId, out)
@@ -2981,7 +3031,7 @@ const rpcRestart = createRestart({
   store: mintStore,
   killSession: args => terminalRpc.handlers['kill-session'](args),
   listSessions: () => terminalRpc.handlers['list-sessions'](),
-  wakeMint: params => wakeMint(params),
+  wakeMint: params => wakeOnAccount(params),
   announceWake: woke => announceWakeBaseResolution(woke),
 })
 
@@ -3024,9 +3074,8 @@ machineRpc.register({
     if (!params?.mint || typeof params.mint !== 'object') return cachedSeatUsage({ cwd: params?.cwd || null })
     try {
       const plan = resolveMintPlan({ ...params.mint, requester: params.mint.requester || undefined })
-      const held = cachedSeatUsage({ cwd: plan.cwd })
-      const result = mintSeatVerdictFor(plan, { force: params.mint.force === true, held })
-      return { ...held, mint: { ...result, lane_warning: mintLaneWarningFor(plan, params.mint) } }
+      const result = mintSeatVerdictFor(plan, { force: params.mint.force === true })
+      return { ...plan.held, mint: { ...result, lane_warning: mintLaneWarningFor(plan, params.mint) } }
     } catch (e) {
       // A model this daemon cannot resolve is the mint's own error to report.
       return { ...cachedSeatUsage({ cwd: params.cwd || null }), mint: { seat: null, verdict: null, error: e.message || String(e) } }
@@ -3061,6 +3110,8 @@ machineRpc.register({
   'project-book-edit': ({ itemProject, completedBook, projectMetadata }) =>
     sourceSync.runInteractive([itemProject], () =>
       editCompletedBookItem({ project: itemProject, completedBook, projectMetadata, sourceSync, linkSource: rpcLinkProjectSource })),
+  'project-source-trash': ({ project, createdAt }) => sourceSync.runInteractive([project], () =>
+    trashProjectFolder({ project, createdAt, sourceSync, unlinkSource: rpcUnlinkProjectSource })),
   'project-source-rename-directory': ({ outer: _, ...params }) => rpcRenameProjectDirectory(params),
   // Its own operation, so that a daemon without it cannot rename the checkout
   // itself instead of the directory it sits in.
@@ -3578,9 +3629,14 @@ const HEARTBEAT_INTERVAL_MS = 60_000
 let _heartbeatTimer = null
 function startHeartbeat() {
   if (_heartbeatTimer) return
+  const loopDelay = monitorEventLoopDelay({ resolution: 50 })
+  loopDelay.enable()
   _heartbeatTimer = setInterval(() => {
     const mem = process.memoryUsage()
-    log.info(`heartbeat pid=${process.pid} rss=${(mem.rss / 1e6).toFixed(1)}MB heap=${(mem.heapUsed / 1e6).toFixed(1)}MB uptime=${Math.round(process.uptime())}s`)
+    const maxDelayMs = Math.round(loopDelay.max / 1e6)
+    const p99DelayMs = Math.round(loopDelay.percentile(99) / 1e6)
+    loopDelay.reset()
+    log.info(`heartbeat pid=${process.pid} rss=${(mem.rss / 1e6).toFixed(1)}MB heap=${(mem.heapUsed / 1e6).toFixed(1)}MB uptime=${Math.round(process.uptime())}s loopMax=${maxDelayMs}ms loopP99=${p99DelayMs}ms`)
   }, HEARTBEAT_INTERVAL_MS).unref?.() || _heartbeatTimer
 }
 

@@ -522,6 +522,55 @@ test('prepareProjectHistorySeed filters qmd to its closure, respects .closure ex
   assert.equal(prepared.members.some(file => file.startsWith('_extensions/')), false, '.closure excludes _extensions')
 })
 
+test('a newly linked chapter carries the inherited Quarto format and filters in its first build tree', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'tlda-seed-inherited-quarto-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const checkout = join(root, '_projects', 'ch1')
+  const remote = join(root, 'server.git')
+  await git(root, ['init', '-b', 'main', checkout])
+  await git(root, ['init', '--bare', remote])
+  await git(checkout, ['config', 'user.name', 'Closure Test'])
+  await git(checkout, ['config', 'user.email', 'closure@example.test'])
+  await git(checkout, ['config', 'commit.gpgsign', 'false'])
+
+  const project = 'ch1'
+  const documentRoots = ['chapters/ch1.qmd']
+  put(checkout, '_quarto.yml', 'project:\n  type: book\nbook:\n  chapters: [chapters/ch1.qmd]\nformat:\n  live-html:\n    filters: [image-toggle]\n')
+  put(checkout, '.closure', '_extensions\n')
+  put(checkout, documentRoots[0], '---\ntitle: Chapter one\n---\nText.\n')
+  put(checkout, '_extensions/r-wasm/live/_extension.yml', 'title: live\ncontributes:\n  formats:\n    html: default\n')
+  put(checkout, '_extensions/course-tools/image-toggle/_extension.yml', 'title: image-toggle\ncontributes:\n  filters: [toggle.lua]\n')
+  put(checkout, '_extensions/course-tools/image-toggle/toggle.lua', 'return {}\n')
+  put(checkout, '_extensions/unreferenced/_extension.yml', 'title: unreferenced\n')
+  await git(checkout, ['add', '.'])
+  await git(checkout, ['commit', '-qm', 'course checkout'])
+
+  const seed = await prepareProjectHistorySeed({ project, sourceDir: checkout, documentRoots, log: quiet })
+  t.after(() => seed.cleanup?.())
+  assert.equal(seed.members.some(file => file.startsWith('_extensions/')), false)
+  await git(seed.repositoryDir, ['push', remote, `${seed.head}:refs/tlda/source/${project}`])
+  await git(checkout, ['fetch', remote, `refs/tlda/source/${project}:refs/tlda/fetched/${project}`])
+  await git(checkout, ['checkout', '-qb', `tlda/${project}`])
+
+  const sync = createGitProjectSync({
+    sourceDir: checkout,
+    project,
+    daemonId: 'test-daemon',
+    bindingId: project,
+    remote,
+    documentRoots,
+    log: quiet,
+  })
+  const settled = await sync.editClusterSettled({ explicitOperation: 'edit' })
+  assert.equal(settled.status, 'SubmittedToBuildQueue')
+  const buildFiles = (await git(remote, ['ls-tree', '-r', '--name-only', settled.buildTree, '--', '_extensions'])).split('\n').filter(Boolean)
+  assert.deepEqual(buildFiles, [
+    '_extensions/course-tools/image-toggle/_extension.yml',
+    '_extensions/course-tools/image-toggle/toggle.lua',
+    '_extensions/r-wasm/live/_extension.yml',
+  ])
+})
+
 test('readLinkedBookRenderMetadata falls back to primary.owner for an unlinked sibling chapter without resurrecting archived items', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-book-owner-fallback-'))
   const bindingPath = join(dir, 'bindings.json')

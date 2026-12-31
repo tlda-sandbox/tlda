@@ -156,6 +156,12 @@ The cloud environment sets `TLDA_FLEET_SERVER` (the server's tailnet origin) and
 `scripts/claude-cloud-worker/setup.sh` as before. Optional `TLDA_CLOUD_ENV`
 names the route's environment (default `cloud`).
 
+Optional `TLDA_PRIVATE_REPO` (`owner/name`) names a private repository for work
+that should not be public. Each session is told at start to push such work
+there, and ordinary code to the public one. The session can push to it only when
+the Claude GitHub App is installed on it and it is among the repositories of the
+environment's sessions or routine.
+
 On startup `scripts/claude-cloud-worker/join.mjs`:
 
 1. asks the server for this session's identity (`cloud-identity`, with its

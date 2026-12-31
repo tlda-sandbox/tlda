@@ -134,7 +134,7 @@ test('runDeckOutline supports historical version snapshots and validates depth a
 
   const nonDeck = await reader.runDeckOutline({ project: 'chapter-only', outline: true })
   assert.equal(nonDeck.isError, true)
-  assert.match(nonDeck.content[0].text, /has no slides deck page/)
+  assert.match(nonDeck.content[0].text, /chapters\/ch1\.html/, 'a page that is not a deck is reported by its length, or why that could not be read')
 })
 
 test('withToolOutput writes view(outline: true, output) synchronously to disk rather than deferring to a mailbox', async () => {

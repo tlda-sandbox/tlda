@@ -52,9 +52,10 @@ export interface TexOutlinePreview {
   errors: string[]
 }
 export function parseTexOutline(source: string, options?: Pick<TexOutlineOptions, 'section'>): TexOutlineRoot
+export function outlineNodeVisible(node: TexOutlineHeading | TexOutlineParagraph, depth: number): boolean
 export function formatEditableTexOutline(source: string, options?: TexOutlineOptions, preparedRoot?: TexOutlineRoot): string
 export function previewTexOutlineEdits(options: TexOutlineEdit, preparedRoot?: TexOutlineRoot): TexOutlinePreview
 export function applyTexOutlineEdits(options: TexOutlineEdit, preparedRoot?: TexOutlineRoot): string
 export function texOutlineEditorData(source: string, options: TexOutlineOptions, root: TexOutlineRoot): {
-  source: string; spans: Record<string, [number, number]>; body: string
+  source: string; spans: Record<string, [number, number]>; body: string; sourceStartLine: number
 }

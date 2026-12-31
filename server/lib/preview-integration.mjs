@@ -280,7 +280,7 @@ export function instrumentStaticHalfOffLoop(payload) {
  * the current index source, its course-owned resources, and the linker's
  * manifests at the half root.
  */
-export async function assembleStaticHalf({ linkedBookDir, courseDir, assets = [], staticDir, previousStaticDir = null, previousPages = null, indexText = null, log = () => {} }) {
+export async function assembleStaticHalf({ linkedBookDir, courseDir, assets = [], staticDir, staging = staticDir, previousStaticDir = null, previousPages = null, indexText = null, log = () => {} }) {
   let carriedPages = []
   if (previousStaticDir) {
     const previous = resolve(previousStaticDir)
@@ -343,7 +343,7 @@ export async function assembleStaticHalf({ linkedBookDir, courseDir, assets = []
   const pagesByFile = new Map(carriedPages.filter(page => !withheld.has(page.file)).map(page => [page.file, page]))
   for (const page of selectedPages) pagesByFile.set(page.file, page)
   const pages = [...pagesByFile.values()]
-  const { toc, missingLinks } = await instrumentStaticHalfOffLoop({ staticDir, selectedPages, pages })
+  const { toc, missingLinks } = await instrumentStaticHalfOffLoop({ staticDir, staging, selectedPages, pages })
   for (const href of missingLinks) log(`[preview-integration] landing link not carried: ${href}`)
   return { bookDir, pages, toc, skippedAssets, missingLinks }
 }
@@ -543,7 +543,7 @@ export async function installPreparedPreview({ spec, items, outputs, assets = sp
       const report = JSON.parse(readFileSync(reportPath, 'utf8'))
       writeFileSync(reportPath, `${JSON.stringify({ ...report, linkedAt: contentTime }, null, 2)}\n`)
     }
-    const half = await assembleStaticHalf({ linkedBookDir, courseDir, assets, staticDir: join(incoming, 'static'),
+    const half = await assembleStaticHalf({ linkedBookDir, courseDir, assets, staging: incoming, staticDir: join(incoming, 'static'),
       previousStaticDir: existsSync(join(staticDir, 'static')) ? join(staticDir, 'static') : null,
       previousPages: existsSync(join(staticDir, 'static')) ? readPublicationStaticPages(staticDir) : null,
       indexText: spec.indexText, log })
@@ -687,7 +687,7 @@ export async function claimPreviewWorkDir(workRoot, { log = console.log } = {}) 
     async release() {
       try {
         if (kept) log(`[preview-integration] work dir kept: ${workDir}`)
-        else await rm(workDir, { recursive: true, force: true })
+        else await rm(workDir, { recursive: true, force: true, maxRetries: 3 })
       } catch (error) {
         // Say what is on the box and what happens next, not just that a call
         // failed: the reader who meets this line is the one who does not know
@@ -785,7 +785,7 @@ export async function runPreviewIntegration({
   courseDir, projectsDir, storeRoot, branch = 'main',
   staticDir, distDir, configDir, receiverUrl, secret,
   statePath, spec: preparedSpec = null,
-  selectionChangeOnly = false, publishPrepared = null, appIdentity = null,
+  selectionChangeOnly = false, publishPrepared = null, appIdentity = null, watchCarry = null,
   workRoot = tmpdir(), log = console.log,
 }) {
   for (const [label, dir] of [['courseDir', courseDir], ['projectsDir', projectsDir], ['storeRoot', storeRoot]]) {
@@ -819,7 +819,27 @@ export async function runPreviewIntegration({
     if (selectionChangeOnly && state.handledInputFingerprint === prepared.inputFingerprint && !replaceClient) {
       return { delivered: false, reason: 'inputs unchanged' }
     }
-    const result = await runLocked(prepared, state, replaceClient)
+    // Use the builds actually selected under the lock. Cache writes, lock
+    // contention and a failed read are not new attempts at these inputs.
+    const watchKey = watchCarry && createHash('sha256').update(JSON.stringify([
+      prepared.inputFingerprint, appFingerprint, state.rootSha256, watchCarry(),
+    ])).digest('hex')
+    if (watchKey && state.failedWatchFingerprint === watchKey) {
+      // A failed removal can leave a managed tree behind. Reclaim it even
+      // while these inputs are ineligible for another assembly.
+      if (!publishPrepared) await sweepPreviewWorkDirs(workRoot, { log })
+      return { delivered: false, pending: true, reason: 'previous assembly failed, waiting for changed inputs' }
+    }
+    let result
+    try {
+      result = await runLocked(prepared, state, replaceClient)
+    } catch (error) {
+      if (watchKey) {
+        atomicWrite(statePath, `${JSON.stringify({ ...state, failedWatchFingerprint: watchKey }, null, 2)}\n`)
+        log('[preview-integration] assembly failed, waiting for changed inputs or explicit refresh')
+      }
+      throw error
+    }
     // A negative/custom installer result is not evidence of handled inputs.
     if (result.delivered || result.reason === 'tree unchanged') {
       if (!/^[a-f0-9]{64}$/.test(result.root || '')) throw new Error('Successful preview refresh has no verified publication root')
@@ -828,6 +848,7 @@ export async function runPreviewIntegration({
         rootSha256: result.root,
         ...(result.delivered ? { deliveredAt: new Date().toISOString(), members: prepared.linkedMembers } : {}),
         handledInputFingerprint: prepared.inputFingerprint,
+        failedWatchFingerprint: undefined,
         ...(appFingerprint ? { handledAppFingerprint: appFingerprint } : {}),
         blockedOn: undefined, blockedKind: undefined, blockedAt: undefined,
       }, null, 2)}\n`)
@@ -896,7 +917,7 @@ export async function runPreviewIntegration({
         linkedBookDir,
         courseDir,
         assets,
-        staticDir: join(staging, 'static'),
+        staging, staticDir: join(staging, 'static'),
         // The receiver serves exactly the tree it is sent, so a selection that
         // stops naming an issued page would withdraw it. Carry the served static
         // half, as the prepared installer does.

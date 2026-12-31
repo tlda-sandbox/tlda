@@ -201,7 +201,7 @@ async function list(req, res) {
       const versions = text ? await readVersions(name, file, refs) : []
       const target = (targets.find(t => t.mainFile === file) || (targets.length === 1 && targets[0]))?.texBase
       for (const slot of selected.filter(s => s.file === file)) {
-        result.push({ target, ...presentSlot(slot, { text, revision, versions, names, includeSuperseded: req.query.includeSuperseded === '1' }) })
+        result.push({ target, ...presentSlot(slot, { text, revision, versions, names, includeSuperseded: req.query.includeSuperseded === '1', type: req.query.type === '1' }) })
       }
     }
   }

@@ -5,7 +5,7 @@ import { extractHtmlTocAsync } from './html-toc-extractor.mjs'
 import { injectBridge, injectSlidesBridge } from './html-injector.mjs'
 import { assertNoWalkthrough } from '../../shared/deck-workflow.mjs'
 import { assertNoSolutionLeak, isHomeworkHandoutPage } from '../../shared/solution-pages.mjs'
-import { assertNoTeachingNotes, stripTeachingNotes } from '../../shared/teaching-notes-strip.mjs'
+import { checkStagedPages } from './publish-copy.mjs'
 
 const LOCAL_LINK_REF = /<a\b[^>]*\bhref=(["'])(.*?)\1/gi
 
@@ -57,7 +57,7 @@ export function staticDocumentLinks(html, pageFile, staticDir) {
   })
 }
 
-export async function instrumentStaticHalfHtml({ staticDir, selectedPages, pages }) {
+export async function instrumentStaticHalfHtml({ staticDir, staging = staticDir, selectedPages, pages }) {
   const landing = await readFile(join(staticDir, 'index.html'), 'utf8')
   // Instrument the one static tree before it is reviewed. Both plain-file
   // hosts and preview serve these exact bytes; only canvas requests activate
@@ -70,10 +70,11 @@ export async function instrumentStaticHalfHtml({ staticDir, selectedPages, pages
     const bridged = page.variant === 'slides'
       ? injectSlidesBridge(html, { publication: true })
       : injectBridge(html, '', '', { publication: true })
-    const { html: cleaned } = stripTeachingNotes(bridged)
-    assertNoTeachingNotes(cleaned, `static/${page.file}`)
-    await writeFile(path, cleaned)
+    await writeFile(path, bridged)
   }
+  // A content-only refresh keeps its client and skips client installation.
+  // Clean and check the carried pages too, before either kind of delivery.
+  await checkStagedPages(staging, { clean: true })
   writeFileSync(join(staticDir, 'page-info.json'), `${JSON.stringify(pages, null, 2)}\n`)
   const toc = await extractHtmlTocAsync(staticDir, pages)
   writeFileSync(join(staticDir, 'toc.json'), `${JSON.stringify(toc, null, 2)}\n`)

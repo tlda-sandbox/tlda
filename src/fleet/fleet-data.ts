@@ -9,6 +9,7 @@ import { noteClientVerdict } from './filter-equivalence.mjs'
 import { chatHistoryCursor, chatHistoryStatus, hasChatSubscription, requestEarlierChatHistory } from './chat-subscription.mjs'
 import { compareChatMessagesChronologically } from './chat-ordering.mjs'
 import { getLastEventId } from './fleet-data.mjs'
+import { hasHistoryClock, throughHistoryClock } from '../historyClock.ts'
 
 startFreezeCensus(getLastEventId)
 
@@ -292,7 +293,9 @@ export function applyFilterEvents(
       if (updateOnly && !present) continue
       if (!present) added++
       if (event._isText || event._toolName === '_reasoning') {
-        const received = current ? current._liveActivityReceivedAt : liveActivityReceivedAt
+        // With a clock, a row arrives when the clock gets to it.
+        const received = hasHistoryClock ? eventTimestamp(event)
+          : current ? current._liveActivityReceivedAt : liveActivityReceivedAt
         if (received != null) event._liveActivityReceivedAt = received
       }
       store.upsert(event)
@@ -438,6 +441,8 @@ function fanoutEventToBuffers(event: FleetEvent): void {
 }
 
 function trimEventBuffer(buffer: EventBuffer): void {
+  // Going back in time needs the rows from before the newest ones.
+  if (hasHistoryClock) return
   // Keep a contiguous suffix while looking for the first visible chat. The
   // hidden activity must still be there if the reader changes traffic mode.
   const overflow = buffer.store.size - (buffer.emptyChatSearch?.limit ?? buffer.maxEvents)
@@ -720,11 +725,29 @@ export function replaceFleetEvents(events: readonly Record<string, unknown>[]): 
   }
 }
 
+/** Every row a history copy holds, whatever its clock says, oldest first. */
+export function getRecordedFleetEvents(): readonly FleetEvent[] {
+  const rows = new Map<string, FleetEvent>()
+  for (const buffer of eventBuffers.values()) {
+    if (buffer.serverFed) for (const event of buffer.store.all()) rows.set(event.id, event)
+  }
+  return [...rows.values()].sort(compareFleetEvents)
+}
+
 export function getFleetEvents(): readonly FleetEvent[] {
   return eventStore.all()
 }
 
+// Every chat panel reads its rows here. A history copy's clock holds back the
+// rows it has not reached; the buffers underneath keep the whole record.
 export function getFilteredFleetEvents(
+  filter: FleetEventFilter | null,
+  opts: { matchesFilter: FleetEventMatcher; bufferKey?: string | null }
+): readonly FleetEvent[] {
+  return throughHistoryClock(getHeldFleetEvents(filter, opts))
+}
+
+function getHeldFleetEvents(
   filter: FleetEventFilter | null,
   opts: { matchesFilter: FleetEventMatcher; bufferKey?: string | null }
 ): readonly FleetEvent[] {

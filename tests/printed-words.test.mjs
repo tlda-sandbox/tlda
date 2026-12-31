@@ -133,7 +133,11 @@ test('a figure is new or changed as a whole, wherever it sits', () => {
   const moved = comparePrintedPages(pages(figure('beds', 5), plain), pages(plain, figure('beds', 50)))
   assert.deepEqual([moved.historical.figures, moved.current.figures], [[], []])
   const changed = comparePrintedPages(pages(figure('beds', 5)), pages(figure('paths', 5)))
-  assert.deepEqual([changed.historical.figures, changed.current.figures], [[1], [1]])
+  assert.deepEqual([changed.historical.figures, changed.current.figures], [[], [1]], 'one drawn again is named once, where it is now')
+  const went = comparePrintedPages(pages(figure('beds', 5), figure('paths', 5)), pages(figure('beds', 5), plain))
+  assert.deepEqual([went.historical.figures, went.current.figures], [[2], []])
+  const added = comparePrintedPages(pages(figure('beds', 5)), pages(plain, figure('paths', 5), figure('beds', 5)))
+  assert.deepEqual([added.historical.figures, added.current.figures], [[], [2]])
 })
 
 test('a rewritten document costs little', () => {

@@ -72,7 +72,7 @@ import { outlineForRegion, regionFromSpan, regionOffsetsFromSpan, structuralLeav
 import { buildModel, assertRoundTrip, emitModelMarkdown, parseEditedOutline, check as checkOutlineEdit, render as renderOutline, openedEdit, checkOpenedEdit } from '../lib/outline/model.mjs'
 import { checkLabelInsert } from '../lib/outline/label-insert.mjs'
 import { formatEditableTexOutline, previewTexOutlineEdits, texOutlineEditorData } from '../../shared/tex-outline.mjs'
-import { outlineHeadings, parseTexOutline, selectTexOutline } from '../../shared/tex-outline-parser.mjs'
+import { outlineSections, parseTexOutline, selectTexOutline } from '../../shared/tex-outline-parser.mjs'
 import { addTexOutlineClauses } from '../lib/outline/tex-outline-clauses.mjs'
 import { defaultOutlineDepth, formatTexOutlineFile, isScratchOutline, outlineSourceFormat, readTexOutlineFile } from '../../shared/tex-outline-file.mjs'
 import { parseMarkdownOutline } from '../../shared/md-outline-parser.mjs'
@@ -111,7 +111,8 @@ import { createProjectPartRecord, isSourcePart } from '../../shared/project-part
 import { sourcePartOutputFile, sourcePartsIndex } from '../lib/source-parts-index.mjs'
 import { CopyLiveRoomError, copyLiveRoomSnapshot } from '../lib/copy-live-room.mjs'
 import { CopySubmissionTreeError, copySubmissionTree } from '../lib/copy-submission-tree.mjs'
-import { projectCreationRefusal } from '../lib/project-creation.mjs'
+import { existingProjectsFor, projectCreationTerms } from '../lib/project-creation.mjs'
+import { STRAY_DAYS, clearStrays, listStrays, recordMaker } from '../lib/project-strays.mjs'
 import { readDocumentSummaries, readOriginManifestFrom } from '../lib/root-manifests.mjs'
 
 const router = Router()
@@ -594,17 +595,53 @@ function isDevbotHealthProbe(body) {
   )
 }
 
-// Whether POST / below would create a project for this caller, asked before a
-// command that changes other things first (a worktree, a GitHub repository).
-router.get('/creation-check', requireRead, async (req, res) => {
+// What an agent's POST / below would do, asked before a command that changes
+// other things first (a worktree, a GitHub repository): whether it is refused,
+// and which projects already here hold the document it is about to copy.
+router.post('/creation-check', requireOperatorWrite, async (req, res) => {
   try {
-    const refusal = await projectCreationRefusal(req.app.locals.fleetStore, { ...req.query, test: req.query.test === 'true' })
+    const { agent, refusal } = await projectCreationTerms(req.app.locals.fleetStore, req.body)
     if (refusal) return res.status(403).json({ error: refusal })
-    res.json({ ok: true })
+    const existing = agent ? await existingProjectsFor(req.body) : []
+    const folders = req.app.locals.projectSourceFolders
+    res.json({ ok: true, existing: await Promise.all(existing.map(async project => ({ ...project, folders: await folders?.(project.name) || [] }))) })
   } catch (error) {
     res.status(500).json({ error: error.message })
   }
 })
+
+// What agents made and nobody has opened or changed in a while.
+router.get('/strays', requireRead, async (req, res) => {
+  try {
+    res.json(await listStrays({ fleetStore: req.app.locals.fleetStore, days: strayDays(req.query.days) }))
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message })
+  }
+})
+
+// Archive the named strays, move them to the Trash, or record the agent that
+// made projects from before that was recorded.
+router.post('/strays', requireOperatorWrite, async (req, res) => {
+  try {
+    const { action, names, days, agent } = req.body || {}
+    if (!['archive', 'remove', 'record-maker'].includes(action)) return res.status(400).json({ error: 'action must be archive, remove or record-maker' })
+    if (!Array.isArray(names) || !names.length || names.some(name => !/^[a-z0-9][a-z0-9-]*$/.test(name))) return res.status(400).json({ error: 'names must list the projects' })
+    const { fleetStore, sendProjectSourceDaemon, sourceRoomDaemon } = req.app.locals
+    if (action === 'record-maker') return res.json(await recordMaker({ names, agent, fleetStore }))
+    const results = await clearStrays({ action, names, days: strayDays(days), fleetStore, sendProjectSourceDaemon, sourceRoomDaemon })
+    for (const { name, ok } of results) if (ok) emitGlobalEvent('project-changed', { name })
+    res.json({ results })
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message })
+  }
+})
+
+function strayDays(value) {
+  if (value === undefined || value === null || value === '') return STRAY_DAYS
+  const days = Number(value)
+  if (!Number.isFinite(days) || days < 0) throw Object.assign(new Error('days must be a number, 0 or more'), { status: 400 })
+  return days
+}
 
 // Create project
 router.post('/', requireOperatorWrite, async (req, res) => {
@@ -666,9 +703,12 @@ router.post('/', requireOperatorWrite, async (req, res) => {
     }
     const devbotProbe = isDevbotHealthProbe(req.body)
     const test = req.body.test === true
-    const refusal = devbotProbe ? null : await projectCreationRefusal(req.app.locals.fleetStore, req.body)
+    const { agent, courseItem, refusal } = devbotProbe ? {} : await projectCreationTerms(req.app.locals.fleetStore, req.body)
     if (refusal) return res.status(403).json({ error: refusal })
-    const project = createProject({ name, title, documentRoots, archived: devbotProbe || test, test })
+    const project = createProject({
+      name, title, documentRoots, test, courseItem, createdByAgent: agent,
+      archived: devbotProbe || test || (!!agent && !courseItem),
+    })
     await (await sourceLifecycleStore(project.name)).gitRepository()
     emitGlobalEvent('project-changed', { name: project.name })
     res.status(201).json(project)
@@ -1439,6 +1479,62 @@ router.get('/:name/reading-capture', requireRead, async (req, res) => {
   }
 })
 
+// A TeX document as it prints (server/lib/printed-length.mjs): its PDF, how
+// many pages it runs to and how much of a page each section takes, or one of
+// those pages as a picture. The PDF is compiled on the first ask after a save.
+async function exportedPdf(req, res) {
+  const name = req.params.name
+  const project = await readProject(name)
+  if (!project) { res.status(404).json({ error: `No project "${name}"` }); return null }
+  const targets = projectTargets(project) || []
+  if (!targets.length || !projectHasSourceLookup(project)) {
+    res.status(409).json({ error: `${name} has no built TeX document. tlda prints TeX papers only, so there is no PDF, page count or printed length for it` })
+    return null
+  }
+  const wanted = typeof req.query.target === 'string' && req.query.target ? req.query.target : null
+  const target = wanted ? targets.find(t => t.texBase === wanted || t.mainFile === wanted) : targets[0]
+  if (!target) {
+    res.status(404).json({ error: `${name} has no document "${wanted}". Its documents are: ${targets.map(t => t.texBase).join(', ')}.` })
+    return null
+  }
+  const { ensure, currentCtx } = await import('../lib/ensure.mjs')
+  const path = await ensure(currentCtx(name, target.texBase), `${target.texBase}.pdf`)
+  return { name, target, targets, path }
+}
+
+router.get('/:name/printed', requireRead, async (req, res) => {
+  try {
+    const pdf = await exportedPdf(req, res)
+    if (!pdf) return
+    const { name, target, targets, path } = pdf
+    const { printed, exportedAt } = JSON.parse(await readFile(`${path}.recipe.json`, 'utf8'))
+    const status = projectRevisionStatus((await sourceLifecycleStore(name)).listRevisionLifecycles(name))
+    res.set('Cache-Control', 'no-store').json({
+      project: name, target: target.texBase, targets: targets.map(t => t.texBase),
+      pdf: `/docs/${encodeURIComponent(name)}/${encodeURIComponent(target.texBase)}.pdf`,
+      exportedAt, buildStatus: status.status, sourceRevision: status.sourceRevision, readerPages: target.pages ?? null, printed,
+    })
+  } catch (error) {
+    res.status(error.status || 502).json({ error: error?.message || String(error) })
+  }
+})
+
+router.get('/:name/printed/:page.png', requireRead, async (req, res) => {
+  try {
+    const page = Number(req.params.page)
+    if (!Number.isSafeInteger(page) || page < 1) return res.status(400).json({ error: `page must be a positive page number, not ${JSON.stringify(req.params.page)}` })
+    const pdf = await exportedPdf(req, res)
+    if (!pdf) return
+    const { runPoppler, parsePdfInfo } = await import('../lib/build-pdf.mjs')
+    const { pages } = parsePdfInfo((await runPoppler('pdfinfo', [pdf.path], { encoding: 'utf8' })).stdout)
+    if (page > pages) return res.status(404).json({ error: `${pdf.name}/${pdf.target.texBase} prints on ${pages} pages; page ${page} is out of range` })
+    const { stdout } = await runPoppler('pdftoppm', ['-png', '-r', '110', '-f', String(page), '-l', String(page), '-singlefile', pdf.path], { encoding: 'buffer', maxBuffer: 50 * 1024 * 1024 })
+    res.set('Cache-Control', 'no-store').type('image/png').send(stdout)
+  } catch (error) {
+    res.status(error.status || 502).json({ error: error?.message || String(error) })
+  }
+})
+
 // Reverse Library capture: save selected shapes, a frame, or a clipped
 // document/PDF+ink region as an immutable versioned Library entry.
 function projectLibraryCaptureDeps(req) {
@@ -1986,8 +2082,8 @@ router.patch('/:name/archive', requireOperatorWrite, async (req, res) => {
     const result = await serializeProjectStoreOperation(req.params.name, async () => {
       if (completeBook !== true) {
         refuseCompletedBookItem(await readProject(req.params.name))
-        // Taking a test copy off the archive keeps it: it is an ordinary project now.
-        return { project: await updateProject(req.params.name, { archived: !!archived, ...(archived ? {} : { test: undefined }) }) }
+        // Taking one off the archive keeps it: it is an ordinary project now.
+        return { project: await updateProject(req.params.name, { archived: !!archived, ...(archived ? {} : { test: undefined, broughtOut: true }) }) }
       }
       const start = await bookActionContext(req.params.name, false, { requireMember: 'if-member' })
       const send = req.app?.locals?.sendProjectSourceDaemon
@@ -2149,7 +2245,7 @@ router.patch('/:name/star', requireOperatorWrite, async (req, res) => {
   try {
     const { starred } = req.body
     const updates = { starred: !!starred }
-    if (updates.starred) Object.assign(updates, { archived: false, test: undefined })
+    if (updates.starred) Object.assign(updates, { archived: false, test: undefined, broughtOut: true })
     // Starring unarchives, so a completed book item returns only through Edit.
     const project = await serializeProjectStoreOperation(req.params.name, async () => {
       if (updates.starred) refuseCompletedBookItem(await readProject(req.params.name))
@@ -3335,13 +3431,7 @@ router.get('/:name/tex-outline', requireRead, async (req, res) => {
     const root = selectTexOutline(fileRoot, section)
     if (depth === 5) await addTexOutlineClauses(text, root)
     if (req.query.editor === '1') {
-      const headings = outlineHeadings(fileRoot)
-      const names = new Set(headings.flatMap(n => [n.title.text, n.label]))
-      const sections = headings.filter(n => n.rank <= 2).map(n => {
-        let value = '@' + n.id
-        while (names.has(value)) value = '@' + value
-        return { value, title: n.title.text, rank: n.rank }
-      })
+      const sections = outlineSections(fileRoot)
       return res.set('Cache-Control', 'no-store').json({ ...texOutlineEditorData(text, settings, root), meta, sections, readOnly })
     }
     const markdown = formatTexOutlineFile(meta, formatEditableTexOutline(text, settings, root))

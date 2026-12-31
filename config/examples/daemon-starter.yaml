@@ -76,11 +76,20 @@ models:
             medium: {}
             high: {}
 # The accounts a Claude launch may bill to. Each account keeps its own copy of
-# every lane under configRoot and its own OAuth token file. A launch uses
-# `default`; the agents panel and `tlda agent wake --center <account>` move an
-# agent to another one, keeping its conversation. `people` gives a person's new
-# agents that person's account: a person's own mints, and the mints of agents
-# working for them. A person whose account is undeclared or has no readable
+# every lane under configRoot and its own OAuth token file. An agent that starts
+# or wakes with no account picked uses the one, of those not under `people`,
+# whose weekly limit resets first and that still has usage for its model (its
+# five-hour limit included; a model with a weekly limit of its own, that one
+# too). With all of them out, the one that comes back first; the agent starts
+# and works once it resets. `default` is used
+# when a usage reading is missing or too old, and the start says so. An account
+# somebody picked is kept: the agents panel and `tlda agent wake --center
+# <account>` move an agent to one, keeping its conversation. `people` gives a
+# person's new agents that person's account: a person's own mints, and the
+# mints of agents working for them or started for them. With no model named
+# such an agent runs `models.default` if that is a Claude model, else the first
+# Claude model listed. Do not list the owner of this machine under `people`:
+# their agents would then always use that one account. A person whose account is undeclared or has no readable
 # token cannot mint until it is fixed; their agents never fall back to `default`.
 # accounts:
 #   claude:

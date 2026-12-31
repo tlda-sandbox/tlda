@@ -17,7 +17,7 @@
  * explicit --once refresh or successful member publication may establish it.
  * Unchanged inputs skip assembly after a restart; a deployed app revision or a
  * changed destination configuration counts as changed input. Failed
- * refreshes stay pending and changes made while stopped remain observable.
+ * assemblies stay pending until inputs change or an explicit --once refresh.
  * TLDA_PREVIEW_PUBLICATION_DESTINATION selects the prepared file installer;
  * it reads current accepted members through the configured server and its
  * existing binding registry. TLDA_PREVIEW_SOURCE_BINDINGS, when supplied,
@@ -30,62 +30,23 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { classroomDeliveryCache } from '../server/lib/classroom-delivery.mjs'
-import { boundPreviewIntegrationOptions, integrationItems, previewSelectionRefusal, readIntegrationArtifact, readPreviewSelection, recordPreviewBlocked, runPreviewIntegration } from '../server/lib/preview-integration.mjs'
+import { boundPreviewIntegrationOptions, previewSelectionRefusal, readPreviewSelection, recordPreviewBlocked, runPreviewIntegration } from '../server/lib/preview-integration.mjs'
 import { readAcceptedCourseSources } from '../server/lib/course-preview-sources.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CHECKOUT = join(HERE, '..')
-const MAX_FAILURE_BACKOFF_MS = 3600_000
-const SKIP_RECURSIVE_STATIC_DIRS = new Set(['static', 'app', 'assets', 'site-assets', '.github'])
-
-function treeStamp(root, rel = '') {
-  const out = []
-  let entries
-  try { entries = readdirSync(join(root, rel), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)) } catch { return out }
-  for (const entry of entries) {
-    const childRel = rel ? `${rel}/${entry.name}` : entry.name
-    const full = join(root, childRel)
-    let st
-    try { st = lstatSync(full) } catch { continue }
-    out.push([childRel, st.mtimeMs, st.size, entry.isDirectory()])
-    if (entry.isDirectory() && !entry.isSymbolicLink()) out.push(...treeStamp(root, childRel))
-  }
-  return out
-}
-
-function staticCarryStamp(staticDir) {
-  if (!staticDir || !existsSync(staticDir)) return null
-  const out = []
-  let entries
-  try { entries = readdirSync(staticDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)) } catch { return out }
-  for (const entry of entries) {
-    const full = join(staticDir, entry.name)
-    let st
-    try { st = lstatSync(full) } catch { continue }
-    out.push([entry.name, st.mtimeMs, st.size, entry.isDirectory()])
-    if (entry.isDirectory() && !entry.isSymbolicLink() && !SKIP_RECURSIVE_STATIC_DIRS.has(entry.name)) {
-      out.push(...treeStamp(staticDir, entry.name))
+// A reader can be repaired in place without a new selected build or a new
+// recorded root. Include unlisted HTML below static/book too.
+function carriedHtmlStamp(dir, hash = createHash('sha256')) {
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const file = join(dir, entry.name)
+    if (entry.isDirectory()) carriedHtmlStamp(file, hash)
+    else if (/\.html?$/i.test(entry.name)) {
+      const { mtimeMs, size } = lstatSync(file)
+      hash.update(JSON.stringify([file, mtimeMs, size]))
     }
   }
-  return out
-}
-
-export function watchPollFingerprint({ selection, projectsDir, storeRoot, staticDir, statePath, appIdentity }) {
-  const { items } = integrationItems(selection.spec, projectsDir)
-  const artifacts = items.map(item => {
-    const r = readIntegrationArtifact(item.project, item.root, item.branch, storeRoot)
-    return [item.project, item.root, r.via, r.entry?.buildId || null, r.entry?.provenance?.sourceRevision || null, r.miss?.buildId || null]
-  })
-  const deliveryDir = staticDir ? classroomDeliveryCache(staticDir) : null
-  return createHash('sha256').update(JSON.stringify({
-    spec: selection.spec,
-    appIdentity,
-    state: statePath && existsSync(statePath) ? readFileSync(statePath, 'utf8') : null,
-    artifacts,
-    deliveryCache: deliveryDir && existsSync(deliveryDir) ? treeStamp(deliveryDir) : null,
-    staticCarry: staticCarryStamp(staticDir),
-  })).digest('hex')
+  return hash
 }
 
 function usage() {
@@ -122,12 +83,13 @@ async function main(argv) {
   }
   // What assembles the tree: this checkout's revision and the destination
   // configuration files it reads (an absent one is recorded as absent).
-  const appIdentity = {
-    revision: execFileSync('git', ['-C', CHECKOUT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+  const revision = execFileSync('git', ['-C', CHECKOUT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  const appIdentity = () => ({
+    revision,
     configuration: [configDir, process.env.TLDA_PREVIEW_PUBLICATION_DESTINATION].filter(Boolean)
       .flatMap(dir => ['daemon.yaml', 'server.yaml'].map(file => join(dir, file)))
       .map(path => [path, existsSync(path) ? createHash('sha256').update(readFileSync(path)).digest('hex') : null]),
-  }
+  })
   const base = {
     courseDir, projectsDir, storeRoot, staticDir,
     distDir: join(CHECKOUT, 'dist'), configDir,
@@ -136,32 +98,12 @@ async function main(argv) {
     log: line => console.log(line),
   }
 
-  let failedKey = null
-  let consecutiveFailures = 0
-  let nextRetryAt = 0
-
   for (;;) {
-    let pollKey = null
     try {
       const selection = await readPreviewSelection({ courseDir, courseProject, ...currentSources })
-      if (!once) {
-        pollKey = watchPollFingerprint({ selection, projectsDir, storeRoot, staticDir, statePath: base.statePath, appIdentity })
-        if (failedKey !== null) {
-          if (pollKey !== failedKey) {
-            failedKey = null
-            consecutiveFailures = 0
-            nextRetryAt = 0
-          } else if (Date.now() < nextRetryAt) {
-            await new Promise(resolveSleep => setTimeout(resolveSleep, intervalMs))
-            continue
-          }
-        }
-      }
       const result = await runPreviewIntegration({ ...base, ...selection,
-        publishPrepared: currentSources.publishPrepared || null, selectionChangeOnly: !once, appIdentity })
-      failedKey = null
-      consecutiveFailures = 0
-      nextRetryAt = 0
+        publishPrepared: currentSources.publishPrepared || null, selectionChangeOnly: !once, appIdentity: appIdentity(),
+        watchCarry: once ? null : () => existsSync(staticDir) ? carriedHtmlStamp(staticDir).digest('hex') : null })
       console.log(`[preview-integration-watch] pass: ${result.delivered ? `delivered ${result.files} file(s)` : result.reason}`
         + (result.skipped?.length ? ` (${result.skipped.length} member(s) skipped)` : ''))
     } catch (error) {
@@ -169,14 +111,8 @@ async function main(argv) {
       if (refusal) {
         recordPreviewBlocked(base.statePath, refusal)
         console.error(`[preview-integration-watch] blocked: linked ${refusal.kind} is absent: ${refusal.missing}; keeping the served tree`)
-      } else if (once) {
-        console.error(`[preview-integration-watch] pass failed: ${error?.message || error}`)
       } else {
-        consecutiveFailures = pollKey !== null && pollKey === failedKey ? consecutiveFailures + 1 : 1
-        failedKey = pollKey
-        const backoffMs = Math.min(MAX_FAILURE_BACKOFF_MS, intervalMs * 2 ** (consecutiveFailures - 1))
-        nextRetryAt = Date.now() + backoffMs
-        console.error(`[preview-integration-watch] pass failed (keeps watching; retry in ${Math.round(backoffMs / 1000)}s unless inputs change): ${error?.message || error}`)
+        console.error(`[preview-integration-watch] pass failed: ${error?.message || error}`)
       }
       if (once) process.exitCode = 1
     }

@@ -795,7 +795,8 @@ export class DocClosureBuilder {
     for (const [short, from] of this.shortFormatRefs) {
       const found = this.findExtensionDir(short)
       if (!found) {
-        this.missing.push({ from, ref: `format ${short}-<base>`, path: `_extensions/*/*/${short}` })
+        // The selective Git scan uses the bare path to find direct and owner-scoped directories.
+        this.missing.push({ from, ref: `format ${short}-<base>`, path: `_extensions/${short}` })
         continue
       }
       this.addTree(found.refPath, found.realAbs)
@@ -806,7 +807,7 @@ export class DocClosureBuilder {
     for (const [short, from] of this.filterRefs) {
       const found = this.findExtensionDir(short)
       if (!found) {
-        this.missing.push({ from, ref: `filter ${short}`, path: `_extensions/*/*/${short}` })
+        this.missing.push({ from, ref: `filter ${short}`, path: `_extensions/${short}` })
         continue
       }
       this.addTree(found.refPath, found.realAbs)

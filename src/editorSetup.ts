@@ -6,7 +6,7 @@ import {
   react,
   sortByIndex,
 } from 'tldraw'
-import type { TLShapePartial, Editor, JsonObject, TLShape, TLShapeId, Box } from 'tldraw'
+import type { TLShapePartial, Editor, JsonObject, TLShape, TLShapeId, Box, TLCamera } from 'tldraw'
 import { initialCameraBounds, liveCameraBounds } from './loaders/pageLayout'
 import { PAGES_FROM } from './activeConfig'
 import { fetchDocumentManifest } from './loaders/documentFormatLoader'
@@ -29,7 +29,7 @@ import { beginHighlightCard, cancelHighlightVoice, highlightSnapped } from './hi
 import { BESIDE_PAPER_ROLE, placeBesidePaper } from './loaders/besidePaper'
 import type { HtmlPageEntry } from './loaders/htmlLoader'
 import { compareColumnRightEdge, paperLeanHandleId, watchBesidePaper } from './besidePaperRestack'
-import { getDeviceId, getHumanId, isDeviceReady, subscribe, whenDeviceReady } from './fleet/fleet-data.mjs'
+import { getDeviceId, getHumanId, isDeviceReady, savePerson, subscribe, whenDeviceReady } from './fleet/fleet-data.mjs'
 import { checkLeanLinks, installLeanLinks } from './leanLinks'
 import { installLeanJudgments } from './leanJudgments'
 
@@ -66,7 +66,8 @@ import {
 } from './annotationVisibility'
 // getRole import removed (unused)
 import { cleanupHtmlShapeData } from './shapes/HtmlPageShape'
-import { SPATIAL_MAP_ZOOM_STEPS } from './spatialDocumentWorld'
+import { SPATIAL_MAP_ZOOM, SPATIAL_MAP_ZOOM_STEPS } from './spatialDocumentWorld'
+import { isPhoneViewport } from './phoneViewport'
 import {
   deckReloadNowMs,
   deckReloadWallMs,
@@ -110,6 +111,8 @@ type AnnotationMeta = {
  *  a group; on-text pen marks stay stationary; highlights track their exact
  *  source text span via `remapHighlights`; understanding-lines use
  *  `remapRibbonSegments`. */
+// What a reader draws or writes, as opposed to the panels and pages the app places.
+const READER_MARK_TYPES = new Set(['draw', 'highlight', 'arrow', 'geo', 'text', 'line', 'math-note'])
 const VERTICAL_ANCHORED_TYPES = new Set(['math-note', 'inline-doc'])
 
 /**
@@ -1158,6 +1161,7 @@ export function syncDocumentShapes(editor: Editor, document: SvgDocument): boole
 export function setupSvgEditor(editor: Editor, document: SvgDocument): {
   shapeIdSet: Set<TLShapeId>
   shapeIds: TLShapeId[]
+  restoreCamera: (camera: Pick<TLCamera, 'x' | 'y' | 'z'>) => void
   updateBounds: (bounds: any) => void
   ensurePagesAtBottom: () => void
   refreshPageShapes: () => void
@@ -1259,6 +1263,7 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
       // hidden from presenter until published. (The old remove+mergeRemoteChanges
       // approach fought @tldraw/sync's rebase protocol and shapes disappeared.)
       if (source === 'user' && !shape.meta?.createdAt) {
+        if (READER_MARK_TYPES.has(shape.type)) savePerson()
         const isViewerDraft = isDraftMode()
         editor.store.update(shape.id, (s: any) => ({
           ...s,
@@ -1418,6 +1423,44 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
   let targetBounds = initialCameraBounds(document.pages)
 
   const isSlides = document.format === 'slides'
+  const isHtml = HTML_PAGE_FORMATS.has(document.format || '')
+
+  function pageCameraConstraints(bounds: Box) {
+    return {
+      bounds,
+      padding: { x: isSlides ? 16 : isHtml && isPhoneViewport() ? 0 : 100, y: isSlides ? 16 : 50 },
+      origin: { x: isSlides ? 0 : 0.5, y: 0 },
+      initialZoom: isSlides ? 'default' as const : 'fit-x-100' as const,
+      baseZoom: 'default' as const,
+      behavior: 'free' as const,
+    }
+  }
+
+  function fitPhoneHtmlPage(bounds: Box) {
+    const { w: width } = editor.getViewportScreenBounds()
+    // A very wide page still needs a reading zoom that mounts its frame.
+    const z = Math.max(SPATIAL_MAP_ZOOM + 0.01, Math.min(1, width / bounds.w))
+    editor.setCamera({ x: width / (2 * z) - bounds.center.x, y: 50 / z - bounds.y, z })
+  }
+
+  function restoreCamera(camera: Pick<TLCamera, 'x' | 'y' | 'z'>) {
+    const firstPage = document.pages[0]
+    if (isHtml && firstPage && isPhoneViewport() && PAGES_FROM !== 'files'
+      && camera.z > 0 && camera.z <= SPATIAL_MAP_ZOOM && editor.getCurrentPageShapeIds().has(firstPage.shapeId)) {
+      const { w: width } = editor.getViewportScreenBounds()
+      const bounds = initialCameraBounds(document.pages)
+      const oldZoom = (width - 200) / bounds.w
+      // A reload can restore the old automatic fit. Recognize its exact
+      // margins so deliberately zoomed or scrolled views keep their place.
+      if (Math.abs(camera.z - oldZoom) < 0.00001
+        && Math.abs((camera.x + bounds.x) * camera.z - 100) < 0.5
+        && Math.abs((camera.y + bounds.y) * camera.z - 50) < 0.5) {
+        fitPhoneHtmlPage(liveCameraBounds([firstPage], id => editor.getShape(id)))
+        return
+      }
+    }
+    editor.setCamera(camera)
+  }
 
   function applyCameraBounds() {
     if (isSlides) {
@@ -1476,16 +1519,6 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
         }
       }
     } else {
-      const constraintsFor = (bounds: Box) => ({
-        constraints: {
-          bounds,
-          padding: { x: 100, y: 50 },
-          origin: { x: 0.5, y: 0 },
-          initialZoom: 'fit-x-100' as const,
-          baseZoom: 'default' as const,
-          behavior: 'free' as const,
-        },
-      })
       // A document whose chapters sit on separate TLDraw pages spreads them side
       // by side, so fitting the width of all of them frames the first chapter at
       // a hundredth of its size. On a copy whose pages are files, nothing else
@@ -1493,13 +1526,18 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
       // fits the first page's own width; the constraints then widen to the whole
       // document without moving the camera. Other modes are unchanged.
       const firstPage = document.pages[0]
+      if (isHtml && firstPage && isPhoneViewport()) {
+        editor.setCameraOptions({ constraints: pageCameraConstraints(targetBounds) })
+        fitPhoneHtmlPage(liveCameraBounds([firstPage], id => editor.getShape(id)))
+        return
+      }
       const spreadAcrossPages = PAGES_FROM === 'files'
         && new Set(document.pages.map(page => page.tldrawPageId)).size > 1
-      editor.setCameraOptions(constraintsFor(spreadAcrossPages && firstPage ? firstPage.bounds : targetBounds))
+      editor.setCameraOptions({ constraints: pageCameraConstraints(spreadAcrossPages && firstPage ? firstPage.bounds : targetBounds) })
       editor.setCamera(editor.getCamera(), { reset: true })
       if (spreadAcrossPages) {
         const camera = editor.getCamera()
-        editor.setCameraOptions(constraintsFor(targetBounds))
+        editor.setCameraOptions({ constraints: pageCameraConstraints(targetBounds) })
         editor.setCamera({ x: camera.x, y: camera.y, z: camera.z })
       }
     }
@@ -1508,16 +1546,7 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
   // Constraints only — never move the camera. Used by the viewport-size signal
   // and by the post-merge page refresh, both of which must not jump the reader.
   function applyPageConstraints() {
-    editor.setCameraOptions({
-      constraints: {
-        bounds: targetBounds,
-        padding: isSlides ? { x: 16, y: 16 } : { x: 100, y: 50 },
-        origin: { x: isSlides ? 0 : 0.5, y: 0 },
-        initialZoom: isSlides ? 'default' : 'fit-x-100',
-        baseZoom: 'default',
-        behavior: 'free',
-      },
-    })
+    editor.setCameraOptions({ constraints: pageCameraConstraints(targetBounds) })
   }
 
   let isMobile = editor.getViewportScreenBounds().width < 840
@@ -1547,22 +1576,15 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
   const result = {
     shapeIdSet,
     shapeIds,
+    restoreCamera,
     updateBounds: (newBounds: any) => {
       const prevW = targetBounds.w
       const cam = editor.getCamera()
       targetBounds = newBounds
-      editor.setCameraOptions({
-        constraints: {
-          bounds: targetBounds,
-          padding: isSlides ? { x: 16, y: 16 } : { x: 100, y: 50 },
-          origin: { x: isSlides ? 0 : 0.5, y: 0 },
-          initialZoom: isSlides ? 'default' : 'fit-x-100',
-          baseZoom: 'default',
-          behavior: 'free',
-        },
-      })
+      applyPageConstraints()
       if (newBounds.w > prevW * 1.2 && !isSlides) {
-        editor.setCamera(editor.getCamera(), { reset: true })
+        if (isHtml && isPhoneViewport()) fitPhoneHtmlPage(targetBounds)
+        else editor.setCamera(cam, { reset: true })
       } else {
         editor.setCamera({ x: cam.x, y: cam.y, z: cam.z })
       }

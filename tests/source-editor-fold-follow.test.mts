@@ -20,8 +20,10 @@ function sliced(from: string, to: string) {
   return ts.transpileModule(componentSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 }
 
-const wheelSrc = sliced('  const handleWheel = (e: any) => {', '  const handleSourceScroll = (e: any) => {')
-const scrollSrc = sliced('  const handleSourceScroll = (e: any) => {', '  const currentFileConflicted =')
+// Neither harness has a linked Review pane.
+const noReview = 'const linkedReview = { current: null };\n'
+const wheelSrc = noReview + sliced('  const handleWheel = (e: any) => {', '  const handleSourceScroll = (e: any) => {')
+const scrollSrc = noReview + sliced('  const handleSourceScroll = (e: any) => {', '  const currentFileConflicted =')
 const cancelSrc = sliced('  const cancelFollowForFold = () => {', '  useEffect(() => {')
 
 // The view-only extensions array, evaluated for real in the tests below.

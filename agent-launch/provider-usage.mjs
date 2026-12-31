@@ -9,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { claudeAccountTokens, codexHomeFor } from './launch-credentials.mjs'
 import { claudeAccounts, defaultClaudeAccount } from './claude-center.mjs'
+import { sharedWindowUsedUp } from '../shared/spawn-model-options.mjs'
 import { jwtExpiresAt, readClaudeTokenFile, tokenFileVersion } from './claude-token-file.mjs'
 
 const DEFAULT_TIMEOUT_MS = 5_000
@@ -29,9 +30,9 @@ const AGY_KEYRING_REASON = 'logged in via Keychain; usage unknown'
 // ever read here.
 const AGY_KEYCHAIN_SERVICE = 'gemini'
 
-/** A seat is exhausted when any of its windows is used up, or its provider says so. */
+/** A seat is exhausted when a window every model shares is used up, or its provider says so. */
 function seat(base, { windows = [], limitReached = false, plan = null, now }) {
-  const exhausted = limitReached || windows.some(w => w.usedPercent >= 100)
+  const exhausted = limitReached || sharedWindowUsedUp(windows)
   return { ...base, status: exhausted ? 'exhausted' : 'ok', windows, ...(plan ? { plan } : {}), observedAt: now }
 }
 const unknown = (base, reason, now) => ({ ...base, status: 'unknown', reason, observedAt: now })
@@ -68,6 +69,11 @@ function jwtExpired(token, nowMs) {
   return expiresAt !== null && nowMs >= expiresAt
 }
 
+// The response names the limits every model shares, and older ones for Opus and
+// Sonnet, as fields. A limit one model has to itself (Fable's weekly one) is
+// only in `limits`: { kind: 'weekly_scoped', percent, resets_at, scope: { model:
+// { display_name } } }. It can leave out its reset, which is then the shared
+// weekly one.
 function claudeWindows(j) {
   const windows = []
   for (const [name, w] of [['5h', j.five_hour], ['weekly', j.seven_day], ['weekly opus', j.seven_day_opus], ['weekly sonnet', j.seven_day_sonnet]]) {
@@ -76,6 +82,17 @@ function claudeWindows(j) {
     windows.push({
       name, usedPercent: w.utilization, remainingPercent: Math.max(0, 100 - w.utilization),
       resetsAtMs: Number.isFinite(resets) && resets > 0 ? resets : null,
+    })
+  }
+  for (const limit of Array.isArray(j.limits) ? j.limits : []) {
+    if (limit?.kind !== 'weekly_scoped' || !Number.isFinite(limit.percent) || limit.percent < 0) continue
+    const family = String(limit.scope?.model?.display_name || '').toLowerCase().replace(/^claude\s+/, '').match(/^[a-z]+/)?.[0]
+    const name = `weekly ${family}`
+    if (!family || windows.some(w => w.name === name)) continue
+    const resets = limit.resets_at ? Date.parse(limit.resets_at) : NaN
+    windows.push({
+      name, usedPercent: limit.percent, remainingPercent: Math.max(0, 100 - limit.percent),
+      resetsAtMs: Number.isFinite(resets) && resets > 0 ? resets : windows.find(w => w.name === 'weekly')?.resetsAtMs ?? null,
     })
   }
   return windows
@@ -103,7 +120,7 @@ export function heldClaudeUsage(reading, file, now, fresh) {
   if (!claudeUsageMatchesTokenFile(reading, file, now)) return null
   if (fresh && !reading.stale) return reading
   const windows = reading.windows.filter(w => w.resetsAtMs > now)
-  if (!windows.length || (reading.status === 'exhausted' && !windows.some(w => w.usedPercent >= 100))) return null
+  if (!windows.length || (reading.status === 'exhausted' && !sharedWindowUsedUp(windows))) return null
   return { ...reading, windows, stale: true }
 }
 

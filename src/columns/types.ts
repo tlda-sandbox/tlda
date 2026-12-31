@@ -88,8 +88,11 @@ export interface PassageOption {
   /** The source as a person reads it (`readable` in shared/compare-text.mjs). */
   readable: string
   is_live: boolean
+  created_at?: string | null
   superseded_by?: string | null
   rankings: OptionRanking[]
+  /** Set when this replaces more of the paper than its slot's `anchor_source`: an old version can reach further than the edits do. */
+  passage?: string
 }
 
 /** One place in the paper with more than one version, its options in ranked order. */

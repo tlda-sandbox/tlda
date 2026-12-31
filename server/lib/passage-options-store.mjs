@@ -226,14 +226,14 @@ export function summarizeSlot(slot, { text }) {
   }
 }
 
-export function presentSlot(slot, { text, revision, versions = [], names, includeSuperseded = false }) {
+export function presentSlot(slot, { text, revision, versions = [], names, includeSuperseded = false, type = false }) {
   const { file, slot_id, current_source } = slot
   const range = findPassage(text || '', current_source, file)
   const stale = !!range.error
   const place = stale ? null : placeInVersions(text, range, versions, file)
   const span = place && passageSpan(text, place, file)
   const { before, after } = stale ? { before: '', after: '' } : surroundingSentences(text, place, file)
-  const read = source => readable(source, file, names)
+  const read = source => readable(source, file, names, { type })
   const options = []
   function baseline(option_id, kind, label, source, base_revision, created_at) {
     options.push({ option_id, kind, label, source, readable: read(source), author: null, author_name: '',

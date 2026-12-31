@@ -71,6 +71,7 @@ export async function captureForTranscript(track: MediaStreamTrack | null | unde
     tap = { track, copy, source, worklet }
     if (context.state === 'running') trouble(null)
   } catch (error) {
+    // The call goes on without this person's words; trouble() below says so on everyone's button.
     log.warn('livekit', 'transcript capture failed', { error: String(error) })
     context = null
     loading = null

@@ -31,6 +31,7 @@ import { projectPickerRows, duplicateProjectTitles } from '../shared/project-pic
 import { projectLinkHref } from '../shared/project-link.mjs'
 import { useIndexTags } from './IndexTags'
 import type { IndexTags } from './paperIndexModel'
+import { HistoryClockBar } from './HistoryClockBar'
 import { subscribeChatArrivals } from './fleet/chat-subscription.mjs'
 import { convertChatEvent } from './fleet/convert-chat-event.mjs'
 import { getHumanId, sendViewingContext, subscribe as subscribeFleet } from './fleet/fleet-data.mjs'
@@ -2650,6 +2651,7 @@ function App() {
   return (
     <ClassroomInstructorHandoff>
       <DocumentApp />
+      <HistoryClockBar />
       {/* Beside the page and not in it, so a call outlives the project it began in. */}
       <LiveRoomController />
       {!shouldSuppressFleetGuide() && <CallButton />}
