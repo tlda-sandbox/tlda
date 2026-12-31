@@ -24,8 +24,9 @@ const MAX_RETRY_DELAY_MS = 30_000
 // their identities, not just their bytes: restoring old bytes is a new write.
 const PUBLISHED_REVISION_MEMORY = 16
 // How long a pinned write waits for the writes ahead of it to finish building,
-// and how often it looks.
-export const WRITE_WAIT_MS = 90_000
+// and how often it looks. Shorter than the 30 seconds the command line gives a
+// request: a caller that stops listening takes its edit for failed.
+export const WRITE_WAIT_MS = 20_000
 const WRITE_CHECK_MS = 300
 
 function readJson(path) {
@@ -1748,7 +1749,7 @@ export function createSourceRoomDaemon({
     }
   }
 
-  async function submitFiles(project, payload = {}, { acceptedOnly = false, restoredProse = null, waitMs = WRITE_WAIT_MS } = {}) {
+  async function submitFiles(project, payload = {}, { acceptedOnly = false, restoredProse = null, waitMs = WRITE_WAIT_MS, gone = () => false } = {}) {
     const projectRecord = await readProject(project)
     if (!projectRecord) return { status: 404, body: { ok: false, error: 'Project not found' } }
     assertProjectRestored(projectRecord)
@@ -1814,6 +1815,8 @@ export function createSourceRoomDaemon({
       return { status: 400, body: { ok: false, error: 'An accepted-only submission requires a source revision and cannot resolve a held room' } }
     }
     const waitUntil = Date.now() + waitMs
+    // Nobody is there to be told, so nothing is written.
+    const left = { status: 409, body: { ok: false, status: 'gone', error: 'The request ended while it waited, so nothing was written.' } }
     for (;;) {
       if (hasExpectedRevision && !await waitForWrites(project, waitUntil - Date.now())) {
         return { status: 409, body: { ok: false, status: 'busy', error: 'An earlier edit to this paper is still building, so nothing was written. Try again when it is in.' } }
@@ -1829,6 +1832,7 @@ export function createSourceRoomDaemon({
     function submitFilesNow() { return serializedPublication(project, async () => {
       // Another write can have been taken while this one waited for the lock.
       if (hasExpectedRevision && (await writesOnTheirWay(project)).length) return null
+      if (gone()) return left
       // Check the caller pin first, under the publication serialization and
       // before room initialization or mutation. A rejection changes no room
       // file, branch, proposal or accepted source.

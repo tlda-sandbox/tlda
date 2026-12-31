@@ -219,6 +219,8 @@ export function evaluateAppliedRenderReceipt(params: {
   submittedRevision: string | null
   renderedRevision: string | null
   renderedRevisionAtApply: string | null
+  /** The version the edit was put on, which can come on screen after it was sent. */
+  madeOnRevision?: string | null
   optionsRevision: string | null
   appliedSource: string
   liveSource: string
@@ -249,7 +251,7 @@ export function evaluateAppliedRenderReceipt(params: {
 
   // A different revision rendered after we applied (either a successor build
   // that includes our edit, or a competing edit that superseded ours).
-  if (params.renderedRevision && params.renderedRevision !== params.renderedRevisionAtApply) {
+  if (params.renderedRevision && params.renderedRevision !== params.renderedRevisionAtApply && params.renderedRevision !== params.madeOnRevision) {
     if (params.optionsRevision !== params.renderedRevision) return 'building'
     if (!params.slotStale && textMatches) return 'rendered'
     return 'superseded'
