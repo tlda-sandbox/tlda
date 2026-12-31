@@ -187,6 +187,17 @@ try {
     assert.equal(await cell.locator('.nb-result-table').count(), 1)
     assert.equal(await page.evaluate(() => window.tldaNotebook.engine.stats().sessionInitCount), 0)
   })
+  if (process.argv.includes('--with-r')) await step('a single result is kept over a reload, and an error never replaces what the page came with', async () => {
+    const run = async code => {
+      await cell.locator('.nb-code').click(); await page.waitForFunction(() => window.tldaNotebook.active)
+      await page.keyboard.press('Control+a'); await page.keyboard.type(code); await page.keyboard.press('Control+Enter'); await page.waitForTimeout(300)
+      await page.waitForFunction(() => !document.querySelector('[data-running], [data-queued]'), null, { timeout: 45000 })
+      await page.keyboard.press('Escape'); await page.waitForTimeout(500); await load(); await page.waitForTimeout(400)
+      return (await cell.locator('.nb-output').innerText()).trim()
+    }
+    assert.equal(await run('6 * 7'), '[1] 42')
+    assert.doesNotMatch(await run('stop("no")'), /Error/)
+  })
   if (process.argv.includes('--with-r')) await step('long output scrolls in one window, with a way to its end and back', async () => {
     await cell.locator('.nb-code').click(); await page.waitForFunction(() => window.tldaNotebook.active); await page.keyboard.press('Control+a'); await page.keyboard.type('1:4000'); await page.keyboard.press('Control+Enter')
     await page.waitForFunction(() => /\[3\d\d\d\]/.test(document.querySelector('.nb-cell .nb-output').textContent), null, { timeout: 45000 })

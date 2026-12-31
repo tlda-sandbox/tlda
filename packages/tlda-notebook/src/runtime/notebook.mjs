@@ -574,7 +574,7 @@ export async function mountNotebook({
     const nodes = drawResults(scope, results)
     if (sound) nodes.push(element('audio', { controls: true, src: URL.createObjectURL(sound), 'aria-label': 'Transformed result' }))
     piece.cell.showResults(nodes, code, { needsAbove: missing })
-    const failed = /^Error/m.test(problem) || /^(?!Warning)/.test(problem) && results.length === 1
+    const failed = Boolean(problem) && (/^Error/m.test(problem) || !problem.startsWith('Warning') && results.length === 1)
     // An error is not kept over output the page came with; a reload shows that again.
     if (failed && piece.cell.fromPage) return problem
     try { await runs(scope, runKey(piece), { source: code, results }) }
