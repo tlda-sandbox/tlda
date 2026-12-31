@@ -20,6 +20,17 @@ test('one uncertain member, a cross-cutting edit or a missing check expands to t
   assert.deepEqual(chooseChecks(['src/voiceTransitions.mjs'], ['chat', 'writing', 'end', 'agents']).checks,
     ['chat', 'writing', 'end', 'agents'])
 })
+test('registration through a known consumer expands checks without narrowing an edit to that container', () => {
+  const matrix = [...all, 'layout', 'front']
+  const via = new Map([['src/SvgDocument.tsx', 'layout panels']])
+  const result = chooseChecks(['src/shapes/FleetAgentsShape.tsx'], matrix, via)
+  assert.ok(result.checks.includes('agents'))
+  assert.ok(result.checks.includes('layout'))
+  assert.ok(!result.checks.includes('marks'))
+  assert.equal(chooseChecks(['src/SvgDocument.tsx'], matrix, via).checks, matrix)
+  assert.deepEqual(select(['docs/live-deploy.md']).checks, select([]).checks)
+  assert.deepEqual(select(['config/other.md']).checks, all)
+})
 test('comparison names misses and never treats an empty or failed job as a pass', () => {
   const good = { check: 'chat', screen: 'laptop', steps: [{ name: 'ok', ok: true }] }
   const failure = { ...good, check: 'marks', steps: [{ name: 'follow', ok: false }] }
