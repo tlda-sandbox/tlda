@@ -38,9 +38,9 @@ cert_all() { # <what a blocked one may say> <place...>
 echo "# $(sw_vers -productVersion) $(uname -m)"
 check '*can be changed without the administrator password*' 'it refuses to install from a checkout' sudo claude-door/office/install.sh
 # What the line in the guide does: root unpacks a commit into a folder of its own.
-SRC=$(sudo mktemp -d /private/var/root/source.XXXXXX); git archive HEAD | sudo tar x -C "$SRC"
+SRC=$(sudo mktemp -d /private/var/root/source.XXXXXX); if [ -n "${GITHUB_SHA:-}" ]; then sudo sh -c "cd $SRC && curl -fsSL https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz | tar xz --strip-components 1"; else git archive HEAD | sudo tar x -C "$SRC"; fi
 sudo $SRC/claude-door/office/install.sh || exit 1
-sudo chmod g+w $SRC/claude-door/door.mjs; check '*door.mjs can be changed*' 'or from a copy with one loose file' sudo $SRC/claude-door/office/install.sh; sudo chmod g-w $SRC/claude-door/door.mjs
+sudo chgrp staff $SRC/claude-door/door.mjs; check '*door.mjs can be changed*' 'or from a copy with one loose file' sudo $SRC/claude-door/office/install.sh; sudo chgrp wheel $SRC/claude-door/door.mjs
 check '*PRIVATE KEY*' 'it made its own key for the line' sudo cat $R/etc/line_key
 check '*ermission denied*' 'which the everyday user cannot read' cat $R/etc/line_key
 
