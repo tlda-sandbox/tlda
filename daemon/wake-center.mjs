@@ -1,7 +1,9 @@
 import { existsSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
-import { chooseClaudeAccount, claudeAccountOut, isOwnClaudeAccount } from '../agent-launch/claude-account-choice.mjs'
+import { chooseClaudeAccount, claudeAccountOwners, claudeAccountOut, isOwnClaudeAccount } from '../agent-launch/claude-account-choice.mjs'
 import { claudeAccountApplies, claudeAccounts, claudeCenterChoices, counterpartConfigDirs, validateClaudeCenter } from '../agent-launch/claude-center.mjs'
+import { heldClaudeUsage } from '../agent-launch/provider-usage.mjs'
+import { claudeUsageForModel, seatUsageSummary } from '../shared/spawn-model-options.mjs'
 
 // A project's account can change while Codex sleeps. Its session stays in
 // the original account's copy of the same lane. Keep today's grant and model.
@@ -70,7 +72,7 @@ export function automaticWakeAccount({ facts, model, accounts, home, seats, fres
 // owner flips, so after a flip it named the other account, and the usage-limit
 // offer proposed moving a limited agent back onto the account it was limited
 // on. An agent with no recorded account is an error, not a guess.
-export function agentAccountChoices({ facts, home, accounts } = {}) {
+export function agentAccountChoices({ facts, home, accounts, held, now = Date.now() } = {}) {
   const refusal = accountSelectionRefusal(facts)
   if (refusal) return { ok: true, harness: facts?.processState?.harness || facts?.launchRecipe?.kind || null, accounts: [], current: null, reason: refusal }
   const current = facts.launchRecipe.claudeCenter
@@ -84,10 +86,25 @@ export function agentAccountChoices({ facts, home, accounts } = {}) {
       error: `${who} has no recorded Claude account: its mint ${facts.mintId || '(unknown)'} has no claudeCenter in launch_recipe, so the account it runs on is unknown. It is not inferred from the default account.`,
     }
   }
+  const choices = claudeCenterChoices(home, accounts)
+  const { values } = claudeAccounts({ accounts, home })
+  const model = facts.launchRecipe.modelSpec || { alias: facts.launchRecipe.model }
+  for (const choice of choices) {
+    const owners = claudeAccountOwners({ center: choice.name, accounts, home })
+    if (owners.length) choice.ownerIds = owners
+    if (!held) continue
+    // Use the same credential and model windows as the mint check.
+    const seat = held.seats?.find(s => s.harness === 'claude' && s.account === choice.name)
+    const file = values.find(row => row.name === choice.name).token
+    const usage = claudeUsageForModel(heldClaudeUsage(seat, file, now, held.fresh), model)
+    const summary = seatUsageSummary(usage, now)
+    choice.limited = summary?.known ? summary.exhausted : null
+  }
   return {
     ok: true,
     harness: 'claude',
-    accounts: claudeCenterChoices(home, accounts),
+    accounts: choices,
+    forPerson: facts.launchRecipe.for || null,
     current,
   }
 }

@@ -5,8 +5,10 @@ function parsedMetadata(metadata) {
   try { return JSON.parse(metadata) } catch { return null }
 }
 
-/** Claude Code's or Codex's usage-limit refusal, recorded as the agent's own text. */
+/** The roster and chat must recognize the same recorded refusal. */
 export function isUsageLimitRefusal(type, metadata, text) {
+  // The terminal may report the same refusal before or after the transcript.
+  if (type === 'terminal_attention') return /^out of credits(?::|$)/i.test(String(text || ''))
   return type === 'activity'
     && parsedMetadata(metadata)?.tool === '_text'
     && USAGE_LIMIT_REFUSAL_RE.test(String(text || '').trim())
