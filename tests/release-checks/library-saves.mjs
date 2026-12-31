@@ -47,7 +47,7 @@ async function savingRecoversFromDroppedConnection({ browser, origin, project, s
     await page.waitForFunction(() => {
       const b = document.querySelector('.tlda-lib-cap-btn--primary')
       return b && !b.disabled && !b.textContent?.includes('Saving')
-    }, { timeout: 25_000 })
+    }, undefined, { timeout: 25_000 })
 
     // 2. Stalled/dropped connection must time out and clear Saving… instead of hanging forever
     const capturePattern = `**/api/projects/${encodeURIComponent(project)}/library/capture`
@@ -68,7 +68,7 @@ async function savingRecoversFromDroppedConnection({ browser, origin, project, s
         await page.waitForFunction(() => {
           const b = document.querySelector('.tlda-lib-cap-btn--primary')
           return b && !b.disabled && !b.textContent?.includes('Saving')
-        }, { timeout: 75_000 })
+        }, undefined, { timeout: 75_000 })
       } catch {
         problems.push('button stayed stuck on Saving… for 75s when the connection stalled')
       }
