@@ -366,7 +366,10 @@ function OptionCard({ slot, option, live, state, left = false, onUse, onLeave, i
       <div className="edits-col__header">
         <span className="edits-col__label">{option.is_live ? 'In the paper now' : option.kind === 'previous' ? 'Before that edit' : option.label}</span>
         {option.kind === 'previous' && !option.is_live ? <PutBack option={option} state={state} onUse={onUse} /> : !option.is_live && <UseSpot option={option} isIn={isIn} canApprove={!!approval?.can && !approval.approved} onUse={onUse} onApprove={approval?.approve} />}
-        {(onLeave || isIn) && <button type="button" className="edits-col__use edits-col__use--revert" style={isIn ? { visibility: 'hidden' } : undefined} onClick={() => onLeave?.(option, !left)}>{left ? 'Bring back' : 'Leave it'}</button>}
+        {(onLeave || isIn) && <span className="edits-col__spot" style={isIn ? { visibility: 'hidden' } : undefined}>
+          {['Leave it', 'Bring back'].map(word => <span key={word} className="edits-col__use edits-col__spot-room" aria-hidden="true">{word}</span>)}
+          <button type="button" className="edits-col__use edits-col__use--revert" onClick={() => onLeave?.(option, !left)}>{left ? 'Bring back' : 'Leave it'}</button>
+        </span>}
         {option.superseded_by && <span className="edits-col__note">earlier draft</span>}
         {ranked && <span className="edits-col__ranked" title={notes || undefined}>{ranked}</span>}
         <span className="edits-col__why" dangerouslySetInnerHTML={{ __html: whyHtml }} />
