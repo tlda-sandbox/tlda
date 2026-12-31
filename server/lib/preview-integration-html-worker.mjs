@@ -1,6 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
-import { join, posix, resolve, sep } from 'node:path'
+import { join, resolve, sep } from 'node:path'
+import { staticDocumentLinks } from '../../shared/publication-redirects.mjs'
 import { extractHtmlTocAsync } from './html-toc-extractor.mjs'
 import { injectBridge, injectSlidesBridge } from './html-injector.mjs'
 import { assertNoWalkthrough } from '../../shared/deck-workflow.mjs'
@@ -28,33 +29,6 @@ export function landingLinksNotCarried(html, staticDir) {
     if (!existsSync(target)) missing.add(href)
   }
   return [...missing]
-}
-
-// An app document route as authored (`/docs/<project>/[app/]<course path>`) or
-// as Quarto relativizes it against the member's output root (`../docs/...`).
-const APP_DOCUMENT_HREF = /^(?:\/|(?:\.\.?\/)+)docs\/[^/?#]+\/(?:app\/)?(?!history\/|static\/)([^?#]+\.html)([?#].*)?$/
-
-/**
- * Point app document routes at the course page the static half carries.
- *
- * A book member's file sits at its course path in its project and at
- * `book/<course path>` here, so `/docs/<project>/app/decks/x.html#s` is
- * `book/decks/x.html#s`. The static host has no `/docs/` routes; a link that
- * already reaches a file is left as written.
- */
-export function staticDocumentLinks(html, pageFile, staticDir) {
-  const root = resolve(staticDir)
-  const pageDir = posix.dirname(pageFile)
-  return html.replace(/(<a\b[^>]*\bhref=)(["'])(.*?)\2/gi, (whole, open, quote, href) => {
-    const match = href.match(APP_DOCUMENT_HREF)
-    if (!match) return whole
-    const asWritten = href.startsWith('/') ? href.slice(1) : posix.join(pageDir, href)
-    let written
-    try { written = decodeURIComponent(asWritten.split(/[?#]/, 1)[0]) } catch { return whole }
-    if (existsSync(join(root, written))) return whole
-    const target = posix.relative(pageDir, `book/${match[1]}`)
-    return `${open}${quote}${target}${match[2] || ''}${quote}`
-  })
 }
 
 export async function instrumentStaticHalfHtml({ staticDir, staging = staticDir, selectedPages, pages }) {
