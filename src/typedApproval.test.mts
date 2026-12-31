@@ -1,4 +1,6 @@
+// @ts-expect-error node types are not in the app's tsconfig
 import assert from 'node:assert/strict'
+// @ts-expect-error node types are not in the app's tsconfig
 import test from 'node:test'
 import { approvedAfter, followTyping, replacing, typedSentences, type Step } from './typedApproval.ts'
 
