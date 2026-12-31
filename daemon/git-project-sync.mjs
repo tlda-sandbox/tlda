@@ -3293,21 +3293,27 @@ export function createGitProjectSync({
       return buildSyntheticClosureBase(sourceForBase, allowed)
     }
     if (local) {
-      const localMsg = (await git(['log', '-1', '--format=%B', local])).stdout
-      const localBuild = parseBuildTreeTrailer(localMsg)
-      if (localBuild && await isClosureBuildTree(localBuild)) {
-        try {
-          const common = (await git(['merge-base', localBuild, inputs])).stdout.trim()
-          if (common) return { ok: true, base: common, isStrictAdvance: await isAncestor(local, fetched) }
-        } catch {
-          /* no common closure build-tree ancestor yet; fall through to revision ancestry */
-        }
-      }
       let commonRev = null
       try {
         commonRev = (await git(['merge-base', local, fetched])).stdout.trim()
       } catch {
         /* local and fetched share no revision ancestry */
+      }
+      const localMsg = (await git(['log', '-1', '--format=%B', local])).stdout
+      const localBuild = parseBuildTreeTrailer(localMsg)
+      if (localBuild && await isClosureBuildTree(localBuild)) {
+        try {
+          const common = (await git(['merge-base', localBuild, inputs])).stdout.trim()
+          // Saves sent while an earlier one is still building get build trees
+          // that are siblings of its tree, so the trees' own ancestor can be
+          // older than the last revision both sides hold. Merged from there,
+          // edits both already hold are reported as a conflict.
+          const held = commonRev && parseBuildTreeTrailer((await git(['log', '-1', '--format=%B', commonRev])).stdout)
+          const newer = common && held && held !== common && await isClosureBuildTree(held) && await isAncestor(common, held)
+          if (common) return { ok: true, base: newer ? held : common, isStrictAdvance: await isAncestor(local, fetched) }
+        } catch {
+          /* no common closure build-tree ancestor yet; fall through to revision ancestry */
+        }
       }
       if (commonRev) {
         const commonMsg = (await git(['log', '-1', '--format=%B', commonRev])).stdout
