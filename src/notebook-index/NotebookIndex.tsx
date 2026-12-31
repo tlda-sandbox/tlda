@@ -216,7 +216,6 @@ function PaperRow({ paper, labelsByName, activeLabels, onToggleLabel, timeRange,
             changelog={changelog}
             timeRange={timeRange}
             timeScale="log-age"
-            showPageLabels={false}
             editLabel={editLabel}
             className="project-index-spacetime"
             onSelect={openEdit}

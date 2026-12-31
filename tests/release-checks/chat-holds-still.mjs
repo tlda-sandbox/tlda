@@ -105,9 +105,14 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     // Scroll up until the page asks for more, with the answer held back.
     first.holdOlder()
     const height = await first.page.evaluate(() => window.__painted.panel().clientHeight)
-    const deadline = Date.now() + 60_000
+    // Stuck and slow are different: a busy machine takes minutes over the same
+    // scrolls. Give up when the text has stopped moving.
+    const started = Date.now()
+    let top = null, since = Date.now()
     while (!first.held.length) {
-      if (Date.now() > deadline) throw new Error('scrolling up never asked for older messages')
+      const now = JSON.stringify((await first.page.evaluate(() => window.__painted.visibleMarks()))[0] ?? null)
+      if (now !== top) { top = now; since = Date.now() }
+      if (Date.now() - since > 25_000 || Date.now() - started > 480_000) throw new Error(`scrolling up never asked for older messages; the top of the chat was ${top}, and had stayed there for ${Math.round((Date.now() - since) / 1000)} s`)
       await first.scroll(-height * 0.8)
       await sleep(120)
     }

@@ -2148,7 +2148,6 @@ function DocumentPicker({
               changelog={changelog}
               timeRange={timeRange}
               timeScale="log-age"
-              showPageLabels={false}
               className="project-index-spacetime"
               onSelect={(commit, page) => openHistoryPoint(key, commit, page)}
             />

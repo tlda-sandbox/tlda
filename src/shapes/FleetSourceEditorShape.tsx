@@ -306,6 +306,8 @@ import { deckFragmentsKey, hideSlide, hideSlideUnlessIntoViewer, showAnySlidePre
 import { cameraIsAppMade, cameraKeyOf } from '../appCameraMoves'
 import { beginJump } from '../canvasJump'
 import { recordPlaceDeparture } from '../placeStack'
+import { ribbonForTyping } from '../ribbonInteraction'
+import { typedApproval } from '../typedApproval'
 import { clearVoiceAccumulator, notifyAccumulatorCursorMoved, setVoiceAccumulator } from '../voice.mjs'
 import { getHudEditor, getMainEditor } from '../wm/editor-host-bridge'
 import { FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
@@ -2575,6 +2577,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         let initialBlocked = false
         let serverSnapshot = Y.createSnapshot(Y.createDeleteSet(), new Map())
         let replayEditor: string | null | undefined
+        let typed: ReturnType<typeof typedApproval> | null = null
         const settleReplayEditor = () => {
           // Pending Yjs data is outside the integrated state vector.
           if (ydoc.store.pendingStructs || ydoc.store.pendingDs) replayEditor = null
@@ -2600,6 +2603,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           } else if (message?.type === 'status') {
             if (typeof message.sourceRevision === 'string') loadedSourceRevisionRef.current = message.sourceRevision
             if (message.status === 'synced' && message.sourceRevision) setCheckedRevision(message.sourceRevision)
+            if ((message.status === 'synced' || message.status === 'queued') && message.sourceRevision && cmViewRef.current) typed?.saved(message.sourceRevision, cmViewRef.current.state.doc)
             if (message.status === 'synced' || message.status === 'queued') {
               initialBlocked = false
               savedTextRef.current = ytext.toString()
@@ -2858,9 +2862,14 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         let currentHasConflictMarkers = hasConflictMarkers(editorText)
         setSourceHasConflictMarkers(currentHasConflictMarkers)
         const afterInput = { timer: null as ReturnType<typeof setTimeout> | null, lines: false, laser: false, outline: false, cursorTick: undefined as number | undefined }
+        if (!mergeDocs && doc?.projectName) typed = typedApproval({
+          isRemote: () => sourceRoomRemoteUpdateRef.current,
+          ...ribbonForTyping(doc.projectName, normalizeFile(file)),
+        })
         const startState = EditorState.create({
           doc: editorText,
           extensions: [
+            ...(typed ? [typed.extension] : []),
             sourceEditorHistoryKeymap,
             Prec.highest(keymap.of([{ key: 'Mod-s', run: () => { flushWriteRef.current?.(); return true }, preventDefault: true }])),
             incomingEditabilityRef.current.of([]),
@@ -3043,6 +3052,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 	        panelObserver.observe(view.dom, { childList: true, subtree: true, characterData: true })
 	        cmPanelCleanupRef.current = () => panelObserver.disconnect()
 	        cmViewRef.current = view
+        if (sourceRevision) typed?.saved(sourceRevision, view.state.doc)
         setVimModeState(useVim ? 'normal' : '')
         const cm = useVim ? getCM(view) : null
         if (cm) {

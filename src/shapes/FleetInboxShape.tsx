@@ -46,8 +46,6 @@ import { subscribeChat } from '../fleet/chat-subscription.mjs'
 import { ProjectContext } from '../PanelContext'
 import { fetchProofInfo } from '../docInfoCache'
 import { onReloadSignal } from '../useYjsSync'
-import { invalidationFromRanges } from '../invalidationGraph'
-import type { DirectNode, CascadeNode } from '../invalidationGraph'
 import katex from 'katex'
 import { getActiveMacros } from '../katexMacros'
 import MarkdownIt from 'markdown-it'
@@ -136,16 +134,6 @@ function makeChatCtx(agents: any[], tasks: any[], preambleMacros: Record<string,
   }
 }
 
-interface RibbonTask {
-  id: string
-  file: string
-  lo: number
-  hi: number
-  pageY1: number
-  pageY2: number
-  staleAt: number       // when the span went stale (0 if unknown) — sort key
-}
-
 interface DocNote {
   id: TLShapeId         // the math-note shape id (also the annotation-viewer target)
   text: string          // full note body, rendered in the detail view
@@ -167,40 +155,15 @@ interface OwnedFleetTask {
   choice?: { options: { label: string; text?: string }[] }
 }
 
-// A revalidation task derived from the proof-dependency graph (structural
-// invalidation). `direct` = the node's own statement source changed (it has its
-// own stale ribbon span you can re-approve). `cascade` = a node it depends on
-// changed, so its vetting rests on something that moved — it has no stale span
-// of its own and clears when its upstream `via` node is re-approved.
-interface NodeTask {
-  id: string                  // proof pair id (e.g. "prop:matching-cost")
-  title: string               // human title (e.g. "Proposition 8.2")
-  stale: 'direct' | 'cascade'
-  lo: number                  // statement start line
-  hi: number                  // statement end line
-  time: number                // staleAt of the originating change (sort key)
-  // direct only — the stale ribbon span(s) over this node's statement, which the
-  // approve action re-vets. (A node's statement can be covered by >1 span.)
-  spans?: RibbonTask[]
-  // cascade only — the upstream node that reached this one, and the hop count.
-  via?: string
-  viaTitle?: string
-  depth?: number
-}
-
 // One row of the inbox, regardless of kind. The unified model behind both the
 // time-interleaved stream and the grouped-by-type view.
 type InboxItem =
   | { kind: 'fleet-task'; key: string; time: number; task: OwnedFleetTask }
-  | { kind: 'task'; key: string; time: number; task: RibbonTask }
-  | { kind: 'node'; key: string; time: number; node: NodeTask }
   | { kind: 'note'; key: string; time: number; note: DocNote }
   | { kind: 'message'; key: string; time: number; thread: Thread }
 
 type DetailItem =
   | { kind: 'fleet-task'; key: string; task: OwnedFleetTask }
-  | { kind: 'task'; key: string; task: RibbonTask }
-  | { kind: 'node'; key: string; node: NodeTask }
   | { kind: 'note'; key: string; note: DocNote }
 
 type PaperDetailItem = Exclude<DetailItem, { kind: 'fleet-task' }>
@@ -238,7 +201,9 @@ function previewText(text: string): string {
     .replace(/```[\s\S]*?```/g, '⟨code⟩')
     .replace(/\$\$[\s\S]*?\$\$/g, '⟨math⟩')
     .replace(/\$[^$\n]+\$/g, '⟨math⟩')
-    .replace(/[*_`#>]/g, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*#+\s/gm, '')
+    .replace(/[*_`>]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
 }
@@ -369,10 +334,9 @@ function FleetInboxInner({ shape }: { shape: any }) {
   const projectName = docCtx?.projectName || ''
   const { w, h } = shape.props
 
-  // Proof-dependency graph for this doc (proof-info.json `pairs[]`). The cascade
-  // engine runs over it client-side, so structural invalidation needs no server
-  // round-trip. Reloaded on a rebuild (the shared cache clears on signal:reload).
-  const [proofInfo, setProofInfo] = useState<{ pairs?: any[]; labelRegions?: Record<string, LabelRegionInfo> } | null>(null)
+  // Where this doc's labels are (proof-info.json `labelRegions`), for links in
+  // notes. Reloaded on a rebuild (the shared cache clears on signal:reload).
+  const [proofInfo, setProofInfo] = useState<{ labelRegions?: Record<string, LabelRegionInfo> } | null>(null)
   useEffect(() => {
     if (!projectName) return
     let live = true
@@ -557,118 +521,8 @@ function FleetInboxInner({ shape }: { shape: any }) {
       })
   }, [myId])
 
-  // Tasks group — a live projection of the understanding-ribbon's stale spans.
-  // Reading the ribbon shape inside useValue keeps this reactive: re-approving a
-  // span un-stales it (the ribbon shape updates), so its task auto-resolves with
-  // no separate store, dedup, or clear logic. Doc-scoped: the inbox lives in this
-  // doc's room, so it shows this doc's revalidation tasks.
-  // Fleet panels render in a SEPARATE HUD editor, so useEditor() here is NOT the
-  // doc editor. The understanding-ribbon lives in the main doc editor — read it
-  // (and scroll it) via the global main editor, the same pattern FleetChatShape
-  // uses. tldraw signals are reactive across editors, so useValue still re-runs
-  // when the main-editor ribbon changes → tasks auto-resolve on re-approve.
-  const ribbonTasks = useValue(
-    'ribbon-tasks',
-    () => {
-      const me = (typeof window !== 'undefined' && (window as any).__tldraw_editor__) || editor
-      const r = me.getShape('shape:understanding-ribbon')
-      if (!r?.props?.segments) return [] as RibbonTask[]
-      let segs: any[]
-      try { segs = JSON.parse(r.props.segments) } catch { return [] as RibbonTask[] }
-      const ribbonY = r.y
-      return segs
-        .filter((s) => s.stale && s.status === 'approved')
-        .map((s) => {
-          const lo = Math.min(s.startLine, s.endLine)
-          const hi = Math.max(s.startLine, s.endLine)
-          const file = (s.startFile as string) || ''
-          return { id: `${file}:${lo}-${hi}`, file, lo, hi, pageY1: ribbonY + s.y1, pageY2: ribbonY + s.y2, staleAt: typeof s.staleAt === 'number' ? s.staleAt : 0 } as RibbonTask
-        })
-        // Stable order: topmost span first.
-        .sort((a, b) => a.pageY1 - b.pageY1)
-    },
-    [editor],
-  )
-
-  // Structural invalidation — project the proof-dependency graph onto the live
-  // stale spans. A directly-stale node is one whose own statement a stale span
-  // covers; a cascade-stale node (transitively) depends on a directly-stale one,
-  // so its vetting rests on something that moved. Derived, so it auto-resolves:
-  // re-approving a span un-stales its node AND clears the cascade beneath it (the
-  // cascade recomputes from whatever spans are still stale).
-  const proofTasks = useMemo(() => {
-    const ranges = ribbonTasks.map((t) => ({ lo: t.lo, hi: t.hi }))
-    const { directlyStale, cascadeStale } = invalidationFromRanges(proofInfo, ranges)
-    const titleOf = (n: { id: string; title?: string }) => n.title || n.id
-    const titleById = new Map((proofInfo?.pairs || []).map((p: any) => [p.id, p.title || p.id]))
-
-    const direct: NodeTask[] = directlyStale.map((n: DirectNode) => {
-      const lo = n.statementLines?.[0] ?? 0
-      const hi = n.statementLines?.[1] ?? 0
-      // The stale span(s) over this statement — what the approve action re-vets.
-      const spans = ribbonTasks.filter((t) => t.lo <= Math.max(lo, hi) && t.hi >= Math.min(lo, hi))
-      const time = spans.reduce((m, s) => Math.max(m, s.staleAt), 0)
-      return { id: n.id, title: titleOf(n), stale: 'direct', lo, hi, time, spans }
-    })
-    const timeByNode = new Map(direct.map((d) => [d.id, d.time]))
-    const cascade: NodeTask[] = cascadeStale.map((n: CascadeNode) => ({
-      id: n.id,
-      title: titleOf(n),
-      stale: 'cascade',
-      lo: n.statementLines?.[0] ?? 0,
-      hi: n.statementLines?.[1] ?? 0,
-      via: n.via,
-      viaTitle: titleById.get(n.via) || n.via,
-      depth: n.depth,
-      // Sort a cascade node next to the change that caused it.
-      time: timeByNode.get(n.via) ?? 0,
-    }))
-
-    // Stale spans that map to no proof node stay as plain line-range tasks — they
-    // are real un-vetted regions, just not a named theorem/lemma/prop statement.
-    const covered = (t: RibbonTask) =>
-      direct.some((d) => d.lo <= Math.max(t.lo, t.hi) && d.hi >= Math.min(t.lo, t.hi))
-    const spanTasks = ribbonTasks.filter((t) => !covered(t))
-
-    return { direct, cascade, spanTasks }
-  }, [ribbonTasks, proofInfo])
-
-  // Re-vet a directly-stale node: clear the stale flag on its originating span(s)
-  // and re-anchor them to the version currently shown. Because the cascade is
-  // derived, this clears the node AND every cascade node beneath it in one act —
-  // approving upstream clears downstream. Written through the MAIN editor (fleet
-  // panels live in the HUD editor) so it persists via Yjs.
-  const approveNode = useCallback((task: NodeTask) => {
-    if (task.stale !== 'direct' || !task.spans?.length) return
-    const me = (typeof window !== 'undefined' && (window as any).__tldraw_editor__) || editor
-    const ribbon = me.getShape('shape:understanding-ribbon')
-    if (!ribbon?.props?.segments) return
-    const sentinel = me.getShape('shape:doc-version--sentinel')
-    const commit = sentinel?.props?.commitHash && sentinel.props.commitHash !== 'unknown'
-      ? String(sentinel.props.commitHash) : null
-    let segs: any[]
-    try { segs = JSON.parse(ribbon.props.segments) } catch { return }
-    const lo = Math.min(task.lo, task.hi)
-    const hi = Math.max(task.lo, task.hi)
-    let changed = false
-    const next = segs.map((s) => {
-      if (!(s.stale && s.status === 'approved')) return s
-      const slo = Math.min(s.startLine, s.endLine)
-      const shi = Math.max(s.startLine, s.endLine)
-      if (slo <= hi && shi >= lo) {
-        changed = true
-        return { ...s, stale: false, staleAt: undefined, ...(commit ? { approvedAtCommit: commit } : {}) }
-      }
-      return s
-    })
-    if (!changed) return
-    me.store.update('shape:understanding-ribbon', (sh: any) => ({
-      ...sh, props: { ...sh.props, segments: JSON.stringify(next) },
-    }))
-  }, [editor])
-
   // Notes group — a live projection of the doc's open (unaddressed) annotations.
-  // Same pattern as the ribbon tasks: read math-note shapes from the MAIN editor
+  // Read math-note shapes from the MAIN editor
   // (fleet panels render in a separate HUD editor), keep it inside useValue so it
   // stays reactive, and let it auto-resolve — reply_note sets meta.addressed, so
   // an answered note drops out with no separate store. Doc-scoped: the inbox lives
@@ -782,15 +636,9 @@ function FleetInboxInner({ shape }: { shape: any }) {
 
   const openableItems = useMemo<DetailItem[]>(() => [
     ...ownedFleetTasks.map((task): DetailItem => ({ kind: 'fleet-task', key: `fleet-task:${task.id}`, task })),
-    ...proofTasks.direct.map((n): DetailItem => ({ kind: 'node', key: `node:${n.id}`, node: n })),
-    ...proofTasks.cascade.map((n): DetailItem => ({ kind: 'node', key: `node:${n.id}`, node: n })),
-    ...proofTasks.spanTasks.map((t): DetailItem => ({ kind: 'task', key: `task:${t.id}`, task: t })),
     ...docNotes.map((n: DocNote): DetailItem => ({ kind: 'note', key: `note:${n.id}`, note: n })),
-  ], [ownedFleetTasks, proofTasks, docNotes])
+  ], [ownedFleetTasks, docNotes])
 
-  const visibleDirectNodes = proofTasks.direct
-  const visibleCascadeNodes = proofTasks.cascade
-  const visibleSpanTasks = proofTasks.spanTasks
   // A note that has become a task is no longer a note row — it is the task row.
   const visibleDocNotes = useMemo(() => {
     const claimed = notesClaimedByTasks(ownedFleetTasks)
@@ -810,31 +658,23 @@ function FleetInboxInner({ shape }: { shape: any }) {
     ? activeThread.partnerName
     : activeItem?.kind === 'fleet-task'
       ? activeItem.task.description
-      : activeItem?.kind === 'node'
-      ? activeItem.node.title
-      : activeItem?.kind === 'task'
-        ? `lines ${activeItem.task.lo}-${activeItem.task.hi}`
-        : activeItem?.kind === 'note'
-          ? 'note'
-          : null
+      : activeItem?.kind === 'note'
+        ? 'note'
+        : null
 
   // The interleaved stream: every row as a typed item, newest first. Items with
-  // no usable time (undated notes, tasks with no staleAt) sink to the bottom but
-  // keep their relative order. Messages use last-activity time.
+  // no usable time (undated notes) sink to the bottom but keep their relative order. Messages use last-activity time.
   const timeItems = useMemo<InboxItem[]>(() => {
     const items: InboxItem[] = [
       ...ownedFleetTasks.map((task): InboxItem => ({ kind: 'fleet-task', key: `fleet-task:${task.id}`, time: Date.parse(task.delegatedAt) || 0, task })),
-      ...visibleDirectNodes.map((n): InboxItem => ({ kind: 'node', key: `node:${n.id}`, time: n.time, node: n })),
-      ...visibleCascadeNodes.map((n): InboxItem => ({ kind: 'node', key: `node:${n.id}`, time: n.time, node: n })),
-      ...visibleSpanTasks.map((t): InboxItem => ({ kind: 'task', key: `task:${t.id}`, time: t.staleAt, task: t })),
       ...visibleDocNotes.map((n: DocNote): InboxItem => ({ kind: 'note', key: `note:${n.id}`, time: n.createdAt, note: n })),
       ...visibleThreads.map((t): InboxItem => ({ kind: 'message', key: `msg:${t.partnerId}`, time: Date.parse(t.lastTs) || 0, thread: t })),
     ]
     return items.sort((a, b) => b.time - a.time)
-  }, [ownedFleetTasks, visibleDirectNodes, visibleCascadeNodes, visibleSpanTasks, visibleDocNotes, visibleThreads])
+  }, [ownedFleetTasks, visibleDocNotes, visibleThreads])
 
-  // Total revalidation tasks (node + plain-span) — drives the header badge.
-  const taskCount = ownedFleetTasks.length + visibleDirectNodes.length + visibleCascadeNodes.length + visibleSpanTasks.length
+  // Drives the header badge.
+  const taskCount = ownedFleetTasks.length
   const [styleVars, setStyleVars] = useState(() => readabilityStyleVars())
   useEffect(() => subscribePref(() => setStyleVars(readabilityStyleVars())), [])
 
@@ -946,7 +786,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
           <FleetTaskDetail task={activeItem.task} myId={myId} onAssign={assignTask} />
         ) : activeItem ? (
           <div className="fleet-inbox-modal-pop-wrap">
-            <ItemDetail item={activeItem} onApprove={approveNode} inboxId={shape.id} labels={proofInfo?.labelRegions} />
+            <ItemDetail item={activeItem} inboxId={shape.id} labels={proofInfo?.labelRegions} />
           </div>
         ) : (
           <InboxList
@@ -956,11 +796,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
             onAssignTask={assignTask}
             onCaptureNote={captureNote}
             threads={visibleThreads}
-            directNodes={visibleDirectNodes}
-            cascadeNodes={visibleCascadeNodes}
-            spanTasks={visibleSpanTasks}
             notes={visibleDocNotes}
-            onApprove={approveNode}
             onOpen={openThread}
             onOpenMarkdownTag={openInboxMarkdownTag}
             onOpenItem={setOpenItemKey}
@@ -1012,18 +848,6 @@ type StartDrag = (
 // --- Row components — one per kind, shared by both the grouped and the
 // interleaved renderers so the two views can't visually drift. ---
 
-function TaskRow({ t, onOpen }: { t: RibbonTask; onOpen?: () => void }) {
-  return (
-    <div className="fleet-inbox-task" onPointerUp={onOpen ? (e) => { stopEventPropagation(e); onOpen() } : undefined}>
-      <div className="fleet-inbox-task-row">
-        <span className="fleet-inbox-task-icon">⟳</span>
-        <span className="fleet-inbox-task-text">Re-vet lines {t.lo}–{t.hi}</span>
-      </div>
-      <div className="fleet-inbox-task-sub">changed since you approved{t.file ? ` · ${t.file}` : ''}</div>
-    </div>
-  )
-}
-
 function FleetTaskRow({ task, onAssign, onOpen }: { task: OwnedFleetTask; onAssign: (task: OwnedFleetTask, agent: string) => void; onOpen?: () => void }) {
   const targetRef = useRef<HTMLDivElement>(null)
   const [dropAgent, setDropAgent] = useState<string | null>(null)
@@ -1053,7 +877,7 @@ function FleetTaskRow({ task, onAssign, onOpen }: { task: OwnedFleetTask; onAssi
         {task.choice && (
           <button
             type="button"
-            className="fleet-inbox-node-approve"
+            className="fleet-inbox-task-dismiss"
             title="Dismiss without replying"
             onPointerDown={stopEventPropagation}
             onClick={stopEventPropagation}
@@ -1064,41 +888,6 @@ function FleetTaskRow({ task, onAssign, onOpen }: { task: OwnedFleetTask; onAssi
       <div className="fleet-inbox-task-sub">
         {dropAgent ? `Assign to ${dropAgent}` : `${task.status}${task.criteria.length ? ` · ${task.criteria.length} ${task.criteria.length === 1 ? 'criterion' : 'criteria'}` : ''} · drop an agent here to assign`}
       </div>
-    </div>
-  )
-}
-
-// A proof-graph revalidation task. Direct = its own statement changed (offers an
-// approve action that re-vets it and clears its cascade); cascade = it depends on
-// a changed node (shows the `via` link, resolves when the upstream is approved).
-function NodeRow({ task, onApprove, onOpen }: {
-  task: NodeTask
-  onApprove: (t: NodeTask) => void
-  onOpen?: () => void
-}) {
-  if (task.stale === 'cascade') {
-    return (
-      <div className="fleet-inbox-node fleet-inbox-node-cascade" onPointerUp={onOpen ? (e) => { stopEventPropagation(e); onOpen() } : undefined}>
-        <div className="fleet-inbox-node-row">
-          <span className="fleet-inbox-node-icon cascade">↯</span>
-          <span className="fleet-inbox-node-title">{task.title}</span>
-        </div>
-        <div className="fleet-inbox-node-sub">depends on {task.viaTitle}{task.depth && task.depth > 1 ? ` · ${task.depth} hops` : ''}</div>
-      </div>
-    )
-  }
-  return (
-    <div className="fleet-inbox-node fleet-inbox-node-direct" onPointerUp={onOpen ? (e) => { stopEventPropagation(e); onOpen() } : undefined}>
-      <div className="fleet-inbox-node-row">
-        <span className="fleet-inbox-node-icon">⟳</span>
-        <span className="fleet-inbox-node-title">{task.title}</span>
-        <button
-          className="fleet-inbox-node-approve"
-          title="Re-vet — clears this and everything downstream"
-          onPointerUp={(e) => { stopEventPropagation(e); onApprove(task) }}
-        >approve</button>
-      </div>
-      <div className="fleet-inbox-node-sub">statement changed · lines {task.lo}–{task.hi}</div>
     </div>
   )
 }
@@ -1187,11 +976,7 @@ interface InboxListProps {
   onAssignTask: (task: OwnedFleetTask, agent: string) => void
   onCaptureNote: (note: DocNote) => Promise<unknown>
   threads: Thread[]
-  directNodes: NodeTask[]
-  cascadeNodes: NodeTask[]
-  spanTasks: RibbonTask[]
   notes: DocNote[]
-  onApprove: (t: NodeTask) => void
   onOpen: (t: Thread) => void
   onOpenMarkdownTag: (tag: InboxMarkdownTag, sourceEl: HTMLElement) => void
   onOpenItem: (key: string) => void
@@ -1199,16 +984,14 @@ interface InboxListProps {
 }
 
 function InboxList(props: InboxListProps) {
-  const { sortMode, timeItems, fleetTasks, onAssignTask, onCaptureNote, threads, directNodes, cascadeNodes, spanTasks, notes, onApprove, onOpen, onOpenMarkdownTag, onOpenItem, onStartDrag } = props
+  const { sortMode, timeItems, fleetTasks, onAssignTask, onCaptureNote, threads, notes, onOpen, onOpenMarkdownTag, onOpenItem, onStartDrag } = props
   const listRef = useRef<HTMLDivElement>(null)
   useWheelScroll(listRef)
 
-  const empty = fleetTasks.length === 0 && threads.length === 0 && directNodes.length === 0 && cascadeNodes.length === 0 && spanTasks.length === 0 && notes.length === 0
+  const empty = fleetTasks.length === 0 && threads.length === 0 && notes.length === 0
 
   const renderItem = (it: InboxItem) => {
     if (it.kind === 'fleet-task') return <FleetTaskRow key={it.key} task={it.task} onAssign={onAssignTask} onOpen={() => onOpenItem(it.key)} />
-    if (it.kind === 'task') return <TaskRow key={it.key} t={it.task} onOpen={() => onOpenItem(it.key)} />
-    if (it.kind === 'node') return <NodeRow key={it.key} task={it.node} onApprove={onApprove} onOpen={() => onOpenItem(it.key)} />
     if (it.kind === 'note') return <NoteRow key={it.key} n={it.note} onOpen={() => onOpenItem(it.key)} onCapture={onCaptureNote} />
     return <MessageRow key={it.key} t={it.thread} onOpen={onOpen} onOpenMarkdownTag={onOpenMarkdownTag} onStartDrag={onStartDrag} />
   }
@@ -1221,20 +1004,12 @@ function InboxList(props: InboxListProps) {
         // Interleaved stream — every kind, newest first.
         timeItems.map(renderItem)
       ) : (
-        // Grouped by type — Tasks (direct + plain spans), Cascade, Notes, Messages.
+        // Grouped by type — Tasks, Notes, Messages.
         <>
-          {(fleetTasks.length > 0 || directNodes.length > 0 || spanTasks.length > 0) && (
+          {fleetTasks.length > 0 && (
             <div className="fleet-inbox-tasks">
               <div className="fleet-inbox-group-label">Tasks</div>
               {fleetTasks.map((task) => <FleetTaskRow key={task.id} task={task} onAssign={onAssignTask} onOpen={() => onOpenItem(`fleet-task:${task.id}`)} />)}
-              {directNodes.map((t) => <NodeRow key={t.id} task={t} onApprove={onApprove} onOpen={() => onOpenItem(`node:${t.id}`)} />)}
-              {spanTasks.map((t) => <TaskRow key={t.id} t={t} onOpen={() => onOpenItem(`task:${t.id}`)} />)}
-            </div>
-          )}
-          {cascadeNodes.length > 0 && (
-            <div className="fleet-inbox-cascade">
-              <div className="fleet-inbox-group-label">Cascade</div>
-              {cascadeNodes.map((t) => <NodeRow key={t.id} task={t} onApprove={onApprove} onOpen={() => onOpenItem(`node:${t.id}`)} />)}
             </div>
           )}
           {notes.length > 0 && (
@@ -1268,51 +1043,16 @@ function InboxNoteBody({ note, inboxId, labels }: InboxNoteContext & { note: Doc
     onKeyDown={handleContentKeyDown} dangerouslySetInnerHTML={{ __html: html }} />
 }
 
-function ItemDetail({ item, onApprove, inboxId, labels }: InboxNoteContext & { item: PaperDetailItem; onApprove: (t: NodeTask) => void }) {
+function ItemDetail({ item, inboxId, labels }: InboxNoteContext & { item: PaperDetailItem }) {
   const detailRef = useRef<HTMLDivElement>(null)
   useWheelScroll(detailRef)
 
-  if (item.kind === 'note') {
-    const note = item.note
-    return (
-      <div ref={detailRef} className="fleet-inbox-detail">
-        <div className="fleet-inbox-detail-kicker">Open note</div>
-        <InboxNoteBody note={note} inboxId={inboxId} labels={labels} />
-        <div className="fleet-inbox-detail-meta">{note.line != null ? `line ${note.line}` : 'unanchored'}{note.file ? ` · ${note.file}` : ''}</div>
-      </div>
-    )
-  }
-
-  if (item.kind === 'task') {
-    const task = item.task
-    return (
-      <div ref={detailRef} className="fleet-inbox-detail">
-        <div className="fleet-inbox-detail-kicker">Revalidation task</div>
-        <div className="fleet-inbox-detail-heading">Re-vet lines {task.lo}-{task.hi}</div>
-        <div className="fleet-inbox-detail-meta">{task.file || 'current source'}</div>
-        <div className="fleet-inbox-detail-copy">This approved span changed after vetting. It stays in the stack until the live ribbon span is re-approved.</div>
-      </div>
-    )
-  }
-
-  const node = item.node
-  const cascade = node.stale === 'cascade'
+  const note = item.note
   return (
     <div ref={detailRef} className="fleet-inbox-detail">
-      <div className="fleet-inbox-detail-kicker">{cascade ? 'Cascade task' : 'Revalidation task'}</div>
-      <div className="fleet-inbox-detail-heading">{node.title}</div>
-      <div className="fleet-inbox-detail-meta">lines {node.lo}-{node.hi}</div>
-      {cascade ? (
-        <div className="fleet-inbox-detail-copy">Depends on {node.viaTitle || node.via}{node.depth && node.depth > 1 ? ` through ${node.depth} hops` : ''}. It clears when the upstream proof node is re-approved.</div>
-      ) : (
-        <>
-          <div className="fleet-inbox-detail-copy">The statement source changed after approval. Re-approving it clears this task and downstream cascade entries.</div>
-          <button
-            className="fleet-inbox-detail-approve"
-            onPointerUp={(e) => { stopEventPropagation(e); onApprove(node) }}
-          >approve</button>
-        </>
-      )}
+      <div className="fleet-inbox-detail-kicker">Open note</div>
+      <InboxNoteBody note={note} inboxId={inboxId} labels={labels} />
+      <div className="fleet-inbox-detail-meta">{note.line != null ? `line ${note.line}` : 'unanchored'}{note.file ? ` · ${note.file}` : ''}</div>
     </div>
   )
 }

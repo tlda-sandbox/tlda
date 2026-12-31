@@ -5,7 +5,7 @@ import { join } from 'path'
 import { promisify } from 'util'
 import { outputDir, readProject } from './project-store.mjs'
 import { getShadowRepoDir } from './shadow-repo.mjs'
-import { projectTargets, pageOffsetFor } from '../../shared/root-lookup.mjs'
+import { basenameOf, projectTargets, pageOffsetFor } from '../../shared/root-lookup.mjs'
 
 const execFileAsync = promisify(execFileCb)
 
@@ -79,8 +79,76 @@ async function* gitLogLines(repoDir, args, { timeoutMs = 30000, signal } = {}) {
   }
 }
 
+/** How far from a line with a known page a change can be and still be on that page. */
+const NEAR = 50
+
 /**
- * Read one project's space-time changelog.
+ * Where the lines of every version are in the paper as it is now.
+ *
+ * The pages known are those of today's lines, and a line of an old version was
+ * at another number. So the log is read from the newest change to the oldest,
+ * and each change is undone here on the way: the files are given in that
+ * order, each with its changes from the top down.
+ *
+ * `filePages` has a file by its last name only, as the lookup does.
+ */
+function placesNow(filePages) {
+  /** For each path, the line now that each of its lines is or was beside; past the end, all moved alike. */
+  const files = new Map()
+  const mapped = new Map([...filePages].map(([name, pages]) => [name, { pages, lines: [...pages.keys()].sort((a, b) => a - b) }]))
+  let file = null
+
+  const lineNow = (now, line) => line < now.length ? now[line] : now[now.length - 1] + line - now.length + 1
+
+  /** The known pages from one of today's lines to another, or the page of the nearest line that has one. */
+  const pagesOf = ({ pages, lines }, first, last) => {
+    let low = 0, high = lines.length
+    while (low < high) { const middle = (low + high) >> 1; if (lines[middle] < first) low = middle + 1; else high = middle }
+    const found = []
+    for (let i = low; i < lines.length && lines[i] <= last; i++) found.push(pages.get(lines[i]))
+    if (found.length) return found
+    const near = [lines[low - 1], lines[low]].filter(line => line !== undefined)
+      .map(line => ({ line, away: line < first ? first - line : line - last }))
+      .sort((a, b) => a.away - b.away)[0]
+    return near && near.away < NEAR ? [pages.get(near.line)] : []
+  }
+
+  return {
+    startOfFile(from, to) {
+      if (file?.to === to) return
+      const known = files.get(to) ?? (mapped.has(basenameOf(to)) ? { of: mapped.get(basenameOf(to)), now: [0] } : null)
+      file = { from, to, known, changes: [] }
+    },
+    change(hunk) {
+      if (!file?.known) return []
+      file.changes.push(hunk)
+      const { of, now } = file.known
+      // Where text was only taken out, it was between two lines.
+      return pagesOf(of, lineNow(now, hunk.newStart), lineNow(now, hunk.newStart + Math.max(hunk.newCount, 1) - 1))
+    },
+    /** All of a file's changes are known: from here on, it is as it was before them. */
+    endOfFile() {
+      if (!file?.known) { file = null; return }
+      const { from, to, known, changes } = file
+      const { now } = known
+      for (const { oldCount, newStart, newCount } of changes.reverse()) {
+        // With no lines of its own, a change is after the line it names.
+        const start = newCount ? newStart : newStart + 1
+        while (now.length < start + newCount + 1) now.push(lineNow(now, now.length))
+        const last = Math.max(newCount - 1, 0)
+        const before = Array.from({ length: oldCount }, (_, i) => now[start + Math.min(i, last)])
+        now.splice(start, newCount, ...before)
+      }
+      if (from !== null && from !== to) files.delete(to)
+      files.set(from ?? to, known)
+      file = null
+    },
+  }
+}
+
+/**
+ * Read one project's space-time changelog: for each commit, the pages of the
+ * paper as it is now where its changes were.
  *
  * A finite limit reads that many recent commits. A null limit reads the whole
  * history, which callers need when placing several projects on matching axes.
@@ -140,54 +208,48 @@ export async function readShadowChangelog(name, { limit = 200, signal } = {}) {
   // Projects without `*-lookup.json` (e.g. Quarto/Markdown) never map diff hunks
   // to pages (`filePages.size === 0`), and `-U0` forces Git to compute full text
   // diffs for every modified commit only to discard every hunk line.
-  const args = ['log', '--format=COMMIT %H %at', ...(filePages.size > 0 ? ['-U0'] : []), '--diff-filter=M']
+  const args = ['-c', 'core.quotePath=false', 'log', '-M', '--format=COMMIT %H %at', ...(filePages.size > 0 ? ['-U0'] : []), '--diff-filter=MR']
   if (Number.isFinite(limit)) args.push('-n', String(limit))
 
+  const places = placesNow(filePages)
   const commits = []
   let currentCommit = null
-  let currentFile = null
+  let from = null
+  // Lines of a hunk still to come: text, whatever it looks like.
+  let text = 0
 
   for await (const line of gitLogLines(repoDir, args, { timeoutMs: 30000, signal })) {
-    if (line.startsWith('COMMIT ')) {
-      if (currentCommit) commits.push(currentCommit)
+    if (text > 0) {
+      if (!line.startsWith('\\')) text--
+    } else if (line.startsWith('COMMIT ')) {
+      places.endOfFile()
       const parts = line.split(' ')
       currentCommit = {
         hash: parts[1],
         timestamp: parseInt(parts[2], 10) * 1000,
         changedPages: new Set(),
       }
-      currentFile = null
+      commits.push(currentCommit)
+    } else if (line.startsWith('diff --git ')) {
+      places.endOfFile()
+      from = null
+    } else if (line.startsWith('rename from ')) {
+      from = line.slice(12)
+    } else if (line.startsWith('rename to ')) {
+      places.startOfFile(from, line.slice(10))
+    } else if (line.startsWith('--- a/')) {
+      // Git ends a name that has a space in it with a tab.
+      from = line.slice(6).replace(/\t$/, '')
     } else if (line.startsWith('+++ b/')) {
-      currentFile = line.slice(6)
+      places.startOfFile(from, line.slice(6).replace(/\t$/, ''))
     } else if (line.startsWith('@@ ') && currentCommit) {
       const match = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/)
       if (!match) continue
-
-      const newStart = parseInt(match[3], 10)
-      const newCount = parseInt(match[4] ?? '1', 10)
-      const lineMap = currentFile ? filePages.get(currentFile) : null
-      if (!lineMap) continue
-
-      for (let lineNumber = newStart; lineNumber < newStart + newCount; lineNumber++) {
-        const page = lineMap.get(lineNumber)
-        if (page) currentCommit.changedPages.add(page)
-      }
-
-      if (currentCommit.changedPages.size === 0) {
-        let bestDistance = Infinity
-        let bestPage = null
-        for (const [mappedLine, page] of lineMap) {
-          const distance = Math.abs(mappedLine - newStart)
-          if (distance < bestDistance) {
-            bestDistance = distance
-            bestPage = page
-          }
-        }
-        if (bestPage && bestDistance < 50) currentCommit.changedPages.add(bestPage)
-      }
+      const [oldStart, oldCount, newStart, newCount] = [match[1], match[2] ?? 1, match[3], match[4] ?? 1].map(Number)
+      text = oldCount + newCount
+      for (const page of places.change({ oldStart, oldCount, newStart, newCount })) currentCommit.changedPages.add(page)
     }
   }
-  if (currentCommit) commits.push(currentCommit)
 
   return {
     commits: commits.map(commit => ({

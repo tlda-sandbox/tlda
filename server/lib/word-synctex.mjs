@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, readdirSync, statSync } from 'fs'
-import { dirname, join, relative } from 'path'
+import { basename, dirname, join, relative } from 'path'
 
 const TEX_BUILD_JUNK = /\.(aux|log|toc|bbl|blg|fls|fdb_latexmk|out|synctex\.gz|nav|snm|vrb|dvi|pdf|fmt)$/i
 const UNSAFE_ENVS = new Set([
@@ -48,6 +48,11 @@ function hasUnescapedDollar(line) {
   return false
 }
 
+// Not where a space is not a space: verbatim text, and what changes how TeX reads.
+const SPLITS_AT_SPACES = line => /\S\s+\S/.test(line) && !/\\(?:verb|lstinline|mintinline|url|path|href|catcode|obey|makeat|begin\{(?:verbatim|lstlisting|minted|alltt|filecontents))/i.test(line)
+// A control space keeps its space, and the last word keeps the comment after it.
+const WORDS_AND_COMMENT = /(?:(?:\\[\s\S]|[^\s\\%])+(?:\s*%.*)?|%.*)/g
+
 function isStructuralLine(line) {
   const t = line.trim()
   if (!t) return true
@@ -82,7 +87,10 @@ export function reflowTexSourceByWord(source, file) {
     const origLine = i + 1
     const begin = beginsUnsafeEnv(line)
     if (unsafeEnv || begin || isStructuralLine(line)) {
-      push(line, origLine, 0, line.length, { unsafe: !!(unsafeEnv || begin), structural: !unsafeEnv && !begin })
+      if (unsafeEnv || begin || !SPLITS_AT_SPACES(line)) push(line, origLine, 0, line.length, { unsafe: !!(unsafeEnv || begin), structural: !unsafeEnv && !begin })
+      // TeX reads the end of a line as the space it replaces, so these lines
+      // too can give one position per word. They stay marked structural.
+      else for (const word of line.matchAll(WORDS_AND_COMMENT)) push(word[0], origLine, word.index, word.index + word[0].length, { structural: true })
       if (begin) unsafeEnv = begin
       const end = endsUnsafeEnv(line)
       if (unsafeEnv && end === unsafeEnv) unsafeEnv = null
@@ -134,4 +142,13 @@ export function generateWordSynctexSourceTree(srcDir, mainFile, destDir) {
     generatedAt: new Date().toISOString(),
     lineMap,
   }
+}
+
+/** The source file a file the word index was made from stands for. */
+export function wordInputRelFile(filePath) {
+  const marker = `${join('word-synctex-source')}/`
+  const normalized = filePath.replaceAll('\\', '/')
+  const idx = normalized.lastIndexOf(marker)
+  if (idx >= 0) return normalized.slice(idx + marker.length)
+  return basename(filePath)
 }
