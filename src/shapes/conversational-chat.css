@@ -1088,3 +1088,23 @@ body.conv-chat-active #voice-hud {
     padding: 16px 1rem calc(var(--conv-safe-bottom) + 36px);
   }
 }
+
+/* Prevent iOS Safari double-tap zoom on rapid taps in the same spot
+   (e.g. dictation ✓ followed by Send ~0.4s later, or conversation switching)
+   while keeping pinch-zoom available everywhere else (#12671117). */
+.conv-slot-btn,
+.conv-circle-btn,
+.conv-popover-item,
+.conv-details-disclosure,
+.conv-dictation-resume-btn,
+.conv-dict-retry-link,
+.conv-segmented button,
+.conv-working-switch-btn,
+.conv-inline-retry,
+.conv-inline-dismiss,
+.conv-notice-btn,
+.conv-target-notice-action,
+.PickerScreen--conversational .index-settings-btn,
+.PickerScreen--conversational .prefs-section-toggle {
+  touch-action: manipulation;
+}
