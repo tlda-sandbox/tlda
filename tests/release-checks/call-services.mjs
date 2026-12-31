@@ -26,6 +26,7 @@ keys: { checks: ${SECRET} }
   const speech = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await new Promise((resolve, reject) => { speech.once('listening', resolve); speech.once('error', reject) })
   const heard = new Map() // name → chunks of sound
+  const doubled = []
   speech.on('connection', socket => {
     const people = new Map()
     const answer = (id, person, final) => {
@@ -39,7 +40,7 @@ keys: { checks: ${SECRET} }
         if (!person) {
           person = { words: [] }
           person.hear = listener({
-            onWord: (word, before) => { person.words.push({ word: VOCABULARY[word], at: person.endMs - before }); answer(id, person, false) },
+            onWord: (word, before) => { const at = person.endMs - before; if (person.last?.word === word) doubled.push(`${name}’s “${VOCABULARY[word]}”, ${Math.round(at - person.last.at)} ms after it began`); person.last = { word, at }; person.words.push({ word: VOCABULARY[word], at: person.endMs - before }); answer(id, person, false) },
             onQuiet: () => answer(id, person, true),
           })
           people.set(id, person)
@@ -62,6 +63,8 @@ keys: { checks: ${SECRET} }
     serverSettings: { deepgramBridgeUrl: `ws://127.0.0.1:${speech.address().port}` },
     /** How much of this person's sound has reached the speech service. */
     soundFrom: name => heard.get(name) || 0,
+    /** Words the service itself was given twice, which no transcript can tell from saying them twice. */
+    doubled: () => doubled,
     stop: () => { livekit.kill(); for (const client of speech.clients) client.terminate(); speech.close() },
   }
 }

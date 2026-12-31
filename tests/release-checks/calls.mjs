@@ -34,7 +34,7 @@ export async function prepare({ copy, appDir }) {
   return { close() {} }
 }
 
-export async function run({ browser, browserOrigin: origin, services: { soundFrom }, screen, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, services: { soundFrom, doubled }, screen, report, only = '' }) {
   const { context: contextOptions, engine } = SCREENS[screen]
   const touch = engine === 'webkit'
   const pageErrors = []
@@ -119,7 +119,9 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     const problems = []
     const [robin, wren] = [await arrives('robin'), await arrives('wren')]
     const page = () => wren.page.evaluate(() => [...document.querySelectorAll('.PickerScreen, .index-settings-btn, .picker-search, .project-index-row')].map(item => { const { x, y, width, height } = item.getBoundingClientRect(); return [x, y, width, height].map(Math.round) }).join(' '))
-    const still = await page()
+    // The list of projects goes on filling in for a moment after it appears.
+    let still = await page()
+    await until(async () => { await sleep(1200); const was = still; still = await page(); return was === still }, 'the front page never came to rest')
     await robin.call('Call')
     await until(async () => (await wren.shows()).startsWith('robin is in a call'), 'wren was never told robin was in a call')
     await wren.call('Join')
@@ -145,7 +147,7 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     if ([...by.keys()].sort().join() !== 'robin,wren') problems.push(`the names in the transcript were ${[...by.keys()].join(', ') || 'missing'}`)
     for (const person of [robin, wren]) {
       const got = (by.get(person.name) ?? []).join(' ')
-      if (got !== person.said.join(' ')) problems.push(`${person.name} said “${person.said.join(' ')}” and the transcript has “${got}”`)
+      if (got !== person.said.join(' ')) problems.push(`${person.name} said “${person.said.join(' ')}” and the transcript has “${got}”${doubled().length ? ` (the speech service was sent twice: ${doubled().join('; ')})` : ''}`)
       const places = (where.get(person.name) ?? []).join(', ')
       if (places !== ['the index', ...PROJECTS.map(([, title]) => title)].join(', ')) problems.push(`it says ${person.name} spoke in ${places}`)
     }

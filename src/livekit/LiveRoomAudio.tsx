@@ -482,8 +482,8 @@ export function LiveRoomAudio() {
     localVideoKeyRef.current = null
     setMicOn(false)
     setCameraOn(false)
-    stopTranscriptCapture()
     if (!stayInCall) {
+      stopTranscriptCapture()
       exitCall()
       if (rejoinTimerRef.current) clearTimeout(rejoinTimerRef.current)
       rejoinTimerRef.current = null
