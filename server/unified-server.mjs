@@ -236,6 +236,7 @@ import { privatePageCapturePolicy, privatePageIdentityHeaders } from './lib/priv
 import { copyAttachmentsToUploadDir } from './lib/chat-attachment-store.mjs'
 import { applyEmailPolicyDelivery, createEmailNotificationTransport, createSmtpTransport, startImapReceiver } from './lib/email-notification-transport.mjs'
 import { buildRuntimeStatus } from './lib/runtime-status.mjs'
+import { previewWatchFailure } from './lib/preview-integration.mjs'
 import { createAgentRuntimeStatusStore, RUNTIME_KIND, RUNTIME_STATUS } from './lib/agent-runtime-status.mjs'
 import { createHumanPresenceTracker } from './lib/human-presence.mjs'
 import { createIdentitySocketPresence } from './lib/identity-socket-presence.mjs'
@@ -5852,6 +5853,15 @@ app.get('/api/fleet/agents/:id/interaction-mode', requireRead, async (req, res) 
   // `write`. The mint-time default is written by the daemon at launch; the
   // server having no opinion must not read as a mode.
   res.json({ ok: true, interactionMode: await fleetStore.getAgentInteractionMode(req.params.id) })
+})
+
+app.get('/api/runtime-status/preview', requireRead, async (_req, res) => {
+  res.set('Cache-Control', 'no-store')
+  try {
+    res.json({ failure: await previewWatchFailure() })
+  } catch {
+    res.status(503).json({ error: 'Preview state unreadable' })
+  }
 })
 
 app.get('/api/runtime-status', requireRead, async (_req, res) => {
