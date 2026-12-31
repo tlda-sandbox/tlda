@@ -111,3 +111,9 @@ test('a file that only brings in one other is told from one that says something'
   assert.equal(onlyInput('\\section{Beds}\n\\input{body}'), null)
   assert.equal(onlyInput('\\input{a}\n\\input{b}'), null)
 })
+
+test('text that is commented out folds into the row above, in one piece', () => {
+  const source = '\\section{Beds}\n% old words\n\n%   more of them\n\n% outline: The new words\nNew words. 5\\% of them.\n% a last remark'
+  assert.equal(visible(source, paperOutline(source, 'body.tex', 4).ranges),
+    '\\section{Beds}\n\n% outline: The new words\nNew words. 5\\% of them.')
+})

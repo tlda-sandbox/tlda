@@ -14,6 +14,21 @@ function readable(source: string) {
     .replace(/(^|[^\\])((?:\\\\)*)(%[^\n]*)/g, (_, before, slashes, comment) => before + slashes + ' '.repeat(comment.length))
 }
 
+/** Runs of lines that are only comments, from the end of the line above. An `% outline:` line names a paragraph and stays. */
+function commentedOut(source: string) {
+  const plain = readable(source).split('\n'), runs: Array<{ from: number; to: number }> = []
+  let at = 0, run: { from: number; to: number } | null = null
+  source.split('\n').forEach((line, index) => {
+    const end = at + line.length
+    if (/^\s*%(?!\s*outline:)/.test(line) && !plain[index].trim()) {
+      if (run) run.to = end
+      else runs.push(run = { from: Math.max(0, at - 1), to: end })
+    } else if (line.trim()) run = null
+    at = end + 1
+  })
+  return runs
+}
+
 const MATH = /\\[\\$]|\$\$([\s\S]+?)\$\$|\$((?:\\[\s\S]|[^$\\])+?)\$|\\\(([\s\S]+?)\\\)|\\\[([\s\S]+?)\\\]|\\begin\{(equation|align|alignat|gather|multline|eqnarray|displaymath|math)(\*?)\}([\s\S]*?)\\end\{\5\6\}/g
 // KaTeX numbers these itself; the paper's own number is not known here.
 const DISPLAY: Record<string, string> = { align: 'aligned', eqnarray: 'aligned', gather: 'gathered', multline: 'gathered' }
@@ -154,6 +169,16 @@ export function paperOutline(source: string, file: string, depth: FoldDepth, sec
   hide(0, source[root.start - 1] === '\n' ? root.start - 1 : root.start)
   walk(root, root.start)
   hide(root.end, source.length)
+  if (/\.tex$/i.test(file)) {
+    // Text that is commented out is nobody's row. It goes with the row above.
+    const all = [...ranges, ...commentedOut(source).filter(({ from, to }) => from >= root.start && to <= root.end)].sort((a, b) => a.from - b.from)
+    ranges.length = 0
+    for (const range of all) {
+      const last = ranges.at(-1)
+      if (last && range.from <= last.to) last.to = Math.max(last.to, range.to)
+      else ranges.push({ ...range })
+    }
+  }
   // A file brought in is a row at every depth: it is where the rest of the paper is.
   if (/\.tex$/i.test(file)) for (const input of texInputs(source)) {
     const at = ranges.findIndex(range => range.from < input.to && range.to > input.from)
