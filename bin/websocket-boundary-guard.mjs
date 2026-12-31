@@ -144,6 +144,13 @@ const ALLOWED = {
       + 'stored-person test headers. Fleet transport carries fleet envelopes, acknowledgments and '
       + 'replay, not this protocol; it would replace the upgrade boundary being tested.',
   },
+  'server/lib/guest-people-wire.test.mjs': {
+    count: 1,
+    category: 'tooling',
+    reason: 'Speaks the /ws/fleet request/reply envelope to a loopback server as a browser that has only looked, '
+      + 'to measure when its person is stored: two first messages sent at once, and a connection lost while '
+      + 'registering. Fleet transport would add its own hello, queueing and replay around exactly those moments.',
+  },
   'tests/deepgram-recording-clock.test.mjs': {
     count: 1,
     category: 'tooling',
