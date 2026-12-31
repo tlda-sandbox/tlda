@@ -39,11 +39,12 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `classroom.mjs` | `classroom`: a student's marks stay on a homework page and a deck, which scroll and pinch as in tlda. Handing in and marking are not covered. |
 | `no-writing-lost.mjs` | `writing`: a person and an agent edit one paper, and every word arrives. |
 | `paper-documents.mjs` | `documents`: while somebody reads a paper, a part of it is added as a document by mistake, a real second document is added, its file is deleted, and both are taken off the list. The paper never leaves the screen or moves, and each edit to it still arrives. |
+| `side-by-side.mjs` | `ribbon`: what two people have approved stands side by side, each changes only their own by hand, and a rebuild keeps both. In WebKit at both sizes. |
 | `calls.mjs` | `calls`: two people call from the front page, go through three projects, one reloads, and one transcript has every word once under the right name. Also dictating during a call, and choosing a camera and hiding your own picture. |
 | `call-services.mjs` | A private LiveKit server, and a stand-in for the speech service that hears the tones. |
 | `try.mjs` | Runs your own script instead of the checks; see below. |
 
-Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing,documents,calls`, `--screens laptop,ipad,iphone`,
+Options: `--checks chat,actions,end,cards,panels,layout,links,reading,lean,history,marks,settings,voice,agents,scroll,pages,front,notebook,classroom,writing,documents,ribbon,calls`, `--screens laptop,ipad,iphone`,
 `--settings changed,standard`, `--only <words in a step's name>`, `--runs N`,
 `--together N`.
 Recordings and screenshots of failures go to `.scratch/release-checks/`.
