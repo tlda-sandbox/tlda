@@ -23,6 +23,10 @@ const MAX_RETRY_DELAY_MS = 30_000
 // Several saves can be in flight before the room hears an acceptance. Keep
 // their identities, not just their bytes: restoring old bytes is a new write.
 const PUBLISHED_REVISION_MEMORY = 16
+// How long a pinned write waits for the writes ahead of it to finish building,
+// and how often it looks.
+export const WRITE_WAIT_MS = 90_000
+const WRITE_CHECK_MS = 300
 
 function readJson(path) {
   return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
@@ -1203,6 +1207,109 @@ export function createSourceRoomDaemon({
     }
   }
 
+  // Pinned writes waiting their turn, by project. Editor saves let them go
+  // first, or somebody typing without a pause would keep them out.
+  const pinnedWaiting = new Map()
+
+  /**
+   * The project's writes that have been taken but are not in the accepted
+   * source yet, nor given up on: queued or building.
+   */
+  async function writesOnTheirWay(project) {
+    const lifecycle = await sourceLifecycleStore(project)
+    const building = (lifecycle.listRevisionLifecycles?.(project) || [])
+      .filter(row => ['pending', 'leased'].includes(buildAsQueued(row)?.state)).map(row => row.sourceRevision)
+    if (!building.length) return []
+    const repository = await lifecycle.gitRepository()
+    const head = await repository.head(project)
+    const outstanding = []
+    // A rebuild of something already accepted is not a write.
+    for (const revision of building) {
+      if (revision !== head && !(head && await repository.isAncestor(revision, head))) outstanding.push(revision)
+    }
+    return outstanding
+  }
+
+  /**
+   * Waits until every write already taken is in the accepted source or has
+   * failed. A pinned write made before then is pinned to a version about to be
+   * replaced, and the publication drops it after its sender was told it was in.
+   * False when that takes longer than `ms`.
+   */
+  async function waitForWrites(project, ms = WRITE_WAIT_MS) {
+    const until = Date.now() + ms
+    pinnedWaiting.set(project, (pinnedWaiting.get(project) || 0) + 1)
+    try {
+      while ((await writesOnTheirWay(project)).length) {
+        if (Date.now() >= until) return false
+        await new Promise(resolve => setTimeout(resolve, WRITE_CHECK_MS))
+      }
+      return true
+    } finally {
+      const left = pinnedWaiting.get(project) - 1
+      if (left) pinnedWaiting.set(project, left)
+      else pinnedWaiting.delete(project)
+    }
+  }
+
+  /**
+   * Follows a pinned write its sender was told is in. A save from a checkout
+   * can be taken while it builds and be published first, and the queue then
+   * drops this one. Its change is put on the version that got in and sent again.
+   */
+  async function seeWriteIn(project, revision, pin, payload, options) {
+    const lifecycle = await sourceLifecycleStore(project)
+    if (typeof lifecycle.listRevisionLifecycles !== 'function') return
+    const repository = await lifecycle.gitRepository()
+    const row = () => lifecycle.listRevisionLifecycles(project).find(item => item.sourceRevision === revision)
+    const lookAgain = () => new Promise(resolve => { setTimeout(resolve, WRITE_CHECK_MS).unref?.() })
+    for (let build = buildAsQueued(row()); ; build = buildAsQueued(row())) {
+      const head = await repository.head(project)
+      if (head === revision || (head && await repository.isAncestor(revision, head))) return
+      if (['pending', 'leased'].includes(build?.state)) { await lookAgain(); continue }
+      // It failed on its own, which its build reports, or was stopped.
+      const passedOver = build?.state === 'superseded' || (build?.state === 'build_failed' && build.result?.refused)
+      if (!passedOver || !head || head === pin) return
+      const files = []
+      for (const file of payload.files || []) {
+        const entry = async at => (await repository.readManifest(at)).find(item => item.path === file.path)
+        const [before, now] = [await entry(pin), await entry(head)]
+        if (before?.sha256 === now?.sha256) { files.push(file); continue }
+        const merged = before && now && mergeText({
+          base: (await revisionValue(repository, pin, file.path)).text,
+          current: Buffer.from(file.content || '', file.encoding === 'base64' ? 'base64' : 'utf8').toString('utf8'),
+          incoming: (await revisionValue(repository, head, file.path)).text,
+          project, filePath: file.path,
+        })
+        if (!merged?.ok || merged.conflicted) {
+          log.warn?.(`[source-room] ${project}:${file.path}: the edit in ${revision.slice(0, 12)} is not in the paper, because ${head.slice(0, 12)} changed the same lines first`)
+          return
+        }
+        files.push({ path: file.path, content: merged.text, encoding: 'utf8' })
+      }
+      const again = await submitFiles(project, { ...payload, files, expectedRevision: head }, options)
+      // Something else got in again: the next look starts from there.
+      if (again.body?.ok || !['busy', 'stale-base'].includes(again.body?.status)) {
+        if (!again.body?.ok) log.warn?.(`[source-room] ${project}: the edit in ${revision.slice(0, 12)} is not in the paper: ${again.body?.error}`)
+        return
+      }
+    }
+  }
+
+  /** Why an editor's save has to wait for a pinned write, or null. */
+  async function pinnedWriteAhead(project, lifecycle) {
+    const reason = 'another edit is going into the paper first'
+    if (pinnedWaiting.has(project)) return reason
+    const outstanding = await writesOnTheirWay(project)
+    if (!outstanding.length) return null
+    const repository = await lifecycle.gitRepository()
+    for (const revision of outstanding) {
+      const meta = await repository.readCommitMeta?.(revision)
+      if (meta && parseGuardedSourcePinTrailer(meta.message).present) return reason
+    }
+    return null
+  }
+
   async function flushRoom(room) {
     const requested = { submission: room.submission, ...roomValue(room) }
     const askedAt = Date.now()
@@ -1288,6 +1395,15 @@ export function createSourceRoomDaemon({
     if (outstanding) {
       room.flushWanted = room.flushWanted || wanted
       broadcast(room, { type: 'status', status: 'waiting', file: room.filePath, sourceRevision: room.heldRevision, error: outstanding })
+      return
+    }
+    // Sent now, this save would descend from the pinned write without holding
+    // its words, or replace it before it is built.
+    const ahead = await pinnedWriteAhead(room.project, lifecycle)
+    if (ahead) {
+      room.flushWanted = room.flushWanted || wanted
+      broadcast(room, { type: 'status', status: 'waiting', file: room.filePath, sourceRevision: room.heldRevision, error: ahead })
+      armSubmission(room, WRITE_CHECK_MS)
       return
     }
     try {
@@ -1632,7 +1748,7 @@ export function createSourceRoomDaemon({
     }
   }
 
-  async function submitFiles(project, payload = {}, { acceptedOnly = false, restoredProse = null } = {}) {
+  async function submitFiles(project, payload = {}, { acceptedOnly = false, restoredProse = null, waitMs = WRITE_WAIT_MS } = {}) {
     const projectRecord = await readProject(project)
     if (!projectRecord) return { status: 404, body: { ok: false, error: 'Project not found' } }
     assertProjectRestored(projectRecord)
@@ -1697,7 +1813,22 @@ export function createSourceRoomDaemon({
     if (acceptedOnly && (!normalizedPin || resolveHeld)) {
       return { status: 400, body: { ok: false, error: 'An accepted-only submission requires a source revision and cannot resolve a held room' } }
     }
-    return serializedPublication(project, async () => {
+    const waitUntil = Date.now() + waitMs
+    for (;;) {
+      if (hasExpectedRevision && !await waitForWrites(project, waitUntil - Date.now())) {
+        return { status: 409, body: { ok: false, status: 'busy', error: 'An earlier edit to this paper is still building, so nothing was written. Try again when it is in.' } }
+      }
+      const answer = await submitFilesNow()
+      if (!answer) continue
+      if (answer.body?.ok && answer.body.revision && normalizedPin && !resolveHeld) {
+        void seeWriteIn(project, answer.body.revision, normalizedPin, payload, { acceptedOnly, restoredProse })
+          .catch(error => log.error?.(`[source-room] ${project}: could not follow ${answer.body.revision.slice(0, 12)} into the paper: ${error?.message || error}`))
+      }
+      return answer
+    }
+    function submitFilesNow() { return serializedPublication(project, async () => {
+      // Another write can have been taken while this one waited for the lock.
+      if (hasExpectedRevision && (await writesOnTheirWay(project)).length) return null
       // Check the caller pin first, under the publication serialization and
       // before room initialization or mutation. A rejection changes no room
       // file, branch, proposal or accepted source.
@@ -1828,7 +1959,7 @@ export function createSourceRoomDaemon({
           revision: submitted.revision || null,
         },
       }
-    })
+    }) }
   }
 
   return {
@@ -1837,6 +1968,7 @@ export function createSourceRoomDaemon({
     applyAcceptedSourceMutation,
     headChanged,
     submitFiles,
+    waitForWrites,
     flushRoom,
     noteSyncRefused,
     // Called inside the project's publication serialization, after any active
