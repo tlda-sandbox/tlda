@@ -7371,6 +7371,19 @@ app.use('/docs', async (req, res, next) => {
       return res.status(404).json({ error: 'Not found' })
     }
 
+    const shadowPdf = filePath.match(/^history\/shadow-([a-f0-9]{7,40})\/([^/]+)\.pdf$/)
+    if (shadowPdf && hasSourceMapping(project)) {
+      const [, version, texBase] = shadowPdf
+      try {
+        const { ensureVersionPdf } = await import('./lib/ensure.mjs')
+        const { path } = await ensureVersionPdf(name, texBase, version)
+        res.set('Cache-Control', 'no-cache')
+        return await sendArtifactFile(res, path, { dotfiles: 'allow' })
+      } catch (e) {
+        return res.status(e.status || 502).json({ error: 'PDF unavailable', detail: e.message })
+      }
+    }
+
     const histPath = join(PROJECTS_DIR, name, filePath)
     // An old page is served the way its current self is: with the bridge, so
     // it sizes its frame and carries the same instrumentation.
@@ -7633,13 +7646,13 @@ app.use('/docs', async (req, res, next) => {
         })
       }
       try {
-        const { ensure, currentCtx } = await import('./lib/ensure.mjs')
-        const built = await ensure(currentCtx(name, texBase), `${texBase}.pdf`)
+        const { ensureVersionPdf } = await import('./lib/ensure.mjs')
+        const { path } = await ensureVersionPdf(name, texBase)
         res.set('Cache-Control', 'no-cache')
-        return await sendArtifactFile(res, built, { dotfiles: 'allow' })
+        return await sendArtifactFile(res, path, { dotfiles: 'allow' })
       } catch (e) {
         console.error(`[live] PDF export failed: ${name}/${texBase}: ${e.message}`)
-        return res.status(502).json({ error: 'PDF unavailable', detail: e.message })
+        return res.status(e.status || 502).json({ error: 'PDF unavailable', detail: e.message })
       }
     }
   }

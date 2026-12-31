@@ -12,6 +12,7 @@ export type PdfDownloadTarget = {
   project: string
   texBase: string
   label: string
+  revision?: string
 }
 
 type DownloadOption = {
@@ -173,15 +174,17 @@ export function DocumentDownloadButton({
     downloadBlob(blob, target.filename)
   }, [])
 
-  const downloadCompiledPdf = useCallback(async (targetProject: string, texBase: string) => {
-    const response = await fetch(appendToken(`/docs/${encodeURIComponent(targetProject)}/${encodeURIComponent(texBase)}.pdf`))
+  const downloadCompiledPdf = useCallback(async ({ project: targetProject, texBase }: PdfDownloadTarget) => {
+    const displayed = currentTarget().pdfTargets?.find(target => target.project === targetProject && target.texBase === texBase)
+    if (!displayed?.revision) throw new Error('The paper’s displayed revision is still loading. Open its rendered page before downloading the PDF.')
+    const response = await fetch(appendToken(`/docs/${encodeURIComponent(targetProject)}/history/shadow-${encodeURIComponent(displayed.revision)}/${encodeURIComponent(texBase)}.pdf`))
     if (!response.ok) {
       const detail = await response.json().then(body => body?.detail || body?.error).catch(() => null)
       throw new Error(detail || `${response.status} ${response.statusText}`)
     }
     const blob = await response.blob()
     downloadBlob(blob, `${texBase}.pdf`)
-  }, [])
+  }, [currentTarget])
 
   const exportRenderedHtml = useCallback(async (t: ReturnType<typeof currentTarget>, mode: 'download' | 'print') => {
     const reader = readableFrameDocument(t.visibleFrame)
@@ -207,7 +210,7 @@ export function DocumentDownloadButton({
         id: `pdf:${target.texBase}`,
         action: 'compiled-pdf',
         label: target.label,
-        run: () => downloadCompiledPdf(target.project, target.texBase),
+        run: () => downloadCompiledPdf(target),
       })
     }
     const reader = readableFrameDocument(t.visibleFrame)

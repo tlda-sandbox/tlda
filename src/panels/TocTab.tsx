@@ -54,6 +54,7 @@ import {
   type SourceSectionAccountingState,
 } from './tocSourceGraph'
 import { hasSourceMapping } from '../../shared/document-formats.mjs'
+import { getPageRenderHash } from '../stores'
 
 
 /**
@@ -222,7 +223,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
       source: pageShape?.meta?.materializedDoc ? '' : (page?.source?.file || pageShape?.props?.source || ''),
       outputFile: page?.file || '',
       markdownColumn: pageShape?.meta,
-      pdfTargets: pdfDocuments,
+      pdfTargets: pdfDocuments.map(target => ({ ...target, revision: shapeId ? getPageRenderHash(shapeId) : undefined })),
       visibleFrame: isHtmlLike && shapeId ? () => htmlIframeElements.get(shapeId) ?? null : undefined,
       sourceHint: (doc.format === 'svg' && !isHtmlLike ? 'latex' : doc.format === 'pdf' && !isHtmlLike ? 'pdf' : undefined) as 'latex' | 'pdf' | undefined,
     }

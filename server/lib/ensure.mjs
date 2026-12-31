@@ -206,12 +206,15 @@ export function isStale(ctx, target, deps = []) {
   // Against build.stamp instead, a document edited but not yet rebuilt would
   // recompile its PDF on every single request, because the stamps stay in that
   // order until a build finally lands.
-  if (!ctx.version && decoded?.kind === 'pdf') {
-    const sp = stampPath(ctx.name)
-    if (existsSync(sp) && statSync(sp).mtimeMs > tMtime) return true
+  if (decoded?.kind === 'pdf') {
+    if (!ctx.version) {
+      const sp = stampPath(ctx.name)
+      if (existsSync(sp) && statSync(sp).mtimeMs > tMtime) return true
+    }
     try {
       const recipe = JSON.parse(readFileSync(`${tp}.recipe.json`, 'utf8'))
       if ((recipe?.version ?? 1) < PDF_EXPORT_RECIPE_VERSION) return true
+      if (ctx.version && recipe.renderVersion !== ctx.version) return true
     } catch { return true }
   }
 
@@ -1145,25 +1148,33 @@ export function missingBibtexBibliography(buildDir, texBase) {
 
 export async function buildPdfExport(ctx, target) {
   const { texBase } = decodeTarget(target)
-
-  // Live only. A historical version would need its own checkout, and nothing
-  // asks for one — say so rather than silently exporting the current source
-  // under a version label.
   if (ctx.version) {
-    throw new Error(`[ensure] ${texBase}.pdf is only built for the live version, not @${ctx.version}`)
+    const { checkoutHistoricalRenderInput, historicalMainFile } = await import('./shadow-repo.mjs')
+    const declaredMain = await targetMainFile(ctx.name, texBase)
+    const checkedOut = await checkoutHistoricalRenderInput(ctx.name, ctx.version)
+    try {
+      const mainFile = await historicalMainFile(ctx.name, ctx.version, declaredMain, checkedOut)
+      await compilePdfExport({ ...ctx, srcDir: checkedOut }, target, mainFile)
+    } finally {
+      try { rmSync(checkedOut, { recursive: true, force: true }) } catch { /* best-effort cleanup */ }
+    }
+    return
   }
   if (!ctx.srcDir) throw new Error(`[ensure] ${ctx.name} has no source dir to compile a PDF from`)
+  await compilePdfExport(ctx, target, await targetMainFile(ctx.name, texBase))
+}
 
-  const mainFile = await targetMainFile(ctx.name, texBase)
+async function compilePdfExport(ctx, target, mainFile) {
+  const { texBase: exportBase } = decodeTarget(target)
+  const texBase = basename(mainFile, '.tex')
   const texDir = join(ctx.srcDir, dirname(mainFile))
-  const buildDir = join(tmpdir(), `tlda-pdf-${ctx.name}-${texBase}-${process.pid}-${Date.now()}`)
-  mkdirSync(buildDir, { recursive: true })
+  const buildDir = mkdtempSync(join(tmpdir(), `tlda-pdf-${ctx.name}-`))
   mkdirSync(ctx.outDir, { recursive: true })
 
   try {
     const preseededAuxFiles = new Set()
     const cacheDir = join(projectDir(ctx.name), 'build-cache')
-    if (existsSync(cacheDir)) {
+    if (!ctx.version && existsSync(cacheDir)) {
       for (const file of readdirSync(cacheDir)) {
         if (file.endsWith('.bbl') || file.endsWith('.aux')) {
           const srcCacheFile = join(cacheDir, file)
@@ -1178,7 +1189,7 @@ export async function buildPdfExport(ctx, target) {
     // The bibliography the reader's pages were set with is still beside them.
     const publishedBbl = join(ctx.outDir, `${texBase}.bbl`)
     const preseededBbl = hasNonEmptyFile(join(buildDir, `${texBase}.bbl`))
-    if (!preseededBbl && hasNonEmptyFile(publishedBbl)) {
+    if (!ctx.version && !preseededBbl && hasNonEmptyFile(publishedBbl)) {
       copyFileSync(publishedBbl, join(buildDir, `${texBase}.bbl`))
     }
     const figureDir = join(buildDir, 'print-figures')
@@ -1305,8 +1316,13 @@ export async function buildPdfExport(ctx, target) {
     const tmpDest = `${dest}.partial`
     copyFileSync(pdfPath, tmpDest)
     renameSync(tmpDest, dest)
-    writeFileSync(`${dest}.recipe.json`, JSON.stringify({ version: PDF_EXPORT_RECIPE_VERSION, exportedAt: new Date().toISOString(), printed }))
-    console.log(`[ensure] ${texBase}.pdf ready for ${ctx.name}`)
+    writeFileSync(`${dest}.recipe.json`, JSON.stringify({
+      version: PDF_EXPORT_RECIPE_VERSION,
+      ...(ctx.version && { renderVersion: ctx.version }),
+      exportedAt: new Date().toISOString(),
+      printed,
+    }))
+    console.log(`[ensure] ${exportBase}.pdf ready for ${ctx.name}${ctx.version ? `@${ctx.version}` : ''}`)
   } finally {
     // Best-effort: the PDF is already copied out by here, so a scratch dir that
     // will not delete must not turn a good export into a failed one. The worst
@@ -1356,5 +1372,28 @@ export function historicalCtx(name, hash7, texBase) {
     texBase,
     outDir: join(projectDir(name), 'history', `shadow-${hash7}`),
     srcDir: null,
+  }
+}
+
+/** An export belongs to a built version even when the request used the live alias. */
+export async function ensureVersionPdf(name, texBase, requestedVersion) {
+  const { currentVersion, historicalRenderInput } = await import('./shadow-repo.mjs')
+  if (requestedVersion && !/^[a-f0-9]{7,40}$/.test(requestedVersion)) {
+    throw Object.assign(new Error(`Invalid PDF version ${requestedVersion}`), { status: 400 })
+  }
+  const ref = requestedVersion || (await currentVersion(name))?.hash
+  if (!ref) {
+    throw Object.assign(new Error(`${name}: the PDF is waiting for the first recorded build`), { status: 409 })
+  }
+  const { revision, sourceRevision, timestamp } = await historicalRenderInput(name, ref)
+  const ctx = historicalCtx(name, revision.slice(0, 7), texBase)
+  const path = await ensure({
+    ...ctx,
+    version: revision,
+    outDir: join(ctx.outDir, `print-${revision}`),
+  }, `${texBase}.pdf`)
+  return {
+    path, revision, sourceRevision: sourceRevision || null, timestamp,
+    href: `/docs/${encodeURIComponent(name)}/history/shadow-${revision}/${encodeURIComponent(texBase)}.pdf`,
   }
 }
