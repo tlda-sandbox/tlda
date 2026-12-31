@@ -55,6 +55,7 @@ test('resolveRecentConversationAgents orders user conversations newest-first and
   const chunkSizes: number[] = []
   const list = await resolveRecentConversationAgents('fleet:me', 30, {
     search: async () => rows,
+    contacts: async () => [],
     describe: async ids => {
       chunkSizes.push(ids.length)
       assert.ok(ids.length <= 20, 'describe chunk exceeds server cap of 20')
@@ -65,4 +66,14 @@ test('resolveRecentConversationAgents orders user conversations newest-first and
   assert.equal(list.length, 25)
   assert.deepEqual(list[0], { id: 'fleet:agent-0', name: 'name-agent-0' })
   assert.deepEqual(list[24], { id: 'fleet:agent-24', name: 'name-agent-24' })
+})
+
+test('a busy hour with a few agents does not push everybody else off the list', async () => {
+  const rows = [chat('fleet:me', 'fleet:unanswered'), ...Array.from({ length: 89 }, () => chat('fleet:chief', 'fleet:me'))]
+  const list = await resolveRecentConversationAgents('fleet:me', 4, {
+    search: async () => rows,
+    contacts: async () => ['fleet:chief', 'fleet:tlda', 'fleet:me', 'fleet:dot', 'fleet:writer', 'fleet:too-many'].map(agentId => ({ agentId })),
+    describe: async ids => ids.map(id => ({ id, friendly_name: id.slice(6), labels: [] })),
+  })
+  assert.deepEqual(list.map(agent => agent.name), ['unanswered', 'chief', 'dot', 'writer'])
 })
