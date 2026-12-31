@@ -33,7 +33,7 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `dictation.mjs` | `voice`: what you say goes into the message you're writing, all of it, once and in order. |
 | `agents-panel.mjs` | `agents`: the agents panel lists everybody, keeps its order, shows who was just active, and its form for starting an agent can be used. There and in a chat's filter, which is all a phone has, subagents fold under their parent. Names cut short are a known fault. |
 | `scroll-under-pointer.mjs` | `scroll`: scrolling, pinching, a mouse's side buttons and fingers move what is under them, as far as they go. Runs in Chromium at every size, because the test WebKit can't be given fingers. |
-| `page-openings.mjs` | `pages`: first opens from chat, index, project and app URLs, bare HTML and Classroom. Checks scrolling, buttons, homework editors and Run, slide navigation and paper links on a laptop. |
+| `page-openings.mjs` | `pages`: opens nine kinds of document from four places on laptop, iPad and iPhone screen sizes. Checks scrolling, document controls, slide navigation and notebook execution. |
 | `front-page.mjs` | `front`: chat, dictation and settings pass the same steps on the front page, the list of projects, as in a document. |
 | `notebook.mjs` | `notebook`: a paper published as the notebook's static pages can be read, marked and scrolled, and its Lean behaves, as in tlda. |
 | `classroom.mjs` | `classroom`: a student's marks stay on a homework page and a deck, which scroll and pinch as in tlda. Handing in and marking are not covered. |
@@ -51,23 +51,21 @@ Recordings and screenshots of failures go to `.scratch/release-checks/`.
 
 ## Opening a page
 
-Each cell names the check that exercises it. Chat means a link in the
-front-page conversation. Plain pages are opened by pressing a bare link in
-that same conversation. A dash means the route does not publish a whole
-document of that kind.
+The `pages` check opens a paper, supplement, chapter, slide deck, homework,
+handout, executable notebook, Markdown document, and PDF from the front
+page, a link in chat, a link in another document, and the document's address.
+The supplement opens from the first page of its paper when starting from the
+front page. The check also covers project addresses, bare HTML links in
+chat, and Classroom where applicable.
 
-| Page | Chat | Index | `?project` | `/docs/…/app/` | Plain `/docs/` | Classroom | Published notebook |
-|---|---|---|---|---|---|---|---|
-| Homework | pages | pages | pages | pages | pages | pages | — |
-| Chapter | pages | pages | pages | pages | pages | pages | — |
-| Deck | pages | pages | pages | pages | pages, scroll | classroom | — |
-| Markdown | pages | pages | pages | pages | scroll | classroom | — |
-| TeX paper | pages | pages | pages, links | pages | — | — | notebook |
-
-The full app has pen and voice controls. Classroom has its own pen. Plain
-HTML relies on the browser and Reveal for navigation. The homework comes
-from the Quarto extension's example, with solutions stripped before building.
-Its Run check uses the same WebR download as a reader's browser.
+The checks open pages in laptop Chromium and touch-enabled iPad and iPhone
+WebKit viewports. They use wheel input on the laptop. Chromium reopens the
+same routes at both mobile sizes to exercise touch scrolling. The app
+exposes pen and voice controls, and Classroom exposes a pen. Bare HTML
+uses the browser and Reveal controls.
+The handout and executable notebook come from the Quarto extension's
+student source generator. Run evaluates R through the browser's WebR runtime
+and the check verifies its output.
 
 ## Compare the shorter run with a full release
 

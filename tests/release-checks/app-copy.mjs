@@ -136,7 +136,7 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server', withD
 }
 
 /**
- * A project made of `files`, each a path and its text, built and ready to open.
+ * A project made of `files`, each a path and its contents, built and ready to open.
  * `roots` are its documents, when some of the files only support them.
  */
 export async function createProject(origin, { name, title, files, roots = files.map(([path]) => path) }) {
@@ -148,7 +148,9 @@ export async function createProject(origin, { name, title, files, roots = files.
   await post('/api/projects', { name, title, documentRoots: roots.map(path => ({ path })) })
   await post(`/api/projects/${name}/source-room/files`, {
     sourceManifest: files.map(([path]) => path), expectedRevision: null, editedBy: 'release-checks',
-    files: files.map(([path, content]) => ({ path, content })),
+    files: files.map(([path, content]) => Buffer.isBuffer(content)
+      ? { path, content: content.toString('base64'), encoding: 'base64' }
+      : { path, content }),
   })
   const deadline = Date.now() + 120_000
   let status

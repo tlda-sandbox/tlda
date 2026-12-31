@@ -1,7 +1,4 @@
 // What a reader sees on first opening a document, before arranging any panels.
-// Classroom already exercises Markdown and both kinds of course deck. The
-// published notebook accepts TeX only and has its own checks. A raw SVG or
-// Classroom file is one asset, not an entry point to a whole paper.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -13,84 +10,167 @@ import { Reader, SCREENS } from './reader.mjs'
 
 export const id = 'pages'
 export const title = 'A document works however you open it'
-export const screens = ['laptop', 'iphone']
+export const screens = ['laptop', 'ipad', 'iphone']
 export const SETTINGS = { standard: { label: 'standard settings' } }
 
-// Use the extension's example and its own student source generator. No built
-// runtime in the source tree: the real Quarto build has to supply it. R chunks
-// are for the student to run in the browser.
-async function homework(appDir) {
+const openings = ['front page', 'chat', 'another page', 'its address']
+const notebookExtras = ['project address', 'plain', 'Classroom']
+const documents = [
+  { kind: 'paper', project: 'papers', target: 'body', marker: 'Tomatoes' },
+  { kind: 'supplement', project: 'papers', target: 'supplement', marker: 'Frost', at: 1 },
+  { kind: 'chapter', project: 'chapter', file: 'chapter.html', marker: 'Words about the garden.', extras: ['project address', 'plain', 'Classroom'] },
+  { kind: 'slides', project: 'lecture-1', file: 'deck.html', marker: 'Lecture 1', extras: ['project address', 'plain'] },
+  { kind: 'homework', project: 'homework-1', file: 'index.html', marker: 'Answer both exercises.', extras: ['project address', 'Classroom'] },
+  { kind: 'handout', project: 'handout', file: 'handout.html', marker: 'Exercise 1 (Sample Mean and Standard Deviation)' },
+  { kind: 'notebook', project: 'exercise', file: 'exercise.html', marker: 'Exercise 1 (Sample Mean and Standard Deviation)', extras: notebookExtras },
+  { kind: 'Markdown', project: 'garden-notes', file: 'index.html', marker: 'Words about the garden.' },
+  { kind: 'PDF', project: 'garden-pdf', target: 'garden-pdf' },
+]
+
+function address({ kind, project, file }, route) {
+  if (route === 'plain') return `/docs/${project}/${file}`
+  if (route === 'Classroom') return '/' + coursePage(project, file)
+  if (kind === 'supplement') return `/?project=${project}&item=sec:frost&target=supplement`
+  if (!file || route === 'project address') return `/?project=${project}`
+  return `/docs/${project}/app/${file}`
+}
+
+// Build both student editions through Quarto, from the extension's example
+// and the same source generator used to strip solutions for students.
+async function studentEditions(appDir) {
   const source = join(appDir, 'extensions/hw-notebook')
   const read = file => readFileSync(join(source, file), 'utf8')
   const extension = '_extensions/hw-notebook'
   const { stripHomeworkSolutions } = await import(pathToFileURL(join(source, extension, 'strip-solutions.mjs')))
-  const { studentQmd } = stripHomeworkSolutions(read('homework.qmd'), { preserveFormat: true })
-  const handout = studentQmd.replace('---\n', '---\nengine: markdown\nhw-notebook-student-qmd: exercise.qmd\n')
-  return [['exercise.qmd', handout], ...['_extension.yml', 'hw-notebook.lua'].map(file => {
+  const master = read('homework.qmd')
+  const handout = stripHomeworkSolutions(master).studentQmd
+    .replace('---\n', '---\nengine: markdown\n')
+  const notebook = stripHomeworkSolutions(master, { preserveFormat: true }).studentQmd
+    .replace('---\n', '---\nengine: markdown\nhw-notebook-student-qmd: exercise.qmd\n')
+  const notebookFiles = [['exercise.qmd', notebook], ...['_extension.yml', 'hw-notebook.lua'].map(file => {
     const path = `${extension}/${file}`
     return [path, read(path)]
   })]
+  return { handout, notebookFiles }
 }
 
 export async function prepare({ copy, appDir, dir }) {
+  const { origin } = copy
   await prepareCourse({ copy, appDir })
-  const chapter = '---\ntitle: North beds\nformat: html\n---\n\n[South bed](#south-bed)\n\n' + FILES.find(([file]) => file === 'notes.md')[1]
-  await createProject(copy.origin, { name: 'chapter', title: 'North beds', files: [['chapter.qmd', chapter]] })
-  await createProject(copy.origin, { name: 'exercise', title: 'Exercise', files: await homework(appDir), roots: ['exercise.qmd'] })
-  await createProject(copy.origin, { name: 'papers', title: 'Papers', files: FILES.filter(([path]) => path.endsWith('.tex')) })
-  const people = await openPeople({ origin: copy.origin, appDir, dir })
+  const notes = FILES.find(([file]) => file === 'notes.md')[1]
+  const chapter = '---\ntitle: North beds\nformat: html\n---\n\n[South bed](#south-bed)\n\n' + notes
+  const { handout, notebookFiles } = await studentEditions(appDir)
+  await createProject(origin, { name: 'chapter', title: 'North beds', files: [['chapter.qmd', chapter]] })
+  await createProject(origin, { name: 'handout', title: 'Handout', files: [['handout.qmd', handout]] })
+  await createProject(origin, { name: 'exercise', title: 'Exercise', files: notebookFiles, roots: ['exercise.qmd'] })
+  await createProject(origin, { name: 'garden-notes', title: 'Garden notes', files: [['main.md', notes]] })
+  await createProject(origin, { name: 'papers', title: 'Papers', files: FILES.filter(([path]) => path.endsWith('.tex')) })
+  const pdf = await fetch(`${origin}/docs/papers/plain.pdf`)
+  if (!pdf.ok) throw new Error(`Opening the built PDF answered HTTP ${pdf.status}`)
+  await createProject(origin, { name: 'garden-pdf', title: 'Garden PDF', files: [['plain.pdf', Buffer.from(await pdf.arrayBuffer())]] })
+  const links = documents.map(doc => `- [Open ${doc.kind}](${address(doc)})`).join('\n')
+  await createProject(origin, { name: 'opening-links', title: 'Garden reading list', files: [['main.md', `# Garden reading list\n\n${links}\n`]] })
+  const people = await openPeople({ origin, appDir, dir })
   return { people, close: () => people.close() }
 }
 
-const openings = ['chat', 'index', '?project', '/app/']
-const documents = [
-  ['homework', 'exercise', 'exercise.html', [...openings, 'plain', 'Classroom']],
-  ['chapter', 'chapter', 'chapter.html', [...openings, 'plain', 'Classroom']],
-  ['deck', 'lecture-1', 'deck.html', [...openings, 'plain']],
-  // The scroll check already presses a bare Markdown link and a deck in
-  // Reveal's scrolling view. Here the plain deck opens in its default view.
-  ['Markdown', 'homework-1', 'index.html', openings],
-  ['paper', 'papers', '', openings],
-]
+const htmlPage = page => page.locator('.tl-shape[data-shape-type="html-page"] iframe:visible').first()
+const press = (locator, touch) => touch ? locator.tap() : locator.click()
 
-function address(project, file, route) {
-  if (route === 'plain') return `/docs/${project}/${file}`
-  if (route === 'Classroom') return '/' + coursePage(project, file)
-  if (route === '?project' || (route === 'chat' && !file)) return `/?project=${project}`
-  return `/docs/${project}/app/${file}`
+async function follow(page, link, touch) {
+  const [opened] = await Promise.all([
+    page.context().waitForEvent('page', { timeout: 10000 }),
+    press(link, touch),
+  ])
+  await opened.waitForLoadState('domcontentloaded')
+  return opened
 }
 
-async function openPage(page, origin, project, file, route) {
-  if (route === 'index') {
+async function openPage(page, origin, item, touch) {
+  const { kind, project, route } = item
+  if (route === 'front page') {
     await page.goto(origin + '/?name=reader')
-    await page.locator(`.project-index-name a[href="?project=${project}"]`).first().click()
+    await press(page.locator(`.project-index-name a[href="?project=${project}"]`).first(), touch)
+    // The front page lists the whole paper. The supplement is available
+    // from the reference on its first page.
+    if (kind === 'supplement') {
+      await page.waitForFunction(() => !!window.__tldaCameraRestoredAt)
+      await press(paperReference(page, { number: 2 }), touch)
+    }
+  } else if (route === 'another page') {
+    await page.goto(origin + '/?project=opening-links&name=reader')
+    await page.waitForFunction(() => !!window.__tldaCameraRestoredAt)
+    const link = htmlPage(page).contentFrame().getByRole('link', { name: `Open ${kind}`, exact: true })
+    return follow(page, link, touch)
   } else {
     if (route === 'Classroom') await signIn(page, origin)
-    const path = address(project, file, route)
+    const path = address(item, route)
     const login = route === 'Classroom' ? '' : (path.includes('?') ? '&' : '?') + 'name=reader'
     await page.goto(origin + path + login)
   }
+  return page
 }
 
 // Measure the printed page, including an iframe's position on the canvas.
 // A wheel over the margin can work even when the page eats every gesture.
-async function wheel(page, sheet) {
+async function scrollPage(page, sheet, { touch, plain }) {
   const box = await sheet.boundingBox()
-  const x = (Math.max(0, box.x) + Math.min(box.x + box.width, page.viewportSize().width)) / 2
-  const y = Math.max(0, box.y) + 250
-  if (x >= box.x + box.width || y >= box.y + box.height || y >= page.viewportSize().height) return 'there was no page under the pointer'
-  await page.mouse.move(x, y)
-  await page.mouse.wheel(0, 160)
+  if (!box) return 'the page lost its visible surface before the wheel gesture'
+  const { width, height } = page.viewportSize()
+  const left = Math.max(0, box.x), right = Math.min(width, box.x + box.width)
+  const top = Math.max(0, box.y), bottom = Math.min(height, box.y + box.height)
+  if (right <= left || bottom <= top) return 'there was no page under the pointer'
+  const x = (left + right) / 2
+  const y = top + Math.min(250, (bottom - top) * 0.7)
+  const distance = touch ? Math.min(90, Math.floor((y - top) * 0.8)) : 160
+  if (touch) {
+    const line = await page.context().newCDPSession(page)
+    const positions = plain ? [x] : [x - 24, x + 24]
+    const gesture = (type, points) => line.send('Input.dispatchTouchEvent', { type, touchPoints: points })
+    const pointsAt = y => positions.map((x, id) => ({ x, y, id }))
+    try {
+      await gesture('touchStart', pointsAt(y))
+      for (let step = 1; step <= 16; step++) {
+        await gesture('touchMove', pointsAt(y - distance * step / 16))
+        await page.waitForTimeout(16)
+      }
+      await page.waitForTimeout(180)
+      await gesture('touchEnd', [])
+    } finally { await line.detach() }
+  } else {
+    await page.mouse.move(x, y)
+    await page.mouse.wheel(0, distance)
+  }
   await page.waitForTimeout(650)
-  const moved = Math.round(box.y - (await sheet.boundingBox()).y)
-  if (Math.abs(moved - 160) > 12) return `the page moved ${moved} px for a 160 px wheel gesture`
+  const after = await sheet.boundingBox()
+  if (!after) return 'the page lost its visible surface after the wheel gesture'
+  const moved = Math.round(box.y - after.y)
+  const enough = touch ? moved >= Math.max(20, distance * 0.4) : Math.abs(moved - distance) <= 12
+  if (!enough) return `the page moved ${moved} px for a ${distance} px ${touch ? 'touch' : 'wheel'} gesture`
 }
 
-async function slides(page, deck, plain) {
+async function slides(page, deck, plain, touch) {
+  if (!plain) {
+    const navigator = page.locator('.slides-navigator')
+    const counter = navigator.locator('.slides-nav-counter')
+    await counter.filter({ hasText: /^1\s*\/\s*3$/ }).waitFor()
+    await press(navigator.getByRole('button', { name: 'Advance', exact: true }), touch)
+    await counter.filter({ hasText: /^2\s*\/\s*3$/ }).waitFor()
+    await deck.getByRole('heading', { name: 'In the garden', exact: true }).first().waitFor()
+    return
+  }
+  await page.waitForFunction(() => window.Reveal?.isReady())
+  if (await page.locator('body.reveal-scroll').count()) {
+    await page.waitForFunction(() => {
+      const scroller = document.querySelector('body.reveal-scroll')
+      return scroller && scroller.scrollHeight > scroller.clientHeight && scroller.querySelectorAll('.scroll-page').length === 3
+    })
+    return
+  }
   // In scrolling view Reveal gives several slides the class "present".
   // Follow the heading a reader can actually see through the iframe.
   const next = async (action, how, heading) => {
-    const title = deck.getByRole('heading', { name: heading, exact: true }).first()
+    const title = deck.locator('.slides section.present').getByRole('heading', { name: heading, exact: true }).first()
     const inView = async () => {
       const box = await title.boundingBox({ timeout: 200 }).catch(() => null)
       return box && box.y >= 0 && box.y + box.height <= page.viewportSize().height && box.x >= 0 && box.x < page.viewportSize().width
@@ -104,82 +184,81 @@ async function slides(page, deck, plain) {
     }
     await page.waitForTimeout(500)
   }
+  const button = deck.locator('.controls .navigate-right')
+  if (touch) {
+    await next(() => press(button, touch), 'Next control', 'In the garden')
+    return
+  }
   await next(() => page.keyboard.press('ArrowRight'), 'Right arrow', 'In the garden')
-  if (!plain) return
-  await next(() => page.locator('.controls .navigate-right').click(), 'Next control', 'What came up')
+  await next(() => button.click(), 'Next control', 'What came up')
   const line = await page.context().newCDPSession(page)
-  const touch = (type, x) => line.send('Input.dispatchTouchEvent', { type, touchPoints: x ? [{ x, y: 400, id: 1 }] : [] })
+  const swipe = (type, x) => line.send('Input.dispatchTouchEvent', { type, touchPoints: x ? [{ x, y: 400, id: 1 }] : [] })
   await next(async () => {
-    await touch('touchStart', 350)
-    for (let x = 380; x < 850; x += 30) { await touch('touchMove', x); await page.waitForTimeout(20) }
-    await touch('touchEnd')
+    await swipe('touchStart', 350)
+    for (let x = 380; x < 850; x += 30) { await swipe('touchMove', x); await page.waitForTimeout(20) }
+    await swipe('touchEnd')
   }, 'Swipe back', 'In the garden')
 }
 
-async function checkPage(page, kind, route, problems, phone) {
+async function checkPage(page, item, problems, { touch, scrollOnly }) {
+  const { kind, route, target, marker, at = 0 } = item
   const plain = route === 'plain'
-  const paper = kind === 'paper'
-  const sheet = plain ? page.locator('body') : paper ? page.locator('[data-shape-id$="body-page-0"] .svg-page-content').first()
-    : page.locator('.tl-shape[data-shape-type="html-page"] iframe:visible').first()
-  const content = plain || paper ? page : sheet.contentFrame()
+  const sheet = plain ? page.locator('body') : target ? page.locator(`[data-shape-id$="${target}-page-${at}"] .svg-page-content`).first() : htmlPage(page)
+  const content = plain || target ? page : sheet.contentFrame()
+  if (!plain && route !== 'Classroom') await page.waitForFunction(() => !!window.__tldaCameraRestoredAt)
   await sheet.waitFor({ state: 'visible' })
-  if (paper) await sheet.locator('text').first().waitFor()
-  else await content.locator('body').waitFor()
-  if (!plain) {
-    if (route !== 'Classroom') await page.waitForFunction(() => !!window.__tldaCameraRestoredAt)
+  if (kind === 'PDF') {
+    await sheet.locator('svg use').first().waitFor({ state: 'attached' })
+  } else if (target) {
+    await page.waitForFunction(headingShows, { paper: target, at, heading: marker })
+  } else {
+    await content.getByText(marker, { exact: true }).first().waitFor()
   }
-  if (!plain && !phone) {
-    const buttons = route === 'Classroom' ? ['phone-hl-btn'] : ['phone-hl-btn', 'voice-note-btn']
-    for (const button of buttons) {
-      const count = await page.locator(`.${button}:visible`).count()
-      if (count !== 1) problems.push(`found ${count} visible ${button} controls`)
-    }
-  }
-  if (kind === 'deck') await content.locator('.slides section.present').first().waitFor()
-  if (kind === 'Markdown') await content.getByText('Answer both exercises.', { exact: true }).first().waitFor()
-  if (kind === 'chapter') await content.getByText('Words about the garden.', { exact: true }).first().waitFor()
   await page.waitForTimeout(850)
-  if (phone) {
-    const box = await sheet.boundingBox()
-    const { width, height } = page.viewportSize()
-    const visibleWidth = box ? Math.min(width, box.x + box.width) - Math.max(0, box.x) : 0
-    if (!box || visibleWidth < width / 2 || box.y >= height || box.y + box.height <= 0) {
-      problems.push(`the opened page does not fill the reading area (${Math.max(0, Math.round(visibleWidth))} px visible)`)
-    }
+  if (scrollOnly) {
+    const problem = await scrollPage(page, sheet, { touch, plain })
+    if (problem) problems.push(problem)
     return
   }
-  if (kind !== 'deck' || !plain) {
-    const problem = await wheel(page, sheet)
+  if (!plain) {
+    const buttons = route === 'Classroom' ? ['phone-hl-btn'] : ['phone-hl-btn', 'voice-note-btn']
+    for (const button of buttons) {
+      const controls = page.locator(`.${button}:visible`)
+      const count = await controls.count()
+      if (count !== 1 || !await controls.first().isEnabled().catch(() => false)) problems.push(`expected one usable ${button} control, found ${count} visible`)
+    }
+  }
+  const box = await sheet.boundingBox()
+  const { width, height } = page.viewportSize()
+  const visibleWidth = box ? Math.min(width, box.x + box.width) - Math.max(0, box.x) : 0
+  if (!box || visibleWidth < Math.min(width, box.width) / 2 || box.y >= height || box.y + box.height <= 0) {
+    problems.push(`the opened page is outside the reading area (${Math.max(0, Math.round(visibleWidth))} px visible)`)
+  }
+  if (kind === 'slides') await slides(page, content, plain, touch)
+  if (!touch && (kind !== 'slides' || !plain)) {
+    const problem = await scrollPage(page, sheet, { touch, plain })
     if (problem) problems.push(problem)
   }
-  if (kind === 'homework') {
+  if (kind === 'notebook') {
     const answers = content.locator('[id^="ans-"] .classroom-nb-draft:visible')
     const run = content.getByRole('button', { name: 'Run', exact: true }).first()
     await run.waitFor({ timeout: 6000 }).catch(() => {})
     const count = await answers.count()
     if (count !== 2) problems.push(`found ${count} of the two answer editors`)
     if (!await run.isVisible() || !await run.isEnabled()) problems.push('no usable Run button')
-    else if (plain) {
-      await content.getByLabel('R code', { exact: true }).first().click()
-      await page.keyboard.press('Control+a')
-      await page.keyboard.insertText('print(6 * 7)')
-      await run.click()
-      await content.locator('.classroom-nb-r-output').getByText('[1] 42').first().waitFor({ timeout: 30000 })
+    else {
+      // Chat and plain links use the same reader, which restores earlier R output.
+      const offset = [...openings, ...notebookExtras].indexOf(route)
+      const output = content.locator('.classroom-nb-r-output').getByText(`[1] ${42 + offset}`, { exact: true }).first()
+      if (await output.isVisible()) throw new Error('the expected R output was already visible before Run')
+      await content.getByLabel('R code', { exact: true }).first().fill(`print(6 * 7 + ${offset})`)
+      await press(run, touch)
+      await output.waitFor({ timeout: 45000 })
     }
   }
-  if (kind === 'deck') await slides(page, content, plain)
   if (kind === 'chapter' && plain) {
-    await page.getByRole('link', { name: 'South bed', exact: true }).first().click()
+    await press(page.getByRole('link', { name: 'South bed', exact: true }).first(), touch)
     await page.waitForFunction(() => location.hash === '#south-bed' && document.getElementById('south-bed')?.getBoundingClientRect().top < innerHeight)
-  }
-  // The links check follows all four references from ?project, including Back.
-  if (paper && route !== '?project') {
-    const destination = { paper: 'body', at: 2, heading: 'Squash' }
-    if (await page.evaluate(headingShows, destination)) throw new Error('the destination was already visible')
-    await page.mouse.wheel(0, -160)
-    await page.waitForTimeout(600)
-    await paperReference(page, { number: 0 }).click()
-    await page.waitForFunction(headingShows, destination, { timeout: 5000 })
   }
 }
 
@@ -187,49 +266,64 @@ async function checkPage(page, kind, route, problems, phone) {
 // a second copy of the page and redirects reference clicks to that viewer.
 const asReader = context => context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
 
-export async function run({ browser, browserOrigin: origin, screen, people, report, only = '' }) {
-  const phone = screen === 'iphone'
-  const cases = documents.flatMap(([kind, project, file, routes]) => routes.map(route => ({
-    kind, project, file, route, name: `open ${kind} from ${route}`,
-  }))).filter(({ name, kind, route }) => name.includes(only) && (
-    !phone || (route === '?project' && ['chapter', 'deck', 'paper'].includes(kind))
-  ))
-  const viaChat = cases.filter(({ route }) => route === 'chat' || route === 'plain')
+async function runCases({ browser, origin, screen, cases, viaChat, report, scrollOnly = false }) {
+  const { context: options } = SCREENS[screen]
+  const touch = Boolean(options.hasTouch)
   let reader
-  if (viaChat.length) {
-    for (let i = 0; i < 10; i++) await people.helperSays(people.passage(1).text)
-    const links = viaChat.map(({ project, file, route, name }) => `[${name}](${address(project, file, route)})`)
-    await people.helperSays(people.passage(1).text + ' ' + links.join(' '))
-    reader = await Reader.open({ browser, origin, screen, seat: 'pages', mode: 'normal', place: 'the front page' })
+  if (cases.some(item => viaChat.includes(item))) {
+    reader = await Reader.open({ browser, origin, screen, seat: scrollOnly ? 'pages-scroll' : 'pages', mode: 'normal', place: 'the front page' })
     await asReader(reader.context)
   }
   try {
     for (const item of cases) {
-      const { kind, project, file, route, name } = item
+      const { route, name } = item
       const problems = []
       let page, context
       try {
         if (viaChat.includes(item)) {
-          const link = reader.page.getByRole('link', { name, exact: true })
-          ;[page] = await Promise.all([reader.context.waitForEvent('page', { timeout: 8000 }), link.click()])
-          await page.waitForLoadState('domcontentloaded')
+          page = reader.page
+          page = await follow(page, page.getByRole('link', { name, exact: true }), touch)
         } else {
-          const options = phone
-            ? { ...SCREENS[screen].context, viewport: { width: 375, height: 740 } }
-            : SCREENS[screen].context
           context = route === 'Classroom' ? await studentContext(browser, options, origin) : await browser.newContext(options)
           if (route !== 'Classroom') await asReader(context)
           page = await context.newPage()
           page.setDefaultTimeout(12000)
-          await openPage(page, origin, project, file, route)
+          page = await openPage(page, origin, item, touch)
         }
         page.setDefaultTimeout(10000)
-        await checkPage(page, kind, route, problems, phone)
+        await checkPage(page, item, problems, { touch, scrollOnly })
       } catch (error) { problems.push(error.message.replace(/\s+/g, ' ').slice(0, 450)) }
-      if (problems.length && page) await report.evidence(name, { page }, { url: page.url(), problems })
-      report.step({ name, ok: !problems.length, places: [{ where: route, problems, ok: !problems.length }] })
+      const step = scrollOnly ? `${name} (touch scroll)` : name
+      if (problems.length && page) await report.evidence(step, { page }, { url: page.url(), problems })
+      report.step({ name: step, ok: !problems.length, places: [{ where: route, problems, ok: !problems.length }] })
       if (context) await context.close()
-      else await page?.close()
+      else if (page !== reader?.page) await page?.close()
     }
   } finally { await reader?.close() }
+}
+
+export async function run({ browser, launchBrowser, browserOrigin: origin, screen, people, report, only = '' }) {
+  const available = documents.flatMap(doc => [...openings, ...(doc.extras ?? [])].map(route => ({
+    ...doc, route, name: `open ${doc.kind} from ${route}`,
+  })))
+  const cases = available.filter(({ name }) => name.includes(only))
+  const scrollingCases = SCREENS[screen].context.hasTouch
+    ? available.filter(({ kind, route, name }) => (kind !== 'slides' || route !== 'plain') && `${name} (touch scroll)`.includes(only))
+    : []
+  const selected = new Set([...cases, ...scrollingCases])
+  const viaChat = [...selected].filter(({ route }) => route === 'chat' || route === 'plain')
+  if (viaChat.length) {
+    for (let i = 0; i < 10; i++) await people.helperSays(people.passage(1).text)
+    const links = viaChat.map(item => `[${item.name}](${address(item, item.route)})`)
+    await people.helperSays(people.passage(1).text + ' ' + links.join(' '))
+  }
+  if (cases.length) await runCases({ browser, origin, screen, cases, viaChat, report })
+  // Playwright WebKit can tap in a mobile context but cannot send a wheel
+  // event or a two-finger gesture there. Reopen the same routes in Chromium
+  // at the same viewport size to measure actual touch movement.
+  if (scrollingCases.length) {
+    await browser.close()
+    const chromium = await launchBrowser('chromium')
+    await runCases({ browser: chromium, origin, screen, cases: scrollingCases, viaChat, report, scrollOnly: true })
+  }
 }
