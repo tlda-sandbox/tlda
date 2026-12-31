@@ -141,10 +141,13 @@ export function printedRows({ records, fileOf, lineMap, version }) {
     const settle = after => {
       const block = after?.rows.filter(row => row.alone) ?? []
       const given = block.length > 0 && (silent.length > 2 || block.length > 2)
+      const last = before?.rows.at(-1)
+      // A line that prints nothing can be set down where its block began, which is nowhere near the words before it.
+      const back = last && after && !after.sentences?.length && rows.indexOf(after.rows[0]) < rows.indexOf(last)
+      const next = back ? null : after?.rows[0]
       silent.forEach((word, n) => {
-        const last = before?.rows.at(-1)
         if (given) for (const row of block) row.words.add(word)
-        if (!given || n === 0) for (const row of new Set([last, after?.rows[0]])) if (row && !row.words.has(word)) row.maybe.add(word)
+        if (!given || n === 0) for (const row of new Set([last, next])) if (row && !row.words.has(word)) row.maybe.add(word)
       })
       silent = []
     }
