@@ -57,8 +57,9 @@ export function overleafCheckout({ project, sourceDir, workBranch, run = promisi
     const branch = await git('symbolic-ref', '-q', 'HEAD')
     if (branch !== workBranch) throw new Error(`${project} has ${branch} checked out. Preflight requires ${workBranch}.`)
     const revision = await git('rev-parse', '--verify', 'HEAD^{commit}')
-    const status = paths(await git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none', '--no-renames', '-z'))
-    const dirty = status.filter(entry => entry !== '?? .tlda-daemon.yaml')
+    // Only commits are sent. A file Git does not track cannot go, so preflight
+    // lists it for the reviewer and it does not stop the push.
+    const dirty = paths(await git('status', '--porcelain=v1', '--untracked-files=no', '--ignore-submodules=none', '--no-renames', '-z'))
     if (dirty.length) throw new Error(`${project} has a dirty checkout (${JSON.stringify(dirty[0])}). No uncommitted changes can be sent.`)
     if (expected && revision !== expected) {
       throw new Error(`${project} checkout changed. Expected ${expected}, found ${revision}.`)
@@ -107,9 +108,10 @@ export function overleafCheckout({ project, sourceDir, workBranch, run = promisi
     const files = paths(await git('ls-tree', '-rz', '--full-tree', '--name-only', revision))
     const changedFiles = paths(await git('diff', '--no-renames', '--name-only', '-z', remoteCommit, revision))
     const historyFiles = [...new Set(paths(await git('log', '--format=', '--name-only', '--no-renames', '-z', '-m', `${remoteCommit}..${revision}`)))]
+    const untrackedFiles = paths(await git('ls-files', '--others', '--exclude-standard', '--directory', '-z'))
     await clean(revision)
     return { project, remote: name, destination: displayUrl, branch, remoteCommit,
-      sourceBranch: workBranch, revision, scope: 'whole commit and reachable history', files, changedFiles, historyFiles }
+      sourceBranch: workBranch, revision, scope: 'whole commit and reachable history', files, changedFiles, historyFiles, untrackedFiles }
   }
 
   async function push(name, expected, approval, checkBinding) {
