@@ -40,6 +40,7 @@ import { canvasClipPanCamera, canvasClipWheelCamera, canvasClipWheelViewportHost
 import { dispatchMainCanvasWheel, scrollFleetChatWheel } from './overlays/fleet-hud-wheel'
 import { createCanvasClipShapePredicate } from './canvas-clip-shape-predicate'
 import { attachCanvasClipInput } from './canvas-clip-input'
+import { wheelZoomToolActive } from './canvasWheel'
 import './CanvasClipPanel.css'
 
 const DEFAULT_WIDTH = 600
@@ -229,10 +230,17 @@ export function CanvasClipPanel({
 
     const onWheelCapture = (e: WheelEvent) => {
       const target = e.target instanceof Element ? e.target : null
-      if (!target || e.ctrlKey || e.metaKey) return
+      const zoomTool = wheelZoomToolActive(mainEditor)
+      if (!target || (!zoomTool && (e.ctrlKey || e.metaKey))) return
 
       const chat = target.closest('.fleet-chat-shape') as HTMLElement | null
       if (chat) {
+        if (zoomTool && !isEditableWheelTarget(target)) {
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          dispatchMainCanvasWheel(mainEditor, e)
+          return
+        }
         const log = target.closest('.fleet-chat-log') as HTMLElement | null
         if (!log) {
           if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && !isEditableWheelTarget(target)) {
@@ -267,15 +275,19 @@ export function CanvasClipPanel({
           return
         }
         const viewportHost = canvasClipWheelViewportHost(target, docview)
-        const nestedViewportId = viewportHost?.dataset.viewportId as TLViewportId | undefined
+        if (!viewportHost) return
+        const nestedViewportId = viewportHost.dataset.viewportId as TLViewportId | undefined
         if (!nestedViewportId) return
         const registered = getOptionalCanvasClipViewport(mainEditor, nestedViewportId)
         if (!registered) return
         e.preventDefault()
         e.stopPropagation()
         e.stopImmediatePropagation()
-        const nextCamera = canvasClipWheelCamera(registered.camera, e.deltaX, e.deltaY, null, docview.clientWidth || 1, docview.clientHeight || 1, {
-          zoom: e.ctrlKey || e.metaKey,
+        const rect = viewportHost.getBoundingClientRect()
+        const scale = viewportHost.clientWidth ? rect.width / viewportHost.clientWidth : 1
+        const nextCamera = canvasClipWheelCamera(registered.camera, zoomTool ? 0 : e.deltaX, e.deltaY, null, docview.clientWidth || 1, docview.clientHeight || 1, {
+          zoom: zoomTool,
+          screenPoint: zoomTool ? { x: (e.clientX - rect.left) / (scale || 1), y: (e.clientY - rect.top) / (scale || 1) } : undefined,
           unboundedPan: true,
           cameraOptions,
         })
@@ -626,9 +638,10 @@ export function CanvasClipPanel({
       dispatchMainCanvasWheel(mainEditor, e)
       return
     }
-    const zoom = e.ctrlKey || e.metaKey
-    let dx = e.deltaX
-    const sideways = markdownFenceWheelX(e)
+    const zoomTool = wheelZoomToolActive(mainEditor)
+    const zoom = zoomTool || e.ctrlKey || e.metaKey
+    let dx = zoomTool ? 0 : e.deltaX
+    const sideways = !zoomTool && markdownFenceWheelX(e)
     if (sideways && scrollMarkdownFenceInFrame(markdownFrame(), e, sideways)) {
       if (e.shiftKey || !e.deltaY) return
       dx = 0
@@ -637,7 +650,7 @@ export function CanvasClipPanel({
     setInteractiveCamera(prev => {
       const base = prev ?? restingCameraRef.current
       return canvasClipWheelCamera(base, soft.dx, soft.dy, bounds, panelWidth, canvasHeight, {
-        zoom: e.ctrlKey || e.metaKey,
+        zoom,
         unboundedPan: unboundedPanning,
         cameraOptions,
         screenPoint: {
@@ -680,16 +693,17 @@ export function CanvasClipPanel({
       // A current-document view renders all document shapes, rather than one
       // requested shape, and a card scrolled by its wheel shows whatever its
       // clip holds. Only an iframe inside this panel may send wheel input.
+      const zoomTool = wheelZoomToolActive(mainEditor)
       const byFrame = wheelToMain || wheelScrollsClip
-      const frame = byFrame ? Array.from(canvasRef.current?.querySelectorAll('iframe') || [])
+      const frame = byFrame || zoomTool ? Array.from(canvasRef.current?.querySelectorAll('iframe') || [])
         .find(iframe => iframe.contentWindow === e.source) : undefined
       const frameShapeId = frame?.closest('[data-shape-id]')?.getAttribute('data-shape-id')
-      if (byFrame && !frameShapeId) return
+      if ((byFrame || zoomTool) && !frameShapeId) return
       if (!isCanvasClipWheelMessage(e.data, viewportId, byFrame ? new Set([frameShapeId!]) : ids)) return
       const deltaX = Number(e.data.deltaX || 0)
       const deltaY = Number(e.data.deltaY || 0)
       if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return
-      const zoom = !!e.data.ctrlKey || !!e.data.metaKey
+      const zoom = zoomTool || !!e.data.ctrlKey || !!e.data.metaKey
       let screenPoint: { x: number; y: number } | undefined
       if (frame && (wheelToMain || zoom)) {
         const x = Number(e.data.clientX), y = Number(e.data.clientY)
@@ -707,7 +721,7 @@ export function CanvasClipPanel({
         const panel = panelRef.current?.getBoundingClientRect()
         if (panel) screenPoint = { x: clientX - panel.left, y: clientY - panel.top }
       }
-      const soft = zoom ? { dx: deltaX, dy: deltaY } : axisDeltas(deltaX, deltaY)
+      const soft = zoom ? { dx: zoomTool ? 0 : deltaX, dy: deltaY } : axisDeltas(deltaX, deltaY)
       setInteractiveCamera(prev => {
         const base = prev ?? restingCameraRef.current
         return canvasClipWheelCamera(base, soft.dx, soft.dy, bounds, panelWidth, canvasHeight, {

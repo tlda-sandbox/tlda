@@ -11,11 +11,12 @@ test('a skewed iframe clock cannot trap a new chat gesture or split one in progr
   t.after(() => window.close())
   const source = readFileSync(new URL('../src/overlays/fleet-hud-wheel.ts', import.meta.url), 'utf8')
   const api = {}
+  let zoomTool = false
   runInNewContext(ts.transpileModule(source, { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
   } }).outputText, {
     exports: api, Element: window.Element,
-    require: name => name === 'tldraw' ? { Vec: class {}, tlenv: {} } : name.endsWith('/canvasWheel') ? { canvasWheelDelta: () => ({}) }
+    require: name => name === 'tldraw' ? { Vec: class {}, tlenv: {} } : name.endsWith('/canvasWheel') ? { canvasWheelDelta: () => ({}), wheelZoomToolActive: () => zoomTool }
       : name.endsWith('/cardWheel') ? { boxTakesWheel: () => false } : fence,
   })
   const { document } = window
@@ -63,5 +64,14 @@ test('a skewed iframe clock cannot trap a new chat gesture or split one in progr
   press(frame.document.body)
   wheel(log, 1872)
   assert.equal(log.scrollTop, 96, 'a detached frame cannot break a wheel gesture')
+
+  zoomTool = true
+  const eventsBeforeZoom = canvas.length
+  wheel(log, 1873)
+  assert.equal(canvas.length, eventsBeforeZoom + 1, 'the Zoom tool routes the wheel to the canvas')
+  assert.equal(log.scrollTop, 96)
+  zoomTool = false
+  wheel(log, 1874)
+  assert.equal(log.scrollTop, 120, 'the next wheel goes back to the chat')
   detach()
 })
