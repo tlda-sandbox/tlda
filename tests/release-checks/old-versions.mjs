@@ -587,6 +587,34 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     }
     return problems
   })
+  // The page can be drawn from the new version before the edits are read again.
+  await step('an edit you used is still yours to put back when the paper is drawn before the edits are read', async () => {
+    const below = await editBelow()
+    if (!below) return ['nothing said there was an edit below']
+    await press(below)
+    const place = page.locator('.edits-col__slot--open')
+    await place.waitFor(); await sleep(1500)
+    const inView = async button => {
+      const box = await button.boundingBox()
+      await page.evaluate(([dx, dy]) => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + dx / z, y: y + dy / z, z }) }, [width / 2 - box.x, height / 2 - box.y])
+      await sleep(500)
+    }
+    const use = place.getByRole('button', { name: 'Use this', exact: true }), putBack = place.getByRole('button', { name: 'Put back', exact: true })
+    const says = () => place.locator('.edits-col__close').innerText()
+    await inView(use)
+    const list = url => url.pathname.endsWith('/passage-options') && !url.searchParams.has('summary')
+    const drawn = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/passage')).then(() => sleep(9000))
+    await page.route(list, async route => { await drawn; await route.continue().catch(() => {}) })
+    await press(use)
+    await drawn
+    if (!await until(() => putBack.count(), 30_000)) return ['Put back never came']
+    await sleep(2000)
+    const said = await says(), problems = /^1 edit/.test(said) ? [] : [`the edit just used was forgotten: its place says “${said}”`]
+    await page.unroute(list)
+    await inView(putBack); await press(putBack)
+    if (!await until(() => use.count(), 60_000)) problems.push('Put back didn’t take it out again')
+    return problems
+  })
   await step('Show diff says where the changes are, and a press goes to one', async () => {
     await open(`&history=${hash}`)
     const problems = await beside()
