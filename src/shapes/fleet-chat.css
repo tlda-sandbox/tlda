@@ -512,8 +512,7 @@ html.mousemove .fleet-shape:not(.fleet-chat-shape):not(.fleet-search-shape):hove
    filter, so the chat keeps just that button, enlarged to a real thumb target.
 
    Standalone chats keep the filter; the index also owns a maximize control.
-   Desktop uses the normal compact buttons and phone widths use thumb targets.
-   The index does not render DocumentPanel, so it never sets body.phone-mode. */
+   Desktop uses the normal compact buttons and phone widths use thumb targets. */
 body.phone-mode .fleet-btn-group {
   display: none;
 }

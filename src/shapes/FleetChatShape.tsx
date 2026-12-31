@@ -92,7 +92,6 @@ import {
   type ConversationalDetailItem,
 } from './ConversationalChatChrome'
 // @ts-ignore — vanilla JS module
-import { CallHearsYou } from '../livekit/CallHearsYou'
 import { getAgents, getHumanId, getHumanName, getDeviceId, getLastViewingContext, isDeviceReady, updateEventById, sendViewingContext, setViewingEnrichFn, setFleetEventsLiveTailPinned, clearFleetEventsLiveTailPinned, oldestBufferedEventCursor, requestEarlierBufferedChatHistory, chatTailWindowHandler, emptyChatOnlyState, recordBrowserActivityRendered, fleetDurable, fleetEphemeral, sendKey, getLastEventId, convertChatEvent, noteRenameFilterRewrite } from '../fleet/fleet-data.mjs'
 import { openOutlineLink } from '../outlineLink'
 import { outlineLinkTarget } from '../../shared/outline-link.mjs'
@@ -9073,7 +9072,6 @@ function FleetChatInner({
             visibility: filterOpen ? 'hidden' : 'visible',
           }}
         >
-          <CallHearsYou inputRef={inputRef} />
           {/* Terminal hover pane — floats below the input area when the terminal icon is hovered or pinned */}
           {(termHoverVisible || termHoverPinned) && activeTerminalHoverId && (
             <TerminalHoverPane

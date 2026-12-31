@@ -1032,12 +1032,9 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
 
   // Hide non-owned fleet shapes (belong to another user or orphans). Owned fleet
   // shapes must remain visible to custom WM viewports; the HUD renders from the
-  // same editor/store, not a copy store. Video is the exception: local self-view
-  // stays owner-scoped inside FleetVideoShape, but remote camera tiles must be
-  // renderable by receivers.
+  // same editor/store, not a copy store.
   const getShapeVisibility = useCallback((shape: any) => {
     if (FLEET_SHAPE_TYPES.has(shape.type)) {
-      if (shape.type === 'fleet-video') return undefined
       if (!isMyFleetShape(shape)) return 'hidden' as const
     }
     // Hiding this room's annotation layer. The document itself is not part of

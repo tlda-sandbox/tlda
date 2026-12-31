@@ -31,3 +31,21 @@ test('a tab last connected long ago does not turn the microphone on', async () =
   stored.set('tlda:call', JSON.stringify({ ...saved, connectedAt: Date.now() - first.REJOIN_WITHIN_MS - 1 }))
   assert.equal((await loadPage()).getLiveSession().intent, false)
 })
+
+test('with Voice and Video both off you have left, and muting is not turning Voice off', async () => {
+  const page = await loadPage(), now = () => { const { intent, voiceIntent, cameraIntent, muteIntent } = page.getLiveSession(); return [intent && 'in', voiceIntent && 'voice', cameraIntent && 'video', muteIntent && 'silent'].filter(Boolean).join(' ') }
+  const press = action => { page[action](); return now() }
+  assert.equal(press('toggleVoice'), 'in voice')
+  assert.equal(press('toggleMute'), 'in voice silent')
+  assert.equal(press('toggleMute'), 'in voice')
+  assert.equal(press('toggleVoice'), '')
+  assert.equal(press('toggleCamera'), 'in voice video')
+  assert.equal(press('toggleVoice'), 'in video silent')
+  assert.equal(press('toggleCamera'), '')
+  press('toggleCamera'); press('toggleCamera')
+  assert.equal(now(), 'in voice')
+  assert.equal(press('toggleVoice'), '')
+  // Unmuting on the panel with Voice off turns it on.
+  press('toggleCamera'); press('toggleVoice')
+  assert.equal(press('toggleMute'), 'in voice video')
+})

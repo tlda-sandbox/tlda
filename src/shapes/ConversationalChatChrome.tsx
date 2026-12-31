@@ -29,8 +29,8 @@ export interface ConversationalDetailItem {
  *   ONE small static dot when unread messages for the user exist in OTHER threads
  *   (never counts, routine agent activity, names, labels, or motion).
  *   `New Chat` lives inside this picker.
- * - Top-right (index surface): owned exclusively by TLDA's existing Settings
- *   button (`.index-settings-btn`), with Working/Conversational toggle inside.
+ * - Top-right (index surface): owned exclusively by the paper's own panel button
+ *   (`.phone-toc-btn`), with the Working/Conversational toggle in its Settings.
  * - Top-right (canvas surface only, where index Settings does not exist):
  *   matching unobtrusive circular options button.
  */
