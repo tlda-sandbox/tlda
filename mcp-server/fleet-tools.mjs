@@ -3104,7 +3104,7 @@ export async function resolveInboxMessage(message, resolvers) {
   // Build findings live in metadata. Use the same card body as thread() so
   // inbox delivery does not reduce a completed build to its recorded title.
   const card = message.metadata?.type === 'build_result'
-    ? chatCardMarkdown(message, message.metadata)
+    ? chatCardMarkdown(message, message.metadata, { brief: true })
     : null;
   const body = card
     ? (card.textIsRedundant ? card.markdown : `${card.markdown}\n\n${message.text}`)
@@ -7117,6 +7117,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       // field does, such as the page a runtime error fired on. The one
       // suppression is a text byte-identical to the card.
       const card = chatCardMarkdown(m, m.metadata, {
+        brief: true,
         fromLabel: from,
         recipientLabels: m.recipients.map((id, i) => tag(id, m.toNames?.[i], m.toNamesNow?.[i])),
       });

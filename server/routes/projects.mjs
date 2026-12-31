@@ -1439,6 +1439,62 @@ router.get('/:name/reading-capture', requireRead, async (req, res) => {
   }
 })
 
+// A TeX document as it prints (server/lib/printed-length.mjs): its PDF, how
+// many pages it runs to and how much of a page each section takes, or one of
+// those pages as a picture. The PDF is compiled on the first ask after a save.
+async function exportedPdf(req, res) {
+  const name = req.params.name
+  const project = await readProject(name)
+  if (!project) { res.status(404).json({ error: `No project "${name}"` }); return null }
+  const targets = projectTargets(project) || []
+  if (!targets.length || !projectHasSourceLookup(project)) {
+    res.status(409).json({ error: `${name} has no built TeX document. tlda prints TeX papers only, so there is no PDF, page count or printed length for it` })
+    return null
+  }
+  const wanted = typeof req.query.target === 'string' && req.query.target ? req.query.target : null
+  const target = wanted ? targets.find(t => t.texBase === wanted || t.mainFile === wanted) : targets[0]
+  if (!target) {
+    res.status(404).json({ error: `${name} has no document "${wanted}". Its documents are: ${targets.map(t => t.texBase).join(', ')}.` })
+    return null
+  }
+  const { ensure, currentCtx } = await import('../lib/ensure.mjs')
+  const path = await ensure(currentCtx(name, target.texBase), `${target.texBase}.pdf`)
+  return { name, target, targets, path }
+}
+
+router.get('/:name/printed', requireRead, async (req, res) => {
+  try {
+    const pdf = await exportedPdf(req, res)
+    if (!pdf) return
+    const { name, target, targets, path } = pdf
+    const { printed, exportedAt } = JSON.parse(await readFile(`${path}.recipe.json`, 'utf8'))
+    const status = projectRevisionStatus((await sourceLifecycleStore(name)).listRevisionLifecycles(name))
+    res.set('Cache-Control', 'no-store').json({
+      project: name, target: target.texBase, targets: targets.map(t => t.texBase),
+      pdf: `/docs/${encodeURIComponent(name)}/${encodeURIComponent(target.texBase)}.pdf`,
+      exportedAt, buildStatus: status.status, sourceRevision: status.sourceRevision, readerPages: target.pages ?? null, printed,
+    })
+  } catch (error) {
+    res.status(error.status || 502).json({ error: error?.message || String(error) })
+  }
+})
+
+router.get('/:name/printed/:page.png', requireRead, async (req, res) => {
+  try {
+    const page = Number(req.params.page)
+    if (!Number.isSafeInteger(page) || page < 1) return res.status(400).json({ error: `page must be a positive page number, not ${JSON.stringify(req.params.page)}` })
+    const pdf = await exportedPdf(req, res)
+    if (!pdf) return
+    const { runPoppler, parsePdfInfo } = await import('../lib/build-pdf.mjs')
+    const { pages } = parsePdfInfo((await runPoppler('pdfinfo', [pdf.path], { encoding: 'utf8' })).stdout)
+    if (page > pages) return res.status(404).json({ error: `${pdf.name}/${pdf.target.texBase} prints on ${pages} pages; page ${page} is out of range` })
+    const { stdout } = await runPoppler('pdftoppm', ['-png', '-r', '110', '-f', String(page), '-l', String(page), '-singlefile', pdf.path], { encoding: 'buffer', maxBuffer: 50 * 1024 * 1024 })
+    res.set('Cache-Control', 'no-store').type('image/png').send(stdout)
+  } catch (error) {
+    res.status(error.status || 502).json({ error: error?.message || String(error) })
+  }
+})
+
 // Reverse Library capture: save selected shapes, a frame, or a clipped
 // document/PDF+ink region as an immutable versioned Library entry.
 function projectLibraryCaptureDeps(req) {

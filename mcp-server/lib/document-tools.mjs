@@ -101,14 +101,14 @@ export const LIBRARY_CAPTURE_TOOL = {
 export const VIEW_TOOL = {
       name: 'view',
       mutates: 'conditional',
-      description: 'Agent-focused view of one tlda document or local file artifact (.tex, .pdf, .svg, or raster image). For tlda projects, returns a preparation receipt promptly; the completion in chat carries the exact captured images, text, artifact identity and document revision/build. No repeat call is needed. Decks: select exactly one of range/title/slideId (or pass overview: true or outline: true for synchronous text without launching a browser); optional fragments, resolution, file, version (a recorded build), depth (1..5 with outline: true) and annotations (draw the canvas marks over the slides). Reveal slides have a 1000px base height and stretch downward as needed without vertical clipping. Chapters: select exactly one of lines or heading; optional file and state. Chapter state selects existing tab, figure button, callout or explanation-hover controls inside that section; available labels, callout ids, hover indexes and observed state accompany the completed view. Omit state for the initial view. Local files: pass `path` (and optional `pages`, `dpi`, `background`, `stage1Only`, `includeSource`, `archive`) to preview a `.tex`, `.pdf`, `.svg`, or raster file synchronously as Markdown + PNG assets.',
+      description: 'Agent-focused view of one tlda document or local file artifact (.tex, .pdf, .svg, or raster image). For tlda projects, returns a preparation receipt promptly; the completion in chat carries the exact captured images, text, artifact identity and document revision/build. No repeat call is needed. Papers (TeX): outline: true answers "how long is this?" at once, with the printed page count, the pages each section takes and the address of the PDF; pages: "3-4" shows printed pages. tlda compiles that PDF, so do not build one or count pages yourself. Quarto and other web pages: outline: true gives the words and reading minutes of the page and each section. Decks: select exactly one of range/title/slideId (or pass overview: true or outline: true for synchronous text without launching a browser); optional fragments, resolution, file, version (a recorded build), depth (1..5 with outline: true) and annotations (draw the canvas marks over the slides). Reveal slides have a 1000px base height and stretch downward as needed without vertical clipping. Chapters: select exactly one of lines or heading; optional file and state. Chapter state selects existing tab, figure button, callout or explanation-hover controls inside that section; available labels, callout ids, hover indexes and observed state accompany the completed view. Omit state for the initial view. Local files: pass `path` (and optional `pages`, `dpi`, `background`, `stage1Only`, `includeSource`, `archive`) to preview a `.tex`, `.pdf`, `.svg`, or raster file synchronously as Markdown + PNG assets.',
       inputSchema: {
         type: 'object',
         properties: {
           project: { type: 'string', description: 'Document project name (omit when previewing a local file via `path`).' },
           // Local file artifact preview selectors (shares bundle format with `tlda preview` and `paper-export`)
           path: { type: 'string', description: 'Local `.tex`, `.pdf`, `.svg`, or raster file path on the MCP machine to preview as Markdown + PNG assets.' },
-          pages: { type: 'string', description: 'Local PDF preview: 1-based page selection, e.g. "1-3,5".' },
+          pages: { type: 'string', description: 'Papers (with project): printed pages to show, up to 12, e.g. "3" or "1-3,5". Local PDF preview (with path): the same.' },
           dpi: { type: 'integer', minimum: 36, maximum: 600, description: 'Local file preview: rasterization DPI (default 150).' },
           background: { type: 'string', description: 'Local SVG/image preview: background color or "transparent" (default "#ffffff").' },
           stage1Only: { type: 'boolean', description: 'Local `.tex` preview: emit only Stage 1 flattened.tex + macros.tex + source-map.json.' },
@@ -130,7 +130,7 @@ export const VIEW_TOOL = {
             ],
           },
           overview: { type: 'boolean', description: 'Decks: return the lightweight slide index (numbers, titles, ids, fragment counts/refs, source lines, prepared capture refs) synchronously without launching a browser.' },
-          outline: { type: 'boolean', description: 'Decks: return the multi-resolution outline synchronously without launching a browser (sections, slide titles, beats, .r-stack frames, non-bullet block annotations, and library/locked flags).' },
+          outline: { type: 'boolean', description: 'Papers: return the printed length of the document and of each section, with the PDF address. Web pages: return the words and reading minutes of each section. Decks: return the multi-resolution outline synchronously without launching a browser (sections, slide titles, beats, .r-stack frames, non-bullet block annotations, and library/locked flags).' },
           depth: { type: 'integer', minimum: 1, maximum: 5, description: 'Decks (with outline: true): outline depth 1..5 (1: sections, 2: slide titles, 3: main beats [default], 4: sub-bullets, 5: full slide + speaker notes).' },
           showIds: { type: 'boolean', description: 'Decks (with outline: true): give the editable outline, every line ending in the stable id of its section, slide ({#slide-id}) or beat ({#slide-id:n}, sub-bullets {#slide-id:n:m}); ids name source blocks for structural revision.' },
           // Chapter selection
@@ -147,7 +147,7 @@ export const VIEW_TOOL = {
             },
           },
           // Shared
-          file: { type: 'string', description: 'The page to view when the project holds more than one (decks: the deck file; chapters: the HTML page file).' },
+          file: { type: 'string', description: 'The page to view when the project holds more than one (papers: the TeX file, e.g. supplement.tex; web pages: the page or its source; decks: the deck file; chapters: the HTML page file).' },
           deckFile: { type: 'string', description: 'Decks: deck file, when the project holds more than one eligible deck.' },
           human: { type: 'string', description: 'Decks are captured in a small hidden frame in a person\'s open viewer. Name that person here (friendly name or fleet ID, e.g. "skip"); the capture then fails if they have no active browser connection. Omitted, the person this agent most recently spoke to is tried first, then any other person with the app open; only when no viewer can take the capture is it drawn by the headless capture instead, which the completion says.' },
         },

@@ -26,8 +26,9 @@ export const APP_LANE_ADDRESS = 'on-call & !human & !bot'
 // saver, but it is attributed, so the app lane is not told.
 //
 // A paper (a LaTeX project) has no such fallback: a save nobody is credited
-// with goes to its subscribers only. Every agent near a paper is not its
-// author, and a card that reaches all of them reaches none of them.
+// with goes to its subscribers and to one agent at most (paperCardAgent).
+// Every agent near a paper is not its author, and a card that reaches all of
+// them reaches none of them.
 export function buildCardRecipients({ subscribers = [], diagnostic = false, editedBy = null, editorIsHuman = false, projectAgentIds = [], paper = false } = {}) {
   const recipients = new Set(subscribers
     .filter(agent => agent?.id && !agent.dead && !(diagnostic && agent.human))
@@ -41,6 +42,14 @@ export function buildCardRecipients({ subscribers = [], diagnostic = false, edit
 // save always, an unattributed save unless the project is a paper.
 export function fallsBackToProjectAgents({ editedBy = null, editorIsHuman = false, paper = false } = {}) {
   return editedBy ? !!editorIsHuman : !paper
+}
+
+// The one agent told of a paper's build when nobody is credited with the save:
+// the only agent working on it, or among several the one who saved it last. An
+// incomplete lookup cannot say there is only one. Never a person.
+export function paperCardAgent({ lookup, lastSaver = null }) {
+  if (!lookup.incomplete.length && lookup.agentIds.length < 2) return lookup.agentIds[0] ?? null
+  return lastSaver?.id && !lastSaver.human && !lastSaver.dead ? lastSaver.id : null
 }
 
 // Runtime belongs to the server; bound directories belong to each daemon.
