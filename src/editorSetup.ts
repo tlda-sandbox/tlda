@@ -29,7 +29,7 @@ import { beginHighlightCard, cancelHighlightVoice, highlightSnapped } from './hi
 import { BESIDE_PAPER_ROLE, placeBesidePaper } from './loaders/besidePaper'
 import type { HtmlPageEntry } from './loaders/htmlLoader'
 import { compareColumnRightEdge, paperLeanHandleId, watchBesidePaper } from './besidePaperRestack'
-import { getDeviceId, getHumanId, isDeviceReady, subscribe, whenDeviceReady } from './fleet/fleet-data.mjs'
+import { getDeviceId, getHumanId, isDeviceReady, savePerson, subscribe, whenDeviceReady } from './fleet/fleet-data.mjs'
 import { checkLeanLinks, installLeanLinks } from './leanLinks'
 import { installLeanJudgments } from './leanJudgments'
 
@@ -111,6 +111,8 @@ type AnnotationMeta = {
  *  a group; on-text pen marks stay stationary; highlights track their exact
  *  source text span via `remapHighlights`; understanding-lines use
  *  `remapRibbonSegments`. */
+// What a reader draws or writes, as opposed to the panels and pages the app places.
+const READER_MARK_TYPES = new Set(['draw', 'highlight', 'arrow', 'geo', 'text', 'line', 'math-note'])
 const VERTICAL_ANCHORED_TYPES = new Set(['math-note', 'inline-doc'])
 
 /**
@@ -1261,6 +1263,7 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
       // hidden from presenter until published. (The old remove+mergeRemoteChanges
       // approach fought @tldraw/sync's rebase protocol and shapes disappeared.)
       if (source === 'user' && !shape.meta?.createdAt) {
+        if (READER_MARK_TYPES.has(shape.type)) savePerson()
         const isViewerDraft = isDraftMode()
         editor.store.update(shape.id, (s: any) => ({
           ...s,
