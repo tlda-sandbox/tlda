@@ -40,7 +40,13 @@ if (!isMainThread) {
   parentPort.on('message', async ({ id, file, args, options }) => {
     let reply
     try {
-      const running = execFile(file, args, options)
+      // `input` is what the child reads, whole. Without it stdin stays as execFile leaves it.
+      const { input, ...rest } = options
+      const running = execFile(file, args, rest)
+      if (input !== undefined) {
+        running.child.stdin?.on('error', () => { /* it exited without reading; its own error says why */ })
+        running.child.stdin?.end(input)
+      }
       // No pid means no child (a failed spawn). An undefined pid would be
       // read as 0, this process, and renice the whole daemon.
       const pid = running.child?.pid

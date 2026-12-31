@@ -29,6 +29,8 @@ export interface ColumnStatus {
   y: number
   deckX: number | null
   loading: boolean
+  /** Its layout is known and its first pages are on their way. */
+  coming?: boolean
   error: string | null
 }
 

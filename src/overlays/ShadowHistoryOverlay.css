@@ -7,7 +7,8 @@
   bottom: 56px; /* above tldraw's bottom toolbar */
   left: 50%;
   transform: translateX(-50%);
-  z-index: 500;
+  /* The chats' own layer (.fleet-hud-wrap) is beside it in .bottom-panels. */
+  z-index: var(--tlda-z-hud-toolbar);
 
   width: min(710px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
@@ -22,6 +23,9 @@
   opacity: 1;
 }
 .shadow-scrubber-container.active {
+  opacity: 1;
+}
+.shadow-scrubber-container.active:not(:hover, :has(.shadow-diff-notes)) .shadow-scrubber-bar {
   opacity: 0.85;
 }
 
@@ -529,15 +533,88 @@ body.phone-mode .shadow-scrubber-container {
   cursor: default;
 }
 
-.shadow-history-error {
-  max-width: min(65ch, 90vw);
-  margin: 0 auto 4px;
-  padding: 4px 8px;
-  background: var(--color-panel);
-  color: var(--color-text);
-  overflow-wrap: anywhere;
-  user-select: text;
-  max-height: 35vh;
+/* What the bar has to say, over the bar and in its colors. It takes no room of
+   its own, so the bar stays where it is, and it is solid: chats are behind it. */
+.shadow-scrubber-says {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-height: calc(100vh - 240px);
+  pointer-events: none;
+}
+.shadow-scrubber-says > div {
+  position: relative;
+  box-sizing: border-box;
+  max-width: min(60ch, 100%);
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  padding: 7px 12px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 10px;
+  /* What the bar comes to over the canvas, and solid. */
+  background: color-mix(in srgb, rgb(15, 23, 42) 88%, var(--tlda-canvas-background));
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  color: rgb(226, 232, 240);
+  font: 12px/1.5 var(--tl-font-sans, system-ui, sans-serif);
+  overflow-wrap: anywhere;
+  user-select: text;
+  pointer-events: all;
+}
+.shadow-scrubber-says .shadow-diff-notes {
+  padding-right: 38px;
+}
+.shadow-diff-notes b {
+  font-weight: 600;
+}
+.shadow-diff-notes p {
+  margin: 0;
+}
+.shadow-diff-notes p span {
+  white-space: nowrap;
+}
+.shadow-diff-notes p button {
+  margin: 0 -1px;
+  padding: 2px 1px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: rgb(165, 180, 252);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.shadow-diff-notes .shadow-scrubber-close {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  width: 24px;
+  height: 24px;
+  color: inherit;
+}
+@media (pointer: coarse) {
+  .shadow-diff-notes p button {
+    /* A finger's worth to press, in lines no further apart. */
+    margin: -7px -4px;
+    padding: 7px 4px;
+  }
+  .shadow-diff-notes .shadow-scrubber-close {
+    width: 32px;
+    height: 32px;
+  }
+  .shadow-scrubber-says .shadow-diff-notes {
+    padding-right: 46px;
+  }
+}
+.shadow-scrubber-alone {
+  height: 36px;
+  pointer-events: none;
 }

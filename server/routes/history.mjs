@@ -658,6 +658,20 @@ router.get('/checkout-tags', requireRead, async (req, res) => {
 })
 
 /**
+ * GET /version-called?name=<tag> — the version a Git tag was of when a message
+ * linking it was sent (lib/linked-versions.mjs), without asking the machine
+ * with the checkout. 404 when no message has been: ask /checkout-tags.
+ */
+router.get('/version-called', requireRead, async (req, res) => {
+  const { name } = req.params
+  if (!await readProject(name)) return res.status(404).json({ error: 'Project not found' })
+  const version = req.app.locals.linkedVersions?.known(name, String(req.query.name || ''))
+  res.set('Cache-Control', 'no-store')
+  if (!version) return res.status(404).json({ error: 'Not looked up yet' })
+  res.json({ version })
+})
+
+/**
  * GET /source-revisions?limit=<n> — the project's accepted source revisions,
  * newest first, as the same `{ hash, timestamp, message }` rows `/shadow`
  * returns for builds.

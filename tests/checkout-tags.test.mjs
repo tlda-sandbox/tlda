@@ -12,6 +12,12 @@ import { initProjectStore, projectDir } from '../server/lib/project-store.mjs'
 // Importing the project store starts a timer that never ends.
 test.after(() => { setTimeout(() => process.exit(), 200) })
 
+// As the daemon runs it (daemon/git-executor.mjs): `input` goes to the child.
+const exec = (command, args, { input, ...options } = {}) => {
+  const running = promisify(execFile)(command, args, options)
+  if (input !== undefined) running.child.stdin.end(input)
+  return running
+}
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
 function commit(repo, files, minute) {
   for (const [path, text] of Object.entries(files)) { mkdirSync(join(repo, path, '..'), { recursive: true }); writeFileSync(join(repo, path), text) }
@@ -47,7 +53,7 @@ test("each tag in a checkout is of the build with its text, or of nothing", asyn
   git(checkout, 'tag', '-a', '-m', 'x', 'final')
 
   let calls = 0
-  const run = (...args) => { calls++; return promisify(execFile)(...args) }
+  const run = (...args) => { calls++; return exec(...args) }
   const { tags } = await readCheckoutTags(checkout, run)
   const found = Object.fromEntries((await versionsOfTags('paper', JSON.parse(JSON.stringify(tags)))).map(({ name, named, hash }) => [name, [named, hash]]))
   assert.deepEqual(found, { submitted: [true, built.first], 'before-cleanup': [false, built.second], unbuilt: [true, null], final: [true, built.renamed] })
@@ -70,6 +76,17 @@ test("each tag in a checkout is of the build with its text, or of nothing", asyn
   await versionsOfTags('paper', JSON.parse(JSON.stringify(tags)), trackInc)
   assert.ok(incCalls.some(args => args[0] === 'log' && args.at(-1)?.includes('..')), 'advancing shadow HEAD walks only the new range')
   assert.ok(newlyBuilt)
+
+  // Another tag is compared with its neighbours, and the rest are not compared again.
+  git(checkout, 'tag', '-a', '-m', 'x', 'again', 'before-cleanup')
+  const compared = []
+  const more = await Promise.all([1, 2].map(() => readCheckoutTags(checkout, (command, args, options) => { compared.push(options.input ?? args[0]); return exec(command, args, options) })))
+  assert.equal(more[0], more[1], 'two askers at once share one answer')
+  assert.equal(compared.length, 2, 'one git lists the tags and one compares the new pairs')
+  assert.ok(compared[1].trim().split('\n').length <= 2)
+  const withAgain = Object.fromEntries((await versionsOfTags('paper', JSON.parse(JSON.stringify(more[0].tags)))).map(({ name, hash }) => [name, hash]))
+  assert.deepEqual(withAgain, { ...Object.fromEntries(Object.entries(found).map(([name, [, hash]]) => [name, hash])), again: built.second })
+  git(checkout, 'tag', '-d', 'again')
 
   git(checkout, 'tag', '-d', 'before-cleanup')
   assert.equal((await readCheckoutTags(checkout, run)).tags.length, 3)

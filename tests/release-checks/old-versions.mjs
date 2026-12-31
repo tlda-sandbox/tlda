@@ -54,6 +54,12 @@ export async function prepare({ copy, appDir, dir }) {
   }
   const hash = await twoDrafts(PROJECT, 'A paper with a history', { [FILE]: paper('First') }, { [FILE]: paper('Second') })
   const figuredHash = await twoDrafts(FIGURED, 'A paper with a figure', THEN, NOW)
+  // Somebody proposes a wording for a sentence on the last page.
+  const proposed = await fetch(`${copy.origin}/api/projects/${PROJECT}/passage-options`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ file: FILE, before: `\\section{Soil}\\label{sec:soil}\nSecond draft. ${TEXT.trim()}`, after: `\\section{Soil}\\label{sec:soil}\nSecond draft. The \\textbf{north} bed dried out first, so I moved the hose.`, why: 'Shorter.', author: 'fleet:gardener', author_name: 'gardener', edited: false }),
+  })
+  if (!proposed.ok) throw new Error(`the edit for the Edits column was refused: ${(await proposed.text()).slice(0, 200)}`)
   const people = await openPeople({ origin: copy.origin, appDir, dir })
   await people.helperSays(`The first draft is [the first draft](/?project=${PROJECT}&history=${hash}&page=2), or ${PROJECT}@${hash}.`)
   return { project: PROJECT, hash, figuredHash, people, close: () => people.close() }
@@ -348,6 +354,44 @@ export async function run({ browser, browserOrigin: origin, project, hash, figur
   })
   await step('pressing a version named in a message opens it here', () =>
     inTab('the version', page.locator(`.fleet-chat-log [data-commit-ref="${project}@${hash}"]`).first()))
+  await step('a press on an old version says it is being got ready until a page of it is there', async () => {
+    await open(screen === 'iphone' ? '' : '&fleetLayout=both-margins')
+    const link = page.locator('a[href*="history="]').first()
+    await bringIn(link)
+    await page.evaluate(() => {
+      window.__said = []
+      const watch = () => {
+        const old = window.__tldraw_editor__.getCurrentPageShapes().some(shape => /^shape:col-.*-shadow-.*-p\d+$/.test(shape.id))
+        window.__said.push({ at: performance.now(), says: [...document.querySelectorAll('.shadow-scrubber-says [role="status"]')].map(node => node.innerText).join(' '), old })
+        if (!old) requestAnimationFrame(watch)
+      }
+      document.addEventListener('click', () => { window.__pressed = performance.now(); watch() }, { capture: true, once: true })
+    })
+    await press(link)
+    const problems = await beside()
+    const { said, pressed } = await page.evaluate(() => ({ said: window.__said, pressed: window.__pressed }))
+    const first = said.find(({ says }) => says.includes('Getting'))
+    if (!first || first.at - pressed > 250) problems.push(first ? `it took ${Math.round(first.at - pressed)} ms to say anything` : 'nothing said that the version was being got ready')
+    else if (said.some(({ at, says, old }) => at > first.at && !old && !says)) problems.push('it stopped saying so before there was a page')
+    return problems
+  })
+  await step('the Edits column says where the edits are, goes to one, and shows its new words as the paper prints them', async () => {
+    await open('&edits=1')
+    const below = page.locator('.edits-col__away--below')
+    if (!await until(() => below.count(), 30_000)) return ['nothing said there was an edit below']
+    const problems = await below.innerText() === '↓ 1 edit below' ? [] : [`the marker said “${await below.innerText()}”`]
+    await press(below)
+    const place = page.locator('.edits-col__slot--open')
+    await place.waitFor()
+    await sleep(1500)
+    const box = await place.boundingBox()
+    if (!box || box.y > height || box.y + box.height < 0) problems.push('the edit it went to is not on the screen')
+    if (await below.count()) problems.push('it still says there is an edit below')
+    if (!await place.locator('b', { hasText: 'north' }).count()) problems.push('bold in the paper is not bold in the edit')
+    if (!await place.locator('strong').count()) problems.push('nothing marks what is new')
+    if (screen !== 'iphone' && /In the paper now/.test(await place.innerText())) problems.push('the paper’s own words are offered beside the paper')
+    return problems
+  })
   await step('someone else opening the paper takes nothing away', async () => {
     await open(`&history=${hash}`)
     const problems = await beside()

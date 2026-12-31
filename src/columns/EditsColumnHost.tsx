@@ -1,19 +1,22 @@
 /**
- * The Edits column: beside the paper, at its width, only the places where
- * there is more than one version of a passage, each level with where the
- * paper prints it.
+ * The Edits column: beside the paper, at its width, only the places somebody
+ * has proposed or made an edit to, each level with where the paper prints it.
  *
- * A place with one other version (what was submitted, say) is a quiet line:
- * that version with what differs marked, and `Use` it. A place with several
- * is one row until opened; open, it shows every version in its ranked order,
- * each between the unchanged sentence before and after it so both splices can
- * be read, under a header of facts only: whose it is, who ranked it, and the
- * writer's own reason. `Use this` puts a version in the paper, and the one it
- * replaces stays in the place to put back the same way.
+ * A place is one row until opened. Open, it shows the edits, whose each is and
+ * why, each between the unchanged sentences before and after it so both splices
+ * can be read. The paper's own text isn't repeated: it is beside the column,
+ * marked there (editsHighlight.ts), except on a phone, where the column covers
+ * it. Old versions, and what an edit replaced, are folded into one line. `Use
+ * this` puts an edit in the paper, and then the place says so, with Put back.
  *
- * Focusing a place marks on the paper the exact words a `Use this` replaces
- * (editsHighlight.ts). An open place holds still: what arrives while it is
- * open waits behind a quiet button (docs/ui-stillness.md).
+ * One switch over the column (EditsMarks.tsx) says how a change is shown: the
+ * new text with what is new marked, as Show diff does, or with what went
+ * crossed out in it too.
+ *
+ * The edits show first and old versions join their folded line after, since
+ * they take longer to read. Nothing already showing moves for them, and an open
+ * place holds still: what else arrives waits behind a quiet button
+ * (docs/ui-stillness.md).
  *
  * The column has the handle every side-by-side column has, made with it and
  * before anything is fetched (docs/side-by-side-columns.md). The column is
@@ -23,9 +26,9 @@
  */
 import MarkdownIt from 'markdown-it'
 import { createPortal } from 'react-dom'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createShapeId, useValue, type Editor, type TLShapeId } from 'tldraw'
-import { inlineDiff, markNew } from '../../shared/compare-text.mjs'
+import { CUT_HERE, highlightNew, inlineDiff, plainType, TYPE } from '../../shared/compare-text.mjs'
 import { STORE_HTTP } from '../activeConfig'
 import { beginJump } from '../canvasJump'
 import { getDeviceId, getHumanId, isDeviceReady, subscribe, whenDeviceReady } from '../fleet/fleet-data.mjs'
@@ -43,10 +46,10 @@ import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from 
 import { requestManagedSurface } from '../wm/managed-surfaces'
 import { boxesOnCanvas, SlotHighlight, type CanvasRect, type CanvasTarget } from './editsHighlight'
 import { htmlPageLayoutSignature, isHtmlEditsDocument, locateHtmlSlotsOnCanvas, primaryHtmlPageShapes } from './editsHtmlPlacement'
-import { draftGuardMessage, evaluateAppliedRenderReceipt, isAppliedSlot, isPendingSlot, isSimple, nextEditsSlotIndex, rankedBy, rankNotes, selectEditsNavSlots, splitOptions, stackRows, updatesBetween } from './editsSlots'
+import { draftGuardMessage, evaluateAppliedRenderReceipt, isAppliedSlot, isPendingSlot, editsAndOlder, isSimple, nextEditsSlotIndex, rankedBy, rankNotes, replacedBy, selectEditsNavSlots, stackRows, updatesBetween, withVersions } from './editsSlots'
+import { useEditsMarks } from './EditsMarks'
 import { publishEditsSummaryFromSlots, refreshEditsSummary } from './editsSummaryStore'
 import { clearPendingEditsSlot, OPEN_EDITS_SLOT_EVENT, peekPendingEditsSlot, requestOpenEditsSlot } from './openEditsSlot'
-import { useSyncExternalStore } from 'react'
 import {
   activeEditorLinkedEditsSlotId,
   blockingEditorDraftMessage,
@@ -67,11 +70,14 @@ const INTERACTIVE_TARGET = 'button, input, textarea, select, a, label'
 // Agents write the reasons and proposals shown here: no HTML of theirs is rendered.
 const md = new MarkdownIt({ html: false, breaks: false, linkify: false })
 
+const PRINTED: Record<string, string> = { [TYPE.boldOn]: '<b>', [TYPE.boldOff]: '</b>', [TYPE.italicOn]: '<i>', [TYPE.italicOff]: '</i>' }
+const printedType = (html: string) => html.replace(/[\uE001-\uE004]/g, mark => PRINTED[mark])
+
 /** Readable text as inline HTML: KaTeX with the paper's macros, a paragraph break kept as a break. */
 function inline(text: string): string {
   if (!text.trim()) return ''
-  return renderMarkdownMathWith(text, false, md).trim()
-    .replace(/^<p>/, '').replace(/<\/p>$/, '').replace(/<\/p>\s*<p>/g, '<br><br>')
+  return printedType(renderMarkdownMathWith(text, false, md).trim()
+    .replace(/^<p>/, '').replace(/<\/p>$/, '').replace(/<\/p>\s*<p>/g, '<br><br>'))
 }
 
 const api = (project: string, path: string) => `${STORE_HTTP}/api/projects/${encodeURIComponent(project)}${path}`
@@ -117,14 +123,15 @@ function placeSlot(editor: Editor, pages: readonly SvgPage[], targets: readonly 
   return { rects: [] as CanvasRect[], anchor: top + placement.anchorY * height }
 }
 
-/** The text of a version, with inline cuts and additions marked against the paper. */
+/** The text of a version, marked against the paper the way the reader chose. */
 function MarkedText({ option, live, tone }: { option: PassageOption; live: PassageOption | null; tone: 'was' | 'new' }) {
+  const marks = useEditsMarks()
   const html = useMemo(() => {
-    const marked = live && option !== live && live.readable.trim()
-      ? (inlineDiff(live.readable, option.readable) ?? markNew(option.readable, [live.readable]))
-      : null
-    return inline(marked ?? option.readable)
-  }, [option, live])
+    const against = live && option !== live && live.readable.trim() ? live.readable : null
+    // Crossing out a rewrite leaves nothing readable, so that is highlighted too.
+    const marked = against && ((marks === 'cross-out' && inlineDiff(against, option.readable)) || highlightNew(against, option.readable))
+    return inline(marked || option.readable).replaceAll(CUT_HERE, '<span class="edits-col__cut">Words cut here</span>')
+  }, [option, live, marks])
   return <span className={`edits-col__text edits-col__text--${tone}`} dangerouslySetInnerHTML={{ __html: html || '<em>Cut.</em>' }} />
 }
 
@@ -218,7 +225,7 @@ function useUseThis(
     try {
       const response = await fetch(api(projectName, '/passage'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ file: slot.file, passage: slot.anchor_source, next: option.source, slot_id: slot.slot_id, option_id: option.option_id }),
+        body: JSON.stringify({ file: slot.file, passage: option.passage ?? slot.anchor_source, next: option.source, slot_id: slot.slot_id, option_id: option.option_id }),
       })
       const body = await readJson<{ written?: boolean; revision?: string | null; status?: string; error?: string }>(response, 'Putting this version in the paper')
       if (body.written === false) throw new Error(body.error || 'Nothing was written.')
@@ -266,14 +273,14 @@ function UseButton({
   label?: string
 }) {
   const isRevert = option.kind === 'previous'
-  const restingLabel = label ?? (isRevert ? 'Revert' : 'Use this')
+  const restingLabel = label ?? (isRevert ? 'Put back' : 'Use this')
   const isPending = Boolean(state?.busy || state?.building)
   const buttonText = state?.busy
-    ? (isRevert ? 'Reverting…' : 'Applying…')
+    ? (isRevert ? 'Putting back…' : 'Applying…')
     : state?.building
       ? 'Saved, building…'
       : state?.done
-        ? (isRevert ? 'Reverted ✓' : 'Applied ✓')
+        ? (isRevert ? 'Put back ✓' : 'Applied ✓')
         : restingLabel
   return (
     <span className="edits-col__act">
@@ -287,60 +294,56 @@ function UseButton({
       >{buttonText}</button>
       {settledConfirmation && (
         <span className="edits-col__applied" role="status" data-applied-confirmation="true">
-          {settledConfirmation.reverted ? '✓ Reverted · in paper now' : '✓ Applied · in paper now'}
+          ✓ {settledConfirmation.reverted ? 'Put back' : 'In the paper now'}
         </span>
       )}
       {!settledConfirmation && durableApplied && (
         <span className="edits-col__applied edits-col__applied--settled" data-applied-settled="true">
-          ✓ Applied
+          ✓ In the paper now
         </span>
       )}
     </span>
   )
 }
 
-function OptionCard({
-  slot,
-  option,
-  live,
-  state,
-  recentlyApplied,
-  durableApplied,
-  onUse,
-}: {
+function OptionCard({ slot, option, live, state, onUse }: {
   slot: PassageSlot
   option: PassageOption
   live: PassageOption | null
   state: UseState | undefined
-  recentlyApplied?: { reverted: boolean } | null
-  durableApplied?: boolean
   onUse: (option: PassageOption) => void
 }) {
   const ranked = rankedBy(option), notes = rankNotes(option)
   const whyHtml = useMemo(() => (option.why ? inline(option.why) : ''), [option.why])
-  const liveApplied = option.is_live && (Boolean(recentlyApplied) || Boolean(durableApplied))
   return (
-    <div
-      className={`edits-col__option${option.superseded_by ? ' edits-col__option--superseded' : ''}${liveApplied ? ' edits-col__option--applied' : ''}`}
-      data-option-id={option.option_id}
-      data-applied-confirmation={liveApplied ? 'true' : undefined}
-    >
+    <div className={`edits-col__option${option.superseded_by ? ' edits-col__option--superseded' : ''}`} data-option-id={option.option_id}>
       <div className="edits-col__header">
-        {liveApplied
-          ? (
-            <span className="edits-col__applied" role="status">
-              {recentlyApplied?.reverted ? '✓ Reverted · in paper now' : '✓ Applied · in paper now'}
-            </span>
-          )
-          : <span className="edits-col__label">{option.is_live ? 'In paper now' : option.label}</span>}
+        <span className="edits-col__label">{option.is_live ? 'In the paper now' : option.kind === 'previous' ? 'Before that edit' : option.label}</span>
+        {!option.is_live && <UseButton option={option} state={state} onUse={onUse} />}
         {option.superseded_by && <span className="edits-col__note">earlier draft</span>}
         {ranked && <span className="edits-col__ranked" title={notes || undefined}>{ranked}</span>}
-        {!option.is_live && <UseButton option={option} state={state} onUse={onUse} />}
+        <span className="edits-col__why" dangerouslySetInnerHTML={{ __html: whyHtml }} />
       </div>
       {state?.error && <div className="edits-col__error edits-col__action-error" role="alert">{state.error}</div>}
-      {whyHtml && <div className="edits-col__why" dangerouslySetInnerHTML={{ __html: whyHtml }} />}
       <Splice slot={slot} option={option} live={live} />
     </div>
+  )
+}
+
+/** That an edit is in the paper, or was put back, and the way back from it. */
+function InPaper({ slot, applied, states, onUse }: { slot: PassageSlot; applied: { reverted: boolean } | null; states: Record<string, UseState>; onUse: (option: PassageOption) => void }) {
+  const previous = replacedBy(slot)
+  const live = slot.options.find(option => option.is_live)
+  const isIn = applied ? !applied.reverted : isAppliedSlot(slot) || slot.live_is_applied === true
+  if (!isIn && !applied) return null
+  const state = previous ? states[previous.option_id] : undefined
+  return (
+    <span className="edits-col__in-paper">
+      <span className="edits-col__applied" role="status" data-applied-confirmation="true">✓ {isIn ? 'In the paper now' : 'Put back'}</span>
+      {isIn && live?.author_name && <span className="edits-col__note">{live.author_name}</span>}
+      {isIn && previous && <UseButton option={previous} state={state} onUse={onUse} />}
+      {isIn && state?.error && <span className="edits-col__error" role="alert">{state.error}</span>}
+    </span>
   )
 }
 
@@ -384,6 +387,10 @@ function Critique({ projectName, slot }: { projectName: string; slot: PassageSlo
 interface SlotViewProps {
   projectName: string
   slot: PassageSlot
+  /** Old versions of the passage, as they arrive. */
+  versions: PassageOption[]
+  /** The column is over the paper, so the paper's text can't be read beside it. */
+  coversPaper: boolean
   renderedRevision: string | null
   optionsRevision: string | null
   open: boolean
@@ -395,14 +402,18 @@ interface SlotViewProps {
   onFocus: (focused: boolean) => void
 }
 
-function SlotView({ projectName, slot, renderedRevision, optionsRevision, open, navFocused, updates, onToggle, onShowUpdates, onApplied, onFocus }: SlotViewProps) {
-  const { live, others, superseded } = splitOptions(slot)
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, optionsRevision, open, navFocused, updates, onToggle, onShowUpdates, onApplied, onFocus }: SlotViewProps) {
+  const { live, edits, superseded } = editsAndOlder(slot)
+  // The open place holds still, and its old versions are folded: they can join it.
+  const older = [...editsAndOlder(slot).older.filter(option => option.kind !== 'version'), ...versions]
   const { states, applied, apply } = useUseThis(projectName, slot, renderedRevision, optionsRevision, onApplied)
-  const [showEarlier, setShowEarlier] = useState(false)
+  const [showOlder, setShowOlder] = useState(false)
   useEffect(() => {
-    if (!open) setShowEarlier(false)
+    if (!open) setShowOlder(false)
   }, [open])
-  const settledConfirmation = applied?.settled ? { reverted: applied.reverted } : null
+  const settled = applied?.settled ? { reverted: applied.reverted } : null
   const pending = isPendingSlot(slot)
   const durableApplied = isAppliedSlot(slot)
   const [draftBlockError, setDraftBlockError] = useState<string | null>(null)
@@ -498,116 +509,49 @@ function SlotView({ projectName, slot, renderedRevision, optionsRevision, open, 
     }
   }
   const events = {
-    onPointerEnter: () => onFocus(true),
-    onPointerLeave: () => onFocus(false),
-    onPointerDown: onBodyPointerDown,
-    onPointerUp: onBodyPointerUp,
-    onClick: onBodyClick,
+    'data-slot-state': slot.stale ? 'stale' : pending ? 'pending' : durableApplied ? 'applied' : 'other',
+    onPointerEnter: () => onFocus(true), onPointerLeave: () => onFocus(false),
+    onPointerDown: onBodyPointerDown, onPointerUp: onBodyPointerUp, onClick: onBodyClick,
   }
+  const inPaper = !slot.stale && <InPaper slot={slot} applied={settled} states={states} onUse={guardedApply} />
+  const blocked = draftBlockError && <div className="edits-col__error edits-col__draft-guard" role="alert">{draftBlockError}</div>
 
-  if (!open && isSimple(slot)) {
-    const other = others[0]
+  if (!open) {
+    const snippet = (edits[0] ?? live ?? slot.options[0])?.readable ?? slot.readable
     return (
-      <div
-        className={`edits-col__slot edits-col__slot--simple${statusClass}${navFocused ? ' edits-col__slot--focused' : ''}`}
-        data-slot-state={slot.stale ? 'stale' : pending ? 'pending' : durableApplied ? 'applied' : 'other'}
-        {...events}
-      >
-        {draftBlockError && <div className="edits-col__error edits-col__draft-guard" role="alert">{draftBlockError}</div>}
-        <div className="edits-col__row">
-          <span className="edits-col__who">{other.label}</span>
-          <MarkedText option={other} live={live} tone={other.kind === 'applied' ? 'new' : 'was'} />
-          <UseButton
-            option={other}
-            state={states[other.option_id]}
-            settledConfirmation={settledConfirmation}
-            durableApplied={durableApplied}
-            onUse={guardedApply}
-            label={other.kind === 'previous' ? 'Revert' : `Use ${other.label}`}
-          />
+      <div className={`edits-col__slot edits-col__slot--closed${statusClass}${navFocused ? ' edits-col__slot--focused' : ''}`} {...events}>
+        {blocked}
+        <div className="edits-col__line">
+          {inPaper}
+          <button type="button" className="edits-col__summary" {...explicitButtonEvents} aria-expanded={false}>
+            {edits.length > 0 && <span className="edits-col__pill">{count(edits.length, 'edit')}</span>}
+            <span className="edits-col__snippet" dangerouslySetInnerHTML={{ __html: inline(snippet) }} />
+            {slot.top_attribution && <span className="edits-col__ranked">{slot.top_attribution}</span>}
+          </button>
         </div>
-        {states[other.option_id]?.error && (
-          <div className="edits-col__error edits-col__action-error" role="alert">{states[other.option_id]?.error}</div>
+      </div>
+    )
+  }
+  const card = (option: PassageOption) => <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} onUse={guardedApply} />
+  const names = [...older.map(option => option.kind === 'previous' ? 'before that edit' : option.label), ...(superseded.length ? [count(superseded.length, 'earlier draft')] : [])]
+  return (
+    <div className={`edits-col__slot edits-col__slot--open${statusClass}`} {...events}>
+      <div className="edits-col__line">
+        <button type="button" className="edits-col__close" {...explicitButtonEvents} aria-expanded>
+          {edits.length ? count(edits.length, 'edit') : 'No edits waiting'}{slot.top_attribution ? ` · ${slot.top_attribution}` : ''}{slot.stale ? ' · the paper has changed here since' : ''}
+        </button>
+        {inPaper}
+        {names.length > 0 && (
+          <button type="button" className="edits-col__earlier-toggle" aria-expanded={showOlder} onClick={() => setShowOlder(shown => !shown)}>
+            {showOlder ? 'Hide' : 'Also'}: {names.join(', ')}
+          </button>
         )}
       </div>
-    )
-  }
-  if (!open) {
-    const snippet = (live ?? slot.options[0])?.readable ?? slot.readable
-    return (
-      <div
-        className={`edits-col__slot edits-col__slot--closed${statusClass}${navFocused ? ' edits-col__slot--focused' : ''}`}
-        data-slot-state={slot.stale ? 'stale' : pending ? 'pending' : durableApplied ? 'applied' : 'other'}
-        {...events}
-      >
-        <button
-          type="button"
-          className="edits-col__summary"
-          {...explicitButtonEvents}
-          aria-expanded={false}
-        >
-          <span className="edits-col__snippet" dangerouslySetInnerHTML={{ __html: inline(snippet) }} />
-          {slot.stale && <span className="edits-col__stale-pill">Passage changed</span>}
-          {!slot.stale && settledConfirmation && (
-            <span className="edits-col__applied" role="status" data-applied-confirmation="true">
-              {settledConfirmation.reverted ? '✓ Reverted' : '✓ Applied'}
-            </span>
-          )}
-          {!slot.stale && !settledConfirmation && durableApplied && (
-            <span className="edits-col__applied edits-col__applied--settled" data-applied-settled="true">✓ Applied</span>
-          )}
-          <span className="edits-col__pill">{others.length + (live ? 1 : 0)} options</span>
-          {slot.top_attribution && <span className="edits-col__ranked">{slot.top_attribution}</span>}
-        </button>
-      </div>
-    )
-  }
-  const shown = slot.rankings.length > 0
-    ? slot.options.filter(option => !option.superseded_by)
-    : [...(live ? [live] : []), ...others]
-  return (
-    <div
-      className={`edits-col__slot edits-col__slot--open${statusClass}`}
-      data-slot-state={slot.stale ? 'stale' : pending ? 'pending' : durableApplied ? 'applied' : 'other'}
-      {...events}
-    >
-      <button
-        type="button"
-        className="edits-col__close"
-        {...explicitButtonEvents}
-        aria-expanded
-      >
-        {shown.length} options{slot.top_attribution ? ` · ${slot.top_attribution}` : ''}{slot.stale ? ' · Passage changed' : ''}
-      </button>
-      {draftBlockError && <div className="edits-col__error edits-col__draft-guard" role="alert">{draftBlockError}</div>}
-      {shown.map(option => (
-        <OptionCard
-          key={option.option_id}
-          slot={slot}
-          option={option}
-          live={live}
-          state={states[option.option_id]}
-          recentlyApplied={settledConfirmation}
-          durableApplied={durableApplied}
-          onUse={guardedApply}
-        />
-      ))}
-      {superseded.length > 0 && (
-        <div className="edits-col__earlier">
-          <button
-            type="button"
-            className="edits-col__earlier-toggle"
-            aria-expanded={showEarlier}
-            onClick={() => setShowEarlier(v => !v)}
-          >
-            {showEarlier ? 'Hide' : 'Show'} {superseded.length} earlier {superseded.length === 1 ? 'draft' : 'drafts'}
-          </button>
-          {showEarlier && superseded.map(option => (
-            <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} onUse={guardedApply} />
-          ))}
-        </div>
-      )}
-      <Critique projectName={projectName} slot={slot} />
+      {blocked}
+      {coversPaper && live && card(live)}
+      {edits.map(card)}
+      {showOlder && [...older, ...superseded].map(card)}
+      {edits.length > 0 && <Critique projectName={projectName} slot={slot} />}
       {updates > 0 && <button type="button" className="edits-col__updates" onClick={onShowUpdates}>+{updates} new {updates === 1 ? 'update' : 'updates'} — Show</button>}
     </div>
   )
@@ -690,33 +634,42 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   const [slots, setSlots] = useState<PassageSlot[] | null>(null)
   const [optionsRevision, setOptionsRevision] = useState<string | null>(null)
   const [placements, setPlacements] = useState<Record<string, SlotPlacement>>({})
+  // Rows wait until it is known where they go, rather than starting at the top and moving.
+  const [located, setLocated] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [htmlLocateTick, setHtmlLocateTick] = useState(0)
   const generation = useRef(0)
   const refetch = useCallback(async () => {
     const mine = ++generation.current
     try {
-      const params = new URLSearchParams({ includeSuperseded: '1' })
-      if (versions) params.set('versions', versions)
-      const options = await readJson<PassageOptionsResponse>(await fetch(api(projectName, `/passage-options?${params}`)), 'Reading the edits')
+      const read = async (params: Record<string, string>) =>
+        readJson<PassageOptionsResponse>(await fetch(api(projectName, `/passage-options?${new URLSearchParams({ includeSuperseded: '1', type: '1', ...params })}`)), 'Reading the edits')
+      const options = await read({ versions })
       if (mine !== generation.current) return
       const found = Array.isArray(options?.slots) ? options.slots : []
-      setSlots(found)
+      setSlots(before => withVersions(found, before ?? []))
       setOptionsRevision(typeof options?.revision === 'string' && options.revision.trim() ? options.revision.trim() : null)
       publishEditsSummaryFromSlots(projectName, options?.revision ?? null, found)
       setLoadError(null)
-      if (!found.length) { setPlacements({}); return }
+      if (!found.length) { setPlacements({}); setLocated(true); return }
+      // The tagged versions are named by another machine and read one by one.
+      if (!versions) {
+        void read({}).then(full => {
+          if (mine === generation.current && full?.revision === options.revision) setSlots(now => now && withVersions(now, full.slots ?? []))
+        }, error => { reportUiError({ surface: 'edits', action: 'load-versions', error, context: { project: projectName } }) })
+      }
       // HTML / Quarto / Markdown documents locate slots directly from rendered
       // iframe `data-source-line` / `line-N` anchors — never hit TeX-only
       // `POST /history/passage-boxes`, which returns HTTP 409 without TeX targets.
       if (htmlDoc) {
         setPlacements({})
         setHtmlLocateTick(t => t + 1)
+        setLocated(true)
         return
       }
       const located = await readJson<{ slots: Record<string, SlotPlacement> }>(await fetch(api(projectName, '/history/passage-boxes'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slots: found.map(({ slot_id, file, line, readable, target }) => ({ slot_id, file, line, readable, ...(target ? { target } : {}) })) }),
+        body: JSON.stringify({ slots: found.map(({ slot_id, file, line, readable, target }) => ({ slot_id, file, line, readable: plainType(readable), ...(target ? { target } : {}) })) }),
       }), 'Finding the passages on the page')
       if (mine === generation.current) {
         const incoming = located?.slots ?? {}
@@ -731,9 +684,11 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
           }
           return next
         })
+        setLocated(true)
       }
     } catch (error) {
       if (mine === generation.current) {
+        setLocated(true)
         const message = reportUiError({
           surface: 'edits',
           action: htmlDoc ? 'load-slots' : 'load-slots-or-boxes',
@@ -932,8 +887,13 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     return ref
   }
   const slotStartTop = extent.top + (loadError ? Math.max(errorHeight, 28) + SLOT_GAP : 0)
-  const ordered = useMemo(() => stackRows((slots ?? []).map(slot => ({ id: slot.slot_id, slot, anchor: places.get(slot.slot_id)?.anchor })), heights, SLOT_GAP, slotStartTop),
-    [slots, places, heights, slotStartTop])
+  // Edits made to words that have changed since have no place on the page: they
+  // are one line under the rest.
+  const [showStale, setShowStale] = useState(false)
+  const fresh = useMemo(() => (slots ?? []).filter(slot => !slot.stale || slot.slot_id === openId), [slots, openId])
+  const staleSlots = useMemo(() => (slots ?? []).filter(slot => slot.stale && slot.slot_id !== openId), [slots, openId])
+  const ordered = useMemo(() => stackRows((located ? fresh : []).map(slot => ({ id: slot.slot_id, slot, anchor: places.get(slot.slot_id)?.anchor })), heights, SLOT_GAP, slotStartTop),
+    [located, fresh, places, heights, slotStartTop])
 
   // Clear stale navigation focus if its slot disappears after a rebuild/edit.
   useEffect(() => {
@@ -941,6 +901,21 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
       setNavFocusId(null)
     }
   }, [ordered, navFocusId])
+
+  // A row's place depends on the heights above it, so none shows until all are known.
+  const measured = ordered.every(row => heights[row.slot.slot_id] !== undefined)
+  const [settled, setSettled] = useState(false)
+  if (located && measured && !settled) setSettled(true)
+
+  // Level with the reader, for what is said while there is nothing to be level with.
+  const wordsInView = !settled || !fresh.length
+  const inView = useValue('edits-in-view', () => {
+    if (!wordsInView) return 0
+    const view = editor.getViewportPageBounds()
+    return Math.round(view.y + view.h * 0.3 - position.yOffset)
+  }, [editor, wordsInView, position.yOffset])
+  // On a phone the column is over the paper, not beside it.
+  const coversPaper = useValue('edits-covers-paper', () => editor.getViewportScreenBounds().w < 640, [editor])
 
   const { navRows, pendingCount, totalCount } = useMemo(() => selectEditsNavSlots(ordered), [ordered])
   const activeNavId = openId ?? navFocusId
@@ -957,17 +932,10 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   const heightsRef = useRef(heights)
   heightsRef.current = heights
 
-  const stepToSlot = useCallback((delta: -1 | 0 | 1) => {
-    const list = navRowsRef.current
-    if (!list.length) return
-    const vp = editor.getViewportPageBounds()
+  /** Opens a place and brings it, and the paper with it, level with the reader. */
+  const goToRow = useCallback((target: (typeof navRows)[number]) => {
+    const slot = target.slot, vp = editor.getViewportPageBounds()
     const colTop = positionRef.current.yOffset
-    const tops = list.map(row => colTop + row.top)
-    const targetIdx = nextEditsSlotIndex(tops, currentNavIndexRef.current, delta, vp.y + vp.h / 2)
-    if (targetIdx === null) return
-    const target = list[targetIdx]
-    if (!target) return
-    const slot = target.slot
     if (isSimple(slot)) {
       setOpenId(null)
       setHeld(null)
@@ -989,6 +957,40 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
       { explicit: false },
     )
   }, [editor, projectName])
+
+  const stepToSlot = useCallback((delta: -1 | 0 | 1) => {
+    const list = navRowsRef.current
+    if (!list.length) return
+    const vp = editor.getViewportPageBounds()
+    const colTop = positionRef.current.yOffset
+    const tops = list.map(row => colTop + row.top)
+    const targetIdx = nextEditsSlotIndex(tops, currentNavIndexRef.current, delta, vp.y + vp.h / 2)
+    if (targetIdx === null) return
+    if (list[targetIdx]) goToRow(list[targetIdx])
+  }, [editor, goToRow])
+
+  // Which way the edits are that aren't on the screen, as the paper itself says it (DocumentEdgeButton.tsx).
+  const away = useValue('edits-away', () => {
+    if (!active || !settled) return null
+    const view = editor.getViewportPageBounds(), zoom = editor.getZoomLevel(), screen = editor.getViewportScreenBounds()
+    const left = Math.max(view.x, position.x), right = Math.min(view.maxX, position.x + width)
+    if ((right - left) * zoom < 120) return null
+    const top = view.y + 48 / zoom, bottom = view.maxY - 56 / zoom
+    const on = (row: (typeof navRows)[number]) => position.yOffset + row.top
+    const above = navRows.filter(row => on(row) + (heights[row.slot.slot_id] ?? 0) < top), below = navRows.filter(row => on(row) > bottom)
+    return { x: Math.round(screen.x + ((left + right) / 2 - view.x) * zoom), above, below }
+  }, [editor, active, settled, navRows, heights, position, width])
+  const marker = (way: 'above' | 'below') => {
+    const rows = away?.[way]
+    if (!away || !rows?.length) return null
+    const nearest = way === 'above' ? rows[rows.length - 1] : rows[0]
+    const edits = rows.reduce((sum, row) => sum + Math.max(1, editsAndOlder(row.slot).edits.length), 0)
+    return (
+      <button type="button" className={`edits-col__away edits-col__away--${way}`} style={{ left: away.x }}
+        onPointerDown={event => event.stopPropagation()} onClick={() => goToRow(nearest)}
+      >{way === 'above' ? '↑' : '↓'} {count(edits, 'edit')} {way}</button>
+    )
+  }
 
   const navChangeRef = useRef(onNavigationChange)
   navChangeRef.current = onNavigationChange
@@ -1040,25 +1042,30 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     },
     onDoubleClick: (event: ReactMouseEvent) => event.stopPropagation(),
   }
-  const slotViews = ordered.map(({ slot, top }) => {
+  const slotView = (slot: PassageSlot) => {
     const open = openId === slot.slot_id
     const shown = open && held ? held : slot
-    const isEditorLinked = editorLinkedSlotId === slot.slot_id
     return (
-      <div
-        key={slot.slot_id} data-slot-id={slot.slot_id} data-editor-linked={isEditorLinked ? 'true' : undefined} ref={rowRef(slot.slot_id)}
-        className={`edits-col__place${isEditorLinked ? ' edits-col__place--editor-linked' : ''}`} style={{ top }} {...own}
-      >
         <SlotView
-          projectName={projectName} slot={shown} renderedRevision={renderedRevision} optionsRevision={optionsRevision}
+          projectName={projectName} slot={shown} versions={slot.options.filter(option => option.kind === 'version')} coversPaper={coversPaper} renderedRevision={renderedRevision} optionsRevision={optionsRevision}
           open={open} navFocused={navFocusId === slot.slot_id} updates={open ? updates : 0}
           onToggle={() => toggle(slot)} onShowUpdates={showUpdates} onApplied={() => applied(slot.slot_id)}
           onFocus={focused => setHoverId(now => focused ? slot.slot_id : now === slot.slot_id ? null : now)}
         />
-      </div>
     )
-  })
-  const showEmpty = !loadError && Boolean(slots && !slots.length)
+  }
+  const slotViews = ordered.map(({ slot, top }) => (
+    <div
+      key={slot.slot_id} data-slot-id={slot.slot_id} data-editor-linked={editorLinkedSlotId === slot.slot_id ? 'true' : undefined} ref={rowRef(slot.slot_id)}
+      className={`edits-col__place${editorLinkedSlotId === slot.slot_id ? ' edits-col__place--editor-linked' : ''}`} style={{ top, visibility: settled ? undefined : 'hidden' }} {...own}
+    >{slotView(slot)}</div>
+  ))
+  const lastRow = ordered.at(-1)
+  const showStaleLine = settled && staleSlots.length > 0
+  const hint = loadError ? null
+    : !settled ? 'Looking for edits…'
+      : slots && !fresh.length ? (staleSlots.length ? 'No current edits' : 'No edits in this paper')
+        : null
   const errorBanner: ReactNode = loadError ? (
     <div ref={errorElRef} className="edits-col__empty edits-col__error-banner" role="alert" data-edits-error="true">
       <span className="edits-col__error">{loadError}</span>
@@ -1068,7 +1075,7 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
 
   const layer = editor.getContainer().querySelector('.tl-html-layer.tl-shapes')
   if (!layer) return null
-  return createPortal(
+  return <>{marker('above')}{marker('below')}{createPortal(
     <div
       className="edits-col edits-col--canvas"
       data-edits-column={column.id}
@@ -1082,13 +1089,23 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
       }}
     >
       {errorBanner && <div className="edits-col__place edits-col__place--banner" style={{ top: extent.top }} {...own}>{errorBanner}</div>}
-      {showEmpty && (
-        <div className="edits-col__place" style={{ top: extent.top }} {...own}>
-          <div className="edits-col__empty">Other versions of a passage show here once someone compares one, or a version you have open differs from the paper.</div>
+      {hint && (
+        <div className="edits-col__place" style={{ top: inView }} {...own}>
+          <div className="edits-col__empty" role="status">{hint}</div>
         </div>
       )}
       {slotViews}
+      {showStaleLine && (
+        <div className="edits-col__place" style={{ top: lastRow ? lastRow.top + (heights[lastRow.slot.slot_id] ?? 24) + SLOT_GAP * 3 : inView + 26 }} {...own}>
+          <div className="edits-col__slot">
+            <button type="button" className="edits-col__earlier-toggle" aria-expanded={showStale} onClick={() => setShowStale(shown => !shown)}>
+              {count(staleSlots.length, 'older edit')} no longer {staleSlots.length === 1 ? 'matches' : 'match'} the paper
+            </button>
+          </div>
+          {showStale && staleSlots.map(slot => <div key={slot.slot_id} data-slot-id={slot.slot_id}>{slotView(slot)}</div>)}
+        </div>
+      )}
     </div>,
     layer,
-  )
+  )}</>
 }

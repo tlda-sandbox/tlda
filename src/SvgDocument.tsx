@@ -154,6 +154,7 @@ import { useEditBridge } from './hooks/useEditBridge'
 import { useDividerDiff } from './hooks/useDividerDiff'
 import { useWholeDocumentDiff } from './hooks/useWholeDocumentDiff'
 import { ShadowHistoryOverlay } from './overlays/ShadowHistoryOverlay'
+import { VersionOpeningAlone } from './overlays/VersionOpening'
 import { EditsColumnHost } from './columns/EditsColumnHost'
 import { ColumnLaneHeader } from './columns/ColumnLaneHeader'
 import { useEditsSummary } from './columns/editsSummaryStore'
@@ -654,7 +655,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   const [bridgeColumnOffsetApplied, setBridgeColumnOffsetApplied] = useState(0)
   const [bridgeDeckGapApplied, setBridgeDeckGapApplied] = useState(0)
   const {
-    shadowTimeBounds, shadowActiveVersion, shadowLoading, shadowVisible,
+    shadowTimeBounds, shadowActiveVersion, shadowLoading, shadowComing, shadowVisible,
     shadowColumnX, shadowLayoutError, shadowChangelog,
     diffActiveVersion, diffLoading, diffColumnX, diffYOffset, diffColumnId, diffColumnActive,
     shadowSourceRevisions, shadowSourceRevisionsError,
@@ -734,7 +735,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     wholeDocumentDiffLoading,
     wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffNotes,
     wholeDocumentDiffProgress,
-    toggleWholeDocumentDiff,
+    toggleWholeDocumentDiff, goToDiffPage,
   } = useWholeDocumentDiff(
     editorRef,
     projectName,
@@ -1350,6 +1351,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           onNavigationChange={setEditsNav}
         />
       ))}
+      {!(shadowVisible && selectedVersionColumnId) && <VersionOpeningAlone />}
       {shadowVisible && selectedVersionColumnId && (
         <ShadowHistoryOverlay
           versionColumns={versionColumns.map(col => ({ id: col.id, version: col.version!, active: col.active }))}
@@ -1360,7 +1362,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           taggedOnly={shadowTaggedOnly}
           onTaggedOnly={setShadowTaggedOnly}
           activeVersion={shadowActiveVersion ?? null}
-          loading={shadowLoading}
+          loading={shadowLoading || shadowComing}
           layoutError={shadowLayoutError}
           historyError={shadowHistoryError}
           tagsError={shadowTagsError}
@@ -1373,6 +1375,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           wholeDocumentDiffError={wholeDocumentDiffError}
           wholeDocumentDiffPending={wholeDocumentDiffPending}
           wholeDocumentDiffNotes={wholeDocumentDiffNotes}
+          onGoToPage={goToDiffPage}
           wholeDocumentDiffProgress={wholeDocumentDiffProgress}
           changelog={shadowChangelog.commits.length > 0 ? shadowChangelog : undefined}
           sourceRevisions={shadowSourceRevisions}

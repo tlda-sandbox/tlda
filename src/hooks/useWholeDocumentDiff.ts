@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useValue, type Editor, type TLShapeId } from 'tldraw'
 import { watchDiffPages, type PanePage } from '../historyPageProof'
-import { fetchPrintedDiff, printedNotes, printedPages, printedTargets, type PrintedTarget } from '../printedDiff'
+import { fetchPrintedDiff, gatherNotes, printedNotes, printedPages, printedTargets, type DiffNote, type PrintedTarget } from '../printedDiff'
 import { diffHtmlPages } from '../htmlCompare'
+import { beginJump } from '../canvasJump'
+import { recordPlaceDeparture } from '../placeStack'
+import { PAGE_GAP, PAGE_HEIGHT, TARGET_WIDTH } from '../layoutConstants'
 
 export function displayedPublication(editor: Editor | null) {
   const shape = editor?.getShape('shape:doc-version--sentinel' as TLShapeId)
@@ -46,7 +49,7 @@ export function useWholeDocumentDiff(
   const [error, setError] = useState<string | null>(null)
   const [progress, setProgress] = useState('')
   const [pagePrompt, setPagePrompt] = useState<PanePage | null>(null)
-  const [notes, setNotes] = useState<string[]>([])
+  const [notes, setNotes] = useState<DiffNote[]>([])
   const [behind, setBehind] = useState<PanePage[]>([])
   const shapeIdsRef = useRef<Set<TLShapeId>>(new Set())
 
@@ -160,7 +163,7 @@ export function useWholeDocumentDiff(
           }
         } else {
           const targets = printedTargets(pageCount), build = JSON.stringify([commitHash, sourceRevision, acceptSeq, buildReadyAt])
-          const said: string[] = [], failed: string[] = []
+          const said: DiffNote[] = [], failed: string[] = []
           let changed = false
           let late: ReturnType<typeof setTimeout> | undefined
           let waiting: PanePage[] = []
@@ -191,10 +194,10 @@ export function useWholeDocumentDiff(
               if (cancelled || !isCurrent()) return
               failed.push(error instanceof Error ? error.message : String(error))
             }
-            setNotes([...failed, ...said])
+            setNotes([...failed.map(says => ({ says })), ...said])
           }
           if (failed.length === targets.length) throw new Error(failed.join('. '))
-          if (!changed && !failed.length && !said.length) setNotes(['Nothing printed has changed'])
+          if (!changed && !failed.length && !said.length) setNotes([{ says: 'Nothing printed has changed' }])
         }
         if (cancelled) return
         if (htmlCurrent.length) {
@@ -222,7 +225,20 @@ export function useWholeDocumentDiff(
   }, [visible, activeHash, commitHash, sourceRevision, acceptSeq, buildReadyAt, pages, pageCount, columnX, shadowYOffset, projectName, editorRef, clear, waitingForLayout, columnId])
 
   const toggle = useCallback(() => setVisible(value => !value), [])
+  /** Bring a page level with the reader. Across, the view moves only if that column is off the screen. */
+  const goToPage = useCallback(({ pane, page }: PanePage) => {
+    const editor = editorRef.current
+    if (!editor) return
+    const live = pane === 'current' ? editor.getShapePageBounds(pages[page - 1]?.shapeId) : null
+    if (pane === 'current' && !live) return
+    const left = live?.x ?? columnX, top = live?.y ?? (page - 1) * (PAGE_HEIGHT + PAGE_GAP) + shadowYOffset
+    const view = editor.getViewportPageBounds()
+    const seen = Math.min(view.maxX, left + TARGET_WIDTH) - Math.max(view.x, left)
+    recordPlaceDeparture(editor)
+    beginJump(editor).centerOnPoint({ x: seen >= Math.min(view.w, TARGET_WIDTH) / 2 ? view.center.x : left + TARGET_WIDTH / 2, y: top + (live?.h ?? PAGE_HEIGHT) / 2 })
+  }, [editorRef, pages, columnX, shadowYOffset])
+  const allNotes = useMemo(() => gatherNotes([...notes, ...behind.map(({ pane, page }) => ({ says: 'Still on screen from another build, so not marked', pane, pages: [page] }))]), [notes, behind])
   return { wholeDocumentDiffVisible: visible, wholeDocumentDiffLoading: loading, wholeDocumentDiffError: error,
     wholeDocumentDiffProgress: progress, wholeDocumentDiffPending: pagePrompt,
-    wholeDocumentDiffNotes: [...notes, ...behind.map(({ pane, page }) => `${pane === 'current' ? 'Page' : 'Old page'} ${page} is still on screen from another build, so its changes aren’t marked`)], toggleWholeDocumentDiff: toggle }
+    wholeDocumentDiffNotes: allNotes, goToDiffPage: goToPage, toggleWholeDocumentDiff: toggle }
 }

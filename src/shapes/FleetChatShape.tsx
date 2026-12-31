@@ -4873,7 +4873,7 @@ function FleetChatInner({
       openPage: link => { openChatPlaceLink(editor, link.element, beside, showError) },
       // A link to a page of the project being read moves this reader there.
       goToProjectPlace: link => openProjectPageLink(editor, link, doc, showError),
-      openVersion: reference => openVersionReference(reference, doc?.projectName, showError),
+      openVersion: reference => openVersionReference(reference, doc?.projectName),
       // An outline link opens its outline here, over the chat it was sent in.
       openOutline: openOutlineLink,
       showAnnotation: chip => showAnnotationChip(chip, true),
