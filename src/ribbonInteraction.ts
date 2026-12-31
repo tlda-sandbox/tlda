@@ -23,6 +23,10 @@ const DOC_VERSION_SENTINEL_ID = 'shape:doc-version--sentinel' as TLShapeId
 
 /** A printed line on the canvas: where, which sentences are on it, and what they come to. */
 type Row = {
+  /** The page it is on, counted from 0, and where on it in points. */
+  page: number
+  top: number
+  bottom: number
   y1: number
   y2: number
   sentences: number[]
@@ -93,10 +97,39 @@ function layOut(answer: RibbonAnswer, projectName: string, pages: SvgPage[]): Sh
     const from = offset === null ? null : pdfToCanvas(offset + page, 0, top, infos), to = offset === null ? null : pdfToCanvas(offset + page, 0, bottom, infos)
     if (!from || !to) continue
     for (const sentence of sentences) printed.add(sentence)
-    rows.push({ y1: from.y, y2: to.y, sentences, status, marks: (marks ?? []).map(at => answer.marks[at]), breakAbove, breakBelow })
+    rows.push({ page: offset! + page - 1, top, bottom, y1: from.y, y2: to.y, sentences, status, marks: (marks ?? []).map(at => answer.marks[at]), breakAbove, breakBelow })
   }
   rows.sort((a, b) => a.y1 - b.y1)
   return { version: answer.version, rows, sentences: answer.sentences, printed }
+}
+
+/** Everything printed on each line of a page's SVG, by height, with its typeface: equal for two builds only where they print the same. */
+function printedAt(svg: string): Array<{ y: number; says: string }> {
+  const faces = new Map([...svg.matchAll(/\.(f\d+)\s*\{([^}]*)\}/g)].map(([, name, rule]) => [name, rule]))
+  return [...svg.matchAll(/<(?:text|rect|path|use|image)\b[^>]*?\sy='([-\d.]+)'[^>]*>(?:(?!<\/?(?:text|g|svg)\b)[\s\S])*/g)]
+    .map(([says, y]) => ({ y: Number(y), says: says.replace(/class='(f\d+)'/, (_, face) => faces.get(face) ?? face) }))
+}
+
+/** A page is about to show other text. Its lines keep their colour where they print the same in the same place, and wait for the server's answer elsewhere. */
+export function ribbonPageChanges(page: number, before: string | undefined, after: string): void {
+  const now = shown.get()
+  if (!now || before === after || !now.rows.some(row => row.page === page && row.status)) return
+  const [old, fresh] = [printedAt(before ?? ''), printedAt(after)]
+  const line = (printed: typeof old, { top, bottom }: Row) => printed.filter(({ y }) => y > top - 3 && y < bottom + 3).map(({ says }) => says).join('')
+  shown.set({ ...now, rows: now.rows.map(row => row.page === page && row.status && line(old, row) !== line(fresh, row) ? { ...row, status: null } : row) })
+}
+
+let changing = 0
+let settled: Array<() => void> = []
+/** The pages in view are being replaced; what is approved on the new ones waits for them. Call the answer when they are. */
+export function ribbonPagesReload(): () => void {
+  changing++
+  let done = false
+  return () => {
+    if (done) return
+    done = true
+    if (--changing === 0) { for (const go of settled) go(); settled = [] }
+  }
 }
 
 let asked = 0
@@ -109,6 +142,7 @@ export async function refreshRibbon(editor: Editor, projectName: string, pages: 
       version, rows: true, person: getHumanId() ?? '', automated: isAutomatedBrowser(),
       marks: getMarks(editor),
     })
+    if (changing) await Promise.race([new Promise<void>(go => settled.push(go)), new Promise(go => setTimeout(go, 15_000))])
     if (ask !== asked || editor.isDisposed) return
     shown.set(layOut(answer, projectName, pages))
   } catch (error) {
