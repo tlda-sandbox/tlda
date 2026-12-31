@@ -211,6 +211,29 @@ try {
   await shot(page, '4-earlier')
   assert.deepEqual(fern.problems, [])
   console.log('ok: handed in again, marked afresh, and the earlier marking kept with the earlier work')
+
+  // Where tldraw's license doesn't cover the address, it takes the canvas away
+  // after a few seconds. The work can still be read, by both of them.
+  backend.store.returnFeedback('beds', 'garden:ada')
+  for (const [token, wanted] of [['Ada', /given this back with marks.*can’t be shown/], ['fern', /Marking can’t be done here right now/]]) {
+    const context = await browser.newContext()
+    await context.route('https://class.example/**', async route => {
+      const headers = Object.fromEntries(Object.entries(await route.request().allHeaders()).map(([name, value]) => [name, value.replace('https://class.example', origin)]))
+      const answer = await route.fetch({ url: route.request().url().replace('https://class.example', origin), headers })
+      const text = /html/.test(answer.headers()['content-type'] || '')
+      await route.fulfill({ response: answer, ...(text ? { body: (await answer.text()).replaceAll(origin, 'https://class.example') } : {}) })
+    })
+    const plain = await context.newPage()
+    plain.setDefaultTimeout(20_000)
+    await plain.goto(`https://class.example/?course=garden&classroomToken=${token}`)
+    await plain.locator('.classroom-gradebook tr', { hasText: 'Ada' }).locator('td button').first().click()
+    await plain.getByText(wanted).waitFor()
+    await plain.waitForTimeout(7000)
+    await plain.frameLocator('.classroom-plain-page iframe').getByText('Eight beds.').waitFor()
+    await shot(plain, `no-license-${token}`)
+    await context.close()
+  }
+  console.log('ok: without a license, the work and a line about its marks are still there')
 } finally {
   await browser.close()
   site.closeAllConnections?.(); site.close()
