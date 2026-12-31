@@ -56,6 +56,7 @@ if (partition === 'day' || partition === 'short') {
 const args = []
 let comparison
 let mode
+let remoteResults = false
 let dryRun = false
 let timeOverride = null
 for (let i = 0; i < rest.length; i++) {
@@ -65,6 +66,7 @@ for (let i = 0; i < rest.length; i++) {
     if (rest[i + 1] && !rest[i + 1].startsWith('-')) comparison = rest[++i]
     continue
   }
+  if (rest[i] === '--remote-results') { remoteResults = true; continue }
   if (rest[i] === '--dry-run') { dryRun = true; continue }
   if (rest[i] === '--time' && i + 1 < rest.length) { timeOverride = rest[++i]; continue }
   args.push(rest[i])
@@ -180,56 +182,90 @@ const given = tryout
   ? ['--script', 'your-script.mjs', '--screens', option('screens', 'laptop,ipad,iphone'), '--together', String(together), ...(folder ? ['--project', 'your-project', '--root', option('root')] : [])]
   : args
 
-console.log(`Checking ${commit.slice(0, 9)} ${git('log', '-1', '--format=%s', commit)}`)
-console.log(`Slurm request: partition=${partition}, cpus=${cpus}, mem=${mem}, time=${timeLimit} (${plannedRuns} planned run(s), ${turns} turn(s), together=${together})`)
+const request = ['--remote-dir', remote, '--partition', partition, '--cpus', String(cpus), '--mem', mem, '--time', timeLimit,
+    '--job-name', 'tlda-release-checks', '--', 'bash', 'run.sh', root, commit, ...given]
+const log = remoteResults && !dryRun ? console.error : console.log
+log(`Checking ${commit.slice(0, 9)} ${git('log', '-1', '--format=%s', commit)}`)
+log(`Slurm request: partition=${partition}, cpus=${cpus}, mem=${mem}, time=${timeLimit} (${plannedRuns} planned run(s), ${turns} turn(s), together=${together})`)
 if (dryRun) {
-  console.log(`Dry run: ${run} --sync <stage> --remote-dir ${remote} --partition ${partition} --cpus ${cpus} --mem ${mem} --time ${timeLimit} --job-name tlda-release-checks -- bash run.sh ${root} ${commit} ${given.join(' ')}`)
+  log(`Dry run: ${run} ${remoteResults ? '(streamed archive)' : '--sync <stage>'} --remote-dir ${remote} --partition ${partition} --cpus ${cpus} --mem ${mem} --time ${timeLimit} --job-name tlda-release-checks -- bash run.sh ${root} ${commit} ${given.join(' ')}`)
   process.exit(0)
 }
 
-const stage = mkdtempSync(join(tmpdir(), 'tlda-release-checks-'))
-let status = 2
-const startedAt = Date.now()
-try {
-  // Run the same revision of the checks and the app, even in a dirty checkout.
-  const suite = execFileSync('git', ['-C', repo, 'archive', '--format=tar', commit + ':tests/release-checks'], { maxBuffer: 32 * 1024 * 1024 })
-  execFileSync('tar', ['-xf', '-', '-C', stage], { input: suite })
-  if (tryout) cpSync(tryout, join(stage, 'your-script.mjs'))
-  // The folder's files, without its history or anything Git ignores in it.
-  if (folder) {
-    console.log(`Sending ${resolve(folder)} to the check machine, which other people use. It should be made up or already public; if it isn't, press Ctrl-C now.`)
-    execFileSync('sleep', ['5'])
-    const files = spawnSync('git', ['-C', folder, 'ls-files', '-z', '-co', '--exclude-standard'], { encoding: 'utf8' })
-    const names = files.status === 0 && files.stdout ? files.stdout.split('\0').filter(Boolean) : readdirSync(folder)
-    for (const name of names) if (existsSync(join(folder, name))) cpSync(join(folder, name), join(stage, 'your-project', name), { recursive: true })
-  }
-  git('archive', '--format=tar.gz', '-o', join(stage, 'app.tar.gz'), commit)
-  const job = spawnSync(run, ['--sync', stage, '--remote-dir', remote, '--partition', partition, '--cpus', String(cpus), '--mem', mem, '--time', timeLimit,
-    '--job-name', 'tlda-release-checks', '--', 'bash', 'run.sh', root, commit, ...given], { stdio: 'inherit' })
-  status = job.status ?? 2
-  const elapsedSec = Math.round((Date.now() - startedAt) / 1000)
-  console.log(`Wall time (queue + run): ${Math.floor(elapsedSec / 60)}m ${elapsedSec % 60}s (requested ${timeLimit}, exit ${status})`)
-  const kept = join(repo, '.scratch', 'release-checks', `${new Date().toISOString().replace(/[:.]/g, '-')}-${commit.slice(0, 9)}`)
-  const fetched = spawnSync(run, ['--direct', '--remote-dir', remote, '--pull', `results/:${kept}/`, '--', 'test', '-d', 'results'], { stdio: ['ignore', 'ignore', 'inherit'] })
-  if (fetched.status === 0) console.log(`Recordings and screenshots: ${kept}`)
-  if (mode) {
-    const file = join(kept, 'results.json')
-    const rows = fetched.status === 0 && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []
+// Overnight runs keep the source archive, browser recordings and build on
+// the check machine. Only the completed result crosses back to the caller.
+if (remoteResults) {
+  if (mode || tryout || folder || option('only')) throw new Error('Remote results require complete, unfiltered steps')
+  try {
+    execFileSync('bash', ['-o', 'pipefail', '-c',
+      'git archive --format=tar.gz "$1" | "$2" --direct --remote-dir "$3" -- bash -ec ' +
+        "'umask 077; cat > app.tar.gz; tar -xzf app.tar.gz --strip-components=2 tests/release-checks'",
+      'release-checks', commit, run, remote], { cwd: repo, stdio: ['ignore', 2, 2] })
+    const job = spawnSync(run, request, { stdio: ['ignore', 2, 2] })
+    if (![0, 1].includes(job.status)) throw job.error || new Error('Job exited ' + job.status + ' at ' + commit)
+    const rows = JSON.parse(execFileSync(run, ['--direct', '--remote-dir', remote, '--', 'cat', 'results/results.json'],
+      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }))
     const missing = incompleteCases(expected, rows)
-    if (!expected.length || missing.length) {
-      console.error('Incomplete comparison. Received ' + rows.length + ' of ' + plannedRuns + ' expected results.')
-      for (const reason of missing) console.error(reason)
-      status ||= 2
+    if (!expected.length || missing.length) throw new Error('Incomplete results at ' + commit + ' ' + missing.join(', '))
+    if (job.status && !rows.some(row => row.steps.some(step => !step.ok && !step.knownFault))) {
+      throw new Error('Job failed without a corresponding failed step at ' + commit)
     }
-    if (mode === '--compare') {
-      const missed = compareSelection(rows, plan.checks)
-      console.log('Full run compared with ' + rows.filter(row => plan.checks.includes(row.check)).length + ' selected cases.')
-      for (const name of missed) console.error('The selection missed ' + name)
-      if (missed.length) status ||= 1
-    } else console.log('Selected cases only. The full run is still required for release.')
+    console.log(JSON.stringify(rows))
+    process.exitCode = job.status
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = 2
+  } finally {
+    spawnSync(run, ['--direct', '--', 'rm', '-rf', remote], { stdio: 'ignore' })
   }
-  spawnSync(run, ['--direct', '--', 'rm', '-rf', remote], { stdio: 'ignore' })
-} finally {
-  rmSync(stage, { recursive: true, force: true })
+} else {
+  runWithRecordings()
 }
-process.exit(status)
+
+function runWithRecordings() {
+  const stage = mkdtempSync(join(tmpdir(), 'tlda-release-checks-'))
+  let status = 2
+  const startedAt = Date.now()
+  try {
+    // Run the same revision of the checks and the app, even in a dirty checkout.
+    const suite = execFileSync('git', ['-C', repo, 'archive', '--format=tar', commit + ':tests/release-checks'], { maxBuffer: 32 * 1024 * 1024 })
+    execFileSync('tar', ['-xf', '-', '-C', stage], { input: suite })
+    if (tryout) cpSync(tryout, join(stage, 'your-script.mjs'))
+    // The folder's files, without its history or anything Git ignores in it.
+    if (folder) {
+      console.log(`Sending ${resolve(folder)} to the check machine, which other people use. It should be made up or already public; if it isn't, press Ctrl-C now.`)
+      execFileSync('sleep', ['5'])
+      const files = spawnSync('git', ['-C', folder, 'ls-files', '-z', '-co', '--exclude-standard'], { encoding: 'utf8' })
+      const names = files.status === 0 && files.stdout ? files.stdout.split('\0').filter(Boolean) : readdirSync(folder)
+      for (const name of names) if (existsSync(join(folder, name))) cpSync(join(folder, name), join(stage, 'your-project', name), { recursive: true })
+    }
+    git('archive', '--format=tar.gz', '-o', join(stage, 'app.tar.gz'), commit)
+    const job = spawnSync(run, ['--sync', stage, ...request], { stdio: 'inherit' })
+    status = job.status ?? 2
+    const elapsedSec = Math.round((Date.now() - startedAt) / 1000)
+    console.log(`Wall time (queue + run): ${Math.floor(elapsedSec / 60)}m ${elapsedSec % 60}s (requested ${timeLimit}, exit ${status})`)
+    const kept = join(repo, '.scratch', 'release-checks', `${new Date().toISOString().replace(/[:.]/g, '-')}-${commit.slice(0, 9)}`)
+    const fetched = spawnSync(run, ['--direct', '--remote-dir', remote, '--pull', `results/:${kept}/`, '--', 'test', '-d', 'results'], { stdio: ['ignore', 'ignore', 'inherit'] })
+    if (fetched.status === 0) console.log(`Recordings and screenshots: ${kept}`)
+    if (mode) {
+      const file = join(kept, 'results.json')
+      const rows = fetched.status === 0 && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []
+      const missing = incompleteCases(expected, rows)
+      if (!expected.length || missing.length) {
+        console.error('Incomplete comparison. Received ' + rows.length + ' of ' + plannedRuns + ' expected results.')
+        for (const reason of missing) console.error(reason)
+        status ||= 2
+      }
+      if (mode === '--compare') {
+        const missed = compareSelection(rows, plan.checks)
+        console.log('Full run compared with ' + rows.filter(row => plan.checks.includes(row.check)).length + ' selected cases.')
+        for (const name of missed) console.error('The selection missed ' + name)
+        if (missed.length) status ||= 1
+      } else console.log('Selected cases only. The full run is still required for release.')
+    }
+    spawnSync(run, ['--direct', '--', 'rm', '-rf', remote], { stdio: 'ignore' })
+  } finally {
+    rmSync(stage, { recursive: true, force: true })
+  }
+  process.exitCode = status
+}
