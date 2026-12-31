@@ -232,6 +232,9 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
   await everyoneToNewest()
 
   if (autoFoldSeconds) await attempt('a card folds by itself', async () => {
+    if (screen === 'iphone') {
+      report.note('Previous automatic fold shifted text 29 px up (seen once, on iPhone, d543441b3, not reproduced in six runs).')
+    }
     await earlierCardsFold()
     const before = people.passagesOf(4)
     await people.helperSays(before.text)
