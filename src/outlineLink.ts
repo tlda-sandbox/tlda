@@ -12,7 +12,8 @@ export type OutlineLinkTarget = NonNullable<ReturnType<typeof outlineLinkTarget>
  * An outline is the source editor's. The one on screen goes to it, and the
  * canvas's Back returns; with none, the annotation viewer holds one.
  */
-export function openOutline({ project, file, section, depth, reading }: OutlineLinkTarget) {
+export async function openOutline({ project, file: named, section, depth, reading }: OutlineLinkTarget) {
+  const file = section ? named : await import('./shapes/source-editor-outline-file').then(mod => mod.outlineFile(project, named, reading)).catch(() => named)
   const target = { file, line: 1, outline: { section, depth, reading } }
   const editor = visibleSourceEditor(project)
   if (editor?.outline) return editor.outline(target)
@@ -31,7 +32,7 @@ export function openOutline({ project, file, section, depth, reading }: OutlineL
 export function openOutlineLink(href: string): boolean {
   if (openLibraryLink(href)) return true
   const target = outlineLinkTarget(href, window.location.href)
-  if (target) openOutline(target)
+  if (target) void openOutline(target)
   return !!target
 }
 
@@ -49,5 +50,5 @@ export async function openOutlineFromLocation() {
   for (let waited = 0; coming && waited < 3000 && !visibleSourceEditor(target.project)?.outline; waited += 100) {
     await new Promise(resolve => window.setTimeout(resolve, 100))
   }
-  openOutline(target)
+  await openOutline(target)
 }

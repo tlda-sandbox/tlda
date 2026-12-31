@@ -1582,7 +1582,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
               if (!target) return
               void import('../shapes/FleetSourceEditorShape')
                 .then(mod => mod.sourcePlaceForCanvas(editor, target.project)).catch(() => null)
-                .then(reading => openOutline({ ...target, reading }))
+                .then(reading => void openOutline({ ...target, reading }))
             }}
           >
             <span aria-hidden="true">¶</span>

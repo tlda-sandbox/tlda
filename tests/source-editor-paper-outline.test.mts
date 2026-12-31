@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { paperOutline, texInputs, texMathSpans } from '../src/shapes/source-editor-paper-outline'
+import { markdownMarkup, onlyInput, paperOutline, texInputs, texMarkup, texMathSpans } from '../src/shapes/source-editor-paper-outline'
 
 // A fold is just an interval in the open document. Inspect exactly what
 // those intervals cover, including the text on both sides of the cursor.
@@ -79,4 +79,35 @@ test('math in a TeX file: inline, displayed and aligned, not in comments, prices
     ['\\begi', '\\begin{aligned}a&=b\\\\ c&=d\\end{aligned}', true],
     ['\\(z\\)', 'z', false],
   ])
+})
+
+test('a row reads as clean text, and unfinished typing does not stop it', () => {
+  const clean = (source: string) => {
+    let text = '', last = 0
+    for (const { from, to, text: shown = '' } of texMarkup(source).markup) {
+      assert.ok(from >= last)
+      text += source.slice(last, from) + shown
+      last = to
+    }
+    return text + source.slice(last)
+  }
+  assert.equal(clean('\\section*[short]{Beds {\\em and} sheds}\\label{sec:beds}'), 'Beds {\\em and} sheds')
+  assert.equal(clean('\\begin{thm}[Slutsky]\\label{thm:a}\nWords.\n\\end{thm}'), 'Theorem (Slutsky)\nWords.\n')
+  assert.equal(clean('\\begin{itemize}\n\\item One\n\\end{itemize}'), '\n• One\n')
+  assert.equal(clean('\\begin{figure}[htbp] % \\label{no}'), 'Figure % \\label{no}')
+  assert.equal(clean('\\begin{tabular}{ll} \\begin{lemma} \\section{Half'), '\\begin{tabular}{ll} Lemma \\section{Half')
+  const { titles } = texMarkup('\\subsection{Beds}')
+  assert.deepEqual(titles, [{ from: 12, to: 16, rank: 2 }])
+})
+
+test('Markdown headings lose their marks, not in code or front matter', () => {
+  const source = '---\n# not: this\n---\n# Beds {#sec-beds}\n```\n# nor this\n```\n## Shed'
+  assert.deepEqual(markdownMarkup(source).titles.map(({ from, to, rank }) => [source.slice(from, to), rank]), [['Beds', 1], ['Shed', 2]])
+})
+
+test('a file that only brings in one other is told from one that says something', () => {
+  assert.equal(onlyInput('\\documentclass{article}\n\\title{A long title}\n\\begin{document}\n\\maketitle\n\\input{body}\n\\bibliography{refs}\n\\end{document}'), 'body')
+  assert.equal(onlyInput('Some words first.\n\\input{body}'), null)
+  assert.equal(onlyInput('\\section{Beds}\n\\input{body}'), null)
+  assert.equal(onlyInput('\\input{a}\n\\input{b}'), null)
 })

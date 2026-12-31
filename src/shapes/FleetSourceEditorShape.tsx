@@ -41,8 +41,9 @@ import { latex } from 'codemirror-lang-latex'
 import { foldRChunks, quartoEditing } from './source-editor-quarto'
 import { anchorLineForOutlineDepth, foldStillness, foldToDepth, unfoldOutlineToRaw, unfoldToFull } from './source-editor-fold'
 import { foldPaper, texInputs, type PaperSection } from './source-editor-paper-outline'
+import { acceptedSourcePaths, inputFile, outlineFile, readSource } from './source-editor-outline-file'
 import { cutWholeRows } from './source-editor-outline-cut'
-import { outlineRowsChanged, paperOutlineRows, type OutlineInput } from './source-editor-outline-rows'
+import { outlineOpened, outlineRowsChanged, paperOutlineRows, type OutlineInput } from './source-editor-outline-rows'
 import { outlineSections, parseTexOutline, selectTexOutline } from '../../shared/tex-outline-parser.mjs'
 import { parseMarkdownOutline } from '../../shared/md-outline-parser.mjs'
 import { defaultOutlineDepth } from '../../shared/tex-outline-file.mjs'
@@ -557,17 +558,6 @@ function sourceSyncPath(projectName: string, sourceFile: string) {
   base.pathname = `/source-sync/${encodeURIComponent(projectName)}/${encodeURIComponent(sourceFile)}`
   base.search = ''
   return appendToken(base.toString())
-}
-
-/** The paths in the project's accepted source. */
-async function acceptedSourcePaths(projectName: string): Promise<string[]> {
-  try {
-    const res = await fetch(projectApiPath(projectName, '/source-files'))
-    const { files } = res.ok ? await res.json() : { files: null }
-    return Array.isArray(files) ? files.map(normalizeFile) : []
-  } catch {
-    return []
-  }
 }
 
 async function loadProjectLookup(projectName: string): Promise<LookupData | null> {
@@ -1253,7 +1243,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   // A Cmd-click that names another file waits here for that file to load.
   const pendingJumpRef = useRef<SourceJump | null>(null)
   // So does an outline opened on another file, or the place Back returns to.
-  const pendingPlaceRef = useRef<EditorPlace | null>(null)
+  const pendingPlaceRef = useRef<EditorPlace | null>(shape.meta?.opensAt ? outlinePlace(shape.meta.opensAt) : null)
   const roomTextRef = useRef<Y.Text | null>(null)
   // Follow is going on to another file of the paper, in the outline it was in.
   const outlineGoesOnRef = useRef(false)
@@ -3171,9 +3161,9 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       }
       setQmdFace(place.face)
     }
-    view.dispatch({ effects: place.fromTop === undefined
+    view.dispatch({ effects: [outlineOpened.of(null), place.fromTop === undefined
       ? EditorView.scrollIntoView(anchor, { y: place.section ? 'start' : 'center' })
-      : EditorView.scrollIntoView(anchor, { y: 'start', yMargin: place.fromTop }) })
+      : EditorView.scrollIntoView(anchor, { y: 'start', yMargin: place.fromTop })] })
     view.focus()
   }
 
@@ -3440,30 +3430,27 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 
   // The files a paper brings in, by the path its `\input` gives.
   const inputsRef = useRef(new Map<string, OutlineInput | null>())
-  useEffect(() => { inputsRef.current.clear() }, [doc?.projectName, file])
+  const inputPathsRef = useRef<Promise<string[]> | null>(null)
+  useEffect(() => { inputsRef.current.clear(); inputPathsRef.current = null }, [doc?.projectName, file])
   const outlineInput = useCallback((path: string): OutlineInput | null => {
     const project = doc?.projectName
     const known = inputsRef.current.get(path)
     if (known !== undefined || !project) return known ?? null
     inputsRef.current.set(path, null)
     void (async () => {
-      const files = await acceptedSourcePaths(project)
-      const name = normalizeFile(/\.\w+$/.test(path) ? path : path + '.tex')
-      const folder = fileRef.current.split('/').slice(0, -1)
-      // TeX looks from the main file's folder, which one of these is.
-      const found = [...Array(folder.length + 1).keys()].map(deep => [...folder.slice(0, deep), name].join('/'))
-        .find(candidate => files.includes(candidate))
+      const found = inputFile(await (inputPathsRef.current ??= acceptedSourcePaths(project)), fileRef.current, path)
       if (!found) return
-      const response = await fetch(projectApiPath(project, '/source/' + encodeURIComponent(found)))
-      if (!response.ok) return
-      const title = outlineSections(parseTexOutline(await response.text()))[0]?.title || basename(found)
+      const title = outlineSections(parseTexOutline(await readSource(project, found)))[0]?.title || basename(found)
       inputsRef.current.set(path, { file: found, title })
       cmViewRef.current?.dispatch({ effects: outlineRowsChanged.of(null) })
     })().catch(() => {})
     return null
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc?.projectName, file])
-  const openInputOutline = useCallback((path: string) => openOutlineRef.current({ file: path, line: 1, outline: {} }), [])
+  const openInputOutline = useCallback((path: string) => {
+    void outlineFile(doc?.projectName || '', path).catch(() => path)
+      .then(file => openOutlineRef.current({ file, line: 1, outline: {} }))
+  }, [doc?.projectName])
 
   useEffect(() => {
     const extension = isPaper && qmdFace === 'outline'
