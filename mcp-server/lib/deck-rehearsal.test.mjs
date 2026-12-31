@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { parseRevealSlides } from '../../server/lib/slides-parser.mjs';
-import { createDeckRehearsal, deckInventory, renderRehearsalMarkdown } from './deck-rehearsal.mjs';
+import { assembleDeckReadBlocks } from './deck-capture.mjs';
+import { createDeckRehearsal, deckInventory, renderRehearsalMarkdown, slideInventory } from './deck-rehearsal.mjs';
+import { JSDOM } from 'jsdom';
 
 const rects = Array.from({ length: 50 }, (_, i) => `<rect x="${i}" y="0" width="1" height="${i}"></rect>`).join('');
 const DECK = `<!doctype html><html><body><div class="reveal"><div class="slides">
@@ -219,6 +221,30 @@ test('inventory: columns, fragments, display math and figure panels, never raw S
   assert.deepEqual(columns.prompts, {});
 });
 
+test('inventory uses the default Quarto tab and preserves Reveal fragment numbers', () => {
+  const { document } = new JSDOM(`<section class="slide">
+    <div class="panel-tabset">
+      <ul class="panel-tabset-tabby">
+        <li><a href="#answer">Answer</a></li>
+        <li><a data-tabby-default href="#activity">Activity</a></li>
+      </ul>
+      <div class="tab-content">
+        <div id="answer"><div class="math display">Hidden formula</div>
+          <p class="question fragment">Hidden question?</p></div>
+        <div id="activity"><figure><img src="plot.png"><figcaption>Plot</figcaption></figure>
+          <figure><img src="second-plot.png"><figcaption>Plot</figcaption></figure>
+          <div class="column">Fill in the table<span class="hidden"> with the secret answer</span>.</div></div>
+      </div>
+    </div>
+    <p class="fragment">Visible reveal</p>
+  </section>`).window;
+  const inventory = slideInventory(document.querySelector('section'), { slideIndex: 1, totalFrames: 3 });
+  assert.deepEqual(inventory.targets.map(({ id, label, visibleAt }) => [id, label, visibleAt]), [
+    ['s1-fig-1', 'Plot', 1], ['s1-fig-2', 'Plot', 1], ['s1-col-1', 'Fill in the table.', 1], ['s1-frag-2', 'Visible reveal', 3],
+  ]);
+  assert.deepEqual(inventory.prompts, {});
+});
+
 test('rehearse is chronologically blind: no notes, no later slide or frame in any output', async () => {
   const { tools } = setup();
   const { outputs } = await walkToFinish(tools);
@@ -233,6 +259,26 @@ test('rehearse is chronologically blind: no notes, no later slide or frame in an
     if (k === 2) assert.ok(!shown.includes('s3-frag-1'), 'a not-yet-revealed target was listed');
   }
   assert.equal(outputs[0].content.filter(b => b.type === 'image').length, 1);
+});
+
+test('rehearsing a slide with a figure returns the whole slide and all visible text', async () => {
+  const { reader, tools } = setup();
+  reader.runDeckRead = async (_project, { layoutOnly }) => assembleDeckReadBlocks({
+    states: [{
+      slideIndex: 2, frame: 1, totalFrames: 1, slideId: 'columns', title: 'Columns and figure',
+      text: 'Words in the other column.',
+      figures: [{ index: 1, kind: 'svg', width: 20, height: 30, pngFile: 'figure.png', afterBlockIndex: 0 }],
+      blocks: [{ type: 'paragraph', text: 'Words in the other column.' }],
+    }],
+    manifest: { artifactId: 'test-layout' },
+    pngBytesFor: () => Buffer.from('whole slide'),
+    figureBytesFor: layoutOnly ? null : () => Buffer.from('cropped figure'),
+  });
+  const start = await tools.rehearse({ action: 'start', project: 'deck-project', range: '2' });
+  assert.equal(start.isError, undefined);
+  assert.match(textOf(start), /On screen:\nWords in the other column\./);
+  const images = start.content.filter(block => block.type === 'image');
+  assert.deepEqual(images.map(block => Buffer.from(block.data, 'base64').toString()), ['whole slide']);
 });
 
 test('slide-exit gate: an unaccounted target refuses by name; point, dismiss with why, or flag lets the slide go', async () => {
