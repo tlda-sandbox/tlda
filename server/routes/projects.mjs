@@ -2853,7 +2853,7 @@ router.get('/:name/source/:file', requireRead, async (req, res) => {
       res.set('Content-Length', String(bytes.length))
       res.set('X-Content-Type-Options', 'nosniff')
       if (binaryType === 'image/svg+xml') {
-        res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+        res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; sandbox")
       }
       // RFC 5987 only: a bare `filename=` carries the name in the header's own
       // Latin-1 character set, so a Greek or Cyrillic basename is either
@@ -2874,7 +2874,7 @@ router.get('/:name/source/:file', requireRead, async (req, res) => {
           res.set('Content-Type', binaryType)
           res.set('X-Content-Type-Options', 'nosniff')
           if (binaryType === 'image/svg+xml') {
-            res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+            res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; sandbox")
           }
           return res.send(accepted)
         }

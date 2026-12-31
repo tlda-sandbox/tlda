@@ -16,6 +16,7 @@ export async function prepare({ copy }) {
 
 export async function run({ browser, browserOrigin: origin, project, screen, report, only = '' }) {
   await savingRecoversFromDroppedConnection({ browser, origin, project, screen, report, only })
+  await openingLibrarySvgAllowsEmbeddedFonts({ browser, origin, project, screen, report, only })
 }
 
 async function savingRecoversFromDroppedConnection({ browser, origin, project, screen, report, only }) {
@@ -79,6 +80,70 @@ async function savingRecoversFromDroppedConnection({ browser, origin, project, s
       await page.unroute(capturePattern)
     }
 
+    outcome.ok = problems.length === 0
+    if (problems.length) outcome.message = problems.join('; ')
+  } catch (error) {
+    outcome.ok = false
+    outcome.message = error?.message || String(error)
+  } finally {
+    await context.close().catch(() => {})
+    report.step(outcome)
+  }
+}
+
+async function openingLibrarySvgAllowsEmbeddedFonts({ browser, origin, project, screen, report, only }) {
+  const name = 'opening a Library SVG by its own link allows embedded fonts under CSP'
+  if (only && !name.includes(only)) return
+  const context = await browser.newContext(SCREENS[screen].context)
+  const page = await context.newPage()
+  const outcome = { name, places: [] }
+  try {
+    const problems = []
+    const capRes = await fetch(`${origin}/api/projects/${encodeURIComponent(project)}/library/capture`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Font CSP check',
+        records: [
+          {
+            id: 'shape:csp-box',
+            typeName: 'shape',
+            type: 'geo',
+            x: 20,
+            y: 20,
+            rotation: 0,
+            index: 'a1',
+            parentId: 'page:page',
+            isLocked: false,
+            opacity: 1,
+            props: { w: 120, h: 60, geo: 'rectangle', text: 'Font test' },
+            meta: {},
+          },
+        ],
+        shapeIds: ['shape:csp-box'],
+      }),
+    })
+    const capBody = await capRes.json().catch(() => null)
+    if (!capRes.ok || !capBody?.assetUrl) {
+      problems.push(`capture failed: HTTP ${capRes.status} ${JSON.stringify(capBody)}`)
+    } else {
+      const svgUrl = `${origin}${capBody.assetUrl}`
+      const cspErrors = []
+      page.on('console', msg => {
+        if (/content security policy|font-src|refused to load/i.test(msg.text())) cspErrors.push(msg.text())
+      })
+      const resp = await page.goto(svgUrl, { waitUntil: 'load' })
+      const csp = resp?.headers()?.['content-security-policy'] || ''
+      if (!/font-src\s+data:/i.test(csp)) {
+        problems.push(`SVG Content-Security-Policy is missing font-src data:: ${JSON.stringify(csp)}`)
+      }
+      if (!/\bsandbox\b/i.test(csp) || !/default-src\s+'none'/i.test(csp)) {
+        problems.push(`SVG Content-Security-Policy lost sandbox/default-src 'none': ${JSON.stringify(csp)}`)
+      }
+      if (cspErrors.length) {
+        problems.push(`CSP console errors when opening SVG: ${cspErrors.join(' | ')}`)
+      }
+    }
     outcome.ok = problems.length === 0
     if (problems.length) outcome.message = problems.join('; ')
   } catch (error) {
