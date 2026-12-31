@@ -31,6 +31,7 @@ import { createShapeId, useValue, type Editor, type TLShapeId } from 'tldraw'
 import { CUT_HERE, highlightNew, inlineDiff, plainType, TYPE } from '../../shared/compare-text.mjs'
 import { STORE_HTTP } from '../activeConfig'
 import { beginJump } from '../canvasJump'
+import { cameraShowing, CARD_WIDTH } from './fitBeside'
 import { getDeviceId, getHumanId, isDeviceReady, subscribe, whenDeviceReady } from '../fleet/fleet-data.mjs'
 import { ColumnHandle, RAIL_GAP } from '../hooks/columnHandle'
 import { htmlIframeElements } from '../htmlIframeRegistry'
@@ -439,6 +440,8 @@ function Critique({ projectName, slot, several }: { projectName: string; slot: P
 interface SlotViewProps {
   projectName: string
   slot: PassageSlot
+  /** What this reader has just used is not in the version it is looked for in yet. */
+  settling: boolean
   /** Old versions of the passage, as they arrive. */
   versions: PassageOption[]
   /** The column is over the paper, so the paper's text can't be read beside it. */
@@ -458,7 +461,7 @@ interface SlotViewProps {
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
-function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, optionsRevision, open, navFocused, updates, onToggle, onShowUpdates, onApplied, onFocus, onUsed }: SlotViewProps) {
+function SlotView({ projectName, slot, settling, versions, coversPaper, renderedRevision, optionsRevision, open, navFocused, updates, onToggle, onShowUpdates, onApplied, onFocus, onUsed }: SlotViewProps) {
   const { live, edits, superseded } = editsAndOlder(slot)
   // The open place holds still, and its old versions are folded: they can join it.
   const older = [...editsAndOlder(slot).older.filter(option => option.kind !== 'version'), ...versions]
@@ -497,7 +500,8 @@ function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, 
     if (back) approval.putBack(option)
     else approval.used(saved)
   }, [projectName, slot.file, apply, approval, onUsed])
-  const statusClass = slot.stale
+  const changed = slot.stale && !settling
+  const statusClass = changed
     ? ' edits-col__slot--stale'
     : (!pending && durableApplied ? ' edits-col__slot--settled' : '')
   const buttonGateRef = useRef<ReturnType<typeof createColumnExplicitClickGate> | null>(null)
@@ -855,28 +859,31 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   // The reader's own Use this / Revert: wait until the server's accepted revision
   // has settled (not a transient stale read mid-commit) for BOTH open slots and
   // closed simple Revert rows, so context sentences and live/reverted status stay true.
-  const awaitingOwn = useRef<{ slotId: string; tries: number } | null>(null)
+  // Until then nothing says the paper has changed: it was the reader who changed it.
+  const slotsRef = useRef(slots)
+  slotsRef.current = slots
+  const [awaitingOwn, setAwaitingOwn] = useState<{ slotId: string; until: number; before: PassageSlot[] | null } | null>(null)
   const applied = useCallback((slotId: string) => {
-    awaitingOwn.current = { slotId, tries: 0 }
+    setAwaitingOwn({ slotId, until: Date.now() + 60_000, before: slotsRef.current })
     void refetch()
   }, [refetch])
   useEffect(() => {
-    const pending = awaitingOwn.current
-    if (pending) {
-      const target = slots?.find(slot => slot.slot_id === pending.slotId)
-      if (target?.stale && pending.tries < 10) {
-        pending.tries++
+    if (awaitingOwn) {
+      // Nothing has been heard since.
+      if (slots === awaitingOwn.before) return
+      const target = slots?.find(slot => slot.slot_id === awaitingOwn.slotId)
+      if (target?.stale && Date.now() < awaitingOwn.until) {
         const retry = setTimeout(() => void refetch(), 400)
         return () => clearTimeout(retry)
       }
-      awaitingOwn.current = null
-      if (openId && latestOpen && openId === pending.slotId) {
+      setAwaitingOwn(null)
+      if (openId && latestOpen && openId === awaitingOwn.slotId) {
         setHeld(latestOpen)
         return
       }
     }
     if (openId && latestOpen && held?.stale && !latestOpen.stale) setHeld(latestOpen)
-  }, [slots, openId, latestOpen, held?.stale, refetch])
+  }, [slots, openId, latestOpen, held?.stale, refetch, awaitingOwn])
 
   // Rows level with the paper, each below the one before when they would meet.
   const targets = useMemo(() => (htmlDoc ? [] : canvasTargets(pages)), [pages, htmlDoc])
@@ -969,8 +976,9 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   // Edits made to words that have changed since have no place on the page: they
   // are one line under the rest.
   const [showStale, setShowStale] = useState(false)
-  const fresh = useMemo(() => (slots ?? []).filter(slot => !slot.stale || slot.slot_id === openId), [slots, openId])
-  const staleSlots = useMemo(() => (slots ?? []).filter(slot => slot.stale && slot.slot_id !== openId), [slots, openId])
+  const ownId = awaitingOwn?.slotId
+  const fresh = useMemo(() => (slots ?? []).filter(slot => !slot.stale || slot.slot_id === openId || slot.slot_id === ownId), [slots, openId, ownId])
+  const staleSlots = useMemo(() => (slots ?? []).filter(slot => slot.stale && slot.slot_id !== openId && slot.slot_id !== ownId), [slots, openId, ownId])
   // An edit that arrives while the column is open waits too, until its place is
   // known. When the places can't be read, all of them are shown regardless.
   const placed = useMemo(() => fresh.filter(slot => htmlDoc || loadError || slot.slot_id in placements), [fresh, htmlDoc, loadError, placements])
@@ -1035,7 +1043,8 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     const seen = Math.min(vp.maxX, left + colWidth) - Math.max(vp.x, left)
     const targetX = seen > colWidth * 0.8 ? vp.center.x : vp.w > colWidth * 1.5 ? left - RAIL_GAP : left + colWidth / 2
     recordPlaceDeparture(editor)
-    beginJump(editor).centerOnPoint({ x: targetX, y: targetY })
+    if (vp.w < CARD_WIDTH) beginJump(editor).setCamera(cameraShowing(editor, { x: left + colWidth / 2, y: targetY }, CARD_WIDTH))
+    else beginJump(editor).centerOnPoint({ x: targetX, y: targetY })
     void navigateEditorFromColumn(
       { surface: 'side-column', projectName, file: slot.file, line: slot.line },
       { explicit: false },
@@ -1133,7 +1142,7 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     const shown = open && held ? held : slot
     return (
         <SlotView
-          projectName={projectName} slot={shown} versions={slot.options.filter(option => option.kind === 'version')} coversPaper={coversPaper} renderedRevision={renderedRevision} optionsRevision={optionsRevision}
+          projectName={projectName} slot={shown} settling={!!awaitingOwn} versions={slot.options.filter(option => option.kind === 'version')} coversPaper={coversPaper} renderedRevision={renderedRevision} optionsRevision={optionsRevision}
           open={open} navFocused={navFocusId === slot.slot_id} updates={open ? updates : 0}
           onToggle={() => toggle(slot)} onShowUpdates={showUpdates} onApplied={() => applied(slot.slot_id)}
           onFocus={focused => setHoverId(now => focused ? slot.slot_id : now === slot.slot_id ? null : now)}

@@ -6,7 +6,7 @@ import { TARGET_WIDTH } from './layoutConstants'
 import { beginJump } from './canvasJump'
 import { setCameraForApp } from './appCameraMoves'
 import { recordPlaceDeparture } from './placeStack'
-import { fitted, viewSettled } from './columns/fitBeside'
+import { cameraShowing, CARD_WIDTH, fitted, viewSettled } from './columns/fitBeside'
 
 type AppWindow = Window & {
   __tldaCameraRestoredAt?: number
@@ -38,6 +38,7 @@ export function slideBack(editor: Editor) {
   setCameraForApp(editor, { ...camera, x: was.from })
 }
 
+/** `slotId` is for the Edits column: the edit to go to, or null for none in particular. */
 async function bringHandleIntoView(handleId: TLShapeId, slotId?: string | null, comeBack = false) {
   const handle = () => (window as AppWindow).__tldraw_editor__?.getShape(handleId)
   // In a tab just opened, the view first goes where it was left, and a phone fits the page to it.
@@ -66,8 +67,11 @@ async function bringHandleIntoView(handleId: TLShapeId, slotId?: string | null, 
   const { x, w, y, h } = editor.getViewportPageBounds(), left = beside.x + RAIL_GAP
   const seen = Math.min(x + w, left + TARGET_WIDTH) - Math.max(x, left)
   const yVisible = targetY === null || (targetY >= y + 40 && targetY <= y + h - 40)
-  if (seen >= Math.min(w, TARGET_WIDTH) / 4 && yVisible) return
+  // An edit is read whole; of an old version, whatever the zoom has room for.
+  const card = slotId !== undefined && w < CARD_WIDTH ? cameraShowing(editor, { x: left + TARGET_WIDTH / 2, y: targetY ?? y + h / 2 }, CARD_WIDTH) : null
+  if (seen >= Math.min(w, TARGET_WIDTH) / 4 && yVisible && !(card && card.z < editor.getCamera().z)) return
   recordPlaceDeparture(editor)
+  if (card && card.z < editor.getCamera().z) { beginJump(editor).setCamera(card); return }
   // Both of them where there is room, and otherwise the one asked for.
   const to = w > TARGET_WIDTH * 1.5 ? beside.x : left + TARGET_WIDTH / 2
   if (comeBack) across = { editor, from: editor.getCamera().x, to: w / 2 - to, z: editor.getCamera().z }
@@ -80,7 +84,7 @@ async function bringHandleIntoView(handleId: TLShapeId, slotId?: string | null, 
  * down the view stays, since the two are level.
  */
 export async function bringIntoView({ hash }: ShadowVersion, columnId: string, comeBack = false) {
-  await bringHandleIntoView(`shape:shadow-col-handle-${columnId}-shadow-${hash.slice(0, 7)}` as TLShapeId, null, comeBack)
+  await bringHandleIntoView(`shape:shadow-col-handle-${columnId}-shadow-${hash.slice(0, 7)}` as TLShapeId, undefined, comeBack)
 }
 
 /** Open the Edits column beside the paper (and expand a named slot when given). */

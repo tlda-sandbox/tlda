@@ -533,6 +533,58 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     if (Math.max(...tops) - Math.min(...tops) > 40) problems.push(`the edit moved about the column while it was used and put back: ${tops.join(', ')}`)
     return problems
   })
+  await step('using an edit doesn’t say the paper has changed, and somebody else’s change does', async () => {
+    // Until a save is in, the server finds the edit's place gone. Here that lasts as long as on a slow machine.
+    // It answers from the version before, in which what was used isn't printed.
+    let slowUntil = 0, before = null
+    const late = async route => {
+      const response = await route.fetch(), body = await response.json()
+      if (Date.now() >= slowUntil) before = body
+      await route.fulfill({ response, json: Date.now() < slowUntil ? { ...before, slots: before.slots.map(slot => ({ ...slot, stale: true, options: slot.options.filter(option => !option.is_live) })) } : body })
+    }
+    const url = /\/passage-options\?/
+    await page.route(url, late)
+    try {
+      const below = await editBelow()
+      if (!below) return ['nothing said there was an edit below']
+      await press(below)
+      const place = page.locator('.edits-col__slot--open'), problems = [], button = name => page.locator('.edits-col').getByRole('button', { name, exact: true })
+      const says = () => place.getByText('the paper has changed here since').count()
+      await button('Use this').waitFor(); await sleep(1500)
+      slowUntil = Date.now() + 9000
+      await press(button('Use this'))
+      while (Date.now() < slowUntil) { if (await says()) { problems.push('it said so of the reader’s own change'); break } await sleep(100) }
+      await until(() => button('Put back').count(), 30_000); await sleep(Math.max(0, slowUntil - Date.now()) + 2000)
+      await press(button('Put back')); await sleep(6000)
+      slowUntil = Infinity
+      await open('&edits=1')
+      if (!await until(async () => await page.locator('.edits-col').getByText(/no longer match/).count() || await says(), 20_000)) problems.push('nothing said so of somebody else’s')
+      return problems
+    } finally { await page.unroute(url, late) }
+  })
+  await step('an edit is all on the screen, however close in the paper was', async () => {
+    const problems = [], zoom = () => page.evaluate(() => window.__tldraw_editor__.getZoomLevel())
+    const inChat = page.locator('.fleet-chat-log a', { hasText: 'Open in Edits' }).first(), use = page.locator('.edits-col').getByRole('button', { name: 'Use this', exact: true }).first()
+    for (const closer of screen === 'iphone' ? [1, 1.6] : [1]) {
+      await open(screen === 'iphone' ? '' : '&fleetLayout=both-margins')
+      await bringIn(inChat)
+      await page.evaluate(closer => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(), { w, h } = editor.getViewportScreenBounds(), to = z * closer; editor.setCamera({ x: x + w / 2 / to - w / 2 / z, y: y + h / 2 / to - h / 2 / z, z: to }) }, closer)
+      await sleep(500); await bringIn(inChat)
+      const was = await zoom()
+      await press(inChat)
+      await use.waitFor(); await sleep(2500)
+      const off = await use.evaluate(button => {
+        const parts = [button, ...button.closest('.edits-col__option').querySelectorAll('.edits-col__label, .edits-col__splice')]
+        return parts.map(part => part.getBoundingClientRect()).filter(({ left, right }) => left < 0 || right > innerWidth).map(({ left, right }) => `${Math.round(left)} to ${Math.round(right)}`)
+      })
+      if (off.length) problems.push(`${closer} times as close, parts of it are off the screen, which is ${width} wide: ${off.join(', ')}`)
+      await press(page.locator('[data-testid="column-edits-toggle"]'))
+      await sleep(1000)
+      const now = await zoom()
+      if (Math.abs(now / was - 1) > 0.01) problems.push(`${closer} times as close, closing it left the zoom at ${now.toFixed(2)}, not ${was.toFixed(2)}`)
+    }
+    return problems
+  })
   await step('Show diff says where the changes are, and a press goes to one', async () => {
     await open(`&history=${hash}`)
     const problems = await beside()
