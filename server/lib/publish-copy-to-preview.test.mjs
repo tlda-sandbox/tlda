@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { brotliCompressSync, gzipSync } from 'node:zlib'
 import { join } from 'node:path'
 
 import { copyBuildOutputToPreview, renderPublishedShell, swapPreviewCopyIntoPlace } from './publish-copy.mjs'
@@ -56,11 +57,22 @@ function anOutputDir() {
   return dir
 }
 
-test('the copy carries the build, the app, and this destination’s config', async () => {
+test('the copy carries the build, the app, and this destination’s config', async t => {
   const outputDir = anOutputDir()
-  const staticDir = join(mkdtempSync(join(tmpdir(), 'preview-served-')), 'site')
+  const root = mkdtempSync(join(tmpdir(), 'preview-served-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const staticDir = join(root, 'site')
+  // Current builds no longer compress maps. Exercise both older formats
+  // with a real emitted map, without changing the shared build.
+  const distDir = join(root, 'dist')
+  cpSync(join(TLDA, 'dist'), distDir, { recursive: true, dereference: true })
+  const map = readdirSync(distDir, { recursive: true }).find(file => file.endsWith('.map'))
+  assert.ok(map, 'the client emitted a source map')
+  const bytes = readFileSync(join(distDir, map))
+  writeFileSync(join(distDir, map + '.gz'), gzipSync(bytes))
+  writeFileSync(join(distDir, map + '.br'), brotliCompressSync(bytes))
   const result = await copyBuildOutputToPreview({
-    outputDir, staticDir, distDir: join(TLDA, 'dist'), configDir: configWithBasePath(CONFIG, '/static/'),
+    outputDir, staticDir, distDir, configDir: configWithBasePath(CONFIG, '/static/'),
     document: { name: 'a-book', record: { name: 'a-book', pages: 1, format: 'qmd' } },
   })
 
@@ -79,9 +91,9 @@ test('the copy carries the build, the app, and this destination’s config', asy
   const staticPage = readFileSync(join(staticDir, 'static', 'book', 'index.html'), 'utf8')
   assert.match(staticPage, /static page/)
   assert.match(result.store, /^wss:\/\//)
-  const sourceMaps = readdirSync(join(TLDA, 'dist'), { recursive: true })
+  const sourceMaps = readdirSync(distDir, { recursive: true })
     .filter(file => /\.map(?:\.(?:gz|br))?$/.test(file))
-  assert.ok(sourceMaps.some(file => /\.map\.(?:gz|br)$/.test(file)), 'the real client build supplies compressed source maps for this check')
+  assert.ok(sourceMaps.includes(map + '.gz') && sourceMaps.includes(map + '.br'))
   for (const file of sourceMaps) {
     assert.equal(existsSync(join(staticDir, file)), false, `debugging source map must stay out of publication: ${file}`)
   }
