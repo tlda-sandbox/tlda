@@ -16,6 +16,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { HistoryMap } from './HistoryMap'
+import { stretched, type Stretch } from './stretch'
 import { layoutHistoryTrackDots } from '../columns/sideColumnsModel'
 import { reportUiError } from '../lib/reportUiError'
 import type { PanePage } from '../historyPageProof'
@@ -154,34 +155,48 @@ export function ShadowHistoryOverlay({
   const goToChange = useCallback((version: ShadowVersion, page: number) => {
     onGoToPage?.({ pane: 'current', page })
     if (version.hash === activeVersion?.hash) onRealign?.()
-    else onPick(version)
-  }, [onPick, onGoToPage, onRealign, activeVersion?.hash])
+    else pickFromMap.current(version)
+  }, [onGoToPage, onRealign, activeVersion?.hash])
+  const pickFromMap = useRef((_version: ShadowVersion) => {})
 
   // Multi-dot timeline track geometry & pointer scrubbing.
   const trackRef = useRef<HTMLDivElement>(null)
   const draggingPointerRef = useRef<number | null>(null)
   const maxStop = Math.max(stops.length - 1, 0)
-  const stopFraction = (at: number) => (history ? (maxStop > 0 ? Math.max(0, Math.min(maxStop, at)) / maxStop : 1) : 1)
 
   // What the slider passes shows while it is pointed at: under a mouse, or a
-  // finger that is on it. The names nearest that place are written out, and stay
+  // finger that is on it. Meanwhile the versions are spread around the handle.
+  // Let go of somewhere else, it stays there, and they spread around it there. The names nearest that place are written out, and stay
   // as they are while the pointer goes up to one.
   const containerRef = useRef<HTMLDivElement>(null)
   const [pointing, setPointing] = useState<{ near: number; track: { left: number; width: number; within: number } } | null>(null)
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(leaving.current), [])
+  const [spread, setSpread] = useState<Stretch | null>(null)
+  const evenly = useCallback((at: number) => (history && maxStop > 0 ? Math.max(0, Math.min(maxStop, at)) / maxStop : 1), [history, maxStop])
+  const { across: spreadAcross, version: spreadVersion } = useMemo(
+    () => spread ? stretched(spread, maxStop, pointing?.track.width ?? 0) : { across: evenly, version: (across: number) => across * maxStop },
+    [spread, maxStop, pointing?.track.width, evenly],
+  )
+  const across = useCallback((at: number) => spreadAcross(Math.max(0, Math.min(maxStop, at))), [spreadAcross, maxStop])
   const pointAt = useCallback((clientX: number) => {
     clearTimeout(leaving.current)
+    if (history) setSpread(now => now ?? { at: Math.max(0, Math.min(maxStop, place.at)), where: evenly(place.at) })
     const box = containerRef.current?.getBoundingClientRect(), track = trackRef.current?.getBoundingClientRect()
     if (box && track) setPointing({ near: clientX - box.left, track: { left: track.left - box.left, width: track.width, within: box.width } })
-  }, [])
+  }, [history, maxStop, place.at, evenly])
+  /** A press or a drag is over, on a version whose handle stays where it is. */
+  const spreadAround = useCallback((version: ShadowVersion) => {
+    if (!history) return
+    const at = Math.max(0, Math.min(maxStop, placeAmong(stops, version, history).at))
+    setSpread({ at, where: across(at) })
+  }, [history, stops, maxStop, across])
   const stopPointing = useCallback(() => {
     clearTimeout(leaving.current)
     // Long enough to cross from the slider to a name.
-    if (draggingPointerRef.current === null) leaving.current = setTimeout(() => setPointing(null), 250)
+    if (draggingPointerRef.current === null) leaving.current = setTimeout(() => { setPointing(null); setSpread(null) }, 250)
   }, [])
   const names = useMemo(() => (history ? namedVersions(history) : []), [history])
-  const across = useCallback((at: number) => (maxStop > 0 ? Math.max(0, Math.min(maxStop, at)) / maxStop : 1), [maxStop])
 
   const pickAtClientX = useCallback((clientX: number) => {
     const track = trackRef.current
@@ -194,9 +209,15 @@ export function ShadowHistoryOverlay({
       const away = Math.abs(across(at) - fraction) * rect.width
       return away <= CATCH && (!best || away < best.away) ? { version, away } : best
     }, null)
-    const stop = aimed?.version ?? stops[Math.round(fraction * (stops.length - 1))]
+    const stop = aimed?.version ?? stops[Math.max(0, Math.min(maxStop, Math.round(spreadVersion(fraction))))]
     if (stop) onPick(stop)
-  }, [stops, onPick, names, across])
+    return stop
+  }, [stops, maxStop, onPick, names, across, spreadVersion])
+  // A drag goes on through many renders, on the slider as it is then.
+  const drag = useRef({ pickAtClientX, spreadAround, pointAt })
+  drag.current = { pickAtClientX, spreadAround, pointAt }
+
+  pickFromMap.current = version => { spreadAround(version); onPick(version) }
 
   const beginTrackScrub = (event: ReactPointerEvent<HTMLElement>, selectId?: string) => {
     if (event.button !== 0 || !event.isPrimary) return
@@ -210,26 +231,29 @@ export function ShadowHistoryOverlay({
     const pointerId = event.pointerId
     const startX = event.clientX
     let movedPastSlop = !switchingPeer
+    let picked: ShadowVersion | undefined
     draggingPointerRef.current = pointerId
     const captureEl = trackRef.current ?? event.currentTarget
     try { captureEl.setPointerCapture(pointerId) } catch { /* synthetic or ended pointer */ }
     pointAt(event.clientX)
-    if (movedPastSlop) {
-      pickAtClientX(event.clientX)
-    }
+    // The versions spread around what was pressed, so the drag from there goes through them one by one.
+    if (movedPastSlop) picked = pickAtClientX(event.clientX)
+    if (picked) spreadAround(picked)
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId || draggingPointerRef.current !== pointerId) return
       if (!movedPastSlop) {
         if (Math.abs(ev.clientX - startX) < 4) return
         movedPastSlop = true
       }
-      pointAt(ev.clientX)
-      pickAtClientX(ev.clientX)
+      drag.current.pointAt(ev.clientX)
+      picked = drag.current.pickAtClientX(ev.clientX) ?? picked
     }
     const onEnd = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return
       draggingPointerRef.current = null
-      stopPointing()
+      if (picked) drag.current.spreadAround(picked)
+      // A mouse can still be over it.
+      if (ev.pointerType !== 'mouse' || !trackRef.current?.contains(document.elementFromPoint(ev.clientX, ev.clientY))) stopPointing()
       window.removeEventListener('pointermove', onMove, true)
       window.removeEventListener('pointerup', onEnd, true)
       window.removeEventListener('pointercancel', onEnd, true)
@@ -270,7 +294,7 @@ export function ShadowHistoryOverlay({
       const isSelected = col.id === selectedColumnId
       const version = isSelected ? (activeVersion ?? col.version) : col.version
       const loc = history ? placeAmong(stops, version, history) : { at: maxStop, exact: true }
-      const fraction = stopFraction(loc.at)
+      const fraction = across(loc.at)
       const colTags = tagsOf(history, version.hash)
       const name = colTags[0]?.name ?? formatTime(version.timestamp)
       return {
@@ -283,14 +307,14 @@ export function ShadowHistoryOverlay({
       }
     })
     return layoutHistoryTrackDots(raw)
-  }, [versionColumns, selectedColumnId, activeVersion, history, stops, maxStop, place.exact])
+  }, [versionColumns, selectedColumnId, activeVersion, history, stops, maxStop, place.exact, across])
 
   const selectedMarker = markers.find(m => m.isSelected) ?? {
     id: selectedColumnId,
     isSelected: true,
     exact: place.exact,
-    fraction: stopFraction(place.at),
-    renderFraction: stopFraction(place.at),
+    fraction: across(place.at),
+    renderFraction: across(place.at),
     version: activeVersion,
     label: activeVersion ? `${tags[0]?.name ?? formatTime(activeVersion.timestamp)}, ${activeVersion.hash.slice(0, 7)}` : 'Current',
     dx: 0,
@@ -325,7 +349,7 @@ export function ShadowHistoryOverlay({
     <div ref={containerRef} className="shadow-scrubber-container active">
       {pointing && history && (
         <div onPointerEnter={() => clearTimeout(leaving.current)} onPointerLeave={stopPointing}>
-          <HistoryMap names={names} builds={stops} track={pointing.track} near={pointing.near} active={activeVersion?.hash ?? null} across={across} onPick={onPick} changelog={changelog} pageOnScreen={pageOnScreen} onGoToChange={goToChange} />
+          <HistoryMap names={names} builds={stops} track={pointing.track} near={pointing.near} active={activeVersion?.hash ?? null} across={across} onPick={pickFromMap.current} changelog={changelog} pageOnScreen={pageOnScreen} onGoToChange={goToChange} />
         </div>
       )}
 
