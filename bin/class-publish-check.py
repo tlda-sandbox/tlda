@@ -34,15 +34,34 @@ def load_policy(site):
     # with the student files. Never import Python from the publication.
     config = Path(os.environ.get("TLDA_CONFIG_DIR", Path.home() / ".config/tlda"))
     settings = json.loads(Path(os.environ.get("CLASS_PUBLISH_CONFIG", config / "class-publish.json")).read_text())
-    tools, policy = (Path(settings[key]).resolve(strict=True) for key in ("tools", "policy"))
-    require(all(site != p and site not in p.parents for p in (tools, policy)),
+    tools, policy, headers = (Path(settings[key]).resolve(strict=True) for key in ("tools", "policy", "headers"))
+    require(all(site != p and site not in p.parents for p in (tools, policy, headers)),
             "Private course checks must be outside the publication")
-    for name in ("course_release", "private_gate"):
-        path = regular(tools, name + ".py")
+    for name, path in (("course_release", regular(tools, "course_release.py")),
+                       ("private_gate", regular(tools, "private_gate.py")),
+                       ("course_headers", regular(headers.parent, headers.name))):
         module = sys.modules[name] = ModuleType(name)
         module.__file__ = str(path)
         exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
-    return sys.modules["course_release"], sys.modules["private_gate"], policy
+    return (sys.modules["course_release"], sys.modules["private_gate"], policy,
+            tools / "controls", sys.modules["course_headers"].reviewed_headers)
+
+
+def clean_member(release, headers, name, data, stats):
+    if name.lower().endswith(".r"):
+        data = release.source_notes(data)
+    try:
+        return release.sanitize(name, data, stats)
+    except release.Hold:
+        # Only the reviewed header cleaner may remove TeX/JS comments.
+        # It rejects partial matches. The normal checks still run afterwards.
+        if not name.endswith(".html") or not release.PRIVATE.search(data):
+            raise
+        try:
+            cleaned = headers(data)
+        except AssertionError:
+            raise release.Hold("unrecognized private header") from None
+        return release.sanitize(name, cleaned, stats)
 
 
 def checked_tree(site, mode):
@@ -57,10 +76,9 @@ def checked_tree(site, mode):
                            check=True, cwd=site, stdout=sys.stderr)
         return git(site, "write-tree").decode().strip()
 
-    release, gate, policy = load_policy(site)
+    release, gate, policy, controls, headers = load_policy(site)
     workflow = regular(site, WORKFLOW)
     template = regular(policy, "standard.yml").read_bytes()
-    controls = policy / "controls"
     require(len(PIN.findall(template)) == 1 and len(PIN.findall(original)) == 1
             and PIN.sub(rb"\1\2", template) == PIN.sub(rb"\1\2", original)
             and workflow.read_bytes() == original,
@@ -72,6 +90,8 @@ def checked_tree(site, mode):
     names = git(site, "ls-files", "-z").decode().split("\0")[:-1]
     require(len({name.casefold() for name in names}) == len(names), "Ambiguous publication paths")
     names.remove(WORKFLOW)
+    for name in names:
+        require("_library" not in Path(name).parts, f"Private library file in publication: {name}")
     stats, hashes, updates = Counter(), {}, {}
     for name in names:
         try:
@@ -80,9 +100,7 @@ def checked_tree(site, mode):
             data = path.read_bytes()
             clean = data
             if name in changed:
-                if path.suffix.lower() == ".r":
-                    clean = release.source_notes(data)
-                clean = release.sanitize(name, clean, stats)
+                clean = clean_member(release, headers, name, data, stats)
             release.check_member(name, clean, stats)
             if path.suffix.lower() == ".json":
                 release.protect(json.dumps(json.loads(clean, object_pairs_hook=release.unique_keys),

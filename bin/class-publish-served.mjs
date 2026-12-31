@@ -191,6 +191,9 @@ export async function runServedPublish(argv) {
   }
   const allBindings = bookSourceBindings(CONFIG_DIR, daemonStateSuffix(environment))
   const { matched: bindings, roots } = resolveQmdProjectRoots(allBindings, project)
+  for (const root of roots) {
+    if (root.startsWith('_library/')) throw new Error(`Cannot publish a library draft: ${root}`)
+  }
   // The course's order says where a new page goes. Read it before anything is fetched.
   const book = committedBookEntries(allBindings, bindings)
   console.log(`book order: ${book.entries.length} declared entries from ${book.from} at ${book.revision.slice(0, 12)}`)

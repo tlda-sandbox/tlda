@@ -158,11 +158,20 @@ export async function prepareClassPublishSpec(directory) {
   const placement = courseItemPlacement(bindings, main, {
     git: bookGit, resolvePath: path => localMountedPath(path, { allowMissing: true }),
   })
-  if (placement.errors.length) {
+  // An unscheduled library draft has no public page to place. Keep the
+  // authored role check for scheduled items and for every non-library file.
+  const errors = placement.errors.filter(error => error.kind !== 'second-main'
+    || !error.source.startsWith('_library/') || placement.scheduled.has(error.source))
+  if (errors.length) {
     throw new Error(`Course items are in the wrong projects (observed ${new Date().toISOString()} from ${main} and the source bindings); nothing was prepared:\n`
-      + placement.errors.map(error => `  - ${error.message}`).join('\n'))
+      + errors.map(error => `  - ${error.message}`).join('\n'))
   }
   const spec = await deriveCourseBookSpec(root, { sourceFiles: files })
+  for (const { source, file } of spec.outputs) {
+    if (source.startsWith('_library/') || file.startsWith('_library/')) {
+      throw new Error(`Cannot publish a library draft: ${source} → ${file}`)
+    }
+  }
   return { ...spec, sourcePaths, sourceOwners }
 }
 
