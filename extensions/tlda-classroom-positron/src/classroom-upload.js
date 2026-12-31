@@ -1,3 +1,29 @@
+const http = require('node:http')
+const https = require('node:https')
+
+// How long the connection may be silent. Not how long a hand-in may take: photos
+// over a slow connection keep moving, and only one that has stopped is given up.
+const SILENCE_MS = 45_000
+
+/** `fetch`, as far as this file needs it, that gives up on a connection that has gone silent. */
+function request(url, { method = 'GET', headers = {}, body, silence = SILENCE_MS } = {}) {
+  return new Promise((resolve, reject) => {
+    const bytes = body === undefined ? null : Buffer.from(body)
+    const sent = (url.protocol === 'https:' ? https : http).request(url, {
+      method, headers: { ...headers, ...(bytes ? { 'content-length': bytes.length } : {}) },
+    }, response => {
+      const chunks = []
+      response.on('data', chunk => chunks.push(chunk))
+      response.on('error', reject)
+      response.on('end', () => resolve({ status: response.statusCode, ok: response.statusCode >= 200 && response.statusCode < 300,
+        json: async () => JSON.parse(Buffer.concat(chunks).toString('utf8')) }))
+    })
+    sent.on('error', reject)
+    sent.setTimeout(silence, () => sent.destroy(Object.assign(new Error('The class server stopped answering.'), { code: 'ETIMEDOUT' })))
+    sent.end(bytes)
+  })
+}
+
 function unquoteYamlScalar(value) {
   const trimmed = value.trim()
   if (trimmed.length >= 2 && trimmed[0] === '"' && trimmed.at(-1) === '"') {
@@ -51,17 +77,17 @@ function otherClassFrom(status, result) {
  * signed in to: `{ homeworkCourse, signedInCourse, registerUrl }`, or null when
  * it does not, or when the server did not say. Sends nothing of the homework.
  */
-async function homeworkInOtherClass({ server, assignmentId, classroomToken, fetchImpl = globalThis.fetch }) {
+async function homeworkInOtherClass({ server, assignmentId, classroomToken, fetchImpl = request }) {
   const endpoint = new URL(`/api/classroom/assignments/${encodeURIComponent(assignmentId)}`, server)
   try {
-    const response = await fetchImpl(endpoint, { headers: { 'x-tlda-student-token': classroomToken } })
+    const response = await fetchImpl(endpoint, { headers: { 'x-tlda-student-token': classroomToken }, silence: 10_000 })
     return otherClassFrom(response.status, await response.json())
   } catch {
     return null // The hand-in itself asks again, and says what went wrong.
   }
 }
 
-async function submitSubmissionArchive({ server, assignmentId, classroomToken, archiveBytes, pagePath, fetchImpl = globalThis.fetch }) {
+async function submitSubmissionArchive({ server, assignmentId, classroomToken, archiveBytes, pagePath, silence, fetchImpl = request }) {
   const endpoint = new URL(`/api/classroom/assignments/${encodeURIComponent(assignmentId)}/mine/upload`, server)
   if (pagePath) endpoint.searchParams.set('pagePath', pagePath)
   const response = await fetchImpl(endpoint, {
@@ -71,6 +97,7 @@ async function submitSubmissionArchive({ server, assignmentId, classroomToken, a
       'x-tlda-student-token': classroomToken,
     },
     body: archiveBytes,
+    ...(silence ? { silence } : {}),
   })
   let result
   try {
@@ -88,4 +115,13 @@ async function submitSubmissionArchive({ server, assignmentId, classroomToken, a
   return result
 }
 
-module.exports = { ClassroomUploadError, classroomSubmissionMetadata, homeworkInOtherClass, submitSubmissionArchive }
+/** What the server holds of this student's work for a homework, newest first; null when it cannot say. */
+async function latestHandIns({ server, assignmentId, classroomToken, fetchImpl = request }) {
+  const endpoint = new URL(`/api/classroom/assignments/${encodeURIComponent(assignmentId)}/mine`, server)
+  const response = await fetchImpl(endpoint, { headers: { 'x-tlda-student-token': classroomToken }, silence: 10_000 })
+  if (response.status === 404) return []
+  const result = response.ok ? await response.json() : null
+  return Array.isArray(result?.handIns) ? result.handIns : null
+}
+
+module.exports = { ClassroomUploadError, classroomSubmissionMetadata, homeworkInOtherClass, latestHandIns, submitSubmissionArchive }

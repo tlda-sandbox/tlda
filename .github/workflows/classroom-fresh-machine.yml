@@ -33,9 +33,19 @@ jobs:
       - name: What the machine already has
         run: for tool in quarto R Rscript; do command -v $tool || echo "no $tool"; done
       - name: Server and driver
+        # Only what the Classroom server imports: npm cannot prepare the whole
+        # app's dependencies on Windows.
         run: |
-          npm ci --ignore-scripts
-          npm rebuild better-sqlite3
+          mkdir "$RUNNER_TEMP/packages"
+          node -e "
+            const locked = require('./package-lock.json').packages
+            const names = ['express', 'ws', 'better-sqlite3', 'yaml', 'fflate', 'parse5', 'markdown-it', 'qrcode-terminal', 'tsx',
+              '@tldraw/tlschema', '@tldraw/utils', '@tldraw/validate', '@tldraw/store', '@tldraw/sync-core']
+            const dependencies = Object.fromEntries(names.map(name => [name, locked['node_modules/' + name].version]))
+            require('fs').writeFileSync(process.argv[1], JSON.stringify({ private: true, dependencies: { ...dependencies, playwright: '1.62.0' } }))
+          " "$RUNNER_TEMP/packages/package.json"
+          (cd "$RUNNER_TEMP/packages" && npm install --no-audit --no-fund)
+          mv "$RUNNER_TEMP/packages/node_modules" node_modules
       - name: Package the plugin from this commit
         run: |
           cd extensions/tlda-classroom-positron

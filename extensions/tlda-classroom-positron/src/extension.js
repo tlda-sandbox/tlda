@@ -8,9 +8,12 @@ const { attachPdf } = require('./attach-pdf')
 const { answerBaseline } = require('./answer-baseline')
 const images = require('./images')
 const visualModeCss = require('./visual-mode-css')
-const { ClassroomUploadError, classroomSubmissionMetadata, submitSubmissionArchive } = require('./classroom-upload')
+const { ClassroomUploadError, classroomSubmissionMetadata } = require('./classroom-upload')
 const { classroomTokenFromUri } = require('./classroom-token')
-const { renderSubmission, collectFolder } = require('./render-submission')
+const { homeworkFiles } = require('./homework-files')
+const { findQuarto, rEnvironment } = require('./find-tools')
+const { build, buildAsItIs, explainFailure } = require('./build-homework')
+const { handIn, askWhetherHandedIn } = require('./hand-in')
 const { inRightClass, offerRightClass } = require('./right-class')
 const { returnToClassroom } = require('./return-to-classroom')
 const { syncHomework } = require('./sync-command')
@@ -96,12 +99,35 @@ async function prepareArchive(anyway, file) {
     if (go !== anyway) return null
   }
 
-  const rendered = await vscode.window.withProgress(
-    { location: vscode.ProgressLocation.Notification, title: `Building ${base} for submission…` },
-    () => renderSubmission({ file, files: collectFolder(dir),
-      quartoPath: vscode.workspace.getConfiguration('quarto').get('path') || 'quarto' }),
+  const { files, notSent } = homeworkFiles(file)
+  const quarto = findQuarto({ configured: vscode.workspace.getConfiguration('quarto').get('path'), appRoot: vscode.env.appRoot })
+  const homework = { file, files, quarto, env: rEnvironment() }
+  const watched = (title, work) => vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title, cancellable: true },
+    (_progress, cancel) => {
+      const stop = new AbortController()
+      cancel?.onCancellationRequested(() => stop.abort())
+      return work(stop.signal)
+    },
   )
-  return { dir, base, source, ...rendered, bytes: Buffer.from(zipSync(rendered.files)) }
+  let rendered, stopped = false
+  try {
+    rendered = await watched(`Building ${base} for submission…`, signal => {
+      signal.addEventListener('abort', () => { stopped = true })
+      return build({ ...homework, signal })
+    })
+  } catch (error) {
+    // Work that does not build is still the student's work. They choose, once
+    // they know why, and the page they hand in says what happened.
+    const why = stopped ? 'The build was stopped before it finished.' : explainFailure(error)
+    const go = await vscode.window.showWarningMessage('Your homework didn’t build.', {
+      modal: true,
+      detail: `${why}\n\nYou can fix this and try again, or go on with it as it is. You and the grader will both see that it didn’t build.`,
+    }, anyway)
+    if (go !== anyway) return null
+    rendered = await watched(`Preparing ${base} as it is…`, signal => buildAsItIs({ ...homework, signal, stopped, why }))
+  }
+  return { file, dir, base, source, notSent, ...rendered, bytes: Buffer.from(zipSync(rendered.files)) }
 }
 
 async function zipForSubmission() {
@@ -166,12 +192,31 @@ async function submitHomework(context) {
     const prepared = await prepareArchive('Submit anyway', file)
     if (!prepared) return
 
-    const receipt = await vscode.window.withProgress(
+    const handing = { ...metadata, classroomToken }
+    let result = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Submitting ${metadata.assignmentId}…` },
-      () => submitSubmissionArchive({ ...metadata, classroomToken, archiveBytes: prepared.bytes, pagePath: prepared.pagePath }),
+      progress => handIn({ ...handing, archiveBytes: prepared.bytes, pagePath: prepared.pagePath,
+        onDoubt: () => progress.report({ message: 'No answer yet. Asking the class server whether it arrived.' }) }),
     )
-    const at = receipt && receipt.submittedAt ? ` at ${new Date(receipt.submittedAt).toLocaleString()}` : ''
-    await vscode.window.showInformationMessage(`Handed in ${metadata.assignmentId}${at} — ${Object.keys(prepared.files).length} files.`)
+    while (result.state === 'unknown') {
+      const again = await vscode.window.showWarningMessage('It isn’t certain yet whether your homework was handed in.', {
+        modal: true,
+        detail: `The class server stopped answering. Your work is safe in ${prepared.file}. Check again in a minute, or submit again later: handing in twice does no harm.`,
+      }, 'Check again')
+      if (again !== 'Check again') return
+      const held = await askWhetherHandedIn({ ...handing, sha256: result.sha256 })
+      if (held) result = { state: 'handed-in', submittedAt: held.submittedAt }
+      else if (held === false) result = { state: 'not-handed-in' }
+    }
+    if (result.state === 'not-handed-in') {
+      await vscode.window.showErrorMessage('Not handed in.', {
+        modal: true,
+        detail: `The class server couldn’t be reached. Your work is safe in ${prepared.file}. Check your internet connection, then submit again.`,
+      })
+      return
+    }
+    const left = prepared.notSent.length ? ` Not sent, because your homework doesn’t show ${prepared.notSent.length === 1 ? 'it' : 'them'}: ${prepared.notSent.join(', ')}.` : ''
+    await vscode.window.showInformationMessage(`Handed in ${metadata.assignmentId} at ${new Date(result.submittedAt).toLocaleString()}.${left}`)
   } catch (error) {
     // A token that the server refuses is a token worth forgetting, or the
     // student is stuck retrying with the bad one and has no way to clear it.
@@ -181,7 +226,7 @@ async function submitHomework(context) {
       return
     }
     if (error instanceof ClassroomUploadError && error.otherClass) return offerRightClass(error.otherClass)
-    await vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error))
+    await vscode.window.showErrorMessage(`Not handed in. ${error instanceof ClassroomUploadError ? error.message : explainFailure(error)}`)
   }
 }
 
@@ -222,4 +267,4 @@ function activate(context) {
   )
 }
 
-module.exports = { activate, deactivate() {}, activeQmd, classroomTokenSecretKey, collectFolder, receiveClassroomToken }
+module.exports = { activate, deactivate() {}, activeQmd, classroomTokenSecretKey, receiveClassroomToken }
