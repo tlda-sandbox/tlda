@@ -435,13 +435,14 @@ function DocumentApp() {
     document.addEventListener('visibilitychange', remember)
     return () => document.removeEventListener('visibilitychange', remember)
   }, [readerProject])
-  // The transcript says which project was open as each person spoke.
-  const placeInCall = state?.phase === 'book' ? state.bookName : readerProject
-  const placeKnown = !!state && state.phase !== 'loading'
-  useEffect(() => { if (placeKnown) setCallPlace(placeInCall) }, [placeKnown, placeInCall])
   const loadingProject = state?.phase === 'loading' && state.roomId.startsWith('doc-')
     ? state.roomId.slice(4)
     : null
+  // The transcript says which project was open as each person spoke, from when
+  // they picked it: a long paper can be talked about before it has loaded.
+  const placeInCall = state?.phase === 'book' ? state.bookName : loadingProject ?? readerProject
+  const placeKnown = !!loadingProject || (!!state && state.phase !== 'loading')
+  useEffect(() => { if (placeKnown) setCallPlace(placeInCall) }, [placeKnown, placeInCall])
 
   useEffect(() => {
     if (!viewingIdentity.id || !loadingProject) return

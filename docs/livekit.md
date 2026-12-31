@@ -27,6 +27,13 @@ One call button sits at the top right of the index and of every project.
 - You see yourself as in a mirror, except with a camera that faces away from you.
   What is sent isn't turned.
 
+- Everybody's name has a crossed-out microphone while they are muted. While they
+  speak, their name darkens and their picture has a thin edge.
+- Dictating never changes what the call hears. While you dictate into a message
+  box with the call's microphone on, the box says who **can hear this**; pressing
+  that mutes the call and dictation goes on. What the call hears is also what its
+  transcript gets.
+
 Going from the index into a project keeps the same connection. During a call
 **← Index** opens the index in the same page, so it does too. A move that loads
 a new page, such as a reload, rejoins by itself with the microphone and camera as

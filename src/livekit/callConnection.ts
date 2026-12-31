@@ -7,6 +7,7 @@
  */
 import { DATABASE_WS } from '../activeConfig'
 import { appendToken } from '../authToken'
+import { callIdentity } from './callIdentity'
 
 export interface CallState {
   connected: boolean
@@ -31,7 +32,7 @@ export function subscribeCall(listener: () => void) {
 }
 
 type Message = { type: string, [key: string]: unknown }
-// About 20 minutes of one person's sound.
+// About 10 minutes of one person's sound.
 const WAITING_MAX = 12_000
 let waiting: { message: Message, at: number }[] = []
 let socket: WebSocket | null = null
@@ -43,13 +44,13 @@ let place: string | null = null
 function deliver() {
   while (socket?.readyState === WebSocket.OPEN && waiting.length) {
     const { message, at } = waiting.shift()!
-    socket.send(JSON.stringify({ ...message, ago: Math.round(performance.now() - at) }))
+    socket.send(JSON.stringify({ ...message, when: Math.round(at), ago: Math.max(0, Math.round(Date.now() - at)) }))
   }
 }
 
-function send(message: Message) {
+function send(message: Message, at = Date.now()) {
   if (!me) return
-  waiting.push({ message, at: performance.now() })
+  waiting.push({ message, at })
   if (waiting.length > WAITING_MAX) waiting.shift()
   deliver()
 }
@@ -84,13 +85,18 @@ export function connectCall() {
   open()
 }
 
-export function enterCall(identity: string, name: string) {
+/** Who this page is in the call: as it joined, even if they take another name since. */
+export const myCallIdentity = () => me?.identity ?? callIdentity()
+
+export function enterCall(identity: string, name: string, muted: boolean) {
   if (me?.identity === identity && me.name === name) return
   me = { identity, name }
   if (socket?.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ type: 'join', ...me }))
     socket.send(JSON.stringify({ type: 'place', project: place }))
   }
+  // Nothing is coming, and that is no gap.
+  if (muted) send({ type: 'muted' })
 }
 
 export function exitCall() {
@@ -108,7 +114,8 @@ export function setCallPlace(project: string | null) {
   send({ type: 'place', project })
 }
 
-export const sendCallSound = (pcm: string) => send({ type: 'sound', pcm })
+/** `endedAt` is when the last of it was heard, which a busy page can be late in passing on. */
+export const sendCallSound = (pcm: string, endedAt: number) => send({ type: 'sound', pcm }, endedAt)
 export const sayMuted = () => send({ type: 'muted' })
 export const reportCaptureTrouble = (trouble: string | null) => send({ type: 'trouble', trouble })
 export const pauseTranscript = () => send({ type: 'pause' })

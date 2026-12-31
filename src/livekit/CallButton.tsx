@@ -1,11 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { DATABASE_HTTP } from '../activeConfig'
 import { useFleetIdentity } from '../fleet-data-adapter'
-import { connectCall, getCall, pauseTranscript, resumeTranscript, subscribeCall, type CallState } from './callConnection'
+import { connectCall, getCall, myCallIdentity, pauseTranscript, resumeTranscript, subscribeCall, type CallState } from './callConnection'
 import { getLiveSession, joinLiveSession, leaveLiveSession, probeLiveSessionConfig, subscribeLiveSession, toggleCamera, toggleMute } from './liveSession'
-import { callIdentity } from './callIdentity'
-import { CameraIcon, MicrophoneIcon, MoreIcon, PageIcon } from './CallIcons'
+import { CameraIcon, MicrophoneIcon, MoreIcon, MutedMark, PageIcon } from './CallIcons'
 import { CameraMenu } from './CameraMenu'
+import { getCallMics, subscribeCallMics } from './callMics'
 import { namesOf, transcriptLabel } from './callWords'
 import { useMenu } from './useMenu'
 import './CallButton.css'
@@ -21,6 +21,7 @@ const transcriptUrl = (id: string) => `${DATABASE_HTTP}/api/calls/${id}/transcri
 export function CallButton() {
   const session = useSyncExternalStore(subscribeLiveSession, getLiveSession)
   const call = useSyncExternalStore(subscribeCall, getCall)
+  const mics = useSyncExternalStore(subscribeCallMics, getCallMics)
   const { id: humanId } = useFleetIdentity()
   const { root, open, close, toggle } = useMenu<'transcript' | 'camera'>()
 
@@ -28,9 +29,10 @@ export function CallButton() {
   useEffect(() => { if (session.configured) connectCall() }, [session.configured])
   if (!session.configured) return null
 
-  const identity = humanId ? callIdentity() : null
+  const identity = humanId ? myCallIdentity() : null
   const elsewhere = !session.intent && call.people.some(person => person.identity === identity)
-  const others = call.people.filter(person => person.identity !== identity).map(person => person.name)
+  const there = call.people.filter(person => person.identity !== identity)
+  const others = there.map(person => person.name)
   const connected = session.intent && session.status === 'connected'
   const label = transcriptLabel(call)
   const mine = call.people.find(person => person.identity === identity)?.trouble
@@ -39,7 +41,13 @@ export function CallButton() {
     <div ref={root} className={`call-button${session.intent || call.people.length ? ' call-button--live' : ''}`} role="group" aria-label="Call">
       {connected ? (
         <>
-          <span className="call-button-who" role="status">{others.length ? namesOf(others) : 'Nobody else yet'}</span>
+          <span className="call-button-who">
+            {there.length ? there.map(({ identity, name }, i) => (
+              <span key={identity} className={mics.get(identity)?.speaking ? 'is-speaking' : undefined}>
+                {i > 0 && ', '}{name}{mics.get(identity)?.muted && <MutedMark />}
+              </span>
+            )) : 'Nobody else yet'}
+          </span>
           <button type="button" className={`call-button-transcript call-button-transcript--${call.connected ? label === 'Transcript on' ? 'on' : call.transcript === 'paused' ? 'paused' : 'failing' : 'failing'}`}
             aria-expanded={open === 'transcript'} title={mine || call.trouble || label} onClick={() => toggle('transcript')}>
             <i aria-hidden="true" /><span>{call.connected ? label : 'Transcript waiting'}</span>

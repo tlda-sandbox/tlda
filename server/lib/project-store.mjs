@@ -323,6 +323,22 @@ export async function addProjectDocumentRoot(name, path, format = null) {
   })
 }
 
+/** Take one document off the declaration. Its file is untouched. */
+export async function removeProjectDocumentRoot(name, path) {
+  const wanted = String(path || '').replace(/\\/g, '/').replace(/^\.\//, '')
+  return serializeProjectStoreOperation(name, async () => {
+    const project = await readProject(name)
+    if (!project) throw Object.assign(new Error(`Project ${name} not found`), { status: 404 })
+    const roots = project.documentRoots || []
+    const documentRoots = roots.filter(root => (root.path || root) !== wanted)
+    if (documentRoots.length === roots.length) {
+      throw Object.assign(new Error(`${wanted} is not a document of ${name}. Its documents are ${roots.map(root => root.path || root).join(', ') || 'none'}`), { status: 404 })
+    }
+    if (!documentRoots.length) throw Object.assign(new Error(`${wanted} is the only document of ${name}, so it stays`), { status: 409 })
+    return updateProject(name, { documentRoots }, { expected: { documentRoots: project.documentRoots } })
+  })
+}
+
 /**
  * Snapshot the mutable source-transaction surfaces. The returned transaction
  * must be committed or rolled back exactly once. Rollback is deliberately not

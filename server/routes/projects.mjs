@@ -35,7 +35,7 @@ import { roomAccessFor } from '../lib/room-access.mjs'
 import { VOICE_TITLE } from '../../shared/voice-transcript.mjs'
 import { appendVoiceTurns, readVoiceTranscript, validVoiceTurns } from '../lib/voice-transcript.mjs'
 import {
-  createProject, readProject, updateProject, listProjects, addProjectDocumentRoot,
+  createProject, readProject, updateProject, listProjects, addProjectDocumentRoot, removeProjectDocumentRoot,
   readProjectMeta, readRequestProject, resolveProjectName,
   listSourceFiles, hashSourceFiles, readSourceFileAsync, readSourceFileBytesAsync, writeSourceFileAsync, deleteSourceFileAsync, readBuildLogAsync, buildLogModifiedAsync, sourceDir as getSourceDir, outputDir as getOutputDir,
   extractBuildErrors, extractPipelineWarningsAsync, getProjectsDir, projectDir as getProjectDir,
@@ -699,6 +699,11 @@ router.post('/', requireOperatorWrite, async (req, res) => {
         return { project, removedRoots }
       })
       emitGlobalEvent('project-changed', { name })
+      if (removedRoots.length) {
+        void followDocumentRoots(req, name).then(({ error }) => {
+          if (error) console.warn(`[projects] ${name}: ${error}`)
+        })
+      }
       return res.status(200).json({ ...project, relinked: true, removedRoots })
     }
     const devbotProbe = isDevbotHealthProbe(req.body)
@@ -2311,6 +2316,31 @@ router.post('/:name/document-roots', requireOperatorWrite, async (req, res) => {
     const project = await addProjectDocumentRoot(req.params.name, req.body?.path)
     emitGlobalEvent('project-changed', { name: project.name })
     res.json({ documentRoots: project.documentRoots })
+  } catch (error) {
+    res.status(error.status || 409).json({ error: error.message })
+  }
+})
+
+// Each machine with the checkout linked keeps a copy of the list, and saves by
+// it. It takes the server's list now rather than when its daemon next connects.
+// `submit` also saves and builds, so the pages follow the list.
+async function followDocumentRoots(req, name, { submit = false } = {}) {
+  const send = req.app?.locals?.sendProjectSourceDaemon
+  if (!send) return { error: 'Project source daemon routing is not configured' }
+  try {
+    return await send(name, 'project-document-roots', { submit, teaching: teachingOverrideFromRequest(req) })
+  } catch (error) {
+    return error.code === 'NO_CHECKOUT' ? { linked: false } : { error: `the linked checkout did not take the new list of documents (${error.message})` }
+  }
+}
+
+// Take one document off the list. Nothing on disk changes, and the project's
+// other documents keep their pages, order and formats.
+router.delete('/:name/document-roots', requireOperatorWrite, teachingGate('relink'), async (req, res) => {
+  try {
+    const project = await removeProjectDocumentRoot(req.params.name, req.body?.path)
+    emitGlobalEvent('project-changed', { name: project.name })
+    res.json({ documentRoots: project.documentRoots, checkout: await followDocumentRoots(req, project.name, { submit: true }) })
   } catch (error) {
     res.status(error.status || 409).json({ error: error.message })
   }

@@ -15,6 +15,28 @@ WEBKIT_PACKAGES="libaom3 libavif16 libdav1d7 libdrm2 libgav1-1 libglib2.0-0t64
   libgstreamer-plugins-bad1.0-0 libnice10 librav1e0 libsharpyuv0 libsvtav1enc1d1
   libva2 libva-drm2 libvulkan1 libwayland-client0 libxcb1 libxkbcommon0
   libxkbcommon-x11-0 libyuv0"
+# What else Playwright lists for WebKit on a bare machine, such as a Claude cloud
+# box: more libraries, its sound plugins, and what it opens https pages with.
+WEBKIT_PACKAGES="$WEBKIT_PACKAGES
+  dictionaries-common emacsen-common glib-networking glib-networking-common
+  glib-networking-services gsettings-desktop-schemas gstreamer1.0-libav
+  gstreamer1.0-plugins-bad gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+  hunspell-en-us libaa1 libaspell15 libavtp0 libcdparanoia0 libdca0
+  libdirectfb-1.7-7t64 libdv4t64 libdvdnav4 libdvdread8t64 libenchant-2-2
+  libevdev2 libevent-2.1-7t64 libfaad2 libfluidsynth3 libfreeaptx0
+  libgraphene-1.0-0 libgssdp-1.6-0 libgstreamer-gl1.0-0
+  libgstreamer-plugins-good1.0-0 libgtk-4-1 libgtk-4-common libgudev-1.0-0
+  libgupnp-1.6-0 libgupnp-igd-1.6-0 libinstpatch-1.0-2 libjson-glib-1.0-0
+  libjson-glib-1.0-common liblc3-1 libldacbt-enc2 liblrdf0 libltc11
+  libmanette-0.2-0 libmfx1 libmjpegutils-2.1-0t64 libmodplug1 libmpcdec6
+  libmpeg2encpp-2.1-0t64 libmplex2-2.1-0t64 libneon27t64 libopenh264-7
+  libopenni2-0 libpipewire-0.3-0t64 libproxy1v5 libqrencode4 libsbc1
+  libsecret-1-0 libsecret-common libshout3 libsoundtouch1 libsoup-3.0-0
+  libsoup-3.0-common libspa-0.2-modules libspandsp2t64 libsrtp2-1 libtag1v5
+  libtag1v5-vanilla libv4l-0t64 libv4lconvert0t64 libvisual-0.4-0
+  libvo-aacenc0 libvo-amrwbenc0 libwavpack1 libwayland-server0
+  libwebrtc-audio-processing1 libwildmidi2 libxcb-xkb1 libzbar0t64 libzxing3
+  session-migration timgm6mb-soundfont"
 
 mkdir -p "$ROOT"; chmod 700 "$ROOT"; cd "$ROOT"
 mkdir -p tools home tmp
@@ -59,6 +81,10 @@ fi
 
 if [ ! -e tools/libs/.ready ]; then
   rm -rf tmp/debs tools/libs; mkdir -p tmp/debs tools/libs
+  # A cloud box has its own patched glib, which no server offers; take Ubuntu's.
+  case "$(dpkg-query -W -f '${Version}' libglib2.0-0t64 2>/dev/null)" in
+    *anthropic*) WEBKIT_PACKAGES="${WEBKIT_PACKAGES/libglib2.0-0t64/libglib2.0-0t64/noble-updates}" ;;
+  esac
   # shellcheck disable=SC2086
   (cd tmp/debs && apt-get download $WEBKIT_PACKAGES >/dev/null)
   for deb in tmp/debs/*.deb; do dpkg-deb -x "$deb" tools/libs; done
@@ -69,6 +95,9 @@ if [ ! -e tools/libs/.ready ]; then
       [ -e "$bundled/$(basename "$lib")" ] || ln -s "$lib" "$bundled/"
     done
   done
+  # Only the https module: the proxy modules beside it stop WebKit loading pages.
+  mkdir -p tools/libs/https
+  ln -sf "$ROOT/tools/libs/usr/lib/x86_64-linux-gnu/gio/modules/libgiognutls.so" tools/libs/https/
   touch tools/libs/.ready
 fi
 # What linking and building a paper needs that the machine lacks.

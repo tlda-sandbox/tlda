@@ -17,6 +17,7 @@
 
 import { parentPort, workerData } from 'node:worker_threads'
 import { FleetStore } from './fleet-store.mjs'
+import { appendSlowQueryLine } from './slowquery-log.mjs'
 
 const store = new FleetStore(workerData.dbPath, workerData.options || {})
 
@@ -26,6 +27,15 @@ const store = new FleetStore(workerData.dbPath, workerData.options || {})
 store.onEvent(event => {
   parentPort.postMessage({ kind: 'event', event })
 })
+
+// A call that held the store for a second, with how many statements it ran: a
+// call made of many quick ones leaves no other line.
+function logSlowCall(method, ms) {
+  if (ms < Number(process.env.TLDA_SEARCH_REQUEST_LOG_MS || 1000)) return
+  const entry = { ts: new Date().toISOString(), kind: 'store-call', method, ms: Math.round(ms), ...store.takeStatementTotals() }
+  console.warn(`[slowquery] store call ${method} ${entry.ms}ms (${entry.statements} statements, ${entry.sqlMs}ms)`)
+  appendSlowQueryLine(entry, 'store-call')
+}
 
 parentPort.on('message', async (msg) => {
   const { id, method, args } = msg
@@ -54,6 +64,7 @@ parentPort.on('message', async (msg) => {
   // This is the only place the distinction exists. A timer out here spans the
   // await, so it is the execution time of that method alone.
   const startedAt = performance.now()
+  store.takeStatementTotals()
   const historyCounts = method === 'queryChatHistoryBlocks' ? {} : null
   try {
     const fn = store[method]
@@ -66,6 +77,7 @@ parentPort.on('message', async (msg) => {
       ? await fn.call(store, args[0], historyCounts)
       : await fn.apply(store, args)
     if (historyCounts) historyCounts.rowsReturned = result.length
+    logSlowCall(method, performance.now() - startedAt)
     parentPort.postMessage({ kind: 'result', id, result, runMs: performance.now() - startedAt,
       ...(historyCounts && { historyCounts, startedAt }) })
   } catch (e) {

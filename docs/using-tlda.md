@@ -179,15 +179,32 @@ tlda project link proof-notes README.md
 
 ### Adding a file to a project you already linked
 
-`tlda project add` puts another document into a project without relinking it:
+`tlda project add` makes a file a separate document of the project, built by
+itself with its own pages, such as a supplement beside a paper:
 
 ```sh
 cd /path/to/my-paper
 tlda project add supplement.tex
 ```
 
-It does three things, in this order. If the file is present but untracked it
-runs `git add` on it, which is what puts the file in the next submitted
+You do not need it for a file a document already includes. An `\input` or
+`\include` file, or a Markdown file a document links to, comes along with that
+document. The command says so when it is given one, or a `.tex` file with no
+`\documentclass`, which cannot be built by itself. It adds the file all the same.
+
+To undo it:
+
+```sh
+tlda project remove-document supplement.tex
+```
+
+That takes the file off the project's list of documents. The file stays on disk
+and in Git, and a document that includes it still does. The checkout's daemon
+takes the new list at once and the other documents are rebuilt. A project's only
+document cannot be taken off.
+
+`tlda project add` does three things, in this order. If the file is present but
+untracked it runs `git add` on it, which is what puts the file in the next submitted
 revision — the daemon submits tracked changes only. It then adds the file to
 the project's document roots on the server, which is what makes the server
 render it as a document of the project; the existing roots, their order and
@@ -196,7 +213,8 @@ documents from the server's record, so the two cannot disagree. Then it
 submits, so the document is in the project when the command returns.
 
 If you later delete a document's file, it stops being a document on the next
-save: the project's other documents keep syncing and building. If none of a
+save: the project's other documents keep syncing and building, and the build says
+that it is still on the list. If none of a
 project's documents is left on its branch, the save is refused, and the editor,
 the project's sync health and the build card all say why. Restoring a document
 file, or committing the project's document, ends it.

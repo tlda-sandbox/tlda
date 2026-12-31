@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { promisify } from 'node:util'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -79,14 +82,14 @@ function makeCourseRepo(root, { slug = 'course', chapter = 'chapter-one' } = {})
   return { course: realpathSync(course), chapterWt: realpathSync(chapterWt) }
 }
 
-function makeEnv(t, { bindings, boundIndexPath = null }) {
+function makeEnv(t, { bindings, boundIndexPath = null, store = 'http://127.0.0.1:1' }) {
   const scratch = mkdtempSync(join(tmpdir(), 'class-publish-fallback-'))
   t.after(() => rmSync(scratch, { recursive: true, force: true }))
   const configDir = join(scratch, 'config')
   const tools = join(scratch, 'tools')
   mkdirSync(configDir, { recursive: true })
   mkdirSync(tools, { recursive: true })
-  writeFileSync(join(configDir, 'daemon.yaml'), 'environments:\n  default: testenv\n  values:\n    testenv:\n      database: http://127.0.0.1:1\n      store: http://127.0.0.1:1\n')
+  writeFileSync(join(configDir, 'daemon.yaml'), `machineId: test\nenvironments:\n  default: testenv\n  values:\n    testenv:\n      database: http://127.0.0.1:1\n      store: ${store}\n      licenseKey: ""\n`)
   writeFileSync(join(configDir, 'source-bindings.testenv.json'), JSON.stringify(bindings, null, 2))
   const tldaStub = boundIndexPath
     ? `#!/bin/sh\n[ "$*" = "book path index" ] || exit 1\nprintf "%s\\n" ${JSON.stringify(boundIndexPath)}\n`
@@ -106,6 +109,33 @@ function makeEnv(t, { bindings, boundIndexPath = null }) {
     },
   }
 }
+
+test('class-publish warns on a failed preview before a dry run and still runs when status is unavailable', async t => {
+  const base = mkdtempSync(join(tmpdir(), 'cp-notice-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const { chapterWt } = makeCourseRepo(base)
+  const failure = { failedAt: '2026-01-02T05:00:00.000Z', deliveredAt: '2026-01-02T04:00:00.000Z', code: 'ENOSPC' }
+  let calls = 0
+  const server = createServer((req, res) => {
+    assert.equal(req.url, '/api/runtime-status/preview')
+    assert.equal(req.headers.authorization, 'Bearer test-reader')
+    calls++
+    res.writeHead(calls === 1 ? 200 : 404).end(JSON.stringify({ failure }))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const { env } = makeEnv(t, { store: 'http://127.0.0.1:' + server.address().port,
+    bindings: { 'chapter-one': { sourceDir: chapterWt, documentRoots: ['chapters/chapter-one.qmd'] } } })
+  env.TLDA_TOKEN_READ = 'test-reader'
+  const dry = () => promisify(execFile)('sh', [CLASS_PUBLISH, 'review', '--dry-run'], { env, cwd: base })
+  const first = await dry()
+  assert.match(first.stdout, /Class preview may be out of date.*05:00:00\.000Z \(ENOSPC\).*04:00:00\.000Z.*manual refresh\.[\s\S]*TEST_CLASS_PUBLISH/)
+  const second = await dry()
+  assert.doesNotMatch(second.stdout, /Class preview may be out of date/)
+  assert.match(second.stdout, /TEST_CLASS_PUBLISH/)
+  assert.equal(calls, 2)
+})
 
 test('a missing main points back to the primary course checkout from the index, refresh and preparation', t => {
   const base = mkdtempSync(join(tmpdir(), 'cp-primary-'))

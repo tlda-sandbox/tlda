@@ -17,6 +17,7 @@ import { log } from '../logger'
 import { callIdentity, callName } from './callIdentity'
 import { useFleetIdentity } from '../fleet-data-adapter'
 import { enterCall, exitCall } from './callConnection'
+import { setCallMics } from './callMics'
 import { captureForTranscript, stopTranscriptCapture } from './callCapture'
 import { getLiveVideoTiles, removeLiveVideoTile, setLiveVideoTile } from './liveVideoRegistry'
 import {
@@ -473,6 +474,7 @@ export function LiveRoomAudio() {
     localAppliedDeviceIdRef.current = ''
     clearMicAudioConsumer('livekit')
     setLiveCollaboratorRoom(false, null)
+    setCallMics(new Map())
     audioTracksRef.current.clear()
     for (const el of audioElsRef.current.values()) el.remove()
     audioElsRef.current.clear()
@@ -480,8 +482,8 @@ export function LiveRoomAudio() {
     localVideoKeyRef.current = null
     setMicOn(false)
     setCameraOn(false)
-    stopTranscriptCapture()
     if (!stayInCall) {
+      stopTranscriptCapture()
       exitCall()
       if (rejoinTimerRef.current) clearTimeout(rejoinTimerRef.current)
       rejoinTimerRef.current = null
@@ -532,7 +534,7 @@ export function LiveRoomAudio() {
         .on(RoomEvent.Connected, () => {
           setStatus('connected')
           rememberCall()
-          enterCall(callIdentity(), callName())
+          enterCall(callIdentity(), callName(), getLiveSession().muteIntent)
           setLiveCollaboratorRoom(true, info.room)
           syncCollaboratorTracksFromRoom(room)
           log.info('livekit', 'connected', { room: info.room })
@@ -628,6 +630,20 @@ export function LiveRoomAudio() {
             speakers.filter(speaker => speaker !== room.localParticipant).map(speaker => speaker.identity),
           )
         })
+
+      const showMics = () => {
+        if (roomRef.current !== room) return
+        setCallMics(new Map([room.localParticipant, ...room.remoteParticipants.values()].map(participant => {
+          const mic = participant.getTrackPublication(Track.Source.Microphone)
+          const muted = !mic || mic.isMuted
+          return [participant.identity, { muted, speaking: !muted && participant.isSpeaking }]
+        })))
+      }
+      for (const event of [
+        RoomEvent.Connected, RoomEvent.Reconnected, RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected,
+        RoomEvent.TrackPublished, RoomEvent.TrackUnpublished, RoomEvent.LocalTrackPublished, RoomEvent.LocalTrackUnpublished,
+        RoomEvent.TrackMuted, RoomEvent.TrackUnmuted, RoomEvent.ActiveSpeakersChanged,
+      ] as const) room.on(event, showMics)
 
       await room.connect(info.url, info.token, { autoSubscribe: true })
       try {

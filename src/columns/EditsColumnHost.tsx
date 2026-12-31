@@ -310,7 +310,7 @@ function UseButton({
   )
 }
 
-function OptionCard({ slot, option, live, state, left = false, onUse, onLeave, decided = false, onNext }: {
+function OptionCard({ slot, option, live, state, left = false, onUse, onLeave, decided = false }: {
   slot: PassageSlot
   option: PassageOption
   live: PassageOption | null
@@ -318,9 +318,8 @@ function OptionCard({ slot, option, live, state, left = false, onUse, onLeave, d
   left?: boolean
   onUse: (option: PassageOption) => void
   onLeave?: (option: PassageOption, left: boolean) => void
-  /** Just used or left, with nothing else to decide here: what comes next is where the button was. */
+  /** Just used or left, with nothing else to decide here. */
   decided?: boolean
-  onNext?: () => void
 }) {
   const ranked = rankedBy(option), notes = rankNotes(option)
   const whyHtml = useMemo(() => (option.why ? inline(option.why) : ''), [option.why])
@@ -328,9 +327,7 @@ function OptionCard({ slot, option, live, state, left = false, onUse, onLeave, d
     <div className={`edits-col__option${option.superseded_by ? ' edits-col__option--superseded' : ''}`} data-option-id={option.option_id}>
       <div className="edits-col__header">
         <span className="edits-col__label">{option.is_live ? 'In the paper now' : option.kind === 'previous' ? 'Before that edit' : option.label}</span>
-        {!option.is_live && (!decided || left) && <UseButton option={option} state={state} onUse={onUse} />}
-        {decided && (onNext ? <button type="button" className="edits-col__use" onClick={onNext}>Next edit</button> : <span className="edits-col__note">No more edits</span>)}
-        {decided && state?.building && <span className="edits-col__note" role="status" data-building="true">Saved, building…</span>}
+        {!option.is_live && (!decided || left || state?.building) && <UseButton option={option} state={state} onUse={onUse} />}
         {onLeave && !state?.busy && !state?.building && <button type="button" className="edits-col__use edits-col__use--revert" onClick={() => onLeave(option, !left)}>{left ? 'Bring back' : 'Leave it'}</button>}
         {option.superseded_by && <span className="edits-col__note">earlier draft</span>}
         {ranked && <span className="edits-col__ranked" title={notes || undefined}>{ranked}</span>}
@@ -412,13 +409,11 @@ interface SlotViewProps {
   onShowUpdates: () => void
   onApplied: () => void
   onFocus: (focused: boolean) => void
-  /** Goes to the next edit still to decide, if there is one. */
-  onNext?: () => void
 }
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
-function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, optionsRevision, open, navFocused, updates, onToggle, onShowUpdates, onApplied, onFocus, onNext }: SlotViewProps) {
+function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, optionsRevision, open, navFocused, updates, onToggle, onShowUpdates, onApplied, onFocus }: SlotViewProps) {
   const { live, edits, left, superseded } = editsAndOlder(slot)
   // The open place holds still, and its old versions are folded: they can join it.
   const older = [...editsAndOlder(slot).older.filter(option => option.kind !== 'version'), ...versions]
@@ -566,7 +561,7 @@ function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, 
   const state = decided ? states[decided.option_id] : undefined
   const done = !!decided && !state?.busy && !state?.error && !edits.some(option => option.option_id !== decided.option_id)
   const edit = (option: PassageOption) => <OptionCard key={option.option_id} slot={slot} option={option} live={live} state={states[option.option_id]} left={left.includes(option)} onUse={guardedApply} onLeave={slot.stale ? undefined : leave}
-    decided={done && option.option_id === decided.option_id} onNext={onNext} />
+    decided={done && option.option_id === decided.option_id} />
   // Used, it is the paper's own text now, still marked against what it replaced.
   const used = done && ![...edits, ...left].some(option => option.option_id === decided.option_id)
   // Alone in the place, what was left is what it was opened for.
@@ -589,7 +584,7 @@ function SlotView({ projectName, slot, versions, coversPaper, renderedRevision, 
       {leaveError && <div className="edits-col__error edits-col__action-error" role="alert">{leaveError}</div>}
       {coversPaper && live && card(live)}
       {(leftOnly && !used ? left : edits).map(edit)}
-      {used && <OptionCard key={decided.option_id} slot={slot} option={{ ...decided, is_live: false }} live={replacedBy(slot) ?? live} state={state} onUse={guardedApply} decided onNext={onNext} />}
+      {used && <OptionCard key={decided.option_id} slot={slot} option={{ ...decided, is_live: false }} live={replacedBy(slot) ?? live} state={state} onUse={guardedApply} decided />}
       {showOlder && !leftOnly && left.map(edit)}
       {showOlder && [...older, ...superseded].map(card)}
       {edits.length > 0 && !done && <Critique projectName={projectName} slot={slot} several={edits.length > 1} />}
@@ -1093,14 +1088,11 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
   const slotView = (slot: PassageSlot) => {
     const open = openId === slot.slot_id
     const shown = open && held ? held : slot
-    const at = ordered.findIndex(row => row.slot.slot_id === slot.slot_id)
-    const next = [...ordered.slice(at + 1), ...ordered.slice(0, Math.max(at, 0))].find(row => isPendingSlot(row.slot))
     return (
         <SlotView
           projectName={projectName} slot={shown} versions={slot.options.filter(option => option.kind === 'version')} coversPaper={coversPaper} renderedRevision={renderedRevision} optionsRevision={optionsRevision}
           open={open} navFocused={navFocusId === slot.slot_id} updates={open ? updates : 0}
           onToggle={() => toggle(slot)} onShowUpdates={showUpdates} onApplied={() => applied(slot.slot_id)}
-          onNext={open && next ? () => goToRow(next) : undefined}
           onFocus={focused => setHoverId(now => focused ? slot.slot_id : now === slot.slot_id ? null : now)}
         />
     )

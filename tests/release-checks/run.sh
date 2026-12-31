@@ -12,6 +12,9 @@ exec 9> "$ROOT/building.lock"
 flock 9
 bash "$HERE/setup.sh" "$ROOT"
 
+# A cloud box signs web traffic with its own certificate. Chromium trusts it
+# through this store in the home folder, so the checks' own home needs it too.
+if [ -d "$HOME/.pki/nssdb" ] && [ ! -e "$ROOT/home/.pki" ]; then ln -s "$HOME/.pki" "$ROOT/home/.pki"; fi
 export HOME="$ROOT/home" TMPDIR="$ROOT/tmp" PATH="$ROOT/tools/node/bin:$ROOT/tools/bin:$PATH"
 export TEXMFHOME="$ROOT/tools/paper/usr/share/texmf"
 export PLAYWRIGHT_BROWSERS_PATH="$ROOT/tools/browsers" PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1
@@ -45,6 +48,9 @@ exec 9>&-
 cd "$HERE"
 rm -rf "$HERE/results"
 export LD_LIBRARY_PATH="$ROOT/tools/libs/usr/lib/x86_64-linux-gnu"
+# WebKit's sound, without which its audio clock never starts, and its https.
+if [ -d "$LD_LIBRARY_PATH/gstreamer-1.0" ]; then export GST_PLUGIN_PATH="$LD_LIBRARY_PATH/gstreamer-1.0"; fi
+if [ -d "$ROOT/tools/libs/https" ]; then export GIO_EXTRA_MODULES="$ROOT/tools/libs/https"; fi
 tool=check.mjs
 if [ "${1:-}" = "--script" ]; then tool=try.mjs; fi
 exec node "$tool" --app "$APP" --playwright "$ROOT/tools/playwright" --work "$ROOT/tmp/run-$$" --out "$HERE/results" "$@"

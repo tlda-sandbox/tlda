@@ -6,6 +6,12 @@ export function namesOf(names: readonly string[]) {
   return all.length < 2 ? all[0] ?? '' : `${all.slice(0, -1).join(', ')} and ${all.at(-1)}`
 }
 
+/** Who in the call hears you. Past two, names don't fit where this is shown. */
+export function whoHears(others: readonly string[]) {
+  const count = new Set(others).size
+  return `${count > 2 ? 'Everyone in the call' : namesOf(others)} can hear this`
+}
+
 export function transcriptLabel({ transcript, pausedBy, people }: Pick<CallState, 'transcript' | 'pausedBy' | 'people'>) {
   if (transcript === 'off') return 'No transcript'
   if (transcript === 'paused') return pausedBy ? `Transcript paused by ${pausedBy}` : 'Transcript paused'
