@@ -71,7 +71,7 @@ import { log } from './logger'
 import { fetchBookCollections, type BookCollection } from './pageSource'
 import { noteSnapshot, forgetSnapshot } from './fleet/chat-freeze-probe.mjs'
 import { getLastEventId } from './fleet/fleet-data.mjs'
-import { subscribeHistoryClock, throughHistoryClock } from './historyClock'
+import { hasHistoryClock, subscribeHistoryClock, throughHistoryClock } from './historyClock'
 import { loadPrefs } from './preferences'
 import { createChatAgentsSnapshotStore } from './fleet/chat-agent-signature'
 import { fleetIdentityStateFromEvent } from './fleet/identity-event'
@@ -615,7 +615,9 @@ export function useFleetStatusTargets(dnfFilter?: [string, string][][] | null, f
       : getResolvedFleetAgentIds(filter)
     const hibernatingIds: readonly string[] = playbackAgents
       ? targetIds.filter((id) => playbackAgents.some((agent: any) => agent.id === id && agent.runtime_status?.status === 'hibernating'))
-      : getResolvedFleetAgentIds(filter, { status: 'hibernating' })
+      // Agent status is this moment's. A history copy has no record of it at the
+      // clock's time, so it says nothing rather than something untrue.
+      : hasHistoryClock ? [] : getResolvedFleetAgentIds(filter, { status: 'hibernating' })
     const key = `${filterKey}\n${statusTargetKey(targetIds, hibernatingIds)}`
     const cached = snapshotRef.current
     if (cached?.key === key) return cached.value
