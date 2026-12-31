@@ -15,7 +15,8 @@
  *     "43": { ..., "borrowed": true },  // only the paragraph before it is printed there
  *     "appendix.tex:10": { "page": 24, "x": 99.0, "y": 367.8, "content": "..." },
  *     ...
- *   }
+ *   },
+ *   "references": { "smith2020": { "page": 36, "yTop": 120.4, "yBottom": 148.2 }, ... }
  * }
  */
 
@@ -25,6 +26,7 @@ import { createGunzip } from 'zlib'
 import { createInterface } from 'readline'
 import { dirname, basename, join, resolve } from 'path'
 import { pageText } from './synctex-page.mjs'
+import { bibliographyPlaces } from '../shared/bibliography-places.mjs'
 
 /** Resolve path and follow symlinks (e.g. /tmp → /private/tmp on macOS) */
 function realResolve(...args) {
@@ -101,6 +103,8 @@ if (inputFiles.length > 0) {
 const inputMap = new Map()  // synctex input ID → resolved file path
 let currentPage = 0
 let pageLines = []
+let bibliography = null     // the .bbl's { input, path }
+const bibliographyPoints = []   // { line, page, y }
 const lineData = new Map()  // "key" → { page, x, y, borrowed? }
 
 // Synctex units: coordinates are in sp (scaled points). 1 sp = 1/65536 pt, 1 pt = 1/72.27 in
@@ -125,6 +129,7 @@ for await (const line of rl) {
       }
       const resolved = realResolve(match[2])
       inputMap.set(parseInt(match[1]), resolved)
+      if (basename(resolved) === base + '.bbl' && existsSync(resolved)) bibliography = { input: parseInt(match[1]), path: resolved }
       // Auto-discover source files the regex missed (e.g. paths relative to project root)
       if (!sourceLines.has(resolved) && resolved.endsWith('.tex') && existsSync(resolved)) {
         const resolvedDir = realResolve(dir)
@@ -172,6 +177,8 @@ function recordPosition({ type, input: inputId, line: lineNum, x: rawX, y: rawY,
 
   const filePath = inputMap.get(inputId)
   if (!filePath) return
+
+  if (inputId === bibliography?.input) bibliographyPoints.push({ line: lineNum, page: currentPage, y: rawY * unit * magnification / 1000 / 65536 })
 
   // Only process our source files (skip system .sty/.cls files)
   const wantedLine = readingInputs.get(inputId)?.get(lineNum)
@@ -238,6 +245,7 @@ const lookup = {
     ...(appendixLine && { appendixLine }),
   },
   lines: {},
+  references: bibliography ? bibliographyPlaces(readFileSync(bibliography.path, 'utf8'), bibliographyPoints) : {},
 }
 
 let mainCount = 0, inputCount = 0
