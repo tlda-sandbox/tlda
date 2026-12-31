@@ -73,6 +73,25 @@ for file in line_key dns_token; do sudo cp "$T/$file" $R/etc/; done
 sudo mkdir -p $R/certificates/certificates $R/certificates/accounts; echo account | sudo tee $R/certificates/accounts/key >/dev/null; sudo cp "$T/$NAME.crt" "$T/$NAME.key" $R/certificates/certificates/
 sudo chown -R _claudecert:_claudedoor $R/certificates; sudo chmod 750 $R/certificates/certificates; sudo chmod 640 $R/certificates/certificates/$NAME.crt $R/certificates/certificates/$NAME.key; sudo chmod 700 $R/certificates/accounts
 check 'Installed.*' 'installing with the prepared folder' sudo claude-door/office/install.sh "$T/prepared"
+
+# The owner may do this from a laptop: the token is asked for over ssh, is not
+# shown, and arrives whole.
+token=cfut_Ab-9_$(openssl rand -hex 18)
+sed -e "s|^HostKey.*|HostKey $T/box_host_key|" -e "s|^AuthorizedKeysFile.*|AuthorizedKeysFile $T/laptop.pub|" <<< "$(printf 'Port 2223\nListenAddress 127.0.0.1\nHostKey x\nAuthorizedKeysFile x\nStrictModes no\nUsePAM no\nPasswordAuthentication no\n')" > "$T/laptop_sshd"
+ssh-keygen -q -t ed25519 -N '' -C '' -f "$T/laptop"
+sudo /usr/sbin/sshd -D -E "$T/laptop.log" -f "$T/laptop_sshd" & sleep 1
+sudo rm "$R/etc/dns_token"
+over_ssh=$(TOKEN=$token /usr/bin/expect -c "
+  set timeout 150
+  spawn ssh -tt -F none -i $T/laptop -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p 2223 $USER@127.0.0.1 {cd $PWD && sudo claude-door/office/install.sh $T/prepared}
+  expect {Paste the Cloudflare token} { send -- \"\$env(TOKEN)\r\" }
+  expect eof" 2>&1)
+check '*Paste the Cloudflare token*Installed.*ssh-ed25519*' 'installing over ssh asks for the token' echo "$over_ssh"
+if [[ "$over_ssh" == *"$token"* ]]; then echo 'not ok - the token was shown'; fails=$((fails + 1)); else echo 'ok - without showing it'; fi
+check "$token" 'and it arrived whole' sudo cat $R/etc/dns_token
+check '*ermission denied*' 'where the everyday user cannot read it' cat $R/etc/dns_token
+echo unused | sudo tee $R/etc/dns_token >/dev/null
+sudo cp "$T/line_key" $R/etc/line_key
 check 'Installed.*' 'installing again keeps the settings' sudo claude-door/office/install.sh
 check "DOOR_NAME=$NAME*" 'they are still there' cat $R/etc/door.env
 sudo sed -i '' "s|line@|$USER@|" $O/line.sh # the box here logs in as this user
@@ -153,7 +172,27 @@ sudo $R/door start >/dev/null
 echo '# the commands'
 sudo mkdir -p $R/certificates/accounts/acme.invalid/a@example.org
 echo '{"email":"a@example.org","registration":{"body":{},"uri": "https://acme.invalid/acct/42"}}' | sudo tee $R/certificates/accounts/acme.invalid/a@example.org/account.json >/dev/null
-check '*accounturi=https://acme.invalid/acct/42*address: NOT THERE YET*lock: NOT IN PLACE*' 'address says what is missing' sudo $R/door address
+# A stand-in for Cloudflare that remembers what it is asked to add.
+cat > "$T/cloudflare.mjs" <<'JS'
+import http from 'node:http'
+const records = []
+http.createServer((req, res) => {
+  let body = ''; req.on('data', c => { body += c }).on('end', () => {
+    const url = new URL(req.url, 'http://x'), send = result => res.end(JSON.stringify({ success: true, errors: [], result }))
+    if (req.headers.authorization !== 'Bearer unused') return res.end(JSON.stringify({ success: false, errors: [{ message: 'Invalid access token' }] }))
+    if (url.pathname === '/zones') return send(url.searchParams.get('name') === 'example.org' ? [{ id: 'z1' }] : [])
+    if (req.method === 'POST') { records.push(JSON.parse(body)); return send({ id: 'new' }) }
+    if (url.pathname === '/records') return res.end(JSON.stringify(records))
+    send(records.filter(r => r.type === url.searchParams.get('type') && r.name === url.searchParams.get('name')).map((r, i) => ({ id: `r${i}` })))
+  })
+}).listen(5198, '127.0.0.1')
+JS
+$N "$T/cloudflare.mjs" & sleep 1
+printf 'CLOUDFLARE_API=http://127.0.0.1:5198\nONCE=1\n' | sudo tee -a $R/etc/door.env >/dev/null
+check '*lock: NOT IN PLACE*Universal SSL*' 'address does not take its own word for it' sudo $R/door address
+sudo $R/door address >/dev/null 2>&1 # a second time adds nothing
+records() { curl -s -H 'Authorization: Bearer unused' http://127.0.0.1:5198/records | $N -e "let t='';process.stdin.on('data',c=>t+=c).on('end',()=>console.log(JSON.parse(t).map(r=>r.type+' '+(r.data?r.data.tag+' '+r.data.value:r.content+' '+r.proxied)).join('|')))"; }
+check "A $HOSTIP false|CAA issue letsencrypt.org; validationmethods=dns-01; accounturi=https://acme.invalid/acct/42|CAA issuewild ;" 'and has added exactly the three records' records
 check '*Code: ?????-?????*' 'add-passkey prints a code' sudo $R/door add-passkey
 check 'Press Connect*' 'connect' sudo $R/door connect
 check '*Closed.*Ended 0 sign-in*' 'cut' sudo $R/door cut
