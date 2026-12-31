@@ -1,0 +1,22 @@
+name: Claude door tunnel probe
+on: { push: { branches: ['claude/admiring-planck-c8ekfg'], paths: ['.github/workflows/claude-door-probe.yml'] } }
+permissions: { contents: read }
+jobs:
+  probe:
+    runs-on: macos-26-intel
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, sparse-checkout: "claude-door\nserver/lib\ntests" }
+      - run: |
+          set +e; T=$(mktemp -d); R=/Library/tlda-claude-door; SRC=$(sudo mktemp -d /private/var/root/s.XXXX)
+          git archive HEAD claude-door server/lib/classroom-webauthn.mjs | sudo tar x -C $SRC
+          eval "$(sed -n '/sudo sed -i .. -e .s.= arm64/,/install.sh$/p' tests/claude-door-mac.sh | sed 's/^\[.*|| //')"
+          mkdir $T/p; openssl rand -hex 32 | tr -d '\n' > $T/p/upstream_token
+          printf 'DOOR_NAME=door.example.org\nPRIVATE_URL=https://s.example.ts.net\nPRIVATE_PORT=8452\nOWNER_LOGIN=o@example.org\nFRONT_DOOR_ADDRESS=100.100.0.2\nFRONT_DOOR_PORT=5199\n' > $T/p/door.env
+          sudo $SRC/claude-door/office/install.sh $T/p
+          sudo python3 tests/claude-door-tailnet.py $T/net > $T/tun & sleep 4
+          echo '{"AccountTag":"ffffffffffffffffffffffffffffffff","TunnelID":"11111111-2222-4333-8444-555555555555","TunnelName":"x","TunnelSecret":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="}' | sudo tee $R/etc/tunnel.json >/dev/null; sudo chown root:_claudetunnel $R/etc/tunnel.json; sudo chmod 640 $R/etc/tunnel.json
+          cd /; date; sudo $R/app/claude-door/office/part.sh tunnel > $T/log 2>&1 & sleep 40; sudo pkill -f part.sh; sudo pkill cloudflared; cat $T/log
+          log show --last 2m --predicate 'sender == "Sandbox"' --style compact 2>/dev/null | grep cloudflared | grep deny | awk '{$1=$2=$3=$4="";print}' | sort | uniq -c | sort -rn | head -30
+          echo '--- without walls'; sudo $R/app/bin/cloudflared tunnel --config $R/etc/tunnel.yml --no-autoupdate --no-prechecks --metrics 127.0.0.1:0 --protocol http2 --edge-ip-version 4 run > $T/log2 2>&1 & sleep 20; sudo pkill cloudflared; cat $T/log2 | head -40
