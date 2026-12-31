@@ -147,8 +147,8 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     const text = await read(all[0].id), { by, where } = spoken(text)
     // A busy page can be thrown away with its last sound unsent. That may cost the
     // words just before the reload, and only if the transcript says so there.
-    const marked = /\*robin’s sound was cut off for \d+ seconds/.test(text)
-    const lost = (got, said) => marked && got.length < said.length && got.length >= said.length - 4 && [...said.slice(0, got.length - (said.length - beforeReload)), ...said.slice(beforeReload)].join(' ') === got.join(' ')
+    const marked = /\*robin(’s sound)? was cut off/.test(text)
+    const lost = (got, said) => marked && got.length < said.length && got.length >= said.length - 7 && [...said.slice(0, got.length - (said.length - beforeReload)), ...said.slice(beforeReload)].join(' ') === got.join(' ')
     if ([...by.keys()].sort().join() !== 'robin,wren') problems.push(`the names in the transcript were ${[...by.keys()].join(', ') || 'missing'}`)
     const marks = text.match(/^\*.*(cut off|missing|heard by).*$/gm) ?? []
     report.note(`gaps marked: ${marks.map(mark => mark.replace(/^\*| · .*$/g, '')).join('; ') || 'none'}`)

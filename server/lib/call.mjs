@@ -33,7 +33,7 @@ const TIMES = {
 
 const minute = at => new Date(at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
 const plain = text => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
-const forHowLong = ms => ms < 90_000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60_000)} minutes`
+const forHowLong = ms => ms < 1_500 ? 'a second' : ms < 90_000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60_000)} minutes`
 const isText = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max
 
 export function createCall({ dir, bridgeUrl, titleOf = async name => name, log = console, times: given = {} }) {

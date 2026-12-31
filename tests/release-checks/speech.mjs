@@ -147,10 +147,13 @@ export async function addSpeechService(page, { delayMs = 120 } = {}) {
 
 /**
  * Hears sound as words: `onWord(index, ms)` as each ends, with how long before
- * the end of this sound it began, and `onQuiet()` after a pause.
+ * the end of this sound it began, and `onQuiet()` after a pause. A busy test
+ * WebKit drops a moment of sound now and then, and a person would still hear one
+ * word: a break shorter than any between words doesn't end it.
  */
 export function listener({ onWord, onQuiet }) {
-  let left = new Int16Array(0), word = -1, frames = 0, odd, quiet = 0, before = 0
+  const breakFrames = 3
+  let left = new Int16Array(0), word = -1, frames = 0, odd, quiet = 0, before = 0, broken = 0
   const end = () => { if (word >= 0 && frames >= 4) onWord(word, before); word = -1; frames = 0 }
   return {
     end,
@@ -159,10 +162,11 @@ export function listener({ onWord, onQuiet }) {
       let at = 0
       for (; at + FRAME <= all.length; at += FRAME) {
         const now = wordIn(all.subarray(at, at + FRAME))
-        if (now === word) { frames++; odd = undefined }
+        if (now === word) { frames += 1 + broken; broken = 0; odd = undefined }
+        else if (now < 0 && word >= 0 && broken < breakFrames) broken++
         // One slice that passes for another word doesn't end this one: see above.
         else if (now >= 0 && word >= 0 && odd === undefined) odd = now
-        else { before = (all.length - at) / RATE * 1000 + frames * 20; end(); word = now; frames = now === odd ? 2 : 1; odd = undefined }
+        else { before = (all.length - at) / RATE * 1000 + (frames + broken) * 20; broken = 0; end(); word = now; frames = now === odd ? 2 : 1; odd = undefined }
         quiet = now < 0 ? quiet + 20 : 0
         if (quiet === 400) onQuiet()
       }
