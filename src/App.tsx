@@ -84,6 +84,7 @@ import {
 import { getReadabilityProfile } from './readabilityProfile'
 import { fleetChatTargetForMode, type FleetChatDefaultMode } from './shapes/fleet-agent-filter-choices'
 import { resolveInitialChatAgent } from './initialChatAgent'
+import { chatDraftTargets } from './stores/composerDraftStore'
 // @ts-ignore — vanilla JS module
 // @ts-ignore — vanilla JS module
 // @ts-ignore — vanilla JS module
@@ -1740,9 +1741,13 @@ function DocumentPicker({
     },
     [initialChatAgentId, agentRows],
   )
+  // A message left half-written here in the last hour comes first: a phone
+  // reloads the page by itself, and somebody else may have written since.
+  const [draftTargets] = useState(() => chatDraftTargets('shape:standalone-chat:index', Date.now() - 60 * 60 * 1000))
   const initialChatFilter = useMemo(
-    () => (initialChatAgentName ? fleetChatTargetForMode(humanChatLabel, initialChatAgentName, chatDefaultMode).filter : [] as FleetChatFilter),
-    [initialChatAgentName, humanChatLabel, chatDefaultMode],
+    () => (draftTargets.length ? draftTargets : initialChatAgentName ? [initialChatAgentName] : [])
+      .flatMap(name => fleetChatTargetForMode(humanChatLabel, name, chatDefaultMode).filter) as FleetChatFilter,
+    [draftTargets, initialChatAgentName, humanChatLabel, chatDefaultMode],
   )
   const defaultIndexTrafficMode = useMemo(
     () => fleetChatTargetForMode(humanChatLabel, 'probe', chatDefaultMode).trafficMode,

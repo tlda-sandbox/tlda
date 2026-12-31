@@ -68,9 +68,36 @@ function persist() {
   }
 }
 
+/**
+ * A chat panel's draft belongs to whom it was written to. A panel can come back
+ * pointed at somebody else: the front page opens on whoever wrote last, and the
+ * same place in another project's layout can hold another agent. Words written
+ * to one agent must not turn up in a box that sends to another.
+ */
+export function chatDraftKey(shapeId: string, targets: readonly string[]): string {
+  return `chat:${shapeId}>${JSON.stringify([...targets].sort())}`
+}
+
+/** Whom the newest draft in this panel was written to, if it was written after `since`. */
+export function chatDraftTargets(shapeId: string, since: number): string[] {
+  hydrate()
+  const prefix = `chat:${shapeId}>`
+  const [newest] = [...drafts]
+    .filter(([key, entry]) => key.startsWith(prefix) && entry.ts > since && entry.text.trim())
+    .sort((a, b) => b[1].ts - a[1].ts)
+  return newest ? JSON.parse(newest[0].slice(prefix.length)) : []
+}
+
 /** Text he had typed and not sent, or '' if none. */
 export function getComposerDraft(key: string): string {
   hydrate()
+  // Saved before drafts were kept by agent: it goes to whom this panel sends now.
+  const panel = key.slice(0, Math.max(0, key.indexOf('>')))
+  const unaddressed = panel && !key.endsWith('>[]') ? drafts.get(panel) : undefined
+  if (unaddressed) {
+    if (!drafts.has(key)) saveComposerDraft(key, unaddressed.text)
+    saveComposerDraft(panel, '')
+  }
   return drafts.get(key)?.text ?? ''
 }
 
