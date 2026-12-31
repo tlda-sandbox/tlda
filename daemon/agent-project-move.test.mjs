@@ -55,6 +55,7 @@ function setup(t, { wake = null, kind = 'claude' } = {}) {
     sessionHome: (facts, folder) => (kind === 'claude' ? path.join(projects, claudeProjectFolder(folder), `${facts.sessionId}.jsonl`) : null),
     moveSession: relocateClaudeSession,
     runningIn: async () => world.running,
+    follow: facts => world.events.push(`follow ${path.basename(path.dirname(facts.sessionPath)).split('-').at(-1)}`),
     log: { info() {}, warn() {}, error() {} },
   })
   const records = () => {
@@ -72,7 +73,7 @@ function setup(t, { wake = null, kind = 'claude' } = {}) {
 test('an idle agent is stopped, moved with its conversation, woken there, and gets the project’s permission', async t => {
   const s = setup(t)
   assert.deepEqual(await s.go(), { ok: true, from: s.from, to: s.to })
-  assert.deepEqual(s.world.events, ['stop', 'wake paper'])
+  assert.deepEqual(s.world.events, ['stop', 'wake paper', 'follow paper'])
   const moved = path.join(s.projects, claudeProjectFolder(s.to), `${SID}.jsonl`)
   assert.deepEqual(s.records(), {
     recipe: { cwd: s.to, kind: 'claude', permissionGrant: 'writer' }, process: s.to, session: [SID, moved],
@@ -91,7 +92,7 @@ test('a wake that comes while the agent is stopped waits, and finds it moved', a
   }
   assert.equal((await s.go()).ok, true)
   await message
-  assert.deepEqual(s.world.events, ['stop', 'wake paper', 'wake paper'])
+  assert.deepEqual(s.world.events, ['stop', 'wake paper', 'follow paper', 'wake paper'])
 })
 
 test('a busy agent is left alone, and the reason is passed on', async t => {
@@ -124,6 +125,7 @@ for (const [name, wake, error] of [
     assert.deepEqual([result.ok, result.step, result.back, result.awake], [false, 'wake', true, true])
     assert.equal(s.world.running, s.from)
     assert.deepEqual(s.records(), before)
+    assert.equal(s.world.events.at(-1), 'follow upstairs')
   })
 }
 

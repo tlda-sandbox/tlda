@@ -2470,12 +2470,14 @@ const agentMoves = createAgentProjectMove({
   // started is still running, and nobody has typed into it.
   stopWhenIdle: facts => terminalRpc.handlers['kill-session']({
     agent_id: facts.fleetId, mint_id: facts.mintId,
-    automatic_hibernation: { idle_seconds: 1, requested_at_ms: Date.now() },
+    automatic_hibernation: { idle_seconds: 5, requested_at_ms: Date.now() },
   }),
   stop: facts => terminateTmuxSession(facts.processState?.tmux_session, { tmuxSocket: TMUX_SOCKET }),
   sessionHome: claudeSessionHome,
   moveSession: relocateClaudeSession,
   runningIn: async facts => processWorkingDirectory((await sessionRuntimeState(facts.processState?.tmux_session, { tmuxSocket: TMUX_SOCKET })).runtimePid),
+  follow: facts => void jsonlIngestor.sync({ agentList: currentJsonlBindingAgents(), paths: [facts.sessionPath] })
+    .catch(error => log.error(`following ${facts.friendlyName} after a move failed: ${error.message}`)),
   log,
 })
 // Every wake of an agent on this daemon.

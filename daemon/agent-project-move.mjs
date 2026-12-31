@@ -18,9 +18,10 @@ const real = path => { try { return realpathSync(path) } catch { return path } }
  *
  * `sessionHome(facts, to)` says where the conversation has to be for the agent
  * to resume in `to`, or null when its harness finds it from anywhere.
- * `runningIn(facts)` is the folder its live process is in.
+ * `runningIn(facts)` is the folder its live process is in. `follow(facts)` reads
+ * its conversation from where it is now, for what it does to show in chat.
  */
-export function createAgentProjectMove({ store, ledger, wake, alive, stopWhenIdle, stop, sessionHome, moveSession, runningIn, log = console }) {
+export function createAgentProjectMove({ store, ledger, wake, alive, stopWhenIdle, stop, sessionHome, moveSession, runningIn, follow = () => {}, log = console }) {
   const moving = new Map()
   const waking = new Map()
 
@@ -125,6 +126,7 @@ export function createAgentProjectMove({ store, ledger, wake, alive, stopWhenIdl
         step = 'wake'
         await arrived(before, await wake({ mint_id: mintId }))
         finish(mintId)
+        follow(store.get(mintId))
         log.info?.(`agent moved: ${before.friendlyName} ${before.launchRecipe.cwd} -> ${to}`)
         return { ok: true, from: before.launchRecipe.cwd, to }
       } catch (error) {
@@ -138,6 +140,7 @@ export function createAgentProjectMove({ store, ledger, wake, alive, stopWhenIdl
           if (wasAwake) {
             const woke = await wake({ mint_id: mintId })
             if (woke?.ok === false || !await alive(store.get(mintId))) throw new Error(woke?.error || 'it did not start again')
+            follow(store.get(mintId))
           }
           return { ok: false, step, error: error.message, back: true, awake: wasAwake }
         } catch (undo) {
