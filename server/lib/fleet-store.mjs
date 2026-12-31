@@ -1778,7 +1778,7 @@ export class FleetStore {
   }
 
   // Match-list length at or below which a windowed text search skips its
-  // rowid bounds; see matchListIsShort in _searchAllOnce. Negative: never.
+  // rowid bounds; see skipCandidateBounds in _searchAllOnce. Negative: never.
   static SEARCH_SHORT_MATCH_LIST = 5000;
 
   // Standard SELECT for events — aliases from_id so consumers always see `from`,
@@ -9379,7 +9379,7 @@ export class FleetStore {
     // and timestamps disagree a little, which only moves this choice, never
     // the bounds or the rows.
     const shortMatchList = FleetStore.SEARCH_SHORT_MATCH_LIST;
-    const matchListIsShort = (table, rowTable, tsIndex) => {
+    const skipCandidateBounds = (table, rowTable, tsIndex) => {
       if (shortMatchList < 0) return false;
       try {
         const firstIdFrom = ts => this.db.prepare(
@@ -9393,8 +9393,15 @@ export class FleetStore {
         ).get();
         const lo = since ? firstIdFrom(since) : ends.lo;
         const hi = before ? (firstIdFrom(before) ?? ends.hi) : ends.hi;
-        const cap = Math.min(shortMatchList, Math.floor(((hi ?? 0) - (lo ?? 0)) / 300));
+        const width = (hi ?? 0) - (lo ?? 0);
+        const cap = Math.min(shortMatchList, Math.floor(width / 300));
         if (!(cap > 0)) return false;
+        // Once the probe is at its cap and the window spans most of the
+        // event log, computing exact min/max ids walks millions of timestamp
+        // entries to exclude few matches. Only omit the candidate bounds.
+        // The date predicates still precede ranking and LIMIT, and phrase
+        // top-ups and required senders keep their exact bounds.
+        if (rowTable === 'events' && cap === shortMatchList && width > (ends.hi - ends.lo) / 2) return true;
         return this.db.prepare(
           `SELECT count(*) AS n FROM (SELECT 1 FROM ${table} WHERE ${table} MATCH ? LIMIT ?)`
         ).get(ftsQuery, cap + 1).n <= cap;
@@ -9698,7 +9705,7 @@ export class FleetStore {
         // The phrase top-up keeps the bounds: its LIMIT applies before the
         // window filter, so there they decide which rows come back.
         const eCandidateBounded = !!eRowidClauses.length && hasEventPreFilter && !perTypeHistory
-          && (boundsBySender || !matchListIsShort(searchTable, 'events', 'idx_events_ts'));
+          && (boundsBySender || !skipCandidateBounds(searchTable, 'events', 'idx_events_ts'));
         // The pool cut keeps the ORDER BY's head, so the head must look like
         // the JS ranking's verdict, not FTS rank alone: the ranker's type
         // bonuses (chat +90 over task_done +55) dwarf bm25 differences, and a
@@ -9873,7 +9880,7 @@ export class FleetStore {
       }
       const hasSessionPreFilter = !effectiveHistoryMode && sClauses.length > 0;
       const sCandidateBounded = !!sRowidClauses.length && hasSessionPreFilter
-        && !matchListIsShort('session_entries_fts', 'session_entries', 'idx_session_entries_ts');
+        && !skipCandidateBounds('session_entries_fts', 'session_entries', 'idx_session_entries_ts');
       const sessionPreWhere = [...sClauses, ...(sCandidateBounded ? sRowidClauses : [])].join(' AND ');
       const sessionSql = effectiveHistoryMode ? `
         SELECT s.id, s.agent_id, s.session_id, s.role, s.timestamp, s.text,
