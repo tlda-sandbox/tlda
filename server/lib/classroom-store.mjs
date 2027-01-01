@@ -223,6 +223,15 @@ export class ClassroomStore {
     const studentColumns = new Set(this.db.pragma('table_info(students)').map(column => column.name))
     if (!studentColumns.has('preferred_name')) this.db.exec('ALTER TABLE students ADD COLUMN preferred_name TEXT')
     if (!studentColumns.has('pronouns')) this.db.exec('ALTER TABLE students ADD COLUMN pronouns TEXT')
+    // Student IDs include the university login. Give shared names a separate
+    // address which can safely be passed to another member of the class.
+    if (!studentColumns.has('profile_id')) this.db.exec('ALTER TABLE students ADD COLUMN profile_id TEXT')
+    if (!studentColumns.has('picture')) this.db.exec('ALTER TABLE students ADD COLUMN picture TEXT')
+    if (!studentColumns.has('share_profile')) this.db.exec('ALTER TABLE students ADD COLUMN share_profile INTEGER NOT NULL DEFAULT 0')
+    this.db.exec(`
+      UPDATE students SET profile_id=lower(hex(randomblob(16))) WHERE profile_id IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_students_profile ON students(profile_id);
+    `)
     if (!studentColumns.has('university_login')) this.db.exec('ALTER TABLE students ADD COLUMN university_login TEXT')
     if (!studentColumns.has('layer_scope')) this.db.exec("ALTER TABLE students ADD COLUMN layer_scope TEXT NOT NULL DEFAULT 'student' CHECK (layer_scope IN ('student','common'))")
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_students_course_login ON students(course_id, university_login) WHERE university_login IS NOT NULL')
@@ -367,7 +376,7 @@ export class ClassroomStore {
     if (!nextPreferredName) throw new Error('preferred name is required')
     const nextPronouns = pronouns === undefined ? (existing?.pronouns || null) : (String(pronouns ?? '').trim() || null)
     const tokenHash = hashEnrollmentToken(enrollmentToken)
-    this.db.prepare(`INSERT INTO students(id,course_id,display_name,preferred_name,pronouns,enrollment_token_hash,active,layer_scope) VALUES (?,?,?,?,?,?,?,?)
+    this.db.prepare(`INSERT INTO students(id,course_id,display_name,preferred_name,pronouns,enrollment_token_hash,active,layer_scope,profile_id) VALUES (?,?,?,?,?,?,?,?,lower(hex(randomblob(16))))
       ON CONFLICT(id) DO UPDATE SET course_id=excluded.course_id, display_name=excluded.display_name,
       preferred_name=excluded.preferred_name, pronouns=excluded.pronouns,
       enrollment_token_hash=excluded.enrollment_token_hash, active=excluded.active, layer_scope=excluded.layer_scope`)
@@ -378,8 +387,8 @@ export class ClassroomStore {
   registerStudent({ courseId, preferredName, pronouns = null, universityLogin, enrollmentToken }) {
     const id = `${courseId}:${universityLogin}`
     const tokenHash = hashEnrollmentToken(enrollmentToken)
-    this.db.prepare(`INSERT INTO students(id,course_id,display_name,preferred_name,pronouns,enrollment_token_hash,active,university_login)
-      VALUES (?,?,?,?,?,?,1,?)`).run(id, courseId, preferredName, preferredName, pronouns || null, tokenHash, universityLogin)
+    this.db.prepare(`INSERT INTO students(id,course_id,display_name,preferred_name,pronouns,enrollment_token_hash,active,university_login,profile_id)
+      VALUES (?,?,?,?,?,?,1,?,lower(hex(randomblob(16))))`).run(id, courseId, preferredName, preferredName, pronouns || null, tokenHash, universityLogin)
     return this.getStudent(id)
   }
 
