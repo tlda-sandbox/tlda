@@ -72,6 +72,11 @@ test('accepted Git source, history, rankings, critique, selection and undo', asy
     before: 'We water the beans.', after: 'We mist the beans.' }
   await call(root, { ...body, base_revision: old }, 409)
   const { slot_id, option_id } = await call(root, { ...body, base_revision: head })
+  const section = await call('/passage-section', { slot_id, option_id, file, shown: [body.before] })
+  assert.equal(section.before.trim(), 'See (Fern, 2010).')
+  assert.equal(section.after.trim(), 'See (3).')
+  assert.deepEqual(section.macros, { '\\rain': 'R' })
+  assert.equal(section.revision, head)
   assert.equal(events.length, 1)
   assert.equal(events[0].slot_id, slot_id)
   assert.equal(events[0].name, name)

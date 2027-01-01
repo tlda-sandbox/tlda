@@ -6,6 +6,7 @@ import { Router } from 'express'
 import { findPassage, passageSpan, placeInVersions, printedNames } from '../../shared/compare-text.mjs'
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
 import { versionsOfTags } from '../lib/checkout-tags.mjs'
+import { sectionAround } from '../lib/passage-section.mjs'
 import { presentSlot, problem, readSlots, recordRanking, registerOption, requireSlot, saveSlots, summarizeSlot } from '../lib/passage-options-store.mjs'
 import { outputDir, readRequestProject, serializeProjectStoreOperation, sourceLifecycleStore, validateSourceFilePath } from '../lib/project-store.mjs'
 import { historicalRenderInput } from '../lib/shadow-repo.mjs'
@@ -261,6 +262,33 @@ async function critique(req, res) {
   res.json({ ok: true, event_ids: result.event_ids })
 }
 
+/**
+ * POST /passage-section { file, line, shown: [text, …], slot_id?, option_id? }
+ * — the rest of the section around a passage somebody was shown in chat, as
+ * `{ before, after, macros }`. It is read from the version the change was made
+ * against, or else from the paper as it is, and is 404 when neither has it.
+ */
+async function section(req, res) {
+  const { file, line, shown, slot_id, option_id } = req.body ?? {}
+  if (!nonempty(file) || /[\r\n\0]/.test(file) || !Array.isArray(shown) || !shown.length || shown.length > 4 || shown.some(text => typeof text !== 'string')) throw problem(400, 'Required: file, and shown, the passage as it was shown')
+  const { name, project, git, revision, slots } = await snapshot(req)
+  try { validateSourceFilePath(name, file) } catch (e) { throw problem(400, e.message) }
+  // A later comparison can merge overlapping slots, keeping the option IDs.
+  const slot = slots.find(slot => slot.file === file && (option_id
+    ? slot.options.some(option => option.option_id === option_id)
+    : slot.slot_id === slot_id))
+  const option = slot?.options.find(option => option.option_id === option_id) ?? slot?.options[0]
+  const revisions = [...new Set([option?.base_revision, revision].filter(Boolean))]
+  const texts = await Promise.all(revisions.map(async at => {
+    return (await git.readRevisionFiles(at, [file])).get(file)?.toString('utf8')
+  }))
+  const { names, macros } = await buildNames(name, project, [])
+  const around = sectionAround(texts, shown, { file, line: Number(line) || 1, names, revisions })
+  if (!around) throw problem(404, 'That passage is not in ' + file + ' as it is, nor as it was when the change was made')
+  res.set('Cache-Control', 'no-store')
+  res.json({ ...around, macros })
+}
+
 export function passageOptionsRouter({ requireRead, requireOperatorWrite }) {
   const router = Router()
   const root = '/:name/passage-options'
@@ -272,6 +300,7 @@ export function passageOptionsRouter({ requireRead, requireOperatorWrite }) {
   }
   router.get(root, requireRead, handle(list))
   router.post(root, requireOperatorWrite, handle(register, true))
+  router.post('/:name/passage-section', requireRead, handle(section))
   router.post(root + '/:slotId/rank', requireOperatorWrite, handle(rank, true))
   router.post(root + '/:slotId/critique', requireOperatorWrite, handle(critique))
   return router
