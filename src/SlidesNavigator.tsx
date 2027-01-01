@@ -10,7 +10,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { stopEventPropagation, useValue, type Editor, type TLShapeId, type TLShapePartial, type TLViewportId } from 'tldraw'
+import { stopEventPropagation, useValue, type Editor, type TLShapeId, type TLViewportId } from 'tldraw'
 import { DECK_STEP_EVENT, keepDeckPresentation, postDeckNavActive, releaseDeckPresentation, setDeckNavActive, slideIframe, type DeckStep } from './deckNavHandshake'
 import { isLinearizeRequested, runQueryTriggeredLinearize } from './linearizeDeckExport'
 import { DECK_FRAME_OUTSET, deckLayout, documentForFit, fitZoomForBox, slideCamera, withMeasuredHeights, type DeckSlideRect } from './loaders/deckLayout'
@@ -26,7 +26,8 @@ import { FLEET_HUD_VIEWPORT_ID } from './wm/fleet-hud-layer'
 import { suppressFleetHudCameraTracking } from './wm/fleet-hud-state'
 import { cameraIsAppMade } from './appCameraMoves'
 import { getRole, subscribeRole } from './viewerRole'
-import { DOC_VIEWER_STATE_SHAPE_ID } from './shapes/DocViewerStateShape'
+import { DOC_VIEWER_STATE_SHAPE_ID, isLaterDeckPosition, readDeckPosition, type DeckPosition } from '../shared/deck-position.mjs'
+import { broadcastDeckPosition, getViewerId, onDeckPosition } from './useYjsSync'
 import { PAGES_FROM } from './activeConfig'
 import { lintFlagsSurfaceAllowed } from './deck-lint-flags.mjs'
 import { useSlideLintIndicators } from './DeckLintFlags'
@@ -105,7 +106,7 @@ function revealSlideIndex(shapeId: string | undefined, boxes: { indexh?: number;
 const fragmentState = new Map<string, { total: number; current: number }>()
 
 const viewerStateId = DOC_VIEWER_STATE_SHAPE_ID as TLShapeId
-type DeckPosition = { shapeId: string; index: number; current: number }
+const lastPublishedPosition = new WeakMap<Editor, DeckPosition>()
 
 function fragmentKeyForBox(box: { shapeId: string; indexh?: number; indexv?: number }): string {
   return fragmentKeyForSlide(box.shapeId, box.indexh, box.indexv)
@@ -243,7 +244,8 @@ export function SlidesNavigator({ editor, document, embedded = false, linked = f
   const resumedFragmentKeysRef = useRef(new Set<string>())
   const role = useSyncExternalStore(subscribeRole, getRole)
   const sharedPosition = useValue('deck shared position', () => editor.getShape?.(viewerStateId)?.meta.deckPosition, [editor])
-  const appliedSharedPositionRef = useRef<unknown>(null)
+  const appliedSharedPositionRef = useRef<DeckPosition | null>(null)
+  const pendingSharedPositionRef = useRef<DeckPosition | null>(null)
   // The slide list the DECK reported (`tlda-deck-extent`), carrying measured
   // heights; null until the frame reports. This is the one source of slide
   // rects for both arrangements: the injector positions `.scroll-page` p with
@@ -353,19 +355,15 @@ export function SlidesNavigator({ editor, document, embedded = false, linked = f
   // from Writing's own slide list rather than the preview's.
   const totalSlides = controlBoxes().length || parsedSlideCount
   const publishPosition = useCallback((index: number, current: number) => {
-    if (getRole() !== 'presenter' || editor.getIsReadonly() || !editor.createShape) return
+    if (getRole() !== 'presenter' || editor.getIsReadonly()) return
     const shapeId = getDeckSyncShapeId(document)
     if (!shapeId) return
-    const existing = editor.getShape(viewerStateId)
-    const previous = existing?.meta.deckPosition as DeckPosition | undefined
-    if (previous?.shapeId === shapeId && previous.index === index && previous.current === current) return
-    const meta = { ...existing?.meta, deckPosition: { shapeId, index, current } }
-    // The viewer-state shape is registered with the editor's runtime schema.
-    const record = { id: viewerStateId, type: 'doc-viewer-state', isLocked: true, meta } as unknown as TLShapePartial
-    editor.run(() => {
-      if (existing) editor.updateShape(record)
-      else editor.createShape(record)
-    }, { history: 'ignore', ignoreShapeLock: true })
+    const previous = lastPublishedPosition.get(editor)
+    const saved = readDeckPosition(editor.getShape?.(viewerStateId)?.meta.deckPosition, true)
+    const generation = previous?.generation ?? Math.max(Date.now(), (saved?.generation ?? 0) + 1)
+    const next = { shapeId, index, current, generation, viewerId: getViewerId(), sequence: (previous?.sequence ?? 0) + 1 }
+    lastPublishedPosition.set(editor, next)
+    void broadcastDeckPosition(next)
   }, [editor, document])
 
   const presentFragment = useCallback((index: number, step: number, box: ReturnType<typeof controlBoxes>[number]) => {
@@ -872,21 +870,41 @@ export function SlidesNavigator({ editor, document, embedded = false, linked = f
     return () => window.removeEventListener('message', activate)
   }, [document.name, goToSlide])
 
-  useEffect(() => {
-    if (role !== 'viewer') {
-      appliedSharedPositionRef.current = null
+  const applySharedPosition = useCallback((arrival: DeckPosition | null) => {
+    if (getRole() !== 'viewer') return
+    const shapeId = getDeckSyncShapeId(document)
+    const saved = readDeckPosition(editor.getShape?.(viewerStateId)?.meta.deckPosition, true)
+    const pending = pendingSharedPositionRef.current
+    let next = pending?.shapeId === shapeId ? pending : null
+    if (saved && saved.shapeId === shapeId && isLaterDeckPosition(saved, next)) next = saved
+    if (arrival && arrival.shapeId === shapeId && isLaterDeckPosition(arrival, next)) next = arrival
+    const applied = appliedSharedPositionRef.current
+    if (!next || !isLaterDeckPosition(next, applied?.shapeId === shapeId ? applied : null)) return
+    const { index, current } = next
+    const box = controlBoxes()[index]
+    if (!box) {
+      pendingSharedPositionRef.current = next
       return
     }
-    if (!sharedPosition || typeof sharedPosition !== 'object' || sharedPosition === appliedSharedPositionRef.current) return
-    const { shapeId, index, current } = sharedPosition as DeckPosition
-    if (shapeId !== getDeckSyncShapeId(document) || !Number.isInteger(index) || index < 0 ||
-      !Number.isInteger(current) || current < 0) return
-    const box = controlBoxes()[index]
-    if (!box) return
-    appliedSharedPositionRef.current = sharedPosition
+    pendingSharedPositionRef.current = null
+    appliedSharedPositionRef.current = next
     if (positionRef.current.index === index) presentFragment(index, current, box)
     else goToSlide(index, true, false, current)
-  }, [role, sharedPosition, document, controlBoxes, goToSlide, presentFragment])
+  }, [editor, document, controlBoxes, goToSlide, presentFragment])
+
+  useEffect(() => {
+    if (role === 'viewer') {
+      lastPublishedPosition.delete(editor)
+      applySharedPosition(null)
+    } else {
+      pendingSharedPositionRef.current = null
+      appliedSharedPositionRef.current = null
+    }
+  }, [role, editor, sharedPosition, applySharedPosition])
+
+  useEffect(() => onDeckPosition(({ position }) => {
+    applySharedPosition(readDeckPosition(position))
+  }), [applySharedPosition])
 
   // Jump directly to the next slide without stepping its remaining fragments.
   const handleNextSlideOnly = useCallback(() => {

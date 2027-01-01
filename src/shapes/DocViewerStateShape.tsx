@@ -7,8 +7,6 @@
  */
 import { BaseBoxShapeUtil, T } from 'tldraw'
 
-export const DOC_VIEWER_STATE_SHAPE_ID = 'shape:doc-viewer-state--sentinel'
-
 export class DocViewerStateShapeUtil extends BaseBoxShapeUtil<any> {
   static override type = 'doc-viewer-state' as const
   static override props = {

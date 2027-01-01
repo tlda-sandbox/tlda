@@ -4,6 +4,7 @@
 // Shape sync is handled by @tldraw/sync (see SvgDocument.tsx).
 
 import { getSignalReplayMs } from '../shared/signals.ts'
+import { DECK_POSITION_SIGNAL, type DeckPosition } from '../shared/deck-position.mjs'
 import { SignalBus } from './signalBus'
 
 // --- Module-level connection state ---
@@ -287,6 +288,15 @@ export async function writeSignal(key: string, payload: Record<string, unknown>)
 /** Read a signal from the local cache. Returns null if not found. */
 export function readSignal<T = Record<string, unknown>>(key: string): (T & { timestamp: number }) | null {
   return signalCache.get(key) ?? null
+}
+
+export const onDeckPosition = bus.register<{ position: DeckPosition; timestamp: number }>({
+  key: DECK_POSITION_SIGNAL,
+  accept: ({ position }) => position?.viewerId !== localViewerId,
+}).on
+
+export function broadcastDeckPosition(position: DeckPosition) {
+  return writeSignal(DECK_POSITION_SIGNAL, { position })
 }
 
 export type PresenterSignal = { viewerId: string; active: boolean; timestamp: number }

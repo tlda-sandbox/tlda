@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import projectRoutes from './projects.mjs'
 import { closeProjectStore, createProject, initProjectStore, outputDir as getOutputDir } from '../lib/project-store.mjs'
+import { closeAllRooms, getRecord, initSyncRooms, onSignal } from '../lib/sync-rooms.mjs'
+import { DECK_POSITION_SIGNAL, DOC_VIEWER_STATE_SHAPE_ID } from '../../shared/deck-position.mjs'
 
 async function withApp(t, run) {
   const root = mkdtempSync(join(tmpdir(), 'tlda-signal-route-'))
@@ -18,7 +20,7 @@ async function withApp(t, run) {
   try {
     await initProjectStore(join(root, 'projects'))
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-    await run(`http://127.0.0.1:${server.address().port}/api/projects`)
+    await run(`http://127.0.0.1:${server.address().port}/api/projects`, root)
   } finally {
     if (server.listening) await new Promise(resolve => server.close(resolve))
     await closeProjectStore()
@@ -39,13 +41,49 @@ test('an uncached signal is 404 to ordinary readers and 204 to a caller that exp
   })
 })
 
+test('the deck signal saves and broadcasts the same newer position', async t => {
+  await withApp(t, async (base, root) => {
+    initSyncRooms(join(root, 'projects'), { evictIdleRooms: false })
+    const name = 'deck-position'
+    const room = `doc-${name}`
+    createProject({ name, documentRoots: [{ path: 'deck.qmd', format: 'qmd' }] })
+    const delivered = []
+    const unsubscribe = onSignal(room, signal => { delivered.push(signal.position) })
+    const send = position => fetch(`${base}/${name}/signal`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: DECK_POSITION_SIGNAL, position, timestamp: 1 }),
+    })
+    try {
+      const first = { viewerId: 'first', generation: 1, sequence: 1, shapeId: 'shape:deck', index: 16, current: 0 }
+      assert.equal((await send({ ...first, sequence: -1 })).status, 400)
+      assert.equal((await send(first)).status, 200)
+      const later = { ...first, sequence: 3, current: 2 }
+      const delayed = { ...first, sequence: 2, current: 1 }
+      assert.equal((await send(later)).status, 200)
+      assert.equal((await send(delayed)).status, 200)
+      assert.equal((await send(later)).status, 200)
+      const handover = { ...first, viewerId: 'second', generation: 2, index: 4 }
+      assert.equal((await send(handover)).status, 200)
+      assert.equal((await send({ ...later, sequence: 4 })).status, 200)
+      assert.deepEqual(delivered, [first, later, handover])
+      assert.deepEqual((await getRecord(room, DOC_VIEWER_STATE_SHAPE_ID)).meta.deckPosition, handover)
+      closeAllRooms()
+      assert.deepEqual((await getRecord(room, DOC_VIEWER_STATE_SHAPE_ID)).meta.deckPosition, handover)
+    } finally {
+      unsubscribe()
+      closeAllRooms()
+    }
+  })
+})
+
 // A deck's build removes toc.json on purpose, so the project says whether one is
 // there and the client asks only when it is.
 test('the project says whether its build wrote a table of contents, and whether a build is queued', async t => {
   await withApp(t, async base => {
     for (const name of ['deck', 'chapter']) {
       assert.equal((await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name, mainFile: `${name}.qmd`, format: 'qmd' }) })).status, 201)
+        body: JSON.stringify({ name, documentRoots: [{ path: `${name}.qmd`, format: 'qmd' }] }) })).status, 201)
     }
     mkdirSync(getOutputDir('chapter'), { recursive: true })
     writeFileSync(join(getOutputDir('chapter'), 'toc.json'), '[]')

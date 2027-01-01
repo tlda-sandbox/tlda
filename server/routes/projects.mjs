@@ -96,7 +96,8 @@ import { isManagedSourcePath, normalizeSourceManifest, referencedRootsFromPaths,
 import historyRoutes, { proseOriginReader } from './history.mjs'
 import { verifyRestoredProse } from '../lib/prose-review.mjs'
 import { attachProjectLibraryTranscription, listProjectLibraryCaptures, readProjectLibraryCapture, saveProjectLibraryCapture } from '../lib/project-library-capture.mjs'
-import { getRoomRecords, getRecord, putShape, updateShape, deleteShape, onShapeChange, getOrCreateRoom, broadcastSignal, getLastSignal, onSignal, replaceRoomSnapshot, getShapesAt, emitGlobalEvent, onGlobalEvent, UntypedRoomRecordError, LockedSourceCardError } from '../lib/sync-rooms.mjs'
+import { getRoomRecords, getRecord, putShape, updateShape, upsertShape, deleteShape, onShapeChange, getOrCreateRoom, broadcastSignal, getLastSignal, onSignal, replaceRoomSnapshot, getShapesAt, emitGlobalEvent, onGlobalEvent, UntypedRoomRecordError, LockedSourceCardError } from '../lib/sync-rooms.mjs'
+import { DECK_POSITION_SIGNAL, DOC_VIEWER_STATE_SHAPE_ID, isLaterDeckPosition, readDeckPosition } from '../../shared/deck-position.mjs'
 import { getActiveEnvName, getFleetServerUrl, getServerUrl } from '../../shared/config.mjs'
 import { FORMATS_WITH_OWN_PAGE_INFO, owningFormat } from '../../shared/document-formats.mjs'
 import { gitBlobId } from '../../shared/git-blob-id.mjs'
@@ -4412,7 +4413,28 @@ router.get('/:name/sync/health', requireRead, async (req, res) => {
 router.post('/:name/signal', requireOperatorWrite, async (req, res) => {
   const { key, ...data } = req.body
   if (!key) return res.status(400).json({ error: 'key is required' })
-  broadcastSignal(syncRoomName(req.params.name), key, data)
+  const roomName = syncRoomName(req.params.name)
+  if (key === DECK_POSITION_SIGNAL) {
+    const position = readDeckPosition(data.position)
+    if (!position) return res.status(400).json({ error: 'Expected an ordered deck position' })
+    let accepted = false
+    await upsertShape(roomName, DOC_VIEWER_STATE_SHAPE_ID, current => {
+      if (!isLaterDeckPosition(position, readDeckPosition(current?.meta?.deckPosition, true))) return current
+      accepted = true
+      const state = current ?? {
+        id: DOC_VIEWER_STATE_SHAPE_ID, typeName: 'shape', type: 'doc-viewer-state',
+        x: 0, y: 0, rotation: 0, index: 'a0', parentId: 'page:page', isLocked: true, opacity: 0,
+        props: { w: 1, h: 1, timestamp: 0 },
+      }
+      return { ...state, meta: { ...state.meta, deckPosition: position } }
+    })
+    if (accepted) {
+      const timestamp = Math.max(Date.now(), (getLastSignal(roomName, key)?.timestamp ?? 0) + 1)
+      broadcastSignal(roomName, key, { position, timestamp })
+    }
+    return res.json({ ok: true })
+  }
+  broadcastSignal(roomName, key, data)
   // When a compare signal arrives, protect that hash from pruning
   if (key === 'signal:compare') {
     const { setCompareRef } = await import('../lib/shadow-repo.mjs')
