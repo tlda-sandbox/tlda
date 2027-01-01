@@ -28,6 +28,22 @@ test('gradebook derives missing and ungraded states from roster and submissions'
   } finally { f.close() }
 })
 
+test('explicit enrollment IDs allow edits only within their original course', () => {
+  const f = fixture()
+  try {
+    f.store.upsertCourse({ id: 'music', title: 'Music', preferredName: 'Instructor' })
+    const edit = { id: 'ada', courseId: 'qtm285', displayName: 'Ada', enrollmentToken: 'new-token' }
+    const original = f.store.upsertStudent({ ...edit, active: false, pronouns: 'she/her' })
+    assert.throws(() => f.store.upsertStudent({ ...edit, courseId: 'music' }), { code: 'STUDENT_ID_UNAVAILABLE' })
+    assert.deepEqual(f.store.getStudent('ada'), original)
+    const updated = f.store.upsertStudent({ ...edit, displayName: 'Ada Reed' })
+    assert.equal(updated.displayName, 'Ada Reed')
+    assert.equal(updated.pronouns, 'she/her')
+    assert.equal(f.store.studentForToken('new-token').id, 'ada')
+    assert.equal(f.store.upsertStudent({ ...edit, pronouns: '' }).pronouns, null)
+  } finally { f.close() }
+})
+
 test('assignment keeps the book page that links a returned student to their work', () => {
   const f = fixture()
   try {

@@ -371,16 +371,19 @@ export class ClassroomStore {
 
   upsertStudent({ id, courseId, displayName, preferredName, pronouns, enrollmentToken, active = true, layerScope = 'student' }) {
     if (!STUDENT_LAYER_SCOPES.has(layerScope)) throw new Error(`invalid student layer scope: ${layerScope}`)
-    const existing = this.getStudent(id)
     const nextPreferredName = String(preferredName ?? displayName ?? '').trim()
     if (!nextPreferredName) throw new Error('preferred name is required')
-    const nextPronouns = pronouns === undefined ? (existing?.pronouns || null) : (String(pronouns ?? '').trim() || null)
     const tokenHash = hashEnrollmentToken(enrollmentToken)
-    this.db.prepare(`INSERT INTO students(id,course_id,display_name,preferred_name,pronouns,enrollment_token_hash,active,layer_scope,profile_id) VALUES (?,?,?,?,?,?,?,?,lower(hex(randomblob(16))))
-      ON CONFLICT(id) DO UPDATE SET course_id=excluded.course_id, display_name=excluded.display_name,
-      preferred_name=excluded.preferred_name, pronouns=excluded.pronouns,
-      enrollment_token_hash=excluded.enrollment_token_hash, active=excluded.active, layer_scope=excluded.layer_scope`)
-      .run(id, courseId, nextPreferredName, nextPreferredName, nextPronouns, tokenHash, active ? 1 : 0, layerScope)
+    // An enrollment belongs to one course. Constrain the write itself and
+    // read back the student only when the insert or update actually happened.
+    const { changes } = this.db.prepare(`INSERT INTO students(id,course_id,display_name,preferred_name,pronouns,enrollment_token_hash,active,layer_scope,profile_id) VALUES (?,?,?,?,?,?,?,?,lower(hex(randomblob(16))))
+      ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name, preferred_name=excluded.preferred_name,
+      pronouns=CASE WHEN ? THEN students.pronouns ELSE excluded.pronouns END,
+      enrollment_token_hash=excluded.enrollment_token_hash, active=excluded.active, layer_scope=excluded.layer_scope
+      WHERE students.course_id=excluded.course_id`)
+      .run(id, courseId, nextPreferredName, nextPreferredName, String(pronouns ?? '').trim() || null,
+        tokenHash, active ? 1 : 0, layerScope, Number(pronouns === undefined))
+    if (!changes) throw Object.assign(new Error('Student ID unavailable'), { code: 'STUDENT_ID_UNAVAILABLE' })
     return this.getStudent(id)
   }
 

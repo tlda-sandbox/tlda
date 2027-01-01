@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import fs from 'node:fs/promises'
 import { join } from 'node:path'
 import express from 'express'
 import { imageSize } from 'image-size'
@@ -48,28 +48,32 @@ export function classroomProfiles({ store, directory, principalFor }) {
   router.get('/:course/instructors', (req, res) => {
     res.json({ names: store.listInstructors(req.params.course).map(row => row.displayName) })
   })
+  function member(req, actor) {
+    return store.isInstructorOf(actor, req.params.course) ||
+      (actor?.role === 'student' && actor.courseId === req.params.course && mine.get(req.params.course, actor.studentId))
+  }
   router.use('/:course', (req, res, next) => {
     const actor = principalFor(req)
     if (!actor) return res.status(401).json({ error: 'Sign in to this class.' })
-    req.courseInstructor = store.isInstructorOf(actor, req.params.course)
-    if (actor.role === 'student' && actor.courseId === req.params.course) req.studentId = actor.studentId
-    if (!req.courseInstructor && !(req.studentId && self(req))) return missing(res)
+    if (!member(req, actor)) return missing(res)
+    req.classroomPrincipal = actor
+    if (actor.role === 'student') req.studentId = actor.studentId
     next()
   })
 
   router.get('/:course/faces', (req, res) => {
-    if (!req.courseInstructor) return missing(res)
+    if (req.classroomPrincipal.role !== 'instructor') return missing(res)
     res.json({ students: roster.all(req.params.course).map(({ profileId, name, pronouns, picture }) =>
       ({ profileId, name, pronouns, picture })) })
   })
 
   // For a shared page, absence and a private picture look exactly alike.
   // A previously seen address is never itself a grant.
-  function visible(req) {
+  function visible(req, actor = req.classroomPrincipal) {
     const row = one.get(req.params.course, req.params.profile)
     if (!row) return null
     const { profileId, name, pronouns, picture } = row
-    return row.shared || req.courseInstructor || self(req)?.profileId === profileId
+    return row.shared || actor.role === 'instructor' || mine.get(req.params.course, actor.studentId)?.profileId === profileId
       ? { profileId, name, pronouns, picture } : { profileId, name }
   }
   router.get('/:course/people/:profile', (req, res) => {
@@ -79,8 +83,9 @@ export function classroomProfiles({ store, directory, principalFor }) {
   router.get('/:course/people/:profile/picture', async (req, res) => {
     const key = visible(req)?.picture
     if (!key) return missing(res)
-    const data = await readFile(picturePath(key)).catch(() => null)
-    if (!data || visible(req)?.picture !== key) return missing(res)
+    const data = await fs.readFile(picturePath(key)).catch(() => null)
+    const actor = principalFor(req)
+    if (!data || !member(req, actor) || visible(req, actor)?.picture !== key) return missing(res)
     res.type('image/jpeg').end(data)
   })
 
@@ -97,24 +102,30 @@ export function classroomProfiles({ store, directory, principalFor }) {
   })
 
   async function replace(req, res, data) {
+    const previous = self(req).picture
     let key = null
     if (data) {
-      await mkdir(directory, { recursive: true, mode: 0o700 })
+      await fs.mkdir(directory, { recursive: true, mode: 0o700 })
       key = randomUUID()
-      await writeFile(picturePath(key), data, { flag: 'wx', mode: 0o600 })
+      await fs.writeFile(picturePath(key), data, { flag: 'wx', mode: 0o600 })
     }
-    let previous
+    // Keep the old reference until the file is gone. A delayed delete can
+    // clear only that reference, never a replacement that finished first.
+    let changed = false
     try {
-      previous = self(req).picture
-      store.db.prepare('UPDATE students SET picture=? WHERE id=?').run(key, req.studentId)
-    } catch (error) {
-      if (key) await unlink(picturePath(key))
-      throw error
+      if (previous) {
+        try { await fs.unlink(picturePath(previous)) }
+        catch (error) {
+          if (error.code !== 'ENOENT') throw Object.assign(new Error('Your picture is still there. Please try again.'), { code: 'PICTURE_RETAINED' })
+        }
+      }
+      changed = store.db.prepare('UPDATE students SET picture=? WHERE id=? AND (picture IS ? OR picture IS NULL)')
+        .run(key, req.studentId, previous).changes === 1
+      if (!changed) return res.status(409).json({ error: 'Your picture changed while you were saving. Reopen your profile to see it.' })
+      res.json(forOwner(self(req)))
+    } finally {
+      if (key && !changed) await fs.unlink(picturePath(key))
     }
-    if (previous) await unlink(picturePath(previous)).catch(error => {
-      if (error.code !== 'ENOENT') throw error
-    })
-    res.json(forOwner(self(req)))
   }
   router.put('/:course/me/picture', express.raw({ type: ['image/jpeg', 'image/png'], limit: '4mb', inflate: false }), async (req, res) => {
     const data = await portrait(req.body)
@@ -124,6 +135,7 @@ export function classroomProfiles({ store, directory, principalFor }) {
   router.delete('/:course/me/picture', (req, res) => replace(req, res, null))
   // Neither decoder diagnostics nor request bodies belong in the error sink.
   router.use((error, _req, res, _next) => {
+    if (error.code === 'PICTURE_RETAINED') return res.status(500).json({ error: error.message })
     if (error.status === 413) return res.status(413).json({ error: 'The upload is too large.' })
     res.status(error.status || 500).json({ error: 'Could not save your profile.' })
   })

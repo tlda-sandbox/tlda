@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
+import fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -34,7 +35,7 @@ test('classroom portraits and pronouns follow current membership and the student
   const register = await fetch(base + '/courses/art/register', { method: 'POST',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ preferredName: 'Ari', universityLogin: 'privateid' }) })
   assert.equal(register.status, 201)
-  const { enrollmentToken: owner } = await register.json()
+  const { enrollmentToken: owner, student } = await register.json()
   const call = async (token, path, method = 'GET', body, type = 'application/json') => {
     const response = await fetch(base + '/profiles/art/' + path, { method, body,
       headers: { 'Content-Type': type, 'x-tlda-student-token': token } })
@@ -70,6 +71,10 @@ test('classroom portraits and pronouns follow current membership and the student
   brush.fillRect(0, 0, 150, 150)
   brush.fillStyle = 'blue'
   brush.fillRect(150, 0, 150, 150)
+  // The green margins are outside the square and must disappear entirely.
+  brush.fillStyle = '#00ff00'
+  brush.fillRect(0, 0, 60, 150)
+  brush.fillRect(240, 0, 60, 150)
   const jpeg = await drawing.encode('jpeg', 94)
   // APP1 contains an EXIF orientation tag of 6. The comment represents
   // private input metadata that must not be present in the new encoding.
@@ -93,6 +98,8 @@ test('classroom portraits and pronouns follow current membership and the student
   assert.ok(!bytes.includes('Exif'))
   assert.ok(!bytes.includes('PRIVATE-CAMERA'))
   brush.drawImage(decoded, 0, 0, 150, 150)
+  const pixels = brush.getImageData(0, 0, 150, 150).data
+  assert.equal(pixels.some((value, index) => index % 4 === 1 && value > 150), false)
   assert.ok(brush.getImageData(75, 10, 1, 1).data[0] > 240)
   assert.ok(brush.getImageData(75, 140, 1, 1).data[2] > 240)
   const file = join(pictures, fs.readdirSync(pictures)[0])
@@ -102,13 +109,53 @@ test('classroom portraits and pronouns follow current membership and the student
   assert.deepEqual(await peerView(), faces[0])
   assert.equal((await call('art-peer', picture)).status, 200)
   assert.equal((await call('music-peer', picture)).status, 404)
+  await t.test('an enrollment ID conflict leaves both rosters and the original profile unchanged', async () => {
+    const before = await (await call(owner, 'me')).json()
+    const otherRoster = store.listStudents('music')
+    const response = await fetch(base + '/courses/music/students', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-tlda-student-token': 'music' },
+      body: JSON.stringify({ id: student.id, displayName: 'Pat', enrollmentToken: 'unused' }),
+    })
+    assert.equal(response.status, 409)
+    assert.deepEqual(await response.json(), { error: 'Student ID unavailable' })
+    assert.deepEqual(store.listStudents('music'), otherRoster)
+    assert.equal(store.studentForToken('unused'), null)
+    assert.deepEqual(await (await call(owner, 'me')).json(), before)
+    assert.deepEqual((await (await call('art', 'faces')).json()).students, faces)
+    assert.deepEqual(Buffer.from(await (await call(owner, picture)).arrayBuffer()), bytes)
+  })
+  await t.test('the same university login can register independently in two courses', async () => {
+    const second = await fetch(base + '/courses/music/register', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ preferredName: 'Ari', universityLogin: 'PRIVATEID' }),
+    })
+    assert.equal(second.status, 201)
+    const other = await second.json()
+    assert.equal(student.id, 'art:privateid')
+    assert.equal(other.student.id, 'music:privateid')
+    const profile = await fetch(base + '/profiles/music/me', { headers: { 'x-tlda-student-token': other.enrollmentToken } })
+    assert.equal(profile.status, 200)
+    const row = await profile.json()
+    assert.notEqual(row.profileId, profileId)
+    assert.deepEqual([row.pronouns, row.picture, row.shared], [null, null, false])
+    assert.equal((await call(other.enrollmentToken, picture)).status, 404)
+    assert.deepEqual(await peerView(), faces[0])
+  })
   store.db.prepare("UPDATE students SET active=0 WHERE id='art:peer'").run()
   assert.equal((await call('art-peer', picture)).status, 401)
   store.db.prepare("UPDATE students SET active=1 WHERE id='art:peer'").run()
   await set({ shared: false })
   assert.deepEqual(await peerView(), baseline)
   assert.equal((await call('art-peer', picture)).status, 404)
-  store.db.prepare("UPDATE instructors SET active=0 WHERE course_id='art'").run()
+  await t.test('instructor membership is checked again after reading the file', async t => {
+    const read = fsp.readFile
+    t.mock.method(fsp, 'readFile', async (...args) => {
+      const result = await read(...args)
+      if (args[0] === file) store.db.prepare("UPDATE instructors SET active=0 WHERE course_id='art'").run()
+      return result
+    })
+    assert.equal((await call('art', picture)).status, 404)
+  })
   assert.deepEqual(await (await call('', 'instructors')).json(), { names: [] })
   assert.equal((await call('art', picture)).status, 401)
   assert.equal((await put(bytes)).status, 200)
@@ -117,6 +164,38 @@ test('classroom portraits and pronouns follow current membership and the student
   await set({ name: 'Ari Moss', pronouns: '' })
   assert.equal(store.listStudents('art')[0].displayName, 'Ari Moss')
   assert.equal(store.studentForToken(owner).pronouns, null)
+  await t.test('a failed removal retains the file and its reference for retry', async t => {
+    const before = await (await call(owner, 'me')).json()
+    const saved = join(pictures, before.picture + '.jpg')
+    const unlink = fsp.unlink
+    t.mock.method(fsp, 'unlink', async path => {
+      if (path === saved) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+      return unlink(path)
+    }, { times: 1 })
+    const failure = await call(owner, 'me/picture', 'DELETE')
+    assert.equal(failure.status, 500)
+    assert.match((await failure.json()).error, /still there.*try again/)
+    assert.deepEqual(await (await call(owner, 'me')).json(), before)
+    assert.deepEqual(fs.readdirSync(pictures), [before.picture + '.jpg'])
+    assert.equal((await call(owner, 'me/picture', 'DELETE')).status, 200)
+    assert.deepEqual(fs.readdirSync(pictures), [])
+  })
+  await t.test('a removal finishing after a replacement leaves the replacement intact', async t => {
+    assert.equal((await put(bytes)).status, 200)
+    const unlink = fsp.unlink
+    let replacement
+    t.mock.method(fsp, 'unlink', async path => {
+      await unlink(path)
+      const response = await put(source)
+      assert.equal(response.status, 200)
+      replacement = (await response.json()).picture
+    }, { times: 1 })
+    assert.equal((await call(owner, 'me/picture', 'DELETE')).status, 409)
+    assert.ok(replacement)
+    assert.deepEqual(fs.readdirSync(pictures), [replacement + '.jpg'])
+    assert.equal((await (await call(owner, 'me')).json()).picture, replacement)
+    assert.equal((await call(owner, picture)).status, 200)
+  })
   assert.equal((await call(owner, 'me/picture', 'DELETE')).status, 200)
   assert.equal((await call(owner, picture)).status, 404)
   assert.deepEqual(fs.readdirSync(pictures), [])
