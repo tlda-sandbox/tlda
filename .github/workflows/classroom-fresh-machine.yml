@@ -5,7 +5,7 @@ name: Classroom hand-in on a fresh machine
 on:
   workflow_dispatch:
   push:
-    branches: ['claude/admiring-planck-4l24rz']
+    branches: ['claude/admiring-planck-4l24rz', 'claude/admiring-planck-c55fxm']
     paths: ['extensions/tlda-classroom-positron/**', 'tests/classroom-fresh-machine/**', 'cli/lib/classroom-try*', '.github/workflows/classroom-fresh-machine.yml']
 
 permissions:
@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, windows-latest]
-        editor: [positron, vscode]
+        editor: [positron, vscode, cursor]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -55,7 +55,10 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           if [ "$RUNNER_OS" = macOS ]; then
-            if [ $EDITOR_KIND = positron ]; then
+            if [ $EDITOR_KIND = cursor ]; then
+              brew install --cask cursor
+              APP=/Applications/Cursor.app; CLI="$APP/Contents/Resources/app/bin/cursor"
+            elif [ $EDITOR_KIND = positron ]; then
               curl -fsSLo app.dmg https://cdn.posit.co/positron/releases/mac/arm64/Positron-2026.10.0-297-arm64.dmg
               hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" app.dmg
               cp -R dmg/Positron.app /Applications/
@@ -66,14 +69,17 @@ jobs:
               APP="/Applications/Visual Studio Code.app"; CLI="$APP/Contents/Resources/app/bin/code"
             fi
           else
-            if [ $EDITOR_KIND = positron ]; then
+            if [ $EDITOR_KIND = cursor ]; then
+              winget install --id Anysphere.Cursor --exact --source winget --scope user --silent --disable-interactivity --accept-package-agreements --accept-source-agreements
+              DIR="$LOCALAPPDATA/Programs/cursor"; APP="$DIR/Cursor.exe"; CLI="$DIR/resources/app/bin/cursor.cmd"
+            elif [ $EDITOR_KIND = positron ]; then
               curl -fsSLo setup.exe https://cdn.posit.co/positron/releases/win/x86_64/Positron-2026.10.0-297-UserSetup-x64.exe
               DIR="$LOCALAPPDATA/Programs/Positron"; APP="$DIR/Positron.exe"; CLI="$DIR/bin/positron.cmd"
             else
               curl -fsSLo setup.exe 'https://update.code.visualstudio.com/latest/win32-x64-user/stable'
               DIR="$LOCALAPPDATA/Programs/Microsoft VS Code"; APP="$DIR/Code.exe"; CLI="$DIR/bin/code.cmd"
             fi
-            MSYS2_ARG_CONV_EXCL='*' ./setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER '/MERGETASKS=!runcode'
+            if [ -e setup.exe ]; then MSYS2_ARG_CONV_EXCL='*' ./setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER '/MERGETASKS=!runcode'; fi
           fi
           "$CLI" --install-extension plugin.vsix
           "$CLI" --list-extensions --show-versions | grep tlda-classroom
@@ -83,13 +89,15 @@ jobs:
           D="$RUNNER_TEMP/server"; mkdir -p "$D/files"
           if [ "$RUNNER_OS" = Windows ]; then D=$(cygpath -w "$D"); fi
           export TLDA_TOKEN_RW=made-up-operator TLDA_CLASSROOM_DB="$D/classroom.db" TLDA_CLASSROOM_FILES_DIR="$D/files" TLDA_CLASSROOM_ROOMS_DIR="$D/files"
+          mkdir -p "$RUNNER_TEMP/server/publication"; echo '{}' > "$RUNNER_TEMP/server/publication/manifest.json"
+          export TLDA_CLASSROOM_PUBLICATION_MANIFEST="$D/publication/manifest.json"
           export TLDA_CLASSROOM_CLIENT_LOG="$D/client.log" TLDA_CLASSROOM_PASSKEY_DEPLOYMENT=rehearsal PORT=7001 HOST=127.0.0.1
           nohup node --import tsx server/classroom-server.mjs > "$RUNNER_TEMP/server.log" 2>&1 &
           for i in $(seq 40); do curl -fs http://127.0.0.1:7001/api/health && exit 0; sleep 1; done
           cat "$RUNNER_TEMP/server.log"; exit 1
-      - name: Editor only, homework without R
+      - name: Editor only, homework without R, synced with the website and handed in
         if: ${{ !cancelled() }}
-        run: node tests/classroom-fresh-machine/hand-in.mjs "$APP" tests/classroom-fresh-machine/homework-plain/homework-plain.qmd "$RUNNER_TEMP/evidence"
+        run: node tests/classroom-fresh-machine/hand-in.mjs "$APP" tests/classroom-fresh-machine/homework-plain/homework-plain.qmd "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/server/publication"
       - uses: quarto-dev/quarto-actions/setup@v2
         if: ${{ !cancelled() }}
       - uses: r-lib/actions/setup-r@v2
