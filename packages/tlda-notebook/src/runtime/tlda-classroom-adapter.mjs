@@ -1,5 +1,21 @@
 import { askServer, openClassroomNotebookDraft } from './server-draft.mjs'
 
+/** Cover everything in this window, canvas and all, with `words` or nothing; `null` takes the cover off. */
+function cover(words) {
+  const doc = window.top.document
+  let sheet = doc.getElementById('tlda-homework-cover')
+  if (words === null) { if (sheet) { sheet.remove(); doc.body.inert = false } return }
+  if (!sheet) {
+    sheet = doc.createElement('div')
+    sheet.id = 'tlda-homework-cover'
+    sheet.setAttribute('role', 'alert')
+    sheet.style.cssText = 'position: fixed; inset: 0; z-index: 2147483647; display: grid; place-content: center; padding: 2rem; background: Canvas; color: CanvasText; font: 16px/1.5 system-ui, sans-serif'
+    doc.documentElement.append(sheet)
+    doc.body.inert = true
+  }
+  sheet.replaceChildren(Object.assign(doc.createElement('p'), { textContent: words, style: 'max-width: 32rem; margin: 0' }))
+}
+
 /**
  * Storage adapter connecting `notebook-core` to tlda's Classroom server API
  * (`/api/classroom/assignments/:assignmentId/draft/...`).
@@ -39,7 +55,7 @@ export function createTldaClassroomAdapter({
     ],
 
     openDraft(updateStatus, { prepare, onRemote }) {
-      return openClassroomNotebookDraft(apiUrl('source'), updateStatus, { prepare, onRemote, reader, onSignedOut: () => window.top.location.reload(), fetchOptions: { headers: reader ? { 'x-tlda-draft-reader': reader } : {} } })
+      return openClassroomNotebookDraft(apiUrl('source'), updateStatus, { prepare, onRemote, reader, signedOut: { cover, leave: () => window.top.location.reload() }, fetchOptions: { headers: reader ? { 'x-tlda-draft-reader': reader } : {} } })
     },
 
     /** Where a file of this homework is, for code that reads it. */

@@ -54,7 +54,7 @@ function holdKey(key) {
   })
 }
 
-export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepare = document => document, onRemote = () => {}, fetchOptions = {}, reader = '', onSignedOut = null } = {}) {
+export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepare = document => document, onRemote = () => {}, fetchOptions = {}, reader = '', signedOut = null } = {}) {
   // What this browser keeps is one student's: another who signs in here finds
   // none of it, and it is still there when the first comes back.
   const place = `${endpoint.pathname}:${reader}`
@@ -68,14 +68,19 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
   }
   const key = `${place}:${tab}`
   let keep = null
-  // Signed out, or somebody else signed in: what is typed here stays on this
-  // device for its student, and the page stops showing it.
+  // Signed out, or somebody else signed in: the page stops showing this homework
+  // at once, and then sees to what is typed in it. Kept on this device, it is
+  // there when its student comes back. Where the browser cannot keep it, this tab
+  // has the only copy, so it stays, covered, and saves when its student is back.
   async function leaveIfSignedOut(response) {
-    if (!reader || !onSignedOut || !(response.status === 401 || response.headers.has('x-tlda-other-reader'))) return
-    // Before the homework has opened there is nothing typed here yet to keep.
-    if (keep && !await keep().then(() => true, () => false)) return
-    onSignedOut()
-    await new Promise(() => {}) // and nothing more is shown until the page is gone
+    if (!signedOut || !reader || !(response.status === 401 || response.headers.has('x-tlda-other-reader'))) return
+    signedOut.cover('')
+    if (keep && !await keep()) {
+      signedOut.cover('Somebody signed out here before the work on this page was saved, and this browser couldn’t keep it. Don’t close this tab. When the student whose homework it is signs in again, in another tab, it will be saved.')
+      return
+    }
+    signedOut.leave()
+    await new Promise(() => {})
   }
   const local = localNotebooks()
 
@@ -88,6 +93,7 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
       const details = await response.json().catch(() => null)
       throw new Error(details?.error || `Draft request returned HTTP ${response.status}.`)
     }
+    signedOut?.cover(null)
     return response.status === 204 ? null : response.json()
   }
 
@@ -104,6 +110,7 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
       const details = await response.json().catch(() => null)
       throw Object.assign(new Error(details?.error || `Draft save returned HTTP ${response.status}.`), { refused: response.status < 500 })
     }
+    signedOut?.cover(null)
     return response.json()
   }
 
@@ -160,7 +167,9 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
     }
     return waiting
   }
-  keep = persist
+  // A full or stuck disk must hold up neither the server nor the page.
+  const persisted = () => Promise.race([persist().then(() => true, () => false), new Promise(resolve => setTimeout(resolve, 2500, false))])
+  keep = async () => !state.pending || persisted()
 
   async function save() {
     if (sending || !state.pending) return
@@ -175,7 +184,7 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
     const snapshot = state.sending
     let savedLocally = false
     try {
-      savedLocally = await persist().then(() => true, () => false)
+      savedLocally = await persisted()
       const saved = await send(snapshot)
       down = false
       refusal = null

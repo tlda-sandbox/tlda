@@ -286,6 +286,42 @@ test('an open homework goes away when an instructor, or a student of another cla
   }))
 })
 
+test('where the browser can keep nothing, a homework whose student has gone is covered, and saves when they are back', { timeout: 90_000 }, async () => {
+  const two = student()
+  await Promise.all(['refuses', 'never finishes'].map(async how => {
+    const one = student(), context = await device(), page = await one.open(context)
+    let down = true
+    await context.route('**/draft/source**', route => down && route.request().method() === 'PUT' ? route.fulfill({ status: 502, body: '' }) : route.continue())
+    await on(page).locator('body').evaluate((_, how) => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (...args) {
+        if (how === 'refuses') throw new DOMException('The disk is full.', 'QuotaExceededError')
+        const request = put.apply(this, args)
+        Object.defineProperty(this.transaction, 'oncomplete', { set() {} })
+        return request
+      }
+    }, how)
+    await write(page, `the only copy, storage ${how}`)
+    await sleep(800)
+    const [cookie] = (await context.cookies()).filter(({ value }) => value.includes(one.token))
+    await context.addCookies([{ ...cookie, value: cookie.value.replace(one.token, two.token) }])
+    down = false
+    const sheet = page.locator('#tlda-homework-cover')
+    await sheet.waitFor({ timeout: 8000 })
+    const { width, height } = page.viewportSize()
+    assert.deepEqual(await sheet.boundingBox(), { x: 0, y: 0, width, height })
+    assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2).closest('#tlda-homework-cover') !== null), true)
+    assert.ok(await until(async () => /Don’t close this tab/.test(await sheet.innerText())), await sheet.innerText())
+    assert.doesNotMatch(await two.saved(), /the only copy/)
+    await sleep(6000)
+    assert.ok(await sheet.isVisible(), 'it was shown again to somebody else')
+    await context.addCookies([cookie])
+    assert.ok(await until(async () => (await one.saved()).includes(`the only copy, storage ${how}`), 15_000), 'the only copy is gone')
+    assert.ok(await until(async () => await sheet.count() === 0), 'it is still covered')
+    assert.match(await shown(page), /the only copy/)
+  }))
+})
+
 test('code in an answer finds what the homework defined above it, and its data', { timeout: 60_000 }, async () => {
   const page = await student().open(await device())
   const answer = on(page).locator('#ans-exr-two')
