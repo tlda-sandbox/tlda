@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, windows-latest]
-        editor: [positron, vscode]
+        editor: [positron, vscode, cursor]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -55,7 +55,10 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           if [ "$RUNNER_OS" = macOS ]; then
-            if [ $EDITOR_KIND = positron ]; then
+            if [ $EDITOR_KIND = cursor ]; then
+              brew install --cask cursor
+              APP=/Applications/Cursor.app; CLI="$APP/Contents/Resources/app/bin/cursor"
+            elif [ $EDITOR_KIND = positron ]; then
               curl -fsSLo app.dmg https://cdn.posit.co/positron/releases/mac/arm64/Positron-2026.10.0-297-arm64.dmg
               hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" app.dmg
               cp -R dmg/Positron.app /Applications/
@@ -66,14 +69,17 @@ jobs:
               APP="/Applications/Visual Studio Code.app"; CLI="$APP/Contents/Resources/app/bin/code"
             fi
           else
-            if [ $EDITOR_KIND = positron ]; then
+            if [ $EDITOR_KIND = cursor ]; then
+              winget install --id Anysphere.Cursor --exact --source winget --scope user --silent --disable-interactivity --accept-package-agreements --accept-source-agreements
+              DIR="$LOCALAPPDATA/Programs/cursor"; APP="$DIR/Cursor.exe"; CLI="$DIR/resources/app/bin/cursor.cmd"
+            elif [ $EDITOR_KIND = positron ]; then
               curl -fsSLo setup.exe https://cdn.posit.co/positron/releases/win/x86_64/Positron-2026.10.0-297-UserSetup-x64.exe
               DIR="$LOCALAPPDATA/Programs/Positron"; APP="$DIR/Positron.exe"; CLI="$DIR/bin/positron.cmd"
             else
               curl -fsSLo setup.exe 'https://update.code.visualstudio.com/latest/win32-x64-user/stable'
               DIR="$LOCALAPPDATA/Programs/Microsoft VS Code"; APP="$DIR/Code.exe"; CLI="$DIR/bin/code.cmd"
             fi
-            MSYS2_ARG_CONV_EXCL='*' ./setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER '/MERGETASKS=!runcode'
+            if [ -e setup.exe ]; then MSYS2_ARG_CONV_EXCL='*' ./setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER '/MERGETASKS=!runcode'; fi
           fi
           "$CLI" --install-extension plugin.vsix
           "$CLI" --list-extensions --show-versions | grep tlda-classroom

@@ -41,8 +41,8 @@ const folder = path.join(home, path.basename(path.dirname(sourceQmd)))
 fs.cpSync(path.dirname(sourceQmd), folder, { recursive: true })
 const qmd = path.join(folder, path.basename(sourceQmd))
 // The editor's own profile, because the system's link handler opens that one.
-const product = /positron/i.test(app) ? 'Positron' : 'Code'
-const scheme = product === 'Positron' ? 'positron' : 'vscode'
+const product = /positron/i.test(app) ? 'Positron' : /cursor/i.test(app) ? 'Cursor' : 'Code'
+const scheme = { Positron: 'positron', Cursor: 'cursor', Code: 'vscode' }[product]
 const settings = path.join({ darwin: path.join(os.homedir(), 'Library', 'Application Support'), win32: process.env.APPDATA }[process.platform] || path.join(os.homedir(), '.config'), product, 'User')
 fs.mkdirSync(settings, { recursive: true })
 fs.writeFileSync(path.join(settings, 'settings.json'), JSON.stringify({ 'security.workspace.trust.enabled': false, 'workbench.startupEditor': 'none', 'telemetry.telemetryLevel': 'off', 'update.mode': 'none', 'window.dialogStyle': 'custom', 'extensions.autoUpdate': false }))
@@ -75,6 +75,7 @@ const look = async () => {
 }
 const until = async (pattern, ms) => { for (const end = Date.now() + ms; Date.now() < end;) { await look(); if (said.some(line => pattern.test(line))) return true; await sleep(250) } return false }
 await sleep(20_000)
+await page.screenshot({ path: path.join(evidence, `${name}-first-window.png`) })
 // VS Code's first window asks to sign in to GitHub over the editor.
 for (const button of ['Continue without Signing In', 'Get Started']) await page.getByText(button, { exact: true }).click({ timeout: 3000 }).catch(() => {})
 await sleep(1500)
