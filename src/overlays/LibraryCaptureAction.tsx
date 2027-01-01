@@ -1,13 +1,13 @@
 /**
- * Subtle authoring-canvas overlay for reverse Library capture
- * (`Select region or native objects -> Save to Library & Copy Reference`).
+ * Reverse Library capture (`Select region or native objects -> Save to Library
+ * & Copy Reference`), without any floating capsule over the selection.
  *
- * Visual & stillness principles:
- *   - Zero persistent chrome when nothing capturable is selected and region mode is off.
- *   - When native shapes/frames are selected, floats a single quiet capsule below
- *     the selection box (offset cleanly from RecognizeButton when both apply).
+ *   - Saving a selection lives at the end of the quick-actions strip
+ *     (`LibrarySaveQuickAction`), beside Undo/Delete/Duplicate, shown only
+ *     while a capturable selection stands; it asks this overlay to save via
+ *     the `tlda-library-capture-save` event.
  *   - Supports dragging a clipped region over document/PDF pages + overlaid ink
- *     (triggered from ProjectTab, the capsule's region icon, Alt+Shift+L, or
+ *     (triggered from ProjectTab, Alt+Shift+L, or
  *     the `tlda-library-capture-region` event).
  *   - Supports reopening saved editable captures onto the canvas via
  *     `tlda-library-capture-reopen` so edits save as immutable v<N+1>.
@@ -15,13 +15,11 @@
 
 import { useCallback, useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { stopEventPropagation, useEditor, useValue } from 'tldraw'
+import { stopEventPropagation, TldrawUiMenuItem, useEditor, useValue } from 'tldraw'
 import type { LibraryCaptureBounds, LibraryCaptureItem } from '../../shared/library-capture.mjs'
 import { ProjectContext } from '../PanelContext'
-import { canRecognize } from '../handwritingRecognize'
 import {
   copyLibraryReference,
-  detectReopenedOrigin,
   getCapturableSelectedShapes,
   insertLibraryReferenceIntoChat,
   insertLibraryReferenceIntoDocument,
@@ -67,33 +65,6 @@ export function LibraryCaptureAction() {
 
   const isDarkMode = useValue('library-capture-dark-mode', () => editor.user.getIsDarkMode(), [editor])
 
-  const selectionState = useValue(
-    'library-capture-selection',
-    () => {
-      // UI stillness: hide floating selection pill during active drag/resize/brush,
-      // while allowing both select.idle and browse.idle selections (desktop & iPad).
-      if (!editor.isIn('select.idle') && !editor.isIn('browse.idle')) return null
-      const shapes = getCapturableSelectedShapes(editor)
-      if (!shapes.length) return null
-      const bounds = editor.getSelectionRotatedPageBounds()
-      if (!bounds) return null
-      const origin = detectReopenedOrigin(shapes)
-      const hasRecognize = canRecognize(editor)
-      const anchor = editor.pageToScreen({
-        x: (bounds.minX + bounds.maxX) / 2,
-        y: bounds.maxY,
-      })
-      return {
-        count: shapes.length,
-        origin,
-        hasRecognize,
-        x: anchor.x,
-        y: anchor.y,
-      }
-    },
-    [editor],
-  )
-
   const runCapture = useCallback(
     async (opts: { region?: LibraryCaptureBounds | null } = {}) => {
       if (!projectName || busy) return
@@ -123,6 +94,13 @@ export function LibraryCaptureAction() {
     },
     [editor, projectName, busy, scheduleDismiss],
   )
+
+  // The strip's Save icon asks for a save of the current selection.
+  useEffect(() => {
+    const onSave = () => { void runCapture() }
+    window.addEventListener('tlda-library-capture-save', onSave)
+    return () => window.removeEventListener('tlda-library-capture-save', onSave)
+  }, [runCapture])
 
   // Listen for region-capture trigger, reopen trigger, and Alt+Shift+L shortcut
   useEffect(() => {
@@ -254,58 +232,10 @@ export function LibraryCaptureAction() {
   }, [editor, projectName, savedNotice, scheduleDismiss])
 
   if (!projectName || typeof document === 'undefined') return null
-
-  const saveLabel = busy
-    ? 'Saving…'
-    : selectionState?.origin?.version
-      ? `Save v${selectionState.origin.version + 1} & Copy`
-      : 'Save to Library & Copy'
-
-  const pillLeft = selectionState
-    ? Math.max(140, Math.min((typeof window !== 'undefined' ? window.innerWidth : 1200) - 140, selectionState.x))
-    : 0
-  const pillTop = selectionState
-    ? Math.max(16, Math.min((typeof window !== 'undefined' ? window.innerHeight : 800) - 48, selectionState.y + (selectionState.hasRecognize ? 44 : 10)))
-    : 0
-
-  if (!selectionState && !regionMode && !savedNotice && !errorMsg) return null
+  if (!regionMode && !savedNotice && !errorMsg) return null
 
   return createPortal(
     <div className={isDarkMode ? 'tlda-lib-cap-portal tl-theme__dark' : 'tlda-lib-cap-portal'}>
-      {selectionState && !regionMode && (
-        <div
-          className="tlda-lib-cap-pill"
-          role="toolbar"
-          aria-label="Library capture actions"
-          style={{
-            left: `${pillLeft}px`,
-            top: `${pillTop}px`,
-          }}
-          onPointerDown={stopEventPropagation}
-          onPointerUp={stopEventPropagation}
-        >
-          <button
-            type="button"
-            className="tlda-lib-cap-btn tlda-lib-cap-btn--primary"
-            disabled={busy}
-            onClick={() => { void runCapture() }}
-            title="Save selection to Library and copy reference"
-          >
-            {saveLabel}
-          </button>
-          <button
-            type="button"
-            className="tlda-lib-cap-btn tlda-lib-cap-btn--icon"
-            disabled={busy}
-            onClick={() => { setRegionMode(true) }}
-            title="Drag a clipped region (document/PDF + ink) to save to Library"
-            aria-label="Capture region to Library"
-          >
-            ⬚
-          </button>
-        </div>
-      )}
-
       {regionMode && (
         <div
           className="tlda-lib-cap-region-scrim"
@@ -396,5 +326,33 @@ export function LibraryCaptureAction() {
       )}
     </div>,
     document.body,
+  )
+}
+
+/**
+ * Save, at the end of the quick-actions strip beside Undo, Delete and
+ * Duplicate. Shown only while a capturable selection stands in an idle
+ * select/browse state, so nothing above it in the strip ever moves.
+ */
+export function LibrarySaveQuickAction() {
+  const editor = useEditor()
+  const doc = useContext(ProjectContext)
+  const canSave = useValue('library-save-quick-action', () => {
+    if (!editor.isIn('select.idle') && !editor.isIn('browse.idle')) return false
+    return getCapturableSelectedShapes(editor).length > 0
+  }, [editor])
+  if (!doc?.projectName || !canSave) return null
+  return (
+    <TldrawUiMenuItem
+      id="library-save"
+      label="Save to Library and copy a link"
+      icon={(
+        <svg className="tlui-icon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3.5 2.5h8L14.5 5v10.5h-11z" />
+          <path d="M11 2.5V6h3.5M6 15.5v-4h6v4" />
+        </svg>
+      ) as any}
+      onSelect={() => window.dispatchEvent(new Event('tlda-library-capture-save'))}
+    />
   )
 }
