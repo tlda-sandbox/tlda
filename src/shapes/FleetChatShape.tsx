@@ -5884,6 +5884,10 @@ function FleetChatInner({
   }, [shape.id, chatEventBufferKey])
 
   const goToTail = useCallback((reason: string, detail?: { filterKey?: string }) => {
+    // The list restores its saved anchor as messages arrive. An automatic
+    // tail jump must yield even when it was scheduled before the restore.
+    const preserveScroll = () => reason !== 'jump-button' && anchoredListRef.current?.shouldPreserveScroll()
+    if (preserveScroll()) return
     const prev = goToTailActiveRef.current
     if (prev) {
       // A new run supersedes the old one mid-flight; the old step aborts
@@ -5939,6 +5943,10 @@ function FleetChatInner({
 
     const step = () => {
       if (goToTailRunRef.current !== run) return
+      if (preserveScroll()) {
+        goToTailActiveRef.current = null
+        return
+      }
 
       try {
         anchoredListRef.current?.scrollToTail()

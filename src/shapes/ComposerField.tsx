@@ -21,7 +21,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 // @ts-ignore — vanilla JS module
 import { setVoiceTarget, clearVoiceTarget, completeMessageSend, submitWhenVoiceFinal, isRecording, onRecordingChange, getActiveVoiceTextarea, hasActiveVoiceTarget, isVoiceAccumulatorActive, keepWordsLeftBehind } from '../voice.mjs'
 import { stripPendingSpeechMark } from '../voice-pending-mark.mjs'
-import { getComposerDraft, saveComposerDraft, flushComposerDraftIfUnchanged, flushAllComposerDrafts, clearComposerDraft } from '../stores/composerDraftStore'
+import { getComposerDraft, saveComposerDraft, flushComposerDraftIfUnchanged, flushAllComposerDrafts, clearComposerDraft, restoreComposerCursorAfterReload } from '../stores/composerDraftStore'
 
 type DispatchedComposerSend = {
   accepted: true
@@ -256,6 +256,7 @@ export function ComposerField({
         ta.dispatchEvent(new Event('input', { bubbles: true }))
       }
     }
+    if (ta) restoreComposerCursorAfterReload(ta, draftKey)
     return () => { flushAllComposerDrafts() }
   // Only a change of key moves words; `draftFollows` says how it does.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -462,6 +463,7 @@ export function ComposerField({
     <textarea
       ref={inputRef as any}
       className={mergedClassName}
+      data-composer-draft-key={draftKey}
       placeholder={placeholder}
       rows={1}
       inputMode={inputMode}

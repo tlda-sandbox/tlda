@@ -48,6 +48,7 @@ declare global {
 
 const DEFAULT_CHECK_INTERVAL_MS = 30_000
 const DEFAULT_INITIAL_DELAY_MS = 5_000
+const BUILD_INFO_TIMEOUT_MS = 5_000
 
 let state: FreshnessState = {
   loaded: normalizeBuildInfo(typeof __TLDA_APP_BUILD_INFO__ !== 'undefined' ? __TLDA_APP_BUILD_INFO__ : null),
@@ -62,6 +63,16 @@ let state: FreshnessState = {
 
 let installed = false
 let inFlight: Promise<FreshnessState> | null = null
+const listeners = new Set<() => void>()
+
+export function subscribeAppShellFreshness(listener: () => void) {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+export function appShellIsStale() {
+  return PAGES_FROM !== 'files' && classifyAppShellFreshness(state.loaded, state.latest) === 'stale'
+}
 
 function shaOf(info: BuildInfo | null) {
   return info?.gitSha || info?.sha || null
@@ -100,14 +111,21 @@ export function getAppShellFreshnessSummary() {
 }
 
 async function fetchLatestBuildInfo(fetcher: typeof fetch, endpoint: string) {
-  const res = await fetcher(endpoint, {
-    cache: 'no-store',
-    headers: { Accept: 'application/json' },
-  })
-  if (!res.ok) throw new Error(`build-info HTTP ${res.status}`)
-  const json = await res.json()
-  if (!json?.ok) throw new Error(json?.error || 'build-info response not ok')
-  return normalizeBuildInfo(json)
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), BUILD_INFO_TIMEOUT_MS)
+  try {
+    const res = await fetcher(endpoint, {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    })
+    if (!res.ok) throw new Error(`build-info HTTP ${res.status}`)
+    const json = await res.json()
+    if (!json?.ok) throw new Error(json?.error || 'build-info response not ok')
+    return normalizeBuildInfo(json)
+  } finally {
+    clearTimeout(timeout)
+  }
 }
 
 export async function checkAppShellFreshness(reason = 'manual', options: InstallOptions = {}) {
@@ -149,6 +167,7 @@ export async function checkAppShellFreshness(reason = 'manual', options: Install
     return state
   })().finally(() => {
     inFlight = null
+    for (const listener of listeners) listener()
   })
 
   return inFlight

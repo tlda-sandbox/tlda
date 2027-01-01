@@ -141,6 +141,14 @@ export function openEditorDraftForFile(projectName: string, file: string): OpenE
   return null
 }
 
+/** A reload must never turn the source editor’s pagehide flush into an approval. */
+export function hasUnsettledSourceEditor() {
+  return editors.get().some(editor => {
+    const draft = editor.draftState?.()
+    return !!draft && (draft.dirty || draft.conflicted)
+  })
+}
+
 export async function openSource(projectName: string, file: string, line: number, column?: number, alternate = false) {
   return openSourceAt(projectName, { file, line, column }, alternate)
 }

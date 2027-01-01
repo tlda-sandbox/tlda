@@ -1295,6 +1295,10 @@ function writeBrowserDurableOutbox(rows) {
   localStorage.setItem(BROWSER_DURABLE_OUTBOX_KEY, JSON.stringify(rows))
 }
 
+export function hasWaitingFleetWrites() {
+  return readBrowserDurableOutbox().length > 0
+}
+
 function requiredSocketHuman(operation, payload) {
   if (operation === 'prefs-set' && (payload.key === DECK_DEPTH_PREF || isReview(payload.key))) return payload.user
   if (operation === 'report-close' && payload.choiceAnswer) return payload.agent
