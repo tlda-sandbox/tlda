@@ -807,7 +807,13 @@ export async function sendMessage(to, text, opts = {}) {
   const _t0 = performance.now()
   try {
     const { type, ...payload } = body
-    const d = await browserFleetTransport.durable(type, payload, { operationId: body._tempId })
+    const d = await browserFleetTransport.durable(type, payload, {
+      operationId: body._tempId,
+      onQueued: opts.onQueued,
+      preparePayload: opts.preparePayload,
+      keepOnRejection: opts.keepOnRejection,
+      composer: opts.composer,
+    })
     console.log(`[chat-send] to=${to} id=${d.event_id} ws=${Math.round(performance.now()-_t0)}ms text=${text.substring(0,30)}`)
     // A durable send that only reached the outbox is queued, not sent. Reporting
     // ok for it is a success this layer can't support: it's what stops the caller
@@ -852,6 +858,9 @@ export function updateOptimisticEvent(tempId, updates, bufferKey) {
 
 /** Remove a local optimistic event that never reached the server. */
 export function removeOptimisticEvent(tempId) {
+  const rows = readBrowserDurableOutbox()
+  const kept = rows.filter(row => row.operationId !== tempId || !row.rejected || row.payload.from !== _humanId)
+  if (kept.length !== rows.length) writeBrowserDurableOutbox(kept)
   const ev = _store.removeByTempId(tempId)
   if (ev) {
     removeFleetEvent(ev)
@@ -1305,6 +1314,28 @@ function writeBrowserDurableOutbox(rows) {
   localStorage.setItem(BROWSER_DURABLE_OUTBOX_KEY, JSON.stringify(rows))
 }
 
+/** A refusal after reload has no original composer to restore the text. */
+export function watchRejectedOutboxChats(draftKey) {
+  const show = () => {
+    for (const row of readBrowserDurableOutbox()) {
+      if (!row.rejected || row.composer?.draftKey !== draftKey || row.payload.from !== _humanId) continue
+      injectOptimisticEvent({
+        _tempId: row.operationId,
+        _failed: true,
+        type: 'chat',
+        event_type: 'chat',
+        from: row.payload.from,
+        recipients: row.payload.to.split('|'),
+        text: row.payload.message,
+        timestamp: row.createdAt,
+        read: false,
+      }, row.composer.bufferKey)
+    }
+  }
+  show()
+  return subscribe('chat-outbox', null, show)
+}
+
 function requiredSocketHuman(operation, payload) {
   if (operation === 'spawn' && payload.checkoutUser) return payload.checkoutUser
   if (operation === 'prefs-set' && (payload.key === DECK_DEPTH_PREF || isReview(payload.key))) return payload.user
@@ -1334,7 +1365,7 @@ function markOutboxRowTransmitted(operationId) {
  */
 function sendWaitingChats() {
   for (const row of readBrowserDurableOutbox()) {
-    if (row.operation !== 'chat') continue
+    if (row.operation !== 'chat' || row.rejected) continue
     const settled = () => writeBrowserDurableOutbox(readBrowserDurableOutbox().filter(item => item.operationId !== row.operationId))
     sendBrowserRequestAttempt(row.operation, { ...row.payload, operation_id: row.operationId }, {
       envelope: row.envelope,
@@ -1342,7 +1373,16 @@ function sendWaitingChats() {
     }).then(settled, error => {
       if (!error?.fleetServerRejected) return
       log.error('fleet-transport', 'waiting chat rejected', { operation_id: row.operationId, error: error.message })
-      settled()
+      if (!row.composer) {
+        settled()
+        return
+      }
+      const rows = readBrowserDurableOutbox()
+      const pending = rows.find(item => item.operationId === row.operationId)
+      if (!pending) return
+      pending.rejected = true
+      writeBrowserDurableOutbox(rows)
+      notify('chat-outbox', pending)
     })
   }
 }
@@ -1403,17 +1443,44 @@ async function flushBrowserDurableOutbox(humanId = null) {
 async function sendBrowserDurable(operation, payload = {}, options = {}) {
   const operationId = options.operationId || payload._tempId || crypto.randomUUID()
   const rows = readBrowserDurableOutbox()
-  if (!rows.some(row => row.operationId === operationId)) {
+  const existing = rows.find(row => row.operationId === operationId)
+  if (!existing) {
     rows.push({
       operationId,
       operation,
       payload,
       envelope: options.envelope,
+      composer: options.composer,
       transmitted: false,
       transmittedAt: null,
       createdAt: new Date().toISOString(),
     })
     writeBrowserDurableOutbox(rows)
+  }
+  options.onQueued?.()
+  payload = existing?.payload ?? payload
+  if (!existing && options.preparePayload) {
+    // Replay can send the original payload while optional details are loading.
+    // Keep that payload stable once its operation id has reached the server.
+    let timer
+    try {
+      const prepared = await Promise.race([
+        options.preparePayload(payload),
+        new Promise(resolve => { timer = setTimeout(() => resolve(null), 3000) }),
+      ])
+      const latest = readBrowserDurableOutbox()
+      const row = latest.find(item => item.operationId === operationId)
+      if (prepared && row && !row.transmitted) {
+        row.payload = prepared
+        writeBrowserDurableOutbox(latest)
+        payload = prepared
+      }
+    } catch (error) {
+      // The original message is already stored. Send it if optional enrichment fails.
+      log.warn('fleet-transport', 'sending with the stored payload', { operation_id: operationId, error: String(error) })
+    } finally {
+      clearTimeout(timer)
+    }
   }
   const requiredHuman = requiredSocketHuman(operation, payload)
   if (requiredHuman && (!_ws || _ws.readyState !== 1 || _socketHumanId !== requiredHuman)) {
@@ -1432,7 +1499,9 @@ async function sendBrowserDurable(operation, payload = {}, options = {}) {
     return result
   } catch (error) {
     if (error?.fleetServerRejected) {
-      writeBrowserDurableOutbox(readBrowserDurableOutbox().filter(row => row.operationId !== operationId))
+      if (!options.keepOnRejection) {
+        writeBrowserDurableOutbox(readBrowserDurableOutbox().filter(row => row.operationId !== operationId || row.rejected))
+      }
       throw error
     }
     return { ok: true, queued: true, operation_id: operationId }

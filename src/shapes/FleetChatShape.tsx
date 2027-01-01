@@ -108,6 +108,7 @@ import {
 import { collapseLandingScrollTop, isReaderInputInFlight } from './chatViewportAnchor.mjs'
 import { measureCssScale } from './anchoredScrollPhysics.mjs'
 import { useProjectPreambleMacros } from '../fleet/useProjectPreambleMacros'
+import { watchRejectedOutboxChats } from '../fleet/fleet-data.mjs'
 // @ts-ignore — vanilla JS module
 import {
   FLEET_TEAM_FROM_ROLE,
@@ -5900,6 +5901,7 @@ function FleetChatInner({
   // This panel's composer text survives any shape recreation, and stays with
   // whom it was written to. See composerDraftStore.
   const composerDraftKey = chatDraftKey(shape.id, sendTargets)
+  useEffect(() => watchRejectedOutboxChats(composerDraftKey), [composerDraftKey, railIdentity.id])
   // Who the box sends to can also change within one conversation: the agent was
   // renamed, the agents list arrived, or the send target was picked by hand.
   const composerDraftHeldRef = useRef({ filterKey, untargeted: sendTargets.length === 0 })
@@ -6142,7 +6144,7 @@ function FleetChatInner({
 
 	  const sendWithFailedRetry = useCallback(async (to: string, text: string, tempId: string, opts: any = {}, attempt = 1): Promise<boolean> => {
 	    try {
-	      const result: any = await sendMessage(to, text, { ...opts, _tempId: tempId })
+	      const result: any = await sendMessage(to, text, { ...opts, _tempId: tempId, keepOnRejection: attempt < 3 })
 	      if (result?.queued) {
 	        updateOptimisticEvent(tempId, { _failed: false, _queued: true }, chatEventBufferKey)
 	        return true
@@ -6959,9 +6961,11 @@ function FleetChatInner({
         timestamp: new Date().toISOString(),
         read: false,
       }, chatEventBufferKey)
+      let queued = false
       const settlement = (async () => {
         const context = gatherViewerContext(editor, doc, shape.id, currentDocVersion(panel, editor))
-        if (context) await enrichContextWithSourceLines(context)
+        const viewportEdges = context?._viewportEdges
+        if (context) delete context._viewportEdges
         const bullets = consumeBulletContexts()
         if (bullets.length > 0 && context) {
           ;(context as any).bullets = bullets
@@ -7007,7 +7011,17 @@ function FleetChatInner({
           }
         }
         const refAttachments = buildRefAttachments(text, editor)
-        const sendOpts: any = context ? { context, _tempId: tempId } : { _tempId: tempId }
+        const sendOpts: any = {
+          context, _tempId: tempId, onQueued: () => { queued = true },
+          composer: { draftKey: composerDraftKey, bufferKey: chatEventBufferKey },
+        }
+        if (viewportEdges?.length) {
+          sendOpts.preparePayload = async (payload: { context: any }) => {
+            const enriched = { ...payload.context, _viewportEdges: viewportEdges }
+            await enrichContextWithSourceLines(enriched)
+            return { ...payload, context: enriched }
+          }
+        }
         if (refAttachments.length > 0) sendOpts.attachments = refAttachments
         if (doc?.projectName) sendOpts.preambleRef = { doc: doc.projectName, version: currentDocVersion(panel, editor) || null }
         // ONE send for the whole target set. `to` is a filter expression, so the
@@ -7015,7 +7029,7 @@ function FleetChatInner({
         // event, every recipient, instead of N independent sends nothing rejoins.
   	      return sendWithFailedRetry(targets.join('|'), text, tempId, sendOpts)
   	    })()
-  	    return { accepted: true as const, settlement }
+      return queued ? { accepted: true as const, settlement } : settlement
     }
     // The client roster is alive-only, so a send target with no roster match is
     // dead, missing, or mistyped — and dead is indistinguishable from unknown
