@@ -20,6 +20,8 @@ jobs:
         editor: [positron, vscode, cursor]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    # Cursor may ask for an account before it opens; that says nothing about the others.
+    continue-on-error: ${{ matrix.editor == 'cursor' }}
     env:
       EDITOR_KIND: ${{ matrix.editor }}
     defaults:

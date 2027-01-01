@@ -29,7 +29,7 @@ const handout = {
   'hw/shared/setup.qmd': strToU8('```{r}\n#| include: false\ndouble <- function(x) 2 * x\n```\n'),
   'hw/data/beds.csv': strToU8('size\n4\n6\n'),
 }
-const html = '<!doctype html><html><head><title>Homework</title></head><body><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></body></html>'
+const html = '<!doctype html><html><head><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></main></body></html>'
 const { defaultBrowserType, ...size } = playwright.devices[process.env.TLDA_TEST_DEVICE] || { viewport: { width: 1280, height: 800 } }
 const device = () => browser.newContext(size)
 let dir, backend, browser, origin, students = 0
@@ -100,10 +100,11 @@ async function bring(locator) {
   }
   assert.fail('the canvas never brought it on screen')
 }
-async function press(locator) { await bring(locator); await locator.click() }
+async function press(locator, options) { await bring(locator); await locator.click(options) }
 async function write(page, text, delay = 0) {
   const answer = on(page).locator('#ans-exr-one')
-  await press(answer.locator('.nb-empty:visible, .cm-content, .nb-piece').last())
+  // Its left end: the page may have been moved aside, with the rest off the screen.
+  await press(answer.locator('.nb-empty:visible, .cm-content, .nb-piece').last(), { position: { x: 12, y: 10 } })
   await answer.locator('.cm-content').waitFor()
   await page.keyboard.press('Control+End')
   await page.keyboard.type(text, { delay })
@@ -221,6 +222,10 @@ test('handing in says first what is missing, and a lost answer is not a second h
   const one = student()
   const page = await one.open(await device())
   const button = on(page).getByRole('button', { name: 'Hand in', exact: true })
+  const { width } = page.viewportSize()
+  const [here, saved] = [await button.boundingBox(), await on(page).locator('.nb-bar > output').boundingBox()]
+  assert.ok(here.x + here.width <= width && Math.abs(here.y + here.height / 2 - saved.y - saved.height / 2) < 4, 'Hand in is not on the screen beside how the work is saved')
+  assert.equal(await on(page).getByRole('button', { name: 'Vim keys' }).count(), width > 600 ? 1 : 0)
   await press(button)
   const dialog = page.locator('dialog')
   await dialog.waitFor()

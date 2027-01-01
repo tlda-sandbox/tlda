@@ -75,6 +75,10 @@ export async function mountNotebook({
   const coarse = window.matchMedia?.('(pointer: coarse)').matches || false
   const notices = createNotices(host)
 
+  // The screen this page is on. In the app the page is a tall frame the canvas scales.
+  const screenWindow = host.ownerDocument.defaultView
+  const onPhone = () => screenWindow.innerWidth <= 600
+
   // ---- Bar: how the work is saved, and the few things that act on all of it.
   const status = element('output', { className: 'nb-status', 'aria-live': 'polite' })
   const retry = element('button', { type: 'button', className: 'nb-button nb-text-button', hidden: true }, 'Retry save')
@@ -406,8 +410,6 @@ export async function mountNotebook({
     entry.element.removeAttribute('title')
     if (entry.title) entry.title.textContent = 'Answer'
     entry.empty = element('div', { className: 'nb-empty', tabIndex: 0, role: 'button', 'aria-label': 'Write an answer' })
-    const header = entry.element.querySelector('.callout-header')
-    header?.append(element('div', { className: 'nb-answer-tools nb-ui' }, vimButton()))
     // An answer belongs to its writer: the template Quarto printed there goes.
     for (const child of [...entry.body.children]) if (![...pieces.values()].some(piece => child === piece.element)) unmatched.add(child)
   }
@@ -467,16 +469,19 @@ export async function mountNotebook({
   }
   if (!lockedByDefault) tools.append(iconButton('playAll', 'Run all chunks', () => void runMany(cells())), hiddenButton)
   tools.append(undoButton)
-  if (!lockedByDefault) tools.append(vimButton())
+  // Without a keyboard Vim has no use, unless it is on and has to be turned off.
+  if (!onPhone() || vimOn) tools.append(vimButton())
   if (download.items.childNodes.length) tools.append(download.root)
   if (typeof adapter.handIn === 'function') {
     const receipt = element('span', { className: 'nb-status nb-receipt', role: 'status' })
     const button = element('button', { type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn(button, receipt) }, 'Hand in')
     tools.append(button)
-    tools.before(receipt)
+    bar.append(receipt)
     void adapter.lastHandIn().then(sent => { if (sent) showReceipt(receipt, sent) }).catch(error => console.warn(error.message))
   }
   syncHidden()
+  // The plain page is the same homework, so it looks like the one on the canvas.
+  if (!onCanvas && adapter.hasDrawing) document.documentElement.classList.add('nb-plain')
   if (!onCanvas && adapter.hasDrawing) {
     void adapter.hasDrawing().then(drawn => {
       if (drawn) bar.append(element('span', { className: 'nb-status nb-drawing', role: 'status' }, 'You have a drawing on this homework. It’s saved, but it can’t be shown right now.'))
@@ -993,9 +998,6 @@ export async function mountNotebook({
     active.editor.focus()
   }
 
-  // The screen this page is on. In the app the page is a tall frame the canvas scales.
-  const screenWindow = host.ownerDocument.defaultView
-  const onPhone = () => screenWindow.innerWidth <= 600
   const drawnAt = () => (screenWindow !== window && window.frameElement?.getBoundingClientRect().width / window.innerWidth) || 1
 
   /** A button's size in this page's pixels that is still a finger wide on screen. */
