@@ -27,6 +27,7 @@ import { saveSticky } from '../sticky/stickySession'
 import { htmlIframeElements } from '../htmlIframeRegistry'
 import { useClassroomAnchors } from './useClassroomAnchors'
 import { ClassroomConnectEditor } from './ClassroomConnectEditor'
+import { ClassroomHomeworks } from './ClassroomHomeworks'
 import { ClassroomRoster, SignInLink } from './ClassroomRoster'
 import { ClassroomRegistration } from './ClassroomRegistration'
 import { ClassroomLecture } from './ClassroomLecture'
@@ -421,7 +422,7 @@ export function ClassroomApp() {
     </div>
     {error && <div role="alert" className="classroom-message">{error}<button type="button" onClick={routeReady ? reload : () => window.location.reload()}>Retry connection</button></div>}
     {otherClass && <div role="status" className="classroom-message">You’re signed in to {otherClass}. This is a different class. <a href={registrationHref()}>Join this class</a></div>}
-    {!page && status && <section className="classroom-gradebook">{courseBookHref && <p className="classroom-gradebook-nav"><a href={courseBookHref} onClick={onCourseBookClick}>Open course book</a></p>}<table><thead><tr><th>Student</th>{status.assignments.map(row => <th key={row.id}>{row.title}{identity?.role === 'instructor' && <>{' '}<a className="classroom-gradebook-notebook" href={classroomDraftHref(row.id)}>Notebook</a></>}</th>)}</tr></thead>
+    {!page && status && <section className="classroom-gradebook">{courseBookHref && <p className="classroom-gradebook-nav"><a href={courseBookHref} onClick={onCourseBookClick}>Open course book</a></p>}{identity?.role === 'instructor' && <ClassroomHomeworks courseId={courseId} status={status} onChange={reload} />}<table><thead><tr><th>Student</th>{status.assignments.map(row => <th key={row.id}>{row.title}{identity?.role === 'instructor' && <>{' '}<a className="classroom-gradebook-notebook" href={classroomDraftHref(row.id)}>Notebook</a></>}</th>)}</tr></thead>
       <tbody>{status.rows.map(row => <tr key={row.id}><th>{row.displayName}{row.onClassList === false && <small> Not on the class list</small>}</th>{status.assignments.map(assignment => {
         const cell = row.assignments.find(cell => cell.assignmentId === assignment.id)
         return <td key={assignment.id}><button type="button" disabled={!cell?.contentRef} onClick={() => { setStudentId(row.id); setAssignmentId(assignment.id); reload() }}>{cell?.state === 'not-submitted' || !cell ? 'Not handed in' : cell.state}</button>{cell?.submittedAt && <small> {new Date(cell.submittedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}{cell.late && <strong> Late</strong>}{cell.pressedAt && ` Pressed Submit ${new Date(cell.pressedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}, by their computer’s clock.`}{cell.buildFailed && ' Didn’t build'}</small>}{identity?.role === 'student' && <>{' '}<a href={classroomDraftHref(assignment.id)}>Notebook</a></>}</td>

@@ -10,6 +10,9 @@ const zone = () => new Intl.DateTimeFormat([], { timeZoneName: 'longGeneric' }).
 const field = (time: number) => new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`
 
+/** A name its .qmd could carry, from its title: "Homework 7" is homework-7. */
+const named = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+
 /** What moving a due date does, besides moving it. */
 export function movingMeans(was: number, next: number, handedInAt: number[], now: number): string[] {
   const late = handedInAt.filter(time => time > next && time <= was).length, onTime = handedInAt.filter(time => time > was && time <= next).length
@@ -74,7 +77,7 @@ export function ClassroomHomeworks({ courseId, status, onChange }: { courseId: s
         </tr>
       })}
         <tr>
-          <th><input aria-label="New homework’s title" placeholder="Add a homework" value={adding.title} onChange={event => setAdding({ ...adding, title: event.target.value })} /></th>
+          <th><input aria-label="New homework’s title" placeholder="Add a homework" value={adding.title} onChange={event => setAdding({ ...adding, title: event.target.value, ...(adding.id === named(adding.title) ? { id: named(event.target.value) } : {}) })} /></th>
           <td><input type="datetime-local" aria-label="When the new homework is due" value={adding.due} onChange={event => setAdding({ ...adding, due: event.target.value })} /></td>
           <td colSpan={2}><input aria-label="Its name in the .qmd" placeholder="Its name in the .qmd" title="What its .qmd says after tlda-classroom-assignment:. The file can come later, with this name in it."
             value={adding.id} onChange={event => setAdding({ ...adding, id: event.target.value })} />{' '}
