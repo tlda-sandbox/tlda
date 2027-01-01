@@ -61,7 +61,7 @@ export async function workingAgentLookup(fleetStore, project, sendDaemonEphemera
   const fail = (agentId, daemonKey, reason) => result.incomplete.push({ agentId, daemonKey, reason })
   let agents
   try {
-    agents = await fleetStore.getAliveAgents()
+    agents = await fleetStore.getAliveAgents('workingAgentLookup')
     if (!Array.isArray(agents)) throw new Error('invalid fleet roster reply')
   } catch (error) {
     fail(null, null, `fleet roster unavailable: ${error.message}`)

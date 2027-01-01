@@ -5,6 +5,20 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { FleetStoreClient } from './fleet-store-client.mjs'
 
+test('full roster counts identify each caller without changing the reply', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tlda-roster-counts-'))
+  const client = new FleetStoreClient(join(dir, 'fleet.db'), { taskDoc: false })
+  t.after(async () => { await client.close(); rmSync(dir, { recursive: true, force: true }) })
+  await client.ready()
+  const all = await client.getAliveAgents()
+  for (const caller of ['agentSearch', 'wsRosterTruth', 'agentSearch']) {
+    assert.deepEqual(await client.getAliveAgents(caller), all)
+  }
+  const stats = client.queueStats().byMethod.getAliveAgents
+  assert.equal(stats.calls, 4)
+  assert.deepEqual(stats.byCaller, { unspecified: 1, agentSearch: 2, wsRosterTruth: 1 })
+})
+
 test('slowest history runtime carries counts from that query and its own enqueue-to-start time', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-history-counts-'))
   const client = new FleetStoreClient(join(dir, 'fleet.db'), { taskDoc: false })

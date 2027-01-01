@@ -196,6 +196,14 @@ export class FleetStoreClient {
     return new Promise((resolve, reject) => {
       this._pending.set(id, { resolve, reject, method, queuedAt: performance.now() })
       this._recordQueued(method)
+      // A profile of the reply sees only the worker's message handler. Count
+      // full roster reads here, where the calling path is still known.
+      if (method === 'getAliveAgents') {
+        const stats = this._methodStats(method)
+        const callers = stats.byCaller ??= new Map()
+        const caller = args[0] || 'unspecified'
+        callers.set(caller, (callers.get(caller) || 0) + 1)
+      }
       this._worker.postMessage({ id, method, args })
     })
   }
@@ -294,6 +302,7 @@ export class FleetStoreClient {
         runMaxMs: stats.runMaxMs,
         runSamples: stats.runSamples || 0,
         ...(stats.slowestHistory && { slowestHistory: { ...stats.slowestHistory } }),
+        ...(stats.byCaller && { byCaller: Object.fromEntries(stats.byCaller) }),
       }
     }
     return {
