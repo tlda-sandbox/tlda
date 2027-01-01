@@ -96,3 +96,34 @@ test('the same work twice keeps its first receipt and its mark; different work i
   assert.equal(handIns.length, 2)
   assert.equal(handIns[1].submittedAt, first.submittedAt)
 })
+
+test('an old hand-in sent again after its answer was lost never comes back over a newer one', async t => {
+  const { store, server } = await classroom(t)
+  const older = { ...homework(server), archiveBytes: zip('Six.'), press: 'press-older' }
+  const first = await handIn(older)
+  const newer = await handIn({ ...homework(server), archiveBytes: zip('Seven.'), press: 'press-newer' })
+  store.setStatus('beds', 'garden:bea', 'graded')
+  assert.deepEqual(await handIn(older), first, 'it is told its own receipt')
+  const mine = store.getSubmission('beds', 'garden:bea')
+  assert.deepEqual([mine.submittedAt, mine.gradingStatus, mine.handIns.length], [newer.submittedAt, 'graded', 2])
+  // Handing the older work in on purpose is another press, and is the newest.
+  await handIn({ ...older, press: 'press-on-purpose' })
+  const again = store.getSubmission('beds', 'garden:bea')
+  assert.deepEqual([again.gradingStatus, again.handIns.length, again.handIns[0].press], ['ungraded', 3, 'press-on-purpose'])
+})
+
+test('one that began to arrive first and took longer is kept, and is not the newest; its receipt says when it began', async t => {
+  const { store, server } = await classroom(t)
+  const { hostname, port } = new URL(server), slow = zip('Six.'), began = Date.now()
+  const arriving = http.request({ hostname, port, method: 'POST', path: '/api/classroom/assignments/beds/mine/upload?press=press-slow', headers: { 'content-type': 'application/zip', 'content-length': slow.length, 'x-tlda-student-token': homework(server).classroomToken } })
+  const answered = new Promise((resolve, reject) => arriving.on('response', response => { let text = ''; response.on('data', chunk => { text += chunk }); response.on('end', () => resolve(JSON.parse(text))) }).on('error', reject))
+  arriving.write(slow.subarray(0, 20))
+  await new Promise(resolve => setTimeout(resolve, 300))
+  const quick = await handIn({ ...homework(server), archiveBytes: zip('Seven.') })
+  store.setStatus('beds', 'garden:bea', 'graded')
+  arriving.end(slow.subarray(20))
+  const receipt = await answered
+  assert.ok(Date.parse(receipt.submittedAt) - began < 250, 'the time it began')
+  const mine = store.getSubmission('beds', 'garden:bea')
+  assert.deepEqual([mine.submittedAt, mine.gradingStatus, mine.handIns.length], [quick.submittedAt, 'graded', 2])
+})

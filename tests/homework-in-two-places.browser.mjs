@@ -245,6 +245,37 @@ test('handing in says first what is missing, and a lost answer is not a second h
   assert.deepEqual([uploads, await one.handIns()], [2, 1])
 })
 
+test('a hand-in sent again by itself after its answer was lost does not come back over a newer one from another tab', { timeout: 60_000 }, async () => {
+  const one = student()
+  const first = await one.open(await device()), second = await one.open(await device())
+  const receipt = page => on(page).locator('.nb-receipt')
+  const handIn = async page => {
+    await press(on(page).getByRole('button', { name: 'Hand in', exact: true }))
+    await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
+  }
+  await write(first, 'The older answer.')
+  assert.ok(await until(async () => /The older answer/.test(await shown(second))))
+  let uploads = 0, letGo
+  const newerIsIn = new Promise(resolve => { letGo = resolve })
+  await first.route('**/mine/upload**', async route => {
+    if (uploads++) { await newerIsIn; return route.continue() }
+    await route.fetch()
+    return route.abort()
+  })
+  await handIn(first)
+  assert.ok(await until(() => uploads === 2), 'it is sent again')
+  await write(second, ' And the newer one.')
+  assert.ok(await until(async () => /And the newer one/.test(await one.saved())))
+  await handIn(second)
+  assert.ok(await until(async () => /^Handed in/.test(await receipt(second).innerText())))
+  const latest = async () => (await fetch(`${origin}/api/classroom/assignments/hw/mine`, { headers: { 'x-tlda-student-token': one.token } })).json()
+  const newer = await latest()
+  letGo()
+  assert.ok(await until(async () => /^Handed in/.test(await receipt(first).innerText())))
+  const now = await latest()
+  assert.deepEqual([now.archiveFile, now.handIns.length], [newer.archiveFile, 2])
+})
+
 test('a result shows on the student’s other device, open already or opened later, and changed code says to run it again', { timeout: 60_000 }, async () => {
   const one = student()
   const output = page => on(page).locator('#ans-exr-two .nb-output')

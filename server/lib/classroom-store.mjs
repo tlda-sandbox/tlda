@@ -241,11 +241,14 @@ export class ClassroomStore {
         -- instructor says where it belongs. 'sorted_into' is the row that made.
         problem TEXT, sorted_at TEXT, sorted_into TEXT,
         -- When the student pressed Submit, by their own computer's clock, if that was earlier.
-        pressed_at TEXT
+        pressed_at TEXT,
+        -- Which press of the button it was: sent again after a lost answer, it is the same one.
+        press TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_hand_ins_student ON hand_ins(assignment_id, student_id, submitted_at);
       INSERT OR IGNORE INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title)
         SELECT archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title FROM submissions WHERE archive_file IS NOT NULL`)
+    if (!this.db.pragma('table_info(hand_ins)').some(column => column.name === 'press')) this.db.exec('ALTER TABLE hand_ins ADD COLUMN press TEXT')
     // Nothing here ever deletes a hand-in, so the database refuses to: not for a
     // script or a person at a prompt either, and not by way of a student or a
     // class. The table rebuild above drops whole tables, which this does not see.
@@ -1054,14 +1057,18 @@ export class ClassroomStore {
     return this.getAssignment(assignmentId)
   }
 
-  submit({ assignmentId, studentId, contentRef, answerIds = null, pagePath = null, title = null, archiveFile = null, sha256 = null, buildFailed = false, pressedAt = null, submittedAt = new Date().toISOString() }) {
+  submit({ assignmentId, studentId, contentRef, answerIds = null, pagePath = null, title = null, archiveFile = null, sha256 = null, buildFailed = false, pressedAt = null, press = null, submittedAt = new Date().toISOString() }) {
     return this.db.transaction(() => {
       if (archiveFile) {
-        // The same bytes again are the same hand-in, sent by somebody whose
-        // first answer was lost. The first receipt stands and nothing is reset.
-        const [latest] = this.handIns(assignmentId, studentId)
-        if (sha256 && latest?.sha256 === sha256) return this.getSubmission(assignmentId, studentId)
-        this.#recordHandIn({ archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed, pressedAt })
+        // The same press again is the same hand-in, sent by somebody whose first
+        // answer was lost: its receipt stands and nothing is reset, even when
+        // another has come in since. So are the same bytes as the newest.
+        const handIns = this.handIns(assignmentId, studentId), [latest] = handIns
+        const again = (press && handIns.find(handIn => handIn.press === press)) || (sha256 && latest?.sha256 === sha256 && latest)
+        if (again) return { ...this.getSubmission(assignmentId, studentId), submittedAt: again.submittedAt, archiveFile: again.archiveFile, pagePath: again.pagePath, title: again.title }
+        this.#recordHandIn({ archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed, pressedAt, press })
+        // One that began to arrive earlier but took longer is kept, and is not the newest.
+        if (latest?.submittedAt > submittedAt) return { ...this.getSubmission(assignmentId, studentId), submittedAt, archiveFile, pagePath, title }
       }
       this.db.prepare(`INSERT INTO submissions(assignment_id,student_id,content_ref,submitted_at,grading_status,answer_ids,page_path,title,archive_file)
         VALUES (?,?,?,?, 'ungraded', ?, ?, ?, ?) ON CONFLICT(assignment_id,student_id) DO UPDATE SET
@@ -1171,7 +1178,7 @@ export class ClassroomStore {
 
   /** Every hand-in of one student's in one homework, newest first. */
   handIns(assignmentId, studentId) {
-    return this.db.prepare(`SELECT archive_file AS archiveFile,submitted_at AS submittedAt,page_path AS pagePath,title,sha256,build_failed AS buildFailed,pressed_at AS pressedAt
+    return this.db.prepare(`SELECT archive_file AS archiveFile,submitted_at AS submittedAt,page_path AS pagePath,title,sha256,build_failed AS buildFailed,pressed_at AS pressedAt,press
       FROM hand_ins WHERE problem IS NULL AND assignment_id=? AND student_id=? ORDER BY submitted_at DESC, rowid DESC`)
       .all(assignmentId, studentId).map(row => ({ ...row, buildFailed: !!row.buildFailed }))
   }
@@ -1212,17 +1219,15 @@ export class ClassroomStore {
       const odd = this.db.prepare('SELECT submitted_at AS submittedAt,sha256,pressed_at AS pressedAt FROM hand_ins WHERE archive_file=? AND problem IS NOT NULL AND sorted_at IS NULL').get(archiveFile)
       if (!odd) return null
       this.db.prepare('UPDATE hand_ins SET sorted_at=?, sorted_into=? WHERE archive_file=?').run(new Date().toISOString(), copy, archiveFile)
-      const current = this.getSubmission(assignmentId, studentId)
       const placed = { assignmentId, studentId, contentRef, answerIds, pagePath, title, archiveFile: copy, sha256: odd.sha256, buildFailed, submittedAt: odd.submittedAt, pressedAt: odd.pressedAt }
-      if (!current || current.submittedAt <= odd.submittedAt) return this.submit(placed)
-      this.#recordHandIn(placed)
+      this.submit(placed)
       return this.getSubmission(assignmentId, studentId)
     })()
   }
 
-  #recordHandIn({ archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed, pressedAt }) {
-    this.db.prepare(`INSERT INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title,sha256,build_failed,pressed_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed ? 1 : 0, pressedAt)
+  #recordHandIn({ archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed, pressedAt, press = null }) {
+    this.db.prepare(`INSERT INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title,sha256,build_failed,pressed_at,press)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed ? 1 : 0, pressedAt, press)
   }
 
   /** Everything of one student's kept under a homework's name, odd or not, for somebody asking whether it arrived. */

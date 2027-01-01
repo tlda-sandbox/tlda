@@ -108,9 +108,11 @@ async function homeworkInOtherClass({ server, assignmentId, classroomToken, fetc
   }
 }
 
-async function submitSubmissionArchive({ server, assignmentId, classroomToken, archiveBytes, pagePath, pressedAt, silence, fetchImpl = request }) {
+async function submitSubmissionArchive({ server, assignmentId, classroomToken, archiveBytes, pagePath, pressedAt, press, silence, fetchImpl = request }) {
   const endpoint = new URL(`/api/classroom/assignments/${encodeURIComponent(assignmentId)}/mine/upload`, server)
   if (pagePath) endpoint.searchParams.set('pagePath', pagePath)
+  // Which press this is, so that sending it again is not handing in again.
+  if (press) endpoint.searchParams.set('press', press)
   const response = await fetchImpl(endpoint, {
     method: 'POST',
     headers: {

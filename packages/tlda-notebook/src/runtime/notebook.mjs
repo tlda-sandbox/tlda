@@ -112,6 +112,7 @@ export async function mountNotebook({
   const retired = new Map()
   let active = null
   let last = null
+  let handInPressed = false
   let library = null
   let vimOn = readFlag(VIM_KEY)
   let showHidden = !lockedByDefault && readFlag(HIDDEN_KEY)
@@ -477,7 +478,8 @@ export async function mountNotebook({
     const button = element('button', { type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn(button, receipt) }, 'Hand in')
     tools.append(button)
     bar.append(receipt)
-    void adapter.lastHandIn().then(sent => { if (sent) showReceipt(receipt, sent) }).catch(error => console.warn(error.message))
+    // Unless the button has been pressed since: what came of that is newer.
+    void adapter.lastHandIn().then(sent => { if (sent && !handInPressed) showReceipt(receipt, sent) }).catch(error => console.warn(error.message))
   }
   syncHidden()
   // The plain page is the same homework, so it looks like the one on the canvas.
@@ -871,6 +873,7 @@ export async function mountNotebook({
   }
 
   async function handIn(button, receipt) {
+    handInPressed = true
     button.disabled = true
     const before = [...receipt.childNodes]
     const say = text => { receipt.textContent = text }
@@ -885,7 +888,7 @@ export async function mountNotebook({
       say('Handing in…')
       // Refused if anything was typed since, here or on another device.
       const own = await adapter.ownFiles(revision)
-      built = await buildHandIn({ answers: found, own })
+      built = { ...await buildHandIn({ answers: found, own }), press: [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('') }
       let sent
       try { sent = await adapter.handIn(built) }
       catch (error) {

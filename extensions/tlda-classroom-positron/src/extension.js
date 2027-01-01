@@ -1,5 +1,6 @@
 'use strict'
 const vscode = require('vscode')
+const { randomUUID } = require('crypto')
 const path = require('path')
 const fs = require('fs')
 const { zipSync } = require('fflate')
@@ -14,7 +15,7 @@ const { homeworkFiles } = require('./homework-files')
 const { findQuarto, rEnvironment } = require('./find-tools')
 const { build, buildAsItIs, explainFailure } = require('./build-homework')
 const { offerWaiting, sendKept } = require('./submit-command')
-const { waitingHandIns } = require('./waiting-hand-in')
+const { waitingHandIns, whichHomework } = require('./waiting-hand-in')
 const { returnToClassroom } = require('./return-to-classroom')
 const { syncHomework } = require('./sync-command')
 
@@ -149,6 +150,10 @@ async function zipForSubmission() {
 // Hand in without leaving the editor. The ZIP command stays: it is the way to
 // hand in when the network is the thing that is broken, and it is what a
 // student who has already been told "upload this" is looking for.
+//
+// One press at a time for each homework, as far as keeping what it made: a slow build
+// from an earlier press must never end up over the work of a later one.
+const presses = new Map()
 async function submitHomework(context, waiting) {
   try {
     const file = await activeQmd()
@@ -162,10 +167,18 @@ async function submitHomework(context, waiting) {
       await vscode.window.showErrorMessage('Not handed in. This file doesn’t say which class it belongs to. Download the homework again from the class website, or use "Zip for submission" and send that to your instructor.')
       return
     }
-    const prepared = await prepareArchive('Submit anyway', file)
-    if (!prepared) return
-    const work = { server, assignmentId: header.assignmentId || 'unnamed', file, pressedAt, pagePath: prepared.pagePath, notSent: prepared.notSent, archiveBytes: prepared.bytes, source: prepared.source }
-    waiting.keep(work)
+    const assignmentId = header.assignmentId || 'unnamed', homework = whichHomework({ server, assignmentId, file })
+    const before = presses.get(homework)
+    let kept
+    presses.set(homework, new Promise(resolve => { kept = resolve }))
+    await before
+    let work
+    try {
+      const prepared = await prepareArchive('Submit anyway', file)
+      if (!prepared) return
+      work = { server, assignmentId, file, pressedAt, press: randomUUID(), pagePath: prepared.pagePath, notSent: prepared.notSent, archiveBytes: prepared.bytes, source: prepared.source }
+      waiting.keep(work)
+    } finally { kept() }
     await sendKept(work, waiting)
   } catch (error) {
     await vscode.window.showErrorMessage(`Not handed in. ${explainFailure(error)}`)

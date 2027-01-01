@@ -1,5 +1,5 @@
 'use strict'
-const { createHash } = require('node:crypto')
+const { createHash, randomUUID } = require('node:crypto')
 const { ClassroomUploadError, submitSubmissionArchive, latestHandIns } = require('./classroom-upload')
 
 const NEVER_LEFT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN'])
@@ -23,13 +23,13 @@ async function askWhetherHandedIn({ server, assignmentId, classroomToken, sha256
  * what the server said was wrong, if it answered at all) or
  * `{ state: 'unknown' }`, and throws only what the server refused.
  */
-async function handIn({ archiveBytes, pagePath, pressedAt, send = submitSubmissionArchive, list, pause = wait, onDoubt = () => {}, ...homework }) {
+async function handIn({ archiveBytes, pagePath, pressedAt, press = randomUUID(), send = submitSubmissionArchive, list, pause = wait, onDoubt = () => {}, ...homework }) {
   const sha256 = createHash('sha256').update(archiveBytes).digest('hex')
   let anySent = false, held = null, problem = null
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt) await pause(3000)
     try {
-      const receipt = await send({ ...homework, archiveBytes, pagePath, pressedAt })
+      const receipt = await send({ ...homework, archiveBytes, pagePath, pressedAt, press })
       return { state: 'handed-in', submittedAt: receipt.submittedAt, ...(receipt.name ? { name: receipt.name } : {}) }
     } catch (error) {
       if (error instanceof ClassroomUploadError && error.status >= 400 && error.status < 500) throw error

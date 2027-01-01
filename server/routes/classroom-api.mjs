@@ -1019,7 +1019,7 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     // The page needs to know which side of the asymmetry it is rendering, and
     // the endpoint already knows. Carrying it here saves the client asking a
     // second question about a request it has already made.
-    res.json({ ...status, viewer: { role: p.role } })
+    res.json({ ...status, ...(p.role === 'student' ? { assignments: status.assignments.map(assignment => forStudent(assignment, p, store)) } : {}), viewer: { role: p.role } })
   })
 
   const sendExport = async (req, res, course, students, assignments, filename) => {
@@ -1292,6 +1292,10 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   // halfway must never be taken for one.
   const UNNAMED = 'unnamed'
   const receiveHandIn = (req, res, namedAssignment, sender) => {
+    // The receipt says when it began to arrive: a slow connection neither makes
+    // work late nor puts it after work that was handed in later.
+    const submittedAt = new Date().toISOString()
+    const press = typeof req.query?.press === 'string' && /^[\w-]{8,64}$/.test(req.query.press) ? req.query.press : null
     const assignmentId = /[/\\\0]/.test(namedAssignment) || ['', '.', '..'].includes(namedAssignment) ? UNNAMED : namedAssignment
     const homework = store.getAssignment(assignmentId)
     // Somebody in both classes is handed in where the homework belongs,
@@ -1334,7 +1338,7 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
           || `${problem ? 'odd' : 'submission'}-${crypto.createHash('sha256').update(JSON.stringify([assignmentId, student.id])).digest('hex')}`
         archiveFile = await submissionFiles.save(contentRef, archive)
         if (settled || req.aborted) { await submissionFiles.discard(contentRef, archiveFile); return }
-        const kept = { archiveFile, assignmentId, studentId: student.id, contentRef, title: read.title, sha256, pressedAt,
+        const kept = { archiveFile, assignmentId, studentId: student.id, contentRef, title: read.title, sha256, pressedAt, press, submittedAt,
           pagePath: read.pagePath ? submissionFiles.pagePath(archiveFile, read.pagePath) : null }
         const submission = problem ? store.keepOddHandIn({ ...kept, problem })
           : store.submit({ ...kept, answerIds: read.answerIds, buildFailed: read.buildFailed })
