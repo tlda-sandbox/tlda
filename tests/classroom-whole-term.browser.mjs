@@ -6,6 +6,8 @@
 //
 // Usage, after vite build:
 //   node --import tsx tests/classroom-whole-term.browser.mjs [--dist <folder>] [--shots <folder>]
+// With a copy of a class site, it does a real homework from it:
+//   --publication <folder with manifest.json and static/> --page homework/<name>.html --answer <id of the box to write in>
 // TLDA_TEST_BROWSER=webkit runs it in Safari's engine, without passkeys, which can
 // only be made up in Chromium. TLDA_TEST_DEVICE='iPhone 13' or 'iPad (gen 7)' is what
 // the students hold; the grader's is a tablet too, or a laptop beside a phone.
@@ -24,18 +26,20 @@ const dist = path.resolve(flag('dist') || 'dist'), shots = flag('shots')
 if (!fs.existsSync(path.join(dist, 'classroom.html'))) throw new Error(`There is no built Classroom page at ${dist}/classroom.html. Run vite build, or pass --dist <folder>.`)
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whole-term-'))
-const book = path.join(dir, 'pub/static/book/homework')
-fs.mkdirSync(path.join(book, 'handouts'), { recursive: true })
+const publication = path.resolve(flag('publication') || path.join(dir, 'pub')), bookPage = flag('page') || 'homework/hw.html', box = flag('answer') || 'ans-exr-one'
 for (const name of ['files', 'rooms']) fs.mkdirSync(path.join(dir, name))
-const box = (kind, id, text) => `<div id="${kind}-${id}" class="callout callout-${kind === 'ans' ? 'answer' : 'exercise'}"><div class="callout-header"><div class="callout-title-container">${kind}</div></div><div class="callout-body">${text}</div></div>`
-fs.writeFileSync(path.join(dir, 'pub/manifest.json'), '{}')
-fs.writeFileSync(path.join(book, 'hw.html'), `<!doctype html><html><head><title>Beds</title></head><body>${box('exr', 'exr-one', '<p>Count the beds.</p>')}${box('ans', 'exr-one', '')}</body></html>`)
-fs.writeFileSync(path.join(book, 'handouts/hw-handout.zip'), zipSync({ 'hw/hw.qmd': strToU8('---\ntitle: Beds\n---\n\n::: {#exr-one .callout-exercise}\nCount the beds.\n:::\n\n::: {#ans-exr-one .callout-answer}\n\n:::\n') }))
-
+const callout = (kind, id, text) => `<div id="${kind}-${id}" class="callout callout-${kind === 'ans' ? 'answer' : 'exercise'}"><div class="callout-header"><div class="callout-title-container">${kind}</div></div><div class="callout-body">${text}</div></div>`
+if (!flag('publication')) {
+  const book = path.join(publication, 'static/book/homework')
+  fs.mkdirSync(path.join(book, 'handouts'), { recursive: true })
+  fs.writeFileSync(path.join(publication, 'manifest.json'), '{}')
+  fs.writeFileSync(path.join(book, 'hw.html'), `<!doctype html><html><head><title>Beds</title></head><body>${callout('exr', 'exr-one', '<p>Count the beds.</p>')}${callout('ans', 'exr-one', '')}</body></html>`)
+  fs.writeFileSync(path.join(book, 'handouts/hw-handout.zip'), zipSync({ 'hw/hw.qmd': strToU8('---\ntitle: Beds\n---\n\n::: {#exr-one .callout-exercise}\nCount the beds.\n:::\n\n::: {#ans-exr-one .callout-answer}\n\n:::\n') }))
+}
 let backend, port
 const start = async () => {
   backend = createClassroomBackend({ database: path.join(dir, 'classroom.db'), filesRoot: path.join(dir, 'files'), roomsRoot: path.join(dir, 'rooms'),
-    clientLogFile: path.join(dir, 'client.log'), publicationManifestPath: path.join(dir, 'pub/manifest.json') })
+    clientLogFile: path.join(dir, 'client.log'), publicationManifestPath: path.join(publication, 'manifest.json') })
   await new Promise(resolve => backend.server.listen(0, '127.0.0.1', resolve))
   port = backend.server.address().port
 }
@@ -46,7 +50,7 @@ const { origin } = site
   const { store } = backend
   store.upsertCourse({ id: 'garden', title: 'Gardening', preferredName: 'Fern' })
   store.registerInstructor({ courseId: 'garden', displayName: 'Fern', universityLogin: 'fern', token: 'fern' })
-  store.upsertAssignment({ id: 'hw', courseId: 'garden', title: 'Beds', dueAt: '2999-01-21T23:59:00-05:00', bookPageFile: 'homework/hw.html' })
+  store.upsertAssignment({ id: 'hw', courseId: 'garden', title: 'Beds', dueAt: '2999-01-21T23:59:00-05:00', bookPageFile: bookPage })
 }
 
 const kind = process.env.TLDA_TEST_BROWSER || 'chromium', passkeys = kind === 'chromium'
@@ -67,7 +71,7 @@ try {
   }
   const joinPage = `${origin}/app.html?workspace=classroom-register&course=garden`
   const homework = page => page.frameLocator('.classroom-reader iframe')
-  const answer = page => homework(page).locator('#ans-exr-one')
+  const answer = page => homework(page).locator(`#${box}`)
   const write = async (page, text) => {
     await answer(page).locator('.nb-empty:visible, .cm-content, .nb-piece').last().click()
     await answer(page).locator('.cm-content').waitFor()
@@ -147,7 +151,12 @@ try {
 
   // Hand in was pressed while it was down: that press counts, once, without another.
   await Promise.all(students.map(async ({ name, first: { page } }) => {
-    await until(async () => /Handed in/.test(await homework(page).locator('.nb-receipt').innerText()), `there is a receipt for ${name}`, 45_000)
+    await until(async () => {
+      // A homework with other questions in it says first that they have no answers yet.
+      const anyway = page.getByRole('button', { name: 'Hand in anyway' })
+      if (await anyway.isVisible()) { await shot(page, `${name}-4-asked`); await anyway.click() }
+      return /Handed in/.test(await homework(page).locator('.nb-receipt').innerText())
+    }, `there is a receipt for ${name}`, 60_000)
     await shot(page, `${name}-4-handed-in`)
   }))
   const receipt = ({ email }) => backend.store.getSubmission('hw', `garden:${email}`)
@@ -162,6 +171,7 @@ try {
     await grader.page.goto(`${origin}/app.html?course=garden&classroomToken=fern`)
     await grader.page.locator('.classroom-gradebook tr', { hasText: name }).getByRole('button', { name: 'ungraded' }).click()
     await panel.getByText('Writing · not recorded').waitFor()
+    if (flag('publication')) { await grader.page.getByLabel('Problem', { exact: true }).selectOption(box); await panel.getByText('Writing · not recorded').waitFor() }
     const marked = () => grader.page.locator('iframe[srcdoc]:visible').evaluateAll(frames => frames.map(frame => new DOMParser().parseFromString(frame.srcdoc, 'text/html').body.textContent).join(' '))
     await until(async () => { const text = await marked(); return ['wrote this.', 'added this.', 'typed this while it was down.'].every(words => text.includes(`${name} ${words}`)) }, 'the grader reads the whole answer')
     await grader.page.locator('[data-testid="tools.draw"], [title*="Draw"], [aria-label*="Draw"]').first().click()

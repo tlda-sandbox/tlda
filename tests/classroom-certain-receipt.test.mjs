@@ -112,20 +112,55 @@ test('an old hand-in sent again after its answer was lost never comes back over 
   assert.deepEqual([again.gradingStatus, again.handIns.length, again.handIns[0].presses], ['ungraded', 3, ['press-on-purpose']])
 })
 
+/** A hand-in that begins to arrive now, and ends when it is told to. */
+function slowly(server, bytes, press) {
+  const { hostname, port } = new URL(server)
+  const arriving = http.request({ hostname, port, method: 'POST', path: `/api/classroom/assignments/beds/mine/upload?press=${press}`, headers: { 'content-type': 'application/zip', 'content-length': bytes.length, 'x-tlda-student-token': homework(server).classroomToken } })
+  const answered = new Promise((resolve, reject) => arriving.on('response', response => { let text = ''; response.on('data', chunk => { text += chunk }); response.on('end', () => resolve(JSON.parse(text))) }).on('error', reject))
+  arriving.write(bytes.subarray(0, 20))
+  return { finish() { arriving.end(bytes.subarray(20)); return answered } }
+}
+const moment = () => new Promise(resolve => setTimeout(resolve, 200))
+
 test('one that began to arrive first and took longer is kept, and is not the newest; its receipt says when it began', async t => {
   const { store, server } = await classroom(t)
-  const { hostname, port } = new URL(server), slow = zip('Six.'), began = Date.now()
-  const arriving = http.request({ hostname, port, method: 'POST', path: '/api/classroom/assignments/beds/mine/upload?press=press-slow', headers: { 'content-type': 'application/zip', 'content-length': slow.length, 'x-tlda-student-token': homework(server).classroomToken } })
-  const answered = new Promise((resolve, reject) => arriving.on('response', response => { let text = ''; response.on('data', chunk => { text += chunk }); response.on('end', () => resolve(JSON.parse(text))) }).on('error', reject))
-  arriving.write(slow.subarray(0, 20))
-  await new Promise(resolve => setTimeout(resolve, 300))
+  const began = Date.now(), slow = slowly(server, zip('Six.'), 'press-slow')
+  await moment()
   const quick = await handIn({ ...homework(server), archiveBytes: zip('Seven.') })
   store.setStatus('beds', 'garden:bea', 'graded')
-  arriving.end(slow.subarray(20))
-  const receipt = await answered
-  assert.ok(Date.parse(receipt.submittedAt) - began < 250, 'the time it began')
+  const receipt = await slow.finish()
+  assert.ok(Date.parse(receipt.submittedAt) - began < 150, 'the time it began')
   const mine = store.getSubmission('beds', 'garden:bea')
   assert.deepEqual([mine.submittedAt, mine.gradingStatus, mine.handIns.length], [quick.submittedAt, 'graded', 2])
+})
+
+test('the same work handed in again while other work was still arriving stays the newest, with its receipt and its mark', async t => {
+  const { store, server } = await classroom(t)
+  const same = { ...homework(server), archiveBytes: zip('Six.') }
+  const first = await handIn({ ...same, press: 'press-first' })
+  store.setStatus('beds', 'garden:bea', 'graded')
+  await moment()
+  const slow = slowly(server, zip('Seven.'), 'press-slow')
+  await moment()
+  assert.deepEqual(await handIn({ ...same, press: 'press-again' }), first)
+  await slow.finish()
+  const mine = store.getSubmission('beds', 'garden:bea')
+  assert.deepEqual([mine.submittedAt, mine.gradingStatus, mine.handIns.length], [first.submittedAt, 'graded', 2])
+  // And what comes after all of it is newer than all of it.
+  const last = await handIn({ ...homework(server), archiveBytes: zip('Eight.') })
+  assert.equal(store.getSubmission('beds', 'garden:bea').submittedAt, last.submittedAt)
+})
+
+test('the first press sent again by itself is not handing in again: other work that came after it stays', async t => {
+  const { store, server } = await classroom(t)
+  const same = { ...homework(server), archiveBytes: zip('Six.'), press: 'press-first' }
+  await handIn(same)
+  await moment()
+  const slow = slowly(server, zip('Seven.'), 'press-slow')
+  await moment()
+  await handIn(same)
+  const receipt = await slow.finish()
+  assert.equal(store.getSubmission('beds', 'garden:bea').submittedAt, receipt.submittedAt)
 })
 
 test('a second press of the same work is remembered too: sent again after something newer, it changes nothing', async t => {
