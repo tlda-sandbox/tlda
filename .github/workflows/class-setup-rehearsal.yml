@@ -28,9 +28,14 @@ jobs:
           set -e
           mkdir -p /tmp/ts
           GOBIN=/tmp/ts GOTOOLCHAIN=go1.26.3 CGO_ENABLED=0 go install tailscale.com/cmd/tailscaled@v1.98.5 tailscale.com/cmd/tailscale@v1.98.5
-          sh class-setup-rehearsal/stage.sh /tmp/ts
+          # a throwaway signing key, made here
+          openssl genrsa -out /tmp/k.pem 2048
+          openssl rsa -in /tmp/k.pem -pubout -out class-setup-rehearsal/release.pub
+          openssl dgst -sha256 -sign /tmp/k.pem -out /tmp/out/release.sig /tmp/out/release.tar.gz
+          sh class-setup-rehearsal/stage.sh /tmp/ts --new-key
+          grep -c new-key /Users/Shared/class-setup/paste-line.txt
           mkdir -p /Users/Shared/class-drop
-          cp /tmp/out/release.tar.gz /tmp/out/release.commit /Users/Shared/class-drop/
+          cp /tmp/out/release.tar.gz /tmp/out/release.commit /tmp/out/release.sig /Users/Shared/class-drop/
           cp /tmp/out/release.sha256 /Users/Shared/class-drop/
       - name: Rehearse
         run: sh class-setup-rehearsal/rehearse.sh

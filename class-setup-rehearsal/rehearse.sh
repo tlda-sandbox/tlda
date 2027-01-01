@@ -16,6 +16,11 @@ setup --check && ok "check" || no "check"
 id $CLASS_USER >/dev/null 2>&1 && no "--check made an account" || ok "--check changed nothing"
 setup && ok "first run" || { no "first run"; logs; exit 1; }
 wait_up && ok "server answers" || { no "server does not answer"; logs; }
+grep -q ' ok: ' $STATUS/update.txt && ok "the signed release was installed" || { no "signed release"; cat $STATUS/update.txt; }
+cp $DROP/release.tar.gz /tmp/rel.keep; cp $DROP/release.sha256 /tmp/sha.keep
+printf x >> $DROP/release.tar.gz; shasum -a 256 $DROP/release.tar.gz | awk '{print $1}' > $DROP/release.sha256
+(cd / && sudo -u $CLASS_USER sh $LIB/update.sh); grep -q 'REFUSED: the signature' $STATUS/update.txt && health && ok "a changed release is refused" || { no "a changed release was not refused"; cat $STATUS/update.txt; }
+cp /tmp/rel.keep $DROP/release.tar.gz; cp /tmp/sha.keep $DROP/release.sha256
 setup && ok "second run" || no "second run"
 sudo -u nobody ls $CLASS_ROOT >/dev/null 2>&1 && no "another account can read the class folder" || ok "class folder closed to others"
 ls $CLASS_ROOT >/dev/null 2>&1 && no "the login account can read the class folder" || ok "class folder closed to the login account"

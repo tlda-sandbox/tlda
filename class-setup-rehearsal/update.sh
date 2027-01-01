@@ -9,7 +9,13 @@ status() { printf '%s update %s\n' "$(date '+%F %T')" "$*" > "$STATUS/update.txt
 want=$(awk '{print $1}' "$DROP/release.sha256")
 [ "$want" = "$(cat "$CLASS_ROOT/app/installed" 2>/dev/null || true)" ] && exit 0
 [ "$want" = "$(cat "$CLASS_ROOT/app/refused" 2>/dev/null || true)" ] && exit 0
-[ "$(shasum -a 256 "$DROP/release.tar.gz" | awk '{print $1}')" = "$want" ] || { status "waiting: the release is not complete"; exit 0; }
+# Work on a copy only the class account can write: the drop folder belongs to somebody else.
+got=$CLASS_ROOT/app/incoming.tar.gz
+cp "$DROP/release.tar.gz" "$got"
+[ "$(shasum -a 256 "$got" | awk '{print $1}')" = "$want" ] || { status "waiting: the release is not complete"; exit 0; }
+# Only a release signed on the build machine gets installed. The signing key is not on this machine.
+[ -f "$DROP/release.sig" ] || { status "waiting: the release is not signed"; exit 0; }
+openssl dgst -sha256 -verify "$(dirname "$0")/release.pub" -signature "$DROP/release.sig" "$got" >/dev/null 2>&1 || { status "REFUSED: the signature does not match the release"; exit 1; }
 # Only a commit that is on main gets installed (asked of GitHub, which is public).
 commit=$(cat "$DROP/release.commit" 2>/dev/null || true)
 printf %s "$commit" | grep -Eq '^[0-9a-f]{40}$' || { status "REFUSED: the release does not name its commit"; printf %s "$want" > "$CLASS_ROOT/app/refused"; exit 1; }
@@ -18,7 +24,7 @@ case $rel in ahead|identical) ;; '') status "waiting: could not ask GitHub about
   *) status "REFUSED: $commit is not on main"; printf %s "$want" > "$CLASS_ROOT/app/refused"; exit 1 ;; esac
 new=$CLASS_ROOT/app/releases/$(printf %s "$want" | cut -c1-12)
 rm -rf "$new"; mkdir -p "$new"
-tar -xzf "$DROP/release.tar.gz" -C "$new"
+tar -xzf "$got" -C "$new"; rm -f "$got"
 grep -q "$commit" "$new/server/build-info.json" 2>/dev/null || { status "REFUSED: the release is not stamped with that commit"; printf %s "$want" > "$CLASS_ROOT/app/refused"; exit 1; }
 [ -f "$new/server/classroom-server.mjs" ] || { status "REFUSED: no server in the release"; printf %s "$want" > "$CLASS_ROOT/app/refused"; exit 1; }
 old=$(readlink "$CLASS_ROOT/app/current" || true)

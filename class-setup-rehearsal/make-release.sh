@@ -44,5 +44,8 @@ cp -R dist "$app/dist"
 tar -czf "$out/release.tar.gz" -C "$app" .
 printf '%s\n' "$commit" > "$out/release.commit"
 shasum -a 256 "$out/release.tar.gz" | awk '{print $1}' > "$out/release.sha256"
+key=${RELEASE_KEY:-$HOME/.config/tlda/class-release-key.pem}
+if [ -f "$key" ]; then openssl dgst -sha256 -sign "$key" -out "$out/release.sig" "$out/release.tar.gz"
+else echo "NOT SIGNED: sign on the Mini:  openssl dgst -sha256 -sign $key -out release.sig release.tar.gz"; fi
 echo "release $commit in $out"
-# To send it: copy release.tar.gz and release.commit into the drop folder first, release.sha256 LAST.
+# To send it: copy release.tar.gz, release.commit and release.sig into the drop folder first, release.sha256 LAST.

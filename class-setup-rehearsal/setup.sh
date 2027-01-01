@@ -119,7 +119,7 @@ setup() {
   tar -xzf "$HERE/node.tar.gz" -C "$LIB/node" --strip-components 1 && chown -R root:wheel "$LIB/node" || stop "could not install Node"
   "$NODE" --version | grep -q '^v24\.' && "$TS_CLI" version >/dev/null 2>&1 || stop "the installed programs do not run on this Mac"
   install -m 644 -o root -g wheel "$HERE/setup.sh" "$LIB/setup.sh" || stop "could not install setup.sh"
-  for f in class.conf unlock.sh run-server.sh backup.sh restore-check.sh update.sh tailscaled.sh; do
+  for f in class.conf unlock.sh run-server.sh backup.sh restore-check.sh update.sh tailscaled.sh release.pub; do
     install -m 644 -o root -g wheel "$HERE/$f" "$LIB/$f" || stop "could not install $f"
   done
   daemon com.tlda.class.unlock    root          "$LIB/unlock.sh"     '<key>RunAtLoad</key><true/>' || stop "could not start the disk job"
