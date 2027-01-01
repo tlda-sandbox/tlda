@@ -771,6 +771,7 @@ function closeVoiceSpanBoundary(kind, submittedText = null) {
   _left = _interim = _right = ''
   _span = null
   if (kind === 'message-send') {
+    _asmPrevLeft = ''
     _voiceBoundaryTelemetry.messageSends++
     if (hadSpan) _voiceBoundaryTelemetry.closedSpanOnMessageSend++
   } else if (kind === 'line-break') {
@@ -2757,6 +2758,7 @@ export function setVoiceTarget(textarea, targetHandle) {
       advanceSpeechEpoch('retarget')
       _left = _interim = _right = ''
       _span = null
+      _asmPrevLeft = ''
       if (_backend === 'deepgram') {
         // The bridge was told the new epoch by advanceSpeechEpoch() above.
         resetDeepgramTextState()
@@ -2912,6 +2914,7 @@ export function setVoiceAccumulator(sink) {
   advanceSpeechEpoch('accumulator')
   _left = _interim = _right = ''
   _span = null
+  _asmPrevLeft = ''
   _accumulator = {
     applyEdit,
     getCursor: sink.getCursor || null,
@@ -2926,7 +2929,6 @@ export function setVoiceAccumulator(sink) {
   }
   if (keepRecording) {
     _lastUserEditAt = 0
-    _asmPrevLeft = ''
     if (_backend === 'deepgram') resetDeepgramTextState()
     else if (_backend === 'whisper-stream') flushWhisperBridge()
     else if (_recognition) {
