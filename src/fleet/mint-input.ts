@@ -218,24 +218,36 @@ export function mintOptionCandidates(prefix: string, specs: MintOptionSpecs): st
   return Object.keys(specs[key]?.values || {}).filter(value => !typed || value.toLowerCase().startsWith(typed))
 }
 
-/** Put the cursor on one option: its token moves to the end, emptied, so its values are offered. */
-export function focusMintOption(input: string, key: string, defaults: [string, string, string]): string {
-  const parsed = parseMintInput(input)
-  const kept = optionTokens(parsed).filter(token => !token.startsWith(`${key}:`))
-  return [...filledPositional(parsed, 3, defaults), ...kept, `${key}:`].join(' ')
+export function mintSelection(text: string, start = text.length, end = start) {
+  return { text, start, end }
 }
 
-/**
- * Put the cursor on one field (1 project, 2 name, 3 model, 4 options). The
- * cursor is always at the end of the text, so the options typed so far go
- * before a field being edited.
- */
-export function moveToMintField(input: string, pos: number, defaults: [string, string, string]): string {
+/** Complete just the token under the cursor, retaining any fields after it. */
+export function completeMintToken(input: string, start: number, candidate: string) {
+  const prefix = applyMintCandidate(input.slice(0, start), candidate)
+  const suffix = input.slice(start).replace(/^\S*/, '')
+  return mintSelection(prefix + suffix, prefix.length)
+}
+
+/** Select the effective value so the choices open without erasing it. */
+export function focusMintOption(input: string, key: string, defaults: [string, string, string]) {
+  const token = Array.from(input.matchAll(/\S+/g)).reverse().find(match => match[0].startsWith(`${key}:`))
+  if (token) return mintSelection(input, token.index + key.length + 1, token.index + token[0].length)
   const parsed = parseMintInput(input)
-  const options = optionTokens(parsed)
-  if (pos > 3) return [...filledPositional(parsed, 3, defaults), ...(options.length ? options : ['effort:'])].join(' ')
-  const typed = [parsed.project, parsed.name || '', parsed.model || ''][pos - 1]
-  return [...options, ...filledPositional(parsed, pos - 1, defaults), typed].join(' ')
+  return mintSelection([...filledPositional(parsed, 3, defaults), ...optionTokens(parsed), `${key}:`].join(' '))
+}
+
+/** Select an existing field in place. Only a missing field needs preceding defaults. */
+export function moveToMintField(input: string, pos: number, defaults: [string, string, string]) {
+  const tokens = Array.from(input.matchAll(/\S+/g))
+  if (pos > 3) {
+    const last = tokens.reverse().find(match => match[0].includes(':'))
+    return focusMintOption(input, last?.[0].split(':')[0] || 'effort', defaults)
+  }
+  const token = tokens.filter(match => !match[0].includes(':'))[pos - 1]
+  if (token) return mintSelection(input, token.index, token.index + token[0].length)
+  const parsed = parseMintInput(input)
+  return mintSelection([...optionTokens(parsed), ...filledPositional(parsed, pos - 1, defaults), ''].join(' '))
 }
 
 function optionTokens(parsed: MintInput): string[] {

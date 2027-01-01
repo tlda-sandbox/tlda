@@ -48,7 +48,7 @@ import { cancelWMDrop, finishWMDrop, updateWMDrop } from '../wm/drop-targets'
 import { useAvailableSpawnModels } from '../fleet/useAvailableSpawnModels'
 import { useConnectedDaemons } from '../fleet/useConnectedDaemons'
 import { ProjectContext } from '../PanelContext'
-import { activeMintToken, applyMintCandidate, CLOUD_MACHINE, NO_PROJECT, focusMintOption, mintActiveOptionKey, mintCandidateDisplayLabel, mintMachineDisplayNames, mintOptionCandidates, mintOptionLabels, mintOptionSpecs, moveToMintField, parseMintInput, resolveMintMachineKey, splitMintOptions } from '../fleet/mint-input'
+import { activeMintToken, completeMintToken, CLOUD_MACHINE, NO_PROJECT, focusMintOption, mintActiveOptionKey, mintCandidateDisplayLabel, mintMachineDisplayNames, mintOptionCandidates, mintOptionLabels, mintOptionSpecs, mintSelection, moveToMintField, parseMintInput, resolveMintMachineKey, splitMintOptions } from '../fleet/mint-input'
 import { getPref, setPref, subscribePref } from '../preferences'
 import { readabilityStyleVars } from '../readabilityProfile'
 import {
@@ -979,7 +979,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
 
   // Spawn input — always visible, fetches projects for autocomplete.
   // Starts empty/ghosted; the ghost shows the currently viewed project.
-  const [spawnDoc, setSpawnDoc] = useState('')
+  const [{ text: spawnDoc, start, end }, setMint] = useState(() => mintSelection(''))
   useEffect(() => {
     const rememberChat = (event: Event) => {
       const target = event.target instanceof Element ? event.target : null
@@ -1080,6 +1080,12 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   const defaultSpawnModel = spawnModelInfo.defaultAlias
   const [catName] = useState(() => CAT_NAMES[Math.floor(Math.random() * CAT_NAMES.length)])
   const spawnInputRef = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => {
+    const input = spawnInputRef.current
+    if (spawnFocused && input && (input.selectionStart !== start || input.selectionEnd !== end)) {
+      input.setSelectionRange(start, end)
+    }
+  }, [spawnFocused, spawnDoc, start, end])
   const fieldSelectorRef = useRef<HTMLSpanElement>(null)
   // A refreshed list must never put another destination under the Enter key.
   const [dropdownChoice, setDropdownChoice] = useState<string>()
@@ -1131,10 +1137,10 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     const active = activeMintToken(spawnDoc)
     return mintOptionLabels(mintOptions, parsedSpawn.options || {}, active.pos === 4 ? active.prefix : '')
   }, [mintOptions, parsedSpawn.options, spawnDoc])
-  const { pos: segPos, candidates: rawCandidates } = useMemo(() => {
-    return getSegmentCandidates(spawnDoc, projectList, spawnModels, mintOptions, primarySpawnModels)
-  }, [spawnDoc, projectList, spawnModels, mintOptions, primarySpawnModels])
-  const activeOptionPrefix = segPos === 4 ? activeMintToken(spawnDoc).prefix : ''
+  const beforeCursor = spawnDoc.slice(0, start)
+  const { pos: segPos, prefix: activeOptionPrefix, candidates: rawCandidates } = useMemo(() => {
+    return getSegmentCandidates(beforeCursor, projectList, spawnModels, mintOptions, primarySpawnModels)
+  }, [beforeCursor, projectList, spawnModels, mintOptions, primarySpawnModels])
   const activeOptionKey = segPos === 4 ? mintActiveOptionKey(activeOptionPrefix, mintOptions) : null
   const accountUsage = (name: string) => claudeUsageForModel(
     spawnModelInfo.claudeAccounts.find(account => account.name === name)?.usage,
@@ -1232,24 +1238,21 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     catName,
     defaultSpawnModel,
   ], [defaultMintProject, catName, defaultSpawnModel])
-  const chooseSpawnField = useCallback((pos: number) => {
-    setSpawnDoc(current => moveToMintField(current, pos, spawnDefaults))
-    setDropdownChoice(undefined)
-    setDropdownDismissed(false)
-    requestAnimationFrame(() => spawnInputRef.current?.focus())
-  }, [spawnDefaults])
-  const editMint = (value: string) => {
-    setSpawnDoc(value)
+  const editMint = (selection: ReturnType<typeof mintSelection>) => {
+    setMint(selection)
     setSpawnError('')
     setSpawnNotice('')
     setDropdownChoice(undefined)
     setDropdownDismissed(false)
   }
+  const chooseSpawnField = (selection: ReturnType<typeof mintSelection>) => {
+    editMint(selection)
+    spawnInputRef.current?.focus()
+  }
   const acceptCandidate = (candidate: string) => {
     if (!segCandidates.includes(candidate)) return
-    editMint(applyMintCandidate(spawnDoc, candidate))
+    chooseSpawnField(completeMintToken(spawnDoc, start, candidate))
     setDropdownDismissed(true)
-    spawnInputRef.current?.focus()
   }
 
   // Hold while hovered or grabbing. A filter edit adds rows in their sorted slots.
@@ -1462,10 +1465,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                           title={`Choose ${key}`}
                           onMouseDown={e => {
                             e.preventDefault()
-                            setSpawnDoc(current => focusMintOption(current, key, spawnDefaults))
-                            setDropdownChoice(undefined)
-                            setDropdownDismissed(false)
-                            spawnInputRef.current?.focus()
+                            chooseSpawnField(focusMintOption(spawnDoc, key, spawnDefaults))
                           }}
                         ><span className="fleet-agents-mint-option-key">{key}:</span> {value || '—'}</button>
                       </span>
@@ -1478,7 +1478,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                       key={label}
                       type="button"
                       className={'fleet-agents-mint-field' + (segPos === index + 1 ? ' is-active' : '')}
-                      onMouseDown={(e) => { e.preventDefault(); chooseSpawnField(index + 1) }}
+                      onMouseDown={(e) => { e.preventDefault(); chooseSpawnField(moveToMintField(spawnDoc, index + 1, spawnDefaults)) }}
                     >{label}</button>
                   ))}
                   <button type="button" className="fleet-agents-mint-field" disabled={spawnInvalid} title={spawnTooltip}
@@ -1555,7 +1555,16 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                 name="tlda-fleet-agent-spawn-target"
                 spellCheck={false}
                 onFocus={() => setFieldOpen(true)}
-                onChange={e => fieldMode === 'filter' ? setFilterQuery(e.target.value) : editMint(e.target.value)}
+                onSelect={e => {
+                  const input = e.currentTarget
+                  if (!spawnFocused || input.value !== spawnDoc) return
+                  if (input.selectionStart !== start || input.selectionEnd !== end) {
+                    setMint(mintSelection(spawnDoc, input.selectionStart!, input.selectionEnd!))
+                    setDropdownChoice(undefined)
+                  }
+                }}
+                onChange={e => fieldMode === 'filter' ? setFilterQuery(e.target.value)
+                  : editMint(mintSelection(e.target.value, e.target.selectionStart!, e.target.selectionEnd!))}
                 onKeyDown={(e) => {
                   e.stopPropagation()
                   if (filterOpen) {
@@ -1583,10 +1592,16 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                     if (dropdownOpen) {
                       e.preventDefault()
                       acceptCandidate(dropdownChoice)
+                    } else if (start < spawnDoc.length) {
+                      e.preventDefault()
+                      const rest = spawnDoc.slice(end)
+                      const next = end + (rest.match(/^\S*\s*/)?.[0].length || 0)
+                      const token = spawnDoc.slice(next).match(/^\S*/)?.[0] || ''
+                      editMint(mintSelection(spawnDoc, next + token.indexOf(':') + 1, next + token.length))
                     } else {
                       // Staged: complete one token per Tab.
                       const seg = getStagedTabCompletion(spawnDoc, projectList, catName, defaultMintProject, spawnModels, defaultSpawnModel, mintOptions)
-                      if (seg) { e.preventDefault(); editMint(spawnDoc + seg); setDropdownDismissed(true) }
+                      if (seg) { e.preventDefault(); editMint(mintSelection(spawnDoc + seg)); setDropdownDismissed(true) }
                     }
                   } else if (e.key === 'Enter') {
                     e.preventDefault()
@@ -1638,7 +1653,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                   >{awakeLabel}</span>
                 </span>
               )}
-              {spawnFocused && !filterOpen && <span className="fleet-agents-spawn-ghost"><span style={{ visibility: 'hidden' }}>{spawnDoc}</span>{getGhostCompletion(spawnDoc, projectList, catName, defaultMintProject, spawnModels, defaultSpawnModel, mintOptions)}</span>}
+              {spawnFocused && !filterOpen && start === spawnDoc.length && <span className="fleet-agents-spawn-ghost"><span style={{ visibility: 'hidden' }}>{spawnDoc}</span>{getGhostCompletion(spawnDoc, projectList, catName, defaultMintProject, spawnModels, defaultSpawnModel, mintOptions)}</span>}
             </span>
           </span>
           {/* The filter itself is the field's ghost text; only a failure to apply it needs a line. */}
