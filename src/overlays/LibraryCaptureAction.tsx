@@ -18,7 +18,9 @@ import { createPortal } from 'react-dom'
 import { stopEventPropagation, TldrawUiMenuItem, useEditor, useValue } from 'tldraw'
 import type { LibraryCaptureBounds, LibraryCaptureItem } from '../../shared/library-capture.mjs'
 import { ProjectContext } from '../PanelContext'
+import { recognizeAvailable, recognizeShapes } from '../handwritingRecognize'
 import {
+  attachLibraryTranscription,
   copyLibraryReference,
   getCapturableSelectedShapes,
   insertLibraryReferenceIntoChat,
@@ -71,6 +73,11 @@ export function LibraryCaptureAction() {
       setBusy(true)
       setErrorMsg(null)
       setSavedNotice(null)
+      // Handwriting saved here is read afterwards, in the background. The
+      // selection is snapshotted now because the save must never wait for it.
+      const drawIds = opts.region ? [] : getCapturableSelectedShapes(editor)
+        .filter(shape => (shape as any).type === 'draw')
+        .map(shape => shape.id)
       try {
         const saved = await saveCanvasCaptureToLibrary(editor, {
           project: projectName,
@@ -79,6 +86,17 @@ export function LibraryCaptureAction() {
         const status = `Saved “${saved.title}” v${saved.version}`
         setSavedNotice({ item: saved, status })
         scheduleDismiss(12000)
+        if (drawIds.length) {
+          void (async () => {
+            try {
+              if (!(await recognizeAvailable())) return
+              const latex = await recognizeShapes(editor, drawIds as any)
+              if (!latex) return
+              await attachLibraryTranscription(projectName, saved.itemId, latex)
+              window.dispatchEvent(new CustomEvent('tlda-library-capture-saved', { detail: { project: projectName } }))
+            } catch { /* reading never fails the save */ }
+          })()
+        }
         void copyLibraryReference(saved.chatReference).then(copied => {
           if (!copied) return
           setSavedNotice(current => current?.item === saved && current.status === status

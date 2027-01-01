@@ -104,3 +104,28 @@ export async function recognizeShapes(editor: Editor, ids: readonly TLShapeId[])
 export async function recognizeSelection(editor: Editor): Promise<string | null> {
   return recognizeShapes(editor, editor.getSelectedShapeIds())
 }
+
+let availablePromise: Promise<boolean> | null = null
+
+/** Whether the server has a MyScript key. Asked once; the answer is the server's, never a guess. */
+export function recognizeAvailable(): Promise<boolean> {
+  if (!availablePromise) {
+    availablePromise = (async () => {
+      try {
+        const serverUrl = (window as any).__TLDA_SERVER || window.location.origin
+        const resp = await fetch(`${serverUrl}/api/recognize`)
+        if (!resp.ok) return false
+        const data = await resp.json().catch(() => null)
+        return data?.available === true
+      } catch {
+        return false
+      }
+    })()
+  }
+  return availablePromise
+}
+
+/** Test seam: forget the cached capability answer. */
+export function resetRecognizeAvailableCache(): void {
+  availablePromise = null
+}
