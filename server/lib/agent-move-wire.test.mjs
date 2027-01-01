@@ -13,7 +13,6 @@ import WebSocket from 'ws'
 import { createBrokerInbox } from '../../mcp-server/lib/broker-inbox.mjs'
 
 import { FleetStore } from './fleet-store.mjs'
-import { ClassroomStore } from './classroom-store.mjs'
 import { NEED_NATS, startTestBroker } from './test-support/broker.mjs'
 import { helloAndWelcome, openDaemonSocket } from './test-support/broker-daemon.mjs'
 
@@ -129,7 +128,6 @@ async function seedAgent(dbPath, { route, legacy }) {
     })
     if (route) store.setAgentDaemonRoute(AGENT_ID, DAEMON_KEY)
     if (legacy) {
-      store.db.prepare("DELETE FROM store_migrations WHERE name = 'server-owned-project-moves'").run()
       store.updateAgentMeta(AGENT_ID, { project_move: { state: 'waiting', by: 'fleet:reader', project: 'paper' } })
     }
     store.ensureSubscription({ owner: AGENT_ID, query: 'to:me', mandatory: true })
@@ -174,7 +172,11 @@ async function withRig(onRpc, run, { route = true, legacy = false } = {}) {
       daemon = await openDaemon(broker, dir, { onRpc })
     }
     const bind = () => daemon.ws.send(JSON.stringify({ type: 'agent-route', agent_id: AGENT_ID, daemon_key: DAEMON_KEY }))
-    await run({ rpcs: daemon.rpcs, agent, openClient, restart, broker, reconnect, bind, dir })
+    const changed = () => {
+      daemon.ws.send(JSON.stringify({ type: 'agent-move-changed', agent_id: AGENT_ID }))
+      return daemon.rpcs
+    }
+    await run({ rpcs: daemon.rpcs, agent, openClient, restart, broker, reconnect, bind, changed, dir })
   } finally {
     await daemon?.ws?.close()
     await stopServer(child)
@@ -193,11 +195,11 @@ const settled = async (what, check) => {
   }
 }
 
-test('a move goes ahead without the page that asked, through a server restart, and changes the project only at the end', { timeout: 240_000, ...NEED_NATS }, async () => {
-  let answer = { ok: true, held: true, reason: 'harness-turn-open' }
+test('restart reads the saved result without dispatching a second move or waking the agent', { timeout: 240_000, ...NEED_NATS }, async () => {
+  let answer = { move: { state: 'waiting', project: 'paper', id: 'move-1' } }
   await withRig(message => (message.op === 'agent-move-options'
     ? { ok: true, projects: ['paper', 'shelved', 'unknown'], cannot: [{ project: 'attic', reason: 'agents can’t start here yet' }], here: ['upstairs'], uncommitted: ['notes.txt'] }
-    : answer), async ({ rpcs, agent, openClient, restart, broker }) => {
+    : answer), async ({ rpcs, agent, openClient, restart, broker, changed, reconnect }) => {
     const reader = await openClient('fleet:reader')
     const getTask = async client => (await client.request({ type: 'task-by-id', task_id: 'seed-list' })).result.task
     const task = await getTask(reader)
@@ -214,23 +216,25 @@ test('a move goes ahead without the page that asked, through a server restart, a
     const asked = () => rpcs.filter(rpc => rpc.op === 'move-agent-project')
     const ask = client => client.request({ type: 'move-agent-project', agent: AGENT_ID, project: 'paper' })
     const { move } = (await ask(reader)).result
-    assert.deepEqual([move.state, move.title, move.by, move.reason], ['waiting', 'The Paper', 'fleet:reader', 'harness-turn-open'])
-    assert.match(JSON.stringify((await ask(reader)).error), /already moving to The Paper/)
+    assert.deepEqual([move.state, move.title], ['waiting', 'The Paper'])
     reader.ws.close()
-    const before = asked().length
-    await settled('the server to ask again with no page open', () => asked().length > before)
-
-    await restart()
-    const again = asked().length
-    await settled('the restarted server to ask again', () => asked().length > again)
+    await reconnect(restart)
     assert.deepEqual((await agent()).labels.sort(), ['helper', 'project:upstairs'])
     const sender = await openClient('fleet:reader')
     const mail = await sender.request({ type: 'chat', from: 'fleet:reader', to: AGENT_ID, message: 'Keep the seed list.' })
     sender.ws.close()
     assert.equal(mail.result.event_ids.length, 1)
     assert.notEqual(mail.result.receipts[0].delivery, 'no_direct_subscription')
-    answer = { ok: true, from: '/work/upstairs', to: '/work/paper' }
-    const moved = await settled('the move', async () => { const row = await agent(); return !row.metadata.project_move && row })
+    answer = { saved: 'paper', cwd: '/work/paper', permissionGrant: 'reader', move: { state: 'moved', project: 'paper' } }
+    // Reconnection publishes the saved move only after daemon-welcome.
+    const reconnected = changed()
+    const moved = await settled('the move', async () => { const row = await agent(); return row.metadata.project === 'paper' && row })
+    assert.equal(moved.metadata.permissionGrant, 'reader')
+    assert.equal(asked().length, 1)
+    assert.ok(!reconnected.some(rpc => rpc.op === 'move-agent-project'))
+    const read = reconnected.filter(rpc => rpc.op === 'agent-move-status').at(-1)
+    assert.equal(read.fleet_id, AGENT_ID)
+    assert.equal(read.requester, undefined)
     assert.deepEqual(moved.labels.sort(), ['helper', 'project:paper'])
     assert.equal(moved.metadata.project, 'paper')
     assert.equal(moved.metadata.cwd, '/work/paper')
@@ -238,7 +242,7 @@ test('a move goes ahead without the page that asked, through a server restart, a
     assert.equal(moved.friendly_name, 'gardener')
     const after = await openClient('fleet:reader')
     try { assert.deepEqual(await getTask(after), task) } finally { after.ws.close() }
-    // The new MCP connects only after arrival. It must hear both notices.
+    // The next login receives the mail once. The move itself sends no wake.
     const notices = []
     const inbox = createBrokerInbox({
       url: broker.wsUrl.replace(/^http/, 'ws'), agentId: AGENT_ID,
@@ -248,29 +252,28 @@ test('a move goes ahead without the page that asked, through a server restart, a
       await inbox.start()
       const mailNotices = () => notices.filter(n => n.event_ids.includes(mail.result.event_ids[0]))
       const arrivals = () => notices.filter(n => n.text.includes('moved you to the project paper'))
-      await settled('the message and arrival notices', () => mailNotices().length && arrivals().length)
+      await settled('the message', () => mailNotices().length)
         .catch(error => assert.fail(`${error.message}. Delivery: ${JSON.stringify(mail.result.receipts)}. Notices: ${JSON.stringify(notices)}`))
       assert.equal(mailNotices().length, 1)
-      assert.equal(arrivals().length, 1)
+      assert.equal(arrivals().length, 0)
     } finally { await inbox.stop() }
     const last = asked().at(-1)
     assert.deepEqual([last.fleet_id, last.project, last.requester.id, last.requester.human], [AGENT_ID, 'paper', 'fleet:reader', true])
   })
 })
 
-test('cancelling stops it, a failure stays until it is put away, and a stranger can do neither', { timeout: 180_000, ...NEED_NATS }, async () => {
-  let answer = { ok: true, held: true, reason: 'harness-turn-open' }
+test('only a person can authorize, cancel or request guarded Hibernate', { timeout: 180_000, ...NEED_NATS }, async () => {
+  let answer = { ok: true, move: { state: 'waiting', id: 'one', project: 'paper' } }
   await withRig(() => answer, async ({ rpcs, agent, openClient }) => {
     const reader = await openClient('fleet:reader')
     const stranger = await openClient()
     const ask = client => client.request({ type: 'move-agent-project', agent: AGENT_ID, project: 'paper' })
-    const clear = client => client.request({ type: 'clear-agent-project-move', agent: AGENT_ID })
+    const clear = client => client.request({ type: 'clear-agent-project-move', agent: AGENT_ID, move_id: 'one' })
+    const now = client => client.request({ type: 'hibernate-session', agent: AGENT_ID, move_id: 'one' })
     assert.match(JSON.stringify((await ask(stranger)).error), /only a person/)
     const self = await openClient()
-    const login = await self.request({ type: 'login', agent_id: AGENT_ID, machine_id: 'mini', env_name: 'testing',
-      metadata: { project_move: { state: 'waiting', by: 'fleet:reader', project: 'paper' } } })
+    const login = await self.request({ type: 'login', agent_id: AGENT_ID, machine_id: 'mini', env_name: 'testing' })
     assert.equal(login.error, undefined)
-    assert.ok(!(await agent()).metadata.project_move)
     const proposal = { type: 'chat', from: AGENT_ID, to: 'reader', message: 'Move me to paper?', metadata: { requested_project: 'paper' } }
     assert.match(JSON.stringify((await reader.request(proposal)).error), /logged-in agent/)
     assert.equal((await self.request(proposal)).result.event_ids.length, 1)
@@ -282,25 +285,26 @@ test('cancelling stops it, a failure stays until it is put away, and a stranger 
     assert.deepEqual((await guest.request({ type: 'agent-move-options', agent: AGENT_ID })).result.projects, [])
     assert.match(JSON.stringify((await ask(guest)).error), /only a person/)
     assert.match(JSON.stringify((await clear(guest)).error), /only a person/)
+    assert.match(JSON.stringify((await now(guest)).error), /only a person/)
     guest.ws.close()
     assert.match(JSON.stringify((await reader.request({ type: 'move-agent-project', agent: AGENT_ID, project: 'shelved' })).error), /no active project/)
     assert.equal(rpcs.filter(r => r.op === 'move-agent-project').length, 0)
 
     await ask(reader)
     assert.match(JSON.stringify((await clear(stranger)).error), /only a person/)
-    assert.equal((await clear(reader)).result.cleared, true)
-    const before = rpcs.length
-    await new Promise(resolve => setTimeout(resolve, 4000))
-    assert.equal(rpcs.length, before)
-    assert.equal((await agent()).metadata.project_move, null)
-
-    answer = { ok: false, step: 'wake', error: 'no login there', back: true, awake: true, works: 'attic' }
-    const { move } = (await ask(reader)).result
-    assert.deepEqual([move.state, move.title, move.back, move.error], ['failed', 'The Paper', 'attic', 'no login there'])
+    await now(reader)
+    const stop = rpcs.find(r => r.op === 'kill-session')
+    assert.equal(stop.automatic_hibernation.idle_seconds, 5)
+    assert.equal(stop.move_id, 'one')
+    assert.equal((await clear(reader)).result.move.state, 'waiting')
+    answer = { move: null }
+    assert.equal((await clear(reader)).result.move, null)
+    answer = { move: { state: 'failed', project: 'paper', error: 'no folder' } }
+    assert.equal((await ask(reader)).result.move.error, 'no folder')
+    assert.equal((await clear(reader)).result.move.error, 'no folder')
     assert.deepEqual((await agent()).labels.sort(), ['helper', 'project:upstairs'])
-    await clear(reader)
-    assert.equal((await agent()).metadata.project_move, null)
-    stranger.ws.close(); reader.ws.close()
+    reader.ws.close()
+    stranger.ws.close()
   })
 })
 
@@ -335,49 +339,14 @@ test('a picker opened before the first route keeps looking on the same connectio
   }, { route: false })
 })
 
-test('legacy login metadata cannot authorize a move on upgrade', { timeout: 180_000, ...NEED_NATS }, async () => {
-  await withRig(() => ({ ok: true }), async ({ agent }) => {
-    assert.ok(!(await agent()).metadata.project_move)
+test('metadata supplied by an older writer cannot authorize a move', { timeout: 180_000, ...NEED_NATS }, async () => {
+  await withRig(() => ({ ok: true }), async ({ rpcs, openClient }) => {
+    const reader = await openClient('fleet:reader')
+    const status = await reader.request({ type: 'agent-move-status', agent: AGENT_ID })
+    assert.equal(status.result.move, null)
+    assert.equal(rpcs.filter(r => r.op === 'move-agent-project').length, 0)
+    reader.ws.close()
   }, { legacy: true })
-})
-
-test('a waiting move checks project access again when a paper becomes private', { timeout: 180_000, ...NEED_NATS }, async () => {
-  await withRig(() => ({ held: true, reason: 'busy' }), async ({ agent, openClient, dir, rpcs }) => {
-    const reader = await openClient('fleet:reader')
-    const ask = await reader.request({ type: 'move-agent-project', agent: AGENT_ID, project: 'paper' })
-    assert.equal(ask.result.move.reason, 'busy')
-    const store = new ClassroomStore(join(dir, 'classroom.db'))
-    try {
-      store.upsertCourse({ id: 'course', title: 'Course', preferredName: 'Teacher' })
-      store.registerStudent({ courseId: 'course', preferredName: 'Student', universityLogin: 'student', enrollmentToken: 'example' })
-      store.upsertAssignment({ id: 'one', courseId: 'course', title: 'One', dueAt: '2026-09-01T00:00:00.000Z' })
-      store.submit({ assignmentId: 'one', studentId: 'course:student', contentRef: 'paper' })
-    } finally { store.db.close() }
-    await settled('the access refusal', async () => (await agent()).metadata.project_move?.error?.includes('access'))
-    assert.equal(rpcs.filter(msg => msg.op === 'move-agent-project').length, 1)
-    reader.ws.close()
-  })
-})
-
-test('cancellation after a server restart cannot erase an outstanding daemon call', { timeout: 180_000, ...NEED_NATS }, async () => {
-  let calls = 0
-  await withRig(() => {
-    if (++calls === 1) return { held: true, reason: 'busy' }
-    if (calls === 2) return new Promise(() => {})
-    return { ok: true, from: '/work/upstairs', to: '/work/paper' }
-  }, async ({ openClient, agent, restart, rpcs }) => {
-    const reader = await openClient('fleet:reader')
-    await reader.request({ type: 'move-agent-project', agent: AGENT_ID, project: 'paper' })
-    reader.ws.close()
-    await settled('an outstanding call', () => calls === 2)
-    await restart()
-    const next = await openClient('fleet:reader')
-    assert.equal((await next.request({ type: 'clear-agent-project-move', agent: AGENT_ID })).result.cleared, false)
-    await settled('the resumed move', async () => (await agent()).labels.includes('project:paper'))
-    const requests = rpcs.filter(msg => msg.op === 'move-agent-project')
-    assert.deepEqual(requests[2], requests[1])
-    next.ws.close()
-  })
 })
 
 test('an agent whose machine is too old to move it offers nothing', { timeout: 180_000, ...NEED_NATS }, async () => {

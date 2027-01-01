@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { createAgentMoveRpc } from './agent-move-rpc.mjs'
+import { createAgentMoveRpc, validateMove } from './agent-move-rpc.mjs'
 import { createDaemonMintCore } from './mint-core.mjs'
 
 function setup(t, facts = {}, refuse = {}) {
@@ -15,9 +15,11 @@ function setup(t, facts = {}, refuse = {}) {
   const calls = []
   const rpc = createAgentMoveRpc({
     store: { resolve: id => (id === 'fleet:one' ? row : null) },
+    ledger: { get: () => ({ permissionGrant: 'reader' }) },
+    canHibernate: async () => false,
     projectsHere: () => ['upstairs', 'paper', 'attic', 'gone'].map(project => ({ project, sourceDir: path.join(root, project) })),
     planFor: async ({ to, requester }) => { if (refuse[path.basename(to)]) throw new Error(refuse[path.basename(to)]); calls.push(['plan', path.basename(to), requester.id]); return { permissionGrant: 'writer' } },
-    move: async ({ validate, reconcile, ...params }) => { await validate?.(); calls.push(['move', params]); return { ok: true } },
+    move: async params => { calls.push(['move', params]) },
   })
   return { root, rpc, calls, row }
 }
@@ -71,11 +73,24 @@ test('a move gets what the person asking may give there', async t => {
   await assert.rejects(rpc['move-agent-project']({ fleet_id: 'fleet:one', project: 'gone', requester: {} }), /no folder on this machine/)
 })
 
-test('a stale binding inside another checkout is refused before stopping', async t => {
-  const { root, rpc, calls } = setup(t)
+test('a stale binding inside another checkout is refused at sleep', async t => {
+  const { root } = setup(t)
+  const target = { project: 'paper', to: path.join(root, 'paper') }
   execFileSync('git', ['init', '-q'], { cwd: root })
-  await assert.rejects(rpc['move-agent-project']({ fleet_id: 'fleet:one', project: 'paper', requester: {} }), /own Git checkout/)
-  assert.equal(calls.some(([action]) => action === 'move'), false)
+  await assert.rejects(validateMove(target, () => []), /own Git checkout/)
+  execFileSync('git', ['init', '-q'], { cwd: target.to })
+  await assert.rejects(validateMove(target, () => []), /no longer linked/)
+})
+
+test('a stale confirmation and a free status read give the actual grant', async t => {
+  const { rpc, calls, row } = setup(t)
+  row.launchRecipe.move = { state: 'moved', project: 'upstairs' }
+  const params = { fleet_id: 'fleet:one' }
+  await rpc['move-agent-project']({ ...params, project: 'upstairs', requester: { id: 'fleet:writer' } })
+  const result = await rpc['agent-move-status'](params)
+  assert.equal(result.saved, 'upstairs')
+  assert.equal(result.permissionGrant, 'reader')
+  assert.deepEqual(calls, [])
 })
 
 test('a slow first join cannot race a move after the transcript becomes visible', async t => {
@@ -95,7 +110,7 @@ test('a slow first join cannot race a move after the transcript becomes visible'
   await binding.promise
   const params = { fleet_id: row.fleetId, requester: { id: 'fleet:reader' } }
   assert.equal((await rpc['agent-move-options'](params)).pending, true)
-  assert.equal((await rpc['move-agent-project']({ ...params, project: 'paper' })).held, true)
+  await assert.rejects(rpc['move-agent-project']({ ...params, project: 'paper' }), /until it has joined/)
   assert.deepEqual(calls, [])
   ready.resolve()
   await joining

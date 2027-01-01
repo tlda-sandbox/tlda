@@ -458,17 +458,6 @@ export async function readOpenFiles(pids, { exec = execFileP } = {}) {
   }
 }
 
-/** The folder a process is working in, or null when it can't be read. */
-export async function processWorkingDirectory(pid, { exec = execFileP } = {}) {
-  if (!pid) return null
-  try {
-    const { stdout } = await exec('lsof', ['-a', '-d', 'cwd', '-Fn', '-p', String(pid)], { timeout: 5000, encoding: 'utf8' })
-    return stdout.split('\n').find(line => line.startsWith('n'))?.slice(1) || null
-  } catch {
-    return null
-  }
-}
-
 export async function findLiveSessionProcess({
   harness = null,
   observedPid = null,

@@ -421,13 +421,6 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat o
   assert.equal(moveProjectRows(options, 'paper')[0].reason, 'Not on this machine')
   assert.equal(moveProjectRows(options, 'upstairs')[0].canStart, false)
 
-  const { createChatAgentsSnapshotStore } = await import('../src/fleet/chat-agent-signature.ts')
-  const store = createChatAgentsSnapshotStore()
-  const update = (state: string) => store.update([{ id: 'fleet:helper', metadata: { project_move: { state } } }]).changed
-  assert.ok(update('waiting'))
-  assert.ok(!update('waiting'))
-  assert.ok(update('failed'))
-
   await act(async () => { root.unmount() })
   // The window stays open: the app's modules still have timers that read its address.
 })
