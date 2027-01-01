@@ -80,7 +80,8 @@ export function printedRows({ records, fileOf, lineMap, version }) {
     // A build of other text than this version says nothing about this one.
     const same = version.texts.get(file).slice(from, to) === text
     const sentences = same ? version.byFile.get(file).filter(sentence => sentence.from < to && sentence.to > from && someWord(sentence, (start, end) => start < to && end > from)) : null
-    words.set(`${file}:${generatedLine}`, { file, from, to, order: generatedLine, sentences, printed: says(text), rows: [] })
+    const display = sentences?.length === 1 && sentences[0].display ? sentences[0] : null
+    words.set(`${file}:${generatedLine}`, { file, from, to, order: generatedLine, sentences, display, printed: says(text), rows: [] })
   }
   const pages = new Map()
   for (const record of records) {
@@ -133,6 +134,8 @@ export function printedRows({ records, fileOf, lineMap, version }) {
   // line can be on it or on the next. More of them are what a command was given
   // to print, a caption or a footnote: TeX reads that whole and sets all of it
   // under the line it ends on, so they count on every line that has only that.
+  // A displayed equation has lines to itself, so words outside it are on none of
+  // them. A line of one word is the exception: it only names what came after it.
   for (const row of rows) row.alone = row.words.size === 1
   const inOrder = new Map()
   for (const word of words.values()) if (word.rows.length || (word.printed && word.sentences?.length !== 0)) inOrder.set(word.file, [...inOrder.get(word.file) ?? [], word])
@@ -146,9 +149,13 @@ export function printedRows({ records, fileOf, lineMap, version }) {
       // A line that prints nothing can be set down where its block began, which is nowhere near the words before it.
       const back = last && after && !after.sentences?.length && rows.indexOf(after.rows[0]) < rows.indexOf(last)
       const next = back ? null : after?.rows[0]
+      const canBeOn = (word, traced, row) => row && (row.only || !word.sentences || !traced.sentences || word.display === traced.display)
       silent.forEach((word, n) => {
-        if (given) for (const row of block) row.words.add(word)
-        if (!given || n === 0) for (const row of new Set([last, next])) if (row && !row.words.has(word)) row.maybe.add(word)
+        const its = given && canBeOn(word, after, block[0])
+        if (its) for (const row of block) row.words.add(word)
+        if (its && n > 0) return
+        const beside = [[before, last], [after, next]].filter(([traced, row]) => canBeOn(word, traced, row)).map(([, row]) => row)
+        for (const row of new Set(beside.length ? beside : [last, next])) if (row && !row.words.has(word)) row.maybe.add(word)
       })
       silent = []
     }

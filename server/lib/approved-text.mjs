@@ -48,7 +48,7 @@ function readFileOf(text) {
   return { definitions, reads, sentences: sentences.map(({ key, tokens, ...sentence }) => {
     const words = new Uint32Array(2 * tokens.length)
     for (let i = 0; i < tokens.length; i++) { words[2 * i] = tokens[i].from; words[2 * i + 1] = tokens[i].to }
-    return { ...sentence, key: digest(key), words }
+    return { ...sentence, key: digest(key), words, ...(sentence.own && { own: digest(sentence.own) }) }
   }) }
 }
 
@@ -149,8 +149,8 @@ export function paperVersion({ commit, files, texts, roots, parsed = new Map() }
         const commands = [...new Set([...sentence.uses, ...around.map(condition => condition.replace(/~else$/, ''))])].map(meaning).filter(Boolean).sort()
         return digest([around.join(), commands.join('\u001d'), pictures].join('\u001c'))
       })
-      const { key, from, to, words } = sentence
-      return { key, from, to, words, file: path, at, prints }
+      const { key, from, to, words, display, own } = sentence
+      return { key, from, to, words, file: path, at, prints, ...(display && { display }), ...(own && { own }) }
     })
     byFile.set(path, own)
     for (const sentence of own) { sentence.index = sentences.length; sentences.push(sentence) }
@@ -213,7 +213,8 @@ const groupsNow = version => (grouped.version === version ? grouped : grouped = 
  * A sentence that is there once in both is itself, wherever it went. One that
  * is there more often is told apart by what is around it: it has to sit
  * against a sentence already told apart, on the same side in both. Two places
- * claiming the same old sentence leave neither with it.
+ * claiming the same old sentence leave neither with it. An equation whose own
+ * sentence has changed since can still sit against the same words of it.
  */
 export function sameSentences(old, current) {
   if (!same.has(current)) same.set(current, new WeakMap())
@@ -234,17 +235,24 @@ function findSame(old, current) {
     if (here.length === 1 && there.length === 1) { origin[here[0].index] = there[0].index; taken.set(there[0].index, here[0].index) } else pending.push(...here)
   }
   const beside = (version, sentence, step) => version.byFile.get(sentence.file)[sentence.at + step] ?? null
-  let left = pending
+  const byNeighbours = sentence => {
+    const wanted = new Set()
+    for (const step of [-1, 1]) {
+      const neighbour = beside(current, sentence, step)
+      if (!neighbour || origin[neighbour.index] === null) continue
+      const there = beside(old, old.sentences[origin[neighbour.index]], -step)
+      if (there?.key === sentence.key && !taken.has(there.index)) wanted.add(there.index)
+    }
+    return wanted
+  }
+  const byWordsBeside = sentence => new Set(!sentence.display ? [] : before.get(sentence.key)
+    .filter(there => !taken.has(there.index) && [-1, 1].some(step => { const words = beside(current, sentence, step)?.own; return words && words === beside(old, there, step)?.own }))
+    .map(({ index }) => index))
+  let left = pending, told = byNeighbours
   while (left.length) {
     const claims = new Map()
     for (const sentence of left) {
-      const wanted = new Set()
-      for (const step of [-1, 1]) {
-        const neighbour = beside(current, sentence, step)
-        if (!neighbour || origin[neighbour.index] === null) continue
-        const there = beside(old, old.sentences[origin[neighbour.index]], -step)
-        if (there?.key === sentence.key && !taken.has(there.index)) wanted.add(there.index)
-      }
+      const wanted = told(sentence)
       if (wanted.size !== 1) continue
       const [index] = wanted
       claims.set(index, [...claims.get(index) ?? [], sentence])
@@ -256,7 +264,8 @@ function findSame(old, current) {
       taken.set(index, claimants[0].index)
       found++
     }
-    if (!found) break
+    if (!found && told === byWordsBeside) break
+    told = found ? byNeighbours : byWordsBeside
     left = left.filter(sentence => origin[sentence.index] === null)
   }
   return origin

@@ -208,8 +208,14 @@ test('an approved equation pasted somewhere else too: only the one among its own
   assert.equal(copy.green.filter(says => says === LEVEL).length, 1)
   assert.ok(at(copy).some(([first, last]) => first <= line && last >= line + 2), 'the one that was approved')
   assert.equal(copy.lost.filter(says => says === LEVEL).length, 1)
-  const both = pump(pasted, ['number of pipes', 'number of days'])
-  assert.equal(both.lost.filter(says => says === LEVEL).length, 2)
+  // Its sentence has changed as well, and the words on one side of it are still the same.
+  const beside = pump(pasted, ['number of pipes', 'number of days'])
+  assert.ok(at(beside).some(([first, last]) => first <= line && last >= line + 2), 'still the one that was approved')
+  assert.equal(beside.lost.filter(says => says === LEVEL).length, 1)
+  // Neither side is the same, or the copy took them along.
+  for (const more of [[['number of pipes', 'number of days'], ['The level in', 'The depth in']], [['number of pipes', 'number of days'], ['spring, by', 'spring. The level in bed $u$ is']]]) {
+    assert.equal(pump(pasted, ...more).lost.filter(says => says === LEVEL).length, 2)
+  }
 })
 
 test('an equation that is there once is itself wherever it goes', () => {
@@ -245,4 +251,11 @@ Lipschitz walls are dry.
     assert.ok(now.lost.some(says => says.includes(to)), `${from} → ${to}`)
     assert.ok(!now.green.some(says => says.includes(to)), `${from} → ${to}`)
   }
+})
+
+test('the end of a group around an equation is not one of the words beside it', () => {
+  const text = PUMPED.replace(LEVEL, () => `{\\small\n${LEVEL}}`), was = version({ 'main.tex': text })
+  const now = run(version({ 'main.tex': edit('number of pipes', 'number of days', text) }), [{ ...all, approvedAtCommit: was.commit }], was)
+  assert.ok(now.green.includes(LEVEL))
+  assert.ok(!now.lost.some(says => says.startsWith('}')))
 })
