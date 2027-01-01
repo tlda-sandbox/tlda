@@ -38,7 +38,7 @@ async function composer(t, { roomy = false, draft = 'hello', dictating = false }
   let mic = 0
   function Harness() {
     const inputRef = React.useRef(null)
-    const common = { inputRef, onSubmit: () => sent.push(inputRef.current.value), onInterruptTier: tier => tiers.push(tier) }
+    const common = { inputRef, onEmpty: () => log.push('empty tap'), onSubmit: () => sent.push(inputRef.current.value), onInterruptTier: tier => tiers.push(tier) }
     return React.createElement('div', { className: 'fleet-chat-shape' },
       React.createElement('textarea', { ref: inputRef, defaultValue: draft, style: { lineHeight: '22px' } }),
       roomy
@@ -108,7 +108,7 @@ test('Compact keeps the 16px limit before the first line', async t => {
 
 test('Roomy lets an empty draft interrupt, and a pull during dictation never finishes it', async t => {
   for (const dictating of [false, true]) {
-    const { fire, sent, tiers, button } = await composer(t, { roomy: true, draft: '', dictating })
+    const { fire, sent, tiers, button, log } = await composer(t, { roomy: true, draft: '', dictating })
     assert.equal(button.disabled, false)
     await fire('send', 'pointerdown', 1)
     await fire('send', 'pointermove', 1, { y: -50 })
@@ -118,6 +118,7 @@ test('Roomy lets an empty draft interrupt, and a pull during dictation never fin
     await fire('send', 'pointerdown', 2)
     await fire('send', 'pointerup', 2)
     assert.deepEqual(sent, dictating ? [''] : [])
+    assert.equal(log.filter(m => m === 'empty tap').length, dictating ? 0 : 1)
   }
 })
 

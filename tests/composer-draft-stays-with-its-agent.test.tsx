@@ -20,9 +20,14 @@ test('a half-written message stays with the agent it was written to', async t =>
   const root = createRoot(document.getElementById('root')!)
   t.after(() => { React.act(() => root.unmount()); setTimeout(() => process.exit(), 50).unref() })
   const sent: Array<[string, string[]]> = []
+  let finishLookup!: (ok: boolean) => void
+  const lookup = new Promise<boolean>(resolve => { finishLookup = resolve })
   const handle = React.createRef<() => import('../src/shapes/ChatComposer').VoiceTargetHandle>()
   const show = (to: string[], follows = false) => React.act(async () => root.render(React.createElement(ChatComposer, {
-    sendTargets: to, agentNames: {}, onSend: (text, targets) => { sent.push([text, targets]); return true },
+    sendTargets: to, agentNames: {}, onSend: (text, targets) => {
+      sent.push([text, targets])
+      return targets[0] === 'beekeeper' ? lookup : true
+    },
     draftKey: chatDraftKey(PANEL, to), draftFollows: follows, voiceTargetSnapshotRef: handle,
   })))
   const field = () => document.querySelector('textarea')!
@@ -61,6 +66,23 @@ test('a half-written message stays with the agent it was written to', async t =>
   assert.equal(field().value, 'new draft')
   await show(['gardener'])
   assert.equal(field().value, '')
+
+  // The beekeeper needs a lookup just as the gardener's last word arrives.
+  await write('water the garden')
+  const afterSpeech = handle.current!().captureSubmit()
+  await show(['beekeeper'])
+  const resolveRecipient = handle.current!().captureSubmit()
+  await React.act(async () => {
+    assert.ok(resolveRecipient())
+    assert.equal(resolveRecipient(), false, 'another tap on the same draft is ignored')
+    assert.ok(afterSpeech(), 'the other draft can still go out')
+    assert.equal(resolveRecipient(), false, 'sending elsewhere does not end the lookup')
+  })
+  assert.deepEqual(sent.slice(1), [['new draft', ['beekeeper']], ['water the garden', ['gardener']]])
+  assert.equal(field().value, 'new draft')
+  await React.act(async () => { finishLookup(true) })
+  assert.equal(field().value, '')
+  assert.equal(getComposerDraft(chatDraftKey(PANEL, ['gardener'])), '')
 
   // A draft saved before this, with no agent on it, is kept.
   saveComposerDraft('chat:shape:old', 'from last week')

@@ -270,7 +270,7 @@ export function ComposerField({
   const historyIndexRef = useRef<number>(-1)
   const submitCurrentRef = useRef<(submittedText?: string, field?: HTMLTextAreaElement | null) => boolean>(() => false)
   const submitAlternateRef = useRef<(submittedText?: string) => boolean>(() => false)
-  const sendPendingRef = useRef(false)
+  const pendingDrafts = useRef(new Set<string | undefined>())
   const draftGeneration = useRef(0)
   const sendOwnerRef = useRef(0)
   useEffect(() => () => { sendOwnerRef.current += 1 }, [])
@@ -340,7 +340,7 @@ export function ComposerField({
     const fieldValue = draftKey && offscreen() ? getComposerDraft(draftKey) : ta?.value || ''
     const rawText = stripPendingSpeechMark(fieldValue)
     const text = keyPolicy === 'terminal' ? rawText : rawText.trim()
-    if (!ta || !text.trim() || sendTargets.length === 0 || sendPendingRef.current) return false
+    if (!ta || !text.trim() || sendTargets.length === 0 || pendingDrafts.current.has(draftKey)) return false
     if (keyPolicy === 'chat' && onCommand?.(text, sendTargets, ta)) {
       syncComposerOverflow(ta, style?.maxHeight)
       return true
@@ -363,7 +363,7 @@ export function ComposerField({
       // The textarea that submitted may have been replaced while transport was
       // pending. Its settlement does not own the replacement instance's draft.
       if (sendOwnerRef.current !== sendOwner) return
-      sendPendingRef.current = false
+      pendingDrafts.current.delete(draftKey)
       if (draftKey && offscreen()) {
         if (sent) flushComposerDraftIfUnchanged(draftKey, fieldValue, '')
         return
@@ -400,7 +400,7 @@ export function ComposerField({
     if (result && typeof result === 'object' && 'accepted' in result && result.accepted === true) {
       acceptDispatched(result)
     } else if (result && typeof (result as Promise<boolean | void>).then === 'function') {
-      sendPendingRef.current = true
+      pendingDrafts.current.add(draftKey)
       // A promise may resolve to the same dispatched-send shape a sync send
       // returns (the chat gate resolves dead targets via the server before it
       // can dispatch): wire its settlement exactly like the sync shape, so a
