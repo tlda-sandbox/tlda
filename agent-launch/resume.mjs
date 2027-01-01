@@ -137,6 +137,7 @@ export function relocateClaudeSession(from, to, { unlessThere = false } = {}) {
   const folderOf = file => file.replace(/\.jsonl$/, '')
   if (unlessThere && fs.existsSync(to)) return
   if (fs.existsSync(to)) throw new Error(`cannot move ${from} to ${to}: a conversation is already there`)
+  if (!unlessThere && fs.existsSync(folderOf(to))) throw new Error('A conversation folder is already there.')
   fs.mkdirSync(path.dirname(to), { recursive: true })
   fs.renameSync(from, to)
   if (fs.existsSync(folderOf(from))) fs.renameSync(folderOf(from), folderOf(to))

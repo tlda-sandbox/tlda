@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import WebSocket from 'ws'
+import { createBrokerInbox } from '../../mcp-server/lib/broker-inbox.mjs'
 
 import { FleetStore } from './fleet-store.mjs'
 import { NEED_NATS, startTestBroker } from './test-support/broker.mjs'
@@ -124,6 +125,8 @@ async function seedAgent(dbPath) {
       metadata: { kind: 'claude' },
     })
     store.setAgentDaemonRoute(AGENT_ID, DAEMON_KEY)
+    store.ensureSubscription({ owner: AGENT_ID, query: 'to:me', mandatory: true })
+    store.upsertTask({ id: 'seed-list', agent: AGENT_ID, description: 'Count the seeds', status: 'pending' })
   } finally {
     store.close()
   }
@@ -158,7 +161,7 @@ async function withRig(onRpc, run) {
       child = startServer({ dir, dbPath, port, broker })
       await waitForServer(child)
     }
-    await run({ rpcs: daemon.rpcs, agent, openClient, restart })
+    await run({ rpcs: daemon.rpcs, agent, openClient, restart, broker })
   } finally {
     await daemon?.ws?.close()
     await stopServer(child)
@@ -180,14 +183,18 @@ const settled = async (what, check) => {
 test('a move goes ahead without the page that asked, through a server restart, and changes the project only at the end', { timeout: 240_000, ...NEED_NATS }, async () => {
   let answer = { ok: true, held: true, reason: 'harness-turn-open' }
   await withRig(message => (message.op === 'agent-move-options'
-    ? { ok: true, projects: ['paper', 'shelved', 'unknown'], cannot: [{ project: 'attic', reason: 'no permission setting' }], here: ['upstairs'], uncommitted: ['notes.txt'] }
-    : answer), async ({ rpcs, agent, openClient, restart }) => {
+    ? { ok: true, projects: ['paper', 'shelved', 'unknown'], cannot: [{ project: 'attic', reason: 'agents can’t start here yet' }], here: ['upstairs'], uncommitted: ['notes.txt'] }
+    : answer), async ({ rpcs, agent, openClient, restart, broker }) => {
     const reader = await openClient('fleet:reader')
+    const getTask = async client => (await client.request({ type: 'task-by-id', task_id: 'seed-list' })).result.task
+    const task = await getTask(reader)
+    assert.equal(task.agent, AGENT_ID)
     const options = (await reader.request({ type: 'agent-move-options', agent: AGENT_ID })).result
-    assert.deepEqual(options.projects, [{ name: 'paper', title: 'The Paper' }])
-    assert.deepEqual(options.cannot.sort((a, b) => a.name.localeCompare(b.name)), [
-      { name: 'attic', title: 'attic', reason: 'no permission setting' },
-      { name: 'far', title: 'far', reason: 'not on its machine' },
+    assert.deepEqual(options.projects.sort((a, b) => a.name.localeCompare(b.name)), [
+      { name: 'attic', local: true, here: false, canStart: false, reason: 'agents can’t start here yet' },
+      { name: 'far', local: false, here: false, canStart: false, reason: 'Not on this machine' },
+      { name: 'paper', title: 'The Paper', local: true, here: false, canStart: true },
+      { name: 'upstairs', local: true, here: true, canStart: false, reason: 'Already here' },
     ])
     assert.deepEqual(options.uncommitted, ['notes.txt'])
 
@@ -204,9 +211,35 @@ test('a move goes ahead without the page that asked, through a server restart, a
     const again = asked().length
     await settled('the restarted server to ask again', () => asked().length > again)
     assert.deepEqual((await agent()).labels.sort(), ['helper', 'project:upstairs'])
+    const sender = await openClient('fleet:reader')
+    const mail = await sender.request({ type: 'chat', from: 'fleet:reader', to: AGENT_ID, message: 'Keep the seed list.' })
+    sender.ws.close()
+    assert.equal(mail.result.event_ids.length, 1)
+    assert.notEqual(mail.result.receipts[0].delivery, 'no_direct_subscription')
     answer = { ok: true, from: '/work/upstairs', to: '/work/paper' }
     const moved = await settled('the move', async () => { const row = await agent(); return !row.metadata.project_move && row })
     assert.deepEqual(moved.labels.sort(), ['helper', 'project:paper'])
+    assert.equal(moved.metadata.project, 'paper')
+    assert.equal(moved.metadata.cwd, '/work/paper')
+    assert.equal(moved.id, AGENT_ID)
+    assert.equal(moved.friendly_name, 'gardener')
+    const after = await openClient('fleet:reader')
+    try { assert.deepEqual(await getTask(after), task) } finally { after.ws.close() }
+    // The new MCP connects only after arrival. It must hear both notices.
+    const notices = []
+    const inbox = createBrokerInbox({
+      url: broker.wsUrl.replace(/^http/, 'ws'), agentId: AGENT_ID,
+      surface: async payload => { notices.push(payload); return true },
+    })
+    try {
+      await inbox.start()
+      const mailNotices = () => notices.filter(n => n.event_ids.includes(mail.result.event_ids[0]))
+      const arrivals = () => notices.filter(n => n.text.includes('moved you to the project paper'))
+      await settled('the message and arrival notices', () => mailNotices().length && arrivals().length)
+        .catch(error => assert.fail(`${error.message}. Delivery: ${JSON.stringify(mail.result.receipts)}. Notices: ${JSON.stringify(notices)}`))
+      assert.equal(mailNotices().length, 1)
+      assert.equal(arrivals().length, 1)
+    } finally { await inbox.stop() }
     const last = asked().at(-1)
     assert.deepEqual([last.fleet_id, last.project, last.requester.id, last.requester.human], [AGENT_ID, 'paper', 'fleet:reader', true])
   })
@@ -220,7 +253,25 @@ test('cancelling stops it, a failure stays until it is put away, and a stranger 
     const ask = client => client.request({ type: 'move-agent-project', agent: AGENT_ID, project: 'paper' })
     const clear = client => client.request({ type: 'clear-agent-project-move', agent: AGENT_ID })
     assert.match(JSON.stringify((await ask(stranger)).error), /only a person/)
-    assert.equal(rpcs.length, 0)
+    const self = await openClient()
+    const login = await self.request({ type: 'login', agent_id: AGENT_ID, machine_id: 'mini', env_name: 'testing',
+      metadata: { project_move: { state: 'waiting', by: 'fleet:reader', project: 'paper' } } })
+    assert.equal(login.error, undefined)
+    assert.ok(!(await agent()).metadata.project_move)
+    const proposal = { type: 'chat', from: AGENT_ID, to: 'reader', message: 'Move me to paper?', metadata: { requested_project: 'paper' } }
+    assert.match(JSON.stringify((await reader.request(proposal)).error), /logged-in agent/)
+    assert.equal((await self.request(proposal)).result.event_ids.length, 1)
+    assert.match(JSON.stringify((await ask(self)).error), /only a person/)
+    assert.ok(!(await agent()).metadata.project_move)
+    self.ws.close()
+    const guest = await openClient()
+    await guest.request({ type: 'register', agent_id: 'fleet:visitor', name: 'visitor', human: true, guest: true })
+    assert.deepEqual((await guest.request({ type: 'agent-move-options', agent: AGENT_ID })).result.projects, [])
+    assert.match(JSON.stringify((await ask(guest)).error), /only a person/)
+    assert.match(JSON.stringify((await clear(guest)).error), /only a person/)
+    guest.ws.close()
+    assert.match(JSON.stringify((await reader.request({ type: 'move-agent-project', agent: AGENT_ID, project: 'shelved' })).error), /no active project/)
+    assert.equal(rpcs.filter(r => r.op === 'move-agent-project').length, 0)
 
     await ask(reader)
     assert.match(JSON.stringify((await clear(stranger)).error), /only a person/)

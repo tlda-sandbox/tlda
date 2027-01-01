@@ -44,7 +44,7 @@ export function createAgentMoveRpc({ store, projectsHere, planFor, move, moves =
           await planFor({ facts, to: sourceDir, requester })
           projects.push(project)
         } catch (error) {
-          cannot.push({ project, reason: /no configured project permission profile/.test(error.message) ? 'no permission setting' : error.message })
+          cannot.push({ project, reason: /no configured project permission profile/.test(error.message) ? 'agents can’t start here yet' : error.message })
         }
       }
       return { ok: true, projects, cannot, here, uncommitted: await uncommittedFiles(facts.launchRecipe.cwd) }
@@ -57,7 +57,8 @@ export function createAgentMoveRpc({ store, projectsHere, planFor, move, moves =
       if (!target) throw new Error(`${project} has no folder on this machine to move ${facts.friendlyName} to`)
       const { permissionGrant } = await planFor({ facts, to: target.sourceDir, requester })
       const [works] = worksIn(facts)
-      return { ...await move({ mint_id: facts.mintId, to: target.sourceDir, project, permissionGrant }), works }
+      const result = await move({ mint_id: facts.mintId, to: target.sourceDir, project, permissionGrant })
+      return { ...result, works, ...(result.ok && result.from ? { permissionGrant } : {}) }
     },
   }
 }

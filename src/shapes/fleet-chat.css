@@ -355,6 +355,8 @@
 }
 
 .fleet-chat-shape .fleet-unread-rail-project {
+  width: 100%;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -396,6 +398,17 @@
   min-height: 26px;
   opacity: var(--ui-tone-rest, 0.55);
 }
+
+.fleet-chat-shape .fleet-move-review { z-index: 13; }
+.fleet-chat-shape .fleet-unread-rail-move {
+  max-height: 50%;
+  overflow-y: auto;
+  pointer-events: auto;
+}
+.fleet-chat-shape .conv-agent-popover:has(.fleet-unread-rail-move) {
+  width: min(280px, calc(100vw - 32px));
+}
+.fleet-chat-shape .conv-agent-popover .fleet-unread-rail-find { width: 100%; }
 
 .fleet-chat-shape .fleet-unread-rail-act:focus-visible { opacity: 1; }
 

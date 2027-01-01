@@ -225,7 +225,7 @@ import {
   toFleetAgentDirectoryRow,
   fleetAgentLabelColor,
 } from './FleetAgentDirectoryRow'
-import { AgentMoveLine, AgentMoveProjects, moveProjectRows, useAgentProjectMove } from './AgentProjectMove'
+import { AgentMoveLine, AgentMoveProjects, AgentMoveReview, moveProjectRows, useAgentProjectMove } from './AgentProjectMove'
 import {
   clearChatDisplayedUnreadSenders,
   finishUnreadRailDrag,
@@ -2018,6 +2018,7 @@ function makeCtx(agents: any[], tasks: any[], preambleMacros: Record<string, str
   }
   return {
     viewerIsHuman,
+    viewerId: getHumanId(),
     agentLabel,
     agentFullName,
     agentPrettyName,
@@ -3560,6 +3561,9 @@ function FleetChatInner({
       ?? null
   }, [agentById, agents, primaryTargetRaw])
   const primaryAgentId = primaryAgent?.id ? String(primaryAgent.id) : primaryTargetRaw
+  const moveTarget = sendTargets.length === 1 && !primaryAgent?.human ? primaryAgent : null
+  const [moveReview, setMoveReview] = useState<{ id: string; project: string } | null>(null)
+  useEffect(() => setMoveReview(null), [filterKey, sendTargetsKey])
   const activeConversationalParticipantIds = useMemo(() => {
     const ids = new Set<string>()
     for (const target of sendTargets) {
@@ -6129,6 +6133,13 @@ function FleetChatInner({
         e.stopPropagation()
         const tempId = dismissFailedBtn.dataset.dismissTempid
         if (tempId) removeOptimisticEvent(tempId)
+        return
+      }
+      const review = (e.target as HTMLElement).closest<HTMLElement>('button[data-review-move]')
+      if (review) {
+        e.stopPropagation()
+        const id = review.closest<HTMLElement>('[data-msg-from]')?.dataset.msgFrom
+        if (id && review.dataset.reviewMove) setMoveReview({ id, project: review.dataset.reviewMove })
         return
       }
       // Plan approval buttons
@@ -8763,6 +8774,7 @@ function FleetChatInner({
         {roomy && (
           <ConversationalHeader
             agentId={primaryAgentId}
+            chatAgent={moveTarget}
             agentOptions={conversationalAgentOptions}
             hasOtherUnread={otherUnreadSenderIds.size > 0}
             isCreatingChat={convCreatingChat}
@@ -8793,13 +8805,17 @@ function FleetChatInner({
           )}
 
           <>
+              {moveReview && (
+                <AgentMoveReview key={moveReview.id} agent={agentById.get(moveReview.id)}
+                  project={moveReview.project} close={() => setMoveReview(null)} />
+              )}
               {showUnreadRail && !roomy && (
                 <FleetUnreadAgentRail
                   unreadCounts={unreadRailCounts}
                   displayedUnreadSenderIds={effectiveDisplayedUnreadSenderIds}
                   startDrag={startUnreadRailDrag}
                   onSelectAgent={moveChatToAgent}
-                  chatAgent={sendTargets.length === 1 && !primaryAgent?.human ? primaryAgent : null}
+                  chatAgent={moveTarget}
                   grabbing={unreadRailGrabbing}
                 />
               )}
@@ -10207,7 +10223,7 @@ export function FleetUnreadAgentRailView({
             onChange={(e) => setFindText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || !typed) return
-              const project = choosing && moveProjectRows(move.options, typed).find(({ reason }) => reason == null)
+              const project = choosing && moveProjectRows(move.options, typed).find(p => p.canStart)
               if (project) void move.pick(project)
               else if (!choosing && shownRows[0]) pick(shownRows[0])
             }}
@@ -10236,8 +10252,7 @@ export function FleetUnreadAgentRailView({
           {failed && <div className="fleet-unread-rail-failed" role="alert">Couldn’t load</div>}
         </div>
       )}
-      {/* Under the names, so not before they're there. */}
-      {(enlarged ? people.rows !== NO_RAIL_ROWS || people.failed : mode === 'compact') && <AgentMoveLine move={move} onChoose={chooseProject} onStopChoosing={() => move.setChoosing(false)} />}
+      {mode !== 'folded' && <AgentMoveLine move={move} onChoose={chooseProject} onStopChoosing={() => move.setChoosing(false)} />}
     </div>
   )
 }

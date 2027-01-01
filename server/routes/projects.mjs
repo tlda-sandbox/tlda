@@ -300,10 +300,10 @@ function readableProjects(req, projects) {
  * take their names in the request BODY instead, so no path gate can see them,
  * and both return a project's history. This is the same decision for those.
  */
-function projectReadFilter(req) {
-  const store = req.app?.locals?.classroomStore
+export function projectReadFilter(req, locals = req.app?.locals) {
+  const store = locals?.classroomStore
   if (!store) return () => true
-  const resolvePrincipal = req.app?.locals?.resolveClassroomPrincipal || classroomPrincipal
+  const resolvePrincipal = locals?.resolveClassroomPrincipal || classroomPrincipal
   const principal = resolvePrincipal(req, store)
   return name => {
     const access = store.documentAccess(name, principal)

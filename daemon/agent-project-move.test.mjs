@@ -106,6 +106,10 @@ test('a busy agent is left alone, and the reason is passed on', async t => {
 
 for (const [name, wake, error] of [
   ['does not start', async ({ start, world, store }) => (store.get('m1').launchRecipe.move ? { ok: false, error: 'no login there' } : start()), /no login there/],
+  ['exits during startup', async ({ start, store }) => {
+    if (store.get('m1').launchRecipe.move) throw new Error('wake did not produce a live runtime for m1')
+    return start()
+  }, /^The agent closed during startup\.$/],
   ['starts in the wrong folder', async ({ start, world, store }) => {
     const result = await start()
     if (store.get('m1').launchRecipe.move) world.running = os.tmpdir()
@@ -114,7 +118,6 @@ for (const [name, wake, error] of [
   ['starts another conversation', async ({ start, store }) => {
     const result = await start()
     if (store.get('m1').launchRecipe.move) store.updateSessionFacts('m1', { sessionId: 'another' })
-    else store.updateSessionFacts('m1', { sessionId: SID })
     return result
   }, /not its own/],
 ]) {
@@ -129,6 +132,18 @@ for (const [name, wake, error] of [
     assert.equal(s.world.events.at(-1), 'follow upstairs')
   })
 }
+
+test('an existing conversation folder blocks a move even if the transcript is absent', async t => {
+  const s = setup(t)
+  const before = s.records()
+  const folder = path.join(s.projects, claudeProjectFolder(s.to), SID)
+  fs.mkdirSync(folder, { recursive: true })
+  const result = await s.go()
+  assert.equal(result.ok, false)
+  assert.match(result.error, /conversation folder/)
+  assert.deepEqual(s.records(), before)
+  assert.deepEqual(fs.readdirSync(folder), [])
+})
 
 test('a conversation already in the way stops the move before the agent is woken there', async t => {
   const s = setup(t)

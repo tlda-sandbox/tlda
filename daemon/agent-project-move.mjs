@@ -81,7 +81,7 @@ export function createAgentProjectMove({ store, ledger, wake, alive, stopWhenIdl
     if (!move) return
     if (move.sessionTo) {
       moveSession(move.sessionTo, move.sessionFrom, { unlessThere: true })
-      store.updateSessionFacts(mintId, { sessionPath: move.sessionFrom })
+      store.updateSessionFacts(mintId, { sessionId: move.conversation.sessionId, sessionPath: move.sessionFrom })
       ledger.setSessionSync(facts.fleetId, { ...move.conversation, sessionPath: move.sessionFrom })
     }
     ledger.setSync(facts.fleetId, { permissionGrant: move.grantFrom, source: 'project-move-undone' })
@@ -127,12 +127,17 @@ export function createAgentProjectMove({ store, ledger, wake, alive, stopWhenIdl
         begin(before, { to, project, permissionGrant })
         step = 'wake'
         await arrived(before, await wake({ mint_id: mintId }))
-        finish(mintId)
         follow(store.get(mintId))
+        finish(mintId)
         log.info?.(`agent moved: ${before.friendlyName} ${before.launchRecipe.cwd} -> ${to}`)
         return { ok: true, from: before.launchRecipe.cwd, to }
       } catch (error) {
         log.warn?.(`agent move failed: ${before.friendlyName} -> ${to} at ${step}: ${error.message}`)
+        // The wake error names the mint in the log. Give the person the
+        // observation, preserving any more specific explanation from launch.
+        const reason = error.message === `wake did not produce a live runtime for ${mintId}`
+          ? 'The agent closed during startup.'
+          : error.message
         try {
           if (await alive(store.get(mintId))) {
             await stop(store.get(mintId))
@@ -144,9 +149,9 @@ export function createAgentProjectMove({ store, ledger, wake, alive, stopWhenIdl
             if (woke?.ok === false || !await alive(store.get(mintId))) throw new Error(woke?.error || 'it did not start again')
             follow(store.get(mintId))
           }
-          return { ok: false, step, error: error.message, back: true, awake: wasAwake }
+          return { ok: false, step, error: reason, back: true, awake: wasAwake }
         } catch (undo) {
-          return { ok: false, step, error: error.message, back: !store.get(mintId).launchRecipe.move, awake: false, undoError: undo.message }
+          return { ok: false, step, error: reason, back: !store.get(mintId).launchRecipe.move, awake: false, undoError: undo.message }
         }
       }
     })

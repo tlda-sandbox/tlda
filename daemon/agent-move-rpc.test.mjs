@@ -33,7 +33,7 @@ test('it offers the other projects it could start in, says why not the rest, and
   git('mv', 'before.txt', 'after.txt')
   const options = await rpc['agent-move-options']({ fleet_id: 'fleet:one', requester: { id: 'fleet:reader' } })
   assert.deepEqual(options.projects, ['paper'])
-  assert.deepEqual(options.cannot, [{ project: 'attic', reason: 'no permission setting' }])
+  assert.deepEqual(options.cannot, [{ project: 'attic', reason: 'agents can’t start here yet' }])
   assert.deepEqual(options.here, ['upstairs'])
   assert.deepEqual(options.uncommitted.sort(), ['after.txt', 'changed.txt', 'näw notes.txt'])
 })

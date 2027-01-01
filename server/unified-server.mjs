@@ -169,7 +169,7 @@ import { createSourceProposalAdmissionConnectionDispatcher, createSourceProposal
 import { admitDaemonHeartbeat } from './lib/daemon-heartbeat-admission.mjs'
 import { annotateIdleFreshness } from './lib/trusted-idle-freshness.mjs'
 import { trustedIdleEntry } from './lib/trusted-idle.mjs'
-import projectRoutes from './routes/projects.mjs'
+import projectRoutes, { projectReadFilter } from './routes/projects.mjs'
 import { createInFlightRequestTracker } from './lib/in-flight-request-tracker.mjs'
 import { attachProjectInfoObservation } from './lib/http-project-info-observation.mjs'
 import { markdownResponseTiming } from './lib/markdown-response-timing.mjs'
@@ -249,7 +249,7 @@ import { createViewingPresence } from './lib/viewing-presence.mjs'
 import { createPresenceContext } from './lib/presence-context.mjs'
 import { createAgentHookHandler, PRESENCE_HOOK_EVENTS, PRESENCE_FORCED_HOOK_EVENTS } from './lib/agent-hook.mjs'
 import { pendingNativeSubagentNotifications, sanitizeNativeSubagentNamePart } from './lib/native-subagent-notifications.mjs'
-import { resolveSpawnMachine, mintableProjects, SPAWN_MACHINE_PREF_KEY } from './lib/spawn-routing.mjs'
+import { resolveSpawnMachine, mintableProjects, machineProjectChoices, SPAWN_MACHINE_PREF_KEY } from './lib/spawn-routing.mjs'
 import { admitNeverJoinedVerdict, notifyOwningDaemonOfFailure } from './lib/never-joined-admission.mjs'
 import { announceDeadIdentityLogin, deadIdentityRefusal } from './lib/dead-identity-login.mjs'
 import { cancelStartupWaiters, isRetiredDuringLaunch } from './lib/kill-during-startup.mjs'
@@ -3387,7 +3387,9 @@ const agentProjectMoves = createAgentProjectMoves({
     const away = { held: true, reason: 'machine-away' }
     if (daemonConnections.get(seat.daemon_key)?.readyState !== 1) return away
     const caller = await fleetStore.getAgent(move.by)
-    if (!caller?.human) return { ok: false, error: 'whoever asked is no longer here' }
+    if (!caller?.human || caller.dead) return { ok: false, error: 'whoever asked is no longer here' }
+    const destination = await readProject(move.project)
+    if (!destination || destination.archived) return { ok: false, error: 'the project is no longer active' }
     try {
       const result = await sendDaemonDurable(seat.daemon_key, 'move-agent-project', {
         fleet_id: agent.id, project: move.project, requester: spawnRequester(caller),
@@ -3400,9 +3402,12 @@ const agentProjectMoves = createAgentProjectMoves({
     }
   },
   arrived: async (agent, move, result) => {
-    const others = (agent.labels || []).filter(label => String(label).startsWith(PROJECT_LABEL_PREFIX))
-    if (others.length) await fleetStore.mutateAgentLabels(agent.id, 'remove', others, { actorId: move.by })
-    await fleetStore.mutateAgentLabels(agent.id, 'add', `${PROJECT_LABEL_PREFIX}${move.project}`, { actorId: move.by })
+    const current = await fleetStore.getAgent(agent.id)
+    await fleetStore.mutateAgentLabels(agent.id, 'replace', withProjectLabel(current.labels, move.project), { actorId: move.by })
+    await fleetStore.updateAgentMeta(agent.id, {
+      project: move.project, cwd: result.to,
+      ...(result.permissionGrant ? { permissionGrant: result.permissionGrant } : {}),
+    })
     await fleetStore.insertEventRecord({
       type: 'lifecycle', timestamp: new Date().toISOString(), from: agent.id, to: agent.id,
       text: `Moved to ${move.title}`, unread: false, metadata: { requested_by: move.by },
@@ -3410,8 +3415,10 @@ const agentProjectMoves = createAgentProjectMoves({
     broadcastState(agent.id)
     const caller = await fleetStore.getAgent(move.by)
     const left = result.from ? ` You were in ${result.from}, and anything you left there is still there.` : ''
+    // Use the control stream so this instruction neither replaces an unread
+    // mail notice sent during the move nor gets replaced by the next one.
     const told = await publishAgentNotification(agent,
-      `${caller?.friendly_name || move.by} moved you to the project ${move.project}. You now work in ${result.to}.${left}`, null, {})
+      `${caller?.friendly_name || move.by} moved you to the project ${move.project}. You now work in ${result.to}.${left}`, null, { priority: 'urgent' })
     if (!told.ok) console.warn(`[agent-move] ${agent.id} moved to ${move.project} but was not told: ${told.error || told.reason}`)
   },
 })
@@ -3419,7 +3426,7 @@ const agentProjectMoves = createAgentProjectMoves({
 const agentProjectName = agent => (agent.labels || []).map(String).find(label => label.startsWith(PROJECT_LABEL_PREFIX))?.slice(PROJECT_LABEL_PREFIX.length) || null
 
 // Where an agent can go, and the other projects with why not, for somebody who looks for one by name.
-async function agentMoveOptions(agent, caller) {
+async function agentMoveOptions(agent, caller, mayRead) {
   const { seat } = agent.human || agent.dead ? {} : await agentRouteOrError(agent)
   if (!seat || daemonConnections.get(seat.daemon_key)?.readyState !== 1) return { projects: [] }
   let options
@@ -3429,17 +3436,9 @@ async function agentMoveOptions(agent, caller) {
     if (/^unknown op:/i.test(String(rpcErr?.message || ''))) return { projects: [] }
     throw rpcErr
   }
-  const projects = []
-  const cannot = []
-  if (!options.projects.length) return { projects, cannot }
-  const can = new Set(options.projects)
-  const why = new Map(options.cannot.map(({ project, reason }) => [project, reason]))
-  for (const { name, title, archived } of await listProjects()) {
-    if (archived || options.here.includes(name)) continue
-    if (can.has(name)) projects.push({ name, title: title || name })
-    else cannot.push({ name, title: title || name, reason: why.get(name) || 'not on its machine' })
-  }
-  return { projects, cannot, uncommitted: options.uncommitted }
+  if (!options.here) return { projects: [] }
+  const visible = (await listProjects()).filter(p => mayRead(p.name))
+  return { projects: machineProjectChoices(visible, options), uncommitted: options.uncommitted }
 }
 
 async function performSpawnRelay(caller, msg) {
@@ -9659,6 +9658,18 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   if (!fleetStore) { error('fleet store unavailable'); return }
+  // Only an authorized move can write the wait that survives a restart.
+  if (['register', 'reserve-shell', 'mint-shell', 'login'].includes(type) && msg.metadata && Object.hasOwn(msg.metadata, 'project_move')) {
+    delete msg.metadata.project_move
+  }
+  // Refuse before a write can turn a guest into a registered person, and
+  // before returning any cached durable reply from another connection.
+  if (['agent-move-options', 'move-agent-project', 'clear-agent-project-move'].includes(type)
+      && (!ws._tldaHumanId || ws._tldaAgentId || ws._tldaGuest)) {
+    if (type === 'agent-move-options') reply({ ok: true, projects: [] })
+    else error('only a person signed in to the app can move an agent')
+    return
+  }
   try { await guestPeople.beforeMessage(ws, type) } catch (e) { error(e); return }
   if (type === 'ribbon-section-lock' && (!ws._tldaHumanId || ws._tldaAgentId)) {
     if (id) sendFleetResponseFrame(ws, { id, error: 'Only a human browser session can change section locks' })
@@ -11737,6 +11748,18 @@ async function dispatchFleetWsMessage(ws, msg) {
     // connection, never in caller-controlled JSON. Check the actual resolved set
     // here, before heartbeat, insert or delivery; an earlier preview can change.
     if (ws._authorizeFleetRecipients) await ws._authorizeFleetRecipients(recipients)
+    if (metadata?.requested_project != null) {
+      const sender = from && await fleetStore.getAgent(from)
+      if (!sender || sender.human || sender.dead || from !== ws._tldaAgentId || from !== ws._tldaLaunchPrincipal) {
+        error('Only a logged-in agent can request its own move.'); return
+      }
+      if (recipients.length !== 1 || !(await fleetStore.getAgent(recipients[0]))?.human) {
+        error('Send a move request to one person.'); return
+      }
+      const project = metadata.requested_project
+      const record = typeof project === 'string' && await readProject(project)
+      if (!record || record.archived) { error('That project is unavailable.'); return }
+    }
     if (metadata?.reply_to !== undefined) {
       const reference = Number.isSafeInteger(metadata.reply_to) && metadata.reply_to > 0
         ? await fleetStore.getEventById(metadata.reply_to) : null
@@ -13002,14 +13025,14 @@ async function dispatchFleetWsMessage(ws, msg) {
   if (type === 'agent-move-options' || type === 'move-agent-project' || type === 'clear-agent-project-move') {
     const agent = await fleetStore.findAgent(msg.agent)
     if (!agent) { error('agent not found'); return }
-    const callerId = ws._tldaHumanId || ws._tldaAgentId
-    const caller = callerId && (await fleetStore.getAgent(callerId) || guestPeople.find(callerId))
+    const caller = await fleetStore.getAgent(ws._tldaHumanId)
+    if (!caller?.human || caller.dead) { error('only a person signed in to the app can move an agent'); return }
+    const mayRead = projectReadFilter(ws._fleetAccess.request, app.locals)
     try {
       if (type === 'agent-move-options') {
-        reply({ ok: true, agent: agent.id, ...(caller?.human ? await agentMoveOptions(agent, caller) : { projects: [] }) })
+        reply({ ok: true, agent: agent.id, ...await agentMoveOptions(agent, caller, mayRead) })
         return
       }
-      if (!caller?.human) { error('only a person can move an agent'); return }
       if (type === 'clear-agent-project-move') {
         reply({ ok: true, agent: agent.id, cleared: await agentProjectMoves.clear(agent.id) })
         return
@@ -13018,8 +13041,8 @@ async function dispatchFleetWsMessage(ws, msg) {
       if (agent.dead) { error('agent is dead; reanimate it instead'); return }
       const { seat, error: seatError } = await agentRouteOrError(agent)
       if (!seat) { error(seatError); return }
-      const record = typeof msg.project === 'string' ? await readProject(msg.project) : null
-      if (!record) { error(`there is no project ${msg.project}`); return }
+      const record = typeof msg.project === 'string' && mayRead(msg.project) ? await readProject(msg.project) : null
+      if (!record || record.archived) { error(`there is no active project ${msg.project}`); return }
       await agentProjectMoves.ask(agent.id, { project: record.name, title: record.title || record.name, by: caller.id })
       reply({ ok: true, agent: agent.id, move: (await fleetStore.getAgent(agent.id))?.metadata?.project_move || null })
     } catch (e) { error(e.message) }
