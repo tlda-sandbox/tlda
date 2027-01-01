@@ -485,7 +485,13 @@ test('tapping another composer while recording (pointerdown + trailing click) sw
     assert.doesNotMatch(chatShapeSource, /fleet-pen-mode/, 'FleetChatShape must not apply fleet-pen-mode pointer-events: none')
     assert.doesNotMatch(hudCssSource, /fleet-pen-mode/, 'FleetHUD.css must not disable pointer-events in draw mode')
     assert.doesNotMatch(chatCssSource, /fleet-pen-mode/, 'fleet-chat.css must not disable pointer-events in draw mode')
-    assert.match(chatShapeSource, /CHAT_CONTROL_SELECTOR = '[^']*\.fleet-chat-input-area'/, 'CHAT_CONTROL_SELECTOR must protect .fleet-chat-input-area from canvas tool capture')
+    const { isSingleTouchOnControl } = await import('../src/shapes/chatControlTouch.mjs')
+    const area = document.createElement('div')
+    const child = area.appendChild(document.createElement('span'))
+    assert.equal(isSingleTouchOnControl(child, 1, 1, 'start'), false)
+    area.className = 'fleet-chat-input-area'
+    assert.equal(isSingleTouchOnControl(child, 1, 1, 'start'), true, 'the composer area must keep a tap off the canvas')
+    assert.equal(isSingleTouchOnControl(child, 0, 1, 'end'), true)
   } finally {
     __test.setRecording(false)
     await act(async () => root.unmount())

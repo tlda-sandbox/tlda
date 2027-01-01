@@ -58,6 +58,7 @@ import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecord
 import './conversational-chat.css'
 import {
   applyDeferredDictationEdit,
+  dictationBetween,
   getRoomyFocus,
   roomyConversation,
   setRoomyFocus,
@@ -7117,6 +7118,10 @@ function FleetChatInner({
       expireClearedComposerDraft()
       pickTerminalHover(targetId)
       setTermHoverPinned(true)
+      if (ta.dataset.composerDraftKey !== composerDraftKey) {
+        clearComposerDraft(composerDraftKey)
+        return true
+      }
       ta.value = ''
       ta.style.height = ''
       // Consumed like a send: the draft must go with the field, or the next
@@ -7364,21 +7369,35 @@ function FleetChatInner({
     : convDictating || convLiveVoice ? 'Stop dictation' : 'Record'
   const convWaveRef = useRef<HTMLSpanElement | null>(null)
   const convDictatingRef = useRef(false)
-  const convDictStoppingRef = useRef(false)
+  const convDictStoppingRef = useRef<{ key: string, send?: () => void } | null>(null)
+  const [finishingVoice, setFinishingVoice] = useState<{ key: string, sending: boolean } | null>(null)
+  const waitingForWords = finishingVoice?.key === composerDraftKey
+  const sendingVoice = waitingForWords && finishingVoice.sending
+  const finishVoice = useCallback((finish: () => void, sending: boolean) => {
+    const done = () => {
+      setFinishingVoice(null)
+      finish()
+    }
+    const onPending = () => setFinishingVoice({ key: composerDraftKey, sending })
+    if (!submitWhenVoiceFinal(done, { draftKey: composerDraftKey, onPending })) finish()
+  }, [composerDraftKey])
   const convDictBufferRef = useRef('')
-  const convDictHeardAtRef = useRef(0)
   const convDictApplyRef = useRef<((from: number, to: number, insert: string) => void) | null>(null)
 
   const finishConversationalDictation = useCallback((then?: () => void, discard = false) => {
     if (!convDictatingRef.current) return
     convDictatingRef.current = false
-    convDictStoppingRef.current = true
+    const field = inputRef.current
+    const from = field?.selectionStart ?? 0
+    const to = field?.selectionEnd ?? from
+    const stopping = { key: composerDraftKey, send: then }
+    convDictStoppingRef.current = stopping
     setConvDictating(false)
     setConvDictRetry(false)
     setConvDictCapturing(false)
     setConvDictFailure(null)
     const putIn = () => {
-      convDictStoppingRef.current = false
+      convDictStoppingRef.current = null
       // Always stop/flush so any buffered trickle words land in convDictBufferRef
       // before we release the accumulator.
       if (isRecording()) stopRecording()
@@ -7389,25 +7408,24 @@ function FleetChatInner({
       const ta = inputRef.current as HTMLTextAreaElement | null
       const words = convDictBufferRef.current
       convDictBufferRef.current = ''
-      if (ta) {
+      if (ta && ta.dataset.composerDraftKey === composerDraftKey) {
         if (!discard) insertDictation(ta, words)
         setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
+      } else if (!discard && words.trim()) {
+        // The panel now shows another conversation. The old draft still owns
+        // the words and the insertion point from the tap.
+        const draft = getComposerDraft(composerDraftKey)
+        const before = draft.slice(0, from), after = draft.slice(to)
+        saveComposerDraft(composerDraftKey, before + dictationBetween(before, words, after) + after)
       }
-      then?.()
+      stopping.send?.()
     }
     if (discard) return putIn()
-    // The last words may still be on their way back from the recognizer. It is
-    // waited for by itself once it has answered at all; a first word only just
-    // said has no answer yet, so give the last sound half a second.
-    const stop = () => { if (!submitWhenVoiceFinal(putIn)) putIn() }
-    const wait = convDictHeardAtRef.current + 500 - Date.now()
-    if (wait > 0) window.setTimeout(stop, wait)
-    else stop()
-  }, [])
+    finishVoice(putIn, !!then)
+  }, [finishVoice, composerDraftKey])
 
   const startConversationalDictation = useCallback(() => {
     if (convDictStoppingRef.current) return
-    convDictHeardAtRef.current = 0
     convDictBufferRef.current = ''
     setConvDictFailure(null)
     const applyEdit = (from: number, to: number, insert: string) => {
@@ -7446,7 +7464,6 @@ function FleetChatInner({
     const unsubLevel = onMicLevelChange((heard: number) => {
       sum += heard
       samples++
-      if (heard >= 0.035) convDictHeardAtRef.current = Date.now()
     })
     // Average the real input in quarter-second windows. Only the bars paint,
     // never the transcript or the text field. Silence leaves a dotted baseline.
@@ -7506,7 +7523,7 @@ function FleetChatInner({
       if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
       e.preventDefault()
       e.stopPropagation()
-      finishConversationalDictation(() => composerVoiceTargetSnapshotRef.current?.()?.submitCurrent())
+      finishConversationalDictation(composerVoiceTargetSnapshotRef.current?.()?.captureSubmit())
     }
     ta.addEventListener('keydown', onKey, true)
     return () => ta.removeEventListener('keydown', onKey, true)
@@ -8847,8 +8864,16 @@ function FleetChatInner({
   const submitComposer = () => {
     const target = composerVoiceTargetSnapshotRef.current?.()
     if (!target) { sendTapLog('submit without composer handle'); return }
-    if (submitWhenVoiceFinal(() => target.submitCurrent())) { sendTapLog('submit waiting on dictation'); return }
-    sendTapLog('submit', { accepted: target.submitCurrent() })
+    if (sendingVoice) return
+    const submit = target.captureSubmit()
+    const send = () => sendTapLog('submit', { accepted: submit() })
+    // If the checkmark just asked for the last words, join that same request.
+    const stopping = convDictStoppingRef.current
+    if (stopping?.key === composerDraftKey) {
+      stopping.send ??= send
+      setFinishingVoice({ key: composerDraftKey, sending: true })
+    } else if (convDictatingRef.current) finishConversationalDictation(send)
+    else finishVoice(send, true)
   }
   // Roomy's + menu does what Compact's rail does, through the same actions.
   const composerMenuAction = (action: string, value: string | null = null) => {
@@ -9372,12 +9397,10 @@ function FleetChatInner({
                     inputRef={inputRef}
                     hasTargets={sendTargets.length > 0}
                     hasText={composerHasText}
-                    dictating={convDictating}
+                    dictating={convDictating || convLiveVoice || waitingForWords}
+                    sendingVoice={sendingVoice}
                     onInterruptTier={tier => runInterruptTierRef.current(tier, 'rail')}
-                    onSubmit={() => {
-                      if (convDictating) finishConversationalDictation(submitComposer)
-                      else submitComposer()
-                    }}
+                    onSubmit={submitComposer}
                   />
                 </div>
               </div>
@@ -9391,6 +9414,7 @@ function FleetChatInner({
               sendTargets={sendTargets}
               inputRef={inputRef}
               recording={composerRecording}
+              sendingVoice={sendingVoice}
               onToggleMic={toggleComposerVoice}
               onSubmit={submitComposer}
               onInterruptTier={(tier) => runInterruptTierRef.current(tier, 'rail')}
@@ -10084,11 +10108,12 @@ function useSendGesture(
   return { micRef, sendRef, pointed, dragTier, gestures, onSendClick }
 }
 
-function RoomySendButton({ inputRef, hasTargets, hasText, dictating, onSubmit, onInterruptTier }: {
+function RoomySendButton({ inputRef, hasTargets, hasText, dictating, sendingVoice, onSubmit, onInterruptTier }: {
   inputRef: React.RefObject<HTMLTextAreaElement | null>
   hasTargets: boolean
   hasText: boolean
   dictating: boolean
+  sendingVoice: boolean
   onSubmit: () => void
   onInterruptTier: (tier: number) => void
 }) {
@@ -10102,16 +10127,19 @@ function RoomySendButton({ inputRef, hasTargets, hasText, dictating, onSubmit, o
     <button
       type="button"
       ref={sendRef}
-      className={`conv-slot-btn conv-send-btn${dragTier ? ` send-hint-arming send-hint-arming-${dragTier}` : hasText && hasTargets ? '' : ' is-empty'}`}
+      className={`conv-slot-btn conv-send-btn${dragTier ? ` send-hint-arming send-hint-arming-${dragTier}` : (hasText || sendingVoice) && hasTargets ? '' : ' is-empty'}`}
       disabled={!hasTargets}
-      aria-label="Send"
-      title="Send"
+      aria-busy={sendingVoice}
+      aria-label={sendingVoice ? 'Sending…' : 'Send'}
+      title={sendingVoice ? 'Sending…' : 'Send'}
       {...gestures}
       onClick={onSendClick}
     >
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M3.75 8h8.5M8.5 4.25L12.25 8L8.5 11.75" />
-      </svg>
+      {sendingVoice ? '…' : (
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3.75 8h8.5M8.5 4.25L12.25 8L8.5 11.75" />
+        </svg>
+      )}
       {dragTier > 0 && <span className="send-hint-tier">{INTERRUPT_TIER_LABEL[dragTier]}</span>}
     </button>
   )
@@ -10121,6 +10149,7 @@ function SendHint({
   sendTargets,
   inputRef,
   recording,
+  sendingVoice,
   onToggleMic,
   onSubmit,
   onInterruptTier,
@@ -10131,6 +10160,7 @@ function SendHint({
   sendTargets: string[]
   inputRef: React.RefObject<HTMLTextAreaElement | null>
   recording: boolean
+  sendingVoice: boolean
   onToggleMic: () => void
   onSubmit: () => void
   onInterruptTier: (tier: number) => void
@@ -10146,7 +10176,7 @@ function SendHint({
     onActivateVoice?.()
     const hasDraft = Boolean(ta?.value.trim())
     sendTapLog('activate', { hasTargets, hasDraft, hasField: Boolean(ta) })
-    if (hasTargets && hasDraft) onSubmit()
+    if (hasTargets && (hasDraft || recording)) onSubmit()
     else ta?.focus()
   }
   const { micRef, sendRef, pointed, dragTier, gestures, onSendClick } = useSendGesture(inputRef, hasTargets, activate, onInterruptTier, { roomy: false, onToggleMic })
@@ -10210,14 +10240,15 @@ function SendHint({
         type="button"
         ref={sendRef}
         className={`fleet-chat-send-hint${dragTier ? ` send-hint-arming send-hint-arming-${dragTier}` : ''}`}
-        aria-label={hasTargets && hasText ? 'Send message' : 'Focus composer'}
+        aria-busy={sendingVoice}
+        aria-label={sendingVoice ? 'Sending…' : hasTargets && (hasText || recording) ? 'Send message' : 'Focus composer'}
         aria-hidden={kind === ''}
         data-pointed={pointed === 'send'}
         {...gestures}
         onClick={onSendClick}
       >
         {/* Both choices size the same grid cell, even while hidden. */}
-        <span>↵</span>
+        <span>{sendingVoice ? '…' : '↵'}</span>
         <span className="send-hint-choice" aria-hidden={kind !== 'newline'}>newline</span>
         <span className="send-hint-choice send-hint-target" aria-hidden={kind === 'newline'}>
           {hasTargets && <>→&nbsp;{sendTargets.join(' + ')}</>}
