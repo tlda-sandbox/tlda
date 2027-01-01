@@ -267,16 +267,16 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
         return trigger
       }
       return element('div', { className: 'nb-over nb-ui' },
-        act('save', 'Save to Library', `Keep this ${kind === 'table' ? 'table' : 'plot'}`, async trigger => {
+        act('save', 'Save to Library', 'Save to library', async trigger => {
           const item = await save()
           if (!item) return
           notices.say(`${item.name} saved to the Library.`)
           setIcon(trigger, 'check')
           setTimeout(() => setIcon(trigger, 'save'), 1800)
         }),
-        act('saveCopy', 'Save to Library and copy its Markdown', '', async trigger => {
+        act('insert', 'Put in answer', 'Put in answer', async () => {
           const item = await save()
-          if (item) await copy(kind === 'table' ? data : classroomImageMarkdown(item), trigger, item.name)
+          if (item) addToAnswer(scope, kind === 'table' ? data : classroomImageMarkdown(item), item.name)
         }))
     },
     destroy: () => { stopWatching(); panel.remove() },

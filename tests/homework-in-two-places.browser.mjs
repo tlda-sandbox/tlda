@@ -423,6 +423,20 @@ test('a photo added on the page is in its answer, in the downloaded ZIP, and in 
   assert.equal(await handedIn.locator('#ans-exr-one img').evaluate(image => image.naturalWidth), 1)
 })
 
+test('a plot goes into its answer at a press, and into the Library with it', { timeout: 90_000 }, async () => {
+  const one = student()
+  await one.editor(source => source.replace(/(#ans-exr-two [^]*?```\{r\}\n)[^]*?\n```/, '$1plot(1:3)\n```'))
+  const page = await one.open(await device())
+  await runCode(page)
+  const plot = on(page).locator('#ans-exr-two .nb-result-plot')
+  await plot.waitFor({ timeout: 45_000 })
+  await bring(plot)
+  if (!size.hasTouch) await plot.hover()
+  await plot.getByRole('button', { name: 'Put in answer' }).click()
+  assert.ok(await until(async () => /#ans-exr-two [^]*?```\n\n!\[[^\]]*\]\(photos\/two-plot-01\.\w+\)[^]*?\n:::/.test(await one.saved())), await one.saved())
+  await on(page).locator('#ans-exr-two .nb-image img').waitFor()
+})
+
 test('handing in says first what is missing, and a lost answer is not a second hand-in', { timeout: 60_000 }, async () => {
   const one = student()
   const page = await one.open(await device())
