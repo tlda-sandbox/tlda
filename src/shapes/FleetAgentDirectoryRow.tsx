@@ -91,7 +91,7 @@ type FleetAgentMetadataChip = {
 
 function fleetAgentMetadataChips(row: FleetAgentDirectoryRowModel): FleetAgentMetadataChip[] {
   return [
-    row.model && { kind: 'model' as const, glyph: '◌', value: row.model, title: `model: ${row.model}` },
+    row.model && { kind: 'model' as const, glyph: '◌', value: row.model, title: `model: ${row.modelExact || row.model}` },
     ...row.spawnOptions.map((option): FleetAgentMetadataChip => ({ kind: 'option', glyph: '+', value: option, title: `mint option: ${option}` })),
     row.permission && { kind: 'permission' as const, glyph: '◇', value: row.permission, title: `permission: ${row.permission}` },
     // The query as written, which is the form the agent subscribed in and the
@@ -459,7 +459,7 @@ export function FleetAgentDirectoryRow({
           title={row.human
             ? ''
             : row.model
-              ? `model: ${row.model}`
+              ? `model: ${row.modelExact || row.model}`
               : 'no model recorded — the agent never reported one'}
         >
           <span className="fleet-agents-model-text">{row.human ? '' : (row.model || '–')}</span>

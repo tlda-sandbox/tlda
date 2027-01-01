@@ -13,6 +13,7 @@ import { dragCoordinator } from './dragCoordinator'
 import { hasActiveFleetPill } from './fleet-pill-transient'
 import {
   fleetAgentDisplayLabel,
+  fleetAgentExactModelLabel,
   fleetAgentModelLabel,
   formatFleetAgentActivityHealthForAgent,
   formatFleetAgentHoverOptions,
@@ -134,7 +135,43 @@ type HoverStoreSnapshot = {
 let activeHoverState: FleetAgentHoverState | null = null
 let pendingShowTimer: ReturnType<typeof setTimeout> | null = null
 let pendingHideTimer: ReturnType<typeof setTimeout> | null = null
-let sharedDirectory: DirectoryMetadata = { projects: [], spawnModels: [] }
+
+// The model catalog from last time, kept in this browser. Until the live list
+// lands, labels are formatted with it, so a row shown now says what it will
+// say after load instead of changing under the reader's eyes. Display fields
+// only — nothing here can mint.
+const SPAWN_MODEL_CATALOG_KEY = 'tlda-spawn-model-catalog'
+
+function readLastKnownSpawnModels(): readonly SpawnModelCatalogEntry[] {
+  try {
+    const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(SPAWN_MODEL_CATALOG_KEY)
+    const parsed = raw ? JSON.parse(raw) : null
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((entry) => entry && typeof entry.alias === 'string')
+  } catch {
+    return []
+  }
+}
+
+function rememberSpawnModels(spawnModels: readonly SpawnModelCatalogEntry[]) {
+  try {
+    if (typeof localStorage === 'undefined' || !spawnModels.length) return
+    const fields = spawnModels.map((entry) => ({
+      alias: entry.alias,
+      id: entry.id,
+      description: entry.description,
+      group: entry.group,
+      kind: entry.kind,
+      level: entry.level,
+      aliasOf: entry.aliasOf,
+      aliasedBy: entry.aliasedBy,
+      pinned: entry.pinned,
+    }))
+    localStorage.setItem(SPAWN_MODEL_CATALOG_KEY, JSON.stringify(fields))
+  } catch { /* a full or blocked store just loses the head start */ }
+}
+
+let sharedDirectory: DirectoryMetadata = { projects: [], spawnModels: readLastKnownSpawnModels() }
 const stateListeners = new Set<() => void>()
 const portalHosts: symbol[] = []
 let cachedStoreSnapshot: HoverStoreSnapshot = {
@@ -240,8 +277,12 @@ function cancelHoverHide() {
 }
 
 function setHoverSpawnModels(spawnModels: readonly SpawnModelCatalogEntry[], projects = sharedDirectory.projects) {
-  if (sharedDirectory.spawnModels === spawnModels && sharedDirectory.projects === projects) return
-  sharedDirectory = { projects, spawnModels }
+  // An empty list before load (or after a failed one) does not un-know the
+  // catalog: labels already painted from the last-known list stay as they are.
+  const nextModels = spawnModels.length ? spawnModels : sharedDirectory.spawnModels
+  if (sharedDirectory.spawnModels === nextModels && sharedDirectory.projects === projects) return
+  if (spawnModels.length) rememberSpawnModels(spawnModels)
+  sharedDirectory = { projects, spawnModels: nextModels }
   updateStoreSnapshot()
 }
 
@@ -458,17 +499,14 @@ export function FleetAgentHoverCard({
     : []
 
   const effectiveSpawnModels = spawnModels ?? sharedDirectory.spawnModels
-  const model = !isHuman
-    ? fleetAgentModelLabel(
-        {
-          ...(liveAgent || {}),
-          human: false,
-          metadata: mergedMeta as { model?: string | null },
-          model: String(mergedMeta.model || liveAgent?.model || '') || null,
-        },
-        { spawnModels: effectiveSpawnModels },
-      )
-    : ''
+  const modelAgent = {
+    ...(liveAgent || {}),
+    human: false,
+    metadata: mergedMeta as { model?: string | null },
+    model: String(mergedMeta.model || liveAgent?.model || '') || null,
+  }
+  const model = !isHuman ? fleetAgentModelLabel(modelAgent, { spawnModels: effectiveSpawnModels }) : ''
+  const modelExact = !isHuman ? fleetAgentExactModelLabel(modelAgent, { spawnModels: effectiveSpawnModels }) : ''
   const optionsLabel = !isHuman ? formatFleetAgentHoverOptions(mergedMeta) : ''
   const activityHealth = !isHuman && liveAgent ? formatFleetAgentActivityHealthForAgent(liveAgent) : ''
 
@@ -646,7 +684,7 @@ export function FleetAgentHoverCard({
               )}
               {locationParts.length > 0 && <div>{locationParts.join(' · ')}</div>}
               {roleLabels.length > 0 && <div>labels: {roleLabels.join(' · ')}</div>}
-              {!isHuman && <div>model: {model || 'not recorded'}</div>}
+              {!isHuman && <div title={modelExact && modelExact !== model ? `model: ${modelExact}` : undefined}>model: {model || 'not recorded'}</div>}
               {!isHuman && <div>options: {optionsLabel}</div>}
               {activityHealth && <div className="fleet-agents-health">{activityHealth}</div>}
             </div>

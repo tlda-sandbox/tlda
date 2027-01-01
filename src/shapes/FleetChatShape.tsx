@@ -10349,9 +10349,19 @@ export function FleetUnreadAgentRailView({
 }) {
   const [railState, setRailState] = useState<UnreadRailState>(INITIAL_UNREAD_RAIL_STATE)
   const [hovering, setHovering] = useState(false)
-  const [people, setPeople] = useState<{ rows: readonly UnreadRailRow[]; failed?: boolean }>({ rows: NO_RAIL_ROWS })
+  // Model labels come from the shared catalog (last time's until the live one
+  // lands), so rows are derived from the agents rather than stored with the
+  // labels of whatever list happened to be loaded when they were fetched.
+  const { subscribe, getDirectoryMetadata } = useFleetAgentHoverActions()
+  const { spawnModels } = useSyncExternalStore(subscribe, getDirectoryMetadata, getDirectoryMetadata)
+  const [people, setPeople] = useState<{ agents: any[]; failed?: boolean }>({ agents: [] })
+  const peopleRows = useMemo(() => getFleetAgentDirectoryRows(people.agents, { spawnModels }), [people.agents, spawnModels])
   const [findText, setFindText] = useState('')
-  const [found, setFound] = useState<{ text: string; rows: readonly UnreadRailRow[]; failed?: boolean }>({ text: '', rows: NO_RAIL_ROWS })
+  const [found, setFound] = useState<{ text: string; agents: any[]; failed?: boolean }>({ text: '', agents: [] })
+  const foundRows = useMemo(
+    () => found.agents.map((agent) => toFleetAgentDirectoryRow(agent, { spawnModels })),
+    [found.agents, spawnModels],
+  )
   const railRef = useRef<HTMLDivElement>(null)
   const findRef = useRef<HTMLInputElement>(null)
   const { mode } = railState
@@ -10388,7 +10398,7 @@ export function FleetUnreadAgentRailView({
     if (!enlarged) { setFindText(''); return }
     let open = true
     loadPeople().then(
-      agents => { if (open) setPeople({ rows: getFleetAgentDirectoryRows(agents) }) },
+      agents => { if (open) setPeople({ agents }) },
       () => { if (open) setPeople(last => ({ ...last, failed: true })) },
     )
     return () => { open = false }
@@ -10399,8 +10409,8 @@ export function FleetUnreadAgentRailView({
     let live = true
     const timer = setTimeout(() => {
       findPeople(finding).then(
-        agents => { if (live) setFound({ text: finding, rows: agents.map(agent => toFleetAgentDirectoryRow(agent)) }) },
-        () => { if (live) setFound({ text: finding, rows: NO_RAIL_ROWS, failed: true }) },
+        agents => { if (live) setFound({ text: finding, agents }) },
+        () => { if (live) setFound({ text: finding, agents: [], failed: true }) },
       )
     }, 150)
     return () => { live = false; clearTimeout(timer) }
@@ -10437,11 +10447,11 @@ export function FleetUnreadAgentRailView({
     const local = chatAgents && rows.length < 20
       ? getFleetAgentDirectoryRows(chatAgents.filter(a =>
         a?.id && !a.human && fleetAgentListed(a) && a.id !== 'fleet:tlda' && !ids.has(a.id),
-      ).slice(0, 20 - rows.length))
+      ).slice(0, 20 - rows.length), { spawnModels })
       : NO_RAIL_ROWS
     for (const row of local) ids.add(unreadRailRowId(row))
-    return [...rows, ...local, ...people.rows.filter(row => !ids.has(unreadRailRowId(row)))]
-  }, [enlarged, rows, chatAgents, people.rows])
+    return [...rows, ...local, ...peopleRows.filter(row => !ids.has(unreadRailRowId(row)))]
+  }, [enlarged, rows, chatAgents, peopleRows, spawnModels])
   const held = enlarged || (mode === 'compact' && (hovering || grabbing))
   const heldRows = useHeldRows(everybody, held, '', unreadRailRowId)
   // Names in the list match as you type; the rest follow from the server.
@@ -10449,8 +10459,8 @@ export function FleetUnreadAgentRailView({
     if (!finding) return heldRows
     const near = heldRows.filter(row => row.exactName.toLowerCase().includes(finding) || row.displayName.toLowerCase().includes(finding))
     const ids = new Set(near.map(unreadRailRowId))
-    return [...near, ...(found.text === finding ? found.rows.filter(row => !ids.has(unreadRailRowId(row))) : [])]
-  }, [finding, found, heldRows])
+    return [...near, ...(found.text === finding ? foundRows.filter(row => !ids.has(unreadRailRowId(row))) : [])]
+  }, [finding, found.text, foundRows, heldRows])
   const shownRows = useHeldRows(matches, held, finding, unreadRailRowId)
   const unreadIds = useMemo(() => new Set(rows.map(unreadRailRowId)), [rows])
   const failed = finding ? found.text === finding && found.failed : enlarged && people.failed
@@ -10609,9 +10619,11 @@ function FleetUnreadAgentRail({
     agents => agents.filter((agent: any) => (unreadCounts[agent.id] || 0) > 0 && !displayedUnreadSenderIds.has(agent.id)),
     [unreadCounts, displayedUnreadSenderIds],
   )
+  const { subscribe, getDirectoryMetadata } = useFleetAgentHoverActions()
+  const { spawnModels } = useSyncExternalStore(subscribe, getDirectoryMetadata, getDirectoryMetadata)
   const unreadRows = useMemo(
-    () => getUnreadAgentRailRows(unreadAgents, unreadCounts, displayedUnreadSenderIds),
-    [unreadAgents, unreadCounts, displayedUnreadSenderIds],
+    () => getUnreadAgentRailRows(unreadAgents, unreadCounts, displayedUnreadSenderIds, { spawnModels }),
+    [unreadAgents, unreadCounts, displayedUnreadSenderIds, spawnModels],
   )
 
   return (
